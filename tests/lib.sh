@@ -308,40 +308,61 @@ PY
     fi
 }
 
+# taskkill 需要原生 PID，Git Bash 的后台进程 ID 属于 MSYS。
+stop_windows_process_tree() {
+    local pid="$1" native_pid
+    native_pid=$(ps -l -p "$pid" | awk -v pid="$pid" '$1 == pid { print $4; exit }')
+    if [[ "$native_pid" =~ ^[1-9][0-9]*$ ]]; then
+        MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1 taskkill.exe /PID "$native_pid" /T /F >/dev/null 2>&1 && return 0
+    fi
+    kill -KILL "$pid" 2>/dev/null
+}
+
 # ── 便携超时:run_with_timeout <秒> <命令...> ─────────────────────────────
-# macOS 无 coreutils timeout;后台起进程,轮询等待,超时 SIGTERM+SIGKILL。
-#
-# 必须杀**整个进程组**:被测对象常是壳脚本(AppImage 自解压、msiexec 包装),
-# 它会 spawn 孙进程;只 kill 直接子进程会留下孙进程继续占着管道,重定向
-# 的那一端永远不 EOF —— 看门狗超时了但调用方仍然挂死(实测 AppImage 审查
-# 跑了 16+ 分钟未归,正是这个原因)。setsid 让子命令自成进程组,超时按
-# 组击杀;kill -0 以「组长」为判活依据。
-run_with_timeout() {
-    local secs="$1"; shift
-    # setsid 存在时优先(Linux);macOS 无 setsid,退回普通后台启动
-    # (那些平台上的被测命令通常不 spawn 孙进程)。
-    if command -v setsid >/dev/null 2>&1; then
+# POSIX 让受控命令新建进程组。Windows 先给入口脚本留出清理窗口，再按
+# 原生 PID 关闭尚存的进程树。RUN_TIMEOUT_GRACE 可为清理较慢的套件延长等待。
+run_with_timeout() (
+    local secs="$1" pid windows=0 deadline
+    local grace="${RUN_TIMEOUT_GRACE:-1}"
+    shift
+    if ! [[ "$grace" =~ ^(0|[1-9][0-9]*)$ ]]; then return 2; fi
+    case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) windows=1 ;; esac
+    if [ "$windows" = 1 ]; then
+        "$@" &
+    elif command -v setsid >/dev/null 2>&1; then
+        set +m
         setsid "$@" &
     else
+        set -m
         "$@" &
     fi
-    local pid=$!
-    local waited=0
+    pid=$!
+    set +m
+    stop_timeout_target() {
+        trap '' TERM INT
+        if [ "$windows" = 1 ]; then
+            kill -TERM "$pid" 2>/dev/null || true
+            sleep "$grace"
+            if kill -0 "$pid" 2>/dev/null; then stop_windows_process_tree "$pid" || true; fi
+        else
+            kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+            sleep "$grace"
+            kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+        fi
+        wait "$pid" 2>/dev/null || true
+    }
+    trap 'stop_timeout_target; exit 130' INT
+    trap 'stop_timeout_target; exit 143' TERM
+    deadline=$((SECONDS + secs))
     while kill -0 "$pid" 2>/dev/null; do
-        if [ "$waited" -ge "$secs" ]; then
-            # 先 TERM 再 KILL,两者都按**进程组**发。pid 是组长(setsid 下),
-            # 负号表示整个组;无 setsid 时 -TERM 对自身进程可能报错,已屏蔽。
-            kill -TERM "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
-            sleep 1
-            kill -KILL "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
-            wait "$pid" 2>/dev/null
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            stop_timeout_target
             return 124
         fi
         sleep 1
-        waited=$((waited + 1))
     done
     wait "$pid"
-}
+)
 
 # ── 隔离环境 ────────────────────────────────────────────────────────────────
 # make_isolated_env [HOME 父目录]:创建并进入隔离环境,设置:
@@ -390,11 +411,14 @@ EOF
 
 # cleanup_isolated_env:清掉隔离目录(脚本 trap 里调用)。
 cleanup_isolated_env() {
-    [ -n "${ISO_HOME:-}" ] && rm -rf "$ISO_HOME"
-    [ -n "${ISO_CWD:-}" ] && rm -rf "$ISO_CWD"
-    ISO_HOME=""
-    ISO_CWD=""
-    return 0
+    local rc=0
+    if [ -n "${ISO_HOME:-}" ]; then
+        if rm -rf -- "$ISO_HOME"; then ISO_HOME=""; else rc=1; fi
+    fi
+    if [ -n "${ISO_CWD:-}" ]; then
+        if rm -rf -- "$ISO_CWD"; then ISO_CWD=""; else rc=1; fi
+    fi
+    return "$rc"
 }
 
 # ── 依赖检查 ────────────────────────────────────────────────────────────────

@@ -90,4 +90,23 @@ RESULT_DIR="$TMP/r7" bash -c '
 '
 [ "$?" = "7" ] || fail "run_with_timeout 应透传子命令退出码"
 
+# POSIX 超时必须关闭忽略 TERM 的后代，不能只关闭入口 shell。
+case "$(uname -s)" in
+    Darwin|Linux)
+        RESULT_DIR="$TMP/r8" bash -c '
+            source "'"$(cd "$(dirname "$0")/.." && pwd)"'/lib.sh"
+            run_with_timeout 1 bash -c '\''
+                (trap "" TERM; exec sleep 30) &
+                printf "%s\n" "$!" > "$1"
+                wait
+            '\'' _ "$1"
+        ' _ "$TMP/timeout-leaf.pid"
+        [ "$?" = 124 ] || fail "带后代的命令应返回超时"
+        [ -s "$TMP/timeout-leaf.pid" ] || fail "后代进程应已启动"
+        leaf="$(cat "$TMP/timeout-leaf.pid")"
+        status="$(ps -p "$leaf" -o stat= 2>/dev/null || true)"
+        case "$status" in ""|Z*) ;; *) kill -KILL "$leaf"; fail "超时留下仍在运行的后代进程 $leaf" ;; esac
+        ;;
+esac
+
 echo "lib.test.sh self-test: ok"
