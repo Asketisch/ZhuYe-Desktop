@@ -9,7 +9,7 @@
 > `src-tauri/src/**`（命令层）+ `src/**`（前端）。
 > 历史各轮审计流水见文末「[历史审计记录](#历史审计记录)」。
 
-> 最近审计：submodule `8b16ebd`（上一审计 `e52bfda`，更早 `c19211b`）。本批为引擎修复批（`ca7cc68` + 文档同步 `8b16ebd`）：safe_write 对系统管理 xattr（`com.apple.provenance`）与属组保留失败降级 —— write/edit 对带 provenance 属性文件不再误报 `Operation not permitted`；write/edit/delete_file/notebook_edit 对 workspace 写根之外改走 `ask_tool_forced` 强制审批（协议面新增的是**既有** `approval_request` 的新触发路径，命令面、配置面与工具集合零变化）；工具执行失败 metadata 新增结构化 `error: {type: ToolError::kind(), message}`（§3.3 `tool_call_end` 行已登记）；桌面配套 GUI 启动 PATH 补全（`shell_env.rs`，桌面自有模块非引擎能力）。此前一轮为全仓统一更名（纯改名批次）。
+> 最近审计：submodule `31aeaba`（上一审计 `8b16ebd`，更早 `e52bfda`）。本批为纯测试基建批（8b16ebd..31aeaba，6 提交）：上游共享脚本化假 LLM 网关（wire 级语义队列 + OpenAI/Anthropic 双方言）+ plan 会话使用方式测试全集（68 条，CI 门禁内零 token）+ 三处真实 LLM 调用路径接网关（零 token 离线可跑）+ 网关门禁接入 CI；另有 zhuye-tools 注释品牌名改写与 rustfmt 修正（无行为变更）。命令面、协议面（Op/EventMsg）、配置面与工具集合零变化；桌面 L6 消费的 `cli_e2e.toml` 与 `cli_e2e_lib.load_config` 均未触及（网关能力全为可选参数，默认路径行为不变）。此前一轮为引擎修复批（safe_write xattr/属组降级 + 越界写强制审批 + 失败 metadata 结构化 error）。
 >
 > 上一轮审计：submodule `ea7039d`（上一审计 `502a620`）：范围 502a620b..ea7039db（2 提交）—— `8a52b295` 托盘透明图标修复（纯资源，零代码）；`ea7039db` 桌面授权的 submodule 直改（已直推上游 main）：zhuye-subagent 两条事件转发白名单放行 `EventMsg::InteractionResolved`，子代理挂起交互的了结广播（§3.34 `interaction_resolved`）得以进入父会话事件流 —— **事件变体已存在，协议 / 命令面 / 配置零变化**，仅转发路径补全；桌面配套接线（reducer 移除连坐清理 + 提交门控）见 changelog「多 agent 同回合提问不再提前放行提交」条。
 >
