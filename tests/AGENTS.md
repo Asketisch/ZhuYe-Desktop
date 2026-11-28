@@ -15,8 +15,8 @@
 | `frontend/` | L2 前端行为：`pnpm typecheck` + vitest 全量（模拟后端） |
 | `backend/` | L3 真后端：cargo fmt / clippy / test（+ 可选 llvm-cov 行覆盖报告，重建树落 `target/llvm-cov-target/`，报告型无门槛，可经 `scripts/gc.sh` 回收） |
 | `artifact/` | L4 发布产物：.app / .deb / .AppImage / .msi 解包深度校验 + `stage.sh` |
-| `e2e/` | L5：WebDriver 真窗口冒烟 + 视觉回归（`run_visual()` 在此层内执行） |
-| `visual/` | 视觉回归 spec + `shims/`（基线目录 `__baselines__/{linux,macos,windows}/` 已清空，见下方「像素判定当前关闭」） |
+| `e2e/` | L5：WebDriver / macOS 辅助功能真窗口场景 + 视觉回归（`run_visual()` 在此层内执行） |
+| `visual/` | 视觉回归 spec + `shims/` + `__baselines__/{linux,macos,windows}/` |
 | `live/` | L6 实模型演练（默认跳过）：`run.sh` 走桌面 IPC 链路 × 免费模型池；`desktop_e2e.sh` 走**桌面 IPC 链路 × 上游 `cli_e2e.toml` 的 `[task]` 全任务**（plan → auto_mode 批准 → 开发 → continue_prompt 收尾 → 验收产物与沙箱内 git 提交；本体 `ipc_live_cli_e2e.rs`，配置查找 `ZHUYE_E2E_TOML` → 上游工作检出 → submodule 镜像，字段级 `ZHUYE_E2E_*` 覆盖；**本地专用，不进 CI**——真模型依赖本机可达端点，与上游 cli_e2e.sh 互补）。CLI headless 链路（`zhuye serve`）的**场景套件**（31 个场景：plan / goal / compact / cache / interact / session / ext / guard）**在上游**：`zhuye-agent/tests/live/cli_e2e.sh`（**本地专用，不进 CI**；配置模板 `cli_e2e.example.toml` + gitignore 的本地 `cli_e2e.toml`，直接对上游仓库运行，`ZHUYE_E2E_BIN` 可指桌面构建的二进制验 pin 态；`ZHUYE_E2E_MOCK=1` 为内置 mock provider 的离线自检模式） |
 | tests 根 `*.test.ts(x)` | 19 个应用级用例（分类见下表） |
 | `helpers/` | `fakeBackend.ts` / `appHarness.tsx` / `routeMatrix.ts` |
@@ -52,14 +52,16 @@
 - Shell 用例一律 source `lib.sh`，用 `tcase` / `tcase_log` / `tfinish` / `assert_*` 助手；mktemp HOME 隔离，不污染真实 `~/.zhuye`。
 - `helpers/fakeBackend.ts` 依赖 `../src/test/setup.tsx` 的 `mockInvoke` / `emitMockEvent`——改 IPC mock 面时两处联动。
 - `contracts/` 四份 JSON 是线格式契约证据，协议变更须同步更新（上游规范见 `../docs/protocol-bridge.md`）。
-- **视觉基线按平台三份**（linux / macos / windows），重写必须 `VISUAL_UPDATE=1` 显式声明；路由矩阵以 `helpers/routeMatrix.ts` 的 `ROUTES` 表为唯一源，新增路由三处（行为 / axe / 视觉）自动跟进。**基线目录已于 2026-11 清空**（判定关闭期间基线无消费方，残留 254 张过时图徒占 15MB，含 `/import`、`settings-modal` 等已删路由/面的陈旧残留；旧图从 git 历史检出）。目录为空或不存在时 spec 自动进入首跑写入模式 —— 恢复判定时按下方「同平台生成」流程重建三平台并人工审查入库。
+- **视觉基线按平台三份**（linux / macos / windows），重写必须 `VISUAL_UPDATE=1` 显式声明；路由矩阵以 `helpers/routeMatrix.ts` 的 `ROUTES` 表为唯一源，新增路由三处（行为 / axe / 视觉）自动跟进。
 - **⚠️ 像素判定当前关闭**：`visual/visual.spec.ts` 的 `VISUAL_DIFF_DETECTION = false` —— v3 harness 界面高频改版，逐像素判定带来的基线重生成 churn 大于收益。现行行为：**只出图、不判定**（截图写 `.test-results/visual-current/` 供人工翻看，基线保持原样、绝不被悄悄覆盖；缺基线/陈旧基线也不点名）。界面稳定后把开关改回 `true` 即恢复判定，基线用 `VISUAL_UPDATE=1` 重生成。
 - **会话侧栏交互实浏览器断言**：`visual/visual.spec.ts` 检查菜单锚点与视口边界、工作区折叠、单击主题切换及跟随系统变化，附菜单截图供人工审查。
 - **交互面（弹窗）也要进视觉门禁**：`visual/visual.spec.ts` 的 `SURFACES` 表登记「非路由的可见界面」（v3 起：设置弹窗）。路由矩阵只覆盖「一页一面」，弹窗对门禁隐形 —— 设置弹窗曾整页空白而路由基线张张正常。基线集合完整性校验的口径是「路由矩阵 + 交互面」× 双主题**恰好相等**。
-- 视觉构建入口 `visual/main.tsx` **必须引入被测应用的真实样式表**（v3 起为 `src/render/styles/harness.css`）——只引 `tokens.css`/`base.css` 会拍到无布局骨架的空页面，基线从此失真。`visual.spec.ts` 有守卫断言「构建入口引入了 harness.css」，漏引即红；入口的 `RendererProvider` / `bootstrapAppearance` import 必须跟随 v3 分层重组后的真身（`logic/harness/renderer/`、`logic/workbench/webview/`）——旧路径会让视觉构建直接报 unresolved。
+- 视觉构建入口 `visual/main.tsx` **必须引入被测应用的真实样式表**（v3 起为 `src/render/styles/harness.css`）——只引 `tokens.css`/`base.css` 会拍到无布局骨架的空页面，基线从此失真。`visual.spec.ts` 有守卫断言「构建入口引入了 harness.css」，漏引即红。
 - 主题在**应用启动前**注入：`page.addInitScript` 必须在应用脚本执行前写 `localStorage['zhuye-theme']`，否则 `getTheme()` 读不到当轮主题，亮/暗基线会整体颠倒且跨用例互相污染。
 - **基线必须与消费它的 CI job 同平台生成**：字体渲染差异会逐像素失配。macOS 基线本机生成，linux / windows 走 `.github/workflows/visual-baselines.yml`（`workflow_dispatch` → 下载 artifact 覆盖入库），不要拿本机产物冒充。
-- e2e 真窗口路径分平台：Linux（tauri-driver + WebKitWebDriver）与 Windows（msedgedriver）走 WebDriver；macOS 无 WKWebView WebDriver，走系统窗口层冒烟（`e2e/macos_window_smoke.sh`）；Vite 在仓库根运行，应用必须在 `ISO_CWD` 启动以隔离工作区数据。
+- WebDriver 场景清单在 `e2e/scenario-names.txt`，`scenario-runner.sh` 按场景独立创建隔离环境和应用进程，支持 `E2E_SCENARIOS` 筛选和 `E2E_SCENARIO_TIMEOUT`；旧 `window.smoke.test.ts` 仍被挂起，不得计为执行。macOS 按场景探测辅助功能，缺权限或无法操作时逐条记录 SKIP。`live/window_e2e.sh` 为本地实模型窗口入口，必须显式配置。
+- e2e 真窗口路径分平台：Linux（tauri-driver + WebKitWebDriver）与 Windows（tauri-driver + msedgedriver）走 WebDriver；macOS 无 WKWebView WebDriver，走系统窗口探针与 Swift 辅助功能驱动（`e2e/macos_window_smoke.sh`）；Vite 在仓库根运行，应用必须在 `ISO_CWD` 启动以隔离工作区数据。默认由 Cargo 构建，来宾可通过 `E2E_APP_BIN` 使用为该平台从当前源码构建的调试二进制。
+- `guest/` 提供 UTM/Tart 来宾的一键入口（依赖安装 + 严格 L5），落点与门禁语义不得在脚本内重定义。
 - 仓库根 `vitest.config.ts` 收集 `src/**` + `tests/**`，但排除 `tests/e2e/**` 与 `tests/visual/**`（L5 各自用独立 vitest.config.ts 跑）。
 - 无法自动测试的后端命令在 `command-test-exclusions.json` 登记原因；无测试且无登记会被静态门禁拒绝。
 - 新增能力域时同步补 `COVERAGE.md`（能力→套侧行）与 `RUNTIME_COVERAGE.md`（三证据清单行）。

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,7 @@ test('local provider serves only the synthetic prompt as Anthropic SSE', async (
   const dir = await mkdtemp(join(tmpdir(), 'window-provider-'));
   const portFile = join(dir, 'port');
   const script = fileURLToPath(new URL('./mock-provider.mjs', import.meta.url));
-  const child = spawn(process.execPath, [script, portFile], { stdio: 'ignore' });
+  const child = spawn(process.execPath, [script, portFile], { stdio: 'ignore', env: { ...process.env, E2E_MOCK_DELAY_MS: '100' } });
   const exited = new Promise((resolve) => child.once('exit', resolve));
   try {
     let port = '';
@@ -29,9 +29,42 @@ test('local provider serves only the synthetic prompt as Anthropic SSE', async (
     const text = await reply.text();
     assert.match(text, /window second reply verified/);
     assert.match(text, /event: message_stop/);
+    for (const prompt of ['请用一句话介绍你自己。', '请用一句话描述天空的颜色。']) {
+      const liveFixture = await fetch(endpoint, { method: 'POST', body: prompt });
+      assert.match(await liveFixture.text(), /offline live-window fixture reply/);
+    }
     const sessionB = await fetch(endpoint, { method: 'POST', body: 'window-session-b-marker' });
     assert.equal(sessionB.status, 200);
     assert.match(await sessionB.text(), /window session b reply/);
+    const streaming = await fetch(endpoint, { method: 'POST', body: 'window-switch-running-test' });
+    assert.equal(streaming.status, 200);
+    const reader = streaming.body.getReader();
+    let streamText = '';
+    while (!streamText.includes('window streaming partial')) {
+      const chunk = await reader.read();
+      assert.equal(chunk.done, false);
+      streamText += new TextDecoder().decode(chunk.value);
+    }
+    assert.doesNotMatch(streamText, /window streaming complete/);
+    await reader.cancel();
+    const gatedChat = await fetch(endpoint, { method: 'POST', body: 'window-chat-stream-test' });
+    assert.equal(gatedChat.status, 200);
+    const chatReader = gatedChat.body.getReader();
+    let chatText = '';
+    while (!chatText.includes('window first chat fragment')) {
+      const chunk = await chatReader.read();
+      assert.equal(chunk.done, false);
+      chatText += new TextDecoder().decode(chunk.value);
+    }
+    assert.doesNotMatch(chatText, /window chat complete|message_stop/);
+    await writeFile(join(dir, 'e2e-stream-release'), '');
+    while (true) {
+      const chunk = await chatReader.read();
+      if (chunk.done) break;
+      chatText += new TextDecoder().decode(chunk.value);
+    }
+    assert.match(chatText, /window chat complete/);
+    assert.match(chatText, /event: message_stop/);
     const tool = await fetch(endpoint, { method: 'POST', body: 'window-tool-chain-test' });
     assert.match(await tool.text(), /toolu_window/);
     const interruptPrompt = JSON.stringify({ messages: [{ role: 'user', content: 'window-interrupt-start-test' }] });

@@ -16,7 +16,7 @@
 | L2 | `tests/frontend/` | 真实前端的行为：`tsc --noEmit` + vitest 全量；具体规模以运行报告为准 | **模拟**（`fakeBackend`） | 0 = 通过 |
 | L3 | `tests/backend/` | **真后端**：`cargo fmt` / `clippy` / doc-test（`///` 示例绊网，`--all-targets` 不含 doctest）/ `cargo test --workspace --all-targets`（含能力覆盖层 `src-tauri/tests/ipc_*.rs`）/ llvm-cov 行覆盖报告（装了才跑，可通过 `BACKEND_COVERAGE=0` 关闭；报告型无门槛） | **真** | 0 = 通过 |
 | L4 | `tests/artifact/` | 发布产物：`.app` 结构 / Info.plist 键与版本 / 前端资源已嵌入 / 无开发残留 / **签名封印 + 授权已嵌入**（`codesign_entitlements_ok`，自测 `codesign-entitlements.test.sh` 同步编排）/ DMG 内封印 | 真产物 | 0 = 通过 |
-| L5 | `tests/e2e/` | 视觉回归（全路由 + 交互面(弹窗)× dark/light 截图产出，**像素判定当前关闭**，真实前端 + fakeBackend 浏览器态构建）+ 真窗口冒烟（Linux/Windows WebDriver；macOS CoreGraphics）；`E2E_REQUIRED=1` 强制 | 模拟（视觉）/ 真（窗口） | 0 = 通过（skip 不算失败） |
+| L5 | `tests/e2e/` | 视觉回归（全路由 + 交互面(弹窗)× dark/light 截图产出，**像素判定当前关闭**，真实前端 + fakeBackend 浏览器态构建）+ 真窗口冒烟（Linux/Windows WebDriver；macOS 系统窗口与辅助功能）；`E2E_REQUIRED=1` 强制 | 模拟（视觉）/ 真（窗口） | 0 = 通过（skip 不算失败） |
 | L6 | `tests/live/` | **实模型演练**：`zhuye_submit` → AgentThread → 真 provider（免费模型池）→ 真 SSE → `zhuye_event` 通道的完整一轮；模型从清单**实时发现**（`model = "free"`）。默认跳过，`ZHUYE_LIVE=1` 开启。另有 CLI headless 链路（`zhuye serve`）的**场景套件**（31 个场景：plan / goal / compact / cache / interact / session / ext / guard，含压缩熔断、目标模式、审批、中断、续作回放、沙箱越界拦截等协议面）—— **在上游** `zhuye-agent/tests/live/cli_e2e.sh`（本地专用，不进 CI；配置模板 + gitignore 的本地 toml；直接对上游仓库运行，`ZHUYE_E2E_BIN` 可指桌面构建的二进制验 pin 态；`ZHUYE_E2E_MOCK=1` 为离线自检模式） | **真**（模型也是真的） | 0 = 通过（skip 不算失败） |
 
 **为什么 L2、L3 与 L6 都要有**：L2 验前端行为与线格式（后端是模拟的），
@@ -100,8 +100,8 @@ L6 与 submodule 的 `zhuye-agent/tests/live/` 同口径：默认 SKIP（不进 
 | **宿主壳层(菜单)** | 自定义菜单 id ↔ 常量表 ↔ 事件分支对齐;每个发事件的 id 逐个驱动,恰好发出对应 `menu-*` 事件 | `menu.rs` 内嵌单测(mock runtime) | — |
 | **视图渲染错误边界** | 视图 render 抛错 → 回退 + 壳层存活 / Retry 恢复 / 切路由复位(此前整树白屏) | — | `errors.boundary` |
 | **产物深度(Linux/Windows)** | .deb 解包(usr/bin 可执行 + .desktop(Exec) + 图标 + control 版本) / .AppImage(AppRun + .desktop) / .msi 管理映像(exe + ProductVersion) / 启动冒烟(CI 门控) | L4 `artifact/run.sh` | — |
-| **视觉回归** | 路由矩阵 + 交互面(设置弹窗)× dark/light 截图产出（像素比对**当前关闭**：`VISUAL_DIFF_DETECTION = false`，只出图不判定，截图落 `.test-results/visual-current/`；基线目录已清空，恢复判定时重生成）；比较器自测覆盖编码、尺寸和像素差异；真实浏览器断言侧栏菜单锚定、分组折叠、单击主题切换与系统主题变化；真实前端 + `fakeBackend` 浏览器态构建；构建入口必须引 `harness.css`（否则拍到无壳层样式的页面） | L5 `visual/visual.spec.ts` + `visual/png-compare.spec.ts` | — |
-| **真窗口 E2E** | 聊天和工具审批回路、批准后沙箱写盘、流中中断与后续消息恢复、两条会话侧栏往返切换与历史隔离、Goal 控制器挂载/清除、压缩请求回执、终端 stdout/退出码/终止、文件编辑回读、任务创建推进与切页回读、导航浮层、路由矩阵和错误边界 | L5 `e2e/window.smoke.test.ts` + `e2e/mock-provider.mjs`（`tauri-driver` + WebKitWebDriver + Xvfb） | — |
+| **视觉回归** | 路由矩阵 + 交互面(设置弹窗)× dark/light 截图产出（像素比对**当前关闭**：`VISUAL_DIFF_DETECTION = false`，只出图不判定，截图落 `.test-results/visual-current/`）；比较器自测覆盖编码、尺寸和像素差异；真实浏览器断言侧栏菜单锚定、分组折叠、单击主题切换与系统主题变化；真实前端 + `fakeBackend` 浏览器态构建；构建入口必须引 `harness.css`（否则拍到无壳层样式的页面） | L5 `visual/visual.spec.ts` + `visual/png-compare.spec.ts` | — |
+| **真窗口 E2E** | 各场景断言及逐平台验收见下方[桌面窗口场景矩阵](#桌面窗口场景矩阵)。 | L5 `e2e/` | — |
 | **实模型全链路** | 有**真模型**的完整一轮:`zhuye_submit` → AgentThread → 真 provider(免费模型池)→ 真 SSE → `zhuye_event` 通道。断言:model spec 解析成真实 id(非占位串)、turn 有终态、usage 字段齐全、工具调用成对。**不断言回答文本** | L6 `ipc_live_free_model.rs`(默认 SKIP,`ZHUYE_LIVE=1` 开启) | — |
 | **模型发现(清单实时拉取)** | `model = "free"` → 运行时查 provider 清单 → 按免费规则挑一个 → 写进运行时配置;失败**如实上报**(不回落占位串) | L6 `ipc_live_free_model.rs`(随实模型层跑) | — |
 | **实模型能力域矩阵** | 15 个场景覆盖**其余依赖模型的命令面**:工具调用(bubble 自动批准)/ 工具审批(prompt→批准→真跑)/ 中断 / 压缩 / 回退 / plan 模式(plan_request→plan_ready→plan_approved)/ goal 模式 / 会话标题生成 / 任务工具 / 子代理 / 追问 / 讨论(llmBacked=true)/ 流水线 / 团队流水线。**模型不配合判跳过**(非失败) | L6 `ipc_live_capabilities.rs`(默认 SKIP) | — |
@@ -112,7 +112,7 @@ L6 与 submodule 的 `zhuye-agent/tests/live/` 同口径：默认 SKIP（不进 
 | **外部 Agent 会话导入**(v1.11 D9) | `zhuye_import_discover` / `zhuye_import_sessions`(两种外部 harness adapter)：未知 kind fail-fast、第二来源切换重发现;adapter 本体解析在 submodule `zhuye-import`(68 单测) | L3 `ipc_v11_features.rs` + L2 `ImportView.test`(kind 切换重发现、发现失败不炸、无来源禁用、dryRun/force 字段级转发、成功/失败行逐条渲染) | `ImportView` |
 | **编辑历史消息**(v1.11 F7+D6) | `Op::Rewind` 截断 + composer 预填的组合语义:rewind 目标推算(真实实现 `editRewindTargetFor` 导出直测:index 0 含自身 / 其余前一轮 / 无用户文本不可编辑)、prefill 总线装回草稿 | L2 `ChatEditTurn.test`(真实实现) + `MessageList.test`(turn-edit 入口:可编辑轮才有、点击回传 id、streaming/纯助手轮无入口) | `ChatView` / `MessageList` |
 | **HTML 产物预览**(v1.11 D1 轻) | workspace 内文件 srcDoc 静态预览:路径转发 `zhuye_read_file`、iframe sandbox 禁脚本、非 HTML 原文兜底、读失败警告徽标 | L2 `HtmlPreviewView.test` | `HtmlPreviewView` |
-| **编辑器偏好:锁定发送**(v1.11 桌面#4) | 非命令面(localStorage `zhuye.uiprefs.v1`):键位行为(hook 级)在 `useComposerInput.test`;键位提示随动 + 设置开关 + lock 徽标 + 持久化(默认开 / 回退 / 旧版无键容忍) | L2 `Composer.test` + `DisplaySection.behavior.test` + `uiPrefs.test` | `DisplaySection` |
+| **编辑器偏好:锁定发送**(v1.11 桌面#4) | 非命令面(localStorage `reflect.uiprefs.v1`):键位行为(hook 级)在 `useComposerInput.test`;键位提示随动 + 设置开关 + lock 徽标 + 持久化(默认开 / 回退 / 旧版无键容忍) | L2 `Composer.test` + `DisplaySection.behavior.test` + `uiPrefs.test` | `DisplaySection` |
 | **提交操作契约** | Rust `Op` 的 26 个变体、两个 TS 联合和 `ops.json` 样本逐项一致；样本经真实协议 serde 往返，检查字段未被静默忽略，并探测未知变体和缺失必填字段 | L1 `op-parity`、L3 `ipc_op_contract.rs`（不代替运行态测试） | TypeScript 联合 |
 | **子代理运行态** | 模型委派经审批运行真实子代理，检查结果回传、进度、终态查询与会话隔离；嵌套链路验证父→子→孙代理、两次结果回传和五次模型请求；定向中断后父回合继续 | L3 `ipc_subagent_runtime.rs`、`ipc_subagent_nested.rs`、`ipc_subagent_cancel.rs`（本地模型） | Inspector 运行态取消按钮 |
 | **任务工具与会话笔记运行态** | 本地模型可见全部已注册任务工具，创建任务与笔记后由真实命令读回；模型驱动任务认领、读取、释放、停止和完成，以及团队创建删除，验证审批、状态和工具结果；拒绝空笔记，验证下一回合注入、会话隔离和跨进程恢复后的记忆注入 | L3 `ipc_task_note_runtime.rs`、`ipc_task_tools_runtime.rs`、`ipc_note_restart.rs`；L2 任务板按会话选列表及自动刷新 | 实际文件及模型请求；TaskList 模型明细回归显式忽略，见 `RUNTIME_COVERAGE.md`；任务板为前端替身 |
@@ -124,6 +124,27 @@ L6 与 submodule 的 `zhuye-agent/tests/live/` 同口径：默认 SKIP（不进 
 不证明对应测试已执行。
 
 ---
+
+## 桌面窗口场景矩阵
+
+Linux 与 Windows 共用 WebDriver 场景；macOS 使用 Swift 辅助功能驱动真实 WebView。Linux ARM64 列记录离线门禁结果。macOS 列记录分次调试与定向运行中实际观察到的结果，当前版本的 macOS、Windows 整轮真机验收均后置。
+
+| 场景 | 验收断言 | Linux ARM64 | macOS 已有证据 | Windows |
+|---|---|---|---|---|
+| `chat` | 收到首段时窗口仍在生成，释放剩余 SSE 后显示完整回复并结束 | 通过 | 分次通过；提前释放末帧也已触发断言失败 | 待验 |
+| `approval-allow` | 审批前无目标文件，批准后磁盘内容与模型收到的工具结果一致 | 通过 | 分次通过，已核对文件内容 | 待验 |
+| `approval-deny` | 模型收到拒绝回执，工作区中没有目标文件 | 通过 | 分次通过，已核对文件不存在 | 待验 |
+| `interrupt` | 请求到达模型后中断，后续输入得到新回复；旧回复不得完成 | 通过 | 已观察到中断与续作，当前版本的旧回复终态断言待验 | 待验 |
+| `question` | 单选、多选和自定义答案经窗口提交，由模型替身检查结构化结果 | 通过 | 分次通过，已验证三类答案 | 待验 |
+| `session-switch` | 两个会话 ID 不同，来回切换后消息与各自会话一致 | 通过 | 独立窗口运行通过 | 待验 |
+| `switch-running` | 切回时仍能看到流式片段和停止按钮，随后完整结束 | 通过 | 定向运行通过 | 待验 |
+| `switch-approval` | 切回后可操作待审批请求，批准后验证落盘 | 通过 | 定向运行通过，已核对文件内容 | 待验 |
+| `terminal` | 窗口执行命令，显示真实 stdout 与退出码 | 通过 | 调试中补发定向回车后观察到 stdout 与退出码 0；整合后的自动回车待验 | 待验 |
+| `file-edit` | 在编辑器修改工作区夹具，保存后读磁盘核对 | 通过 | 定向运行通过 | 待验 |
+
+macOS 的缺依赖自测已验证默认跳过、严格门禁拒绝跳过和强制依赖模式报错。超时后的真机清理，以及当前代码一次完整执行全部离线场景的结果，随整轮验收核对。Windows 已接入严格门禁，尚无本次原生窗口执行报告。
+
+指定模型的本地演练有独立报告。macOS 已用同一份显式模型配置分别完成 `live-chat` 和 `live-session`；Linux Docker 已在同一轮通过实模型聊天和双会话恢复。这些结果单独计数。旧 `window.smoke.test.ts` 中挂起的用例不计入本表。
 
 ## 3. 显式排除项（自动跑不了 / 不该自动跑）
 
@@ -202,9 +223,6 @@ OS 集成**。CI 无网时它们**必须**返回结构化错误，不能 panic�
 - **`zhuye_toggle_plugin` 对不存在的插件幂等返回 `Ok(null)`**，不报错。
 - **`zhuye_release_task` 对未认领的任务报错**（`not claimed (nothing
   to release)`）；`zhuye_claim_task` 在无待认领任务时返回 `null`。
-- **Windows 原生窗口 E2E 尚未接入**:Windows 已进入 Rust 后端测试矩阵,
-  测试夹具同时隔离 `USERPROFILE` / `HOMEDRIVE` + `HOMEPATH` / `APPDATA` /
-  `LOCALAPPDATA`;这不等于原生 Tauri 窗口 E2E,窗口矩阵仍待补。
 - **菜单构建不能在测试线程跑**:muda 绑定主线程(macOS 实测
   `MenuChild can only be created on the main thread`),「构建出的菜单 ↔
   常量表」互校因此退化为静态对齐自检 + 行为派发测试(`menu.rs` 单测)。

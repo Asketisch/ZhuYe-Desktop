@@ -53,5 +53,18 @@ case "$ISO_HOME:$ISO_CWD" in *'//'*) echo '隔离路径不应有多余斜杠' >&
 }
 [ "$(cat "$fixture/real-data/sentinel")" = preserve ] || exit 1
 cd "$original_cwd" || exit 1
-cleanup_isolated_env
+# 模拟临时文件占用。另一目录仍须清理，占用路径保留供重试。
+busy_home="$ISO_HOME"
+isolated_work="$ISO_CWD"
+rm() {
+    if [ "${!#}" = "$busy_home" ]; then return 1; fi
+    command rm "$@"
+}
+if cleanup_isolated_env; then
+    echo '清理失败必须返回错误' >&2
+    exit 1
+fi
+unset -f rm
+[ "$ISO_HOME" = "$busy_home" ] && [ -d "$busy_home" ] && [ -z "$ISO_CWD" ] && [ ! -e "$isolated_work" ] || exit 1
+cleanup_isolated_env && [ ! -e "$busy_home" ] || exit 1
 echo 'isolated-env.test.sh self-test: ok'

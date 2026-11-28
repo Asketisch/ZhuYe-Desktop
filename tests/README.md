@@ -66,46 +66,70 @@ ZHUYE_LIVE=1 bash tests/run_all.sh live   # L6 真免费模型演练（默认跳
 | L2 | `frontend/` | 真实前端的行为：`tsc --noEmit` + vitest 全量 | **模拟**（`fakeBackend`） |
 | L3 | `backend/` | **真后端**：`cargo fmt` / `clippy` / `cargo test --workspace --all-targets`（含能力覆盖层） | **真**（模型是假的） |
 | L4 | `artifact/` | 发布产物：`.app` 结构 / Info.plist 键与版本 / 前端资源已嵌入 / 无开发残留 / 签名 | 真产物 |
-| L5 | `e2e/` | 视觉回归（全路由 × dark/light 截图基线）+ 真窗口冒烟（Linux/Windows WebDriver、macOS CoreGraphics）。`E2E_REQUIRED=1` 强制 | 模拟（视觉）/ 真（窗口） |
+| L5 | `e2e/` | 视觉回归（全路由 × dark/light 截图基线）+ 真窗口冒烟（Linux/Windows WebDriver、macOS 系统窗口与辅助功能）。`E2E_REQUIRED=1` 强制 | 模拟（视觉）/ 真（窗口） |
 | L6 | `live/` | **真免费模型**演练：真实 provider + 真实 SSE + 真实限流。默认跳过，`ZHUYE_LIVE=1` 开启 | **真**（模型也是真的） |
 
-### L5 视觉回归与真窗口冒烟
+### L5 桌面窗口场景
 
 ```bash
-bash tests/run_all.sh e2e
-E2E_REQUIRED=1 bash tests/run_all.sh e2e     # 依赖缺失判失败（CI release 用）
-VISUAL_UPDATE=1 bash tests/run_all.sh e2e    # 当前平台视觉基线重生成（人工审查 diff 后入库）
-E2E_SKIP_WINDOW=1 bash tests/run_all.sh e2e  # 强制跳过窗口冒烟
+# 发布门禁，依赖缺失、断言失败和跳过均返回非零
+E2E_REQUIRED=1 GATE_STRICT=1 bash tests/run_all.sh e2e
+
+# 来宾中可复用已从当前源码为来宾架构构建的调试二进制
+E2E_APP_BIN="$PWD/target/debug/zhuye-desktop" E2E_REQUIRED=1 GATE_STRICT=1 bash tests/run_all.sh e2e
+
+# 只验证一个操作链，下例观察切走再切回后的流式正文和审批
+E2E_SKIP_VISUAL=1 E2E_SCENARIOS="switch-running switch-approval" bash tests/run_all.sh e2e
 ```
 
-- **视觉回归**（`visual/`）：`vite build --config vite.config.visual.ts`
-  构建浏览器态前端 —— `vite.config.visual.ts` 用 `resolve.alias` 把
-  `@tauri-apps/api/{core,event}` 与 `@/test/setup` 指到 `tests/visual/shims/`
-  （复刻 `setup.tsx` 的 mockInvoke 注册表语义，fakeBackend 在浏览器闭环，
-  生产代码零改动）。Playwright 对「路由矩阵 + 交互面」× dark/light 截图；
-  判定开启时与 `tests/visual/__baselines__/<platform>/` 的解码像素带容差比对（单通道 ±2 吸收字体反锯齿抖动，不同像素占比 ≤0.05% 视为一致；真实回归为十万像素级，仍硬失败），本地缺基线时可生成，严格环境缺基线判失败。确定性由三件套保证：
-  `addInitScript` 冻结 `Date`（fakeBackend 时间戳相对 `Date.now` 播种）、
-  `reducedMotion: 'reduce'` + 注入 CSS 关闭动画/过渡/光标、
-  `document.fonts.ready` 等待字体。
-  **⚠️ 像素判定当前关闭**（`visual.spec.ts` 的 `VISUAL_DIFF_DETECTION =
-  false`）：v3 harness 界面高频改版，逐像素判定的重生成 churn 大于收益。
-  现行行为是**只出图、不判定** —— 截图写 `.test-results/visual-current/`
-  供人工翻看，缺基线/陈旧基线不再点名失败；基线目录已随之清空（2026-11，
-  残留基线内容过时且无消费方，旧图从 git 历史检出）。界面稳定后把开关改回
-  `true`，按「基线与消费它的 CI job 同平台生成」流程重建三平台基线。
-- **真窗口冒烟**（`window.smoke.test.ts` + `macos_window_smoke.sh`，应用在隔离工作区启动）：Linux
-  用 `tauri-driver` + `webkit2gtk-driver`（`xvfb-run` 下），Windows 用
-  `tauri-driver` + `msedgedriver`；macOS 无 WKWebView WebDriver，改用
-  CoreGraphics 验证真实进程的 1280×800 在屏主窗口并截图。Linux 测试使用
-  隔离 HOME 和本机 SSE 模型替身验证用户输入 → 真实 IPC → AgentThread →
-  事件 → 界面回复、工具审批、批准后沙箱写盘、终端、文件编辑、Git、记忆、
-  任务、会话切换、流中中断、Goal 控制器和压缩请求回执。截图留存
-  `.test-results/e2e-window.png` / `.test-results/e2e-window-macos.png`。
-- 窗口测试由 `tests/e2e/window-client.sh` 固定连接本次启动的本机
-  `127.0.0.1:4444`，不会继承外部 `TAURI_DRIVER_URL`。
-- 本地首跑需 `pnpm install`（playwright-core）+ 系统内已有 Playwright
-  chromium（`pnpm exec playwright-core install chromium-headless-shell`
-  或已装 chromium）。
+`E2E_APP_BIN` 使用来宾内的 Bash 绝对路径。Windows Git Bash 可传 `/c/.../zhuye-desktop.exe`。省略它时，场景启动前照常执行 `cargo build -p zhuye-desktop`。
+
+UTM/Tart 来宾内可直接使用 [`tests/guest/`](guest/) 的入口脚本：
+
+```bash
+# Linux 来宾(Ubuntu):先装依赖,再跑全部离线场景
+bash tests/guest/install-deps-linux.sh
+bash tests/guest/run-e2e-linux.sh
+
+# Windows ARM64 来宾(Git Bash)与 Tart macOS 来宾同理
+bash tests/guest/run-e2e-windows.sh
+bash tests/guest/run-e2e-macos.sh
+```
+
+入口先运行视觉测试，再按 `e2e/scenario-names.txt` 逐项启动真实桌面应用。每项使用独立 HOME、工作区、应用数据和回环模型端点。首次构建和场景操作共用 `E2E_SCENARIO_TIMEOUT` 时限（秒，默认 900）。`E2E_KEEP=1` 保留 HOME 和工作区，路径写入场景日志。
+
+| 环境 | 窗口驱动及前置条件 |
+|---|---|
+| Linux | `tauri-driver`、`WebKitWebDriver`、`xvfb-run` 和 `setsid` |
+| Windows | Git Bash、`tauri-driver`、与 WebView2 匹配的 `msedgedriver`。CI 使用 windows-2022 |
+| macOS | 已登录图形桌面、Swift 编译器和系统辅助功能。在「系统设置 → 隐私与安全性 → 辅助功能」授权发起测试的应用（如终端或启动脚本的桌面应用）。固定驱动路径为 `.test-results/macos-ax-driver`。截图所需的屏幕录制权限由系统管理 |
+
+三平台均需前端环境。默认构建路径还需 Rust 工具链。安装前端依赖后运行 `pnpm exec playwright-core install chromium` 准备视觉层；WebDriver 场景使用本机 4444 端口，调试窗口从本机 5173 端口加载前端。视觉层使用 Playwright 和 `fakeBackend` 生成双主题截图，当前像素比对关闭。
+
+逐项结果写入 `.test-results/release-review.md`，场景目录 `.test-results/e2e-scenarios/<场景>/` 保存运行日志、驱动结果和可取得的窗口截图。macOS 同时保存辅助功能树。未选中、缺依赖和缺辅助功能权限的场景均有记录。具体断言与实机覆盖见 [覆盖矩阵](COVERAGE.md#桌面窗口场景矩阵)。
+
+#### 在 Linux Docker 后台运行
+
+将当前检出的源码、子模块及 Linux 依赖放在容器的 `/workspace`，预先安装上表的驱动、Cargo 依赖与 Playwright Chromium。下例中的 `zhuye-linux` 为已准备好工具链的容器名。窗口使用容器内的 Xvfb，无需映射宿主显示器。依赖就绪后可在断网的容器中运行全部离线场景。
+
+```bash
+docker exec -w /workspace -e E2E_REQUIRED=1 -e GATE_STRICT=1 \
+  -e RESULT_DIR=/workspace/.test-results/linux-l5 \
+  zhuye-linux bash -lc 'bash tests/run_all.sh e2e' &
+gate_pid=$!
+wait "$gate_pid"   # 取得门禁退出码
+docker cp zhuye-linux:/workspace/.test-results/linux-l5 .test-results/
+```
+
+### 本地实模型窗口演练
+
+```bash
+ZHUYE_LIVE=1 E2E_LIVE_CONFIG=/绝对路径/cli_e2e.toml \
+  E2E_LIVE_SCENARIOS="live-chat live-session" E2E_SCENARIO_TIMEOUT=900 \
+  bash tests/live/window_e2e.sh
+```
+
+默认关闭，无需凭据。显式启用后，可使用桌面引擎配置或上游 `tests/live/cli_e2e.toml` 的 `[endpoint]` 配置（Python 3.11+）。演练从桌面配置提取模型组、凭据选择、路由和上下文等模型设置，隔离配置中关闭 hooks。入口复用离线场景的启动、窗口驱动及结果汇总。`live-chat` 验证完成的助手回复，`live-session` 再创建第二个会话并恢复第一个会话。两者均可单选，默认只跑 `live-chat`。结果写入 `.test-results/live-window.cases` 和 `.test-results/live-window/<场景>/`。设置 `E2E_KEEP=1` 后保留的临时 HOME 中包含模型配置。
 
 ### L6 实模型演练层（真免费模型）
 
@@ -351,20 +375,23 @@ tests/
 │   ├── lib.sh                              # 共享断言（codesign 授权嵌入检查）
 │   └── codesign-entitlements.test.sh       # 上一行的自测（PATH 垫片伪造 codesign 四形态）
 #
-# 自测执行入口:static/ 的三个 *.test.sh 由 L1「门禁自测脚本」用例统一
+# 自测执行入口:static/ 的 *.test.sh 由 L1「门禁自测脚本」用例统一
 # 执行;codesign 自测由 L4 自身编排（static 扫不到 artifact/ 目录）。
 # 递归护栏:自测内部再跑 run.sh 时置 RUN_SELFTESTS=0,子进程跳过自测
 # 用例 —— 否则 run.sh → 自测 → run.sh 无限递归。
 ├── e2e/                                    # L5 视觉回归 + 真窗口冒烟
 │   ├── run.sh
-│   ├── window.smoke.test.ts                # tauri-driver 真窗口冒烟（Linux/Windows）
-│   └── macos_window_smoke.sh               # macOS CoreGraphics 原生窗口探针
-├── live/                                   # L6 实模型演练层（真免费模型）
-│   └── run.sh                              # ZHUYE_LIVE=1 才真跑（默认跳过）
+│   ├── scenario-names.txt / scenario-runner.sh # 独立场景注册和编排
+│   ├── window.scenario.test.ts             # Linux/Windows WebDriver 场景
+│   └── macos_window_smoke.sh               # macOS 原生窗口与辅助功能驱动
+├── live/                                   # 实模型演练，默认跳过
+│   ├── run.sh                              # L6 真实 IPC 演练
+│   └── window_e2e.sh                       # 本地真实窗口演练
 ├── visual/                                 # 视觉回归（L5 的视觉半边）
 │   ├── run.sh 所用的 spec：visual.spec.ts / vitest.config.ts
 │   ├── main.tsx / index.html               # 浏览器态入口（生产 main.tsx + visual globals）
-│   └── shims/                              # alias shim：@tauri-apps/api + @/test/setup 浏览器替身（基线目录已清空，恢复判定时重建）
+│   ├── shims/                              # alias shim：@tauri-apps/api + @/test/setup 浏览器替身
+│   └── __baselines__/                      # 截图基线（38 路由 × dark/light，人工审查入库）
 ├── helpers/                                # ↓ vitest 侧（应用级套件）
 │   ├── fakeBackend.ts                      # 全命令模拟后端 + ScriptedAgent 事件编排
 │   ├── appHarness.tsx                      # 真实应用挂载（renderApp / renderView）
@@ -500,7 +527,7 @@ python3 tests/runner.py run --suite release --artifact <安装包路径>
 
 - 结果语义:`pass / fail / skip / infra_error / timeout / pending(未覆盖)`;
   统一 runner 会为 E2E 注入 `E2E_REQUIRED=1`,依赖缺失判失败;
-  Linux/Windows 走 WebDriver,macOS 走 CoreGraphics 原生窗口探针。后端
+  Linux/Windows 走 WebDriver,macOS 使用系统窗口与辅助功能驱动。后端
   Rust 测试已跨三平台执行,两者不可互相替代。签名、安装升级与产物启动
   由 L4 强制审查;真机输入法专项保持显式登记,不假绿。
 - 报告:`.test-runner/report.json` + `junit.xml` + 人类摘要;记录 HEAD、
