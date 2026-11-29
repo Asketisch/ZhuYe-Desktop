@@ -8,6 +8,7 @@
  * 注意：DockTreeNode / FilesDockPreview / FilesDockFilter 在逻辑层
  * （useFilesDockController）持有真实形状，此处为同构镜像声明。
  */
+import type { ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Folder, FileText, RefreshCw } from 'lucide-react';
 
 /** 过滤器档位（与逻辑层 FilesDockFilter 同构）。 */
@@ -25,7 +26,9 @@ export interface DockTreeNode {
   children: DockTreeNode[];
 }
 
-/** 预览模型（与逻辑层 FilesDockPreview 同构）：文案均已翻译。 */
+/** 预览模型（与逻辑层 FilesDockPreview 同构）：文案均已翻译。
+ *  ready 的正文渲染由 features 层经 `previewSlot` 注入（CodeMirror 6 只读
+ *  查看器），本层不感知渲染器。 */
 export type FilesDockPreview =
   | { kind: 'empty'; hint: string }
   | { kind: 'loading'; path: string; badge: string; label: string }
@@ -35,10 +38,7 @@ export type FilesDockPreview =
       kind: 'ready';
       path: string;
       badge: string;
-      /** Prism 语言 id（未注册语法为 null）。 */
-      lang: string | null;
-      /** 转义或 Prism 高亮后的正文 HTML。 */
-      codeHtml: string;
+      /** 截断提示（null = 完整正文）。 */
       notice: string | null;
     };
 
@@ -62,6 +62,9 @@ export interface FilesDockViewProps {
   activeFilter: FilesDockFilter;
   selectedPath: string | null;
   preview: FilesDockPreview;
+  /** 预览正文渲染节点（features 层的 CodeMirror 只读查看器）；
+   *  仅 preview.kind === 'ready' 时非 null。 */
+  previewSlot: ReactNode;
   onToggleTree: () => void;
   onRefresh: () => void;
   onFilterChange: (id: FilesDockFilter) => void;
@@ -160,11 +163,7 @@ export function FilesDockView(props: FilesDockViewProps) {
                 {props.preview.notice && (
                   <div className="fdock-sub" style={{ padding: '8px 10px' }}>{props.preview.notice}</div>
                 )}
-                <pre
-                  className="fp-code"
-                  data-testid="files-dock-code"
-                  dangerouslySetInnerHTML={{ __html: props.preview.codeHtml }}
-                />
+                {props.previewSlot}
               </>
             )}
           </>

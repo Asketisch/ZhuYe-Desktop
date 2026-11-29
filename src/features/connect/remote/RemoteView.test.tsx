@@ -114,15 +114,19 @@ describe('RemoteView', () => {
     resetMockInvoke();
   });
 
-  it('renders the page title and the five cards', async () => {
+  it('renders the page title and the four themed cards', async () => {
     render(wrap(<RemoteView />));
     expect(screen.getByText('Remote')).toBeDefined();
     await waitFor(() => {
+      // v2.1 重排:六卡归组为四卡 —— iOS 接入 / 网络接入 / SSH 远程开发 /
+      // 状态与诊断(状态服务器 + 传输状态 + daemon 提示合并到诊断卡)。
       expect(screen.getByTestId('remote-config-card')).toBeDefined();
       expect(screen.getByTestId('remote-tailscale-card')).toBeDefined();
-      expect(screen.getByTestId('remote-status-server-card')).toBeDefined();
-      expect(screen.getByTestId('remote-daemon-card')).toBeDefined();
+      expect(screen.getByTestId('remote-ssh-card')).toBeDefined();
       expect(screen.getByTestId('remote-status-card')).toBeDefined();
+      // 归组后不再有独立的服务器 / daemon 卡。
+      expect(screen.queryByTestId('remote-status-server-card')).toBeNull();
+      expect(screen.queryByTestId('remote-daemon-card')).toBeNull();
     });
   });
 
@@ -175,10 +179,11 @@ describe('RemoteView', () => {
 
   // ── v1.11 基建#12:远程网页访问状态服务器 ──────────────────────────
 
-  it('status server card shows the off badge; Start forwards the port', async () => {
+  it('status server section shows the off badge; Start forwards the port', async () => {
     render(wrap(<RemoteView />));
     await waitFor(() => {
-      expect(screen.getByTestId('remote-status-server-card')).toBeDefined();
+      // v2.1:状态服务器并入「状态与诊断」卡。
+      expect(screen.getByTestId('remote-status-card')).toBeDefined();
     });
     // 未启动 → off 徽标;Start 可点,Stop 禁用。
     expect(screen.getByText('off')).toBeDefined();

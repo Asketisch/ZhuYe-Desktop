@@ -153,3 +153,34 @@ describe('shellUi · dock 标签页', () => {
     expect(useShellUi.getState().dockOpen).toBe(false);
   });
 });
+
+describe('shellUi · 窗口缩窄自动折叠', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('setAutoCollapse 只改标记，不动开合状态', async () => {
+    const useShellUi = await freshStore();
+    useShellUi.getState().setDockOpen(true);
+    useShellUi.getState().setAutoCollapse({ dock: true });
+    const s = useShellUi.getState();
+    expect(s.autoDockCollapsed).toBe(true);
+    expect(s.autoRailCollapsed).toBe(false);
+    // 标记不影响 dock 开合与持久化口径（折叠动作由 useResponsiveShell 编排）。
+    expect(s.dockOpen).toBe(true);
+    // 未提及的字段保持原值。
+    useShellUi.getState().setAutoCollapse({ rail: true });
+    expect(useShellUi.getState().autoDockCollapsed).toBe(true);
+    expect(useShellUi.getState().autoRailCollapsed).toBe(true);
+    useShellUi.getState().setAutoCollapse({ dock: false });
+    expect(useShellUi.getState().autoDockCollapsed).toBe(false);
+    expect(useShellUi.getState().autoRailCollapsed).toBe(true);
+  });
+
+  it('标记非持久（不进 localStorage）', async () => {
+    const useShellUi = await freshStore();
+    useShellUi.getState().setAutoCollapse({ dock: true, rail: true });
+    const raw = localStorage.getItem(STORAGE_KEY);
+    expect(raw === null || !raw.includes('autoDockCollapsed')).toBe(true);
+  });
+});

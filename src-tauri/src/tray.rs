@@ -24,6 +24,8 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 
+use crate::menu::MenuLocale;
+
 /// 托盘 ID —— 单一托盘实例。
 pub const TRAY_ID: &str = "zhuye-tray";
 
@@ -37,8 +39,8 @@ pub const TRAY_QUIT: &str = "tray_quit";
 ///
 /// 仅 macOS 平台编译；其他平台此函数为 stub。
 #[cfg(target_os = "macos")]
-pub fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    let menu = build_tray_menu(app)?;
+pub fn build_tray<R: Runtime>(app: &AppHandle<R>, locale: MenuLocale) -> tauri::Result<()> {
+    let menu = build_tray_menu(app, locale)?;
     TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
         .tooltip("烛夜 ZhuYe")
@@ -53,19 +55,70 @@ pub fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 
 /// 非 macOS 平台 —— tray 模块整体为 no-op。`lib.rs` 仍调用此函数,不报错。
 #[cfg(not(target_os = "macos"))]
-pub fn build_tray<R: Runtime>(_app: &AppHandle<R>) -> tauri::Result<()> {
+pub fn build_tray<R: Runtime>(_app: &AppHandle<R>, _locale: MenuLocale) -> tauri::Result<()> {
     tracing::debug!("[zhuye-gui] tray: skipped (non-macOS platform)");
     Ok(())
 }
 
+/// 重建托盘菜单(语言切换时调用;非 macOS 为 no-op)。
+#[cfg(target_os = "macos")]
+pub fn rebuild_tray_menu<R: Runtime>(app: &AppHandle<R>, locale: MenuLocale) -> tauri::Result<()> {
+    let menu = build_tray_menu(app, locale)?;
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        tray.set_menu(Some(menu))?;
+    }
+    Ok(())
+}
+
+/// 非 macOS 平台 —— 无托盘,重建为 no-op。
+#[cfg(not(target_os = "macos"))]
+pub fn rebuild_tray_menu<R: Runtime>(
+    _app: &AppHandle<R>,
+    _locale: MenuLocale,
+) -> tauri::Result<()> {
+    Ok(())
+}
+
 /// 构建托盘菜单 (Show / New Agent / Hide / --- / Quit)。
-fn build_tray_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    let show = MenuItemBuilder::with_id(TRAY_SHOW, "Show Window").build(app)?;
-    let new_agent = MenuItemBuilder::with_id(TRAY_NEW_AGENT, "New Agent").build(app)?;
-    let hide = MenuItemBuilder::with_id(TRAY_HIDE, "Hide Window").build(app)?;
+fn build_tray_menu<R: Runtime>(app: &AppHandle<R>, locale: MenuLocale) -> tauri::Result<Menu<R>> {
+    let show =
+        MenuItemBuilder::with_id(TRAY_SHOW, tray_label(locale, TrayLabel::Show)).build(app)?;
+    let new_agent =
+        MenuItemBuilder::with_id(TRAY_NEW_AGENT, tray_label(locale, TrayLabel::NewAgent))
+            .build(app)?;
+    let hide =
+        MenuItemBuilder::with_id(TRAY_HIDE, tray_label(locale, TrayLabel::Hide)).build(app)?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItemBuilder::with_id(TRAY_QUIT, "Quit ZhuYe").build(app)?;
+    let quit =
+        MenuItemBuilder::with_id(TRAY_QUIT, tray_label(locale, TrayLabel::Quit)).build(app)?;
     Menu::with_items(app, &[&show, &new_agent, &hide, &separator, &quit])
+}
+
+/// 托盘菜单项(用于按语言取文案)。
+#[derive(Debug, Clone, Copy)]
+pub enum TrayLabel {
+    /// 显示窗口。
+    Show,
+    /// 新建智能体。
+    NewAgent,
+    /// 隐藏窗口。
+    Hide,
+    /// 退出应用。
+    Quit,
+}
+
+/// 托盘菜单文案(随界面语言)。
+fn tray_label(locale: MenuLocale, label: TrayLabel) -> &'static str {
+    match (locale, label) {
+        (MenuLocale::En, TrayLabel::Show) => "Show Window",
+        (MenuLocale::En, TrayLabel::NewAgent) => "New Agent",
+        (MenuLocale::En, TrayLabel::Hide) => "Hide Window",
+        (MenuLocale::En, TrayLabel::Quit) => "Quit ZhuYe",
+        (MenuLocale::ZhCn, TrayLabel::Show) => "显示窗口",
+        (MenuLocale::ZhCn, TrayLabel::NewAgent) => "新建智能体",
+        (MenuLocale::ZhCn, TrayLabel::Hide) => "隐藏窗口",
+        (MenuLocale::ZhCn, TrayLabel::Quit) => "退出烛夜",
+    }
 }
 
 /// 加载托盘图标 (32×32 彩色 RGBA PNG,非 template)。`include_bytes!` 在编译期嵌入。

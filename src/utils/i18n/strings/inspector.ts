@@ -3,6 +3,11 @@
  *
  * 由 strings/index.ts merge 进 STRINGS dict；不要直接 import 此模块 ——
  * 走 `@/utils/i18n` 的统一入口。
+ *
+ * v2.1 检查器去重：与文件 / 审查 / 用量 / 子代理标签重复的内容
+ * （Token 用量节、会话指标、按模型统计、子代理状态 feed、文件/改动
+ * 子页签）连同其文案键一并移除；`inspector.tokenInput/Output/Cached/
+ * CacheWrite/Total` 保留（状态栏仍在用），`usage.*` 命名空间承载用量面板。
  */
 import type { StringEntry } from '../types';
 
@@ -17,58 +22,26 @@ const inspector: Record<string, StringEntry> = {
   'inspector.mcpEmpty':          { en: 'No MCP servers configured.',  'zh-CN': '未配置 MCP 服务。' },
   'inspector.lspServers':        { en: 'LSP servers',                 'zh-CN': 'LSP 服务' },
   'inspector.lspEmpty':          { en: 'No LSP servers configured.',  'zh-CN': '未配置 LSP 服务。' },
-
-  // ===== 子代理可观测（v1.4 C1:progress 推送 + 状态查询）=====
-  'inspector.subagents':             { en: 'Subagents',                'zh-CN': '子代理' },
-  'inspector.subagents.refresh':     { en: 'Refresh subagent status',  'zh-CN': '刷新子代理状态' },
-  'inspector.subagents.cancel':      { en: 'Cancel running subagent',   'zh-CN': '取消运行中的子代理' },
-  'inspector.subagents.none':        { en: 'No matching subagents.',   'zh-CN': '没有匹配的子代理。' },
-  'inspector.subagents.kindMessage': { en: 'message',                  'zh-CN': '消息' },
-  'inspector.subagents.kindToolBegin': { en: 'tool start',             'zh-CN': '工具开始' },
-  'inspector.subagents.kindToolEnd': { en: 'tool end',                 'zh-CN': '工具结束' },
   'inspector.lastError':         { en: 'Last error',                  'zh-CN': '最近错误' },
   'inspector.dismiss':           { en: 'Dismiss',                     'zh-CN': '忽略' },
 
   // ===== agent 的 todo 清单(来自 `TodoWrite` 工具输出元数据)=====
   'inspector.todoList':          { en: 'Todo list',                   'zh-CN': 'Todo 清单' },
 
-  // ===== Token usage（最近一次 token_count 事件的快照）=====
-  'inspector.tokenUsage':        { en: 'Token usage',                 'zh-CN': 'Token 用量' },
-  'inspector.tokenEmpty':        { en: 'No token data yet.',          'zh-CN': '暂无 token 数据。' },
+  // ===== token 快照字段（状态栏悬浮摘要用；面板侧归 usage.* 命名空间）=====
   'inspector.tokenInput':        { en: 'Input',                       'zh-CN': '输入' },
   'inspector.tokenOutput':       { en: 'Output',                      'zh-CN': '输出' },
   'inspector.tokenCached':       { en: 'Cached',                      'zh-CN': '缓存命中' },
-  'inspector.tokenCachedHint':   { en: 'cache_read — subset of input','zh-CN': 'cache_read —— 输入的子集' },
   'inspector.tokenCacheWrite':   { en: 'Cache write',                 'zh-CN': '缓存写入' },
-  'inspector.tokenCacheWriteHint': { en: 'cache_creation — subset of input, not added to total', 'zh-CN': 'cache_creation —— 输入的子集,不计入 total' },
   'inspector.tokenTotal':        { en: 'Total',                       'zh-CN': '合计' },
-  'inspector.tokenProvider':     { en: 'Provider',                    'zh-CN': '提供商' },
-  'inspector.tokenCredential':   { en: 'Credential',                  'zh-CN': '凭据' },
-  'inspector.tokenModel':        { en: 'Model',                       'zh-CN': '模型' },
-  'inspector.byModel':           { en: 'By model (session total)',    'zh-CN': '按模型（会话累计）' },
-  'inspector.callsUnit':         { en: 'calls',                      'zh-CN': '次调用' },
   'inspector.compactionsDetail': { en: 'Per-compaction detail',      'zh-CN': '逐次压缩明细' },
-  // 运行时状态(已完成的子代理调用)
-  'inspector.subagentCalls':      { en: 'Completed subagent calls',    'zh-CN': '已完成的子代理调用' },
-  'inspector.contextWindow':     { en: 'Context window: {tokens} tokens', 'zh-CN': '上下文窗口: {tokens} tokens' },
 
-  // ===== v1.x P2：概览 / 文件 / 改动 三 tab =====
+  // ===== v2.1：概览 / git 两 tab（文件/改动子页签随去重移除）=====
   'inspector.tab.overview':      { en: 'Overview',                    'zh-CN': '概览' },
-  'inspector.tab.files':         { en: 'Files',                       'zh-CN': '文件' },
-  'inspector.tab.changes':       { en: 'Changes',                     'zh-CN': '改动' },
   'inspector.contextGauge':      { en: 'Context window',              'zh-CN': '上下文窗口' },
   'inspector.contextEmpty':      { en: 'No context usage reported yet.', 'zh-CN': '尚未上报上下文用量。' },
   'inspector.compactions':       { en: 'Context compactions',         'zh-CN': '上下文压缩' },
   'inspector.compactionsSaved':  { en: 'Tokens saved by pruning',     'zh-CN': '压缩节省 tokens' },
-  'inspector.sessionMetrics':    { en: 'Session metrics',             'zh-CN': '会话指标' },
-  'inspector.metricTurns':       { en: 'Turns',                       'zh-CN': '轮数' },
-  'inspector.metricTotalTokens': { en: 'Total tokens',                'zh-CN': '累计 tokens' },
-  // 构成条四段互斥:未缓存提示词 = input − 缓存命中 − 缓存写入。
-  'inspector.comp.fresh':       { en: 'Prompt (uncached)',          'zh-CN': '未缓存提示词' },
-  'inspector.comp.cached':       { en: 'Cache hit',                   'zh-CN': '缓存命中' },
-  'inspector.comp.cacheWrite':   { en: 'Cache write',                 'zh-CN': '缓存写入' },
-  'inspector.comp.output':       { en: 'Output',                      'zh-CN': '回复' },
-  'inspector.filesEmpty':        { en: 'No workspace open (or empty).', 'zh-CN': '未打开工作区（或目录为空）。' },
 };
 
 export default inspector;

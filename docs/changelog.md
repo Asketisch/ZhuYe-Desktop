@@ -4,6 +4,28 @@
 
 ## 未发布
 
+- **六项交互反馈修复 —— 智能折叠 / 文件预览高亮与分栏 / 检查器去重 / 菜单本地化 / 远程设置分区 / 个性化注入验证**：
+  ① **窗口缩窄智能折叠**：新增 `logic/harness/shell/useResponsiveShell`（ShellBinding 挂载）—— resize 时实测
+  `.main` 宽度，主区不足 520px 先收右 dock、仍不足再把左侧栏收进 rail（+48px 滞回恢复，逆序展开）；只恢复
+  **被自动收起**的面板（`stores/shellUi` 新增 `autoDockCollapsed` / `autoRailCollapsed` 标记，用户手动开合即停手）；
+  完整视图（`dock-full`）跳过。② **文件预览高亮与布局**：右 dock「文件」标签正文改走新组件
+  `features/workbench/files/CodeViewer.tsx`（CodeMirror 6 只读查看器，`@codemirror/language-data` 按扩展名懒加载
+  约 140 种语言 + 行号，取代 Prism 静态注册约 40 种且超 10 万字符退回纯文本的旧路径）；`.fdock` 由纵向 flex 改
+  grid 左右分栏（目录树在左、正文在右），`.app.dock-files` 默认宽度 340px → `minmax(560px, 1.2fr)`，完整视图下
+  内容占满窗口右侧。③ **检查器彻底去重**：检查器只留独有信息（上下文仪表 + 压缩统计 / 待处理交互 / MCP·LSP /
+  Todo / 最近错误 / git 分支与提交历史）；「文件」「改动」子页签移除（后者迁为
+  `features/workbench/git/ChangesTab.tsx`，审查标签改引新位置，testid 不变）、Token 用量与会话指标移除（归用量
+  标签）、子代理 feed 移除（归子代理标签）；`InspectorTab` 类型收窄为 `'overview' | 'git'`，`Inspector.tsx`
+  620 → 283 行并移出文件大小棘轮名单。④ **原生菜单随界面语言**：`src-tauri/src/menu.rs` 引入
+  `MenuLocale` + `MenuLabels` 标签表（en / zh-CN），托盘文案同步（`tray.rs`）；新增命令
+  `zhuye_set_menu_locale`（落盘桌面偏好 `desktop.json` 的 `menu_locale` + 立即重建菜单与托盘），前端
+  `I18nProvider` 挂载与切换语言时同步调用 —— 启动按落盘值构建，无「先英文后切换」闪烁；Rust 单测锁死两语言
+  文案齐全且中文包非英文复制品。⑤ **远程设备设置分区重排**：六卡平铺归组为四卡（iOS 设备接入 / 网络接入 /
+  SSH 远程开发 / 状态与诊断），SSH 连接参数由一行内联输入改为逐行「标签 + 控件」，补齐此前只在草稿里存在
+  未露面的 `port` / `user` 字段，活跃会话与已保存主机各自成小节。⑥ **个性化注入端到端验证**：新增
+  `src-tauri/tests/ipc_agents_md_inject.rs`（真后端 + 真 AgentThread + 本地 mock 网关）—— 断言设置页
+  「个性化」保存的正文确实进了首个 `/v1/messages` 请求体（`## Project Instructions` 段）、用户级与项目级
+  AGENTS.md 合并顺序（用户级在前）、以及每会话只注一次（第二轮不重复注入）。
 - **GUI 启动 PATH 补全 + write 工具 EPERM 根因修复 + workspace 外写走审批（引擎 ca7cc68）**：三件事出自同一会话实证
   （ZhuYe-Pages 工作区：agent 拿不到 `/usr/local/bin/node`、write 报 `Operation not permitted`、改动卡恒 +1 −1）。
   ① **PATH**：从 Finder/Dock/登录项启动的 GUI 进程 PATH 只有 launchd 最小集，agent bash（`env_clear` 白名单拷贝）/

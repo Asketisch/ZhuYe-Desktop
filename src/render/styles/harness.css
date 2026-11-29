@@ -1426,9 +1426,11 @@ svg.i { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-widt
 .dock-context-menu button[disabled] { opacity: 0.55; cursor: not-allowed; }
 .app.dock-wide .body { grid-template-columns: var(--workspace-sidebar-width) minmax(260px, 1fr) var(--dock-user-width, minmax(520px, 1.6fr)); }
 .app.dock-wide.no-inspector .body { grid-template-columns: var(--workspace-sidebar-width) minmax(260px, 1fr) 0; }
-/* 文件 / 子代理模式：右栏要同时放下树与预览，单独给一档宽度 */
-.app.dock-files .body,
+/* 子代理模式：单列列表，窄档即可。 */
 .app.dock-agents .body { grid-template-columns: var(--workspace-sidebar-width) minmax(0, 1fr) var(--dock-user-width, 340px); }
+/* 文件模式：右栏要同时放下树与预览（左右分栏），默认给宽档；
+   用户拖拽过的 --dock-user-width 仍然优先。 */
+.app.dock-files .body { grid-template-columns: var(--workspace-sidebar-width) minmax(0, 1fr) var(--dock-user-width, minmax(560px, 1.2fr)); }
 .app.dock-files.no-inspector .body,
 .app.dock-agents.no-inspector .body { grid-template-columns: var(--workspace-sidebar-width) minmax(0, 1fr) 0; }
 .app.dock-files.dock-wide .body,
@@ -1492,13 +1494,25 @@ svg.i { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-widt
 .bw-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 20px; text-align: center; color: var(--fg-3); font-size: 12.5px; line-height: 1.8; }
 .bw-dev-tag { font-size: 10px; color: var(--fg-3); font-family: var(--font-mono); flex: none; }
 
-/* 文件面板 */
-.fdock { display: none; flex: 1; min-height: 0; flex-direction: column; }
+/* 文件面板：左目录树 / 右内容预览的左右分栏。
+   完整视图（dock-full）与宽档下同一布局生效 —— 树占左列，正文占右列。 */
+.fdock {
+  display: none;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: clamp(180px, 30%, 300px) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    'bar bar'
+    'tree preview'
+    'filters preview';
+}
 .inspector[data-dock="files"] .ins-tabs,
 .inspector[data-dock="files"] .ins-body,
 .inspector[data-dock="files"] .browser { display: none; }
-.inspector[data-dock="files"] .fdock { display: flex; }
+.inspector[data-dock="files"] .fdock { display: grid; }
 .fdock-bar {
+  grid-area: bar;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -1520,24 +1534,21 @@ svg.i { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-widt
 }
 .fdock-tgl:hover { color: var(--fg-2); background: var(--fill); }
 .fdock-tree.collapsed .fdock-tgl { transform: rotate(-90deg); }
-.fdock-filters { padding: 7px 10px; border-bottom: 1px solid var(--line); flex: none; }
-.fdock-filters .seg { width: 100%; }
-.fdock-filters .seg button { flex: 1; }
-/* 目录树占上半区，可折叠；内容预览占下半区 */
+/* 目录树占左列（可折叠），内容预览占右列；过滤器贴左列底部。 */
 .fdock-tree {
-  flex: none;
-  max-height: 38%;
+  grid-area: tree;
   overflow: auto;
-  border-bottom: 1px solid var(--line);
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
+  border-right: 1px solid var(--line);
 }
 .fdock-tree.collapsed { display: none; }
+.fdock-filters { grid-area: filters; padding: 7px 10px; border-top: 1px solid var(--line); flex: none; }
+.fdock-filters .seg { width: 100%; }
+.fdock-filters .seg button { flex: 1; }
 .fdock .tree { border-right: none; padding: 4px 6px 10px; overflow: visible; }
-.fdock .file-preview { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.fdock .fp-head { padding: 8px 10px; gap: 8px; }
+.fdock .file-preview { grid-area: preview; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.fdock .fp-head { padding: 8px 10px; gap: 8px; flex: none; }
 .fdock .fp-path { font-size: 11px; }
-.fdock .fp-code { margin: 0; padding: 12px 10px; font-size: 11px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; flex: 1; min-height: 0; }
+.fdock .fp-code { margin: 0; padding: 12px 10px; font-size: 12px; line-height: 1.75; white-space: pre; overflow: auto; flex: 1; min-height: 0; }
 
 /* 子代理记录 */
 .sagents { display: none; flex: 1; min-height: 0; flex-direction: column; }

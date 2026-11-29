@@ -74,6 +74,22 @@ const remote: Record<string, StringEntry> = {
   'remote.ssh.hostPlaceholder':  { en: 'host or user@host (Tailscale name works)', 'zh-CN': '主机或 user@host(可用 Tailscale 名)' },
   'remote.ssh.cwdPlaceholder':   { en: 'remote workspace path (/home/me/proj)', 'zh-CN': '远端工作目录(/home/me/proj)' },
   'remote.ssh.prereq':       { en: 'Connect spawns `zhuye serve --cwd <path>` over SSH; submissions, events, approvals and rollouts all live on the remote. File panels intentionally degrade for remote workspaces.', 'zh-CN': '连接即经 SSH 拉起 `zhuye serve --cwd <路径>`;提交 / 事件 / 审批 / rollout 全部在远端闭环。文件面板对远程工作区有意降级(暂不支持)。' },
+
+  // ===== v2.1 分区重排：SSH 表单改行卡 + 分组小标题 =====
+  'remote.ssh.formTitle':    { en: 'Connection parameters',                 'zh-CN': '连接参数' },
+  'remote.ssh.hostsTitle':   { en: 'Saved hosts',                          'zh-CN': '已保存主机' },
+  'remote.ssh.sessionsTitle':{ en: 'Active sessions',                      'zh-CN': '活跃会话' },
+  'remote.ssh.fieldName':    { en: 'Host name',                            'zh-CN': '主机名称' },
+  'remote.ssh.fieldHost':    { en: 'Host address',                         'zh-CN': '主机地址' },
+  'remote.ssh.fieldPort':    { en: 'Port',                                 'zh-CN': '端口' },
+  'remote.ssh.fieldUser':    { en: 'User',                                 'zh-CN': '用户' },
+  'remote.ssh.fieldCwd':     { en: 'Remote workspace',                     'zh-CN': '远端工作目录' },
+  'remote.ssh.portPlaceholder': { en: '22',                                'zh-CN': '22' },
+  'remote.ssh.userPlaceholder': { en: 'ssh user (optional)',               'zh-CN': 'ssh 用户(可选)' },
+  'remote.group.ios':        { en: 'iOS device connection',                'zh-CN': 'iOS 设备接入' },
+  'remote.group.network':    { en: 'Network access',                       'zh-CN': '网络接入' },
+  'remote.group.ssh':        { en: 'SSH remote development',               'zh-CN': 'SSH 远程开发' },
+  'remote.group.diagnostics':{ en: 'Status and diagnostics',               'zh-CN': '状态与诊断' },
 } as const;
 
 export default remote;

@@ -204,7 +204,7 @@ describe('StatusBar — OS 沙箱徽标', () => {
 
   it('点击上下文环打开检查器概览(hover 明细含输入/输出/缓存)', async () => {
     const { useShellUi } = await import('@/stores/shellUi');
-    useShellUi.setState({ dockTabs: [], dockActiveId: null, inspectorTab: 'changes' });
+    useShellUi.setState({ dockTabs: [], dockActiveId: null, inspectorTab: 'overview' });
     useAgentStore.setState({
       tokens: { input: 1200, output: 300, cached: 200, cacheWrite: 500, total: 1500, cost: null, sessionCost: 0 },
       contextWindowSize: 10_000,

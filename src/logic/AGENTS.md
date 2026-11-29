@@ -27,6 +27,7 @@
 - **状态变更只走 `stores/agent` reducer**：本层读状态、发 Op，不直接 `set`  agent store（显式 UI 动作除外）。
 - **IPC 只经 `@/utils/commands`**：本层不自拼 invoke；命令包装按域族分目录（见 [../utils/AGENTS.md](../utils/AGENTS.md)）。
 - 新 Binding 三点一线：`contracts/<域>.ts` 定义 props → 本层 `XBinding.tsx` 实现 → `render/<族>/<域>/XView.tsx` 消费；改 props 形状三处同批。
+- **壳层编排 hook 落 `logic/harness/shell/`**（v2.1 起）：`useHarnessShortcuts`（快捷键）、`usePlanSurfacing`（计划浮出策略）、**`useResponsiveShell`（窗口缩窄自动折叠右 dock / 左侧栏）**。`useResponsiveShell` 的评测逻辑（`evaluateResponsive`）与 DOM 测量（`measureShell`）分离 —— 测试注入宽度快照即可，不必造布局；折叠/恢复经 `stores/shellUi` 的 `autoCollapse*` / `autoRestore*`，用户手动开合会清标记（只有自动收起的才被自动恢复）。
 
 ## 禁止事项
 

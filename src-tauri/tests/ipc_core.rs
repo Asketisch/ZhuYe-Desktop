@@ -74,6 +74,36 @@ fn config_info_points_at_a_real_file() {
     );
 }
 
+/// 原生菜单 / 托盘语言：合法值落盘到桌面偏好，非法值报错。
+///
+/// 菜单重建依赖 app handle（mock runtime 未 `set_app_handle`）—— 这里
+/// 断言的是**落盘 + 校验**这一半；菜单文案表由 `menu.rs` 单测覆盖。
+#[test]
+fn menu_locale_persists_and_rejects_unknown_values() {
+    let _guard = common::state_lock();
+    invoke_ok("zhuye_set_menu_locale", json!({ "locale": "zh-CN" }));
+    let prefs = common::isolated_home().join(".zhuye/desktop.json");
+    let raw = std::fs::read_to_string(&prefs).expect("desktop.json 必须落盘");
+    let parsed: serde_json::Value = serde_json::from_str(&raw).expect("desktop.json 必须是合法 JSON");
+    assert_eq!(parsed["menu_locale"], "zh-CN", "偏好未写入: {raw}");
+
+    // `zh` 是 `zh-CN` 的接受别名，落盘归一为规范值。
+    invoke_ok("zhuye_set_menu_locale", json!({ "locale": "zh" }));
+    let raw = std::fs::read_to_string(&prefs).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(parsed["menu_locale"], "zh-CN", "别名未归一: {raw}");
+
+    // 未知语言 → 结构化错误，不落盘。
+    let err = invoke_err("zhuye_set_menu_locale", json!({ "locale": "fr-FR" }));
+    assert!(
+        err.to_string().contains("unsupported menu locale"),
+        "未知语言应报结构化错误: {err}"
+    );
+
+    // 还原英文，避免影响同文件其它用例。
+    invoke_ok("zhuye_set_menu_locale", json!({ "locale": "en" }));
+}
+
 #[test]
 fn config_info_reports_health_issues_from_current_config() {
     let _guard = common::state_lock();

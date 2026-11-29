@@ -42,7 +42,9 @@
    5. 带测试——`tests/views.untested-slices.test.tsx` 为零就地测试视图（about/apps/debug/dictation/home/mobile/models/prompts/skills）提供行为级兜底，新切片不要进这份清单。
 3. **同名 Composer 分叉澄清**：`features/input/composer/Composer.tsx` 是编辑器运行时规范实现；`features/conversation/messages/Composer.tsx` 是一行薄 re-export（`export { Composer } from '@/features/input/composer/Composer'`）。二者同名不同物，改编辑器行为只动前者。
 4. **既有切片 README**：sessions / design-system / threads 三 slices 自带 README，进这些切片先读（链接见文末）；其余切片以本篇与根 AGENTS.md 为准。
-5. **缓存命中率分两个口径（v1.x）**：会话区折叠胶囊 `harness/shell/session/SessionCapsule.tsx` 与 `harness/shell/Inspector.tsx` 显示的是**本回合**口径（`logic/telemetry/usage/cacheHitRate.ts` 的 `useTurnCacheHitRate`，读 store 的 `tokens.turn`），右侧用量面板 `telemetry/usage/UsageDock.tsx` 与 `/usage` 页显示的是**会话级**口径（后端 `zhuye_session_stats`）—— 两个标签各标各的（`statusPanel.cacheHit` / `usage.turnCacheHitRate` vs `usage.cacheHitRate`），不要用一个标签混指两个口径。命中率一律钳到 `[0, 100%]`。检查器的 Token 构成条四段**互斥**（未缓存提示词 = `input − 缓存命中 − 缓存写入`），别把 `input` 与缓存分段直接相加。
+5. **缓存命中率分两个口径（v1.x，v2.1 部分收敛）**：会话区折叠胶囊 `harness/shell/session/SessionCapsule.tsx` 显示的是**本回合**口径（`logic/telemetry/usage/cacheHitRate.ts` 的 `useTurnCacheHitRate`，读 store 的 `tokens.turn`），右侧用量面板 `telemetry/usage/UsageDock.tsx` 与 `/usage` 页显示的是**会话级**口径（后端 `zhuye_session_stats`）—— 两个标签各标各的（`statusPanel.cacheHit` / `usage.turnCacheHitRate` vs `usage.cacheHitRate`），不要用一个标签混指两个口径。命中率一律钳到 `[0, 100%]`。**v2.1 检查器去重后，检查器内的回合级 Token 构成条与缓存命中率一并移除**（与用量面板重复），回合级口径的唯一承载方是会话区折叠胶囊；构成条四段**互斥**口径（未缓存提示词 = `input − 缓存命中 − 缓存写入`）的约定在 `SessionCapsule` 继续有效。
+6. **右 dock 标签职责互斥（v2.1）**：检查器（`harness/shell/Inspector.tsx`）只保留**独有**信息 —— 上下文窗口仪表 + 压缩统计 / 待处理交互 / MCP·LSP 状态 / Todo 清单 / 最近错误 / git 分支与提交历史；文件树归「文件」标签、git diff 归「审查」标签（`features/workbench/git/ChangesTab.tsx`，自 Inspector 迁出）、Token 与会话指标归「用量」标签、子代理状态归「子代理」标签。新增检查器内容前先确认其他标签没有等价信息 —— 重复即迁移到对应标签，不要在检查器里再放一份。
+7. **文件预览渲染器（v2.1）**：右 dock「文件」标签的正文渲染走 `features/workbench/files/CodeViewer.tsx`（CodeMirror 6 只读查看器：`@codemirror/language-data` 按扩展名懒加载约 140 种语言 + 行号），**不再走** `components/highlight.ts` 的 Prism 同步高亮（Prism 仅保留给聊天代码块）。render 层不 import features 层 —— 查看器经 `FilesDockView` 的 `previewSlot` prop 注入。
 
 ## 深入阅读
 

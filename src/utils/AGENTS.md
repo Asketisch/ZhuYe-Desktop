@@ -42,6 +42,7 @@
   4. `tests/helpers/fakeBackend.ts` 补模拟实现（L2 前端行为层的后端）；
   5. 涉线格式契约时更新 `tests/contracts/`（events / ops / payloads / roundtrips）与 `docs/protocol-bridge.md`。
 - **i18n 文案挂载**：新切片文案进 `i18n/strings/<domain>.ts`，并在 `i18n/strings/index.ts` import + merge 进单一 STRINGS dict；flat key + 编译期 `LocaleString` 类型校验，缺中文 fallback 英文、缺英文返 key，占位符仅支持 `{key}` 简单语法。
+- **界面语言 → 原生菜单（v2.1）**：`i18n/context.tsx` 的 `I18nProvider` 在挂载与切换语言时调 `zhuye_set_menu_locale`（`commands/harness/config.ts`）——后端落盘桌面偏好并**立即重建** macOS 顶栏菜单与托盘菜单（Rust 侧标签表在 `src-tauri/src/menu.rs` 的 `MenuLabels` / `tray.rs` 的 `tray_label`）。新增原生菜单项时**两语言都要补文案**，Rust 单测 `menu::tests::every_custom_menu_item_has_a_label_in_both_locales` 会拦截漏译。
 - **降级语义**：包装层不得假设 `invoke` 必有返回值（浏览器环境为 `undefined`）；测试统一用 setup 的 `mockInvoke`，不在包装里做环境探测。
 
 ## 禁止事项

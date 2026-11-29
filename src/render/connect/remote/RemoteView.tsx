@@ -1,3 +1,14 @@
+/**
+ * RemoteView —— 远程设备设置分区（v2.1 重排版）。
+ *
+ * 原布局六张卡平铺、字段挤在一行,读起来是一坨。重排口径：
+ * - **四张主题卡**：iOS 设备接入 / 网络接入(Tailscale) / SSH 远程开发 /
+ *   状态与诊断(状态服务器 + 传输状态 + daemon 提示)。
+ * - **SSH 卡内分行卡**：连接参数逐行「标签 + 控件」,补齐此前只在草稿里
+ *   存在却没露面的 `port` / `user` 字段;活跃会话与已保存主机各自成小节。
+ *
+ * 视觉沿用设置页套件(`kit.*`);本页私有样式走 `RemoteView.module.css`。
+ */
 import { Loader2, PlugZap, RefreshCw, Save, Terminal, Trash2, Wifi, X } from 'lucide-react';
 import type { RemoteConfigDraft, RemoteViewProps } from '@/contracts/connect/remote';
 import { PageShell } from '@/render/harness/shell/PageShell';
@@ -23,6 +34,21 @@ function SectionHead({ title, hint, children }: { title: string; hint: string; c
   );
 }
 
+/** 卡内小节标题（分组用）。 */
+function SubHead({ title }: { title: string }) {
+  return <h3 className={kit.subHead}>{title}</h3>;
+}
+
+/** 行卡：左标签、右控件（SSH 连接参数用）。 */
+function FieldRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className={s.fieldRow}>
+      <span className={s.fieldLabel}>{label}</span>
+      <span className={s.fieldControl}>{children}</span>
+    </div>
+  );
+}
+
 export function RemoteView({ t, ctrl, copyOk, onCopyPreview }: RemoteViewProps) {
   return (
     <PageShell
@@ -41,9 +67,9 @@ export function RemoteView({ t, ctrl, copyOk, onCopyPreview }: RemoteViewProps) 
         </button>
       }
     >
-      {/* iOS connection setup */}
+      {/* ① iOS 设备接入 */}
       <Section testId="remote-config-card">
-        <SectionHead title={t('remote.iosConnection')} hint={t('remote.iosHint')}>
+        <SectionHead title={t('remote.group.ios')} hint={t('remote.iosHint')}>
           <span className={kit.badge} data-fg={ctrl.config?.isReady || undefined}>
             {ctrl.config?.isReady ? t('remote.ready') : t('remote.notConfigured')}
           </span>
@@ -159,9 +185,9 @@ export function RemoteView({ t, ctrl, copyOk, onCopyPreview }: RemoteViewProps) 
         )}
       </Section>
 
-      {/* Tailscale */}
+      {/* ② 网络接入（Tailscale） */}
       <Section testId="remote-tailscale-card">
-        <SectionHead title={t('remote.tailscale')} hint={t('remote.tailscaleHint')}>
+        <SectionHead title={t('remote.group.network')} hint={t('remote.tailscaleHint')}>
           <span className={kit.badge} data-fg={Boolean(ctrl.tailscale?.running) || undefined}>
             {ctrl.tailscale?.installed ? (ctrl.tailscale.running ? t('remote.running') : t('remote.installed')) : t('remote.notInstalled')}
           </span>
@@ -201,58 +227,65 @@ export function RemoteView({ t, ctrl, copyOk, onCopyPreview }: RemoteViewProps) 
         )}
       </Section>
 
-      {/* SSH 远程开发(state/remote.rs 会话层接缝) */}
+      {/* ③ SSH 远程开发(state/remote.rs 会话层接缝) */}
       <Section testId="remote-ssh-card">
-        <SectionHead title={t('remote.ssh.title')} hint={t('remote.ssh.hint')}>
+        <SectionHead title={t('remote.group.ssh')} hint={t('remote.ssh.hint')}>
           <span className={kit.badge} data-fg={ctrl.sshSessions.length > 0 || undefined} data-testid="remote-ssh-badge">
             {t('remote.ssh.sessionCount', { count: ctrl.sshSessions.length })}
           </span>
         </SectionHead>
 
-        {/* 活跃会话 */}
-        {ctrl.sshSessions.length > 0 && (
-          <ul className={s.sshSessionList} data-testid="remote-ssh-sessions">
-            {ctrl.sshSessions.map((session) => (
-              <li key={session.sid} className={s.sshSessionRow}>
-                <Terminal size={13} strokeWidth={1.5} aria-hidden />
-                <span className={s.sshSessionHost}>{session.host}</span>
-                <span className={s.sshSessionCwd}>{session.cwd}</span>
-                {session.isForeground && (
-                  <span className={kit.badge} data-fg>{t('remote.ssh.foreground')}</span>
-                )}
-                <span className={s.spacer} />
-                <button type="button" className={`${kit.btn} ${kit.destructive}`} onClick={() => void ctrl.sshDisconnect(session.sid)} data-testid={`remote-ssh-disconnect-${session.sid}`}>
-                  <Trash2 size={12} strokeWidth={1.5} aria-hidden />
-                  {t('remote.ssh.disconnect')}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {/* 连接表单 */}
-        <div className={s.sshForm} data-testid="remote-ssh-form">
-          <input
-            className={s.sshInput}
-            placeholder={t('remote.ssh.namePlaceholder')}
-            value={ctrl.sshConnectForm.name}
-            onChange={(e) => ctrl.patchSshConnectForm({ name: e.target.value })}
-            data-testid="remote-ssh-name"
-          />
-          <input
-            className={s.sshInput}
-            placeholder={t('remote.ssh.hostPlaceholder')}
-            value={ctrl.sshConnectForm.host}
-            onChange={(e) => ctrl.patchSshConnectForm({ host: e.target.value })}
-            data-testid="remote-ssh-host"
-          />
-          <input
-            className={s.sshInput}
-            placeholder={t('remote.ssh.cwdPlaceholder')}
-            value={ctrl.sshConnectForm.cwd}
-            onChange={(e) => ctrl.patchSshConnectForm({ cwd: e.target.value })}
-            data-testid="remote-ssh-cwd"
-          />
+        {/* 连接参数：逐行「标签 + 控件」 */}
+        <SubHead title={t('remote.ssh.formTitle')} />
+        <div className={s.sshFields} data-testid="remote-ssh-form">
+          <FieldRow label={t('remote.ssh.fieldName')}>
+            <input
+              className={s.sshInput}
+              placeholder={t('remote.ssh.namePlaceholder')}
+              value={ctrl.sshConnectForm.name}
+              onChange={(e) => ctrl.patchSshConnectForm({ name: e.target.value })}
+              data-testid="remote-ssh-name"
+            />
+          </FieldRow>
+          <FieldRow label={t('remote.ssh.fieldHost')}>
+            <input
+              className={s.sshInput}
+              placeholder={t('remote.ssh.hostPlaceholder')}
+              value={ctrl.sshConnectForm.host}
+              onChange={(e) => ctrl.patchSshConnectForm({ host: e.target.value })}
+              data-testid="remote-ssh-host"
+            />
+          </FieldRow>
+          <FieldRow label={t('remote.ssh.fieldUser')}>
+            <input
+              className={s.sshInput}
+              placeholder={t('remote.ssh.userPlaceholder')}
+              value={ctrl.sshConnectForm.user}
+              onChange={(e) => ctrl.patchSshConnectForm({ user: e.target.value })}
+              data-testid="remote-ssh-user"
+            />
+          </FieldRow>
+          <FieldRow label={t('remote.ssh.fieldPort')}>
+            <input
+              className={s.sshInput}
+              type="number"
+              placeholder={t('remote.ssh.portPlaceholder')}
+              value={ctrl.sshConnectForm.port ?? ''}
+              onChange={(e) =>
+                ctrl.patchSshConnectForm({ port: e.target.value ? Number(e.target.value) : null })
+              }
+              data-testid="remote-ssh-port"
+            />
+          </FieldRow>
+          <FieldRow label={t('remote.ssh.fieldCwd')}>
+            <input
+              className={s.sshInput}
+              placeholder={t('remote.ssh.cwdPlaceholder')}
+              value={ctrl.sshConnectForm.cwd}
+              onChange={(e) => ctrl.patchSshConnectForm({ cwd: e.target.value })}
+              data-testid="remote-ssh-cwd"
+            />
+          </FieldRow>
         </div>
         <div className={kit.toolbar}>
           <button type="button" className={`${kit.btn} ${kit.primary}`} disabled={ctrl.sshBusy || !ctrl.sshConnectForm.name || !ctrl.sshConnectForm.cwd} onClick={() => void ctrl.sshConnect()} data-testid="remote-ssh-connect">
@@ -276,37 +309,65 @@ export function RemoteView({ t, ctrl, copyOk, onCopyPreview }: RemoteViewProps) 
 
         {/* 已保存主机 */}
         {ctrl.sshHosts.length > 0 && (
-          <ul className={s.sshSessionList} data-testid="remote-ssh-hosts">
-            {ctrl.sshHosts.map((host) => (
-              <li key={host.name} className={s.sshSessionRow}>
-                <span className={s.sshSessionHost}>{host.name}</span>
-                <span className={s.sshSessionCwd}>
-                  {host.user ? `${host.user}@` : ''}
-                  {host.host}
-                  {host.port !== 22 ? `:${host.port}` : ''}
-                </span>
-                <span className={s.spacer} />
-                <button type="button" className={`${kit.btn} ${kit.ghost}`} onClick={() => ctrl.patchSshConnectForm({ name: host.name, host: host.host, port: host.port, user: host.user ?? '' })} data-testid={`remote-ssh-fill-${host.name}`}>
-                  {t('remote.ssh.fill')}
-                </button>
-                <button type="button" className={`${kit.btn} ${kit.destructive} ${kit.iconOnly}`} onClick={() => void ctrl.sshRemoveHost(host.name)} aria-label={t('agents.delete')} data-testid={`remote-ssh-remove-${host.name}`}>
-                  <Trash2 strokeWidth={1.5} aria-hidden />
-                </button>
-              </li>
-            ))}
-          </ul>
+          <>
+            <SubHead title={t('remote.ssh.hostsTitle')} />
+            <ul className={s.sshSessionList} data-testid="remote-ssh-hosts">
+              {ctrl.sshHosts.map((host) => (
+                <li key={host.name} className={s.sshSessionRow}>
+                  <span className={s.sshSessionHost}>{host.name}</span>
+                  <span className={s.sshSessionCwd}>
+                    {host.user ? `${host.user}@` : ''}
+                    {host.host}
+                    {host.port !== 22 ? `:${host.port}` : ''}
+                  </span>
+                  <span className={s.spacer} />
+                  <button type="button" className={`${kit.btn} ${kit.ghost}`} onClick={() => ctrl.patchSshConnectForm({ name: host.name, host: host.host, port: host.port, user: host.user ?? '' })} data-testid={`remote-ssh-fill-${host.name}`}>
+                    {t('remote.ssh.fill')}
+                  </button>
+                  <button type="button" className={`${kit.btn} ${kit.destructive} ${kit.iconOnly}`} onClick={() => void ctrl.sshRemoveHost(host.name)} aria-label={t('agents.delete')} data-testid={`remote-ssh-remove-${host.name}`}>
+                    <Trash2 strokeWidth={1.5} aria-hidden />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+
+        {/* 活跃会话 */}
+        {ctrl.sshSessions.length > 0 && (
+          <>
+            <SubHead title={t('remote.ssh.sessionsTitle')} />
+            <ul className={s.sshSessionList} data-testid="remote-ssh-sessions">
+              {ctrl.sshSessions.map((session) => (
+                <li key={session.sid} className={s.sshSessionRow}>
+                  <Terminal size={13} strokeWidth={1.5} aria-hidden />
+                  <span className={s.sshSessionHost}>{session.host}</span>
+                  <span className={s.sshSessionCwd}>{session.cwd}</span>
+                  {session.isForeground && (
+                    <span className={kit.badge} data-fg>{t('remote.ssh.foreground')}</span>
+                  )}
+                  <span className={s.spacer} />
+                  <button type="button" className={`${kit.btn} ${kit.destructive}`} onClick={() => void ctrl.sshDisconnect(session.sid)} data-testid={`remote-ssh-disconnect-${session.sid}`}>
+                    <Trash2 size={12} strokeWidth={1.5} aria-hidden />
+                    {t('remote.ssh.disconnect')}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </Section>
 
-      {/* v1.11 基建#12:远程网页访问状态服务器。 */}
-      <Section testId="remote-status-server-card">
-        <SectionHead title={t('remote.statusServerTitle')} hint={t('remote.statusServerDesc')}>
+      {/* ④ 状态与诊断：状态服务器 + 传输状态 + daemon 提示 */}
+      <Section testId="remote-status-card">
+        <SectionHead title={t('remote.group.diagnostics')} hint={t('remote.statusServerDesc')}>
           <span className={kit.badge} data-fg={ctrl.statusServerPort != null || undefined} data-testid="remote-status-server-badge">
             {ctrl.statusServerPort != null
               ? t('remote.statusServerRunning', { port: ctrl.statusServerPort })
               : t('remote.statusServerOff')}
           </span>
         </SectionHead>
+
         <div className={kit.toolbar}>
           <button
             type="button"
@@ -328,21 +389,20 @@ export function RemoteView({ t, ctrl, copyOk, onCopyPreview }: RemoteViewProps) 
           </button>
         </div>
         <p className={s.statusMsg}>{t('remote.statusServerHint')}</p>
-      </Section>
 
-      {/* Daemon hint */}
-      <Section testId="remote-daemon-card">
-        <SectionHead title={t('remote.daemonHintTitle')} hint={t('remote.daemonHintDesc')}>
-          <button
-            type="button"
-            className={`${kit.btn} ${kit.outline}`}
-            onClick={onCopyPreview}
-            disabled={!ctrl.previewCmd}
-            data-testid="remote-copy-preview"
-          >
-            {copyOk ? t('common.copied') : t('common.copy')}
-          </button>
-        </SectionHead>
+        {/* 传输状态 */}
+        <div className={s.statusBlock}>
+          <span className={kit.badge} data-fg={ctrl.status?.state === 'connected' || undefined}>
+            {ctrl.status?.state ?? t('remote.unknown')}
+          </span>
+          {ctrl.status?.message && (
+            <p className={s.statusMsg}>{ctrl.status.message}</p>
+          )}
+        </div>
+
+        {/* Daemon 提示（复制远端启动命令） */}
+        <SubHead title={t('remote.daemonHintTitle')} />
+        <p className={s.statusMsg}>{t('remote.daemonHintDesc')}</p>
         {ctrl.previewCmd ? (
           <pre className={s.codeBlock} data-testid="remote-preview-text">{ctrl.previewCmd}</pre>
         ) : ctrl.loading ? (
@@ -352,18 +412,17 @@ export function RemoteView({ t, ctrl, copyOk, onCopyPreview }: RemoteViewProps) 
         ) : (
           <div className={kit.emptyBox}>{t('remote.previewUnavailable')} —— {t('remote.previewUnavailableDesc')}</div>
         )}
-      </Section>
-
-      {/* Transport status */}
-      <Section testId="remote-status-card">
-        <SectionHead title={t('remote.transportStatus')} hint={t('remote.transportHint')}>
-          <span className={kit.badge} data-fg={ctrl.status?.state === 'connected' || undefined}>
-            {ctrl.status?.state ?? t('remote.unknown')}
-          </span>
-        </SectionHead>
-        {ctrl.status?.message && (
-          <p className={s.statusMsg}>{ctrl.status.message}</p>
-        )}
+        <div className={kit.toolbar}>
+          <button
+            type="button"
+            className={`${kit.btn} ${kit.outline}`}
+            onClick={onCopyPreview}
+            disabled={!ctrl.previewCmd}
+            data-testid="remote-copy-preview"
+          >
+            {copyOk ? t('common.copied') : t('common.copy')}
+          </button>
+        </div>
       </Section>
     </PageShell>
   );

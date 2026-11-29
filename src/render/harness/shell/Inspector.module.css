@@ -157,26 +157,8 @@
   border-radius: 50%;
 }
 
-/* ===== 文件 / 改动 tab ===== */
-
-.filesWrap {
-  min-height: 0;
-  overflow: auto;
-}
-
-.changesWrap {
-  min-height: 0;
-  overflow: auto;
-}
-
-.changesPre {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  white-space: pre-wrap;
-  word-break: break-word;
-  color: var(--text-primary);
-}
+/* 「文件」「改动」子页签样式已随 ChangesTab 迁至
+   render/workbench/git/ChangesTab.module.css（v2.1 检查器去重）。 */
 
 .section {
   display: flex;
