@@ -7,10 +7,121 @@
 //!   前端 reducer 按 id 决定后续动作 (cycle model / open settings / ...)。
 //! - 4 个 inline accelerator: cycle_model / cycle_reasoning / new_agent / interrupt
 //!   (M1.x → M3.x 阶段再做 13 个剩余的 settings 化快捷键)。
+//!
+//! ## 多语言
+//!
+//! 菜单 / 托盘文案随**界面语言**走(`MenuLocale`):前端设置页切语言后调
+//! `zhuye_set_menu_locale`,后端重建菜单(标签表见 `MenuLabels`)。
+//! 语言落 `~/.zhuye/desktop.json` 的 `menu_locale`,启动时读入 —— 重启
+//! 直接是目标语言,没有「先英文后切换」的闪烁。
+//!
+//! 系统内建的编辑类项(Undo/Redo/Cut/Copy/Paste/Hide/Quit)走
+//! `PredefinedMenuItem`,由操作系统按系统语言本地化,本文件不接管。
 
 use tauri::{
     AppHandle, Emitter, Manager, Runtime, WindowEvent,
     menu::{Menu, MenuItemBuilder, PredefinedMenuItem, Submenu},
+};
+
+/// 原生菜单语言。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuLocale {
+    /// 英文(缺省)。
+    En,
+    /// 简体中文。
+    ZhCn,
+}
+
+impl MenuLocale {
+    /// 从偏好值解析(缺省 / 不认识 → 英文)。
+    pub fn from_prefs(raw: Option<&str>) -> Self {
+        match raw {
+            Some("zh-CN") | Some("zh") => MenuLocale::ZhCn,
+            _ => MenuLocale::En,
+        }
+    }
+
+    /// 偏好文件里落盘的字符串。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MenuLocale::En => "en",
+            MenuLocale::ZhCn => "zh-CN",
+        }
+    }
+
+    /// 该语言下的菜单文案。
+    fn labels(self) -> &'static MenuLabels {
+        match self {
+            MenuLocale::En => &MENU_LABELS_EN,
+            MenuLocale::ZhCn => &MENU_LABELS_ZH_CN,
+        }
+    }
+}
+
+/// 菜单文案表(子菜单标题 + 全部自定义项)。
+struct MenuLabels {
+    /// 顶层 App 菜单标题(固定 "ZhuYe",品牌名不翻译)。
+    app_menu: &'static str,
+    /// 组合器菜单标题。
+    composer_menu: &'static str,
+    /// 视图菜单标题。
+    view_menu: &'static str,
+    /// 窗口菜单标题。
+    window_menu: &'static str,
+    /// 「关于」项。
+    about: &'static str,
+    /// 「检查更新」项。
+    check_updates: &'static str,
+    /// 「设置」项。
+    settings: &'static str,
+    /// 「切换模型」项。
+    cycle_model: &'static str,
+    /// 「切换思考深度」项。
+    cycle_reasoning: &'static str,
+    /// 「新建智能体」项。
+    new_agent: &'static str,
+    /// 「中断」项。
+    interrupt: &'static str,
+    /// 「切换侧栏」项。
+    toggle_sidebar: &'static str,
+    /// 「切换终端」项。
+    toggle_terminal: &'static str,
+    /// 「缩放」项。
+    zoom: &'static str,
+}
+
+const MENU_LABELS_EN: MenuLabels = MenuLabels {
+    app_menu: "ZhuYe",
+    composer_menu: "Composer",
+    view_menu: "View",
+    window_menu: "Window",
+    about: "About ZhuYe",
+    check_updates: "Check for Updates…",
+    settings: "Settings…",
+    cycle_model: "Cycle Model",
+    cycle_reasoning: "Cycle Reasoning Effort",
+    new_agent: "New Agent",
+    interrupt: "Interrupt",
+    toggle_sidebar: "Toggle Sidebar",
+    toggle_terminal: "Toggle Terminal",
+    zoom: "Zoom",
+};
+
+const MENU_LABELS_ZH_CN: MenuLabels = MenuLabels {
+    app_menu: "烛夜 ZhuYe",
+    composer_menu: "组合器",
+    view_menu: "视图",
+    window_menu: "窗口",
+    about: "关于烛夜 ZhuYe",
+    check_updates: "检查更新…",
+    settings: "设置…",
+    cycle_model: "切换模型",
+    cycle_reasoning: "切换思考深度",
+    new_agent: "新建智能体",
+    interrupt: "中断",
+    toggle_sidebar: "切换侧栏",
+    toggle_terminal: "切换终端",
+    zoom: "缩放",
 };
 
 // ====== ZhuYe (App) 菜单 ======
@@ -54,21 +165,25 @@ pub const CUSTOM_MENU_IDS: &[&str] = &[
     MENU_ZOOM,
 ];
 
-/// 构建完整应用菜单。
-pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    let zhuye_menu = build_zhuye_menu(app)?;
+/// 构建完整应用菜单(按 locale 取文案)。
+pub fn build_menu<R: Runtime>(app: &AppHandle<R>, locale: MenuLocale) -> tauri::Result<Menu<R>> {
+    let zhuye_menu = build_zhuye_menu(app, locale)?;
     let edit = build_edit_menu(app)?;
-    let composer = build_composer_menu(app)?;
-    let view = build_view_menu(app)?;
-    let window = build_window_menu(app)?;
+    let composer = build_composer_menu(app, locale)?;
+    let view = build_view_menu(app, locale)?;
+    let window = build_window_menu(app, locale)?;
     Menu::with_items(app, &[&zhuye_menu, &edit, &composer, &view, &window])
 }
 
-fn build_zhuye_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Submenu<R>> {
-    let app_name = "ZhuYe";
-    let about = MenuItemBuilder::with_id(MENU_ABOUT, format!("About {app_name}")).build(app)?;
-    let check = MenuItemBuilder::with_id(MENU_CHECK_UPDATES, "Check for Updates…").build(app)?;
-    let settings = MenuItemBuilder::with_id(MENU_SETTINGS, "Settings…")
+fn build_zhuye_menu<R: Runtime>(
+    app: &AppHandle<R>,
+    locale: MenuLocale,
+) -> tauri::Result<Submenu<R>> {
+    let labels = locale.labels();
+    let app_name = labels.app_menu;
+    let about = MenuItemBuilder::with_id(MENU_ABOUT, labels.about).build(app)?;
+    let check = MenuItemBuilder::with_id(MENU_CHECK_UPDATES, labels.check_updates).build(app)?;
+    let settings = MenuItemBuilder::with_id(MENU_SETTINGS, labels.settings)
         .accelerator("CmdOrCtrl+,")
         .build(app)?;
     let sep = PredefinedMenuItem::separator(app)?;
@@ -111,43 +226,60 @@ fn build_edit_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Submenu<R>> 
     )
 }
 
-fn build_composer_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Submenu<R>> {
-    let cycle_model = MenuItemBuilder::with_id(MENU_CYCLE_MODEL, "Cycle Model")
+fn build_composer_menu<R: Runtime>(
+    app: &AppHandle<R>,
+    locale: MenuLocale,
+) -> tauri::Result<Submenu<R>> {
+    let labels = locale.labels();
+    let cycle_model = MenuItemBuilder::with_id(MENU_CYCLE_MODEL, labels.cycle_model)
         .accelerator("CmdOrCtrl+Shift+M")
         .build(app)?;
-    let cycle_reasoning = MenuItemBuilder::with_id(MENU_CYCLE_REASONING, "Cycle Reasoning Effort")
+    let cycle_reasoning = MenuItemBuilder::with_id(MENU_CYCLE_REASONING, labels.cycle_reasoning)
         .accelerator("CmdOrCtrl+Shift+R")
         .build(app)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let new_agent = MenuItemBuilder::with_id(MENU_NEW_AGENT, "New Agent")
+    let new_agent = MenuItemBuilder::with_id(MENU_NEW_AGENT, labels.new_agent)
         .accelerator("CmdOrCtrl+N")
         .build(app)?;
-    let interrupt = MenuItemBuilder::with_id(MENU_INTERRUPT, "Interrupt")
+    let interrupt = MenuItemBuilder::with_id(MENU_INTERRUPT, labels.interrupt)
         .accelerator("CmdOrCtrl+Shift+I")
         .build(app)?;
     Submenu::with_items(
         app,
-        "Composer",
+        labels.composer_menu,
         true,
         &[&cycle_model, &cycle_reasoning, &sep, &new_agent, &interrupt],
     )
 }
 
-fn build_view_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Submenu<R>> {
-    let toggle_sidebar = MenuItemBuilder::with_id(MENU_TOGGLE_SIDEBAR, "Toggle Sidebar")
+fn build_view_menu<R: Runtime>(
+    app: &AppHandle<R>,
+    locale: MenuLocale,
+) -> tauri::Result<Submenu<R>> {
+    let labels = locale.labels();
+    let toggle_sidebar = MenuItemBuilder::with_id(MENU_TOGGLE_SIDEBAR, labels.toggle_sidebar)
         .accelerator("CmdOrCtrl+B")
         .build(app)?;
-    let toggle_terminal = MenuItemBuilder::with_id(MENU_TOGGLE_TERMINAL, "Toggle Terminal")
+    let toggle_terminal = MenuItemBuilder::with_id(MENU_TOGGLE_TERMINAL, labels.toggle_terminal)
         .accelerator("CmdOrCtrl+`")
         .build(app)?;
-    Submenu::with_items(app, "View", true, &[&toggle_sidebar, &toggle_terminal])
+    Submenu::with_items(
+        app,
+        labels.view_menu,
+        true,
+        &[&toggle_sidebar, &toggle_terminal],
+    )
 }
 
-fn build_window_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Submenu<R>> {
+fn build_window_menu<R: Runtime>(
+    app: &AppHandle<R>,
+    locale: MenuLocale,
+) -> tauri::Result<Submenu<R>> {
+    let labels = locale.labels();
     let minimize = PredefinedMenuItem::minimize(app, None)?;
-    let zoom = MenuItemBuilder::with_id(MENU_ZOOM, "Zoom").build(app)?;
+    let zoom = MenuItemBuilder::with_id(MENU_ZOOM, labels.zoom).build(app)?;
     let close = PredefinedMenuItem::close_window(app, None)?;
-    Submenu::with_items(app, "Window", true, &[&minimize, &zoom, &close])
+    Submenu::with_items(app, labels.window_menu, true, &[&minimize, &zoom, &close])
 }
 
 /// 菜单 click 派发 —— Tauri builder `.on_menu_event(handle_menu_event)` 调用。
@@ -312,5 +444,57 @@ mod tests {
                 "菜单项 {id} 的点击应恰好发出一个 {want} 事件"
             );
         }
+    }
+
+    // ====== 多语言 ======
+
+    #[test]
+    fn menu_locale_parses_from_prefs_with_english_default() {
+        assert_eq!(MenuLocale::from_prefs(Some("zh-CN")), MenuLocale::ZhCn);
+        assert_eq!(MenuLocale::from_prefs(Some("zh")), MenuLocale::ZhCn);
+        assert_eq!(MenuLocale::from_prefs(Some("en")), MenuLocale::En);
+        // 缺省 / 不认识 → 英文(不猜系统语言,避免与界面语言不一致)。
+        assert_eq!(MenuLocale::from_prefs(None), MenuLocale::En);
+        assert_eq!(MenuLocale::from_prefs(Some("fr-FR")), MenuLocale::En);
+    }
+
+    #[test]
+    fn every_custom_menu_item_has_a_label_in_both_locales() {
+        // 新增菜单项漏加译文 → 这里立刻暴露(两语言都必须非空)。
+        for locale in [MenuLocale::En, MenuLocale::ZhCn] {
+            let labels = locale.labels();
+            let all = [
+                ("about", labels.about),
+                ("check_updates", labels.check_updates),
+                ("settings", labels.settings),
+                ("cycle_model", labels.cycle_model),
+                ("cycle_reasoning", labels.cycle_reasoning),
+                ("new_agent", labels.new_agent),
+                ("interrupt", labels.interrupt),
+                ("toggle_sidebar", labels.toggle_sidebar),
+                ("toggle_terminal", labels.toggle_terminal),
+                ("zoom", labels.zoom),
+                ("app_menu", labels.app_menu),
+                ("composer_menu", labels.composer_menu),
+                ("view_menu", labels.view_menu),
+                ("window_menu", labels.window_menu),
+            ];
+            for (name, text) in all {
+                assert!(!text.trim().is_empty(), "{locale:?} 的菜单文案 {name} 为空");
+            }
+        }
+    }
+
+    #[test]
+    fn chinese_labels_are_translated_not_english() {
+        // 中文语言包不能是英文的复制品(防「加了 zh 但忘了翻译」)。
+        let en = MenuLocale::En.labels();
+        let zh = MenuLocale::ZhCn.labels();
+        assert_ne!(zh.settings, en.settings);
+        assert_ne!(zh.toggle_sidebar, en.toggle_sidebar);
+        assert_ne!(zh.new_agent, en.new_agent);
+        assert_ne!(zh.composer_menu, en.composer_menu);
+        assert_ne!(zh.view_menu, en.view_menu);
+        assert_ne!(zh.window_menu, en.window_menu);
     }
 }

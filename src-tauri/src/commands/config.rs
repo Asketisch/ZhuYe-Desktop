@@ -64,6 +64,46 @@ pub async fn zhuye_save_user_instructions(content: String) -> CommandResult<()> 
     Ok(())
 }
 
+/// 设置原生菜单 / 托盘语言（随界面语言走）。
+///
+/// 落盘到桌面偏好 `desktop.json` 的 `menu_locale`,并**立即重建**菜单与
+/// 托盘 —— 无需重启即可看到新语言。重启时按落盘值构建,不闪英文。
+#[tauri::command]
+pub async fn zhuye_set_menu_locale(
+    agent: State<'_, MinimalAgent>,
+    locale: String,
+) -> CommandResult<()> {
+    let locale = match locale.as_str() {
+        "zh-CN" | "zh" => "zh-CN",
+        "en" => "en",
+        other => {
+            return Err(CommandError {
+                msg: format!("unsupported menu locale: {other}"),
+            });
+        }
+    };
+    crate::agent_state::AgentState::set_menu_locale(locale).map_err(|e| CommandError {
+        msg: format!("persist menu locale: {e}"),
+    })?;
+    // 重建菜单(缺 app handle 的场景,如能力覆盖层的 mock runtime → 只落盘)。
+    if let Some(app) = agent.app_handle() {
+        let menu_locale = crate::menu::MenuLocale::from_prefs(Some(locale));
+        match crate::menu::build_menu(&app, menu_locale) {
+            Ok(menu) => {
+                if let Err(e) = app.set_menu(menu) {
+                    tracing::warn!("[zhuye-gui] menu rebuild failed: {e}");
+                }
+            }
+            Err(e) => tracing::warn!("[zhuye-gui] menu rebuild build failed: {e}"),
+        }
+        if let Err(e) = crate::tray::rebuild_tray_menu(&app, menu_locale) {
+            tracing::warn!("[zhuye-gui] tray rebuild failed: {e}");
+        }
+    }
+    tracing::info!(locale, "menu locale updated");
+    Ok(())
+}
+
 /// 新配置写盘 + 热替换共享 cfg(校验由调用方完成)。返回旧快照供调用方
 /// 做变更检测(`hot_reload_provider_stack` 需要 old/new 对比)。
 ///

@@ -343,7 +343,7 @@ SDK 文档门禁进 CI、协议全集补齐；运行时新增 `[prompt_guard]`�
 
 | 能力 | 现在 |
 |---|---|
-| AGENTS.md 项目指令 | `app-core::prompt_env::AgentsMdHook`（复刻 exec 版语义：用户级 + 项目级合并、32KB 截断、`Source:` 标注、`## Project Instructions` 段格式经 `append_agents_md_section` 生成）；`[active] agents_md` 开关（缺省开，与 headless 同口径）。exec crate 拖 clap/opentelemetry 不适合 GUI 依赖，属上游收敛候选 |
+| AGENTS.md 项目指令 | `app-core::prompt_env::AgentsMdHook`（复刻 exec 版语义：用户级（`<数据目录>/AGENTS.md`，即设置页「个性化」所写）+ 项目级（`<workspace>/AGENTS.md`）合并，用户级在前、`---` 分隔、各带 `Source:` 标注、`## Project Instructions` 段格式经 `append_agents_md_section` 生成；**注入字节上限可配**：桌面偏好 `desktop.json` 的 `agents_md_max_bytes`，缺省 `None` = **不截断、完整注入**（此前硬编码 32K 静默截断已移除），超限时在字符边界截断并附可见提示）；`[active] agents_md` 开关（缺省开，与 headless 同口径）；每会话只注一次（`AtomicBool`，不随轮次堆叠）。端到端覆盖见 `src-tauri/tests/ipc_agents_md_inject.rs`（真后端 + 假网关，断言注入进了首个 LLM 请求体）。exec crate 拖 clap/opentelemetry 不适合 GUI 依赖，属上游收敛候选 |
 | 环境上下文块 | `app-core::prompt_env::EnvContextHook`：会话首轮注入 `## Environment Context`（工作目录、平台/架构、OS 版本 best-effort 缓存探测、今天日期、shell），对齐主流 agent 的 `<env>` 块实践 |
 | 注入通道 | `UserPromptSubmit` 首轮 `HookDecision::InjectMessage`（引擎包 `<system-reminder>` user 消息），引擎循环零触碰；`AtomicBool` 每会话只注一次 |
 

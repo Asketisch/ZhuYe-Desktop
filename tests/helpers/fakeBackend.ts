@@ -203,6 +203,8 @@ export interface FakeBackend {
     configToml: string;
     /** 用户级自定义指令（设置页「个性化」分区）。 */
     userInstructions: string;
+    /** 原生菜单 / 托盘语言（`en` / `zh-CN`）—— 跟随界面语言。 */
+    menuLocale: string;
     permissionMode: string;
     // 编辑器 Reject 恢复链路:zhuye_write_file 的最后一次写入。
     lastWriteFile: { path: string; content: string } | null;
@@ -343,6 +345,7 @@ export function installFakeBackend(): FakeBackend {
       rollouts: defaultRollouts(),
       configToml: '[active]\nprovider = "anthropic"\nmodel = "claude-sonnet-4"\n',
       userInstructions: '',
+      menuLocale: 'en',
       lastWriteFile: null,
       permissionMode: 'prompt',
       goal: { active: false, goal: null, verifyCommand: null, tokenBudget: null, turnCount: 0, tokensUsed: 0 },
@@ -892,6 +895,13 @@ export function installFakeBackend(): FakeBackend {
     'zhuye_save_user_instructions',
     handler((args) => {
       backend.state.userInstructions = String(args?.content ?? '');
+    }),
+  );
+  // 原生菜单 / 托盘语言（设置页语言切到中文时同步）—— 替身只记值。
+  handle(
+    'zhuye_set_menu_locale',
+    handler((args) => {
+      backend.state.menuLocale = String(args?.locale ?? 'en');
     }),
   );
   // 模型热切换：镜像后端「改 active.group 段 → resolved spec 变化」，

@@ -38,8 +38,10 @@ export interface DockTab {
 /** 任务中心页签。 */
 export type InboxTab = 'todo' | 'done';
 
-/** 检查器（dock 内「检查器」标签页）的页签。 */
-export type InspectorTab = 'overview' | 'files' | 'changes' | 'git';
+/** 检查器（dock 内「检查器」标签页）的页签。
+ *  v2.1 去重：「文件」「改动」子页签移除（与文件 / 审查标签重复），
+ *  只留独有信息 —— 概览与 git 历史。 */
+export type InspectorTab = 'overview' | 'git';
 
 /** 兼容旧五档单选的类型别名（`plan` 升为顶级标签后不再是 dock 档位）。 */
 export type DockMode = Exclude<DockTabKind, 'plan'>;
@@ -199,7 +201,16 @@ interface ShellUiState extends ShellUiPersist {
   markRead: (sessionId: string) => void;
   markUnread: (sessionId: string) => void;
   toggleRail: () => void;
+  /** 显式设置侧栏 rail 态（自动折叠/恢复需要「设为」而非翻转）。 */
+  setRail: (rail: boolean) => void;
   toggleDockWide: () => void;
+  // ====== 窗口缩窄自动折叠（useResponsiveShell 驱动，非持久）======
+  /** 右 dock 当前处于「窗口太窄被自动收起」状态（区别于用户手动收起）。 */
+  autoDockCollapsed: boolean;
+  /** 左侧栏当前处于「窗口太窄被自动收进 rail」状态。 */
+  autoRailCollapsed: boolean;
+  /** 设置自动折叠标记（`useResponsiveShell` 调用；折叠/恢复的编排在该 hook）。 */
+  setAutoCollapse: (patch: { dock?: boolean; rail?: boolean }) => void;
   /**
    * 设置 dock 宽度（拖拽中高频调用）。
    *
@@ -251,12 +262,21 @@ export const useShellUi = create<ShellUiState>((set, get) => ({
   paletteOpen: false,
   dropHint: false,
   unread: {},
+  autoDockCollapsed: false,
+  autoRailCollapsed: false,
 
   toggleRail: () =>
     set((s) => {
       const next = { ...s, rail: !s.rail };
       savePersisted(next);
       return { rail: next.rail };
+    }),
+  setRail: (rail) =>
+    set((s) => {
+      if (s.rail === rail) return {};
+      const next = { ...s, rail };
+      savePersisted(next);
+      return { rail };
     }),
   setDockOpen: (open) =>
     set(() => {
@@ -461,4 +481,13 @@ export const useShellUi = create<ShellUiState>((set, get) => ({
     }),
   markUnread: (sessionId) =>
     set((s) => (s.unread[sessionId] ? s : { unread: { ...s.unread, [sessionId]: true } })),
+
+  // ====== 窗口缩窄自动折叠（只被 useResponsiveShell 调用；不走手动路径，
+  //       以免互相清除对方的「自动折叠」标记）======
+
+  setAutoCollapse: (patch) =>
+    set(() => ({
+      autoDockCollapsed: patch.dock ?? get().autoDockCollapsed,
+      autoRailCollapsed: patch.rail ?? get().autoRailCollapsed,
+    })),
 }));

@@ -48,6 +48,15 @@ export async function zhuye_save_user_instructions(content: string): Promise<voi
 }
 
 /**
+ * 设置原生菜单 / 托盘语言(随界面语言走)。
+ *
+ * 后端落盘桌面偏好并立即重建菜单与托盘 —— 无需重启。传 `'en'` / `'zh-CN'`。
+ */
+export async function zhuye_set_menu_locale(locale: string): Promise<void> {
+  return invoke<void>('zhuye_set_menu_locale', { locale });
+}
+
+/**
  * 运行中切换模型 / 钉住组内凭据(热重载模型栈,下一个 turn 生效)。
  *
  * `group` = **模型组 id**(`[[model_group]]` 的 id)—— 配置里只剩「模型组」

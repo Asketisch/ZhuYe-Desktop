@@ -1,20 +1,21 @@
 /**
- * Inspector —— Token Usage section 渲染测试。
+ * Inspector —— v2.1 去重瘦身后的渲染测试。
  *
  * 验证：
- *   - tokens === null 时显示 empty 段落
- *   - tokens 有值时渲染 input/output/total 等数值（cost 已按产品决策移除）
+ *   - 页签只剩「概览 / Git」（文件 / 改动子页签已随去重移除）
+ *   - 概览：上下文仪表 + 压缩聚合统计 + 待处理 + Todo，不再渲染 Token
+ *     用量 / 会话指标 / 子代理区块（已归用量 / 子代理标签）
+ *   - Git 页签：分支 / 变更 / 最近提交
  *
  * 仿 AppShell.test.tsx 模式：QueryClient 包裹 + resetMockInvoke + store.setState。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, cleanup, fireEvent, waitFor, screen } from '@testing-library/react';
+import { render, cleanup, waitFor, screen } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { Inspector } from '@/features/harness/shell/Inspector';
 import { useAgentStore } from '@/stores/agentStore';
 import { useShellUi } from '@/stores/shellUi';
 import { resetMockInvoke, createTestQueryClient, mockInvoke } from '@/test/setup.tsx';
-import type { TokenSnapshot } from '@/stores/agent/types';
 
 vi.mock('@tanstack/react-router', async () => {
   const actual = await vi.importActual<typeof import('@tanstack/react-router')>('@tanstack/react-router');
@@ -25,11 +26,7 @@ function wrap(node: React.ReactNode) {
   return <QueryClientProvider client={createTestQueryClient()}>{node}</QueryClientProvider>;
 }
 
-function setTokens(tokens: TokenSnapshot | null) {
-  useAgentStore.setState({ tokens });
-}
-
-describe('Inspector — token usage section', () => {
+describe('Inspector — 去重后的概览', () => {
   beforeEach(() => {
     resetMockInvoke();
     useAgentStore.getState().reset();
@@ -37,128 +34,48 @@ describe('Inspector — token usage section', () => {
   });
   afterEach(() => cleanup());
 
-  it('renders the token usage section even when tokens is null (empty state)', () => {
-    setTokens(null);
-    const { container } = render(wrap(<Inspector />));
-    // section 标题始终渲染(通过 Coins 图标定位 section);
-    // empty 态下没有数值行。
-    expect(container.textContent).not.toContain('1,200');
-  });
-
-  it('renders token breakdown values when tokens present', () => {
-    setTokens({
-      input: 1200,
-      output: 300,
-      cached: 200,
-      cost: null,
-      sessionCost: 0,
-      cacheWrite: 500,
-      total: 1500,
-      provider: 'anthropic',
-      credentialLabel: 'main-key',
-    });
-    const { container } = render(wrap(<Inspector />));
-    const text = container.textContent ?? '';
-    expect(text).toContain('1,200'); // input
-    expect(text).toContain('300'); // output
-    expect(text).toContain('500'); // cacheWrite
-    expect(text).toContain('1,500'); // total
-    expect(text).toContain('anthropic'); // provider
-    expect(text).toContain('main-key'); // credential
-  });
-
-  it('omits cost row when cost is null', () => {
-    setTokens({
-      input: 10,
-      output: 5,
-      cached: 0,
-      cacheWrite: 0,
-      total: 15,
-      cost: null,
-      sessionCost: 0,
-    });
-    const { container } = render(wrap(<Inspector />));
-    const text = container.textContent ?? '';
-    expect(text).toContain('15'); // total 显示
-    // cost 展示已移除，任何情况下不含 "$"。
-    expect(text).not.toContain('$');
-  });
-
-  it('omits cacheWrite row when cacheWrite is 0', () => {
-    setTokens({
-      input: 10,
-      output: 5,
-      cached: 0,
-      cacheWrite: 0,
-      total: 15,
-      cost: null,
-      sessionCost: 0,
-    });
-    const { container } = render(wrap(<Inspector />));
-    const text = container.textContent ?? '';
-    // cacheWrite === 0 时该行被省略;cached 即使是 0 也渲染(显示 "0")。
-    // 这里确保 cacheWrite 行不渲染、组件不崩、total 正确。
-    expect(text).not.toContain('Cache write');
-    expect(text).toContain('15');
-  });
-});
-
-// ===========================================================================
-// v1.x P2：概览 / 文件 / 改动 三 tab
-// ===========================================================================
-
-describe('Inspector tabs', () => {
-  beforeEach(() => {
-    resetMockInvoke();
-    useAgentStore.getState().reset();
-    useShellUi.setState({ inspectorTab: 'overview' });
-  });
-
-  it('cancels a running subagent with its child id', async () => {
-    const interrupts: unknown[] = [];
-    mockInvoke('zhuye_interrupt', async (_command, args) => {
-      interrupts.push(args);
-      return 'child-interrupted';
-    });
-    useAgentStore.setState({
-      subagents: {
-        feed: [],
-        lastStatus: [{
-          child_id: 'child-1',
-          role: 'explorer',
-          state: 'running',
-          started_at: '2026-11-12T00:00:00Z',
-          iteration: 2,
-          total_tokens: 128,
-        }],
-      },
-    });
+  it('页签只剩概览与 Git，默认选中概览', () => {
     render(wrap(<Inspector />));
-    fireEvent.click(screen.getByTestId('inspector-subagent-cancel-child-1'));
-
-    await waitFor(() => expect(interrupts).toEqual([{ childId: 'child-1' }]));
-    expect(screen.getByRole('button', { name: 'Cancel running subagent' }).getAttribute('aria-disabled')).toBeNull();
-  });
-  afterEach(() => cleanup());
-
-  it('defaults to overview with context gauge, composition and session metrics', () => {
-    setTokens({
-      input: 300, output: 120, cached: 60, cacheWrite: 10, total: 420,
-      provider: 'openai', credentialLabel: 'default', cost: null, sessionCost: 0,
-    });
-    useAgentStore.setState({ contextWindowSize: 1000, turns: [{ id: 't1', items: [] }] } as never);
-    render(wrap(<Inspector />));
-
     expect(screen.getByTestId('inspector-tab-overview').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('inspector-tab-git')).toBeDefined();
+    expect(screen.queryByTestId('inspector-tab-files')).toBeNull();
+    expect(screen.queryByTestId('inspector-tab-changes')).toBeNull();
+  });
+
+  it('概览渲染上下文仪表（占比 + 阈值线）', () => {
+    useAgentStore.setState({
+      tokens: { input: 300, output: 120, cached: 0, cacheWrite: 0, total: 420, cost: null, sessionCost: 0 },
+      contextWindowSize: 1000,
+    } as never);
+    render(wrap(<Inspector />));
     // 上下文仪表：420/1000 → 42%。
     expect(screen.getByTestId('inspector-context-gauge').textContent).toContain('42%');
-    // Token 构成堆叠条。
-    expect(screen.getByTestId('inspector-token-composition')).toBeDefined();
-    // 会话指标（轮数）。
-    expect(screen.getByTestId('inspector-turn-count').textContent).toBe('1');
   });
 
-  it('overview shows aggregated compaction stats with last summary tooltip', () => {
+  it('不再渲染与用量 / 子代理标签重复的区块', () => {
+    useAgentStore.setState({
+      tokens: {
+        input: 1200, output: 300, cached: 200, cacheWrite: 500, total: 1500,
+        provider: 'anthropic', credentialLabel: 'main-key', cost: null, sessionCost: 0,
+      },
+      subagents: {
+        feed: [{ id: 'f1', role: 'explorer', text: 'scanning', kind: 'tool_begin', childId: 'c1' }],
+        lastStatus: null,
+      },
+    } as never);
+    render(wrap(<Inspector />));
+    const text = document.body.textContent ?? '';
+    // Token 用量节已移除（数值只归用量标签）。
+    expect(text).not.toContain('Token usage');
+    expect(text).not.toContain('anthropic');
+    expect(screen.queryByTestId('inspector-token-composition')).toBeNull();
+    expect(screen.queryByTestId('inspector-turn-count')).toBeNull();
+    // 子代理 feed 已移除（归子代理标签）。
+    expect(screen.queryByTestId('inspector-subagents')).toBeNull();
+    expect(screen.queryByTestId('inspector-subagents-feed')).toBeNull();
+  });
+
+  it('概览显示压缩聚合统计与最近一次摘要 tooltip', () => {
     useAgentStore.setState({
       compactions: {
         count: 2,
@@ -186,31 +103,49 @@ describe('Inspector tabs', () => {
     expect(stats.getAttribute('title')).toBe('smart_prune: 0 msgs (7731 → 5344 tokens)');
   });
 
-  it('hides the compaction stats block when there are no compactions', () => {
+  it('无压缩时不渲染压缩统计块', () => {
     render(wrap(<Inspector />));
     expect(screen.queryByTestId('inspector-compactions')).toBeNull();
   });
+});
 
-  it('files tab lists the workspace tree', async () => {
-    mockInvoke('zhuye_list_dir', async () => ({
-      cwd: '/tmp',
-      entries: [
-        { name: 'src', path: '/tmp/src', kind: 'dir', size: 0, mtime: 0, depth: 0 },
-      ],
+describe('Inspector — Git 页签（独有信息，审查标签只有 diff）', () => {
+  beforeEach(() => {
+    resetMockInvoke();
+    useAgentStore.getState().reset();
+    useShellUi.setState({ inspectorTab: 'git' });
+  });
+  afterEach(() => cleanup());
+
+  it('渲染分支、变更列表与最近提交', async () => {
+    mockInvoke('zhuye_git_status', async () => ({
+      branch: 'main',
+      upstream: 'origin/main',
+      ahead: 2,
+      behind: 1,
+      is_repo: true,
+      raw: '',
+      entries: [{ path: 'src/a.rs', status: 'M', staged: false, old_path: null }],
     }));
+    mockInvoke('zhuye_git_log', async () => [
+      { hash: 'abc123def456', short_hash: 'abc123d', subject: 'feat: initial', author: 'dev', at: 0 },
+    ]);
     render(wrap(<Inspector />));
-    fireEvent.click(screen.getByTestId('inspector-tab-files'));
     await waitFor(() => {
-      expect(screen.getByTestId('inspector-files').textContent).toContain('src');
+      const el = screen.getByTestId('inspector-git');
+      expect(el.textContent).toContain('main');
+      expect(el.textContent).toContain('src/a.rs');
+      expect(el.textContent).toContain('feat: initial');
     });
   });
 
-  it('changes tab renders the git diff', async () => {
-    mockInvoke('zhuye_git_diff', async () => 'diff --git a/x b/x\n+hello\n');
+  it('非 git 仓库显示空态', async () => {
+    mockInvoke('zhuye_git_status', async () => ({
+      branch: null, upstream: null, ahead: 0, behind: 0, is_repo: false, raw: '', entries: [],
+    }));
     render(wrap(<Inspector />));
-    fireEvent.click(screen.getByTestId('inspector-tab-changes'));
     await waitFor(() => {
-      expect(screen.getByTestId('inspector-changes').textContent).toContain('+hello');
+      expect(screen.getByTestId('inspector-git').textContent).toBe('—');
     });
   });
 });

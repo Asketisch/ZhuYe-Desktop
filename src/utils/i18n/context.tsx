@@ -2,6 +2,7 @@
  * React Context —— 在 tree 顶层挂载 I18nProvider，组件用 useI18n() 拿 locale / t / tp。
  *
  * 启动时同步 <html lang>; 切换时写 localStorage。
+ * 同时把 locale 同步给原生菜单 / 托盘(后端重建菜单,无需重启)。
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -10,6 +11,7 @@ import { DEFAULT_LOCALE, detectLocale, dictationLangFor, saveLocale } from './lo
 import { pluralize, t } from './lookup';
 import type { Locale } from './types';
 import type { LocaleKey } from './strings';
+import { zhuye_set_menu_locale } from '@/utils/commands/harness/config';
 
 export type I18nContextValue = {
   locale: Locale;
@@ -38,6 +40,14 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     setLocaleState(next);
     saveLocale(next);
   }, []);
+
+  // 原生菜单 / 托盘语言跟随界面语言:挂载时同步一次(后端按此重建菜单),
+  // 切换时再同步(后端落盘 + 立即重建,无需重启)。
+  useEffect(() => {
+    void zhuye_set_menu_locale(locale).catch(() => {
+      /* 非 Tauri 环境 / 后端未就绪 → 忽略,菜单保持后端默认值 */
+    });
+  }, [locale]);
 
   const value = useMemo<I18nContextValue>(() => {
     return {

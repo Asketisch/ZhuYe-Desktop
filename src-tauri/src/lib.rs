@@ -23,9 +23,9 @@ mod media_backend;
 mod memory_store;
 pub mod menu;
 mod persistence;
+mod shell_env;
 mod shell_sessions;
 pub mod shortcut;
-mod shell_env;
 pub mod state;
 pub mod status_server;
 pub mod tray;
@@ -66,7 +66,14 @@ pub fn run() {
         // 补）。命令本体仍在共享 configure() 里，L3 走结构化错误路径覆盖。
         .plugin(tauri_plugin_updater::Builder::new().build())
         // ====== Menu (在 builder 阶段静态注入) ======
-        .menu(menu::build_menu)
+        // 菜单语言读桌面偏好(`desktop.json` 的 `menu_locale`),与界面语言
+        // 同源 —— 启动即是目标语言,没有「先英文后切换」的闪烁。
+        .menu(|app| {
+            let locale = menu::MenuLocale::from_prefs(
+                crate::agent_state::AgentState::menu_locale().as_deref(),
+            );
+            menu::build_menu(app, locale)
+        })
         .on_menu_event(menu::handle_menu_event)
         // ====== Setup ======
         .setup(|app: &mut tauri::App<tauri::Wry>| {
@@ -81,8 +88,11 @@ pub fn run() {
                 .set_app_handle(app.handle().clone());
 
             // 1. 系统托盘 (macOS-only,其他平台为 no-op)。Tray 必须在 setup 同步阶段建
-            //    (因为 tray 注册在 sync builder context)。
-            tray::build_tray(app.handle())?;
+            //    (因为 tray 注册在 sync builder context)。托盘语言与菜单一致。
+            let tray_locale = menu::MenuLocale::from_prefs(
+                crate::agent_state::AgentState::menu_locale().as_deref(),
+            );
+            tray::build_tray(app.handle(), tray_locale)?;
 
             // 2. 全局快捷键 (跨平台,plugin 注册)。
             //    注册失败(如 Cmd+Shift+Space 被截图/启动器类应用占用)只降级

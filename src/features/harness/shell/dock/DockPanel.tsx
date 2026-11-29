@@ -5,8 +5,8 @@
  * （切来切去不丢状态：文件树展开、浏览器导航、用量轮询等）。
  * 需要轮询/帧流的面板（浏览器、用量）通过 `active` 属性在非激活时暂停。
  *
- * - inspector：检查器（概览 / 文件 / 改动 / Git）
- * - review：工作区 git diff（复用 Inspector 的 ChangesTab）
+ * - inspector：检查器（概览 / Git 独有信息）
+ * - review：工作区 git diff（ChangesTab，自检查器迁出的独立实现）
  * - files：文件树 + 代码预览
  * - browser：受控浏览器（CDP screencast + 导航栏）
  * - agents：子代理记录
@@ -15,7 +15,8 @@
  * - new-tab：启动器（DockLauncher）
  */
 import type { DockTab } from '@/contracts/harness/shell';
-import { Inspector, ChangesTab } from '@/features/harness/shell/Inspector';
+import { Inspector } from '@/features/harness/shell/Inspector';
+import { ChangesTab } from '@/features/workbench/git/ChangesTab';
 import { BrowserDock } from '@/features/workbench/browser/BrowserDock';
 import { FilesDock } from '@/features/workbench/files/FilesDock';
 import { AgentsDock } from '@/features/orchestration/agents/AgentsDock';

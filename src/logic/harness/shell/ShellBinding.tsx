@@ -20,6 +20,7 @@ import { useCurrentWorkspace, CURRENT_WORKSPACE_QUERY_KEY } from '@/logic/harnes
 import { useSessionBadges } from './useSessionBadges';
 import { useHarnessShortcuts } from './useHarnessShortcuts';
 import { usePlanSurfacing } from './usePlanSurfacing';
+import { useResponsiveShell } from './useResponsiveShell';
 
 /** 路由 → harness 视图形态（壳层样式与「更多」菜单高亮的依据）。 */
 function pathnameToViewMode(pathname: string): ShellViewMode {
@@ -36,6 +37,8 @@ export function ShellBinding({ view: View, slots, content }: { view: ComponentTy
   const { currentWorkspace } = useCurrentWorkspace();
   // 计划到达 → 右 dock 计划页签；已在计划模式的冗余 enter 静默应答。
   usePlanSurfacing();
+  // 窗口缩窄时智能折叠右 dock / 左侧栏（先右后左，拉宽自动恢复）。
+  useResponsiveShell();
   // 全量列表:侧边栏按项目目录分组展示所有项目(而非只列当前工作区)。
   const sessions = useSessions();
   const pins = useSessionPins();

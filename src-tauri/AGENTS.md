@@ -27,8 +27,8 @@
 | `src/mcp.rs` | MCP 运行时接入：bootstrap + lifecycle 转发器（Started/Failed/Elicitation 登记 waiter 再推事件/ToolsChanged 注册表增量同步） |
 | `src/mcp_tools.rs` | MCP 工具注册所有权（per-server 跟踪，卸载/清单刷新不误删他方工具） |
 | `src/lsp_runtime.rs` | LSP 运行时接入（按工作区手动开启，从 mcp.rs 拆出） |
-| `src/menu.rs` | 应用菜单 + macOS close-to-tray 处理 |
-| `src/tray.rs` | macOS 托盘（icon32.png 彩色图，非 template，源 = zhuye-agent/res/clear-logo.png） |
+| `src/menu.rs` | 应用菜单 + macOS close-to-tray 处理；**多语言**（`MenuLocale` + `MenuLabels` 标签表，en / zh-CN —— 启动读桌面偏好 `desktop.json` 的 `menu_locale`，`zhuye_set_menu_locale` 落盘后立即重建） |
+| `src/tray.rs` | macOS 托盘（icon32.png 彩色图，非 template，源 = zhuye-agent/res/clear-logo.png）；菜单文案随 `MenuLocale`（`tray_label`），`rebuild_tray_menu` 供语言切换时重建 |
 | `src/shortcut.rs` | 全局快捷键 |
 | `src/dock.rs` | macOS dock 徽标 |
 | `src/media_backend.rs` | 真实 Media/Computer Use 后端（xcap/enigo，实现 app-core media trait） |

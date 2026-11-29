@@ -515,6 +515,9 @@
     "zhuye_set_effort": {
       "level": "high"
     },
+    "zhuye_set_menu_locale": {
+      "locale": "zh-CN"
+    },
     "zhuye_set_model": {
       "group": "anthropic",
       "model": "claude-sonnet-4-5"

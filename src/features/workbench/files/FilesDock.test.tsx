@@ -98,9 +98,11 @@ describe('FilesDock', () => {
   it('点击文件加载预览内容', async () => {
     renderDock();
     fireEvent.click(await screen.findByTestId('files-dock-file-README.md'));
-    // 预览正文走 Prism 高亮(文本被拆进 token span),按 textContent 断言。
+    // 预览正文走 CodeMirror 只读查看器（CodeViewer）：行号 + 按扩展名
+    // 懒加载语法高亮，按 CM 内容 textContent 断言。
     const code = await screen.findByTestId('files-dock-code');
-    expect(code.textContent).toContain('# hello');
+    expect(code.querySelector('.cm-content')?.textContent).toContain('# hello');
+    expect(code.querySelector('.cm-lineNumbers')).toBeTruthy();
     // 预览头部：相对路径 + 扩展名徽标
     const preview = screen.getByTestId('files-dock-preview');
     expect(within(preview).getByText('README.md')).toBeDefined();

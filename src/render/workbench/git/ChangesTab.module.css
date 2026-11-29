@@ -1,0 +1,17 @@
+/* ChangesTab —— 右 dock「审查」标签的工作区 diff 展示样式。
+ * 自 Inspector.module.css 迁出（检查器去重后改动子页签移除，
+ * 本组件成为审查标签的独立实现）。 */
+
+.wrap {
+  min-height: 0;
+  overflow: auto;
+}
+
+.pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-primary);
+}

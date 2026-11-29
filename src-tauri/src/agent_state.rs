@@ -49,6 +49,12 @@ struct DesktopPrefs {
     /// 占用的用户可显式设置该值;截断发生在字符边界并附可见提示。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agents_md_max_bytes: Option<usize>,
+    /// 原生菜单 / 托盘语言(`"en"` / `"zh-CN"`)。
+    ///
+    /// 与前端设置页的界面语言同源(`zhuye_set_menu_locale` 写入);
+    /// 缺省 `None` = 英文。启动时读入构建菜单,重启无「先英文后切换」闪烁。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    menu_locale: Option<String>,
     #[serde(flatten)]
     other: std::collections::BTreeMap<String, serde_json::Value>,
 }
@@ -110,6 +116,29 @@ impl AgentState {
     /// AGENTS.md 单文件注入字节上限;未配置 → `None`(不截断,完整注入)。
     pub(crate) fn agents_md_max_bytes() -> Option<usize> {
         Self::read_prefs().agents_md_max_bytes
+    }
+
+    /// 原生菜单 / 托盘语言;未配置 → 缺省英文。
+    pub(crate) fn menu_locale() -> Option<String> {
+        Self::read_prefs().menu_locale
+    }
+
+    /// 持久化菜单语言并返回落盘后的值(供调用方重建菜单)。
+    pub(crate) fn set_menu_locale(locale: &str) -> anyhow::Result<String> {
+        let path = prefs_path().ok_or_else(|| anyhow::anyhow!("no HOME dir for desktop prefs"))?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut prefs = match std::fs::read_to_string(&path) {
+            Ok(raw) => serde_json::from_str::<DesktopPrefs>(&raw).map_err(|error| {
+                anyhow::anyhow!("invalid desktop preferences {}: {error}", path.display())
+            })?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => DesktopPrefs::default(),
+            Err(error) => return Err(error.into()),
+        };
+        prefs.menu_locale = Some(locale.to_string());
+        crate::persistence::write_atomic(&path, serde_json::to_string_pretty(&prefs)?.as_bytes())?;
+        Ok(locale.to_string())
     }
 }
 

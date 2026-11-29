@@ -172,7 +172,9 @@ function buildDecorations(content: string, hunks: DiffHunk[]): {
   return { lines: lineBuilder.finish(), widgets: widgetBuilder.finish() };
 }
 
-function languageForPath(path: string): LanguageDescription | null {
+/** 文件路径 → language-data 语法描述（按扩展名匹配；无命中返回 null）。
+ *  导出供只读查看器（CodeViewer）复用同一套语言解析。 */
+export function languageForPath(path: string): LanguageDescription | null {
   const dot = path.lastIndexOf('.');
   const ext = dot >= 0 ? path.slice(dot + 1).toLowerCase() : '';
   return languageData.find((l) => l.extensions.some((e) => e.toLowerCase() === ext)) ?? null;
