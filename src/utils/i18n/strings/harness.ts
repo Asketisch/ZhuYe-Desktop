@@ -114,7 +114,7 @@ const harness: Record<string, StringEntry> = {
   'harness.inbox.kindDone':      { en: 'Completed',                     'zh-CN': '已完成' },
   'harness.inbox.reply':         { en: 'Send reply',                    'zh-CN': '发送回复' },
   'harness.inbox.approve':       { en: 'Approve',                       'zh-CN': '批准并执行' },
-  'harness.inbox.footShortcut':  { en: '⌘⇧R toggle · Esc close',        'zh-CN': '⌘⇧R 开关 · Esc 关闭' },
+  'harness.inbox.footShortcut':  { en: '⌘⇧N toggle · Esc close',        'zh-CN': '⌘⇧N 开关 · Esc 关闭' },
   'harness.inbox.footNote':      { en: 'Approvals and replies are applied to their session immediately', 'zh-CN': '批准与回复会立刻回写到对应会话' },
   'harness.inbox.nextStep':      { en: 'Next step',                     'zh-CN': '下一步' },
   'harness.inbox.planMeta':      { en: '{steps}-step plan · {done} done', 'zh-CN': '{steps} 步计划 · 已完成 {done} 步' },

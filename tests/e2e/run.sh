@@ -322,7 +322,16 @@ start_driver() {
     return 1
 }
 
-if ! start_dev_server; then
+if [ "${E2E_PREBUILT:-0}" = 1 ]; then
+    # 预构建二进制(release / .app)内嵌前端资产,无需 Vite dev server ——
+    # UTM 来宾环境不必装 node 工具链之外的构建依赖。见 tests/README.md。
+    echo "E2E_PREBUILT=1 —— 跳过 vite dev server(前端内嵌于二进制)" >> "$RESULT_DIR/e2e-vite.log" 2>/dev/null || true
+    if ! prepare_window_model; then
+        tcase "为隔离工作区准备模型配置" false
+        tfinish
+        exit 1
+    fi
+elif ! start_dev_server; then
     tcase "vite dev server 就绪(30s)" false
 elif ! prepare_window_model; then
     tcase "为隔离工作区准备模型配置" false

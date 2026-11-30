@@ -94,7 +94,13 @@ bash tests/guest/run-e2e-linux.sh
 # Windows ARM64 来宾(Git Bash)与 Tart macOS 来宾同理
 bash tests/guest/run-e2e-windows.sh
 bash tests/guest/run-e2e-macos.sh
+
+# 快捷键场景(默认布局无侵入:按 → 断言 → 复原)
+bash tests/guest/run-e2e-macos.sh shortcuts-macos
+bash tests/guest/run-e2e-linux.sh shortcuts
 ```
+
+来宾脚本默认 `E2E_PREBUILT=1`：被测二进制为 release 构建（前端资产内嵌），**跳过 Vite dev server**——来宾不必装 pnpm/Vite（仍需 node 跑 mock provider；macOS 需 Xcode CLT 编译 AX 驱动）。`E2E_APP_BIN` 缺省指向 `target/release/` 产物（macOS 为 .app 内的二进制）；显式传 Bash 绝对路径可覆盖。macOS 来宾需在「系统设置 → 隐私与安全性」给**发起测试的进程**（Terminal / sshd / 驱动固定路径二进制）授辅助功能与屏幕录制——一次性手动；快捷键场景对默认布局无残留（每步复原）。
 
 入口先运行视觉测试，再按 `e2e/scenario-names.txt` 逐项启动真实桌面应用。每项使用独立 HOME、工作区、应用数据和回环模型端点。首次构建和场景操作共用 `E2E_SCENARIO_TIMEOUT` 时限（秒，默认 900）。`E2E_KEEP=1` 保留 HOME 和工作区，路径写入场景日志。
 
@@ -106,7 +112,7 @@ bash tests/guest/run-e2e-macos.sh
 
 三平台均需前端环境。默认构建路径还需 Rust 工具链。安装前端依赖后运行 `pnpm exec playwright-core install chromium` 准备视觉层；WebDriver 场景使用本机 4444 端口，调试窗口从本机 5173 端口加载前端。视觉层使用 Playwright 和 `fakeBackend` 生成双主题截图，当前像素比对关闭。
 
-逐项结果写入 `.test-results/release-review.md`，场景目录 `.test-results/e2e-scenarios/<场景>/` 保存运行日志、驱动结果和可取得的窗口截图。macOS 同时保存辅助功能树。未选中、缺依赖和缺辅助功能权限的场景均有记录。具体断言与实机覆盖见 [覆盖矩阵](COVERAGE.md#桌面窗口场景矩阵)。
+逐项结果写入 `.test-results/release-review.md`，场景目录 `.test-results/e2e-scenarios/<场景>/` 保存运行日志、驱动结果和可取得的窗口截图。应用日志在 `e2e-*-window.log`（stdout+stderr），默认 `RUST_LOG=info,zhuye_desktop_lib=debug`（可在调用前显式覆盖）；引擎 traces（`$ZHUYE_HOME/traces/*.jsonl`，span / model-io）在隔离 HOME 内，需 `E2E_KEEP=1` 才随现场保留。macOS 同时保存辅助功能树。未选中、缺依赖和缺辅助功能权限的场景均有记录。具体断言与实机覆盖见 [覆盖矩阵](COVERAGE.md#桌面窗口场景矩阵)。
 
 #### 在 Linux Docker 后台运行
 

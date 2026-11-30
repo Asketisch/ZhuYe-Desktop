@@ -15,6 +15,12 @@ import { useAgentStore } from '@/stores/agentStore';
 import { useThemeCycle } from '@/logic/harness/shell/useThemeCycle';
 import { useCommandPaletteShortcut } from '@/logic/harness/shell/useCommandPaletteShortcut';
 import { useMenuEvents } from '@/logic/harness/shell/useMenuEvents';
+import { cycleEffort, nextInList } from '@/logic/harness/shell/menuActions';
+import { useEffortCapability } from '@/logic/input/composer/useEffortCapability';
+import { zhuye_get_effort, zhuye_set_effort } from '@/utils/commands/harness/permissions';
+import { zhuye_get_config, zhuye_set_model } from '@/utils/commands/harness/config';
+import { groupHasUsableCredential, listGroups, readActiveGroup } from '@/logic/knowledge/models/modelGroups';
+import { writeEffortPreference } from '@/stores/agent/policy/effortPreference';
 import { usePaletteActions } from '@/logic/harness/shell/usePaletteActions';
 import { useCurrentWorkspace, CURRENT_WORKSPACE_QUERY_KEY } from '@/logic/harness/shell/useCurrentWorkspace';
 import { useSessionBadges } from './useSessionBadges';
@@ -70,8 +76,6 @@ export function ShellBinding({ view: View, slots, content }: { view: ComponentTy
   // ⌘K / Ctrl+K 全局快捷键 + Esc 关闭
   const { paletteOpen, setPaletteOpen } = useCommandPaletteShortcut();
 
-  // 原生菜单事件消费(menu-check-updates → 设置页,由挂载时自动检查完成触发)。
-  useMenuEvents((to) => { void router.navigate({ to }); });
 
   /**
    * 切换工作区并失效相关缓存(失效集与 WorkspacesView 的切换路径一致)。
@@ -299,9 +303,43 @@ export function ShellBinding({ view: View, slots, content }: { view: ComponentTy
   }), [t, viewMode, workspaceLabel, pathname, harnessNavigate, ui.setSettingsOpen, version, updateVersion, badges, pendingCount, runningCount]);
 
   // harness 快捷键（⌘\ / ⌘` / dock 档位 / 任务中心 / 单色 / 主题 …）。
-  useHarnessShortcuts({
-    onNewSession: handleNewChat,
-    onNavigate: harnessNavigate,
+  useHarnessShortcuts({ onNavigate: harnessNavigate });
+
+  // 原生菜单事件消费：全部 menu-* 条目在此落地，动作与上面的 webview
+  // 快捷键调同一批函数（两路入口语义一致；循环切换见 menuActions）。
+  const { interrupt: interruptTurn } = useAgentStore();
+  const effortCapability = useEffortCapability();
+  useMenuEvents({
+    navigate: (to) => { void router.navigate({ to }); },
+    openSettings: () => ui.setSettingsOpen(true),
+    toggleRail: ui.toggleRail,
+    toggleTerminal: ui.toggleTerm,
+    newSession: handleNewChat,
+    interrupt: () => { void interruptTurn(); },
+    cycleEffort: () => {
+      void cycleEffort(
+        {
+          readCurrent: zhuye_get_effort,
+          supported: effortCapability.options,
+          write: zhuye_set_effort,
+          remember: writeEffortPreference,
+        },
+        useAgentStore.getState().loadedSessionId,
+      );
+    },
+    cycleModel: async () => {
+      // 模型组循环：按配置声明顺序切到下一个有可用凭据的组（末组回
+      // 首组）；模型取组默认模型（无则组内首个带 model 的凭据）。
+      const toml = await zhuye_get_config().catch(() => '');
+      if (!toml) return;
+      const usable = listGroups(toml).filter(groupHasUsableCredential);
+      const active = readActiveGroup(toml);
+      const next = nextInList(usable, usable.find((g) => g.id === active) ?? null);
+      if (!next) return;
+      const model = next.model.trim() || (next.credentials.find((c) => c.model.trim())?.model.trim() ?? '');
+      if (!model) return;
+      await zhuye_set_model(next.id, model).catch(() => {});
+    },
   });
 
   return <View

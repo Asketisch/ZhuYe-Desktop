@@ -280,6 +280,44 @@ it(scenario, async () => {
       await driver.wait(async () => !(await save.isEnabled()), 10_000);
       break;
     }
+    case 'shortcuts':
+    case 'shortcuts-macos': {
+      // 快捷键 E2E：按 → 断言 → 再按复原,保持默认布局。
+      // - `shortcuts`：webview 层快捷键(WebDriver 路径,Ctrl/meta 皆可 ——
+      //   webview 监听 metaKey || ctrlKey);
+      // - `shortcuts-macos`：同名场景,macOS 真窗口由 AX 驱动
+      //   (macos_agent_scenario.sh)另跑原生菜单/组合键;WebDriver 下先
+      //   跑同一组 webview 断言兜底。
+      const mod = process.platform === 'darwin' ? Key.COMMAND : Key.CONTROL;
+      const combo = async (keyText: string) => {
+        await driver.actions().keyDown(mod).sendKeys(keyText).keyUp(mod).perform();
+      };
+      // ⌘K 命令面板:开 → 断言 → Esc 关。
+      await combo('k');
+      await waitElement('command-palette');
+      await driver.actions().sendKeys(Key.ESCAPE).perform();
+      await waitAbsent('command-palette');
+      // ⌘I dock 开合:dock 有默认开态,断言「状态翻转」而非单向出现,
+      // 复原按回初始态(与 macOS AX 场景同语义)。
+      const tabbar = css('harness-dock-tabbar');
+      const tabbarVisible = async () => (await driver.findElements(tabbar)).length > 0;
+      const initialOpen = await tabbarVisible();
+      await combo('i');
+      await driver.wait(async () => (await tabbarVisible()) !== initialOpen, 10_000);
+      await combo('i');
+      await driver.wait(async () => (await tabbarVisible()) === initialOpen, 10_000);
+      // ⌘` 终端面板:开 → 断言 → 再按复原。
+      await combo('`');
+      await waitElement('terminal-root');
+      await combo('`');
+      await waitAbsent('terminal-root');
+      // ⌘, 设置弹窗(原生菜单 accelerator;依赖 menu-settings 前端消费)。
+      await combo(',');
+      await waitElement('settings-page');
+      await driver.actions().sendKeys(Key.ESCAPE).perform();
+      await waitAbsent('settings-page');
+      break;
+    }
     default: throw new Error(`未知窗口场景: ${scenario}`);
   }
 }, 420_000);

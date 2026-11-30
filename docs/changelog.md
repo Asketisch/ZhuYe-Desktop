@@ -4,6 +4,11 @@
 
 ## 未发布
 
+- **快捷键注入 E2E 场景落地 + 原生菜单事件全接通（v1.14 快捷键基建）**：
+  ① **产品修复**：原生菜单派发的 7 个 `menu-*` 事件此前只有 check-updates 有前端消费者（菜单 accelerator 还会吞掉按键，webview 侧同名快捷键永不触发）——`useMenuEvents` 全量接线（⌘, 设置 / ⌘B 侧栏 / ⌘\` 终端 / ⌘⇧M 切换模型 / ⌘⇧R 切换思考深度 / ⌘N 新建 / ⌘⇧I 中断），循环切换纯函数化（`menuActions.ts`：读当前 → 取下一档 → 写回 → 记 per-session 偏好，与模型页同款）。消解双重绑定：webview 删掉与菜单 accelerator 撞键的 ⌘N / ⌘⇧M / ⌘⇧R 分支，收件箱 / 单色模式改绑 ⌘⇧N / ⌘⇧U。
+  ② **AX 驱动扩展**（`tests/e2e/macos_ax_driver.swift`）：`key <键名+修饰>` 组合键注入（全局 HID 层，activate 应用后投递；实测 `postToPid` 对部分组合键会被 WKWebView 吞掉，⌘K 正常而 ⌘I 无效，故组合键一律走全局层）、`resize <宽> <高>`（避开 useResponsiveShell 窄窗自动折叠）。已知边界：按 pid 的 AX 菜单栏子树不完整（仅系统 Apple 菜单可遍历），按名按压菜单项不可行。
+  ③ **快捷键场景**：`shortcuts`（WebDriver）/ `shortcuts-macos`（AX 驱动）——⌘I dock「关→开」+ ⌘K 命令面板 + ⌘, 设置弹窗（`menu-settings` 消费链，含复按可重复触发）+ ⌘\` 终端面板，每步「按 → AX/DOM 断言 → 复原」。本机宿主 `shortcuts-macos` 已 PASS。已知产品怪癖登记：dock **开着**时 ⌘I 关不掉（store→UI 绑定「开→关」方向断开，稳定复现待修）；dock/终端开关状态持久化在 WebView localStorage（不随 `ZHUYE_HOME` 隔离），场景以 AXPress 按钮恢复基态。
+  ④ **E2E 基建**：`E2E_PREBUILT=1` 跳过 Vite dev server（release 构建前端内嵌，UTM 来宾免装 pnpm，`tests/guest/*.sh` 默认开启）；AX 等待循环加 System Events「戳」（WKWebView 辅助功能树需 AX 客户端首连才构建——此前偶发「AX 树未就绪」SKIP 与组合键断言不稳的共同根因）+ 上限 20s→60s；`RUST_LOG=info,zhuye_desktop_lib=debug` 默认导出（应用日志不再只有 ERROR）。
 - **桌面端非 GUI 全链路演练与离线网关门禁 + 四项后端接线问题修复**：对齐上游
   `zhuye-agent/tests/live/cli_e2e.*` 与 `tests/e2e_gateway/run.sh`，在不改动真机 GUI 窗口测试的前提下
   补齐桌面端完整 IPC + AgentThread + HTTP/SSE 全链路验证，并修复全链路实测揭露的四项桌面后端既有缺口。
