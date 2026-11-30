@@ -30,6 +30,10 @@
     消除含 `resource_glob` 的 `deny` 规则对非目标路径的 fail-closed 误拦截；
     ④ 修复 `app-core/src/activity.rs::ActivityLog::clear_memory` 在 `persist=true` 时先占位释放旧 `Arc`
     再获取/新建持久化 logger，消除 `OnceLock` `Weak` 缓存导致 `zhuye_clear_activity()` 内存清空失效的问题。
+- **智能切换（smart-switch）全链路落地（上游 feat/smart-switch，submodule 16abdff→aff1654 系列）**：模型组额度耗尽的准确识别与整组自动切换，引擎能力下沉上游（其他上游消费者共享），桌面做接线与第二步骤（图标 / 余额 UI）。
+  ① **引擎侧（上游四能力提交）**：错误体耗尽分类（`billing/exhaustion`：402 一律钱包耗尽、`insufficient_quota` / `credit_balance_too_low` / `RESOURCE_EXHAUSTED` / `usage limit` / 中文余额额度词为强特征码，每分钟限流负向词一票否决）——4xx 余额类错误从 `GiveUp` 终止回合改为 `QuotaExhausted` 长冷却 + failover，五个 provider 的 429 分流保留 body 交统一分类；钱包余额 QuotaProvider 九家（DeepSeek / Moonshot / 硅基流动 / StepFun / OpenRouter / Novita / 智谱余额 / AiHubMix / new-api 中转站，端点对齐 QuotaHub，`QuotaSnapshot` 增 `balance` / `currency`，`balance <= 0` 判耗尽）；smart-switch 门控型 bundled 插件（`plugins/smart-switch/`，默认开）：余额主动轮询（默认 5 分钟）提前冷却、充值 / 窗口重置恢复解除冷却、整组耗尽发 `Routing{group_drained}` 前瞻信号（协议 additive）；`max_tokens = 0` = 本地窗口不判耗尽（钱包凭据 API 瞬时失败回退不误判）。
+  ② **桌面接线**：`state/quota.rs` / `commands/config.rs` 镜像九家映射，`PlanQuotaSnapshot` 增 `balance` / `currency`；planFailover 主路径升级为引擎 routing 信号持久化跟随（`group_drained` 迁移 `[active].group`、`spec_fallback` 按 `targetHint` 跟随引擎实际切换目标），错误文案匹配降为兜底；模型组页凭据行加 `check_via` 余额来源下拉（13 家）与「查余额」试查 chip，`GroupNav` 加「整组冷却」耗尽徽标。
+  ③ **内置 Provider 图标（第二步骤）**：`public/icons/providers/` 内置 58 个第一方厂商 SVG（lobehub/icons 体系，MIT 许可本地转拷），`providerIcon.ts` 本地化（离线可用，取代 models.dev 在线拉取）+ 关键词映射扩至全量 58 家；单色 SVG 走 CSS mask 跟随主题色（暗色不黑块）；`GroupDetail` base_url 输入行实时识别徽标。
 - **修复非 macOS 平台编译失败（CI 三平台全红）—— shell_env PATH 补全的 cfg 门控不一致**：GUI 启动 PATH 补全
   （`src-tauri/src/shell_env.rs`，随 7d3fc67d 引入）里 `ENV_BEGIN_MARKER` / `ENV_END_MARKER` 两个定界标记带
   `#[cfg(target_os = "macos")]`，而消费它们的 `parse_snapshot_path`（纯函数）与 `capture_login_shell_path` 的脚本

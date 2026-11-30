@@ -18,6 +18,7 @@
 | `rebind.rs`（+ `rebind/tests.rs`） / `reload.rs`（+ `reload/tests.rs`） | 会话换绑（后台持续运行：demote/promote/后台表） / provider 栈热重载（plugins 段变更含门控工具差量同步），测试走 `#[cfg(test)] mod tests;` 目录形式 |
 | `plugins.rs` / `plugin_hooks.rs` / `plugin_status.rs` / `prompt_guard.rs` / `web_search.rs` | 插件运行时接线（含 `apply_bundled_tool_gates`：web_search / notebook_edit 门随配置差量 register/unregister 共享工具表；web_search 门 = 插件开关 **且** API key 已配置）/ 插件事件桥 / 加载快照 / 提示注入守卫装配（`ZHUYE_PROMPT_GUARD` > `[prompt_guard].enabled` > `true`，共享 `GuardStats` 进 `tools`、会话及子代理）/ web_search key 判定与 `tool_env` 构造（`[web_search].api_key` 或 `BRAVE_API_KEY` 任一非空） |
 | `autopilot.rs` / `quota.rs` / `remote_config.rs` | Autopilot 装配 / coding plan 配额接线 / 远端连接配置 |
+| `autopilot.rs` / `quota.rs` / `remote_config.rs` | Autopilot 装配 / coding plan 配额接线（v1.12 镜像上游 feat/smart-switch:钱包余额类九家 make_provider + config→runtime 转换臂;`max_tokens=0` = 本地窗口不判耗尽）/ 远端连接配置 |
 | `agent.rs` 内 `browser` 字段 | 受控浏览器管理器（`src-tauri/src/browser_backend.rs`）：启动/attach + screencast 帧流；tokio Mutex（命令体持锁跨 await） |
 | `remote.rs` | SSH 远程会话管理器：host 注册表（`$ZHUYE_HOME/remote-hosts.json`）+ serve 子进程传输（远端命令经 `sh -lc` 登录 shell）+ 事件泵（前台进 `session_tx`、后台进 `background_tx`）+ 远端 bootstrap 安装脚本；`foreground_remote` 插槽驱动 submit/submit_op 整条路由远端 stdin |
 | `permissions.rs` / `sandbox.rs` / `sandbox_writable.rs` / `recorder_guard.rs` / `side_channel_forwarder.rs` / `subagents.rs` / `task_hooks.rs` / `activity.rs` / `discussion.rs` | 权限层装配 / OS 沙箱落点 / GUI 附加可写目录并入纯函数（自 `thread_factory.rs` 拆出，单测绑定合并语义）/ 会话写入协调 / 终态事件补发 / 子代理工具注册 / 任务生命周期转发 / activity 订阅 / 讨论运行态 |

@@ -27,10 +27,7 @@ import { planFromRollout, turnsFromRollout } from '../replay';
 import {
   createAutoCompactController,
 } from './policy/autoCompact';
-import {
-  createWiredPlanFailoverController,
-  extractExhaustionSignal,
-} from './policy/planFailover';
+import { createWiredPlanFailoverController, extractFailoverSignal } from './policy/planFailover';
 import { reduceEvent } from './reducer';
 import { appendItem, markTurn, userAttachmentsFromItems } from './turns';
 import { runQueryGuardStats } from './policy/guardStats'; // F01
@@ -239,11 +236,10 @@ export const useAgentStore = create<AgentState>((set, get) => {
           void get().syncGoalSnapshot();
         }
       }
-      // coding plan 额度耗尽 → 自动切换默认供应商（内部有开关 + 防抖）。
-      if (event.msg.type === 'quota_exhausted' || event.msg.type === 'error') {
-        const signal = extractExhaustionSignal(event.msg, get().session?.provider ?? null);
-        if (signal) void planFailover.handle(signal);
-      }
+      // 额度耗尽自动切换:routing 信号跟随(主) + 耗尽文案匹配(兜底),
+      // 共享开关与防抖(分层见 planFailover)。
+      const failoverSignal = extractFailoverSignal(event.msg, get().session?.provider ?? null);
+      if (failoverSignal) void planFailover.handle(failoverSignal);
       // 提示词方案失效自清理:bind 恢复重发的手动 profile 已不在当前线程
       // 提示词库(换工作区/内置变体改名/用户层被删)时引擎报本错误且校验
       // 失败不落 rollout —— 清掉 per-session 缓存键(不清则每次切回该会话

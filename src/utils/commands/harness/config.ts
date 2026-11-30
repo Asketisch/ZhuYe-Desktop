@@ -98,12 +98,17 @@ export interface PlanQuotaSnapshot {
   max_tokens: number | null;
   /** 窗口重置时间(RFC3339;厂商未返回为 null)。 */
   resets_at: string | null;
+  /** v1.12 智能切换:钱包余额(按量付费厂商,单位随 currency);套餐窗口类为 null。 */
+  balance: number | null;
+  /** 钱包余额币种(如 "CNY" / "USD")。 */
+  currency: string | null;
 }
 
 /**
- * 查询 coding plan 剩余额度(对着厂商用量 API,端点与 cc-switch 一致)。
- * `checkVia` = plan 配置的 `quota.check_via`(kimi / zhipu / minimax / zenmux);
- * 传显式 baseUrl/apiKey,编辑中未保存的表单也能直接试查。
+ * 查询凭据配额/余额(对着厂商用量 API,端点与 cc-switch / QuotaHub 一致)。
+ * `check_via` = 凭据配置的 `quota.check_via`(kimi / zhipu / deepseek /
+ * moonshot / siliconflow 等全量 QuotaSource);传显式 baseUrl/apiKey,
+ * 编辑中未保存的表单也能直接试查。
  */
 export async function zhuye_query_plan_quota(
   base_url: string,

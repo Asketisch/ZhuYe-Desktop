@@ -1,17 +1,21 @@
 /**
  * 模型组额度耗尽自动切换（跨模型组 failover）。
  *
- * 分层职责：
- *  - 同组内凭据切换（429/401/5xx 冷却 + failover）由上游
- *    zhuye-core graph 层完成，GUI 无需介入；
- *  - **跨模型组**的切换（`[active].group` → 备用组）没有上游编排，
- *    由本模块在前端补齐：监听 `quota_exhausted` / `error` 事件,
- *    判定耗尽 → 挑选备用模型组 → `zhuye_save_config` 落盘 →
- *    后端热重载模型栈（`state/reload.rs`）→ toast 告知用户。
+ * 分层职责（v1.12 智能切换后）：
+ *  - **请求级切换**：上游引擎全权负责 —— 同池凭据轮换冷却（zhuye-core
+ *    graph）+ 错误体耗尽分类（4xx 余额错误长冷却而非终止回合）+ spec
+ *    链切 fallback 组（`Routing{spec_fallback}` 事件）；smart-switch
+ *    门控插件再补主动轮询（提前冷却 / 恢复解除 / `group_drained` 信号）；
+ *  - **持久化跟随**（本模块主路径）：监听引擎 `routing` 事件
+ *    （`group_drained` / `spec_fallback`）→ 把 `[active].group` 迁移到
+ *    可用组并落盘（`zhuye_save_config` → 后端热重载）→ toast 告知。
+ *    `spec_fallback` 跟随引擎的实际切换目标（`targetHint`）；
+ *  - **文案匹配兜底**（本模块次路径）：`quota_exhausted` / `error`
+ *    事件按耗尽特征词匹配 —— 引擎事件链路缺失时（旧版本引擎 / 未预期
+ *    错误形态）的最后防线，401 不算耗尽。
  *
  * 「模型组」是配置里唯一的接入层：组 id 既是 `[active].group` 的写入值，
- * 也是引擎侧的池名 —— 旧的内置编码套餐（plan）概念整层删除，套餐能力
- * 下沉为组内凭据，由组内轮换消化。
+ * 也是引擎侧的池名。
  *
  * 依赖注入（getConfig/saveConfig/pushToast）使控制器可脱离 zustand
  * 与 Tauri IPC 单测。
@@ -62,6 +66,11 @@ export interface PlanExhaustionSignal {
   label?: string;
   /** 人类可读原因（toast 文案）。 */
   reason: string;
+  /** v1.12 智能切换：引擎已切到的目标组（`spec_fallback` 事件的
+   * `to_credential` spec 前缀）。非空时持久化跟随该组，跳过
+   * `pickFailoverGroup` 的本地挑选 —— 跟随引擎的实际选择，避免
+   * 「引擎切了 B 组、配置却写到 C 组」的偏差。 */
+  targetHint?: string;
 }
 
 interface ExhaustedMsgLike {
@@ -122,6 +131,47 @@ function readDetailsProvider(details: unknown): string | null {
   return typeof provider === 'string' ? provider : null;
 }
 
+interface RoutingMsgLike {
+  type: string;
+  kind?: string;
+  from_credential?: string;
+  to_credential?: string;
+}
+
+/**
+ * v1.12 智能切换主路径：从引擎 `routing` 事件提取「持久化跟随」信号。
+ *
+ * - `group_drained`（smart-switch 编排器轮询的组级前瞻信号）：
+ *   `from_credential` 装组 id —— 该组整组冷却，需迁移 `[active].group`
+ *   （目标由 `pickFailoverGroup` 挑选）。
+ * - `spec_fallback`（请求期引擎已切到 fallback spec）：跟随引擎的
+ *   **实际选择**（`to_credential` spec 前缀）持久化 —— 比本地重挑更准。
+ *
+ * 其余 routing 事件（同池换凭据 / 冷却开始清除）不触发换组。返回 null
+ * 表示无跟随信号。
+ */
+export function extractRoutingFollowSignal(
+  msg: RoutingMsgLike,
+  currentGroup: string | null,
+): PlanExhaustionSignal | null {
+  if (msg.type !== 'routing') return null;
+  if (msg.kind === 'group_drained') {
+    return {
+      group: msg.from_credential ?? currentGroup ?? '',
+      reason: '整组凭据已耗尽（引擎信号）',
+    };
+  }
+  if (msg.kind === 'spec_fallback' && msg.to_credential) {
+    const target = msg.to_credential.split('/')[0] ?? '';
+    return {
+      group: msg.from_credential?.split('/')[0] ?? currentGroup ?? '',
+      reason: '引擎已切到备用模型组',
+      targetHint: target || undefined,
+    };
+  }
+  return null;
+}
+
 export interface PlanFailoverDeps {
   /** 读取当前 config TOML（zhuye_get_config）。 */
   getConfig: () => Promise<string>;
@@ -158,7 +208,14 @@ export function createPlanFailoverController(deps: PlanFailoverDeps): PlanFailov
       let target: ReturnType<typeof pickFailoverGroup>;
       try {
         toml = await deps.getConfig();
-        target = pickFailoverGroup(toml, failed);
+        // v1.12 智能切换：spec_fallback 信号带引擎的实际切换目标 ——
+        // 跟随它（目标组无可用凭据时回退本地挑选）；其余信号本地挑选。
+        target =
+          signal.targetHint != null
+            ? (listGroups(toml).find(
+                (g) => g.id === signal.targetHint && groupHasUsableCredential(g),
+              ) ?? pickFailoverGroup(toml, failed))
+            : pickFailoverGroup(toml, failed);
       } catch {
         return; // config 读不到时保持沉默 —— 不在错误风暴里叠加 UI 噪音。
       }
@@ -196,6 +253,22 @@ export function createPlanFailoverController(deps: PlanFailoverDeps): PlanFailov
       deps.onSwitched(failed, target.id);
     },
   };
+}
+
+/**
+ * store 事件分派一步：`routing` → 持久化跟随信号（主路径）；`error` /
+ * `quota_exhausted` → 耗尽文案匹配（兜底）。其余事件返回 null —— store
+ * 派发点据此一行接入,两路共享同一开关与防抖。
+ */
+export function extractFailoverSignal(
+  msg: { type: string },
+  currentGroup: string | null,
+): PlanExhaustionSignal | null {
+  if (msg.type === 'routing') return extractRoutingFollowSignal(msg, currentGroup);
+  if (msg.type === 'quota_exhausted' || msg.type === 'error') {
+    return extractExhaustionSignal(msg, currentGroup);
+  }
+  return null;
 }
 
 /** store 专用的接线工厂 —— 把 zustand 侧依赖(pushToast / set / session)

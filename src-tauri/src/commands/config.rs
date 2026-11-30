@@ -358,6 +358,11 @@ pub struct PlanQuotaSnapshot {
     pub max_tokens: Option<u64>,
     /// 窗口重置时间(RFC3339;厂商未返回为 null)。
     pub resets_at: Option<String>,
+    /// v1.12 智能切换:钱包余额(按量付费厂商,单位随 `currency`);
+    /// 套餐窗口类厂商为 null。
+    pub balance: Option<f64>,
+    /// 钱包余额币种(如 "CNY" / "USD")。
+    pub currency: Option<String>,
 }
 
 /// 把 `check_via` 字符串(`kimi | zhipu | minimax | zenmux | …`,与
@@ -416,6 +421,8 @@ pub async fn zhuye_query_plan_quota(
                 remaining_tokens: None,
                 max_tokens: None,
                 resets_at: None,
+                balance: None,
+                currency: None,
             });
         }
     };
@@ -432,6 +439,8 @@ pub async fn zhuye_query_plan_quota(
         remaining_tokens: snapshot.remaining_tokens,
         max_tokens: snapshot.max_tokens,
         resets_at: snapshot.resets_at.map(|dt| dt.to_rfc3339()),
+        balance: snapshot.balance,
+        currency: snapshot.currency,
     })
 }
 

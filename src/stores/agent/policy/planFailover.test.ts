@@ -9,6 +9,7 @@ import {
   AUTO_FAILOVER_PREF_KEY,
   createPlanFailoverController,
   extractExhaustionSignal,
+  extractRoutingFollowSignal,
   FAILOVER_DEBOUNCE_MS,
   type PlanFailoverDeps,
 } from './planFailover';
@@ -191,5 +192,67 @@ describe('createPlanFailoverController', () => {
     expect(isAutoFailoverEnabled()).toBe(true);
     localStorage.setItem(AUTO_FAILOVER_PREF_KEY, 'off');
     expect(isAutoFailoverEnabled()).toBe(false);
+  });
+});
+
+// ── v1.12 智能切换:routing 事件持久化跟随主路径 ────────────────────
+
+describe('extractRoutingFollowSignal', () => {
+  it('group_drained 信号:from_credential 装组 id,无 targetHint(本地挑选)', () => {
+    const signal = extractRoutingFollowSignal(
+      { type: 'routing', kind: 'group_drained', from_credential: 'glm-a' },
+      'glm-a',
+    );
+    expect(signal).not.toBeNull();
+    expect(signal?.group).toBe('glm-a');
+    expect(signal?.targetHint).toBeUndefined();
+  });
+
+  it('spec_fallback 信号:targetHint 跟随引擎实际切换目标(spec 前缀)', () => {
+    const signal = extractRoutingFollowSignal(
+      {
+        type: 'routing',
+        kind: 'spec_fallback',
+        from_credential: 'glm-a/glm-4',
+        to_credential: 'deepseek-b/deepseek-chat',
+      },
+      'glm-a',
+    );
+    expect(signal?.group).toBe('glm-a');
+    expect(signal?.targetHint).toBe('deepseek-b');
+  });
+
+  it('同池换凭据/冷却事件不触发换组', () => {
+    expect(extractRoutingFollowSignal({ type: 'routing', kind: 'switched' }, 'glm-a')).toBeNull();
+    expect(
+      extractRoutingFollowSignal({ type: 'routing', kind: 'cooldown_started' }, 'glm-a'),
+    ).toBeNull();
+    expect(extractRoutingFollowSignal({ type: 'error' }, 'glm-a')).toBeNull();
+  });
+});
+
+describe('createPlanFailoverController:routing 跟随', () => {
+  it('spec_fallback 的 targetHint 优先于本地挑选(跟随引擎实际选择)', async () => {
+    const { deps, calls } = makeDeps();
+    const controller = createPlanFailoverController(deps);
+    await controller.handle({
+      group: 'glm-a',
+      reason: '引擎已切到备用模型组',
+      // 本地挑选按 TOML 顺序会选中第一个可用组 demo;
+      // targetHint 强制跟随引擎实际切到的 backup 组。
+      targetHint: 'backup',
+    });
+    expect(calls.saved).toHaveLength(1);
+    expect(calls.saved[0]).toContain('"backup"');
+    expect(calls.switched).toEqual([['glm-a', 'backup']]);
+  });
+
+  it('targetHint 指向不存在的组时回退本地挑选', async () => {
+    const { deps, calls } = makeDeps();
+    const controller = createPlanFailoverController(deps);
+    await controller.handle({ group: 'glm-a', reason: 'r', targetHint: 'no-such-group' });
+    expect(calls.saved).toHaveLength(1);
+    // 回退 pickFailoverGroup:TOML 顺序第一个可用组 = demo。
+    expect(calls.switched[0][1]).toBe('demo');
   });
 });

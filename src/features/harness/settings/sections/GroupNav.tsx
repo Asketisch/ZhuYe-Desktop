@@ -41,6 +41,9 @@ export function GroupNav({ groups, activeId, selectedId, poolSignature, onSelect
         const pool = pools.find((p) => p.group === group.id) ?? null;
         // 健康点:绿 = 池全可用;橙 = 有冷却中凭据;灰 = 无池信息(组内无凭据 / 查询中)。
         const dotState = pool == null ? 'none' : pool.healthy >= pool.total ? 'ok' : 'cooling';
+        // v1.12 智能切换:整组冷却(healthy=0 且有凭据)→ 红色耗尽徽标 ——
+        // 派生自池健康快照,零新增请求;逐凭据余额数字在右侧详情查看。
+        const drained = pool != null && pool.total > 0 && pool.healthy === 0;
         return (
           <button
             key={group.id}
@@ -61,6 +64,11 @@ export function GroupNav({ groups, activeId, selectedId, poolSignature, onSelect
                 {group.id === activeId && (
                   <Badge variant="success" solid>
                     {t('settings.groups.defaultBadge')}
+                  </Badge>
+                )}
+                {drained && (
+                  <Badge variant="danger" data-testid={`group-drained-${group.id}`}>
+                    {t('settings.groups.groupDrained')}
                   </Badge>
                 )}
               </span>
