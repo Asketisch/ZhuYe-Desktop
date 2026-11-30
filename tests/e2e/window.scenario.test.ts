@@ -290,6 +290,10 @@ it(scenario, async () => {
       //   跑同一组 webview 断言兜底。
       // 每步打 step 标记:CI 日志定位第一个失败的键位(WebKitGTK 的
       // actions 组合键传递、⌘I 开→关方向等产品/平台差异靠它区分)。
+      // 前置:窗口 ≥1280 宽 —— 窄窗下 ⌘I 开 dock 会触发
+      // useResponsiveShell 的窄窗自动折叠(开→同帧收回,表现为「未翻转」;
+      // 实测 800px 窗口 dock 一开 main 就低于 520px 阈值)。
+      await driver.manage().window().setRect({ width: 1280, height: 900 });
       const mod = process.platform === 'darwin' ? Key.COMMAND : Key.CONTROL;
       const combo = async (keyText: string) => {
         await driver.actions().keyDown(mod).sendKeys(keyText).keyUp(mod).perform();
