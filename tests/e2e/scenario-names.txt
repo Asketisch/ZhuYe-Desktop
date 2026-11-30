@@ -8,3 +8,5 @@ switch-running
 switch-approval
 terminal
 file-edit
+shortcuts
+shortcuts-macos

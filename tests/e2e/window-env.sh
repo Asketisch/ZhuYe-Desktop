@@ -5,6 +5,10 @@ configure_window_environment() {
     export TMPDIR="$ISO_HOME/tmp"
     mkdir -m 700 "$TMPDIR" || return 1
     unset ZHUYE_MAIN_MODEL ZHUYE_COMPACT_MODEL ZHUYE_SUBAGENT_MODEL
+    # 应用 tracing 走 tracing_subscriber::fmt::init(),无 RUST_LOG 时默认只记
+    # ERROR —— E2E 的 e2e-*-window.log 基本为空,排障无从下手。这里给 info
+    # 级默认值(调用方已显式设置则尊重);env-filter 透传给应用进程。
+    export RUST_LOG="${RUST_LOG:-info,zhuye_desktop_lib=debug}"
 
     if [ "$platform" = Linux ]; then
         export XDG_DATA_HOME="$ISO_HOME/.local/share"

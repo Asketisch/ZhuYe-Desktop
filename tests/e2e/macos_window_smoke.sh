@@ -39,6 +39,10 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+if [ "${E2E_PREBUILT:-0}" = 1 ]; then
+    # 预构建二进制内嵌前端资产,无需 Vite dev server(UTM 来宾免装构建链)。
+    echo "E2E_PREBUILT=1 —— 跳过 vite dev server" > "$RESULT_DIR/e2e-macos-vite.log"
+else
 if (exec 3<>/dev/tcp/127.0.0.1/5173) 2>/dev/null; then
     echo "端口 5173 已被占用" >&2
     exit 2
@@ -58,6 +62,7 @@ if [ "$ready" -ne 1 ]; then
     echo "Vite dev server 30s 未就绪" >&2
     tail -20 "$RESULT_DIR/e2e-macos-vite.log" >&2 || true
     exit 2
+fi
 fi
 
 if [ "${E2E_LIVE_MODE:-0}" = 1 ]; then
@@ -132,7 +137,13 @@ if [ ! -x "$ax_driver" ] || [ "$HERE/macos_ax_driver.swift" -nt "$ax_driver" ]; 
     mv -f "$tmp_driver" "$ax_driver"
 fi
 # WebKit 的 AXWebArea 晚于系统窗口建立，等待它与输入框都可见。
-for _ in $(seq 1 40); do
+# 60s 上限:Vite 冷启动的首屏(chunk 全量 transform)可能远超 20s。
+# 关键:每轮先经 System Events「戳」一下被测进程 —— WKWebView 的辅助
+# 功能树需要 AX 客户端首次连接才构建;AX 驱动的 snapshot 连接触发不了
+# 它(实测树只有系统级 6 元素),System Events 连接后树才完整(92 元素)。
+# 这也是此前偶发「AX 树未就绪」SKIP 与组合键断言不稳的共同根因。
+for _ in $(seq 1 60); do
+    osascript -e "tell application \"System Events\" to count windows of (first application process whose unix id is $APP_PID)" >/dev/null 2>&1 || true
     rc=0
     "$ax_driver" "$APP_PID" snapshot >"$RESULT_DIR/e2e-macos-ax-tree.json" 2>"$RESULT_DIR/e2e-macos-ax-error.log" || rc=$?
     [ "$rc" != 3 ] || break
@@ -141,7 +152,7 @@ for _ in $(seq 1 40); do
         ax_ready=1
         break
     fi
-    sleep 0.5
+    sleep 1
 done
 scenario_timeout="${E2E_SCENARIO_TIMEOUT:-900}"
 [[ "$scenario_timeout" =~ ^[1-9][0-9]*$ ]] || { echo '无效的场景超时' >&2; exit 1; }

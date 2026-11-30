@@ -60,7 +60,7 @@
 - 视觉构建入口 `visual/main.tsx` **必须引入被测应用的真实样式表**（v3 起为 `src/render/styles/harness.css`）——只引 `tokens.css`/`base.css` 会拍到无布局骨架的空页面，基线从此失真。`visual.spec.ts` 有守卫断言「构建入口引入了 harness.css」，漏引即红。
 - 主题在**应用启动前**注入：`page.addInitScript` 必须在应用脚本执行前写 `localStorage['zhuye-theme']`，否则 `getTheme()` 读不到当轮主题，亮/暗基线会整体颠倒且跨用例互相污染。
 - **基线必须与消费它的 CI job 同平台生成**：字体渲染差异会逐像素失配。macOS 基线本机生成，linux / windows 走 `.github/workflows/visual-baselines.yml`（`workflow_dispatch` → 下载 artifact 覆盖入库），不要拿本机产物冒充。
-- WebDriver 场景清单在 `e2e/scenario-names.txt`，`scenario-runner.sh` 按场景独立创建隔离环境和应用进程，支持 `E2E_SCENARIOS` 筛选和 `E2E_SCENARIO_TIMEOUT`；旧 `window.smoke.test.ts` 仍被挂起，不得计为执行。macOS 按场景探测辅助功能，缺权限或无法操作时逐条记录 SKIP。`live/window_e2e.sh` 为本地实模型窗口入口，必须显式配置。
+- WebDriver 场景清单在 `e2e/scenario-names.txt`，`scenario-runner.sh` 按场景独立创建隔离环境和应用进程，支持 `E2E_SCENARIOS` 筛选和 `E2E_SCENARIO_TIMEOUT`；旧 `window.smoke.test.ts` 仍被挂起，不得计为执行。macOS 按场景探测辅助功能，缺权限或无法操作时逐条记录 SKIP。`live/window_e2e.sh` 为本地实模型窗口入口，必须显式配置。快捷键场景（`shortcuts` WebDriver / `shortcuts-macos` AX 组合键）按「按 → 断言 → 复原」保持默认布局；AX 驱动支持 `key <键名+修饰>` 组合键注入（⌘K / ⌘, 等），**没有**按名按压菜单栏项的动作（按 pid 的 AX 菜单栏子树不完整，实测仅系统 Apple 菜单可遍历）。`E2E_PREBUILT=1` 跳过 Vite dev server（release 构建前端内嵌，UTM 来宾免装 pnpm）；应用日志默认 `RUST_LOG=info`，traces 需 `E2E_KEEP=1` 保留。
 - e2e 真窗口路径分平台：Linux（tauri-driver + WebKitWebDriver）与 Windows（tauri-driver + msedgedriver）走 WebDriver；macOS 无 WKWebView WebDriver，走系统窗口探针与 Swift 辅助功能驱动（`e2e/macos_window_smoke.sh`）；Vite 在仓库根运行，应用必须在 `ISO_CWD` 启动以隔离工作区数据。默认由 Cargo 构建，来宾可通过 `E2E_APP_BIN` 使用为该平台从当前源码构建的调试二进制。
 - `guest/` 提供 UTM/Tart 来宾的一键入口（依赖安装 + 严格 L5），落点与门禁语义不得在脚本内重定义。
 - 仓库根 `vitest.config.ts` 收集 `src/**` + `tests/**`，但排除 `tests/e2e/**` 与 `tests/visual/**`（L5 各自用独立 vitest.config.ts 跑）。
