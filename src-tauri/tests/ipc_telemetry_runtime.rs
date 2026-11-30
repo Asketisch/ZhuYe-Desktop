@@ -153,10 +153,30 @@ fn model_turn_writes_activity_trace_and_span_records() {
     );
     let audit = common::isolated_home().join(".zhuye/activity/activity.jsonl");
     assert!(audit.exists(), "activity audit file missing: {audit:?}");
-    let disk = std::fs::read_to_string(audit).unwrap();
+    let disk = std::fs::read_to_string(&audit).unwrap();
     assert!(
         disk.contains("turn_complete"),
         "activity audit content missing: {disk}"
+    );
+    let count_before = common::invoke_ok("zhuye_activity_count", json!({}))
+        .as_u64()
+        .unwrap_or(0);
+    assert!(count_before > 0, "清空前内存 activity 计数应非零");
+    common::invoke_ok("zhuye_clear_activity", json!({}));
+    let count_after = common::invoke_ok("zhuye_activity_count", json!({}))
+        .as_u64()
+        .unwrap_or(u64::MAX);
+    assert_eq!(count_after, 0, "清空后持久化模式内存 activity 计数必须归零");
+    let after_list: Vec<Value> =
+        serde_json::from_value(common::invoke_ok("zhuye_list_activity", json!({}))).unwrap();
+    assert!(
+        after_list.is_empty(),
+        "清空后内存列表必须为空: {after_list:?}"
+    );
+    let disk_after = std::fs::read_to_string(&audit).unwrap();
+    assert!(
+        disk_after.contains("turn_complete"),
+        "清空内存不应破坏磁盘审计文件: {disk_after}"
     );
     assert!(
         runtime

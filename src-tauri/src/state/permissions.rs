@@ -37,7 +37,7 @@ use tracing::warn;
 use zhuye_core::AgentConfig;
 use zhuye_permissions::{
     ChainedPermissionStore, FilePermissionStore, HeuristicYoloClassifier, InMemoryPermissionStore,
-    PermissionResolver, PermissionStore, RuleMatch, evaluate_with_context,
+    PermissionResolver, PermissionStore, PolicyEngine, RuleMatch,
 };
 
 /// 桌面端权限兜底：读取失败或规则集不完整时一律要求人工确认。
@@ -55,8 +55,32 @@ struct FailsafePermissionResolver {
 #[async_trait]
 impl PermissionResolver for FailsafePermissionResolver {
     async fn resolve_with_context(&self, tool_name: &str, bash_command: Option<&str>) -> RuleMatch {
+        self.resolve_with_resources(tool_name, bash_command, &[])
+            .await
+    }
+
+    async fn resolve_with_resource(
+        &self,
+        tool_name: &str,
+        bash_command: Option<&str>,
+        resource: Option<&str>,
+    ) -> RuleMatch {
+        self.resolve_with_resources(tool_name, bash_command, resource.as_slice())
+            .await
+    }
+
+    async fn resolve_with_resources(
+        &self,
+        tool_name: &str,
+        bash_command: Option<&str>,
+        resources: &[&str],
+    ) -> RuleMatch {
         let known = match self.store.list().await {
-            Ok(rules) => evaluate_with_context(&rules, tool_name, bash_command),
+            Ok(rules) => {
+                PolicyEngine::default()
+                    .evaluate_resources(&rules, tool_name, bash_command, resources)
+                    .action
+            }
             Err(error) => {
                 warn!(%error, tool = tool_name, "权限规则读取失败，要求人工确认");
                 return RuleMatch::Ask;
@@ -184,6 +208,64 @@ mod tests {
             futures::executor::block_on(resolver.resolve("Read")),
             zhuye_permissions::RuleMatch::Ask,
             "未知用户规则时不能静默放行"
+        );
+    }
+
+    #[test]
+    fn resource_glob_rules_respect_target_resource_and_do_not_overdeny() {
+        let dir = tempfile::tempdir().unwrap();
+        let user_path = dir.path().join("user-permissions.toml");
+        let user_store: Arc<dyn PermissionStore> =
+            Arc::new(FilePermissionStore::with_path(user_path));
+        let initial = zhuye_config::load_from_str(
+            r#"
+[[permissions.rule]]
+tool = "write"
+resource_glob = "*secret*"
+action = "deny"
+
+[[permissions.rule]]
+tool = "write"
+resource_glob = "allowed/**"
+action = "allow"
+"#,
+        )
+        .unwrap();
+        let cfg = AgentConfig::new("stub/test", dir.path());
+        let out = apply_permission_layers_with_user(cfg, &initial, dir.path(), Some(user_store));
+        let resolver = out.permission_resolver.expect("必须挂载权限解析器");
+
+        assert_eq!(
+            futures::executor::block_on(resolver.resolve_with_resources(
+                "write",
+                None,
+                &["allowed/ok.txt", "/tmp/ws/allowed/ok.txt"],
+            )),
+            zhuye_permissions::RuleMatch::Allow,
+            "命中 allow resource_glob 应放行"
+        );
+        assert_eq!(
+            futures::executor::block_on(resolver.resolve_with_resources(
+                "write",
+                None,
+                &["normal.txt", "/tmp/ws/normal.txt"],
+            )),
+            zhuye_permissions::RuleMatch::NoMatch,
+            "未命中 *secret* 的写入不应被误伤为 fail-closed Deny"
+        );
+        assert_eq!(
+            futures::executor::block_on(resolver.resolve_with_resources(
+                "write",
+                None,
+                &["app.secret", "/tmp/ws/app.secret"],
+            )),
+            zhuye_permissions::RuleMatch::Deny,
+            "命中 deny resource_glob 必须拦截"
+        );
+        assert_eq!(
+            futures::executor::block_on(resolver.resolve_with_context("write", None)),
+            zhuye_permissions::RuleMatch::Deny,
+            "缺失资源上下文的 deny + resource_glob 保持 fail-closed"
         );
     }
 }

@@ -16,6 +16,8 @@ Thumbs.db
 
 # 本地配置(不入库)
 *.local.toml
+tests/live/desktop_e2e.toml
+**/__pycache__/
 
 # 发布门禁的逐套件结果与审查报告(生成物)
 .test-results/

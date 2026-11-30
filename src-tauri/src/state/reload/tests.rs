@@ -350,3 +350,108 @@ async fn discovery_retries_unchanged_config_and_refreshes_changed_endpoint() {
     );
     assert_eq!(startup_agent.model_spec(), "openai/first-free");
 }
+
+#[tokio::test]
+async fn routing_policy_effort_routes_and_prompt_guard_are_wired_and_reloaded() {
+    use zhuye_llm::Role;
+    use zhuye_protocol::ReasoningEffortMirror;
+
+    let initial = zhuye_config::load_from_str(
+        r#"
+[[model_group]]
+id = "openai"
+endpoint = "openai"
+model = "base-model"
+
+[[model_group]]
+id = "fb"
+endpoint = "openai"
+model = "fb-model"
+
+[active]
+group = "openai"
+
+[routing.main]
+primary = "openai/base-model"
+fallbacks = ["fb/fb-model"]
+
+[routing.main.complexity]
+high = "fb/fb-model"
+"#,
+    )
+    .expect("config parses");
+
+    let agent = MinimalAgent::new_empty();
+    *agent.inner.cfg.write() = initial.clone();
+    agent.install_agent_thread().await;
+
+    let initial_thread = agent.inner.thread.lock().clone().unwrap();
+    let policy_main = initial_thread.config().policy.resolve(Role::Main);
+    assert_eq!(policy_main.primary, "openai/base-model");
+    assert_eq!(policy_main.fallbacks, vec!["fb/fb-model".to_string()]);
+    assert_eq!(
+        initial_thread
+            .config()
+            .effort_model_route(ReasoningEffortMirror::High)
+            .as_deref(),
+        Some("fb/fb-model")
+    );
+    assert!(initial_thread.config().prompt_guard.is_some());
+    assert!(agent.inner.tools.guard_stats_snapshot().is_some());
+
+    // 绑定真实会话后，热重载关闭 prompt_guard 与调整 complexity 必须同步到新线程与 tools。
+    super::super::rebind::rebind_session(&agent, zhuye_protocol::ThreadId::new(), vec![], None)
+        .unwrap();
+    let updated = zhuye_config::load_from_str(
+        r#"
+[[model_group]]
+id = "openai"
+endpoint = "openai"
+model = "base-model"
+
+[[model_group]]
+id = "fb"
+endpoint = "openai"
+model = "fb-model"
+
+[active]
+group = "openai"
+
+[routing.main]
+primary = "openai/base-model"
+fallbacks = []
+
+[routing.main.complexity]
+low = "fb/fb-model"
+
+[prompt_guard]
+enabled = false
+"#,
+    )
+    .expect("updated config parses");
+    *agent.inner.cfg.write() = updated.clone();
+    assert!(
+        hot_reload_provider_stack(&agent, &initial, &updated)
+            .await
+            .is_none()
+    );
+
+    let updated_thread = agent.inner.thread.lock().clone().unwrap();
+    assert!(updated_thread.config().prompt_guard.is_none());
+    assert!(agent.inner.tools.guard_stats_snapshot().is_none());
+    assert_eq!(
+        updated_thread
+            .config()
+            .effort_model_route(ReasoningEffortMirror::Low)
+            .as_deref(),
+        Some("fb/fb-model")
+    );
+    assert!(
+        updated_thread
+            .config()
+            .policy
+            .resolve(Role::Main)
+            .fallbacks
+            .is_empty()
+    );
+}

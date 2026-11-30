@@ -8,6 +8,7 @@
 #   ./tests/run_all.sh backend         # 只跑真后端能力覆盖层
 #   ./tests/run_all.sh artifact        # 只跑发布产物审查层
 #   ./tests/run_all.sh e2e             # 只跑真窗口 E2E + 视觉回归层
+#   ./tests/run_all.sh e2e-gateway     # 只跑离线确定性网关全链路(零 token,默认不进全量)
 #   ZHUYE_LIVE=1 ./tests/run_all.sh live   # 只跑实模型演练层(真免费模型)
 #
 # ## 分层模型
@@ -54,7 +55,7 @@ if [ $# -gt 0 ]; then
     seen_suites=" "
     for arg in "$@"; do
         case "$arg" in
-            static|frontend|backend|artifact|e2e|live)
+            static|frontend|backend|artifact|e2e|live|e2e-gateway)
                 case "$seen_suites" in
                     *" $arg "*) echo "重复套件:$arg" >&2; exit 2 ;;
                 esac
@@ -62,7 +63,7 @@ if [ $# -gt 0 ]; then
                 SUITES+=("$arg")
                 ;;
             *)
-                echo "未知套件:$arg(可选:static / frontend / backend / artifact / e2e / live)" >&2
+                echo "未知套件:$arg(可选:static / frontend / backend / artifact / e2e / live / e2e-gateway)" >&2
                 exit 2
                 ;;
         esac
@@ -122,7 +123,11 @@ validate_result() {
 }
 
 for suite in "${SUITES[@]}"; do
-    runner="$HERE/$suite/run.sh"
+    if [ "$suite" = "e2e-gateway" ]; then
+        runner="$HERE/e2e_gateway/run.sh"
+    else
+        runner="$HERE/$suite/run.sh"
+    fi
     echo
     echo "╔══════════════════════════════════════════════════╗"
     echo "  门禁层:$suite"

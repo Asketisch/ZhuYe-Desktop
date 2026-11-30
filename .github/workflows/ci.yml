@@ -171,8 +171,12 @@ jobs:
 
       # 警告拒绝策略在成员 crate 清单的 [lints] 表中声明(见根 Cargo.toml 注释):
       # 只对本仓库自有 crate deny,zhuye-agent/ submodule 的上游警告不阻塞本仓库。
-      - name: cargo clippy
-        run: cargo clippy --workspace --all-targets
+      # 与 fmt / test 步骤同口径:分别 cd 进自有 crate 跑(`--workspace` 会把
+      # submodule 里 38 个上游 crate 一并拉进成员,上游 lint 归上游 CI 管)。
+      - name: cargo clippy (own crates)
+        run: |
+          cargo clippy --manifest-path app-core/Cargo.toml --all-targets
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
 
   test:
     name: rust test (${{ matrix.os }})
@@ -221,8 +225,71 @@ jobs:
             libegl-dev \
             libwayland-dev
 
-      - name: cargo test
-        run: cargo test --workspace --all-targets
+      # 只跑本仓库自有 crate(app-core + src-tauri)的测试:
+      # `cargo test --workspace` 会把 zhuye-agent/ submodule 里 38 个上游
+      # crate 一并拉进 workspace 成员并运行其测试 —— 上游 crate 的平台
+      # 适配(如 zhuye-hooks 的 shell hook 硬编码 `sh` + `printf`,Windows
+      # 无此命令)与测试状态由上游 ZhuYe 仓库的 CI 负责,不阻塞本仓库。
+      # 与上方 fmt 步骤同一口径:app-core 是独立 workspace(根 Cargo.toml
+      # members 只有 src-tauri),不能用 -p 跨 workspace 指定 —— 分别 cd
+      # 进去跑。
+      - name: cargo test (own crates)
+        run: |
+          cargo test --manifest-path app-core/Cargo.toml --all-targets
+          cargo test --manifest-path src-tauri/Cargo.toml --all-targets
+
+  e2e-gateway:
+    name: headless e2e gateway (ubuntu)
+    needs: fmt
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+
+      - name: Install Linux system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            patchelf \
+            libpipewire-0.3-dev \
+            libasound2-dev \
+            libgbm-dev \
+            libdrm-dev \
+            libegl-dev \
+            libwayland-dev
+
+      - name: Run headless desktop e2e gateway suite
+        env:
+          GATE_STRICT: '1'
+        run: bash tests/run_all.sh e2e-gateway
+
+      - name: Upload gateway diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-gateway-diagnostics
+          include-hidden-files: true
+          path: |
+            .test-results/release-review.md
+            .test-results/e2e-gateway.*
 
   e2e-native:
     name: native e2e (${{ matrix.os }})

@@ -100,8 +100,12 @@ pub(crate) async fn hot_reload_provider_stack(
     }
     let provider_changed = provider_stack_changed(old, new)
         || agent.inner.pending_model_discovery_error.lock().is_some();
+    if old.prompt_guard != new.prompt_guard {
+        super::prompt_guard::sync(agent, new);
+    }
     // 沙箱与治理参数在线程构造时快照，变更后重绑才能生效。
     let thread_config_changed = old.sandbox != new.sandbox
+        || old.prompt_guard != new.prompt_guard
         || old.tool_journal != new.tool_journal
         || old.turn_scheduling != new.turn_scheduling
         || old.task_budget != new.task_budget

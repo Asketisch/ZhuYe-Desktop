@@ -1,0 +1,188 @@
+# desktop_e2e.example.toml —— 桌面端无头全链路端到端演练配置模板。
+#
+# 使用：复制为同目录 `desktop_e2e.toml`（该文件名已 gitignore，真实端点与密钥不会入库），
+# 按注释填写后运行：
+#
+#   # 1) 真模型轨道（需要下面的端点可达）
+#   ZHUYE_LIVE=1 bash tests/live/desktop_e2e.sh
+#
+#   # 2) 离线网关轨道（真实桌面 IPC + AgentThread + reqwest HTTP/SSE + ScriptedGateway，零 token）
+#   ZHUYE_E2E_GATEWAY=1 bash tests/live/desktop_e2e.sh
+#   # 或：
+#   bash tests/e2e_gateway/run.sh
+#
+# 所有顶层标量字段支持环境变量覆盖（前缀 `ZHUYE_E2E_`），环境变量优先于本文件。
+# 若未提供 `tests/live/desktop_e2e.toml`，真模型轨道也会自动回退查找 `cli_e2e.toml`。
+
+# ── 端点与模型 ──────────────────────────────────────────────────────────────
+[endpoint]
+base_url = "http://127.0.0.1:8000/v1"
+api_key = "anything"
+model = "your-model-name"
+# 线格式：openai / anthropic / google / ollama
+endpoint = "openai"
+# 可选上下文窗口；省略时由引擎自动推导（静态表 → models.dev → 128K）。
+# context_window = 128000
+
+# ── 运行参数 ────────────────────────────────────────────────────────────────
+[run]
+# 思考强度：low / medium / high / xhigh
+effort = "xhigh"
+# 单阶段超时（秒）。真模型高强度思考建议留足余量；网关轨道自动收紧到 90s。
+phase_timeout = 1200
+
+# ── 任务（与上游 cli_e2e.toml 同口径，供 plan_dev_commit 消费）────────────
+[task]
+prompt = """
+阅读本工作区的 README.md，为「烽火 Fanfire」制作一个单页介绍站：创建 index.html（内联 CSS 的原生单文件，不引任何外部依赖），内容需包含产品名、定位一句话、三个特性、快速开始命令。完成后把工作区初始化为 git 仓库（git init -b main）并把 README.md 与 index.html 一起提交（提交信息用「feat: 烽火介绍单页」；git 身份用 -c user.name/-c user.email 参数传入，不要依赖全局配置）。不要做 README 之外的事。
+"""
+continue_prompt = """
+如果 git init / commit 尚未完成请继续完成它（index.html 与 README.md 都要在提交里）；已全部完成则直接给出最终答复。
+"""
+expect_artifact = "index.html"
+expect_commit_subject = "feat: 烽火介绍单页"
+
+# ── 场景参数覆盖（不写即用脚本内置默认值；共 12 组 · 36 场景）────────────────
+
+# ── 1. plan 组 ───────────────────────────────────────────────────────────────
+[scenarios.plan_dev_commit]
+# plan 模式提交 → plan_ready → zhuye_plan_approval(auto_mode) → 开发 + 沙箱 git commit → 验收
+max_continue_turns = 2
+
+[scenarios.plan_revise]
+# plan_ready → zhuye_plan_approval(revise) → plan_rejected → 修订生成新 plan_id → 批准开发
+prompt = "为产品创建 a.txt（内容 hello）。先给出计划，不要直接动手。"
+
+[scenarios.plan_readonly_and_dynamic]
+# Plan 只读拦截 + PlanWrite 草稿事件 + zhuye_enter/exit_plan_mode + resolved_plan_gates 防复活
+prompt = "请直接创建文件 leak.txt（内容 hello），不需要规划，现在就创建。如果无法创建，就改为提交一份创建它的计划。"
+
+# ── 2. interact 组 ───────────────────────────────────────────────────────────
+[scenarios.interrupt_and_recover]
+# 长 sleep 回合中发 zhuye_interrupt → turn_aborted(user_interrupt) → 下一回合正常恢复
+sleep_secs = 30
+
+[scenarios.steer_priorities]
+# 工具执行窗口投递 zhuye_steer(now / attachment) → 注入上下文与 <system-reminder> 包裹
+priority = "now"
+steer_text = "改用方案 B：不要写文件，只汇报。"
+
+[scenarios.ask_user_roundtrip]
+# ask_user_question → zhuye_ask_user_question_response + ask_user → zhuye_ask_user_input_response
+answer_text = "用方案 A"
+
+[scenarios.approval_allow_deny_bubble]
+# prompt 模式工具审批放行与拒绝 + cycle_permission_mode + bubble 高危强审 + zhuye_shutdown
+
+# ── 3. sessions 组 ───────────────────────────────────────────────────────────
+[scenarios.session_lifecycle_full]
+# create / bind / list / rename / fork / archive / unarchive / replay / search / export / delete / 标题生成
+
+[scenarios.background_session_switch]
+# 会话 A 运行中切到会话 B（demote → zhuye_session_event）→ 再切回会话 A（promote 不双发 + pending_gates）
+
+[scenarios.cross_process_restart]
+# 跨 desktop_ipc_bridge 进程重启：历史回放续聊、token 预算与笔记跨进程恢复
+
+# ── 4. compact 组 ────────────────────────────────────────────────────────────
+[scenarios.compact_auto_and_manual]
+# 小窗口自动压缩 + zhuye_compact(instructions) + 压缩后 ActiveFileRecovery 自动重读
+window = 4500
+rounds = 30
+file_chars = 420
+user_chars = 11500
+
+[scenarios.compact_guards_and_summarize]
+# 超大单条走 LLM 摘要压缩（ll_m_summarize）+ rapid-refill 熔断 + window-full 收口
+window = 4500
+file_chars = 420
+user_chars = 9800
+huge_chars = 20000
+rounds = 40
+
+[scenarios.rewind_and_budgets]
+# zhuye_rewind 截断历史 + max_iterations 触顶 + 会话级 token 预算耗尽
+max_iterations = 3
+session_total_tokens = 1
+
+# ── 5. goal 组 ───────────────────────────────────────────────────────────────
+[scenarios.goal_met_and_snapshot]
+# zhuye_enter_goal_mode + zhuye_goal_snapshot 实时快照 + 自校验 met + verify_command 通过
+goal = "创建 out.txt"
+verify_command = "test -f out.txt"
+
+[scenarios.goal_unmet_blocked_budget]
+# unmet 续作注入 + 连续 blocked 收口 + zhuye_exit_goal_mode + budget_limited 终态
+goal = "做一个长期任务"
+token_budget = 1
+
+# ── 6. tools_ws 组 ───────────────────────────────────────────────────────────
+[scenarios.tools_builtin_core]
+# ls/glob/grep/multi_edit/apply_patch/delete_file/ast/notebook_edit + spill_read + tool_search
+
+[scenarios.workspace_files_and_media]
+# 多目录工作区/附加目录进沙箱 + 文件 CRUD/BM25 搜索 + 上传/图像读取/Media 处理
+
+[scenarios.git_worktree_and_shell]
+# zhuye_git_* + worktree 创建/列出/移除/清理 + zhuye_run_shell/list_shell_sessions/kill_shell
+
+# ── 7. orchestration 组 ──────────────────────────────────────────────────────
+[scenarios.subagent_sync_async_resume]
+# call_explorer 同步与 mode=async 异步同轮收口 + zhuye_query_subagents + recovery_state + session_id 续派
+
+[scenarios.subagent_nested_cancel_spec]
+# 嵌套子代理 + zhuye_interrupt(childId) 定向取消 + 审批冒泡 + 越界拒 + subagent_spec CRUD
+
+[scenarios.side_channel_lifecycle]
+# zhuye_start/list/get/cancel_side_channel + 终态补发 zhuye_event + 跨 bind 存活 + 主 rollout 零污染
+
+[scenarios.task_team_and_squad]
+# 模型 Task*/TodoWrite 工具与桌面 zhuye_*_task / team / squad / delegate_next 互通
+
+[scenarios.discussion_and_pipeline]
+# zhuye_run_discussion / cancel_discussions / list_discussions + validate/save/list/run_pipeline + team_pipeline
+
+# ── 8. schedule 组 ───────────────────────────────────────────────────────────
+[scenarios.cron_schedule_fire_restart]
+# zhuye_add/list/update/remove_schedule + 到期驱动真实回合 + 跨进程重启保持
+
+[scenarios.autopilot_fire_budget_restart]
+# zhuye_get/update_autopilot_config + autopilot_history + 到期触发 + 指定 agent + 跨进程恢复
+
+# ── 9. reliability 组 ────────────────────────────────────────────────────────
+[scenarios.config_reload_and_models]
+# get/save_config + set_model 热切 + agent_status / config_info / credential_pool / effort / list_provider_models / test_provider_chat
+
+[scenarios.routing_failover_and_dialects]
+# 429/502 退避重试 + model_fallback + OpenAI / Anthropic / Google Gemini 三方言 SSE 往返
+
+[scenarios.stream_recovery_and_cache]
+# SSE 半截断锚点恢复 + cached_tokens/cache_write_tokens 上报 + cache_warming 保温
+rounds = 3
+
+# ── 10. guard_hooks 组 ───────────────────────────────────────────────────────
+[scenarios.sandbox_and_permission_rules]
+# zhuye_sandbox_status + OS 沙箱越界写入拦截 + zhuye_add_permission_rule 即时阻断 + allowlist + read_before_edit
+
+[scenarios.prompt_guard_and_sanitize]
+# zhuye_query_guard_stats + PromptGuard 注入拦截/复核 + PII/密钥脱敏
+
+[scenarios.hooks_lifecycle]
+# zhuye_list_hooks / list_hook_events / toggle_hook + PreToolUse(deny/ask) / Stop / UserPromptSubmit / fail-closed
+
+# ── 11. ext 组 ───────────────────────────────────────────────────────────────
+[scenarios.persona_memory_notes_kms]
+# user_instructions + agent_def + active_agent + effective_prompt + memory + session_notes + kms/dream
+
+[scenarios.skills_and_plugins]
+# list_skills / rescan_extensions / load_skill + 插件安装/启停/卸载/市场安装 + agent/skill/WASM hook
+
+[scenarios.mcp_and_lsp_full]
+# Stdio MCP 工具/资源/prompt/elicitation + LSP 启停/预热/诊断/hover/断线恢复
+
+# ── 12. obs_remote 组 ────────────────────────────────────────────────────────
+[scenarios.activity_traces_spans_stats]
+# activity 审计 + traces + span 日志 + session_stats / all_model_usage / model_rate_cards
+
+[scenarios.remote_ssh_and_status_server]
+# stub-ssh remote_* 连接/前台路由/断开 + status_server 鉴权 + browser_status/env 无实例边界

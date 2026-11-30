@@ -53,6 +53,8 @@ pub(crate) async fn install_agent_thread(agent: &MinimalAgent) {
     // 2a. 任务工具 —— GUI 里有任务板,agent 也得能驱动它(此前只有 GUI 侧
     //     的 CRUD,agent 既看不到也改不了任务)。
     super::subagents::register_task_tools(&tools, agent.task_manager());
+    // 2b. 提示注入守卫（须在构造线程 / 注册 MCP 与插件外部工具之前落位）。
+    super::prompt_guard::sync(agent, &cfg_snapshot);
 
     // 3. 构造 ModelRegistry(provider / degraded 两分支)。
     //    注意:registry **先不发布**到 inner —— 步骤 3c 的 model spec 解析
