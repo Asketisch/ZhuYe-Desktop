@@ -119,6 +119,14 @@ TASKS: dict[str, dict] = {
         "timeout_s": 3600,
     },
 
+    # ---- 离线网关无头全链路(desktop_ipc_bridge + ScriptedGateway) ----
+    "desktop.e2e.gateway": {
+        "command": ["tests/run_all.sh", "e2e-gateway"],
+        "note": "桌面端无头全链路离线门禁（12 组 36 场景；ScriptedGateway 零 token，不依赖真实 GUI 窗口）",
+        "timeout_s": 1800,
+        "env": {"GATE_STRICT": "1"},
+    },
+
     # ---- live 层(真实模型,默认 SKIP,需 ZHUYE_LIVE=1) ----
     "desktop.live": {
         "coverage": "conditional",
@@ -134,18 +142,19 @@ SUITES: dict[str, list[str]] = {
         "desktop.static", "desktop.component.frontend",
         "desktop.unit.backend", "desktop.contract.ipc", "desktop.contract.replay",
     ],
-    # 冒烟:D-E01/E02/E04/E05/E06/E07/E10 + D-Q07/D-Q13/D-Q14
+    # 冒烟:D-E01/E02/E04/E05/E06/E07/E010 + D-Q07/D-Q13/D-Q14
     "smoke": ["desktop.component.frontend", "desktop.unit.backend", "desktop.e2e.native"],
-    # 主分支:三系统核心真窗口与产物 smoke
+    # 主分支:三系统核心真窗口与产物 smoke + 离线无头网关全链路
     "main": [
         "desktop.static", "desktop.component.frontend", "desktop.unit.backend",
         "desktop.contract.ipc", "desktop.contract.replay", "desktop.integration.backend",
         "desktop.accessibility", "desktop.performance", "desktop.e2e.native",
+        "desktop.e2e.gateway",
     ],
     # 夜间:WebView/系统集成、视觉、故障、性能、长稳
     "nightly": [
         "desktop.platform", "desktop.visual", "desktop.security",
-        "desktop.fault", "desktop.live",
+        "desktop.fault", "desktop.e2e.gateway", "desktop.live",
     ],
     # 发布候选:最终安装包、签名、无测试接口
     "release": ["desktop.static", "desktop.release", "desktop.e2e.native"],

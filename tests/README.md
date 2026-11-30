@@ -145,18 +145,19 @@ L6 由**两个**测试二进制组成：
 | `src-tauri/tests/ipc_live_free_model.rs` | **主回合**：真模型 → 正文 → token → 终态 |
 | `src-tauri/tests/ipc_live_capabilities.rs` | **能力域矩阵**（15 个场景）：工具调用 / 工具审批 / 中断 / 压缩 / 回退 / plan 模式 / goal 模式 / 会话标题 / 任务工具 / 子代理 / 追问 / 讨论 / 流水线 / 团队流水线 |
 
-另有**全任务端到端**（本地专用，不进 CI 门禁链）：
+另有**双轨无头全链路端到端**（不包含 GUI 窗口；真机窗口测试仍在 `tests/e2e/` 与 `window_e2e.sh`）：
 
 ```bash
+# 1) 离线网关轨（零 token / 零外网 / 12 组 36 场景；支持 GATE_STRICT=1）
+bash tests/e2e_gateway/run.sh
+# 或经门禁总入口显式触发：
+bash tests/run_all.sh e2e-gateway
+
+# 2) 真模型轨（需 desktop_e2e.toml 或回退 cli_e2e.toml；本地专用，不进 CI）
 ZHUYE_LIVE=1 bash tests/live/desktop_e2e.sh
 ```
 
-`ipc_live_cli_e2e.rs` 消费上游 `tests/live/cli_e2e.toml`（查找顺序：`ZHUYE_E2E_TOML`
-→ 上游工作检出 `../ZhuYe/tests/live/cli_e2e.toml` → submodule 镜像；字段级
-`ZHUYE_E2E_*` 环境变量覆盖，与上游 `cli_e2e_lib.load_config` 同口径），跑 `[task]`
-段的完整任务：plan 模式提交 → plan_ready → auto_mode 批准 → 开发回合（真工具 +
-沙箱内 git init/add/commit）→ continue_prompt 收尾 → 验收产物与提交主题。模型
-收尾不交计划时驱动器先催稿再强制 exit 兜底；限流/地区门/配置缺失判 SKIP。
+`desktop_e2e.sh` 逐场景启动独立 Python 驱动进程（`desktop_e2e_run.py`）连接无头 `desktop_ipc_bridge`（`MockRuntime` + 生产唯一 `configure()` 命令表，不启图形窗口），在 `e2e-gateway` 下对接 submodule 的 `ScriptedGateway`，在 `ZHUYE_LIVE=1` 下读取 `desktop_e2e.toml`（配置查找顺序：`ZHUYE_E2E_TOML` → `tests/live/desktop_e2e.toml` → `../ZhuYe/tests/live/cli_e2e.toml` → submodule 镜像）。原单场景 `ipc_live_cli_e2e.rs` 已由 `sc_plan.py::plan_dev_commit` 双轨接管并退役。
 
 能力域矩阵的纪律：**模型不配合 ≠ 产品缺陷** —— 模型没发起工具调用 /
 没提问 / 没进 plan，判**跳过**（附理由）而不是失败；这一层测的是

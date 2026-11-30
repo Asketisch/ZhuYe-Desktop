@@ -183,6 +183,9 @@ pub(crate) struct MinimalAgentInner {
     /// 成功提交决策时登记 plan_id,`zhuye_bind_session` 返回前据此过滤。
     /// 进程内存活,与引擎注册表同生命周期(重启同清)。
     pub(crate) resolved_plan_gates: ParkingMutex<std::collections::HashSet<String>>,
+    /// 共享提示注入守卫与裁决统计句柄（由 `state::prompt_guard::sync` 维护，
+    /// 与 `tools` 及会话 `AgentConfig` 共用同一份 `GuardStats`）。
+    pub(crate) prompt_guard: ParkingMutex<Option<super::prompt_guard::PromptGuardPair>>,
 }
 
 /// agent 诊断快照 —— 给前端显示状态徽标(ready / 是否有 API key / 模型 / 工作区)。
@@ -294,6 +297,7 @@ pub(crate) fn build_empty_inner() -> MinimalAgentInner {
         plugin_mount_lock: Arc::new(tokio::sync::Mutex::new(())),
         app_handle: RwLock::new(None),
         resolved_plan_gates: ParkingMutex::new(std::collections::HashSet::new()),
+        prompt_guard: ParkingMutex::new(None),
     }
 }
 

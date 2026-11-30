@@ -32,6 +32,7 @@ pub(crate) mod permissions;
 pub(crate) mod plugin_hooks;
 pub(crate) mod plugin_status;
 pub(crate) mod plugins;
+pub(crate) mod prompt_guard;
 pub(crate) mod quota;
 pub(crate) mod rebind;
 pub(crate) mod recorder_guard;

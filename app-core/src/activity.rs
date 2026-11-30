@@ -68,11 +68,24 @@ impl ActivityLog {
 
     /// 清空内存缓冲（磁盘审计文件不动）。
     pub fn clear_memory(&self) {
-        *self.current.write() = if self.persist {
-            ActivityLogger::with_default_home()
-        } else {
-            Arc::new(ActivityLogger::in_memory())
-        };
+        let mut guard = self.current.write();
+        // 先以空 logger 占位并显式释放旧 Arc；否则 RHS 求值期间旧实例仍存活，
+        // ActivityLogger::with_default_home() 会命中 Weak 缓存并原样返回旧实例。
+        let old = std::mem::replace(&mut *guard, Arc::new(ActivityLogger::in_memory()));
+        drop(old);
+        if self.persist {
+            let fresh = ActivityLogger::with_default_home();
+            *guard = if fresh.is_empty() {
+                fresh
+            } else {
+                // 若并发读取/记录方短暂持有旧 Arc，with_default_home() 仍可能升级到旧缓冲；
+                // 此时按同目录直建全新持久化 logger，确保清空后内存计数立即归零且继续落盘。
+                match zhuye_config::paths::data_path(&["activity"]) {
+                    Some(dir) => Arc::new(ActivityLogger::new(dir)),
+                    None => Arc::new(ActivityLogger::in_memory()),
+                }
+            };
+        }
     }
 
     /// 记录一条（代理到当前 logger）。

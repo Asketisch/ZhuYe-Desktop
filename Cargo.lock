@@ -9765,6 +9765,7 @@ dependencies = [
  "zhuye-protocol",
  "zhuye-rollout",
  "zhuye-sandbox",
+ "zhuye-sanitize",
  "zhuye-shell",
  "zhuye-skills",
  "zhuye-stream",

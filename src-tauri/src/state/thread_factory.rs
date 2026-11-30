@@ -135,6 +135,9 @@ pub(crate) fn construct_thread(
         .expect("model_registry 必须在 install 阶段已建");
 
     let sanitizer = Arc::new(Sanitizer::with_defaults());
+    let (prompt_guard, guard_stats) = super::prompt_guard::sync(agent, &cfg_snapshot);
+    let policy = Arc::new(cfg_snapshot.routing_policy_with(&model_spec));
+    let effort_model_routes = cfg_snapshot.effort_model_routes();
     // web_search 工具级 env:`[web_search].api_key` → BRAVE_API_KEY
     // (与 CLI headless 同口径)。此前桌面只注册工具、不注入 key ——
     // 配了 key 的 web_search 调用仍会报"未配置"。
@@ -197,6 +200,8 @@ pub(crate) fn construct_thread(
     // 避免随机 id 产生空文件污染 `~/.zhuye/sessions/`。
     let mut cfg = AgentConfig::new(model_spec.clone(), agent.workspace())
         .with_approvals(true)
+        .with_policy(policy)
+        .with_effort_model_routes(effort_model_routes)
         .with_max_iterations(zhuye_core::config::max_iterations_from_env(
             cfg_snapshot.active.max_iterations,
         ))
@@ -256,6 +261,8 @@ pub(crate) fn construct_thread(
     // 此前桌面端未挂解析器 —— CLI 里生效的 deny 规则在桌面端被静默忽略。
     cfg = super::permissions::apply_permission_layers(cfg, &cfg_snapshot, &agent.workspace());
     cfg = cfg.with_telemetry(build_telemetry_sink(&cfg_snapshot, sid));
+    cfg.prompt_guard = prompt_guard.clone();
+    cfg.guard_stats = guard_stats.clone();
     // MCP elicitation:线程审批上下文指向 agent 生命周期唯一的等待表,
     // lifecycle 转发器登记的 waiter 与 `Op::McpElicitationResponse` 回执
     // 路由同表(exec bootstrap「宿主与 AgentConfig 同一张表」的桌面等价
@@ -355,8 +362,10 @@ pub(crate) fn construct_thread(
         // 模式经 inherited_approval_mode 共享翻转,InheritedPlanGate 直接读
         // 父级模式判定只读边界(不依赖侧线程自身模式)。
         let parent_mode = cfg.permission_mode.clone();
-        // 侧通道线程与主线程同源的工具级 env（web_search key 等）。
+        // 侧通道线程与主线程同源的工具级 env（web_search key 等）与提示注入守卫。
         let tool_env_for_side = tool_env.clone();
+        let side_prompt_guard = prompt_guard.clone();
+        let side_guard_stats = guard_stats.clone();
         let factory: zhuye_core::side_channel::SideThreadFactory = Arc::new(
             move |agent_name: &str, cancel: tokio_util::sync::CancellationToken| {
                 let workspace = crate::workspace_state::WorkspaceState::get()
@@ -378,6 +387,8 @@ pub(crate) fn construct_thread(
                     .with_sandbox_network(Some(sandbox_network_for_side))
                     .with_tool_env(tool_env_for_side.clone());
                 side_cfg.inherited_approval_mode = Some(parent_mode.clone());
+                side_cfg.prompt_guard = side_prompt_guard.clone();
+                side_cfg.guard_stats = side_guard_stats.clone();
                 let side_thread = AgentThread::new(
                     side_cfg,
                     Arc::clone(&registry_for_side),

@@ -4,6 +4,32 @@
 
 ## 未发布
 
+- **桌面端非 GUI 全链路演练与离线网关门禁 + 四项后端接线问题修复**：对齐上游
+  `zhuye-agent/tests/live/cli_e2e.*` 与 `tests/e2e_gateway/run.sh`，在不改动真机 GUI 窗口测试的前提下
+  补齐桌面端完整 IPC + AgentThread + HTTP/SSE 全链路验证，并修复全链路实测揭露的四项桌面后端既有缺口。
+  - **无头桥接器**：`src-tauri/examples/desktop_ipc_bridge.rs` 复用 `tauri::test::mock_builder()`
+    与 `zhuye_desktop_lib::configure()` 生产唯一命令注册表、`events.rs` 及 `side_channel_forwarder`，
+    通过 stdio JSONL 驱动全量 IPC 命令与事件流。
+  - **双轨场景矩阵**：`tests/live/desktop_e2e.sh` / `desktop_e2e_run.py` / `desktop_e2e_lib.py` /
+    `desktop_e2e_scenarios/` 组织 12 组 36 场景，支持 `ZHUYE_E2E_GATEWAY=1`（复用上游 `ScriptedGateway`
+    离线确定性网关，零 token）与 `ZHUYE_LIVE=1`（对接 `desktop_e2e.toml` 真模型）；按场景隔离工作目录与进程，
+    检查项经 `suite_absorb` 折算为标准 `.status`/`.cases`。
+  - **门禁与 CI 集成**：新增 `tests/e2e_gateway/run.sh`、`tests/run_all.sh e2e-gateway` 独立入口（保持全量
+    `ALL_SUITES` 不变）、`.github/workflows/ci.yml` 独立 `e2e-gateway` job（`GATE_STRICT=1`）、
+    `tests/test_registry.py` 条目 `desktop.e2e.gateway` 及 L1 自测 `tests/static/desktop-e2e-contract.test.sh`；
+    退役旧 Rust 骨架测试 `src-tauri/tests/ipc_live_cli_e2e.rs`。
+  - **修复四项桌面后端既有缺陷**（均补齐单测/集成测试与网关端到端强断言）：
+    ① 新增 `src-tauri/src/state/prompt_guard.rs` 并在 `install.rs` / `thread_factory.rs` / `reload.rs` /
+    `agent.rs` 同步装配 `PromptGuard` 与共享 `GuardStats`（挂载 `agent.inner.tools`、主线程、子代理与侧通道，
+    支持 `[prompt_guard]` 与 `ZHUYE_PROMPT_GUARD` 热同步及 `zhuye_query_guard_stats` 真实统计）；
+    ② `thread_factory.rs` 补接 `.with_policy(Arc::new(cfg.routing_policy_with(&model_spec)))` 与
+    `.with_effort_model_routes(cfg.effort_model_routes())`，打通跨组 `[routing.main].fallbacks`
+    与 `[routing.main.complexity]` 思考强度分级路由；
+    ③ `src-tauri/src/state/permissions.rs` 的 `FailsafePermissionResolver` 覆盖
+    `resolve_with_resource` / `resolve_with_resources` 并委托 `PolicyEngine::default().evaluate_resources`，
+    消除含 `resource_glob` 的 `deny` 规则对非目标路径的 fail-closed 误拦截；
+    ④ 修复 `app-core/src/activity.rs::ActivityLog::clear_memory` 在 `persist=true` 时先占位释放旧 `Arc`
+    再获取/新建持久化 logger，消除 `OnceLock` `Weak` 缓存导致 `zhuye_clear_activity()` 内存清空失效的问题。
 - **修复非 macOS 平台编译失败（CI 三平台全红）—— shell_env PATH 补全的 cfg 门控不一致**：GUI 启动 PATH 补全
   （`src-tauri/src/shell_env.rs`，随 7d3fc67d 引入）里 `ENV_BEGIN_MARKER` / `ENV_END_MARKER` 两个定界标记带
   `#[cfg(target_os = "macos")]`，而消费它们的 `parse_snapshot_path`（纯函数）与 `capture_login_shell_path` 的脚本

@@ -175,7 +175,7 @@ pnpm test -- src/features/harness/settings/SettingsView.test.tsx
 
 - **L2 与 L3 都要有**：L2 的后端是模拟的 —— 模拟后端的 bug 会把真后端的 bug 遮住。L3 用 `tauri::test` mock runtime 驱动**生产同一份** `generate_handler!` 注册表里的**真实命令体**，不经前端 `invoke` 包装、不经 `fakeBackend`。
 - 能力覆盖层在 `src-tauri/tests/ipc_*.rs`，共享夹具 `src-tauri/tests/common/mod.rs`（HOME 与 cwd 全部沙箱化）。各层职责与口径的权威说明见 [tests/AGENTS.md](tests/AGENTS.md)；能力 → 套件映射见 [`tests/COVERAGE.md`](tests/COVERAGE.md)；报告落在 `.test-results/release-review.md`。
-- L6 接法见 [`docs/free-model-practice.md`](docs/free-model-practice.md)。
+- L6 接法见 [`docs/free-model-practice.md`](docs/free-model-practice.md)；非 GUI 离线网关全链路（12 组 / 36 场景，零 token、默认不进全量但独立 CI 门控）：`bash tests/run_all.sh e2e-gateway`（等价于 `bash tests/e2e_gateway/run.sh`）。
 
 ## 约定
 

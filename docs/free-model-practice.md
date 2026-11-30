@@ -201,6 +201,25 @@ zhuye_submit → AgentThread → HTTP → SSE 解析 → zhuye_event 通道
 与 GUI 点一次「发送」完全同形（同一个 `generate_handler!` 注册表、同一个
 AgentThread、同一个事件通道）。
 
+### 双轨无头全链路（12 组 / 36 场景，无 GUI）
+
+对应上游 `zhuye-agent/tests/live/cli_e2e.sh` 架构，桌面端另配无头全链路演练套件
+`tests/live/desktop_e2e.sh`（经 `src-tauri/examples/desktop_ipc_bridge.rs` 驱动
+真实 IPC 注册表，真机 GUI 窗口测试仍归 `tests/e2e/`）：
+
+```bash
+# 1) 离线确定性网关轨道（零 token、零外网，CI 独立门控）
+bash tests/run_all.sh e2e-gateway      # 或 bash tests/e2e_gateway/run.sh
+
+# 2) 真模型轨道（参考 tests/live/desktop_e2e.example.toml 创建 desktop_e2e.toml）
+ZHUYE_LIVE=1 bash tests/live/desktop_e2e.sh
+
+# 3) 定向运行部分场景
+ZHUYE_E2E_GATEWAY=1 ZHUYE_E2E_SCENARIOS="plan_dev_commit background_session_switch" bash tests/live/desktop_e2e.sh
+```
+
+说明见 [`tests/COVERAGE.md`](../tests/COVERAGE.md) 与 [`tests/AGENTS.md`](../tests/AGENTS.md)。
+
 ### 直接跑 Rust 用例
 
 L6 有**两个**测试二进制：

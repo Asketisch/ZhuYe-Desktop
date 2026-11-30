@@ -14,6 +14,7 @@
 | `src/state/` | `MinimalAgent` facade：宿主/安装/提交/换绑/热重载 | [src/state/AGENTS.md](src/state/AGENTS.md) |
 | `src/lib.rs` | `run()`（菜单/setup/事件循环）；`configure()` 经 `pub use commands_registry::configure` 透出 | 本篇「层通用规则」 |
 | `src/commands_registry.rs` | 共享命令注册表本体：`use commands::{…}` 全量导入 + `invoke_handler!` 注册表 + 插件/托管状态/窗口事件（生产与测试共用，命令面只增一次） | 本篇「层通用规则」 |
+| `examples/` | 测试/诊断专用无头 example（如 `desktop_ipc_bridge.rs`：`MockRuntime` 装配 `configure()` 并经 stdin/stdout JSONL 驱动，不编入生产二进制 `zhuye-desktop`） | [../tests/AGENTS.md](../tests/AGENTS.md) |
 | `tests/` | 能力覆盖层 `ipc_*.rs` + 共享夹具 `tests/common/mod.rs` | [../tests/COVERAGE.md](../tests/COVERAGE.md) |
 | `../app-core/` | UI 无关领域服务（本层消费，不放本层） | [../app-core/AGENTS.md](../app-core/AGENTS.md) |
 

@@ -1,106 +1,233 @@
 #!/usr/bin/env bash
-# tests/live/desktop_e2e.sh —— 桌面端全任务端到端演练(本地专用,不进 CI)。
+# tests/live/desktop_e2e.sh —— 桌面端无头全链路端到端演练套件（双轨，无 GUI）。
 #
 # ## 定位
 #
-# 与上游 `zhuye-agent/tests/live/cli_e2e.sh`(headless `zhuye serve` 链路 ×
-# 31 场景)互补:这里走**桌面 IPC 链路**(zhuye_submit → 嵌入 AgentThread →
-# 真 HTTP/SSE → zhuye_event),消费**同一份** agent 配置
-# `tests/live/cli_e2e.toml`,跑 `[task]` 段的完整任务:
+# 参考上游 `zhuye-agent/tests/live/cli_e2e.sh` 的双轨真实 Wire 架构：
+#   1) 离线网关轨道（`ZHUYE_E2E_GATEWAY=1`）：
+#      经无头 `desktop_ipc_bridge` 驱动生产唯一 `configure()` 命令注册表与
+#      AgentThread，对端接上游共享假网关（`ScriptedGateway`），走真实 reqwest
+#      HTTP/SSE + 前后台事件通道，零 token、零外网、100% 确定性（纳入 `e2e-gateway`）。
+#   2) 真模型轨道（`ZHUYE_LIVE=1`）：
+#      对接 `tests/live/desktop_e2e.toml`（或 `cli_e2e.toml`）配置的真实模型端点，
+#      本地验证真实推理、工具决策、流式切片与多会话后台行为。
 #
-#   plan 模式提交 → plan_ready → auto_mode 批准 → 开发回合
-#   (工具调用 + 沙箱内 git init/add/commit)→ continue_prompt 收尾
-#   → 验收:产物存在 + 提交主题匹配
-#
-# 覆盖 CLI 套件在桌面端够不到的两件事:plan 审批流的真模型行为、沙箱
-# `.git` 归属快照的端到端回归。单进程单场景(一个测试体),崩溃/超时
-# 由 run_with_timeout 看门狗兜底。
+# 每个场景一个独立进程：崩溃 / 超时互不牵连；每个检查项折成标准门禁用例（PASS/FAIL/SKIP）。
+# 真机 GUI 窗口测试由 `tests/e2e/` 与 `tests/live/window_e2e.sh` 负责，不纳入本套件。
 #
 # ## 跑法
 #
+#   # 1) 离线网关模式（零 token、零外网、跑全部 12 组 36 场景）
+#   ZHUYE_E2E_GATEWAY=1 bash tests/live/desktop_e2e.sh
+#
+#   # 2) 真模型模式（需要配置的模型端点可达）
 #   ZHUYE_LIVE=1 bash tests/live/desktop_e2e.sh
 #
-# 常用环境变量(转发给 Rust 测试,字段级覆盖详见 ipc_live_cli_e2e.rs 头部):
-#   ZHUYE_E2E_TOML            —— 配置路径(默认:上游工作检出 → submodule 镜像)
-#   ZHUYE_E2E_BASE_URL / _API_KEY / _MODEL / _ENDPOINT / _CONTEXT_WINDOW
-#   ZHUYE_E2E_EFFORT / _PHASE_TIMEOUT / _EXPECT_ARTIFACT / _EXPECT_COMMIT
-#   ZHUYE_E2E_CONTINUE_ROUNDS —— 收尾回合数(默认 1)
-#   ZHUYE_E2E_TIMEOUT         —— 本脚本看门狗秒数(默认 5400)
-#   ZHUYE_E2E_KEEP=1          —— 保留日志目录供翻查
+#   # 3) 定向筛选场景（空格或逗号分隔）
+#   ZHUYE_E2E_GATEWAY=1 ZHUYE_E2E_SCENARIOS="plan_dev_commit background_session_switch" bash tests/live/desktop_e2e.sh
 #
-# ## 断言口径
-#
-# 结构化检查项(协议形状 + 任务验收),逐项折成 tcase;不断言模型文本。
-# 上游限流 / 地区门 / 配置缺失判 SKIP 而非失败 —— 测的是代码,不是配额。
+# 常用环境变量：
+#   ZHUYE_E2E_GATEWAY         —— 设 1 启用离线网关轨道
+#   ZHUYE_LIVE                —— 设 1 启用真模型轨道
+#   ZHUYE_E2E_TOML            —— 显式指定配置 TOML 路径
+#   ZHUYE_DESKTOP_IPC_BIN     —— 指定预构建的 desktop_ipc_bridge 可执行文件
+#   ZHUYE_E2E_SCENARIOS       —— 只跑指定场景（空格或逗号分隔）
+#   ZHUYE_E2E_TIMEOUT         —— 单场景超时秒数（网关默认 150，真模型默认 900）
+#   ZHUYE_E2E_KEEP=1          —— 保留隔离临时目录与日志供排查
+#   ZHUYE_E2E_AUTO_BUILD      —— 缺桥接二进制时是否自动 cargo build（默认 1）
 
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/../lib.sh"
 
-suite_begin "live-desktop-e2e"
+SUITE_ALIAS="${DESKTOP_E2E_SUITE_NAME:-live-desktop-e2e}"
+suite_begin "$SUITE_ALIAS"
 
-if [ "${ZHUYE_LIVE:-}" != "1" ]; then
-    tskip "桌面端到端演练" "未设 ZHUYE_LIVE=1 —— 默认不发网络请求"
+# ── 1. 模式门控（先判定是否跳过，避免默认空跑时误触发构建）──────────────────
+GATEWAY="${ZHUYE_E2E_GATEWAY:-0}"
+LIVE="${ZHUYE_LIVE:-0}"
+if [ "$GATEWAY" != "1" ] && [ "$LIVE" != "1" ]; then
+    tskip "桌面无头全链路端到端" "未设 ZHUYE_LIVE=1(真模型)或 ZHUYE_E2E_GATEWAY=1(离线网关)，默认不发网络请求"
     tfinish
     exit 0
 fi
 
-if ! require_cmd cargo; then
-    tskip "桌面端到端演练" "未安装 cargo"
+if ! require_cmd python3; then
+    tskip "桌面无头全链路端到端" "未安装 python3"
     tfinish
     exit 0
 fi
 
-TIMEOUT="${ZHUYE_E2E_TIMEOUT:-5400}"
-LOG="$RESULT_DIR/desktop-e2e-test.log"
-RAW="$RESULT_DIR/desktop-e2e.raw"
+# ── 2. 桥接二进制定位与按需构建 ────────────────────────────────────────────
+EXE_SUFFIX=""
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) EXE_SUFFIX=".exe" ;;
+esac
 
-# 看门狗内跑测试二进制(--ignored 只跑 #[ignore] 实模型用例;单线程保
-# 事件流互不交叉)。超时判 FAIL —— 既可能是端点排队,也可能是引擎挂死,
-# 都该被看见(日志尾巴给出定位线索)。
-run_with_timeout "$TIMEOUT" bash -c '
-    cd "'"$ROOT"'/src-tauri" &&
-    ZHUYE_LIVE=1 cargo test --test ipc_live_cli_e2e --no-fail-fast \
-        -- --ignored --nocapture --test-threads=1
-' > "$LOG" 2>&1
-CARGO_STATUS=$?
+DEFAULT_BRIDGE="$ROOT/target/debug/examples/desktop_ipc_bridge${EXE_SUFFIX}"
+BRIDGE_BIN="${ZHUYE_DESKTOP_IPC_BIN:-$DEFAULT_BRIDGE}"
+if [ "$GATEWAY" = "1" ]; then
+    TIMEOUT="${ZHUYE_E2E_TIMEOUT:-150}"
+else
+    TIMEOUT="${ZHUYE_E2E_TIMEOUT:-900}"
+fi
 
-if [ "$CARGO_STATUS" = "124" ]; then
-    tcase "桌面端到端执行未超时(${TIMEOUT}s)" false
-    tail -30 "$LOG" | sed 's/^/         │ /'
+AUTO_BUILD="${ZHUYE_E2E_AUTO_BUILD:-1}"
+if [ ! -x "$BRIDGE_BIN" ]; then
+    if [ "$AUTO_BUILD" = "1" ] && require_cmd cargo; then
+        echo "  未找到 $BRIDGE_BIN，执行 cargo build --example desktop_ipc_bridge …"
+        mkdir -p "$RESULT_DIR"
+        BUILD_LOG="$RESULT_DIR/desktop-ipc-bridge-build.log"
+        if ! cargo build --manifest-path "$ROOT/src-tauri/Cargo.toml" --example desktop_ipc_bridge > "$BUILD_LOG" 2>&1; then
+            tail -30 "$BUILD_LOG" | sed 's/^/         │ /'
+            tcase "构建无头 IPC 桥接器 desktop_ipc_bridge" false
+            tfinish
+            exit 1
+        fi
+    else
+        tcase "无头 IPC 桥接器存在且可执行($BRIDGE_BIN)" false
+        tfinish
+        exit 1
+    fi
+fi
+[ -x "$BRIDGE_BIN" ] || { tcase "无头 IPC 桥接器可执行" false; tfinish; exit 1; }
+
+# ── 3. 配置加载 ────────────────────────────────────────────────────────────
+TOML="${ZHUYE_E2E_TOML:-}"
+if [ "$GATEWAY" = "1" ] && [ -z "$TOML" ]; then
+    TOML="$HERE/desktop_e2e.example.toml"
+elif [ -z "$TOML" ]; then
+    for candidate in \
+        "$HERE/desktop_e2e.toml" \
+        "$ROOT/../ZhuYe/tests/live/cli_e2e.toml" \
+        "$ROOT/zhuye-agent/tests/live/cli_e2e.toml"
+    do
+        if [ -f "$candidate" ]; then
+            TOML="$candidate"
+            break
+        fi
+    done
+fi
+
+if [ -z "$TOML" ] || [ ! -f "$TOML" ]; then
+    if [ "$GATEWAY" = "1" ]; then
+        tcase "网关模式模板配置存在" false
+        tfinish
+        exit 1
+    fi
+    tskip "桌面无头全链路端到端" "找不到配置 desktop_e2e.toml / cli_e2e.toml（可用 ZHUYE_E2E_TOML 指定）"
+    tfinish
+    exit 0
+fi
+
+# ── 4. 场景清单读取与筛选 ──────────────────────────────────────────────────
+SCENARIOS=$(python3 - "$HERE" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+from desktop_e2e_scenarios import SCENARIOS
+print(" ".join(SCENARIOS.keys()))
+PYEOF
+)
+if [ -z "$SCENARIOS" ]; then
+    tcase "桌面全链路场景注册表可读" false
     tfinish
     exit 1
 fi
 
-# LIVE_CASE\t<用例名>\t<PASS|FAIL|SKIP>\t<原因> 折进门禁用例表 ——
-# 与 tests/live/run.sh 消费同一份 fold_live_cases.awk,防复制漂移。
-if ! awk -F'\t' -f "$HERE/fold_live_cases.awk" "$LOG" > "$RAW"; then
-    tcase "端到端结果解析器运行" false
-    tail -40 "$LOG" | sed 's/^/         │ /'
-    tfinish
-    exit 1
+SELECTED=""
+if [ -n "${ZHUYE_E2E_SCENARIOS:-}" ]; then
+    SELECTED="$(printf '%s' "$ZHUYE_E2E_SCENARIOS" | tr ',' ' ')"
 fi
 
-if [ ! -s "$RAW" ]; then
-    # 没有产出任何用例行 —— Rust 侧崩在打点之前,或 cargo 没跑起来。
-    echo "  ⚠️  桌面端到端演练没有产出任何用例 —— 视为失败"
-    tcase "桌面端到端演练(cargo test 无结果)" false
-    tail -40 "$LOG" | sed 's/^/         │ /'
-    tfinish
-    exit 1
+is_selected() {
+    local target="$1"
+    [ -z "$SELECTED" ] && return 0
+    for item in $SELECTED; do
+        [ "$item" = "$target" ] && return 0
+    done
+    return 1
+}
+
+if [ "$GATEWAY" = "1" ]; then
+    echo "  模式: 离线网关（真实桌面 IPC + AgentThread + ScriptedGateway HTTP/SSE，零 token）"
+else
+    echo "  模式: 真模型（配置: $TOML）"
 fi
 
-suite_absorb "$RAW"
+# ── 5. 逐场景独立执行（隔离根放仓库 .test-results 下，避开系统 /tmp 放行）───
+mkdir -p "$RESULT_DIR"
+SUITE_WORK="$RESULT_DIR/desktop-e2e-work.$$"
+mkdir -p "$SUITE_WORK"
+KEEP="${ZHUYE_E2E_KEEP:-0}"
+cleanup() {
+    if [ "$KEEP" = "1" ]; then
+        echo "  [keep] 临时目录保留: $SUITE_WORK"
+    else
+        rm -rf "$SUITE_WORK"
+    fi
+}
+trap cleanup EXIT
 
-# 汇总用例之外,cargo 退出码再判一次 —— 防止「用例全 PASS 但 cargo 崩了」。
-if [ "$CARGO_STATUS" -ne 0 ] && [ "$FAIL_COUNT" -eq 0 ]; then
-    echo "  ⚠️  cargo test 退出码非零($CARGO_STATUS)但没有失败用例 —— 视为失败"
-    tcase "桌面端到端演练(cargo test 异常退出)" false
-fi
+for scenario in $SCENARIOS; do
+    if ! is_selected "$scenario"; then
+        tskip "$scenario" "未被 ZHUYE_E2E_SCENARIOS 选中"
+        continue
+    fi
 
-if [ "${ZHUYE_E2E_KEEP:-}" = "1" ]; then
-    echo "  [keep] 测试日志保留:$LOG"
-fi
+    echo
+    echo "  ── 场景: $scenario ──"
+    SC_DIR="$SUITE_WORK/$scenario"
+    RESULT="$SC_DIR/result.json"
+    mkdir -p "$SC_DIR"
+
+    ARGS=(--scenario "$scenario" --bin "$BRIDGE_BIN" --work "$SC_DIR/ws-root"
+          --toml "$TOML" --result "$RESULT")
+    [ "$GATEWAY" = "1" ] && ARGS+=(--gateway)
+
+    run_with_timeout "$TIMEOUT" python3 "$HERE/desktop_e2e_run.py" "${ARGS[@]}" \
+        > "$SC_DIR/run.out" 2> "$SC_DIR/run.err"
+    rc=$?
+
+    if [ "$rc" = "124" ]; then
+        tcase "$scenario · 场景执行未超时(${TIMEOUT}s)" bash -c \
+            'printf "超时 %ss: 查 bridge-*.stderr.log 与 events-*.jsonl 定位卡点\n" "$1"; exit 1' _ "$TIMEOUT"
+        tail -10 "$SC_DIR/run.err" 2>/dev/null | sed 's/^/         │ /'
+        continue
+    fi
+    if [ "$rc" != "0" ] && [ ! -s "$RESULT" ]; then
+        tcase "$scenario · 场景执行器正常产出结果" false
+        tail -25 "$SC_DIR/run.err" 2>/dev/null | sed 's/^/         │ /'
+        continue
+    fi
+
+    ABSORB_FILE="$SC_DIR/absorb.tsv"
+    if ! python3 - "$RESULT" "$scenario" > "$ABSORB_FILE" <<'PYEOF'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    result = json.load(f)
+sc = sys.argv[2]
+for item in result.get("checks", []):
+    status = item.get("status")
+    tag = "PASS" if status == "pass" else ("FAIL" if status == "fail" else "SKIP")
+    detail = (item.get("detail") or "").replace("\t", " ").replace("\n", " ⏎ ")
+    name = (item.get("name") or "").replace("\t", " ")
+    if not name:
+        continue
+    print(f"{tag}\t{sc} · {name}\t{detail}")
+PYEOF
+    then
+        tcase "$scenario · 结果 JSON 解析" false
+        continue
+    fi
+
+    if [ ! -s "$ABSORB_FILE" ]; then
+        tcase "$scenario · 至少产出一项检查" false
+        continue
+    fi
+    suite_absorb "$ABSORB_FILE"
+done
 
 tfinish

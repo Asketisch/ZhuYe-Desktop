@@ -110,6 +110,7 @@ zhuye-pipeline            = { workspace = true }
 # 目标模式状态快照(zhuye_goal_snapshot 直传 GoalState;v1.7 上游补了
 # GoalController::snapshot() 读口,GUI 不再靠前端投影猜目标模式状态)。
 zhuye-goal                = { workspace = true }
+zhuye-sanitize              = { workspace = true }
 # 阶段 1:真实 agent 集成所需 — sanitizer / 工具输出脱敏(默认 10 pattern)。
 # Sanitizer::with_defaults() 直接可用,无需 zhuye-config 的 SanitizeSection 转换。
 uuid                        = { workspace = true }
