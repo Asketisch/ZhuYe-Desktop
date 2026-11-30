@@ -32,9 +32,18 @@ const BOOTSTRAP_DIRS: &[&str] = &[
     "/sbin",
 ];
 
-#[cfg(target_os = "macos")]
+/// 采样输出的定界标记（`BEGIN\0VAR=v\0…END`）。
+///
+/// **刻意不加 `#[cfg(target_os = "macos")]`** —— 两个 marker 只是平台无关的
+/// 字节串，而消费它们的 `parse_snapshot_path` 是纯函数、且其单测必须在
+/// 所有平台都编进来（Linux/Windows CI 上跑 `cargo test`）。此前常量带
+/// macOS cfg 而使用处没有，导致非 macOS 平台编译期报
+/// `cannot find value ENV_BEGIN_MARKER`（CI 三平台全红）。
+///
+/// 非 macOS 下生产路径不采样(只有单测引用)—— 放行 dead_code。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const ENV_BEGIN_MARKER: &[u8] = b"__ZHUYE_ENV_BEGIN__";
-#[cfg(target_os = "macos")]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const ENV_END_MARKER: &[u8] = b"__ZHUYE_ENV_END__";
 
 /// 启动期调用一次：快路径同步补全 + 慢路径后台采样。
@@ -101,6 +110,10 @@ fn set_path(value: &str) {
 
 /// 合并 PATH 条目:先 `existing` 后 `additions`,去重保序;空段与仅由
 /// 冒号组成的段(如 `::`)视为空,跳过。
+///
+/// 非 macOS 下生产路径无调用者(采样 shell 是 darwin 专属),但单测跨平台
+/// 复用 —— 放行 dead_code,免得非 mac 平台编译出无意义警告。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn merge_path(existing: &str, additions: &[&str]) -> String {
     let mut seen = std::collections::HashSet::new();
     let mut parts = Vec::new();
@@ -190,6 +203,10 @@ fn capture_login_shell_path() -> Result<String, String> {
 }
 
 /// 从 `BEGIN\0VAR=v\0…END` 形态的采样输出里取 `PATH` 的值。
+///
+/// 非 macOS 下生产路径无调用者(采样 shell 是 darwin 专属),但单测跨平台
+/// 复用 —— 放行 dead_code,免得非 mac 平台编译出无意义警告。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn parse_snapshot_path(output: &[u8]) -> Option<String> {
     let begin = output
         .windows(ENV_BEGIN_MARKER.len() + 1)

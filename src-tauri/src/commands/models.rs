@@ -4,7 +4,7 @@
 //! - `openai`   → `GET {base_url}/models`,`Authorization: Bearer <key>`
 //! - `anthropic`→ `GET {base_url}/v1/models`,`x-api-key` + `anthropic-version`
 //! - `google`   → `GET {base}/v1beta/models`,`x-goog-api-key`(官方)/
-//!    `Bearer`(第三方网关)
+//!   `Bearer`(第三方网关)
 //!
 //! 线格式派发的纯逻辑(URL / 鉴权 / 测试请求与响应投影)在
 //! `super::models_wire`;google(Gemini)专属细节在 `super::models_google`;

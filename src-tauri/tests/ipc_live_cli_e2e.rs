@@ -39,7 +39,7 @@
 //! ## 断言口径
 //!
 //! 结构化检查项:协议形状(plan 产出 / 审批进入开发 / 工具成对 / usage)
-//! + 任务验收(expect_artifact 存在、expect_commit_subject 匹配)。不断言
+//! 与任务验收(expect_artifact 存在、expect_commit_subject 匹配)。不断言
 //! 模型文本内容。上游限流/地区门判为 SKIP 而非失败 —— 测的是代码,
 //! 不是配额。`ZHUYE_E2E_DEBUG=1` 时逐事件转储到 stderr 供定位。
 
@@ -624,20 +624,19 @@ fn live_cli_e2e_full_task() {
     let plan_deadline = Instant::now() + phase;
     let plan_outcome: Result<(), String> = loop {
         let baseline = obs.turn_ids.len();
-        match wait_for(&rx, &mut obs, plan_deadline, |o| {
+        // Err 分支才 break,Ok 分支继续循环 —— 写成 if let(clippy::single_match_else)。
+        if let Err((kind, reason)) = wait_for(&rx, &mut obs, plan_deadline, |o| {
             o.plan_ready.is_some()
                 || o.turn_ids
                     .iter()
                     .skip(baseline)
                     .any(|id| o.turn_status.contains_key(id))
         }) {
-            Err((kind, reason)) => {
-                break Err(match kind {
-                    "error-skip" => format!("SKIP:{reason}"),
-                    _ => reason,
-                });
-            }
-            Ok(()) => {}
+            break Err(if kind == "error-skip" {
+                format!("SKIP:{reason}")
+            } else {
+                reason
+            });
         }
         if obs.plan_ready.is_some() {
             break Ok(());
@@ -879,14 +878,11 @@ fn live_cli_e2e_full_task() {
         case(
             "plan 模式进出留痕",
             "PASS",
-            &format!(
-                "{}",
-                obs.mode_changes
-                    .iter()
-                    .map(|(f, t)| format!("{f}→{t}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+            &obs.mode_changes
+                .iter()
+                .map(|(f, t)| format!("{f}→{t}"))
+                .collect::<Vec<_>>()
+                .join(", "),
         );
     }
     finish();
