@@ -345,13 +345,24 @@ fn observe(payload: &str, obs: &mut Observed) {
     // 诊断转储:紧凑摘要(类型 + 关键标识)。
     let brief = match ty.as_str() {
         "turn_started" | "turn_complete" => {
-            format!("turn_id={} status={:?}", msg["turn_id"].as_str().unwrap_or("?"), msg["status"].as_str())
+            format!(
+                "turn_id={} status={:?}",
+                msg["turn_id"].as_str().unwrap_or("?"),
+                msg["status"].as_str()
+            )
         }
-        "plan_ready" => format!("plan_id={} md={} 字符", msg["plan_id"].as_str().unwrap_or("?"),
-            msg["markdown"].as_str().unwrap_or("").chars().count()),
+        "plan_ready" => format!(
+            "plan_id={} md={} 字符",
+            msg["plan_id"].as_str().unwrap_or("?"),
+            msg["markdown"].as_str().unwrap_or("").chars().count()
+        ),
         _ => String::new(),
     };
-    obs.recent.push(if brief.is_empty() { ty } else { format!("{ty}({brief})") });
+    obs.recent.push(if brief.is_empty() {
+        ty
+    } else {
+        format!("{ty}({brief})")
+    });
     if obs.recent.len() > 12 {
         obs.recent.remove(0);
     }
@@ -422,7 +433,11 @@ fn wait_for(
 /// 超时 / 卡死时的观测摘要 —— 不看它,20 分钟预算烧完只剩一句「耗尽」。
 fn diagnose(obs: &Observed) -> String {
     let counts = {
-        let mut pairs: Vec<_> = obs.event_counts.iter().map(|(k, v)| format!("{k}×{v}")).collect();
+        let mut pairs: Vec<_> = obs
+            .event_counts
+            .iter()
+            .map(|(k, v)| format!("{k}×{v}"))
+            .collect();
         pairs.sort();
         pairs.join(" ")
     };
@@ -439,7 +454,10 @@ fn diagnose(obs: &Observed) -> String {
             format!(
                 "{}({})",
                 &id[..id.len().min(8)],
-                obs.turn_status.get(id).map(String::as_str).unwrap_or("进行中")
+                obs.turn_status
+                    .get(id)
+                    .map(String::as_str)
+                    .unwrap_or("进行中")
             )
         })
         .collect::<Vec<_>>()
@@ -613,10 +631,12 @@ fn live_cli_e2e_full_task() {
                     .skip(baseline)
                     .any(|id| o.turn_status.contains_key(id))
         }) {
-            Err((kind, reason)) => break Err(match kind {
-                "error-skip" => format!("SKIP:{reason}"),
-                _ => reason,
-            }),
+            Err((kind, reason)) => {
+                break Err(match kind {
+                    "error-skip" => format!("SKIP:{reason}"),
+                    _ => reason,
+                });
+            }
             Ok(()) => {}
         }
         if obs.plan_ready.is_some() {
@@ -628,7 +648,10 @@ fn live_cli_e2e_full_task() {
         }
         if obs_nudge_count(&obs) <= plan_nudges {
             eprintln!("[e2e] plan 回合结束未交计划 —— 催稿");
-            if let Err(e) = submit(&format!("live-cli-e2e-nudge-{}", obs_nudge_count(&obs)), PLAN_NUDGE) {
+            if let Err(e) = submit(
+                &format!("live-cli-e2e-nudge-{}", obs_nudge_count(&obs)),
+                PLAN_NUDGE,
+            ) {
                 break Err(format!("催稿提交失败: {e}"));
             }
             continue;
@@ -647,12 +670,20 @@ fn live_cli_e2e_full_task() {
             let placeholder = markdown.contains("plan") && markdown.contains("占位");
             case(
                 "plan 正式产出",
-                if markdown.trim().is_empty() { "FAIL" } else { "PASS" },
+                if markdown.trim().is_empty() {
+                    "FAIL"
+                } else {
+                    "PASS"
+                },
                 &format!(
                     "markdown {} 字符{}",
                     markdown.chars().count(),
                     if plan_via_forced {
-                        if placeholder { "(强制兜底:占位计划)" } else { "(强制兜底:落盘计划)" }
+                        if placeholder {
+                            "(强制兜底:占位计划)"
+                        } else {
+                            "(强制兜底:落盘计划)"
+                        }
                     } else {
                         ""
                     }
@@ -713,7 +744,11 @@ fn live_cli_e2e_full_task() {
         .find_map(|id| obs.turn_status.get(id).cloned())
         .unwrap_or_default();
     if last_status != "success" {
-        case("开发回合终态", "FAIL", &format!("turn status = {last_status}"));
+        case(
+            "开发回合终态",
+            "FAIL",
+            &format!("turn status = {last_status}"),
+        );
         finish();
         return;
     }
@@ -746,7 +781,10 @@ fn live_cli_e2e_full_task() {
             break;
         }
         let baseline_turns = obs.turn_ids.len();
-        if let Err(e) = submit(&format!("live-cli-e2e-continue-{round}"), &cfg.continue_prompt) {
+        if let Err(e) = submit(
+            &format!("live-cli-e2e-continue-{round}"),
+            &cfg.continue_prompt,
+        ) {
             case("收尾回合下发", "FAIL", &e);
             finish();
             return;
@@ -823,10 +861,7 @@ fn live_cli_e2e_full_task() {
             &format!("total_tokens = {}", obs.total_tokens),
         );
     }
-    let entered_plan = obs
-        .mode_changes
-        .iter()
-        .any(|(_, to)| to == "plan");
+    let entered_plan = obs.mode_changes.iter().any(|(_, to)| to == "plan");
     let left_plan = obs.mode_changes.iter().any(|(from, _)| from == "plan");
     if !entered_plan {
         case(

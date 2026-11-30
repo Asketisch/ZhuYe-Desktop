@@ -9,7 +9,7 @@
 > `src-tauri/src/**`（命令层）+ `src/**`（前端）。
 > 历史各轮审计流水见文末「[历史审计记录](#历史审计记录)」。
 
-> 最近审计：submodule `2eb2937`（上一审计 `31aeaba`，更早 `8b16ebd`）。本批为能力批（上游 main 曾强制重写，31aeaba8 → 2eb29377，网关测试批次为重写前已并入内容的同 SHA 换皮）。①**Gemini 线格式**（`endpoint = "google"`，streamGenerateContent，env 兜底 `GEMINI_API_KEY` / `GOOGLE_API_KEY`）—— 桌面模型组编辑器 `GROUP_ENDPOINTS` 尚未收录 `google`，GUI 暂无法选择该线格式（半接线，待补 §模型组 schema 行）。②**F19 Persona / 用户偏好**（`[active] persona: Option<bool>`，`None` 默认开启；persona 文件 `<workspace>/.zhuye/persona.toml` / `~/.zhuye/persona.toml` + `preference` 工具学到的偏好过 `zhuye preference accept` 审批门）—— 桌面设置 schema 未暴露该开关（与既有 `agents_md` 同状态，半接线）。③**子代理越界写恒为硬拒**（堵权限规则直通逃逸向量）+ Linux 死代码清理。④**官方提示词按模型智能切换**（归档仓库提示词整合：mimo/step/gemini-cli/deepseek 等工具变体入 catalog）。命令面、协议面（Op/EventMsg）零变化；桌面 cargo/vitest 全绿。此前一轮为纯测试基建批（假 LLM 网关 + plan 会话测试全集）。
+> 最近审计：submodule `2eb2937`（上一审计 `31aeaba`，更早 `8b16ebd`）。本批为能力批（上游 main 曾强制重写，31aeaba8 → 2eb29377，网关测试批次为重写前已并入内容的同 SHA 换皮）。①**Gemini 线格式**（`endpoint = "google"`，streamGenerateContent，env 兜底 `GEMINI_API_KEY` / `GOOGLE_API_KEY`）—— 桌面已接线：模型组编辑器线格式下拉收录 `google`（base_url 留空 = 官方端点），模型清单 / 连通性测试补 google 第三分支（`models_wire.rs` 派发 + `models_google.rs` Gemini 专属纯逻辑，鉴权与引擎 provider 同口径）。②**F19 Persona / 用户偏好**（`[active] persona: Option<bool>`，`None` 默认开启；persona 文件 + `preference` 工具学到的偏好过 `zhuye preference accept` 审批门）—— 桌面已接线：开关进设置「高级配置」结构化表单。③**子代理越界写恒为硬拒**（堵权限规则直通逃逸向量）+ Linux 死代码清理，桌面零适配。④**官方提示词按模型智能切换**（归档仓库提示词整合：mimo/step/gemini-cli/deepseek 等工具变体入 catalog）。命令面、协议面（Op/EventMsg）零变化；桌面 cargo/vitest 全绿。此前一轮为纯测试基建批（假 LLM 网关 + plan 会话测试全集）。
 >
 > 上一轮审计：submodule `ea7039d`（上一审计 `502a620`）：范围 502a620b..ea7039db（2 提交）—— `8a52b295` 托盘透明图标修复（纯资源，零代码）；`ea7039db` 桌面授权的 submodule 直改（已直推上游 main）：zhuye-subagent 两条事件转发白名单放行 `EventMsg::InteractionResolved`，子代理挂起交互的了结广播（§3.34 `interaction_resolved`）得以进入父会话事件流 —— **事件变体已存在，协议 / 命令面 / 配置零变化**，仅转发路径补全；桌面配套接线（reducer 移除连坐清理 + 提交门控）见 changelog「多 agent 同回合提问不再提前放行提交」条。
 >
@@ -370,7 +370,7 @@ SDK 文档门禁进 CI、协议全集补齐；运行时新增 `[prompt_guard]`�
 
 | 维度 | 落点 |
 |---|---|
-| schema | `zhuye-config::schema::model_group`：组 id（= 模型 spec 前缀与 registry 池名）/ label / endpoint（openai\|anthropic\|ollama\|google，`google` 为 Gemini `streamGenerateContent`，env 兜底 `GEMINI_API_KEY`/`GOOGLE_API_KEY`）/ base_url / api_key / model / responses_api / timeout / temperature / max_tokens / ollama 三项 / 嵌套 credentials。桌面 `GROUP_ENDPOINTS` 尚未收录 `google`（半接线，TOML 手写仍可用） |
+| schema | `zhuye-config::schema::model_group`：组 id（= 模型 spec 前缀与 registry 池名）/ label / endpoint（openai\|anthropic\|ollama\|google，`google` 为 Gemini `streamGenerateContent`，env 兜底 `GEMINI_API_KEY`/`GOOGLE_API_KEY`）/ base_url / api_key / model / responses_api / timeout / temperature / max_tokens / ollama 三项 / 嵌套 credentials。桌面编辑器 `GROUP_ENDPOINTS` 已收录 `google`；清单拉取 / 连通性测试经 `models_wire` + `models_google` 支持三分支 |
 | builder | 组 id 直接 `register_pool`；非法 / 重复 id、未知 endpoint warn 跳过不阻断；池名即组 id |
 | active 解析 | `[active].group`（旧 `[active].provider` 由 serde alias 读入）：env 与配置均可点名组 id；fallback 探测追加首个可用组 |
 | 迁移 | `CURRENT_CONFIG_VERSION = 2`；`load_from_str` / `load_from_file` / `load_default` **都跑** v1→v2 迁移：旧固定段就地转成等价模型组（组 id = 段名，credentials 原样下沉），已有同 id 的组不被覆盖，迁移幂等，写回不含旧段 |

@@ -163,9 +163,7 @@ fn capture_login_shell_path() -> Result<String, String> {
         // SAFETY:仅设置子进程的进程组标志;无并发副作用。
         .process_group(0);
 
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("spawn {shell}: {e}"))?;
+    let mut child = command.spawn().map_err(|e| format!("spawn {shell}: {e}"))?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
     loop {
         match child.try_wait() {
@@ -214,8 +212,10 @@ mod tests {
 
     #[test]
     fn merge_path_appends_and_dedups_preserving_order() {
-        let merged =
-            merge_path("/usr/bin:/bin", &["/usr/local/bin", "/bin", "/opt/homebrew/bin"]);
+        let merged = merge_path(
+            "/usr/bin:/bin",
+            &["/usr/local/bin", "/bin", "/opt/homebrew/bin"],
+        );
         assert_eq!(merged, "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin");
     }
 

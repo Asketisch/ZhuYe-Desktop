@@ -4,8 +4,8 @@
  * 概念映射（与后端 zhuye-config 的 ModelGroupSection 一一对应）：
  *  - 一个「模型组」= 一个命名接入单元：组 id 直接注册为 ModelRegistry 的
  *    池名，模型 spec 前缀 = 组 id（`<id>/<model>`）。
- *  - endpoint = 线格式（openai | anthropic | ollama），组自带 base_url +
- *    api_key。
+ *  - endpoint = 线格式（openai | anthropic | ollama | google），组自带
+ *    base_url + api_key。
  *  - 组内 `[[model_group.credentials]]` 是该组的**多凭据池**：label /
  *    api_key / base_url / model / weight / quota。缺省 = 单凭据组
  *    （引擎把组级 api_key wrap 成 label "default" 的条目）。
@@ -33,8 +33,10 @@ import {
 } from './groupToml';
 import { readContextWindows } from './contextWindows';
 
-/** 线格式（endpoint）—— 与引擎 ModelGroupSection 的 endpoint 同口径。 */
-export const GROUP_ENDPOINTS = ['openai', 'anthropic', 'ollama'] as const;
+/** 线格式（endpoint）—— 与引擎 ModelGroupSection 的 endpoint 同口径
+ * （`google` 为 Gemini `streamGenerateContent`，env 兜底
+ * `GEMINI_API_KEY` / `GOOGLE_API_KEY`）。 */
+export const GROUP_ENDPOINTS = ['openai', 'anthropic', 'ollama', 'google'] as const;
 
 export type GroupEndpoint = (typeof GROUP_ENDPOINTS)[number];
 
@@ -59,7 +61,7 @@ export interface GroupEntry {
   id: string;
   /** 展示名（空 = 用 id）。 */
   label: string;
-  /** 线格式：openai | anthropic | ollama。 */
+  /** 线格式：openai | anthropic | ollama | google。 */
   endpoint: string;
   apiKey: string;
   baseUrl: string;

@@ -50,6 +50,12 @@ const SIMPLE_FIELDS: FieldSpec[] = [
   // 内置 skill 包开关（上游 0.1.8 起默认关闭）：核心 bootstrap 与
   // `zhuye_list_skills` 同按此开关决定是否合入 15 个编译期内置技能。
   { section: 'active', key: 'bundled_skills', labelKey: 'settings.config.field.active.bundled_skills', kind: 'boolean' },
+  // Persona / 用户偏好注入开关（上游 F19）：`None` = 用户未表态 → 默认
+  // 开启（persona 文件 / 偏好库不存在时零变化）；显式关闭后引擎不读
+  // `<workspace>/.zhuye/persona.toml`、`~/.zhuye/persona.toml` 与
+  // `$ZHUYE_HOME/preferences.json`。偏好由模型经 `preference` 工具
+  // 学到、过 `zhuye preference accept` 审批门落库。
+  { section: 'active', key: 'persona', labelKey: 'settings.config.field.active.persona', kind: 'boolean' },
 
   // compact / token_budget 段不进表单:压缩触发已下沉为模型组级
   // 「自动压缩阈值」(auto_compact,默认 85% 上下文);全局固定 token

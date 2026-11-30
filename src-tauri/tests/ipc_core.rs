@@ -84,7 +84,8 @@ fn menu_locale_persists_and_rejects_unknown_values() {
     invoke_ok("zhuye_set_menu_locale", json!({ "locale": "zh-CN" }));
     let prefs = common::isolated_home().join(".zhuye/desktop.json");
     let raw = std::fs::read_to_string(&prefs).expect("desktop.json 必须落盘");
-    let parsed: serde_json::Value = serde_json::from_str(&raw).expect("desktop.json 必须是合法 JSON");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&raw).expect("desktop.json 必须是合法 JSON");
     assert_eq!(parsed["menu_locale"], "zh-CN", "偏好未写入: {raw}");
 
     // `zh` 是 `zh-CN` 的接受别名，落盘归一为规范值。

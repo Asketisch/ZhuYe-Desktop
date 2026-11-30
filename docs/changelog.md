@@ -4,6 +4,21 @@
 
 ## 未发布
 
+- **Gemini 线格式接入模型组编辑器 + Persona 开关进设置表单（引擎 2eb29377）**：上游三能力批的桌面接线补全（此前仅指针前移，两处「有命令但无 UI 消费面」的半接线本轮补出界面）。
+  ① **`endpoint = "google"`（Gemini `streamGenerateContent`）**：模型组编辑器线格式下拉收录 `google`；base_url 留空 =
+  官方端点（`generativelanguage.googleapis.com`，版本段 `v1`/`v1beta`/`v1alpha`/`v1beta1` 归一，其余补默认 `v1beta`），
+  占位符与 Key 行提示随线格式切换（GEMINI_API_KEY / GOOGLE_API_KEY env 兜底）。后端模型清单 / 连通性测试补 google 第三
+  分支：新模块 `models_wire.rs`（线格式派发：URL / 鉴权头 / 测试请求与响应投影，从 models.rs 拆出守 500 行预算）+
+  `models_google.rs`（Gemini 专属纯逻辑）—— 鉴权官方 `x-goog-api-key` / 第三方网关 `Bearer` / 空 key 一律不发头
+  （与引擎 `zhuye-llm::providers::google` 同口径）；清单解析适配 Gemini 的 `{ models: [...] }` 外层：`models/` 前缀归一
+  （存配置不拼出 `models/models/...`）、`inputTokenLimit` / `outputTokenLimit` 进窗口与输出上限、`supportedGenerationMethods`
+  不含 `generateContent` 的条目（embedding / TTS）不作为对话模型提供；连通性测试走非流式 `models/{model}:generateContent`
+  （`generationConfig.maxOutputTokens` 压 32，无 system 无 tools）。② **Persona / 用户偏好注入开关**（`[active] persona`）
+  进设置「高级配置」结构化表单（`schema.ts` FieldSpec + 双语文案）：`None` = 默认开启；显式关闭后引擎不读
+  `<workspace>/.zhuye/persona.toml`、`~/.zhuye/persona.toml` 与 `$ZHUYE_HOME/preferences.json`；文案注明模型学到的偏好
+  须经 `preference accept` 审批门确认。③ 同批引擎侧「子代理越界写恒为硬拒」（堵权限规则直通逃逸向量）桌面零适配。
+  测试：`models_wire` / `models_google` 15 条纯逻辑用例（URL / 鉴权 / 测试形态 / 清单过滤 / 前缀归一）+
+  `groups.test.ts` google 线格式往返 2 条。
 - **六项交互反馈修复 —— 智能折叠 / 文件预览高亮与分栏 / 检查器去重 / 菜单本地化 / 远程设置分区 / 个性化注入验证**：
   ① **窗口缩窄智能折叠**：新增 `logic/harness/shell/useResponsiveShell`（ShellBinding 挂载）—— resize 时实测
   `.main` 宽度，主区不足 520px 先收右 dock、仍不足再把左侧栏收进 rail（+48px 滞回恢复，逆序展开）；只恢复

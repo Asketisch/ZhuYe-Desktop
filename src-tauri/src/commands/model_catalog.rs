@@ -155,6 +155,12 @@ pub(crate) fn parse_models_response(
     body: &[u8],
     rules: &FreeModelRules,
 ) -> Result<Vec<ProviderModelInfo>, CommandError> {
+    // google(Gemini)清单是 `{ models: [...] }` 外层,字段集与 OpenAI 系
+    // 完全不同 —— 整体分流到 models_google(含 models/ 前缀剥除与
+    // generateContent 能力过滤)。
+    if endpoint == "google" {
+        return super::models_google::parse_models(body, rules);
+    }
     let v: Value = serde_json::from_slice(body).map_err(|e| CommandError {
         msg: format!("failed to parse models response: {e}"),
     })?;

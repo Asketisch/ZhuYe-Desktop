@@ -440,3 +440,27 @@ describe('[model].reasoning_effort 读写', () => {
     expect(toml).toContain('[[model_group]]');
   });
 });
+
+describe('google 线格式', () => {
+  it('GROUP_ENDPOINTS 收录 google(编辑器下拉可见)', async () => {
+    const { GROUP_ENDPOINTS } = await import('./groups');
+    expect(GROUP_ENDPOINTS).toContain('google');
+  });
+
+  it('endpoint = google 的组解析与写回往返保真', () => {
+    const toml = '[[model_group]]\nid = "gemini"\nendpoint = "google"\nbase_url = "https://generativelanguage.googleapis.com"\napi_key = "g-key"\nmodel = "gemini-2.5-pro"\n';
+    const groups = listGroups(toml);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toMatchObject({ id: 'gemini', endpoint: 'google', model: 'gemini-2.5-pro' });
+    const updated = upsertGroup(toml, { ...groups[0], model: 'gemini-3-pro' });
+    const reread = listGroups(updated);
+    expect(reread[0].endpoint).toBe('google');
+    expect(reread[0].model).toBe('gemini-3-pro');
+    // base_url 留空(= 官方默认端点)的 google 组同样往返保真。
+    const bare = upsertGroup('[[model_group]]\nid = "gemini"\nendpoint = "google"\n', {
+      ...listGroups('[[model_group]]\nid = "gemini"\nendpoint = "google"\n')[0],
+      baseUrl: '',
+    });
+    expect(listGroups(bare)[0].endpoint).toBe('google');
+  });
+});
