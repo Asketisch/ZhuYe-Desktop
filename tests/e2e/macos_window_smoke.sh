@@ -165,7 +165,7 @@ else
     case "$rc" in
         0) printf 'PASS\t窗口场景: %s\n' "$scenario" > "$raw" ;;
         4) printf 'SKIP\t窗口场景: %s\t%s\n' "$scenario" "$(tail -1 "$RESULT_DIR/macos-agent-driver.log")" > "$raw" ;;
-        *) printf 'FAIL\t窗口场景: %s\t驱动退出码 %s\n' "$scenario" "$rc" > "$raw" ;;
+        *) reason="$(tail -1 "$RESULT_DIR/macos-agent-driver.log")"; printf 'FAIL\t窗口场景: %s\t驱动退出码 %s %s\n' "$scenario" "$rc" "$reason" > "$raw" ;;
     esac
 fi
 
