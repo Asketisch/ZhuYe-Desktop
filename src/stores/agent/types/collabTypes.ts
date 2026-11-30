@@ -26,7 +26,14 @@ export interface CollabMessage {
 
 /** 模型路由切换快照(routing 事件)。 */
 export interface RoutingSnapshot {
-  kind: 'switched' | 'failed_over' | 'cooldown_started' | 'cooldown_cleared' | 'spec_fallback';
+  kind:
+    | 'switched'
+    | 'failed_over'
+    | 'cooldown_started'
+    | 'cooldown_cleared'
+    | 'spec_fallback'
+    // v1.12 智能切换:组内凭据全冷却(smart-switch 编排器前瞻信号)。
+    | 'group_drained';
   role: string;
   from?: string;
   to?: string;

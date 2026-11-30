@@ -20,13 +20,19 @@ use crate::state::MinimalAgent;
 /// 把 `zhuye_config::QuotaSource` 映射为运行时 `QuotaProvider` 实例。
 /// 返回 `None` 表示该厂商的用量 API 暂未实现(火山需 AK/SK 签名;
 /// Anthropic/OpenAI usage 需 OAuth 凭据)——此时仅做本地 token 统计。
+/// v1.12 智能切换:补齐上游 feat/smart-switch 的钱包余额类九家
+/// (DeepSeek / Moonshot / SiliconFlow / StepFun / OpenRouter / Novita /
+/// 智谱余额 / AiHubMix / new-api 中转站)。
 /// `commands/config.rs` 的 `zhuye_query_plan_quota` 手动查询也复用此映射。
 pub(crate) fn make_provider(
     src: &zhuye_config::QuotaSource,
 ) -> Option<std::sync::Arc<dyn zhuye_llm::QuotaProvider>> {
     use std::sync::Arc as StdArc;
     use zhuye_llm::{
-        KimiQuotaProvider, MinimaxQuotaProvider, ZenmuxQuotaProvider, ZhipuQuotaProvider,
+        AihubmixQuotaProvider, DeepseekQuotaProvider, KimiQuotaProvider, MinimaxQuotaProvider,
+        MoonshotQuotaProvider, NewapiQuotaProvider, NovitaQuotaProvider, OpenrouterQuotaProvider,
+        SiliconflowQuotaProvider, StepfunQuotaProvider, ZenmuxQuotaProvider,
+        ZhipuBalanceQuotaProvider, ZhipuQuotaProvider,
     };
     match src {
         zhuye_config::QuotaSource::Kimi => {
@@ -40,6 +46,34 @@ pub(crate) fn make_provider(
         }
         zhuye_config::QuotaSource::Zenmux => {
             Some(StdArc::new(ZenmuxQuotaProvider) as StdArc<dyn zhuye_llm::QuotaProvider>)
+        }
+        // ── v1.12 智能切换:钱包余额类九家 ──
+        zhuye_config::QuotaSource::Deepseek => {
+            Some(StdArc::new(DeepseekQuotaProvider) as StdArc<dyn zhuye_llm::QuotaProvider>)
+        }
+        zhuye_config::QuotaSource::Moonshot => {
+            Some(StdArc::new(MoonshotQuotaProvider) as StdArc<dyn zhuye_llm::QuotaProvider>)
+        }
+        zhuye_config::QuotaSource::Siliconflow => {
+            Some(StdArc::new(SiliconflowQuotaProvider) as StdArc<dyn zhuye_llm::QuotaProvider>)
+        }
+        zhuye_config::QuotaSource::Stepfun => {
+            Some(StdArc::new(StepfunQuotaProvider) as StdArc<dyn zhuye_llm::QuotaProvider>)
+        }
+        zhuye_config::QuotaSource::Openrouter => {
+            Some(StdArc::new(OpenrouterQuotaProvider) as StdArc<dyn zhuye_llm::QuotaProvider>)
+        }
+        zhuye_config::QuotaSource::Novita => {
+            Some(StdArc::new(NovitaQuotaProvider) as StdArc<dyn zhuye_llm::QuotaProvider>)
+        }
+        zhuye_config::QuotaSource::ZhipuBalance => {
+            Some(StdArc::new(ZhipuBalanceQuotaProvider) as StdArc<dyn zhuye_llm::QuotaProvider>)
+        }
+        zhuye_config::QuotaSource::Aihubmix => {
+            Some(StdArc::new(AihubmixQuotaProvider) as StdArc<dyn zhuye_llm::QuotaProvider>)
+        }
+        zhuye_config::QuotaSource::Newapi => {
+            Some(StdArc::new(NewapiQuotaProvider) as StdArc<dyn zhuye_llm::QuotaProvider>)
         }
         zhuye_config::QuotaSource::Volcengine
         | zhuye_config::QuotaSource::AnthropicUsage
@@ -68,6 +102,16 @@ pub(crate) fn build_quota_tracker(cfg: &zhuye_config::ZhuyeConfig) -> Option<Sha
                 zhuye_config::QuotaSource::Volcengine => zhuye_llm::QuotaSource::Volcengine,
                 zhuye_config::QuotaSource::AnthropicUsage => zhuye_llm::QuotaSource::AnthropicUsage,
                 zhuye_config::QuotaSource::OpenAIUsage => zhuye_llm::QuotaSource::OpenAIUsage,
+                // v1.12 智能切换:钱包余额类九家(上游 feat/smart-switch)。
+                zhuye_config::QuotaSource::Deepseek => zhuye_llm::QuotaSource::Deepseek,
+                zhuye_config::QuotaSource::Moonshot => zhuye_llm::QuotaSource::Moonshot,
+                zhuye_config::QuotaSource::Siliconflow => zhuye_llm::QuotaSource::Siliconflow,
+                zhuye_config::QuotaSource::Stepfun => zhuye_llm::QuotaSource::Stepfun,
+                zhuye_config::QuotaSource::Openrouter => zhuye_llm::QuotaSource::Openrouter,
+                zhuye_config::QuotaSource::Novita => zhuye_llm::QuotaSource::Novita,
+                zhuye_config::QuotaSource::ZhipuBalance => zhuye_llm::QuotaSource::ZhipuBalance,
+                zhuye_config::QuotaSource::Aihubmix => zhuye_llm::QuotaSource::Aihubmix,
+                zhuye_config::QuotaSource::Newapi => zhuye_llm::QuotaSource::Newapi,
             });
             let rt = zhuye_llm::QuotaConfig {
                 window_secs: q.window_secs,

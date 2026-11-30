@@ -60,7 +60,7 @@ Zustand 状态层：`agent/` 子目录是主状态机（EventMsg → `reduceEven
 
 ## 注意事项
 
-- 专题模块分两目录：`agent/policy/`（审批/权限/思考强度/提示词偏好、plan 工厂、autoCompact、planFailover、guardStats、imageProvenance、promptSwitched 判定）+ `agent/types/`（6 个类型桶文件，`agent/types/index.ts` barrel 兜住 `./types` 导入）；queue（队列 actions 工厂，按会话隔离）/ servers / toast 等机制模块仍留 `agent/` 根，各自 `.test.ts` 就近，职责以文件头注释为准。
+- 专题模块分两目录：`agent/policy/`（审批/权限/思考强度/提示词偏好、plan 工厂、autoCompact、planFailover（v1.12 起主路径 = 引擎 routing 信号 group_drained / spec_fallback 的持久化跟随（spec_fallback 带 targetHint 跟随引擎实际选择）、次路径 = error 文案匹配兜底）、guardStats、imageProvenance、promptSwitched 判定）+ `agent/types/`（6 个类型桶文件，`agent/types/index.ts` barrel 兜住 `./types` 导入）；queue（队列 actions 工厂，按会话隔离）/ servers / toast 等机制模块仍留 `agent/` 根，各自 `.test.ts` 就近，职责以文件头注释为准。
 - StrictMode 双 mount 的重复订阅由 `subscribe()` 幂等保证，consumer 侧不要再加防抖或单例守卫。
 
 ## 深入阅读

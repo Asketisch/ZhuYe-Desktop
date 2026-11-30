@@ -53,7 +53,13 @@ export interface GroupCredentialEntry {
   /** 派位权重（u32；缺省 1）。 */
   weight: number;
   /** 配额声明（可选）—— 挂在凭据上。 */
-  quota: { windowSecs: number; maxTokens: number } | null;
+  /**
+   * 订阅配额声明（`[quota]` 子表）。v1.12 智能切换加 `checkVia`：
+   * 指定厂商余额/套餐查询 API（与 `zhuye_config::QuotaSource` 的
+   * snake_case 一致，如 "kimi" / "deepseek"）。钱包类厂商判定完全走
+   * 余额 API，`maxTokens` 可为 0（引擎侧零上限 = 本地统计不判耗尽）。
+   */
+  quota: { windowSecs: number; maxTokens: number; checkVia: string | null } | null;
 }
 
 /** 一个模型组（`[[model_group]]` 条目）。 */
@@ -165,7 +171,7 @@ export function listGroups(toml: string): GroupEntry[] {
         current?.credentials.push(credential);
       } else if (header.kind === 'table' && name === `${currentPrefix}.credentials.quota`) {
         inQuota = true;
-        credential && (credential.quota ??= { windowSecs: 0, maxTokens: 0 });
+        credential && (credential.quota ??= { windowSecs: 0, maxTokens: 0, checkVia: null });
       } else {
         // 其它表头 —— 与模型组无关，结束当前作用域。
         current = null;
@@ -183,6 +189,7 @@ export function listGroups(toml: string): GroupEntry[] {
       if (inQuota) {
         if (key === 'window_secs') credential.quota!.windowSecs = toInt(value) ?? 0;
         else if (key === 'max_tokens') credential.quota!.maxTokens = toInt(value) ?? 0;
+        else if (key === 'check_via') credential.quota!.checkVia = stripQuotes(value);
         continue;
       }
       if (key === 'label') credential.label = value;
@@ -413,29 +420,37 @@ function renderCredentialBlock(credential: GroupCredentialEntry): string[] {
   }
   // quota 的 window_secs / max_tokens 是 u64 且**没有 serde 默认值** ——
   // 缺一不可，否则整份配置反序列化失败；不完整时不声明配额。
+  // v1.12：check_via 有值时允许 max_tokens = 0（钱包类凭据判定完全走
+  // 余额 API，零上限 = 本地统计不判耗尽）。
   if (
     credential.quota &&
     credential.quota.windowSecs > 0 &&
-    credential.quota.maxTokens > 0
+    (credential.quota.checkVia != null || credential.quota.maxTokens > 0)
   ) {
-    lines.push(
-      `quota = { window_secs = ${credential.quota.windowSecs}, max_tokens = ${credential.quota.maxTokens} }`,
-    );
+    const parts = [
+      `window_secs = ${credential.quota.windowSecs}`,
+      `max_tokens = ${credential.quota.maxTokens}`,
+    ];
+    if (credential.quota.checkVia) {
+      parts.push(`check_via = ${encodeValue(credential.quota.checkVia)}`);
+    }
+    lines.push(`quota = { ${parts.join(', ')} }`);
   }
   return lines;
 }
 
 /** 解析内联 `quota = { window_secs = …, max_tokens = … }`。 */
-function parseInlineQuota(raw: string): { windowSecs: number; maxTokens: number } | null {
+function parseInlineQuota(raw: string): { windowSecs: number; maxTokens: number; checkVia: string | null } | null {
   const m = /^\{(.+)\}$/.exec(raw.trim());
   if (!m) return null;
-  const quota = { windowSecs: 0, maxTokens: 0 };
+  const quota = { windowSecs: 0, maxTokens: 0, checkVia: null as string | null };
   for (const pair of m[1].split(',')) {
     const kv = /^([A-Za-z0-9_-]+)\s*=\s*(.+)$/.exec(pair.trim());
     if (!kv) continue;
     const value = stripQuotes(kv[2].trim());
     if (kv[1] === 'window_secs') quota.windowSecs = toInt(value) ?? 0;
     else if (kv[1] === 'max_tokens') quota.maxTokens = toInt(value) ?? 0;
+    else if (kv[1] === 'check_via') quota.checkVia = value;
   }
   return quota;
 }

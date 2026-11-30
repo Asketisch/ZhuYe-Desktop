@@ -459,7 +459,10 @@ export interface RoutingPayload {
     // v1.7 R3:当前 spec 的 credential 池全部不可用,切到 fallback spec
     // (跨模型降级)。`from_credential` / `to_credential` 装的是
     // `"provider/model"` 形式的 spec,不再是凭据 label。
-    | 'spec_fallback';
+    | 'spec_fallback'
+    // v1.12 智能切换:某模型组全部凭据冷却(smart-switch 编排器前瞻信号,
+    // `from_credential` 装组 id)。宿主据此持久化迁移 [active].group。
+    | 'group_drained';
   role: string;
   from_credential?: string;
   to_credential?: string;

@@ -33,9 +33,10 @@ import {
   type GroupEntry,
 } from '@/logic/harness/settings/config/groups';
 import { GroupCredentialsEditor } from './GroupCredentialsEditor';
+
 import { GroupModelList } from './GroupModelList';
 import { GroupAdvancedFields } from './GroupAdvancedFields';
-import { ProviderAvatar } from './ProviderAvatar';
+import { ProviderAvatar, ProviderDetectedChip } from './ProviderAvatar';
 import s from '@/render/harness/settings/SettingsView.module.css';
 
 export interface GroupDetailProps {
@@ -365,16 +366,15 @@ export function GroupDetail({
         </div>
         <div className={s.fieldRow}>
           <label className={s.fieldLabel}>{t('settings.groups.baseUrl')}</label>
-          <Input
-            value={form.baseUrl}
-            onChange={(e) => patch({ baseUrl: e.target.value })}
-            placeholder={
-              form.endpoint === 'google'
-                ? t('settings.groups.baseUrlGooglePlaceholder')
-                : 'https://open.bigmodel.cn/api/paas/v4'
-            }
-            aria-label={t('settings.groups.baseUrl')}
-          />
+          <span className={s.modelFetchRow}>
+            <Input
+              value={form.baseUrl}
+              onChange={(e) => patch({ baseUrl: e.target.value })}
+              placeholder={form.endpoint === 'google' ? t('settings.groups.baseUrlGooglePlaceholder') : 'https://open.bigmodel.cn/api/paas/v4'}
+              aria-label={t('settings.groups.baseUrl')}
+            />
+            <ProviderDetectedChip id={form.id} label={form.label} endpoint={form.endpoint} baseUrl={form.baseUrl} />
+          </span>
         </div>
         <div className={s.fieldRow}>
           <label className={s.fieldLabel}>{t('settings.groups.apiKey')}</label>

@@ -125,7 +125,7 @@ describe('groups.ts 纯函数', () => {
       baseUrl: '',
       model: 'demo/model-a',
       weight: 3,
-      quota: { windowSecs: 18000, maxTokens: 100000 },
+      quota: { windowSecs: 18000, maxTokens: 100000, checkVia: null },
     });
   });
 
@@ -206,7 +206,7 @@ describe('groups.ts 纯函数', () => {
           baseUrl: '',
           model: 'm2',
           weight: 1,
-          quota: { windowSecs: 18000, maxTokens: 100000 },
+          quota: { windowSecs: 18000, maxTokens: 100000, checkVia: null },
         },
       ],
     }));
@@ -217,7 +217,7 @@ describe('groups.ts 纯函数', () => {
     // 往返一致。
     const groups = listGroups(next);
     expect(groups[0].credentials).toHaveLength(2);
-    expect(groups[0].credentials[1].quota).toEqual({ windowSecs: 18000, maxTokens: 100000 });
+    expect(groups[0].credentials[1].quota).toEqual({ windowSecs: 18000, maxTokens: 100000, checkVia: null });
   });
 
   it('upsertGroup 更新既有组:整段替换(含组内凭据)', () => {

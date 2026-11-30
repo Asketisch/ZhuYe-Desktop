@@ -61,7 +61,7 @@ describe('listGroups', () => {
     expect(demo.credentials).toHaveLength(1);
     expect(demo.credentials[0].label).toBe('备用');
     expect(demo.credentials[0].model).toBe('demo/model-b');
-    expect(demo.credentials[0].quota).toEqual({ windowSecs: 3600, maxTokens: 1000 });
+    expect(demo.credentials[0].quota).toEqual({ windowSecs: 3600, maxTokens: 1000, checkVia: null });
   });
 
   it('组 id 为空的条目被丢弃', () => {

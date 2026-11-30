@@ -50,7 +50,7 @@ describe('GroupCredentialsEditor', () => {
   });
 
   it('渲染既有凭据的字段值', () => {
-    renderEditor([credential({ quota: { windowSecs: 18000, maxTokens: 100000 } })]);
+    renderEditor([credential({ quota: { windowSecs: 18000, maxTokens: 100000, checkVia: null } })]);
     const row = screen.getByTestId('group-credential-0');
     expect((within(row).getByLabelText('Credential label') as HTMLInputElement).value).toBe('backup');
     expect((within(row).getByLabelText('API key') as HTMLInputElement).value).toBe('sk-backup');
@@ -67,11 +67,11 @@ describe('GroupCredentialsEditor', () => {
     fireEvent.change(within(row).getByLabelText('Weight'), { target: { value: '4' } });
     expect(onChange.mock.calls.at(-1)![0][0].weight).toBe(4);
     fireEvent.change(within(row).getByLabelText('Quota window (secs)'), { target: { value: '3600' } });
-    expect(onChange.mock.calls.at(-1)![0][0].quota).toEqual({ windowSecs: 3600, maxTokens: 0 });
+    expect(onChange.mock.calls.at(-1)![0][0].quota).toEqual({ windowSecs: 3600, maxTokens: 0, checkVia: null });
   });
 
   it('配额两侧都清空 → quota 置 null', () => {
-    const { onChange } = renderEditor([credential({ quota: { windowSecs: 10, maxTokens: 20 } })]);
+    const { onChange } = renderEditor([credential({ quota: { windowSecs: 10, maxTokens: 20, checkVia: null } })]);
     const row = screen.getByTestId('group-credential-0');
     fireEvent.change(within(row).getByLabelText('Quota window (secs)'), { target: { value: '' } });
     fireEvent.change(within(row).getByLabelText('Quota max tokens'), { target: { value: '' } });
