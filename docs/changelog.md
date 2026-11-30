@@ -4,6 +4,17 @@
 
 ## 未发布
 
+- **修复非 macOS 平台编译失败（CI 三平台全红）—— shell_env PATH 补全的 cfg 门控不一致**：GUI 启动 PATH 补全
+  （`src-tauri/src/shell_env.rs`，随 7d3fc67d 引入）里 `ENV_BEGIN_MARKER` / `ENV_END_MARKER` 两个定界标记带
+  `#[cfg(target_os = "macos")]`，而消费它们的 `parse_snapshot_path`（纯函数）与 `capture_login_shell_path` 的脚本
+  拼装**没有**同样的门控 —— macOS 本地编译通过，Linux/Windows 直接报 `cannot find value ENV_BEGIN_MARKER`
+  （E0425 × 6 处）。CI 上表现为 clippy / cargo test 三平台全红 + native e2e 三平台窗口场景超时 900s（应用构建
+  失败的次生症状，非独立问题）。修复：两个 marker 是平台无关字节串，**去掉 cfg 门控**（单测须在所有平台编入）；
+  非 macOS 下生产路径不采样，仅单测引用 → 给 marker 与两个纯函数加 `cfg_attr(not(target_os = "macos"),
+  allow(dead_code))` 放行无意义警告。顺带清理三处 clippy 硬错误（`models.rs` 模块 doc 列表缩进、
+  `ipc_live_cli_e2e.rs` 的 doc 列表续行缩进 / 单模式 match / 多余 `format!`）—— 均为 `cargo fmt` 重排后暴露的
+  存量 lint，语义不变。验证：非 macOS 分支用隔离 crate 模拟（编译零 error 零 dead_code 警告）、macOS 侧
+  `cargo test` 全量 257 suite 通过、`cargo clippy --workspace --all-targets` 零 error、`cargo fmt --check` 干净。
 - **Gemini 线格式接入模型组编辑器 + Persona 开关进设置表单（引擎 2eb29377）**：上游三能力批的桌面接线补全（此前仅指针前移，两处「有命令但无 UI 消费面」的半接线本轮补出界面）。
   ① **`endpoint = "google"`（Gemini `streamGenerateContent`）**：模型组编辑器线格式下拉收录 `google`；base_url 留空 =
   官方端点（`generativelanguage.googleapis.com`，版本段 `v1`/`v1beta`/`v1alpha`/`v1beta1` 归一，其余补默认 `v1beta`），
