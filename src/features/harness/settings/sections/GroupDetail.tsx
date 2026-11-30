@@ -59,7 +59,7 @@ export interface GroupDetailProps {
 export interface FormState {
   id: string;
   label: string;
-  /** 线格式（openai / anthropic / ollama）—— 存量配置里的未知端点原样保留。 */
+  /** 线格式（openai / anthropic / ollama / google）—— 存量配置里的未知端点原样保留。 */
   endpoint: string;
   apiKey: string;
   baseUrl: string;
@@ -368,7 +368,11 @@ export function GroupDetail({
           <Input
             value={form.baseUrl}
             onChange={(e) => patch({ baseUrl: e.target.value })}
-            placeholder="https://open.bigmodel.cn/api/paas/v4"
+            placeholder={
+              form.endpoint === 'google'
+                ? t('settings.groups.baseUrlGooglePlaceholder')
+                : 'https://open.bigmodel.cn/api/paas/v4'
+            }
             aria-label={t('settings.groups.baseUrl')}
           />
         </div>
@@ -388,6 +392,9 @@ export function GroupDetail({
           </span>
           {keylessAllowed && (
             <span className={s.fieldHint}>{t('settings.groups.apiKeyKeylessHint')}</span>
+          )}
+          {form.endpoint === 'google' && (
+            <span className={s.fieldHint}>{t('settings.groups.apiKeyGoogleHint')}</span>
           )}
         </div>
 

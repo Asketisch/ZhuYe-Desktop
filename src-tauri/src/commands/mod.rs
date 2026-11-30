@@ -24,6 +24,8 @@ mod memory;
 mod model_abilities;
 mod model_catalog;
 mod models;
+mod models_google;
+mod models_wire;
 mod notes;
 mod permissions;
 mod pipeline;
