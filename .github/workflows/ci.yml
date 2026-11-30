@@ -8,9 +8,9 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
   workflow_dispatch:
 
 # 只给最小权限:读源码 + 写 cache。Release 由独立 workflow 处理。
