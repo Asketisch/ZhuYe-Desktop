@@ -24,6 +24,14 @@ use super::MinimalAgent;
 /// 本函数是 `async` 的 —— model spec 的解析可能要打 provider 的模型清单
 /// 端点(`model = "free"` 这类动态值),那是网络 I/O。
 pub async fn install_agent_thread(agent: &MinimalAgent) {
+    struct InstallDoneGuard<'a>(&'a MinimalAgent);
+    impl Drop for InstallDoneGuard<'_> {
+        fn drop(&mut self) {
+            let _ = self.0.inner.install_ready.send(true);
+        }
+    }
+    let _install_done_guard = InstallDoneGuard(agent);
+
     // 1. 读 cfg 快照。
     let cfg_snapshot = agent.inner.cfg.read().clone();
     let workspace = agent.inner.workspace.clone();
@@ -99,6 +107,8 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
     // 5. 写回 inner(共享 registry 已在步骤 3d 记入 inner,rebind 复用)。
     *agent.inner.thread.lock() = Some(thread.clone());
     *agent.inner.task_hook_target.write() = Some(thread.hook_engine());
+    // 核心 registry 与占位线程均已就绪，放行正在等待首条消息绑定的前端请求。
+    let _ = agent.inner.install_ready.send(true);
 
     // 6. 启动会话事件转发器(占位线程无会话归属,sid=None:非前台事件丢弃)。
     super::session::start_forwarder(agent, None);

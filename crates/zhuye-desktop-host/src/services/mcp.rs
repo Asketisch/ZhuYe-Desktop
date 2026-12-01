@@ -93,10 +93,11 @@ pub async fn list_mcp_servers(agent: &MinimalAgent) -> HostResult<Vec<McpServerI
     Ok(out)
 }
 
-/// 列出内嵌精选 MCP 目录。
+/// 列出内嵌精选 MCP 目录（过滤本地文件系统条目：工作区文件读写/检索已作为内置核心工具提供）。
 pub fn mcp_catalog() -> Vec<McpCatalogEntry> {
     zhuye_mcp::catalog::registry::curated_catalog()
         .into_iter()
+        .filter(|e| e.id != "filesystem")
         .map(|e| {
             let install_hint = zhuye_mcp::catalog::registry::install_hint(&e);
             McpCatalogEntry {
@@ -247,7 +248,12 @@ mod tests {
 
     #[test]
     fn mcp_catalog_and_name_validation_work() {
-        assert!(!mcp_catalog().is_empty());
+        let catalog = mcp_catalog();
+        assert!(!catalog.is_empty());
+        assert!(
+            catalog.iter().all(|c| c.id != "filesystem"),
+            "本地文件系统已是内置能力，不应出现在外部 MCP 目录"
+        );
         assert!(validate_name("fs-tools").is_ok());
         assert!(validate_name("../bad").is_err());
     }
