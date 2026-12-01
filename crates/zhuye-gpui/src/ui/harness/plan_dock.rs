@@ -1,0 +1,278 @@
+//! 右栏「计划」页签（含 Request / Ready 审批动作、草稿提交与 Markdown 正文）。
+
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+use zhuye_desktop_host::services;
+use zhuye_protocol::PlanApprovalChoice;
+
+use crate::app::HostRuntime;
+use crate::stores::types::PendingPlanKind;
+use crate::stores::{AgentStoreHandle, TurnRunStatus};
+use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
+use crate::ui::primitives::{pill_btn, theme, tr};
+use crate::widgets::markdown::{ImageLightbox, MessageMarkdownView};
+
+/// 右栏「计划」页签。
+pub struct PlanDockView {
+    md_view: Option<Entity<MessageMarkdownView>>,
+    rendered_key: String,
+    lightbox: Entity<ImageLightbox>,
+}
+
+impl PlanDockView {
+    pub fn new(lightbox: Entity<ImageLightbox>) -> Self {
+        Self {
+            md_view: None,
+            rendered_key: String::new(),
+            lightbox,
+        }
+    }
+
+    fn sync_markdown(&mut self, id: &str, markdown: &str, cx: &mut Context<Self>) {
+        let next_key = format!("{id}:{}", markdown.len());
+        if self.rendered_key == next_key && self.md_view.is_some() {
+            return;
+        }
+        self.rendered_key = next_key;
+        let md = markdown.to_string();
+        let lb = Some(self.lightbox.clone());
+        match &self.md_view {
+            Some(ent) => ent.update(cx, |v, cx| {
+                v.set_markdown(&md, false, cx);
+            }),
+            None => {
+                let ent = cx.new(|_| MessageMarkdownView::new("plan-dock-md", md, false, lb));
+                self.md_view = Some(ent);
+            }
+        }
+    }
+}
+
+impl Render for PlanDockView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let state = cx
+            .try_global::<AgentStoreHandle>()
+            .map(|h| h.0.read(cx).state.clone())
+            .unwrap_or_default();
+
+        let pending = state.pending_plan.clone();
+        let draft = state.plan_draft.clone();
+        let plan = state.plan.clone();
+        let running = state
+            .turns
+            .iter()
+            .any(|tn| tn.status == TurnRunStatus::Streaming);
+        let show_request = pending
+            .as_ref()
+            .is_some_and(|p| p.kind == PendingPlanKind::Request && state.permission_mode != "plan");
+        let show_ready = pending
+            .as_ref()
+            .is_some_and(|p| p.kind != PendingPlanKind::Request);
+        let show_draft_submit = state.permission_mode == "plan"
+            && plan.is_none()
+            && draft.is_some()
+            && pending.is_none()
+            && !running;
+
+        if let Some(p) = &plan {
+            self.sync_markdown(&p.plan_id, &p.markdown, cx);
+        } else if let Some(d) = &draft {
+            self.sync_markdown(&d.draft_id, &d.markdown, cx);
+        } else {
+            self.md_view = None;
+            self.rendered_key.clear();
+        }
+
+        div()
+            .id("plan-dock-scroll")
+            .size_full()
+            .overflow_y_scrollbar()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .p(px(12.0))
+            .when(show_request, |this| {
+                let p = pending.clone().expect("checked");
+                let id_ok = p.id.clone();
+                let id_no = p.id.clone();
+                this.child(
+                    plan_card(tr("plan.card.pendingTitle", cx), &t)
+                        .child(
+                            div()
+                                .text_size(px(t.fs_sm))
+                                .text_color(t.fg_2)
+                                .child(p.content),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                    pill_btn(
+                                        "plan-dock-enter",
+                                        tr("plan.card.enter", cx),
+                                        true,
+                                        &t,
+                                    )
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            approve_plan_global(
+                                                id_ok.clone(),
+                                                PlanApprovalChoice::ManualApprove,
+                                                cx,
+                                            );
+                                        },
+                                    ),
+                                )
+                                .child(
+                                    pill_btn(
+                                        "plan-dock-decline",
+                                        tr("plan.card.decline", cx),
+                                        false,
+                                        &t,
+                                    )
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            approve_plan_global(
+                                                id_no.clone(),
+                                                PlanApprovalChoice::Revise,
+                                                cx,
+                                            );
+                                        },
+                                    ),
+                                ),
+                        ),
+                )
+            })
+            .when(show_ready, |this| {
+                let p = pending.clone().expect("checked");
+                let id_auto = p.id.clone();
+                let id_manual = p.id.clone();
+                let id_revise = p.id.clone();
+                this.child(
+                    plan_card(tr("plan.card.pendingTitle", cx), &t).child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(6.0))
+                            .child(
+                                pill_btn(
+                                    "plan-dock-approve",
+                                    tr("plan.card.approveExecution", cx),
+                                    true,
+                                    &t,
+                                )
+                                .on_click(move |_, _, cx| {
+                                    approve_plan_global(
+                                        id_auto.clone(),
+                                        PlanApprovalChoice::AutoMode,
+                                        cx,
+                                    );
+                                }),
+                            )
+                            .child(
+                                pill_btn(
+                                    "plan-dock-manual",
+                                    tr("plan.card.manualApprove", cx),
+                                    false,
+                                    &t,
+                                )
+                                .on_click(move |_, _, cx| {
+                                    approve_plan_global(
+                                        id_manual.clone(),
+                                        PlanApprovalChoice::ManualApprove,
+                                        cx,
+                                    );
+                                }),
+                            )
+                            .child(
+                                pill_btn("plan-dock-revise", tr("plan.card.revise", cx), false, &t)
+                                    .on_click(move |_, _, cx| {
+                                        approve_plan_global(
+                                            id_revise.clone(),
+                                            PlanApprovalChoice::Revise,
+                                            cx,
+                                        );
+                                    }),
+                            ),
+                    ),
+                )
+            })
+            .when(show_draft_submit, |this| {
+                this.child(
+                    plan_card(tr("inspector.plan.draft", cx), &t).child(
+                        pill_btn(
+                            "plan-dock-submit",
+                            tr("plan.dock.submitAndRun", cx),
+                            true,
+                            &t,
+                        )
+                        .on_click(|_, _, cx| {
+                            let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+                                return;
+                            };
+                            cx.spawn(async move |_| {
+                                let _ = host
+                                    .tokio
+                                    .spawn(async move {
+                                        services::agent::exit_plan_mode(&host.agent).await
+                                    })
+                                    .await;
+                            })
+                            .detach();
+                        }),
+                    ),
+                )
+            })
+            .child(match &self.md_view {
+                Some(view) => div().w_full().child(view.clone()).into_any_element(),
+                None => div()
+                    .py(px(24.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(t.fs_sm))
+                    .text_color(t.fg_4)
+                    .child(tr("inspector.plan.empty", cx))
+                    .into_any_element(),
+            })
+    }
+}
+
+/// 在任意视图内响应计划审批并清空对应挂起项。
+pub(crate) fn approve_plan_global(id: String, choice: PlanApprovalChoice, cx: &mut App) {
+    let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+        return;
+    };
+    let Some(store_h) = cx.try_global::<AgentStoreHandle>().cloned() else {
+        return;
+    };
+    store_h.0.update(cx, |store, cx| {
+        store.approve_plan(id, choice, host.agent.clone(), cx);
+    });
+}
+
+fn plan_card(title: impl Into<String>, t: &ZhuyeTheme) -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .p(px(10.0))
+        .rounded(px(RADIUS_MD))
+        .bg(t.surface)
+        .border_1()
+        .border_color(t.line)
+        .child(
+            div()
+                .text_size(px(t.fs_xs))
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(t.fg_3)
+                .child(title.into()),
+        )
+}

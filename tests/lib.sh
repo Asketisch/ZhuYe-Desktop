@@ -431,11 +431,6 @@ require_cmd() {
     return 0
 }
 
-# require_node_deps:node_modules 是否就位(pnpm install 已跑过)。
-require_node_deps() {
-    [ -d "$ROOT/node_modules" ]
-}
-
 # require_cargo:cargo 是否可用。
 require_cargo() {
     require_cmd cargo

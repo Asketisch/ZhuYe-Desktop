@@ -1,9 +1,7 @@
-# 烛夜 ZhuYe 依赖漏洞扫描。
+# 烛夜 ZhuYe 依赖漏洞扫描（纯 Rust 工程）。
 #
 # 每周一 + PR 触发,跑 cargo-audit(RustSec Advisory Database)。
 # 结果上传到 GitHub Security tab(Code Scanning)。
-#
-# 前端 npm 依赖暂未纳入(可后续补 pnpm audit job —— pnpm-lock.yaml 已入库)。
 
 on:
   push:

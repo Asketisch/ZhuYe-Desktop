@@ -1,0 +1,301 @@
+//! 目标模式（Goals Mode）监控与进入/退出控制视图（`NavRoute::Goals`）。
+
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{Icon, IconName};
+use gpui_kit::{
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+};
+use zhuye_desktop_host::services;
+use zhuye_goal::GoalVerdict;
+
+use crate::app::HostRuntime;
+use crate::stores::AgentStoreHandle;
+use crate::theme::tokens::{RADIUS_MD, RADIUS_SM};
+use crate::ui::nav::NavController;
+use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, theme, tr};
+
+/// Goals 控制与轮次校验记录页。
+pub struct GoalsPageView {
+    goal_in: Entity<InputState>,
+    verify_in: Entity<InputState>,
+    budget_in: Entity<InputState>,
+}
+
+impl GoalsPageView {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self {
+            goal_in: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("输入目标描述，例如：修复全部回归测试并通过 lint")
+            }),
+            verify_in: cx.new(|cx| {
+                InputState::new(window, cx).placeholder("可选校验命令（如 cargo test --offline）")
+            }),
+            budget_in: cx.new(|cx| {
+                InputState::new(window, cx).placeholder("token 预算（可选，默认 500000）")
+            }),
+        }
+    }
+
+    fn start_goal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        let goal = self.goal_in.read(cx).value().trim().to_string();
+        if goal.is_empty() {
+            ToastDispatch::warn(cx, "目标描述不能为空");
+            return;
+        }
+        let verify = {
+            let v = self.verify_in.read(cx).value().trim().to_string();
+            (!v.is_empty()).then_some(v)
+        };
+        let budget = self.budget_in.read(cx).value().trim().parse::<u64>().ok();
+        self.goal_in.update(cx, |s, cx| s.set_value("", window, cx));
+        cx.spawn(async move |_, cx| {
+            let res = host
+                .tokio
+                .spawn(async move {
+                    services::agent::enter_goal_mode(&host.agent, goal, verify, budget).await
+                })
+                .await;
+            cx.update(|cx| {
+                if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                    h.0.update(cx, |s, cx| {
+                        if res.as_ref().is_ok_and(|inner| inner.is_ok()) {
+                            s.state.goal_active = true;
+                        }
+                        cx.notify();
+                    });
+                }
+                if let Ok(Err(e)) = res {
+                    ToastDispatch::error(cx, e.msg);
+                } else {
+                    ToastDispatch::info(cx, "已进入 Goal 模式");
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn exit_goal(&mut self, cx: &mut Context<Self>) {
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        cx.spawn(async move |_, cx| {
+            let res = host
+                .tokio
+                .spawn(async move { services::agent::exit_goal_mode(&host.agent).await })
+                .await;
+            cx.update(|cx| {
+                if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                    h.0.update(cx, |s, cx| {
+                        s.state.goal_active = false;
+                        s.goal_snapshot = None;
+                        cx.notify();
+                    });
+                }
+                if let Ok(Err(e)) = res {
+                    ToastDispatch::error(cx, e.msg);
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for GoalsPageView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let (goal_active, snapshot) = cx
+            .try_global::<AgentStoreHandle>()
+            .map(|h| {
+                let st = h.0.read(cx);
+                let live = cx
+                    .try_global::<HostRuntime>()
+                    .and_then(|rt| services::agent::goal_snapshot(&rt.agent));
+                (
+                    st.state.goal_active,
+                    live.or_else(|| st.goal_snapshot.clone()),
+                )
+            })
+            .unwrap_or((false, None));
+
+        div()
+            .id("goals-page-root")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.bg)
+            .child(
+                div()
+                    .px(px(20.0))
+                    .py(px(14.0))
+                    .border_b_1()
+                    .border_color(t.line)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                icon_btn("goals-back", IconName::ArrowLeft, false, &t)
+                                    .on_click(|_, _, cx| NavController::go_chat(cx)),
+                            )
+                            .child(
+                                Icon::new(IconName::CircleCheck)
+                                    .size(px(16.0))
+                                    .text_color(t.accent),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(t.fs_md))
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(t.fg)
+                                    .child(tr("nav.goals", cx)),
+                            )
+                            .child(badge_pill(
+                                if goal_active { "active" } else { "idle" },
+                                if goal_active { t.accent_soft } else { t.fill },
+                                if goal_active { t.accent } else { t.fg_3 },
+                                &t,
+                            )),
+                    )
+                    .when(goal_active, |row| {
+                        row.child(
+                            pill_btn("goals-exit", "退出目标模式", false, &t)
+                                .on_click(cx.listener(|this, _, _, cx| this.exit_goal(cx))),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .id("goals-scroll")
+                    .flex_1()
+                    .overflow_y_scrollbar()
+                    .p(px(20.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.0))
+                    // ① 启动目标模式表单
+                    .child(
+                        div()
+                            .p(px(14.0))
+                            .rounded(px(RADIUS_MD))
+                            .bg(t.surface)
+                            .border_1()
+                            .border_color(t.line)
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_size(px(t.fs_sm))
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(t.fg)
+                                    .child("开启 / 更新自治目标"),
+                            )
+                            .child(Input::new(&self.goal_in))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(8.0))
+                                    .child(div().flex_1().child(Input::new(&self.verify_in)))
+                                    .child(div().w(px(180.0)).child(Input::new(&self.budget_in)))
+                                    .child(
+                                        pill_btn("goals-start", "进入 Goal 模式", true, &t)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.start_goal(window, cx);
+                                            })),
+                                    ),
+                            ),
+                    )
+                    // ② 运行态快照与校验历史
+                    .when_some(snapshot, |d, snap| {
+                        d.child(
+                            div()
+                                .p(px(14.0))
+                                .rounded(px(RADIUS_MD))
+                                .bg(t.surface)
+                                .border_1()
+                                .border_color(t.accent_line)
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_size(px(t.fs_base))
+                                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                                .text_color(t.fg)
+                                                .child(snap.goal),
+                                        )
+                                        .child(badge_pill(
+                                            snap.status.as_str(),
+                                            t.accent_soft,
+                                            t.accent,
+                                            &t,
+                                        )),
+                                )
+                                .child(div().text_size(px(t.fs_xs)).text_color(t.fg_3).child(
+                                    format!(
+                                            "轮次: {} · Token: {}{} · 连续阻塞: {}",
+                                            snap.turn_count,
+                                            snap.tokens_used,
+                                            snap.token_budget
+                                                .map(|b| format!(" / {b}"))
+                                                .unwrap_or_default(),
+                                            snap.consecutive_blocked_turns
+                                        ),
+                                ))
+                                .children(snap.turns.iter().rev().take(8).map(|rec| {
+                                    let verdict_txt = match &rec.verdict {
+                                        GoalVerdict::Met { evidence } => {
+                                            format!(
+                                                "MET: {}",
+                                                evidence.first().map(String::as_str).unwrap_or("")
+                                            )
+                                        }
+                                        GoalVerdict::Unmet { remaining } => {
+                                            format!(
+                                                "UNMET: {}",
+                                                remaining.first().map(String::as_str).unwrap_or("")
+                                            )
+                                        }
+                                        GoalVerdict::Blocked { reason } => {
+                                            format!("BLOCKED: {reason}")
+                                        }
+                                    };
+                                    div()
+                                        .p(px(8.0))
+                                        .rounded(px(RADIUS_SM))
+                                        .bg(t.bg_2)
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .text_size(px(t.fs_xs))
+                                        .child(div().text_color(t.fg_2).child(format!(
+                                            "#{} · {}",
+                                            rec.turn_index, verdict_txt
+                                        )))
+                                        .child(
+                                            div().text_color(t.fg_4).child(format!(
+                                                "{} tok",
+                                                rec.tokens_used_this_turn
+                                            )),
+                                        )
+                                })),
+                        )
+                    }),
+            )
+    }
+}

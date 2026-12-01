@@ -1,0 +1,388 @@
+//! 插件斜杠命令、已安装插件启停/卸载/安装与插件市场目录服务（UI 无关）。
+
+use serde::{Deserialize, Serialize};
+pub use zhuye_plugin::PluginScope;
+use zhuye_plugin::{MarketplaceName, PluginId, PluginManager};
+
+use crate::error::{HostError, HostResult};
+use crate::state::MinimalAgent;
+
+/// 单个插件斜杠命令展示信息。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PluginCommandInfo {
+    pub name: String,
+    pub description: Option<String>,
+}
+
+/// 已安装插件条目（含运行态快照）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginInfo {
+    pub id: String,
+    pub version: String,
+    pub scope: String,
+    pub install_path: String,
+    pub installed_at: String,
+    pub enabled: bool,
+    pub runtime: Option<zhuye_protocol::PluginLoadedEvent>,
+    pub git_commit_sha: Option<String>,
+}
+
+/// 已配置 marketplace 条目。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceInfo {
+    pub name: String,
+    pub source: String,
+    pub install_location: String,
+    pub auto_update: bool,
+}
+
+/// 市场内可安装的插件条目。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplacePluginInfo {
+    pub name: String,
+    pub description: String,
+    pub version: Option<String>,
+    pub category: Option<String>,
+    pub tags: Vec<String>,
+    pub source: String,
+}
+
+/// 取当前会话已挂载插件的能力快照。
+pub(crate) async fn plugin_capabilities(
+    agent: &MinimalAgent,
+) -> Vec<(
+    zhuye_plugin::PluginId,
+    zhuye_plugin::capabilities::LoadedPlugin,
+)> {
+    let runtime = agent.plugin_runtime();
+    let guard = runtime.lock().await;
+    let Some(rt) = guard.as_ref() else {
+        return Vec::new();
+    };
+    rt.capabilities()
+        .iter()
+        .map(|(id, caps)| (id.clone(), caps.clone()))
+        .collect()
+}
+
+/// 列出当前插件运行时提供的斜杠命令。
+pub async fn list_plugin_commands(agent: &MinimalAgent) -> Vec<PluginCommandInfo> {
+    let runtime = agent.plugin_runtime();
+    let guard = runtime.lock().await;
+    let Some(loaded) = guard.as_ref() else {
+        return Vec::new();
+    };
+    loaded
+        .commands()
+        .list()
+        .into_iter()
+        .map(|c| PluginCommandInfo {
+            name: c.name,
+            description: c.description,
+        })
+        .collect()
+}
+
+/// 列出已安装插件及启用状态。
+pub async fn list_plugins(agent: &MinimalAgent) -> HostResult<Vec<PluginInfo>> {
+    let _config = agent.inner.config_write_lock.lock().await;
+    let _transition = agent.inner.session_transition_lock.lock().await;
+    let _mount = agent.inner.plugin_mount_lock.lock().await;
+    let context = agent.inner.plugin_runtime_context.lock().clone();
+    let current = agent.inner.thread.lock().clone();
+    let loaded = if let Some(context) = context.filter(|context| {
+        context
+            .owner
+            .upgrade()
+            .zip(current.as_ref())
+            .is_some_and(|(owner, current)| {
+                std::sync::Arc::ptr_eq(&owner, current) && !owner.cancel_token().is_cancelled()
+            })
+    }) {
+        context.status.snapshot().await.map_err(HostError::from)?
+    } else {
+        Default::default()
+    };
+    let enabled: std::collections::HashSet<String> = agent
+        .inner
+        .cfg
+        .read()
+        .plugins
+        .enabled_plugins
+        .iter()
+        .filter_map(|id| PluginId::parse_user_input(id).ok().map(|id| id.to_string()))
+        .collect();
+    let manager = load_plugin_manager()?;
+    Ok(manager
+        .list_with_enabled(&enabled)
+        .into_iter()
+        .map(|(id, entry, is_enabled)| PluginInfo {
+            id: id.as_str().to_string(),
+            version: entry.version,
+            scope: scope_str(entry.scope).to_string(),
+            install_path: entry.install_path.display().to_string(),
+            installed_at: entry.installed_at.to_rfc3339(),
+            enabled: is_enabled,
+            runtime: loaded
+                .get(id.as_str())
+                .filter(|info| info.scope == scope_str(entry.scope))
+                .cloned(),
+            git_commit_sha: entry.git_commit_sha,
+        })
+        .collect())
+}
+
+/// 列出配置文件登记的插件市场源。
+pub fn list_marketplaces(agent: &MinimalAgent) -> Vec<MarketplaceInfo> {
+    let cfg = agent.inner.cfg.read().clone();
+    let mut out: Vec<MarketplaceInfo> = cfg
+        .plugins
+        .marketplaces
+        .iter()
+        .map(|(name, m)| {
+            let install_location = m
+                .path
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .or_else(|| m.url.clone())
+                .or_else(|| m.repo.clone())
+                .unwrap_or_default();
+            MarketplaceInfo {
+                name: name.clone(),
+                source: marketplace_kind_str(m.kind).to_string(),
+                install_location,
+                auto_update: m.auto_update,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// 启用或停用指定插件并立即差量重载运行时。
+pub async fn toggle_plugin(agent: &MinimalAgent, id: String, enabled: bool) -> HostResult<()> {
+    let id = PluginId::parse_user_input(&id)
+        .map(|id| id.to_string())
+        .unwrap_or(id);
+    let bare_name = PluginId::parse_user_input(&id)
+        .map(|parsed| parsed.name().to_string())
+        .unwrap_or_else(|_| id.clone());
+    let is_bundled = zhuye_plugin::is_bundled_plugin(&bare_name);
+    let _config_write = agent.inner.config_write_lock.lock().await;
+    let mut cfg = agent.inner.cfg.read().clone();
+    let matches_id = |value: &String| match PluginId::parse_user_input(value) {
+        Ok(value) => value.as_str() == id,
+        Err(_) => value == &id,
+    };
+    let had = cfg.plugins.enabled_plugins.iter().any(matches_id);
+    let enabled_changed = if enabled && !had {
+        cfg.plugins.enabled_plugins.push(id.clone());
+        true
+    } else if !enabled && had {
+        cfg.plugins.enabled_plugins.retain(|v| !matches_id(v));
+        true
+    } else {
+        false
+    };
+    let before_disabled = cfg.plugins.disabled_plugins.len();
+    if enabled {
+        cfg.plugins.disabled_plugins.retain(|v| !matches_id(v));
+    } else if is_bundled && !cfg.plugins.disabled_plugins.iter().any(matches_id) {
+        cfg.plugins.disabled_plugins.push(id.clone());
+    }
+    let disabled_changed = cfg.plugins.disabled_plugins.len() != before_disabled;
+    if !enabled_changed && !disabled_changed {
+        return Ok(());
+    }
+    super::config::persist_config(agent, cfg.clone())?;
+    crate::state::plugins::apply_bundled_tool_gates(agent);
+    let _mount = agent.inner.plugin_mount_lock.lock().await;
+    crate::state::plugins::reload_enabled_plugins(agent, &cfg.plugins.enabled_plugins)
+        .await
+        .map_err(|e| HostError {
+            msg: format!("plugin configuration saved, but runtime reload failed: {e:#}"),
+        })?;
+    Ok(())
+}
+
+/// 卸载指定插件并刷新运行时能力。
+pub async fn uninstall_plugin(
+    agent: &MinimalAgent,
+    id: &str,
+    scope: PluginScope,
+) -> HostResult<()> {
+    let plugin_id = PluginId::parse(id).map_err(|e| HostError {
+        msg: format!("invalid plugin id: {e}"),
+    })?;
+    let _config_write = agent.inner.config_write_lock.lock().await;
+    let _mount = agent.inner.plugin_mount_lock.lock().await;
+    let mut manager = load_plugin_manager()?;
+    manager
+        .uninstall(&plugin_id, scope)
+        .map_err(|e| HostError {
+            msg: format!("uninstall plugin failed: {e}"),
+        })?;
+    manager.save().map_err(|e| HostError {
+        msg: format!("save plugin state failed: {e}"),
+    })?;
+    crate::state::plugins::refresh_installed_plugins(agent)
+        .await
+        .map_err(|e| HostError {
+            msg: format!("plugin uninstalled, but runtime refresh failed: {e:#}"),
+        })?;
+    Ok(())
+}
+
+/// 从本地目录安装插件并刷新运行时。
+pub async fn install_plugin(
+    agent: &MinimalAgent,
+    path: &str,
+    marketplace: &str,
+    scope: PluginScope,
+) -> HostResult<()> {
+    let mkt = MarketplaceName::parse(marketplace).map_err(|e| HostError {
+        msg: format!("invalid marketplace name: {e}"),
+    })?;
+    let _config_write = agent.inner.config_write_lock.lock().await;
+    let _mount = agent.inner.plugin_mount_lock.lock().await;
+    let mut manager = load_plugin_manager()?;
+    manager
+        .install_local(path, &mkt, scope)
+        .map_err(|e| HostError {
+            msg: format!("install plugin failed: {e}"),
+        })?;
+    manager.save().map_err(|e| HostError {
+        msg: format!("save plugin state failed: {e}"),
+    })?;
+    crate::state::plugins::refresh_installed_plugins(agent)
+        .await
+        .map_err(|e| HostError {
+            msg: format!("plugin installed, but runtime refresh failed: {e:#}"),
+        })?;
+    Ok(())
+}
+
+/// 浏览指定本地/已缓存 marketplace 的插件清单。
+pub fn browse_marketplace(name: &str) -> HostResult<Vec<MarketplacePluginInfo>> {
+    let mkt = MarketplaceName::parse(name).map_err(|e| HostError {
+        msg: format!("invalid marketplace name: {e}"),
+    })?;
+    let known = load_known_marketplaces()?;
+    let entry = known.marketplaces.get(&mkt).ok_or_else(|| HostError {
+        msg: format!("marketplace '{name}' not registered"),
+    })?;
+    let manifest_path = zhuye_plugin::MarketplaceManifest::find_in_dir(&entry.install_location)
+        .ok_or_else(|| HostError {
+            msg: format!(
+                "marketplace manifest not found under {}",
+                entry.install_location.display()
+            ),
+        })?;
+    let manifest =
+        zhuye_plugin::MarketplaceManifest::from_json_path(&manifest_path).map_err(|e| {
+            HostError {
+                msg: format!("parse marketplace manifest failed: {e}"),
+            }
+        })?;
+    Ok(manifest
+        .plugins
+        .into_iter()
+        .map(|p| MarketplacePluginInfo {
+            name: p.manifest.name,
+            description: p.manifest.description.unwrap_or_default(),
+            version: p.manifest.version,
+            category: p.category,
+            tags: p.tags,
+            source: serde_json::to_string(&p.source).unwrap_or_default(),
+        })
+        .collect())
+}
+
+/// 从已注册 marketplace 安装指定插件（自动解析并安装依赖）。
+pub async fn install_from_marketplace(
+    agent: &MinimalAgent,
+    marketplace: &str,
+    plugin: &str,
+) -> HostResult<()> {
+    let mkt = MarketplaceName::parse(marketplace).map_err(|e| HostError {
+        msg: format!("invalid marketplace name: {e}"),
+    })?;
+    let known = load_known_marketplaces()?;
+    let entry = known.marketplaces.get(&mkt).ok_or_else(|| HostError {
+        msg: format!("marketplace '{marketplace}' not registered"),
+    })?;
+    let cache_root = entry.install_location.clone();
+    let _config_write = agent.inner.config_write_lock.lock().await;
+    let _mount = agent.inner.plugin_mount_lock.lock().await;
+    let mut manager = load_plugin_manager()?;
+    let report = manager
+        .install_from_marketplace(&known, &cache_root, &mkt, plugin, PluginScope::User)
+        .map_err(|e| HostError {
+            msg: format!("install from marketplace failed: {e}"),
+        })?;
+    if !report.is_success() {
+        let failed: Vec<String> = report
+            .failed
+            .iter()
+            .map(|f| format!("{}: {}", f.target, f.error))
+            .collect();
+        return Err(HostError {
+            msg: format!("install failed: {}", failed.join("; ")),
+        });
+    }
+    manager.save().map_err(|e| HostError {
+        msg: format!("save plugin state failed: {e}"),
+    })?;
+    crate::state::plugins::refresh_installed_plugins(agent)
+        .await
+        .map_err(|e| HostError {
+            msg: format!("plugin installed, but runtime refresh failed: {e:#}"),
+        })?;
+    Ok(())
+}
+
+fn load_plugin_manager() -> HostResult<PluginManager> {
+    let root = zhuye_plugin::default_plugins_root().ok_or_else(|| HostError {
+        msg: "no HOME dir for plugins root".into(),
+    })?;
+    PluginManager::load(root).map_err(|e| HostError {
+        msg: format!("load plugin state failed: {e}"),
+    })
+}
+
+fn load_known_marketplaces() -> HostResult<zhuye_plugin::KnownMarketplacesFile> {
+    let path = zhuye_plugin::default_marketplaces_path().ok_or_else(|| HostError {
+        msg: "no HOME dir for marketplaces.json".into(),
+    })?;
+    if !path.exists() {
+        return Ok(zhuye_plugin::KnownMarketplacesFile::new());
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| HostError {
+        msg: format!("read marketplaces.json failed: {e}"),
+    })?;
+    serde_json::from_str(&text).map_err(|e| HostError {
+        msg: format!("parse marketplaces.json failed: {e}"),
+    })
+}
+
+fn marketplace_kind_str(k: zhuye_config::schema::PluginMarketplaceKind) -> &'static str {
+    use zhuye_config::schema::PluginMarketplaceKind::*;
+    match k {
+        Directory => "directory",
+        File => "file",
+        Github => "github",
+        Url => "url",
+    }
+}
+
+fn scope_str(s: PluginScope) -> &'static str {
+    match s {
+        PluginScope::Managed => "managed",
+        PluginScope::User => "user",
+        PluginScope::Project => "project",
+        PluginScope::Local => "local",
+    }
+}

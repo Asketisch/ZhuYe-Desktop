@@ -48,7 +48,7 @@ run() {
 
 if [ ! -f "$BIN_SRC" ]; then
   echo "binary not found: $BIN_SRC"
-  echo "build first: pnpm tauri build --bundles app"
+  echo "build first: bash scripts/build.sh --bundles=app"
   exit 1
 fi
 

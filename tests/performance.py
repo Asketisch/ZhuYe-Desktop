@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""桌面端性能门禁:冷启动、前端预算与真后端大数据预算。"""
+"""桌面端性能门禁:冷启动、GPUI 帧预算与宿主机大数据预算。"""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def run(command: list[str], *, env: dict[str, str] | None = None) -> subprocess.
 
 def main() -> int:
     if not BINARY.is_file():
-        print(f"[ERROR] 缺少 release 二进制:{BINARY};先执行 pnpm tauri build", file=sys.stderr)
+        print(f"[ERROR] 缺少 release 二进制:{BINARY};先执行 bash scripts/build.sh --fast", file=sys.stderr)
         return 2
 
     report: dict[str, object] = {}
@@ -65,7 +65,7 @@ def main() -> int:
             cold_start_seconds.append(round(elapsed, 3))
         report["cold_start_seconds"] = cold_start_seconds
 
-    frontend = run(["pnpm", "exec", "vitest", "run", "tests/perf.budgets.test.tsx"])
+    frontend = run(["cargo", "test", "--locked", "-p", "zhuye-gpui", "--features", "test-support", "perf_tests", "--", "--nocapture"])
     report["frontend_perf"] = {
         "returncode": frontend.returncode,
         "stdout_tail": frontend.stdout[-2000:],
@@ -74,7 +74,7 @@ def main() -> int:
         print(frontend.stdout + frontend.stderr, file=sys.stderr)
         return 1
 
-    backend = run(["cargo", "test", "--locked", "-p", "zhuye-desktop", "--test", "ipc_perf_budgets"])
+    backend = run(["cargo", "test", "--locked", "-p", "zhuye-desktop-host", "--test", "perf_budgets", "--", "--nocapture"])
     report["backend_perf"] = {
         "returncode": backend.returncode,
         "stdout_tail": backend.stdout[-2000:],

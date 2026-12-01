@@ -1,0 +1,249 @@
+//! `AgentStore` 副作用调度与通知/重同步辅助实现（保持主 store 文件 ≤ 500 行）。
+
+use std::time::Instant;
+
+use gpui_kit::{App, Context};
+use zhuye_desktop_host::services;
+use zhuye_desktop_host::state::MinimalAgent;
+
+use crate::i18n::{I18nState, Locale, t, t_vars};
+use crate::stores::agent_store::AgentStore;
+use crate::stores::editor_store::EditorStoreHandle;
+use crate::stores::notify::{
+    NotifyGateInput, notify_pending_attention, should_notify_turn_complete, sync_dock_badge,
+    truncate_notification_body,
+};
+use crate::stores::policy::clear_stale_prompt_selection;
+use crate::stores::preferences::PreferencesStore;
+use crate::stores::queue::{
+    pop_next_for_active_session, select_has_pending_interaction, select_is_turn_running,
+};
+use crate::stores::reducer::{PendingToast, ReduceEffects, push_toast};
+use crate::stores::types::{TurnItem, now_ms};
+
+impl AgentStore {
+    pub(crate) fn materialize_toasts(&mut self, toasts: &[PendingToast], locale: Locale) {
+        for item in toasts {
+            let msg = if let Some(raw) = &item.raw_message {
+                raw.clone()
+            } else if let Some(key) = item.i18n_key {
+                let pairs: Vec<(&str, &str)> =
+                    item.vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                t_vars(key, locale, &pairs)
+            } else {
+                continue;
+            };
+            push_toast(&mut self.state, item.kind, msg);
+        }
+    }
+
+    pub(crate) fn dispatch_effects(
+        &mut self,
+        msg: zhuye_protocol::EventMsg,
+        effects: ReduceEffects,
+        agent: &MinimalAgent,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((path, diff)) = effects.recorded_diff
+            && let Some(editor) = cx.try_global::<EditorStoreHandle>().cloned()
+        {
+            editor.0.update(cx, |ed, cx| {
+                ed.record_edit(&path, &diff, cx);
+            });
+        }
+
+        if effects.clear_stale_prompt_selection
+            && let Some(prefs) = cx.try_global::<PreferencesStore>()
+        {
+            clear_stale_prompt_selection(prefs, self.state.loaded_session_id.as_deref());
+            let a = agent.clone();
+            agent.spawn_task(async move {
+                let _ = services::prompts::prompt_command(
+                    &a,
+                    zhuye_protocol::op_prompt::PromptAction::List,
+                )
+                .await;
+            });
+        }
+
+        if let Some((used, model, win_size)) = effects.auto_compact_check {
+            let cfg_snapshot = agent.cfg().read().clone();
+            if self
+                .auto_compact
+                .should_compact(used, model.as_deref(), win_size, &cfg_snapshot)
+            {
+                let a = agent.clone();
+                agent.spawn_task(async move {
+                    let _ = services::agent::compact(&a, None).await;
+                });
+            }
+        }
+
+        let auto_failover = cx
+            .try_global::<PreferencesStore>()
+            .is_none_or(|p| p.snapshot().auto_failover);
+        let cfg_snapshot = agent.cfg().read().clone();
+        let failover_decision = effects
+            .routing_failover
+            .as_ref()
+            .and_then(|ev| {
+                self.failover
+                    .evaluate_routing(ev, &cfg_snapshot, auto_failover)
+            })
+            .or_else(|| {
+                effects
+                    .error_failover_check
+                    .as_ref()
+                    .and_then(|(code, msg, det)| {
+                        self.failover.evaluate_error(
+                            code,
+                            msg,
+                            det.as_ref(),
+                            None,
+                            &cfg_snapshot,
+                            auto_failover,
+                        )
+                    })
+            });
+
+        if let Some(decision) = failover_decision {
+            self.apply_failover_group_switch(
+                decision.from_group,
+                decision.to_group,
+                decision.reason,
+                agent,
+            );
+        }
+
+        if matches!(msg, zhuye_protocol::EventMsg::TurnComplete(_)) {
+            self.maybe_notify_turn_complete(cx);
+        }
+
+        if effects.drain_queue
+            && !select_is_turn_running(&self.state)
+            && !select_has_pending_interaction(&self.state)
+            && let Some(next) = pop_next_for_active_session(&mut self.state)
+        {
+            self.dispatch_submission_now(
+                next.preview,
+                next.items,
+                next.workspace,
+                None,
+                agent.clone(),
+                cx,
+            );
+        }
+    }
+
+    fn apply_failover_group_switch(
+        &mut self,
+        from_group: String,
+        to_group: String,
+        reason: String,
+        agent: &MinimalAgent,
+    ) {
+        let mut next_cfg = agent.cfg().read().clone();
+        next_cfg.active.group = Some(to_group.clone());
+        if let Err(err) = services::config::persist_config(agent, next_cfg) {
+            tracing::warn!(error = %err, "持久化 failover 模型组失败");
+            return;
+        }
+        self.state.plan_failover = Some(crate::stores::types::PlanFailoverBanner {
+            from: from_group,
+            to: to_group,
+            reason,
+            at: now_ms(),
+        });
+    }
+
+    fn maybe_notify_turn_complete(&mut self, cx: &mut App) {
+        let Some(opts) = cx
+            .try_global::<PreferencesStore>()
+            .map(|p| p.snapshot().notify)
+        else {
+            return;
+        };
+        let now = Instant::now();
+        let duration_ms = self
+            .active_turn_started_at
+            .take()
+            .map(|(_, started)| now.duration_since(started).as_millis() as u64);
+        let focused = is_any_window_active(cx);
+        let gate = NotifyGateInput {
+            focused,
+            duration_ms,
+            last_notified_at: self.last_turn_notify_at,
+            now,
+        };
+        if !should_notify_turn_complete(&gate, &opts) {
+            return;
+        }
+        let body = self
+            .state
+            .turns
+            .last()
+            .and_then(|turn| {
+                turn.items.iter().rev().find_map(|item| match item {
+                    TurnItem::AssistantText { text, .. } if !text.trim().is_empty() => {
+                        Some(truncate_notification_body(text))
+                    }
+                    _ => None,
+                })
+            })
+            .unwrap_or_else(|| t("notifications.turnComplete", I18nState::current_locale(cx)));
+        self.last_turn_notify_at = Some(now);
+        let title = t("notifications.turnTitle", I18nState::current_locale(cx));
+        crate::os::send_system_notification("turn-complete", &title, &body, cx);
+    }
+
+    pub(crate) fn refresh_notifications_and_dock(
+        &self,
+        prev_pending: usize,
+        new_pending: usize,
+        locale: Locale,
+        cx: &mut App,
+    ) {
+        let Some(opts) = cx
+            .try_global::<PreferencesStore>()
+            .map(|p| p.snapshot().notify)
+        else {
+            return;
+        };
+        sync_dock_badge(&opts, new_pending);
+        if new_pending > prev_pending {
+            notify_pending_attention("fg-pending", locale, &opts, is_any_window_active(cx), cx);
+        }
+    }
+
+    pub(crate) fn trigger_background_resync(
+        &self,
+        session_id: String,
+        agent: MinimalAgent,
+        cx: &mut Context<Self>,
+    ) {
+        let entity = cx.entity().clone();
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let sid_clone = session_id.clone();
+        agent.clone().spawn_task(async move {
+            if let Ok(tid) = zhuye_protocol::ThreadId::parse_str(&sid_clone)
+                && let Ok(records) = services::sessions::replay_session_records(tid).await
+            {
+                let _ = tx.send(records);
+            }
+        });
+        cx.spawn(async move |_, cx| {
+            if let Ok(records) = rx.await {
+                entity.update(cx, |store, cx| {
+                    if store.state.loaded_session_id.as_deref() == Some(session_id.as_str()) {
+                        store.hydrate_session_typed(session_id, &records, &agent, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+}
+
+pub(crate) fn is_any_window_active(cx: &App) -> bool {
+    cx.active_window().is_some()
+}

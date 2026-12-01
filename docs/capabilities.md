@@ -6,7 +6,7 @@
 > 2. 还没接的能力有哪些、为什么、后续怎么接？
 >
 > 审计范围：`zhuye-agent/crates/**`（submodule 只读镜像）对照
-> `src-tauri/src/**`（命令层）+ `src/**`（前端）。
+> `crates/zhuye-desktop-host/src/**`（宿主机协调层）+ `crates/zhuye-gpui/src/**`（纯 Rust GPUI 原生前端）。
 > 历史各轮审计流水见文末「[历史审计记录](#历史审计记录)」。
 
 > 最近审计：submodule `aff1654`（上一审计 `2eb2937`）。本批为 **v1.12 智能切换批**（上游 feat/smart-switch，develop 合入前桌面 pin 分支 commit）：①**错误体耗尽分类**（4xx 余额类 `QuotaExhausted` 长冷却 + failover 而非 GiveUp；`outcome_code` 增 `quota_exhausted`）—— 桌面已接线：planFailover 主路径升级 routing 信号持久化跟随。②**钱包余额 QuotaProvider 九家**（`QuotaSource` 九变体 + `QuotaSnapshot.balance/currency`）—— 桌面已接线：凭据行 `check_via` 下拉 13 家 + 查余额 chip。③**smart-switch 门控插件**（默认开：余额轮询提前冷却 / 恢复解除 / `Routing{group_drained}`，协议 additive）—— 桌面已接线：`group_drained` 持久化迁移 + GroupNav 耗尽徽标；轮询任务引擎侧自持（serve/exec 装配），桌面主 agent 由 `state/quota.rs` 镜像同步。④**`max_tokens=0` = 本地窗口不判耗尽**。命令面零变化；上一批（Gemini / Persona）桌面接线不变。本批为能力批（上游 main 曾强制重写，31aeaba8 → 2eb29377，网关测试批次为重写前已并入内容的同 SHA 换皮）。①**Gemini 线格式**（`endpoint = "google"`，streamGenerateContent，env 兜底 `GEMINI_API_KEY` / `GOOGLE_API_KEY`）—— 桌面已接线：模型组编辑器线格式下拉收录 `google`（base_url 留空 = 官方端点），模型清单 / 连通性测试补 google 第三分支（`models_wire.rs` 派发 + `models_google.rs` Gemini 专属纯逻辑，鉴权与引擎 provider 同口径）。②**F19 Persona / 用户偏好**（`[active] persona: Option<bool>`，`None` 默认开启；persona 文件 + `preference` 工具学到的偏好过 `zhuye preference accept` 审批门）—— 桌面已接线：开关进设置「高级配置」结构化表单。③**子代理越界写恒为硬拒**（堵权限规则直通逃逸向量）+ Linux 死代码清理，桌面零适配。④**官方提示词按模型智能切换**（归档仓库提示词整合：mimo/step/gemini-cli/deepseek 等工具变体入 catalog）。命令面、协议面（Op/EventMsg）零变化；桌面 cargo/vitest 全绿。此前一轮为纯测试基建批（假 LLM 网关 + plan 会话测试全集）。
