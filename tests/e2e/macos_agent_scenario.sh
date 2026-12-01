@@ -97,10 +97,13 @@ session_id() {
     snapshot || return 1
     python3 - "$SNAPSHOT" <<'PYEOF'
 import json, re, sys
-for row in json.load(open(sys.argv[1], encoding="utf-8")):
+rows = json.load(open(sys.argv[1], encoding="utf-8"))
+for i, row in enumerate(rows):
     value = row.get("AXValue", "")
     if row.get("AXRole") == "AXStaticText" and ("正在查看会话" in value or "viewing session" in value.lower()):
-        match = re.search(r"[0-9a-fA-F-]{36}", value)
+        # WebKit 将 `Viewing session <code>uuid</code>` 拆成相邻多个 AXStaticText。
+        window_text = " ".join(r.get("AXValue", "") for r in rows[i : i + 5])
+        match = re.search(r"[0-9a-fA-F-]{36}", window_text)
         if match:
             print(match.group())
             sys.exit(0)
@@ -175,10 +178,8 @@ case "$SCENARIO" in
         # 注:驱动**无**按名按压菜单栏项的动作 —— 按 pid 的 AX 菜单栏
         # 子树不完整(实测仅系统 Apple 菜单可遍历),原生菜单 accelerator
         # 的验证走 key 组合键(与菜单点击同一条事件链)。
-        # ⌘I 已知产品侧怪癖:dock **开着**时(部分序列后)⌘I 关不掉它
-        # (疑 dock 内元素捕获 keydown),「关→开」方向稳定 —— 前置放大
-        # 窗口避开 responsive 窄窗自动折叠后,允许两次 ⌘I 内出现一次翻转
-        # 即通过;结束时尽力恢复初始态(不硬断言,避免怪癖放大为误报)。
+        # ⌘I dock 开合：`.app.no-inspector` 同步设 `visibility: hidden` 与 `aria-hidden`，
+        # 先断言「关→开」出现检查器面板，再二次 ⌘I 验「开→关」（未收敛时按钮兜底）。
         key_combo() {
             "$DRIVER" "$PID" key "$1" >> "$LOG" 2>&1 || { echo "组合键注入失败: $1" >> "$LOG"; return 1; }
         }
@@ -186,7 +187,9 @@ case "$SCENARIO" in
         # data-testid 不进 AX 树,AXDOMIdentifier 映射 DOM id 属性)。
         # dock 打开性锚点:检查器概览面板独有文案(dock 关闭时不在树里;
         # 「标签总览」在 dock 关闭时也残留,不可用;data-testid 不进 AX 树)。
-        has_tabbar() { snapshot >/dev/null 2>&1; grep -qE '"上下文窗口"|"Context window"' "$SNAPSHOT"; }
+        # ⌘I dock 开合：.app.no-inspector 已设为 visibility:hidden + aria-hidden，
+        # 打开与收起均在 AX 树同步生效（CONTEXT WINDOW 忽略大小写适配英文 UPPERCASE）。
+        has_tabbar() { snapshot >/dev/null 2>&1; grep -qiE '"上下文窗口"|"Context window"' "$SNAPSHOT"; }
         # 基态恢复:**dock/终端的开关状态持久化在 WebView localStorage
         # (不随 ZHUYE_HOME 隔离)**,上一轮残留不可控 —— 用 AXPress 按钮
         # (非快捷键)收起 dock 与终端,保证从已知基态开始。
@@ -202,29 +205,31 @@ case "$SCENARIO" in
                 || return 0
             sleep 1
         }
-        has_dock() { snapshot >/dev/null 2>&1; grep -qE '"上下文窗口"|"Context window"' "$SNAPSHOT"; }
+        has_dock() { snapshot >/dev/null 2>&1; grep -qiE '"上下文窗口"|"Context window"' "$SNAPSHOT"; }
         # 前置:放大窗口避开 useResponsiveShell 窄窗自动折叠。
         "$DRIVER" "$PID" resize 1600 900 >> "$LOG" 2>&1 || true
         sleep 1
         close_dock; close_dock   # 双保险:标题栏与 dock 内各有一个收起按钮
         close_term; close_term   # 终端面板按钮是 toggle,开→关 / 关→无操作
-        # ⌘I dock 开合:「关→开」方向稳定(「开→关」存在产品侧怪癖,dock
-        # 开着时 ⌘I 关不掉 —— 见 COVERAGE.md),断言 tabbar/检查器出现后
-        # AXPress 复原回关。
+        # ⌘I dock 开合：断言「关→开」后再试一次 ⌘I「开→关」，若未关掉再 AXPress 兜底恢复。
         key_combo "i+cmd" || exit 4
         saw_dock=0
         for _ in $(seq 1 10); do
-            snapshot >/dev/null 2>&1
-            grep -qE '"上下文窗口"|"Context window"' "$SNAPSHOT" && { saw_dock=1; break; }
+            if has_dock; then saw_dock=1; break; fi
             sleep 1
         done
         screencapture -x "$RESULT/shortcuts-cmdI-after.png" 2>/dev/null || true
         [ "$saw_dock" = 1 ] || { echo '⌘I 后检查器面板未出现(关→开失败)' >> "$LOG"; exit 1; }
-        close_dock
-        # 复原不硬断言:收起按钮存在多个同义实现(toggle 语义),复原失败
-        # 是布局细节不是快捷键注入问题 —— 记录即可,默认布局由下轮基态
-        # 恢复兜底。
-        if has_dock; then echo '⌘I+收起后 dock 仍在(复原尽力而为)' >> "$LOG"; fi
+        key_combo "i+cmd" || exit 4
+        closed_by_cmd=0
+        for _ in $(seq 1 5); do
+            if ! has_dock; then closed_by_cmd=1; break; fi
+            sleep 1
+        done
+        if [ "$closed_by_cmd" != 1 ]; then
+            echo '⌘I 二次按键后 dock 仍在，回退按钮收起' >> "$LOG"
+            close_dock
+        fi
         # ⌘K → 命令面板。
         key_combo "k+cmd" || exit 4
         wait_text_any '输入命令或搜索' 'Type a command or search' 60 || exit 1
@@ -309,7 +314,7 @@ case "$SCENARIO" in
         send "$first_prompt" || exit $?
         case "$SCENARIO" in
             switch-running) wait_conversation 'window streaming partial' || exit 1 ;;
-            switch-approval) wait_text '允许一次' || wait_text 'Allow once' || exit 1 ;;
+            switch-approval) wait_text_any '允许一次' 'Allow once' 60 || exit 1 ;;
             live-session) wait_complete "$first_prompt" || exit 1 ;;
             *) wait_complete 'window second reply verified' || exit 1 ;;
         esac

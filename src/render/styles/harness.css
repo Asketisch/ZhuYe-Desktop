@@ -81,7 +81,7 @@ svg.i { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-widt
   min-height: 0;
 }
 .app.no-inspector .body { grid-template-columns: var(--workspace-sidebar-width) minmax(0, 1fr) 0; }
-.app.no-inspector .inspector { opacity: 0; pointer-events: none; }
+.app.no-inspector .inspector { opacity: 0; pointer-events: none; visibility: hidden; }
 .sidebar {
   grid-column: 1;
   background: var(--bg-2);

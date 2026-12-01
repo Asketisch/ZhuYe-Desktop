@@ -134,27 +134,40 @@ mod tests {
 
     #[test]
     fn pick_last_used_prefers_recent_non_hidden_existing() {
-        // /tmp 稳定存在;不存在路径被过滤 —— 三个过滤维度各占一条。
-        let raw = r#"[
-            {"path":"/tmp","label":"tmp","last_used":10,"session_count":0,"hidden":false},
-            {"path":"/tmp","label":"tmp-old","last_used":99,"session_count":0,"hidden":true},
-            {"path":"/tmp/zhuye-restore-missing-dir","label":"ghost","last_used":50,"session_count":0,"hidden":false}
-        ]"#;
-        assert_eq!(pick_last_used(raw), Some(PathBuf::from("/tmp")));
+        // 真实临时目录 / 已隐藏高分记录 / 不存在目录 —— 三个过滤维度各占一条。
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("existing");
+        std::fs::create_dir_all(&existing).unwrap();
+        let missing = dir.path().join("zhuye-restore-missing-dir");
+        let raw = serde_json::json!([
+            { "path": existing, "label": "tmp", "last_used": 10, "session_count": 0, "hidden": false },
+            { "path": existing, "label": "tmp-old", "last_used": 99, "session_count": 0, "hidden": true },
+            { "path": missing, "label": "ghost", "last_used": 50, "session_count": 0, "hidden": false }
+        ])
+        .to_string();
+        assert_eq!(pick_last_used(&raw), Some(existing));
     }
 
     #[test]
     fn pick_last_used_all_hidden_or_broken_yields_none() {
+        let dir = tempfile::tempdir().unwrap();
         assert_eq!(pick_last_used("[]"), None);
         assert_eq!(pick_last_used("not json"), None);
-        let raw = r#"[{"path":"/tmp","label":"h","last_used":1,"session_count":0,"hidden":true}]"#;
-        assert_eq!(pick_last_used(raw), None);
+        let raw = serde_json::json!([
+            { "path": dir.path(), "label": "h", "last_used": 1, "session_count": 0, "hidden": true }
+        ])
+        .to_string();
+        assert_eq!(pick_last_used(&raw), None);
     }
 
     #[test]
     fn pick_last_used_missing_fields_default_to_zero_visible() {
         // serde default:无 last_used / 无 hidden 的记录 = 可选的零分候选。
-        let raw = r#"[{"path":"/tmp","label":"bare"}]"#;
-        assert_eq!(pick_last_used(raw), Some(PathBuf::from("/tmp")));
+        let dir = tempfile::tempdir().unwrap();
+        let raw = serde_json::json!([
+            { "path": dir.path(), "label": "bare" }
+        ])
+        .to_string();
+        assert_eq!(pick_last_used(&raw), Some(dir.path().to_path_buf()));
     }
 }

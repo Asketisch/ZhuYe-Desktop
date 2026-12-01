@@ -118,6 +118,8 @@ export type TurnStatus = 'streaming' | 'done' | 'aborted';
 
 export interface Turn {
   id: string;
+  /** 引擎落盘使用的 TurnId（`turn_started.turn_id`），切回水合时用于与 rollout 对齐去重。 */
+  rolloutId?: string;
   items: TurnItem[];
   status: TurnStatus;
 }

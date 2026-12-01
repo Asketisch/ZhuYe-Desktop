@@ -131,7 +131,7 @@ export function AppShell({
         </main>
 
         {/* ===== 右 dock（ZCode 式标签条）===== */}
-        <aside className="inspector" aria-label={inspectorLabel} data-dock={activeKind ?? ''} data-testid="harness-dock">
+        <aside className="inspector" aria-label={inspectorLabel} aria-hidden={!inspectorOpen || undefined} data-dock={activeKind ?? ''} data-testid="harness-dock">
           <DockTabBar
             t={t}
             tabs={dock.tabs}

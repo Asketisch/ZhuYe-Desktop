@@ -306,48 +306,44 @@ it(scenario, async () => {
       step('cmd-k close');
       await driver.actions().sendKeys(Key.ESCAPE).perform();
       await waitAbsent('command-palette');
-      // ⌘I dock 开合:已知「开→关」方向存在产品侧怪癖(dock 开着时关不掉,
-      // 见 COVERAGE.md);actions 组合键的传递在两平台也不一致(⌘K 可达而
-      // ⌘I 不可达)—— actions 失败后用页面内派发 KeyboardEvent 兜底
-      // (绕开 WebDriver→WebKit 传递层,直接验证「应用对事件的响应」),
-      // 并把三条路径的结论写进日志。
+      // ⌘I dock 开合：dock DOM 常驻，收起态由 `.app.no-inspector` + `visibility: hidden` 驱动，
+      // 不能只用 `findElements(tabbar).length > 0`（始终为真），须断言布局类与真实可见性；
+      // 同时往返两次 ⌘I 验证「关→开」与「开→关」双向有效。
       step('cmd-i toggle');
+      const appEl = css('harness-app');
       const tabbar = css('harness-dock-tabbar');
-      const tabbarVisible = async () => (await driver.findElements(tabbar)).length > 0;
-      const initialOpen = await tabbarVisible();
-      const dispatchCtrlI = () => driver.executeScript(
-        "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', ctrlKey: true, bubbles: true }));" +
-        "window.dispatchEvent(new KeyboardEvent('keyup', { key: 'i', ctrlKey: true, bubbles: true }));",
+      const dockVisible = async () => {
+        const apps = await driver.findElements(appEl);
+        const bars = await driver.findElements(tabbar);
+        if (apps.length === 0 || bars.length === 0) return false;
+        const cls = (await apps[0].getAttribute('class')) ?? '';
+        if (cls.split(/\s+/).includes('no-inspector')) return false;
+        return bars[0].isDisplayed();
+      };
+      const initialOpen = await dockVisible();
+      const dispatchModI = () => driver.executeScript(
+        `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', ${process.platform === 'darwin' ? 'metaKey' : 'ctrlKey'}: true, bubbles: true }));`,
       );
-      const paths: string[] = [];
-      let dockToggled = false;
-      for (let attempt = 0; attempt < 2 && !dockToggled; attempt++) {
-        await combo('i');
-        try {
-          await driver.wait(async () => (await tabbarVisible()) !== initialOpen, 10_000);
-          dockToggled = true;
-          paths.push(`actions-attempt-${attempt + 1}`);
-        } catch { /* 再按一次 */ }
-      }
-      if (!dockToggled) {
-        step('cmd-i dispatch fallback');
-        await dispatchCtrlI();
-        try {
-          await driver.wait(async () => (await tabbarVisible()) !== initialOpen, 10_000);
-          dockToggled = true;
-          paths.push('executeScript');
-        } catch { /* 产品响应实锤 */ }
-      }
-      step(`cmd-i toggled=${dockToggled} via=${paths.join('+') || 'none'}`);
-      if (!dockToggled) throw new Error('⌘I 后 dock 状态未翻转(actions 与页面派发均无效)');
-      try {
-        if (paths.at(-1) === 'executeScript') {
-          await dispatchCtrlI();
-        } else {
+      const toggleDock = async (expectedOpen: boolean, tag: string) => {
+        const paths: string[] = [];
+        for (let attempt = 0; attempt < 2; attempt++) {
           await combo('i');
+          try {
+            await driver.wait(async () => (await dockVisible()) === expectedOpen, 10_000);
+            paths.push(`actions-attempt-${attempt + 1}`);
+            step(`${tag} open=${expectedOpen} via=${paths.join('+')}`);
+            return paths.at(-1)!;
+          } catch { /* 再按一次 */ }
         }
-        await driver.wait(async () => (await tabbarVisible()) === initialOpen, 10_000);
-      } catch { /* 复原尽力而为(怪癖已知) */ }
+        step(`${tag} dispatch fallback`);
+        await dispatchModI();
+        await driver.wait(async () => (await dockVisible()) === expectedOpen, 10_000);
+        paths.push('executeScript');
+        step(`${tag} open=${expectedOpen} via=${paths.join('+')}`);
+        return 'executeScript';
+      };
+      await toggleDock(!initialOpen, 'cmd-i-first');
+      await toggleDock(initialOpen, 'cmd-i-restore');
       // ⌘` 终端面板:开 → 断言 → 再按复原。
       step('cmd-grave open');
       await combo('`');

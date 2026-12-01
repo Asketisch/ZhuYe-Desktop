@@ -4,6 +4,11 @@
 
 ## 未发布
 
+- **修复 `7cfd87a8` 合并后三平台 CI 失败与实测暴露的切回重复渲染 / dock 隐藏缺陷**：
+  ① **Windows Rust 测试与 E2E 环境隔离**：`src-tauri/src/workspace_state.rs` 单测改用 `tempfile::tempdir()` 替代硬编码 `/tmp`；`tests/e2e/window-env.sh` 在 `MINGW*/MSYS*/CYGWIN*` 下改用 `mkdir -p` 替代会触发 `Permission denied` 的 `mkdir -m 700`。
+  ② **Ubuntu Rust 列表竞态与本地模型替身 `<system-reminder>` 匹配**：`src-tauri/tests/ipc_workspace.rs::session_meta_stays_first_line_when_mode_changed_before_first_message` 等待会话进入 `zhuye_list_sessions` 索引；`tests/e2e/mock-provider.mjs` 在识别当前轮用户提示词前剥除引擎追加的 `<system-reminder>` 块，修复 `approval-allow` / `question` / `switch-approval` 工具回执后误判 `unexpected prompt`。
+  ③ **会话切回重复轮与 dock 收起态 / macOS AX 修复**：`Turn` 记录 `turn_started.turn_id` 为 `rolloutId`，`backgroundSessions.mergePendingInto` 同时按 `Submission.id` 与 `rolloutId` 原地合并去重（保留 `Submission.id` 承接后续在飞事件）；`.app.no-inspector .inspector` 补齐 `visibility: hidden` 与 `aria-hidden`；`window.scenario.test.ts` 与 `macos_agent_scenario.sh` 修复常驻 DOM 假阳性、WebKit 分裂 `Viewing session` AX 节点及英文大小写匹配。
+
 - **快捷键注入 E2E 场景落地 + 原生菜单事件全接通（v1.14 快捷键基建）**：
   ① **产品修复**：原生菜单派发的 7 个 `menu-*` 事件此前只有 check-updates 有前端消费者（菜单 accelerator 还会吞掉按键，webview 侧同名快捷键永不触发）——`useMenuEvents` 全量接线（⌘, 设置 / ⌘B 侧栏 / ⌘\` 终端 / ⌘⇧M 切换模型 / ⌘⇧R 切换思考深度 / ⌘N 新建 / ⌘⇧I 中断），循环切换纯函数化（`menuActions.ts`：读当前 → 取下一档 → 写回 → 记 per-session 偏好，与模型页同款）。消解双重绑定：webview 删掉与菜单 accelerator 撞键的 ⌘N / ⌘⇧M / ⌘⇧R 分支，收件箱 / 单色模式改绑 ⌘⇧N / ⌘⇧U。
   ② **AX 驱动扩展**（`tests/e2e/macos_ax_driver.swift`）：`key <键名+修饰>` 组合键注入（全局 HID 层，activate 应用后投递；实测 `postToPid` 对部分组合键会被 WKWebView 吞掉，⌘K 正常而 ⌘I 无效，故组合键一律走全局层）、`resize <宽> <高>`（避开 useResponsiveShell 窄窗自动折叠）。已知边界：按 pid 的 AX 菜单栏子树不完整（仅系统 Apple 菜单可遍历），按名按压菜单项不可行。
