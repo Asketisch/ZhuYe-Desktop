@@ -72,7 +72,7 @@ pub fn detect_locale(stored: Option<&str>) -> Locale {
 static PLACEHOLDER_RE: OnceLock<Regex> = OnceLock::new();
 
 /// 简单 `{key}` 占位符插值；缺失变量时保留原 `{key}`，不掩盖拼写错误。
-pub fn interpolate(template: &str, vars: &[(&str, &str)]) -> String {
+pub fn interpolate<V: AsRef<str>>(template: &str, vars: &[(&str, V)]) -> String {
     if vars.is_empty() || !template.contains('{') {
         return template.to_string();
     }
@@ -82,7 +82,7 @@ pub fn interpolate(template: &str, vars: &[(&str, &str)]) -> String {
         let key = &caps[1];
         vars.iter()
             .find(|(k, _)| *k == key)
-            .map(|(_, v)| (*v).to_string())
+            .map(|(_, v)| v.as_ref().to_string())
             .unwrap_or_else(|| format!("{{{key}}}"))
     })
     .into_owned()
@@ -111,7 +111,7 @@ pub fn t(key: &str, locale: Locale) -> String {
 }
 
 /// 静态翻译查找 + 占位符插值。
-pub fn t_vars(key: &str, locale: Locale, vars: &[(&str, &str)]) -> String {
+pub fn t_vars<V: AsRef<str>>(key: &str, locale: Locale, vars: &[(&str, V)]) -> String {
     interpolate(lookup_raw(key, locale), vars)
 }
 
@@ -165,7 +165,7 @@ impl I18nState {
     }
 
     /// 便捷带变量翻译。
-    pub fn tr_vars(&self, key: &str, vars: &[(&str, &str)]) -> String {
+    pub fn tr_vars<V: AsRef<str>>(&self, key: &str, vars: &[(&str, V)]) -> String {
         t_vars(key, self.locale, vars)
     }
 

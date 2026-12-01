@@ -146,6 +146,7 @@ where
 pub(super) fn render_mcp_catalog_tab<FInst>(
     catalog: &[McpCatalogEntry],
     t: &ZhuyeTheme,
+    cx: &App,
     on_install: FInst,
 ) -> AnyElement
 where
@@ -201,17 +202,21 @@ where
                         ),
                 )
                 .child(
-                    pill_btn(format!("mcp-add-cat-{i}"), "Install", true, t).on_click(
-                        move |_, w, cx| {
-                            let e = McpServerEntry {
-                                transport: McpTransport::Stdio,
-                                command: Some(cmd.clone()),
-                                args: Some(args.clone()),
-                                ..Default::default()
-                            };
-                            cb_inst(c_id.clone(), e, w, cx);
-                        },
-                    ),
+                    pill_btn(
+                        format!("mcp-add-cat-{i}"),
+                        tr("skills.market.install", cx),
+                        true,
+                        t,
+                    )
+                    .on_click(move |_, w, cx| {
+                        let e = McpServerEntry {
+                            transport: McpTransport::Stdio,
+                            command: Some(cmd.clone()),
+                            args: Some(args.clone()),
+                            ..Default::default()
+                        };
+                        cb_inst(c_id.clone(), e, w, cx);
+                    }),
                 )
         }))
         .into_any_element()

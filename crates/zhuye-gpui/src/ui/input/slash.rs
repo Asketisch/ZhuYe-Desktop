@@ -8,7 +8,7 @@ use crate::app::HostRuntime;
 use crate::stores::types::ToastKind;
 use crate::stores::{AgentStoreHandle, DockTabKind};
 use crate::ui::nav::{NavController, NavHandle, NavRoute, ShellActions};
-use crate::ui::primitives::fuzzy_score;
+use crate::ui::primitives::{fuzzy_score, tr_vars};
 
 /// 一条内置 Slash 命令元数据。
 #[derive(Debug, Clone, Copy)]
@@ -370,9 +370,13 @@ pub fn execute_slash_command(raw: &str, cx: &mut App) -> SlashOutcome {
                     if let Some(store_h) = h {
                         store_h.0.update(cx, |st, cx| {
                             let msg = match res {
-                                Ok(Ok(out)) => format!("Exported: {}", out.path),
-                                Ok(Err(e)) => format!("Export failed: {}", e.msg),
-                                Err(e) => format!("Export failed: {e}"),
+                                Ok(Ok(out)) => {
+                                    tr_vars("sidebar.exportOk", &[("path", out.path)], cx)
+                                }
+                                Ok(Err(e)) => tr_vars("sidebar.exportErr", &[("err", e.msg)], cx),
+                                Err(e) => {
+                                    tr_vars("sidebar.exportErr", &[("err", e.to_string())], cx)
+                                }
                             };
                             crate::stores::reducer::push_toast(&mut st.state, ToastKind::Info, msg);
                             cx.notify();

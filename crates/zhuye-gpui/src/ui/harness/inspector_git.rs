@@ -8,7 +8,7 @@ use gpui_kit::{
 use zhuye_desktop_host::services::git::{GitLogEntry, GitStatus};
 
 use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
-use crate::ui::primitives::{badge_pill, pill_btn, tr};
+use crate::ui::primitives::{badge_pill, pill_btn, tr, tr_vars};
 
 /// 渲染检查器内部「Git」分栏内容（分支 / 变更条目 / 最近提交）。
 pub(crate) fn render_inspector_git_panel<F>(
@@ -70,47 +70,53 @@ where
         .when_some(status.cloned(), |this, st| {
             this.when(st.is_repo, |el| {
                 el.child(
-                    inspector_card(format!("Changes ({})", st.entries.len()), t).child(
-                        if st.entries.is_empty() {
-                            div()
-                                .text_size(px(t.fs_sm))
-                                .text_color(t.fg_4)
-                                .child(tr("git.clean", cx))
-                                .into_any_element()
-                        } else {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(3.0))
-                                .children(st.entries.iter().take(40).map(|entry| {
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .text_size(px(t.fs_xs))
-                                        .child(badge_pill(
-                                            entry.status.clone(),
-                                            if entry.staged { t.ok_bg } else { t.fill },
-                                            if entry.staged { t.ok } else { t.fg_2 },
-                                            t,
-                                        ))
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .overflow_hidden()
-                                                .text_color(t.fg_2)
-                                                .child(entry.path.clone()),
-                                        )
-                                }))
-                                .into_any_element()
-                        },
-                    ),
+                    inspector_card(
+                        tr_vars(
+                            "inspector.git.changesCount",
+                            &[("count", st.entries.len().to_string())],
+                            cx,
+                        ),
+                        t,
+                    )
+                    .child(if st.entries.is_empty() {
+                        div()
+                            .text_size(px(t.fs_sm))
+                            .text_color(t.fg_4)
+                            .child(tr("git.clean", cx))
+                            .into_any_element()
+                    } else {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .children(st.entries.iter().take(40).map(|entry| {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .text_size(px(t.fs_xs))
+                                    .child(badge_pill(
+                                        entry.status.clone(),
+                                        if entry.staged { t.ok_bg } else { t.fill },
+                                        if entry.staged { t.ok } else { t.fg_2 },
+                                        t,
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .overflow_hidden()
+                                            .text_color(t.fg_2)
+                                            .child(entry.path.clone()),
+                                    )
+                            }))
+                            .into_any_element()
+                    }),
                 )
             })
         })
         .when(!log.is_empty(), |this| {
             this.child(
-                inspector_card("Recent Commits", t).child(
+                inspector_card(tr("inspector.git.recentCommits", cx), t).child(
                     div()
                         .flex()
                         .flex_col()

@@ -10,6 +10,7 @@ use gpui_kit::{
 };
 use zhuye_desktop_host::services::git::{BranchInfo, GitLogEntry, GitStatus};
 
+use crate::i18n::I18nState;
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{pill_btn, theme, tr};
 use crate::ui::workbench::git_changes::{
@@ -45,8 +46,15 @@ pub struct GitPageView {
 
 impl GitPageView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let commit_input = cx
-            .new(|cx| InputState::new(window, cx).placeholder("Commit message (Enter to commit)…"));
+        let ph = tr("git.commitPlaceholder", cx);
+        let commit_input = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph = tr("git.commitPlaceholder", cx);
+            this.commit_input
+                .update(cx, |st, cx| st.set_placeholder(ph, window, cx));
+            cx.notify();
+        })
+        .detach();
         cx.subscribe_in(
             &commit_input,
             window,
@@ -57,7 +65,8 @@ impl GitPageView {
             },
         )
         .detach();
-        let diff_viewer = cx.new(|cx| DiffViewerView::new("", None, false, "No diff", cx));
+        let no_diff = tr("git.noDiff", cx);
+        let diff_viewer = cx.new(|cx| DiffViewerView::new("", None, false, no_diff, cx));
         let worktrees_view = cx.new(|cx| GitWorktreeSection::new(window, cx));
         Self {
             tab: GitViewTab::Working,
@@ -169,11 +178,18 @@ impl Render for GitPageView {
                                 )),
                             )
                             .child(
-                                pill_btn("git-tab-log", "Commits", self.tab == GitViewTab::Log, &t)
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                pill_btn(
+                                    "git-tab-log",
+                                    tr("git.commitsTab", cx),
+                                    self.tab == GitViewTab::Log,
+                                    &t,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
                                         this.tab = GitViewTab::Log;
                                         cx.notify();
-                                    })),
+                                    },
+                                )),
                             )
                             .child(
                                 pill_btn(

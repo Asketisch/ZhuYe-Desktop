@@ -10,6 +10,7 @@ use crate::stores::AgentStoreHandle;
 use crate::stores::types::ToastKind;
 use crate::ui::harness::sidebar::SidebarView;
 use crate::ui::nav::{NavController, NavHandle};
+use crate::ui::primitives::{tr, tr_vars};
 
 impl SidebarView {
     pub(crate) fn begin_rename(
@@ -21,10 +22,11 @@ impl SidebarView {
     ) {
         self.menu_session_id = None;
         self.rename_session_id = Some(session_id.clone());
+        let rename_ph = tr("sidebar.renamePrompt", cx);
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(current_title)
-                .placeholder("Session name")
+                .placeholder(rename_ph)
         });
         input.update(cx, |st, cx| st.focus(window, cx));
         cx.subscribe(&input, move |this, ent, ev: &InputEvent, cx| {
@@ -170,9 +172,9 @@ impl SidebarView {
             if let Some(h) = store_h {
                 h.0.update(cx, |store, cx| {
                     let msg = match res {
-                        Ok(Ok(out)) => format!("Exported: {}", out.path),
-                        Ok(Err(e)) => format!("Export failed: {}", e.msg),
-                        Err(e) => format!("Export failed: {e}"),
+                        Ok(Ok(out)) => tr_vars("sidebar.exportOk", &[("path", out.path)], cx),
+                        Ok(Err(e)) => tr_vars("sidebar.exportErr", &[("err", e.msg)], cx),
+                        Err(e) => tr_vars("sidebar.exportErr", &[("err", e.to_string())], cx),
                     };
                     crate::stores::reducer::push_toast(&mut store.state, ToastKind::Info, msg);
                     cx.notify();

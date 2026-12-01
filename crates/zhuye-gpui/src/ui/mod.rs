@@ -52,7 +52,7 @@ use crate::widgets::markdown::ImageLightbox;
 /// 桌面工作台外壳根视图（取代 Phase 2 的 `BootstrapShellView`）。
 pub struct HarnessAppShell {
     titlebar: Entity<TitleBarView>,
-    sidebar: Entity<SidebarView>,
+    pub(crate) sidebar: Entity<SidebarView>,
     pub chat: Entity<ChatView>,
     dock: Entity<DockPanelView>,
     bottom_dock: Entity<BottomTerminalDock>,
@@ -74,7 +74,7 @@ pub struct HarnessAppShell {
     trace_page: Option<Entity<TracePageView>>,
     usage_page: Option<Entity<UsagePageView>>,
     sandbox_page: Option<Entity<SandboxPageView>>,
-    settings_view: Option<Entity<SettingsView>>,
+    pub(crate) settings_view: Option<Entity<SettingsView>>,
     last_width: f32,
 }
 
@@ -94,6 +94,8 @@ impl HarnessAppShell {
         let palette = cx.new(|cx| CommandPaletteView::new(window, cx));
         let inbox = cx.new(|_| InboxOverlay::new());
 
+        cx.observe_global::<crate::i18n::I18nState>(|_, cx| cx.notify())
+            .detach();
         cx.observe(&nav, |_, _, cx| cx.notify()).detach();
         if let Some(shell) = cx.try_global::<ShellUiHandle>().map(|h| h.0.clone()) {
             cx.observe(&shell, |_, _, cx| cx.notify()).detach();

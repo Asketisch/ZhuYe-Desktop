@@ -43,7 +43,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "nav.newChat",
             keywords: &["new", "chat", "home"],
             icon: IconName::Plus,
-            category: "Session",
+            category: "palette.cat.session",
             action: PaletteAction::NewChat,
         },
         PaletteItem {
@@ -51,7 +51,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "palette.item.goHome",
             keywords: &["home"],
             icon: IconName::Frame,
-            category: "Nav",
+            category: "palette.cat.nav",
             action: PaletteAction::Navigate(NavRoute::Home),
         },
         PaletteItem {
@@ -59,7 +59,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "nav.settings",
             keywords: &["settings", "config", "preferences"],
             icon: IconName::Settings,
-            category: "Nav",
+            category: "palette.cat.nav",
             action: PaletteAction::Navigate(NavRoute::Settings),
         },
         PaletteItem {
@@ -67,7 +67,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "nav.automation",
             keywords: &["automation", "workflow", "cron"],
             icon: IconName::Play,
-            category: "Nav",
+            category: "palette.cat.nav",
             action: PaletteAction::Navigate(NavRoute::Automation),
         },
         PaletteItem {
@@ -75,7 +75,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "nav.marketplace",
             keywords: &["plugins", "marketplace", "skills"],
             icon: IconName::Star,
-            category: "Nav",
+            category: "palette.cat.nav",
             action: PaletteAction::Navigate(NavRoute::Marketplace),
         },
         PaletteItem {
@@ -83,7 +83,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "nav.files",
             keywords: &["files", "tree", "editor"],
             icon: IconName::Folder,
-            category: "Nav",
+            category: "palette.cat.nav",
             action: PaletteAction::Navigate(NavRoute::Files),
         },
         PaletteItem {
@@ -91,7 +91,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "nav.git",
             keywords: &["git", "diff", "commit", "branch"],
             icon: IconName::FileText,
-            category: "Nav",
+            category: "palette.cat.nav",
             action: PaletteAction::Navigate(NavRoute::Git),
         },
         PaletteItem {
@@ -99,7 +99,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "nav.memory",
             keywords: &["memory", "notes"],
             icon: IconName::BookOpen,
-            category: "Nav",
+            category: "palette.cat.nav",
             action: PaletteAction::Navigate(NavRoute::Memory),
         },
         PaletteItem {
@@ -107,7 +107,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "nav.mcp",
             keywords: &["mcp", "lsp", "tools"],
             icon: IconName::Network,
-            category: "Nav",
+            category: "palette.cat.nav",
             action: PaletteAction::Navigate(NavRoute::Mcp),
         },
         PaletteItem {
@@ -115,7 +115,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "nav.permissions",
             keywords: &["permissions", "rules", "sandbox"],
             icon: IconName::Settings2,
-            category: "Nav",
+            category: "palette.cat.nav",
             action: PaletteAction::Navigate(NavRoute::Permissions),
         },
         PaletteItem {
@@ -123,7 +123,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "nav.remote",
             keywords: &["ssh", "remote"],
             icon: IconName::Globe,
-            category: "Nav",
+            category: "palette.cat.nav",
             action: PaletteAction::Navigate(NavRoute::Remote),
         },
         PaletteItem {
@@ -131,7 +131,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "nav.usage",
             keywords: &["usage", "cost", "tokens"],
             icon: IconName::ChartPie,
-            category: "Nav",
+            category: "palette.cat.nav",
             action: PaletteAction::Navigate(NavRoute::Usage),
         },
         PaletteItem {
@@ -139,7 +139,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "inspector.title",
             keywords: &["inspector", "overview"],
             icon: IconName::Inspector,
-            category: "Shell",
+            category: "palette.cat.shell",
             action: PaletteAction::OpenDockTab(DockTabKind::Inspector),
         },
         PaletteItem {
@@ -147,7 +147,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "bottom.browser",
             keywords: &["browser", "web"],
             icon: IconName::Globe,
-            category: "Shell",
+            category: "palette.cat.shell",
             action: PaletteAction::OpenDockTab(DockTabKind::Browser),
         },
         PaletteItem {
@@ -155,7 +155,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "plan.title",
             keywords: &["plan"],
             icon: IconName::Menu,
-            category: "Shell",
+            category: "palette.cat.shell",
             action: PaletteAction::OpenDockTab(DockTabKind::Plan),
         },
         PaletteItem {
@@ -163,7 +163,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "head.sidebar",
             keywords: &["sidebar", "rail"],
             icon: IconName::PanelLeft,
-            category: "Shell",
+            category: "palette.cat.shell",
             action: PaletteAction::ToggleRail,
         },
         PaletteItem {
@@ -171,7 +171,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "head.inspector",
             keywords: &["dock", "right"],
             icon: IconName::PanelRight,
-            category: "Shell",
+            category: "palette.cat.shell",
             action: PaletteAction::ToggleDock,
         },
         PaletteItem {
@@ -179,7 +179,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "head.terminal",
             keywords: &["terminal", "pty", "shell"],
             icon: IconName::SquareTerminal,
-            category: "Shell",
+            category: "palette.cat.shell",
             action: PaletteAction::ToggleTerminal,
         },
         PaletteItem {
@@ -187,7 +187,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "slash.compact.desc",
             keywords: &["compact", "summarize"],
             icon: IconName::RefreshCw,
-            category: "Agent",
+            category: "palette.cat.agent",
             action: PaletteAction::Compact,
         },
         PaletteItem {
@@ -195,7 +195,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "slash.interrupt.desc",
             keywords: &["stop", "interrupt", "cancel"],
             icon: IconName::Square,
-            category: "Agent",
+            category: "palette.cat.agent",
             action: PaletteAction::Interrupt,
         },
         PaletteItem {
@@ -203,7 +203,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "palette.item.themeDark",
             keywords: &["dark", "theme"],
             icon: IconName::Moon,
-            category: "Theme",
+            category: "palette.cat.theme",
             action: PaletteAction::SetTheme(ThemePreference::Dark),
         },
         PaletteItem {
@@ -211,7 +211,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "palette.item.themeLight",
             keywords: &["light", "theme"],
             icon: IconName::Sun,
-            category: "Theme",
+            category: "palette.cat.theme",
             action: PaletteAction::SetTheme(ThemePreference::Light),
         },
         PaletteItem {
@@ -219,7 +219,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "palette.item.themeSystem",
             keywords: &["system", "theme"],
             icon: IconName::Frame,
-            category: "Theme",
+            category: "palette.cat.theme",
             action: PaletteAction::SetTheme(ThemePreference::System),
         },
         PaletteItem {
@@ -227,7 +227,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             label_key: "settings.display.monochrome",
             keywords: &["monochrome", "semantic"],
             icon: IconName::Palette,
-            category: "Theme",
+            category: "palette.cat.theme",
             action: PaletteAction::ToggleSemantic,
         },
     ]

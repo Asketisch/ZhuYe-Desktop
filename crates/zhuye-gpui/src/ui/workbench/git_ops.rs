@@ -6,6 +6,7 @@ use zhuye_desktop_host::services;
 use crate::app::HostRuntime;
 use crate::stores::AgentStoreHandle;
 use crate::stores::types::ToastKind;
+use crate::ui::primitives::tr_vars;
 use crate::ui::workbench::git_page::{GitPageView, GitViewTab};
 
 impl GitPageView {
@@ -110,10 +111,11 @@ impl GitPageView {
                     Ok(Ok(short)) => {
                         if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                             h.0.update(cx, |s, cx| {
+                                let msg = tr_vars("git.commitDone", &[("short", short)], cx);
                                 crate::stores::reducer::push_toast(
                                     &mut s.state,
                                     ToastKind::Success,
-                                    format!("Committed {short}"),
+                                    msg,
                                 );
                                 cx.notify();
                             });

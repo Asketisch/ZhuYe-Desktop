@@ -15,7 +15,7 @@ use super::activity_tab::ActivityTabState;
 use super::media_tab::MediaTabState;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{badge_pill, icon_btn, pill_btn, theme, tr};
+use crate::ui::primitives::{badge_pill, icon_btn, pill_btn, theme, tr, tr_vars};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TraceTab {
@@ -124,12 +124,13 @@ impl TracePageView {
                                 .text_color(t.fg)
                                 .child(s.title.clone()),
                         )
-                        .child(
-                            div()
-                                .text_size(px(t.fs_xs - 1.0))
-                                .text_color(t.fg_3)
-                                .child(format!("{} calls · {}", s.calls, s.model)),
-                        )
+                        .child(div().text_size(px(t.fs_xs - 1.0)).text_color(t.fg_3).child(
+                            tr_vars(
+                                "trace.callsHeader",
+                                &[("calls", s.calls.to_string()), ("model", s.model.clone())],
+                                cx,
+                            ),
+                        ))
                 }),
             ))
             .child(div().flex_1().flex().flex_col().gap(px(8.0)).children(
@@ -211,7 +212,7 @@ impl TracePageView {
                         .bg(t.surface)
                         .text_size(px(t.fs_sm))
                         .text_color(t.fg_4)
-                        .child("所选日期暂无 Span 事件"),
+                        .child(tr("trace.spansEmpty", cx)),
                 )
             })
             .children(self.spans.iter().take(120).map(|sp| {

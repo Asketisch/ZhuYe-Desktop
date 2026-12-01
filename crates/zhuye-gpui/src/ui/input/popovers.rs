@@ -17,7 +17,7 @@ use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::harness::plan_dock::approve_plan_global;
 use crate::ui::input::slash::filter_slash_commands;
 use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{badge_pill, fuzzy_score, pill_btn, tr};
+use crate::ui::primitives::{badge_pill, fuzzy_score, pill_btn, tr, tr_vars};
 
 /// 本地 `!` bang Shell 面板的一条运行记录。
 #[derive(Debug, Clone)]
@@ -161,6 +161,7 @@ pub(crate) fn render_plan_approval_bar(t: &ZhuyeTheme, cx: &App) -> AnyElement {
 pub(crate) fn render_bang_runs_panel<F>(
     runs: &[BangRunEntry],
     t: &ZhuyeTheme,
+    cx: &App,
     on_dismiss: F,
 ) -> AnyElement
 where
@@ -202,11 +203,20 @@ where
                                     t,
                                 ))
                                 .when(run.running, |el| {
-                                    el.child(badge_pill("running", t.accent_bg, t.accent, t))
+                                    el.child(badge_pill(
+                                        tr("composer.bang.running", cx),
+                                        t.accent_bg,
+                                        t.accent,
+                                        t,
+                                    ))
                                 })
                                 .when_some(run.exit_code, |el, code| {
                                     el.child(badge_pill(
-                                        format!("exit {code}"),
+                                        tr_vars(
+                                            "composer.bang.exit",
+                                            &[("code", code.to_string())],
+                                            cx,
+                                        ),
                                         if code == 0 { t.ok_bg } else { t.danger_bg },
                                         if code == 0 { t.ok } else { t.danger },
                                         t,
@@ -378,7 +388,7 @@ where
         .into_any_element()
 }
 
-/// `+` 加号工具菜单条。
+/// `+` 加号触发的垂直浮动操作菜单（紧贴在 `+` 按钮正上方弹出）。
 pub(crate) fn render_plus_menu<F>(t: &ZhuyeTheme, cx: &App, on_action: F) -> AnyElement
 where
     F: Fn(&'static str, &mut Window, &mut App) + Clone + 'static,
@@ -386,27 +396,36 @@ where
     let items = [
         ("file", tr("composer.plus.attachFile", cx)),
         ("image", tr("composer.plus.attachImage", cx)),
-        ("mention", "@ File Mention".to_string()),
-        ("slash", "/ Slash Command".to_string()),
+        ("mention", tr("composer.plus.mention", cx)),
+        ("slash", tr("composer.plus.slash", cx)),
     ];
+    let hover = t.fill;
     div()
-        .p(px(6.0))
+        .id("comp-plus-popup")
+        .debug_selector(|| "comp-plus-popup".into())
+        .w(px(196.0))
+        .p(px(4.0))
         .rounded(px(RADIUS_MD))
         .bg(t.surface_2)
         .border_1()
         .border_color(t.line_2)
+        .shadow_md()
         .flex()
-        .flex_wrap()
-        .gap(px(6.0))
+        .flex_col()
+        .gap(px(2.0))
         .children(items.into_iter().map(|(act, label)| {
             let cb = on_action.clone();
-            pill_btn(
-                gpui_kit::SharedString::from(format!("plus-act-{act}")),
-                label,
-                false,
-                t,
-            )
-            .on_click(move |_, window, cx| cb(act, window, cx))
+            div()
+                .id(gpui_kit::SharedString::from(format!("plus-act-{act}")))
+                .px(px(8.0))
+                .py(px(5.0))
+                .rounded(px(RADIUS_XS))
+                .text_size(px(t.fs_xs))
+                .text_color(t.fg_2)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .on_click(move |_, window, cx| cb(act, window, cx))
+                .child(label)
         }))
         .into_any_element()
 }

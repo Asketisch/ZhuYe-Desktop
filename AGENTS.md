@@ -6,7 +6,7 @@
 
 烛夜（ZhuYe）是烛夜 agent 引擎的**纯 Rust 原生桌面 GUI 应用**，基于 `longbridge/gpui-kit`（`gpui-fast` Metal / Vulkan / DX12 原生 GPU 渲染后端）与纯 Rust 宿主机运行时构建。
 
-- 原生 UI 与状态层：`crates/zhuye-gpui/`（GPUI 组件、主题系统 `ZhuyeTheme`、2,257 条双语 `i18n`、62 变体详尽 `EventMsg` 归约器、高性能终端/Markdown/Browser/CodeDiff 控件、`os` 原生集成）
+- 原生 UI 与状态层：`crates/zhuye-gpui/`（GPUI 组件、主题系统 `ZhuyeTheme`、2,612 条双语 `i18n`、62 变体详尽 `EventMsg` 归约器、高性能终端/Markdown/Browser/CodeDiff 控件、`os` 原生集成）
 - 桌面宿主机层：`crates/zhuye-desktop-host/`（UI 无关宿主服务 `services/*`、`MinimalAgent`、`HostPlatformSink`、无头桥接器 `examples/desktop_ipc_bridge/`）
 - 共享领域核心：`app-core/`（UI 无关领域服务：activity / media / tailscale / traces / discussion / pipeline / sandbox / stats / worktree / git_branch / prompt_env / config_health）
 - 引擎子模块：`zhuye-*` 核心 crate 通过 git submodule 复用（见 `zhuye-agent/`），升级流程见 [`SUBMODULE.md`](SUBMODULE.md)

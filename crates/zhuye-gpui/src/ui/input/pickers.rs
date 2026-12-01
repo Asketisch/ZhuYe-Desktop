@@ -2,7 +2,7 @@
 
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Anchor, AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
@@ -14,7 +14,8 @@ use crate::app::HostRuntime;
 use crate::os::dialogs::pick_directory;
 use crate::stores::AgentStoreHandle;
 use crate::stores::types::WorktreeIntent;
-use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
+use crate::theme::tokens::{RADIUS_XS, ZhuyeTheme};
+use crate::ui::input::picker_popups::{render_footer_picker, render_picker_popover};
 use crate::ui::nav::NavController;
 use crate::ui::primitives::tr;
 
@@ -47,6 +48,7 @@ pub struct ComposerPickersState {
     pub effort: Option<EffortCapability>,
     pub model_targets: Vec<ModelPickTarget>,
     pub current_model_spec: String,
+    pub test_catalog_path: Option<std::path::PathBuf>,
 }
 
 impl ComposerPickersState {
@@ -60,21 +62,25 @@ impl ComposerPickersState {
             effort: None,
             model_targets: Vec::new(),
             current_model_spec: String::new(),
+            test_catalog_path: None,
         };
         this.refresh_all(cx);
         this
     }
 
-    pub fn toggle(&mut self, picker: ActivePicker, cx: &mut Context<Self>) {
-        self.active_picker = if self.active_picker == Some(picker) {
-            None
-        } else {
-            Some(picker)
-        };
-        if self.active_picker.is_some() {
-            self.refresh_all(cx);
-        }
+    /// 打开指定选择器并拉取最新选项数据。
+    pub fn open(&mut self, picker: ActivePicker, cx: &mut Context<Self>) {
+        self.active_picker = Some(picker);
+        self.refresh_all(cx);
         cx.notify();
+    }
+
+    /// 仅当当前打开的选择器仍为 `picker` 时关闭（防止切到另一选择器时被旧浮层关掉）。
+    pub fn close_if(&mut self, picker: ActivePicker, cx: &mut Context<Self>) {
+        if self.active_picker == Some(picker) {
+            self.active_picker = None;
+            cx.notify();
+        }
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
@@ -95,38 +101,37 @@ impl ComposerPickersState {
             String::new()
         };
         let effort = services::effort::effort_capability(&host.agent);
-        let mut targets = Vec::new();
-        {
+        let mut catalog = if let Some(path) = &self.test_catalog_path {
+            services::models::ModelProvidersUiCatalog::load_from(path)
+        } else if cfg!(test) {
+            services::models::ModelProvidersUiCatalog::default()
+        } else {
+            services::models::ModelProvidersUiCatalog::load_default()
+        };
+        let targets = {
             let cfg_lock = host.agent.cfg();
             let cfg = cfg_lock.read();
-            for group in &cfg.model_group {
-                let gid = group.id.trim();
-                if gid.is_empty() {
-                    continue;
-                }
-                let g_label = group.label.as_deref().unwrap_or(gid);
-                let g_model = group.model.clone().unwrap_or_default();
-                targets.push(ModelPickTarget {
-                    group: gid.to_string(),
-                    model: g_model.clone(),
-                    credential: None,
-                    display: if g_model.is_empty() {
-                        g_label.to_string()
-                    } else {
-                        format!("{g_label} · {g_model}")
-                    },
-                });
-                for cred in &group.credentials {
-                    let c_model = cred.model.clone().unwrap_or_else(|| g_model.clone());
-                    targets.push(ModelPickTarget {
-                        group: gid.to_string(),
-                        model: c_model,
-                        credential: Some(cred.label.clone()),
-                        display: format!("{g_label} · {}", cred.label),
-                    });
-                }
-            }
-        }
+            catalog.reconcile_with_config(&cfg);
+            services::models::collect_chat_model_targets(&cfg, &catalog)
+                .into_iter()
+                .map(|entry| {
+                    let display = match (entry.model.is_empty(), entry.credential_label.as_deref())
+                    {
+                        (true, _) => entry.group_label,
+                        (false, Some(cred)) => {
+                            format!("{} · {} ({cred})", entry.group_label, entry.model)
+                        }
+                        (false, None) => format!("{} · {}", entry.group_label, entry.model),
+                    };
+                    ModelPickTarget {
+                        group: entry.group_id,
+                        model: entry.model,
+                        credential: entry.credential_label,
+                        display,
+                    }
+                })
+                .collect()
+        };
         self.current_model_spec = cur_spec;
         self.effort = Some(effort);
         self.model_targets = targets;
@@ -226,8 +231,8 @@ pub(crate) fn render_composer_top_bar(
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .child(
-                    top_pill(
+                .child({
+                    let ws_pill = top_pill(
                         "top-ws-pill",
                         IconName::Folder,
                         if ws_name.is_empty() {
@@ -238,23 +243,33 @@ pub(crate) fn render_composer_top_bar(
                         st.active_picker == Some(ActivePicker::Workspace),
                         t,
                     )
-                    .on_click(move |_, _, cx| {
-                        ent_ws.update(cx, |s, cx| s.toggle(ActivePicker::Workspace, cx));
-                    }),
-                )
-                .when_some(branch_label, |row, br| {
-                    row.child(
-                        top_pill(
-                            "top-branch-pill",
-                            IconName::Frame,
-                            br,
-                            st.active_picker == Some(ActivePicker::Branch),
-                            t,
-                        )
-                        .on_click(move |_, _, cx| {
-                            ent_br.update(cx, |s, cx| s.toggle(ActivePicker::Branch, cx));
-                        }),
+                    .into_any_element();
+                    render_picker_popover(
+                        "top-ws-popover",
+                        ActivePicker::Workspace,
+                        Anchor::BottomLeft,
+                        &ent_ws,
+                        move |_, _| ws_pill,
+                        cx,
                     )
+                })
+                .when_some(branch_label, |row, br| {
+                    let br_pill = top_pill(
+                        "top-branch-pill",
+                        IconName::Frame,
+                        br,
+                        st.active_picker == Some(ActivePicker::Branch),
+                        t,
+                    )
+                    .into_any_element();
+                    row.child(render_picker_popover(
+                        "top-branch-popover",
+                        ActivePicker::Branch,
+                        Anchor::BottomLeft,
+                        &ent_br,
+                        move |_, _| br_pill,
+                        cx,
+                    ))
                 })
                 .child(
                     top_pill(
@@ -361,29 +376,25 @@ pub(crate) fn render_bottom_picker_pills(
         .flex()
         .items_center()
         .gap(px(4.0))
-        .child(
-            footer_pill(
-                "pick-perm",
-                perm_label,
-                st.active_picker == Some(ActivePicker::Permission),
-                t,
-            )
-            .on_click(move |_, _, cx| {
-                p_perm.update(cx, |s, cx| s.toggle(ActivePicker::Permission, cx))
-            }),
-        )
+        .child(render_footer_picker(
+            "pick-perm",
+            perm_label,
+            ActivePicker::Permission,
+            Anchor::BottomLeft,
+            &p_perm,
+            t,
+            cx,
+        ))
         .when(turns_empty, |row| {
-            row.child(
-                footer_pill(
-                    "pick-prompt",
-                    tr("composer.controls.prompt", cx),
-                    st.active_picker == Some(ActivePicker::Prompt),
-                    t,
-                )
-                .on_click(move |_, _, cx| {
-                    p_prompt.update(cx, |s, cx| s.toggle(ActivePicker::Prompt, cx))
-                }),
-            )
+            row.child(render_footer_picker(
+                "pick-prompt",
+                tr("composer.controls.prompt", cx),
+                ActivePicker::Prompt,
+                Anchor::BottomLeft,
+                &p_prompt,
+                t,
+                cx,
+            ))
         })
         .into_any_element();
 
@@ -391,26 +402,24 @@ pub(crate) fn render_bottom_picker_pills(
         .flex()
         .items_center()
         .gap(px(4.0))
-        .child(
-            footer_pill(
-                "pick-model",
-                model_label,
-                st.active_picker == Some(ActivePicker::Model),
-                t,
-            )
-            .on_click(move |_, _, cx| {
-                p_model.update(cx, |s, cx| s.toggle(ActivePicker::Model, cx))
-            }),
-        )
-        .child(
-            footer_pill(
-                "pick-effort",
-                effort_label,
-                st.active_picker == Some(ActivePicker::Effort),
-                t,
-            )
-            .on_click(move |_, _, cx| p_eff.update(cx, |s, cx| s.toggle(ActivePicker::Effort, cx))),
-        )
+        .child(render_footer_picker(
+            "pick-model",
+            model_label,
+            ActivePicker::Model,
+            Anchor::BottomRight,
+            &p_model,
+            t,
+            cx,
+        ))
+        .child(render_footer_picker(
+            "pick-effort",
+            effort_label,
+            ActivePicker::Effort,
+            Anchor::BottomRight,
+            &p_eff,
+            t,
+            cx,
+        ))
         .into_any_element();
 
     (left, right)
@@ -441,36 +450,4 @@ fn top_pill(
         .hover(move |s| s.bg(hover))
         .child(Icon::new(icon).size(px(11.0)).text_color(t.fg_3))
         .child(label)
-}
-
-fn footer_pill(
-    id: &'static str,
-    label: String,
-    active: bool,
-    t: &ZhuyeTheme,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let hover = t.fill;
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap(px(3.0))
-        .px(px(7.0))
-        .py(px(3.0))
-        .rounded(px(RADIUS_SM))
-        .bg(if active {
-            t.accent_soft
-        } else {
-            t.bg.opacity(0.0)
-        })
-        .text_size(px(t.fs_xs))
-        .text_color(if active { t.accent } else { t.fg_3 })
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .child(label)
-        .child(
-            Icon::new(IconName::ChevronDown)
-                .size(px(10.0))
-                .text_color(t.fg_4),
-        )
 }

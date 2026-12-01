@@ -9,9 +9,10 @@ use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::agents::{ActiveAgentInfo, AgentDefinition, SubagentSpecInfo};
 
 use crate::app::HostRuntime;
+use crate::i18n::I18nState;
 use crate::stores::AgentStoreHandle;
 use crate::theme::tokens::RADIUS_SM;
-use crate::ui::primitives::{pill_btn, theme, tr};
+use crate::ui::primitives::{pill_btn, theme, tr, tr_vars};
 
 /// Agents / Subagents / Lanes 标签页状态。
 pub struct AgentsTabState {
@@ -44,6 +45,12 @@ enum AgentsSubTab {
 
 impl AgentsTabState {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let ph_name = tr("agents.phNameShort", cx);
+        let ph_desc = tr("agents.phDescShort", cx);
+        let ph_model = tr("agents.phModel", cx);
+        let ph_prompt = tr("agents.phPrompt", cx);
+        let ph_role = tr("agents.phRole", cx);
+        let ph_spec = tr("agents.phSpecMd", cx);
         let mut this = Self {
             sub_tab: AgentsSubTab::Defs,
             active_agent: None,
@@ -54,28 +61,48 @@ impl AgentsTabState {
             error: None,
             editing_is_new: false,
             editing_open: false,
-            name_in: cx.new(|cx| InputState::new(window, cx).placeholder("agent-name")),
-            desc_in: cx.new(|cx| InputState::new(window, cx).placeholder("描述该 Agent 职责")),
-            model_in: cx
-                .new(|cx| InputState::new(window, cx).placeholder("model (可选，如 inherit)")),
+            name_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_name)),
+            desc_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_desc)),
+            model_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_model)),
             prompt_in: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .rows(6)
                     .auto_grow(5, 14)
-                    .placeholder("System prompt 正文...")
+                    .placeholder(ph_prompt)
             }),
             spawnable: true,
             readonly: false,
-            spec_role_in: cx
-                .new(|cx| InputState::new(window, cx).placeholder("role (e.g. reviewer)")),
+            spec_role_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_role)),
             spec_md_in: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .rows(6)
                     .auto_grow(5, 14)
-                    .placeholder("---\nname: Reviewer\nrole: reviewer\n---\nPrompt...")
+                    .placeholder(ph_spec)
             }),
             spec_editing: false,
         };
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph_name = tr("agents.phNameShort", cx);
+            let ph_desc = tr("agents.phDescShort", cx);
+            let ph_model = tr("agents.phModel", cx);
+            let ph_prompt = tr("agents.phPrompt", cx);
+            let ph_role = tr("agents.phRole", cx);
+            let ph_spec = tr("agents.phSpecMd", cx);
+            this.name_in
+                .update(cx, |st, cx| st.set_placeholder(ph_name, window, cx));
+            this.desc_in
+                .update(cx, |st, cx| st.set_placeholder(ph_desc, window, cx));
+            this.model_in
+                .update(cx, |st, cx| st.set_placeholder(ph_model, window, cx));
+            this.prompt_in
+                .update(cx, |st, cx| st.set_placeholder(ph_prompt, window, cx));
+            this.spec_role_in
+                .update(cx, |st, cx| st.set_placeholder(ph_role, window, cx));
+            this.spec_md_in
+                .update(cx, |st, cx| st.set_placeholder(ph_spec, window, cx));
+            cx.notify();
+        })
+        .detach();
         this.refresh(cx);
         this
     }
@@ -158,7 +185,7 @@ impl Render for AgentsTabState {
                     .child(
                         pill_btn(
                             "ag-sub-lanes",
-                            format!("Lanes ({})", lanes.len()),
+                            tr_vars("agents.lanesTab", &[("count", lanes.len().to_string())], cx),
                             self.sub_tab == AgentsSubTab::Lanes,
                             &t,
                         )

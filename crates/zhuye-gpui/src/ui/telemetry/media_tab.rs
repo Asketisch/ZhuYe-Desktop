@@ -12,8 +12,9 @@ use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::telemetry::{ImageProcessSpec, MediaAsset, MediaCapabilities};
 
 use crate::app::HostRuntime;
+use crate::i18n::I18nState;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM};
-use crate::ui::primitives::{ToastDispatch, badge_pill, pill_btn, theme, tr};
+use crate::ui::primitives::{ToastDispatch, badge_pill, pill_btn, theme, tr, tr_vars};
 
 /// Media Studio & Computer Use 控制子页。
 pub struct MediaTabState {
@@ -31,22 +32,34 @@ impl MediaTabState {
             .try_global::<HostRuntime>()
             .map(|rt| rt.agent.workspace().display().to_string())
             .unwrap_or_else(|| ".".into());
+        let ph_dir = tr("media.phScanDir", cx);
+        let ph_out = tr("media.phOutPath", cx);
         let mut this = Self {
             caps: services::telemetry::media_capabilities(),
             assets: Vec::new(),
             dir_in: cx.new(|cx| {
                 InputState::new(window, cx)
                     .default_value(ws)
-                    .placeholder("扫描图片目录路径")
+                    .placeholder(ph_dir)
             }),
             out_in: cx.new(|cx| {
                 InputState::new(window, cx)
                     .default_value("/tmp/zhuye-out.webp")
-                    .placeholder("转换输出路径")
+                    .placeholder(ph_out)
             }),
             selected_asset: None,
             last_capture_b64_len: None,
         };
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph_dir = tr("media.phScanDir", cx);
+            let ph_out = tr("media.phOutPath", cx);
+            this.dir_in
+                .update(cx, |st, cx| st.set_placeholder(ph_dir, window, cx));
+            this.out_in
+                .update(cx, |st, cx| st.set_placeholder(ph_out, window, cx));
+            cx.notify();
+        })
+        .detach();
         this.scan(cx);
         this
     }
@@ -108,23 +121,27 @@ impl Render for MediaTabState {
                     .gap(px(8.0))
                     .child(div().flex_1().child(Input::new(&self.dir_in)))
                     .child(
-                        pill_btn("media-scan", "扫描目录", false, &t)
+                        pill_btn("media-scan", tr("media.scanDir", cx), false, &t)
                             .on_click(cx.listener(|this, _, _, cx| this.scan(cx))),
                     )
                     .child(
-                        pill_btn("media-shot", "截取当前屏幕", true, &t).on_click(cx.listener(
-                            |this, _, _, cx| match services::telemetry::screenshot_base64() {
-                                Ok(b64) => {
-                                    this.last_capture_b64_len = Some(b64.len());
-                                    ToastDispatch::info(
-                                        cx,
-                                        format!("截屏成功 ({} base64 chars)", b64.len()),
-                                    );
-                                    cx.notify();
+                        pill_btn("media-shot", tr("media.takeScreenshot", cx), true, &t).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                match services::telemetry::screenshot_base64() {
+                                    Ok(b64) => {
+                                        this.last_capture_b64_len = Some(b64.len());
+                                        let msg = tr_vars(
+                                            "media.screenshotToast",
+                                            &[("chars", b64.len().to_string())],
+                                            cx,
+                                        );
+                                        ToastDispatch::info(cx, msg);
+                                        cx.notify();
+                                    }
+                                    Err(e) => ToastDispatch::error(cx, e.msg),
                                 }
-                                Err(e) => ToastDispatch::error(cx, e.msg),
-                            },
-                        )),
+                            }),
+                        ),
                     ),
             )
             .when_some(self.last_capture_b64_len, |d, len| {
@@ -132,7 +149,11 @@ impl Render for MediaTabState {
                     div()
                         .text_size(px(t.fs_xs))
                         .text_color(t.fg_3)
-                        .child(format!("最近一次实时截屏 PNG Base64 长度: {len}")),
+                        .child(tr_vars(
+                            "media.lastCaptureLen",
+                            &[("len", len.to_string())],
+                            cx,
+                        )),
                 )
             })
             .when_some(self.selected_asset.clone(), |d, src| {
@@ -150,12 +171,16 @@ impl Render for MediaTabState {
                             div()
                                 .text_size(px(t.fs_xs))
                                 .text_color(t.fg_2)
-                                .child(format!("已选: {}", src.display())),
+                                .child(tr_vars(
+                                    "media.selectedAsset",
+                                    &[("path", src.display().to_string())],
+                                    cx,
+                                )),
                         )
                         .child(div().flex_1().child(Input::new(&self.out_in)))
                         .child(
-                            pill_btn("media-proc", "转换导出", true, &t).on_click(cx.listener(
-                                move |this, _, _, cx| {
+                            pill_btn("media-proc", tr("media.convertExport", cx), true, &t)
+                                .on_click(cx.listener(move |this, _, _, cx| {
                                     let spec = ImageProcessSpec {
                                         input_path: src.display().to_string(),
                                         output_path: this
@@ -170,14 +195,17 @@ impl Render for MediaTabState {
                                         quality: Some(90),
                                     };
                                     match services::telemetry::process_image(&spec) {
-                                        Ok(res) => ToastDispatch::info(
-                                            cx,
-                                            format!("已处理图片: {}", res.output_path),
-                                        ),
+                                        Ok(res) => {
+                                            let msg = tr_vars(
+                                                "media.processedToast",
+                                                &[("path", res.output_path)],
+                                                cx,
+                                            );
+                                            ToastDispatch::info(cx, msg);
+                                        }
                                         Err(e) => ToastDispatch::error(cx, e.msg),
                                     }
-                                },
-                            )),
+                                })),
                         ),
                 )
             })

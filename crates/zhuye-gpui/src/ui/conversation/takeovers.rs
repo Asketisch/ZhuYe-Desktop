@@ -11,6 +11,7 @@ use gpui_kit::{
 use zhuye_protocol::{McpElicitationResponse, ReviewDecision};
 
 use crate::app::HostRuntime;
+use crate::i18n::I18nState;
 use crate::stores::AgentStoreHandle;
 use crate::stores::types::{PendingApproval, PendingAskUser, PendingElicitation};
 use crate::theme::tokens::{RADIUS_LG, RADIUS_SM, ZhuyeTheme};
@@ -32,11 +33,27 @@ pub struct TakeoversView {
 impl TakeoversView {
     /// 构造交互接管视图并初始化各类输入状态。
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let question_custom_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Other custom answer..."));
-        let ask_user_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Type response..."));
-        let elicitation_input = cx.new(|cx| InputState::new(window, cx).placeholder("Details..."));
+        let q_ph = tr("question.customPlaceholder", cx);
+        let ask_ph = tr("modal.askUser.placeholder", cx);
+        let elicit_ph = tr("question.detailsPlaceholder", cx);
+        let question_custom_input = cx.new(|cx| InputState::new(window, cx).placeholder(q_ph));
+        let ask_user_input = cx.new(|cx| InputState::new(window, cx).placeholder(ask_ph));
+        let elicitation_input = cx.new(|cx| InputState::new(window, cx).placeholder(elicit_ph));
+
+        // 监听语言切换，实时更新各接管表单占位符
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let q_ph = tr("question.customPlaceholder", cx);
+            let ask_ph = tr("modal.askUser.placeholder", cx);
+            let elicit_ph = tr("question.detailsPlaceholder", cx);
+            this.question_custom_input
+                .update(cx, |st, cx| st.set_placeholder(q_ph, window, cx));
+            this.ask_user_input
+                .update(cx, |st, cx| st.set_placeholder(ask_ph, window, cx));
+            this.elicitation_input
+                .update(cx, |st, cx| st.set_placeholder(elicit_ph, window, cx));
+            cx.notify();
+        })
+        .detach();
 
         cx.subscribe(&question_custom_input, |this, ent, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
@@ -68,78 +85,79 @@ impl TakeoversView {
         let is_hook = matches!(ap.kind, crate::stores::types::PendingApprovalKind::Hook);
         let (id_a, id_s, id_d) = (ap.id.clone(), ap.id.clone(), ap.id.clone());
 
-        takeover_shell(IconName::TriangleAlert, tr("approval.title", cx), t.warn, t)
-            .child(
+        takeover_shell(
+            IconName::TriangleAlert,
+            tr("modal.approval.title", cx),
+            t.warn,
+            t,
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(badge_pill(ap.title.clone(), t.warn_bg, t.warn, t))
+                .when(is_hook, |el| {
+                    el.child(badge_pill(tr("approval.hookBadge", cx), t.fill, t.fg_3, t))
+                }),
+        )
+        .when(!ap.preview.trim().is_empty(), |el| {
+            el.child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(badge_pill(ap.title.clone(), t.warn_bg, t.warn, t))
-                    .when(is_hook, |el| {
-                        el.child(badge_pill("Hook", t.fill, t.fg_3, t))
-                    }),
+                    .p(px(8.0))
+                    .rounded(px(RADIUS_SM))
+                    .bg(t.bg)
+                    .border_1()
+                    .border_color(t.line)
+                    .text_size(px(t.fs_xs))
+                    .text_color(t.fg_2)
+                    .child(ap.preview.clone()),
             )
-            .when(!ap.preview.trim().is_empty(), |el| {
-                el.child(
-                    div()
-                        .p(px(8.0))
-                        .rounded(px(RADIUS_SM))
-                        .bg(t.bg)
-                        .border_1()
-                        .border_color(t.line)
-                        .text_size(px(t.fs_xs))
-                        .text_color(t.fg_2)
-                        .child(ap.preview.clone()),
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    pill_btn("takeover-allow-once", tr("approval.approve", cx), true, t).on_click(
+                        move |_, _, cx| {
+                            respond_approval(id_a.clone(), is_hook, ReviewDecision::Approve, cx);
+                        },
+                    ),
                 )
-            })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        pill_btn("takeover-allow-once", tr("approval.approve", cx), true, t)
-                            .on_click(move |_, _, cx| {
-                                respond_approval(
-                                    id_a.clone(),
-                                    is_hook,
-                                    ReviewDecision::Approve,
-                                    cx,
-                                );
-                            }),
+                .child(
+                    pill_btn(
+                        "takeover-allow-session",
+                        tr("approval.approveSession", cx),
+                        false,
+                        t,
                     )
-                    .child(
-                        pill_btn(
-                            "takeover-allow-session",
-                            tr("approval.approveSession", cx),
-                            false,
-                            t,
-                        )
-                        .on_click(move |_, _, cx| {
+                    .on_click(move |_, _, cx| {
+                        respond_approval(
+                            id_s.clone(),
+                            is_hook,
+                            ReviewDecision::ApproveForSession,
+                            cx,
+                        );
+                    }),
+                )
+                .child(
+                    danger_btn("takeover-deny", tr("approval.deny", cx), t).on_click(
+                        move |_, _, cx| {
                             respond_approval(
-                                id_s.clone(),
+                                id_d.clone(),
                                 is_hook,
-                                ReviewDecision::ApproveForSession,
+                                ReviewDecision::Deny {
+                                    reason: tr("approval.deniedByUser", cx),
+                                },
                                 cx,
                             );
-                        }),
-                    )
-                    .child(
-                        danger_btn("takeover-deny", tr("approval.deny", cx), t).on_click(
-                            move |_, _, cx| {
-                                respond_approval(
-                                    id_d.clone(),
-                                    is_hook,
-                                    ReviewDecision::Deny {
-                                        reason: "Denied by user".to_string(),
-                                    },
-                                    cx,
-                                );
-                            },
-                        ),
+                        },
                     ),
-            )
-            .into_any_element()
+                ),
+        )
+        .into_any_element()
     }
 
     fn render_ask_user(

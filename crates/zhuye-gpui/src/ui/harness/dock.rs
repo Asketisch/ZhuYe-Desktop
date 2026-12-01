@@ -18,7 +18,7 @@ use crate::ui::harness::dock_tabs::{
 use crate::ui::harness::inspector::InspectorView;
 use crate::ui::harness::plan_dock::PlanDockView;
 use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{icon_btn, pill_btn, theme, tr};
+use crate::ui::primitives::{icon_btn, pill_btn, theme, tr, tr_vars};
 use crate::ui::workbench::BrowserPanelView;
 use crate::widgets::code_diff::{CodeViewerView, DiffViewerView};
 use crate::widgets::markdown::ImageLightbox;
@@ -117,7 +117,7 @@ impl DockPanelView {
             return;
         };
         let content = if file_res.binary {
-            "[binary file]".to_string()
+            tr("files.binary", cx)
         } else {
             file_res.content
         };
@@ -168,7 +168,11 @@ impl DockPanelView {
                         div()
                             .text_size(px(t.fs_xs))
                             .text_color(t.fg_3)
-                            .child(format!("{} items", self.files_entries.len())),
+                            .child(tr_vars(
+                                "dock.files.items",
+                                &[("count", self.files_entries.len().to_string())],
+                                cx,
+                            )),
                     )
                     .child(
                         pill_btn(
@@ -233,7 +237,7 @@ impl Render for DockPanelView {
                 None => div()
                     .p(px(12.0))
                     .text_color(t.fg_4)
-                    .child("Loading...")
+                    .child(tr("common.loading", cx))
                     .into_any_element(),
             },
             DockTabKind::NewTab => render_dock_launcher(&t, cx),

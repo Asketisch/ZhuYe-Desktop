@@ -47,7 +47,7 @@ pub fn build_image_marker(prov: &ImageProvenance, index: usize, locale: Locale) 
         ImageProvenance::Bytes => ("composer.imageSource.bytes", ""),
         ImageProvenance::File(p) => ("composer.imageSource.file", p.as_str()),
     };
-    let text = t_vars(key, locale, &[("n", &n_str), ("path", path)]);
+    let text = t_vars(key, locale, &[("n", n_str.as_str()), ("path", path)]);
     format!("[{text}]")
 }
 

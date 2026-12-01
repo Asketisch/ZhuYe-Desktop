@@ -11,6 +11,7 @@ use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::git::{BranchInfo, GhPullRequest, WorktreeInfo};
 
 use crate::app::HostRuntime;
+use crate::i18n::I18nState;
 use crate::stores::AgentStoreHandle;
 use crate::stores::types::ToastKind;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
@@ -29,11 +30,19 @@ pub struct GitWorktreeSection {
 
 impl GitWorktreeSection {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let wt_name = cx.new(|cx| InputState::new(window, cx).placeholder("new-worktree-name"));
+        let wt_ph = tr("git.worktreePh", cx);
+        let wt_name = cx.new(|cx| InputState::new(window, cx).placeholder(wt_ph));
         cx.subscribe_in(&wt_name, window, |this, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::PressEnter { .. }) {
                 this.create_worktree(cx);
             }
+        })
+        .detach();
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph = tr("git.worktreePh", cx);
+            this.wt_name
+                .update(cx, |st, cx| st.set_placeholder(ph, window, cx));
+            cx.notify();
         })
         .detach();
 
@@ -193,12 +202,13 @@ impl Render for GitWorktreeSection {
                                     .flex()
                                     .items_center()
                                     .gap(px(6.0))
-                                    .child(pill_btn("wt-prune", "Prune", false, &t).on_click(
-                                        cx.listener(|this, _, _, cx| {
-                                            let _ = services::git::prune_worktrees();
-                                            this.refresh(cx);
-                                        }),
-                                    ))
+                                    .child(
+                                        pill_btn("wt-prune", tr("common.prune", cx), false, &t)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                let _ = services::git::prune_worktrees();
+                                                this.refresh(cx);
+                                            })),
+                                    )
                                     .child(
                                         pill_btn("wt-refresh", tr("common.refresh", cx), false, &t)
                                             .on_click(cx.listener(|this, _, _, cx| {
@@ -253,11 +263,16 @@ impl Render for GitWorktreeSection {
                                                 wt.branch.clone()
                                             })
                                             .when(wt.dirty, |el| {
-                                                el.child(badge_pill("dirty", t.warn_bg, t.warn, &t))
+                                                el.child(badge_pill(
+                                                    tr("git.worktrees.dirty", cx),
+                                                    t.warn_bg,
+                                                    t.warn,
+                                                    &t,
+                                                ))
                                             })
                                             .when(wt.stranded, |el| {
                                                 el.child(badge_pill(
-                                                    "stranded",
+                                                    tr("git.worktrees.stranded", cx),
                                                     t.danger_bg,
                                                     t.danger,
                                                     &t,
@@ -278,10 +293,17 @@ impl Render for GitWorktreeSection {
                                     .items_center()
                                     .gap(px(6.0))
                                     .child(
-                                        pill_btn(format!("wt-open-{i}"), "Open", false, &t)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                        pill_btn(
+                                            format!("wt-open-{i}"),
+                                            tr("common.open", cx),
+                                            false,
+                                            &t,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
                                                 this.open_worktree_workspace(p1.clone(), cx);
-                                            })),
+                                            }),
+                                        ),
                                     )
                                     .when(wt.isolated, |el| {
                                         el.child(
@@ -315,7 +337,7 @@ impl Render for GitWorktreeSection {
                             .text_size(px(t.fs_md))
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(t.fg)
-                            .child("Pull Requests (gh)"),
+                            .child(tr("git.pullRequests", cx)),
                     )
                     .when_some(self.error.clone(), |el, e| {
                         el.child(div().text_size(px(t.fs_xs)).text_color(t.fg_4).child(e))

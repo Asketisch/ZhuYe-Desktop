@@ -9,10 +9,11 @@ use gpui_kit::{
 use zhuye_desktop_host::services::memory::MemoryEntry;
 use zhuye_desktop_host::services::notes::{NoteSessionInfo, SessionNoteInfo};
 
+use crate::i18n::I18nState;
 use crate::theme::tokens::RADIUS_MD;
 use crate::ui::knowledge::memory_notes::{render_add_memory_form, render_notes_browser};
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, theme, tr};
+use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, theme, tr, tr_vars};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MemoryScopeFilter {
@@ -44,13 +45,27 @@ pub struct MemoryPageView {
 
 impl MemoryPageView {
     pub fn new(embedded: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter memory…"));
+        let ph_filter = tr("memory.filterPlaceholder", cx);
+        let ph_key = tr("memory.keyPlaceholder", cx);
+        let ph_body = tr("memory.bodyPlaceholder", cx);
+        let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder(ph_filter));
         cx.observe(&filter_input, |_, _, cx| cx.notify()).detach();
-        let new_key =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Memory key (e.g. testing)"));
-        let new_val =
-            cx.new(|cx| TextareaState::new(window, cx).placeholder("Memory markdown body…"));
+        let new_key = cx.new(|cx| InputState::new(window, cx).placeholder(ph_key));
+        let new_val = cx.new(|cx| TextareaState::new(window, cx).placeholder(ph_body));
         let edit_val = cx.new(|cx| TextareaState::new(window, cx));
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph_filter = tr("memory.filterPlaceholder", cx);
+            let ph_key = tr("memory.keyPlaceholder", cx);
+            let ph_body = tr("memory.bodyPlaceholder", cx);
+            this.filter_input
+                .update(cx, |st, cx| st.set_placeholder(ph_filter, window, cx));
+            this.new_key
+                .update(cx, |st, cx| st.set_placeholder(ph_key, window, cx));
+            this.new_val
+                .update(cx, |st, cx| st.set_placeholder(ph_body, window, cx));
+            cx.notify();
+        })
+        .detach();
         Self {
             embedded,
             filter: MemoryScopeFilter::All,
@@ -181,7 +196,11 @@ impl Render for MemoryPageView {
                             .child(
                                 pill_btn(
                                     "mem-f-notes",
-                                    format!("Notes ({})", self.note_sessions.len()),
+                                    tr_vars(
+                                        "memory.notesTab",
+                                        &[("count", self.note_sessions.len().to_string())],
+                                        cx,
+                                    ),
                                     self.filter == MemoryScopeFilter::Notes,
                                     &t,
                                 )

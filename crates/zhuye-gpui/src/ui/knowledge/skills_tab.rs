@@ -11,7 +11,9 @@ use zhuye_desktop_host::services::plugins::{MarketplaceInfo, MarketplacePluginIn
 use zhuye_desktop_host::services::skills::{SkillInfo, SkillMarketEntryInfo};
 
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
-use crate::ui::primitives::{TargetUiCallback, UnitUiCallback, badge_pill, danger_btn, pill_btn};
+use crate::ui::primitives::{
+    TargetUiCallback, UnitUiCallback, badge_pill, danger_btn, pill_btn, tr,
+};
 
 /// Skills 页动作闭包集合。
 pub(crate) struct SkillsTabHandlers {
@@ -75,7 +77,7 @@ pub(crate) fn render_skills_tab(
                         .child(Input::new(query_input).cleanable(true)),
                 )
                 .child(
-                    pill_btn("sk-rescan", "Rescan", false, t)
+                    pill_btn("sk-rescan", tr("marketplace.rescan", cx), false, t)
                         .on_click(move |_, w, cx| on_rescan(w, cx)),
                 ),
         )
@@ -86,7 +88,7 @@ pub(crate) fn render_skills_tab(
                 .gap(px(6.0))
                 .child(div().flex_1().child(Input::new(install_repo)))
                 .child(
-                    pill_btn("sk-gh-inst", "Install Repo", true, t)
+                    pill_btn("sk-gh-inst", tr("marketplace.installRepo", cx), true, t)
                         .on_click(move |_, w, cx| on_install_repo(w, cx)),
                 ),
         )
@@ -107,8 +109,13 @@ pub(crate) fn render_skills_tab(
                         .child(format!("{} ({})", m.slug, m.source)),
                 )
                 .child(
-                    pill_btn(format!("sk-mkt-i-{i}"), "Install", true, t)
-                        .on_click(move |_, w, cx| cb(src.clone(), w, cx)),
+                    pill_btn(
+                        format!("sk-mkt-i-{i}"),
+                        tr("skills.market.install", cx),
+                        true,
+                        t,
+                    )
+                    .on_click(move |_, w, cx| cb(src.clone(), w, cx)),
                 )
         }))
         .children(visible.into_iter().map(|sk| {
@@ -142,7 +149,12 @@ pub(crate) fn render_skills_tab(
                                         .child(sk.name.clone()),
                                 )
                                 .when(sk.bundled, |b| {
-                                    b.child(badge_pill("bundled", t.surface_2, t.fg_3, t))
+                                    b.child(badge_pill(
+                                        tr("marketplace.bundled", cx),
+                                        t.surface_2,
+                                        t.fg_3,
+                                        t,
+                                    ))
                                 })
                                 .when_some(sk.plugin_id.clone(), |b, pid| {
                                     b.child(badge_pill(&pid, t.accent_bg, t.accent, t))
@@ -151,7 +163,11 @@ pub(crate) fn render_skills_tab(
                         .child(
                             pill_btn(
                                 format!("sk-exp-{}", sk.name),
-                                if open { "Hide" } else { "Inspect" },
+                                if open {
+                                    tr("common.hide", cx)
+                                } else {
+                                    tr("common.inspect", cx)
+                                },
                                 false,
                                 t,
                             )
@@ -185,6 +201,7 @@ pub(crate) fn render_marketplace_tab<FBrowse, FInstall>(
     mkt_plugins: &[MarketplacePluginInfo],
     active_mkt: &str,
     t: &ZhuyeTheme,
+    cx: &App,
     on_browse: FBrowse,
     on_install: FInstall,
 ) -> AnyElement
@@ -227,8 +244,13 @@ where
                         ),
                 )
                 .child(
-                    pill_btn(format!("mkt-br-{i}"), "Browse", false, t)
-                        .on_click(move |_, w, cx| cb(mn.clone(), w, cx)),
+                    pill_btn(
+                        format!("mkt-br-{i}"),
+                        tr("collaboration.pluginBrowse", cx),
+                        false,
+                        t,
+                    )
+                    .on_click(move |_, w, cx| cb(mn.clone(), w, cx)),
                 )
         }))
         .children(mkt_plugins.iter().enumerate().map(|(i, mp)| {
@@ -261,8 +283,13 @@ where
                         ),
                 )
                 .child(
-                    pill_btn(format!("mkt-inst-{i}"), "Install", true, t)
-                        .on_click(move |_, w, cx| cb(mn.clone(), pn.clone(), w, cx)),
+                    pill_btn(
+                        format!("mkt-inst-{i}"),
+                        tr("skills.market.install", cx),
+                        true,
+                        t,
+                    )
+                    .on_click(move |_, w, cx| cb(mn.clone(), pn.clone(), w, cx)),
                 )
         }))
         .into_any_element()
@@ -272,6 +299,7 @@ where
 pub(crate) fn render_plugins_tab<FInst, FTog, FUninst>(
     plugins: &[PluginInfo],
     t: &ZhuyeTheme,
+    cx: &App,
     on_install_local: FInst,
     on_toggle: FTog,
     on_uninstall: FUninst,
@@ -287,7 +315,7 @@ where
         .gap(px(10.0))
         .child(
             div().flex().justify_end().child(
-                pill_btn("pl-inst-local", "Install Local Plugin…", true, t)
+                pill_btn("pl-inst-local", tr("marketplace.installLocal", cx), true, t)
                     .on_click(move |_, w, cx| on_install_local(w, cx)),
             ),
         )
@@ -339,14 +367,18 @@ where
                         .child(
                             pill_btn(
                                 format!("pl-tog-{i}"),
-                                if p.enabled { "Enabled" } else { "Disabled" },
+                                if p.enabled {
+                                    tr("common.enabled", cx)
+                                } else {
+                                    tr("common.disabled", cx)
+                                },
                                 p.enabled,
                                 t,
                             )
                             .on_click(move |_, w, cx| cb_tog(id1.clone(), next_en, w, cx)),
                         )
                         .child(
-                            danger_btn(format!("pl-un-{i}"), "Uninstall", t)
+                            danger_btn(format!("pl-un-{i}"), tr("harness.market.uninstall", cx), t)
                                 .on_click(move |_, w, cx| cb_un(id2.clone(), sc.clone(), w, cx)),
                         ),
                 )

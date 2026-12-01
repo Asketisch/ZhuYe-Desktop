@@ -237,16 +237,16 @@ impl WorkflowsTabState {
                     .justify_end()
                     .gap(px(6.0))
                     .child(
-                        pill_btn("ap-clear", "清空历史", false, t).on_click(cx.listener(
-                            |this, _, _, cx| {
+                        pill_btn("ap-clear", tr("workflows.clearHistory", cx), false, t).on_click(
+                            cx.listener(|this, _, _, cx| {
                                 if let Some(host) = cx.try_global::<HostRuntime>() {
                                     let _ = services::orchestration::clear_autopilot_history(
                                         &host.agent,
                                     );
                                     this.refresh(cx);
                                 }
-                            },
-                        )),
+                            }),
+                        ),
                     )
                     .child(
                         pill_btn("ap-save", tr("common.save", cx), true, t)

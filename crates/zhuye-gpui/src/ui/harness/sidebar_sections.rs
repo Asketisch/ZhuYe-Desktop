@@ -105,8 +105,8 @@ impl SidebarView {
                 .workspace
                 .as_deref()
                 .filter(|w| !w.trim().is_empty())
-                .unwrap_or("Unassigned")
-                .to_string();
+                .map(str::to_string)
+                .unwrap_or_else(|| tr("sidebar.group.noWorkspace", cx));
             grouped.entry(ws_key).or_default().push(sess);
         }
 

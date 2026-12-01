@@ -15,7 +15,7 @@ use crate::stores::AgentStoreHandle;
 use crate::stores::types::ToastKind;
 use crate::theme::tokens::{RADIUS_LG, RADIUS_MD};
 use crate::ui::nav::{NavController, NavRoute};
-use crate::ui::primitives::{badge_pill, pill_btn, theme, tr};
+use crate::ui::primitives::{badge_pill, pill_btn, theme, tr, tr_vars};
 
 #[derive(Clone)]
 struct GroupSummary {
@@ -243,7 +243,7 @@ impl Render for ModelsPageView {
                                         if has_model {
                                             tr("about.ready", cx)
                                         } else {
-                                            "unconfigured".into()
+                                            tr("common.unconfigured", cx)
                                         },
                                         if has_model { t.ok_bg } else { t.warn_bg },
                                         if has_model { t.ok } else { t.warn },
@@ -258,7 +258,11 @@ impl Render for ModelsPageView {
                                         .gap(px(6.0))
                                         .when_some(ab.context_window, |r, ctx| {
                                             r.child(badge_pill(
-                                                format!("ctx {}k", ctx / 1000),
+                                                tr_vars(
+                                                    "models.ctxK",
+                                                    &[("k", (ctx / 1000).to_string())],
+                                                    cx,
+                                                ),
                                                 t.surface_2,
                                                 t.fg_2,
                                                 &t,
@@ -266,18 +270,27 @@ impl Render for ModelsPageView {
                                         })
                                         .when_some(ab.max_output_tokens, |r, out| {
                                             r.child(badge_pill(
-                                                format!("out {}k", out / 1000),
+                                                tr_vars(
+                                                    "models.outK",
+                                                    &[("k", (out / 1000).to_string())],
+                                                    cx,
+                                                ),
                                                 t.surface_2,
                                                 t.fg_2,
                                                 &t,
                                             ))
                                         })
                                         .when(ab.supports_vision == Some(true), |r| {
-                                            r.child(badge_pill("vision", t.ok_bg, t.ok, &t))
+                                            r.child(badge_pill(
+                                                tr("common.visionTag", cx),
+                                                t.ok_bg,
+                                                t.ok,
+                                                &t,
+                                            ))
                                         })
                                         .when(ab.supports_reasoning == Some(true), |r| {
                                             r.child(badge_pill(
-                                                "reasoning",
+                                                tr("models.reasoning", cx),
                                                 t.accent_bg,
                                                 t.accent,
                                                 &t,
@@ -340,9 +353,13 @@ impl Render for ModelsPageView {
                                     )
                                     .child(div().text_size(px(t.fs_xs)).text_color(t.fg_4).child(
                                         format!(
-                                            "{} · {} credential(s)",
+                                            "{} · {}",
                                             g.model,
-                                            g.cred_count.max(1)
+                                            tr_vars(
+                                                "models.groupCredentials",
+                                                &[("count", g.cred_count.max(1).to_string())],
+                                                cx,
+                                            ),
                                         ),
                                     )),
                             )
@@ -350,7 +367,7 @@ impl Render for ModelsPageView {
                                 pill_btn(
                                     gpui_kit::SharedString::from(format!("mg-sw-{}", g.id)),
                                     if busy {
-                                        "Switching…".to_string()
+                                        tr("models.switching", cx)
                                     } else if is_def {
                                         tr("models.groupIsDefault", cx)
                                     } else {

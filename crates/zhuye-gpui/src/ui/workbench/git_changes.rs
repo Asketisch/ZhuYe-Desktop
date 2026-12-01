@@ -11,7 +11,7 @@ use gpui_kit::{
 use zhuye_desktop_host::services::git::{GitLogEntry, GitStatusEntry};
 
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
-use crate::ui::primitives::{TargetUiCallback, UnitUiCallback, badge_pill, pill_btn, tr};
+use crate::ui::primitives::{TargetUiCallback, UnitUiCallback, badge_pill, pill_btn, tr, tr_vars};
 use crate::ui::workbench::git_page::GitViewTab;
 
 /// Git 变更侧栏只读渲染状态包。
@@ -77,7 +77,11 @@ pub(super) fn render_git_changes_sidebar(
                         div()
                             .text_size(px(t.fs_xs))
                             .text_color(t.fg_3)
-                            .child(format!("{} files", entries.len())),
+                            .child(tr_vars(
+                                "workbench.files.count",
+                                &[("count", entries.len().to_string())],
+                                cx,
+                            )),
                     )
                     .child(
                         pill_btn("git-stage-btn", action_label, !selected.is_empty(), t)

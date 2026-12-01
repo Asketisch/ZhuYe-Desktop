@@ -16,7 +16,7 @@ use crate::theme::tokens::{RADIUS_MD, RADIUS_XS, ZhuyeTheme};
 use crate::ui::conversation::activity::{count_diff_lines, edit_rewind_target_for};
 use crate::ui::conversation::chat_view::ChatView;
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{badge_pill, tr};
+use crate::ui::primitives::{badge_pill, tr, tr_vars};
 use crate::widgets::code_diff::DiffViewerView;
 
 impl ChatView {
@@ -70,7 +70,7 @@ impl ChatView {
             return;
         };
         let Ok(tid) = ThreadId::parse_str(&session_id) else {
-            self.error = Some(format!("Invalid session id: {session_id}"));
+            self.error = Some(tr_vars("chat.loadErrorWithMsg", &[("msg", session_id)], cx));
             return;
         };
         self.bind_seq = self.bind_seq.saturating_add(1);
@@ -317,7 +317,7 @@ impl ChatView {
 pub(crate) fn render_trajectory_view(
     turns: &[crate::stores::Turn],
     t: &ZhuyeTheme,
-    _cx: &App,
+    cx: &App,
 ) -> gpui_kit::AnyElement {
     div()
         .id("traj-scroll")
@@ -352,9 +352,19 @@ pub(crate) fn render_trajectory_view(
                                 .text_size(px(t.fs_sm))
                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                 .text_color(t.fg)
-                                .child(format!("Turn #{} ({})", idx + 1, turn.id)),
+                                .child(format!(
+                                    "{} #{} ({})",
+                                    tr("traj.foldTurns", cx),
+                                    idx + 1,
+                                    turn.id
+                                )),
                         )
-                        .child(badge_pill(format!("{step_count} tools"), t.fill, t.fg_3, t)),
+                        .child(badge_pill(
+                            format!("{} {step_count}", tr("usage.toolCalls", cx)),
+                            t.fill,
+                            t.fg_3,
+                            t,
+                        )),
                 )
                 .children(turn.items.iter().map(|it| {
                     match it {

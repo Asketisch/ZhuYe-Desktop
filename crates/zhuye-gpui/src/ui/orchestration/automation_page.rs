@@ -17,7 +17,7 @@ use crate::stores::AgentStoreHandle;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM};
 use crate::ui::connect::{KmsPanelView, SideChannelPanelView};
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{badge_pill, icon_btn, pill_btn, theme, tr};
+use crate::ui::primitives::{badge_pill, icon_btn, pill_btn, theme, tr, tr_vars};
 
 /// Automation 主分页索引。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,7 +139,11 @@ impl Render for AutomationPageView {
                             )
                             .when(lanes_running > 0, |this| {
                                 this.child(badge_pill(
-                                    format!("{lanes_running} lanes"),
+                                    tr_vars(
+                                        "automation.lanesBadge",
+                                        &[("count", lanes_running.to_string())],
+                                        cx,
+                                    ),
                                     t.accent_soft,
                                     t.accent,
                                     &t,

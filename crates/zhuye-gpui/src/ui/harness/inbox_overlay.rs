@@ -69,7 +69,7 @@ impl Render for InboxOverlay {
                             .text_size(px(t.fs_sm))
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(t.fg)
-                            .child("Notifications"),
+                            .child(tr("notifications.title", cx)),
                     )
                     .child(
                         pill_btn("inbox-close", tr("common.close", cx), false, &t)
@@ -103,31 +103,23 @@ impl Render for InboxOverlay {
                             )
                         },
                     )
-                    .children(
-                        state
-                            .pending_approvals
-                            .iter()
-                            .map(|ap| inbox_row("Approval", &ap.title, t.warn, &t)),
-                    )
+                    .children(state.pending_approvals.iter().map(|ap| {
+                        inbox_row(&tr("composer.controls.approval", cx), &ap.title, t.warn, &t)
+                    }))
                     .children(state.pending_questions.iter().map(|q| {
                         inbox_row(
-                            "Question",
+                            &tr("harness.inbox.kindAsk", cx),
                             q.questions.first().map_or("", |x| x.question.as_str()),
                             t.accent,
                             &t,
                         )
                     }))
                     .when_some(state.pending_plan.clone(), |this, pl| {
-                        this.child(inbox_row("Plan", &pl.content, t.accent, &t))
+                        this.child(inbox_row(&tr("plan.title", cx), &pl.content, t.accent, &t))
                     })
-                    .children(
-                        state
-                            .toasts
-                            .iter()
-                            .rev()
-                            .take(8)
-                            .map(|toast| inbox_row("Toast", &toast.message, t.fg_3, &t)),
-                    ),
+                    .children(state.toasts.iter().rev().take(8).map(|toast| {
+                        inbox_row(&tr("inbox.toast", cx), &toast.message, t.fg_3, &t)
+                    })),
             )
             .into_any_element()
     }

@@ -9,6 +9,7 @@ use gpui_kit::{
 use zhuye_desktop_host::services;
 
 use crate::app::HostRuntime;
+use crate::i18n::I18nState;
 use crate::stores::{ShellUiHandle, ShellUiStore};
 use crate::theme::tokens::{RADIUS_XS, ZhuyeTheme};
 use crate::ui::nav::ShellActions;
@@ -40,7 +41,15 @@ impl BottomTerminalDock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let preview_input = cx.new(|cx| InputState::new(window, cx).placeholder("path/to/file.rs"));
+        let preview_ph = tr("bottom.previewPlaceholder", cx);
+        let preview_input = cx.new(|cx| InputState::new(window, cx).placeholder(preview_ph));
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph = tr("bottom.previewPlaceholder", cx);
+            this.preview_input
+                .update(cx, |st, cx| st.set_placeholder(ph, window, cx));
+            cx.notify();
+        })
+        .detach();
         cx.subscribe_in(
             &preview_input,
             window,
@@ -86,7 +95,7 @@ impl BottomTerminalDock {
         match services::files::read_file(&host.agent, &trimmed) {
             Ok(res) => {
                 let text = if res.binary {
-                    "[binary file]".to_string()
+                    tr("files.binary", cx)
                 } else {
                     res.content
                 };

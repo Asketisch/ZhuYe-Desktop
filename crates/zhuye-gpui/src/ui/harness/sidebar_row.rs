@@ -14,7 +14,7 @@ use crate::stores::PreferencesStore;
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::harness::sidebar::SidebarView;
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{badge_pill, tr};
+use crate::ui::primitives::{badge_pill, tr, tr_vars};
 
 /// 父行下默认最多展开的子代理会话条数（超出折叠）。
 pub const SUB_SESSION_FOLD_LIMIT: usize = 3;
@@ -43,7 +43,7 @@ impl SidebarView {
         let is_running = running_ids.contains(&sid);
         let pending = pending_flags.get(&sid).copied();
         let title = session_display_title(sess, cx);
-        let rel_time = format_relative_time(sess.started_at);
+        let rel_time = format_relative_time(sess.started_at, cx);
         let sub_kids = children_map.get(&sid).cloned().unwrap_or_default();
         let sub_collapsed = self.collapsed_sub_parents.contains(&sid);
         let sub_expanded = self.expanded_sub_parents.contains(&sid);
@@ -211,7 +211,14 @@ impl SidebarView {
                         .gap(px(4.0))
                         .child(menu_chip(
                             "pin",
-                            if is_pinned { "Unpin" } else { "Pin" },
+                            tr(
+                                if is_pinned {
+                                    "harness.sb.unpin"
+                                } else {
+                                    "harness.sb.pin"
+                                },
+                                cx,
+                            ),
                             t,
                             cx.listener(move |this, _, _, cx| {
                                 if let Some(prefs) = cx.try_global::<PreferencesStore>() {
@@ -223,7 +230,7 @@ impl SidebarView {
                         ))
                         .child(menu_chip(
                             "rename",
-                            "Rename",
+                            tr("common.rename", cx),
                             t,
                             cx.listener(move |this, _, window, cx| {
                                 this.begin_rename(s_ren.clone(), title_ren.clone(), window, cx);
@@ -231,7 +238,7 @@ impl SidebarView {
                         ))
                         .child(menu_chip(
                             "fork",
-                            "Fork",
+                            tr("threads.fork", cx),
                             t,
                             cx.listener(move |this, _, _, cx| {
                                 this.fork_session(s_fork.clone(), cx)
@@ -239,7 +246,7 @@ impl SidebarView {
                         ))
                         .child(menu_chip(
                             "export",
-                            "Export",
+                            tr("common.export", cx),
                             t,
                             cx.listener(move |this, _, _, cx| {
                                 this.export_markdown(s_exp.clone(), cx);
@@ -247,7 +254,7 @@ impl SidebarView {
                         ))
                         .child(menu_chip(
                             "archive",
-                            "Archive",
+                            tr("threads.archive", cx),
                             t,
                             cx.listener(move |this, _, _, cx| {
                                 this.archive_session(s_arc.clone(), cx)
@@ -255,7 +262,7 @@ impl SidebarView {
                         ))
                         .child(menu_chip(
                             "delete",
-                            "Delete",
+                            tr("common.delete", cx),
                             t,
                             cx.listener(move |this, _, _, cx| {
                                 this.delete_session(s_del.clone(), cx)
@@ -322,9 +329,13 @@ impl SidebarView {
                                     .child(if sub_expanded {
                                         tr("harness.sb.subCollapse", cx)
                                     } else {
-                                        format!(
-                                            "+{} subagents",
-                                            total_kids - SUB_SESSION_FOLD_LIMIT
+                                        tr_vars(
+                                            "sidebar.subagentsMore",
+                                            &[(
+                                                "count",
+                                                (total_kids - SUB_SESSION_FOLD_LIMIT).to_string(),
+                                            )],
+                                            cx,
                                         )
                                     }),
                             )
@@ -341,10 +352,10 @@ pub(crate) fn session_display_title(sess: &SessionInfo, cx: &App) -> String {
         .unwrap_or_else(|| tr("harness.sb.untitled", cx))
 }
 
-fn format_relative_time(started_at: chrono::DateTime<chrono::Utc>) -> String {
+fn format_relative_time(started_at: chrono::DateTime<chrono::Utc>, cx: &App) -> String {
     let secs = (chrono::Utc::now() - started_at).num_seconds().max(0);
     if secs < 60 {
-        "now".to_string()
+        tr("harness.sb.timeNow", cx)
     } else if secs < 3600 {
         format!("{}m", secs / 60)
     } else if secs < 86_400 {
@@ -356,7 +367,7 @@ fn format_relative_time(started_at: chrono::DateTime<chrono::Utc>) -> String {
 
 fn menu_chip<F>(
     label_id: &'static str,
-    text: &'static str,
+    text: impl Into<gpui_kit::SharedString>,
     t: &ZhuyeTheme,
     on_click: F,
 ) -> gpui_kit::Stateful<gpui_kit::Div>
@@ -375,5 +386,5 @@ where
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .on_click(on_click)
-        .child(text)
+        .child(text.into())
 }

@@ -221,16 +221,19 @@ impl InspectorView {
                         div()
                             .text_size(px(t.fs_sm))
                             .text_color(t.warn)
-                            .child(format!(
-                                "Approvals: {} · Questions: {} · Input: {}",
-                                state.pending_approvals.len(),
-                                state.pending_questions.len(),
-                                state.pending_ask_user.len()
+                            .child(tr_vars(
+                                "inspector.pendingSummary",
+                                &[
+                                    ("approvals", state.pending_approvals.len().to_string()),
+                                    ("questions", state.pending_questions.len().to_string()),
+                                    ("inputs", state.pending_ask_user.len().to_string()),
+                                ],
+                                cx,
                             )),
                     ),
                 )
             })
-            .child(inspector_card("MCP / LSP", t).child(
+            .child(inspector_card(tr("inspector.mcpLsp", cx), t).child(
                 if state.mcp_servers.is_empty() && state.lsp_servers.is_empty() {
                     div()
                         .text_size(px(t.fs_sm))

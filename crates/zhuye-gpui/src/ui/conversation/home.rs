@@ -89,21 +89,12 @@ impl Render for HomeHeroView {
         let fill_2 = t.fill_2;
 
         let starters: [(&'static str, &'static str); 4] = [
-            (
-                "home.starter.explain.label",
-                "Explain the project architecture and key entry points.",
-            ),
-            (
-                "home.starter.tests.label",
-                "Run the test suite and investigate any failing test.",
-            ),
-            (
-                "home.starter.review.label",
-                "Review uncommitted git diff for correctness and style.",
-            ),
+            ("home.starter.explain.label", "home.starter.explain.prompt"),
+            ("home.starter.tests.label", "home.starter.tests.prompt"),
+            ("home.starter.review.label", "home.starter.review.prompt"),
             (
                 "home.starter.refactor.label",
-                "Identify overly large modules and propose clean splits.",
+                "home.starter.refactor.prompt",
             ),
         ];
 
@@ -158,9 +149,9 @@ impl Render for HomeHeroView {
                         starters
                             .into_iter()
                             .enumerate()
-                            .map(|(idx, (key, prompt))| {
+                            .map(|(idx, (key, prompt_key))| {
                                 let label = tr(key, cx);
-                                let p_text = prompt.to_string();
+                                let p_text = tr(prompt_key, cx);
                                 div()
                                     .id(gpui_kit::SharedString::from(format!("hero-starter-{idx}")))
                                     .px(px(10.0))

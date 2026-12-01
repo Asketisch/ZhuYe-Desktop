@@ -23,6 +23,7 @@ use super::{
     decode_encoded_image_to_render_image, decode_image_data_url, rasterize_svg_to_render_image,
 };
 use crate::theme::{RADIUS_MD, RADIUS_SM, ThemeState};
+use crate::ui::primitives::tr;
 use blocks::{
     MarkdownImageRef, MarkdownSegment, extract_images, parse_markdown_segments, safe_url,
 };
@@ -217,7 +218,7 @@ impl MessageMarkdownView {
             ImageSource::from(raw.to_string())
         })
         .link(|link, _| safe_url(link.url.as_ref()).map(|_| link.clone()))
-        .code_block_actions(move |block, _window, _cx| {
+        .code_block_actions(move |block, _window, cx| {
             let lang = block
                 .lang()
                 .as_ref()
@@ -226,7 +227,14 @@ impl MessageMarkdownView {
             let code = block.code().to_string();
             let copy_key = format!("{lang}:{:x}", blocks::stable_hash("code", &code));
             let is_copied = copied_snapshot.contains(&copy_key);
-            let label = if is_copied { "Copied" } else { "Copy" };
+            let label = tr(
+                if is_copied {
+                    "common.copied"
+                } else {
+                    "common.copy"
+                },
+                cx,
+            );
             let entity_ref = entity.clone();
 
             div()
@@ -277,7 +285,14 @@ impl MessageMarkdownView {
             self.ensure_diagram(hash, theme.is_dark, || render_mermaid_svg(source, &theme))
         };
 
-        let toggle_label = if show_source { "Diagram" } else { "Code" };
+        let toggle_label = tr(
+            if show_source {
+                "markdown.diagram"
+            } else {
+                "markdown.code"
+            },
+            cx,
+        );
         let body: gpui_kit::AnyElement = match rendered {
             Ok(diag) if !show_source => img(diag.image)
                 .max_w_full()

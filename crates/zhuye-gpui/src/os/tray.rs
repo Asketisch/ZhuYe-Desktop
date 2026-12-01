@@ -2,16 +2,74 @@
 
 use crate::i18n::Locale;
 
+/// 托盘源图紧贴裁剪后的默认 Retina 像素高度（约 3× 21pt 菜单栏高度）。
+#[cfg(any(target_os = "macos", test))]
+const TRAY_ICON_PIXEL_HEIGHT: u32 = 64;
+
+/// macOS 顶栏状态图标目标展示高度（pt），充分利用 22–24pt 菜单栏空间。
+#[cfg(target_os = "macos")]
+const TRAY_MACOS_POINT_HEIGHT: f64 = 21.0;
+
+/// 从 `clear-logo.png` 裁剪外围透明/半透明杂边（alpha > 16），按原始宽高比缩放到目标像素高度。
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn load_cropped_clear_logo_rgba(
+    bytes: &[u8],
+    target_height: u32,
+) -> anyhow::Result<(Vec<u8>, u32, u32)> {
+    let img = image::load_from_memory(bytes)?.into_rgba8();
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        anyhow::bail!("empty tray logo image");
+    }
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (w, h, 0u32, 0u32);
+    for (x, y, px) in img.enumerate_pixels() {
+        if px[3] > 16 {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+    }
+    let cropped = if max_x >= min_x && max_y >= min_y {
+        image::imageops::crop_imm(&img, min_x, min_y, max_x - min_x + 1, max_y - min_y + 1)
+            .to_image()
+    } else {
+        img
+    };
+    let (cw, ch) = cropped.dimensions();
+    let th = target_height.max(1);
+    let tw = ((cw as f64 / ch.max(1) as f64) * th as f64)
+        .round()
+        .max(1.0) as u32;
+    let resized = image::imageops::resize(&cropped, tw, th, image::imageops::FilterType::Lanczos3);
+    Ok((resized.into_raw(), tw, th))
+}
+
 #[cfg(target_os = "macos")]
 mod imp {
     use std::cell::RefCell;
 
     use global_hotkey::hotkey::{Code, HotKey, Modifiers};
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+    use objc2::runtime::AnyObject;
+    use objc2::{Encode, Encoding, msg_send};
     use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
     use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
+    use super::{TRAY_ICON_PIXEL_HEIGHT, TRAY_MACOS_POINT_HEIGHT, load_cropped_clear_logo_rgba};
     use crate::i18n::Locale;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct ObjCCgSize {
+        width: f64,
+        height: f64,
+    }
+
+    // 与 AppKit 64 位 NSSize/CGSize 的 ObjC 类型编码 `{CGSize=dd}` 对齐。
+    unsafe impl Encode for ObjCCgSize {
+        const ENCODING: Encoding = Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
+    }
 
     pub const TRAY_SHOW: &str = "tray_show";
     pub const TRAY_HIDE: &str = "tray_hide";
@@ -79,11 +137,38 @@ mod imp {
         Ok(menu)
     }
 
-    fn load_tray_icon() -> anyhow::Result<Icon> {
-        let bytes = include_bytes!("../../../../assets/icons/icon32.png");
-        let img = image::load_from_memory(bytes)?.into_rgba8();
-        let (w, h) = img.dimensions();
-        Ok(Icon::from_rgba(img.into_raw(), w, h)?)
+    fn load_tray_icon() -> anyhow::Result<(Icon, f64, f64)> {
+        let bytes = include_bytes!("../../../../zhuye-agent/res/clear-logo.png");
+        let (rgba, w, h) = load_cropped_clear_logo_rgba(bytes, TRAY_ICON_PIXEL_HEIGHT)?;
+        let pt_h = TRAY_MACOS_POINT_HEIGHT;
+        let pt_w = (w as f64 / h.max(1) as f64) * pt_h;
+        Ok((Icon::from_rgba(rgba, w, h)?, pt_w, pt_h))
+    }
+
+    fn apply_macos_status_icon_size(tray: &TrayIcon, pt_w: f64, pt_h: f64) {
+        let Some(item) = tray.ns_status_item() else {
+            return;
+        };
+        let item_ptr = std::ptr::from_ref(&**item).cast::<AnyObject>();
+        // 安全说明：`ns_status_item()` 返回有效的主线程 NSStatusItem，经标准 ObjC 选择器缩放图像展示尺寸。
+        unsafe {
+            let button: *const AnyObject = msg_send![item_ptr, button];
+            if button.is_null() {
+                return;
+            }
+            let image: *const AnyObject = msg_send![button, image];
+            if image.is_null() {
+                return;
+            }
+            let target_size = ObjCCgSize {
+                width: pt_w,
+                height: pt_h,
+            };
+            let (): () = msg_send![image, setSize: target_size];
+            let (): () = msg_send![button, setImage: image];
+        }
+        // `tray-icon` 内部仅在 set_tooltip / set_icon 等入口触发 TrayTarget 尺寸同步。
+        let _ = tray.set_tooltip(Some("烛夜 ZhuYe"));
     }
 
     pub fn install(locale: Locale) {
@@ -94,7 +179,7 @@ mod imp {
             let Ok(menu) = build_tray_menu(locale) else {
                 return;
             };
-            let Ok(icon) = load_tray_icon() else {
+            let Ok((icon, pt_w, pt_h)) = load_tray_icon() else {
                 return;
             };
             let Ok(tray) = TrayIconBuilder::new()
@@ -106,6 +191,7 @@ mod imp {
             else {
                 return;
             };
+            apply_macos_status_icon_size(&tray, pt_w, pt_h);
             let toggle_hotkey = GlobalHotKeyManager::new().ok().and_then(|mgr| {
                 let hk = HotKey::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::Space);
                 mgr.register(hk).ok().map(|()| (mgr, hk))
@@ -210,5 +296,35 @@ pub fn poll_tray_and_hotkeys(cx: &mut gpui_kit::App) {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = cx;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::load_cropped_clear_logo_rgba;
+
+    #[test]
+    fn clear_logo_crop_trims_transparent_halo_and_preserves_alpha() {
+        let bytes = include_bytes!("../../../../zhuye-agent/res/clear-logo.png");
+        let (rgba, w, h) =
+            load_cropped_clear_logo_rgba(bytes, 64).expect("load cropped clear-logo");
+        assert_eq!(h, 64);
+        assert!(w > 40 && w < 64, "应紧贴裁切原始纵向徽记比例: w={w}");
+        assert_eq!(rgba.len(), (w * h * 4) as usize);
+
+        let transparent_pixels = rgba.chunks_exact(4).filter(|p| p[3] == 0).count();
+        assert!(
+            transparent_pixels * 10 > (w * h) as usize * 3,
+            "应保留透明背景以在明暗菜单栏正常显示: {transparent_pixels}/{}",
+            w * h
+        );
+
+        let top_has_ink = (0..w as usize).any(|x| rgba[x * 4 + 3] > 16);
+        let bottom_row = ((h - 1) * w) as usize;
+        let bottom_has_ink = (0..w as usize).any(|x| rgba[(bottom_row + x) * 4 + 3] > 16);
+        assert!(
+            top_has_ink && bottom_has_ink,
+            "紧贴裁切后上下边缘均应贴近有效图案"
+        );
     }
 }

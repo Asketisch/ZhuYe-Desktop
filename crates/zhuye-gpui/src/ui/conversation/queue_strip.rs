@@ -61,7 +61,7 @@ pub(crate) fn render_queued_strip(
                 .child(
                     pill_btn(
                         gpui_kit::SharedString::from(format!("q-steer-{qid_steer}")),
-                        "Steer",
+                        tr("composer.mode.steer", cx),
                         false,
                         t,
                     )

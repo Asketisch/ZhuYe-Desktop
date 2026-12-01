@@ -12,7 +12,7 @@ use zhuye_protocol::event_msg::{SubagentRunStateMirror, SubagentStatusSnapshot};
 use super::agents_tab::AgentsTabState;
 use crate::app::HostRuntime;
 use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
-use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, tr};
+use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, tr, tr_vars};
 
 impl AgentsTabState {
     fn save_spec(&mut self, cx: &mut Context<Self>) {
@@ -26,7 +26,8 @@ impl AgentsTabState {
         match res {
             Ok(()) => {
                 self.spec_editing = false;
-                ToastDispatch::info(cx, "Subagent 规格已保存到工作区");
+                let msg = tr("agents.subSaved", cx);
+                ToastDispatch::info(cx, msg);
                 self.refresh(cx);
             }
             Err(e) => ToastDispatch::error(cx, e.msg),
@@ -134,7 +135,11 @@ impl AgentsTabState {
                                 div()
                                     .text_size(px(t.fs_xs))
                                     .text_color(t.fg_3)
-                                    .child(format!("tools: {}", spec.allowed_tools.join(", "))),
+                                    .child(tr_vars(
+                                        "agents.toolsLabel",
+                                        &[("tools", spec.allowed_tools.join(", "))],
+                                        cx,
+                                    )),
                             ),
                     )
                     .when(is_proj, |row| {
@@ -208,14 +213,25 @@ impl AgentsTabState {
                                 div()
                                     .text_size(px(t.fs_xs))
                                     .text_color(t.fg_3)
-                                    .child(format!(
-                                        "{} tok · iter {}",
-                                        lane.total_tokens, lane.iteration
+                                    .child(tr_vars(
+                                        "agents.lanesIter",
+                                        &[
+                                            ("tokens", lane.total_tokens.to_string()),
+                                            ("iter", lane.iteration.to_string()),
+                                        ],
+                                        cx,
                                     )),
                             ),
                     )
                     .child(badge_pill(
-                        if is_running { "running" } else { "done" },
+                        tr(
+                            if is_running {
+                                "common.running"
+                            } else {
+                                "common.done"
+                            },
+                            cx,
+                        ),
                         if is_running { t.accent_soft } else { t.fill },
                         if is_running { t.accent } else { t.fg_3 },
                         t,

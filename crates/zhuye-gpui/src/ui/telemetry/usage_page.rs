@@ -233,7 +233,7 @@ impl Render for UsagePageView {
                                     .text_size(px(t.fs_sm))
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .text_color(t.fg)
-                                    .child("近 91 天会话活动热力图"),
+                                    .child(tr("usage.heatmap91", cx)),
                             )
                             .child(div().flex().flex_wrap().gap(px(3.0)).children(
                                 self.daily.iter().map(|b| {
@@ -264,7 +264,7 @@ impl Render for UsagePageView {
                                         .text_size(px(t.fs_sm))
                                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                         .text_color(t.fg)
-                                        .child("累计模型 Token 用量"),
+                                        .child(tr("usage.cumulativeModels", cx)),
                                 )
                                 .children(self.models.iter().take(12).map(|m| {
                                     let ratio = ((m.total_tokens as f32 / max_model_tok as f32)
@@ -323,7 +323,7 @@ impl Render for UsagePageView {
                                         .text_size(px(t.fs_sm))
                                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                         .text_color(t.fg)
-                                        .child("当前会话实时用量 (Live)"),
+                                        .child(tr("usage.liveSession", cx)),
                                 )
                                 .children(live_by_model.into_iter().map(|(model, b)| {
                                     div()
@@ -356,7 +356,7 @@ impl Render for UsagePageView {
                                         .text_size(px(t.fs_sm))
                                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                         .text_color(t.fg)
-                                        .child("模型参考费率卡 (USD / 1M tokens)"),
+                                        .child(tr("usage.rateCards", cx)),
                                 )
                                 .children(self.rate_cards.iter().map(|rc| {
                                     let price_str = if rc.priced {

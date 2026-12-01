@@ -12,7 +12,7 @@ use zhuye_desktop_host::services::agents::{ActiveAgentInfo, AgentDefinition};
 use super::agents_tab::AgentsTabState;
 use crate::app::HostRuntime;
 use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
-use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, tr};
+use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, tr, tr_vars};
 
 impl AgentsTabState {
     fn begin_edit_def(
@@ -60,20 +60,19 @@ impl AgentsTabState {
         let create_only = self.editing_is_new;
         self.busy = true;
         cx.spawn(async move |weak, cx| {
-            let res = tokio::task::spawn_blocking(move || {
-                services::agents::save_agent_def(def, create_only)
-            })
-            .await;
+            let res = cx
+                .background_executor()
+                .spawn(async move { services::agents::save_agent_def(def, create_only) })
+                .await;
             let _ = weak.update(cx, |this, cx| {
                 this.busy = false;
                 match res {
-                    Ok(Ok(_)) => {
+                    Ok(_) => {
                         this.editing_open = false;
                         ToastDispatch::info(cx, "Agent 定义已保存");
                         this.refresh(cx);
                     }
-                    Ok(Err(e)) => ToastDispatch::error(cx, e.msg),
-                    Err(e) => ToastDispatch::error(cx, e.to_string()),
+                    Err(e) => ToastDispatch::error(cx, e.msg),
                 }
                 cx.notify();
             });
@@ -240,7 +239,11 @@ impl AgentsTabState {
                     .child(
                         pill_btn(
                             "agent-toggle-spawn",
-                            format!("Spawnable: {}", self.spawnable),
+                            tr_vars(
+                                "agents.spawnableVal",
+                                &[("val", self.spawnable.to_string())],
+                                cx,
+                            ),
                             self.spawnable,
                             t,
                         )
@@ -252,7 +255,11 @@ impl AgentsTabState {
                     .child(
                         pill_btn(
                             "agent-toggle-ro",
-                            format!("Readonly: {}", self.readonly),
+                            tr_vars(
+                                "agents.readonlyVal",
+                                &[("val", self.readonly.to_string())],
+                                cx,
+                            ),
                             self.readonly,
                             t,
                         )
@@ -319,7 +326,12 @@ impl AgentsTabState {
                                 row.child(badge_pill(m, t.fill, t.fg_3, t))
                             })
                             .when(def.readonly, |row| {
-                                row.child(badge_pill("readonly", t.warn_bg, t.warn, t))
+                                row.child(badge_pill(
+                                    tr("agents.readonly", cx),
+                                    t.warn_bg,
+                                    t.warn,
+                                    t,
+                                ))
                             }),
                     )
                     .child(
@@ -338,7 +350,7 @@ impl AgentsTabState {
                         row.child(
                             pill_btn(
                                 gpui_kit::SharedString::from(format!("act-{}", def.name)),
-                                "设为活跃",
+                                tr("agents.setActiveShort", cx),
                                 true,
                                 t,
                             )
