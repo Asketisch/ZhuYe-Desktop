@@ -42,6 +42,12 @@ use crate::ui::knowledge::{
 };
 use crate::ui::nav::{NavController, NavRoute, ShellActions};
 use crate::ui::orchestration::{AutomationPageView, GoalsPageView};
+use gpui_kit::{MouseButton, MouseMoveEvent};
+
+use crate::stores::PreferencesStore;
+use crate::ui::harness::plan_dock::{
+    PlanSurfaceSnapshot, PlanSurfacingTracker, sync_plan_surfacing,
+};
 use crate::ui::primitives::{badge_pill, pill_btn, theme, toast_overlay, tr};
 use crate::ui::settings::SettingsView;
 use crate::ui::telemetry::{TracePageView, UsagePageView};
@@ -55,7 +61,7 @@ pub struct HarnessAppShell {
     pub(crate) sidebar: Entity<SidebarView>,
     pub chat: Entity<ChatView>,
     dock: Entity<DockPanelView>,
-    bottom_dock: Entity<BottomTerminalDock>,
+    pub(crate) bottom_dock: Entity<BottomTerminalDock>,
     status_bar: Entity<StatusBarView>,
     palette: Entity<CommandPaletteView>,
     inbox: Entity<InboxOverlay>,
@@ -75,6 +81,7 @@ pub struct HarnessAppShell {
     usage_page: Option<Entity<UsagePageView>>,
     sandbox_page: Option<Entity<SandboxPageView>>,
     pub(crate) settings_view: Option<Entity<SettingsView>>,
+    plan_surfacing: PlanSurfacingTracker,
     last_width: f32,
 }
 
@@ -85,12 +92,12 @@ impl HarnessAppShell {
         let browser_panel = cx.new(|cx| BrowserPanelView::new(browser, window, cx));
         let lightbox = cx.new(ImageLightbox::new);
 
-        let titlebar = cx.new(|_| TitleBarView::new());
+        let titlebar = cx.new(TitleBarView::new);
         let sidebar = cx.new(|cx| SidebarView::new(window, cx));
         let chat = cx.new(|cx| ChatView::new(lightbox.clone(), window, cx));
-        let dock = cx.new(|cx| DockPanelView::new(browser_panel.clone(), lightbox, cx));
-        let bottom_dock = cx.new(|cx| BottomTerminalDock::new(browser_panel, window, cx));
-        let status_bar = cx.new(|_| StatusBarView::new());
+        let dock = cx.new(|cx| DockPanelView::new(browser_panel, lightbox, cx));
+        let bottom_dock = cx.new(BottomTerminalDock::new);
+        let status_bar = cx.new(StatusBarView::new);
         let palette = cx.new(|cx| CommandPaletteView::new(window, cx));
         let inbox = cx.new(|_| InboxOverlay::new());
 
@@ -101,7 +108,12 @@ impl HarnessAppShell {
             cx.observe(&shell, |_, _, cx| cx.notify()).detach();
         }
         if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
-            cx.observe(&agent_store, |_, _, cx| cx.notify()).detach();
+            cx.observe(&agent_store, |this, store, cx| {
+                let snap = PlanSurfaceSnapshot::from_state(&store.read(cx).state);
+                sync_plan_surfacing(&mut this.plan_surfacing, snap, cx);
+                cx.notify();
+            })
+            .detach();
         }
 
         // 将原生菜单栏导航与视图切换命令同步到 UI 导航根。
@@ -151,6 +163,7 @@ impl HarnessAppShell {
             usage_page: None,
             sandbox_page: None,
             settings_view: None,
+            plan_surfacing: PlanSurfacingTracker::default(),
             last_width: 0.0,
         }
     }
@@ -400,6 +413,31 @@ impl Render for HarnessAppShell {
             .flex_col()
             .bg(t.bg)
             .text_color(t.fg)
+            .on_mouse_move(|ev: &MouseMoveEvent, window, cx| {
+                if let Some(sh) = cx.try_global::<ShellUiHandle>().cloned()
+                    && sh.0.read(cx).dock_resizing.is_some()
+                {
+                    if ev.pressed_button == Some(MouseButton::Left) {
+                        let win_w = f32::from(window.bounds().size.width);
+                        let max_w = (win_w - 420.0)
+                            .max(crate::stores::shell_ui::DOCK_WIDTH_MIN as f32)
+                            as u32;
+                        sh.0.update(cx, |s, cx| {
+                            s.update_dock_resize(ev.position.x.as_f32(), max_w, cx);
+                        });
+                    } else if let Some(prefs) = cx.try_global::<PreferencesStore>().cloned() {
+                        sh.0.update(cx, |s, cx| s.end_dock_resize(&prefs, cx));
+                    }
+                }
+            })
+            .on_mouse_up(MouseButton::Left, |_, _, cx| {
+                if let Some(sh) = cx.try_global::<ShellUiHandle>().cloned()
+                    && sh.0.read(cx).dock_resizing.is_some()
+                    && let Some(prefs) = cx.try_global::<PreferencesStore>().cloned()
+                {
+                    sh.0.update(cx, |s, cx| s.end_dock_resize(&prefs, cx));
+                }
+            })
             .on_key_down(|ev: &KeyDownEvent, _, cx| {
                 let cmd = ev.keystroke.modifiers.platform || ev.keystroke.modifiers.control;
                 let key = ev.keystroke.key.as_str();

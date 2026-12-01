@@ -96,7 +96,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
         },
         PaletteItem {
             id: "nav.memory",
-            label_key: "nav.memory",
+            label_key: "palette.item.goMemory",
             keywords: &["memory", "notes"],
             icon: IconName::BookOpen,
             category: "palette.cat.nav",
@@ -117,14 +117,6 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             icon: IconName::Settings2,
             category: "palette.cat.nav",
             action: PaletteAction::Navigate(NavRoute::Permissions),
-        },
-        PaletteItem {
-            id: "nav.remote",
-            label_key: "nav.remote",
-            keywords: &["ssh", "remote"],
-            icon: IconName::Globe,
-            category: "palette.cat.nav",
-            action: PaletteAction::Navigate(NavRoute::Remote),
         },
         PaletteItem {
             id: "nav.usage",
@@ -160,7 +152,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
         },
         PaletteItem {
             id: "shell.rail",
-            label_key: "head.sidebar",
+            label_key: "shell.toggleSidebar",
             keywords: &["sidebar", "rail"],
             icon: IconName::PanelLeft,
             category: "palette.cat.shell",
@@ -168,7 +160,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
         },
         PaletteItem {
             id: "shell.dock",
-            label_key: "head.inspector",
+            label_key: "shell.toggleInspector",
             keywords: &["dock", "right"],
             icon: IconName::PanelRight,
             category: "palette.cat.shell",
@@ -200,7 +192,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
         },
         PaletteItem {
             id: "theme.dark",
-            label_key: "palette.item.themeDark",
+            label_key: "palette.item.setThemeDark",
             keywords: &["dark", "theme"],
             icon: IconName::Moon,
             category: "palette.cat.theme",
@@ -208,7 +200,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
         },
         PaletteItem {
             id: "theme.light",
-            label_key: "palette.item.themeLight",
+            label_key: "palette.item.setThemeLight",
             keywords: &["light", "theme"],
             icon: IconName::Sun,
             category: "palette.cat.theme",
@@ -216,7 +208,7 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
         },
         PaletteItem {
             id: "theme.sys",
-            label_key: "palette.item.themeSystem",
+            label_key: "palette.item.setThemeSystem",
             keywords: &["system", "theme"],
             icon: IconName::Frame,
             category: "palette.cat.theme",

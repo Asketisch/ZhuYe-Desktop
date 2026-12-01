@@ -5,19 +5,21 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, Render, ScrollEvent, ScrollHandle, StatefulInteractiveElement as _, Styled,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 
+use crate::i18n::I18nState;
 use crate::stores::AgentStoreHandle;
 use crate::stores::types::{Turn, TurnRunStatus};
 use crate::theme::tokens::{RADIUS_LG, RADIUS_MD, RADIUS_XS, ZhuyeTheme};
 use crate::ui::conversation::activity::{GroupedTurnBlock, derive_turn_changes, group_turn_items};
 use crate::ui::conversation::message_rows::{
     ThinkingRenderOpts, TurnChangesCardCtx, render_activity_group, render_thinking_block,
-    render_turn_changes_card, render_user_attachments,
+    render_turn_actions, render_turn_changes_card, render_user_attachments,
 };
 use crate::ui::conversation::queue_strip::render_queued_strip;
+use crate::ui::conversation::scroll_follow::MessageScrollFollower;
 use crate::ui::primitives::{badge_pill, mini_action_chip, theme, tr, tr_vars};
 use crate::widgets::code_diff::DiffViewerView;
 use crate::widgets::markdown::{ImageLightbox, MessageMarkdownView};
@@ -40,6 +42,7 @@ pub struct TurnActionHandlers {
 /// 主聊天消息流实体（保活 Markdown 实体与折叠/Diff 展开状态）。
 pub struct MessageListView {
     scroll_handle: ScrollHandle,
+    scroll_follower: MessageScrollFollower,
     expanded_keys: HashSet<String>,
     md_cache: HashMap<String, Entity<MessageMarkdownView>>,
     active_diff: Option<(String, Entity<DiffViewerView>)>,
@@ -49,9 +52,18 @@ pub struct MessageListView {
 }
 
 impl MessageListView {
-    pub fn new(lightbox: Entity<ImageLightbox>, handlers: TurnActionHandlers) -> Self {
+    pub fn new(
+        lightbox: Entity<ImageLightbox>,
+        handlers: TurnActionHandlers,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe_global::<I18nState>(|_, cx| cx.notify()).detach();
+        if let Some(store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
+            cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        }
         Self {
             scroll_handle: ScrollHandle::new(),
+            scroll_follower: MessageScrollFollower::default(),
             expanded_keys: HashSet::new(),
             md_cache: HashMap::new(),
             active_diff: None,
@@ -64,7 +76,18 @@ impl MessageListView {
     /// 供只读子代理回放或Traj预览注入自定义回合快照。
     pub fn set_override_turns(&mut self, turns: Option<Vec<Turn>>, cx: &mut Context<Self>) {
         self.override_turns = turns;
+        self.scroll_follower.snap_to_bottom();
         cx.notify();
+    }
+
+    #[cfg(all(test, feature = "test-support"))]
+    pub fn scroll_handle(&self) -> &ScrollHandle {
+        &self.scroll_handle
+    }
+
+    #[cfg(all(test, feature = "test-support"))]
+    pub fn is_following_bottom(&self) -> bool {
+        self.scroll_follower.is_following()
     }
 
     fn toggle_key(&mut self, key: String, cx: &mut Context<Self>) {
@@ -369,14 +392,6 @@ impl MessageListView {
             },
         );
 
-        let tid_fork = turn.id.clone();
-        let tid_rew = turn.id.clone();
-        let tid_regen = turn.id.clone();
-        let fork_cb = self.handlers.on_fork.clone();
-        let rew_cb = self.handlers.on_rewind.clone();
-        let regen_cb = self.handlers.on_regenerate.clone();
-        let cont_cb = self.handlers.on_continue.clone();
-
         div()
             .flex()
             .flex_col()
@@ -384,47 +399,14 @@ impl MessageListView {
             .children(rendered_blocks)
             .when(!changes.is_empty(), |el| el.child(changes_card))
             .when(!read_only && !is_streaming, |el| {
-                el.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .pt(px(2.0))
-                        .when_some(fork_cb, |row, cb| {
-                            row.child(mini_action_chip(
-                                format!("fork-{tid_ch}"),
-                                tr("head.fork", cx),
-                                t,
-                                move |w, cx| cb(tid_fork.clone(), w, cx),
-                            ))
-                        })
-                        .when_some(rew_cb, |row, cb| {
-                            row.child(mini_action_chip(
-                                format!("rew-{tid_rew}"),
-                                tr("chat.message.rewind", cx),
-                                t,
-                                move |w, cx| cb(tid_rew.clone(), w, cx),
-                            ))
-                        })
-                        .when_some(regen_cb, |row, cb| {
-                            row.child(mini_action_chip(
-                                format!("regen-{tid_regen}"),
-                                tr("chat.message.regenerate", cx),
-                                t,
-                                move |w, cx| cb(tid_regen.clone(), w, cx),
-                            ))
-                        })
-                        .when(is_last && is_aborted, |row| {
-                            row.when_some(cont_cb, |r, cb| {
-                                r.child(mini_action_chip(
-                                    "turn-continue".to_string(),
-                                    tr("chat.message.continue", cx),
-                                    t,
-                                    move |w, cx| cb(w, cx),
-                                ))
-                            })
-                        }),
-                )
+                el.child(render_turn_actions(
+                    &tid_ch,
+                    is_last,
+                    is_aborted,
+                    &self.handlers,
+                    t,
+                    cx,
+                ))
             })
     }
 }
@@ -432,48 +414,83 @@ impl MessageListView {
 impl Render for MessageListView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let (store_turns, queued) = cx
+        let (active_sid, store_turns, queued) = cx
             .try_global::<AgentStoreHandle>()
             .map(|h| {
                 let st = &h.0.read(cx).state;
-                let active = st.loaded_session_id.as_deref();
+                let active = st.loaded_session_id.clone();
                 let q: Vec<_> = st
                     .queued_messages
                     .iter()
-                    .filter(|m| active.is_none_or(|sid| m.session_id.as_deref() == Some(sid)))
+                    .filter(|m| {
+                        active
+                            .as_deref()
+                            .is_none_or(|sid| m.session_id.as_deref() == Some(sid))
+                    })
                     .cloned()
                     .collect();
-                (st.turns.clone(), q)
+                (active, st.turns.clone(), q)
             })
             .unwrap_or_default();
 
-        let turns = self.override_turns.clone().unwrap_or(store_turns);
+        let (scroll_key, turns) = match &self.override_turns {
+            Some(over) => (Some(format!("override:{}", over.len())), over.clone()),
+            None => (active_sid, store_turns),
+        };
+        self.scroll_follower.sync_context(scroll_key, &turns);
+        if self.scroll_follower.sync_offsets(
+            self.scroll_handle.offset().y,
+            self.scroll_handle.max_offset().y,
+        ) {
+            self.scroll_handle.scroll_to_bottom();
+        }
+
         let total = turns.len();
         let mut turn_views = Vec::with_capacity(total);
         for (idx, turn) in turns.iter().enumerate() {
             turn_views.push(self.render_turn(turn, idx + 1 == total, &t, cx));
         }
 
-        div()
+        let scroll_list = div()
             .id("zhuye-message-list")
-            .track_scroll(&self.scroll_handle)
-            .flex_1()
-            .w_full()
-            .overflow_y_scrollbar()
-            .px(px(20.0))
-            .py(px(16.0))
+            .debug_selector(|| "zhuye-message-list".into())
+            .size_full()
             .flex()
             .flex_col()
             .items_center()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll_handle)
+            .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, _cx| {
+                let delta = ev.delta.pixel_delta(window.line_height());
+                this.scroll_follower.on_wheel(
+                    delta.x,
+                    delta.y,
+                    this.scroll_handle.offset().y,
+                    this.scroll_handle.max_offset().y,
+                );
+            }))
+            .px(px(20.0))
+            .py(px(16.0))
             .child(
                 div()
                     .w_full()
                     .max_w(px(800.0))
+                    .flex_shrink_0()
                     .flex()
                     .flex_col()
                     .gap(px(16.0))
                     .children(turn_views)
                     .child(render_queued_strip(queued, &t, cx)),
-            )
+            );
+
+        div()
+            .id("zhuye-message-list-wrap")
+            .relative()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .overflow_hidden()
+            .child(scroll_list)
+            .vertical_scrollbar(&self.scroll_handle)
     }
 }

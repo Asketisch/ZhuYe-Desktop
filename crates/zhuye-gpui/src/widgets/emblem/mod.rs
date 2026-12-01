@@ -76,6 +76,11 @@ impl ZhuyeEmblemView {
         }
     }
 
+    /// 返回当前徽记像素边长。
+    pub fn size_px(&self) -> f32 {
+        self.size.as_f32()
+    }
+
     fn start_ticker(&mut self, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
         self._ticker = Some(cx.spawn(async move |_, cx| {

@@ -1,4 +1,4 @@
-//! 对话英雄态主页视图（烛夜动态徽记 + 问候语 + 快捷提示词模板 + 最近会话速览）。
+//! 对话英雄态主页视图（烛夜动态徽记 + 问候语 + 最近会话速览）。
 
 use chrono::Timelike as _;
 use gpui_kit::component::{Icon, IconName};
@@ -11,32 +11,46 @@ use zhuye_desktop_host::services;
 use zhuye_protocol::SessionInfo;
 
 use crate::app::HostRuntime;
-use crate::theme::tokens::{RADIUS_LG, RADIUS_MD};
+use crate::theme::tokens::RADIUS_LG;
 use crate::ui::harness::sidebar_row::session_display_title;
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{badge_pill, theme, tr};
 use crate::widgets::emblem::ZhuyeEmblemView;
 
-type PrefillHandler = Box<dyn Fn(String, &mut Window, &mut App) + 'static>;
-
 /// 居中英雄态渲染视图（在 `turns.is_empty()` 时显示于输入框上方）。
 pub struct HomeHeroView {
-    emblem: Entity<ZhuyeEmblemView>,
+    pub(crate) emblem: Entity<ZhuyeEmblemView>,
     recent_sessions: Vec<SessionInfo>,
-    on_prefill: Option<PrefillHandler>,
+    last_workspace_rev: u64,
 }
 
 impl HomeHeroView {
-    pub fn new(
-        on_prefill: impl Fn(String, &mut Window, &mut App) + 'static,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let emblem = cx.new(|cx| ZhuyeEmblemView::new(px(92.0), false, cx));
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let emblem = cx.new(|cx| ZhuyeEmblemView::new(px(230.0), false, cx));
+        let nav = NavController::entity(cx);
+        let initial_rev = nav.read(cx).workspace_rev;
         let mut this = Self {
             emblem,
             recent_sessions: Vec::new(),
-            on_prefill: Some(Box::new(on_prefill)),
+            last_workspace_rev: initial_rev,
         };
+        cx.observe(&nav, |this, nav, cx| {
+            let rev = nav.read(cx).workspace_rev;
+            if rev != this.last_workspace_rev {
+                this.last_workspace_rev = rev;
+                this.refresh_recent(cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.observe_global::<crate::i18n::I18nState>(|_, cx| cx.notify())
+            .detach();
+        if let Some(agent_store) = cx
+            .try_global::<crate::stores::AgentStoreHandle>()
+            .map(|h| h.0.clone())
+        {
+            cx.observe(&agent_store, |_, _, cx| cx.notify()).detach();
+        }
         this.refresh_recent(cx);
         this
     }
@@ -85,18 +99,7 @@ impl Render for HomeHeroView {
             .find(|s| !s.is_empty())
             .unwrap_or(&ws)
             .to_string();
-        let fill = t.fill;
         let fill_2 = t.fill_2;
-
-        let starters: [(&'static str, &'static str); 4] = [
-            ("home.starter.explain.label", "home.starter.explain.prompt"),
-            ("home.starter.tests.label", "home.starter.tests.prompt"),
-            ("home.starter.review.label", "home.starter.review.prompt"),
-            (
-                "home.starter.refactor.label",
-                "home.starter.refactor.prompt",
-            ),
-        ];
 
         div()
             .w_full()
@@ -136,42 +139,6 @@ impl Render for HomeHeroView {
                                 .child(ws_short),
                         )
                     }),
-            )
-            // 快捷提示词芯片行
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .justify_center()
-                    .gap(px(8.0))
-                    .max_w(px(640.0))
-                    .children(
-                        starters
-                            .into_iter()
-                            .enumerate()
-                            .map(|(idx, (key, prompt_key))| {
-                                let label = tr(key, cx);
-                                let p_text = tr(prompt_key, cx);
-                                div()
-                                    .id(gpui_kit::SharedString::from(format!("hero-starter-{idx}")))
-                                    .px(px(10.0))
-                                    .py(px(5.0))
-                                    .rounded(px(RADIUS_MD))
-                                    .bg(t.surface)
-                                    .border_1()
-                                    .border_color(t.line)
-                                    .text_size(px(t.fs_sm))
-                                    .text_color(t.fg_2)
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(fill))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        if let Some(cb) = &this.on_prefill {
-                                            cb(p_text.clone(), window, cx);
-                                        }
-                                    }))
-                                    .child(label)
-                            }),
-                    ),
             )
             // 最近会话快速接续卡片
             .when(!self.recent_sessions.is_empty(), |this| {

@@ -5,6 +5,7 @@
 pub mod activity_tab;
 pub mod media_tab;
 pub mod trace_page;
+mod usage_charts;
 pub mod usage_page;
 
 pub use trace_page::TracePageView;

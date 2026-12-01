@@ -10,19 +10,21 @@ use gpui_kit::{
 };
 use zhuye_desktop_host::services::files::DirEntry;
 
+use super::composer_submit::set_textarea_value_at_end;
 use crate::app::HostRuntime;
 use crate::i18n::I18nState;
 use crate::stores::queue::select_is_turn_running;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
-use crate::theme::tokens::{RADIUS_LG, RADIUS_MD, RADIUS_XS};
+use crate::theme::tokens::RADIUS_LG;
 use crate::ui::input::pickers::{
     ComposerPickersState, render_bottom_picker_pills, render_composer_top_bar,
 };
+use crate::ui::input::plus_menu::{render_attachments_strip, render_plus_menu};
 use crate::ui::input::popovers::{
     BangRunEntry, render_bang_runs_panel, render_mention_popup, render_plan_approval_bar,
-    render_plus_menu, render_slash_popup,
+    render_slash_popup,
 };
-use crate::ui::primitives::{badge_pill, icon_btn, pill_btn, theme, tr};
+use crate::ui::primitives::{badge_pill, icon_btn_tip, pill_btn, theme, tr, with_tooltip};
 
 #[derive(Debug, Clone)]
 pub enum StagedAttachment {
@@ -61,6 +63,8 @@ pub struct ComposerView {
     pub(crate) history: Vec<String>,
     pub(crate) edit_rewind_turn: Option<String>,
     pub(crate) loaded_draft_key: String,
+    pub(crate) worktree_creating: bool,
+    pub(crate) pending_clear_after_send: bool,
 }
 
 impl ComposerView {
@@ -68,7 +72,7 @@ impl ComposerView {
         let placeholder = tr("composer.placeholder", cx);
         let textarea = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(1, 7)
+                .auto_grow(4, 10)
                 .placeholder(placeholder)
         });
         let pickers = cx.new(ComposerPickersState::new);
@@ -80,6 +84,12 @@ impl ComposerView {
             cx.notify();
         })
         .detach();
+        // 状态库与导航变化时刷新输入区状态徽标、底栏提示与队列计数
+        if let Some(store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
+            cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        }
+        let nav = crate::ui::nav::NavController::entity(cx);
+        cx.observe(&nav, |_, _, cx| cx.notify()).detach();
         // 语言切换时实时刷新输入框占位提示
         cx.observe_global_in::<I18nState>(window, |this, window, cx| {
             let ph = tr("composer.placeholder", cx);
@@ -128,6 +138,8 @@ impl ComposerView {
             history: Vec::new(),
             edit_rewind_turn: None,
             loaded_draft_key: String::new(),
+            worktree_creating: false,
+            pending_clear_after_send: false,
         };
         this.load_workspace_files(cx);
         this
@@ -137,6 +149,10 @@ impl ComposerView {
 impl Render for ComposerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.pull_bang_updates();
+        if self.pending_clear_after_send {
+            self.pending_clear_after_send = false;
+            self.clear_after_send(window, cx);
+        }
         self.sync_draft_on_session_change(window, cx);
 
         let t = theme(cx);
@@ -169,9 +185,9 @@ impl Render for ComposerView {
                 let _ = weak.update(cx, |this, cx| {
                     this.slash_query = None;
                     let fill = format!("/{name} ");
+                    this.persist_draft(&fill, cx);
                     this.textarea.update(cx, |st, cx| {
-                        st.set_value(fill, window, cx);
-                        st.focus(window, cx);
+                        set_textarea_value_at_end(st, fill, window, cx);
                     });
                     cx.notify();
                 });
@@ -195,9 +211,9 @@ impl Render for ComposerView {
                             None => format!("{cur}@{rel} "),
                         };
                         this.mention_query = None;
+                        this.persist_draft(&next, cx);
                         this.textarea.update(cx, |st, cx| {
-                            st.set_value(next, window, cx);
-                            st.focus(window, cx);
+                            set_textarea_value_at_end(st, next, window, cx);
                         });
                         cx.notify();
                     });
@@ -207,7 +223,14 @@ impl Render for ComposerView {
             div().into_any_element()
         };
 
-        let plus_btn = icon_btn("comp-plus", IconName::Plus, self.plus_open, &t).into_any_element();
+        let plus_btn = icon_btn_tip(
+            "comp-plus",
+            IconName::Plus,
+            self.plus_open,
+            tr("composer.plus.hint", cx),
+            &t,
+        )
+        .into_any_element();
         let t_plus = t.clone();
         let weak_open = cx.entity().downgrade();
         let weak_menu = cx.entity().downgrade();
@@ -229,25 +252,7 @@ impl Render for ComposerView {
                 let weak_act = weak_menu.clone();
                 render_plus_menu(&t_plus, cx, move |act, window, cx| {
                     let _ = weak_act.update(cx, |this, cx| {
-                        this.plus_open = false;
-                        match act {
-                            "file" => this.open_file_dialog(false, cx),
-                            "image" => this.open_file_dialog(true, cx),
-                            "mention" => {
-                                this.textarea.update(cx, |st, cx| {
-                                    st.insert("@", window, cx);
-                                    st.focus(window, cx);
-                                });
-                            }
-                            "slash" => {
-                                this.textarea.update(cx, |st, cx| {
-                                    st.insert("/", window, cx);
-                                    st.focus(window, cx);
-                                });
-                            }
-                            _ => {}
-                        }
-                        cx.notify();
+                        this.handle_plus_action(act, window, cx);
                     });
                 })
             });
@@ -255,6 +260,7 @@ impl Render for ComposerView {
         div()
             .id("zhuye-composer-wrap")
             .w_full()
+            .flex_shrink_0()
             .flex()
             .justify_center()
             .px(px(16.0))
@@ -277,58 +283,52 @@ impl Render for ComposerView {
                             .bg(t.surface)
                             .border_1()
                             .border_color(t.line)
+                            .overflow_hidden()
                             .flex()
                             .flex_col()
                             .child(top_bar)
                             .child(
                                 div()
-                                    .p(px(10.0))
-                                    .rounded(px(RADIUS_MD))
+                                    .id("comp-card-root")
+                                    .debug_selector(|| "comp-card-root".into())
                                     .bg(t.surface_2)
                                     .border_t_1()
                                     .border_color(t.line)
                                     .flex()
                                     .flex_col()
-                                    .gap(px(8.0))
-                                    .child(bang_panel)
-                                    .child(plan_bar)
+                                    .when(!self.bang_runs.is_empty(), |card| {
+                                        card.child(div().px(px(10.0)).pt(px(8.0)).child(bang_panel))
+                                    })
+                                    .when_some(
+                                        cx.try_global::<AgentStoreHandle>()
+                                            .and_then(|h| h.0.read(cx).state.pending_plan.as_ref())
+                                            .map(|_| ()),
+                                        |card, _| {
+                                            card.child(
+                                                div().px(px(10.0)).pt(px(8.0)).child(plan_bar),
+                                            )
+                                        },
+                                    )
                                     .when(!self.attachments.is_empty(), |card| {
-                                        card.child(div().flex().flex_wrap().gap(px(6.0)).children(
-                                            self.attachments.iter().enumerate().map(|(idx, att)| {
-                                                let label = match att {
-                                                    StagedAttachment::File { name, .. } => name.clone(),
-                                                    StagedAttachment::Image { name, .. } => format!("🖼 {name}"),
-                                                };
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap(px(4.0))
-                                                    .px(px(6.0))
-                                                    .py(px(2.0))
-                                                    .rounded(px(RADIUS_XS))
-                                                    .bg(t.fill)
-                                                    .text_size(px(t.fs_xs))
-                                                    .text_color(t.fg_2)
-                                                    .child(label)
-                                                    .child(
-                                                        div()
-                                                            .id(gpui_kit::SharedString::from(format!("att-rm-{idx}")))
-                                                            .cursor_pointer()
-                                                            .text_color(t.fg_4)
-                                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                                if idx < this.attachments.len() {
-                                                                    this.attachments.remove(idx);
-                                                                    cx.notify();
-                                                                }
-                                                            }))
-                                                            .child("×"),
-                                                    )
-                                            }),
+                                        let weak_rm = cx.entity().downgrade();
+                                        card.child(render_attachments_strip(
+                                            &self.attachments,
+                                            &t,
+                                            move |idx, _, cx| {
+                                                let _ = weak_rm.update(cx, |this, cx| {
+                                                    if idx < this.attachments.len() {
+                                                        this.attachments.remove(idx);
+                                                        cx.notify();
+                                                    }
+                                                });
+                                            },
                                         ))
                                     })
                                     .when(self.edit_rewind_turn.is_some(), |card| {
                                         card.child(
                                             div()
+                                                .px(px(10.0))
+                                                .pt(px(8.0))
                                                 .flex()
                                                 .items_center()
                                                 .justify_between()
@@ -347,9 +347,29 @@ impl Render for ComposerView {
                                                 ),
                                         )
                                     })
-                                    .child(Textarea::new(&self.textarea))
                                     .child(
                                         div()
+                                            .id("comp-input-wrap")
+                                            .debug_selector(|| "comp-input-wrap".into())
+                                            .w_full()
+                                            .min_h(px(88.0))
+                                            .flex()
+                                            .flex_col()
+                                            .child(
+                                                Textarea::new(&self.textarea)
+                                                    .appearance(false)
+                                                    .bordered(false)
+                                                    .w_full()
+                                                    .min_h(px(88.0)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("comp-bottom-bar")
+                                            .debug_selector(|| "comp-bottom-bar".into())
+                                            .px(px(10.0))
+                                            .pt(px(4.0))
+                                            .pb(px(8.0))
                                             .flex()
                                             .items_center()
                                             .justify_between()
@@ -367,7 +387,7 @@ impl Render for ComposerView {
                                                     .items_center()
                                                     .gap(px(6.0))
                                                     .child(right_pickers)
-                                                    .child(
+                                                    .child(with_tooltip(
                                                         pill_btn(
                                                             "comp-send-enter",
                                                             if send_on_enter { "⏎" } else { "⌘⏎" },
@@ -379,7 +399,15 @@ impl Render for ComposerView {
                                                                 p.update(|d| d.ui_prefs.send_on_enter = !d.ui_prefs.send_on_enter);
                                                             }
                                                         }),
-                                                    )
+                                                        tr(
+                                                            if send_on_enter {
+                                                                "composer.sendLock.off"
+                                                            } else {
+                                                                "composer.sendLock.on"
+                                                            },
+                                                            cx,
+                                                        ),
+                                                    ))
                                                     .when(is_running, |row| {
                                                         row.child(
                                                             pill_btn(
@@ -404,23 +432,31 @@ impl Render for ComposerView {
                                                             })),
                                                         )
                                                         .child(
-                                                            icon_btn("comp-stop", IconName::Square, true, &t)
-                                                                .on_click(|_, _, cx| {
-                                                                    if let (Some(host), Some(h)) = (
-                                                                        cx.try_global::<HostRuntime>().cloned(),
-                                                                        cx.try_global::<AgentStoreHandle>().cloned(),
-                                                                    ) {
-                                                                        h.0.update(cx, |s, _| {
-                                                                            s.interrupt(None, host.agent.clone());
-                                                                        });
-                                                                    }
-                                                                }),
+                                                            icon_btn_tip(
+                                                                "comp-stop",
+                                                                IconName::Square,
+                                                                true,
+                                                                tr("composer.stop", cx),
+                                                                &t,
+                                                            )
+                                                            .on_click(|_, _, cx| {
+                                                                if let (Some(host), Some(h)) = (
+                                                                    cx.try_global::<HostRuntime>().cloned(),
+                                                                    cx.try_global::<AgentStoreHandle>().cloned(),
+                                                                ) {
+                                                                    h.0.update(cx, |s, _| {
+                                                                        s.interrupt(None, host.agent.clone());
+                                                                    });
+                                                                }
+                                                            }),
                                                         )
                                                     })
                                                     .child(
                                                         pill_btn(
                                                             "comp-send-btn",
-                                                            if is_running {
+                                                            if self.worktree_creating {
+                                                                tr("composer.worktree.creating", cx)
+                                                            } else if is_running {
                                                                 tr(
                                                                     if self.send_mode == SendMode::Steer {
                                                                         "composer.mode.steer"
@@ -432,11 +468,11 @@ impl Render for ComposerView {
                                                             } else {
                                                                 tr("composer.send", cx)
                                                             },
-                                                            can_send,
+                                                            can_send && !self.worktree_creating,
                                                             &t,
                                                         )
                                                         .on_click(cx.listener(move |this, _, window, cx| {
-                                                            if can_send {
+                                                            if can_send && !this.worktree_creating {
                                                                 this.submit(window, cx);
                                                             }
                                                         })),

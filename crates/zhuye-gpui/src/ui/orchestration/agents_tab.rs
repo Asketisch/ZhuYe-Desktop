@@ -1,9 +1,10 @@
 //! Agent 定义 CRUD、活跃 Agent 切换、子代理 Specs 与实时泳道状态面板。
 
 use gpui_kit::component::input::{InputState, TextareaState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::agents::{ActiveAgentInfo, AgentDefinition, SubagentSpecInfo};
@@ -150,66 +151,114 @@ impl Render for AgentsTabState {
             .unwrap_or_default();
 
         div()
+            .id("agents-page-root")
+            .size_full()
+            .min_h(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(12.0))
             .child(
                 div()
+                    .px(px(20.0))
+                    .py(px(12.0))
+                    .border_b_1()
+                    .border_color(t.line)
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
+                    .justify_between()
+                    .gap(px(8.0))
                     .child(
-                        pill_btn(
-                            "ag-sub-defs",
-                            tr("agents.tab.defs", cx),
-                            self.sub_tab == AgentsSubTab::Defs,
-                            &t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.sub_tab = AgentsSubTab::Defs;
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        pill_btn(
-                            "ag-sub-specs",
-                            tr("agents.tab.subagents", cx),
-                            self.sub_tab == AgentsSubTab::Subagents,
-                            &t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.sub_tab = AgentsSubTab::Subagents;
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        pill_btn(
-                            "ag-sub-lanes",
-                            tr_vars("agents.lanesTab", &[("count", lanes.len().to_string())], cx),
-                            self.sub_tab == AgentsSubTab::Lanes,
-                            &t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.sub_tab = AgentsSubTab::Lanes;
-                            cx.notify();
-                        })),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                gpui_kit::component::Icon::new(gpui_kit::component::IconName::Bot)
+                                    .size(px(16.0))
+                                    .text_color(t.accent),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(t.fs_md))
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(t.fg)
+                                    .mr(px(8.0))
+                                    .child(tr("settingsPage.nav.agents", cx)),
+                            )
+                            .child(
+                                pill_btn(
+                                    "ag-sub-defs",
+                                    tr("agents.tab.defs", cx),
+                                    self.sub_tab == AgentsSubTab::Defs,
+                                    &t,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.sub_tab = AgentsSubTab::Defs;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                pill_btn(
+                                    "ag-sub-specs",
+                                    tr("agents.tab.subagents", cx),
+                                    self.sub_tab == AgentsSubTab::Subagents,
+                                    &t,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.sub_tab = AgentsSubTab::Subagents;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                pill_btn(
+                                    "ag-sub-lanes",
+                                    tr_vars(
+                                        "agents.lanesTab",
+                                        &[("count", lanes.len().to_string())],
+                                        cx,
+                                    ),
+                                    self.sub_tab == AgentsSubTab::Lanes,
+                                    &t,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.sub_tab = AgentsSubTab::Lanes;
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
                     ),
             )
-            .when_some(self.error.clone(), |this, err| {
-                this.child(
-                    div()
-                        .p(px(8.0))
-                        .rounded(px(RADIUS_SM))
-                        .bg(t.danger_bg)
-                        .text_color(t.danger)
-                        .text_size(px(t.fs_xs))
-                        .child(err),
-                )
-            })
-            .child(match self.sub_tab {
-                AgentsSubTab::Defs => self.render_defs_tab(&t, cx),
-                AgentsSubTab::Subagents => self.render_subagents_tab(&t, cx),
-                AgentsSubTab::Lanes => self.render_lanes_tab(lanes, &t, cx),
-            })
+            .child(
+                div()
+                    .id("agents-scroll")
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .overflow_y_scrollbar()
+                    .p(px(20.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .when_some(self.error.clone(), |this, err| {
+                        this.child(
+                            div()
+                                .p(px(8.0))
+                                .rounded(px(RADIUS_SM))
+                                .bg(t.danger_bg)
+                                .text_color(t.danger)
+                                .text_size(px(t.fs_xs))
+                                .child(err),
+                        )
+                    })
+                    .child(match self.sub_tab {
+                        AgentsSubTab::Defs => self.render_defs_tab(&t, cx),
+                        AgentsSubTab::Subagents => self.render_subagents_tab(&t, cx),
+                        AgentsSubTab::Lanes => self.render_lanes_tab(lanes, &t, cx),
+                    }),
+            )
     }
 }

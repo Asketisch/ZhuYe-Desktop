@@ -93,10 +93,13 @@ impl FilesPageView {
 }
 
 impl Render for FilesPageView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.loaded_once {
             self.loaded_once = true;
             self.refresh(cx);
+        }
+        if let Some(rel_path) = NavController::take_pending_file(cx) {
+            self.open_file(rel_path, window, cx);
         }
         let t = theme(cx);
         let lsp_enabled = self.lsp_status.as_ref().is_some_and(|s| s.enabled);
@@ -153,6 +156,7 @@ impl Render for FilesPageView {
 
         div()
             .id("zhuye-files-page")
+            .debug_selector(|| "zhuye-files-page".into())
             .size_full()
             .flex()
             .bg(t.bg)

@@ -43,118 +43,196 @@ pub(crate) fn render_plan_approval_bar(t: &ZhuyeTheme, cx: &App) -> AnyElement {
         return div().into_any_element();
     }
 
-    let id_primary_req = pending.id.clone();
-    let id_primary_ready = pending.id.clone();
-    let id_sec = pending.id.clone();
+    let id_req_enter = pending.id.clone();
+    let id_req_decline = pending.id.clone();
+    let id_auto = pending.id.clone();
+    let id_manual = pending.id.clone();
+    let id_revise = pending.id.clone();
+
+    let first_line = pending
+        .content
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .map(|line| line.trim().trim_start_matches('#').trim())
+        .unwrap_or("");
+    let title_snippet = (!first_line.is_empty()).then(|| truncate_single_line(first_line, 44));
+    let sub_hint = if !is_request {
+        Some(tr("plan.bar.readyHint", cx))
+    } else if !pending.content.trim().is_empty() {
+        Some(truncate_single_line(pending.content.trim(), 140))
+    } else {
+        None
+    };
+
     div()
-        .p(px(8.0))
+        .id("comp-plan-approval-bar")
+        .debug_selector(|| "comp-plan-approval-bar".into())
+        .w_full()
+        .min_w(px(0.0))
+        .overflow_hidden()
+        .p(px(10.0))
         .rounded(px(RADIUS_SM))
         .bg(t.accent_bg)
         .border_1()
         .border_color(t.accent_line)
         .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(8.0))
+        .flex_col()
+        .gap(px(6.0))
         .child(
             div()
-                .flex_1()
+                .w_full()
+                .min_w(px(0.0))
                 .flex()
-                .flex_col()
-                .gap(px(2.0))
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
                 .child(
                     div()
-                        .text_size(px(t.fs_xs))
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .text_color(t.accent)
-                        .child(tr(
-                            if is_request {
-                                "plan.bar.requestTitle"
-                            } else {
-                                "plan.bar.readyTitle"
-                            },
-                            cx,
-                        )),
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .w(px(7.0))
+                                .h(px(7.0))
+                                .rounded(px(99.0))
+                                .flex_shrink_0()
+                                .bg(t.warn),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(t.fs_xs))
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(t.accent)
+                                .child(tr(
+                                    if is_request {
+                                        "plan.bar.requestTitle"
+                                    } else {
+                                        "plan.bar.readyTitle"
+                                    },
+                                    cx,
+                                )),
+                        )
+                        .when_some(title_snippet, |row, snippet| {
+                            row.child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
+                                    .text_size(px(t.fs_xs))
+                                    .text_color(t.fg_3)
+                                    .child(snippet),
+                            )
+                        }),
                 )
-                .when(!pending.content.trim().is_empty(), |el| {
-                    el.child(
-                        div()
-                            .text_size(px(t.fs_xs))
-                            .text_color(t.fg_2)
-                            .max_h(px(36.0))
-                            .overflow_hidden()
-                            .child(pending.content.clone()),
-                    )
+                .when(!is_request, |row| {
+                    row.child(div().flex_shrink_0().child(
+                        pill_btn("plan-bar-view", tr("plan.bar.viewPlan", cx), false, t).on_click(
+                            |_, _, cx| {
+                                ShellActions::open_dock_tab(DockTabKind::Plan, cx);
+                            },
+                        ),
+                    ))
                 }),
         )
+        .when_some(sub_hint, |col, text| {
+            col.child(
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .text_size(px(t.fs_xs))
+                    .text_color(t.fg_2)
+                    .child(text),
+            )
+        })
         .child(
             div()
+                .w_full()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(6.0))
                 .when(is_request, |row| {
-                    row.child(
-                        pill_btn("plan-bar-enter", tr("plan.bar.requestEnter", cx), true, t)
-                            .on_click(move |_, _, cx| {
-                                approve_plan_global(
-                                    id_primary_req.clone(),
-                                    PlanApprovalChoice::ManualApprove,
-                                    cx,
-                                );
-                            }),
-                    )
-                    .child(
-                        pill_btn(
-                            "plan-bar-decline",
-                            tr("plan.bar.requestDecline", cx),
-                            false,
-                            t,
-                        )
-                        .on_click(move |_, _, cx| {
-                            approve_plan_global(id_sec.clone(), PlanApprovalChoice::Revise, cx);
-                        }),
-                    )
+                    row.child(plan_choice_pill(
+                        "plan-bar-enter",
+                        "plan.bar.requestEnter",
+                        true,
+                        id_req_enter.clone(),
+                        PlanApprovalChoice::ManualApprove,
+                        t,
+                        cx,
+                    ))
+                    .child(plan_choice_pill(
+                        "plan-bar-decline",
+                        "plan.bar.requestDecline",
+                        false,
+                        id_req_decline.clone(),
+                        PlanApprovalChoice::Revise,
+                        t,
+                        cx,
+                    ))
                 })
                 .when(!is_request, |row| {
-                    let id_manual = pending.id.clone();
-                    row.child(
-                        pill_btn(
-                            "plan-bar-approve",
-                            tr("plan.bar.approveExecution", cx),
-                            true,
-                            t,
-                        )
-                        .on_click(move |_, _, cx| {
-                            approve_plan_global(
-                                id_primary_ready.clone(),
-                                PlanApprovalChoice::AutoMode,
-                                cx,
-                            );
-                        }),
-                    )
-                    .child(
-                        pill_btn(
-                            "plan-bar-manual",
-                            tr("plan.bar.manualApprove", cx),
-                            false,
-                            t,
-                        )
-                        .on_click(move |_, _, cx| {
-                            approve_plan_global(
-                                id_manual.clone(),
-                                PlanApprovalChoice::ManualApprove,
-                                cx,
-                            );
-                        }),
-                    )
-                    .child(
-                        pill_btn("plan-bar-view", tr("plan.bar.viewPlan", cx), false, t).on_click(
-                            |_, _, cx| ShellActions::open_dock_tab(DockTabKind::Plan, cx),
-                        ),
-                    )
+                    row.child(plan_choice_pill(
+                        "plan-bar-approve",
+                        "plan.bar.approveExecution",
+                        true,
+                        id_auto.clone(),
+                        PlanApprovalChoice::AutoMode,
+                        t,
+                        cx,
+                    ))
+                    .child(plan_choice_pill(
+                        "plan-bar-manual",
+                        "plan.bar.manualApprove",
+                        false,
+                        id_manual.clone(),
+                        PlanApprovalChoice::ManualApprove,
+                        t,
+                        cx,
+                    ))
+                    .child(plan_choice_pill(
+                        "plan-bar-revise",
+                        "plan.card.revise",
+                        false,
+                        id_revise.clone(),
+                        PlanApprovalChoice::Revise,
+                        t,
+                        cx,
+                    ))
                 }),
         )
         .into_any_element()
+}
+
+fn plan_choice_pill(
+    id: &'static str,
+    label_key: &str,
+    primary: bool,
+    pending_id: String,
+    choice: PlanApprovalChoice,
+    t: &ZhuyeTheme,
+    cx: &App,
+) -> AnyElement {
+    pill_btn(id, tr(label_key, cx), primary, t)
+        .on_click(move |_, _, cx| approve_plan_global(pending_id.clone(), choice, cx))
+        .into_any_element()
+}
+
+fn truncate_single_line(text: &str, max_chars: usize) -> String {
+    let single = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single.chars().count() <= max_chars {
+        single
+    } else {
+        let mut out: String = single.chars().take(max_chars.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
 }
 
 /// `!command` 本地 Shell 实时输出条列表。
@@ -384,48 +462,6 @@ where
                 .on_click(move |_, window, cx| cb(rel_pick.clone(), window, cx))
                 .child(Icon::new(IconName::File).size(px(12.0)).text_color(t.fg_3))
                 .child(div().text_size(px(t.fs_xs)).text_color(t.fg_2).child(rel))
-        }))
-        .into_any_element()
-}
-
-/// `+` 加号触发的垂直浮动操作菜单（紧贴在 `+` 按钮正上方弹出）。
-pub(crate) fn render_plus_menu<F>(t: &ZhuyeTheme, cx: &App, on_action: F) -> AnyElement
-where
-    F: Fn(&'static str, &mut Window, &mut App) + Clone + 'static,
-{
-    let items = [
-        ("file", tr("composer.plus.attachFile", cx)),
-        ("image", tr("composer.plus.attachImage", cx)),
-        ("mention", tr("composer.plus.mention", cx)),
-        ("slash", tr("composer.plus.slash", cx)),
-    ];
-    let hover = t.fill;
-    div()
-        .id("comp-plus-popup")
-        .debug_selector(|| "comp-plus-popup".into())
-        .w(px(196.0))
-        .p(px(4.0))
-        .rounded(px(RADIUS_MD))
-        .bg(t.surface_2)
-        .border_1()
-        .border_color(t.line_2)
-        .shadow_md()
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .children(items.into_iter().map(|(act, label)| {
-            let cb = on_action.clone();
-            div()
-                .id(gpui_kit::SharedString::from(format!("plus-act-{act}")))
-                .px(px(8.0))
-                .py(px(5.0))
-                .rounded(px(RADIUS_XS))
-                .text_size(px(t.fs_xs))
-                .text_color(t.fg_2)
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, window, cx| cb(act, window, cx))
-                .child(label)
         }))
         .into_any_element()
 }

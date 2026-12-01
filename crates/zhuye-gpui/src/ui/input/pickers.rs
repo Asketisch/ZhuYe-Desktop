@@ -1,22 +1,29 @@
 //! Composer 顶部上下文条与底栏选择器胶囊行状态实体。
 
-use gpui_kit::component::{Icon, IconName};
+use std::collections::BTreeSet;
+
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::{Disableable as _, Icon, IconName};
 use gpui_kit::{
     Anchor, AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
+    Styled, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::effort::EffortCapability;
 use zhuye_desktop_host::services::git::{BranchInfo, GitStatus, WorktreeInfo};
+use zhuye_desktop_host::services::prompts::PromptCatalogSnapshot;
 use zhuye_desktop_host::services::workspaces::WorkspaceInfo;
+use zhuye_protocol::{ApprovalPolicy, PromptSelection};
 
 use crate::app::HostRuntime;
-use crate::os::dialogs::pick_directory;
-use crate::stores::AgentStoreHandle;
+use crate::stores::policy::read_approval_policy;
 use crate::stores::types::WorktreeIntent;
+use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::{RADIUS_XS, ZhuyeTheme};
 use crate::ui::input::picker_popups::{render_footer_picker, render_picker_popover};
-use crate::ui::nav::NavController;
+use crate::ui::input::prompt_picker_state::{
+    current_prompt_selection, effective_prompt_catalog, group_id_for_profile, prompt_pill_label,
+};
 use crate::ui::primitives::tr;
 
 /// 当前打开的选择器弹层。
@@ -48,11 +55,18 @@ pub struct ComposerPickersState {
     pub effort: Option<EffortCapability>,
     pub model_targets: Vec<ModelPickTarget>,
     pub current_model_spec: String,
+    pub prompt_catalog: PromptCatalogSnapshot,
+    pub auto_prompt_preview: Option<String>,
+    pub expanded_prompt_groups: BTreeSet<String>,
+    pub active_prompt_group: Option<String>,
     pub test_catalog_path: Option<std::path::PathBuf>,
+    last_workspace_rev: u64,
 }
 
 impl ComposerPickersState {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let nav = crate::ui::nav::NavController::entity(cx);
+        let initial_rev = nav.read(cx).workspace_rev;
         let mut this = Self {
             active_picker: None,
             workspaces: Vec::new(),
@@ -62,16 +76,56 @@ impl ComposerPickersState {
             effort: None,
             model_targets: Vec::new(),
             current_model_spec: String::new(),
+            prompt_catalog: PromptCatalogSnapshot::default(),
+            auto_prompt_preview: None,
+            expanded_prompt_groups: BTreeSet::new(),
+            active_prompt_group: None,
             test_catalog_path: None,
+            last_workspace_rev: initial_rev,
         };
+        cx.observe(&nav, |this, nav, cx| {
+            let rev = nav.read(cx).workspace_rev;
+            if rev != this.last_workspace_rev {
+                this.last_workspace_rev = rev;
+                this.refresh_all(cx);
+            }
+        })
+        .detach();
         this.refresh_all(cx);
         this
     }
 
-    /// 打开指定选择器并拉取最新选项数据。
+    /// 打开指定选择器并拉取最新选项数据；提示词浮层打开时自动选中当前所在厂商组。
     pub fn open(&mut self, picker: ActivePicker, cx: &mut Context<Self>) {
         self.active_picker = Some(picker);
         self.refresh_all(cx);
+        if picker == ActivePicker::Prompt {
+            self.active_prompt_group = None;
+            if let PromptSelection::Manual { profile } = current_prompt_selection(self, cx) {
+                let (groups, _, _) = effective_prompt_catalog(self, cx);
+                if let Some(gid) = group_id_for_profile(&groups, &profile) {
+                    self.expanded_prompt_groups.insert(gid.to_string());
+                    self.active_prompt_group = Some(gid.to_string());
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// 在右侧二级面板中激活指定厂商分组（悬浮或点击一级厂商行时触发）。
+    pub fn select_prompt_group(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        self.expanded_prompt_groups.insert(group_id.to_string());
+        if self.active_prompt_group.as_deref() != Some(group_id) {
+            self.active_prompt_group = Some(group_id.to_string());
+            cx.notify();
+        }
+    }
+
+    /// 展开或收起提示词菜单中的多模型厂商分组（不关闭弹出菜单）。
+    pub fn toggle_prompt_group(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        if !self.expanded_prompt_groups.remove(group_id) {
+            self.expanded_prompt_groups.insert(group_id.to_string());
+        }
         cx.notify();
     }
 
@@ -89,7 +143,7 @@ impl ComposerPickersState {
         }
     }
 
-    /// 并行刷新工作区列表、Git 状态/分支/Worktree、模型组列表与推理深度能力。
+    /// 并行刷新工作区列表、Git 状态/分支/Worktree、模型组列表、提示词目录与推理深度能力。
     pub fn refresh_all(&mut self, cx: &mut Context<Self>) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
@@ -101,6 +155,11 @@ impl ComposerPickersState {
             String::new()
         };
         let effort = services::effort::effort_capability(&host.agent);
+        let prompt_catalog = services::prompts::list_prompt_catalog(&host.agent);
+        let (auto_profile, auto_fallback) =
+            services::prompts::preview_prompt_selection(&host.agent, &PromptSelection::Auto);
+        self.prompt_catalog = prompt_catalog;
+        self.auto_prompt_preview = auto_fallback.is_none().then_some(auto_profile);
         let mut catalog = if let Some(path) = &self.test_catalog_path {
             services::models::ModelProvidersUiCatalog::load_from(path)
         } else if cfg!(test) {
@@ -158,37 +217,9 @@ impl ComposerPickersState {
         })
         .detach();
     }
-
-    pub(crate) fn pick_new_workspace(&mut self, cx: &mut Context<Self>) {
-        let prompt = tr("composer.topBar.addWorkspace", cx);
-        let task = pick_directory(prompt, cx);
-        cx.spawn(async move |weak, cx| {
-            let Some(path) = task.await else {
-                return;
-            };
-            let path_str = path.display().to_string();
-            let Some(host) = cx.update(|cx| cx.try_global::<HostRuntime>().cloned()) else {
-                return;
-            };
-            let res = host
-                .tokio
-                .spawn(async move {
-                    services::workspaces::set_workspace(&host.agent, path_str, Some(true)).await
-                })
-                .await;
-            if let Ok(Ok(())) = res {
-                let _ = weak.update(cx, |this, cx| {
-                    this.active_picker = None;
-                    this.refresh_all(cx);
-                    NavController::trigger_session_refresh(cx);
-                });
-            }
-        })
-        .detach();
-    }
 }
 
-/// 渲染输入卡顶栏（工作区胶囊 / Git 分支或 worktree 起点 / + 添加工作区 / Worktree 隔离开关）。
+/// 渲染输入卡顶栏（工作区名字 + 非非 Git 仓库隐藏的分支胶囊与 Worktree 复选框）。
 pub(crate) fn render_composer_top_bar(
     pickers: &gpui_kit::Entity<ComposerPickersState>,
     t: &ZhuyeTheme,
@@ -204,20 +235,28 @@ pub(crate) fn render_composer_top_bar(
         .find(|s| !s.is_empty())
         .unwrap_or(&current_ws)
         .to_string();
+    let is_git_repo = st.git_status.as_ref().is_some_and(|g| g.is_repo);
     let branch_label = st
         .git_status
         .as_ref()
         .filter(|g| g.is_repo)
-        .and_then(|g| g.branch.clone());
-    let worktree_intent = cx
+        .and_then(|g| g.branch.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    let (turns_empty, worktree_intent) = cx
         .try_global::<AgentStoreHandle>()
-        .and_then(|h| h.0.read(cx).state.worktree_intent.clone());
+        .map(|h| {
+            let state = &h.0.read(cx).state;
+            (state.turns.is_empty(), state.worktree_intent.clone())
+        })
+        .unwrap_or((true, None));
     let in_worktree = !current_ws.is_empty()
         && st.worktrees.iter().any(|w| {
             w.isolated && w.path.trim_end_matches('/') == current_ws.trim_end_matches('/')
         });
 
-    let (ent_ws, ent_add, ent_br) = (pickers.clone(), pickers.clone(), pickers.clone());
+    let (ent_ws, ent_br) = (pickers.clone(), pickers.clone());
 
     div()
         .flex()
@@ -270,66 +309,63 @@ pub(crate) fn render_composer_top_bar(
                         move |_, _| br_pill,
                         cx,
                     ))
-                })
-                .child(
-                    top_pill(
-                        "top-add-ws",
-                        IconName::Plus,
-                        tr("composer.topBar.addWorkspace", cx),
-                        false,
-                        t,
-                    )
-                    .on_click(move |_, _, cx| {
-                        ent_add.update(cx, |s, cx| s.pick_new_workspace(cx));
-                    }),
-                ),
-        )
-        .child(
-            div()
-                .id("top-worktree-toggle")
-                .px(px(7.0))
-                .py(px(2.5))
-                .rounded(px(RADIUS_XS))
-                .bg(if in_worktree || worktree_intent.is_some() {
-                    t.accent_soft
-                } else {
-                    t.surface_2
-                })
-                .border_1()
-                .border_color(if in_worktree || worktree_intent.is_some() {
-                    t.accent_line
-                } else {
-                    t.line
-                })
-                .text_size(px(t.fs_xs))
-                .text_color(if in_worktree || worktree_intent.is_some() {
-                    t.accent
-                } else {
-                    t.fg_3
-                })
-                .cursor_pointer()
-                .on_click(move |_, _, cx| {
-                    if in_worktree {
-                        return;
-                    }
-                    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                        h.0.update(cx, |store, cx| {
-                            store.state.worktree_intent = if store.state.worktree_intent.is_some() {
-                                None
-                            } else {
-                                Some(WorktreeIntent::Auto)
-                            };
-                            cx.notify();
-                        });
-                    }
-                })
-                .child(if in_worktree {
-                    "Worktree ●"
-                } else {
-                    "Worktree"
                 }),
         )
+        .when(is_git_repo && (turns_empty || in_worktree), |bar| {
+            bar.child(
+                div()
+                    .id("top-worktree-toggle")
+                    .debug_selector(|| "top-worktree-toggle".into())
+                    .flex()
+                    .items_center()
+                    .px(px(4.0))
+                    .py(px(1.5))
+                    .rounded(px(RADIUS_XS))
+                    .text_size(px(t.fs_xs))
+                    .text_color(if in_worktree || worktree_intent.is_some() {
+                        t.accent
+                    } else {
+                        t.fg_3
+                    })
+                    .child(
+                        Checkbox::new("top-worktree-checkbox")
+                            .checked(in_worktree || worktree_intent.is_some())
+                            .disabled(in_worktree)
+                            .label(tr("composer.worktree.label", cx))
+                            .on_change(move |checked, _, cx| {
+                                if in_worktree {
+                                    return;
+                                }
+                                if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                                    h.0.update(cx, |store, cx| {
+                                        store.state.worktree_intent = if *checked {
+                                            Some(WorktreeIntent::Auto)
+                                        } else {
+                                            None
+                                        };
+                                        cx.notify();
+                                    });
+                                }
+                            }),
+                    ),
+            )
+        })
         .into_any_element()
+}
+
+/// 计算底部权限胶囊显示文案：仅展示权限档位（询问 / 自动 / 完全访问），绝不替换为「计划」。
+pub(crate) fn permission_pill_label(
+    permission_mode: &str,
+    approval_policy: ApprovalPolicy,
+    cx: &App,
+) -> String {
+    match approval_policy {
+        ApprovalPolicy::FullAccess => tr("composer.controls.perm.full", cx),
+        ApprovalPolicy::Prompt | ApprovalPolicy::Deny => tr("composer.controls.perm.ask", cx),
+        ApprovalPolicy::AutoApprove => tr("composer.controls.perm.auto", cx),
+        ApprovalPolicy::Auto if permission_mode == "prompt" => tr("composer.controls.perm.ask", cx),
+        ApprovalPolicy::Auto => tr("composer.controls.perm.auto", cx),
+    }
 }
 
 /// 渲染输入卡底栏四联选择器触发胶囊（权限 / Prompt / 模型 / 思考强度）。
@@ -344,12 +380,11 @@ pub(crate) fn render_bottom_picker_pills(
         .map(|h| h.0.read(cx).state.clone())
         .unwrap_or_default();
     let turns_empty = agent_state.turns.is_empty();
-    let perm_label = match agent_state.permission_mode.as_str() {
-        "auto" => tr("composer.controls.perm.auto", cx),
-        "prompt" => tr("composer.controls.perm.ask", cx),
-        "plan" => tr("composer.controls.perm.plan", cx),
-        other => other.to_string(),
-    };
+    let approval_policy = cx
+        .try_global::<PreferencesStore>()
+        .map(|p| read_approval_policy(p, agent_state.loaded_session_id.as_deref()))
+        .unwrap_or(ApprovalPolicy::Auto);
+    let perm_label = permission_pill_label(&agent_state.permission_mode, approval_policy, cx);
     let model_label = if st.current_model_spec.is_empty() {
         tr("shell.noModel", cx)
     } else {
@@ -388,7 +423,7 @@ pub(crate) fn render_bottom_picker_pills(
         .when(turns_empty, |row| {
             row.child(render_footer_picker(
                 "pick-prompt",
-                tr("composer.controls.prompt", cx),
+                prompt_pill_label(st, cx),
                 ActivePicker::Prompt,
                 Anchor::BottomLeft,
                 &p_prompt,
@@ -435,6 +470,7 @@ fn top_pill(
     let hover = t.fill;
     div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .flex()
         .items_center()
         .gap(px(4.0))

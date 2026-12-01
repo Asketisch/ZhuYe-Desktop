@@ -7,9 +7,15 @@ pub mod home;
 pub mod message_list;
 pub mod message_rows;
 pub mod queue_strip;
+pub mod scroll_follow;
 pub mod takeover_question;
 pub mod takeovers;
 pub mod turn_changes;
+
+#[cfg(all(test, feature = "test-support"))]
+mod chat_send_tests;
+#[cfg(all(test, feature = "test-support"))]
+mod chat_ux_tests;
 
 pub use chat_view::ChatView;
 pub use home::HomeHeroView;

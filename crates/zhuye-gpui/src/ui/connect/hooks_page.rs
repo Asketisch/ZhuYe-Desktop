@@ -75,14 +75,15 @@ impl Render for HooksPageView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let enabled_count = self.hooks.iter().filter(|h| h.enabled).count();
-        let pad = if self.embedded { 12.0 } else { 20.0 };
+        let pad = 20.0;
 
         div()
             .id("hooks-page-root")
             .size_full()
+            .min_h(px(0.0))
             .flex()
             .flex_col()
-            .bg(t.bg)
+            .bg(if self.embedded { t.bg_2 } else { t.bg })
             .child(
                 div()
                     .px(px(pad))
@@ -157,7 +158,10 @@ impl Render for HooksPageView {
             .child(
                 div()
                     .id("hooks-scroll")
+                    .debug_selector(|| "hooks-scroll".into())
                     .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
                     .overflow_y_scrollbar()
                     .p(px(pad))
                     .flex()

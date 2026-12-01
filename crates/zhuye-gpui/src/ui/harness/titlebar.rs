@@ -11,13 +11,25 @@ use crate::stores::{AgentStoreHandle, PreferencesStore, ShellUiHandle, ShellUiSt
 use crate::theme::tokens::{TITLEBAR_HEIGHT, TRAFFIC_LIGHT_GUTTER};
 use crate::theme::{ThemePreference, ThemeState};
 use crate::ui::nav::{NavController, ShellActions};
-use crate::ui::primitives::{badge_pill, icon_btn, key_hint, theme, tr};
+use crate::ui::primitives::{badge_pill, icon_btn_tip, key_hint, theme, tr, with_tooltip};
 
 /// 顶部窗口标题条视图（消费全局 `ShellUiStore` 与 `AgentStore`）。
 pub struct TitleBarView;
 
 impl TitleBarView {
-    pub fn new() -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let nav = NavController::entity(cx);
+        cx.observe(&nav, |_, _, cx| cx.notify()).detach();
+        cx.observe_global::<ThemeState>(|_, cx| cx.notify())
+            .detach();
+        cx.observe_global::<crate::i18n::I18nState>(|_, cx| cx.notify())
+            .detach();
+        if let Some(shell) = cx.try_global::<ShellUiHandle>().map(|h| h.0.clone()) {
+            cx.observe(&shell, |_, _, cx| cx.notify()).detach();
+        }
+        if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
+            cx.observe(&agent_store, |_, _, cx| cx.notify()).detach();
+        }
         Self
     }
 
@@ -48,12 +60,6 @@ impl TitleBarView {
             + state.pending_elicitations.len()
             + usize::from(state.pending_plan.is_some())
             + usize::from(state.last_error.is_some())
-    }
-}
-
-impl Default for TitleBarView {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -104,12 +110,22 @@ impl Render for TitleBarView {
                     .gap(px(6.0))
                     .child(
                         div()
+                            .id("titlebar-gutter-drag")
+                            .debug_selector(|| "titlebar-gutter-drag".into())
                             .w(px(gutter))
                             .h(px(TITLEBAR_HEIGHT))
-                            .window_control_area(WindowControlArea::Drag),
+                            .window_control_area(WindowControlArea::Drag)
+                            .on_mouse_down(gpui_kit::MouseButton::Left, |ev, window, _| {
+                                if ev.click_count == 2 {
+                                    #[cfg(target_os = "macos")]
+                                    window.titlebar_double_click();
+                                    #[cfg(not(target_os = "macos"))]
+                                    window.zoom_window();
+                                }
+                            }),
                     )
                     .child(
-                        icon_btn(
+                        icon_btn_tip(
                             "titlebar-toggle-rail",
                             if shell.rail_open {
                                 IconName::PanelLeftClose
@@ -117,6 +133,7 @@ impl Render for TitleBarView {
                                 IconName::PanelLeftOpen
                             },
                             shell.rail_open,
+                            tr("harness.title.rail", cx),
                             &t,
                         )
                         .on_click(|_, _, cx| {
@@ -153,12 +170,22 @@ impl Render for TitleBarView {
                             ),
                     ),
             )
-            // 中间弹性拖拽区（保证系统标题栏随处可拖动）
+            // 中间弹性拖拽区（保证系统标题栏随处可拖动，双击按系统习惯缩放/最大化窗口）
             .child(
                 div()
+                    .id("titlebar-center-drag")
+                    .debug_selector(|| "titlebar-center-drag".into())
                     .flex_1()
                     .h(px(TITLEBAR_HEIGHT))
-                    .window_control_area(WindowControlArea::Drag),
+                    .window_control_area(WindowControlArea::Drag)
+                    .on_mouse_down(gpui_kit::MouseButton::Left, |ev, window, _| {
+                        if ev.click_count == 2 {
+                            #[cfg(target_os = "macos")]
+                            window.titlebar_double_click();
+                            #[cfg(not(target_os = "macos"))]
+                            window.zoom_window();
+                        }
+                    }),
             )
             // 右簇：通知收件箱、底部终端、右检查器、命令面板 ⌘K、单色开关、主题循环
             .child(
@@ -172,10 +199,16 @@ impl Render for TitleBarView {
                             .items_center()
                             .gap(px(3.0))
                             .child(
-                                icon_btn("titlebar-inbox", IconName::Bell, shell.inbox_open, &t)
-                                    .on_click(|_, _, cx| {
-                                        ShellActions::toggle_inbox(cx);
-                                    }),
+                                icon_btn_tip(
+                                    "titlebar-inbox",
+                                    IconName::Bell,
+                                    shell.inbox_open,
+                                    tr("harness.inbox.title", cx),
+                                    &t,
+                                )
+                                .on_click(|_, _, cx| {
+                                    ShellActions::toggle_inbox(cx);
+                                }),
                             )
                             .when(badge_count > 0, |this| {
                                 this.child(badge_pill(
@@ -187,10 +220,11 @@ impl Render for TitleBarView {
                             }),
                     )
                     .child(
-                        icon_btn(
+                        icon_btn_tip(
                             "titlebar-terminal",
                             IconName::SquareTerminal,
                             shell.term_open,
+                            tr("harness.title.term", cx),
                             &t,
                         )
                         .on_click(|_, _, cx| {
@@ -198,7 +232,7 @@ impl Render for TitleBarView {
                         }),
                     )
                     .child(
-                        icon_btn(
+                        icon_btn_tip(
                             "titlebar-dock",
                             if shell.dock_open {
                                 IconName::PanelRightClose
@@ -206,15 +240,17 @@ impl Render for TitleBarView {
                                 IconName::PanelRightOpen
                             },
                             shell.dock_open,
+                            tr("harness.title.inspect", cx),
                             &t,
                         )
                         .on_click(|_, _, cx| {
                             ShellActions::toggle_dock(cx);
                         }),
                     )
-                    .child(
+                    .child(with_tooltip(
                         div()
                             .id("titlebar-palette-trigger")
+                            .debug_selector(|| "titlebar-palette-trigger".into())
                             .flex()
                             .items_center()
                             .gap(px(4.0))
@@ -232,12 +268,14 @@ impl Render for TitleBarView {
                                     .text_color(t.fg_3),
                             )
                             .child(key_hint("⌘K", &t)),
-                    )
+                        tr("harness.title.palette", cx),
+                    ))
                     .child(
-                        icon_btn(
+                        icon_btn_tip(
                             "titlebar-monochrome",
                             IconName::Palette,
                             monochrome_active,
+                            tr("harness.title.mono", cx),
                             &t,
                         )
                         .on_click(|_, window, cx| {
@@ -249,8 +287,15 @@ impl Render for TitleBarView {
                             ThemeState::set_appearance(pref, semantic, Some(window), cx);
                         }),
                     )
-                    .child(icon_btn("titlebar-theme", theme_icon, false, &t).on_click(
-                        |_, window, cx| {
+                    .child(
+                        icon_btn_tip(
+                            "titlebar-theme",
+                            theme_icon,
+                            false,
+                            tr("harness.title.theme", cx),
+                            &t,
+                        )
+                        .on_click(|_, window, cx| {
                             let cur = cx
                                 .try_global::<ThemeState>()
                                 .map(|s| (s.preference, s.semantic))
@@ -264,8 +309,8 @@ impl Render for TitleBarView {
                             if let Some(prefs) = cx.try_global::<PreferencesStore>() {
                                 prefs.update(|d| d.theme = next);
                             }
-                        },
-                    )),
+                        }),
+                    ),
             )
     }
 }

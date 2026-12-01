@@ -88,6 +88,10 @@ impl GitPageView {
 
 impl Render for GitPageView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if NavController::take_pending_git_worktrees(cx) {
+            self.tab = GitViewTab::Worktrees;
+            self.loaded_once = false;
+        }
         if !self.loaded_once {
             self.loaded_once = true;
             self.refresh(cx);

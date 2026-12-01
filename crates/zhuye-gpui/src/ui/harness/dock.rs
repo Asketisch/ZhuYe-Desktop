@@ -3,8 +3,8 @@
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Render, StatefulInteractiveElement as _,
-    Styled, Window, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::files::DirEntry;
@@ -12,13 +12,11 @@ use zhuye_desktop_host::services::files::DirEntry;
 use crate::app::HostRuntime;
 use crate::stores::{DockTabKind, ShellUiHandle, ShellUiStore};
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
-use crate::ui::harness::dock_tabs::{
-    render_agents_tab, render_dock_launcher, render_files_list, render_usage_tab,
-};
+use crate::ui::harness::dock_tabs::{render_agents_tab, render_dock_launcher, render_files_split};
 use crate::ui::harness::inspector::InspectorView;
 use crate::ui::harness::plan_dock::PlanDockView;
 use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{icon_btn, pill_btn, theme, tr, tr_vars};
+use crate::ui::primitives::{icon_btn_tip, pill_btn, theme, tr, tr_vars, with_tooltip};
 use crate::ui::workbench::BrowserPanelView;
 use crate::widgets::code_diff::{CodeViewerView, DiffViewerView};
 use crate::widgets::markdown::ImageLightbox;
@@ -29,10 +27,10 @@ pub struct DockPanelView {
     plan_dock: Entity<PlanDockView>,
     browser: Entity<BrowserPanelView>,
     review_diff: Option<Entity<DiffViewerView>>,
-    files_entries: Vec<DirEntry>,
+    pub(crate) files_entries: Vec<DirEntry>,
     files_loading: bool,
+    preview_path: Option<String>,
     code_preview: Option<Entity<CodeViewerView>>,
-    resizing: Option<(f32, u32)>,
 }
 
 impl DockPanelView {
@@ -50,8 +48,8 @@ impl DockPanelView {
             review_diff: None,
             files_entries: Vec::new(),
             files_loading: false,
+            preview_path: None,
             code_preview: None,
-            resizing: None,
         };
         this.refresh_files(cx);
         this.refresh_review_diff(cx);
@@ -126,15 +124,27 @@ impl DockPanelView {
                 v.set_document(path.clone(), &content, window, cx);
             }),
             None => {
-                let ent = cx.new(|cx| CodeViewerView::new(path, &content, true, window, cx));
+                let ent =
+                    cx.new(|cx| CodeViewerView::new(path.clone(), &content, true, window, cx));
                 self.code_preview = Some(ent);
             }
         }
+        self.preview_path = Some(path);
+        // 若右侧 Dock 当前较窄，自动拓宽以给文件树右侧的预览分栏留出舒适空间。
+        ShellActions::update_with_prefs(cx, |s, prefs, cx| {
+            if s.dock_width < 600 {
+                s.dock_width = 620;
+                if let Some(p) = prefs {
+                    p.update(|d| d.shell_ui.dock_width = s.dock_width);
+                }
+                cx.notify();
+            }
+        });
         cx.notify();
     }
 
-    fn tab_title(kind: DockTabKind, custom: &str, cx: &App) -> String {
-        if !custom.is_empty() && kind == DockTabKind::Files {
+    pub(crate) fn tab_title(kind: DockTabKind, custom: &str, cx: &App) -> String {
+        if !custom.is_empty() && custom != kind.as_wire() && kind == DockTabKind::Files {
             return custom.to_string();
         }
         match kind {
@@ -143,18 +153,20 @@ impl DockPanelView {
             DockTabKind::Files => tr("nav.files", cx),
             DockTabKind::Browser => tr("bottom.browser", cx),
             DockTabKind::Agents => tr("harness.corner.subagents.title", cx),
-            DockTabKind::Usage => tr("nav.usage", cx),
+            DockTabKind::Usage => tr("inspector.title", cx),
             DockTabKind::Plan => tr("plan.title", cx),
             DockTabKind::NewTab => "+".to_string(),
         }
     }
 
     fn render_files_body(&mut self, t: &ZhuyeTheme, cx: &mut Context<Self>) -> gpui_kit::Div {
-        let weak = cx.entity().downgrade();
+        let weak_pick = cx.entity().downgrade();
+        let weak_close = cx.entity().downgrade();
         div()
             .flex()
             .flex_col()
             .size_full()
+            .min_h(px(0.0))
             .child(
                 div()
                     .flex()
@@ -174,7 +186,7 @@ impl DockPanelView {
                                 cx,
                             )),
                     )
-                    .child(
+                    .child(with_tooltip(
                         pill_btn(
                             "dock-files-refresh",
                             if self.files_loading { "..." } else { "↻" },
@@ -182,15 +194,25 @@ impl DockPanelView {
                             t,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.refresh_files(cx))),
-                    ),
+                        tr("common.refresh", cx),
+                    )),
             )
-            .child(render_files_list(
+            .child(render_files_split(
                 &self.files_entries,
+                self.preview_path.as_deref(),
                 self.code_preview.clone(),
                 t,
+                cx,
                 move |path, window, cx| {
-                    let _ = weak.update(cx, |this, cx| {
+                    let _ = weak_pick.update(cx, |this, cx| {
                         this.open_file_preview(path, window, cx);
+                    });
+                },
+                move |_, cx| {
+                    let _ = weak_close.update(cx, |this, cx| {
+                        this.code_preview = None;
+                        this.preview_path = None;
+                        cx.notify();
                     });
                 },
             ))
@@ -220,17 +242,18 @@ impl Render for DockPanelView {
             .unwrap_or_default();
 
         let effective_w = if shell.dock_wide {
-            (shell.dock_width + 180).min(860)
+            (shell.dock_width + 180).min(crate::stores::shell_ui::DOCK_WIDTH_MAX)
         } else {
             shell.dock_width
         };
 
         let body = match active_kind {
-            DockTabKind::Inspector => self.inspector.clone().into_any_element(),
+            DockTabKind::Inspector | DockTabKind::Usage => {
+                self.inspector.clone().into_any_element()
+            }
             DockTabKind::Plan => self.plan_dock.clone().into_any_element(),
             DockTabKind::Browser => self.browser.clone().into_any_element(),
             DockTabKind::Agents => render_agents_tab(&t, cx),
-            DockTabKind::Usage => render_usage_tab(&t, cx),
             DockTabKind::Files => self.render_files_body(&t, cx).into_any_element(),
             DockTabKind::Review => match &self.review_diff {
                 Some(diff) => diff.clone().into_any_element(),
@@ -243,6 +266,7 @@ impl Render for DockPanelView {
             DockTabKind::NewTab => render_dock_launcher(&t, cx),
         };
 
+        let is_resizing = shell.dock_resizing.is_some();
         div()
             .id("zhuye-right-dock")
             .relative()
@@ -253,41 +277,30 @@ impl Render for DockPanelView {
             .bg(t.bg_2)
             .border_l_1()
             .border_color(t.line)
-            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
-                let Some((start_x, start_w)) = this.resizing else {
-                    return;
-                };
-                let dx = start_x - ev.position.x.as_f32();
-                let next_w = (start_w as f32 + dx).round().max(280.0) as u32;
-                if let Some(h) = cx.try_global::<ShellUiHandle>().cloned() {
-                    h.0.update(cx, |s, cx| s.set_dock_width_transient(next_w, cx));
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                    if this.resizing.take().is_some() {
-                        ShellActions::update_with_prefs(cx, |s, prefs, cx| {
-                            if let Some(p) = prefs {
-                                s.commit_dock_width(p, cx);
-                            }
-                        });
-                    }
-                }),
-            )
             .child(
                 div()
                     .id("dock-resizer")
-                    .w(px(4.0))
+                    .debug_selector(|| "dock-resizer".into())
+                    .w(px(6.0))
                     .h_full()
                     .cursor_col_resize()
+                    .when(is_resizing, |s| s.bg(t.accent_soft))
                     .hover(|s| s.bg(t.accent_soft))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, _, cx| {
-                            this.resizing = Some((ev.position.x.as_f32(), shell.dock_width));
-                            cx.notify();
-                        }),
+                        move |ev: &gpui_kit::MouseDownEvent, _, cx| {
+                            if ev.click_count == 2 {
+                                ShellActions::update_with_prefs(cx, |s, prefs, cx| {
+                                    if let Some(p) = prefs {
+                                        s.reset_dock_width(p, cx);
+                                    }
+                                });
+                            } else if let Some(h) = cx.try_global::<ShellUiHandle>().cloned() {
+                                h.0.update(cx, |s, cx| {
+                                    s.begin_dock_resize(ev.position.x.as_f32(), effective_w, cx);
+                                });
+                            }
+                        },
                     ),
             )
             .child(
@@ -324,6 +337,10 @@ impl Render for DockPanelView {
                                                 "dock-tab-{}",
                                                 tab.id
                                             )))
+                                            .debug_selector({
+                                                let wire = tab.kind.as_wire();
+                                                move || format!("dock-tab-kind-{wire}")
+                                            })
                                             .flex()
                                             .items_center()
                                             .gap(px(4.0))
@@ -380,13 +397,21 @@ impl Render for DockPanelView {
                                             })
                                     }))
                                     .child(
-                                        icon_btn("dock-new-tab", IconName::Plus, false, &t)
-                                            .on_click(|_, _, cx| {
+                                        icon_btn_tip(
+                                            "dock-new-tab",
+                                            IconName::Plus,
+                                            false,
+                                            tr("harness.dock.addTab", cx),
+                                            &t,
+                                        )
+                                        .on_click(
+                                            |_, _, cx| {
                                                 ShellActions::open_dock_tab(
                                                     DockTabKind::NewTab,
                                                     cx,
                                                 );
-                                            }),
+                                            },
+                                        ),
                                     ),
                             )
                             .child(
@@ -396,26 +421,53 @@ impl Render for DockPanelView {
                                     .gap(px(2.0))
                                     .when(!shell.closed_tabs.is_empty(), |el| {
                                         el.child(
-                                            icon_btn("dock-reopen", IconName::Undo2, false, &t)
-                                                .on_click(|_, _, cx| {
+                                            icon_btn_tip(
+                                                "dock-reopen",
+                                                IconName::Undo2,
+                                                false,
+                                                tr("harness.dock.recentlyClosed", cx),
+                                                &t,
+                                            )
+                                            .on_click(
+                                                |_, _, cx| {
                                                     ShellActions::reopen_closed_tab(cx);
-                                                }),
+                                                },
+                                            ),
                                         )
                                     })
                                     .child(
-                                        icon_btn(
+                                        icon_btn_tip(
+                                            "dock-quick-browser",
+                                            IconName::Globe,
+                                            active_kind == DockTabKind::Browser,
+                                            tr("harness.dock.browser", cx),
+                                            &t,
+                                        )
+                                        .on_click(
+                                            |_, _, cx| {
+                                                ShellActions::open_dock_tab(
+                                                    DockTabKind::Browser,
+                                                    cx,
+                                                );
+                                            },
+                                        ),
+                                    )
+                                    .child(
+                                        icon_btn_tip(
                                             "dock-wide",
                                             IconName::ChevronsUpDown,
                                             shell.dock_wide,
+                                            tr("harness.dock.wide", cx),
                                             &t,
                                         )
                                         .on_click(|_, _, cx| ShellActions::toggle_wide(cx)),
                                     )
                                     .child(
-                                        icon_btn(
+                                        icon_btn_tip(
                                             "dock-full",
                                             IconName::Maximize,
                                             shell.full_view_tab_id.is_some(),
+                                            tr("harness.dock.fullView", cx),
                                             &t,
                                         )
                                         .on_click(
@@ -428,7 +480,7 @@ impl Render for DockPanelView {
                                     ),
                             ),
                     )
-                    .child(div().flex_1().overflow_hidden().child(body)),
+                    .child(div().flex_1().min_h(px(0.0)).overflow_hidden().child(body)),
             )
     }
 }

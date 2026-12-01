@@ -330,6 +330,7 @@ pub struct AgentState {
     pub goal_active: bool,
     pub subagents: SubagentsState,
     pub plan_steps: Vec<PlanStepState>,
+    pub todos: Vec<TodoItemState>,
     pub loaded_plugins: Vec<LoadedPluginInfo>,
     pub prompt: Option<PromptState>,
     pub guard_stats: Option<GuardStatsEvent>,
@@ -344,4 +345,23 @@ impl AgentState {
             ..Self::default()
         }
     }
+}
+
+/// Agent 工作待办清单项（源自 `TodoWrite` 工具输出 `metadata.todos`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodoItemState {
+    pub content: String,
+    pub status: TodoItemStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_form: Option<String>,
+}
+
+/// 待办项执行状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TodoItemStatus {
+    #[default]
+    Pending,
+    InProgress,
+    Completed,
 }

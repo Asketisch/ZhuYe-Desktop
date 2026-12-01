@@ -230,3 +230,6 @@ async fn composer_prefill_and_takeovers_state_transitions(cx: &mut TestAppContex
         );
     });
 }
+
+/// 串行化依赖进程级工作区覆盖的无头测试，避免并发互相切换工作目录。
+pub(crate) static WORKSPACE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

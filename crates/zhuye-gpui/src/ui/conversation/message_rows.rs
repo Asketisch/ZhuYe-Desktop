@@ -10,7 +10,8 @@ use gpui_kit::{
 use crate::stores::types::{ToolCallStatus, UserAttachmentMeta};
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::conversation::activity::ActivityStep;
-use crate::ui::primitives::{badge_pill, tr, tr_vars};
+use crate::ui::conversation::message_list::TurnActionHandlers;
+use crate::ui::primitives::{badge_pill, mini_action_chip, tr, tr_vars};
 use crate::widgets::markdown::{ImageLightbox, LightboxImage};
 
 // 保持 `conversation::message_rows` 原有重导出契约不变。
@@ -375,5 +376,63 @@ fn render_activity_step(step: &ActivityStep, t: &ZhuyeTheme) -> gpui_kit::Div {
                     .text_color(if step.is_error { t.danger } else { t.fg_2 })
                     .child(out),
             )
+        })
+}
+
+/// 渲染每轮末尾的交互操作芯片行（Fork / Rewind / Regenerate / Continue）。
+pub(crate) fn render_turn_actions(
+    turn_id: &str,
+    is_last: bool,
+    is_aborted: bool,
+    handlers: &TurnActionHandlers,
+    t: &ZhuyeTheme,
+    cx: &App,
+) -> gpui_kit::Div {
+    let tid_fork = turn_id.to_string();
+    let tid_rew = turn_id.to_string();
+    let tid_regen = turn_id.to_string();
+    let fork_cb = handlers.on_fork.clone();
+    let rew_cb = handlers.on_rewind.clone();
+    let regen_cb = handlers.on_regenerate.clone();
+    let cont_cb = handlers.on_continue.clone();
+
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .pt(px(2.0))
+        .when_some(fork_cb, |row, cb| {
+            row.child(mini_action_chip(
+                format!("fork-{turn_id}"),
+                tr("head.fork", cx),
+                t,
+                move |w, cx| cb(tid_fork.clone(), w, cx),
+            ))
+        })
+        .when_some(rew_cb, |row, cb| {
+            row.child(mini_action_chip(
+                format!("rew-{turn_id}"),
+                tr("chat.message.rewind", cx),
+                t,
+                move |w, cx| cb(tid_rew.clone(), w, cx),
+            ))
+        })
+        .when_some(regen_cb, |row, cb| {
+            row.child(mini_action_chip(
+                format!("regen-{turn_id}"),
+                tr("chat.message.regenerate", cx),
+                t,
+                move |w, cx| cb(tid_regen.clone(), w, cx),
+            ))
+        })
+        .when(is_last && is_aborted, |row| {
+            row.when_some(cont_cb, |r, cb| {
+                r.child(mini_action_chip(
+                    "turn-continue".to_string(),
+                    tr("chat.message.continue", cx),
+                    t,
+                    move |w, cx| cb(w, cx),
+                ))
+            })
         })
 }

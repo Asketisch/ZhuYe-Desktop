@@ -1,19 +1,24 @@
 //! 右栏「计划」页签（含 Request / Ready 审批动作、草稿提交与 Markdown 正文）。
 
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
-use zhuye_protocol::PlanApprovalChoice;
+use zhuye_protocol::{ApprovalPolicy, PlanApprovalChoice};
 
 use crate::app::HostRuntime;
-use crate::stores::types::PendingPlanKind;
-use crate::stores::{AgentStoreHandle, TurnRunStatus};
+use crate::stores::policy::{read_approval_policy, write_permission_preference};
+use crate::stores::types::{AgentState, PendingPlanKind};
+use crate::stores::{
+    AgentStoreHandle, DockTabKind, PreferencesStore, ShellUiHandle, TurnRunStatus,
+};
 use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
-use crate::ui::primitives::{pill_btn, theme, tr};
+use crate::ui::nav::ShellActions;
+use crate::ui::primitives::{pill_btn, theme, tr, with_tooltip};
 use crate::widgets::markdown::{ImageLightbox, MessageMarkdownView};
 
 /// 右栏「计划」页签。
@@ -230,6 +235,51 @@ impl Render for PlanDockView {
                     ),
                 )
             })
+            .when(
+                state.permission_mode == "plan"
+                    && !show_request
+                    && !show_ready
+                    && !show_draft_submit,
+                |this| {
+                    this.child(plan_card(tr("plan.title", cx), &t).child(
+                        pill_btn("plan-dock-exit", tr("plan.exit", cx), false, &t).on_click(
+                            |_, _, cx| {
+                                let sid = cx
+                                    .try_global::<AgentStoreHandle>()
+                                    .and_then(|h| h.0.read(cx).state.loaded_session_id.clone());
+                                let next_mode = cx
+                                    .try_global::<PreferencesStore>()
+                                    .filter(|p| {
+                                        read_approval_policy(p, sid.as_deref())
+                                            == ApprovalPolicy::Prompt
+                                    })
+                                    .map(|_| "prompt")
+                                    .unwrap_or("auto");
+                                if let Some(prefs) = cx.try_global::<PreferencesStore>() {
+                                    write_permission_preference(prefs, sid.as_deref(), next_mode);
+                                }
+                                if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                                    h.0.update(cx, |s, cx| {
+                                        s.state.permission_mode = next_mode.to_string();
+                                        cx.notify();
+                                    });
+                                }
+                                if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
+                                    cx.spawn(async move |_| {
+                                        let _ = host
+                                            .tokio
+                                            .spawn(async move {
+                                                services::agent::exit_plan_mode(&host.agent).await
+                                            })
+                                            .await;
+                                    })
+                                    .detach();
+                                }
+                            },
+                        ),
+                    ))
+                },
+            )
             .child(match &self.md_view {
                 Some(view) => div().w_full().child(view.clone()).into_any_element(),
                 None => div()
@@ -258,6 +308,106 @@ pub(crate) fn approve_plan_global(id: String, choice: PlanApprovalChoice, cx: &m
     });
 }
 
+/// 当输入框提交修订意见时，若当前存在挂起的 Plan 审批则同步以 `Revise` 放行，返回是否命中。
+pub(crate) fn revise_pending_plan_if_any(cx: &mut App) -> bool {
+    let pending_id = cx.try_global::<AgentStoreHandle>().and_then(|h| {
+        h.0.read(cx)
+            .state
+            .pending_plan
+            .as_ref()
+            .map(|p| p.id.clone())
+    });
+    let Some(id) = pending_id else {
+        return false;
+    };
+    approve_plan_global(id, PlanApprovalChoice::Revise, cx);
+    true
+}
+
+/// 计划自动浮出状态跟踪器（避免同草稿/同计划重复抢焦点，新终稿到达时再次自动展开）。
+#[derive(Debug, Default)]
+pub(crate) struct PlanSurfacingTracker {
+    pub(crate) last_key: Option<String>,
+    pub(crate) last_session_id: Option<String>,
+    pub(crate) auto_approved_req_id: Option<String>,
+}
+
+/// 从只读 `AgentState` 提取计划浮出判断所需的轻量快照（及时释放实体借用）。
+pub(crate) struct PlanSurfaceSnapshot {
+    pub(crate) session_id: Option<String>,
+    pub(crate) permission_mode: String,
+    pub(crate) pending_id_and_kind: Option<(String, PendingPlanKind)>,
+    pub(crate) plan_id: Option<String>,
+    pub(crate) draft_path: Option<String>,
+}
+
+impl PlanSurfaceSnapshot {
+    pub(crate) fn from_state(state: &AgentState) -> Self {
+        Self {
+            session_id: state.loaded_session_id.clone(),
+            permission_mode: state.permission_mode.clone(),
+            pending_id_and_kind: state.pending_plan.as_ref().map(|p| (p.id.clone(), p.kind)),
+            plan_id: state.plan.as_ref().map(|p| p.plan_id.clone()),
+            draft_path: state
+                .plan_draft
+                .as_ref()
+                .map(|d| d.path.clone().unwrap_or_else(|| d.draft_id.clone())),
+        }
+    }
+}
+
+/// 根据计划草稿/终稿/审批门的变化自动在右侧 Dock 展开「计划模式」标签页（对齐 Tauri `usePlanSurfacing`）。
+pub(crate) fn sync_plan_surfacing(
+    tracker: &mut PlanSurfacingTracker,
+    snap: PlanSurfaceSnapshot,
+    cx: &mut App,
+) {
+    if snap.permission_mode == "plan"
+        && let Some((ref req_id, PendingPlanKind::Request)) = snap.pending_id_and_kind
+    {
+        if tracker.auto_approved_req_id.as_deref() != Some(req_id.as_str()) {
+            tracker.auto_approved_req_id = Some(req_id.clone());
+            let approve_id = req_id.clone();
+            cx.defer(move |cx| {
+                approve_plan_global(approve_id, PlanApprovalChoice::ManualApprove, cx);
+            });
+        }
+    } else {
+        tracker.auto_approved_req_id = None;
+    }
+
+    let next_key = match &snap.pending_id_and_kind {
+        Some((id, PendingPlanKind::Ready)) => Some(format!("ready-gate:{id}")),
+        _ => snap
+            .plan_id
+            .as_ref()
+            .map(|id| format!("plan:{id}"))
+            .or_else(|| snap.draft_path.as_ref().map(|path| format!("draft:{path}"))),
+    };
+
+    let session_changed = snap.session_id != tracker.last_session_id;
+    tracker.last_session_id = snap.session_id;
+
+    if next_key != tracker.last_key {
+        tracker.last_key = next_key.clone();
+        if next_key.is_some() {
+            ShellActions::open_dock_tab(DockTabKind::Plan, cx);
+        } else if session_changed
+            && snap.permission_mode != "plan"
+            && let Some(sh) = cx.try_global::<ShellUiHandle>().cloned()
+            && let Some(prefs) = cx.try_global::<PreferencesStore>().cloned()
+            && sh
+                .0
+                .read(cx)
+                .open_tabs
+                .iter()
+                .any(|t| t.kind == DockTabKind::Plan)
+        {
+            sh.0.update(cx, |s, cx| s.close_dock_tab("tab-plan", &prefs, cx));
+        }
+    }
+}
+
 fn plan_card(title: impl Into<String>, t: &ZhuyeTheme) -> gpui_kit::Div {
     div()
         .flex()
@@ -275,4 +425,65 @@ fn plan_card(title: impl Into<String>, t: &ZhuyeTheme) -> gpui_kit::Div {
                 .text_color(t.fg_3)
                 .child(title.into()),
         )
+}
+
+/// 渲染会话区域右上角计划状态胶囊（替代把「计划」塞入底部权限选择器；点击打开右栏计划面板）。
+pub(crate) fn render_chat_plan_capsule(
+    state: &AgentState,
+    t: &ZhuyeTheme,
+    cx: &App,
+) -> Option<AnyElement> {
+    let active = state.permission_mode == "plan"
+        || state.plan.is_some()
+        || state.plan_draft.is_some()
+        || state.pending_plan.is_some();
+    if !active {
+        return None;
+    }
+    let label = if state.pending_plan.is_some() || state.plan.is_some() {
+        format!(
+            "{} · {}",
+            tr("statusPanel.plan", cx),
+            tr("statusPanel.plan_ready", cx)
+        )
+    } else if state.plan_draft.is_some() {
+        format!(
+            "{} · {}",
+            tr("statusPanel.plan", cx),
+            tr("statusPanel.plan_draft", cx)
+        )
+    } else {
+        tr("plan.title", cx)
+    };
+    let hover = t.accent_soft;
+    Some(
+        with_tooltip(
+            div()
+                .id("chat-plan-capsule")
+                .debug_selector(|| "chat-plan-capsule".into())
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .px(px(9.0))
+                .py(px(3.0))
+                .rounded(px(999.0))
+                .bg(t.accent_bg)
+                .border_1()
+                .border_color(t.accent_line)
+                .text_size(px(t.fs_xs))
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(t.accent)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .on_click(|_, _, cx| ShellActions::open_dock_tab(DockTabKind::Plan, cx))
+                .child(
+                    Icon::new(IconName::File)
+                        .size(px(12.0))
+                        .text_color(t.accent),
+                )
+                .child(label),
+            tr("plan.title", cx),
+        )
+        .into_any_element(),
+    )
 }

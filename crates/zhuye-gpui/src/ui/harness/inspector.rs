@@ -7,13 +7,14 @@ use gpui_kit::{
 };
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::git::{GitLogEntry, GitStatus};
-use zhuye_protocol::event_msg::PlanStepStatus;
 
 use crate::app::HostRuntime;
 use crate::stores::types::ServerRuntimeStatus;
 use crate::stores::{AgentStoreHandle, InspectorTab, ShellUiHandle};
 use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};
+use crate::ui::harness::dock_tabs::render_usage_summary_card;
 use crate::ui::harness::inspector_git::{inspector_card, render_inspector_git_panel};
+use crate::ui::harness::todo_capsule::render_todo_items_list;
 use crate::ui::nav::ShellActions;
 use crate::ui::primitives::{
     badge_pill, context_ring, format_number, pill_btn, theme, tr, tr_vars,
@@ -215,6 +216,15 @@ impl InspectorView {
                         )
                     }),
             )
+            .child(
+                div()
+                    .id("inspector-usage-card")
+                    .debug_selector(|| "inspector-usage-card".into())
+                    .child(
+                        inspector_card(tr("nav.usage", cx), t)
+                            .child(render_usage_summary_card(t, cx)),
+                    ),
+            )
             .when(pending_total > 0, |this| {
                 this.child(
                     inspector_card(tr("inspector.pendingTitle", cx), t).child(
@@ -264,31 +274,17 @@ impl InspectorView {
                         .into_any_element()
                 },
             ))
-            .when(!state.plan_steps.is_empty(), |this| {
+            .when_some(render_todo_items_list(&state, t), |this, list| {
+                let title = if !state.todos.is_empty() {
+                    tr("inspector.todoList", cx)
+                } else {
+                    tr("inspector.steps", cx)
+                };
                 this.child(
-                    inspector_card(tr("inspector.steps", cx), t).child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .children(state.plan_steps.iter().map(|step| {
-                                let (mark, fg) = match step.status {
-                                    PlanStepStatus::Done => ("✓", t.ok),
-                                    PlanStepStatus::InProgress => ("●", t.accent),
-                                    PlanStepStatus::Skipped => ("−", t.fg_4),
-                                    PlanStepStatus::Pending => ("○", t.fg_3),
-                                };
-                                div()
-                                    .flex()
-                                    .items_start()
-                                    .gap(px(6.0))
-                                    .text_size(px(t.fs_sm))
-                                    .child(div().text_color(fg).child(mark))
-                                    .child(
-                                        div().flex_1().text_color(t.fg_2).child(step.title.clone()),
-                                    )
-                            })),
-                    ),
+                    div()
+                        .id("inspector-todo-card")
+                        .debug_selector(|| "inspector-todo-card".into())
+                        .child(inspector_card(title, t).child(list)),
                 )
             })
             .when_some(state.last_error, |this, err| {

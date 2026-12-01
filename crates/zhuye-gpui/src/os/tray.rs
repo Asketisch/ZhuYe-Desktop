@@ -16,33 +16,7 @@ pub(crate) fn load_cropped_clear_logo_rgba(
     bytes: &[u8],
     target_height: u32,
 ) -> anyhow::Result<(Vec<u8>, u32, u32)> {
-    let img = image::load_from_memory(bytes)?.into_rgba8();
-    let (w, h) = img.dimensions();
-    if w == 0 || h == 0 {
-        anyhow::bail!("empty tray logo image");
-    }
-    let (mut min_x, mut min_y, mut max_x, mut max_y) = (w, h, 0u32, 0u32);
-    for (x, y, px) in img.enumerate_pixels() {
-        if px[3] > 16 {
-            min_x = min_x.min(x);
-            min_y = min_y.min(y);
-            max_x = max_x.max(x);
-            max_y = max_y.max(y);
-        }
-    }
-    let cropped = if max_x >= min_x && max_y >= min_y {
-        image::imageops::crop_imm(&img, min_x, min_y, max_x - min_x + 1, max_y - min_y + 1)
-            .to_image()
-    } else {
-        img
-    };
-    let (cw, ch) = cropped.dimensions();
-    let th = target_height.max(1);
-    let tw = ((cw as f64 / ch.max(1) as f64) * th as f64)
-        .round()
-        .max(1.0) as u32;
-    let resized = image::imageops::resize(&cropped, tw, th, image::imageops::FilterType::Lanczos3);
-    Ok((resized.into_raw(), tw, th))
+    crate::widgets::crop_rgba_tight(bytes, target_height)
 }
 
 #[cfg(target_os = "macos")]

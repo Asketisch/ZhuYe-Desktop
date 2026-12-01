@@ -67,7 +67,7 @@ impl Default for PersistedShellUi {
             semantic: false,
             inspector_tab: "overview".to_string(),
             active_kind: "inspector".to_string(),
-            open_kinds: vec!["inspector".to_string()],
+            open_kinds: vec!["inspector".to_string(), "browser".to_string()],
         }
     }
 }
@@ -88,6 +88,8 @@ pub struct GpuiPrefsData {
     pub drafts: BTreeMap<String, String>,
     pub lsp_enabled: BTreeMap<String, bool>,
     pub pinned_sessions: Vec<String>,
+    pub pinned_workspaces: Vec<String>,
+    pub workspace_aliases: BTreeMap<String, String>,
 }
 
 impl Default for GpuiPrefsData {
@@ -105,6 +107,8 @@ impl Default for GpuiPrefsData {
             drafts: BTreeMap::new(),
             lsp_enabled: BTreeMap::new(),
             pinned_sessions: Vec::new(),
+            pinned_workspaces: Vec::new(),
+            workspace_aliases: BTreeMap::new(),
         }
     }
 }
@@ -220,6 +224,40 @@ impl PreferencesStore {
             .pinned_sessions
             .iter()
             .any(|id| id == session_id)
+    }
+
+    /// 切换工作区置顶状态并返回最新状态。
+    pub fn toggle_pinned_workspace(&self, path: &str) -> bool {
+        self.update(|data| {
+            if let Some(pos) = data.pinned_workspaces.iter().position(|p| p == path) {
+                data.pinned_workspaces.remove(pos);
+                false
+            } else {
+                data.pinned_workspaces.push(path.to_string());
+                true
+            }
+        })
+    }
+
+    /// 更新工作区自定义展示别名（空白串清除并回落目录名）。
+    pub fn set_workspace_alias(&self, path: &str, alias: &str) {
+        self.update(|data| {
+            let trimmed = alias.trim();
+            if trimmed.is_empty() {
+                data.workspace_aliases.remove(path);
+            } else {
+                data.workspace_aliases
+                    .insert(path.to_string(), trimmed.to_string());
+            }
+        });
+    }
+
+    /// 清理被删除工作区对应的本地置顶与别名偏好。
+    pub fn remove_workspace_prefs(&self, path: &str) {
+        self.update(|data| {
+            data.pinned_workspaces.retain(|p| p != path);
+            data.workspace_aliases.remove(path);
+        });
     }
 
     /// 将当前偏好实例从 GPUI `App` 取得。

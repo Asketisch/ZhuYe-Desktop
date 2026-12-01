@@ -127,6 +127,70 @@
     "en": "Filter by @actor mention…",
     "zh-CN": "按 @actor 搜索 mention…"
   },
+  "advanced.param.active": {
+    "en": "[active] Default active provider group, model ID, and reasoning effort (low / medium / high).",
+    "zh-CN": "[active] 默认激活的模型供应商分组（provider）、默认模型 ID（model）以及推理强度（effort：low / medium / high）。"
+  },
+  "advanced.param.hooks": {
+    "en": "[hooks] Lifecycle command hooks, timeout thresholds, and fail-closed security policy.",
+    "zh-CN": "[hooks] 生命周期脚本钩子（会话/工具前后触发）、超时阈值与失败阻断策略。"
+  },
+  "advanced.param.mcp": {
+    "en": "[mcp_servers.<name>] External MCP servers with transport (stdio / http / sse), command/URL, args, and env.",
+    "zh-CN": "[mcp_servers.<name>] 外部 MCP 服务定义：传输协议（stdio / http / sse）、启动命令或 URL、参数与环境变量。"
+  },
+  "advanced.param.memory": {
+    "en": "[memory] Automatic cross-session memory extraction and persistent user/project note scoping.",
+    "zh-CN": "[memory] 跨会话自动记忆提炼开关、注入字符预算与用户/项目作用域配置。"
+  },
+  "advanced.param.modelGroup": {
+    "en": "[[model_group]] Provider group name, base_url, api_type (openai_responses / openai_chat / anthropic), api_key, and model list.",
+    "zh-CN": "[[model_group]] 模型供应商分组：名称（name）、接口地址（base_url）、协议格式（api_type）、密钥（api_key）及旗下模型列表。"
+  },
+  "advanced.param.permissions": {
+    "en": "[permissions] Approval mode (default / auto / bypass) and allow / ask / deny rules for tools and paths.",
+    "zh-CN": "[permissions] 权限模式（默认 / 自动 / 跳过确认）以及命令或路径的允许 / 询问 / 拒绝规则。"
+  },
+  "advanced.param.poolDesc": {
+    "en": "Healthy credentials actively serve requests. Keys hitting rate-limits or auth errors enter temporary cooldown and automatically fail over when multiple keys exist.",
+    "zh-CN": "健康（healthy）凭据会参与模型请求调度；触发限流（429）或鉴权异常时会自动进入冷却并故障转移至组内其他可用凭据。"
+  },
+  "advanced.param.sandbox": {
+    "en": "[sandbox] Execution isolation mode (read-only / workspace-write / full-access), writable roots, and network access.",
+    "zh-CN": "[sandbox] 执行隔离级别（只读 / 工作区可写 / 完全访问）、额外可写目录（writable_roots）与网络访问权限。"
+  },
+  "advanced.param.title": {
+    "en": "Config Parameter Reference",
+    "zh-CN": "核心配置参数说明"
+  },
+  "advanced.param.tomlHint": {
+    "en": "Edits are validated against schema on save and applied across the desktop runtime without restarting.",
+    "zh-CN": "下方可直接编辑 config.toml 原始配置；点击保存后会经过服务端 Schema 校验并即时生效。"
+  },
+  "auto.desc": {
+    "en": "Orchestrate task boards, squad delegation, cron schedules, pipelines, and side-channels.",
+    "zh-CN": "统一编排任务看板、Squad 委派、定时与 Autopilot 巡检、讨论流水线及旁路并发任务。"
+  },
+  "auto.tab.schedule": {
+    "en": "Schedule & Autopilot",
+    "zh-CN": "定时与巡检"
+  },
+  "auto.tab.sideChannel": {
+    "en": "Side-Channel",
+    "zh-CN": "旁路并发"
+  },
+  "auto.tab.squad": {
+    "en": "Squad",
+    "zh-CN": "Squad 协同"
+  },
+  "auto.tab.tasks": {
+    "en": "Tasks & Teams",
+    "zh-CN": "任务与团队"
+  },
+  "auto.tab.workflows": {
+    "en": "Workflows",
+    "zh-CN": "讨论与流水线"
+  },
   "agents.active.badge": {
     "en": "active",
     "zh-CN": "活跃"
@@ -571,6 +635,10 @@
     "en": "Embedded browser is not wired yet — use Remote / Computer Use for now.",
     "zh-CN": "内嵌浏览器尚未接线 —— 暂用 远程 / 电脑控制。"
   },
+  "bottom.newTerminal": {
+    "en": "New terminal",
+    "zh-CN": "新建终端"
+  },
   "bottom.preview": {
     "en": "Preview",
     "zh-CN": "预览"
@@ -591,6 +659,10 @@
     "en": "Terminal",
     "zh-CN": "终端"
   },
+  "browser.back": {
+    "en": "Back",
+    "zh-CN": "后退"
+  },
   "browser.desk": {
     "en": "Desk",
     "zh-CN": "桌面"
@@ -602,6 +674,10 @@
   "browser.emptySub": {
     "en": "Start to launch the controlled browser, or let the agent drive it via the browser plugin.",
     "zh-CN": "启动受控浏览器,或让 agent 经 browser 插件驱动页面。"
+  },
+  "browser.forward": {
+    "en": "Forward",
+    "zh-CN": "前进"
   },
   "browser.live": {
     "en": "Live:",
@@ -958,6 +1034,10 @@
   "chat.subagentBanner": {
     "en": "Subagent Session: {id}",
     "zh-CN": "子代理会话：{id}"
+  },
+  "chat.toggleSplit": {
+    "en": "Toggle diff split view",
+    "zh-CN": "切换对比分屏"
   },
   "chat.subagentViewer.close": {
     "en": "Back to parent session",
@@ -1820,16 +1900,60 @@
     "zh-CN": "询问"
   },
   "composer.controls.perm.auto": {
-    "en": "Autonomous",
-    "zh-CN": "自主模式"
+    "en": "Auto",
+    "zh-CN": "自动"
   },
   "composer.controls.perm.full": {
     "en": "Full access",
     "zh-CN": "完全访问"
   },
+  "composer.controls.perm.fullConfirm.ack": {
+    "en": "I understand these risks and accept responsibility for data safety under Full access.",
+    "zh-CN": "我已了解上述风险，并对开启完全访问期间的数据安全负责。"
+  },
+  "composer.controls.perm.fullConfirm.confirm": {
+    "en": "Enable Full access",
+    "zh-CN": "确认启用"
+  },
+  "composer.controls.perm.fullConfirm.filesDesc": {
+    "en": "Read, create, edit, or delete files inside the workspace and allowed paths without prompts (OS sandbox limits and explicit deny rules still apply).",
+    "zh-CN": "直接读取、创建、修改或删除工作区及允许路径内的文件（OS 沙箱目录限制与显式「拒绝」规则仍会生效）。"
+  },
+  "composer.controls.perm.fullConfirm.filesTitle": {
+    "en": "Files & folders",
+    "zh-CN": "文件和文件夹"
+  },
+  "composer.controls.perm.fullConfirm.footerNote": {
+    "en": "These actions risk code or data loss, credential exposure, or prompt injection (explicit Deny and Ask permission rules still apply). Enable only when you trust the task and workspace; switch back to Ask or Auto anytime.",
+    "zh-CN": "上述操作可能导致代码与敏感数据丢失、凭据泄露或受提示注入影响；显式配置的「拒绝（Deny）」及强制询问（Ask）规则仍受保护。请仅在信任当前任务与工作区时启用，可随时在底栏切回「询问」或「自动」。"
+  },
+  "composer.controls.perm.fullConfirm.netDesc": {
+    "en": "Make network requests, control the built-in browser, and invoke enabled MCP servers, skills, plugins, and Hook decisions directly.",
+    "zh-CN": "直接发起网络请求、操控内置浏览器，并调用已启用的 MCP 服务、技能、插件及 Hook 决策，无需逐项授权。"
+  },
+  "composer.controls.perm.fullConfirm.netTitle": {
+    "en": "Network, browser & connected tools",
+    "zh-CN": "网络、浏览器与已连接工具"
+  },
+  "composer.controls.perm.fullConfirm.subtitle": {
+    "en": "When enabled, ZhuYe can run the following operations without per-action confirmation:",
+    "zh-CN": "启用后，烛夜智能体可直接执行以下操作，无需逐次请求你确认："
+  },
+  "composer.controls.perm.fullConfirm.termDesc": {
+    "en": "Run Shell / Bash commands, install packages, perform Git operations, skip high-risk prompts, and allow Bash execution even in Plan mode.",
+    "zh-CN": "直接运行 Shell / Bash 命令、安装依赖、执行 Git 操作或修改系统配置，跳过高危命令弹窗，并在计划（Plan）模式下放开 Bash。"
+  },
+  "composer.controls.perm.fullConfirm.termTitle": {
+    "en": "Terminal & high-risk commands",
+    "zh-CN": "终端与高危命令"
+  },
+  "composer.controls.perm.fullConfirm.title": {
+    "en": "Enable Full access?",
+    "zh-CN": "要启用完全访问吗？"
+  },
   "composer.controls.perm.guarded": {
-    "en": "Autonomous",
-    "zh-CN": "自主模式"
+    "en": "Auto",
+    "zh-CN": "自动"
   },
   "composer.controls.perm.plan": {
     "en": "Plan",
@@ -1855,13 +1979,41 @@
     "en": "Pick the preset variant that best matches the current model; falls back to the default when nothing matches.",
     "zh-CN": "按当前模型自动选择最匹配的提示词方案变体，无匹配时回落默认。"
   },
+  "composer.controls.prompt.autoTag": {
+    "en": "Auto",
+    "zh-CN": "智能"
+  },
+  "composer.controls.prompt.current": {
+    "en": "Current: {label}",
+    "zh-CN": "当前：{label}"
+  },
+  "composer.controls.prompt.defaultTag": {
+    "en": "Default",
+    "zh-CN": "默认"
+  },
   "composer.controls.prompt.follow": {
     "en": "Follow default",
     "zh-CN": "跟随默认"
   },
+  "composer.controls.prompt.followHint": {
+    "en": "Use built-in / workspace default layer",
+    "zh-CN": "使用内置 / 工作区默认提示词层"
+  },
   "composer.controls.prompt.hint": {
     "en": "Locked once the session starts — a stable system prompt keeps the provider prompt cache warm.",
     "zh-CN": "会话开始后锁定 —— 系统提示词恒定才能让供应商提示词缓存持续命中。"
+  },
+  "composer.controls.prompt.sectionAuto": {
+    "en": "Strategy",
+    "zh-CN": "基础模式"
+  },
+  "composer.controls.prompt.sectionCustom": {
+    "en": "Custom layers",
+    "zh-CN": "自定义提示词层"
+  },
+  "composer.controls.prompt.sectionVendors": {
+    "en": "Vendor & model presets",
+    "zh-CN": "厂商与模型预设"
   },
   "composer.controls.promptAria": {
     "en": "System prompt preset",
@@ -2251,13 +2403,17 @@
     "en": "Isolated worktree created: {name}",
     "zh-CN": "已创建隔离 worktree：{name}"
   },
+  "composer.worktree.creating": {
+    "en": "Creating worktree…",
+    "zh-CN": "正在创建 worktree…"
+  },
   "composer.worktree.inWorktreeHint": {
     "en": "This session runs in an isolated worktree",
     "zh-CN": "当前会话运行在隔离 worktree 中"
   },
   "composer.worktree.label": {
-    "en": "worktree",
-    "zh-CN": "worktree"
+    "en": "Worktree",
+    "zh-CN": "Worktree"
   },
   "composer.worktree.slashUnsupported": {
     "en": "Slash commands are not supported for the first message of a worktree session",
@@ -4019,17 +4175,33 @@
     "en": "Start a chat to create your first session.",
     "zh-CN": "开启第一次对话来创建你的第一个会话。"
   },
+  "home.starter.explain.label": {
+    "en": "Explain architecture",
+    "zh-CN": "解释项目架构"
+  },
   "home.starter.explain.prompt": {
     "en": "Explain the project architecture and key entry points.",
     "zh-CN": "请解释当前项目的整体架构与关键入口。"
+  },
+  "home.starter.refactor.label": {
+    "en": "Refactor large modules",
+    "zh-CN": "重构过大模块"
   },
   "home.starter.refactor.prompt": {
     "en": "Identify overly large modules and propose clean splits.",
     "zh-CN": "找出过大的模块并提出清晰的拆分方案。"
   },
+  "home.starter.review.label": {
+    "en": "Review git diff",
+    "zh-CN": "审查 Git 变更"
+  },
   "home.starter.review.prompt": {
     "en": "Review uncommitted git diff for correctness and style.",
     "zh-CN": "审查当前未提交的 git diff，检查正确性与代码风格。"
+  },
+  "home.starter.tests.label": {
+    "en": "Run & debug tests",
+    "zh-CN": "运行并排查测试"
   },
   "home.starter.tests.prompt": {
     "en": "Run the test suite and investigate any failing test.",
@@ -4479,6 +4651,10 @@
     "en": "+ Add Server",
     "zh-CN": "+ 添加服务"
   },
+  "mcp.builtinNote": {
+    "en": "Local workspace file read/write/edit/search tools are built into ZhuYe core — no Filesystem MCP server is needed. Use MCP to connect external tools and APIs.",
+    "zh-CN": "工作区本地文件读写、编辑、检索与目录浏览均为烛夜内置核心能力，无需额外配置 Filesystem MCP；MCP 主要用于接入 GitHub、数据库、Fetch 等外部扩展服务。"
+  },
   "mcp.catalogTab": {
     "en": "Catalog ({count})",
     "zh-CN": "精选目录 ({count})"
@@ -4488,8 +4664,8 @@
     "zh-CN": "参数（空格分隔）"
   },
   "mcp.phName": {
-    "en": "Server name (e.g. filesystem)",
-    "zh-CN": "服务名称（例如 filesystem）"
+    "en": "Server name (e.g. github)",
+    "zh-CN": "服务名称（例如 github）"
   },
   "mcp.phTarget": {
     "en": "Command (npx) or URL (https://…)",
@@ -5146,6 +5322,10 @@
   "nav.marketplace": {
     "en": "Plugins & Skills",
     "zh-CN": "插件与技能"
+  },
+  "nav.mcp": {
+    "en": "MCP",
+    "zh-CN": "MCP"
   },
   "nav.newChat": {
     "en": "New chat",
@@ -8215,9 +8395,17 @@
     "en": "Advanced",
     "zh-CN": "高级"
   },
+  "settingsPage.nav.agents": {
+    "en": "Subagents",
+    "zh-CN": "子智能体"
+  },
   "settingsPage.nav.appearance": {
     "en": "Appearance",
     "zh-CN": "外观"
+  },
+  "settingsPage.nav.automation": {
+    "en": "Automation",
+    "zh-CN": "自动化"
   },
   "settingsPage.nav.behavior": {
     "en": "Behavior and tools",
@@ -8230,6 +8418,10 @@
   "settingsPage.nav.hooks": {
     "en": "Hooks",
     "zh-CN": "钩子"
+  },
+  "settingsPage.nav.kms": {
+    "en": "Knowledge Base",
+    "zh-CN": "知识库"
   },
   "settingsPage.nav.mcp": {
     "en": "MCP Servers",
@@ -8831,6 +9023,10 @@
     "en": "Exported: {path}",
     "zh-CN": "已导出：{path}"
   },
+  "sidebar.group.actions": {
+    "en": "Project actions",
+    "zh-CN": "项目操作"
+  },
   "sidebar.group.collapseAria": {
     "en": "Toggle project section",
     "zh-CN": "展开或折叠项目"
@@ -8838,6 +9034,18 @@
   "sidebar.group.current": {
     "en": "Current workspace",
     "zh-CN": "当前工作区"
+  },
+  "sidebar.group.deleteProject": {
+    "en": "Delete project",
+    "zh-CN": "删除项目"
+  },
+  "sidebar.group.editProject": {
+    "en": "Edit project",
+    "zh-CN": "编辑项目"
+  },
+  "sidebar.group.manageProjects": {
+    "en": "Manage projects…",
+    "zh-CN": "管理项目…"
   },
   "sidebar.group.newChatIn": {
     "en": "New chat in this project",
@@ -8854,6 +9062,34 @@
   "sidebar.group.removeConfirm": {
     "en": "Remove this project from the list? Its files and sessions will be kept.",
     "zh-CN": "从列表移除此项目？项目文件和会话会保留。"
+  },
+  "sidebar.group.showLess": {
+    "en": "Show less",
+    "zh-CN": "收起"
+  },
+  "sidebar.group.showMore": {
+    "en": "Show more",
+    "zh-CN": "显示更多"
+  },
+  "sidebar.explorer": {
+    "en": "Workspace Files",
+    "zh-CN": "工作区文件"
+  },
+  "sidebar.explorerEmpty": {
+    "en": "No files in workspace",
+    "zh-CN": "当前工作区暂无文件"
+  },
+  "sidebar.nav.agents": {
+    "en": "Subagents",
+    "zh-CN": "子智能体"
+  },
+  "sidebar.nav.kms": {
+    "en": "Knowledge Base",
+    "zh-CN": "知识库"
+  },
+  "sidebar.section.explore": {
+    "en": "Workspace & Tools",
+    "zh-CN": "工作台导航"
   },
   "sidebar.loading": {
     "en": "Loading…",
@@ -8874,6 +9110,10 @@
   "sidebar.refresh": {
     "en": "Refresh",
     "zh-CN": "刷新"
+  },
+  "sidebar.refreshSessions": {
+    "en": "Refresh sessions & workspaces",
+    "zh-CN": "刷新会话与工作区"
   },
   "sidebar.renamePrompt": {
     "en": "New session name",
@@ -10087,6 +10327,14 @@
     "en": "No sessions to clear.",
     "zh-CN": "没有可清空的会话。"
   },
+  "toast.promptRefreshed": {
+    "en": "Prompt updated",
+    "zh-CN": "提示词已更新"
+  },
+  "toast.rewound": {
+    "en": "Rewound {count} message(s)",
+    "zh-CN": "已回退 {count} 条消息"
+  },
   "toast.saveFailed": {
     "en": "Save failed: {msg}",
     "zh-CN": "保存失败: {msg}"
@@ -10334,6 +10582,50 @@
   "usage.cachedHitCol": {
     "en": "Cached Hit",
     "zh-CN": "缓存命中"
+  },
+  "usage.chart.activeDays": {
+    "en": "Active Days (91d)",
+    "zh-CN": "近 91 天活跃天"
+  },
+  "usage.chart.distribution": {
+    "en": "Model Token Share",
+    "zh-CN": "模型用量占比"
+  },
+  "usage.chart.noData": {
+    "en": "Start a session to populate the activity trend.",
+    "zh-CN": "发起会话后将在此展示每日活跃折线趋势。"
+  },
+  "usage.chart.noModels": {
+    "en": "No model calls recorded yet.",
+    "zh-CN": "暂无已记录的模型 Token 用量分布。"
+  },
+  "usage.chart.other": {
+    "en": "Other",
+    "zh-CN": "其他模型"
+  },
+  "usage.chart.range30": {
+    "en": "30d",
+    "zh-CN": "近 30 天"
+  },
+  "usage.chart.range91": {
+    "en": "91d",
+    "zh-CN": "近 91 天"
+  },
+  "usage.chart.sessions": {
+    "en": "Sessions",
+    "zh-CN": "会话数"
+  },
+  "usage.chart.totalCalls": {
+    "en": "Total Model Calls",
+    "zh-CN": "累计调用次数"
+  },
+  "usage.chart.totalTokens": {
+    "en": "Cumulative Tokens",
+    "zh-CN": "累计总 Token"
+  },
+  "usage.chart.trendTitle": {
+    "en": "Daily Activity Trend",
+    "zh-CN": "每日会话活跃趋势"
   },
   "usage.calls": {
     "en": "Calls",

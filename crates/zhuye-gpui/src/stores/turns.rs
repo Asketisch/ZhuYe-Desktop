@@ -238,8 +238,9 @@ pub fn complete_tool(
     output: &ToolOutput,
     final_args: Option<&serde_json::Value>,
     child_id: Option<String>,
-) {
+) -> Option<String> {
     let idx = ensure_turn_idx(turns, turn_id);
+    let mut matched_tool = None;
     for item in turns[idx].items.iter_mut().rev() {
         if let TurnItem::ToolCall {
             call_id: cid,
@@ -263,6 +264,7 @@ pub fn complete_tool(
                     *args_summary = refreshed;
                 }
             }
+            matched_tool = Some(tool_name.clone());
             break;
         }
     }
@@ -279,6 +281,7 @@ pub fn complete_tool(
             elapsed_ms: Some(output.elapsed_ms),
         });
     }
+    matched_tool
 }
 
 /// 将指定 Turn 标记为终态，闭合思考块、流式文本与未完成工具调用。

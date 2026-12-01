@@ -72,6 +72,12 @@ pub struct NavState {
     pub view_mode: ChatViewMode,
     /// 右上角快捷启动 / 会话筛选等一次性提示触发计数。
     pub session_reload_seq: u64,
+    /// 工作区切换版本号（`new_chat_in_workspace` / 工作区选择器变更时递增，通知首页与选择条刷新）。
+    pub workspace_rev: u64,
+    /// 从侧栏/Dock 点击工作区文件时递交给 `FilesPageView` 在右侧主工作区打开的相对路径。
+    pub pending_file_open: Option<String>,
+    /// 从侧栏工作区菜单触发直达 Git Worktrees 标签页。
+    pub pending_git_worktrees: bool,
 }
 
 impl NavState {
@@ -203,6 +209,68 @@ impl NavController {
             s.session_reload_seq = s.session_reload_seq.saturating_add(1);
             cx.notify();
         });
+    }
+
+    /// 广播工作区变更信号（通知首页 Hero、标题栏与输入区选择器重拉工作区上下文）。
+    pub fn notify_workspace_changed(cx: &mut App) {
+        let entity = Self::entity(cx);
+        entity.update(cx, |s, cx| {
+            s.workspace_rev = s.workspace_rev.saturating_add(1);
+            cx.notify();
+        });
+    }
+
+    /// 在左侧栏右侧的主工作区中打开指定相对路径文件（类似 VS Code 编辑区，而非底部预览）。
+    pub fn open_workspace_file(rel_path: impl Into<String>, cx: &mut App) {
+        let path = rel_path.into();
+        let entity = Self::entity(cx);
+        entity.update(cx, |s, cx| {
+            s.pending_file_open = Some(path);
+            s.route = NavRoute::Files;
+            cx.notify();
+        });
+        if let Some(handle) = cx.try_global::<ShellUiHandle>().cloned() {
+            handle.0.update(cx, |s, cx| s.close_settings(cx));
+        }
+    }
+
+    /// 消费挂起的工作区文件打开请求。
+    pub fn take_pending_file(cx: &mut App) -> Option<String> {
+        let entity = Self::entity(cx);
+        let has = entity.read(cx).pending_file_open.is_some();
+        if !has {
+            return None;
+        }
+        let mut out = None;
+        entity.update(cx, |s, _| {
+            out = s.pending_file_open.take();
+        });
+        out
+    }
+
+    /// 跳转到 Git 页并定位到 Worktrees 标签页。
+    pub fn open_git_worktrees(cx: &mut App) {
+        let entity = Self::entity(cx);
+        entity.update(cx, |s, cx| {
+            s.pending_git_worktrees = true;
+            s.route = NavRoute::Git;
+            cx.notify();
+        });
+        if let Some(handle) = cx.try_global::<ShellUiHandle>().cloned() {
+            handle.0.update(cx, |s, cx| s.close_settings(cx));
+        }
+    }
+
+    /// 消费挂起的 Git Worktrees 页签定位请求。
+    pub fn take_pending_git_worktrees(cx: &mut App) -> bool {
+        let entity = Self::entity(cx);
+        if !entity.read(cx).pending_git_worktrees {
+            return false;
+        }
+        entity.update(cx, |s, _| {
+            s.pending_git_worktrees = false;
+        });
+        true
     }
 }
 
