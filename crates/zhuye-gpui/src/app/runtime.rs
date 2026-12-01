@@ -130,6 +130,7 @@ impl HostRuntime {
         let session_rx = agent.subscribe_session();
         let background_rx = agent.subscribe_background();
         let agent_for_install = agent.clone();
+        agent_for_install.mark_install_started();
 
         tokio_rt.spawn(async move {
             agent_for_install.install_agent_thread().await;

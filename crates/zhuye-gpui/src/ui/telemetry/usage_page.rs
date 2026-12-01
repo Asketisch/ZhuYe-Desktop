@@ -17,10 +17,12 @@ use crate::stores::AgentStoreHandle;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{format_compact_tokens, icon_btn, pill_btn, theme, tr};
+use crate::ui::telemetry::usage_charts::{render_charts_row, render_global_kpis};
 
 /// Usage 统计与费率卡视图实体。
 pub struct UsagePageView {
     embedded: bool,
+    trend_days: usize,
     session_id: Option<String>,
     stats: Option<SessionStats>,
     models: Vec<ModelUsage>,
@@ -32,6 +34,7 @@ impl UsagePageView {
     pub fn new(embedded: bool, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             embedded,
+            trend_days: 30,
             session_id: None,
             stats: None,
             models: Vec::new(),
@@ -105,7 +108,7 @@ impl UsagePageView {
 impl Render for UsagePageView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let pad = if self.embedded { 12.0 } else { 20.0 };
+        let pad = 20.0;
         let max_model_tok = self
             .models
             .iter()
@@ -122,9 +125,10 @@ impl Render for UsagePageView {
         div()
             .id("usage-page-root")
             .size_full()
+            .min_h(px(0.0))
             .flex()
             .flex_col()
-            .bg(t.bg)
+            .bg(if self.embedded { t.bg_2 } else { t.bg })
             .child(
                 div()
                     .px(px(pad))
@@ -166,13 +170,34 @@ impl Render for UsagePageView {
             .child(
                 div()
                     .id("usage-scroll")
+                    .debug_selector(|| "usage-scroll".into())
                     .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
                     .overflow_y_scrollbar()
                     .p(px(pad))
                     .flex()
                     .flex_col()
                     .gap(px(14.0))
-                    // ① 当前会话统计卡
+                    // ① 全局汇总 KPI + 趋势折线图 & 模型占比饼图
+                    .child(render_global_kpis(&self.models, &self.daily, &t, cx))
+                    .child({
+                        let weak = cx.entity().downgrade();
+                        render_charts_row(
+                            &self.daily,
+                            &self.models,
+                            self.trend_days,
+                            &t,
+                            cx,
+                            move |days, _, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.trend_days = days;
+                                    cx.notify();
+                                });
+                            },
+                        )
+                    })
+                    // ② 当前会话统计卡
                     .when_some(self.stats.clone(), |d, st| {
                         let hit = st
                             .cache_hit_rate
@@ -183,35 +208,39 @@ impl Render for UsagePageView {
                                 .grid()
                                 .grid_cols(4)
                                 .gap(px(8.0))
-                                .child(Self::stat_card("Model", st.model.clone(), &t))
                                 .child(Self::stat_card(
-                                    "Messages",
+                                    &tr("usage.modelCol", cx),
+                                    st.model.clone(),
+                                    &t,
+                                ))
+                                .child(Self::stat_card(
+                                    &tr("usage.messagesCol", cx),
                                     st.message_count.to_string(),
                                     &t,
                                 ))
                                 .child(Self::stat_card(
-                                    "Input Tokens",
+                                    &tr("usage.inputTokensCol", cx),
                                     format_compact_tokens(st.input_tokens),
                                     &t,
                                 ))
                                 .child(Self::stat_card(
-                                    "Output Tokens",
+                                    &tr("usage.outputTokensCol", cx),
                                     format_compact_tokens(st.output_tokens),
                                     &t,
                                 ))
-                                .child(Self::stat_card("Cached Hit", hit, &t))
+                                .child(Self::stat_card(&tr("usage.cachedHitCol", cx), hit, &t))
                                 .child(Self::stat_card(
-                                    "Compaction Saved",
+                                    &tr("usage.compactionSavedCol", cx),
                                     format_compact_tokens(st.compaction_tokens_saved),
                                     &t,
                                 ))
                                 .child(Self::stat_card(
-                                    "Memory R/W",
+                                    &tr("usage.memoryRwCol", cx),
                                     format!("{}/{}", st.memory_reads, st.memory_writes),
                                     &t,
                                 ))
                                 .child(Self::stat_card(
-                                    "Cost (USD)",
+                                    &tr("usage.costUsdCol", cx),
                                     Self::fmt_cost(st.cost_usd),
                                     &t,
                                 )),

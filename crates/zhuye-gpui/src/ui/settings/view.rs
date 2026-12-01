@@ -14,11 +14,12 @@ use crate::i18n::I18nState;
 use crate::stores::types::ToastKind;
 use crate::stores::{AgentStoreHandle, ShellUiHandle};
 use crate::theme::tokens::RADIUS_MD;
-use crate::ui::connect::{HooksPageView, RemotePageView};
+use crate::ui::connect::{HooksPageView, KmsPanelView};
 use crate::ui::knowledge::{
     MarketplacePageView, MarketplaceTab, McpPageView, MemoryPageView, PermissionsPageView,
 };
 use crate::ui::orchestration::AutomationPageView;
+use crate::ui::orchestration::agents_tab::AgentsTabState;
 use crate::ui::primitives::{theme, tr};
 use crate::ui::settings::groups_section::GroupsSectionView;
 use crate::ui::settings::nav_sidebar::render_settings_nav;
@@ -40,8 +41,9 @@ pub struct SettingsView {
     mcp: Entity<McpPageView>,
     plugins: Entity<MarketplacePageView>,
     skills: Entity<MarketplacePageView>,
-    remote: Option<Entity<RemotePageView>>,
+    agents: Option<Entity<AgentsTabState>>,
     automation: Option<Entity<AutomationPageView>>,
+    kms: Option<Entity<KmsPanelView>>,
     hooks: Option<Entity<HooksPageView>>,
     usage: Option<Entity<UsagePageView>>,
     error: Option<String>,
@@ -90,8 +92,9 @@ impl SettingsView {
             mcp,
             plugins,
             skills,
-            remote: None,
+            agents: None,
             automation: None,
+            kms: None,
             hooks: None,
             usage: None,
             error: None,
@@ -240,19 +243,23 @@ impl SettingsView {
                 let _ = weak_beh.update(cx, |this, cx| this.commit_cfg(next, w, cx));
             }),
             "memory" => div()
-                .h(px(520.0))
+                .size_full()
+                .min_h(px(0.0))
                 .child(self.memory.clone())
                 .into_any_element(),
             "mcp" => div()
-                .h(px(520.0))
+                .size_full()
+                .min_h(px(0.0))
                 .child(self.mcp.clone())
                 .into_any_element(),
             "plugins" => div()
-                .h(px(520.0))
+                .size_full()
+                .min_h(px(0.0))
                 .child(self.plugins.clone())
                 .into_any_element(),
             "skills" => div()
-                .h(px(520.0))
+                .size_full()
+                .min_h(px(0.0))
                 .child(self.skills.clone())
                 .into_any_element(),
             "advanced" => render_advanced_section(
@@ -276,33 +283,40 @@ impl SettingsView {
                     let _ = weak_toml_rel.update(cx, |this, cx| this.reload(w, cx));
                 },
             ),
-            "remote" => {
-                let v = self
-                    .remote
-                    .get_or_insert_with(|| cx.new(|cx| RemotePageView::new(true, window, cx)))
-                    .clone();
-                div().h(px(540.0)).child(v).into_any_element()
-            }
             "agents" => {
+                let v = self
+                    .agents
+                    .get_or_insert_with(|| cx.new(|cx| AgentsTabState::new(window, cx)))
+                    .clone();
+                div().size_full().min_h(px(0.0)).child(v).into_any_element()
+            }
+            "automation" => {
                 let v = self
                     .automation
                     .get_or_insert_with(|| cx.new(|cx| AutomationPageView::new(true, window, cx)))
                     .clone();
-                div().h(px(540.0)).child(v).into_any_element()
+                div().size_full().min_h(px(0.0)).child(v).into_any_element()
+            }
+            "kms" => {
+                let v = self
+                    .kms
+                    .get_or_insert_with(|| cx.new(|cx| KmsPanelView::new(window, cx)))
+                    .clone();
+                div().size_full().min_h(px(0.0)).child(v).into_any_element()
             }
             "hooks" => {
                 let v = self
                     .hooks
                     .get_or_insert_with(|| cx.new(|cx| HooksPageView::new(true, cx)))
                     .clone();
-                div().h(px(540.0)).child(v).into_any_element()
+                div().size_full().min_h(px(0.0)).child(v).into_any_element()
             }
             "usage" => {
                 let v = self
                     .usage
                     .get_or_insert_with(|| cx.new(|cx| UsagePageView::new(true, cx)))
                     .clone();
-                div().h(px(540.0)).child(v).into_any_element()
+                div().size_full().min_h(px(0.0)).child(v).into_any_element()
             }
             _ => div().into_any_element(),
         }
@@ -326,8 +340,21 @@ impl Render for SettingsView {
         let t = theme(cx);
         let nav = render_settings_nav(&self.active_section, &self.search_input, &t, cx);
 
+        let is_full_pane = matches!(
+            self.active_section.as_str(),
+            "memory"
+                | "mcp"
+                | "plugins"
+                | "skills"
+                | "agents"
+                | "automation"
+                | "kms"
+                | "hooks"
+                | "usage"
+        );
         div()
             .id("zhuye-settings-page")
+            .debug_selector(|| "zhuye-settings-page".into())
             .size_full()
             .flex()
             .bg(t.bg)
@@ -383,14 +410,24 @@ impl Render for SettingsView {
                                         .child(e),
                                 )
                             })
-                            .child(
+                            .child(if is_full_pane {
+                                div()
+                                    .flex_1()
+                                    .min_h(px(0.0))
+                                    .w_full()
+                                    .overflow_hidden()
+                                    .child(self.render_section_body(window, cx))
+                                    .into_any_element()
+                            } else {
                                 div()
                                     .id("set-body-scroll")
                                     .flex_1()
+                                    .min_h(px(0.0))
                                     .overflow_y_scrollbar()
                                     .p(px(20.0))
-                                    .child(self.render_section_body(window, cx)),
-                            ),
+                                    .child(self.render_section_body(window, cx))
+                                    .into_any_element()
+                            }),
                     )
                     .into_any_element()
             })

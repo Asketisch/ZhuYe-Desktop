@@ -9,10 +9,11 @@ use zhuye_protocol::item::FileRange;
 use zhuye_protocol::{ContentBlock, MessageRole, RolloutRecord};
 
 use crate::stores::policy::is_image_marker_text;
+use crate::stores::reducer_helpers::parse_todos_from_metadata;
 use crate::stores::turns::{summarize_args, summarize_tool_output_value};
 use crate::stores::types::{
-    CompactionStats, PlanDocState, PlanDocStatus, ToolCallStatus, Turn, TurnItem, TurnRunStatus,
-    UserAttachmentMeta,
+    CompactionStats, PlanDocState, PlanDocStatus, TodoItemState, ToolCallStatus, Turn, TurnItem,
+    TurnRunStatus, UserAttachmentMeta,
 };
 
 static INJECTED_BLOCK_RE: OnceLock<Regex> = OnceLock::new();
@@ -41,6 +42,38 @@ pub fn plan_from_rollout(records: &[RolloutRecord]) -> Option<PlanDocState> {
         }
     }
     plan
+}
+
+/// 从 rollout 记录流提取最后一次成功 `TodoWrite` 写入的待办清单。
+pub fn todos_from_rollout(records: &[RolloutRecord]) -> Vec<TodoItemState> {
+    let mut todo_call_ids = std::collections::HashSet::new();
+    let mut latest = Vec::new();
+    for record in records {
+        let RolloutRecord::Message { content, .. } = record else {
+            continue;
+        };
+        let Some(blocks) = content.as_array() else {
+            continue;
+        };
+        for raw in blocks {
+            if let Ok(block) = serde_json::from_value::<ContentBlock>(raw.clone()) {
+                match block {
+                    ContentBlock::ToolUse { id, name, .. } if name == "TodoWrite" => {
+                        todo_call_ids.insert(id);
+                    }
+                    ContentBlock::ToolResult { call_id, output }
+                        if !output.is_error && todo_call_ids.contains(&call_id) =>
+                    {
+                        if let Some(parsed) = parse_todos_from_metadata(&output.metadata) {
+                            latest = parsed;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    latest
 }
 
 /// 从 JSON 值切片重放回合列表与压缩统计（兼容服务层 JSONL 重放返回）。
@@ -329,5 +362,36 @@ mod tests {
             }
             other => panic!("expected attachments, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn todos_from_rollout_restores_latest_todowrite_list() {
+        let tid = TurnId::new();
+        let records = vec![RolloutRecord::Message {
+            turn_id: tid,
+            role: MessageRole::Assistant,
+            content: serde_json::json!([
+                { "type": "tool_use", "id": "call-t1", "name": "TodoWrite", "args": {} },
+                {
+                    "type": "tool_result",
+                    "call_id": "call-t1",
+                    "output": {
+                        "content": [],
+                        "is_error": false,
+                        "metadata": {
+                            "todos": [
+                                { "content": "step A", "status": "completed" },
+                                { "content": "step B", "status": "in_progress", "activeForm": "working B" }
+                            ]
+                        },
+                        "elapsed_ms": 2
+                    }
+                }
+            ]),
+        }];
+        let todos = todos_from_rollout(&records);
+        assert_eq!(todos.len(), 2);
+        assert_eq!(todos[0].content, "step A");
+        assert_eq!(todos[1].active_form.as_deref(), Some("working B"));
     }
 }

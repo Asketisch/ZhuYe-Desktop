@@ -1,25 +1,24 @@
 //! 主聊天区域控制器与视图（WorkHead、ViewRing、ContextBanner、Hero <-> Chat 过渡及分屏 Diff）。
 
+use crate::stores::queue::{select_has_blocking_form_takeover, select_is_turn_running};
+use crate::stores::{AgentStoreHandle, PreferencesStore};
+use crate::theme::tokens::RADIUS_MD;
+use crate::ui::conversation::chat_ops::{render_context_warn_banner, render_trajectory_view};
+use crate::ui::conversation::home::HomeHeroView;
+use crate::ui::conversation::message_list::{MessageListView, TurnActionHandlers};
+use crate::ui::conversation::takeovers::TakeoversView;
+use crate::ui::harness::plan_dock::render_chat_plan_capsule;
+use crate::ui::harness::todo_capsule::{render_chat_todo_capsule, render_chat_todo_popover};
+use crate::ui::input::ComposerView;
+use crate::ui::nav::{ChatViewMode, NavController, NavRoute};
+use crate::ui::primitives::{badge_pill, icon_btn_tip, pill_btn, theme, tr, tr_vars};
+use crate::widgets::code_diff::DiffViewerView;
+use crate::widgets::markdown::ImageLightbox;
 use gpui_kit::component::IconName;
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
-use zhuye_desktop_host::services;
-
-use crate::app::HostRuntime;
-use crate::stores::queue::{select_has_pending_interaction, select_is_turn_running};
-use crate::stores::{AgentStoreHandle, PreferencesStore};
-use crate::theme::tokens::{RADIUS_MD, RADIUS_SM};
-use crate::ui::conversation::chat_ops::render_trajectory_view;
-use crate::ui::conversation::home::HomeHeroView;
-use crate::ui::conversation::message_list::{MessageListView, TurnActionHandlers};
-use crate::ui::conversation::takeovers::TakeoversView;
-use crate::ui::input::ComposerView;
-use crate::ui::nav::{ChatViewMode, NavController, NavRoute};
-use crate::ui::primitives::{badge_pill, icon_btn, pill_btn, theme, tr, tr_vars};
-use crate::widgets::code_diff::DiffViewerView;
-use crate::widgets::markdown::ImageLightbox;
 
 /// 主对话容器（统一管理首页英雄态、活动对话流、子代理只读查看、轨迹模式及 Diff 分屏）。
 pub struct ChatView {
@@ -39,6 +38,7 @@ pub struct ChatView {
     pub(crate) git_summary: Option<(usize, usize)>,
     pub(crate) bind_seq: u64,
     pub(crate) sub_pop_open: bool,
+    pub(crate) todo_pop_open: bool,
 }
 
 impl ChatView {
@@ -48,55 +48,12 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Self {
         let composer = cx.new(|cx| ComposerView::new(window, cx));
-        let composer_prefill = composer.downgrade();
-        let hero = cx.new(|cx| {
-            HomeHeroView::new(
-                move |text, window, cx| {
-                    let _ = composer_prefill.update(cx, |comp, cx| {
-                        comp.prefill(text, None, window, cx);
-                    });
-                },
-                cx,
-            )
-        });
+        let hero = cx.new(HomeHeroView::new);
+        let handlers = Self::build_turn_handlers(cx);
 
-        let chat_weak = cx.entity().downgrade();
-        let handlers = TurnActionHandlers {
-            on_fork: Some(std::rc::Rc::new({
-                let w = chat_weak.clone();
-                move |turn_id, _, cx| {
-                    let _ = w.update(cx, |this, cx| this.fork_active(Some(turn_id), cx));
-                }
-            })),
-            on_rewind: Some(std::rc::Rc::new({
-                let w = chat_weak.clone();
-                move |turn_id, _, cx| {
-                    let _ = w.update(cx, |this, cx| this.rewind_to(turn_id, cx));
-                }
-            })),
-            on_edit: Some(std::rc::Rc::new({
-                let w = chat_weak.clone();
-                move |turn_id, window, cx| {
-                    let _ = w.update(cx, |this, cx| this.edit_turn(turn_id, window, cx));
-                }
-            })),
-            on_regenerate: Some(std::rc::Rc::new({
-                let w = chat_weak.clone();
-                move |turn_id, _, cx| {
-                    let _ = w.update(cx, |this, cx| this.regenerate_turn(turn_id, cx));
-                }
-            })),
-            on_continue: Some(std::rc::Rc::new({
-                let w = chat_weak.clone();
-                move |_, cx| {
-                    let _ = w.update(cx, |this, cx| this.continue_turn(cx));
-                }
-            })),
-        };
-
-        let messages = cx.new(|_| MessageListView::new(lightbox.clone(), handlers));
+        let messages = cx.new(|cx| MessageListView::new(lightbox.clone(), handlers, cx));
         let sub_messages =
-            cx.new(|_| MessageListView::new(lightbox.clone(), TurnActionHandlers::default()));
+            cx.new(|cx| MessageListView::new(lightbox.clone(), TurnActionHandlers::default(), cx));
         let takeovers = cx.new(|cx| TakeoversView::new(window, cx));
 
         let mut this = Self {
@@ -116,7 +73,9 @@ impl ChatView {
             git_summary: None,
             bind_seq: 0,
             sub_pop_open: false,
+            todo_pop_open: false,
         };
+        this.install_observers(cx);
         this.refresh_split_diff(cx);
         this
     }
@@ -137,7 +96,7 @@ impl Render for ChatView {
             .try_global::<PreferencesStore>()
             .is_some_and(|p| p.snapshot().ui_prefs.chat_diff_split);
         let is_hero = !self.loading && self.error.is_none() && state.turns.is_empty();
-        let has_takeover = select_has_pending_interaction(&state);
+        let has_takeover = select_has_blocking_form_takeover(&state);
         let running = select_is_turn_running(&state);
         let running_subs = state
             .subagents
@@ -218,6 +177,14 @@ impl Render for ChatView {
                             .flex()
                             .items_center()
                             .gap(px(6.0))
+                            .children(render_chat_todo_capsule(
+                                &state,
+                                self.todo_pop_open,
+                                &t,
+                                cx,
+                                cx.entity().downgrade(),
+                            ))
+                            .children(render_chat_plan_capsule(&state, &t, cx))
                             .child(
                                 pill_btn(
                                     "viewring-chat",
@@ -248,8 +215,15 @@ impl Render for ChatView {
                                 )
                             })
                             .child(
-                                icon_btn("head-split", IconName::LayoutDashboard, split_on, &t)
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                icon_btn_tip(
+                                    "head-split",
+                                    IconName::LayoutDashboard,
+                                    split_on,
+                                    tr("chat.toggleSplit", cx),
+                                    &t,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
                                         if let Some(p) = cx.try_global::<PreferencesStore>() {
                                             p.update(|d| {
                                                 d.ui_prefs.chat_diff_split =
@@ -258,12 +232,20 @@ impl Render for ChatView {
                                         }
                                         this.refresh_split_diff(cx);
                                         cx.notify();
-                                    })),
+                                    },
+                                )),
                             )
                             .child(
-                                icon_btn("head-settings", IconName::Settings, false, &t).on_click(
-                                    |_, _, cx| NavController::navigate(NavRoute::Settings, cx),
-                                ),
+                                icon_btn_tip(
+                                    "head-settings",
+                                    IconName::Settings,
+                                    false,
+                                    tr("harness.title.settings", cx),
+                                    &t,
+                                )
+                                .on_click(|_, _, cx| {
+                                    NavController::navigate(NavRoute::Settings, cx)
+                                }),
                             ),
                     ),
             )
@@ -294,18 +276,29 @@ impl Render for ChatView {
                                     .on_click(|_, _, cx| NavController::close_sub_session(cx)),
                             ),
                     )
-                    .child(self.sub_messages.clone())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .w_full()
+                            .overflow_hidden()
+                            .flex()
+                            .flex_col()
+                            .child(self.sub_messages.clone()),
+                    )
                     .into_any_element()
             } else if nav.view_mode == ChatViewMode::Trajectory {
                 render_trajectory_view(&state.turns, &t, cx)
             } else {
                 div()
                     .flex_1()
+                    .min_h(px(0.0))
                     .flex()
                     .overflow_hidden()
                     .child(
                         div()
                             .flex_1()
+                            .min_h(px(0.0))
                             .flex()
                             .flex_col()
                             .overflow_hidden()
@@ -324,60 +317,12 @@ impl Render for ChatView {
                                 )
                             })
                             .when_some(ctx_warn_pct, |col, pct| {
-                                col.child(
-                                    div()
-                                        .mx(px(16.0))
-                                        .mt(px(8.0))
-                                        .px(px(10.0))
-                                        .py(px(6.0))
-                                        .rounded(px(RADIUS_SM))
-                                        .bg(t.warn_bg)
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div().text_size(px(t.fs_xs)).text_color(t.warn).child(
-                                                tr_vars(
-                                                    "chat.contextWarn",
-                                                    &[("pct", pct.to_string())],
-                                                    cx,
-                                                ),
-                                            ),
-                                        )
-                                        .child(
-                                            pill_btn(
-                                                "ctx-compact",
-                                                tr("chat.compactBtn", cx),
-                                                false,
-                                                &t,
-                                            )
-                                            .on_click(
-                                                |_, _, cx| {
-                                                    if let Some(host) =
-                                                        cx.try_global::<HostRuntime>().cloned()
-                                                    {
-                                                        cx.spawn(async move |_| {
-                                                            let _ = host
-                                                                .tokio
-                                                                .spawn(async move {
-                                                                    services::agent::compact(
-                                                                        &host.agent,
-                                                                        None,
-                                                                    )
-                                                                    .await
-                                                                })
-                                                                .await;
-                                                        })
-                                                        .detach();
-                                                    }
-                                                },
-                                            ),
-                                        ),
-                                )
+                                col.child(render_context_warn_banner(pct, &t, cx))
                             })
                             .child(if is_hero {
                                 div()
                                     .flex_1()
+                                    .min_h(px(0.0))
                                     .flex()
                                     .flex_col()
                                     .items_center()
@@ -386,7 +331,15 @@ impl Render for ChatView {
                                     .child(self.hero.clone())
                                     .into_any_element()
                             } else {
-                                self.messages.clone().into_any_element()
+                                div()
+                                    .flex_1()
+                                    .min_h(px(0.0))
+                                    .w_full()
+                                    .overflow_hidden()
+                                    .flex()
+                                    .flex_col()
+                                    .child(self.messages.clone())
+                                    .into_any_element()
                             })
                             .when(running_subs > 0 || running, |col| {
                                 col.child(
@@ -437,6 +390,7 @@ impl Render for ChatView {
                             })
                             .child(if has_takeover {
                                 div()
+                                    .flex_shrink_0()
                                     .w_full()
                                     .flex()
                                     .justify_center()
@@ -445,7 +399,11 @@ impl Render for ChatView {
                                     .child(self.takeovers.clone())
                                     .into_any_element()
                             } else {
-                                self.composer.clone().into_any_element()
+                                div()
+                                    .flex_shrink_0()
+                                    .w_full()
+                                    .child(self.composer.clone())
+                                    .into_any_element()
                             }),
                     )
                     .when(split_on && !is_hero && self.split_diff.is_some(), |row| {
@@ -478,6 +436,13 @@ impl Render for ChatView {
                     })
                     .into_any_element()
             })
+            .children(render_chat_todo_popover(
+                &state,
+                self.todo_pop_open,
+                &t,
+                cx,
+                cx.entity().downgrade(),
+            ))
             .child(self.lightbox.clone())
     }
 }

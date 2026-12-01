@@ -11,8 +11,10 @@ use zhuye_desktop_host::services::files::DirEntry;
 use crate::app::HostRuntime;
 use crate::stores::{AgentStoreHandle, DockTabKind};
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
-use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{badge_pill, format_compact_tokens, pill_btn, tr, tr_vars};
+use crate::ui::nav::{NavController, ShellActions};
+use crate::ui::primitives::{
+    badge_pill, format_compact_tokens, icon_btn_tip, pill_btn, tr, tr_vars,
+};
 use crate::widgets::code_diff::CodeViewerView;
 
 /// 渲染「子代理」标签页内容。
@@ -146,93 +148,216 @@ pub(crate) fn render_agents_tab(t: &ZhuyeTheme, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// 渲染「用量」标签页内容。
-pub(crate) fn render_usage_tab(t: &ZhuyeTheme, cx: &App) -> AnyElement {
+/// 渲染当前会话「用量」摘要卡（已合入检查器概览面板）。
+pub(crate) fn render_usage_summary_card(t: &ZhuyeTheme, cx: &App) -> AnyElement {
     let tokens = cx
         .try_global::<AgentStoreHandle>()
         .and_then(|h| h.0.read(cx).state.tokens.clone());
 
-    div()
-        .id("dock-usage-scroll")
-        .size_full()
-        .overflow_y_scrollbar()
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .p(px(12.0))
-        .child(match tokens {
-            None => div()
-                .py(px(24.0))
-                .flex()
-                .justify_center()
-                .text_size(px(t.fs_sm))
-                .text_color(t.fg_4)
-                .child(tr("common.none", cx))
-                .into_any_element(),
-            Some(tk) => div()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .p(px(10.0))
-                .rounded(px(RADIUS_MD))
-                .bg(t.surface)
-                .border_1()
-                .border_color(t.line)
-                .child(usage_row(
-                    tr("harness.usage.total", cx),
-                    format_compact_tokens(tk.session_total),
-                    t,
-                ))
-                .child(usage_row(
-                    tr("usage.cost", cx),
-                    format!("${:.4}", tk.session_cost),
-                    t,
-                ))
-                .child(usage_row(
-                    format!(
-                        "{} / {}",
-                        tr("inspector.tokenInput", cx),
-                        tr("inspector.tokenOutput", cx)
-                    ),
-                    format!("{} / {}", tk.turn.input, tk.turn.output),
-                    t,
-                ))
-                .child(usage_row(
-                    tr("harness.usage.cached", cx),
+    match tokens {
+        None => div()
+            .py(px(4.0))
+            .text_size(px(t.fs_sm))
+            .text_color(t.fg_4)
+            .child(tr("common.none", cx))
+            .into_any_element(),
+        Some(tk) => div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(usage_row(
+                tr("harness.usage.total", cx),
+                format_compact_tokens(tk.session_total),
+                t,
+            ))
+            .child(usage_row(
+                tr("usage.cost", cx),
+                format!("${:.4}", tk.session_cost),
+                t,
+            ))
+            .child(usage_row(
+                format!(
+                    "{} / {}",
+                    tr("inspector.tokenInput", cx),
+                    tr("inspector.tokenOutput", cx)
+                ),
+                format!("{} / {}", tk.turn.input, tk.turn.output),
+                t,
+            ))
+            .child(usage_row(
+                tr("harness.usage.cached", cx),
+                tr_vars(
+                    "dock.usage.cacheWrite",
+                    &[
+                        ("cached", tk.turn.cached.to_string()),
+                        ("write", tk.turn.cache_write.to_string()),
+                    ],
+                    cx,
+                ),
+                t,
+            ))
+            .children(tk.by_model.iter().map(|(model, bucket)| {
+                usage_row(
+                    model,
                     tr_vars(
-                        "dock.usage.cacheWrite",
+                        "dock.usage.calls",
                         &[
-                            ("cached", tk.turn.cached.to_string()),
-                            ("write", tk.turn.cache_write.to_string()),
+                            ("total", format_compact_tokens(bucket.total)),
+                            ("cost", format!("{:.4}", bucket.cost_usd)),
+                            ("calls", bucket.calls.to_string()),
                         ],
                         cx,
                     ),
                     t,
-                ))
-                .children(tk.by_model.iter().map(|(model, bucket)| {
-                    usage_row(
-                        model,
-                        tr_vars(
-                            "dock.usage.calls",
-                            &[
-                                ("total", format_compact_tokens(bucket.total)),
-                                ("cost", format!("{:.4}", bucket.cost_usd)),
-                                ("calls", bucket.calls.to_string()),
-                            ],
-                            cx,
-                        ),
-                        t,
+                )
+            }))
+            .into_any_element(),
+    }
+}
+
+/// 渲染工作区快览「文件」左右分栏：左侧文件树，点击文件后在右侧展开代码预览窗格。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_files_split<FPick, FClose>(
+    entries: &[DirEntry],
+    preview_path: Option<&str>,
+    code_preview: Option<Entity<CodeViewerView>>,
+    t: &ZhuyeTheme,
+    cx: &App,
+    on_pick: FPick,
+    on_close_preview: FClose,
+) -> AnyElement
+where
+    FPick: Fn(String, &mut Window, &mut App) + Clone + 'static,
+    FClose: Fn(&mut Window, &mut App) + 'static,
+{
+    let has_preview = code_preview.is_some();
+    let tree_list = render_files_list(entries, preview_path, t, on_pick);
+    let preview_label = preview_path.unwrap_or_default().to_string();
+    let open_ws_path = preview_label.clone();
+
+    div()
+        .id("dock-files-split")
+        .debug_selector(|| "dock-files-split".into())
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full()
+        .flex()
+        .flex_row()
+        .overflow_hidden()
+        .child(if has_preview {
+            div()
+                .id("dock-files-tree-pane")
+                .debug_selector(|| "dock-files-tree-pane".into())
+                .w(px(210.0))
+                .flex_shrink_0()
+                .h_full()
+                .min_h(px(0.0))
+                .border_r_1()
+                .border_color(t.line)
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .child(tree_list)
+                .into_any_element()
+        } else {
+            div()
+                .id("dock-files-tree-pane")
+                .debug_selector(|| "dock-files-tree-pane".into())
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .min_h(px(0.0))
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .child(tree_list)
+                .into_any_element()
+        })
+        .when_some(code_preview, |row, preview| {
+            row.child(
+                div()
+                    .id("dock-file-preview-pane")
+                    .debug_selector(|| "dock-file-preview-pane".into())
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .min_h(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .bg(t.bg)
+                    .child(
+                        div()
+                            .px(px(10.0))
+                            .py(px(6.0))
+                            .border_b_1()
+                            .border_color(t.line)
+                            .bg(t.surface)
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
+                                    .text_size(px(t.fs_xs))
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .text_color(t.fg_2)
+                                    .child(preview_label),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .child(
+                                        icon_btn_tip(
+                                            "dock-preview-open-ws",
+                                            IconName::Maximize,
+                                            false,
+                                            tr("nav.files", cx),
+                                            t,
+                                        )
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                NavController::open_workspace_file(
+                                                    open_ws_path.clone(),
+                                                    cx,
+                                                );
+                                            },
+                                        ),
+                                    )
+                                    .child(
+                                        icon_btn_tip(
+                                            "dock-preview-close",
+                                            IconName::Close,
+                                            false,
+                                            tr("common.close", cx),
+                                            t,
+                                        )
+                                        .on_click(move |_, w, cx| on_close_preview(w, cx)),
+                                    ),
+                            ),
                     )
-                }))
-                .into_any_element(),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .w_full()
+                            .overflow_hidden()
+                            .child(preview),
+                    ),
+            )
         })
         .into_any_element()
 }
 
-/// 渲染工作区快览「文件」列表。
-pub(crate) fn render_files_list<F>(
+/// 渲染工作区快览「文件」列表（高亮当前选中文件，配合右侧分栏展开预览）。
+fn render_files_list<F>(
     entries: &[DirEntry],
-    code_preview: Option<Entity<CodeViewerView>>,
+    selected_path: Option<&str>,
     t: &ZhuyeTheme,
     on_pick: F,
 ) -> AnyElement
@@ -243,26 +368,35 @@ where
     div()
         .id("dock-files-scroll")
         .flex_1()
+        .min_h(px(0.0))
+        .w_full()
         .overflow_y_scrollbar()
         .flex()
         .flex_col()
-        .children(entries.iter().take(60).map(|entry| {
+        .children(entries.iter().take(200).map(|entry| {
             let is_dir = entry.kind == "dir";
+            let is_sel = selected_path == Some(entry.path.as_str());
             let path = entry.path.clone();
             let cb = on_pick.clone();
+            let row_sel = gpui_kit::SharedString::from(format!("dock-file-{}", entry.path));
+            let debug_name = row_sel.clone();
             div()
-                .id(gpui_kit::SharedString::from(format!(
-                    "dock-file-{}",
-                    entry.path
-                )))
+                .id(row_sel)
+                .debug_selector(move || debug_name.to_string())
+                .w_full()
                 .flex()
                 .items_center()
                 .gap(px(6.0))
                 .pl(px(12.0 + (entry.depth as f32) * 12.0))
                 .pr(px(10.0))
                 .py(px(4.0))
+                .bg(if is_sel {
+                    t.accent_bg
+                } else {
+                    t.bg.opacity(0.0)
+                })
                 .cursor_pointer()
-                .hover(move |s| s.bg(fill))
+                .hover(move |s| if is_sel { s } else { s.bg(fill) })
                 .on_click(move |_, window, cx| {
                     if !is_dir {
                         cb(path.clone(), window, cx);
@@ -275,26 +409,22 @@ where
                         IconName::FileText
                     })
                     .size(px(13.0))
-                    .text_color(if is_dir { t.accent } else { t.fg_3 }),
+                    .text_color(if is_dir || is_sel {
+                        t.accent
+                    } else {
+                        t.fg_3
+                    }),
                 )
                 .child(
                     div()
                         .flex_1()
+                        .min_w(px(0.0))
                         .overflow_hidden()
                         .text_size(px(t.fs_sm))
-                        .text_color(t.fg_2)
+                        .text_color(if is_sel { t.fg } else { t.fg_2 })
                         .child(entry.name.clone()),
                 )
         }))
-        .when_some(code_preview, |this, preview| {
-            this.child(
-                div()
-                    .h(px(220.0))
-                    .border_t_1()
-                    .border_color(t.line)
-                    .child(preview),
-            )
-        })
         .into_any_element()
 }
 
@@ -309,7 +439,6 @@ pub(crate) fn render_dock_launcher(t: &ZhuyeTheme, cx: &App) -> AnyElement {
             DockTabKind::Agents,
             tr("harness.corner.subagents.title", cx),
         ),
-        (DockTabKind::Usage, tr("nav.usage", cx)),
         (DockTabKind::Plan, tr("plan.title", cx)),
     ];
     div()

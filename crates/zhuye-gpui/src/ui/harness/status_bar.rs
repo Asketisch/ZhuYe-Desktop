@@ -1,41 +1,31 @@
-//! 底部状态条 —— 模型指示、权限模式循环、上下文环形仪表、MCP/LSP 失败数、Token 汇总与主题循环。
+//! 底部状态条 —— 上下文环形仪表、MCP/LSP 失败数、Token 汇总与主题循环。
 
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
-use zhuye_desktop_host::services;
 
-use crate::app::HostRuntime;
 use crate::stores::types::ServerRuntimeStatus;
 use crate::stores::{AgentStoreHandle, DockTabKind, InspectorTab, PreferencesStore};
 use crate::theme::tokens::RADIUS_XS;
 use crate::theme::{ThemePreference, ThemeState};
 use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{context_ring, format_compact_tokens, theme, tr, tr_vars};
+use crate::ui::primitives::{context_ring, format_compact_tokens, theme, tr_vars};
 
 /// 底部 26px 紧致状态条。
 pub struct StatusBarView;
 
 impl StatusBarView {
-    pub fn new() -> Self {
-        Self
-    }
-
-    fn permission_label(mode: &str, cx: &App) -> String {
-        match mode {
-            "auto" => tr("composer.controls.perm.auto", cx),
-            "prompt" => tr("composer.controls.perm.ask", cx),
-            "plan" => tr("composer.controls.perm.plan", cx),
-            other => other.to_string(),
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        cx.observe_global::<ThemeState>(|_, cx| cx.notify())
+            .detach();
+        cx.observe_global::<crate::i18n::I18nState>(|_, cx| cx.notify())
+            .detach();
+        if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
+            cx.observe(&agent_store, |_, _, cx| cx.notify()).detach();
         }
-    }
-}
-
-impl Default for StatusBarView {
-    fn default() -> Self {
-        Self::new()
+        Self
     }
 }
 
@@ -44,20 +34,11 @@ impl Render for StatusBarView {
         let t = theme(cx);
         let fill_hover = t.fill;
 
-        let (model_label, has_model) = cx
-            .try_global::<HostRuntime>()
-            .map(|rt| {
-                let st = services::config::agent_status(&rt.agent);
-                (st.model, st.has_model)
-            })
-            .unwrap_or_else(|| (String::new(), false));
-
-        let (perm_mode, mcp_servers, lsp_servers, last_error, tokens, ctx_window, turn_count) = cx
+        let (mcp_servers, lsp_servers, last_error, tokens, ctx_window, turn_count) = cx
             .try_global::<AgentStoreHandle>()
             .map(|h| {
                 let st = &h.0.read(cx).state;
                 (
-                    st.permission_mode.clone(),
                     st.mcp_servers.clone(),
                     st.lsp_servers.clone(),
                     st.last_error.clone(),
@@ -66,7 +47,7 @@ impl Render for StatusBarView {
                     st.turns.len(),
                 )
             })
-            .unwrap_or(("auto".to_string(), vec![], vec![], None, None, None, 0));
+            .unwrap_or((vec![], vec![], None, None, None, 0));
 
         let mcp_failed = mcp_servers
             .iter()
@@ -100,6 +81,7 @@ impl Render for StatusBarView {
 
         div()
             .id("zhuye-statusbar")
+            .debug_selector(|| "zhuye-statusbar".into())
             .h(px(26.0))
             .w_full()
             .flex_shrink_0()
@@ -112,78 +94,12 @@ impl Render for StatusBarView {
             .border_color(t.line)
             .text_size(px(t.fs_xs))
             .text_color(t.fg_3)
-            // 左半簇：模型点 + 模型名 / 权限模式切换 / 上下文环
+            // 左半簇：上下文环形仪表（模型与权限模式已集中在输入卡内控制）
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(10.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(5.0))
-                            .child(
-                                div()
-                                    .w(px(6.0))
-                                    .h(px(6.0))
-                                    .rounded(px(99.0))
-                                    .bg(if has_model { t.ok } else { t.warn }),
-                            )
-                            .child(div().text_color(t.fg_2).child(
-                                if has_model && !model_label.is_empty() {
-                                    model_label
-                                } else {
-                                    tr("shell.noModel", cx)
-                                },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id("statusbar-perm-cycle")
-                            .px(px(6.0))
-                            .py(px(1.5))
-                            .rounded(px(RADIUS_XS))
-                            .bg(t.fill)
-                            .text_color(t.fg_2)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(fill_hover))
-                            .on_click(|_, _, cx| {
-                                let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-                                    return;
-                                };
-                                let Some(store_h) = cx.try_global::<AgentStoreHandle>().cloned()
-                                else {
-                                    return;
-                                };
-                                let (next_str, next_mode) =
-                                    match store_h.0.read(cx).state.permission_mode.as_str() {
-                                        "auto" => {
-                                            ("prompt", zhuye_protocol::PermissionMode::Prompt)
-                                        }
-                                        "prompt" => ("plan", zhuye_protocol::PermissionMode::Plan),
-                                        _ => ("auto", zhuye_protocol::PermissionMode::Auto),
-                                    };
-                                store_h.0.update(cx, |store, cx| {
-                                    store.state.permission_mode = next_str.to_string();
-                                    cx.notify();
-                                });
-                                cx.spawn(async move |_| {
-                                    let _ = host
-                                        .tokio
-                                        .spawn(async move {
-                                            services::agent::set_permission_mode_typed(
-                                                &host.agent,
-                                                next_mode,
-                                            )
-                                            .await
-                                        })
-                                        .await;
-                                })
-                                .detach();
-                            })
-                            .child(Self::permission_label(&perm_mode, cx)),
-                    )
                     .when_some(ctx_pct, |this, pct| {
                         this.child(
                             div()

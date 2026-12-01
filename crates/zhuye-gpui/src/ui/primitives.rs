@@ -1,10 +1,11 @@
 //! Wave 1 设计系统原语、上下文环形仪表、模糊匹配引擎与全局 Toast 浮层。
 
 use gpui_kit::component::progress::ProgressCircle;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    AnyElement, App, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled, Window, div, px,
+    AnyElement, App, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::i18n::{I18nState, t, t_vars};
@@ -93,7 +94,7 @@ pub fn key_hint(label: impl Into<String>, t: &ZhuyeTheme) -> AnyElement {
 }
 
 /// 当元素标识为字符串名时附加调试选择器（仅 debug + test-support 生效，release 下为零成本空操作）。
-fn named_debug_selector(
+pub(crate) fn named_debug_selector(
     el: gpui_kit::Stateful<gpui_kit::Div>,
     id: &gpui_kit::ElementId,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
@@ -103,6 +104,23 @@ fn named_debug_selector(
     } else {
         el
     }
+}
+
+/// 为任意可交互元素附加悬浮功能说明（Tooltip）。
+pub fn with_tooltip<E: StatefulInteractiveElement>(el: E, tip: impl Into<SharedString>) -> E {
+    let tip = tip.into();
+    el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+}
+
+/// 带功能提示的统一图标微按钮（用于顶栏 / 工具条等无文字图标按钮）。
+pub fn icon_btn_tip(
+    id: impl Into<gpui_kit::ElementId>,
+    icon: IconName,
+    active: bool,
+    tip: impl Into<SharedString>,
+    t: &ZhuyeTheme,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    with_tooltip(icon_btn(id, icon, active, t), tip)
 }
 
 /// 统一图标微按钮（用于标题栏 / 工具条 / 卡片右操作簇）。

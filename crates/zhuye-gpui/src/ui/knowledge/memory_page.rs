@@ -119,17 +119,14 @@ impl Render for MemoryPageView {
         div()
             .id("zhuye-memory-page")
             .size_full()
+            .min_h(px(0.0))
             .flex()
             .flex_col()
-            .bg(if self.embedded {
-                t.bg.opacity(0.0)
-            } else {
-                t.bg
-            })
+            .bg(if self.embedded { t.bg_2 } else { t.bg })
             .child(
                 div()
-                    .px(px(if self.embedded { 0.0 } else { 18.0 }))
-                    .py(px(10.0))
+                    .px(px(20.0))
+                    .py(px(12.0))
                     .border_b_1()
                     .border_color(t.line)
                     .flex()
@@ -244,9 +241,12 @@ impl Render for MemoryPageView {
             .child(
                 div()
                     .id("mem-scroll")
+                    .debug_selector(|| "mem-scroll".into())
                     .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
                     .overflow_y_scrollbar()
-                    .p(px(if self.embedded { 8.0 } else { 18.0 }))
+                    .p(px(20.0))
                     .flex()
                     .flex_col()
                     .gap(px(10.0))

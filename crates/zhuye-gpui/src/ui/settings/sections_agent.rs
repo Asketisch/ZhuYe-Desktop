@@ -7,7 +7,7 @@ use gpui_kit::{
 };
 use zhuye_config::ZhuyeConfig;
 
-use crate::theme::tokens::ZhuyeTheme;
+use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};
 use crate::ui::primitives::{badge_pill, pill_btn, tr, tr_vars};
 use crate::ui::settings::sections::{SettingsSectionState, settings_card, settings_row};
 
@@ -225,6 +225,16 @@ where
         .and_then(|i| i.path.clone())
         .unwrap_or_else(|| "~/.zhuye/config.toml".into());
 
+    let param_rows = [
+        ("[active]", tr("advanced.param.active", cx)),
+        ("[[model_group]]", tr("advanced.param.modelGroup", cx)),
+        ("[sandbox]", tr("advanced.param.sandbox", cx)),
+        ("[permissions]", tr("advanced.param.permissions", cx)),
+        ("[mcp_servers]", tr("advanced.param.mcp", cx)),
+        ("[memory]", tr("advanced.param.memory", cx)),
+        ("[hooks]", tr("advanced.param.hooks", cx)),
+    ];
+
     div()
         .flex()
         .flex_col()
@@ -257,12 +267,45 @@ where
                                 ),
                         ),
                 )
+                .child(
+                    div()
+                        .text_size(px(t.fs_xs))
+                        .text_color(t.fg_4)
+                        .child(tr("advanced.param.tomlHint", cx)),
+                )
                 .child(div().h(px(300.0)).child(st.raw_toml_editor.clone())),
         )
+        .child(settings_card(tr("advanced.param.title", cx), t).children(
+            param_rows.into_iter().map(|(section_name, desc)| {
+                div()
+                    .p(px(8.0))
+                    .rounded(px(RADIUS_SM))
+                    .bg(t.bg_2)
+                    .border_1()
+                    .border_color(t.line)
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(
+                        div()
+                            .text_size(px(t.fs_xs))
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(t.accent)
+                            .child(section_name),
+                    )
+                    .child(div().text_size(px(t.fs_xs)).text_color(t.fg_2).child(desc))
+            }),
+        ))
         .when(!st.pool_status.is_empty(), |el| {
             el.child(
-                settings_card(tr("settings.advanced.poolDiagnostics", cx), t).children(
-                    st.pool_status.iter().map(|p| {
+                settings_card(tr("settings.advanced.poolDiagnostics", cx), t)
+                    .child(
+                        div()
+                            .text_size(px(t.fs_xs))
+                            .text_color(t.fg_4)
+                            .child(tr("advanced.param.poolDesc", cx)),
+                    )
+                    .children(st.pool_status.iter().map(|p| {
                         let all_ok = p.healthy >= p.total && p.total > 0;
                         div()
                             .flex()
@@ -287,8 +330,7 @@ where
                                 if all_ok { t.ok } else { t.warn },
                                 t,
                             ))
-                    }),
-                ),
+                    })),
             )
         })
         .into_any_element()

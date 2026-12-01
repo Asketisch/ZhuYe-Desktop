@@ -14,8 +14,8 @@ use crate::stores::reducer_helpers::{
     apply_collab_finished, apply_collab_message, apply_collab_started, apply_context_compacted,
     apply_interaction_resolved, apply_plan_approved, apply_plan_draft_updated, apply_plan_ready,
     apply_plan_rejected, apply_plan_request, apply_plan_step, apply_subagent_progress,
-    apply_token_count, clear_turn_pending_interactions, upsert_lsp_failed, upsert_lsp_started,
-    upsert_mcp_failed, upsert_mcp_started,
+    apply_todos_from_tool_end, apply_token_count, clear_turn_pending_interactions,
+    upsert_lsp_failed, upsert_lsp_started, upsert_mcp_failed, upsert_mcp_started,
 };
 use crate::stores::turns::{
     abort_turn_or_latest_streaming, append_assistant_delta, append_item, append_thinking_delta,
@@ -270,7 +270,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
             if let (Some(path), Some(diff)) = (summary.path, summary.diff) {
                 effects.recorded_diff = Some((path, diff));
             }
-            complete_tool(
+            let matched_tool = complete_tool(
                 &mut state.turns,
                 &tid,
                 &ev.call_id,
@@ -279,6 +279,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
                 ev.args.as_ref(),
                 ev.child_id.clone(),
             );
+            apply_todos_from_tool_end(state, matched_tool.as_deref(), ev.is_error, &ev.output);
         }
         EventMsg::ToolExecutionRequest(ev) => {
             let tid = resolve_active_turn_id(state, event_id);

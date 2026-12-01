@@ -10,7 +10,7 @@ use zhuye_desktop_host::services::preview::{self, PortProbe};
 
 use crate::app::HostRuntime;
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS};
-use crate::ui::primitives::{icon_btn, pill_btn, theme, tr};
+use crate::ui::primitives::{icon_btn_tip, pill_btn, theme, tr};
 use crate::widgets::browser::{BrowserCanvasView, BrowserDevicePreset};
 
 /// 浏览器工具条 + 本地服务端口扫描 + `BrowserCanvasView` 包装实体。
@@ -116,23 +116,40 @@ impl Render for BrowserPanelView {
                     .items_center()
                     .gap(px(4.0))
                     .child(
-                        icon_btn("br-back", IconName::ArrowLeft, false, &t).on_click(cx.listener(
-                            |this, _, _, cx| this.browser.update(cx, |b, cx| b.go_back(cx)),
-                        )),
+                        icon_btn_tip(
+                            "br-back",
+                            IconName::ArrowLeft,
+                            false,
+                            tr("browser.back", cx),
+                            &t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.browser.update(cx, |b, cx| b.go_back(cx));
+                        })),
                     )
                     .child(
-                        icon_btn("br-fwd", IconName::ArrowRight, false, &t).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.browser.update(cx, |b, cx| b.go_forward(cx));
-                            },
-                        )),
+                        icon_btn_tip(
+                            "br-fwd",
+                            IconName::ArrowRight,
+                            false,
+                            tr("browser.forward", cx),
+                            &t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.browser.update(cx, |b, cx| b.go_forward(cx));
+                        })),
                     )
                     .child(
-                        icon_btn("br-reload", IconName::RotateCw, false, &t).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.browser.update(cx, |b, cx| b.reload_page(cx));
-                            },
-                        )),
+                        icon_btn_tip(
+                            "br-reload",
+                            IconName::RotateCw,
+                            false,
+                            tr("browser.refresh", cx),
+                            &t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.browser.update(cx, |b, cx| b.reload_page(cx));
+                        })),
                     )
                     .child(div().flex_1().child(Input::new(&self.url_input)))
                     .child(

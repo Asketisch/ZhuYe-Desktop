@@ -6,9 +6,7 @@ use gpui_kit::{Context, Global};
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::state::MinimalAgent;
 use zhuye_protocol::event_msg::PendingInteraction;
-use zhuye_protocol::{
-    Event, Op, RolloutRecord, Submission, ThreadSettingsOverrides, UserInputItem,
-};
+use zhuye_protocol::{Event, RolloutRecord, UserInputItem};
 
 use crate::i18n::I18nState;
 use crate::stores::agent_effects::is_any_window_active;
@@ -18,13 +16,14 @@ use crate::stores::notify::{
     active_pending_interaction_count, notify_pending_attention, sync_dock_badge,
 };
 use crate::stores::pending_gates::{filter_stale_plan_request_gates, gates_to_synthetic_events};
-use crate::stores::policy::{AutoCompactController, PlanFailoverController, read_approval_policy};
+use crate::stores::policy::{AutoCompactController, PlanFailoverController};
 use crate::stores::preferences::PreferencesStore;
 use crate::stores::queue::select_is_turn_running;
 use crate::stores::reducer::reduce_event;
-use crate::stores::replay::{plan_from_rollout, turns_from_rollout, turns_from_rollout_values};
-use crate::stores::turns::{append_item, user_attachments_from_items};
-use crate::stores::types::{AgentState, CompactionStats, SubagentsState, Turn, TurnItem};
+use crate::stores::replay::{
+    plan_from_rollout, todos_from_rollout, turns_from_rollout, turns_from_rollout_values,
+};
+use crate::stores::types::{AgentState, CompactionStats, SubagentsState, Turn};
 
 /// 挂载在 GPUI `App` 上的 [`AgentStore`] 实体句柄。
 #[derive(Clone)]
@@ -140,7 +139,16 @@ impl AgentStore {
     ) {
         let (replayed_turns, compactions) = turns_from_rollout(typed_records);
         let plan = plan_from_rollout(typed_records);
-        self.apply_hydrated_session(session_id, replayed_turns, compactions, plan, agent, cx);
+        let todos = todos_from_rollout(typed_records);
+        self.apply_hydrated_session(
+            session_id,
+            replayed_turns,
+            compactions,
+            plan,
+            todos,
+            agent,
+            cx,
+        );
     }
 
     /// 切换并水合 JSON 形态会话记录（兼容通道路径）。
@@ -157,15 +165,26 @@ impl AgentStore {
             .filter_map(|v| serde_json::from_value::<RolloutRecord>(v.clone()).ok())
             .collect();
         let plan = plan_from_rollout(&typed_records);
-        self.apply_hydrated_session(session_id, replayed_turns, compactions, plan, agent, cx);
+        let todos = todos_from_rollout(&typed_records);
+        self.apply_hydrated_session(
+            session_id,
+            replayed_turns,
+            compactions,
+            plan,
+            todos,
+            agent,
+            cx,
+        );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_hydrated_session(
         &mut self,
         session_id: String,
         replayed_turns: Vec<Turn>,
         compactions: CompactionStats,
         plan: Option<crate::stores::types::PlanDocState>,
+        todos: Vec<crate::stores::types::TodoItemState>,
         agent: &MinimalAgent,
         cx: &mut Context<Self>,
     ) {
@@ -198,6 +217,7 @@ impl AgentStore {
         }
         self.state.subagents = SubagentsState::default();
         self.state.plan_steps.clear();
+        self.state.todos = todos;
         self.state.tokens = None;
         self.state.context_window_size = None;
         self.state.context_composition = None;
@@ -218,6 +238,9 @@ impl AgentStore {
             self.state.pending_ask_user = scratch.pending_ask_user;
             self.state.pending_elicitations = scratch.pending_elicitations;
             self.state.pending_plan = scratch.pending_plan;
+            if !scratch.todos.is_empty() {
+                self.state.todos = scratch.todos;
+            }
             if !scratch.permission_mode.is_empty() {
                 self.state.permission_mode = scratch.permission_mode;
             }
@@ -272,6 +295,7 @@ impl AgentStore {
         self.state.last_routing = None;
         self.state.subagents = SubagentsState::default();
         self.state.plan_steps.clear();
+        self.state.todos.clear();
         self.state.goal_active = false;
         self.goal_snapshot = None;
         cx.notify();
@@ -287,15 +311,72 @@ impl AgentStore {
         agent: MinimalAgent,
         cx: &mut Context<Self>,
     ) {
+        self.submit_configured(
+            preview,
+            items,
+            workspace,
+            source_command,
+            false,
+            None,
+            agent,
+            cx,
+        );
+    }
+
+    /// 以 Goal 模式发起一轮任务（建绑会话并先挂载目标自校验器，再投递首轮目标消息）。
+    pub fn submit_goal_task(
+        &mut self,
+        preview: String,
+        items: Vec<UserInputItem>,
+        workspace: Option<String>,
+        source_command: Option<String>,
+        agent: MinimalAgent,
+        cx: &mut Context<Self>,
+    ) {
+        let goal = preview.clone();
+        self.submit_configured(
+            preview,
+            items,
+            workspace,
+            source_command,
+            false,
+            Some(goal),
+            agent,
+            cx,
+        );
+    }
+
+    /// 统一配置提交入口（普通消息 / `/plan <任务>` / `/goal <目标>` 共用队列与自动建绑流水线）。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn submit_configured(
+        &mut self,
+        preview: String,
+        items: Vec<UserInputItem>,
+        workspace: Option<String>,
+        source_command: Option<String>,
+        sync_prefs_even_if_bound: bool,
+        pre_submit_goal: Option<String>,
+        agent: MinimalAgent,
+        cx: &mut Context<Self>,
+    ) {
         if select_is_turn_running(&self.state) {
             crate::stores::queue::enqueue_message(&mut self.state, preview, items, workspace);
             cx.notify();
             return;
         }
-        self.dispatch_submission_now(preview, items, workspace, source_command, agent, cx);
+        self.dispatch_submission_with_options(
+            preview,
+            items,
+            workspace,
+            source_command,
+            sync_prefs_even_if_bound,
+            pre_submit_goal,
+            agent,
+            cx,
+        );
     }
 
-    /// 立即向引擎投递一轮 `Op::UserInput`。
+    /// 立即向引擎投递一轮 `Op::UserInput`（无绑定会话时自动预分配并异步 `bind_session`）。
     pub fn dispatch_submission_now(
         &mut self,
         preview: String,
@@ -305,49 +386,16 @@ impl AgentStore {
         agent: MinimalAgent,
         cx: &mut Context<Self>,
     ) {
-        let approval_policy = cx
-            .try_global::<PreferencesStore>()
-            .map(|p| read_approval_policy(p, self.state.loaded_session_id.as_deref()))
-            .unwrap_or_default();
-
-        let sub_id = uuid::Uuid::new_v4().to_string();
-        let attachments = user_attachments_from_items(&items);
-        if !attachments.is_empty() {
-            append_item(
-                &mut self.state.turns,
-                &sub_id,
-                TurnItem::UserAttachments { attachments },
-            );
-        }
-        if !preview.trim().is_empty() {
-            append_item(
-                &mut self.state.turns,
-                &sub_id,
-                TurnItem::UserText { text: preview },
-            );
-        }
-        self.active_turn_started_at = Some((sub_id.clone(), Instant::now()));
-
-        let submission = Submission {
-            id: sub_id,
-            op: Op::UserInput {
-                items,
-                thread_settings: ThreadSettingsOverrides {
-                    approval_policy: Some(approval_policy),
-                    ..ThreadSettingsOverrides::default()
-                },
-            },
-            client_user_message_id: None,
-            trace: None,
+        self.dispatch_submission_with_options(
+            preview,
+            items,
             workspace,
             source_command,
-        };
-        agent.clone().spawn_task(async move {
-            if let Err(err) = services::agent::submit_submission(&agent, submission).await {
-                tracing::error!(error = %err, "提交用户消息到 Agent 失败");
-            }
-        });
-        cx.notify();
+            false,
+            None,
+            agent,
+            cx,
+        );
     }
 
     /// 中断当前运行中回合或指定子代理。

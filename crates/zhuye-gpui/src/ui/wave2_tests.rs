@@ -284,13 +284,32 @@ async fn settings_memory_tab_refreshes_without_tokio_panic(cx: &mut TestAppConte
     vcx.simulate_click(add_btn.center(), Modifiers::default());
     draw_and_settle(&mut vcx);
 
+    // 确认未实测的远程能力在设置导航中已隐藏。
+    assert!(
+        vcx.debug_bounds("set-nav-remote").is_none(),
+        "未验证的远程设置入口应隐藏"
+    );
+
+    // 确认独立拆分后的「子智能体 / 自动化 / 知识库」入口均在设置导航中。
+    for expected_nav in ["set-nav-agents", "set-nav-automation", "set-nav-kms"] {
+        assert!(
+            vcx.debug_bounds(expected_nav).is_some(),
+            "设置左侧栏应包含独立导航项 {expected_nav}"
+        );
+    }
+
+    let page_bounds = vcx
+        .debug_bounds("zhuye-settings-page")
+        .expect("设置主容器应存在边界");
+
     for tab in [
         "appearance",
         "groups",
-        "remote",
         "personalization",
         "behavior",
         "agents",
+        "automation",
+        "kms",
         "plugins",
         "mcp",
         "skills",
@@ -304,5 +323,24 @@ async fn settings_memory_tab_refreshes_without_tokio_panic(cx: &mut TestAppConte
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         });
         vcx.run_until_parked();
+
+        // 验证技能/插件/MCP/钩子等列表容器占满右侧设置窗格高度（不再受 520px/540px 上限截断）。
+        let scroll_id = match tab {
+            "plugins" | "skills" => Some("mkt-scroll"),
+            "mcp" => Some("mcp-scroll"),
+            "hooks" => Some("hooks-scroll"),
+            "memory" => Some("mem-scroll"),
+            "usage" => Some("usage-scroll"),
+            "kms" => Some("kms-scroll"),
+            _ => None,
+        };
+        if let Some(sid) = scroll_id
+            && let Some(sb) = vcx.debug_bounds(sid)
+        {
+            assert!(
+                sb.bottom() >= page_bounds.bottom() - px(48.0),
+                "设置分页 `{tab}` 的滚动列表 `{sid}` 应占满右侧窗口底边: {sb:?} vs {page_bounds:?}"
+            );
+        }
     }
 }

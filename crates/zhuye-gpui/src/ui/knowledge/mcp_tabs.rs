@@ -156,6 +156,18 @@ where
         .flex()
         .flex_col()
         .gap(px(10.0))
+        .child(
+            div()
+                .px(px(12.0))
+                .py(px(8.0))
+                .rounded(px(RADIUS_SM))
+                .bg(t.accent_bg)
+                .border_1()
+                .border_color(t.accent_line)
+                .text_size(px(t.fs_xs))
+                .text_color(t.fg_2)
+                .child(tr("mcp.builtinNote", cx)),
+        )
         .children(catalog.iter().enumerate().map(|(i, c)| {
             let (c_id, cmd, args) = (c.id.clone(), c.command.clone(), c.args.clone());
             let cb_inst = on_install.clone();

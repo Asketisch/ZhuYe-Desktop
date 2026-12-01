@@ -2,9 +2,17 @@
 
 pub mod composer;
 pub mod composer_submit;
+pub mod full_access_dialog;
 pub mod picker_popups;
 pub mod pickers;
+pub mod plus_menu;
 pub mod popovers;
+pub mod prompt_picker_popup;
+pub mod prompt_picker_state;
 pub mod slash;
+pub mod worktree_submit;
+
+#[cfg(all(test, feature = "test-support"))]
+mod composer_tests;
 
 pub use composer::ComposerView;

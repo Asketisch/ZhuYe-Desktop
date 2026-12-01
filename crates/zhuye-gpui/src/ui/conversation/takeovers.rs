@@ -40,6 +40,10 @@ impl TakeoversView {
         let ask_user_input = cx.new(|cx| InputState::new(window, cx).placeholder(ask_ph));
         let elicitation_input = cx.new(|cx| InputState::new(window, cx).placeholder(elicit_ph));
 
+        // 状态库更新时同步接管面板待确认条目
+        if let Some(store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
+            cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        }
         // 监听语言切换，实时更新各接管表单占位符
         cx.observe_global_in::<I18nState>(window, |this, window, cx| {
             let q_ph = tr("question.customPlaceholder", cx);
@@ -58,7 +62,11 @@ impl TakeoversView {
         cx.subscribe(&question_custom_input, |this, ent, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
                 let text = ent.read(cx).value().to_string();
-                this.custom_texts.insert(this.active_q_tab, text);
+                let tab = this.active_q_tab;
+                if this.custom_texts.get(&tab).map(String::as_str) != Some(text.as_str()) {
+                    this.custom_texts.insert(tab, text);
+                    cx.notify();
+                }
             }
         })
         .detach();
@@ -269,6 +277,9 @@ impl Render for TakeoversView {
         }
         if let Some(elicit) = state.pending_elicitations.first() {
             return self.render_elicitation(elicit, window, &t, cx);
+        }
+        if state.pending_plan.is_some() {
+            return crate::ui::input::popovers::render_plan_approval_bar(&t, cx);
         }
         div().into_any_element()
     }

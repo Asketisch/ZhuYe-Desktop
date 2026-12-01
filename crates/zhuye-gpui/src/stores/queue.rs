@@ -21,6 +21,15 @@ pub fn select_has_pending_interaction(state: &AgentState) -> bool {
         || !state.pending_elicitations.is_empty()
 }
 
+/// 判断是否存在需要整体顶替输入框的交互表单（审批 / 多选 / 文本询问 / MCP 表单）；
+/// `pending_plan` 由输入框内置 `PlanApprovalBar` 与右侧 `PlanDock` 承接，不隐藏输入框。
+pub fn select_has_blocking_form_takeover(state: &AgentState) -> bool {
+    !state.pending_approvals.is_empty()
+        || !state.pending_questions.is_empty()
+        || !state.pending_ask_user.is_empty()
+        || !state.pending_elicitations.is_empty()
+}
+
 /// 取仅属于当前激活会话（含旧无绑定项）的排队消息切片。
 pub fn select_queued_for_active_session(state: &AgentState) -> Vec<&QueuedMessage> {
     let active = state.loaded_session_id.as_deref();

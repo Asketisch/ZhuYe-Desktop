@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::stores::preferences::{PersistedShellUi, PreferencesStore};
 
 pub const DOCK_WIDTH_MIN: u32 = 280;
-pub const DOCK_WIDTH_MAX: u32 = 760;
+pub const DOCK_WIDTH_MAX: u32 = 960;
 pub const TERM_HEIGHT_MIN: u32 = 120;
 pub const TERM_HEIGHT_MAX: u32 = 520;
 
@@ -140,6 +140,8 @@ pub struct ShellUiStore {
     pub dock_open: bool,
     pub dock_width: u32,
     pub dock_wide: bool,
+    /// 右侧栏拖拽调整宽度期间的瞬态 `(起始鼠标 X, 起始有效宽度)`（仅内存，不落盘）。
+    pub dock_resizing: Option<(f32, u32)>,
     pub term_open: bool,
     pub term_height: u32,
     pub semantic: bool,
@@ -167,15 +169,29 @@ impl ShellUiStore {
 
     /// 直接从持久化布局快照结构构造（避免持锁或跨借用）。
     pub fn from_persisted(p: &PersistedShellUi) -> Self {
-        let open_tabs = if p.open_kinds.is_empty() {
-            vec![default_tab(DockTabKind::Inspector)]
+        let mut open_tabs: Vec<DockTab> = if p.open_kinds.is_empty() {
+            vec![
+                default_tab(DockTabKind::Inspector),
+                default_tab(DockTabKind::Browser),
+            ]
         } else {
             p.open_kinds
                 .iter()
-                .map(|raw| default_tab(DockTabKind::from_wire(raw)))
+                .map(|raw| {
+                    let kind = match DockTabKind::from_wire(raw) {
+                        DockTabKind::Usage => DockTabKind::Inspector,
+                        other => other,
+                    };
+                    default_tab(kind)
+                })
                 .collect()
         };
-        let active_kind = DockTabKind::from_wire(&p.active_kind);
+        let mut seen = std::collections::HashSet::new();
+        open_tabs.retain(|t| t.path.is_some() || seen.insert(t.kind));
+        let active_kind = match DockTabKind::from_wire(&p.active_kind) {
+            DockTabKind::Usage => DockTabKind::Inspector,
+            other => other,
+        };
         let active_tab_id = open_tabs
             .iter()
             .find(|t| t.kind == active_kind)
@@ -188,6 +204,7 @@ impl ShellUiStore {
             dock_open: p.dock_open,
             dock_width: p.dock_width.clamp(DOCK_WIDTH_MIN, DOCK_WIDTH_MAX),
             dock_wide: p.dock_wide,
+            dock_resizing: None,
             term_open: p.term_open,
             term_height: p.term_height.clamp(TERM_HEIGHT_MIN, TERM_HEIGHT_MAX),
             semantic: p.semantic,
@@ -247,6 +264,13 @@ impl ShellUiStore {
         prefs: &PreferencesStore,
         cx: &mut Context<Self>,
     ) {
+        // 用量卡片已与检查器合二为一：任何旧的 Usage 标签请求均聚焦检查器概览。
+        let kind = if kind == DockTabKind::Usage {
+            self.inspector_tab = InspectorTab::Overview;
+            DockTabKind::Inspector
+        } else {
+            kind
+        };
         self.full_view_tab_id = None;
         let existing_idx = if kind == DockTabKind::Files {
             self.open_tabs
@@ -267,7 +291,7 @@ impl ShellUiStore {
                 },
                 kind,
                 group: kind.default_group(),
-                title: title.unwrap_or_else(|| kind.as_wire().to_string()),
+                title: title.unwrap_or_default(),
                 path,
                 meta: None,
             };
@@ -314,6 +338,52 @@ impl ShellUiStore {
         self.active_tab_id = tab.id.clone();
         self.open_tabs.push(tab);
         self.dock_open = true;
+        self.persist(prefs);
+        cx.notify();
+    }
+
+    /// 开始拖拽调整右栏宽度（从当前有效宽度起步，并退出 `dock_wide` 以免跳变）。
+    pub fn begin_dock_resize(
+        &mut self,
+        start_x: f32,
+        effective_width: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let clamped = effective_width.clamp(DOCK_WIDTH_MIN, DOCK_WIDTH_MAX);
+        self.dock_wide = false;
+        self.dock_width = clamped;
+        self.dock_resizing = Some((start_x, clamped));
+        cx.notify();
+    }
+
+    /// 根据指针横向位移实时更新右栏宽度（仅更新内存态，确保跟手 1:1 追踪）。
+    pub fn update_dock_resize(&mut self, cur_x: f32, max_width: u32, cx: &mut Context<Self>) {
+        let Some((start_x, base_w)) = self.dock_resizing else {
+            return;
+        };
+        let delta = (start_x - cur_x).round() as i32;
+        let clamp_max = max_width.clamp(DOCK_WIDTH_MIN, DOCK_WIDTH_MAX) as i32;
+        let next = (base_w as i32 + delta).clamp(DOCK_WIDTH_MIN as i32, clamp_max) as u32;
+        if next != self.dock_width {
+            self.dock_width = next;
+            cx.notify();
+        }
+    }
+
+    /// 结束拖拽并落盘最新宽度。
+    pub fn end_dock_resize(&mut self, prefs: &PreferencesStore, cx: &mut Context<Self>) {
+        if self.dock_resizing.take().is_some() {
+            self.persist(prefs);
+            cx.notify();
+        }
+    }
+
+    /// 双击分隔线复位或切换右栏默认/加宽宽度。
+    pub fn reset_dock_width(&mut self, prefs: &PreferencesStore, cx: &mut Context<Self>) {
+        let default_w = PersistedShellUi::default().dock_width;
+        self.dock_resizing = None;
+        self.dock_wide = false;
+        self.dock_width = default_w.clamp(DOCK_WIDTH_MIN, DOCK_WIDTH_MAX);
         self.persist(prefs);
         cx.notify();
     }
@@ -405,7 +475,7 @@ fn default_tab(kind: DockTabKind) -> DockTab {
         id: format!("tab-{}", kind.as_wire()),
         kind,
         group: kind.default_group(),
-        title: kind.as_wire().to_string(),
+        title: String::new(),
         path: None,
         meta: None,
     }

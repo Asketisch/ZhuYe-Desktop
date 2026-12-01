@@ -8,7 +8,7 @@ use crate::stores::reducer::reduce_event;
 use crate::stores::turns::mark_turn;
 use crate::stores::types::{
     AgentState, PendingApproval, PendingAskUser, PendingElicitation, PendingPlan, PendingQuestion,
-    Turn, TurnRunStatus, now_ms,
+    TodoItemState, Turn, TurnRunStatus, now_ms,
 };
 
 /// 单个切走后的后台会话轻量投影快照。
@@ -20,6 +20,7 @@ pub struct BackgroundScratch {
     pub pending_ask_user: Vec<PendingAskUser>,
     pub pending_elicitations: Vec<PendingElicitation>,
     pub pending_plan: Option<PendingPlan>,
+    pub todos: Vec<TodoItemState>,
     pub permission_mode: String,
 }
 
@@ -33,6 +34,7 @@ impl BackgroundScratch {
             pending_ask_user: self.pending_ask_user,
             pending_elicitations: self.pending_elicitations,
             pending_plan: self.pending_plan,
+            todos: self.todos,
             permission_mode: self.permission_mode,
             ..AgentState::new()
         }
@@ -46,6 +48,7 @@ impl BackgroundScratch {
             pending_ask_user: s.pending_ask_user,
             pending_elicitations: s.pending_elicitations,
             pending_plan: s.pending_plan,
+            todos: s.todos,
             permission_mode: s.permission_mode,
         }
     }
@@ -104,6 +107,7 @@ impl BackgroundSessionsStore {
             pending_ask_user: fg.pending_ask_user.clone(),
             pending_elicitations: fg.pending_elicitations.clone(),
             pending_plan: fg.pending_plan.clone(),
+            todos: fg.todos.clone(),
             permission_mode: fg.permission_mode.clone(),
         };
         if has_streaming {

@@ -2,11 +2,13 @@
 
 use std::collections::{HashMap, HashSet};
 
+use gpui_kit::base::Popover;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    App, Context, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
-    Styled, Window, div, prelude::FluentBuilder as _, px,
+    Anchor, App, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use zhuye_protocol::SessionInfo;
 
@@ -14,7 +16,7 @@ use crate::stores::PreferencesStore;
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::harness::sidebar::SidebarView;
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{badge_pill, tr, tr_vars};
+use crate::ui::primitives::{badge_pill, named_debug_selector, theme, tr, tr_vars};
 
 /// 父行下默认最多展开的子代理会话条数（超出折叠）。
 pub const SUB_SESSION_FOLD_LIMIT: usize = 3;
@@ -84,71 +86,80 @@ impl SidebarView {
                         t.bg.opacity(0.0)
                     })
                     .hover(move |s| s.bg(fill))
-                    .child(
-                        div()
-                            .id(gpui_kit::SharedString::from(format!("sb-sess-{sid}")))
-                            .flex_1()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .overflow_hidden()
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| {
-                                NavController::open_session(sid_open.clone(), cx);
-                            })
-                            .child(
-                                div()
-                                    .w(px(6.0))
-                                    .h(px(6.0))
-                                    .flex_shrink_0()
-                                    .rounded(px(99.0))
-                                    .bg(if is_running {
-                                        t.accent
-                                    } else if is_selected {
-                                        t.ok
-                                    } else {
-                                        t.fg_4.opacity(0.5)
-                                    }),
-                            )
-                            .when_some(pending, |el, flag| {
-                                el.child(badge_pill(
-                                    match flag {
-                                        PendingFlag::Plan => "plan",
-                                        PendingFlag::Ask => "?",
-                                    },
-                                    t.warn_bg,
-                                    t.warn,
-                                    t,
-                                ))
-                            })
-                            .when(is_pinned, |el| {
-                                el.child(
-                                    Icon::new(IconName::StarFill)
-                                        .size(px(10.0))
-                                        .text_color(t.accent),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .overflow_hidden()
-                                    .text_size(px(t.fs_sm))
-                                    .text_color(if is_selected { t.fg } else { t.fg_2 })
-                                    .child(title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(t.fs_xs - 1.0))
-                                    .text_color(if is_running { t.accent } else { t.fg_4 })
-                                    .child(rel_time),
-                            ),
-                    )
-                    .when(!sub_kids.is_empty(), |el| {
-                        el.child(
+                    .child({
+                        let sess_id = ElementId::from(SharedString::from(format!("sb-sess-{sid}")));
+                        named_debug_selector(
                             div()
-                                .id(gpui_kit::SharedString::from(format!("sb-sub-toggle-{sid}")))
+                                .id(sess_id.clone())
+                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .overflow_hidden()
+                                .cursor_pointer()
+                                .on_click(move |_, _, cx| {
+                                    NavController::open_session(sid_open.clone(), cx);
+                                })
+                                .child(
+                                    div()
+                                        .w(px(6.0))
+                                        .h(px(6.0))
+                                        .flex_shrink_0()
+                                        .rounded(px(99.0))
+                                        .bg(if is_running {
+                                            t.accent
+                                        } else if is_selected {
+                                            t.ok
+                                        } else {
+                                            t.fg_4.opacity(0.5)
+                                        }),
+                                )
+                                .when_some(pending, |el, flag| {
+                                    el.child(badge_pill(
+                                        match flag {
+                                            PendingFlag::Plan => "plan",
+                                            PendingFlag::Ask => "?",
+                                        },
+                                        t.warn_bg,
+                                        t.warn,
+                                        t,
+                                    ))
+                                })
+                                .when(is_pinned, |el| {
+                                    el.child(
+                                        Icon::new(IconName::StarFill)
+                                            .size(px(10.0))
+                                            .text_color(t.accent),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .overflow_hidden()
+                                        .text_size(px(t.fs_sm))
+                                        .text_color(if is_selected { t.fg } else { t.fg_2 })
+                                        .child(title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(t.fs_xs - 1.0))
+                                        .text_color(if is_running { t.accent } else { t.fg_4 })
+                                        .child(rel_time),
+                                ),
+                            &sess_id,
+                        )
+                    })
+                    .when(!sub_kids.is_empty(), |el| {
+                        let sub_id =
+                            ElementId::from(SharedString::from(format!("sb-sub-toggle-{sid}")));
+                        el.child(named_debug_selector(
+                            div()
+                                .id(sub_id.clone())
                                 .p(px(2.0))
                                 .rounded(px(RADIUS_XS))
+                                .flex()
+                                .items_center()
+                                .gap(px(2.0))
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if !this.collapsed_sub_parents.remove(&sid_toggle_sub) {
@@ -165,111 +176,65 @@ impl SidebarView {
                                     .size(px(12.0))
                                     .text_color(t.fg_4),
                                 ),
-                        )
+                            &sub_id,
+                        ))
                     })
-                    .child(
-                        div()
-                            .id(gpui_kit::SharedString::from(format!("sb-more-{sid}")))
-                            .p(px(2.0))
-                            .rounded(px(RADIUS_XS))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.menu_session_id =
-                                    if this.menu_session_id.as_deref() == Some(sid_more.as_str()) {
-                                        None
-                                    } else {
-                                        Some(sid_more.clone())
-                                    };
-                                cx.notify();
-                            }))
-                            .child(
-                                Icon::new(IconName::Ellipsis)
-                                    .size(px(12.0))
-                                    .text_color(t.fg_4),
-                            ),
-                    ),
+                    .child({
+                        let more_id = ElementId::from(SharedString::from(format!("sb-more-{sid}")));
+                        let pop_id =
+                            ElementId::from(SharedString::from(format!("sb-more-pop-{sid}")));
+                        let weak_sb = cx.entity().downgrade();
+                        let weak_pop = cx.entity().downgrade();
+                        let s_menu = sid_more.clone();
+                        let s_pin = sid.clone();
+                        let s_ren = sid.clone();
+                        let s_fork = sid.clone();
+                        let s_exp = sid.clone();
+                        let s_arc = sid.clone();
+                        let s_del = sid.clone();
+                        let title_ren = title.clone();
+                        let more_btn = named_debug_selector(
+                            div()
+                                .id(more_id.clone())
+                                .p(px(2.0))
+                                .rounded(px(RADIUS_XS))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(fill))
+                                .child(
+                                    Icon::new(IconName::Ellipsis)
+                                        .size(px(12.0))
+                                        .text_color(t.fg_4),
+                                ),
+                            &more_id,
+                        )
+                        .into_any_element();
+
+                        Popover::new(pop_id)
+                            .anchor(Anchor::TopRight)
+                            .offset(px(4.0))
+                            .open(menu_open)
+                            .on_open_change(move |open, _, cx| {
+                                let _ = weak_sb.update(cx, |this, cx| {
+                                    if *open {
+                                        this.menu_session_id = Some(s_menu.clone());
+                                    } else if this.menu_session_id.as_deref()
+                                        == Some(s_menu.as_str())
+                                    {
+                                        this.menu_session_id = None;
+                                    }
+                                    cx.notify();
+                                });
+                            })
+                            .trigger_with(move |_, _, _| more_btn)
+                            .content(move |_, _, cx| {
+                                let pt = theme(cx);
+                                render_session_dropdown_menu(
+                                    &weak_pop, &s_pin, &s_ren, &title_ren, &s_fork, &s_exp, &s_arc,
+                                    &s_del, is_pinned, &pt, cx,
+                                )
+                            })
+                    }),
             )
-            .when(menu_open, |el| {
-                let s_pin = sid.clone();
-                let s_ren = sid.clone();
-                let s_fork = sid.clone();
-                let s_exp = sid.clone();
-                let s_arc = sid.clone();
-                let s_del = sid.clone();
-                let title_ren = title.clone();
-                el.child(
-                    div()
-                        .ml(px(12.0))
-                        .mr(px(4.0))
-                        .p(px(4.0))
-                        .rounded(px(RADIUS_SM))
-                        .bg(t.surface_2)
-                        .border_1()
-                        .border_color(t.line)
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(4.0))
-                        .child(menu_chip(
-                            "pin",
-                            tr(
-                                if is_pinned {
-                                    "harness.sb.unpin"
-                                } else {
-                                    "harness.sb.pin"
-                                },
-                                cx,
-                            ),
-                            t,
-                            cx.listener(move |this, _, _, cx| {
-                                if let Some(prefs) = cx.try_global::<PreferencesStore>() {
-                                    prefs.toggle_pinned_session(&s_pin);
-                                }
-                                this.menu_session_id = None;
-                                cx.notify();
-                            }),
-                        ))
-                        .child(menu_chip(
-                            "rename",
-                            tr("common.rename", cx),
-                            t,
-                            cx.listener(move |this, _, window, cx| {
-                                this.begin_rename(s_ren.clone(), title_ren.clone(), window, cx);
-                            }),
-                        ))
-                        .child(menu_chip(
-                            "fork",
-                            tr("threads.fork", cx),
-                            t,
-                            cx.listener(move |this, _, _, cx| {
-                                this.fork_session(s_fork.clone(), cx)
-                            }),
-                        ))
-                        .child(menu_chip(
-                            "export",
-                            tr("common.export", cx),
-                            t,
-                            cx.listener(move |this, _, _, cx| {
-                                this.export_markdown(s_exp.clone(), cx);
-                            }),
-                        ))
-                        .child(menu_chip(
-                            "archive",
-                            tr("threads.archive", cx),
-                            t,
-                            cx.listener(move |this, _, _, cx| {
-                                this.archive_session(s_arc.clone(), cx)
-                            }),
-                        ))
-                        .child(menu_chip(
-                            "delete",
-                            tr("common.delete", cx),
-                            t,
-                            cx.listener(move |this, _, _, cx| {
-                                this.delete_session(s_del.clone(), cx)
-                            }),
-                        )),
-                )
-            })
             .when(!sub_kids.is_empty() && !sub_collapsed, |el| {
                 let total_kids = sub_kids.len();
                 el.child(
@@ -285,31 +250,36 @@ impl SidebarView {
                             let parent_id = sid.clone();
                             let child_id = kid.session_id.to_string();
                             let child_title = session_display_title(kid, cx);
-                            div()
-                                .id(gpui_kit::SharedString::from(format!("sb-sub-{child_id}")))
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .px(px(6.0))
-                                .py(px(3.0))
-                                .rounded(px(RADIUS_XS))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(fill))
-                                .on_click(move |_, _, cx| {
-                                    NavController::open_sub_session(
-                                        parent_id.clone(),
-                                        child_id.clone(),
-                                        cx,
-                                    );
-                                })
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .overflow_hidden()
-                                        .text_size(px(t.fs_xs))
-                                        .text_color(t.fg_3)
-                                        .child(child_title),
-                                )
+                            let sub_row_id =
+                                ElementId::from(SharedString::from(format!("sb-sub-{child_id}")));
+                            named_debug_selector(
+                                div()
+                                    .id(sub_row_id.clone())
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .px(px(6.0))
+                                    .py(px(3.0))
+                                    .rounded(px(RADIUS_XS))
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(fill))
+                                    .on_click(move |_, _, cx| {
+                                        NavController::open_sub_session(
+                                            parent_id.clone(),
+                                            child_id.clone(),
+                                            cx,
+                                        );
+                                    })
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .overflow_hidden()
+                                            .text_size(px(t.fs_xs))
+                                            .text_color(t.fg_3)
+                                            .child(child_title),
+                                    ),
+                                &sub_row_id,
+                            )
                         }))
                         .when(total_kids > SUB_SESSION_FOLD_LIMIT, |sub| {
                             sub.child(
@@ -365,9 +335,124 @@ fn format_relative_time(started_at: chrono::DateTime<chrono::Utc>, cx: &App) -> 
     }
 }
 
-fn menu_chip<F>(
-    label_id: &'static str,
-    text: impl Into<gpui_kit::SharedString>,
+/// 渲染挂载在会话行右侧 `...` 按钮正下方的垂直下拉操作菜单。
+#[allow(clippy::too_many_arguments)]
+fn render_session_dropdown_menu(
+    weak_sb: &gpui_kit::WeakEntity<SidebarView>,
+    s_pin: &str,
+    s_ren: &str,
+    title_ren: &str,
+    s_fork: &str,
+    s_exp: &str,
+    s_arc: &str,
+    s_del: &str,
+    is_pinned: bool,
+    t: &ZhuyeTheme,
+    cx: &App,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let w1 = weak_sb.clone();
+    let p1 = s_pin.to_string();
+    let w2 = weak_sb.clone();
+    let r2 = s_ren.to_string();
+    let t2 = title_ren.to_string();
+    let w3 = weak_sb.clone();
+    let f3 = s_fork.to_string();
+    let w4 = weak_sb.clone();
+    let e4 = s_exp.to_string();
+    let w5 = weak_sb.clone();
+    let a5 = s_arc.to_string();
+    let w6 = weak_sb.clone();
+    let d6 = s_del.to_string();
+
+    div()
+        .id("sb-session-menu")
+        .debug_selector(|| "sb-session-menu".into())
+        .w(px(148.0))
+        .p(px(4.0))
+        .rounded(px(RADIUS_SM))
+        .bg(t.surface_2)
+        .border_1()
+        .border_color(t.line_2)
+        .shadow_md()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(menu_list_item(
+            "sb-act-pin",
+            tr(
+                if is_pinned {
+                    "harness.sb.unpin"
+                } else {
+                    "harness.sb.pin"
+                },
+                cx,
+            ),
+            false,
+            t,
+            move |_, _, cx| {
+                if let Some(prefs) = cx.try_global::<PreferencesStore>() {
+                    prefs.toggle_pinned_session(&p1);
+                }
+                let _ = w1.update(cx, |this, cx| {
+                    this.menu_session_id = None;
+                    cx.notify();
+                });
+            },
+        ))
+        .child(menu_list_item(
+            "sb-act-rename",
+            tr("common.rename", cx),
+            false,
+            t,
+            move |_, window, cx| {
+                let _ = w2.update(cx, |this, cx| {
+                    this.begin_rename(r2.clone(), t2.clone(), window, cx);
+                });
+            },
+        ))
+        .child(menu_list_item(
+            "sb-act-fork",
+            tr("threads.fork", cx),
+            false,
+            t,
+            move |_, _, cx| {
+                let _ = w3.update(cx, |this, cx| this.fork_session(f3.clone(), cx));
+            },
+        ))
+        .child(menu_list_item(
+            "sb-act-export",
+            tr("common.export", cx),
+            false,
+            t,
+            move |_, _, cx| {
+                let _ = w4.update(cx, |this, cx| this.export_markdown(e4.clone(), cx));
+            },
+        ))
+        .child(menu_list_item(
+            "sb-act-archive",
+            tr("threads.archive", cx),
+            false,
+            t,
+            move |_, _, cx| {
+                let _ = w5.update(cx, |this, cx| this.archive_session(a5.clone(), cx));
+            },
+        ))
+        .child(div().h(px(1.0)).w_full().my(px(2.0)).bg(t.line))
+        .child(menu_list_item(
+            "sb-act-delete",
+            tr("common.delete", cx),
+            true,
+            t,
+            move |_, _, cx| {
+                let _ = w6.update(cx, |this, cx| this.delete_session(d6.clone(), cx));
+            },
+        ))
+}
+
+fn menu_list_item<F>(
+    id: &'static str,
+    text: String,
+    danger: bool,
     t: &ZhuyeTheme,
     on_click: F,
 ) -> gpui_kit::Stateful<gpui_kit::Div>
@@ -375,16 +460,20 @@ where
     F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
 {
     let hover = t.fill;
-    div()
-        .id(label_id)
-        .px(px(6.0))
-        .py(px(2.0))
-        .rounded(px(RADIUS_XS))
-        .bg(t.surface)
-        .text_size(px(t.fs_xs))
-        .text_color(t.fg_2)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .on_click(on_click)
-        .child(text.into())
+    let elem_id: ElementId = id.into();
+    named_debug_selector(
+        div()
+            .id(elem_id.clone())
+            .w_full()
+            .px(px(8.0))
+            .py(px(5.0))
+            .rounded(px(RADIUS_XS))
+            .text_size(px(t.fs_xs))
+            .text_color(if danger { t.danger } else { t.fg_2 })
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_click(on_click)
+            .child(text),
+        &elem_id,
+    )
 }

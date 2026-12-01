@@ -5,8 +5,9 @@ use zhuye_desktop_host::services;
 use zhuye_protocol::ThreadId;
 
 use crate::app::HostRuntime;
+use crate::stores::policy::write_permission_preference;
 use crate::stores::types::ToastKind;
-use crate::stores::{AgentStoreHandle, DockTabKind};
+use crate::stores::{AgentStoreHandle, DockTabKind, PreferencesStore};
 use crate::ui::nav::{NavController, NavHandle, NavRoute, ShellActions};
 use crate::ui::primitives::{fuzzy_score, tr_vars};
 
@@ -201,6 +202,28 @@ pub enum SlashOutcome {
     Handled,
     /// 非内置本地指令，按原样提交给 Agent（含插件斜杠命令与 `/init` `/btw` `/side` 等）。
     ForwardToAgent,
+    /// `/plan <任务>`：已写入 `plan` 偏好，交由提交流程建绑会话后以 plan 模式直接发送任务。
+    PlanTask(String),
+    /// `/goal <目标>`：交由提交流程先建绑会话并挂载目标自校验器，再发送首条目标任务。
+    StartGoal(String),
+}
+
+/// 拆分斜杠命令与参数；非 `/` 开头返回 `None`。
+fn split_slash(raw: &str) -> Option<(String, String)> {
+    let trimmed = raw.trim();
+    let body = trimmed.strip_prefix('/')?;
+    let mut parts = body.splitn(2, char::is_whitespace);
+    let cmd = parts.next().unwrap_or("").to_ascii_lowercase();
+    let arg = parts.next().unwrap_or("").trim().to_string();
+    Some((cmd, arg))
+}
+
+/// 是否为携带真实任务正文的 `/plan <task>` 或 `/goal <goal>`（即使开启了 Worktree 也应先建工作树再执行）。
+pub fn is_task_forwarding_slash(raw: &str) -> bool {
+    matches!(
+        split_slash(raw),
+        Some((cmd, arg)) if matches!(cmd.as_str(), "plan" | "goal") && !arg.is_empty()
+    )
 }
 
 fn notify_toast(kind: ToastKind, msg: String, cx: &mut App) {
@@ -212,16 +235,11 @@ fn notify_toast(kind: ToastKind, msg: String, cx: &mut App) {
     }
 }
 
-/// 执行斜杠命令。返回 `Handled` 表示由桌面直处理；`ForwardToAgent` 表示作为用户输入提交流程处理。
+/// 执行斜杠命令。返回 `Handled` 表示由桌面直处理；`ForwardToAgent` / `PlanTask` / `StartGoal` 交提交流程。
 pub fn execute_slash_command(raw: &str, cx: &mut App) -> SlashOutcome {
-    let trimmed = raw.trim();
-    if !trimmed.starts_with('/') {
+    let Some((cmd, arg)) = split_slash(raw) else {
         return SlashOutcome::ForwardToAgent;
-    }
-    let body = trimmed.trim_start_matches('/');
-    let mut parts = body.splitn(2, char::is_whitespace);
-    let cmd = parts.next().unwrap_or("").to_ascii_lowercase();
-    let arg = parts.next().unwrap_or("").trim().to_string();
+    };
 
     match cmd.as_str() {
         "clear" => {
@@ -256,26 +274,30 @@ pub fn execute_slash_command(raw: &str, cx: &mut App) -> SlashOutcome {
             SlashOutcome::Handled
         }
         "plan" => {
-            let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-                return SlashOutcome::Handled;
-            };
-            if arg.is_empty() {
+            let loaded_sid = cx
+                .try_global::<AgentStoreHandle>()
+                .and_then(|h| h.0.read(cx).state.loaded_session_id.clone());
+            // Plan 模式的指引由 `PermissionMode::Plan` 自动注入（`system.plan-mode`），
+            // 不伪造不存在的 `"plan"` PromptSelection，以免覆盖模型/默认提示词或触发 `PROMPT_PROFILE_NOT_FOUND`。
+            if let Some(prefs) = cx.try_global::<PreferencesStore>() {
+                write_permission_preference(prefs, loaded_sid.as_deref(), "plan");
+            }
+            if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                h.0.update(cx, |store, cx| {
+                    store.state.permission_mode = "plan".to_string();
+                    cx.notify();
+                });
+            }
+            if !arg.is_empty() {
+                return SlashOutcome::PlanTask(arg);
+            }
+            if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
                 cx.spawn(async move |_| {
                     let _ = host
                         .tokio
                         .spawn(async move {
-                            services::agent::set_permission_mode(&host.agent, "plan").await
+                            let _ = services::agent::set_permission_mode(&host.agent, "plan").await;
                         })
-                        .await;
-                })
-                .detach();
-            } else {
-                cx.spawn(async move |_| {
-                    let _ = host
-                        .tokio
-                        .spawn(
-                            async move { services::agent::enter_plan_mode(&host.agent, arg).await },
-                        )
                         .await;
                 })
                 .detach();
@@ -341,18 +363,10 @@ pub fn execute_slash_command(raw: &str, cx: &mut App) -> SlashOutcome {
         "goal" => {
             if arg.is_empty() {
                 NavController::navigate(NavRoute::Goals, cx);
-            } else if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
-                cx.spawn(async move |_| {
-                    let _ = host
-                        .tokio
-                        .spawn(async move {
-                            services::agent::enter_goal_mode(&host.agent, arg, None, None).await
-                        })
-                        .await;
-                })
-                .detach();
+                SlashOutcome::Handled
+            } else {
+                SlashOutcome::StartGoal(arg)
             }
-            SlashOutcome::Handled
         }
         "export" => {
             let sid = cx
@@ -411,11 +425,7 @@ pub fn execute_slash_command(raw: &str, cx: &mut App) -> SlashOutcome {
             }
             SlashOutcome::Handled
         }
-        "usage" => {
-            ShellActions::open_dock_tab(DockTabKind::Usage, cx);
-            SlashOutcome::Handled
-        }
-        "context" | "status" => {
+        "usage" | "context" | "status" => {
             ShellActions::open_dock_tab(DockTabKind::Inspector, cx);
             SlashOutcome::Handled
         }

@@ -1,121 +1,111 @@
-//! 底部可折叠终端 / 浏览器 / 文件预览面板（对齐 `BottomTabs.tsx`）。
+//! 底部可折叠多标签原生终端面板（支持新建多终端 Tab、切换与关闭）。
 
-use gpui_kit::component::IconName;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled, Window, div, px,
+    AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled, Window, div,
+    px,
 };
-use zhuye_desktop_host::services;
 
 use crate::app::HostRuntime;
-use crate::i18n::I18nState;
 use crate::stores::{ShellUiHandle, ShellUiStore};
 use crate::theme::tokens::{RADIUS_XS, ZhuyeTheme};
 use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{icon_btn, theme, tr};
-use crate::ui::workbench::BrowserPanelView;
-use crate::widgets::code_diff::CodeViewerView;
+use crate::ui::primitives::{icon_btn_tip, named_debug_selector, theme, tr, with_tooltip};
 use crate::widgets::terminal::TerminalView;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BottomTab {
-    Term,
-    Browser,
-    Preview,
+struct TerminalTab {
+    id: String,
+    seq: usize,
+    entity: Entity<TerminalView>,
 }
 
-/// 底部可折叠终端 / 浏览器 / 文件预览工作区。
+/// 底部可折叠多标签交互式终端工作区。
 pub struct BottomTerminalDock {
-    tab: BottomTab,
-    terminal: Option<Entity<TerminalView>>,
-    browser: Entity<BrowserPanelView>,
-    preview_input: Entity<InputState>,
-    preview_code: Option<Entity<CodeViewerView>>,
-    preview_err: Option<String>,
+    tabs: Vec<TerminalTab>,
+    active_tab_id: Option<String>,
+    next_seq: usize,
 }
 
 impl BottomTerminalDock {
-    pub fn new(
-        browser: Entity<BrowserPanelView>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let preview_ph = tr("bottom.previewPlaceholder", cx);
-        let preview_input = cx.new(|cx| InputState::new(window, cx).placeholder(preview_ph));
-        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
-            let ph = tr("bottom.previewPlaceholder", cx);
-            this.preview_input
-                .update(cx, |st, cx| st.set_placeholder(ph, window, cx));
-            cx.notify();
-        })
-        .detach();
-        cx.subscribe_in(
-            &preview_input,
-            window,
-            |this, ent, ev: &InputEvent, window, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
-                    let path = ent.read(cx).value().to_string();
-                    this.load_preview(path, window, cx);
-                }
-            },
-        )
-        .detach();
+    pub fn new(_cx: &mut Context<Self>) -> Self {
         Self {
-            tab: BottomTab::Term,
-            terminal: None,
-            browser,
-            preview_input,
-            preview_code: None,
-            preview_err: None,
+            tabs: Vec::new(),
+            active_tab_id: None,
+            next_seq: 1,
         }
     }
 
-    fn ensure_terminal(&mut self, cx: &mut Context<Self>) {
-        if self.terminal.is_some() {
-            return;
+    fn ensure_first_terminal(&mut self, cx: &mut Context<Self>) {
+        if self.tabs.is_empty() {
+            self.spawn_terminal_tab(cx);
         }
+    }
+
+    /// 新建一个绑定当前工作区的独立 PTY 终端标签页并切为激活态。
+    pub fn spawn_terminal_tab(&mut self, cx: &mut Context<Self>) {
         let ws = cx
             .try_global::<HostRuntime>()
             .map(|rt| rt.agent.workspace())
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| std::path::PathBuf::from("."));
         let term = cx.new(|cx| TerminalView::new_pty(ws, cx));
-        self.terminal = Some(term);
+        self.push_tab(term, cx);
     }
 
-    fn load_preview(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+    /// 测试期专用的无头终端标签页构造方法（不拉起真实 shell 子进程）。
+    #[cfg(test)]
+    pub(crate) fn spawn_headless_tab_for_test(&mut self, cx: &mut Context<Self>) -> String {
+        let term = cx.new(|cx| TerminalView::new_headless(80, 24, cx));
+        self.push_tab(term, cx)
+    }
+
+    fn push_tab(&mut self, entity: Entity<TerminalView>, cx: &mut Context<Self>) -> String {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        let id = format!("term-{seq}");
+        self.tabs.push(TerminalTab {
+            id: id.clone(),
+            seq,
+            entity,
+        });
+        self.active_tab_id = Some(id.clone());
+        cx.notify();
+        id
+    }
+
+    /// 切换激活的终端标签页。
+    pub fn activate_tab(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.tabs.iter().any(|t| t.id == id) {
+            self.active_tab_id = Some(id.to_string());
+            cx.notify();
+        }
+    }
+
+    /// 关闭指定终端标签页（若已全部关闭则自动收起底部终端栏）。
+    pub fn close_tab(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(pos) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
-        let trimmed = path.trim().to_string();
-        if trimmed.is_empty() {
-            return;
-        }
-        match services::files::read_file(&host.agent, &trimmed) {
-            Ok(res) => {
-                let text = if res.binary {
-                    tr("files.binary", cx)
-                } else {
-                    res.content
-                };
-                self.preview_err = None;
-                match &self.preview_code {
-                    Some(ent) => ent.update(cx, |v, cx| {
-                        v.set_document(trimmed.clone(), &text, window, cx)
-                    }),
-                    None => {
-                        let ent =
-                            cx.new(|cx| CodeViewerView::new(trimmed, &text, true, window, cx));
-                        self.preview_code = Some(ent);
-                    }
-                }
-            }
-            Err(e) => {
-                self.preview_err = Some(e.msg);
-            }
+        self.tabs.remove(pos);
+        if self.tabs.is_empty() {
+            self.active_tab_id = None;
+            ShellActions::toggle_term(cx);
+        } else if self.active_tab_id.as_deref() == Some(id) {
+            let next_idx = pos.min(self.tabs.len().saturating_sub(1));
+            self.active_tab_id = Some(self.tabs[next_idx].id.clone());
         }
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tab_ids(&self) -> Vec<String> {
+        self.tabs.iter().map(|t| t.id.clone()).collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_tab_id(&self) -> Option<&str> {
+        self.active_tab_id.as_deref()
     }
 }
 
@@ -129,13 +119,43 @@ impl Render for BottomTerminalDock {
         if !shell.term_open {
             return div().into_any_element();
         }
-        if self.tab == BottomTab::Term {
-            self.ensure_terminal(cx);
-        }
+        self.ensure_first_terminal(cx);
 
+        let active_id = self
+            .active_tab_id
+            .clone()
+            .or_else(|| self.tabs.first().map(|tab| tab.id.clone()));
+        let active_entity = active_id
+            .as_deref()
+            .and_then(|aid| self.tabs.iter().find(|tab| tab.id == aid))
+            .map(|tab| tab.entity.clone());
+
+        let base_label = tr("bottom.terminal", cx);
+        let close_tip = tr("harness.dock.closeTab", cx);
         let height = shell.term_height.clamp(140, 480) as f32;
+
+        let tab_pills = self.tabs.iter().map(|tab| {
+            let is_active = active_id.as_deref() == Some(tab.id.as_str());
+            let title = tab
+                .entity
+                .read(cx)
+                .title()
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{base_label} {}", tab.seq));
+            render_term_tab_pill(
+                &tab.id,
+                title,
+                is_active,
+                &close_tip,
+                &t,
+                cx.entity().downgrade(),
+            )
+        });
+
         div()
             .id("zhuye-bottom-dock")
+            .debug_selector(|| "zhuye-bottom-dock".into())
             .h(px(height))
             .w_full()
             .flex_shrink_0()
@@ -159,108 +179,63 @@ impl Render for BottomTerminalDock {
                             .flex()
                             .items_center()
                             .gap(px(4.0))
+                            .overflow_hidden()
+                            .children(tab_pills)
                             .child(
-                                bottom_tab_btn(
-                                    "bottom-tab-term",
-                                    tr("bottom.terminal", cx),
-                                    self.tab == BottomTab::Term,
+                                icon_btn_tip(
+                                    "bottom-term-new",
+                                    IconName::Plus,
+                                    false,
+                                    tr("bottom.newTerminal", cx),
                                     &t,
                                 )
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
-                                        this.tab = BottomTab::Term;
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                            .child(
-                                bottom_tab_btn(
-                                    "bottom-tab-browser",
-                                    tr("bottom.browser", cx),
-                                    self.tab == BottomTab::Browser,
-                                    &t,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.tab = BottomTab::Browser;
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                            .child(
-                                bottom_tab_btn(
-                                    "bottom-tab-preview",
-                                    tr("bottom.preview", cx),
-                                    self.tab == BottomTab::Preview,
-                                    &t,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.tab = BottomTab::Preview;
-                                        cx.notify();
+                                        this.spawn_terminal_tab(cx);
                                     },
                                 )),
                             ),
                     )
                     .child(
-                        icon_btn("bottom-close", IconName::Close, false, &t)
-                            .on_click(|_, _, cx| ShellActions::toggle_term(cx)),
+                        icon_btn_tip(
+                            "bottom-close",
+                            IconName::Close,
+                            false,
+                            tr("harness.dock.collapse", cx),
+                            &t,
+                        )
+                        .on_click(|_, _, cx| ShellActions::toggle_term(cx)),
                     ),
             )
-            .child(
-                div().flex_1().overflow_hidden().child(match self.tab {
-                    BottomTab::Term => match &self.terminal {
-                        Some(term) => term.clone().into_any_element(),
-                        None => div().into_any_element(),
-                    },
-                    BottomTab::Browser => self.browser.clone().into_any_element(),
-                    BottomTab::Preview => div()
-                        .flex()
-                        .flex_col()
-                        .size_full()
-                        .child(
-                            div()
-                                .px(px(8.0))
-                                .py(px(4.0))
-                                .border_b_1()
-                                .border_color(t.line)
-                                .child(Input::new(&self.preview_input)),
-                        )
-                        .child(div().flex_1().overflow_hidden().child(
-                            if let Some(err) = &self.preview_err {
-                                div()
-                                    .p(px(10.0))
-                                    .text_color(t.danger)
-                                    .child(err.clone())
-                                    .into_any_element()
-                            } else if let Some(code) = &self.preview_code {
-                                code.clone().into_any_element()
-                            } else {
-                                div()
-                                    .p(px(16.0))
-                                    .text_size(px(t.fs_sm))
-                                    .text_color(t.fg_4)
-                                    .child(tr("bottom.previewEmpty", cx))
-                                    .into_any_element()
-                            },
-                        ))
-                        .into_any_element(),
-                }),
-            )
+            .child(div().flex_1().overflow_hidden().child(match active_entity {
+                Some(term) => term.into_any_element(),
+                None => div().into_any_element(),
+            }))
             .into_any_element()
     }
 }
 
-fn bottom_tab_btn(
-    id: &'static str,
+fn render_term_tab_pill(
+    id: &str,
     label: String,
     active: bool,
+    close_tip: &str,
     t: &ZhuyeTheme,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
+    weak_dock: gpui_kit::WeakEntity<BottomTerminalDock>,
+) -> gpui_kit::Div {
     let hover = t.fill;
+    let tab_elem_id = ElementId::from(SharedString::from(format!("bottom-tab-{id}")));
+    let close_elem_id = ElementId::from(SharedString::from(format!("bottom-term-close-{id}")));
+    let id_act = id.to_string();
+    let id_cls = id.to_string();
+    let weak_act = weak_dock.clone();
+    let weak_cls = weak_dock;
+
     div()
-        .id(id)
-        .px(px(8.0))
+        .flex()
+        .items_center()
+        .gap(px(2.0))
+        .px(px(6.0))
         .py(px(2.0))
         .rounded(px(RADIUS_XS))
         .bg(if active {
@@ -268,9 +243,47 @@ fn bottom_tab_btn(
         } else {
             t.bg.opacity(0.0)
         })
-        .text_color(if active { t.accent } else { t.fg_3 })
-        .text_size(px(t.fs_xs))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .child(label)
+        .border_1()
+        .border_color(if active {
+            t.accent_line
+        } else {
+            t.bg.opacity(0.0)
+        })
+        .child(named_debug_selector(
+            div()
+                .id(tab_elem_id.clone())
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .text_color(if active { t.accent } else { t.fg_3 })
+                .text_size(px(t.fs_xs))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .on_click(move |_, _, cx| {
+                    let _ = weak_act.update(cx, |this, cx| this.activate_tab(&id_act, cx));
+                })
+                .child(
+                    Icon::new(IconName::SquareTerminal)
+                        .size(px(11.0))
+                        .text_color(if active { t.accent } else { t.fg_4 }),
+                )
+                .child(label),
+            &tab_elem_id,
+        ))
+        .child(with_tooltip(
+            named_debug_selector(
+                div()
+                    .id(close_elem_id.clone())
+                    .p(px(2.0))
+                    .rounded(px(RADIUS_XS))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(move |_, _, cx| {
+                        let _ = weak_cls.update(cx, |this, cx| this.close_tab(&id_cls, cx));
+                    })
+                    .child(Icon::new(IconName::Close).size(px(10.0)).text_color(t.fg_4)),
+                &close_elem_id,
+            ),
+            close_tip.to_string(),
+        ))
 }

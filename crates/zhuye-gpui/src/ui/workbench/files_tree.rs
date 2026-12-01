@@ -15,7 +15,7 @@ use zhuye_desktop_host::services::search::FileSearchHit;
 
 use crate::theme::tokens::{RADIUS_XS, ZhuyeTheme};
 use crate::ui::primitives::{
-    TargetUiCallback, UnitUiCallback, badge_pill, icon_btn, pill_btn, tr, tr_vars,
+    TargetUiCallback, UnitUiCallback, badge_pill, icon_btn_tip, pill_btn, tr, tr_vars,
 };
 
 /// 文件树 / 搜索侧栏事件闭包。
@@ -125,8 +125,14 @@ pub(crate) fn render_files_sidebar(
                                     .on_click(move |_, w, cx| on_toggle_bm25(w, cx)),
                                 )
                                 .child(
-                                    icon_btn("files-refresh", IconName::RefreshCw, false, t)
-                                        .on_click(move |_, w, cx| on_refresh(w, cx)),
+                                    icon_btn_tip(
+                                        "files-refresh",
+                                        IconName::RefreshCw,
+                                        false,
+                                        tr("common.refresh", cx),
+                                        t,
+                                    )
+                                    .on_click(move |_, w, cx| on_refresh(w, cx)),
                                 ),
                         ),
                 )

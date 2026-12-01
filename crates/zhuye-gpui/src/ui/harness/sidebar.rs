@@ -4,12 +4,12 @@ use std::collections::HashSet;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+    Render, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
+use zhuye_desktop_host::services::workspaces::WorkspaceInfo;
 use zhuye_protocol::SessionInfo;
 
 use crate::app::HostRuntime;
@@ -29,9 +29,15 @@ pub struct SidebarView {
     pub(crate) collapsed_workspaces: HashSet<String>,
     pub(crate) collapsed_sub_parents: HashSet<String>,
     pub(crate) expanded_sub_parents: HashSet<String>,
+    pub(crate) expanded_ws_sessions: HashSet<String>,
+    pub(crate) hidden_workspaces: HashSet<String>,
     pub(crate) menu_session_id: Option<String>,
+    pub(crate) menu_workspace_path: Option<String>,
     pub(crate) rename_session_id: Option<String>,
     pub(crate) rename_input: Option<Entity<InputState>>,
+    pub(crate) rename_workspace_path: Option<String>,
+    pub(crate) rename_workspace_input: Option<Entity<InputState>>,
+    pub(crate) workspaces: Vec<WorkspaceInfo>,
 }
 
 impl SidebarView {
@@ -63,30 +69,40 @@ impl SidebarView {
             collapsed_workspaces: HashSet::new(),
             collapsed_sub_parents: HashSet::new(),
             expanded_sub_parents: HashSet::new(),
+            expanded_ws_sessions: HashSet::new(),
+            hidden_workspaces: HashSet::new(),
             menu_session_id: None,
+            menu_workspace_path: None,
             rename_session_id: None,
             rename_input: None,
+            rename_workspace_path: None,
+            rename_workspace_input: None,
+            workspaces: Vec::new(),
         };
         this.refresh_sessions(cx);
         this
     }
 
-    /// 异步拉取最近会话列表（limit=120）。
+    /// 异步拉取最近会话列表（limit=120）与已登记工作区列表。
     pub fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
         self.loading = true;
         cx.spawn(async move |weak, cx| {
-            let list = host
+            let (list, workspaces) = host
                 .tokio
                 .spawn(async move {
-                    services::sessions::list_sessions(None, Some(120), Some(0)).unwrap_or_default()
+                    let list = services::sessions::list_sessions(None, Some(120), Some(0))
+                        .unwrap_or_default();
+                    let workspaces = services::workspaces::list_workspaces().unwrap_or_default();
+                    (list, workspaces)
                 })
                 .await
                 .unwrap_or_default();
             let _ = weak.update(cx, |this, cx| {
                 this.sessions = list;
+                this.workspaces = workspaces;
                 this.loading = false;
                 cx.notify();
             });
@@ -117,83 +133,22 @@ impl Render for SidebarView {
             .unwrap_or_default();
 
         let groups = self.collect_sidebar_groups(&query, &pinned_set, cx);
-        let fill_hover = t.fill;
-
-        let mut group_elements = Vec::new();
-        for (ws_path, list) in groups.ws_groups {
-            let collapsed = self.collapsed_workspaces.contains(&ws_path) && query.is_empty();
-            let ws_label = ws_path
-                .rsplit(['/', '\\'])
-                .find(|s| !s.is_empty())
-                .unwrap_or(&ws_path)
-                .to_string();
-            let ws_toggle = ws_path.clone();
-            let mut rows = Vec::new();
-            if !collapsed {
-                for sess in &list {
-                    let is_pinned = pinned_set.contains(&sess.session_id.to_string());
-                    rows.push(self.render_session_row(
-                        sess,
-                        active_id.as_deref(),
-                        &groups.children_map,
-                        &groups.running_ids,
-                        &groups.pending_flags,
-                        is_pinned,
-                        &t,
-                        cx,
-                    ));
-                }
-            }
-            group_elements.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .id(gpui_kit::SharedString::from(format!("sb-ws-{ws_path}")))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .px(px(6.0))
-                            .py(px(3.0))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(fill_hover))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if !this.collapsed_workspaces.remove(&ws_toggle) {
-                                    this.collapsed_workspaces.insert(ws_toggle.clone());
-                                }
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .text_size(px(t.fs_xs))
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(t.fg_3)
-                                    .child(
-                                        Icon::new(if collapsed {
-                                            IconName::ChevronRight
-                                        } else {
-                                            IconName::ChevronDown
-                                        })
-                                        .size(px(11.0))
-                                        .text_color(t.fg_4),
-                                    )
-                                    .child(ws_label),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(t.fs_xs - 1.0))
-                                    .text_color(t.fg_4)
-                                    .child(list.len().to_string()),
-                            ),
-                    )
-                    .children(rows),
-            );
-        }
+        let group_elements = groups
+            .ws_groups
+            .iter()
+            .map(|(ws_path, list)| {
+                self.render_workspace_group(
+                    ws_path,
+                    list,
+                    active_id.as_deref(),
+                    &query,
+                    &groups,
+                    &pinned_set,
+                    &t,
+                    cx,
+                )
+            })
+            .collect::<Vec<_>>();
 
         let mut pinned_elements = Vec::new();
         for sess in &groups.pinned_rows {
@@ -211,6 +166,7 @@ impl Render for SidebarView {
 
         div()
             .id("zhuye-sidebar")
+            .debug_selector(|| "zhuye-sidebar".into())
             .w(px(SIDEBAR_WIDTH))
             .h_full()
             .flex_shrink_0()

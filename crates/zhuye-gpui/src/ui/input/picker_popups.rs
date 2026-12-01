@@ -8,16 +8,20 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 use zhuye_desktop_host::services;
-use zhuye_protocol::{PermissionMode, PromptAction, PromptSelection};
+use zhuye_protocol::{ApprovalPolicy, PermissionMode};
 
 use crate::app::HostRuntime;
-use crate::stores::policy::{write_permission_preference, write_prompt_selection};
+use crate::stores::policy::read_approval_policy;
 use crate::stores::types::ToastKind;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
+use crate::ui::input::full_access_dialog::{
+    apply_permission_selection, open_full_access_confirm_dialog,
+};
 use crate::ui::input::pickers::{ActivePicker, ComposerPickersState};
+use crate::ui::input::prompt_picker_popup::render_prompt_cascading_popup;
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{badge_pill, theme, tr};
+use crate::ui::primitives::{badge_pill, named_debug_selector, theme, tr};
 
 /// 构建并包装底栏选择器触发胶囊为其正上方弹出的 `Popover`。
 pub(crate) fn render_footer_picker(
@@ -121,7 +125,7 @@ pub(crate) fn render_picker_popup_body(
                         let p2 = p.clone();
                         let e2 = ent_c.clone();
                         cx.spawn(async move |cx| {
-                            let _ = host
+                            let res = host
                                 .tokio
                                 .spawn(async move {
                                     services::workspaces::set_workspace(&host.agent, p2, Some(true))
@@ -133,7 +137,10 @@ pub(crate) fn render_picker_popup_body(
                                     s.close(cx);
                                     s.refresh_all(cx);
                                 });
-                                NavController::trigger_session_refresh(cx);
+                                if let Ok(Ok(())) = res {
+                                    NavController::notify_workspace_changed(cx);
+                                    NavController::trigger_session_refresh(cx);
+                                }
                             });
                         })
                         .detach();
@@ -177,48 +184,45 @@ pub(crate) fn render_picker_popup_body(
             }
         }
         ActivePicker::Permission => {
-            for (wire, key, mode) in [
-                ("auto", "composer.controls.perm.auto", PermissionMode::Auto),
+            for (wire, key, mode, policy) in [
                 (
                     "prompt",
                     "composer.controls.perm.ask",
                     PermissionMode::Prompt,
+                    ApprovalPolicy::Prompt,
                 ),
-                ("plan", "composer.controls.perm.plan", PermissionMode::Plan),
+                (
+                    "auto",
+                    "composer.controls.perm.auto",
+                    PermissionMode::Auto,
+                    ApprovalPolicy::Auto,
+                ),
+                (
+                    "full_access",
+                    "composer.controls.perm.full",
+                    PermissionMode::Auto,
+                    ApprovalPolicy::FullAccess,
+                ),
             ] {
                 let ent_c = ent.clone();
                 rows.push(picker_row(
                     format!("perm-{wire}"),
                     tr(key, cx),
                     &t,
-                    move |_, cx| {
+                    move |window, cx| {
                         ent_c.update(cx, |s, cx| s.close(cx));
-                        let sid = cx
-                            .try_global::<AgentStoreHandle>()
-                            .and_then(|h| h.0.read(cx).state.loaded_session_id.clone());
-                        if let Some(prefs) = cx.try_global::<PreferencesStore>() {
-                            write_permission_preference(prefs, sid.as_deref(), wire);
-                        }
-                        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                            h.0.update(cx, |s, cx| {
-                                s.state.permission_mode = wire.to_string();
-                                cx.notify();
+                        let already_full = policy == ApprovalPolicy::FullAccess
+                            && cx.try_global::<PreferencesStore>().is_some_and(|prefs| {
+                                let sid = cx
+                                    .try_global::<AgentStoreHandle>()
+                                    .and_then(|h| h.0.read(cx).state.loaded_session_id.clone());
+                                read_approval_policy(prefs, sid.as_deref())
+                                    == ApprovalPolicy::FullAccess
                             });
-                        }
-                        if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
-                            cx.spawn(async move |_| {
-                                let _ = host
-                                    .tokio
-                                    .spawn(async move {
-                                        services::agent::set_permission_mode_typed(
-                                            &host.agent,
-                                            mode,
-                                        )
-                                        .await
-                                    })
-                                    .await;
-                            })
-                            .detach();
+                        if policy == ApprovalPolicy::FullAccess && !already_full {
+                            open_full_access_confirm_dialog(window, cx);
+                        } else {
+                            apply_permission_selection(mode, policy, cx);
                         }
                     },
                 ));
@@ -309,57 +313,7 @@ pub(crate) fn render_picker_popup_body(
             }
         }
         ActivePicker::Prompt => {
-            let sid = cx
-                .try_global::<AgentStoreHandle>()
-                .and_then(|h| h.0.read(cx).state.loaded_session_id.clone());
-            let layers = cx
-                .try_global::<AgentStoreHandle>()
-                .and_then(|h| {
-                    h.0.read(cx)
-                        .state
-                        .prompt
-                        .as_ref()
-                        .map(|p| p.available.clone())
-                })
-                .unwrap_or_default();
-            for (id_s, label, sel) in [
-                (
-                    "default",
-                    tr("composer.controls.prompt.follow", cx),
-                    PromptSelection::Default,
-                ),
-                (
-                    "auto",
-                    tr("composer.controls.prompt.auto", cx),
-                    PromptSelection::Auto,
-                ),
-            ] {
-                let ent_c = ent.clone();
-                let sid_c = sid.clone();
-                rows.push(picker_row(format!("pr-{id_s}"), label, &t, move |_, cx| {
-                    apply_prompt_pick(sid_c.as_deref(), sel.clone(), &ent_c, cx);
-                }));
-            }
-            for layer in layers {
-                let ent_c = ent.clone();
-                let sid_c = sid.clone();
-                let layer_name = layer.clone();
-                rows.push(picker_row(
-                    format!("pr-layer-{layer}"),
-                    layer_name.clone(),
-                    &t,
-                    move |_, cx| {
-                        apply_prompt_pick(
-                            sid_c.as_deref(),
-                            PromptSelection::Manual {
-                                profile: layer_name.clone(),
-                            },
-                            &ent_c,
-                            cx,
-                        );
-                    },
-                ));
-            }
+            return render_prompt_cascading_popup(pickers, &t, cx);
         }
     }
 
@@ -387,50 +341,25 @@ pub(crate) fn render_picker_popup_body(
         .into_any_element()
 }
 
-fn apply_prompt_pick(
-    session_id: Option<&str>,
-    selection: PromptSelection,
-    ent: &gpui_kit::Entity<ComposerPickersState>,
-    cx: &mut App,
-) {
-    ent.update(cx, |s, cx| s.close(cx));
-    if let Some(prefs) = cx.try_global::<PreferencesStore>() {
-        write_prompt_selection(prefs, session_id, selection.clone());
-    }
-    if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
-        cx.spawn(async move |_| {
-            let _ = host
-                .tokio
-                .spawn(async move {
-                    services::prompts::prompt_command(
-                        &host.agent,
-                        PromptAction::Select {
-                            selection: Some(selection),
-                        },
-                    )
-                    .await
-                })
-                .await;
-        })
-        .detach();
-    }
-}
-
 fn picker_row<F>(id: String, label: String, t: &ZhuyeTheme, on_click: F) -> AnyElement
 where
     F: Fn(&mut Window, &mut App) + 'static,
 {
     let hover = t.fill;
-    div()
-        .id(gpui_kit::SharedString::from(id))
-        .px(px(8.0))
-        .py(px(5.0))
-        .rounded(px(RADIUS_XS))
-        .text_size(px(t.fs_xs))
-        .text_color(t.fg_2)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .on_click(move |_, window, cx| on_click(window, cx))
-        .child(label)
-        .into_any_element()
+    let elem_id = gpui_kit::ElementId::from(gpui_kit::SharedString::from(id));
+    named_debug_selector(
+        div()
+            .id(elem_id.clone())
+            .px(px(8.0))
+            .py(px(5.0))
+            .rounded(px(RADIUS_XS))
+            .text_size(px(t.fs_xs))
+            .text_color(t.fg_2)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_click(move |_, window, cx| on_click(window, cx))
+            .child(label),
+        &elem_id,
+    )
+    .into_any_element()
 }

@@ -3,6 +3,8 @@
 pub mod bottom_dock;
 pub mod dock;
 pub mod dock_tabs;
+#[cfg(all(test, feature = "test-support"))]
+mod dock_ux_tests;
 pub mod inbox_overlay;
 pub mod inspector;
 pub mod inspector_git;
@@ -13,8 +15,13 @@ pub mod sidebar;
 pub mod sidebar_ops;
 pub mod sidebar_row;
 pub mod sidebar_sections;
+pub mod sidebar_ws;
+pub mod sidebar_ws_ops;
+#[cfg(all(test, feature = "test-support"))]
+mod sidebar_ws_tests;
 pub mod status_bar;
 pub mod titlebar;
+pub mod todo_capsule;
 
 pub use bottom_dock::BottomTerminalDock;
 pub use dock::DockPanelView;
