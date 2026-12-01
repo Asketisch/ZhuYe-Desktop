@@ -1101,13 +1101,23 @@ fn session_meta_stays_first_line_when_mode_changed_before_first_message() {
         "首行应为 session_meta,实得: {first}"
     );
 
-    // 读路径:索引能在列表中找到该会话,并归属到正确的工作区。
-    let list = invoke_ok("zhuye_list_sessions", json!({}));
-    let hit = list
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["session_id"] == id)
-        .unwrap_or_else(|| panic!("会话未出现在列表: {list}"));
+    // 读路径:首条用户消息异步落盘后才会被列表索引纳入(空壳会被过滤),
+    // 等候该会话出现在列表后再校验工作区归属,消除 meta 先落盘引发的竞态。
+    let list_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let hit = loop {
+        let list = invoke_ok("zhuye_list_sessions", json!({}));
+        if let Some(found) = list
+            .as_array()
+            .and_then(|arr| arr.iter().find(|s| s["session_id"] == id))
+            .cloned()
+        {
+            break found;
+        }
+        assert!(
+            std::time::Instant::now() < list_deadline,
+            "会话未出现在列表: {list}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
     assert_eq!(hit["workspace"].as_str(), Some(ws.as_str()));
 }

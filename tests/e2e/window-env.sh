@@ -3,7 +3,11 @@ configure_window_environment() {
     local platform="$1"
     export ZHUYE_HOME="$ISO_HOME/.zhuye"
     export TMPDIR="$ISO_HOME/tmp"
-    mkdir -m 700 "$TMPDIR" || return 1
+    # Windows Git Bash（MSYS2/MINGW）不支持 POSIX chmod 700，会报 Permission denied。
+    case "$platform" in
+        MINGW*|MSYS*|CYGWIN*) mkdir -p "$TMPDIR" || return 1 ;;
+        *) mkdir -m 700 "$TMPDIR" || return 1 ;;
+    esac
     unset ZHUYE_MAIN_MODEL ZHUYE_COMPACT_MODEL ZHUYE_SUBAGENT_MODEL
     # 应用 tracing 走 tracing_subscriber::fmt::init(),无 RUST_LOG 时默认只记
     # ERROR —— E2E 的 e2e-*-window.log 基本为空,排障无从下手。这里给 info

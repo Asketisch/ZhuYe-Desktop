@@ -94,10 +94,14 @@ describe('AppShell collapse behavior', () => {
 
   it('clicking inspector toggle opens the dock and back', () => {
     render(wrap(<AppShell />));
+    const dock = () => screen.getByTestId('harness-dock');
+    expect(dock().getAttribute('aria-hidden')).toBe('true');
     fireEvent.click(screen.getByLabelText('Inspector dock'));
     expect(appEl().className).not.toContain('no-inspector');
+    expect(dock().getAttribute('aria-hidden')).toBeNull();
     fireEvent.click(screen.getByLabelText('Inspector dock'));
     expect(appEl().className).toContain('no-inspector');
+    expect(dock().getAttribute('aria-hidden')).toBe('true');
   });
 
   it('rail and collapsed dock can coexist', () => {

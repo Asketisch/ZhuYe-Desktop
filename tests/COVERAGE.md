@@ -142,8 +142,8 @@ Linux 与 Windows 共用 WebDriver 场景；macOS 使用 Swift 辅助功能驱�
 | `switch-approval` | 切回后可操作待审批请求，批准后验证落盘 | 通过 | 定向运行通过，已核对文件内容 | 待验 |
 | `terminal` | 窗口执行命令，显示真实 stdout 与退出码 | 通过 | 调试中补发定向回车后观察到 stdout 与退出码 0；整合后的自动回车待验 | 待验 |
 | `file-edit` | 在编辑器修改工作区夹具，保存后读磁盘核对 | 通过 | 定向运行通过 | 待验 |
-| `shortcuts` | webview 快捷键链路：⌘K/Ctrl+K 命令面板、⌘I dock 开合、⌘\` 终端——按 → 断言 → 复原（保持默认布局） | 待验 | 待验 | 待验 |
-| `shortcuts-macos` | macOS AX 组合键注入：⌘I dock「关→开」出现检查器面板 + ⌘K 命令面板 + **⌘, 设置弹窗（原生菜单 accelerator → `menu-settings` 事件消费链，A1 修复后可断言）** + 复按可重复触发 + ⌘\` 终端面板。已知产品怪癖：dock **开着**时 ⌘I 关不掉（store→UI 绑定「开→关」方向断开，稳定复现，待修）；dock/终端开关状态持久化在 WebView localStorage（不随 `ZHUYE_HOME` 隔离），场景以 AXPress 按钮恢复基态 | 待验 | **通过**（本机宿主，组合键注入 + 断言全链路；复原为尽力而为） | 待验 |
+| `shortcuts` | webview 快捷键链路：⌘K/Ctrl+K 命令面板、⌘I dock 双向开合（校验 `.no-inspector` 与真实可见性）、⌘\` 终端——按 → 断言 → 复原（保持默认布局） | 待验 | 待验 | 待验 |
+| `shortcuts-macos` | macOS AX 组合键注入：⌘I dock「关→开 / 开→关」（`.no-inspector` 同步 `visibility: hidden` + `aria-hidden` 收敛 AX 树）+ ⌘K 命令面板 + **⌘, 设置弹窗（原生菜单 accelerator → `menu-settings` 事件消费链，A1 修复后可断言）** + 复按可重复触发 + ⌘\` 终端面板；dock/终端开关状态持久化在 WebView localStorage（不随 `ZHUYE_HOME` 隔离），场景以 AXPress 按钮兜底恢复基态 | 待验 | **通过**（本机宿主，组合键注入 + 断言全链路；复原为尽力而为） | 待验 |
 
 macOS 的缺依赖自测已验证默认跳过、严格门禁拒绝跳过和强制依赖模式报错。超时后的真机清理，以及当前代码一次完整执行全部离线场景的结果，随整轮验收核对。Windows 已接入严格门禁，尚无本次原生窗口执行报告。
 

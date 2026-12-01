@@ -220,12 +220,33 @@ export const useBackgroundSessions = create<BackgroundSessionsState>((set, get) 
     const base = useAgentStore.getState().turns;
     let turns = base;
     if (scratch && scratch.turns.length > 0) {
-      const byId = new Map(base.map((turn) => [turn.id, turn]));
+      // 实时 turn.id 是 Submission.id，而 rollout 记录按引擎 TurnId（turn.rolloutId）
+      // 落盘；切回并集合并必须同时认这两类 id，否则同一轮会以两套 id 重复出现。
+      const merged = [...base];
+      const matchIndex = (st: Turn): number => {
+        const direct = merged.findIndex((turn) => turn.id === st.id);
+        if (direct >= 0) return direct;
+        if (!st.rolloutId) return -1;
+        return merged.findIndex((turn) => turn.id === st.rolloutId || turn.rolloutId === st.rolloutId);
+      };
       for (const st of scratch.turns) {
-        const existing = byId.get(st.id);
-        byId.set(st.id, !existing || st.items.length >= existing.items.length ? st : existing);
+        const idx = matchIndex(st);
+        if (idx < 0) {
+          merged.push(st);
+          continue;
+        }
+        const existing = merged[idx];
+        // 保留实时 Submission.id 作为 id，确保切回后在飞增量事件继续命中同一轮。
+        merged[idx] = st.items.length >= existing.items.length
+          ? st
+          : {
+              ...existing,
+              id: st.id,
+              rolloutId: st.rolloutId ?? (existing.id !== st.id ? existing.id : existing.rolloutId),
+              status: st.status,
+            };
       }
-      turns = [...byId.values()];
+      turns = merged;
     }
     useAgentStore.setState({
       pendingApprovals: snapshot.pending.approvals,

@@ -131,13 +131,22 @@ describe('reduceEvent — lifecycle', () => {
     expect(patch.turns![0]).toMatchObject({ id: 't1', status: 'streaming', items: [] });
   });
 
-  it('turn_started is idempotent', () => {
+  it('turn_started is idempotent and attaches rolloutId onto optimistic turn', () => {
     const s: AgentState = {
       ...emptyState(),
-      turns: [{ id: 't1', items: [], status: 'streaming' }],
+      turns: [{ id: 'sub-1', items: [{ kind: 'user_text', text: 'hi' }], status: 'streaming' }],
     };
-    const patch = reduceEvent(s, ev('t1', { type: 'turn_started', turn_id: 't1' }));
-    expect(patch.turns ?? s.turns).toHaveLength(1);
+    const patch = reduceEvent(s, ev('sub-1', { type: 'turn_started', turn_id: 'rollout-1' }));
+    const nextTurns = patch.turns ?? s.turns;
+    expect(nextTurns).toHaveLength(1);
+    expect(nextTurns[0].rolloutId).toBe('rollout-1');
+
+    // 回退目标为引擎 TurnId（rolloutId）时，即使主列表按 Submission.id 索引也应准确截断。
+    const rewound = reduceEvent(
+      { ...s, turns: nextTurns },
+      ev('', { type: 'turn_rewound', to_turn_id: 'rollout-1', truncated_after: 1 }),
+    );
+    expect(rewound.turns).toEqual([]);
   });
 
   it('turn_complete marks turn done', () => {

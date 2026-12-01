@@ -45,9 +45,15 @@ const server = createServer((req, res) => {
       parsed = { messages: [{ role: 'user', content: body }] };
     }
     const messages = parsed.messages ?? [];
-    const userText = (message) => message.role !== 'user' ? '' :
-      (typeof message.content === 'string' ? message.content :
-        (Array.isArray(message.content) ? message.content.filter((block) => block.type === 'text').map((block) => block.text).join('\n') : ''));
+    const stripReminders = (text) => text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
+    const userText = (message) => {
+      if (message.role !== 'user') return '';
+      if (typeof message.content === 'string') return stripReminders(message.content);
+      if (!Array.isArray(message.content)) return '';
+      return stripReminders(
+        message.content.filter((block) => block.type === 'text').map((block) => block.text).join('\n'),
+      );
+    };
     const turnStart = messages.findLastIndex((message) => userText(message) !== '');
     const latestUserText = turnStart < 0 ? '' : userText(messages[turnStart]);
     const turnMessages = turnStart < 0 ? [] : messages.slice(turnStart);

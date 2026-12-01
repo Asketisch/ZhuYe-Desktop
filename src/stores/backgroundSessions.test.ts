@@ -213,4 +213,48 @@ describe('backgroundSessions — demote / mergePendingInto', () => {
     const turn = useAgentStore.getState().turns.find((t) => t.id === 't-live');
     expect(turn?.items.length).toBeGreaterThan(base[0].items.length);
   });
+
+  it('并集合并按 rolloutId 去重（Submission.id 与 TurnId 不同时切回不重复渲染同一轮）', () => {
+    // 切走前：前台以 Submission.id 建轮并携带 turn_started 给出的 rolloutId。
+    const { demote, ingest, mergePendingInto } = useBackgroundSessions.getState();
+    demote(SESSION_A, {
+      turns: [
+        {
+          id: 'sub-uuid-1',
+          rolloutId: 'turn-uuid-1',
+          items: [
+            { kind: 'user_text', text: 'window-tool-write-test' },
+            { kind: 'tool_call', toolName: 'bash', argsSummary: 'ls', callId: 'c1', status: 'running' },
+          ],
+          status: 'streaming',
+        },
+      ],
+      pendingApprovals: [],
+      pendingQuestions: [],
+      pendingAskUser: [],
+      pendingPlan: null,
+    });
+    // 切回后：rollout 以引擎 TurnId（turn-uuid-1）落盘回放；同时此前已有一轮更早历史。
+    useAgentStore.setState({
+      turns: [
+        { id: 'turn-uuid-0', items: [{ kind: 'user_text', text: 'earlier' }], status: 'done' },
+        {
+          id: 'turn-uuid-1',
+          items: [
+            { kind: 'user_text', text: 'window-tool-write-test' },
+            { kind: 'tool_call', toolName: 'bash', argsSummary: 'ls', callId: 'c1', status: 'done' },
+          ],
+          status: 'done',
+        },
+      ] as never,
+    });
+    ingest(SESSION_A, ev('sub-uuid-1', { type: 'agent_message_delta', delta: 'resumed' }));
+    mergePendingInto(SESSION_A);
+    const turns = useAgentStore.getState().turns;
+    // 必须只保留两轮且顺序不漂移，且恢复后的该轮保留 Submission.id 以承接后续在飞事件。
+    expect(turns).toHaveLength(2);
+    expect(turns.map((t) => t.id)).toEqual(['turn-uuid-0', 'sub-uuid-1']);
+    expect(turns[1].rolloutId).toBe('turn-uuid-1');
+    expect(turns[1].status).toBe('streaming');
+  });
 });

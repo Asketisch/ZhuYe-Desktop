@@ -32,9 +32,23 @@ export function reduceEvent(state: AgentState, event: ZhuyeEvent): Partial<Agent
       return patch;
     }
 
-    case 'turn_started':
-      if (state.turns.some((turn) => turn.id === turnId)) return {};
-      return { turns: [...state.turns, { id: turnId, items: [], status: 'streaming' }] };
+    case 'turn_started': {
+      const rolloutId = msg.turn_id || undefined;
+      if (state.turns.some((turn) => turn.id === turnId)) {
+        if (!rolloutId) return {};
+        return {
+          turns: state.turns.map((turn) =>
+            turn.id === turnId && turn.rolloutId !== rolloutId ? { ...turn, rolloutId } : turn,
+          ),
+        };
+      }
+      return {
+        turns: [
+          ...state.turns,
+          { id: turnId, ...(rolloutId ? { rolloutId } : {}), items: [], status: 'streaming' },
+        ],
+      };
+    }
 
     case 'turn_complete':
       return {
@@ -67,7 +81,7 @@ export function reduceEvent(state: AgentState, event: ZhuyeEvent): Partial<Agent
       // 记录(recorder.rs),本地截断必须同语义:只保留出现在该 turn
       // *之前*的 turn。v4 UUID 无法字典序比较,改为查找索引。若 id 未知
       // 则保持 turns 不动(后端是单一事实源,下一次回放会重新对齐)。
-      const idx = state.turns.findIndex((turn) => turn.id === cutoff);
+      const idx = state.turns.findIndex((turn) => turn.id === cutoff || turn.rolloutId === cutoff);
       if (idx < 0) return {};
       return { turns: state.turns.slice(0, idx) };
     }
