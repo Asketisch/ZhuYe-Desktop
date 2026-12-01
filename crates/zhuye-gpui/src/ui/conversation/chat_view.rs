@@ -17,7 +17,7 @@ use crate::ui::conversation::message_list::{MessageListView, TurnActionHandlers}
 use crate::ui::conversation::takeovers::TakeoversView;
 use crate::ui::input::ComposerView;
 use crate::ui::nav::{ChatViewMode, NavController, NavRoute};
-use crate::ui::primitives::{badge_pill, icon_btn, pill_btn, theme, tr};
+use crate::ui::primitives::{badge_pill, icon_btn, pill_btn, theme, tr, tr_vars};
 use crate::widgets::code_diff::DiffViewerView;
 use crate::widgets::markdown::ImageLightbox;
 
@@ -160,7 +160,13 @@ impl Render for ChatView {
         let title = state
             .loaded_session_id
             .as_deref()
-            .map(|id| format!("Session {}", &id[..id.len().min(8)]))
+            .map(|id| {
+                tr_vars(
+                    "chat.sessionTitle",
+                    &[("id", id[..id.len().min(8)].to_string())],
+                    cx,
+                )
+            })
             .unwrap_or_else(|| tr("nav.newChat", cx));
 
         div()
@@ -281,10 +287,10 @@ impl Render for ChatView {
                                 div()
                                     .text_size(px(t.fs_xs))
                                     .text_color(t.accent)
-                                    .child(format!("Subagent Session: {child_id}")),
+                                    .child(tr_vars("chat.subagentBanner", &[("id", child_id)], cx)),
                             )
                             .child(
-                                pill_btn("sub-back", "Back to parent", false, &t)
+                                pill_btn("sub-back", tr("chat.backToParent", cx), false, &t)
                                     .on_click(|_, _, cx| NavController::close_sub_session(cx)),
                             ),
                     )
@@ -331,13 +337,21 @@ impl Render for ChatView {
                                         .justify_between()
                                         .child(
                                             div().text_size(px(t.fs_xs)).text_color(t.warn).child(
-                                                format!(
-                                                    "Context usage {pct}% — consider compacting"
+                                                tr_vars(
+                                                    "chat.contextWarn",
+                                                    &[("pct", pct.to_string())],
+                                                    cx,
                                                 ),
                                             ),
                                         )
                                         .child(
-                                            pill_btn("ctx-compact", "Compact", false, &t).on_click(
+                                            pill_btn(
+                                                "ctx-compact",
+                                                tr("chat.compactBtn", cx),
+                                                false,
+                                                &t,
+                                            )
+                                            .on_click(
                                                 |_, _, cx| {
                                                     if let Some(host) =
                                                         cx.try_global::<HostRuntime>().cloned()
@@ -393,7 +407,14 @@ impl Render for ChatView {
                                                     row.child(
                                                         pill_btn(
                                                             "session-dock-subagents",
-                                                            format!("Subagents ({running_subs})"),
+                                                            tr_vars(
+                                                                "chat.subagentsBtn",
+                                                                &[(
+                                                                    "count",
+                                                                    running_subs.to_string(),
+                                                                )],
+                                                                cx,
+                                                            ),
                                                             self.sub_pop_open,
                                                             &t,
                                                         )
@@ -405,7 +426,7 @@ impl Render for ChatView {
                                                 })
                                                 .when(running, |row| {
                                                     row.child(badge_pill(
-                                                        "Streaming...",
+                                                        tr("chat.streamingBadge", cx),
                                                         t.accent_bg,
                                                         t.accent,
                                                         &t,

@@ -14,11 +14,12 @@ use super::workflows_tab::WorkflowsTabState;
 use crate::app::HostRuntime;
 use crate::os::dialogs::pick_files;
 use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
-use crate::ui::primitives::{ToastDispatch, pill_btn, tr};
+use crate::ui::primitives::{ToastDispatch, pill_btn, tr, tr_vars};
 
 impl WorkflowsTabState {
     fn pick_discussion_config(&self, cx: &mut Context<Self>) {
-        let task = pick_files(false, "选择 Discussion TOML 配置", cx);
+        let title = tr("workflows.pickDiscussion", cx);
+        let task = pick_files(false, &title, cx);
         cx.spawn(async move |weak, cx| {
             if let Some(path) = task.await.into_iter().next() {
                 let _ = weak.update(cx, |this, cx| {
@@ -78,7 +79,8 @@ impl WorkflowsTabState {
                 .await;
             let _ = weak.update(cx, |this, cx| match res {
                 Ok(Ok(saved)) => {
-                    ToastDispatch::info(cx, format!("Pipeline {} 已校验保存", saved.name));
+                    let msg = tr_vars("workflows.pipelineSavedToast", &[("name", saved.name)], cx);
+                    ToastDispatch::info(cx, msg);
                     this.refresh(cx);
                 }
                 Ok(Err(e)) => ToastDispatch::error(cx, e.msg),
@@ -249,7 +251,7 @@ impl WorkflowsTabState {
                     .text_size(px(t.fs_sm))
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .text_color(t.fg)
-                    .child("DAG Pipeline"),
+                    .child(tr("workflows.dagPipeline", cx)),
             )
             .child(
                 div()
@@ -289,11 +291,11 @@ impl WorkflowsTabState {
                     .justify_end()
                     .gap(px(6.0))
                     .child(
-                        pill_btn("pipe-validate", "校验保存", false, t)
+                        pill_btn("pipe-validate", tr("workflows.validateSave", cx), false, t)
                             .on_click(cx.listener(|this, _, _, cx| this.save_pipeline(cx))),
                     )
                     .child(
-                        pill_btn("pipe-run-cfg", "运行配置", true, t)
+                        pill_btn("pipe-run-cfg", tr("workflows.runConfig", cx), true, t)
                             .on_click(cx.listener(|this, _, _, cx| this.run_pipeline(cx))),
                     ),
             )

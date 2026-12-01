@@ -9,10 +9,11 @@ use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::telemetry::{ActivityEvent, ActivityLevel, ActivityQueryFilter};
 
 use crate::app::HostRuntime;
+use crate::i18n::I18nState;
 use crate::stores::AgentStoreHandle;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM};
 use crate::ui::orchestration::fmt_epoch_ms;
-use crate::ui::primitives::{ToastDispatch, badge_pill, pill_btn, theme, tr};
+use crate::ui::primitives::{ToastDispatch, badge_pill, pill_btn, theme, tr, tr_vars};
 
 /// Activity / Inbox 子页实体。
 pub struct ActivityTabState {
@@ -23,12 +24,19 @@ pub struct ActivityTabState {
 
 impl ActivityTabState {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search_in =
-            cx.new(|cx| InputState::new(window, cx).placeholder("按 @actor 搜索 mention..."));
+        let ph = tr("activity.phSearch", cx);
+        let search_in = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
         cx.subscribe(&search_in, |this, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
                 this.refresh(cx);
             }
+        })
+        .detach();
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph = tr("activity.phSearch", cx);
+            this.search_in
+                .update(cx, |st, cx| st.set_placeholder(ph, window, cx));
+            cx.notify();
         })
         .detach();
         let mut this = Self {
@@ -94,7 +102,11 @@ impl Render for ActivityTabState {
                     .flex_wrap()
                     .when(pending_count > 0, |row| {
                         row.child(badge_pill(
-                            format!("{pending_count} pending inbox"),
+                            tr_vars(
+                                "activity.pendingInbox",
+                                &[("count", pending_count.to_string())],
+                                cx,
+                            ),
                             t.warn_bg,
                             t.warn,
                             &t,
@@ -114,15 +126,16 @@ impl Render for ActivityTabState {
                     }))
                     .child(div().flex_1().child(Input::new(&self.search_in)))
                     .child(
-                        pill_btn("act-clear", "清空内存", false, &t).on_click(cx.listener(
-                            |this, _, _, cx| {
+                        pill_btn("act-clear", tr("activity.clearMem", cx), false, &t).on_click(
+                            cx.listener(|this, _, _, cx| {
                                 if let Some(host) = cx.try_global::<HostRuntime>() {
                                     services::telemetry::clear_activity(&host.agent);
-                                    ToastDispatch::info(cx, "已清空内存 Activity 缓冲");
+                                    let msg = tr("activity.clearedToast", cx);
+                                    ToastDispatch::info(cx, msg);
                                     this.refresh(cx);
                                 }
-                            },
-                        )),
+                            }),
+                        ),
                     )
                     .child(
                         pill_btn("act-refresh", tr("common.refresh", cx), false, &t)
@@ -137,7 +150,7 @@ impl Render for ActivityTabState {
                         .bg(t.surface)
                         .text_size(px(t.fs_sm))
                         .text_color(t.fg_4)
-                        .child("暂无审计事件"),
+                        .child(tr("activity.empty", cx)),
                 )
             })
             .children(self.events.iter().map(|ev| {

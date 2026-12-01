@@ -8,7 +8,7 @@ use gpui_kit::{
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 
-use crate::i18n::{Locale, t as t_static};
+use crate::i18n::{I18nState, Locale, t as t_static};
 use crate::stores::ShellUiHandle;
 use crate::theme::tokens::{RADIUS_LG, RADIUS_SM};
 use crate::ui::harness::palette_catalog::{PaletteItem, execute_palette_action, palette_catalog};
@@ -28,13 +28,21 @@ pub struct CommandPaletteView {
 impl CommandPaletteView {
     /// 构造全局命令面板并监听搜索输入变化。
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Type a command or search..."));
+        let ph = tr("palette.placeholder", cx);
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
         cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _window, cx| {
             if matches!(ev, InputEvent::Change) {
                 this.active_idx = 0;
                 cx.notify();
             }
+        })
+        .detach();
+        // 语言切换时更新命令面板输入框占位提示
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph = tr("palette.placeholder", cx);
+            this.input
+                .update(cx, |st, cx| st.set_placeholder(ph, window, cx));
+            cx.notify();
         })
         .detach();
         Self {
@@ -210,7 +218,7 @@ impl Render for CommandPaletteView {
                                                     .child(label),
                                             ),
                                     )
-                                    .child(badge_pill(item.category, t.fill, t.fg_3, &t))
+                                    .child(badge_pill(tr(item.category, cx), t.fill, t.fg_3, &t))
                             })),
                     ),
             )

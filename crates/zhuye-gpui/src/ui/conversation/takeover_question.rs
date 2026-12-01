@@ -184,19 +184,22 @@ impl TakeoversView {
                             .items_center()
                             .gap(px(6.0))
                             .when(tab + 1 < q_len, |el| {
-                                el.child(pill_btn("q-next", "Next", false, t).on_click(
-                                    cx.listener(move |this, _, window, cx| {
-                                        this.active_q_tab = tab + 1;
-                                        let saved = this
-                                            .custom_texts
-                                            .get(&(tab + 1))
-                                            .cloned()
-                                            .unwrap_or_default();
-                                        this.question_custom_input
-                                            .update(cx, |st, cx| st.set_value(saved, window, cx));
-                                        cx.notify();
-                                    }),
-                                ))
+                                el.child(
+                                    pill_btn("q-next", tr("common.next", cx), false, t).on_click(
+                                        cx.listener(move |this, _, window, cx| {
+                                            this.active_q_tab = tab + 1;
+                                            let saved = this
+                                                .custom_texts
+                                                .get(&(tab + 1))
+                                                .cloned()
+                                                .unwrap_or_default();
+                                            this.question_custom_input.update(cx, |st, cx| {
+                                                st.set_value(saved, window, cx)
+                                            });
+                                            cx.notify();
+                                        }),
+                                    ),
+                                )
                             })
                             .child(
                                 pill_btn("q-submit", tr("common.submit", cx), true, t).on_click(

@@ -19,6 +19,7 @@ use zhuye_desktop_host::services::connect::{
 };
 
 use crate::app::HostRuntime;
+use crate::i18n::I18nState;
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{icon_btn, pill_btn, theme, tr};
 
@@ -44,6 +45,12 @@ pub struct RemotePageView {
 
 impl RemotePageView {
     pub fn new(embedded: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let ph_host = tr("remote.phHost", cx);
+        let ph_tok = tr("remote.phToken", cx);
+        let ph_alias = tr("remote.phAlias", cx);
+        let ph_ip = tr("remote.phIp", cx);
+        let ph_user = tr("remote.phUser", cx);
+        let ph_cwd = tr("remote.phCwd", cx);
         let mut this = Self {
             embedded,
             config: None,
@@ -53,29 +60,49 @@ impl RemotePageView {
             sessions: Vec::new(),
             status_port: None,
             probe_msg: None,
-            host_in: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("remote host (e.g. node.tailnet.ts.net)")
-            }),
+            host_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_host)),
             port_in: cx.new(|cx| {
                 InputState::new(window, cx)
                     .default_value("4732")
                     .placeholder("4732")
             }),
-            token_in: cx.new(|cx| InputState::new(window, cx).placeholder("auth token")),
-            ssh_name_in: cx.new(|cx| InputState::new(window, cx).placeholder("主机别名")),
-            ssh_host_in: cx.new(|cx| InputState::new(window, cx).placeholder("IP / hostname")),
+            token_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_tok)),
+            ssh_name_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_alias)),
+            ssh_host_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_ip)),
             ssh_port_in: cx.new(|cx| {
                 InputState::new(window, cx)
                     .default_value("22")
                     .placeholder("22")
             }),
-            ssh_user_in: cx.new(|cx| InputState::new(window, cx).placeholder("user（可选）")),
+            ssh_user_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_user)),
             ssh_cwd_in: cx.new(|cx| {
                 InputState::new(window, cx)
                     .default_value("/tmp")
-                    .placeholder("远端工作目录 cwd")
+                    .placeholder(ph_cwd)
             }),
         };
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph_host = tr("remote.phHost", cx);
+            let ph_tok = tr("remote.phToken", cx);
+            let ph_alias = tr("remote.phAlias", cx);
+            let ph_ip = tr("remote.phIp", cx);
+            let ph_user = tr("remote.phUser", cx);
+            let ph_cwd = tr("remote.phCwd", cx);
+            this.host_in
+                .update(cx, |st, cx| st.set_placeholder(ph_host, window, cx));
+            this.token_in
+                .update(cx, |st, cx| st.set_placeholder(ph_tok, window, cx));
+            this.ssh_name_in
+                .update(cx, |st, cx| st.set_placeholder(ph_alias, window, cx));
+            this.ssh_host_in
+                .update(cx, |st, cx| st.set_placeholder(ph_ip, window, cx));
+            this.ssh_user_in
+                .update(cx, |st, cx| st.set_placeholder(ph_user, window, cx));
+            this.ssh_cwd_in
+                .update(cx, |st, cx| st.set_placeholder(ph_cwd, window, cx));
+            cx.notify();
+        })
+        .detach();
         this.refresh(cx);
         this
     }

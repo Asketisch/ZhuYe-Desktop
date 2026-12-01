@@ -35,8 +35,13 @@ pub(crate) fn boot_ui_harness(cx: &mut TestAppContext) -> Entity<HarnessAppShell
         cx.set_global(ShellUiHandle(shell_ui));
         HostRuntime::boot_for_test(MinimalAgent::new_empty(), cx).expect("host boot for test");
     });
-    let (shell, _vcx) = cx.add_window_view(|window, cx| HarnessAppShell::new(window, cx));
-    shell
+    let mut shell_out = None;
+    let (_root, _vcx) = cx.add_window_view(|window, cx| {
+        let shell = cx.new(|cx| HarnessAppShell::new(window, cx));
+        shell_out = Some(shell.clone());
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    shell_out.expect("HarnessAppShell initialized")
 }
 
 #[test]

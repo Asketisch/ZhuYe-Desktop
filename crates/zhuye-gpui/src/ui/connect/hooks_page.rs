@@ -135,11 +135,18 @@ impl Render for HooksPageView {
                             .items_center()
                             .gap(px(6.0))
                             .child(
-                                pill_btn("hooks-events-toggle", "事件说明", self.events_open, &t)
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                pill_btn(
+                                    "hooks-events-toggle",
+                                    tr("hooks.eventsToggle", cx),
+                                    self.events_open,
+                                    &t,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
                                         this.events_open = !this.events_open;
                                         cx.notify();
-                                    })),
+                                    },
+                                )),
                             )
                             .child(
                                 pill_btn("hooks-refresh", tr("common.refresh", cx), false, &t)
@@ -289,7 +296,7 @@ impl Render for HooksPageView {
                                         .text_size(px(t.fs_sm))
                                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                         .text_color(t.fg)
-                                        .child("Hook 事件契约参考"),
+                                        .child(tr("hooks.contractRef", cx)),
                                 )
                                 .children(self.events.iter().map(|ev| {
                                     div()

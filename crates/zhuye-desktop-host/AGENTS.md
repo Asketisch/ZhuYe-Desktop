@@ -14,7 +14,7 @@
 | `src/runtime.rs` | `HostPlatformSink` trait（事件广播、浏览器帧分发、异步任务调度） | — |
 | `src/session_replay.rs` | 全树按时间序会话 JSONL 回放、导出与 preload 构造（与 `sessions_base` 同源） | — |
 | `src/state/` | `MinimalAgent` 宿主 facade：安装、提交、换绑、后台线程表、热重载、插件/MCP/远程接入 | [src/state/AGENTS.md](src/state/AGENTS.md) |
-| `src/services/` | 纯 Rust 宿主服务：`health` / `agent` / `effort` / `permissions` / `prompts` / `memory` / `runtime_status` / `workspaces` / `config` / `export` / `sessions` / `models` / `files` / `search` / `git` / `pty` / `shell` / `lsp` / `mcp` / `plugins` / `skills` / `notes` / `preview` / `maintenance` / `agents` / `orchestration` / `connect` / `telemetry` | — |
+| `src/services/` | 纯 Rust 宿主服务：`health` / `agent` / `effort` / `permissions` / `prompts` / `memory` / `runtime_status` / `workspaces` / `config` / `export` / `sessions` / `models`（含 `presets` 预设目录与 `catalog_store` 侧车同步） / `files` / `search` / `git` / `pty` / `shell` / `lsp` / `mcp` / `plugins` / `skills` / `notes` / `preview` / `maintenance` / `agents` / `orchestration` / `connect` / `telemetry` | — |
 | `examples/desktop_ipc_bridge/` | 无头 JSONL 全链路桥接二进制，驱动 `services/` 与 `AgentThread` 供 `tests/e2e_gateway/` 与 `tests/live/` 验证 | — |
 | `tests/perf_budgets.rs` | 500 会话索引与 5k 记录回放性能预算集成测试 | — |
 | 顶层支撑模块 | `agent_state`、`browser_backend`、`hook_store`、`lsp_runtime`、`mcp`、`mcp_tools`、`media_backend`、`memory_store`、`persistence`、`shell_env`、`shell_sessions`、`status_server`、`workspace_state` | — |

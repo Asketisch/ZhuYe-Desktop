@@ -14,7 +14,9 @@ use zhuye_desktop_host::services::lsp::LspDiagnostic;
 use zhuye_desktop_host::services::search::FileSearchHit;
 
 use crate::theme::tokens::{RADIUS_XS, ZhuyeTheme};
-use crate::ui::primitives::{TargetUiCallback, UnitUiCallback, badge_pill, icon_btn, pill_btn, tr};
+use crate::ui::primitives::{
+    TargetUiCallback, UnitUiCallback, badge_pill, icon_btn, pill_btn, tr, tr_vars,
+};
 
 /// 文件树 / 搜索侧栏事件闭包。
 pub(crate) struct FilesSidebarCallbacks {
@@ -270,6 +272,7 @@ pub(crate) fn render_diagnostics_panel(
 pub(super) fn render_pending_hunks_banner<F1, F2, F3>(
     hunks_len: usize,
     t: &ZhuyeTheme,
+    cx: &App,
     on_revert_first: F1,
     on_reject_all: F2,
     on_accept_all: F3,
@@ -292,15 +295,28 @@ where
             div()
                 .text_size(px(t.fs_xs))
                 .text_color(t.warn)
-                .child(format!("{hunks_len} pending hunk(s)")),
+                .child(tr_vars(
+                    "files.pendingHunks",
+                    &[("count", hunks_len.to_string())],
+                    cx,
+                )),
         )
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .child(pill_btn("hunk-rev-1", "Revert First", false, t).on_click(on_revert_first))
-                .child(pill_btn("hunk-rev-all", "Reject All", false, t).on_click(on_reject_all))
-                .child(pill_btn("hunk-acc-all", "Accept All", true, t).on_click(on_accept_all)),
+                .child(
+                    pill_btn("hunk-rev-1", tr("files.revertFirst", cx), false, t)
+                        .on_click(on_revert_first),
+                )
+                .child(
+                    pill_btn("hunk-rev-all", tr("files.rejectAll", cx), false, t)
+                        .on_click(on_reject_all),
+                )
+                .child(
+                    pill_btn("hunk-acc-all", tr("files.acceptAll", cx), true, t)
+                        .on_click(on_accept_all),
+                ),
         )
 }

@@ -8,7 +8,7 @@ use gpui_kit::{
 use zhuye_config::ZhuyeConfig;
 
 use crate::theme::tokens::ZhuyeTheme;
-use crate::ui::primitives::{badge_pill, pill_btn, tr};
+use crate::ui::primitives::{badge_pill, pill_btn, tr, tr_vars};
 use crate::ui::settings::sections::{SettingsSectionState, settings_card, settings_row};
 
 /// 渲染个性化分区（Persona 开关 + 全局用户指令编辑器）。
@@ -31,10 +31,14 @@ where
         .child(
             settings_card(tr("settingsPage.nav.personalization", cx), t)
                 .child(settings_row(
-                    "Persona & Preferences Injection",
+                    tr("settings.personalization.personaToggle", cx),
                     pill_btn(
                         "pers-persona-tog",
-                        if persona_on { "On" } else { "Off" },
+                        if persona_on {
+                            tr("common.on", cx)
+                        } else {
+                            tr("common.off", cx)
+                        },
                         persona_on,
                         t,
                     )
@@ -45,7 +49,7 @@ where
                     div()
                         .text_size(px(t.fs_xs))
                         .text_color(t.fg_3)
-                        .child("Global User Instructions (~/.zhuye/AGENTS.md)"),
+                        .child(tr("settings.personalization.userInstructions", cx)),
                 )
                 .child(Textarea::new(&st.instructions).h(px(160.0)))
                 .child(
@@ -104,54 +108,90 @@ where
         .child(
             settings_card(tr("settingsPage.nav.behavior", cx), t)
                 .child(settings_row(
-                    "OS Sandbox (Seatbelt / Landlock)",
-                    pill_btn("beh-sb", if os_sb { "On" } else { "Off" }, os_sb, t).on_click(
-                        move |_, w, cx| {
-                            let mut n = c1.clone();
-                            n.sandbox.os_level = Some(!os_sb);
-                            cb1(n, w, cx);
+                    tr("settings.behavior.osSandbox", cx),
+                    pill_btn(
+                        "beh-sb",
+                        if os_sb {
+                            tr("common.on", cx)
+                        } else {
+                            tr("common.off", cx)
                         },
-                    ),
+                        os_sb,
+                        t,
+                    )
+                    .on_click(move |_, w, cx| {
+                        let mut n = c1.clone();
+                        n.sandbox.os_level = Some(!os_sb);
+                        cb1(n, w, cx);
+                    }),
                     t,
                 ))
                 .child(settings_row(
-                    "Sandbox Allow Network",
-                    pill_btn("beh-net", if net { "Allow" } else { "Restrict" }, net, t).on_click(
-                        move |_, w, cx| {
-                            let mut n = c2.clone();
-                            n.sandbox.allow_network = !net;
-                            cb2(n, w, cx);
+                    tr("settings.behavior.allowNetwork", cx),
+                    pill_btn(
+                        "beh-net",
+                        if net {
+                            tr("common.allow", cx)
+                        } else {
+                            tr("common.restrict", cx)
                         },
-                    ),
+                        net,
+                        t,
+                    )
+                    .on_click(move |_, w, cx| {
+                        let mut n = c2.clone();
+                        n.sandbox.allow_network = !net;
+                        cb2(n, w, cx);
+                    }),
                     t,
                 ))
                 .child(settings_row(
-                    "Prompt Injection Guard",
-                    pill_btn("beh-pg", if pg { "On" } else { "Off" }, pg, t).on_click(
-                        move |_, w, cx| {
-                            let mut n = c3.clone();
-                            n.prompt_guard.get_or_insert_with(Default::default).enabled = Some(!pg);
-                            cb3(n, w, cx);
+                    tr("settings.behavior.promptGuard", cx),
+                    pill_btn(
+                        "beh-pg",
+                        if pg {
+                            tr("common.on", cx)
+                        } else {
+                            tr("common.off", cx)
                         },
-                    ),
+                        pg,
+                        t,
+                    )
+                    .on_click(move |_, w, cx| {
+                        let mut n = c3.clone();
+                        n.prompt_guard.get_or_insert_with(Default::default).enabled = Some(!pg);
+                        cb3(n, w, cx);
+                    }),
                     t,
                 ))
                 .child(settings_row(
-                    "Output Sanitize Masking",
-                    pill_btn("beh-san", if san { "On" } else { "Off" }, san, t).on_click(
-                        move |_, w, cx| {
-                            let mut n = c4.clone();
-                            n.sanitize.get_or_insert_with(Default::default).enabled = Some(!san);
-                            cb4(n, w, cx);
+                    tr("settings.behavior.sanitizeOutput", cx),
+                    pill_btn(
+                        "beh-san",
+                        if san {
+                            tr("common.on", cx)
+                        } else {
+                            tr("common.off", cx)
                         },
-                    ),
+                        san,
+                        t,
+                    )
+                    .on_click(move |_, w, cx| {
+                        let mut n = c4.clone();
+                        n.sanitize.get_or_insert_with(Default::default).enabled = Some(!san);
+                        cb4(n, w, cx);
+                    }),
                     t,
                 ))
                 .child(settings_row(
-                    "Bundled Skills Pack",
+                    tr("settings.behavior.bundledSkills", cx),
                     pill_btn(
                         "beh-bun",
-                        if bundled { "Enabled" } else { "Off" },
+                        if bundled {
+                            tr("common.enabled", cx)
+                        } else {
+                            tr("common.off", cx)
+                        },
                         bundled,
                         t,
                     )
@@ -220,27 +260,36 @@ where
                 .child(div().h(px(300.0)).child(st.raw_toml_editor.clone())),
         )
         .when(!st.pool_status.is_empty(), |el| {
-            el.child(settings_card("Credential Pool Diagnostics", t).children(
-                st.pool_status.iter().map(|p| {
-                    let all_ok = p.healthy >= p.total && p.total > 0;
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .text_size(px(t.fs_xs))
-                        .child(
-                            div()
-                                .text_color(t.fg_2)
-                                .child(format!("{} ({})", p.group, p.endpoint)),
-                        )
-                        .child(badge_pill(
-                            format!("{}/{} healthy", p.healthy, p.total),
-                            if all_ok { t.ok_bg } else { t.warn_bg },
-                            if all_ok { t.ok } else { t.warn },
-                            t,
-                        ))
-                }),
-            ))
+            el.child(
+                settings_card(tr("settings.advanced.poolDiagnostics", cx), t).children(
+                    st.pool_status.iter().map(|p| {
+                        let all_ok = p.healthy >= p.total && p.total > 0;
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_size(px(t.fs_xs))
+                            .child(
+                                div()
+                                    .text_color(t.fg_2)
+                                    .child(format!("{} ({})", p.group, p.endpoint)),
+                            )
+                            .child(badge_pill(
+                                tr_vars(
+                                    "settings.advanced.healthyCount",
+                                    &[
+                                        ("healthy", &p.healthy.to_string()),
+                                        ("total", &p.total.to_string()),
+                                    ],
+                                    cx,
+                                ),
+                                if all_ok { t.ok_bg } else { t.warn_bg },
+                                if all_ok { t.ok } else { t.warn },
+                                t,
+                            ))
+                    }),
+                ),
+            )
         })
         .into_any_element()
 }

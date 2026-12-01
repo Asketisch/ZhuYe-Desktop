@@ -1,19 +1,20 @@
 //! 统一 Composer 输入卡渲染主体（双层输入卡 + 附件芯片 + 浮层联动）。
 
+use gpui_kit::base::Popover;
 use gpui_kit::component::IconName;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement,
+    Anchor, AppContext as _, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services::files::DirEntry;
 
 use crate::app::HostRuntime;
+use crate::i18n::I18nState;
 use crate::stores::queue::select_is_turn_running;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::{RADIUS_LG, RADIUS_MD, RADIUS_XS};
-use crate::ui::input::picker_popups::render_active_picker_popup;
 use crate::ui::input::pickers::{
     ComposerPickersState, render_bottom_picker_pills, render_composer_top_bar,
 };
@@ -71,6 +72,22 @@ impl ComposerView {
                 .placeholder(placeholder)
         });
         let pickers = cx.new(ComposerPickersState::new);
+        // 打开任一选择器时收起 `+` 菜单，并在选择器状态变化时刷新 Composer 视图
+        cx.observe(&pickers, |this, ent, cx| {
+            if ent.read(cx).active_picker.is_some() && this.plus_open {
+                this.plus_open = false;
+            }
+            cx.notify();
+        })
+        .detach();
+        // 语言切换时实时刷新输入框占位提示
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph = tr("composer.placeholder", cx);
+            this.textarea
+                .update(cx, |st, cx| st.set_placeholder(ph, window, cx));
+            cx.notify();
+        })
+        .detach();
 
         cx.subscribe_in(
             &textarea,
@@ -134,10 +151,9 @@ impl Render for ComposerView {
 
         let (left_pickers, right_pickers) = render_bottom_picker_pills(&self.pickers, &t, cx);
         let top_bar = render_composer_top_bar(&self.pickers, &t, cx);
-        let picker_popup = render_active_picker_popup(&self.pickers, cx);
         let plan_bar = render_plan_approval_bar(&t, cx);
 
-        let bang_panel = render_bang_runs_panel(&self.bang_runs, &t, {
+        let bang_panel = render_bang_runs_panel(&self.bang_runs, &t, cx, {
             let weak = cx.entity().downgrade();
             move |id, _, cx| {
                 let _ = weak.update(cx, |this, cx| {
@@ -191,34 +207,50 @@ impl Render for ComposerView {
             div().into_any_element()
         };
 
-        let plus_popup = if self.plus_open {
-            let weak = cx.entity().downgrade();
-            render_plus_menu(&t, cx, move |act, window, cx| {
-                let _ = weak.update(cx, |this, cx| match act {
-                    "file" => this.open_file_dialog(false, cx),
-                    "image" => this.open_file_dialog(true, cx),
-                    "mention" => {
-                        this.plus_open = false;
-                        this.textarea.update(cx, |st, cx| {
-                            st.insert("@", window, cx);
-                            st.focus(window, cx);
-                        });
-                        cx.notify();
+        let plus_btn = icon_btn("comp-plus", IconName::Plus, self.plus_open, &t).into_any_element();
+        let t_plus = t.clone();
+        let weak_open = cx.entity().downgrade();
+        let weak_menu = cx.entity().downgrade();
+        let plus_popover = Popover::new("comp-plus-popover")
+            .anchor(Anchor::BottomLeft)
+            .offset(px(6.0))
+            .open(self.plus_open)
+            .on_open_change(move |open, _, cx| {
+                let _ = weak_open.update(cx, |this, cx| {
+                    this.plus_open = *open;
+                    if *open {
+                        this.pickers.update(cx, |s, cx| s.close(cx));
                     }
-                    "slash" => {
-                        this.plus_open = false;
-                        this.textarea.update(cx, |st, cx| {
-                            st.insert("/", window, cx);
-                            st.focus(window, cx);
-                        });
-                        cx.notify();
-                    }
-                    _ => {}
+                    cx.notify();
                 });
             })
-        } else {
-            div().into_any_element()
-        };
+            .trigger_with(move |_, _, _| plus_btn)
+            .content(move |_, _, cx| {
+                let weak_act = weak_menu.clone();
+                render_plus_menu(&t_plus, cx, move |act, window, cx| {
+                    let _ = weak_act.update(cx, |this, cx| {
+                        this.plus_open = false;
+                        match act {
+                            "file" => this.open_file_dialog(false, cx),
+                            "image" => this.open_file_dialog(true, cx),
+                            "mention" => {
+                                this.textarea.update(cx, |st, cx| {
+                                    st.insert("@", window, cx);
+                                    st.focus(window, cx);
+                                });
+                            }
+                            "slash" => {
+                                this.textarea.update(cx, |st, cx| {
+                                    st.insert("/", window, cx);
+                                    st.focus(window, cx);
+                                });
+                            }
+                            _ => {}
+                        }
+                        cx.notify();
+                    });
+                })
+            });
 
         div()
             .id("zhuye-composer-wrap")
@@ -239,8 +271,6 @@ impl Render for ComposerView {
                     .gap(px(6.0))
                     .child(slash_popup)
                     .child(mention_popup)
-                    .child(plus_popup)
-                    .child(picker_popup)
                     .child(
                         div()
                             .rounded(px(RADIUS_LG))
@@ -302,7 +332,12 @@ impl Render for ComposerView {
                                                 .flex()
                                                 .items_center()
                                                 .justify_between()
-                                                .child(badge_pill("Editing turn", t.warn_bg, t.warn, &t))
+                                                .child(badge_pill(
+                                                    tr("composer.editingTurn", cx),
+                                                    t.warn_bg,
+                                                    t.warn,
+                                                    &t,
+                                                ))
                                                 .child(
                                                     pill_btn("cancel-edit-turn", tr("common.cancel", cx), false, &t)
                                                         .on_click(cx.listener(|this, _, window, cx| {
@@ -323,13 +358,7 @@ impl Render for ComposerView {
                                                     .flex()
                                                     .items_center()
                                                     .gap(px(4.0))
-                                                    .child(
-                                                        icon_btn("comp-plus", IconName::Plus, self.plus_open, &t)
-                                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                                this.plus_open = !this.plus_open;
-                                                                cx.notify();
-                                                            })),
-                                                    )
+                                                    .child(plus_popover)
                                                     .child(left_pickers),
                                             )
                                             .child(
@@ -355,11 +384,14 @@ impl Render for ComposerView {
                                                         row.child(
                                                             pill_btn(
                                                                 "comp-mode-steer",
-                                                                if self.send_mode == SendMode::Steer {
-                                                                    "Steer"
-                                                                } else {
-                                                                    "Queue"
-                                                                },
+                                                                tr(
+                                                                    if self.send_mode == SendMode::Steer {
+                                                                        "composer.mode.steer"
+                                                                    } else {
+                                                                        "composer.mode.queue"
+                                                                    },
+                                                                    cx,
+                                                                ),
                                                                 false,
                                                                 &t,
                                                             )
@@ -389,11 +421,14 @@ impl Render for ComposerView {
                                                         pill_btn(
                                                             "comp-send-btn",
                                                             if is_running {
-                                                                if self.send_mode == SendMode::Steer {
-                                                                    "Steer".to_string()
-                                                                } else {
-                                                                    "Queue".to_string()
-                                                                }
+                                                                tr(
+                                                                    if self.send_mode == SendMode::Steer {
+                                                                        "composer.mode.steer"
+                                                                    } else {
+                                                                        "composer.mode.queue"
+                                                                    },
+                                                                    cx,
+                                                                )
                                                             } else {
                                                                 tr("composer.send", cx)
                                                             },

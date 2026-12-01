@@ -12,7 +12,7 @@ use crate::app::HostRuntime;
 use crate::stores::{AgentStoreHandle, DockTabKind};
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
 use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{badge_pill, format_compact_tokens, pill_btn, tr};
+use crate::ui::primitives::{badge_pill, format_compact_tokens, pill_btn, tr, tr_vars};
 use crate::widgets::code_diff::CodeViewerView;
 
 /// 渲染「子代理」标签页内容。
@@ -75,7 +75,14 @@ pub(crate) fn render_agents_tab(t: &ZhuyeTheme, cx: &App) -> AnyElement {
                                 .text_color(t.fg)
                                 .child(child.role)
                                 .child(badge_pill(
-                                    if is_running { "running" } else { "done" },
+                                    tr(
+                                        if is_running {
+                                            "common.running"
+                                        } else {
+                                            "common.done"
+                                        },
+                                        cx,
+                                    ),
                                     if is_running { t.accent_bg } else { t.ok_bg },
                                     if is_running { t.accent } else { t.ok },
                                     t,
@@ -85,7 +92,14 @@ pub(crate) fn render_agents_tab(t: &ZhuyeTheme, cx: &App) -> AnyElement {
                             div()
                                 .text_size(px(t.fs_xs))
                                 .text_color(t.fg_4)
-                                .child(format!("{} · iter {}", child.child_id, child.iteration)),
+                                .child(tr_vars(
+                                    "dock.agents.iter",
+                                    &[
+                                        ("id", child.child_id.clone()),
+                                        ("iter", child.iteration.to_string()),
+                                    ],
+                                    cx,
+                                )),
                         ),
                 )
                 .when(is_running, |this| {
@@ -165,33 +179,47 @@ pub(crate) fn render_usage_tab(t: &ZhuyeTheme, cx: &App) -> AnyElement {
                 .border_1()
                 .border_color(t.line)
                 .child(usage_row(
-                    "Session Total",
+                    tr("harness.usage.total", cx),
                     format_compact_tokens(tk.session_total),
                     t,
                 ))
                 .child(usage_row(
-                    "Session Cost",
+                    tr("usage.cost", cx),
                     format!("${:.4}", tk.session_cost),
                     t,
                 ))
                 .child(usage_row(
-                    "Input / Output",
+                    format!(
+                        "{} / {}",
+                        tr("inspector.tokenInput", cx),
+                        tr("inspector.tokenOutput", cx)
+                    ),
                     format!("{} / {}", tk.turn.input, tk.turn.output),
                     t,
                 ))
                 .child(usage_row(
-                    "Cache Hit",
-                    format!("{} (write {})", tk.turn.cached, tk.turn.cache_write),
+                    tr("harness.usage.cached", cx),
+                    tr_vars(
+                        "dock.usage.cacheWrite",
+                        &[
+                            ("cached", tk.turn.cached.to_string()),
+                            ("write", tk.turn.cache_write.to_string()),
+                        ],
+                        cx,
+                    ),
                     t,
                 ))
                 .children(tk.by_model.iter().map(|(model, bucket)| {
                     usage_row(
                         model,
-                        format!(
-                            "{} · ${:.4} ({} calls)",
-                            format_compact_tokens(bucket.total),
-                            bucket.cost_usd,
-                            bucket.calls
+                        tr_vars(
+                            "dock.usage.calls",
+                            &[
+                                ("total", format_compact_tokens(bucket.total)),
+                                ("cost", format!("{:.4}", bucket.cost_usd)),
+                                ("calls", bucket.calls.to_string()),
+                            ],
+                            cx,
                         ),
                         t,
                     )
@@ -301,12 +329,12 @@ pub(crate) fn render_dock_launcher(t: &ZhuyeTheme, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn usage_row(label: &str, value: String, t: &ZhuyeTheme) -> gpui_kit::Div {
+fn usage_row(label: impl AsRef<str>, value: String, t: &ZhuyeTheme) -> gpui_kit::Div {
     div()
         .flex()
         .items_center()
         .justify_between()
         .text_size(px(t.fs_sm))
-        .child(div().text_color(t.fg_3).child(label.to_string()))
+        .child(div().text_color(t.fg_3).child(label.as_ref().to_string()))
         .child(div().text_color(t.fg).child(value))
 }

@@ -57,7 +57,7 @@ pub fn tr(key: &str, cx: &App) -> String {
 
 /// 带占位符插值的多语言查找快捷函数。
 #[inline]
-pub fn tr_vars(key: &str, vars: &[(&str, &str)], cx: &App) -> String {
+pub fn tr_vars<V: AsRef<str>>(key: &str, vars: &[(&str, V)], cx: &App) -> String {
     t_vars(key, I18nState::current_locale(cx), vars)
 }
 
@@ -92,6 +92,19 @@ pub fn key_hint(label: impl Into<String>, t: &ZhuyeTheme) -> AnyElement {
         .into_any_element()
 }
 
+/// 当元素标识为字符串名时附加调试选择器（仅 debug + test-support 生效，release 下为零成本空操作）。
+fn named_debug_selector(
+    el: gpui_kit::Stateful<gpui_kit::Div>,
+    id: &gpui_kit::ElementId,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    if let gpui_kit::ElementId::Name(name) = id {
+        let name = name.clone();
+        el.debug_selector(move || name.to_string())
+    } else {
+        el
+    }
+}
+
 /// 统一图标微按钮（用于标题栏 / 工具条 / 卡片右操作簇）。
 pub fn icon_btn(
     id: impl Into<gpui_kit::ElementId>,
@@ -99,6 +112,7 @@ pub fn icon_btn(
     active: bool,
     t: &ZhuyeTheme,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let id = id.into();
     let hover_bg = t.fill;
     let base_bg = if active {
         t.accent_soft
@@ -106,8 +120,8 @@ pub fn icon_btn(
         t.bg.opacity(0.0)
     };
     let fg = if active { t.accent } else { t.fg_2 };
-    div()
-        .id(id)
+    let el = div()
+        .id(id.clone())
         .flex()
         .items_center()
         .justify_center()
@@ -118,7 +132,8 @@ pub fn icon_btn(
         .text_color(fg)
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
-        .child(Icon::new(icon).size(px(14.0)).text_color(fg))
+        .child(Icon::new(icon).size(px(14.0)).text_color(fg));
+    named_debug_selector(el, &id)
 }
 
 /// 紧凑文字+可选图标胶囊按钮（带主次视觉变体）。
@@ -128,13 +143,14 @@ pub fn pill_btn(
     primary: bool,
     t: &ZhuyeTheme,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let id = id.into();
     let (bg, fg, hover_bg, border) = if primary {
         (t.accent, t.on_white, t.accent_hover, t.accent)
     } else {
         (t.surface_2, t.fg_2, t.fill, t.line)
     };
-    div()
-        .id(id)
+    let el = div()
+        .id(id.clone())
         .flex()
         .items_center()
         .gap(px(5.0))
@@ -149,7 +165,8 @@ pub fn pill_btn(
         .font_weight(gpui_kit::FontWeight::MEDIUM)
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
-        .child(label.into())
+        .child(label.into());
+    named_debug_selector(el, &id)
 }
 
 /// 危险/警告动作小按钮。

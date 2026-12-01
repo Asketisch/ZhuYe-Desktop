@@ -13,12 +13,13 @@ use gpui_kit::{
 use zhuye_desktop_host::services::plugins::{MarketplaceInfo, MarketplacePluginInfo, PluginInfo};
 use zhuye_desktop_host::services::skills::{SkillInfo, SkillMarketEntryInfo};
 
+use crate::i18n::I18nState;
 use crate::ui::knowledge::skills_tab::{
     SkillsTabHandlers, SkillsTabState, render_marketplace_tab, render_plugins_tab,
     render_skills_tab,
 };
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{pill_btn, theme, tr};
+use crate::ui::primitives::{pill_btn, theme, tr, tr_vars};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MarketplaceTab {
@@ -52,9 +53,8 @@ impl MarketplacePageView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let query_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Filter or search skills.sh (Enter)…")
-        });
+        let q_ph = tr("marketplace.searchPh", cx);
+        let query_input = cx.new(|cx| InputState::new(window, cx).placeholder(q_ph));
         cx.subscribe_in(&query_input, window, |this, ent, ev: &InputEvent, _, cx| {
             let q = ent.read(cx).value().to_string();
             if matches!(ev, InputEvent::PressEnter { .. }) && this.tab == MarketplaceTab::Skills {
@@ -64,8 +64,18 @@ impl MarketplacePageView {
             }
         })
         .detach();
-        let install_repo =
-            cx.new(|cx| InputState::new(window, cx).placeholder("owner/repo or GitHub URL"));
+        let repo_ph = tr("marketplace.repoPh", cx);
+        let install_repo = cx.new(|cx| InputState::new(window, cx).placeholder(repo_ph));
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let q_ph = tr("marketplace.searchPh", cx);
+            let r_ph = tr("marketplace.repoPh", cx);
+            this.query_input
+                .update(cx, |st, cx| st.set_placeholder(q_ph, window, cx));
+            this.install_repo
+                .update(cx, |st, cx| st.set_placeholder(r_ph, window, cx));
+            cx.notify();
+        })
+        .detach();
 
         Self {
             embedded,
@@ -132,7 +142,11 @@ impl Render for MarketplacePageView {
                             .child(
                                 pill_btn(
                                     "mkt-t-skills",
-                                    format!("Skills ({})", self.skills.len()),
+                                    tr_vars(
+                                        "marketplace.skillsTab",
+                                        &[("count", self.skills.len().to_string())],
+                                        cx,
+                                    ),
                                     self.tab == MarketplaceTab::Skills,
                                     &t,
                                 )
@@ -146,7 +160,11 @@ impl Render for MarketplacePageView {
                             .child(
                                 pill_btn(
                                     "mkt-t-plugs",
-                                    format!("Plugins ({})", self.plugins.len()),
+                                    tr_vars(
+                                        "marketplace.pluginsTab",
+                                        &[("count", self.plugins.len().to_string())],
+                                        cx,
+                                    ),
                                     self.tab == MarketplaceTab::Plugins,
                                     &t,
                                 )
@@ -160,7 +178,11 @@ impl Render for MarketplacePageView {
                             .child(
                                 pill_btn(
                                     "mkt-t-mkt",
-                                    format!("Marketplaces ({})", self.marketplaces.len()),
+                                    tr_vars(
+                                        "marketplace.marketsTab",
+                                        &[("count", self.marketplaces.len().to_string())],
+                                        cx,
+                                    ),
                                     self.tab == MarketplaceTab::Marketplaces,
                                     &t,
                                 )
@@ -242,6 +264,7 @@ impl Render for MarketplacePageView {
                         el.child(render_plugins_tab(
                             &self.plugins,
                             &t,
+                            cx,
                             move |_, cx| {
                                 let _ = w1.update(cx, |this, cx| this.install_local_plugin(cx));
                             },
@@ -262,6 +285,7 @@ impl Render for MarketplacePageView {
                             &self.mkt_plugins,
                             &mkt_name,
                             &t,
+                            cx,
                             move |mn, _, cx| {
                                 let _ = w_br.update(cx, |this, cx| this.browse_mkt(mn, cx));
                             },

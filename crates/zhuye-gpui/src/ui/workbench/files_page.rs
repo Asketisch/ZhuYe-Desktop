@@ -12,6 +12,7 @@ use zhuye_desktop_host::services::files::DirEntry;
 use zhuye_desktop_host::services::lsp::{LspDiagnostic, LspStatus};
 use zhuye_desktop_host::services::search::FileSearchHit;
 
+use crate::i18n::I18nState;
 use crate::stores::EditorStoreHandle;
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{pill_btn, theme, tr};
@@ -44,8 +45,8 @@ pub struct FilesPageView {
 
 impl FilesPageView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Filter files or BM25 grep…"));
+        let ph = tr("files.filterPh", cx);
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
         cx.subscribe_in(
             &search_input,
             window,
@@ -60,6 +61,13 @@ impl FilesPageView {
                 }
             },
         )
+        .detach();
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph = tr("files.filterPh", cx);
+            this.search_input
+                .update(cx, |st, cx| st.set_placeholder(ph, window, cx));
+            cx.notify();
+        })
         .detach();
 
         Self {
@@ -248,6 +256,7 @@ impl Render for FilesPageView {
                         el.child(super::files_tree::render_pending_hunks_banner(
                             hunks_len,
                             &t,
+                            cx,
                             cx.listener(|this, _, window, cx| this.reject_hunk(false, window, cx)),
                             cx.listener(|this, _, window, cx| this.reject_hunk(true, window, cx)),
                             move |_, _, cx| {

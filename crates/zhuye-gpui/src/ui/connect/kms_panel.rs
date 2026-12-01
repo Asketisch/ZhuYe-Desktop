@@ -10,8 +10,9 @@ use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::connect::{Page, SearchResult, WikiInfo};
 
 use crate::app::HostRuntime;
+use crate::i18n::I18nState;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM};
-use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, theme, tr};
+use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, theme, tr, tr_vars};
 
 /// KMS 知识库浏览器与编辑器。
 pub struct KmsPanelView {
@@ -28,8 +29,12 @@ pub struct KmsPanelView {
 
 impl KmsPanelView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search_in =
-            cx.new(|cx| InputState::new(window, cx).placeholder("全文检索 KMS 知识库..."));
+        let ph_search = tr("kms.phSearch", cx);
+        let ph_wiki = tr("kms.phWiki", cx);
+        let ph_page = tr("kms.phPage", cx);
+        let ph_body = tr("kms.phBody", cx);
+        let ph_dream = tr("kms.phDream", cx);
+        let search_in = cx.new(|cx| InputState::new(window, cx).placeholder(ph_search));
         cx.subscribe(&search_in, |this, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
                 this.run_search(cx);
@@ -43,19 +48,35 @@ impl KmsPanelView {
             pages: Vec::new(),
             search_results: Vec::new(),
             search_in,
-            new_wiki_in: cx.new(|cx| InputState::new(window, cx).placeholder("新建 wiki 名")),
-            page_name_in: cx
-                .new(|cx| InputState::new(window, cx).placeholder("页面名 (e.g. architecture)")),
+            new_wiki_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_wiki)),
+            page_name_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_page)),
             page_body_in: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .rows(6)
                     .auto_grow(4, 12)
-                    .placeholder("Markdown 正文...")
+                    .placeholder(ph_body)
             }),
-            dream_in: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("输入 /dream 洞察条（以 ; 分隔）")
-            }),
+            dream_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_dream)),
         };
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph_search = tr("kms.phSearch", cx);
+            let ph_wiki = tr("kms.phWiki", cx);
+            let ph_page = tr("kms.phPage", cx);
+            let ph_body = tr("kms.phBody", cx);
+            let ph_dream = tr("kms.phDream", cx);
+            this.search_in
+                .update(cx, |st, cx| st.set_placeholder(ph_search, window, cx));
+            this.new_wiki_in
+                .update(cx, |st, cx| st.set_placeholder(ph_wiki, window, cx));
+            this.page_name_in
+                .update(cx, |st, cx| st.set_placeholder(ph_page, window, cx));
+            this.page_body_in
+                .update(cx, |st, cx| st.set_placeholder(ph_body, window, cx));
+            this.dream_in
+                .update(cx, |st, cx| st.set_placeholder(ph_dream, window, cx));
+            cx.notify();
+        })
+        .detach();
         this.refresh(cx);
         this
     }
@@ -201,23 +222,25 @@ impl Render for KmsPanelView {
                             )
                     }))
                     .child(div().w(px(160.0)).child(Input::new(&self.new_wiki_in)))
-                    .child(pill_btn("kms-create-wiki", "新建 Wiki", true, &t).on_click(
-                        cx.listener(|this, _, window, cx| {
-                            let Some(host) = cx.try_global::<HostRuntime>() else {
-                                return;
-                            };
-                            let nm = this.new_wiki_in.read(cx).value().trim().to_string();
-                            match services::connect::create_wiki(&host.agent, &nm, None) {
-                                Ok(info) => {
-                                    this.selected_wiki = Some(info.name);
-                                    this.new_wiki_in
-                                        .update(cx, |s, cx| s.set_value("", window, cx));
-                                    this.refresh(cx);
+                    .child(
+                        pill_btn("kms-create-wiki", tr("kms.newWikiBtn", cx), true, &t).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                let Some(host) = cx.try_global::<HostRuntime>() else {
+                                    return;
+                                };
+                                let nm = this.new_wiki_in.read(cx).value().trim().to_string();
+                                match services::connect::create_wiki(&host.agent, &nm, None) {
+                                    Ok(info) => {
+                                        this.selected_wiki = Some(info.name);
+                                        this.new_wiki_in
+                                            .update(cx, |s, cx| s.set_value("", window, cx));
+                                        this.refresh(cx);
+                                    }
+                                    Err(e) => ToastDispatch::error(cx, e.msg),
                                 }
-                                Err(e) => ToastDispatch::error(cx, e.msg),
-                            }
-                        }),
-                    )),
+                            }),
+                        ),
+                    ),
             )
             // Pages + editor
             .when_some(self.selected_wiki.clone(), |d, wiki| {
@@ -296,8 +319,8 @@ impl Render for KmsPanelView {
                     .gap(px(8.0))
                     .child(div().flex_1().child(Input::new(&self.dream_in)))
                     .child(
-                        pill_btn("kms-dream-run", "/dream 固化", false, &t).on_click(cx.listener(
-                            |this, _, window, cx| {
+                        pill_btn("kms-dream-run", tr("kms.dreamRun", cx), false, &t).on_click(
+                            cx.listener(|this, _, window, cx| {
                                 let Some(host) = cx.try_global::<HostRuntime>() else {
                                     return;
                                 };
@@ -316,16 +339,18 @@ impl Render for KmsPanelView {
                                     Ok(res) => {
                                         this.dream_in
                                             .update(cx, |s, cx| s.set_value("", window, cx));
-                                        ToastDispatch::info(
+                                        let msg = tr_vars(
+                                            "kms.dreamSaved",
+                                            &[("wiki", res.wiki), ("page", res.page)],
                                             cx,
-                                            format!("已沉淀到 {}/{}", res.wiki, res.page),
                                         );
+                                        ToastDispatch::info(cx, msg);
                                         this.refresh(cx);
                                     }
                                     Err(e) => ToastDispatch::error(cx, e.msg),
                                 }
-                            },
-                        )),
+                            }),
+                        ),
                     ),
             )
     }

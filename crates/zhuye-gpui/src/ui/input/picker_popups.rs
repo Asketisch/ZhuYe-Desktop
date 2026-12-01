@@ -1,8 +1,10 @@
 //! Composer 选择器弹出面板（工作区列表 / Git 分支 / 权限模式 / 模型组 / 思考深度 / Prompt 预设）。
 
+use gpui_kit::base::Popover;
+use gpui_kit::component::Icon;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _,
+    Anchor, AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 use zhuye_desktop_host::services;
@@ -12,21 +14,94 @@ use crate::app::HostRuntime;
 use crate::stores::policy::{write_permission_preference, write_prompt_selection};
 use crate::stores::types::ToastKind;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
-use crate::theme::tokens::{RADIUS_MD, RADIUS_XS, ZhuyeTheme};
+use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::input::pickers::{ActivePicker, ComposerPickersState};
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{badge_pill, theme, tr};
 
-/// 若有打开的选择器，渲染紧贴输入卡的浮动选择面板。
-pub(crate) fn render_active_picker_popup(
+/// 构建并包装底栏选择器触发胶囊为其正上方弹出的 `Popover`。
+pub(crate) fn render_footer_picker(
+    pill_id: &'static str,
+    label: String,
+    kind: ActivePicker,
+    anchor: Anchor,
     pickers: &gpui_kit::Entity<ComposerPickersState>,
+    t: &ZhuyeTheme,
+    cx: &App,
+) -> AnyElement {
+    let is_open = pickers.read(cx).active_picker == Some(kind);
+    let hover = t.fill;
+    let pill = div()
+        .id(pill_id)
+        .debug_selector(move || pill_id.to_string())
+        .flex()
+        .items_center()
+        .gap(px(3.0))
+        .px(px(7.0))
+        .py(px(3.0))
+        .rounded(px(RADIUS_SM))
+        .bg(if is_open {
+            t.accent_soft
+        } else {
+            t.bg.opacity(0.0)
+        })
+        .text_size(px(t.fs_xs))
+        .text_color(if is_open { t.accent } else { t.fg_3 })
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(label)
+        .child(
+            Icon::new(gpui_kit::component::IconName::ChevronDown)
+                .size(px(10.0))
+                .text_color(t.fg_4),
+        )
+        .into_any_element();
+    let popover_id = gpui_kit::SharedString::from(format!("{pill_id}-popover"));
+    render_picker_popover(popover_id, kind, anchor, pickers, move |_, _| pill, cx)
+}
+
+/// 将任意选择器触发胶囊包装为紧贴其正上方弹出的 `Popover`（点击开关 / 失焦或 Esc 自动关闭）。
+pub(crate) fn render_picker_popover<F>(
+    popover_id: impl Into<gpui_kit::ElementId>,
+    kind: ActivePicker,
+    anchor: Anchor,
+    pickers: &gpui_kit::Entity<ComposerPickersState>,
+    trigger: F,
+    cx: &App,
+) -> AnyElement
+where
+    F: FnOnce(bool, &App) -> AnyElement + 'static,
+{
+    let is_open = pickers.read(cx).active_picker == Some(kind);
+    let trigger_el = trigger(is_open, cx);
+    let ent_open = pickers.clone();
+    let ent_body = pickers.clone();
+    Popover::new(popover_id)
+        .anchor(anchor)
+        .offset(px(6.0))
+        .open(is_open)
+        .on_open_change(move |open, _, cx| {
+            ent_open.update(cx, |s, cx| {
+                if *open {
+                    s.open(kind, cx);
+                } else {
+                    s.close_if(kind, cx);
+                }
+            });
+        })
+        .trigger_with(move |_, _, _| trigger_el)
+        .content(move |_, _, cx| render_picker_popup_body(&ent_body, kind, cx))
+        .into_any_element()
+}
+
+/// 渲染具体选择器对应的浮动选择面板内容。
+pub(crate) fn render_picker_popup_body(
+    pickers: &gpui_kit::Entity<ComposerPickersState>,
+    kind: ActivePicker,
     cx: &App,
 ) -> AnyElement {
     let t = theme(cx);
     let st = pickers.read(cx);
-    let Some(kind) = st.active_picker else {
-        return div().into_any_element();
-    };
     let ent = pickers.clone();
 
     let mut rows: Vec<AnyElement> = Vec::new();
@@ -248,10 +323,14 @@ pub(crate) fn render_active_picker_popup(
                 })
                 .unwrap_or_default();
             for (id_s, label, sel) in [
-                ("default", "Default".to_string(), PromptSelection::Default),
+                (
+                    "default",
+                    tr("composer.controls.prompt.follow", cx),
+                    PromptSelection::Default,
+                ),
                 (
                     "auto",
-                    "Auto match model".to_string(),
+                    tr("composer.controls.prompt.auto", cx),
                     PromptSelection::Auto,
                 ),
             ] {
@@ -290,13 +369,17 @@ pub(crate) fn render_active_picker_popup(
 
     div()
         .id("composer-picker-popup")
-        .max_h(px(220.0))
+        .debug_selector(|| "composer-picker-popup".into())
+        .min_w(px(160.0))
+        .max_w(px(340.0))
+        .max_h(px(240.0))
         .overflow_y_scrollbar()
         .p(px(4.0))
         .rounded(px(RADIUS_MD))
         .bg(t.surface_2)
         .border_1()
         .border_color(t.line_2)
+        .shadow_md()
         .flex()
         .flex_col()
         .gap(px(2.0))

@@ -13,6 +13,7 @@ use zhuye_desktop_host::services;
 use zhuye_protocol::SessionInfo;
 
 use crate::app::HostRuntime;
+use crate::i18n::I18nState;
 use crate::stores::PreferencesStore;
 use crate::theme::tokens::SIDEBAR_WIDTH;
 use crate::ui::nav::NavController;
@@ -36,12 +37,20 @@ pub struct SidebarView {
 impl SidebarView {
     /// 构造左侧会话导航侧栏并触发首次会话列表加载。
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search sessions..."));
+        let search_ph = tr("sidebar.searchPlaceholder", cx);
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(search_ph));
         cx.subscribe(&search_input, |_, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
                 cx.notify();
             }
+        })
+        .detach();
+        // 监听语言切换，实时刷新搜索框占位符
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph = tr("sidebar.searchPlaceholder", cx);
+            this.search_input
+                .update(cx, |st, cx| st.set_placeholder(ph, window, cx));
+            cx.notify();
         })
         .detach();
 
@@ -233,7 +242,7 @@ impl Render for SidebarView {
                                         .text_size(px(t.fs_xs))
                                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                         .text_color(t.fg_4)
-                                        .child("PINNED"),
+                                        .child(tr("sidebar.pinned", cx)),
                                 )
                                 .children(pinned_elements),
                         )

@@ -12,7 +12,7 @@ use zhuye_desktop_host::services::connect::SandboxStatusInfo;
 use crate::app::HostRuntime;
 use crate::theme::tokens::RADIUS_MD;
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, theme, tr};
+use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, theme, tr, tr_vars};
 
 /// OS 沙箱诊断与控制页。
 pub struct SandboxPageView {
@@ -132,16 +132,20 @@ impl Render for SandboxPageView {
                                                 .items_center()
                                                 .gap(px(6.0))
                                                 .child(badge_pill(
-                                                    format!("backend: {}", st.backend),
+                                                    tr_vars(
+                                                        "sandbox.backend",
+                                                        &[("name", st.backend.clone())],
+                                                        cx,
+                                                    ),
                                                     t.fill,
                                                     t.fg_2,
                                                     &t,
                                                 ))
                                                 .child(badge_pill(
                                                     if st.active {
-                                                        "Enforced"
+                                                        tr("sandbox.enforced", cx)
                                                     } else {
-                                                        "Passthrough"
+                                                        tr("sandbox.passthrough", cx)
                                                     },
                                                     if st.active { t.ok_bg } else { t.warn_bg },
                                                     if st.active { t.ok } else { t.warn },
@@ -152,9 +156,9 @@ impl Render for SandboxPageView {
                                             pill_btn(
                                                 "sbx-toggle-cfg",
                                                 if st.config_enabled {
-                                                    "关闭 [sandbox].os_level"
+                                                    tr("sandbox.disableOs", cx)
                                                 } else {
-                                                    "启用 [sandbox].os_level"
+                                                    tr("sandbox.enableOs", cx)
                                                 },
                                                 st.config_enabled,
                                                 &t,
@@ -168,7 +172,7 @@ impl Render for SandboxPageView {
                                 )
                                 .when_some(st.env_override.clone(), |card, raw| {
                                     card.child(badge_pill(
-                                        format!("ZHUYE_SANDBOX_OS_LEVEL={raw} 覆盖中"),
+                                        tr_vars("sandbox.envOverride", &[("val", raw)], cx),
                                         t.warn_bg,
                                         t.warn,
                                         &t,

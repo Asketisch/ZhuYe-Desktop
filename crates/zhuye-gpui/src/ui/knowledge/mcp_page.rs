@@ -13,13 +13,14 @@ use zhuye_desktop_host::services::mcp::{
 };
 
 use crate::app::HostRuntime;
+use crate::i18n::I18nState;
 use crate::stores::AgentStoreHandle;
 use crate::stores::types::ToastKind;
 use crate::ui::knowledge::mcp_tabs::{
     render_add_mcp_form, render_mcp_catalog_tab, render_mcp_primitives_tab, render_mcp_servers_tab,
 };
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{pill_btn, theme, tr};
+use crate::ui::primitives::{pill_btn, theme, tr, tr_vars};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum McpTab {
@@ -48,12 +49,25 @@ pub struct McpPageView {
 
 impl McpPageView {
     pub fn new(embedded: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let in_name =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Server name (e.g. filesystem)"));
-        let in_cmd_or_url = cx
-            .new(|cx| InputState::new(window, cx).placeholder("Command (npx) or URL (https://…)"));
-        let in_args =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Args separated by spaces"));
+        let ph_name = tr("mcp.phName", cx);
+        let ph_target = tr("mcp.phTarget", cx);
+        let ph_args = tr("mcp.phArgs", cx);
+        let in_name = cx.new(|cx| InputState::new(window, cx).placeholder(ph_name));
+        let in_cmd_or_url = cx.new(|cx| InputState::new(window, cx).placeholder(ph_target));
+        let in_args = cx.new(|cx| InputState::new(window, cx).placeholder(ph_args));
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph_name = tr("mcp.phName", cx);
+            let ph_target = tr("mcp.phTarget", cx);
+            let ph_args = tr("mcp.phArgs", cx);
+            this.in_name
+                .update(cx, |st, cx| st.set_placeholder(ph_name, window, cx));
+            this.in_cmd_or_url
+                .update(cx, |st, cx| st.set_placeholder(ph_target, window, cx));
+            this.in_args
+                .update(cx, |st, cx| st.set_placeholder(ph_args, window, cx));
+            cx.notify();
+        })
+        .detach();
         Self {
             embedded,
             tab: McpTab::Servers,
@@ -247,7 +261,11 @@ impl Render for McpPageView {
                             .child(
                                 pill_btn(
                                     "mcp-tab-srv",
-                                    format!("Servers ({})", self.servers.len()),
+                                    tr_vars(
+                                        "mcp.serversTab",
+                                        &[("count", self.servers.len().to_string())],
+                                        cx,
+                                    ),
                                     self.tab == McpTab::Servers,
                                     &t,
                                 )
@@ -261,7 +279,11 @@ impl Render for McpPageView {
                             .child(
                                 pill_btn(
                                     "mcp-tab-cat",
-                                    format!("Catalog ({})", self.catalog.len()),
+                                    tr_vars(
+                                        "mcp.catalogTab",
+                                        &[("count", self.catalog.len().to_string())],
+                                        cx,
+                                    ),
                                     self.tab == McpTab::Catalog,
                                     &t,
                                 )
@@ -275,9 +297,13 @@ impl Render for McpPageView {
                             .child(
                                 pill_btn(
                                     "mcp-tab-res",
-                                    format!(
-                                        "Resources ({})",
-                                        self.resources.len() + self.prompts.len()
+                                    tr_vars(
+                                        "mcp.resourcesTab",
+                                        &[(
+                                            "count",
+                                            (self.resources.len() + self.prompts.len()).to_string(),
+                                        )],
+                                        cx,
                                     ),
                                     self.tab == McpTab::Primitives,
                                     &t,
@@ -296,7 +322,7 @@ impl Render for McpPageView {
                             .items_center()
                             .gap(px(6.0))
                             .child(
-                                pill_btn("mcp-add-btn", "+ Add Server", self.show_add, &t)
+                                pill_btn("mcp-add-btn", tr("mcp.addServer", cx), self.show_add, &t)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.show_add = !this.show_add;
                                         cx.notify();
@@ -361,6 +387,7 @@ impl Render for McpPageView {
                         el.child(render_mcp_catalog_tab(
                             &self.catalog,
                             &t,
+                            cx,
                             move |id, entry, _, cx| {
                                 let _ = w_inst.update(cx, |this, cx| this.upsert(id, entry, cx));
                             },

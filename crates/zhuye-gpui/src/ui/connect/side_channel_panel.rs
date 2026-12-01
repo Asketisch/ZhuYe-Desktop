@@ -9,8 +9,9 @@ use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::connect::SideChannelInfo;
 
 use crate::app::HostRuntime;
+use crate::i18n::I18nState;
 use crate::theme::tokens::RADIUS_MD;
-use crate::ui::primitives::{ToastDispatch, badge_pill, pill_btn, theme, tr};
+use crate::ui::primitives::{ToastDispatch, badge_pill, pill_btn, theme, tr, tr_vars};
 
 /// Side-Channel 旁路并发任务控制面板。
 pub struct SideChannelPanelView {
@@ -22,16 +23,28 @@ pub struct SideChannelPanelView {
 
 impl SideChannelPanelView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let ph_name = tr("sideChannel.phName", cx);
+        let ph_prompt = tr("sideChannel.phPrompt", cx);
         let mut this = Self {
             channels: Vec::new(),
             agent_in: cx.new(|cx| {
                 InputState::new(window, cx)
                     .default_value("explorer")
-                    .placeholder("agent name")
+                    .placeholder(ph_name)
             }),
-            prompt_in: cx.new(|cx| InputState::new(window, cx).placeholder("旁路执行 prompt...")),
+            prompt_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_prompt)),
             error: None,
         };
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph_name = tr("sideChannel.phName", cx);
+            let ph_prompt = tr("sideChannel.phPrompt", cx);
+            this.agent_in
+                .update(cx, |st, cx| st.set_placeholder(ph_name, window, cx));
+            this.prompt_in
+                .update(cx, |st, cx| st.set_placeholder(ph_prompt, window, cx));
+            cx.notify();
+        })
+        .detach();
         this.refresh(cx);
         this
     }
@@ -82,8 +95,8 @@ impl Render for SideChannelPanelView {
                     .child(div().w(px(140.0)).child(Input::new(&self.agent_in)))
                     .child(div().flex_1().child(Input::new(&self.prompt_in)))
                     .child(
-                        pill_btn("sc-start", "启动旁路任务", true, &t).on_click(cx.listener(
-                            |this, _, window, cx| {
+                        pill_btn("sc-start", tr("sideChannel.startBtn", cx), true, &t).on_click(
+                            cx.listener(|this, _, window, cx| {
                                 let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
                                     return;
                                 };
@@ -105,10 +118,12 @@ impl Render for SideChannelPanelView {
                                         .await;
                                     let _ = weak.update(cx, |this, cx| match res {
                                         Ok(Ok(started)) => {
-                                            ToastDispatch::info(
+                                            let msg = tr_vars(
+                                                "sideChannel.startedToast",
+                                                &[("id", started.id)],
                                                 cx,
-                                                format!("已启动 Side-Channel {}", started.id),
                                             );
+                                            ToastDispatch::info(cx, msg);
                                             this.refresh(cx);
                                         }
                                         Ok(Err(e)) => ToastDispatch::error(cx, e.msg),
@@ -116,8 +131,8 @@ impl Render for SideChannelPanelView {
                                     });
                                 })
                                 .detach();
-                            },
-                        )),
+                            }),
+                        ),
                     )
                     .child(
                         pill_btn("sc-refresh", tr("common.refresh", cx), false, &t)

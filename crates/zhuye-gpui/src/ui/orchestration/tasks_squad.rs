@@ -12,7 +12,7 @@ use zhuye_desktop_host::services::orchestration::{Actor, SquadSpec};
 use super::tasks_tab::TasksTabState;
 use crate::app::HostRuntime;
 use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
-use crate::ui::primitives::{ToastDispatch, icon_btn, pill_btn, tr};
+use crate::ui::primitives::{ToastDispatch, icon_btn, pill_btn, tr, tr_vars};
 
 impl TasksTabState {
     fn create_squad(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -63,9 +63,17 @@ impl TasksTabState {
                 .await;
             cx.update(|cx| match res {
                 Ok(Ok(Some(t))) => {
-                    ToastDispatch::info(cx, format!("已委派任务 #{} {}", t.id, t.subject))
+                    let msg = tr_vars(
+                        "tasks.delegatedToast",
+                        &[("id", t.id.to_string()), ("subject", t.subject)],
+                        cx,
+                    );
+                    ToastDispatch::info(cx, msg);
                 }
-                Ok(Ok(None)) => ToastDispatch::info(cx, "暂无可委派任务"),
+                Ok(Ok(None)) => {
+                    let msg = tr("tasks.noDelegatableToast", cx);
+                    ToastDispatch::info(cx, msg);
+                }
                 Ok(Err(e)) => ToastDispatch::error(cx, e.msg),
                 Err(e) => ToastDispatch::error(cx, e.to_string()),
             });
@@ -166,23 +174,49 @@ impl TasksTabState {
                                         .text_color(t.fg)
                                         .child(sq.name),
                                 )
-                                .child(div().text_size(px(t.fs_xs)).text_color(t.fg_3).child(
-                                    format!("leader: {leader} · {} members", sq.members.len()),
-                                )),
+                                .child(
+                                    div()
+                                        .text_size(px(t.fs_xs))
+                                        .text_color(t.fg_3)
+                                        .child(format!(
+                                            "{} · {}",
+                                            tr_vars(
+                                                "squad.leaderBadge",
+                                                &[("id", leader.clone())],
+                                                cx,
+                                            ),
+                                            tr_vars(
+                                                "squad.memberCount",
+                                                &[
+                                                    ("count", sq.members.len().to_string()),
+                                                    (
+                                                        "plural",
+                                                        if sq.members.len() == 1 {
+                                                            String::new()
+                                                        } else {
+                                                            "s".to_string()
+                                                        },
+                                                    ),
+                                                ],
+                                                cx,
+                                            ),
+                                        )),
+                                ),
                         )
                         .child(
                             div()
                                 .flex()
                                 .gap(px(6.0))
-                                .child(pill_btn("sq-delegate", "Delegate Next", true, t).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.delegate_squad_next(
-                                            name_dlg.clone(),
-                                            leader.clone(),
-                                            cx,
-                                        )
-                                    }),
-                                ))
+                                .child(
+                                    pill_btn("sq-delegate", tr("squad.delegateNext", cx), true, t)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.delegate_squad_next(
+                                                name_dlg.clone(),
+                                                leader.clone(),
+                                                cx,
+                                            )
+                                        })),
+                                )
                                 .child(icon_btn("sq-del", IconName::Delete, false, t).on_click(
                                     cx.listener(move |this, _, _, cx| {
                                         this.delete_squad(name_del.clone(), cx)

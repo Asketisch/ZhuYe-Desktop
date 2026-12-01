@@ -23,7 +23,7 @@
 ### `gen-icons.sh` —— 图标双源图契约（源图在 submodule）
 
 - `zhuye-agent/res/logo.png`（submodule 资源，只读）是**应用图标**源图（与调用目录无关）；产物 = `assets/icons/` 全套 PNG / `.icns` / `.ico` + `brand-mark.png`。submodule 未初始化时脚本以「源图不存在」显式失败并提示 `git submodule update --init`。
-- `zhuye-agent/res/clear-logo.png`（submodule 资源，只读）是**托盘图标**独立源图（透明底彩色徽章）；`assets/icons/icon32.png` 从它推导并保留原色与原 alpha 通道直出，由 `crates/zhuye-gpui/src/os/tray.rs` 编译期 `include_bytes!` 嵌入。
+- `zhuye-agent/res/clear-logo.png`（submodule 资源，只读）是**托盘图标**独立源图（透明底彩色徽章）；`assets/icons/icon32.png` 从它以 `alpha > 16` 紧贴裁去外围透明/杂边并满幅等比缩放到 32×32（保留原色与原 alpha 通道直出）；macOS 原生前端 `crates/zhuye-gpui/src/os/tray.rs` 直接编译期 `include_bytes!` 嵌入 `clear-logo.png` 做高分紧贴裁剪并设 21pt 展示高度。
 - `--check` 只校验不写入：齐全、尺寸、托盘透明底、源文件时间戳与产物一致。
 - 生成链路：纯 `python3 + Pillow`（macOS `.icns` 配合 `iconutil`），零 Node/CLI 依赖。
 - 环境变量钩子：`ZHUYE_ICON_SOURCE` / `ZHUYE_TRAY_SOURCE` / `ZHUYE_ICONS_DIR` / `ZHUYE_BRAND_MARK`，门禁自测 `tests/static/gen-icons.test.sh` 靠它们在临时目录独立运行。

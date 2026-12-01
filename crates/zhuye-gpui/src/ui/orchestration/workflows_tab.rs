@@ -11,7 +11,8 @@ use zhuye_desktop_host::services::orchestration::{
 };
 
 use crate::app::HostRuntime;
-use crate::ui::primitives::theme;
+use crate::i18n::I18nState;
+use crate::ui::primitives::{theme, tr};
 
 /// Workflows / Schedule / Autopilot 状态实体。
 pub struct WorkflowsTabState {
@@ -54,26 +55,48 @@ impl WorkflowsTabState {
                     .default_value("0 * * * *")
                     .placeholder("0 * * * *")
             }),
-            cron_prompt_in: cx
-                .new(|cx| InputState::new(window, cx).placeholder("触发时注入的 Prompt")),
-            cron_name_in: cx.new(|cx| InputState::new(window, cx).placeholder("名称（可选）")),
+            cron_prompt_in: cx.new(|cx| {
+                InputState::new(window, cx).placeholder(tr("workflows.phCronPrompt", cx))
+            }),
+            cron_name_in: cx
+                .new(|cx| InputState::new(window, cx).placeholder(tr("workflows.phCronName", cx))),
             ap_expr_in: cx.new(|cx| InputState::new(window, cx).placeholder("0 */2 * * *")),
             ap_tpl_in: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .rows(4)
                     .auto_grow(3, 8)
-                    .placeholder("Autopilot 定时模板 Prompt...")
+                    .placeholder(tr("workflows.phAutopilotTpl", cx))
             }),
             pipe_name_in: cx.new(|cx| InputState::new(window, cx).placeholder("pipeline-name")),
-            pipe_topic_in: cx.new(|cx| InputState::new(window, cx).placeholder("运行主题 topic")),
+            pipe_topic_in: cx
+                .new(|cx| InputState::new(window, cx).placeholder(tr("workflows.phPipeTopic", cx))),
             pipe_toml_in: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .rows(6)
                     .auto_grow(4, 12)
-                    .placeholder("Pipeline TOML 定义...")
+                    .placeholder(tr("workflows.phPipeToml", cx))
             }),
             error: None,
         };
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph_cp = tr("workflows.phCronPrompt", cx);
+            let ph_cn = tr("workflows.phCronName", cx);
+            let ph_ap = tr("workflows.phAutopilotTpl", cx);
+            let ph_pt = tr("workflows.phPipeTopic", cx);
+            let ph_pm = tr("workflows.phPipeToml", cx);
+            this.cron_prompt_in
+                .update(cx, |st, cx| st.set_placeholder(ph_cp, window, cx));
+            this.cron_name_in
+                .update(cx, |st, cx| st.set_placeholder(ph_cn, window, cx));
+            this.ap_tpl_in
+                .update(cx, |st, cx| st.set_placeholder(ph_ap, window, cx));
+            this.pipe_topic_in
+                .update(cx, |st, cx| st.set_placeholder(ph_pt, window, cx));
+            this.pipe_toml_in
+                .update(cx, |st, cx| st.set_placeholder(ph_pm, window, cx));
+            cx.notify();
+        })
+        .detach();
         this.refresh_sync(window, cx);
         this
     }

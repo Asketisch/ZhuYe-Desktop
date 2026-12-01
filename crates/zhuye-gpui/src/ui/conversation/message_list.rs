@@ -18,7 +18,7 @@ use crate::ui::conversation::message_rows::{
     render_turn_changes_card, render_user_attachments,
 };
 use crate::ui::conversation::queue_strip::render_queued_strip;
-use crate::ui::primitives::{badge_pill, mini_action_chip, theme, tr};
+use crate::ui::primitives::{badge_pill, mini_action_chip, theme, tr, tr_vars};
 use crate::widgets::code_diff::DiffViewerView;
 use crate::widgets::markdown::{ImageLightbox, MessageMarkdownView};
 
@@ -133,6 +133,7 @@ impl MessageListView {
                         &attachments,
                         &self.lightbox,
                         t,
+                        cx,
                     ));
                 }
                 GroupedTurnBlock::UserText { text } => {
@@ -228,6 +229,7 @@ impl MessageListView {
                         &steps,
                         expanded,
                         t,
+                        cx,
                         move |_, cx| {
                             let _ =
                                 weak.update(cx, |this, cx| this.toggle_key(key_toggle.clone(), cx));
@@ -303,8 +305,14 @@ impl MessageListView {
                             .justify_center()
                             .py(px(4.0))
                             .child(badge_pill(
-                                format!(
-                                    "Compacted {removed_messages} msgs · {before_tokens} → {after_tokens}"
+                                tr_vars(
+                                    "chat.compactedSummary",
+                                    &[
+                                        ("removed", removed_messages.to_string()),
+                                        ("before", before_tokens.to_string()),
+                                        ("after", after_tokens.to_string()),
+                                    ],
+                                    cx,
                                 ),
                                 t.fill,
                                 t.fg_3,
@@ -323,7 +331,11 @@ impl MessageListView {
                             .border_color(t.accent_line)
                             .text_size(px(t.fs_xs))
                             .text_color(t.fg_2)
-                            .child(format!("Plan Draft ({} chars)", markdown.chars().count()))
+                            .child(tr_vars(
+                                "chat.planDraftChars",
+                                &[("count", markdown.chars().count().to_string())],
+                                cx,
+                            ))
                             .into_any_element(),
                     );
                 }
@@ -389,7 +401,7 @@ impl MessageListView {
                         .when_some(rew_cb, |row, cb| {
                             row.child(mini_action_chip(
                                 format!("rew-{tid_rew}"),
-                                "Rewind".to_string(),
+                                tr("chat.message.rewind", cx),
                                 t,
                                 move |w, cx| cb(tid_rew.clone(), w, cx),
                             ))
@@ -397,7 +409,7 @@ impl MessageListView {
                         .when_some(regen_cb, |row, cb| {
                             row.child(mini_action_chip(
                                 format!("regen-{tid_regen}"),
-                                "Regenerate".to_string(),
+                                tr("chat.message.regenerate", cx),
                                 t,
                                 move |w, cx| cb(tid_regen.clone(), w, cx),
                             ))
@@ -406,7 +418,7 @@ impl MessageListView {
                             row.when_some(cont_cb, |r, cb| {
                                 r.child(mini_action_chip(
                                     "turn-continue".to_string(),
-                                    "Continue".to_string(),
+                                    tr("chat.message.continue", cx),
                                     t,
                                     move |w, cx| cb(w, cx),
                                 ))

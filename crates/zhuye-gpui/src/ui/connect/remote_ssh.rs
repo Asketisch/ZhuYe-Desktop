@@ -12,7 +12,7 @@ use zhuye_desktop_host::services::connect::{RemoteHost, RemoteSessionInfo};
 use super::remote_page::RemotePageView;
 use crate::app::HostRuntime;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
-use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn};
+use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, tr, tr_vars};
 
 impl RemotePageView {
     fn add_ssh_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -51,7 +51,7 @@ impl RemotePageView {
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.probe_msg = Some(match res {
-                    Ok(Ok(v)) => format!("探测成功: {v}"),
+                    Ok(Ok(v)) => tr_vars("remote.ssh.probeOk", &[("val", v)], cx),
                     Ok(Err(e)) => e.msg,
                     Err(e) => e.to_string(),
                 });
@@ -74,7 +74,7 @@ impl RemotePageView {
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.probe_msg = Some(match res {
-                    Ok(Ok(v)) => format!("Bootstrap 完成: {v}"),
+                    Ok(Ok(v)) => tr_vars("remote.ssh.bootOk", &[("val", v)], cx),
                     Ok(Err(e)) => e.msg,
                     Err(e) => e.to_string(),
                 });
@@ -98,7 +98,8 @@ impl RemotePageView {
                 .await;
             let _ = weak.update(cx, |this, cx| match res {
                 Ok(Ok(sid)) => {
-                    ToastDispatch::info(cx, format!("已连接远程会话 {sid}"));
+                    let msg = tr_vars("remote.ssh.connectedSid", &[("sid", sid)], cx);
+                    ToastDispatch::info(cx, msg);
                     this.refresh(cx);
                 }
                 Ok(Err(e)) => ToastDispatch::error(cx, e.msg),
@@ -152,7 +153,7 @@ impl RemotePageView {
                     .text_size(px(t.fs_sm))
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .text_color(t.fg)
-                    .child("SSH 远程开发主机与会话"),
+                    .child(tr("remote.ssh.title", cx)),
             )
             .child(
                 div()
@@ -163,9 +164,11 @@ impl RemotePageView {
                     .child(div().flex_1().child(Input::new(&self.ssh_host_in)))
                     .child(div().w(px(70.0)).child(Input::new(&self.ssh_port_in)))
                     .child(div().w(px(110.0)).child(Input::new(&self.ssh_user_in)))
-                    .child(pill_btn("ssh-add", "添加主机", true, t).on_click(
-                        cx.listener(|this, _, window, cx| this.add_ssh_host(window, cx)),
-                    )),
+                    .child(
+                        pill_btn("ssh-add", tr("remote.ssh.addHost", cx), true, t).on_click(
+                            cx.listener(|this, _, window, cx| this.add_ssh_host(window, cx)),
+                        ),
+                    ),
             )
             .child(
                 div()
@@ -177,7 +180,7 @@ impl RemotePageView {
                             .w(px(80.0))
                             .text_size(px(t.fs_xs))
                             .text_color(t.fg_3)
-                            .child("远端 CWD"),
+                            .child(tr("remote.ssh.cwdLabel", cx)),
                     )
                     .child(div().flex_1().child(Input::new(&self.ssh_cwd_in))),
             )
@@ -316,12 +319,17 @@ impl RemotePageView {
                     .flex()
                     .gap(px(4.0))
                     .when(s.is_foreground, |r| {
-                        r.child(badge_pill("foreground", t.accent_soft, t.accent, t))
+                        r.child(badge_pill(
+                            tr("remote.ssh.foreground", cx),
+                            t.accent_soft,
+                            t.accent,
+                            t,
+                        ))
                     })
                     .child(
                         pill_btn(
                             gpui_kit::SharedString::from(format!("rs-bind-{}", s.sid)),
-                            "设为主控",
+                            tr("remote.ssh.setForeground", cx),
                             !s.is_foreground,
                             t,
                         )
@@ -332,7 +340,7 @@ impl RemotePageView {
                     .child(
                         pill_btn(
                             gpui_kit::SharedString::from(format!("rs-disc-{}", s.sid)),
-                            "断开",
+                            tr("remote.ssh.disconnect", cx),
                             false,
                             t,
                         )

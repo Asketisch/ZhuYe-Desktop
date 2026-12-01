@@ -13,10 +13,11 @@ use zhuye_desktop_host::services::permissions::{
 };
 
 use crate::app::HostRuntime;
+use crate::i18n::I18nState;
 use crate::stores::AgentStoreHandle;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM};
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{badge_pill, pill_btn, theme, tr};
+use crate::ui::primitives::{badge_pill, pill_btn, theme, tr, tr_vars};
 
 /// Permissions + Security + GuardStats 实体（兼容独立路由与内嵌设置视图）。
 pub struct PermissionsPageView {
@@ -33,10 +34,20 @@ pub struct PermissionsPageView {
 
 impl PermissionsPageView {
     pub fn new(embedded: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let in_tool = cx.new(|cx| InputState::new(window, cx).placeholder("Tool name (e.g. Bash)"));
-        let in_pattern = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Optional bash command glob (e.g. git status*)")
-        });
+        let ph_tool = tr("permissions.phTool", cx);
+        let ph_pattern = tr("permissions.phPattern", cx);
+        let in_tool = cx.new(|cx| InputState::new(window, cx).placeholder(ph_tool));
+        let in_pattern = cx.new(|cx| InputState::new(window, cx).placeholder(ph_pattern));
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph_tool = tr("permissions.phTool", cx);
+            let ph_pattern = tr("permissions.phPattern", cx);
+            this.in_tool
+                .update(cx, |st, cx| st.set_placeholder(ph_tool, window, cx));
+            this.in_pattern
+                .update(cx, |st, cx| st.set_placeholder(ph_pattern, window, cx));
+            cx.notify();
+        })
+        .detach();
         Self {
             embedded,
             rules: Vec::new(),
@@ -231,7 +242,7 @@ impl Render for PermissionsPageView {
                                     .text_size(px(t.fs_sm))
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .text_color(t.fg)
-                                    .child("Add User Permission Rule"),
+                                    .child(tr("permissions.addRuleTitle", cx)),
                             )
                             .child(
                                 div()
@@ -261,7 +272,13 @@ impl Render for PermissionsPageView {
                                     .gap(px(6.0))
                                     .child(div().flex_1().child(Input::new(&self.in_pattern)))
                                     .child(
-                                        pill_btn("perm-add-btn", "Add Rule", true, &t).on_click(
+                                        pill_btn(
+                                            "perm-add-btn",
+                                            tr("permissions.addRuleBtn", cx),
+                                            true,
+                                            &t,
+                                        )
+                                        .on_click(
                                             cx.listener(|this, _, window, cx| {
                                                 this.add_rule(window, cx);
                                             }),
@@ -325,22 +342,30 @@ impl Render for PermissionsPageView {
                                 .gap(px(8.0))
                                 .child(badge_pill(
                                     if gs.enabled {
-                                        "Prompt Guard On"
+                                        tr("permissions.guardOn", cx)
                                     } else {
-                                        "Prompt Guard Off"
+                                        tr("permissions.guardOff", cx)
                                     },
                                     if gs.enabled { t.ok_bg } else { t.surface_2 },
                                     if gs.enabled { t.ok } else { t.fg_3 },
                                     &t,
                                 ))
                                 .child(badge_pill(
-                                    format!("def blocked: {}", gs.definitions_blocked),
+                                    tr_vars(
+                                        "permissions.defBlocked",
+                                        &[("count", gs.definitions_blocked.to_string())],
+                                        cx,
+                                    ),
                                     t.surface_2,
                                     t.fg_2,
                                     &t,
                                 ))
                                 .child(badge_pill(
-                                    format!("out blocked: {}", gs.outputs_blocked),
+                                    tr_vars(
+                                        "permissions.outBlocked",
+                                        &[("count", gs.outputs_blocked.to_string())],
+                                        cx,
+                                    ),
                                     t.surface_2,
                                     t.fg_2,
                                     &t,
@@ -367,15 +392,15 @@ impl Render for PermissionsPageView {
                                             .text_size(px(t.fs_sm))
                                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                             .text_color(t.fg)
-                                            .child("Cargo Audit Security Scan"),
+                                            .child(tr("permissions.auditTitle", cx)),
                                     )
                                     .child(
                                         pill_btn(
                                             "perm-audit-run",
                                             if self.scanning {
-                                                "Scanning…"
+                                                tr("permissions.scanning", cx)
                                             } else {
-                                                "Run Scan"
+                                                tr("permissions.runScan", cx)
                                             },
                                             true,
                                             &t,

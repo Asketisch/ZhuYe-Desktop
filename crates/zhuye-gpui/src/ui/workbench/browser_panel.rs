@@ -10,7 +10,7 @@ use zhuye_desktop_host::services::preview::{self, PortProbe};
 
 use crate::app::HostRuntime;
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS};
-use crate::ui::primitives::{icon_btn, pill_btn, theme};
+use crate::ui::primitives::{icon_btn, pill_btn, theme, tr};
 use crate::widgets::browser::{BrowserCanvasView, BrowserDevicePreset};
 
 /// 浏览器工具条 + 本地服务端口扫描 + `BrowserCanvasView` 包装实体。
@@ -138,7 +138,11 @@ impl Render for BrowserPanelView {
                     .child(
                         pill_btn(
                             "br-start-stop",
-                            if running { "Stop" } else { "Start" },
+                            if running {
+                                tr("browser.stop", cx)
+                            } else {
+                                tr("browser.start", cx)
+                            },
                             running,
                             &t,
                         )
@@ -155,7 +159,7 @@ impl Render for BrowserPanelView {
                     .child(
                         pill_btn(
                             "br-dev-desktop",
-                            "Desk",
+                            tr("browser.desk", cx),
                             device == BrowserDevicePreset::Desktop,
                             &t,
                         )
@@ -167,7 +171,7 @@ impl Render for BrowserPanelView {
                     .child(
                         pill_btn(
                             "br-dev-tab",
-                            "Tab",
+                            tr("browser.tab", cx),
                             device == BrowserDevicePreset::Tablet,
                             &t,
                         )
@@ -179,7 +183,7 @@ impl Render for BrowserPanelView {
                     .child(
                         pill_btn(
                             "br-dev-mob",
-                            "Mob",
+                            tr("browser.mob", cx),
                             device == BrowserDevicePreset::Phone,
                             &t,
                         )
@@ -192,9 +196,9 @@ impl Render for BrowserPanelView {
                         pill_btn(
                             "br-scan-ports",
                             if self.scanning_ports {
-                                "Ports…"
+                                tr("browser.portsBusy", cx)
                             } else {
-                                "Ports"
+                                tr("browser.ports", cx)
                             },
                             false,
                             &t,
@@ -218,7 +222,7 @@ impl Render for BrowserPanelView {
                             div()
                                 .text_size(px(t.fs_xs))
                                 .text_color(t.fg_4)
-                                .child("Live:"),
+                                .child(tr("browser.live", cx)),
                         )
                         .children(open_ports.into_iter().map(|p| {
                             let url = p.url.clone();

@@ -10,6 +10,7 @@ use zhuye_config::{ZhuyeConfig, load_from_str};
 use zhuye_desktop_host::services;
 
 use crate::app::HostRuntime;
+use crate::i18n::I18nState;
 use crate::stores::types::ToastKind;
 use crate::stores::{AgentStoreHandle, ShellUiHandle};
 use crate::theme::tokens::RADIUS_MD;
@@ -34,7 +35,7 @@ pub struct SettingsView {
     pub(crate) active_section: String,
     search_input: Entity<InputState>,
     state: SettingsSectionState,
-    groups: Entity<GroupsSectionView>,
+    pub(crate) groups: Entity<GroupsSectionView>,
     memory: Entity<MemoryPageView>,
     mcp: Entity<McpPageView>,
     plugins: Entity<MarketplacePageView>,
@@ -50,8 +51,16 @@ pub struct SettingsView {
 impl SettingsView {
     /// 构造系统设置页面并预创建核心子面板实体。
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter settings…"));
+        let search_ph = tr("settingsPage.searchPlaceholder", cx);
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(search_ph));
         cx.observe(&search_input, |_, _, cx| cx.notify()).detach();
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph = tr("settingsPage.searchPlaceholder", cx);
+            this.search_input
+                .update(cx, |st, cx| st.set_placeholder(ph, window, cx));
+            cx.notify();
+        })
+        .detach();
         let instructions = cx.new(|cx| TextareaState::new(window, cx));
         let raw_toml_editor =
             cx.new(|cx| CodeViewerView::new("config.toml", "", false, window, cx));
@@ -323,37 +332,67 @@ impl Render for SettingsView {
             .flex()
             .bg(t.bg)
             .child(nav)
-            .child(
-                div().flex_1().h_full().overflow_hidden().p(px(18.0)).child(
-                    div()
-                        .size_full()
-                        .rounded(px(RADIUS_MD))
-                        .bg(t.bg_2)
-                        .border_1()
-                        .border_color(t.line)
-                        .flex()
-                        .flex_col()
-                        .overflow_hidden()
-                        .when_some(self.error.clone(), |el, e| {
-                            el.child(
-                                div()
-                                    .px(px(14.0))
-                                    .py(px(8.0))
-                                    .bg(t.danger_bg)
-                                    .text_size(px(t.fs_xs))
-                                    .text_color(t.danger)
-                                    .child(e),
-                            )
-                        })
-                        .child(
+            .child(if self.active_section == "groups" {
+                div()
+                    .flex_1()
+                    .h_full()
+                    .overflow_hidden()
+                    .px(px(26.0))
+                    .py(px(22.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .when_some(self.error.clone(), |el, e| {
+                        el.child(
                             div()
-                                .id("set-body-scroll")
-                                .flex_1()
-                                .overflow_y_scrollbar()
-                                .p(px(20.0))
-                                .child(self.render_section_body(window, cx)),
-                        ),
-                ),
-            )
+                                .px(px(14.0))
+                                .py(px(8.0))
+                                .rounded(px(RADIUS_MD))
+                                .bg(t.danger_bg)
+                                .text_size(px(t.fs_xs))
+                                .text_color(t.danger)
+                                .child(e),
+                        )
+                    })
+                    .child(div().flex_1().min_h(px(0.0)).child(self.groups.clone()))
+                    .into_any_element()
+            } else {
+                div()
+                    .flex_1()
+                    .h_full()
+                    .overflow_hidden()
+                    .p(px(18.0))
+                    .child(
+                        div()
+                            .size_full()
+                            .rounded(px(RADIUS_MD))
+                            .bg(t.bg_2)
+                            .border_1()
+                            .border_color(t.line)
+                            .flex()
+                            .flex_col()
+                            .overflow_hidden()
+                            .when_some(self.error.clone(), |el, e| {
+                                el.child(
+                                    div()
+                                        .px(px(14.0))
+                                        .py(px(8.0))
+                                        .bg(t.danger_bg)
+                                        .text_size(px(t.fs_xs))
+                                        .text_color(t.danger)
+                                        .child(e),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id("set-body-scroll")
+                                    .flex_1()
+                                    .overflow_y_scrollbar()
+                                    .p(px(20.0))
+                                    .child(self.render_section_body(window, cx)),
+                            ),
+                    )
+                    .into_any_element()
+            })
     }
 }

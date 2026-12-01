@@ -15,7 +15,7 @@ use crate::theme::tokens::{CompactDensity, RADIUS_MD, RADIUS_SM, ZhuyeTheme};
 use crate::theme::{ThemePreference, ThemeState};
 use crate::ui::knowledge::PermissionsPageView;
 use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{pill_btn, tr};
+use crate::ui::primitives::{pill_btn, tr, tr_vars};
 use crate::widgets::code_diff::CodeViewerView;
 
 // 保持 `settings::sections` 对外导出的分区函数集合不变。
@@ -110,21 +110,23 @@ where
                         .gap(px(6.0))
                         .child(
                             pill_btn("set-loc-zh", "中文", locale == Locale::ZhCn, t).on_click(
-                                |_, _, cx| {
-                                    I18nState::set_locale(Locale::ZhCn, cx);
+                                |_, window, cx| {
                                     if let Some(p) = cx.try_global::<PreferencesStore>() {
                                         p.update(|d| d.locale = Some(Locale::ZhCn));
                                     }
+                                    I18nState::set_locale(Locale::ZhCn, cx);
+                                    window.refresh();
                                 },
                             ),
                         )
                         .child(
                             pill_btn("set-loc-en", "English", locale == Locale::En, t).on_click(
-                                |_, _, cx| {
-                                    I18nState::set_locale(Locale::En, cx);
+                                |_, window, cx| {
                                     if let Some(p) = cx.try_global::<PreferencesStore>() {
                                         p.update(|d| d.locale = Some(Locale::En));
                                     }
+                                    I18nState::set_locale(Locale::En, cx);
+                                    window.refresh();
                                 },
                             ),
                         ),
@@ -138,30 +140,36 @@ where
         )
         .when(!issues.is_empty(), |el| {
             el.child(
-                settings_card("Config Health", t).children(issues.into_iter().map(|iss| {
-                    div()
-                        .p(px(8.0))
-                        .rounded(px(RADIUS_SM))
-                        .bg(if iss.level == "critical" {
-                            t.danger_bg
-                        } else {
-                            t.warn_bg
-                        })
-                        .text_size(px(t.fs_xs))
-                        .text_color(if iss.level == "critical" {
-                            t.danger
-                        } else {
-                            t.warn
-                        })
-                        .child(format!("[{}] {}", iss.level, tr(&iss.key, cx)))
-                })),
+                settings_card(tr("settings.general.configHealth", cx), t).children(
+                    issues.into_iter().map(|iss| {
+                        div()
+                            .p(px(8.0))
+                            .rounded(px(RADIUS_SM))
+                            .bg(if iss.level == "critical" {
+                                t.danger_bg
+                            } else {
+                                t.warn_bg
+                            })
+                            .text_size(px(t.fs_xs))
+                            .text_color(if iss.level == "critical" {
+                                t.danger
+                            } else {
+                                t.warn
+                            })
+                            .child(format!("[{}] {}", iss.level, tr(&iss.key, cx)))
+                    }),
+                ),
             )
         })
         .child(
-            settings_card("Updates", t)
+            settings_card(tr("settings.updates.title", cx), t)
                 .child(settings_row(
-                    format!("Version {}", env!("CARGO_PKG_VERSION")),
-                    pill_btn("set-upd-chk", "Check for Updates", false, t)
+                    tr_vars(
+                        "updater.version",
+                        &[("version", env!("CARGO_PKG_VERSION"))],
+                        cx,
+                    ),
+                    pill_btn("set-upd-chk", tr("settings.updates.check", cx), false, t)
                         .on_click(move |_, w, cx| on_check_update(w, cx)),
                     t,
                 ))
@@ -171,14 +179,15 @@ where
                             .text_size(px(t.fs_xs))
                             .text_color(if u.update_available { t.ok } else { t.fg_3 })
                             .child(if let Some(e) = &u.error {
-                                format!("Update check error: {e}")
+                                tr_vars("updater.error", &[("err", e)], cx)
                             } else if u.update_available {
-                                format!(
-                                    "New release available: v{}",
-                                    u.latest_version.as_deref().unwrap_or("")
+                                tr_vars(
+                                    "updater.newRelease",
+                                    &[("version", u.latest_version.as_deref().unwrap_or(""))],
+                                    cx,
                                 )
                             } else {
-                                "Up to date".into()
+                                tr("settings.updates.upToDate", cx)
                             }),
                     )
                 }),
@@ -210,47 +219,64 @@ pub fn render_appearance_section(t: &ZhuyeTheme, cx: &App) -> AnyElement {
                         .items_center()
                         .gap(px(4.0))
                         .child(
-                            pill_btn("app-th-sys", "System", ts.0 == ThemePreference::System, t)
-                                .on_click(|_, w, cx| {
-                                    apply_theme_pref(ThemePreference::System, w, cx)
-                                }),
+                            pill_btn(
+                                "app-th-sys",
+                                tr("settings.display.system", cx),
+                                ts.0 == ThemePreference::System,
+                                t,
+                            )
+                            .on_click(|_, w, cx| apply_theme_pref(ThemePreference::System, w, cx)),
                         )
                         .child(
-                            pill_btn("app-th-dark", "Dark", ts.0 == ThemePreference::Dark, t)
-                                .on_click(|_, w, cx| {
-                                    apply_theme_pref(ThemePreference::Dark, w, cx)
-                                }),
+                            pill_btn(
+                                "app-th-dark",
+                                tr("settings.display.dark", cx),
+                                ts.0 == ThemePreference::Dark,
+                                t,
+                            )
+                            .on_click(|_, w, cx| apply_theme_pref(ThemePreference::Dark, w, cx)),
                         )
                         .child(
-                            pill_btn("app-th-light", "Light", ts.0 == ThemePreference::Light, t)
-                                .on_click(|_, w, cx| {
-                                    apply_theme_pref(ThemePreference::Light, w, cx)
-                                }),
+                            pill_btn(
+                                "app-th-light",
+                                tr("settings.display.light", cx),
+                                ts.0 == ThemePreference::Light,
+                                t,
+                            )
+                            .on_click(|_, w, cx| apply_theme_pref(ThemePreference::Light, w, cx)),
                         ),
                     t,
                 ))
                 .child(settings_row(
-                    "Semantic Colors",
-                    pill_btn("app-sem", if ts.1 { "On" } else { "Monochrome" }, ts.1, t).on_click(
-                        |_, w, cx| {
-                            let sem = ShellActions::toggle_semantic(cx);
-                            let pref = cx
-                                .try_global::<ThemeState>()
-                                .map(|s| s.preference)
-                                .unwrap_or(ThemePreference::System);
-                            ThemeState::set_appearance(pref, sem, Some(w), cx);
+                    tr("settings.display.semanticColors", cx),
+                    pill_btn(
+                        "app-sem",
+                        if ts.1 {
+                            tr("common.on", cx)
+                        } else {
+                            tr("settings.display.monochrome", cx)
                         },
-                    ),
+                        ts.1,
+                        t,
+                    )
+                    .on_click(|_, w, cx| {
+                        let sem = ShellActions::toggle_semantic(cx);
+                        let pref = cx
+                            .try_global::<ThemeState>()
+                            .map(|s| s.preference)
+                            .unwrap_or(ThemePreference::System);
+                        ThemeState::set_appearance(pref, sem, Some(w), cx);
+                    }),
                     t,
                 ))
                 .child(settings_row(
-                    "Compact Density",
+                    tr("settings.display.compactDensity", cx),
                     pill_btn(
                         "app-compact",
                         if prefs.compact_density == CompactDensity::Compact {
-                            "Compact"
+                            tr("settings.display.compact", cx)
                         } else {
-                            "Comfortable"
+                            tr("settings.display.comfortable", cx)
                         },
                         prefs.compact_density == CompactDensity::Compact,
                         t,
@@ -271,13 +297,13 @@ pub fn render_appearance_section(t: &ZhuyeTheme, cx: &App) -> AnyElement {
                     t,
                 ))
                 .child(settings_row(
-                    "Split Diff View",
+                    tr("settings.display.chatDiffSplit", cx),
                     pill_btn(
                         "app-diff-split",
                         if prefs.chat_diff_split {
-                            "Split"
+                            tr("settings.display.split", cx)
                         } else {
-                            "Unified"
+                            tr("settings.display.unified", cx)
                         },
                         prefs.chat_diff_split,
                         t,

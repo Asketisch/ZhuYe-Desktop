@@ -10,7 +10,7 @@ use gpui_kit::{
 use crate::stores::types::{ToolCallStatus, UserAttachmentMeta};
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::conversation::activity::ActivityStep;
-use crate::ui::primitives::{badge_pill, tr};
+use crate::ui::primitives::{badge_pill, tr, tr_vars};
 use crate::widgets::markdown::{ImageLightbox, LightboxImage};
 
 // 保持 `conversation::message_rows` 原有重导出契约不变。
@@ -24,8 +24,10 @@ pub(crate) fn render_user_attachments(
     attachments: &[UserAttachmentMeta],
     lightbox: &Entity<ImageLightbox>,
     t: &ZhuyeTheme,
+    cx: &App,
 ) -> AnyElement {
     let lb = lightbox.clone();
+    let img_alt = tr("chat.message.imageAlt", cx);
     div()
         .flex()
         .flex_wrap()
@@ -53,6 +55,7 @@ pub(crate) fn render_user_attachments(
                 UserAttachmentMeta::Image { src, .. } => {
                     let src_click = src.clone();
                     let lb_click = lb.clone();
+                    let alt_click = img_alt.clone();
                     div()
                         .id(gpui_kit::SharedString::from(format!(
                             "att-img-{turn_id}-{idx}"
@@ -76,7 +79,7 @@ pub(crate) fn render_user_attachments(
                                 lb_click.update(cx, |v, cx| {
                                     v.open(
                                         LightboxImage {
-                                            alt: "Image".into(),
+                                            alt: alt_click.clone().into(),
                                             image: img,
                                             width: w,
                                             height: h,
@@ -189,6 +192,7 @@ pub(crate) fn render_activity_group<F>(
     steps: &[ActivityStep],
     expanded: bool,
     t: &ZhuyeTheme,
+    cx: &App,
     on_toggle: F,
 ) -> AnyElement
 where
@@ -202,14 +206,15 @@ where
         .map(|s| s.tool_name.as_str())
         .collect::<Vec<_>>()
         .join(", ");
+    let base_summary = tr_vars(
+        "chat.activityGroup.toolsList",
+        &[("count", steps.len().to_string()), ("names", names_preview)],
+        cx,
+    );
     let summary = if steps.len() > 3 {
-        format!(
-            "{names_preview} +{} ({} steps)",
-            steps.len() - 3,
-            steps.len()
-        )
+        format!("{base_summary} (+{})", steps.len() - 3)
     } else {
-        format!("{names_preview} ({})", steps.len())
+        base_summary
     };
     let hover = t.fill;
 

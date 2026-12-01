@@ -318,28 +318,26 @@ if $TRAY_KEEP && [ -f "$ICONS_DIR/icon32.png" ]; then
   cp "$ICONS_DIR/icon32.png" "$OUT/icon32.png"
   echo "  · icon32.png 保留仓库现有版本（--tray-keep）"
 elif [ -n "$PYTHON" ] && [ -f "$TRAY_SOURCE" ]; then
-  # 托盘独立源图（clear-logo.png，透明底彩色）：裁内容 bbox、方形居中填充、
-  # 缩到 32×32（内容 28/32 留菜单栏呼吸位）；保留原色原 alpha 直出 ——
-  # tray.rs 不走 icon_as_template，菜单栏明暗外观都显示彩色徽记。
+  # 托盘独立源图（clear-logo.png，透明底彩色）：以 alpha>16 裁去外围几乎全透明杂边，
+  # 不留额外内边距直接满幅等比放到 32×32 画布居中；保留原色原 alpha 直出。
   "$PYTHON" - "$TRAY_SOURCE" "$OUT/icon32.png" <<'PY'
 import sys
 from PIL import Image
 
 src, dst = sys.argv[1], sys.argv[2]
 im = Image.open(src).convert("RGBA")
-bbox = im.getchannel("A").getbbox()
+bbox = im.getchannel("A").point(lambda a: 255 if a > 16 else 0).getbbox()
 if bbox:
     im = im.crop(bbox)
-side = max(im.size)
-square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
-square.paste(im, ((side - im.size[0]) // 2, (side - im.size[1]) // 2), im)
+scale = min(32 / im.size[0], 32 / im.size[1])
+nw, nh = max(1, round(im.size[0] * scale)), max(1, round(im.size[1] * scale))
+inner = im.resize((nw, nh), Image.LANCZOS)
 pad = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
-inner = square.resize((28, 28), Image.LANCZOS)
-pad.paste(inner, (2, 2), inner)
+pad.paste(inner, ((32 - nw) // 2, (32 - nh) // 2), inner)
 pad.save(dst, optimization=True)
 alpha = pad.getchannel("A")
 share = sum(alpha.histogram()[:1]) / (32 * 32)
-print(f"  · icon32.png 由托盘源图推导（trim + 方形居中，内容 28/32，彩色直出；透明占比 {share:.0%}）")
+print(f"  · icon32.png 由托盘源图紧贴裁切推导（alpha>16 trim，满幅 32px，彩色直出；透明占比 {share:.0%}）")
 PY
 elif [ -n "$PYTHON" ]; then
   # 回落：托盘源图缺失，用应用图标源推导。亮度阈值出 alpha、RGB 保留原图
@@ -409,18 +407,17 @@ from PIL import Image
 
 src, dst = sys.argv[1], sys.argv[2]
 im = Image.open(src).convert("RGBA")
-bbox = im.getchannel("A").getbbox()
+bbox = im.getchannel("A").point(lambda a: 255 if a > 16 else 0).getbbox()
 if bbox:
     im = im.crop(bbox)
-side = max(im.size)
-square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
-square.paste(im, ((side - im.size[0]) // 2, (side - im.size[1]) // 2), im)
+scale = min(64 / im.size[0], 64 / im.size[1])
+nw, nh = max(1, round(im.size[0] * scale)), max(1, round(im.size[1] * scale))
+inner = im.resize((nw, nh), Image.LANCZOS)
 mark = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-inner = square.resize((56, 56), Image.LANCZOS)
-mark.paste(inner, (4, 4), inner)
+mark.paste(inner, ((64 - nw) // 2, (64 - nh) // 2), inner)
 mark.save(dst, optimization=True)
 PY
-      echo "已写入 ${BRAND_MARK}（托盘源图推导）"
+      echo "已写入 ${BRAND_MARK}（托盘源图紧贴裁切推导）"
     elif command -v sips >/dev/null 2>&1 && [ -f "$TRAY_SOURCE" ]; then
       cp "$TRAY_SOURCE" "$BRAND_MARK"
       sips -Z 64 "$BRAND_MARK" >/dev/null 2>&1

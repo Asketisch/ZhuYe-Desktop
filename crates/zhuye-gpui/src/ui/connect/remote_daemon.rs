@@ -11,7 +11,7 @@ use zhuye_desktop_host::services::connect::RemoteConfig;
 use super::remote_page::RemotePageView;
 use crate::app::HostRuntime;
 use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
-use crate::ui::primitives::{ToastDispatch, badge_pill, pill_btn, tr};
+use crate::ui::primitives::{ToastDispatch, badge_pill, pill_btn, tr, tr_vars};
 
 impl RemotePageView {
     fn save_daemon_cfg(&mut self, cx: &mut Context<Self>) {
@@ -144,7 +144,7 @@ impl RemotePageView {
                             .text_size(px(t.fs_sm))
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(t.fg)
-                            .child("Tailscale 网络与状态服务器"),
+                            .child(tr("remote.daemonTitle", cx)),
                     )
                     .when_some(self.tailscale.clone(), |d, ts| {
                         d.child(
@@ -173,17 +173,21 @@ impl RemotePageView {
                             .gap(px(8.0))
                             .child(div().text_size(px(t.fs_xs)).text_color(t.fg_2).child(
                                 match self.status_port {
-                                    Some(p) => format!("HTTP /status 监听中: :{p}"),
-                                    None => "HTTP /status 未启动".into(),
+                                    Some(p) => tr_vars(
+                                        "remote.httpListening",
+                                        &[("port", p.to_string())],
+                                        cx,
+                                    ),
+                                    None => tr("remote.httpStopped", cx),
                                 },
                             ))
                             .child(
                                 pill_btn(
                                     "rem-stat-toggle",
                                     if self.status_port.is_some() {
-                                        "停止 /status"
+                                        tr("remote.stopStatus", cx)
                                     } else {
-                                        "启动 /status"
+                                        tr("remote.startStatus", cx)
                                     },
                                     self.status_port.is_some(),
                                     t,

@@ -12,7 +12,7 @@ use zhuye_desktop_host::services::orchestration::{Task, TaskId, TaskStatus, Team
 use super::tasks_tab::{TaskAction, TasksTabState};
 use crate::app::HostRuntime;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
-use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, tr};
+use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, tr, tr_vars};
 
 impl TasksTabState {
     fn quick_create_team(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -240,7 +240,7 @@ impl TasksTabState {
                         div()
                             .text_size(px(t.fs_xs))
                             .text_color(t.fg_2)
-                            .child(format!("任务 #{id} 产出")),
+                            .child(tr_vars("tasks.outputTitle", &[("id", id.to_string())], cx)),
                     )
                     .child(icon_btn("t-out-close", IconName::Close, false, t).on_click(
                         cx.listener(|this, _, _, cx| {
@@ -254,7 +254,7 @@ impl TasksTabState {
                     .text_size(px(t.fs_xs))
                     .text_color(t.fg_3)
                     .child(if txt.is_empty() {
-                        "(尚无输出)".into()
+                        tr("tasks.noOutputYet", cx)
                     } else {
                         txt
                     }),
@@ -268,9 +268,9 @@ impl TasksTabState {
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let cols = [
-            ("Pending", TaskStatus::Pending),
-            ("In Progress", TaskStatus::InProgress),
-            ("Completed", TaskStatus::Completed),
+            (tr("tasks.pending", cx), TaskStatus::Pending),
+            (tr("tasks.in_progress", cx), TaskStatus::InProgress),
+            (tr("tasks.completed", cx), TaskStatus::Completed),
         ];
         div()
             .flex()
@@ -284,16 +284,16 @@ impl TasksTabState {
                     .flex_wrap()
                     .child(div().w(px(210.0)).child(Input::new(&self.list_in)))
                     .child(
-                        pill_btn("tasks-load-list", "切换 List", false, t)
+                        pill_btn("tasks-load-list", tr("tasks.switchListBtn", cx), false, t)
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     )
                     .child(
                         pill_btn(
                             "tasks-mode-board",
                             if self.board_mode {
-                                "看板视图"
+                                tr("tasks.boardView", cx)
                             } else {
-                                "列表视图"
+                                tr("tasks.listView", cx)
                             },
                             self.board_mode,
                             t,
@@ -323,7 +323,7 @@ impl TasksTabState {
                             let nm = team.name.clone();
                             pill_btn(
                                 gpui_kit::SharedString::from(format!("team-chip-{}", team.name)),
-                                format!("Team: {}", team.name),
+                                tr_vars("tasks.teamChip", &[("name", team.name.clone())], cx),
                                 active,
                                 t,
                             )
@@ -348,9 +348,10 @@ impl TasksTabState {
                     .gap(px(6.0))
                     .child(div().w(px(210.0)).child(Input::new(&self.team_name_in)))
                     .child(
-                        pill_btn("team-quick-create", "新建 Team", false, t).on_click(
-                            cx.listener(|this, _, window, cx| this.quick_create_team(window, cx)),
-                        ),
+                        pill_btn("team-quick-create", tr("tasks.newTeamBtn", cx), false, t)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.quick_create_team(window, cx)
+                            })),
                     ),
             )
             .when_some(self.error.clone(), |d, err| {

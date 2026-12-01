@@ -8,8 +8,9 @@ use zhuye_desktop_host::services::orchestration::{
 };
 
 use crate::app::HostRuntime;
+use crate::i18n::I18nState;
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{ToastDispatch, theme};
+use crate::ui::primitives::{ToastDispatch, theme, tr};
 
 /// 任务看板与 Squad 控制器视图实体。
 pub struct TasksTabState {
@@ -48,6 +49,12 @@ impl TasksTabState {
             .active_session_id
             .clone()
             .unwrap_or_else(|| "default".to_string());
+        let ph_list = tr("tasks.phListId", cx);
+        let ph_subj = tr("tasks.phTitle", cx);
+        let ph_desc = tr("tasks.phDesc", cx);
+        let ph_owner = tr("tasks.phOwner", cx);
+        let ph_team = tr("tasks.phTeam", cx);
+        let ph_squad = tr("tasks.phSquad", cx);
         let mut this = Self {
             show_squad: false,
             board_mode: true,
@@ -60,17 +67,38 @@ impl TasksTabState {
             list_in: cx.new(|cx| {
                 InputState::new(window, cx)
                     .default_value(active_sid)
-                    .placeholder("list / session id")
+                    .placeholder(ph_list)
             }),
-            subject_in: cx.new(|cx| InputState::new(window, cx).placeholder("任务标题")),
-            desc_in: cx.new(|cx| InputState::new(window, cx).placeholder("任务描述（可选）")),
-            owner_in: cx.new(|cx| InputState::new(window, cx).placeholder("owner（可选）")),
-            team_name_in: cx
-                .new(|cx| InputState::new(window, cx).placeholder("新建 team 名 (kebab-case)")),
-            squad_name_in: cx.new(|cx| InputState::new(window, cx).placeholder("新建 squad 名")),
+            subject_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_subj)),
+            desc_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_desc)),
+            owner_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_owner)),
+            team_name_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_team)),
+            squad_name_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_squad)),
             show_create: false,
             error: None,
         };
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph_list = tr("tasks.phListId", cx);
+            let ph_subj = tr("tasks.phTitle", cx);
+            let ph_desc = tr("tasks.phDesc", cx);
+            let ph_owner = tr("tasks.phOwner", cx);
+            let ph_team = tr("tasks.phTeam", cx);
+            let ph_squad = tr("tasks.phSquad", cx);
+            this.list_in
+                .update(cx, |st, cx| st.set_placeholder(ph_list, window, cx));
+            this.subject_in
+                .update(cx, |st, cx| st.set_placeholder(ph_subj, window, cx));
+            this.desc_in
+                .update(cx, |st, cx| st.set_placeholder(ph_desc, window, cx));
+            this.owner_in
+                .update(cx, |st, cx| st.set_placeholder(ph_owner, window, cx));
+            this.team_name_in
+                .update(cx, |st, cx| st.set_placeholder(ph_team, window, cx));
+            this.squad_name_in
+                .update(cx, |st, cx| st.set_placeholder(ph_squad, window, cx));
+            cx.notify();
+        })
+        .detach();
         this.refresh(cx);
         this
     }

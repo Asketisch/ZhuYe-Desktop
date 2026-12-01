@@ -19,12 +19,15 @@ impl MemoryPageView {
         };
         self.busy = true;
         cx.notify();
+        let rt = host.tokio.clone();
         cx.spawn(async move |weak, cx| {
-            let mem_res = host
-                .tokio
+            let mem_res = rt
                 .spawn(async move { services::memory::list_memory(&host.agent, None).await })
                 .await;
-            let notes_res = tokio::task::spawn_blocking(services::notes::list_note_sessions).await;
+            let notes_res = cx
+                .background_executor()
+                .spawn(async move { services::notes::list_note_sessions() })
+                .await;
             let _ = weak.update(cx, |this, cx| {
                 this.busy = false;
                 this.loaded = true;
@@ -36,7 +39,7 @@ impl MemoryPageView {
                     Ok(Err(e)) => this.error = Some(e.msg),
                     Err(e) => this.error = Some(e.to_string()),
                 }
-                if let Ok(Ok(ns)) = notes_res {
+                if let Ok(ns) = notes_res {
                     this.note_sessions = ns;
                 }
                 cx.notify();

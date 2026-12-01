@@ -11,10 +11,11 @@ use zhuye_desktop_host::services;
 use zhuye_goal::GoalVerdict;
 
 use crate::app::HostRuntime;
+use crate::i18n::I18nState;
 use crate::stores::AgentStoreHandle;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM};
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, theme, tr};
+use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, theme, tr, tr_vars};
 
 /// Goals 控制与轮次校验记录页。
 pub struct GoalsPageView {
@@ -25,17 +26,29 @@ pub struct GoalsPageView {
 
 impl GoalsPageView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let ph_goal = tr("goals.phDesc", cx);
+        let ph_cmd = tr("goals.phCmd", cx);
+        let ph_budget = tr("goals.phBudget", cx);
+        let goal_in = cx.new(|cx| InputState::new(window, cx).placeholder(ph_goal));
+        let verify_in = cx.new(|cx| InputState::new(window, cx).placeholder(ph_cmd));
+        let budget_in = cx.new(|cx| InputState::new(window, cx).placeholder(ph_budget));
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph_goal = tr("goals.phDesc", cx);
+            let ph_cmd = tr("goals.phCmd", cx);
+            let ph_budget = tr("goals.phBudget", cx);
+            this.goal_in
+                .update(cx, |st, cx| st.set_placeholder(ph_goal, window, cx));
+            this.verify_in
+                .update(cx, |st, cx| st.set_placeholder(ph_cmd, window, cx));
+            this.budget_in
+                .update(cx, |st, cx| st.set_placeholder(ph_budget, window, cx));
+            cx.notify();
+        })
+        .detach();
         Self {
-            goal_in: cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder("输入目标描述，例如：修复全部回归测试并通过 lint")
-            }),
-            verify_in: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("可选校验命令（如 cargo test --offline）")
-            }),
-            budget_in: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("token 预算（可选，默认 500000）")
-            }),
+            goal_in,
+            verify_in,
+            budget_in,
         }
     }
 
@@ -45,7 +58,8 @@ impl GoalsPageView {
         };
         let goal = self.goal_in.read(cx).value().trim().to_string();
         if goal.is_empty() {
-            ToastDispatch::warn(cx, "目标描述不能为空");
+            let msg = tr("goals.descRequired", cx);
+            ToastDispatch::warn(cx, msg);
             return;
         }
         let verify = {
@@ -160,7 +174,14 @@ impl Render for GoalsPageView {
                                     .child(tr("nav.goals", cx)),
                             )
                             .child(badge_pill(
-                                if goal_active { "active" } else { "idle" },
+                                tr(
+                                    if goal_active {
+                                        "goals.statusActive"
+                                    } else {
+                                        "goals.statusIdle"
+                                    },
+                                    cx,
+                                ),
                                 if goal_active { t.accent_soft } else { t.fill },
                                 if goal_active { t.accent } else { t.fg_3 },
                                 &t,
@@ -168,7 +189,7 @@ impl Render for GoalsPageView {
                     )
                     .when(goal_active, |row| {
                         row.child(
-                            pill_btn("goals-exit", "退出目标模式", false, &t)
+                            pill_btn("goals-exit", tr("harness.corner.goal.exit", cx), false, &t)
                                 .on_click(cx.listener(|this, _, _, cx| this.exit_goal(cx))),
                         )
                     }),
@@ -198,7 +219,7 @@ impl Render for GoalsPageView {
                                     .text_size(px(t.fs_sm))
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .text_color(t.fg)
-                                    .child("开启 / 更新自治目标"),
+                                    .child(tr("goals.formTitle", cx)),
                             )
                             .child(Input::new(&self.goal_in))
                             .child(
@@ -208,7 +229,7 @@ impl Render for GoalsPageView {
                                     .child(div().flex_1().child(Input::new(&self.verify_in)))
                                     .child(div().w(px(180.0)).child(Input::new(&self.budget_in)))
                                     .child(
-                                        pill_btn("goals-start", "进入 Goal 模式", true, &t)
+                                        pill_btn("goals-start", tr("goals.startBtn", cx), true, &t)
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.start_goal(window, cx);
                                             })),
@@ -271,9 +292,11 @@ impl Render for GoalsPageView {
                                                 remaining.first().map(String::as_str).unwrap_or("")
                                             )
                                         }
-                                        GoalVerdict::Blocked { reason } => {
-                                            format!("BLOCKED: {reason}")
-                                        }
+                                        GoalVerdict::Blocked { reason } => tr_vars(
+                                            "goals.blockedToast",
+                                            &[("reason", reason.clone())],
+                                            cx,
+                                        ),
                                     };
                                     div()
                                         .p(px(8.0))

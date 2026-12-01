@@ -15,51 +15,51 @@ use crate::app::HostRuntime;
 use crate::stores::AgentStoreHandle;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM};
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{badge_pill, pill_btn, theme, tr};
+use crate::ui::primitives::{badge_pill, pill_btn, theme, tr, tr_vars};
 
 struct PromptPreset {
     id: &'static str,
-    name: &'static str,
-    description: &'static str,
-    body: &'static str,
+    name_key: &'static str,
+    desc_key: &'static str,
+    body_key: &'static str,
 }
 
 const PRESETS: &[PromptPreset] = &[
     PromptPreset {
         id: "review",
-        name: "Review code",
-        description: "审查当前工作区的代码（查找 bug / 安全隐患 / 风格问题）",
-        body: "请审查当前工作区的代码，关注：潜在的 bug、安全问题、风格一致性。先列出你审查的文件，再给出具体建议。",
+        name_key: "prompts.preset.review.name",
+        desc_key: "prompts.preset.review.desc",
+        body_key: "prompts.preset.review.body",
     },
     PromptPreset {
         id: "tests",
-        name: "Write tests",
-        description: "为最近修改的代码补充单元测试并验证通过",
-        body: "请先用 git diff 查看最近修改，然后为修改的函数补充单元测试。运行测试确认通过。",
+        name_key: "prompts.preset.tests.name",
+        desc_key: "prompts.preset.tests.desc",
+        body_key: "prompts.preset.tests.body",
     },
     PromptPreset {
         id: "explain",
-        name: "Explain architecture",
-        description: "解释当前项目目录与模块架构",
-        body: "请阅读项目根目录的关键文件（README、Cargo.toml/package.json、入口），用简洁的中文解释这个项目的架构和模块职责。",
+        name_key: "prompts.preset.explain.name",
+        desc_key: "prompts.preset.explain.desc",
+        body_key: "prompts.preset.explain.body",
     },
     PromptPreset {
         id: "refactor",
-        name: "Refactor",
-        description: "重构指定代码以提升可读性与可维护性",
-        body: "我想重构代码以提升可读性和可维护性。请先问我具体想重构哪个文件或模块，然后给出重构方案。",
+        name_key: "prompts.preset.refactor.name",
+        desc_key: "prompts.preset.refactor.desc",
+        body_key: "prompts.preset.refactor.body",
     },
     PromptPreset {
         id: "debug",
-        name: "Debug error",
-        description: "定位并修复特定错误或崩溃根因",
-        body: "我遇到了一个错误。请先问我错误信息和复现步骤，然后帮我定位根因并修复。",
+        name_key: "prompts.preset.debug.name",
+        desc_key: "prompts.preset.debug.desc",
+        body_key: "prompts.preset.debug.body",
     },
     PromptPreset {
         id: "plan",
-        name: "Plan a feature",
-        description: "进入规划模式拆解新功能实施计划",
-        body: "我想实现一个新功能。请先进入 plan 模式了解需求，再给出分步骤实现计划供我审批。",
+        name_key: "prompts.preset.plan.name",
+        desc_key: "prompts.preset.plan.desc",
+        body_key: "prompts.preset.plan.body",
     },
 ];
 
@@ -147,7 +147,7 @@ impl Render for PromptsPageView {
                     .child(
                         pill_btn(
                             "pr-eff-toggle",
-                            "Effective System Prompt",
+                            tr("prompts.effectiveBtn", cx),
                             self.show_effective,
                             &t,
                         )
@@ -193,9 +193,13 @@ impl Render for PromptsPageView {
                                                 div()
                                                     .text_size(px(t.fs_xs))
                                                     .text_color(t.fg_4)
-                                                    .child(format!(
-                                                        "{} sections",
-                                                        eff.sections.len()
+                                                    .child(tr_vars(
+                                                        "prompts.sectionsCount",
+                                                        &[(
+                                                            "count",
+                                                            eff.sections.len().to_string(),
+                                                        )],
+                                                        cx,
                                                     )),
                                             ),
                                     )
@@ -232,7 +236,10 @@ impl Render for PromptsPageView {
                     .children(PRESETS.iter().map(|p| {
                         let open = self.expanded.contains(p.id);
                         let pid = p.id.to_string();
-                        let body = p.body.to_string();
+                        let name = tr(p.name_key, cx);
+                        let desc = tr(p.desc_key, cx);
+                        let body = tr(p.body_key, cx);
+                        let body_send = body.clone();
                         div()
                             .p(px(12.0))
                             .rounded(px(RADIUS_MD))
@@ -257,13 +264,13 @@ impl Render for PromptsPageView {
                                                     .text_size(px(t.fs_sm))
                                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                                     .text_color(t.fg)
-                                                    .child(p.name),
+                                                    .child(name),
                                             )
                                             .child(
                                                 div()
                                                     .text_size(px(t.fs_xs))
                                                     .text_color(t.fg_3)
-                                                    .child(p.description),
+                                                    .child(desc),
                                             ),
                                     )
                                     .child(
@@ -274,7 +281,11 @@ impl Render for PromptsPageView {
                                             .child(
                                                 pill_btn(
                                                     format!("pr-tog-{}", p.id),
-                                                    if open { "Hide" } else { "Preview" },
+                                                    if open {
+                                                        tr("common.hide", cx)
+                                                    } else {
+                                                        tr("common.preview", cx)
+                                                    },
                                                     false,
                                                     &t,
                                                 )
@@ -288,12 +299,12 @@ impl Render for PromptsPageView {
                                             .child(
                                                 pill_btn(
                                                     format!("pr-send-{}", p.id),
-                                                    "Send",
+                                                    tr("common.send", cx),
                                                     true,
                                                     &t,
                                                 )
                                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.send_preset(body.clone(), cx);
+                                                    this.send_preset(body_send.clone(), cx);
                                                 })),
                                             ),
                                     ),
@@ -306,7 +317,7 @@ impl Render for PromptsPageView {
                                         .bg(t.bg)
                                         .text_size(px(t.fs_xs))
                                         .text_color(t.fg_2)
-                                        .child(p.body),
+                                        .child(body),
                                 )
                             })
                     })),

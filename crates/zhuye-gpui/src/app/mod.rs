@@ -8,7 +8,7 @@ use gpui_kit::{
 use zhuye_desktop_host::services;
 use zhuye_protocol::ReasoningEffortMirror;
 
-use crate::i18n::I18nState;
+use crate::i18n::{I18nState, t_vars};
 use crate::os::actions::{MenuActionDispatcher, MenuCommand};
 use crate::os::{configure_main_window_lifecycle, install_os_integration, install_reopen_handler};
 use crate::stores::{
@@ -73,17 +73,32 @@ fn wire_menu_commands(cx: &mut App) {
             }
             MenuCommand::CheckUpdates => {
                 cx.spawn(async move |cx| {
-                    let info = crate::os::updater::check_for_updates().await;
+                    let info_res = host
+                        .tokio
+                        .spawn(crate::os::updater::check_for_updates())
+                        .await;
                     agent_store.0.update(cx, |store, cx| {
-                        let msg = if info.update_available {
-                            format!(
-                                "Update available: {}",
-                                info.latest_version.unwrap_or_default()
-                            )
-                        } else if let Some(err) = info.error {
-                            format!("Update check failed: {err}")
-                        } else {
-                            format!("Up to date ({})", info.current_version)
+                        let locale = I18nState::current_locale(cx);
+                        let msg = match info_res {
+                            Ok(info) if info.update_available => {
+                                let ver = info.latest_version.unwrap_or_default();
+                                t_vars("updater.available", locale, &[("version", &ver)])
+                            }
+                            Ok(info) => {
+                                if let Some(err) = info.error {
+                                    t_vars("updater.failed", locale, &[("err", &err)])
+                                } else {
+                                    t_vars(
+                                        "updater.upToDate",
+                                        locale,
+                                        &[("version", &info.current_version)],
+                                    )
+                                }
+                            }
+                            Err(err) => {
+                                let err_s = err.to_string();
+                                t_vars("updater.failed", locale, &[("err", &err_s)])
+                            }
                         };
                         crate::stores::reducer::push_toast(
                             &mut store.state,
