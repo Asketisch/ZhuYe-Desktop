@@ -126,6 +126,10 @@ pub struct MinimalAgentInner {
     pub resolved_plan_gates: ParkingMutex<std::collections::HashSet<String>>,
     /// 共享提示注入守卫与裁决统计句柄。
     pub prompt_guard: ParkingMutex<Option<super::prompt_guard::PromptGuardPair>>,
+    /// 启动后台 `install_agent_thread` 是否已发起（区分生产启动与无头测试 stub）。
+    pub install_started: std::sync::atomic::AtomicBool,
+    /// 启动期 `install_agent_thread` 就绪通知（`true` 表示核心线程/registry 已构造或失败退出）。
+    pub install_ready: tokio::sync::watch::Sender<bool>,
 }
 
 /// agent 诊断快照 —— 给前端显示状态徽标(ready / 是否有 API key / 模型 / 工作区)。
@@ -148,6 +152,7 @@ pub fn build_empty_inner() -> MinimalAgentInner {
     let (session_tx, _) = broadcast::channel(SESSION_BROADCAST_CAPACITY);
     let (background_tx, _) = broadcast::channel(SESSION_BROADCAST_CAPACITY);
     let (rebind_generation, _) = tokio::sync::watch::channel(0u64);
+    let (install_ready, _) = tokio::sync::watch::channel(false);
     // cwd 解析失败(如启动目录已被删除)时回退 $HOME —— 占位路径 "."
     // 一旦成为工作区会被写进 SessionMeta,侧栏出现裸「.」分组
     // (与 workspace_state::restore_last_used 的 $HOME 回退同口径)。
@@ -239,6 +244,8 @@ pub fn build_empty_inner() -> MinimalAgentInner {
         tokio_handle: RwLock::new(None),
         resolved_plan_gates: ParkingMutex::new(std::collections::HashSet::new()),
         prompt_guard: ParkingMutex::new(None),
+        install_started: std::sync::atomic::AtomicBool::new(false),
+        install_ready,
     }
 }
 
@@ -276,6 +283,50 @@ impl MinimalAgent {
                 )
             })
             .collect()
+    }
+
+    /// 标记启动后台已发起 `install_agent_thread`。
+    pub fn mark_install_started(&self) {
+        self.inner
+            .install_started
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// 启动后台是否已发起 `install_agent_thread`。
+    pub fn is_install_started(&self) -> bool {
+        self.inner
+            .install_started
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// 启动期 `install_agent_thread` 是否已到达可绑定状态（或已失败退出）。
+    pub fn is_install_done(&self) -> bool {
+        *self.inner.install_ready.borrow()
+    }
+
+    /// 返回当前占位或已绑定线程内部记录的工作区（`None` 表示尚未安装线程）。
+    pub fn thread_workspace(&self) -> Option<PathBuf> {
+        self.inner
+            .thread
+            .lock()
+            .as_ref()
+            .map(|thread| thread.config().current_workspace())
+    }
+
+    /// 等待启动期 `install_agent_thread` 完成；未发起、已就绪或已降级时立即返回。
+    pub async fn wait_until_installed(&self, timeout: std::time::Duration) {
+        if self.model_registry_ready()
+            || !self.is_install_started()
+            || self.is_install_done()
+            || self.inner.degraded_reason.lock().is_some()
+        {
+            return;
+        }
+        let mut rx = self.inner.install_ready.subscribe();
+        if *rx.borrow() {
+            return;
+        }
+        let _ = tokio::time::timeout(timeout, rx.wait_for(|done| *done)).await;
     }
 }
 
