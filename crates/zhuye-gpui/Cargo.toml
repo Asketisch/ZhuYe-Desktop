@@ -1,0 +1,67 @@
+[package]
+name = "zhuye-gpui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "烛夜（ZhuYe）：基于 gpui-kit（gpui-fast）的纯 Rust 高性能桌面前端"
+
+[lints]
+workspace = true
+
+[lib]
+name = "zhuye_gpui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "zhuye-desktop"
+path = "src/main.rs"
+
+[features]
+default = []
+test-support = ["gpui-kit/test-support"]
+
+[dependencies]
+gpui-kit           = { workspace = true }
+futures            = { workspace = true }
+tokio              = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "process"] }
+anyhow             = { workspace = true }
+serde              = { workspace = true }
+serde_json         = { workspace = true }
+toml               = { workspace = true }
+tracing            = { workspace = true }
+tracing-subscriber = { workspace = true }
+once_cell          = { workspace = true }
+parking_lot        = { workspace = true }
+uuid               = { workspace = true }
+chrono             = { workspace = true }
+regex              = { workspace = true }
+url                = { workspace = true }
+image              = { workspace = true }
+tray-icon          = { version = "0.24", default-features = false }
+global-hotkey      = "0.8"
+portable-pty       = { workspace = true }
+alacritty_terminal = { workspace = true }
+pulldown-cmark     = { workspace = true }
+similar            = { workspace = true }
+base64             = "0.22"
+smallvec           = "1.15"
+unicode-width      = "0.2"
+resvg              = "0.49"
+zhuye-app-core     = { workspace = true }
+zhuye-desktop-host = { workspace = true }
+zhuye-protocol     = { workspace = true }
+zhuye-config       = { workspace = true }
+zhuye-permissions  = { workspace = true }
+zhuye-llm          = { workspace = true }
+zhuye-goal         = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2            = "0.5"
+objc2-app-kit    = { version = "0.2", features = ["NSApplication", "NSDockTile"] }
+objc2-foundation = { version = "0.2", features = ["NSString", "NSThread"] }
+
+[dev-dependencies]
+tempfile = "3"
+gpui-kit = { workspace = true, features = ["test-support"] }

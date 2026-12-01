@@ -1,0 +1,254 @@
+//! MCP 服务配置持久化、运行时启停、离线目录及资源/Prompt 列举服务（UI 无关）。
+
+use serde::{Deserialize, Serialize};
+use zhuye_config::{McpServerEntry, McpTransport};
+
+use crate::error::{HostError, HostResult};
+use crate::state::MinimalAgent;
+
+/// 已配置的 MCP server（或插件携带的命名空间 server）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerInfo {
+    pub name: String,
+    pub transport: String,
+    pub command: Option<String>,
+    pub args: Vec<String>,
+    pub url: Option<String>,
+    pub running: bool,
+}
+
+/// 离线精选 MCP 目录条目。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpCatalogEntry {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub category: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub install_hint: String,
+}
+
+/// MCP 暴露的只读资源摘要。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpResourceInfo {
+    pub server: String,
+    pub name: String,
+    pub uri: String,
+    pub description: Option<String>,
+    pub mime_type: Option<String>,
+}
+
+/// MCP 暴露的 Prompt 模板摘要。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpPromptInfo {
+    pub server: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub arguments: Vec<String>,
+}
+
+/// 列出配置表及插件能力中的全部 MCP server 与当前运行态。
+pub async fn list_mcp_servers(agent: &MinimalAgent) -> HostResult<Vec<McpServerInfo>> {
+    let cfg = agent.inner.cfg.read().clone();
+    let mgr = agent.inner.mcp_manager.lock().clone();
+    let running: Vec<String> = match mgr {
+        Some(m) => m.server_names().await,
+        None => Vec::new(),
+    };
+    let mut out: Vec<McpServerInfo> = cfg
+        .mcp_servers
+        .servers
+        .iter()
+        .map(|(name, entry)| McpServerInfo {
+            name: name.clone(),
+            transport: transport_str(entry.transport).to_string(),
+            command: entry.command.clone(),
+            args: entry.args.clone().unwrap_or_default(),
+            url: entry.url.clone(),
+            running: running.iter().any(|r| r == name),
+        })
+        .collect();
+    for (_, caps) in super::plugins::plugin_capabilities(agent).await {
+        for srv in &caps.mcp_servers {
+            out.push(McpServerInfo {
+                name: srv.scoped_name.clone(),
+                transport: match srv.transport {
+                    zhuye_plugin::capabilities::mcp::McpTransportKind::Stdio => "stdio",
+                    zhuye_plugin::capabilities::mcp::McpTransportKind::Http => "http",
+                }
+                .to_string(),
+                command: srv.config.command.clone(),
+                args: srv.config.args.clone().unwrap_or_default(),
+                url: srv.config.url.clone(),
+                running: running.iter().any(|r| r == &srv.scoped_name),
+            });
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
+/// 列出内嵌精选 MCP 目录。
+pub fn mcp_catalog() -> Vec<McpCatalogEntry> {
+    zhuye_mcp::catalog::registry::curated_catalog()
+        .into_iter()
+        .map(|e| {
+            let install_hint = zhuye_mcp::catalog::registry::install_hint(&e);
+            McpCatalogEntry {
+                id: e.id,
+                name: e.name,
+                description: e.description,
+                category: e.category,
+                command: e.command,
+                args: e.args,
+                install_hint,
+            }
+        })
+        .collect()
+}
+
+/// 新增或更新 MCP server 并按最新配置重启对应实例。
+pub async fn upsert_mcp_server(
+    agent: &MinimalAgent,
+    name: String,
+    entry: McpServerEntry,
+) -> HostResult<()> {
+    validate_name(&name)?;
+    let _config_write = agent.inner.config_write_lock.lock().await;
+    let mut cfg = agent.inner.cfg.read().clone();
+    let existed = cfg.mcp_servers.servers.contains_key(&name);
+    cfg.mcp_servers.servers.insert(name.clone(), entry);
+
+    let shapes = cfg.mcp_server_configs().map_err(|e| HostError {
+        msg: format!("invalid MCP server config: {e}"),
+    })?;
+    let shape = shapes
+        .into_iter()
+        .find(|s| s.name == name)
+        .ok_or_else(|| HostError {
+            msg: format!("MCP server {name} not found after insert"),
+        })?;
+    let mcp_cfg = zhuye_mcp::McpServerConfig::from(shape);
+
+    super::config::persist_config(agent, cfg)?;
+
+    let mgr = agent.inner.mcp_manager.lock().clone();
+    if let Some(mgr) = mgr {
+        let tools = agent.tools();
+        if existed {
+            crate::mcp::stop_one_server(&mgr, &tools, &agent.inner.mcp_tools, &name).await;
+        }
+        let invoked_tx = agent.inner.mcp_invoked_tx.lock().clone();
+        if let Err(e) =
+            crate::mcp::start_one_server(&mgr, &tools, &agent.inner.mcp_tools, mcp_cfg, invoked_tx)
+                .await
+        {
+            tracing::warn!(server = %name, error = %e, "MCP server failed to start");
+        }
+    }
+    Ok(())
+}
+
+/// 删除配置中的 MCP server 并停止其运行实例（若已不存在则幂等成功）。
+pub async fn delete_mcp_server(agent: &MinimalAgent, name: &str) -> HostResult<()> {
+    let _config_write = agent.inner.config_write_lock.lock().await;
+    let mut cfg = agent.inner.cfg.read().clone();
+    if cfg.mcp_servers.servers.remove(name).is_none() {
+        return Ok(());
+    }
+    super::config::persist_config(agent, cfg)?;
+    let mgr = agent.inner.mcp_manager.lock().clone();
+    if let Some(mgr) = mgr {
+        let tools = agent.tools();
+        crate::mcp::stop_one_server(&mgr, &tools, &agent.inner.mcp_tools, name).await;
+    }
+    Ok(())
+}
+
+/// 查询当前已连接 MCP server 暴露的全部资源。
+pub async fn list_mcp_resources(agent: &MinimalAgent) -> Vec<McpResourceInfo> {
+    let Some(mgr) = agent.inner.mcp_manager.lock().clone() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (server, peer) in mgr.server_peers().await {
+        if let Ok(resources) = peer.list_all_resources().await {
+            for r in resources {
+                out.push(McpResourceInfo {
+                    server: server.clone(),
+                    name: r.name.clone(),
+                    uri: r.uri.clone(),
+                    description: r.description.clone(),
+                    mime_type: r.mime_type.clone(),
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| (&a.server, &a.name).cmp(&(&b.server, &b.name)));
+    out
+}
+
+/// 查询当前已连接 MCP server 暴露的全部 Prompt 模板。
+pub async fn list_mcp_prompts(agent: &MinimalAgent) -> Vec<McpPromptInfo> {
+    let Some(mgr) = agent.inner.mcp_manager.lock().clone() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (server, peer) in mgr.server_peers().await {
+        if let Ok(prompts) = peer.list_all_prompts().await {
+            for p in prompts {
+                out.push(McpPromptInfo {
+                    server: server.clone(),
+                    name: p.name.clone(),
+                    description: p.description.clone(),
+                    arguments: p
+                        .arguments
+                        .as_ref()
+                        .map(|args| args.iter().map(|a| a.name.clone()).collect())
+                        .unwrap_or_default(),
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| (&a.server, &a.name).cmp(&(&b.server, &b.name)));
+    out
+}
+
+fn transport_str(t: McpTransport) -> &'static str {
+    match t {
+        McpTransport::Stdio => "stdio",
+        McpTransport::Http => "http",
+        McpTransport::Sse => "sse",
+    }
+}
+
+pub fn validate_name(name: &str) -> HostResult<()> {
+    if name.trim().is_empty() {
+        return Err(HostError {
+            msg: "MCP server name cannot be empty".into(),
+        });
+    }
+    if name.contains('/') || name.contains('\\') || name.contains('\0') || name == ".." {
+        return Err(HostError {
+            msg: format!("MCP server name contains invalid characters: {name:?}"),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_catalog_and_name_validation_work() {
+        assert!(!mcp_catalog().is_empty());
+        assert!(validate_name("fs-tools").is_ok());
+        assert!(validate_name("../bad").is_err());
+    }
+}

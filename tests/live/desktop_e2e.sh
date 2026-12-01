@@ -5,8 +5,8 @@
 #
 # 参考上游 `zhuye-agent/tests/live/cli_e2e.sh` 的双轨真实 Wire 架构：
 #   1) 离线网关轨道（`ZHUYE_E2E_GATEWAY=1`）：
-#      经无头 `desktop_ipc_bridge` 驱动生产唯一 `configure()` 命令注册表与
-#      AgentThread，对端接上游共享假网关（`ScriptedGateway`），走真实 reqwest
+#      经无头 `desktop_ipc_bridge` 驱动纯 Rust 宿主机生产服务（`zhuye_desktop_host::services`）
+#      与 AgentThread，对端接上游共享假网关（`ScriptedGateway`），走真实 reqwest
 #      HTTP/SSE + 前后台事件通道，零 token、零外网、100% 确定性（纳入 `e2e-gateway`）。
 #   2) 真模型轨道（`ZHUYE_LIVE=1`）：
 #      对接 `tests/live/desktop_e2e.toml`（或 `cli_e2e.toml`）配置的真实模型端点，
@@ -76,10 +76,10 @@ fi
 AUTO_BUILD="${ZHUYE_E2E_AUTO_BUILD:-1}"
 if [ ! -x "$BRIDGE_BIN" ]; then
     if [ "$AUTO_BUILD" = "1" ] && require_cmd cargo; then
-        echo "  未找到 $BRIDGE_BIN，执行 cargo build --example desktop_ipc_bridge …"
+        echo "  未找到 ${BRIDGE_BIN}，执行 cargo build --example desktop_ipc_bridge …"
         mkdir -p "$RESULT_DIR"
         BUILD_LOG="$RESULT_DIR/desktop-ipc-bridge-build.log"
-        if ! cargo build --manifest-path "$ROOT/src-tauri/Cargo.toml" --example desktop_ipc_bridge > "$BUILD_LOG" 2>&1; then
+        if ! cargo build --manifest-path "$ROOT/crates/zhuye-desktop-host/Cargo.toml" --example desktop_ipc_bridge > "$BUILD_LOG" 2>&1; then
             tail -30 "$BUILD_LOG" | sed 's/^/         │ /'
             tcase "构建无头 IPC 桥接器 desktop_ipc_bridge" false
             tfinish

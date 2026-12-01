@@ -4,6 +4,11 @@
 
 ## 未发布
 
+- **纯 Rust GPUI 原生前端重构与遗留 Tauri / React 栈彻底退场**：
+  ① **核心桌面栈架构升级**：用基于 `longbridge/gpui-kit`（`gpui-fast` 原生 Metal / Vulkan / DX12 后端）构建的纯 Rust 前端 `crates/zhuye-gpui` 替换原 React 19 + Vite + Tauri 2 WebView 外壳；抽离完全 UI 无关的纯 Rust 宿主层 `crates/zhuye-desktop-host`（承接 `MinimalAgent`、`HostPlatformSink`、28 域 `services/` 与无头全链路桥接器 `examples/desktop_ipc_bridge/`）。
+  ② **原生控件、状态机与主题体系**：实现 `ZhuyeTheme` 暖石墨暗色/亮色与一键 Monochrome 覆盖、内嵌全量双语 `locales/strings.json`（49 命名空间、2,257 条文案）、62 变体详尽 `EventMsg` 归约器、8ms/120Hz 节流批交付与控制通道 0ms 直通；自研流式 Markdown / Mermaid / LaTeX、VTE+PTY GPU 栅格终端（CJK 宽字符与 SGR 鼠标）、单槽 CDP 浏览器视图、虚拟化 Code/Diff 编辑器与「焰羽生花」矢量/粒子徽章，全覆盖 6 路由工作台、`BottomDock`、`Inspector` 5 档、命令面板、`SettingsView`、`AutomationPage`、`Trace/Usage`、`Connect` 与原生菜单/托盘/热键/macOS Dock 角标。
+  ③ **遗留代码归档与工程门禁重构**：将重构前的完整原 Tauri 2 + React 19 代码（`src-tauri/`、`src/`、`public/`、`index.html`、`package.json`、`pnpm-lock.yaml` 及 Vite/Vitest/TS 配置）从提交 `93909fd2` 归档至只读目录 `archive/tauri/`（通过 `[workspace].exclude` 与 CI 门禁隔离）；移除根目录 Web 工具链入口与 WebDriver/Playwright 脚手架；应用图标/授权迁移至 `assets/` 并由纯 Rust `scripts/build.sh` 与纯 Python `scripts/gen-icons.sh` 驱动 `.app`/`.dmg`/`.deb`/`.AppImage`/`.exe` 打包；门禁 L1–L6、CI workflows 与 `desktop_ipc_bridge` 全数切换至纯 Rust 工作区。
+
 - **修复 `7cfd87a8` 合并后三平台 CI 失败与实测暴露的切回重复渲染 / dock 隐藏缺陷**：
   ① **Windows Rust 测试与 E2E 环境隔离**：`src-tauri/src/workspace_state.rs` 单测改用 `tempfile::tempdir()` 替代硬编码 `/tmp`；`tests/e2e/window-env.sh` 在 `MINGW*/MSYS*/CYGWIN*` 下改用 `mkdir -p` 替代会触发 `Permission denied` 的 `mkdir -m 700`。
   ② **Ubuntu Rust 列表竞态与本地模型替身 `<system-reminder>` 匹配**：`src-tauri/tests/ipc_workspace.rs::session_meta_stays_first_line_when_mode_changed_before_first_message` 等待会话进入 `zhuye_list_sessions` 索引；`tests/e2e/mock-provider.mjs` 在识别当前轮用户提示词前剥除引擎追加的 `<system-reminder>` 块，修复 `approval-allow` / `question` / `switch-approval` 工具回执后误判 `unexpected prompt`。

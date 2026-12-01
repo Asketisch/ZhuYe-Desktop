@@ -1,0 +1,188 @@
+//! Agent 定义 CRUD、活跃 Agent 切换、子代理 Specs 与实时泳道状态面板。
+
+use gpui_kit::component::input::{InputState, TextareaState};
+use gpui_kit::{
+    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+};
+use zhuye_desktop_host::services;
+use zhuye_desktop_host::services::agents::{ActiveAgentInfo, AgentDefinition, SubagentSpecInfo};
+
+use crate::app::HostRuntime;
+use crate::stores::AgentStoreHandle;
+use crate::theme::tokens::RADIUS_SM;
+use crate::ui::primitives::{pill_btn, theme, tr};
+
+/// Agents / Subagents / Lanes 标签页状态。
+pub struct AgentsTabState {
+    sub_tab: AgentsSubTab,
+    pub(super) active_agent: Option<ActiveAgentInfo>,
+    pub(super) defs: Vec<AgentDefinition>,
+    pub(super) specs: Vec<SubagentSpecInfo>,
+    pub(super) loading: bool,
+    pub(super) busy: bool,
+    error: Option<String>,
+    pub(super) editing_is_new: bool,
+    pub(super) editing_open: bool,
+    pub(super) name_in: Entity<InputState>,
+    pub(super) desc_in: Entity<InputState>,
+    pub(super) model_in: Entity<InputState>,
+    pub(super) prompt_in: Entity<TextareaState>,
+    pub(super) spawnable: bool,
+    pub(super) readonly: bool,
+    pub(super) spec_role_in: Entity<InputState>,
+    pub(super) spec_md_in: Entity<TextareaState>,
+    pub(super) spec_editing: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AgentsSubTab {
+    Defs,
+    Subagents,
+    Lanes,
+}
+
+impl AgentsTabState {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self {
+            sub_tab: AgentsSubTab::Defs,
+            active_agent: None,
+            defs: Vec::new(),
+            specs: Vec::new(),
+            loading: false,
+            busy: false,
+            error: None,
+            editing_is_new: false,
+            editing_open: false,
+            name_in: cx.new(|cx| InputState::new(window, cx).placeholder("agent-name")),
+            desc_in: cx.new(|cx| InputState::new(window, cx).placeholder("描述该 Agent 职责")),
+            model_in: cx
+                .new(|cx| InputState::new(window, cx).placeholder("model (可选，如 inherit)")),
+            prompt_in: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(6)
+                    .auto_grow(5, 14)
+                    .placeholder("System prompt 正文...")
+            }),
+            spawnable: true,
+            readonly: false,
+            spec_role_in: cx
+                .new(|cx| InputState::new(window, cx).placeholder("role (e.g. reviewer)")),
+            spec_md_in: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(6)
+                    .auto_grow(5, 14)
+                    .placeholder("---\nname: Reviewer\nrole: reviewer\n---\nPrompt...")
+            }),
+            spec_editing: false,
+        };
+        this.refresh(cx);
+        this
+    }
+
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        self.loading = true;
+        self.error = None;
+        cx.spawn(async move |weak, cx| {
+            let res = host
+                .tokio
+                .spawn(async move {
+                    let active = services::agents::active_agent_info(&host.agent);
+                    let defs = services::agents::list_agent_defs(&host.agent).await?;
+                    let specs = services::agents::list_subagent_specs(&host.agent);
+                    Ok::<_, zhuye_desktop_host::error::HostError>((active, defs, specs))
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.loading = false;
+                match res {
+                    Ok(Ok((active, defs, specs))) => {
+                        this.active_agent = Some(active);
+                        this.defs = defs;
+                        this.specs = specs;
+                    }
+                    Ok(Err(e)) => this.error = Some(e.msg),
+                    Err(e) => this.error = Some(e.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for AgentsTabState {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let lanes = cx
+            .try_global::<AgentStoreHandle>()
+            .and_then(|h| h.0.read(cx).state.subagents.last_status.clone())
+            .unwrap_or_default();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        pill_btn(
+                            "ag-sub-defs",
+                            tr("agents.tab.defs", cx),
+                            self.sub_tab == AgentsSubTab::Defs,
+                            &t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.sub_tab = AgentsSubTab::Defs;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        pill_btn(
+                            "ag-sub-specs",
+                            tr("agents.tab.subagents", cx),
+                            self.sub_tab == AgentsSubTab::Subagents,
+                            &t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.sub_tab = AgentsSubTab::Subagents;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        pill_btn(
+                            "ag-sub-lanes",
+                            format!("Lanes ({})", lanes.len()),
+                            self.sub_tab == AgentsSubTab::Lanes,
+                            &t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.sub_tab = AgentsSubTab::Lanes;
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .when_some(self.error.clone(), |this, err| {
+                this.child(
+                    div()
+                        .p(px(8.0))
+                        .rounded(px(RADIUS_SM))
+                        .bg(t.danger_bg)
+                        .text_color(t.danger)
+                        .text_size(px(t.fs_xs))
+                        .child(err),
+                )
+            })
+            .child(match self.sub_tab {
+                AgentsSubTab::Defs => self.render_defs_tab(&t, cx),
+                AgentsSubTab::Subagents => self.render_subagents_tab(&t, cx),
+                AgentsSubTab::Lanes => self.render_lanes_tab(lanes, &t, cx),
+            })
+    }
+}

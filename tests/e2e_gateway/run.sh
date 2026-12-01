@@ -4,7 +4,7 @@
 # ## 定位
 #
 # 对齐上游 `zhuye-agent/tests/e2e_gateway/run.sh`：
-# 使用无头 `desktop_ipc_bridge`（`zhuye_desktop_lib::configure()` 生产唯一命令注册表）
+# 使用无头 `desktop_ipc_bridge`（`zhuye_desktop_host::services` 纯 Rust 宿主机服务）
 # 与本地 `ScriptedGateway`（真实 reqwest HTTP/SSE + OpenAI / Anthropic / Google 多方言），
 # 零 token、零外网、零 GUI 窗口依赖地运行全部 12 组 36 个端到端场景。
 #

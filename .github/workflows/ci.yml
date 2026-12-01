@@ -1,8 +1,7 @@
-# 烛夜 ZhuYe 持续集成。
+# 烛夜 ZhuYe 持续集成（纯 Rust 宿主机 + GPUI 原生前端）。
 #
-# push / PR 触发:前端(typecheck + vitest)与 Rust(fmt + clippy + test)。
-# 注意:本仓库通过 `zhuye-agent/` submodule 引用核心 crate,
-# 必须递归 checkout submodule 才能编译。
+# push / PR 触发：Python 调度器自测 + 静态审查 + L2 GPUI 前端 + Rust fmt / clippy / test + e2e-gateway + e2e-native。
+# 注意：本仓库通过 `zhuye-agent/` submodule 引用核心 crate，必须递归 checkout submodule 才能编译。
 
 name: ci
 
@@ -13,11 +12,9 @@ on:
     branches: [main, develop]
   workflow_dispatch:
 
-# 只给最小权限:读源码 + 写 cache。Release 由独立 workflow 处理。
 permissions:
   contents: read
 
-# 取消同分支前序冗余运行,节省 CI 资源。
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -36,10 +33,6 @@ jobs:
           python-version: "3.12"
       - run: python -m unittest -v tests.test_runner
 
-  # 静态审查层:命令面四方一致 / 路由↔视图 / 版本四处一致 /
-  # CHANGELOG 与能力矩阵新鲜度 / 仓库卫生 / 调试残留 / 文件大小预算棘轮。
-  # 纯静态分析,秒级 —— 每次 push/PR 都跑,挡住"接线漂移"。
-  # 详见 tests/README.md。
   static-audit:
     name: static audit (wiring & repo hygiene)
     runs-on: ubuntu-latest
@@ -49,49 +42,13 @@ jobs:
         with:
           submodules: recursive
 
-      # 静态层只跑 node 内置模块(tests/static/analyze.mjs + `node -p`),
-      # 不装 node_modules —— 所以不配 pnpm,也不开 `cache: pnpm`:
-      # 没跑过 `pnpm install` 时 store 路径不存在,setup-node 的 post 步骤
-      # 会以 "Path Validation Error" 把整个 job 判失败。
-      - name: Setup Node
+      - name: Setup Node (static parity scripts)
         uses: actions/setup-node@v4
         with:
           node-version: 24
 
       - name: Run static audit layer
         run: bash tests/run_all.sh static
-
-  frontend:
-    name: frontend (typecheck + test)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout (with submodules)
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      # Node 24(与 package.json `engines.node` 对齐):vitest 的 jsdom 30
-      # 依赖 undici 8,后者要求 Node ≥ 22.19;Node 20 上 worker 启动即崩
-      # (`decompress.js` 读不到 zstd zlib API)。Node 20 已于 2026-04 EOL。
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install frontend deps
-        run: pnpm install --frozen-lockfile
-
-      - name: pnpm typecheck
-        run: pnpm typecheck
-
-      - name: pnpm test
-        run: pnpm test
 
   fmt:
     name: rust fmt
@@ -107,15 +64,49 @@ jobs:
         with:
           components: rustfmt
 
-      # 只检查本仓库自有 crate(app-core + src-tauri):
-      # zhuye-agent/ submodule 的格式由上游 ZhuYe 仓库的 CI 负责,
-      # 避免上游格式状态阻塞本仓库。
-      # app-core 是独立 workspace(根 Cargo.toml members 只有 src-tauri),
-      # 不能用 -p 跨 workspace 指定 —— 分别 cd 进去跑。
       - name: cargo fmt --check (own crates)
+        run: cargo fmt -p zhuye-app-core -p zhuye-desktop-host -p zhuye-gpui -- --check
+
+  frontend:
+    name: gpui frontend (L2 check + headless tests)
+    needs: fmt
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+
+      - name: Install Linux GPUI system deps
         run: |
-          cargo fmt --manifest-path app-core/Cargo.toml -- --check
-          cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libssl-dev \
+            patchelf \
+            libpipewire-0.3-dev \
+            libasound2-dev \
+            libgbm-dev \
+            libdrm-dev \
+            libegl-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libfontconfig1-dev \
+            libvulkan-dev
+
+      - name: Run GPUI frontend L2 suite
+        run: bash tests/run_all.sh frontend
 
   clippy:
     name: rust clippy (${{ matrix.os }})
@@ -129,11 +120,8 @@ jobs:
             runner: ubuntu-latest
           - os: macos
             runner: macos-latest
-          # windows-2025-vs2026 的 WebView2 Runtime 150+ 在管理员进程上
-          # 会忽略 WebDriver 注入的远程调试端口(actions/runner-images#14738)。
-          # 先钉 windows-2022 保持真实窗口矩阵;上游修复后再恢复 latest。
           - os: windows
-            runner: windows-2022
+            runner: windows-latest
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -150,16 +138,11 @@ jobs:
         with:
           workspaces: '. -> target'
 
-      # Linux:Tauri 编译期依赖(wry / tao 走 glib + webkit2gtk)。
-      # 包名与 .github/workflows/release.yml、tauri.conf.json deb.depends 对齐。
       - name: Install Linux system deps
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
             libssl-dev \
             patchelf \
             libpipewire-0.3-dev \
@@ -167,16 +150,18 @@ jobs:
             libgbm-dev \
             libdrm-dev \
             libegl-dev \
-            libwayland-dev
+            libwayland-dev \
+            libx11-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libfontconfig1-dev \
+            libvulkan-dev
 
-      # 警告拒绝策略在成员 crate 清单的 [lints] 表中声明(见根 Cargo.toml 注释):
-      # 只对本仓库自有 crate deny,zhuye-agent/ submodule 的上游警告不阻塞本仓库。
-      # 与 fmt / test 步骤同口径:分别 cd 进自有 crate 跑(`--workspace` 会把
-      # submodule 里 38 个上游 crate 一并拉进成员,上游 lint 归上游 CI 管)。
       - name: cargo clippy (own crates)
         run: |
-          cargo clippy --manifest-path app-core/Cargo.toml --all-targets
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
+          cargo clippy -p zhuye-app-core -p zhuye-desktop-host -p zhuye-gpui --all-targets
 
   test:
     name: rust test (${{ matrix.os }})
@@ -190,10 +175,8 @@ jobs:
             runner: ubuntu-latest
           - os: macos
             runner: macos-latest
-          # 与 clippy 相同,Windows 暂钉 windows-2022 避开 WebView2
-          # Runtime 150+ 的管理员调试端口硬化回归。
           - os: windows
-            runner: windows-2022
+            runner: windows-latest
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -213,9 +196,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
             libssl-dev \
             patchelf \
             libpipewire-0.3-dev \
@@ -223,20 +203,20 @@ jobs:
             libgbm-dev \
             libdrm-dev \
             libegl-dev \
-            libwayland-dev
+            libwayland-dev \
+            libx11-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libfontconfig1-dev \
+            libvulkan-dev
 
-      # 只跑本仓库自有 crate(app-core + src-tauri)的测试:
-      # `cargo test --workspace` 会把 zhuye-agent/ submodule 里 38 个上游
-      # crate 一并拉进 workspace 成员并运行其测试 —— 上游 crate 的平台
-      # 适配(如 zhuye-hooks 的 shell hook 硬编码 `sh` + `printf`,Windows
-      # 无此命令)与测试状态由上游 ZhuYe 仓库的 CI 负责,不阻塞本仓库。
-      # 与上方 fmt 步骤同一口径:app-core 是独立 workspace(根 Cargo.toml
-      # members 只有 src-tauri),不能用 -p 跨 workspace 指定 —— 分别 cd
-      # 进去跑。
       - name: cargo test (own crates)
         run: |
-          cargo test --manifest-path app-core/Cargo.toml --all-targets
-          cargo test --manifest-path src-tauri/Cargo.toml --all-targets
+          cargo test -p zhuye-app-core --all-targets
+          cargo test -p zhuye-desktop-host --all-targets
+          cargo test -p zhuye-gpui --features test-support --all-targets
 
   e2e-gateway:
     name: headless e2e gateway (ubuntu)
@@ -264,9 +244,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
             libssl-dev \
             patchelf \
             libpipewire-0.3-dev \
@@ -274,7 +251,14 @@ jobs:
             libgbm-dev \
             libdrm-dev \
             libegl-dev \
-            libwayland-dev
+            libwayland-dev \
+            libx11-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libfontconfig1-dev \
+            libvulkan-dev
 
       - name: Run headless desktop e2e gateway suite
         env:
@@ -292,7 +276,7 @@ jobs:
             .test-results/e2e-gateway.*
 
   e2e-native:
-    name: native e2e (${{ matrix.os }})
+    name: native gpui e2e (${{ matrix.os }})
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -302,27 +286,17 @@ jobs:
             runner: ubuntu-24.04
           - os: macos
             runner: macos-latest
-          # 与 clippy/test 相同,Windows E2E 钉 windows-2022:windows-2025-vs2026
-          # 的 WebView2 Runtime 150+ 在管理员进程上忽略 WebDriver 注入的远程
-          # 调试端口,会话建立即报 DevToolsActivePort(actions/runner-images#14738)。
           - os: windows
-            runner: windows-2022
+            runner: windows-latest
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
         with:
           submodules: recursive
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
+      - uses: actions/setup-python@v7
         with:
-          version: 10
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
+          python-version: "3.12"
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -332,14 +306,11 @@ jobs:
         with:
           workspaces: '. -> target'
 
-      - name: Install Linux system deps
+      - name: Install Linux GPUI & Xvfb deps
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
             libssl-dev \
             patchelf \
             libpipewire-0.3-dev \
@@ -348,35 +319,17 @@ jobs:
             libdrm-dev \
             libegl-dev \
             libwayland-dev \
-            webkit2gtk-driver \
-            xvfb
-
-      - name: Install frontend deps
-        run: pnpm install --frozen-lockfile
-
-      - name: Install Playwright chromium
-        run: pnpm exec playwright-core install --with-deps chromium
-
-      - name: Install tauri-driver
-        if: runner.os != 'macOS'
-        run: cargo install tauri-driver --locked
-
-      - name: Install matching Microsoft Edge WebDriver
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          cargo install --git https://github.com/chippers/msedgedriver-tool
-          & "$env:USERPROFILE\.cargo\bin\msedgedriver-tool.exe"
-          # msedgedriver-tool 把匹配 WebView2 版本的 driver 解压到**当前工作目录**,
-          # 不在 PATH 上;而 runner 镜像预装的是最新版 driver(与 WebView2 版本
-          # 不匹配时会被 msedgedriver 拒绝:"only supports Microsoft Edge version X")。
-          # 因此把解压出的匹配版本移到独立目录并置于 PATH 最前。
-          $driverDir = Join-Path $env:RUNNER_TEMP "msedgedriver-bin"
-          New-Item -ItemType Directory -Force -Path $driverDir | Out-Null
-          Move-Item -Force (Join-Path $env:GITHUB_WORKSPACE "msedgedriver.exe") (Join-Path $driverDir "msedgedriver.exe")
-          Add-Content $env:GITHUB_PATH $driverDir
-          Write-Host "msedgedriver 装于 $driverDir"
-          & (Join-Path $driverDir "msedgedriver.exe") --version
+            libx11-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libfontconfig1-dev \
+            libvulkan-dev \
+            libgl1-mesa-dri \
+            mesa-vulkan-drivers \
+            xvfb \
+            xauth
 
       - name: Test native e2e harness
         shell: bash
@@ -384,10 +337,10 @@ jobs:
           bash tests/static/lib.test.sh
           bash tests/static/e2e-deps.test.sh
           bash tests/static/e2e-scenarios.test.sh
+          bash tests/static/e2e-window-env.test.sh
           bash tests/static/e2e-windows-env.test.sh
-          bash tests/static/window-client.test.sh
 
-      - name: Run native e2e
+      - name: Run native GPUI e2e
         shell: bash
         env:
           E2E_REQUIRED: '1'
@@ -404,4 +357,3 @@ jobs:
             .test-results/release-review.md
             .test-results/e2e-*.log
             .test-results/e2e-scenarios/
-            .test-results/visual-current/

@@ -1,12 +1,12 @@
-"""test_registry.py —— ZhuYe Desktop(Rust + Tauri 桌面端)任务注册表。
+"""test_registry.py —— ZhuYe Desktop(纯 Rust 宿主机 + GPUI 原生前端)任务注册表。
 
 任务 ID 与 PLAN.md 第 4 章对应;映射到仓库既有六层入口
 (static / frontend / backend / artifact / e2e / live,见 tests/run_all.sh)。
 四种证据层次(PLAN §4 开头)由这些层分别承担:
 
-- frontend 层:前端 + mocked IPC(验证 UI 和调用意图)
-- backend 层:Tauri mock runtime + 真命令体(验证 Rust 接线)
-- e2e 层:真实 Tauri 窗口(系统 WebView、IPC、权限) + 视觉回归
+- frontend 层:纯 Rust GPUI 视图 / Store / 控制器无头测试（`#[gpui_kit::test]`）
+- backend 层:纯 Rust 宿主机 `zhuye-desktop-host` + `app-core` 服务与集成测试
+- e2e 层:真实 GPUI 原生窗口冒烟 + 无头全链路 `e2e-gateway`
 - artifact 层:最终安装包(结构、资源、清洁性)
 
 coverage 语义同 ZhuYe Agent。
@@ -34,23 +34,23 @@ TASKS: dict[str, dict] = {
         "timeout_s": 3600,
     },
     "desktop.component.frontend": {
-        # D-U06~D-U16:前端组件 / 状态 / a11y / 路由矩阵(typecheck + vitest 全量)
+        # D-U06~D-U16:GPUI 前端组件 / 状态归约 / 路由切换 / 帧预算(cargo check + cargo test)
         "command": ["tests/run_all.sh", "frontend"],
-        "note": "D-U06~D-U16:L2 前端行为层(typecheck + vitest,含 a11y 与路由矩阵)",
+        "note": "D-U06~D-U16:L2 纯 Rust GPUI 前端行为层",
         "timeout_s": 3600,
     },
 
     # ---- IPC、后端及 Runtime 集成(PLAN §4.2,D-I01~D-I18) ----
     "desktop.contract.ipc": {
-        # D-I01:生产注册入口的真实 command 调用 —— L3 承担
+        # D-I01:纯 Rust 宿主机生产服务 + backend 集成 —— L3 承担
         "command": ["tests/run_all.sh", "backend"],
-        "note": "D-I01~D-I06(核心):L3 真命令体;全能力矩阵(D-I07~D-I18)随主分支执行",
+        "note": "D-I01~D-I06(核心):L3 纯 Rust 宿主机服务;全能力矩阵(D-I07~D-I18)随主分支执行",
         "timeout_s": 3600,
     },
     "desktop.contract.replay": {
-        # 协议回放与属性测试:核心仓 events.json 契约样本回放 + fast-check 不变量
-        "command": ["pnpm", "exec", "vitest", "run", "src/stores/agent/protocol-replay.test.ts"],
-        "note": "协议契约回放(52 变体不抛错)+ 未知变体容忍 + 流式等价/回放幂等属性",
+        # 协议回放与属性测试:核心仓 events.json 契约样本在 GPUI reducer 回放 + proptest 不变量
+        "command": ["cargo", "test", "-p", "zhuye-gpui", "--features", "test-support", "contract_tests"],
+        "note": "协议契约回放(events.json / ops.json 全变体覆盖)+ GPUI 状态机归约幂等属性",
         "timeout_s": 1800,
     },
     "desktop.integration.backend": {
@@ -62,9 +62,9 @@ TASKS: dict[str, dict] = {
 
     # ---- 真实窗口端到端(PLAN §4.3,D-E01~D-E17) ----
     "desktop.e2e.native": {
-        # L5:真窗口冒烟(tauri-driver)+ 视觉回归;依赖缺失时整层可跳过
+        # L5:GPUI 原生真窗口冒烟;依赖缺失时整层可跳过
         "command": ["tests/run_all.sh", "e2e"],
-        "note": "D-E01~D-E17:L5 真窗口 E2E + 视觉回归;依赖缺失按基础设施错误阻断",
+        "note": "D-E01~D-E17:L5 纯 Rust GPUI 真窗口冒烟;依赖缺失按基础设施错误阻断",
         "timeout_s": 5400,
         "env": {"E2E_REQUIRED": "1"},
         "os": ["linux", "darwin", "windows"],
@@ -75,19 +75,19 @@ TASKS: dict[str, dict] = {
     "desktop.platform": {
         # D-P08/D-P09 等平台矩阵归入 e2e 层执行;独立专项待补
         "command": ["tests/run_all.sh", "e2e"],
-        "note": "D-P01~D-P15:Linux 平台矩阵随 L5 真窗口执行;macOS/Windows 原生窗口、DPI/多屏/输入法专项待补",
+        "note": "D-P01~D-P15:Linux/macOS/Windows 原生 GPUI 窗口随 L5 执行;DPI/多屏/输入法专项待补",
         "timeout_s": 5400,
     },
     "desktop.visual": {
-        # D-P10/D-P11:路由 × 主题截图归视觉回归(L5 内含)
-        "command": ["tests/run_all.sh", "e2e"],
-        "note": "D-P10/D-P11:视觉回归随 L5;Linux/macOS/Windows 独立基线已接入",
-        "timeout_s": 5400,
+        # D-P10/D-P11:路由切换与渲染性能帧预算归 L2 GPUI 前端行为层执行
+        "command": ["tests/run_all.sh", "frontend"],
+        "note": "D-P10/D-P11:GPUI 多路由无头渲染与帧预算(#[gpui_kit::test])",
+        "timeout_s": 3600,
     },
     "desktop.accessibility": {
-        # D-P12/D-P13:键盘全流程与 axe 检查 —— a11y.*.test.tsx 在 L2 执行
+        # D-P12/D-P13:键盘导航与交互流 —— 在 L2 GPUI 无头测试层执行
         "command": ["tests/run_all.sh", "frontend"],
-        "note": "D-P12/D-P13:a11y 键盘与路由矩阵(vitest);真实屏幕阅读器(D-P14)待补",
+        "note": "D-P12/D-P13:GPUI 键盘焦点与模态框矩阵;系统屏幕阅读器(D-P14)待补",
         "timeout_s": 3600,
     },
 

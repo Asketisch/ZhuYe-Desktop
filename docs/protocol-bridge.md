@@ -1,12 +1,13 @@
-# 协议桥（Tauri ↔ ZhuYe 协议）
+# 协议桥（宿主机 ↔ ZhuYe 核心协议）
 
 <p align="center">
   <b>中文</b> · <a href="protocol-bridge.en.md">English</a>
 </p>
 
-> **线格式 = `zhuye_protocol::Event` / `Submission` 直接传递（snake_case JSON）。** 桌面端的 `zhuye_protocol` 是上游 `zhuye-protocol` 包的 Cargo 别名；同一信封与上游 TUI 和 `zhuye exec` 共享。
+> **线格式 = `zhuye_protocol::Event` / `Submission`（与 CLI / headless `desktop_ipc_bridge` 共享）。**
+> 纯 Rust GPUI 前端（`crates/zhuye-gpui`）在进程内直接传递同构强类型 `Op` / `Event`（零 WebView JSON 编解码往返），无头端到端门禁 `desktop_ipc_bridge` 仍消费同形 JSONL 信封。
 >
-> 阅读顺序：§1 信封 → §2 提交（UI → 后端）→ §3 事件（后端 → UI）→ §4 ID 配对 → §5 版本兼容性 → §6 生成的 TS 类型。
+> 阅读顺序：§1 信封 → §2 提交（UI → 宿主机）→ §3 事件（宿主机 → UI）→ §4 ID 配对 → §5 版本兼容性。
 
 ---
 

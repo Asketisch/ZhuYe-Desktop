@@ -2,7 +2,12 @@
 resolver = "2"
 members = [
     "app-core",
-    "src-tauri",
+    "crates/zhuye-desktop-host",
+    "crates/zhuye-gpui",
+]
+exclude = [
+    "archive/tauri",
+    "archive/tauri/src-tauri",
 ]
 
 [workspace.package]
@@ -104,7 +109,10 @@ zhuye-py   = { path = "zhuye-agent/crates/runtime/zhuye-py" }
 zhuye = { path = "zhuye-agent/crates/runtime/zhuye" }
 
 # Desktop 自有共享层(UI 无关应用层,Tauri 与未来其它 runtime 复用)
-zhuye-app-core    = { path = "app-core" }
+zhuye-app-core     = { path = "app-core" }
+zhuye-desktop-host = { path = "crates/zhuye-desktop-host" }
+fs2                = "0.4"
+tempfile           = "3"
 
 # ── 通用外部依赖(需与核心 workspace 对齐版本,核心 crate 的 workspace=true 会解析到这里)──
 tokio              = { version = "1", features = ["full"] }
@@ -136,9 +144,7 @@ insta              = { version = "1", features = ["yaml"] }
 # 探索,补手写用例盲区(桌面侧已在 src-tauri dev-dependencies 使用)。
 proptest           = "1"
 
-# Tauri 2 stack (used only by src-tauri)
-tauri              = { version = "2", features = [] }
-tauri-build        = { version = "2", features = [] }
+# Tauri 已退役：桌面端纯 Rust 宿主机与 GPUI 原生界面见 crates/zhuye-desktop-host 与 crates/zhuye-gpui。
 
 # LLM/Tools(核心 crate 依赖,需在此声明供 workspace=true 解析)
 reqwest            = { version = "0.12", features = ["json", "stream", "gzip", "rustls-tls"] }
@@ -192,6 +198,19 @@ opentelemetry         = "0.27"
 opentelemetry_sdk     = { version = "0.27", features = ["rt-tokio"] }
 opentelemetry-otlp    = { version = "0.27", features = ["http-proto", "reqwest-client", "trace"] }
 tracing-opentelemetry = "0.28"
+
+# ── 纯 Rust GPUI 前端底座（gpui-kit + gpui-fast）──
+gpui-kit = { version = "0.12", default-features = false, features = [
+    "gpui-fast",
+    "component",
+    "assets",
+    "x11",
+    "web-threads",
+    "tree-sitter-languages",
+] }
+portable-pty       = "0.9.0"
+alacritty_terminal = "0.26"
+pulldown-cmark     = "0.13"
 
 [profile.release]
 lto = "thin"

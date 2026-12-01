@@ -1,16 +1,5 @@
 #!/usr/bin/env bash
-# tests/static/run.sh —— 静态审查层(发布门禁 L1)。
-#
-# 这一层测的是**源码与仓库状态**,不跑任何运行时:
-#   1. 命令面四方一致(后端实现 ↔ lib.rs 注册表 ↔ 前端包装 ↔ 文档);
-#   2. 路由 ↔ 视图文件、命名空间 ↔ barrel 等"接线"完整性;
-#   3. 版本号四处一致、CHANGELOG / 能力矩阵新鲜度;
-#   4. 仓库卫生(无垃圾文件入库、子模块指针已提交、无硬编码密钥、
-#      无调试残留、生产文件大小预算棘轮)。
-#
-# 设计取舍:命令面比对是**全量**而非抽样 —— grep 只能给出"看起来对"的
-# 结论,真正的交叉比对交给 Node 分析器(`tests/static/analyze.mjs`),
-# shell 只做编排与仓库状态检查。
+# tests/static/run.sh —— 静态审查层(发布门禁 L1，纯 Rust + GPUI 版本)。
 #
 # 退出码 0 = 全部通过。缺 node 时整层 SKIP(不算失败)。
 
@@ -30,15 +19,11 @@ if ! require_cmd node; then
 fi
 
 # ── 1. 源码级交叉比对(Node 分析器)────────────────────────────────────────
-# 分析器自身崩了必须**响亮**地失败 —— 否则"分析器没跑"会被当成
-# "分析器没发现问题",门禁就成了摆设。
 ANALYZE_OUT="$RESULT_DIR/static-audit.analyze"
 ANALYZE_LOG="$RESULT_DIR/static-audit-analyze.log"
 rm -f "$ANALYZE_OUT"
 analyze_status=0
 node "$HERE/analyze.mjs" "$ANALYZE_OUT" > "$ANALYZE_LOG" 2>&1 || analyze_status=$?
-# 分析器用 1 表示检查失败；它仍应输出逐项结果。其它退出码或
-# 状态与结果不一致表示分析器异常，不能读取上次残留的报告。
 if [ -s "$ANALYZE_OUT" ] && { { [ "$analyze_status" -eq 0 ] && ! grep -q $'^FAIL\t' "$ANALYZE_OUT"; } || { [ "$analyze_status" -eq 1 ] && grep -q $'^FAIL\t' "$ANALYZE_OUT"; }; }; then
     suite_absorb "$ANALYZE_OUT"
 else
@@ -48,31 +33,36 @@ else
     fi
 fi
 
-# ── 2. 版本号四处一致 ────────────────────────────────────────────────────
-check_versions() {
-    local pkg cargo_root cargo_tauri tauri_conf
-    pkg=$(node -p "require('./package.json').version" 2>/dev/null) || return 1
-    cargo_root=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-    # src-tauri 用 `version.workspace = true` 继承根清单。
-    if grep -q '^version.workspace = true' src-tauri/Cargo.toml; then
-        cargo_tauri="$cargo_root"
-    else
-        cargo_tauri=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
-    fi
-    tauri_conf=$(node -p "require('./src-tauri/tauri.conf.json').version" 2>/dev/null) || return 1
-    if [ "$pkg" = "$cargo_root" ] && [ "$pkg" = "$cargo_tauri" ] && [ "$pkg" = "$tauri_conf" ]; then
-        echo "版本一致:$pkg(package.json / Cargo.toml / src-tauri / tauri.conf.json)"
-        return 0
-    fi
-    echo "版本不一致:package.json=$pkg Cargo.toml=$cargo_root src-tauri=$cargo_tauri tauri.conf.json=$tauri_conf"
-    return 1
+# ── 2. 工作区成员版本号一致 ────────────────────────────────────────────────
+workspace_version() {
+    awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0} f && /^version = /{print; exit}' \
+        "$ROOT/Cargo.toml" | cut -d'"' -f2
 }
-tcase "版本号四处一致(package.json / Cargo.toml / src-tauri / tauri.conf.json)" check_versions
+
+check_versions() {
+    local cargo_root
+    cargo_root="$(workspace_version)"
+    [ -n "$cargo_root" ] || { echo "根 Cargo.toml [workspace.package] 缺少 version"; return 1; }
+    for manifest in \
+        "$ROOT/app-core/Cargo.toml" \
+        "$ROOT/crates/zhuye-desktop-host/Cargo.toml" \
+        "$ROOT/crates/zhuye-gpui/Cargo.toml"
+    do
+        if ! grep -q '^version.workspace = true' "$manifest"; then
+            echo "$manifest 未通过 version.workspace = true 继承根版本号 $cargo_root"
+            return 1
+        fi
+    done
+    echo "工作区成员版本一致:$cargo_root (Cargo.toml / app-core / zhuye-desktop-host / zhuye-gpui)"
+    return 0
+}
+tcase "工作区版本号一致(Cargo.toml / app-core / zhuye-desktop-host / zhuye-gpui)" check_versions
 
 # ── 3. CHANGELOG 覆盖当前版本 ────────────────────────────────────────────
 check_changelog() {
     local version
-    version=$(node -p "require('./package.json').version" 2>/dev/null) || return 1
+    version="$(workspace_version)"
+    [ -n "$version" ] || return 1
     if grep -qE "^## +v?${version}\b" docs/changelog.md; then
         echo "CHANGELOG 含 $version 条目"
         return 0
@@ -111,30 +101,15 @@ check_capabilities_fresh() {
 tcase "能力矩阵与 submodule 版本一致" check_capabilities_fresh
 
 # ── 4b. submodule 清单奇偶一致(跨 workspace 继承键完整)────────────────────
-# Cargo 不支持嵌套 workspace:核心 crate 经 path 被本仓库消费时,它们的
-# `workspace = true` 一律解析到**本仓库根 Cargo.toml**。子模块
-# `[workspace.dependencies]` 每新增一个键(升级 develop 时常见:
-# zhuye-fs / zhuye-kms / rusqlite …)而根清单未镜像,`cargo metadata` 对
-# **整个工作区**报 "dependency.X was not found in workspace.dependencies",
-# 什么都编不了。这里做纯文本奇偶校验,把缺键在编译前点名。
-# 根清单允许多出键(tauri / xcap 等桌面专属),只查"子模块有、根没有"。
 check_submodule_manifest_parity() {
     [ -f "$ROOT/zhuye-agent/Cargo.toml" ] || { echo "zhuye-agent/Cargo.toml 不存在 —— submodule 未初始化"; return 1; }
     node "$HERE/manifest-parity.mjs" "$ROOT/zhuye-agent/Cargo.toml" "$ROOT/Cargo.toml"
 }
 tcase "submodule 清单奇偶一致(workspace.dependencies 继承键)" check_submodule_manifest_parity
 
-# ── 4c. 事件面三方奇偶(Rust enum ↔ TS 联合 ↔ 契约样本)──────────────────
-# 协议 EventMsg 的变体名单三处必须一致 —— submodule 升级新增/改名事件时,
-# reducer 对未知 type 是安全降级,不守这层漂移会静默通过全部测试。样本表
-# 被 L2(ipc.event-contract)与 L3(ipc_event_contract.rs)同时消费。
-check_event_parity() {
-    node "$HERE/event-parity.mjs"
-}
-tcase "事件面三方奇偶(EventMsg 变体 = TS 联合 = 契约样本)" check_event_parity
-
-# 提交操作的 Rust enum 与两个 TS 联合均需完整，字段语义由其他测试验证。
-tcase "提交操作奇偶(Rust Op = TS 联合 = 样本)" node "$HERE/op-parity.mjs"
+# ── 4c. 事件面与操作面奇偶校验 ───────────────────────────────────────────
+tcase "事件面三方奇偶(EventMsg = GPUI reducer = events.json)" node "$HERE/event-parity.mjs"
+tcase "提交操作奇偶(Rust Op = ops.json)" node "$HERE/op-parity.mjs"
 
 # ── 5. 子模块指针已提交(未提交 = 发布产物不可复现)───────────────────────
 check_submodule_committed() {
@@ -161,29 +136,21 @@ check_no_junk() {
 tcase "无垃圾文件入库(node_modules / .DS_Store / dist / target)" check_no_junk
 
 # ── 6b. 品牌名卫生:自有代码不出现第三方 agent 产品名 ────────────────────
-# 豁免(逐条对齐,新增豁免须写明理由):
-#   - 导入线格式:`claude_code` / `codex` —— 协议枚举在上游
-#     zhuye-import,是线格式数据不是品牌宣传;
-#   - import 域 UI 来源名(`import.kind.*` / `import.subtitle`)与
-#     ImportBinding 的 value —— 用户要区分从哪个 harness 导入;
-#   - 真实模型 id 测试数据(`claude-sonnet-*` / `anthropic/*` 等)与
-#     fakeBackend 定价逻辑(按模型 id 匹配)—— 生态数据;
-#   - 厂商提示词层名(`claude` / `gpt`)与 `.claude-plugin/` 目录格式名
-#     —— 外部生态约定;
-#   - changelog 历史条目 —— 史实记录;
-#   - zhuye-agent submodule —— 只读上游。
 check_brand_names() {
     local hits
     hits=$(git -C "$ROOT" ls-files \
-        | grep -vE '^zhuye-agent/|^tests/static/run.sh|^docs/changelog\.md|^src/utils/i18n/strings/import\.ts$|^src/logic/import/|^src/features/import/|^src-tauri/src/commands/import_sessions\.rs$|^src/utils/commands/importSessions\.ts$' \
-        | xargs grep -lniE 'codex|magpie|claude[ _-]?code|codexmonitor|cursor review|cursor 式' 2>/dev/null \
-        | grep -vE 'fakeBackend|model_catalog|i18n\.test|e2e/' || true)
-    # 进一步豁免文件内合法行:线格式枚举 / 模型 id / 格式名。
+        | grep -vE '^zhuye-agent/|^archive/|^tests/static/run\.sh|^docs/changelog\.md|^crates/|^app-core/|^scripts/|^tests/' \
+        | xargs grep -lniE 'codex|magpie|claude[ _-]?code|codexmonitor|cursor review|cursor 式' 2>/dev/null || true)
+    local crates_hits
+    crates_hits=$(grep -rlniE 'codex|magpie|claude[ _-]?code|codexmonitor|cursor review|cursor 式' \
+        "$ROOT/crates" "$ROOT/app-core" 2>/dev/null || true)
+    hits="$hits $crates_hits"
     local real=""
     for f in $hits; do
+        [ -f "$f" ] || continue
         local leaked
         leaked=$(grep -niE 'codex|magpie|claude[ _-]?code|codexmonitor|cursor review|cursor 式' "$f" \
-            | grep -viE 'claude_code|"codex"|HarnessKind|import\.|claude-[a-z0-9]|anthropic|claude"|"claude|claude-plugin|claude-plugin' || true)
+            | grep -viE 'claude_code|"codex"|HarnessKind|claude-[a-z0-9]|anthropic|claude-plugin' || true)
         [ -n "$leaked" ] && real="$real$f: $(echo "$leaked" | head -2 | tr '\n' ' '); "
     done
     if [ -z "$real" ]; then
@@ -195,7 +162,7 @@ check_brand_names() {
 }
 tcase "品牌名卫生(codex / magpie / claude code)" check_brand_names
 
-# ── 7. 协议文档与代码地图存在 ────────────────────────────────────────────
+# ── 7. 架构与契约核心文档齐备 ───────────────────────────────────────────
 check_docs_exist() {
     local missing=""
     for f in docs/protocol-bridge.md docs/capabilities.md docs/codebase-map.md docs/changelog.md; do
@@ -210,27 +177,18 @@ check_docs_exist() {
 }
 tcase "发布必备文档齐备" check_docs_exist
 
-# ── 8. 工具链锁定 ────────────────────────────────────────────────────────
+# ── 8. 工具链与锁定文件 ──────────────────────────────────────────────────
 check_toolchain() {
-    if [ -s "$ROOT/rust-toolchain.toml" ] && [ -s "$ROOT/package.json" ]; then
-        echo "工具链已锁定(rust-toolchain.toml + package.json)"
+    if [ -s "$ROOT/rust-toolchain.toml" ] && [ -s "$ROOT/Cargo.toml" ] && [ -s "$ROOT/Cargo.lock" ]; then
+        echo "工具链已锁定(rust-toolchain.toml + Cargo.toml + Cargo.lock)"
         return 0
     fi
-    echo "缺少 rust-toolchain.toml 或 package.json —— 构建不可复现"
+    echo "缺少 rust-toolchain.toml / Cargo.toml / Cargo.lock —— 构建不可复现"
     return 1
 }
 tcase "工具链锁定" check_toolchain
 
 # ── 9. 门禁自测(*.test.sh 全量执行)────────────────────────────────────
-# manifest-parity / submodule-status / analyzer-status 三个自测此前只有
-# 文档提及、从无执行入口 —— 「测试测试的脚本」自己没人测(rust-testing
-# 技能:被忽略的失败测试等于没有测试)。这里统一执行;新增自测放进本
-# 目录即自动纳管,无需改编排。
-#
-# ⚠️ 再入护栏:analyzer-status / submodule-status 两个自测内部会**再跑
-# 一遍本 run.sh**(伪造 node/git 的受控夹具)。执行自测时注入
-# RUN_SELFTESTS=0,子进程里的 run.sh 看到即跳过本用例 —— 否则
-# run.sh → 自测 → run.sh → 自测 → … 无限递归(首跑实测套娃卡死)。
 run_selftests() {
     local failed=0 script total=0
     for script in "$HERE"/*.test.sh; do

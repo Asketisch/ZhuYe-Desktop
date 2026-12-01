@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """desktop_e2e_lib.py —— 桌面端无头全链路端到端测试共享库。
 
-通过无头子进程 `desktop_ipc_bridge`（`src-tauri/examples/desktop_ipc_bridge.rs`）
-驱动生产唯一 `zhuye_desktop_lib::configure()` 命令注册表与事件通道（`zhuye_event` /
+通过无头子进程 `desktop_ipc_bridge`（`crates/zhuye-desktop-host/examples/desktop_ipc_bridge`）
+驱动纯 Rust 宿主机生产服务（`zhuye_desktop_host::services`）与事件前向器（`zhuye_event` /
 `zhuye_session_event` / `zhuye_event_gap`），实现不依赖 GUI 窗口的全链路自动化测试。
 
 双轨模式（与上游 `zhuye-agent/tests/live/cli_e2e_lib.py` 同口径）：

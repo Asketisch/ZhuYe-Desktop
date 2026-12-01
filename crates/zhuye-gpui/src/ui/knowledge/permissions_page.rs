@@ -1,0 +1,397 @@
+//! 权限规则管理、Prompt Guard 拦截统计与 Cargo Audit 工作区安全扫描视图。
+
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::{
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+};
+use zhuye_desktop_host::services;
+use zhuye_desktop_host::services::maintenance::SecurityScanResult;
+use zhuye_desktop_host::services::permissions::{
+    PermissionRuleInfo, PermissionRuleInput, RuleScope,
+};
+
+use crate::app::HostRuntime;
+use crate::stores::AgentStoreHandle;
+use crate::theme::tokens::{RADIUS_MD, RADIUS_SM};
+use crate::ui::nav::NavController;
+use crate::ui::primitives::{badge_pill, pill_btn, theme, tr};
+
+/// Permissions + Security + GuardStats 实体（兼容独立路由与内嵌设置视图）。
+pub struct PermissionsPageView {
+    embedded: bool,
+    rules: Vec<PermissionRuleInfo>,
+    in_tool: Entity<InputState>,
+    in_pattern: Entity<InputState>,
+    action: &'static str,
+    scan_result: Option<SecurityScanResult>,
+    scanning: bool,
+    loaded: bool,
+    error: Option<String>,
+}
+
+impl PermissionsPageView {
+    pub fn new(embedded: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let in_tool = cx.new(|cx| InputState::new(window, cx).placeholder("Tool name (e.g. Bash)"));
+        let in_pattern = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Optional bash command glob (e.g. git status*)")
+        });
+        Self {
+            embedded,
+            rules: Vec::new(),
+            in_tool,
+            in_pattern,
+            action: "allow",
+            scan_result: None,
+            scanning: false,
+            loaded: false,
+            error: None,
+        }
+    }
+
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        cx.spawn(async move |weak, cx| {
+            let a1 = host.agent.clone();
+            let a2 = host.agent.clone();
+            let r = host
+                .tokio
+                .spawn(async move { services::permissions::list_permission_rules(&a1).await })
+                .await;
+            let _ = host
+                .tokio
+                .spawn(async move { services::skills::query_guard_stats(&a2).await })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.loaded = true;
+                if let Ok(Ok(list)) = r {
+                    this.rules = list;
+                    this.error = None;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn add_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tool = self.in_tool.read(cx).value().trim().to_string();
+        if tool.is_empty() {
+            return;
+        }
+        let pat = self.in_pattern.read(cx).value().trim().to_string();
+        let input = PermissionRuleInput {
+            tool,
+            action: self.action.to_string(),
+            tool_glob: None,
+            shell_pattern: (!pat.is_empty()).then_some(pat),
+            resource_glob: None,
+        };
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        self.in_tool.update(cx, |i, cx| i.set_value("", window, cx));
+        self.in_pattern
+            .update(cx, |i, cx| i.set_value("", window, cx));
+        cx.spawn(async move |weak, cx| {
+            let res = host
+                .tokio
+                .spawn(async move { services::permissions::add_permission_rule(input).await })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                if let Ok(Err(e)) = res {
+                    this.error = Some(e.msg);
+                } else {
+                    this.refresh(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn run_audit(&mut self, cx: &mut Context<Self>) {
+        if self.scanning {
+            return;
+        }
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        self.scanning = true;
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let res = host
+                .tokio
+                .spawn(async move { services::maintenance::run_security_scan(&host.agent).await })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.scanning = false;
+                match res {
+                    Ok(Ok(report)) => this.scan_result = Some(report),
+                    Ok(Err(e)) => this.error = Some(e.msg),
+                    Err(e) => this.error = Some(e.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for PermissionsPageView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.loaded {
+            self.loaded = true;
+            self.refresh(cx);
+        }
+        let t = theme(cx);
+        let guard = cx
+            .try_global::<AgentStoreHandle>()
+            .and_then(|h| h.0.read(cx).state.guard_stats.clone());
+
+        div()
+            .id("zhuye-permissions-page")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(if self.embedded {
+                t.bg.opacity(0.0)
+            } else {
+                t.bg
+            })
+            .when(!self.embedded, |el| {
+                el.child(
+                    div()
+                        .h(px(44.0))
+                        .px(px(18.0))
+                        .border_b_1()
+                        .border_color(t.line)
+                        .bg(t.surface)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(
+                                    pill_btn("perm-back", tr("settingsPage.back", cx), false, &t)
+                                        .on_click(|_, _, cx| NavController::go_chat(cx)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(t.fs_md))
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .text_color(t.fg)
+                                        .child(tr("nav.permissions", cx)),
+                                ),
+                        )
+                        .child(
+                            pill_btn("perm-ref", tr("common.refresh", cx), false, &t)
+                                .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .id("perm-scroll")
+                    .flex_1()
+                    .overflow_y_scrollbar()
+                    .p(px(if self.embedded { 4.0 } else { 18.0 }))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .when_some(self.error.clone(), |el, e| {
+                        el.child(
+                            div()
+                                .p(px(8.0))
+                                .rounded(px(RADIUS_SM))
+                                .bg(t.danger_bg)
+                                .text_size(px(t.fs_xs))
+                                .text_color(t.danger)
+                                .child(e),
+                        )
+                    })
+                    .child(
+                        div()
+                            .p(px(12.0))
+                            .rounded(px(RADIUS_MD))
+                            .bg(t.surface)
+                            .border_1()
+                            .border_color(t.line)
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_size(px(t.fs_sm))
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(t.fg)
+                                    .child("Add User Permission Rule"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(div().flex_1().child(Input::new(&self.in_tool)))
+                                    .children(["allow", "ask", "deny"].into_iter().map(|act| {
+                                        pill_btn(
+                                            format!("perm-act-{act}"),
+                                            act,
+                                            self.action == act,
+                                            &t,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.action = act;
+                                                cx.notify();
+                                            }),
+                                        )
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(div().flex_1().child(Input::new(&self.in_pattern)))
+                                    .child(
+                                        pill_btn("perm-add-btn", "Add Rule", true, &t).on_click(
+                                            cx.listener(|this, _, window, cx| {
+                                                this.add_rule(window, cx);
+                                            }),
+                                        ),
+                                    ),
+                            ),
+                    )
+                    .children(self.rules.iter().map(|r| {
+                        let scope_str = match r.scope {
+                            RuleScope::Config => "config",
+                            RuleScope::Project => "project",
+                            RuleScope::User => "user",
+                        };
+                        let (abg, afg) = match r.action.as_str() {
+                            "allow" => (t.ok_bg, t.ok),
+                            "deny" => (t.danger_bg, t.danger),
+                            _ => (t.warn_bg, t.warn),
+                        };
+                        div()
+                            .p(px(8.0))
+                            .rounded(px(RADIUS_SM))
+                            .bg(t.surface)
+                            .border_1()
+                            .border_color(t.line)
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(badge_pill(&r.action, abg, afg, &t))
+                                    .child(badge_pill(scope_str, t.surface_2, t.fg_3, &t))
+                                    .child(
+                                        div()
+                                            .text_size(px(t.fs_sm))
+                                            .text_color(t.fg)
+                                            .child(r.tool.clone()),
+                                    ),
+                            )
+                            .when_some(
+                                r.shell_pattern.clone().or_else(|| r.tool_glob.clone()),
+                                |row, pat| {
+                                    row.child(
+                                        div().text_size(px(t.fs_xs)).text_color(t.fg_4).child(pat),
+                                    )
+                                },
+                            )
+                    }))
+                    .when_some(guard, |el, gs| {
+                        el.child(
+                            div()
+                                .p(px(12.0))
+                                .rounded(px(RADIUS_MD))
+                                .bg(t.surface)
+                                .border_1()
+                                .border_color(t.line)
+                                .flex()
+                                .flex_wrap()
+                                .gap(px(8.0))
+                                .child(badge_pill(
+                                    if gs.enabled {
+                                        "Prompt Guard On"
+                                    } else {
+                                        "Prompt Guard Off"
+                                    },
+                                    if gs.enabled { t.ok_bg } else { t.surface_2 },
+                                    if gs.enabled { t.ok } else { t.fg_3 },
+                                    &t,
+                                ))
+                                .child(badge_pill(
+                                    format!("def blocked: {}", gs.definitions_blocked),
+                                    t.surface_2,
+                                    t.fg_2,
+                                    &t,
+                                ))
+                                .child(badge_pill(
+                                    format!("out blocked: {}", gs.outputs_blocked),
+                                    t.surface_2,
+                                    t.fg_2,
+                                    &t,
+                                )),
+                        )
+                    })
+                    .child(
+                        div()
+                            .p(px(12.0))
+                            .rounded(px(RADIUS_MD))
+                            .bg(t.surface)
+                            .border_1()
+                            .border_color(t.line)
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_size(px(t.fs_sm))
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .text_color(t.fg)
+                                            .child("Cargo Audit Security Scan"),
+                                    )
+                                    .child(
+                                        pill_btn(
+                                            "perm-audit-run",
+                                            if self.scanning {
+                                                "Scanning…"
+                                            } else {
+                                                "Run Scan"
+                                            },
+                                            true,
+                                            &t,
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| this.run_audit(cx))),
+                                    ),
+                            )
+                            .when_some(self.scan_result.as_ref(), |box_el, rep| {
+                                box_el.child(
+                                    div()
+                                        .text_size(px(t.fs_xs))
+                                        .text_color(t.fg_2)
+                                        .child(rep.summary.clone()),
+                                )
+                            }),
+                    ),
+            )
+    }
+}

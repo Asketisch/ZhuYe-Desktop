@@ -6,7 +6,7 @@
 #   4. 脚本不得踩 bash 3.2「变量名紧跟多字节字符」的展开陷阱（实测会 unbound variable）。
 # 所有读写都经 ZHUYE_ICONS_DIR / ZHUYE_PUBLIC_ICON / ZHUYE_ICON_SOURCE /
 # ZHUYE_TRAY_SOURCE / ZHUYE_BRAND_MARK 重定向到临时目录，
-# 不触碰 src-tauri/icons、public/ 与 zhuye-agent/res/。
+# 不触碰 assets/icons 与 zhuye-agent/res/。
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -25,8 +25,6 @@ trap 'rm -rf "$fixture"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 have_engine() {
-    [ -x "$ROOT/node_modules/.bin/tauri" ] && return 0
-    command -v tauri >/dev/null 2>&1 && return 0
     python3 -c 'import PIL' >/dev/null 2>&1
 }
 

@@ -13,23 +13,20 @@
 #
 # 约定（与 docs/changelog.md「采用 logo.png 作为跨平台统一应用 logo」一致）：
 #   应用图标源图 = zhuye-agent/res/logo.png（submodule 资源，ZhuYe-Desktop 根目录不另存副本）
-#   —— 不带参数时始终用它，与当前工作目录无关；产物 = src-tauri/icons/，文件名白名单见 EXPECTED。
+#   —— 不带参数时始终用它，与当前工作目录无关；产物 = assets/icons/，文件名白名单见 EXPECTED。
 #   托盘图标源图 = zhuye-agent/res/clear-logo.png（透明底彩色徽章，独立于应用图标；缺失时回落
 #   logo.png 推导）。源图在 submodule 里，只读不写；未初始化 submodule 时先
-#   `git submodule update --init`。tauri icon 顺带产出的无消费方资产（UWP Square*Logo.png、
-#   android/、ios/、64x64.png）会被清掉，保证目录内容与 tauri.conf.json 的
-#   bundle.icon 一一对应。
-#   引擎优先级：tauri CLI（官方，.icns/.ico 最稳）→ 本地 python3 + Pillow（macOS 上
-#   .icns 走 iconutil，其他平台用内置 icns 写入器）。
+#   `git submodule update --init`。
+#   引擎：本地 python3 + Pillow（macOS 上 .icns 走 iconutil，其他平台用内置 icns 写入器）。
 #
 # 环境变量覆盖（与 install.sh 的 ZHUYE_INSTALL_* 同风格，门禁自测靠它们跑在临时目录）：
 #   ZHUYE_ICON_SOURCE   默认源图（默认 <仓库根>/zhuye-agent/res/logo.png）
 #   ZHUYE_TRAY_SOURCE   托盘源图（默认 <仓库根>/zhuye-agent/res/clear-logo.png）
-#   ZHUYE_ICONS_DIR     产物目录（默认 <仓库根>/src-tauri/icons）
-#   ZHUYE_PUBLIC_ICON   favicon 路径（默认 <仓库根>/public/tauri-icon.png）
-#   ZHUYE_BRAND_MARK    侧栏品牌位路径（默认 <仓库根>/public/brand-mark.png）
+#   ZHUYE_ICONS_DIR     产物目录（默认 <仓库根>/assets/icons）
+#   ZHUYE_PUBLIC_ICON   可选 favicon 路径（默认空；传入时同步生成）
+#   ZHUYE_BRAND_MARK    可选品牌图路径（默认空；传入时同步生成并校验）
 #
-# icon32.png 特殊处理：src-tauri/src/tray.rs 用 include_bytes! 把它编进托盘，彩色直出
+# icon32.png 特殊处理：crates/zhuye-gpui/src/os/tray.rs 用 include_bytes! 把它编进托盘，彩色直出
 #   （非 template，不走系统着色），所以它不能是整张方图标（否则菜单栏里是一个实心方块），
 #   且必须自带透明底。托盘源图（clear-logo.png）自带透明底时裁 bbox 保色缩放；回落
 #   logo.png 时按亮度阈值推导剪影 alpha、RGB 保留原图亮部颜色。
@@ -39,10 +36,9 @@ set -euo pipefail
 # 仓库根 = 本脚本父目录的父目录；-P 解析软链接，保证无论从哪儿调用，
 # 默认源图都落在 ZhuYe-Desktop/zhuye-agent/res/logo.png（submodule 资源）上。
 REPO_ROOT="$(cd -P "$(dirname "$0")/.." && pwd)"
-ICONS_DIR="${ZHUYE_ICONS_DIR:-$REPO_ROOT/src-tauri/icons}"
-PUBLIC_ICON="${ZHUYE_PUBLIC_ICON:-$REPO_ROOT/public/tauri-icon.png}"
-BRAND_MARK="${ZHUYE_BRAND_MARK:-$REPO_ROOT/public/brand-mark.png}"
-CONF="$REPO_ROOT/src-tauri/tauri.conf.json"
+ICONS_DIR="${ZHUYE_ICONS_DIR:-$REPO_ROOT/assets/icons}"
+PUBLIC_ICON="${ZHUYE_PUBLIC_ICON:-}"
+BRAND_MARK="${ZHUYE_BRAND_MARK:-}"
 
 # 产出文件名（= 现有仓库布局）与期望尺寸；icns/ico 只校验魔数。
 EXPECTED=(32x32.png icon32.png 128x128.png "128x128@2x.png" 256x256.png icon.png icon.icns icon.ico)
@@ -66,11 +62,7 @@ for p in python3 python; do
 done
 
 HAVE_CLI=false
-TAURI=()
-if command -v tauri >/dev/null 2>&1; then TAURI=(tauri); HAVE_CLI=true
-elif [ -x "$REPO_ROOT/node_modules/.bin/tauri" ]; then TAURI=("$REPO_ROOT/node_modules/.bin/tauri"); HAVE_CLI=true
-elif command -v pnpm >/dev/null 2>&1 && [ -d "$REPO_ROOT/node_modules/@tauri-apps/cli" ]; then TAURI=(pnpm exec tauri); HAVE_CLI=true
-fi
+# 纯 Rust 构型下已移除 Tauri CLI；图标生成统一走 python3 + Pillow / iconutil。
 
 # --------------------------------------------------------------- 参数解析
 SRC=""
@@ -209,12 +201,13 @@ if $CHECK_ONLY; then
   if [ -f "$TRAY_SOURCE" ] && [ "$TRAY_SOURCE" -nt "$ICONS_DIR/icon32.png" ]; then
     echo "  ✗ 托盘源图比 icon32.png 新：$TRAY_SOURCE —— 请重跑：bash scripts/gen-icons.sh"; fail=1
   fi
-  # 侧栏品牌位（brand-mark.png）：缺失即失败（前端 <img> 没有回落位）；
-  # 与 icon32.png 同用 clear-logo.png 源但产物独立，新鲜度单独校验。
-  if [ ! -f "$BRAND_MARK" ]; then
-    echo "  ✗ 侧栏品牌位缺失：$BRAND_MARK —— 请重跑：bash scripts/gen-icons.sh"; fail=1
-  elif [ -f "$TRAY_SOURCE" ] && [ "$TRAY_SOURCE" -nt "$BRAND_MARK" ]; then
-    echo "  ✗ 托盘源图比侧栏品牌位新：$TRAY_SOURCE —— 请重跑：bash scripts/gen-icons.sh"; fail=1
+  # 侧栏品牌位（显式传入 BRAND_MARK 时同步校检）。
+  if [ -n "$BRAND_MARK" ]; then
+    if [ ! -f "$BRAND_MARK" ]; then
+      echo "  ✗ 侧栏品牌位缺失：$BRAND_MARK —— 请重跑：bash scripts/gen-icons.sh"; fail=1
+    elif [ -f "$TRAY_SOURCE" ] && [ "$TRAY_SOURCE" -nt "$BRAND_MARK" ]; then
+      echo "  ✗ 托盘源图比侧栏品牌位新：$TRAY_SOURCE —— 请重跑：bash scripts/gen-icons.sh"; fail=1
+    fi
   fi
   if [ "$fail" -ne 0 ]; then echo "校验未通过"; exit 1; fi
   report "$ICONS_DIR"
@@ -249,17 +242,13 @@ PY
     fi ;;
 esac
 
-# ----------------------------------------------------------- 引擎 1：CLI
+# ----------------------------------------------------------- 引擎：本地工具链
 gen_via_cli() {
-  $HAVE_CLI || return 1
-  echo "→ 引擎：tauri CLI"
-  "${TAURI[@]}" icon "$NORM" -o "$OUT" >/dev/null 2>&1 || return 1
-  [ -f "$OUT/icon.icns" ] && [ -f "$OUT/icon.ico" ]
+  return 1
 }
 
-# ------------------------------------------------------- 引擎 2：本地工具链
 gen_via_local() {
-  [ -n "$PYTHON" ] || die "没有可用的 tauri CLI，且 python3 缺 Pillow。先 pnpm install，或 pip install pillow"
+  [ -n "$PYTHON" ] || die "python3 缺 Pillow，无法生成图标。请安装 pillow (pip install pillow)"
   echo "→ 引擎：本地工具链（python3 + Pillow$([ "$(uname)" = Darwin ] && echo " + iconutil")）"
   "$PYTHON" - "$NORM" "$OUT" <<'PY'
 import os, sys
@@ -395,25 +384,26 @@ find "$ICONS_DIR" -maxdepth 1 -type f ! \( "${NAMES[@]}" \) -print -delete
 find "$ICONS_DIR" -mindepth 1 -maxdepth 1 -type d -print -exec rm -rf {} +
 echo "已写入 $ICONS_DIR"
 
-if $SYNC_WEB && [ -d "$REPO_ROOT/public" ]; then
-  if [ -n "$PYTHON" ]; then
-    "$PYTHON" - "$NORM" "$PUBLIC_ICON" <<'PY'
+if $SYNC_WEB && { [ -n "$PUBLIC_ICON" ] || [ -n "$BRAND_MARK" ]; }; then
+  if [ -n "$PUBLIC_ICON" ]; then
+    mkdir -p "$(dirname "$PUBLIC_ICON")"
+    if [ -n "$PYTHON" ]; then
+      "$PYTHON" - "$NORM" "$PUBLIC_ICON" <<'PY'
 import sys
 from PIL import Image
 Image.open(sys.argv[1]).convert("RGBA").resize((512, 512), Image.LANCZOS).save(
     sys.argv[2], optimization=True)
 PY
-  else
-    cp "$OUT/icon.png" "$PUBLIC_ICON"
+    else
+      cp "$OUT/icon.png" "$PUBLIC_ICON"
+    fi
+    echo "已写入 ${PUBLIC_ICON}"
   fi
-  echo "已写入 ${PUBLIC_ICON}（index.html favicon）"
 
-  # 侧栏品牌位：托盘源图（自带透明底）裁内容 bbox → 方形居中 → 64×64
-  # （内容 56/64，与托盘 28/32 同比例留呼吸位）。保留原色 —— 品牌位与托盘
-  # 一样都是彩色直出，明暗两套主题下显示彩色徽记。托盘源图缺失时回落应用
-  # 图标（黑底方形，亮色主题会露出底色，此时建议补 zhuye-agent/res/clear-logo.png）。
-  if [ -n "$PYTHON" ] && [ -f "$TRAY_SOURCE" ]; then
-    "$PYTHON" - "$TRAY_SOURCE" "$BRAND_MARK" <<'PY'
+  if [ -n "$BRAND_MARK" ]; then
+    mkdir -p "$(dirname "$BRAND_MARK")"
+    if [ -n "$PYTHON" ] && [ -f "$TRAY_SOURCE" ]; then
+      "$PYTHON" - "$TRAY_SOURCE" "$BRAND_MARK" <<'PY'
 import sys
 from PIL import Image
 
@@ -430,27 +420,29 @@ inner = square.resize((56, 56), Image.LANCZOS)
 mark.paste(inner, (4, 4), inner)
 mark.save(dst, optimization=True)
 PY
-    echo "已写入 ${BRAND_MARK}（侧栏品牌位，托盘源图推导）"
-  elif command -v sips >/dev/null 2>&1 && [ -f "$TRAY_SOURCE" ]; then
-    cp "$TRAY_SOURCE" "$BRAND_MARK"
-    sips -Z 64 "$BRAND_MARK" >/dev/null 2>&1
-    echo "已写入 ${BRAND_MARK}（侧栏品牌位，无 Pillow 改用 sips 直接缩放）"
-  elif [ -f "$OUT/icon.png" ]; then
-    cp "$OUT/icon.png" "$BRAND_MARK"
-    echo "已写入 ${BRAND_MARK}（侧栏品牌位，托盘源图缺失回落应用图标）"
+      echo "已写入 ${BRAND_MARK}（托盘源图推导）"
+    elif command -v sips >/dev/null 2>&1 && [ -f "$TRAY_SOURCE" ]; then
+      cp "$TRAY_SOURCE" "$BRAND_MARK"
+      sips -Z 64 "$BRAND_MARK" >/dev/null 2>&1
+      echo "已写入 ${BRAND_MARK}"
+    elif [ -f "$OUT/icon.png" ]; then
+      cp "$OUT/icon.png" "$BRAND_MARK"
+      echo "已写入 ${BRAND_MARK}"
+    fi
   fi
 fi
 
-# ------------------------------------------------- 与 tauri.conf.json 对齐
-echo "检查 src-tauri/tauri.conf.json 的 bundle.icon："
+# ------------------------------------------------- 图标文件完整性检查
 missing=0
-for entry in $(grep -o '"icons/[^"]*"' "$CONF" | tr -d '"'); do
-  if [ -f "$REPO_ROOT/src-tauri/$entry" ]; then echo "  ✓ $entry"
-  else echo "  ✗ $entry 不存在"; missing=1; fi
+for entry in "${EXPECTED[@]}"; do
+  if [ ! -f "$ICONS_DIR/$entry" ]; then
+    echo "  ✗ $entry 不存在"
+    missing=1
+  fi
 done
 
 if [ "$missing" -eq 0 ] && command -v git >/dev/null 2>&1 && [ -d "$REPO_ROOT/.git" ]; then
-  changed="$(git -C "$REPO_ROOT" status --porcelain -- src-tauri/icons public/tauri-icon.png)"
+  changed="$(git -C "$REPO_ROOT" status --porcelain -- assets/icons)"
   if [ -n "$changed" ]; then
     echo "变更："
     printf '%s\n' "$changed" | sed 's/^/  /'

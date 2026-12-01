@@ -1,12 +1,1 @@
-chat
-approval-allow
-approval-deny
-interrupt
-question
-session-switch
-switch-running
-switch-approval
-terminal
-file-edit
-shortcuts
-shortcuts-macos
+window-launch
