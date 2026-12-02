@@ -302,7 +302,7 @@ jobs:
             bundles: deb,appimage
             bin_path: target/release-fast/zhuye-desktop
           - os: macos
-            runner: macos-15
+            runner: macos-latest
             bundles: app,dmg
             bin_path: target/release-fast/zhuye-desktop
           - os: windows
@@ -351,6 +351,7 @@ jobs:
         shell: bash
         env:
           ZHUYE_PERF_BIN: ${{ matrix.bin_path }}
+          ZHUYE_PERF_CARGO_PROFILE: release-fast
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: python3 tests/performance.py
 

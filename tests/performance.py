@@ -24,6 +24,18 @@ else:
     BINARY = _DEFAULT_BIN
 
 
+_CARGO_TIMEOUT = int(os.environ.get("ZHUYE_PERF_TIMEOUT", "900"))
+
+
+def _resolve_cargo_profile() -> str | None:
+    profile = os.environ.get("ZHUYE_PERF_CARGO_PROFILE", "").strip()
+    if profile:
+        return profile
+    if BINARY.parent.name in ("release-fast", "release"):
+        return BINARY.parent.name
+    return None
+
+
 def run(command: list[str], *, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         command,
@@ -31,7 +43,7 @@ def run(command: list[str], *, env: dict[str, str] | None = None) -> subprocess.
         env=env,
         capture_output=True,
         text=True,
-        timeout=300,
+        timeout=_CARGO_TIMEOUT,
     )
 
 
@@ -92,7 +104,14 @@ def main() -> int:
             cold_start_seconds.append(round(elapsed, 3))
         report["cold_start_seconds"] = cold_start_seconds
 
-    frontend = run(["cargo", "test", "--locked", "-p", "zhuye-gpui", "--features", "test-support", "perf_tests", "--", "--nocapture"])
+    profile_args: list[str] = []
+    cargo_profile = _resolve_cargo_profile()
+    if cargo_profile == "release":
+        profile_args = ["--release"]
+    elif cargo_profile:
+        profile_args = ["--profile", cargo_profile]
+
+    frontend = run(["cargo", "test", "--locked", *profile_args, "-p", "zhuye-gpui", "--lib", "--features", "test-support", "perf_tests", "--", "--nocapture"])
     report["frontend_perf"] = {
         "returncode": frontend.returncode,
         "stdout_tail": frontend.stdout[-2000:],
@@ -101,7 +120,7 @@ def main() -> int:
         print(frontend.stdout + frontend.stderr, file=sys.stderr)
         return 1
 
-    backend = run(["cargo", "test", "--locked", "-p", "zhuye-desktop-host", "--test", "perf_budgets", "--", "--nocapture"])
+    backend = run(["cargo", "test", "--locked", *profile_args, "-p", "zhuye-desktop-host", "--test", "perf_budgets", "--", "--nocapture"])
     report["backend_perf"] = {
         "returncode": backend.returncode,
         "stdout_tail": backend.stdout[-2000:],
