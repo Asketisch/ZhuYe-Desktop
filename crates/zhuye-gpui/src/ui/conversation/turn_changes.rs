@@ -172,11 +172,13 @@ where
                                                     .text_color(t.diff_del_fg)
                                                     .child(format!("−{}", ch.removed)),
                                             )
-                                            .child(
+                                            .child({
+                                                let diff_btn_id =
+                                                    format!("rev-diff-{turn_id}-{idx}");
+                                                let diff_btn_dbg = diff_btn_id.clone();
                                                 div()
-                                                    .id(gpui_kit::SharedString::from(format!(
-                                                        "rev-diff-{turn_id}-{idx}"
-                                                    )))
+                                                    .id(gpui_kit::SharedString::from(diff_btn_id))
+                                                    .debug_selector(move || diff_btn_dbg.clone())
                                                     .px(px(6.0))
                                                     .py(px(1.0))
                                                     .rounded(px(RADIUS_XS))
@@ -199,8 +201,8 @@ where
                                                             cx,
                                                         );
                                                     })
-                                                    .child(tr("inspector.tab.diff", cx)),
-                                            ),
+                                                    .child(tr("inspector.tab.diff", cx))
+                                            }),
                                     ),
                             )
                             .when(is_open && diff_viewer.is_some(), |el| {

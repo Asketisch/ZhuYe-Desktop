@@ -7,6 +7,8 @@
 //! - 超过 `INLINE_HIGHLIGHT_MAX_LINES`（2000 行）或超长行（>1000 字节）自动跳过高亮保流畅；
 //! - 透出逆向 hunk 应用接口（复用 `stores::diff_hunks`）供审查撤回/逐块拒绝调用。
 
+use std::borrow::Cow;
+
 use gpui_kit::component::diff::{
     Diff, DiffChangeIndicator, DiffFile, DiffHoverHighlight, DiffHunkSeparator, DiffInlineUnit,
     DiffMode, DiffParseError, DiffParseOptions, DiffState,
@@ -25,6 +27,47 @@ use crate::theme::{RADIUS_MD, ThemeState};
 /// 超过该行数不做语法高亮（对齐 `DiffViewer.tsx` 性能护栏）。
 pub const DIFF_INLINE_HIGHLIGHT_MAX_LINES: usize = 2000;
 
+/// 为缺少 `---`/`+++` 文件头的纯 hunk unified diff（如工具直出的 `TextDiff::unified_diff()`）补齐标准文件头，
+/// 避免 `DiffFile::parse_with` 报错 `hunk has no file header`。
+pub(crate) fn normalize_unified_patch<'a>(
+    patch: &'a str,
+    override_path: Option<&str>,
+) -> Cow<'a, str> {
+    let mut has_old_header = false;
+    let mut has_new_header = false;
+    let mut first_hunk_before_headers = false;
+    for raw in patch.lines() {
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if line.starts_with("--- ") {
+            has_old_header = true;
+        } else if line.starts_with("+++ ") && has_old_header {
+            has_new_header = true;
+            break;
+        } else if line.starts_with("@@ ") {
+            first_hunk_before_headers = true;
+            break;
+        }
+    }
+    if !first_hunk_before_headers || (has_old_header && has_new_header) {
+        return Cow::Borrowed(patch);
+    }
+
+    let sanitized_path = override_path
+        .map(|p| p.replace(['\r', '\n', '\t'], " ").trim().to_string())
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "changes.diff".to_string());
+    let body = if patch.contains("\r\n") {
+        Cow::Owned(patch.replace("\r\n", "\n"))
+    } else {
+        Cow::Borrowed(patch)
+    };
+    let normalized = format!(
+        "--- {sanitized_path}\n+++ {sanitized_path}\n{}",
+        body.trim_start_matches('\n')
+    );
+    Cow::Owned(normalized)
+}
+
 /// 解析 unified patch 为 `DiffFile` 列表，若指定单文件 `override_path` 则注入对应语法语言。
 pub fn parse_patch_files(
     patch: &str,
@@ -33,8 +76,9 @@ pub fn parse_patch_files(
     if patch.trim().is_empty() {
         return Ok(Vec::new());
     }
+    let normalized = normalize_unified_patch(patch, override_path);
     let options = DiffParseOptions::new().truncated_hunks(true);
-    let mut files = DiffFile::parse_with(patch, options)?;
+    let mut files = DiffFile::parse_with(normalized.as_ref(), options)?;
     if let Some(path) = override_path.filter(|p| !p.trim().is_empty())
         && let Some(lang) = language_from_path(path)
         && files.len() == 1
@@ -168,6 +212,7 @@ impl Render for DiffViewerView {
 
         let mut container = div()
             .id("zhuye-diff-viewer")
+            .debug_selector(|| "zhuye-diff-viewer".into())
             .size_full()
             .overflow_hidden()
             .rounded(px(RADIUS_MD))
@@ -180,7 +225,11 @@ impl Render for DiffViewerView {
                 .p_3()
                 .text_color(theme.danger)
                 .text_size(px(theme.fs_sm))
-                .child(err.clone());
+                .child(
+                    div()
+                        .debug_selector(|| "zhuye-diff-error".into())
+                        .child(err.clone()),
+                );
         }
 
         if file_count == 0 {
