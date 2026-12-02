@@ -68,62 +68,7 @@ pub fn normalize_image_data(v: serde_json::Value) -> HostResult<serde_json::Valu
     }
 }
 
-/// 小型 base64 编码器（供图片附件读取、媒体模块共同复用）。
-pub fn base64_encode(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = chunk.get(1).copied().unwrap_or(0);
-        let b2 = chunk.get(2).copied().unwrap_or(0);
-        let triple = ((b0 as u32) << 16) | ((b1 as u32) << 8) | (b2 as u32);
-        let idx0 = ((triple >> 18) & 0x3F) as usize;
-        let idx1 = ((triple >> 12) & 0x3F) as usize;
-        let idx2 = ((triple >> 6) & 0x3F) as usize;
-        let idx3 = (triple & 0x3F) as usize;
-        out.push(ALPHABET[idx0] as char);
-        out.push(ALPHABET[idx1] as char);
-        out.push(if chunk.len() > 1 {
-            ALPHABET[idx2] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            ALPHABET[idx3] as char
-        } else {
-            '='
-        });
-    }
-    out
-}
-
-/// 小型 base64 解码器（供图片附件、文件上传共同复用）。
-pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut rev = [255u8; 256];
-    for (i, &c) in ALPHABET.iter().enumerate() {
-        rev[c as usize] = i as u8;
-    }
-    let mut acc: u32 = 0;
-    let mut bits: u32 = 0;
-    let mut out = Vec::with_capacity(input.len() / 4 * 3);
-    for ch in input.bytes() {
-        if ch == b'=' || ch == b'\n' || ch == b'\r' {
-            continue;
-        }
-        let v = rev[ch as usize];
-        if v == 255 {
-            return None;
-        }
-        acc = (acc << 6) | v as u32;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-        }
-    }
-    Some(out)
-}
+pub use crate::domain::codec::{base64_decode, base64_encode};
 
 /// 中断当前主会话或指定子代理。
 pub async fn interrupt(agent: &MinimalAgent, child_id: Option<String>) -> HostResult<String> {
