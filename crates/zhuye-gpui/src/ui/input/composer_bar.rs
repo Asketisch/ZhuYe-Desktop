@@ -17,7 +17,7 @@ use gpui_kit::{
 use crate::app::HostRuntime;
 use crate::stores::AgentStoreHandle;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
-use crate::ui::primitives::{icon_btn_tip, named_debug_selector, pill_btn, tr, with_tooltip};
+use crate::ui::primitives::{icon_btn_tip, named_debug_selector, tr, with_tooltip};
 
 /// 单击事件回调类型别名（避免深层泛型膨胀并消除 `clippy::type_complexity`）。
 pub(super) type ClickCb = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -43,13 +43,13 @@ pub(super) struct BottomBarProps<'a> {
 
 /// Composer 底栏事件回调集合。
 pub(super) struct BottomBarActions {
-    pub(super) on_toggle_steer: ClickCb,
+    pub(super) on_select_steer: SendModeCb,
     pub(super) on_send: ClickCb,
     pub(super) on_menu_open_change: MenuOpenCb,
     pub(super) on_select_send_on_enter: SendModeCb,
 }
 
-/// 渲染响应式 Composer 底部控制栏，防止窄栏场景下分体发送按钮被裁切遮挡。
+/// 渲染响应式 Composer 底部控制栏，防止窄栏场景下控件错位及分体发送按钮被裁切遮挡。
 pub(super) fn render_composer_bottom_bar(
     props: BottomBarProps<'_>,
     actions: BottomBarActions,
@@ -61,32 +61,18 @@ pub(super) fn render_composer_bottom_bar(
         actions.on_send,
         actions.on_menu_open_change,
         actions.on_select_send_on_enter,
+        actions.on_select_steer,
         cx,
     );
 
     let action_btns = div()
+        .ml_auto()
         .flex()
         .items_center()
         .gap(px(6.0))
         .flex_shrink_0()
         .when(props.is_running, |row| {
             row.child(
-                pill_btn(
-                    "comp-mode-steer",
-                    tr(
-                        if props.is_steer {
-                            "composer.mode.steer"
-                        } else {
-                            "composer.mode.queue"
-                        },
-                        cx,
-                    ),
-                    false,
-                    t,
-                )
-                .on_click(move |ev, w, cx| (actions.on_toggle_steer)(ev, w, cx)),
-            )
-            .child(
                 icon_btn_tip(
                     "comp-stop",
                     IconName::Square,
@@ -123,28 +109,28 @@ pub(super) fn render_composer_bottom_bar(
         .gap(px(6.0))
         .child(
             div()
+                .flex_grow(1.0)
+                .flex_shrink(1.0)
                 .min_w(px(0.0))
-                .max_w_full()
                 .flex()
                 .flex_wrap()
                 .items_center()
+                .justify_between()
                 .gap(px(4.0))
-                .child(props.plus_popover)
-                .child(props.left_pickers),
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_nowrap()
+                        .items_center()
+                        .gap(px(4.0))
+                        .flex_shrink_0()
+                        .child(props.plus_popover)
+                        .child(props.left_pickers),
+                )
+                .child(props.right_pickers),
         )
-        .child(
-            div()
-                .ml_auto()
-                .min_w(px(0.0))
-                .max_w_full()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_end()
-                .gap(px(6.0))
-                .child(props.right_pickers)
-                .child(action_btns),
-        )
+        .child(action_btns)
         .into_any_element()
 }
 
@@ -154,6 +140,7 @@ fn render_split_send_button(
     on_send: ClickCb,
     on_menu_open_change: MenuOpenCb,
     on_select_send_on_enter: SendModeCb,
+    on_select_steer: SendModeCb,
     cx: &App,
 ) -> AnyElement {
     let t = props.t;
@@ -288,6 +275,8 @@ fn render_split_send_button(
 
     let t_pop = t.clone();
     let send_on_enter = props.send_on_enter;
+    let is_running = props.is_running;
+    let is_steer = props.is_steer;
     let menu_popover = Popover::new("comp-send-menu-popover")
         .anchor(Anchor::BottomRight)
         .offset(px(6.0))
@@ -296,12 +285,21 @@ fn render_split_send_button(
         .on_open_change(move |open, w, cx| on_menu_open_change(open, w, cx))
         .trigger_with(move |_, _, _| arrow_trigger)
         .content(move |_, _, cx| {
-            render_send_mode_menu(send_on_enter, &t_pop, on_select_send_on_enter.clone(), cx)
+            render_send_mode_menu(
+                send_on_enter,
+                is_running,
+                is_steer,
+                &t_pop,
+                on_select_send_on_enter.clone(),
+                on_select_steer.clone(),
+                cx,
+            )
         });
 
     named_debug_selector(
         div()
             .id("comp-send-split")
+            .h(px(26.0))
             .flex()
             .items_stretch()
             .flex_shrink_0()
@@ -324,11 +322,14 @@ fn render_split_send_button(
     .into_any_element()
 }
 
-/// 渲染发送按钮上方弹出的回车/锁定切换菜单。
+/// 渲染发送按钮上方弹出的发送模式（运行态排队/转向 + 回车/锁定）切换菜单。
 fn render_send_mode_menu(
     send_on_enter: bool,
+    is_running: bool,
+    is_steer: bool,
     t: &ZhuyeTheme,
     on_select: SendModeCb,
+    on_select_steer: SendModeCb,
     cx: &App,
 ) -> AnyElement {
     let lock_title = if cfg!(target_os = "macos") {
@@ -338,11 +339,13 @@ fn render_send_mode_menu(
     };
     let on_enter = on_select.clone();
     let on_lock = on_select;
+    let on_queue = on_select_steer.clone();
+    let on_steer = on_select_steer;
 
     div()
         .id("comp-send-menu-popup")
         .debug_selector(|| "comp-send-menu-popup".into())
-        .w(px(252.0))
+        .w(px(268.0))
         .p(px(4.0))
         .rounded(px(RADIUS_MD))
         .bg(t.surface_2)
@@ -352,6 +355,27 @@ fn render_send_mode_menu(
         .flex()
         .flex_col()
         .gap(px(2.0))
+        .when(is_running, |col| {
+            col.child(send_mode_menu_row(
+                "comp-send-opt-queue",
+                AssetIconName::GalleryVerticalEnd,
+                tr("composer.mode.queue", cx),
+                tr("composer.mode.queueHint", cx),
+                !is_steer,
+                t,
+                move |w, cx| on_queue(false, w, cx),
+            ))
+            .child(send_mode_menu_row(
+                "comp-send-opt-steer",
+                AssetIconName::Play,
+                tr("composer.mode.steer", cx),
+                tr("composer.mode.steerHint", cx),
+                is_steer,
+                t,
+                move |w, cx| on_steer(true, w, cx),
+            ))
+            .child(div().h(px(1.0)).mx(px(6.0)).my(px(2.0)).bg(t.line))
+        })
         .child(send_mode_menu_row(
             "comp-send-opt-enter",
             AssetIconName::CornerDownLeft,

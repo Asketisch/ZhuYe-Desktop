@@ -38,6 +38,7 @@ pub enum StagedAttachment {
         mime: String,
         bytes: Vec<u8>,
         data_url: String,
+        thumb: Option<std::sync::Arc<gpui_kit::RenderImage>>,
     },
 }
 
@@ -52,6 +53,7 @@ pub struct ComposerView {
     pub textarea: Entity<TextareaState>,
     pub(crate) pickers: Entity<ComposerPickersState>,
     pub(crate) attachments: Vec<StagedAttachment>,
+    pub(crate) next_paste_seq: usize,
     pub(crate) bang_runs: Vec<BangRunEntry>,
     pub(crate) bang_updates: std::sync::Arc<parking_lot::Mutex<Vec<BangRunEntry>>>,
     pub(crate) file_entries: Vec<DirEntry>,
@@ -142,6 +144,7 @@ impl ComposerView {
             textarea,
             pickers,
             attachments: Vec::new(),
+            next_paste_seq: 1,
             bang_runs: Vec::new(),
             bang_updates: std::sync::Arc::new(parking_lot::Mutex::new(Vec::new())),
             file_entries: Vec::new(),
@@ -349,10 +352,13 @@ impl Render for ComposerView {
                                         card.child(render_attachments_strip(
                                             &self.attachments,
                                             &t,
-                                            move |idx, _, cx| {
+                                            move |idx, window, cx| {
                                                 let _ = weak_rm.update(cx, |this, cx| {
                                                     if idx < this.attachments.len() {
                                                         this.attachments.remove(idx);
+                                                        this.textarea.update(cx, |ta, cx| {
+                                                            ta.focus_handle(cx).focus(window, cx);
+                                                        });
                                                         cx.notify();
                                                     }
                                                 });
@@ -395,13 +401,32 @@ impl Render for ComposerView {
                                             .min_h(px(88.0))
                                             .flex()
                                             .flex_col()
-                                            .child(
+                                            .capture_action(cx.listener(
+                                                |this, _: &gpui_kit::component::input::Paste, _, cx| {
+                                                    if cx.read_from_clipboard().is_none()
+                                                        && this.handle_clipboard_paste(None, cx)
+                                                    {
+                                                        cx.stop_propagation();
+                                                    }
+                                                },
+                                            ))
+                                            .on_action(cx.listener(Self::handle_os_paste_action))
+                                            .child({
+                                                let composer_paste = cx.entity().clone();
                                                 Textarea::new(&self.textarea)
                                                     .appearance(false)
                                                     .bordered(false)
                                                     .w_full()
-                                                    .min_h(px(88.0)),
-                                            ),
+                                                    .min_h(px(88.0))
+                                                    .on_paste(move |clipboard, _window, cx| {
+                                                        composer_paste.update(cx, |this, cx| {
+                                                            this.handle_clipboard_paste(
+                                                                Some(clipboard),
+                                                                cx,
+                                                            )
+                                                        })
+                                                    })
+                                            }),
                                     )
                                     .child(render_composer_bottom_bar(
                                         BottomBarProps {
@@ -418,15 +443,20 @@ impl Render for ComposerView {
                                             t: &t,
                                         },
                                         BottomBarActions {
-                                            on_toggle_steer: Box::new(cx.listener(
-                                                |this, _, _, cx| {
-                                                    this.send_mode = match this.send_mode {
-                                                        SendMode::Queue => SendMode::Steer,
-                                                        SendMode::Steer => SendMode::Queue,
-                                                    };
-                                                    cx.notify();
-                                                },
-                                            )),
+                                            on_select_steer: {
+                                                let weak = cx.entity().downgrade();
+                                                std::rc::Rc::new(move |steer, _, cx| {
+                                                    let _ = weak.update(cx, |this, cx| {
+                                                        this.send_mode = if steer {
+                                                            SendMode::Steer
+                                                        } else {
+                                                            SendMode::Queue
+                                                        };
+                                                        this.send_menu_open = false;
+                                                        cx.notify();
+                                                    });
+                                                })
+                                            },
                                             on_send: Box::new(cx.listener(
                                                 move |this, _, window, cx| {
                                                     if can_send && !this.worktree_creating {

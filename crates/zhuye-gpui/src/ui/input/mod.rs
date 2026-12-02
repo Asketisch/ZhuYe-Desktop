@@ -6,6 +6,7 @@ pub mod composer_submit;
 pub mod composer_top_bar;
 pub mod context_pill;
 pub mod full_access_dialog;
+pub mod paste;
 pub mod picker_popups;
 pub mod pickers;
 pub mod plus_menu;
@@ -15,6 +16,8 @@ pub mod prompt_picker_state;
 pub mod slash;
 pub mod worktree_submit;
 
+#[cfg(all(test, feature = "test-support"))]
+mod composer_paste_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod composer_send_tests;
 #[cfg(all(test, feature = "test-support"))]
