@@ -21,7 +21,8 @@ use crate::stores::preferences::PreferencesStore;
 use crate::stores::queue::select_is_turn_running;
 use crate::stores::reducer::reduce_event;
 use crate::stores::replay::{
-    plan_from_rollout, todos_from_rollout, turns_from_rollout, turns_from_rollout_values,
+    plan_from_rollout, todos_from_rollout, tokens_from_rollout, turns_from_rollout,
+    turns_from_rollout_values,
 };
 use crate::stores::types::{AgentState, CompactionStats, SubagentsState, Turn};
 
@@ -93,6 +94,11 @@ impl AgentStore {
             self.dispatch_effects(msg, effects, agent, cx);
         }
 
+        if let Some(snapshot) = agent.goal_snapshot() {
+            self.state.goal_active = true;
+            self.goal_snapshot = Some(snapshot);
+        }
+
         let new_pending = self.pending_interaction_count();
         self.refresh_notifications_and_dock(prev_pending, new_pending, locale, cx);
 
@@ -140,12 +146,14 @@ impl AgentStore {
         let (replayed_turns, compactions) = turns_from_rollout(typed_records);
         let plan = plan_from_rollout(typed_records);
         let todos = todos_from_rollout(typed_records);
+        let tokens = tokens_from_rollout(typed_records);
         self.apply_hydrated_session(
             session_id,
             replayed_turns,
             compactions,
             plan,
             todos,
+            tokens,
             agent,
             cx,
         );
@@ -166,12 +174,14 @@ impl AgentStore {
             .collect();
         let plan = plan_from_rollout(&typed_records);
         let todos = todos_from_rollout(&typed_records);
+        let tokens = tokens_from_rollout(&typed_records);
         self.apply_hydrated_session(
             session_id,
             replayed_turns,
             compactions,
             plan,
             todos,
+            tokens,
             agent,
             cx,
         );
@@ -185,6 +195,7 @@ impl AgentStore {
         compactions: CompactionStats,
         plan: Option<crate::stores::types::PlanDocState>,
         todos: Vec<crate::stores::types::TodoItemState>,
+        tokens: Option<crate::stores::types::TokenState>,
         agent: &MinimalAgent,
         cx: &mut Context<Self>,
     ) {
@@ -218,7 +229,15 @@ impl AgentStore {
         self.state.subagents = SubagentsState::default();
         self.state.plan_steps.clear();
         self.state.todos = todos;
-        self.state.tokens = None;
+        if self.state.todos.is_empty()
+            && let Some(p) = self.state.plan.as_ref()
+        {
+            crate::stores::reducer_helpers::sync_plan_steps_from_markdown(
+                &mut self.state.plan_steps,
+                &p.markdown,
+            );
+        }
+        self.state.tokens = tokens;
         self.state.context_window_size = None;
         self.state.context_composition = None;
 

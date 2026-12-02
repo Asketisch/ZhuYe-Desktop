@@ -8,14 +8,15 @@ use zhuye_protocol::{EVENT_ID_NONE, Event};
 use crate::stores::reducer_gates::{
     apply_approval_request, apply_ask_user_input, apply_ask_user_question, apply_error_event,
     apply_mcp_elicitation, apply_prompt_list, apply_prompt_switched, apply_routing_event,
-    apply_stream_error,
+    apply_stream_error, clear_finished_question_gate, sandbox_network_block_toast,
 };
 use crate::stores::reducer_helpers::{
     apply_collab_finished, apply_collab_message, apply_collab_started, apply_context_compacted,
     apply_interaction_resolved, apply_plan_approved, apply_plan_draft_updated, apply_plan_ready,
     apply_plan_rejected, apply_plan_request, apply_plan_step, apply_subagent_progress,
-    apply_todos_from_tool_end, apply_token_count, clear_turn_pending_interactions,
-    upsert_lsp_failed, upsert_lsp_started, upsert_mcp_failed, upsert_mcp_started,
+    apply_todos_from_tool_begin, apply_todos_from_tool_end, apply_token_count,
+    clear_turn_pending_interactions, upsert_lsp_failed, upsert_lsp_started, upsert_mcp_failed,
+    upsert_mcp_started,
 };
 use crate::stores::turns::{
     abort_turn_or_latest_streaming, append_assistant_delta, append_item, append_thinking_delta,
@@ -242,6 +243,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
         EventMsg::ToolCallBegin(ev) => {
             let tid = resolve_active_turn_id(state, event_id);
             let args_summary = summarize_args(&ev.args, Some(&ev.tool_name));
+            apply_todos_from_tool_begin(state, &ev.tool_name, &ev.args);
             append_item(
                 &mut state.turns,
                 &tid,
@@ -279,7 +281,17 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
                 ev.args.as_ref(),
                 ev.child_id.clone(),
             );
-            apply_todos_from_tool_end(state, matched_tool.as_deref(), ev.is_error, &ev.output);
+            apply_todos_from_tool_end(
+                state,
+                matched_tool.as_deref(),
+                ev.is_error,
+                &ev.output,
+                ev.args.as_ref(),
+            );
+            clear_finished_question_gate(state, matched_tool.as_deref(), ev.is_error, &ev.output);
+            if let Some(toast) = sandbox_network_block_toast(ev.is_error, &ev.output) {
+                effects.toasts.push(toast);
+            }
         }
         EventMsg::ToolExecutionRequest(ev) => {
             let tid = resolve_active_turn_id(state, event_id);

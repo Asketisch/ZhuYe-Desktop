@@ -435,6 +435,15 @@ async fn ensure_and_submit(
         }
     }
 
+    if matches!(
+        &submission.op,
+        Op::UserInput {
+            thread_settings, ..
+        } if thread_settings.approval_policy == Some(zhuye_protocol::ApprovalPolicy::FullAccess)
+    ) {
+        let _ = services::connect::ensure_full_access_network(agent).await;
+    }
+
     services::agent::submit_submission(agent, submission)
         .await
         .map(|_| ())

@@ -248,6 +248,55 @@ fn resolve_max_context(cfg: &ZhuyeConfig, model_used: Option<&str>) -> Option<(u
     Some((max_ctx, ratio))
 }
 
+/// 解析当前会话生效上下文窗口上限（优先事件上报，其次 `[context_windows]`，再回退内置表）。
+pub fn resolve_context_window(
+    reported: Option<u32>,
+    model_spec: &str,
+    cfg: Option<&ZhuyeConfig>,
+) -> Option<u32> {
+    if let Some(win) = reported.filter(|&w| w > 0) {
+        return Some(win);
+    }
+    let spec = model_spec.trim();
+    if let Some(c) = cfg {
+        if let Some((win, _)) = resolve_max_context(c, (!spec.is_empty()).then_some(spec)) {
+            return Some(win);
+        }
+        if !spec.is_empty()
+            && let Some(win) = c.configured_context_window_for(spec).filter(|&w| w > 0)
+        {
+            return Some(win);
+        }
+    }
+    (!spec.is_empty())
+        .then(|| {
+            zhuye_llm::context_window_override_for(spec)
+                .or_else(|| zhuye_llm::context_window_for(spec))
+        })
+        .flatten()
+        .filter(|&w| w > 0)
+}
+
+/// 从应用全局 `HostRuntime` 与会话状态解析生效上下文窗口（避免多视图重复查找）。
+pub fn resolve_app_context_window(
+    state: &crate::stores::AgentState,
+    fallback_model: &str,
+    cx: &gpui_kit::App,
+) -> Option<u32> {
+    let model_hint = state
+        .tokens
+        .as_ref()
+        .and_then(|tk| tk.last_model.as_deref())
+        .unwrap_or(fallback_model);
+    if let Some(host) = cx.try_global::<crate::app::HostRuntime>() {
+        let cfg_arc = host.agent.cfg();
+        let cfg = cfg_arc.read();
+        resolve_context_window(state.context_window_size, model_hint, Some(&cfg))
+    } else {
+        resolve_context_window(state.context_window_size, model_hint, None)
+    }
+}
+
 // ── 4. 跨模型组 Failover 决策器（planFailover.ts） ─────────────────────
 
 /// 额度耗尽与跨组自动切换候选决策。

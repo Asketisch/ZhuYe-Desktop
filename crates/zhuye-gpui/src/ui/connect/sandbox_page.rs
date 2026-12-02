@@ -33,21 +33,31 @@ impl SandboxPageView {
         }
     }
 
-    fn toggle_os_level(&mut self, next: bool, cx: &mut Context<Self>) {
+    fn apply_sandbox_toggle(
+        &mut self,
+        toast_key: &'static str,
+        update: impl FnOnce(
+            zhuye_desktop_host::state::MinimalAgent,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = zhuye_desktop_host::error::HostResult<SandboxStatusInfo>,
+                    > + Send,
+            >,
+        > + Send
+        + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
         cx.spawn(async move |weak, cx| {
-            let res = host
-                .tokio
-                .spawn(
-                    async move { services::connect::set_sandbox_enabled(&host.agent, next).await },
-                )
-                .await;
+            let res = host.tokio.spawn(update(host.agent)).await;
             let _ = weak.update(cx, |this, cx| match res {
                 Ok(Ok(st)) => {
                     this.status = Some(st);
-                    ToastDispatch::info(cx, "已保存 OS 沙箱策略");
+                    let msg = tr(toast_key, cx);
+                    ToastDispatch::info(cx, msg);
                     cx.notify();
                 }
                 Ok(Err(e)) => ToastDispatch::error(cx, e.msg),
@@ -55,6 +65,26 @@ impl SandboxPageView {
             });
         })
         .detach();
+    }
+
+    fn toggle_os_level(&mut self, next: bool, cx: &mut Context<Self>) {
+        self.apply_sandbox_toggle(
+            "sandbox.savedToast",
+            move |agent| {
+                Box::pin(async move { services::connect::set_sandbox_enabled(&agent, next).await })
+            },
+            cx,
+        );
+    }
+
+    fn toggle_allow_network(&mut self, next: bool, cx: &mut Context<Self>) {
+        self.apply_sandbox_toggle(
+            "sandbox.netSavedToast",
+            move |agent| {
+                Box::pin(async move { services::connect::set_sandbox_network(&agent, next).await })
+            },
+            cx,
+        );
     }
 }
 
@@ -111,6 +141,7 @@ impl Render for SandboxPageView {
                     .p(px(20.0))
                     .when_some(self.status.clone(), |d, st| {
                         let next_cfg = !st.config_enabled;
+                        let next_net = !st.allow_network;
                         d.child(
                             div()
                                 .p(px(14.0))
@@ -126,10 +157,12 @@ impl Render for SandboxPageView {
                                         .flex()
                                         .items_center()
                                         .justify_between()
+                                        .gap(px(8.0))
                                         .child(
                                             div()
                                                 .flex()
                                                 .items_center()
+                                                .flex_wrap()
                                                 .gap(px(6.0))
                                                 .child(badge_pill(
                                                     tr_vars(
@@ -150,24 +183,57 @@ impl Render for SandboxPageView {
                                                     if st.active { t.ok_bg } else { t.warn_bg },
                                                     if st.active { t.ok } else { t.warn },
                                                     &t,
+                                                ))
+                                                .child(badge_pill(
+                                                    if st.allow_network {
+                                                        tr("sandbox.netAllowed", cx)
+                                                    } else {
+                                                        tr("sandbox.netLocalOnly", cx)
+                                                    },
+                                                    if st.allow_network {
+                                                        t.ok_bg
+                                                    } else {
+                                                        t.warn_bg
+                                                    },
+                                                    if st.allow_network { t.ok } else { t.warn },
+                                                    &t,
                                                 )),
                                         )
                                         .child(
-                                            pill_btn(
-                                                "sbx-toggle-cfg",
-                                                if st.config_enabled {
-                                                    tr("sandbox.disableOs", cx)
-                                                } else {
-                                                    tr("sandbox.enableOs", cx)
-                                                },
-                                                st.config_enabled,
-                                                &t,
-                                            )
-                                            .on_click(
-                                                cx.listener(move |this, _, _, cx| {
-                                                    this.toggle_os_level(next_cfg, cx);
-                                                }),
-                                            ),
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(6.0))
+                                                .child(
+                                                    pill_btn(
+                                                        "sbx-toggle-cfg",
+                                                        if st.config_enabled {
+                                                            tr("sandbox.disableOs", cx)
+                                                        } else {
+                                                            tr("sandbox.enableOs", cx)
+                                                        },
+                                                        st.config_enabled,
+                                                        &t,
+                                                    )
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.toggle_os_level(next_cfg, cx);
+                                                    })),
+                                                )
+                                                .child(
+                                                    pill_btn(
+                                                        "sbx-toggle-net",
+                                                        if st.allow_network {
+                                                            tr("sandbox.restrictNet", cx)
+                                                        } else {
+                                                            tr("sandbox.allowNet", cx)
+                                                        },
+                                                        st.allow_network,
+                                                        &t,
+                                                    )
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.toggle_allow_network(next_net, cx);
+                                                    })),
+                                                ),
                                         ),
                                 )
                                 .when_some(st.env_override.clone(), |card, raw| {
@@ -185,13 +251,69 @@ impl Render for SandboxPageView {
                                         .child(st.status_line),
                                 )
                                 .child(div().text_size(px(t.fs_xs)).text_color(t.fg_3).child(
-                                    format!(
-                                        "默认受保护只读元数据目录: {}",
-                                        st.protected_entries.join(", ")
+                                    tr_vars(
+                                        "sandbox.protectedDirs",
+                                        &[("dirs", st.protected_entries.join(", "))],
+                                        cx,
                                     ),
                                 )),
                         )
                     }),
             )
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
+
+    use crate::app::HostRuntime;
+    use crate::ui::nav::{NavController, NavRoute};
+    use crate::ui::tests::boot_ui_harness;
+
+    fn settle(vcx: &mut VisualTestContext) {
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        vcx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    async fn sandbox_page_toggles_outbound_network_and_updates_status(cx: &mut TestAppContext) {
+        let _shell = boot_ui_harness(cx);
+        let win = cx.windows()[0];
+        let mut vcx = VisualTestContext::from_window(win, cx);
+        vcx.update(|_, cx| {
+            cx.global::<HostRuntime>()
+                .agent
+                .cfg()
+                .write()
+                .sandbox
+                .allow_network = false;
+            NavController::navigate(NavRoute::Sandbox, cx);
+        });
+        settle(&mut vcx);
+
+        let btn = vcx
+            .debug_bounds("sbx-toggle-net")
+            .expect("沙箱页应渲染出站网络开关 sbx-toggle-net");
+        vcx.simulate_click(btn.center(), Modifiers::default());
+        let rt = vcx.read(|cx| cx.global::<HostRuntime>().tokio.clone());
+        for _ in 0..8 {
+            rt.block_on(async {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            });
+            settle(&mut vcx);
+        }
+        vcx.read(|cx| {
+            assert!(
+                cx.global::<HostRuntime>()
+                    .agent
+                    .cfg()
+                    .read()
+                    .sandbox
+                    .allow_network,
+                "点击 sbx-toggle-net 后应开启 [sandbox].allow_network"
+            );
+        });
     }
 }

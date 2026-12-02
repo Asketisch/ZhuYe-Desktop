@@ -154,6 +154,7 @@ impl HostRuntime {
     /// 无头测试专用的运行时启动入口（不派生会跨线程唤醒 `TestScheduler` 的后台 OS 泵线程）。
     #[cfg(any(test, feature = "test-support"))]
     pub fn boot_for_test(agent: MinimalAgent, cx: &mut App) -> anyhow::Result<Self> {
+        let _ = zhuye_desktop_host::state::agent::ensure_isolated_zhuye_home();
         let tokio_rt = Arc::new(
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
