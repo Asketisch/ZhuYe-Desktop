@@ -89,11 +89,11 @@ MKTEMP
 chmod +x "$TMP/bin/mktemp"
 
 # 为纯 E2E 缺依赖测试保留基础系统命令（故意不含 cargo / xvfb-run / swift）。
-mkdir -p "$TMP/e2e-empty-bin"
-for tool in bash env mkdir rmdir rm cp mv cat grep sed awk wc tr head tail find uname sleep mktemp ps kill python3 dirname basename date git chmod sort cut touch seq; do
-    p=$(command -v "$tool" 2>/dev/null || true)
-    [ -n "$p" ] && ln -sf "$p" "$TMP/e2e-empty-bin/$tool" || true
-done
+(
+    source "$ROOT/tests/lib.sh"
+    copy_posix_tools_bin "$TMP/e2e-empty-bin" \
+        bash env mkdir rmdir rm cp mv cat grep sed awk wc tr head tail find uname sleep mktemp ps kill python3 dirname basename date git chmod sort cut touch seq
+) || fail "准备隔离 PATH 工具目录失败"
 
 export PATH="$TMP/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export RESULT_DIR="$TMP/results"

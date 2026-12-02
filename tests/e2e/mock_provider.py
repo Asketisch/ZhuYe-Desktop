@@ -4,9 +4,20 @@
 from __future__ import annotations
 
 import json
+import socketserver
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+
+class _FastThreadingHTTPServer(ThreadingHTTPServer):
+    """绑定 127.0.0.1 时跳过 `socket.getfqdn()`，防止 macOS VM 反向 DNS 超时阻塞。"""
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        _, port = self.server_address[:2]
+        self.server_name = "127.0.0.1"
+        self.server_port = port
 
 
 def sse_events() -> bytes:
@@ -80,7 +91,7 @@ def main() -> int:
         sys.stderr.write("用法: mock_provider.py <port_file>\n")
         return 2
     port_file = Path(sys.argv[1])
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = _FastThreadingHTTPServer(("127.0.0.1", 0), Handler)
     port_file.write_text(f"{server.server_port}\n", encoding="utf-8")
     try:
         server.serve_forever()

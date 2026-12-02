@@ -15,10 +15,8 @@ cp "$ROOT/tests/e2e/run.sh" "$ROOT/tests/e2e/scenario-runner.sh" \
 printf '%s\n' window-launch > "$TMP/tests/e2e/scenario-names.txt"
 
 # 为隔离 PATH 提供最小基础命令，故意不放 cargo/swift/xvfb-run 触发缺失分支。
-for tool in bash env mkdir rmdir rm cp mv cat grep sed awk wc tr head tail find uname sleep mktemp ps kill python3 dirname basename date git chmod sort cut touch seq; do
-    path=$(command -v "$tool" 2>/dev/null || true)
-    [ -n "$path" ] && ln -sf "$path" "$TMP/bin/$tool" || true
-done
+copy_posix_tools_bin "$TMP/bin" \
+    bash env mkdir rmdir rm cp mv cat grep sed awk wc tr head tail find uname sleep mktemp ps kill python3 dirname basename date git chmod sort cut touch seq || exit 1
 
 check_gate_status() {
     local strict="$1" required="$2" outcome="$3" expected_rc="$4"
