@@ -1,8 +1,9 @@
 # 折叠 libtest 忽略项，并用汇总计数校验日志是否完整。
 /^[[:space:]]*Running / {
     binary = $0
+    gsub(/\\/, "/", binary)
     sub(/^.*\//, "", binary)
-    sub(/-[[:xdigit:]]+\).*$/, "", binary)
+    sub(/(\.exe)?-[[:xdigit:]]+\).*$/, "", binary)
 }
 /^test .* \.\.\. ignored([,[:space:]]|$)/ {
     line = $0

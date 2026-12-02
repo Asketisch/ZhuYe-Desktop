@@ -39,15 +39,20 @@ if [ "${E2E_LIVE_MODE:-0}" = 1 ]; then
 else
     # 所有模型流量只发往隔离的本地 Python SSE 替身。
     port_file="$RESULT_DIR/e2e-macos-mock-port"
+    mock_log="$RESULT_DIR/e2e-macos-mock-provider.log"
     rm -f "$port_file"
-    python3 "$HERE/mock_provider.py" "$port_file" >"$RESULT_DIR/e2e-macos-mock-provider.log" 2>&1 &
+    python3 -u "$HERE/mock_provider.py" "$port_file" >"$mock_log" 2>&1 &
     MOCK_PID=$!
-    for _ in $(seq 1 60); do
+    for _ in $(seq 1 100); do
         [ -s "$port_file" ] && break
         kill -0 "$MOCK_PID" 2>/dev/null || break
         sleep 0.2
     done
-    [ -s "$port_file" ] || { echo '本地模型替身未就绪' >&2; exit 1; }
+    if [ ! -s "$port_file" ]; then
+        echo '本地模型替身未就绪' >&2
+        [ -s "$mock_log" ] && cat "$mock_log" >&2 || true
+        exit 1
+    fi
     mock_port=$(cat "$port_file")
     [[ "$mock_port" =~ ^[0-9]+$ ]] || { echo '本地模型端口无效' >&2; exit 1; }
     cat > "$HOME/.zhuye/config.toml" <<CONFIG

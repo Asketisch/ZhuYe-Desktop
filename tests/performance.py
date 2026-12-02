@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -13,7 +15,13 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / ("target/release/zhuye-desktop.exe" if os.name == "nt" else "target/release/zhuye-desktop")
+_DEFAULT_BIN = ROOT / ("target/release/zhuye-desktop.exe" if os.name == "nt" else "target/release/zhuye-desktop")
+_OVERRIDE_BIN = os.environ.get("ZHUYE_PERF_BIN")
+if _OVERRIDE_BIN:
+    _override_path = Path(_OVERRIDE_BIN)
+    BINARY = _override_path if _override_path.is_absolute() else (ROOT / _override_path)
+else:
+    BINARY = _DEFAULT_BIN
 
 
 def run(command: list[str], *, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -29,8 +37,14 @@ def run(command: list[str], *, env: dict[str, str] | None = None) -> subprocess.
 
 def main() -> int:
     if not BINARY.is_file():
-        print(f"[ERROR] 缺少 release 二进制:{BINARY};先执行 bash scripts/build.sh --fast", file=sys.stderr)
+        print(f"[ERROR] 缺少二进制:{BINARY};可先执行 bash scripts/build.sh --fast 并设 ZHUYE_PERF_BIN", file=sys.stderr)
         return 2
+
+    launch_cmd = [str(BINARY)]
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        xvfb = shutil.which("xvfb-run")
+        if xvfb:
+            launch_cmd = [xvfb, "-a", str(BINARY)]
 
     report: dict[str, object] = {}
     cold_start_seconds: list[float] = []
@@ -42,22 +56,35 @@ def main() -> int:
         for _ in range(3):
             started = time.monotonic()
             process = subprocess.Popen(
-                [str(BINARY)],
+                launch_cmd,
                 cwd=ROOT,
                 env=env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                start_new_session=(os.name != "nt"),
             )
             time.sleep(3)
             elapsed = time.monotonic() - started
             if process.poll() is not None:
                 print(f"[ERROR] 冷启动 3s 内退出:{process.returncode}", file=sys.stderr)
                 return 1
-            process.terminate()
+            if os.name != "nt":
+                try:
+                    os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+                except OSError:
+                    process.terminate()
+            else:
+                process.terminate()
             try:
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                process.kill()
+                if os.name != "nt":
+                    try:
+                        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+                    except OSError:
+                        process.kill()
+                else:
+                    process.kill()
                 process.wait(timeout=5)
             if elapsed > 10:
                 print(f"[ERROR] 冷启动超过 10s:{elapsed:.3f}s", file=sys.stderr)

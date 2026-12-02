@@ -435,3 +435,25 @@ require_cmd() {
 require_cargo() {
     require_cmd cargo
 }
+
+# 为受限 PATH 测试组装最小基础命令集（跳过 shell 内建命令；Windows 复制 MSYS 运行库 DLL）。
+copy_posix_tools_bin() {
+    local dest="$1" tool p bash_path bash_dir dll
+    shift
+    mkdir -p "$dest" || return 1
+    for tool in "$@"; do
+        p=$(type -P "$tool" 2>/dev/null || true)
+        [ -n "$p" ] && [ -e "$p" ] && ln -sf "$p" "$dest/$tool" || true
+    done
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*)
+            bash_path=$(type -P bash 2>/dev/null || true)
+            bash_dir="${bash_path%/*}"
+            if [ -n "$bash_dir" ] && [ -d "$bash_dir" ]; then
+                for dll in "$bash_dir"/*.dll; do
+                    [ -f "$dll" ] && cp -f "$dll" "$dest/" || true
+                done
+            fi
+            ;;
+    esac
+}

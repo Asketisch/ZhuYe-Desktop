@@ -134,7 +134,7 @@ check_integration_targets() {
         fi
     done
     while IFS= read -r target; do
-        if grep -q "Running tests/${target}\.rs" "$RESULT_DIR/backend-test.log"; then
+        if grep -qE "Running tests[/\\\\]${target}\.rs" "$RESULT_DIR/backend-test.log"; then
             count=$((count + 1))
         else
             missing="$missing $target"
