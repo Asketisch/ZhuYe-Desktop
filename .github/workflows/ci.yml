@@ -1,7 +1,13 @@
 # 烛夜 ZhuYe 持续集成（纯 Rust 宿主机 + GPUI 原生前端）。
 #
-# push / PR 触发：Python 调度器自测 + 静态审查 + L2 GPUI 前端 + Rust fmt / clippy / test + e2e-gateway + e2e-native。
-# 注意：本仓库通过 `zhuye-agent/` submodule 引用核心 crate，必须递归 checkout submodule 才能编译。
+# 触发与分层覆盖：
+#   - runner-tests / static-audit / fmt：Python 调度器与可靠性选择器自测、L1 静态审查（含图标图像校验与 codesign 授权断言）、rustfmt
+#   - rust-linux：L2（frontend）+ L3（backend，含 cargo metadata、doctest、全量测试、ignored.awk、集成目标完整性）+ --locked 校验
+#   - rust-cross-os：macOS / Windows 双平台 clippy --locked、doctest 与全目标测试
+#   - e2e-gateway：无头 desktop_ipc_bridge + ScriptedGateway 离线全链路（12 组 36 场景）
+#   - e2e-native：三平台 L5 原生 GPUI 窗口冒烟 + 跨平台 harness 自测
+#   - package-and-perf（main/develop push & 手动触发）：scripts/build.sh --fast + L4 发布产物审计 + tests/performance.py 性能门禁
+# 注意：本仓库通过 `zhuye-agent/` submodule 引用核心 crate，Rust 相关 job 必须递归 checkout submodule。
 
 name: ci
 
@@ -24,17 +30,23 @@ env:
 
 jobs:
   runner-tests:
-    name: test runner registry
+    name: test runner & verification
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: python -m unittest -v tests.test_runner
+      - name: Run Python scheduler & reliability selector tests
+        run: |
+          python -m unittest -v tests.test_runner tests.verification.test_select_reliability
+          python tests/runner.py list >/dev/null
+          printf 'crates/zhuye-gpui/src/stores/reducer.rs\n' | python tests/verification/select_reliability.py --from-file - >/dev/null
+      - name: Run artifact codesign entitlements self-test
+        run: bash tests/artifact/codesign-entitlements.test.sh
 
   static-audit:
-    name: static audit (wiring & repo hygiene)
+    name: static audit (L1 & self-tests)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (with submodules)
@@ -43,12 +55,32 @@ jobs:
           submodules: recursive
 
       - name: Setup Node (static parity scripts)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
 
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Pillow (enable real icon image self-tests)
+        run: python -m pip install --disable-pip-version-check pillow
+
       - name: Run static audit layer
+        env:
+          GATE_STRICT: '1'
         run: bash tests/run_all.sh static
+
+      - name: Upload static audit diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: static-audit-diagnostics
+          include-hidden-files: true
+          if-no-files-found: ignore
+          path: |
+            .test-results/release-review.md
+            .test-results/static-*.log
 
   fmt:
     name: rust fmt
@@ -67,10 +99,10 @@ jobs:
       - name: cargo fmt --check (own crates)
         run: cargo fmt -p zhuye-desktop-host -p zhuye-gpui -- --check
 
-  frontend:
-    name: gpui frontend (L2 check + headless tests)
+  rust-linux:
+    name: rust L2+L3 gates (ubuntu)
     needs: fmt
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -79,45 +111,46 @@ jobs:
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
 
-      - name: Install Linux GPUI system deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libssl-dev \
-            patchelf \
-            libpipewire-0.3-dev \
-            libasound2-dev \
-            libgbm-dev \
-            libdrm-dev \
-            libegl-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libfontconfig1-dev \
-            libvulkan-dev
+      - name: Setup Linux GPUI system deps
+        uses: ./.github/actions/setup-linux-gpui
 
-      - name: Run GPUI frontend L2 suite
-        run: bash tests/run_all.sh frontend
+      - name: Verify locked workspace check
+        run: cargo check --locked --workspace --all-targets
 
-  clippy:
-    name: rust clippy (${{ matrix.os }})
+      - name: Run L2 frontend & L3 backend gates
+        env:
+          GATE_STRICT: '1'
+          BACKEND_COVERAGE: '0'
+        run: bash tests/run_all.sh frontend backend
+
+      - name: Upload L2/L3 diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rust-linux-diagnostics
+          include-hidden-files: true
+          if-no-files-found: ignore
+          path: |
+            .test-results/release-review.md
+            .test-results/frontend-*.log
+            .test-results/backend-*.log
+
+  rust-cross-os:
+    name: rust clippy & test (${{ matrix.os }})
     needs: fmt
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu
-            runner: ubuntu-latest
           - os: macos
             runner: macos-latest
           - os: windows
@@ -138,89 +171,21 @@ jobs:
         with:
           workspaces: '. -> target'
 
-      - name: Install Linux system deps
-        if: runner.os == 'Linux'
+      - name: cargo clippy --locked (own crates)
+        run: cargo clippy --locked -p zhuye-desktop-host -p zhuye-gpui --all-targets
+
+      - name: cargo test --locked --doc (own crates)
+        run: cargo test --locked -p zhuye-desktop-host -p zhuye-gpui --doc
+
+      - name: cargo test --locked (own crates)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libssl-dev \
-            patchelf \
-            libpipewire-0.3-dev \
-            libasound2-dev \
-            libgbm-dev \
-            libdrm-dev \
-            libegl-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libfontconfig1-dev \
-            libvulkan-dev
-
-      - name: cargo clippy (own crates)
-        run: |
-          cargo clippy -p zhuye-desktop-host -p zhuye-gpui --all-targets
-
-  test:
-    name: rust test (${{ matrix.os }})
-    needs: fmt
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu
-            runner: ubuntu-latest
-          - os: macos
-            runner: macos-latest
-          - os: windows
-            runner: windows-latest
-    steps:
-      - name: Checkout (with submodules)
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: '. -> target'
-
-      - name: Install Linux system deps
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libssl-dev \
-            patchelf \
-            libpipewire-0.3-dev \
-            libasound2-dev \
-            libgbm-dev \
-            libdrm-dev \
-            libegl-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libfontconfig1-dev \
-            libvulkan-dev
-
-      - name: cargo test (own crates)
-        run: |
-          cargo test -p zhuye-desktop-host --all-targets
-          cargo test -p zhuye-gpui --features test-support --all-targets
+          cargo test --locked -p zhuye-desktop-host --all-targets --no-fail-fast
+          cargo test --locked -p zhuye-gpui --features test-support --all-targets --no-fail-fast
 
   e2e-gateway:
     name: headless e2e gateway (ubuntu)
     needs: fmt
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -239,25 +204,8 @@ jobs:
         with:
           workspaces: '. -> target'
 
-      - name: Install Linux system deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libssl-dev \
-            patchelf \
-            libpipewire-0.3-dev \
-            libasound2-dev \
-            libgbm-dev \
-            libdrm-dev \
-            libegl-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libfontconfig1-dev \
-            libvulkan-dev
+      - name: Setup Linux GPUI system deps
+        uses: ./.github/actions/setup-linux-gpui
 
       - name: Run headless desktop e2e gateway suite
         env:
@@ -266,16 +214,18 @@ jobs:
 
       - name: Upload gateway diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-gateway-diagnostics
           include-hidden-files: true
+          if-no-files-found: ignore
           path: |
             .test-results/release-review.md
             .test-results/e2e-gateway.*
 
   e2e-native:
     name: native gpui e2e (${{ matrix.os }})
+    needs: fmt
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -305,30 +255,10 @@ jobs:
         with:
           workspaces: '. -> target'
 
-      - name: Install Linux GPUI & Xvfb deps
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libssl-dev \
-            patchelf \
-            libpipewire-0.3-dev \
-            libasound2-dev \
-            libgbm-dev \
-            libdrm-dev \
-            libegl-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libfontconfig1-dev \
-            libvulkan-dev \
-            libgl1-mesa-dri \
-            mesa-vulkan-drivers \
-            xvfb \
-            xauth
+      - name: Setup Linux GPUI & Xvfb deps
+        uses: ./.github/actions/setup-linux-gpui
+        with:
+          xvfb: 'true'
 
       - name: Test native e2e harness
         shell: bash
@@ -348,11 +278,91 @@ jobs:
 
       - name: Upload native e2e diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-e2e-${{ matrix.os }}
           include-hidden-files: true
+          if-no-files-found: ignore
           path: |
             .test-results/release-review.md
             .test-results/e2e-*.log
             .test-results/e2e-scenarios/
+
+  package-and-perf:
+    name: package audit & perf (${{ matrix.os }})
+    needs: [static-audit, rust-linux, rust-cross-os]
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu
+            runner: ubuntu-24.04
+            bundles: deb,appimage
+            bin_path: target/release-fast/zhuye-desktop
+          - os: macos
+            runner: macos-15
+            bundles: app,dmg
+            bin_path: target/release-fast/zhuye-desktop
+          - os: windows
+            runner: windows-latest
+            bundles: exe,msi
+            bin_path: target/release-fast/zhuye-desktop.exe
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+
+      - name: Setup Linux GPUI, Xvfb & AppImage deps
+        uses: ./.github/actions/setup-linux-gpui
+        with:
+          xvfb: 'true'
+          appimage: 'true'
+
+      - name: Build fast native bundles
+        shell: bash
+        run: bash scripts/build.sh --fast --locked --bundles=${{ matrix.bundles }}
+
+      - name: Audit L4 package artifacts
+        shell: bash
+        env:
+          ARTIFACT_REQUIRED: '1'
+          ARTIFACT_EXPECTED: ${{ matrix.bundles }}
+          GATE_STRICT: '1'
+          DIST_DIR: target/release-fast/bundle
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: bash tests/run_all.sh artifact
+
+      - name: Run desktop performance budgets
+        shell: bash
+        env:
+          ZHUYE_PERF_BIN: ${{ matrix.bin_path }}
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: python3 tests/performance.py
+
+      - name: Upload package & performance evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: package-perf-${{ matrix.os }}
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            .test-results/release-review.md
+            .test-results/desktop-performance.json
+            .test-results/artifact-*.log

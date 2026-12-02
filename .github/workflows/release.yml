@@ -13,6 +13,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   gate:
     name: release gate (static + frontend + backend + e2e)
@@ -24,13 +28,16 @@ jobs:
           submodules: recursive
 
       - name: Setup Node (static parity scripts)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
 
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+
+      - name: Install Pillow (enable real icon image self-tests)
+        run: python -m pip install --disable-pip-version-check pillow
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -42,39 +49,21 @@ jobs:
         with:
           workspaces: '. -> target'
 
-      - name: Install Linux GPUI & Xvfb deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libssl-dev \
-            patchelf \
-            libpipewire-0.3-dev \
-            libasound2-dev \
-            libgbm-dev \
-            libdrm-dev \
-            libegl-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libfontconfig1-dev \
-            libvulkan-dev \
-            libgl1-mesa-dri \
-            mesa-vulkan-drivers \
-            xvfb \
-            xauth
+      - name: Setup Linux GPUI & Xvfb deps
+        uses: ./.github/actions/setup-linux-gpui
+        with:
+          xvfb: 'true'
 
       - name: Run release gate
         env:
           E2E_REQUIRED: '1'
           GATE_STRICT: '1'
+          BACKEND_COVERAGE: '0'
         run: bash tests/run_all.sh static frontend backend e2e
 
       - name: Upload release review report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-review
           path: |
@@ -85,9 +74,38 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  e2e-gateway:
+    name: release gate (headless e2e gateway)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+
+      - name: Setup Linux GPUI system deps
+        uses: ./.github/actions/setup-linux-gpui
+
+      - name: Run headless desktop e2e gateway suite
+        env:
+          GATE_STRICT: '1'
+        run: bash tests/run_all.sh e2e-gateway
+
   build:
     name: build (${{ matrix.os }} / ${{ matrix.bundles }})
-    needs: gate
+    needs: [gate, e2e-gateway]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -103,11 +121,11 @@ jobs:
             target: x86_64-apple-darwin
           - os: linux
             runner: ubuntu-24.04
-            bundles: deb
+            bundles: deb,appimage
             target: ''
           - os: windows
             runner: windows-latest
-            bundles: exe
+            bundles: exe,msi
             target: ''
 
     steps:
@@ -131,33 +149,16 @@ jobs:
         with:
           workspaces: '. -> target'
 
-      - name: Install Linux GPUI system deps
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libssl-dev \
-            patchelf \
-            libpipewire-0.3-dev \
-            libasound2-dev \
-            libgbm-dev \
-            libdrm-dev \
-            libegl-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libfontconfig1-dev \
-            libvulkan-dev \
-            xvfb \
-            xauth
+      - name: Setup Linux GPUI, Xvfb & AppImage deps
+        uses: ./.github/actions/setup-linux-gpui
+        with:
+          xvfb: 'true'
+          appimage: 'true'
 
       - name: Build native bundles
         shell: bash
         run: >-
-          bash scripts/build.sh --bundles=${{ matrix.bundles }}
+          bash scripts/build.sh --locked --bundles=${{ matrix.bundles }}
           ${{ matrix.target != '' && format('--target={0}', matrix.target) || '' }}
 
       - name: Audit release artifact
@@ -167,6 +168,7 @@ jobs:
           ARTIFACT_EXPECTED: ${{ matrix.bundles }}
           GATE_STRICT: '1'
           DIST_DIR: ${{ matrix.target != '' && format('target/{0}/release/bundle', matrix.target) || '' }}
+          LIBGL_ALWAYS_SOFTWARE: '1'
         run: bash tests/run_all.sh artifact
 
       - name: Locate artifacts
@@ -180,7 +182,7 @@ jobs:
           bash tests/artifact/stage.sh "$BUNDLE_ROOT" "$BUNDLE_TYPES" artifacts
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: zhuye-desktop-${{ matrix.os }}
           path: artifacts/*
@@ -197,14 +199,14 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: zhuye-desktop-*
           path: release-assets
           merge-multiple: true
 
       - name: Download release review report
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-review
           path: release-review
@@ -212,14 +214,22 @@ jobs:
       - name: List downloaded
         run: ls -la release-assets/ release-review/ 2>/dev/null || true
 
-      - name: Generate updater latest.json
-        continue-on-error: true
+      - name: Generate updater latest.json & SHA256SUMS
         env:
           UPDATE_VERSION: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          bash scripts/gen-latest-json.sh release-assets "${UPDATE_VERSION#v}" \
+          bash scripts/gen-latest-json.sh \
+            --require-formats=dmg,deb,appimage,exe,msi \
+            release-assets "${UPDATE_VERSION#v}" \
             "${{ github.repository }}" release-assets/latest.json
+          (
+            cd release-assets
+            rm -f SHA256SUMS.txt
+            LC_ALL=C sha256sum -- * > ../SHA256SUMS.txt
+            mv ../SHA256SUMS.txt SHA256SUMS.txt
+          )
+          cat release-assets/SHA256SUMS.txt
 
       - name: Attach to GitHub Release
         uses: softprops/action-gh-release@v2
