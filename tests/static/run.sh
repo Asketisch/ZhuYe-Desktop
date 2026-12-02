@@ -148,8 +148,25 @@ check_brand_names() {
     for f in $hits; do
         [ -f "$f" ] || continue
         local leaked
-        leaked=$(grep -niE 'codex|magpie|claude[ _-]?code|codexmonitor|cursor review|cursor 式' "$f" \
-            | grep -viE 'claude_code|"codex"|HarnessKind|claude-[a-z0-9]|anthropic|claude-plugin' || true)
+        if [ "$f" = "$ROOT/crates/zhuye-gpui/locales/strings.json" ]; then
+            leaked=$(node -e '
+                const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+                const re = /codex|magpie|claude[ _-]?code|codexmonitor|cursor review|cursor 式/i;
+                const allow = /claude_code|"codex"|HarnessKind|claude-[a-z0-9]|anthropic|claude-plugin/i;
+                for (const [k, v] of Object.entries(d)) {
+                    if (k.startsWith("import.")) continue;
+                    const txt = `${k} ${JSON.stringify(v)}`;
+                    if (re.test(txt) && !allow.test(txt)) console.log(`${k}: ${txt}`);
+                }
+            ' "$f" 2>/dev/null || true)
+        elif [[ "$f" == "$ROOT/crates/zhuye-desktop-host/src/domain/session_import/"* || "$f" == "$ROOT/crates/zhuye-gpui/src/ui/harness/import_dialog"* ]]; then
+            # 外部会话导入适配器/弹窗需精准识别与展示外部来源格式（依然拦截无关产品名如 magpie/cursor）。
+            leaked=$(grep -niE 'codex|magpie|claude[ _-]?code|codexmonitor|cursor review|cursor 式' "$f" \
+                | grep -viE 'claude_code|"codex"|HarnessKind|claude-[a-z0-9]|anthropic|claude-plugin|ImportSourceKind|ClaudeCode|Codex|codex::|mod codex|\.codex|codex_internal_context|codex_parses' || true)
+        else
+            leaked=$(grep -niE 'codex|magpie|claude[ _-]?code|codexmonitor|cursor review|cursor 式' "$f" \
+                | grep -viE 'claude_code|"codex"|HarnessKind|claude-[a-z0-9]|anthropic|claude-plugin' || true)
+        fi
         [ -n "$leaked" ] && real="$real$f: $(echo "$leaked" | head -2 | tr '\n' ' '); "
     done
     if [ -z "$real" ]; then

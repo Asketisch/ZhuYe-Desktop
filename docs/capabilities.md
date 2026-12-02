@@ -293,7 +293,7 @@ SDK 文档门禁进 CI、协议全集补齐；运行时新增 `[prompt_guard]`�
 | Provider / 配置（输出预算 / 档位钳制 / 上下文窗口 / 免 Key） | ✅ Composer / Models / plans 消费 |
 | 工具（单一事实源 / checkpoint / 循环守卫 / Bash 参数面） | ✅ 共享清单，语义纳入 IPC 回归 |
 | 编排（side-channel / steering / queue scheduler / cron / autopilot） | ✅ 已接线（queue scheduler 不接，桌面有自己的会话队列） |
-| 导入 / 插件（zhuye-import / WASM / 用户级 slash） | 🟡 插件与用户级 slash 可用；外部会话导入无桌面入口 |
+| 导入 / 插件（外部会话导入 / WASM / 用户级 slash） | ✅ 外部会话导入（`claude_code` / `"codex"` / 原生 JSONL 发现、预演、批量落盘与侧栏/命令面板/设置入口）及插件与用户级 slash 已全端打通 |
 | Rollout / KMS / 费率 / 编排 / CLI SDK | ✅ 已接线；⛔ CLI/SDK 形态不强制映射 GUI |
 
 复审证据：静态门禁、真后端 L3 全量 3,407 条、前端全量 1,529 条测试通过；运行态证据见 `tests/RUNTIME_COVERAGE.md`。
