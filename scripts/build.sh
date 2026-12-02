@@ -5,14 +5,14 @@
 # 并按平台输出可分发原生产物：
 #   macOS   → ZhuYe.app + codesign(Entitlements) + .dmg
 #   Linux   → .deb（以及可选 .AppImage，需 appimagetool）
-#   Windows → zhuye-desktop.exe（+ app-manifest.xml）
+#   Windows → 版本化便携 .exe（Manifest 已内嵌于 MSVC 构建）与可选 .msi 安装包（需 WiX Toolset）
 #
 # 用法：
 #   bash scripts/build.sh                                # 当前系统默认打包
 #   bash scripts/build.sh --fast                         # release-fast（无 LTO）
 #   bash scripts/build.sh --offline --locked             # 离线锁定构建
 #   bash scripts/build.sh --universal                    # macOS arm64 + x86_64
-#   bash scripts/build.sh --bundles=app,dmg              # 覆盖打包目标清单
+#   bash scripts/build.sh --bundles=app,dmg              # 覆盖打包目标清单（Windows 支持 exe,msi）
 #   bash scripts/build.sh --target=x86_64-apple-darwin   # 指定 rustc 目标三元组
 #   bash scripts/build.sh --sync-app                     # macOS 快速替换 .app 二进制并重签
 #   bash scripts/build.sh --dry-run                      # 仅打印命令不执行
@@ -47,7 +47,7 @@ Options:
   --offline            Pass --offline to cargo build
   --locked             Pass --locked to cargo build
   --universal          macOS only: build universal arm64+x86_64 binary
-  --bundles=LIST       Override bundle list (macOS: app,dmg | Linux: deb,appimage | Windows: exe)
+  --bundles=LIST       Override bundle list (macOS: app,dmg | Linux: deb,appimage | Windows: exe,msi)
   --target=TRIPLE      Pass explicit rustc target triple to cargo build
   --sync-app           macOS only: rebuild binary into existing ZhuYe.app & re-sign
   --dry-run            Print commands without executing
@@ -59,8 +59,8 @@ Env:
 
 Per-OS defaults:
   macOS   → app,dmg
-  Linux   → deb
-  Windows → exe
+  Linux   → deb       (optional: deb,appimage)
+  Windows → exe       (optional: exe,msi)
 EOF
 }
 
@@ -184,6 +184,68 @@ fi
 
 BUNDLES="${BUNDLES_OVERRIDE:-$DEFAULT_BUNDLES}"
 
+windows_target_arch() {
+  local raw="${TARGET_OVERRIDE:-$HOST_ARCH}"
+  raw="${raw%%-*}"
+  case "$raw" in
+    aarch64|arm64) echo "arm64" ;;
+    i686|x86)      echo "x86" ;;
+    *)             echo "x64" ;;
+  esac
+}
+
+to_win_path() {
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -aw "$1"
+  else
+    echo "$1"
+  fi
+}
+
+WIX_BIN_DIR=""
+# 解析可用的 WiX Toolset：优先 PATH，其次 Windows 默认安装目录中的 WiX v3 / v4。
+resolve_wix_mode() {
+  WIX_BIN_DIR=""
+  if command -v candle.exe >/dev/null 2>&1 && command -v light.exe >/dev/null 2>&1; then
+    echo "v3"
+    return 0
+  fi
+  if command -v candle >/dev/null 2>&1 && command -v light >/dev/null 2>&1; then
+    echo "v3"
+    return 0
+  fi
+  local cand_dir=""
+  if [ -n "${WIX:-}" ]; then
+    if command -v cygpath >/dev/null 2>&1; then
+      cand_dir="$(cygpath -au "${WIX}")"
+    else
+      cand_dir="${WIX}"
+    fi
+    cand_dir="${cand_dir%/}/bin"
+    if [ -x "${cand_dir}/candle.exe" ] && [ -x "${cand_dir}/light.exe" ]; then
+      WIX_BIN_DIR="$cand_dir"
+      echo "v3"
+      return 0
+    fi
+  fi
+  local pf_dir
+  for pf_dir in "/c/Program Files (x86)" "/c/Program Files"; do
+    [ -d "$pf_dir" ] || continue
+    for cand_dir in "${pf_dir}"/WiX\ Toolset*/bin; do
+      if [ -x "${cand_dir}/candle.exe" ] && [ -x "${cand_dir}/light.exe" ]; then
+        WIX_BIN_DIR="$cand_dir"
+        echo "v3"
+        return 0
+      fi
+    done
+  done
+  if command -v wix >/dev/null 2>&1 || command -v wix.exe >/dev/null 2>&1; then
+    echo "v4"
+    return 0
+  fi
+  return 1
+}
+
 validate_bundles() {
   case "$BUNDLES" in
     ''|,*|*,|*,,*)
@@ -209,8 +271,10 @@ validate_bundles() {
         ;;
       windows:exe) ;;
       windows:msi)
-        echo "ERROR: 纯 Rust 构建暂不支持直接生成 .msi，请改用 --bundles=exe" >&2
-        exit 1
+        if ! $DRY_RUN && ! resolve_wix_mode >/dev/null 2>&1; then
+          echo "ERROR: 生成 .msi 需要 WiX Toolset（candle/light 或 wix CLI），未检测到安装路径" >&2
+          exit 1
+        fi
         ;;
       *)
         echo "ERROR: 平台 ${PLATFORM} 不支持打包目标 '${item}'" >&2
@@ -493,15 +557,145 @@ HERE="$(dirname "$(readlink -f "$0")")"
 exec "$HERE/usr/bin/zhuye-desktop" "$@"
 APPRUN
   chmod 0755 "${appdir}/AppRun"
-  ARCH="$appimg_arch" appimagetool "$appdir" "$appimg_out" >/dev/null
+  APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$appimg_arch" appimagetool "$appdir" "$appimg_out" >/dev/null
 }
 
 assemble_windows_exe() {
   local exe_dir="${BUNDLE_ROOT}/exe"
+  local win_arch
+  win_arch="$(windows_target_arch)"
+  local exe_out="${exe_dir}/ZhuYe_${APP_VERSION}_${win_arch}.exe"
   run_cmd mkdir -p "$exe_dir"
-  run_cmd cp "$BIN_PATH" "${exe_dir}/zhuye-desktop.exe"
-  if [ -f "$REPO_ROOT/assets/windows/app-manifest.xml" ]; then
-    run_cmd cp "$REPO_ROOT/assets/windows/app-manifest.xml" "${exe_dir}/zhuye-desktop.exe.manifest"
+  run_cmd cp "$BIN_PATH" "$exe_out"
+}
+
+assemble_windows_msi() {
+  local wix_mode
+  if $DRY_RUN; then
+    wix_mode="dry-run"
+  else
+    wix_mode="$(resolve_wix_mode)" || {
+      echo "ERROR: 生成 .msi 需要 WiX Toolset（candle/light 或 wix CLI）" >&2
+      exit 1
+    }
+  fi
+  local msi_dir="${BUNDLE_ROOT}/msi"
+  local win_arch
+  win_arch="$(windows_target_arch)"
+  local msi_version="${APP_VERSION%%-*}"
+  local msi_out="${msi_dir}/ZhuYe_${APP_VERSION}_${win_arch}_en-US.msi"
+  run_cmd mkdir -p "$msi_dir"
+  if $DRY_RUN; then
+    echo "+ wix(${wix_mode}) -arch ${win_arch} -> ${msi_out}"
+    return 0
+  fi
+
+  local stage wxs_path wixobj_path bin_win msi_win wxs_win wixobj_win
+  stage="$(make_stage_dir)"
+  wxs_path="${stage}/Product.wxs"
+  wixobj_path="${stage}/Product.wixobj"
+  bin_win="$(to_win_path "$BIN_PATH")"
+  msi_win="$(to_win_path "$msi_out")"
+  wxs_win="$(to_win_path "$wxs_path")"
+  wixobj_win="$(to_win_path "$wixobj_path")"
+
+  local pf_id="ProgramFiles64Folder"
+  [ "$win_arch" = "x86" ] && pf_id="ProgramFilesFolder"
+
+  local icon_src="${REPO_ROOT}/assets/icons/icon.ico"
+  local icon_block="" shortcut_icon_attr=""
+  if [ -f "$icon_src" ]; then
+    local icon_win
+    icon_win="$(to_win_path "$icon_src")"
+    icon_block="    <Icon Id=\"AppIcon\" SourceFile=\"${icon_win}\" />
+    <Property Id=\"ARPPRODUCTICON\" Value=\"AppIcon\" />"
+    shortcut_icon_attr=" Icon=\"AppIcon\""
+  fi
+
+  if [ "$wix_mode" = "v3" ]; then
+    cat > "$wxs_path" <<WXS
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="ZhuYe" Language="1033" Version="${msi_version}" Manufacturer="ZhuYe Contributors" UpgradeCode="7B9E4A10-3C52-4F8B-A6D1-9E204B7C8D3A">
+    <Package InstallerVersion="200" Compressed="yes" InstallScope="perMachine" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of ZhuYe is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+${icon_block}
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="${pf_id}">
+        <Directory Id="INSTALLFOLDER" Name="ZhuYe" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="ZhuYe" />
+      </Directory>
+    </Directory>
+    <ComponentGroup Id="ProductComponents">
+      <Component Id="MainExecutable" Directory="INSTALLFOLDER" Guid="*">
+        <File Id="ZhuyeExe" Name="zhuye-desktop.exe" Source="${bin_win}" KeyPath="yes" />
+      </Component>
+      <Component Id="ApplicationShortcut" Directory="ApplicationProgramsFolder" Guid="*">
+        <Shortcut Id="ApplicationStartMenuShortcut"
+                  Name="ZhuYe"
+                  Description="ZhuYe AI Agent GUI"
+                  Target="[INSTALLFOLDER]zhuye-desktop.exe"
+                  WorkingDirectory="INSTALLFOLDER"${shortcut_icon_attr} />
+        <RemoveFolder Id="CleanUpShortCut" Directory="ApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\\ZhuYe\\ZhuYeDesktop" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+    <Feature Id="ProductFeature" Title="ZhuYe" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+  </Product>
+</Wix>
+WXS
+    local candle_bin="candle" light_bin="light"
+    if [ -n "$WIX_BIN_DIR" ]; then
+      candle_bin="${WIX_BIN_DIR}/candle.exe"
+      light_bin="${WIX_BIN_DIR}/light.exe"
+    elif command -v candle.exe >/dev/null 2>&1; then
+      candle_bin="candle.exe"
+      light_bin="light.exe"
+    fi
+    rm -f "$msi_out"
+    "$candle_bin" -nologo -arch "$win_arch" -out "$wixobj_win" "$wxs_win" >/dev/null
+    "$light_bin" -nologo -sval -out "$msi_win" "$wixobj_win" >/dev/null
+  else
+    local std_pf="ProgramFiles6432Folder"
+    [ "$win_arch" = "x86" ] && std_pf="ProgramFilesFolder"
+    cat > "$wxs_path" <<WXS
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="ZhuYe" Manufacturer="ZhuYe Contributors" Version="${msi_version}" UpgradeCode="7B9E4A10-3C52-4F8B-A6D1-9E204B7C8D3A" Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of ZhuYe is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+${icon_block}
+    <StandardDirectory Id="${std_pf}">
+      <Directory Id="INSTALLFOLDER" Name="ZhuYe" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="ZhuYe" />
+    </StandardDirectory>
+    <Feature Id="ProductFeature" Title="ZhuYe" Level="1">
+      <Component Id="MainExecutable" Directory="INSTALLFOLDER" Guid="*">
+        <File Id="ZhuyeExe" Name="zhuye-desktop.exe" Source="${bin_win}" KeyPath="yes" />
+      </Component>
+      <Component Id="ApplicationShortcut" Directory="ApplicationProgramsFolder" Guid="*">
+        <Shortcut Id="ApplicationStartMenuShortcut"
+                  Name="ZhuYe"
+                  Description="ZhuYe AI Agent GUI"
+                  Target="[INSTALLFOLDER]zhuye-desktop.exe"
+                  WorkingDirectory="INSTALLFOLDER"${shortcut_icon_attr} />
+        <RemoveFolder Id="CleanUpShortCut" Directory="ApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\\ZhuYe\\ZhuYeDesktop" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </Feature>
+  </Package>
+</Wix>
+WXS
+    local wix_bin="wix"
+    command -v wix.exe >/dev/null 2>&1 && wix_bin="wix.exe"
+    rm -f "$msi_out"
+    "$wix_bin" build -nologo -arch "$win_arch" -o "$msi_win" "$wxs_win" >/dev/null
   fi
 }
 
@@ -531,6 +725,10 @@ case "$PLATFORM" in
     if has_bundle exe; then
       assemble_windows_exe
       BUNDLE_DIRS+=("${BUNDLE_ROOT}/exe")
+    fi
+    if has_bundle msi; then
+      assemble_windows_msi
+      BUNDLE_DIRS+=("${BUNDLE_ROOT}/msi")
     fi
     ;;
 esac
