@@ -4659,6 +4659,142 @@
     "en": "Toast",
     "zh-CN": "提示"
   },
+  "import.all": {
+    "en": "All sources",
+    "zh-CN": "全部来源"
+  },
+  "import.btnImport": {
+    "en": "Import ({count})",
+    "zh-CN": "导入 ({count})"
+  },
+  "import.btnPreview": {
+    "en": "Preview ({count})",
+    "zh-CN": "预演 ({count})"
+  },
+  "import.btnRunning": {
+    "en": "Importing…",
+    "zh-CN": "正在导入…"
+  },
+  "import.clearSelection": {
+    "en": "Clear",
+    "zh-CN": "清空"
+  },
+  "import.doneToast": {
+    "en": "Imported {count} external session(s) into local history",
+    "zh-CN": "已成功导入 {count} 条外部会话到本地历史"
+  },
+  "import.dryRunSuffix": {
+    "en": "Dry run",
+    "zh-CN": "预演"
+  },
+  "import.empty": {
+    "en": "No importable external sessions found. Click Pick files… to choose JSONL transcripts manually.",
+    "zh-CN": "未扫描到可导入的外部会话，可点击「选择文件…」手动挑选 JSONL 对话文件。"
+  },
+  "import.existsBadge": {
+    "en": "Imported",
+    "zh-CN": "已存在"
+  },
+  "import.failedBadge": {
+    "en": "{count} failed",
+    "zh-CN": "失败 {count}"
+  },
+  "import.importedBadge": {
+    "en": "{count} imported",
+    "zh-CN": "成功 {count}"
+  },
+  "import.loading": {
+    "en": "Scanning local session history…",
+    "zh-CN": "正在扫描本机历史会话…"
+  },
+  "import.openAction": {
+    "en": "Import Sessions…",
+    "zh-CN": "导入会话…"
+  },
+  "import.openSession": {
+    "en": "Open session",
+    "zh-CN": "打开会话"
+  },
+  "import.optDryRun": {
+    "en": "Dry run only (no files written)",
+    "zh-CN": "仅预演（不写入磁盘）"
+  },
+  "import.optForce": {
+    "en": "Overwrite existing session IDs",
+    "zh-CN": "覆盖已有同 ID 会话"
+  },
+  "import.optThinking": {
+    "en": "Include thinking blocks",
+    "zh-CN": "保留思考过程"
+  },
+  "import.pickFiles": {
+    "en": "Pick files…",
+    "zh-CN": "选择文件…"
+  },
+  "import.recordsLabel": {
+    "en": "{count} records",
+    "zh-CN": "{count} 条记录"
+  },
+  "import.refresh": {
+    "en": "Rescan",
+    "zh-CN": "重新扫描"
+  },
+  "import.resultSummary": {
+    "en": "Import summary",
+    "zh-CN": "导入结果"
+  },
+  "import.searchPlaceholder": {
+    "en": "Filter by title, workspace, or model…",
+    "zh-CN": "按标题、工作区或模型筛选…"
+  },
+  "import.selectAll": {
+    "en": "Select all",
+    "zh-CN": "全选"
+  },
+  "import.selectNew": {
+    "en": "Select new",
+    "zh-CN": "仅选未导入"
+  },
+  "import.selectedSummary": {
+    "en": "{selected} of {total} selected",
+    "zh-CN": "已选 {selected} / {total} 项"
+  },
+  "import.settingsHint": {
+    "en": "Convert local Claude Code (~/.claude/projects) or Codex (~/.codex/sessions) transcripts into native ZhuYe sessions.",
+    "zh-CN": "将本机 Claude Code（~/.claude/projects）或 Codex（~/.codex/sessions）历史对话转换为烛夜原生会话。"
+  },
+  "import.skippedBadge": {
+    "en": "{count} skipped",
+    "zh-CN": "跳过 {count}"
+  },
+  "import.source.claudeCode": {
+    "en": "Claude Code",
+    "zh-CN": "Claude Code"
+  },
+  "import.source.codex": {
+    "en": "Codex",
+    "zh-CN": "Codex"
+  },
+  "import.source.zhuyeJsonl": {
+    "en": "ZhuYe JSONL",
+    "zh-CN": "烛夜 JSONL"
+  },
+  "import.subtitle": {
+    "en": "Discover and import local Claude Code, Codex, or ZhuYe JSONL transcripts into your session list.",
+    "zh-CN": "扫描并导入本机 Claude Code、Codex 或烛夜 JSONL 会话，自动还原至侧栏历史记录。"
+  },
+  "import.title": {
+    "en": "Import External Sessions",
+    "zh-CN": "导入外部 Agent 会话"
+  },
+  "import.turnsLabel": {
+    "en": "{count} turns",
+    "zh-CN": "{count} 轮"
+  },
+  "import.warningsBadge": {
+    "en": "{count} warnings",
+    "zh-CN": "{count} 条告警"
+  },
   "inspector.compactions": {
     "en": "Context compactions",
     "zh-CN": "上下文压缩"

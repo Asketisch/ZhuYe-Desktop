@@ -192,6 +192,15 @@ where
                     )
                 }),
         )
+        .child(settings_card(tr("import.title", cx), t).child(settings_row(
+            tr("import.settingsHint", cx),
+            pill_btn("set-open-import", tr("import.openAction", cx), false, t).on_click(
+                |_, w, cx| {
+                    crate::ui::harness::import_dialog::open_import_sessions_dialog(w, cx);
+                },
+            ),
+            t,
+        )))
         .into_any_element()
 }
 
