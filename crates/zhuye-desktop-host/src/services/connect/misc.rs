@@ -39,6 +39,7 @@ pub struct SandboxStatusInfo {
     pub active: bool,
     pub backend: String,
     pub config_enabled: bool,
+    pub allow_network: bool,
     pub env_override: Option<String>,
     pub status_line: String,
     pub protected_entries: Vec<String>,
@@ -306,15 +307,20 @@ pub async fn get_side_channel(agent: &MinimalAgent, id: &str) -> HostResult<Side
 
 // ── OS Sandbox ──────────────────────────────────────────────────────────
 
-/// 获取当前真实 OS 沙箱开关、平台后端与受保护路径策略摘要。
+/// 获取当前真实 OS 沙箱开关、网络权限、平台后端与受保护路径策略摘要。
 pub fn sandbox_status(agent: &MinimalAgent) -> SandboxStatusInfo {
-    let config_enabled = {
+    let (config_enabled, writable_dirs, allow_network) = {
         let cfg = agent.cfg();
-        zhuye_app_core::sandbox::normalize_os_level(cfg.read().sandbox.os_level)
+        let guard = cfg.read();
+        (
+            zhuye_app_core::sandbox::normalize_os_level(guard.sandbox.os_level),
+            guard.sandbox.writable_dirs.clone(),
+            guard.sandbox.allow_network,
+        )
     };
     let env_override = crate::state::sandbox::env_override();
     let effective = crate::state::sandbox::effective_os_sandbox_enabled(config_enabled);
-    let sandbox = OsSandbox::with_enabled(effective);
+    let sandbox = OsSandbox::resolve(Some(config_enabled), writable_dirs, allow_network);
     let status = sandbox.status();
     let backend = match detect_backend() {
         OsSandboxStatus::Seatbelt => "seatbelt",
@@ -331,6 +337,7 @@ pub fn sandbox_status(agent: &MinimalAgent) -> SandboxStatusInfo {
         ),
         backend: backend.to_string(),
         config_enabled,
+        allow_network,
         env_override,
         status_line: sandbox.status_line(),
         protected_entries: DEFAULT_PROTECTED_ENTRIES
@@ -338,6 +345,22 @@ pub fn sandbox_status(agent: &MinimalAgent) -> SandboxStatusInfo {
             .map(|s| s.to_string())
             .collect(),
     }
+}
+
+fn should_persist_sandbox_to_disk() -> bool {
+    !cfg!(test) || std::env::var_os("ZHUYE_HOME").is_some()
+}
+
+fn save_sandbox_cfg(
+    agent: &MinimalAgent,
+    new_cfg: zhuye_config::ZhuyeConfig,
+) -> HostResult<zhuye_config::ZhuyeConfig> {
+    if should_persist_sandbox_to_disk() {
+        return crate::services::config::persist_config(agent, new_cfg);
+    }
+    let cfg_arc = agent.cfg();
+    let mut guard = cfg_arc.write();
+    Ok(std::mem::replace(&mut *guard, new_cfg))
 }
 
 /// 修改 `[sandbox].os_level` 配置并立即原子落盘、更新内存配置，返回最新状态。
@@ -348,8 +371,38 @@ pub async fn set_sandbox_enabled(
     let _guard = agent.inner.config_write_lock.lock().await;
     let mut cfg = agent.cfg().read().clone();
     cfg.sandbox.os_level = Some(enabled);
-    crate::services::config::persist_config(agent, cfg)?;
+    let _ = save_sandbox_cfg(agent, cfg)?;
     Ok(sandbox_status(agent))
+}
+
+/// 修改 `[sandbox].allow_network` 配置并立即热重绑当前绑定会话线程，使出站网络权限即时生效。
+pub async fn set_sandbox_network(
+    agent: &MinimalAgent,
+    allow: bool,
+) -> HostResult<SandboxStatusInfo> {
+    let _guard = agent.inner.config_write_lock.lock().await;
+    let mut cfg = agent.cfg().read().clone();
+    if cfg.sandbox.allow_network == allow {
+        return Ok(sandbox_status(agent));
+    }
+    cfg.sandbox.allow_network = allow;
+    let old_cfg = save_sandbox_cfg(agent, cfg.clone())?;
+    if old_cfg.sandbox.allow_network != cfg.sandbox.allow_network
+        && let Some(err) =
+            crate::state::reload::hot_reload_provider_stack(agent, &old_cfg, &cfg).await
+    {
+        tracing::warn!("[zhuye-gui] sandbox network hot-reload failed: {err}");
+    }
+    Ok(sandbox_status(agent))
+}
+
+/// 在启用或以「完全访问（FullAccess）」提交时，若 `[sandbox].allow_network` 仍为关闭则自动放行并热重绑线程。
+pub async fn ensure_full_access_network(agent: &MinimalAgent) -> HostResult<bool> {
+    if agent.cfg().read().sandbox.allow_network {
+        return Ok(false);
+    }
+    set_sandbox_network(agent, true).await?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -360,9 +413,43 @@ mod tests {
     fn hook_events_and_sandbox_status_are_populated() {
         let events = list_hook_events();
         assert!(events.iter().any(|e| e.kind == "pre_tool_use"));
-        let agent = MinimalAgent::new_empty();
+        let agent = MinimalAgent::new_empty_isolated();
         let sb = sandbox_status(&agent);
         assert!(!sb.status_line.is_empty());
+        assert!(!sb.allow_network);
         assert!(sb.protected_entries.iter().any(|p| p == ".git"));
+    }
+
+    #[tokio::test]
+    async fn ensure_full_access_network_rebinds_bound_thread_and_updates_status() {
+        let agent = MinimalAgent::new_empty_isolated();
+        agent.install_agent_thread().await;
+        let sid = zhuye_protocol::ThreadId::new();
+        crate::state::rebind::rebind_session(&agent, sid, vec![], None).unwrap();
+
+        let thread_before = agent.inner.thread.lock().clone().unwrap();
+        assert_eq!(thread_before.config().sandbox_network, Some(false));
+        assert!(!sandbox_status(&agent).allow_network);
+
+        let changed = ensure_full_access_network(&agent).await.unwrap();
+        assert!(changed);
+        let thread_after = agent.inner.thread.lock().clone().unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&thread_before, &thread_after));
+        assert_eq!(thread_after.config().sandbox_network, Some(true));
+        let st_after = sandbox_status(&agent);
+        assert!(st_after.allow_network);
+        if cfg!(target_os = "macos") && st_after.active {
+            assert!(
+                st_after.status_line.contains("网络:允许"),
+                "放行出站网络后诊断行应更新: {}",
+                st_after.status_line
+            );
+        }
+        assert!(!ensure_full_access_network(&agent).await.unwrap());
+
+        let restricted = set_sandbox_network(&agent, false).await.unwrap();
+        assert!(!restricted.allow_network);
+        let thread_restricted = agent.inner.thread.lock().clone().unwrap();
+        assert_eq!(thread_restricted.config().sandbox_network, Some(false));
     }
 }

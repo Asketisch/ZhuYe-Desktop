@@ -248,6 +248,7 @@ mod tests {
 
     #[test]
     fn list_prompt_catalog_exposes_groups_variants_and_custom_layers() {
+        let _ws_lock = crate::workspace_state::tests::lock_workspace_for_test_blocking();
         let dir = tempfile::tempdir().expect("temp workspace");
         let prompts_dir = dir.path().join(".zhuye").join("prompts");
         std::fs::create_dir_all(&prompts_dir).expect("mkdir prompts");

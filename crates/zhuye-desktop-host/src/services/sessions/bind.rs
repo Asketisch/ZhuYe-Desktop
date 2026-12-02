@@ -52,16 +52,32 @@ pub async fn bind_session(agent: &MinimalAgent, id: ThreadId) -> HostResult<Bind
     let records = replay_session(&base, &id).await.map_err(|e| HostError {
         msg: format!("replay_session({id}) failed: {e:#}"),
     })?;
-    if let Some(workspace) = records.iter().find_map(|record| match record {
-        RolloutRecord::SessionMeta { workspace, .. } => workspace.as_deref(),
+    if let Some(meta_ws) = records.iter().find_map(|record| match record {
+        RolloutRecord::SessionMeta { workspace, .. } => Some(workspace.as_deref()),
         _ => None,
-    }) && !crate::workspace_state::same_path(std::path::Path::new(workspace), &agent.workspace())
-    {
-        return Err(HostError {
-            msg: format!(
-                "session belongs to workspace {workspace}; select that workspace before opening it"
-            ),
-        });
+    }) {
+        match meta_ws.map(str::trim).filter(|w| !w.is_empty()) {
+            // 无归属会话：绑定前切至无工作区态，避免沿用先前项目目录或误报错。
+            None => crate::workspace_state::WorkspaceState::set_unassigned(),
+            Some(workspace) => {
+                let target = std::path::Path::new(workspace);
+                if !crate::workspace_state::same_path(target, &agent.workspace()) {
+                    if target.is_dir() {
+                        agent.set_workspace(target.to_path_buf());
+                        crate::workspace_state::WorkspaceState::set_additional_dirs(Vec::new());
+                    } else {
+                        return Err(HostError {
+                            msg: format!(
+                                "session belongs to workspace {workspace}; select that workspace before opening it"
+                            ),
+                        });
+                    }
+                } else if crate::workspace_state::WorkspaceState::is_unassigned() && target.is_dir()
+                {
+                    agent.set_workspace(target.to_path_buf());
+                }
+            }
+        }
     }
     let preload = zhuye_core::resume::records_to_preload(&records);
     let initial_mode = records.iter().rev().find_map(|r| match r {
@@ -102,4 +118,71 @@ pub async fn bind_session(agent: &MinimalAgent, id: ThreadId) -> HostResult<Bind
             })
             .flatten(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::MinimalAgent;
+    use crate::workspace_state::{WorkspaceState, same_path};
+    use zhuye_config::ZhuyeConfig;
+    use zhuye_protocol::RolloutRecorder as _;
+    use zhuye_rollout::JsonlRolloutWriter;
+
+    #[tokio::test]
+    async fn bind_session_handles_unassigned_and_cross_workspace_sessions() {
+        let _ws_lock = crate::workspace_state::tests::lock_workspace_for_test_async().await;
+        let prev = WorkspaceState::get();
+        let ws_a = tempfile::tempdir().expect("ws_a");
+        let ws_b = tempfile::tempdir().expect("ws_b");
+        let agent = MinimalAgent::new_empty_isolated();
+        agent.set_workspace(ws_a.path().to_path_buf());
+        *agent.inner.cfg.write() = ZhuyeConfig::default();
+        agent.install_agent_thread().await;
+
+        let base = sessions_base().expect("isolated sessions base");
+        let sid_unassigned = ThreadId::new();
+        let writer_u = JsonlRolloutWriter::new(base.clone(), sid_unassigned);
+        writer_u
+            .record(RolloutRecord::SessionMeta {
+                parent_session_id: None,
+                session_id: sid_unassigned,
+                model: "stub/test".into(),
+                started_at: chrono::Utc::now(),
+                workspace: Some(String::new()),
+            })
+            .await
+            .expect("write unassigned meta");
+
+        let sid_ws_b = ThreadId::new();
+        let writer_b = JsonlRolloutWriter::new(base, sid_ws_b);
+        writer_b
+            .record(RolloutRecord::SessionMeta {
+                parent_session_id: None,
+                session_id: sid_ws_b,
+                model: "stub/test".into(),
+                started_at: chrono::Utc::now(),
+                workspace: Some(ws_b.path().display().to_string()),
+            })
+            .await
+            .expect("write ws_b meta");
+
+        // 1) 打开无归属会话：自动进入无工作区态，不再报错拒绝打开。
+        bind_session(&agent, sid_unassigned)
+            .await
+            .expect("bind unassigned session");
+        assert!(WorkspaceState::is_unassigned());
+        assert!(agent.active_workspace().is_none());
+
+        // 2) 打开属于其它现有工作区的会话：自动对齐工作区到目标目录。
+        bind_session(&agent, sid_ws_b)
+            .await
+            .expect("bind ws_b session");
+        assert!(!WorkspaceState::is_unassigned());
+        assert!(same_path(&agent.workspace(), ws_b.path()));
+
+        if let Some(p) = prev {
+            WorkspaceState::set(p);
+        }
+    }
 }
