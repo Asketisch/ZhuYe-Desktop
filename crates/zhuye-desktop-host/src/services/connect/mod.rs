@@ -7,10 +7,10 @@ pub mod remote;
 
 pub use misc::{
     DreamResult, HookEventInfo, HookInfo, Page, SandboxStatusInfo, SearchResult, SideChannelInfo,
-    StartSideChannelResult, WikiInfo, cancel_side_channel, create_wiki, delete_wiki, get_page,
-    get_side_channel, kms_dream, kms_search, list_hook_events, list_hooks, list_pages,
-    list_side_channels, list_wikis, sandbox_status, save_page, set_sandbox_enabled,
-    start_side_channel, toggle_hook,
+    StartSideChannelResult, WikiInfo, cancel_side_channel, create_wiki, delete_wiki,
+    ensure_full_access_network, get_page, get_side_channel, kms_dream, kms_search,
+    list_hook_events, list_hooks, list_pages, list_side_channels, list_wikis, sandbox_status,
+    save_page, set_sandbox_enabled, set_sandbox_network, start_side_channel, toggle_hook,
 };
 pub use remote::{
     RemoteConfig, RemoteConfigSnapshot, RemoteHost, RemoteSessionInfo, TailscaleStatus,

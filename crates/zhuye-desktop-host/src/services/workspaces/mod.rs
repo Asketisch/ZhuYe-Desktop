@@ -188,6 +188,13 @@ pub fn current_workspace(agent: &MinimalAgent) -> String {
     agent.workspace().display().to_string()
 }
 
+/// 清除当前项目工作区绑定，进入「不属于任何工作区」的无归属会话模式。
+pub async fn clear_workspace(agent: &MinimalAgent) -> HostResult<()> {
+    let _transition = agent.inner.session_transition_lock.lock().await;
+    crate::workspace_state::WorkspaceState::set_unassigned();
+    Ok(())
+}
+
 /// 设置主工作区与附加目录集（全量覆盖）。
 pub async fn set_workspace_dirs(
     agent: &MinimalAgent,

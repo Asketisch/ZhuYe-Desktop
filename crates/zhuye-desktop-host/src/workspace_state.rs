@@ -14,7 +14,16 @@ use std::path::{Path, PathBuf};
 use once_cell::sync::Lazy;
 use parking_lot::RwLock;
 
-static WORKSPACE_OVERRIDE: Lazy<RwLock<Option<PathBuf>>> = Lazy::new(|| RwLock::new(None));
+#[derive(Clone, Default)]
+enum WorkspaceSelection {
+    #[default]
+    Default,
+    Assigned(PathBuf),
+    Unassigned,
+}
+
+static WORKSPACE_SELECTION: Lazy<RwLock<WorkspaceSelection>> =
+    Lazy::new(|| RwLock::new(WorkspaceSelection::Default));
 
 /// v1.11 桌面#5:主工作区之外的附加目录(跨线程共享,bind 时拼进
 /// sandbox_writable)。
@@ -50,7 +59,28 @@ pub struct WorkspaceState;
 
 impl WorkspaceState {
     pub fn set(path: PathBuf) {
-        *WORKSPACE_OVERRIDE.write() = Some(path);
+        *WORKSPACE_SELECTION.write() = WorkspaceSelection::Assigned(path);
+    }
+
+    /// 切换为「无归属工作区」草稿/会话态（仅保留安全默认运行目录，不归属于任何项目）。
+    pub fn set_unassigned() {
+        *WORKSPACE_SELECTION.write() = WorkspaceSelection::Unassigned;
+        ADDITIONAL_DIRS.write().clear();
+    }
+
+    /// 当前是否处于显式「不属于任何工作区」状态。
+    pub fn is_unassigned() -> bool {
+        matches!(*WORKSPACE_SELECTION.read(), WorkspaceSelection::Unassigned)
+    }
+
+    /// 无工作区会话的底层运行时目录（优先隔离 `$ZHUYE_HOME`，否则 `$HOME` / 系统临时目录）。
+    fn unassigned_runtime_dir() -> PathBuf {
+        std::env::var_os("ZHUYE_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir())
+            .or_else(|| dirs::home_dir().filter(|p| p.is_dir()))
+            .unwrap_or_else(std::env::temp_dir)
     }
 
     /// 启动恢复:取 `workspaces.json` 里最近使用的**非隐藏**工作区作为
@@ -61,29 +91,35 @@ impl WorkspaceState {
     /// 目录,再叠加「用户此前移除(隐藏)了 `/` 项目」就表现为新会话在
     /// 侧栏彻底消失(分组函数按 hidden 过滤,有意的语义)。恢复「上次
     /// 项目」才符合桌面使用预期。无历史 / 全部隐藏 / 路径已不存在时
-    /// 退回 `$HOME`(仍优于 `/`);解析失败静默 —— 这是体验优化,不阻塞
-    /// 启动,也不该在启动路径上抛错。
+    /// 切回显式无工作区态,避免把 `/` 或 `$HOME` 误记成普通工作区。
     pub fn restore_last_used() {
         let Some(file) = zhuye_config::paths::data_path(&["workspaces.json"]) else {
             return;
         };
         let raw = match std::fs::read_to_string(&file) {
             Ok(raw) => raw,
-            Err(_) => return, // 无历史(首次启动) → 保持 fallback
+            Err(_) => {
+                if std::env::current_dir()
+                    .ok()
+                    .is_some_and(|cwd| cwd == Path::new("/"))
+                {
+                    WorkspaceState::set_unassigned();
+                }
+                return;
+            }
         };
         match pick_last_used(&raw) {
             Some(path) => WorkspaceState::set(path),
-            // 全部隐藏 / 解析失败 → 退回 $HOME,避免 `/` 再次成为归属。
-            None => {
-                if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-                    WorkspaceState::set(home);
-                }
-            }
+            None => WorkspaceState::set_unassigned(),
         }
     }
 
     pub fn get() -> Option<PathBuf> {
-        WORKSPACE_OVERRIDE.read().clone()
+        match &*WORKSPACE_SELECTION.read() {
+            WorkspaceSelection::Default => None,
+            WorkspaceSelection::Assigned(path) => Some(path.clone()),
+            WorkspaceSelection::Unassigned => Some(Self::unassigned_runtime_dir()),
+        }
     }
 
     /// v1.11 桌面#5:替换附加目录集(全量覆盖;切换主工作区时清空)。
@@ -99,18 +135,46 @@ impl WorkspaceState {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    static STATE_TEST_LOCK: Lazy<tokio::sync::Mutex<()>> =
+        Lazy::new(|| tokio::sync::Mutex::new(()));
+
+    pub(crate) async fn lock_workspace_for_test_async() -> tokio::sync::MutexGuard<'static, ()> {
+        STATE_TEST_LOCK.lock().await
+    }
+
+    pub(crate) fn lock_workspace_for_test_blocking() -> tokio::sync::MutexGuard<'static, ()> {
+        STATE_TEST_LOCK.blocking_lock()
+    }
 
     #[test]
     fn set_and_get_share_the_same_override() {
+        let _guard = STATE_TEST_LOCK.blocking_lock();
         let path = PathBuf::from("/tmp/zhuye-workspace-state-test");
         WorkspaceState::set(path.clone());
+        assert!(!WorkspaceState::is_unassigned());
         assert_eq!(WorkspaceState::get(), Some(path));
     }
 
     #[test]
+    fn set_unassigned_clears_additional_dirs_and_marks_unassigned() {
+        let _guard = STATE_TEST_LOCK.blocking_lock();
+        let path = PathBuf::from("/tmp/zhuye-workspace-assigned-before-clear");
+        WorkspaceState::set(path);
+        WorkspaceState::set_additional_dirs(vec![PathBuf::from("/tmp/extra-dir")]);
+        WorkspaceState::set_unassigned();
+        assert!(WorkspaceState::is_unassigned());
+        assert!(WorkspaceState::additional_dirs().is_empty());
+        assert!(WorkspaceState::get().is_some_and(|p| p.is_dir()));
+        // 恢复默认测试路径，避免影响同进程其它用例。
+        WorkspaceState::set(PathBuf::from("/tmp/zhuye-workspace-state-test"));
+    }
+
+    #[test]
     fn additional_dirs_roundtrip_and_reset() {
+        let _guard = STATE_TEST_LOCK.blocking_lock();
         WorkspaceState::set_additional_dirs(vec![
             PathBuf::from("/tmp/extra-a"),
             PathBuf::from("/tmp/extra-b"),

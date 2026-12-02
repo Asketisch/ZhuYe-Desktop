@@ -11,10 +11,10 @@
 | 文件 / 分组 | 一句话职责 |
 |---|---|
 | `state.rs` | facade：`MinimalAgent` 顶壳、子模块布线、thin 委托 |
-| `agent.rs` | `MinimalAgentInner` 共享内部状态（含后台线程表、**已应答 plan gate 注册表 `resolved_plan_gates`**、启动期 `install_started`/`install_ready` 就绪监视） + `new_empty` / `new_empty_isolated`（测试隔离：`build_isolated_inner` 注入空默认配置，不读真实用户 `~/.zhuye`） + 状态诊断快照；初始 workspace = cwd，cwd 解析失败回退 `$HOME` |
+| `agent.rs` | `MinimalAgentInner` 共享内部状态（含后台线程表、**已应答 plan gate 注册表 `resolved_plan_gates`**、启动期 `install_started`/`install_ready` 就绪监视） + `ensure_isolated_zhuye_home`（测试期一次性固定临时 `$ZHUYE_HOME` 阻断污染 `~/.zhuye`） + `new_empty` / `new_empty_isolated`（测试隔离：`build_isolated_inner` 隔离 `$ZHUYE_HOME` 并注入空默认配置，不读写真实用户 `~/.zhuye`） + `active_workspace`/`is_unassigned_workspace` + 状态诊断快照；初始 workspace = cwd，cwd 解析失败回退 `$HOME` |
 | `model_spec.rs` | model spec 解析专题：降级原因 / 显式解析兜底（模型组 `[[model_group]]` 按组 id 查组内凭据）/ 动态清单发现（消费方 install / reload） |
 | `install.rs` / `thread_factory.rs` | 二段构造第二阶段 `install_agent_thread` / install 与 rebind 共享的线程构造路径；子代理继承父线程配置与工作区，治理配置随线程快照；内置工具注册带 bundled 插件门与 verify-hooks 门控注入；线程构造注入 `with_tool_env`（主线程与侧通道线程同源） |
-| `submit.rs` / `session.rs` | per-turn 提交流水（submit / submit_op / interrupt）/ session broadcast 入口 |
+| `submit.rs` / `session.rs` | per-turn 提交流水（submit / submit_op / interrupt；`ensure_workspace_matches` 识别显式空串无工作区标记 `""`）/ session broadcast 入口 |
 | `rebind.rs`（+ `rebind/tests.rs`） / `reload.rs`（+ `reload/tests.rs`） | 会话换绑（后台持续运行：demote/promote/后台表） / provider 栈热重载（plugins 段变更含门控工具差量同步） |
 | `plugins.rs` / `plugin_hooks.rs` / `plugin_status.rs` / `prompt_guard.rs` / `web_search.rs` | 插件运行时接线（`apply_bundled_tool_gates`）/ 插件事件桥 / 加载快照 / 提示注入守卫装配（共享 `GuardStats`）/ web_search key 判定 |
 | `autopilot.rs` / `quota.rs` / `remote_config.rs` | Autopilot 装配 / coding plan 额度与钱包余额（九家 `make_provider`；`max_tokens=0` = 本地窗口不判耗尽） / 远端连接配置 |
@@ -31,7 +31,7 @@
 - **后台会话线程表（v1.x 后台持续运行）**：`inner.background`（`Vec<(ThreadId, Arc<AgentThread>)>`，上限 `MAX_BACKGROUND_THREADS`）+ `background_tx`（`zhuye_session_event` 通道）+ `background_running`（forwarder 按 turn 生命周期维护）。不变量：跨会话换绑**不得 cancel** 旧线程（会话级令牌 = `Op::Shutdown`，「切走即停」的根因）；**同一 session 不允许两个 live 线程**——原地重建（forced 热重载 / pending error 重试）与超限驱逐仍走 cancel；forced 换绑清空后台表（provider 栈已重建，旧线程攥旧 registry）。`session.rs::route_event` 按 ptr_eq 分流前台/后台；`submit.rs` 的 per-turn forwarder 带提交时 bound sid（流式 delta 只走 per-turn 通道，降级后的 turn 靠它路由到后台通道）。
 - **rebind 代数信号**：`inner.rebind_generation`（watch）在每次成功换绑时自增；`submit` 里挂在插件挂载等待上的提交据此快速失败（旧实现靠 cancel 旧线程间接解挂，后台化后线程不再被取消）。
 - **一个线程一个 forwarder**：`AgentThread::subscribe_session()` 是**追加订阅者**语义（每次调用新建一条 mpsc 通道挂进 `session_subs`），同一线程挂两个 forwarder 会让每条事件被**双发**到前台通道（delta 文本翻倍）。线程的会话 id 终身不变，其 forwarder 自首次绑定起一直存活 —— promote（bind 回后台会话）**不得**再起 forwarder（`rebind.rs` 的 `promoted` 标记）。`inner.forwarder_count` 供回归断言（`rebind/tests.rs::promote_does_not_start_second_forwarder`）。
-- **沙箱配置进线程快照（workspace-write）**：`thread_factory.rs` 主线程与侧通道线程都带 `with_sandbox_writable`（`[sandbox].writable_dirs` ∪ GUI 附加目录）与 `with_sandbox_network`（`[sandbox].allow_network`，此前只写盘不被消费）。配置在 bind 时快照 → `[sandbox]` 段变更经 `reload.rs` 强制重绑对当前会话生效（`os_level` 例外：submit 每轮盖章，无需重绑）。审批「完全访问」**不改**沙箱 —— 它跳过审批弹窗，并经上游 `HookContext.approval_policy` 让 `PlanModeGate` 在计划模式下放开全部 bash（write/edit 仍受 `.zhuye/plan` 白名单约束）。
+- **沙箱配置进线程快照（workspace-write）**：`thread_factory.rs` 主线程与侧通道线程都带 `with_sandbox_writable`（`[sandbox].writable_dirs` ∪ GUI 附加目录）与 `with_sandbox_network`（`[sandbox].allow_network`，此前只写盘不被消费）。配置在 bind 时快照 → `[sandbox]` 段变更经 `reload.rs` 强制重绑对当前会话生效（`os_level` 例外：submit 每轮盖章，无需重绑）。**确认启用或以「完全访问（`ApprovalPolicy::FullAccess`）」提交时**，`services::connect::ensure_full_access_network` 会放行 `[sandbox].allow_network = true` 并热重绑当前会话线程以解除 `local_only` 出站拦截；OS 文件写边界（`os_level` 与 `.git`/`.agents`/`.aws` 保护）与 `PlanModeGate` 的 `.zhuye/plan` 白名单约束仍继续生效。
 
 - 恢复历史会话时，仅为新建线程注入未结清工具执行记录；后台线程 promote 不重复注入。治理配置变更需重绑线程。
 

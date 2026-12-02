@@ -59,9 +59,11 @@ fn ensure_workspace_matches(
     submitted_workspace: Option<&str>,
 ) -> anyhow::Result<()> {
     use crate::workspace_state::same_path;
-    if !same_path(thread_workspace, current_workspace)
-        || submitted_workspace.is_some_and(|path| !same_path(thread_workspace, Path::new(path)))
-    {
+    let submitted_mismatch = submitted_workspace
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .is_some_and(|path| !same_path(thread_workspace, Path::new(path)));
+    if !same_path(thread_workspace, current_workspace) || submitted_mismatch {
         anyhow::bail!(
             "workspace changed since this session was bound; reopen the session or start a new chat"
         );
@@ -263,6 +265,7 @@ mod tests {
         let original = Path::new("/project/one");
         let other = Path::new("/project/two");
         assert!(super::ensure_workspace_matches(original, original, Some("/project/one")).is_ok());
+        assert!(super::ensure_workspace_matches(original, original, Some("")).is_ok());
         assert!(super::ensure_workspace_matches(original, other, None).is_err());
         assert!(super::ensure_workspace_matches(original, original, Some("/project/two")).is_err());
     }

@@ -147,17 +147,43 @@ pub struct AgentStatus {
     pub degraded_reason: Option<String>,
 }
 
+static ISOLATED_TEST_HOME: std::sync::OnceLock<Option<tempfile::TempDir>> =
+    std::sync::OnceLock::new();
+
+/// 为隔离测试建立进程内唯一的临时 `$ZHUYE_HOME`（已显式注入时沿用外部值），
+/// 防止直接运行 `cargo test` 时读写真实用户 `~/.zhuye/` 中的工作区历史或会话。
+pub fn ensure_isolated_zhuye_home() -> Option<&'static std::path::Path> {
+    ISOLATED_TEST_HOME
+        .get_or_init(|| {
+            if std::env::var_os("ZHUYE_HOME").is_some_and(|v| !v.is_empty()) {
+                return None;
+            }
+            let dir = tempfile::Builder::new()
+                .prefix("zhuye-test-home-")
+                .tempdir()
+                .ok()?;
+            // 仅在隔离测试初始化期一次性写入进程 env，避免后续并发测试读到真实 `~/.zhuye`。
+            unsafe { std::env::set_var("ZHUYE_HOME", dir.path()) };
+            Some(dir)
+        })
+        .as_ref()
+        .map(|dir| dir.path())
+}
+
 /// 构造仅包含状态、尚无 thread 的 MinimalAgent，供 `manage` 调用。
 pub fn build_empty_inner() -> MinimalAgentInner {
+    #[cfg(test)]
+    let _ = ensure_isolated_zhuye_home();
     build_empty_inner_with_config(zhuye_app_core::sandbox::load_config_with_sandbox_baseline())
 }
 
-/// 构造测试隔离 inner:空默认配置 + 沙箱基线归一,不读写真实用户 `~/.zhuye`。
+/// 构造测试隔离 inner:隔离 `$ZHUYE_HOME` + 空默认配置 + 沙箱基线归一,不读写真实用户 `~/.zhuye`。
 ///
 /// 无头测试 harness 必须经 [`crate::MinimalAgent::new_empty_isolated`] 使用:
 /// 真实用户配置/侧车目录会泄漏进断言(如预设 id 去重撞上用户已有模型组),
 /// 测试写入也会污染用户数据。
 pub fn build_isolated_inner() -> MinimalAgentInner {
+    let _ = ensure_isolated_zhuye_home();
     let mut cfg = zhuye_config::ZhuyeConfig::default();
     cfg.sandbox.os_level = Some(zhuye_app_core::sandbox::normalize_os_level(
         cfg.sandbox.os_level,
@@ -319,6 +345,21 @@ impl MinimalAgent {
     /// 启动期 `install_agent_thread` 是否已到达可绑定状态（或已失败退出）。
     pub fn is_install_done(&self) -> bool {
         *self.inner.install_ready.borrow()
+    }
+
+    /// 返回当前显式选中的工作区目录；处于「无归属工作区」态或占位路径时返回 `None`。
+    pub fn active_workspace(&self) -> Option<PathBuf> {
+        if crate::workspace_state::WorkspaceState::is_unassigned() {
+            return None;
+        }
+        let ws = self.workspace();
+        let text = ws.to_string_lossy();
+        (!crate::services::workspaces::is_placeholder_workspace_path(&text)).then_some(ws)
+    }
+
+    /// 当前是否处于「不属于任何工作区」的无归属模式。
+    pub fn is_unassigned_workspace(&self) -> bool {
+        self.active_workspace().is_none()
     }
 
     /// 返回当前占位或已绑定线程内部记录的工作区（`None` 表示尚未安装线程）。
