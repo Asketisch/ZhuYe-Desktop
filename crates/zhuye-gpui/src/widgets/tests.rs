@@ -277,6 +277,33 @@ fn browser_code_diff_markdown_and_emblem_entities_mount_cleanly(cx: &mut TestApp
         assert!(view.is_split_mode());
     });
 
+    // 工具直出的无文件头 unified diff（TextDiff::unified_diff 格式）也能自动补头并正常解析
+    let headerless = "@@ -1,2 +1,2 @@\n fn main() {\n-    old();\n+    new();\n";
+    let parsed_hl = parse_patch_files(headerless, Some("/tmp/repo/src/main.rs")).unwrap();
+    assert_eq!(parsed_hl.len(), 1);
+    let hl_view = cx.new(|cx| {
+        DiffViewerView::new(
+            headerless,
+            Some("/tmp/repo/src/main.rs"),
+            false,
+            "empty",
+            cx,
+        )
+    });
+    hl_view.read_with(cx, |view, cx| {
+        assert!(
+            view.parse_error().is_none(),
+            "无文件头补丁不得报 hunk has no file header: {:?}",
+            view.parse_error()
+        );
+        assert_eq!(view.file_count(cx), 1);
+    });
+    let add_only = "@@ -0,0 +1,2 @@\n+line 1\n+line 2\n";
+    assert_eq!(
+        parse_patch_files(add_only, Some("new.txt")).unwrap().len(),
+        1
+    );
+
     // MessageMarkdownView & ImageLightbox 实体测试
     let lightbox = cx.new(ImageLightbox::new);
     let md_view = cx.new(|_| {
