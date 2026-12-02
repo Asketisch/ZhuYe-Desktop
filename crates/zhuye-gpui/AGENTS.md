@@ -22,7 +22,7 @@
 - 所有颜色、圆角、字号、间距一律消费 `theme::tokens::ZhuyeTheme`（或 `ThemeState::current(cx)` / `cx.theme()`），禁止在 `src/ui/` 视图与控件里硬编码 `rgb(...)` / `rgba(...)` 十六进制颜色（延续 Warm Graphite 暖石墨体系）。
 - 全部生产与测试 `.rs` 文件严格控制在 ≤ 500 行内（UI 模块亦遵循单文件 ≤ 500 行拆分）；注释一律使用中文。
 - 所有状态机归约（`stores::reducer`）必须详尽匹配全部 62 个 `EventMsg` 变体（禁止 `_ =>` 通配），并在 `src/stores/contract_tests/` 中用 `#[gpui_kit::test]` 与 `tests/contracts/events.json` 锁定行为不变量；渲染/解析性能由 `src/perf_tests.rs` 守护。
-- 测试隔离契约：`#[gpui_kit::test]` 使用 `TestScheduler`（`LocalExecutor`），禁止在测试期另起跨线程 Tokio 后台泵向 futures channel 推送唤醒；单测一律通过 `HostRuntime::boot_for_test` + `AgentStore::ingest_foreground_batch` 驱动。
+- 测试隔离契约：`#[gpui_kit::test]` 使用 `TestScheduler`（`LocalExecutor`），禁止在测试期另起跨线程 Tokio 后台泵向 futures channel 推送唤醒；单测一律通过 `HostRuntime::boot_for_test` + `AgentStore::ingest_foreground_batch` 驱动。改动进程级 `WorkspaceState`、或按坐标点击依赖它的界面（侧栏会把当前工作区渲染为首个分组头）的无头测试，必须全程持有 `crate::ui::tests::WORKSPACE_TEST_LOCK` 与全部工作区改动方串行化，避免并发切换工作区导致布局纵向移位、点击落到相邻行。
 - 依赖约束：`tray-icon` 与 `global-hotkey` 仅置于 `[target.'cfg(target_os = "macos")'.dependencies]` 且 `tray-icon` 保留 `default-features = false`，避免 Linux 编译未启后端的 `muda` 失败及非 macOS 平台未使用依赖告警。
 
 ## 深入阅读
