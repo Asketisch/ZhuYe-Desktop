@@ -1,6 +1,8 @@
 //! 原生应用菜单栏、Dock 右键菜单与全局快捷键绑定（对齐 `src-tauri/src/menu.rs`）。
 
-use gpui_kit::{Action, App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};
+#[cfg(target_os = "macos")]
+use gpui_kit::SystemMenuType;
+use gpui_kit::{Action, App, KeyBinding, Menu, MenuItem, OsAction};
 
 use crate::i18n::Locale;
 use crate::os::actions::{
@@ -18,6 +20,7 @@ struct MenuLabels {
     about: &'static str,
     check_updates: &'static str,
     settings: &'static str,
+    #[cfg(target_os = "macos")]
     services: &'static str,
     quit: &'static str,
     undo: &'static str,
@@ -46,6 +49,7 @@ const LABELS_EN: MenuLabels = MenuLabels {
     about: "About ZhuYe",
     check_updates: "Check for Updates…",
     settings: "Settings…",
+    #[cfg(target_os = "macos")]
     services: "Services",
     quit: "Quit ZhuYe",
     undo: "Undo",
@@ -74,6 +78,7 @@ const LABELS_ZH_CN: MenuLabels = MenuLabels {
     about: "关于烛夜 ZhuYe",
     check_updates: "检查更新…",
     settings: "设置…",
+    #[cfg(target_os = "macos")]
     services: "服务",
     quit: "退出烛夜",
     undo: "撤销",

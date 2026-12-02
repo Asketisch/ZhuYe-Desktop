@@ -49,6 +49,7 @@ pub struct SidebarView {
     pub(crate) pending_only: bool,
     pub(crate) sessions: Vec<SessionInfo>,
     pub(crate) loading: bool,
+    pub(crate) refresh_seq: u64,
     pub(crate) last_reload_seq: u64,
     pub(crate) last_live_key: SidebarLiveKey,
     pub(crate) workspaces_section_collapsed: bool,
@@ -110,6 +111,7 @@ impl SidebarView {
             pending_only: false,
             sessions: Vec::new(),
             loading: false,
+            refresh_seq: 0,
             last_reload_seq: 0,
             last_live_key,
             workspaces_section_collapsed: false,
@@ -137,6 +139,8 @@ impl SidebarView {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
+        self.refresh_seq = self.refresh_seq.wrapping_add(1);
+        let req_seq = self.refresh_seq;
         self.loading = true;
         cx.spawn(async move |weak, cx| {
             let (list, workspaces) = host
@@ -150,6 +154,10 @@ impl SidebarView {
                 .await
                 .unwrap_or_default();
             let _ = weak.update(cx, |this, cx| {
+                // 仅应用最新一次刷新，避免慢速异步返回覆盖后续刷新或测试注入的状态。
+                if this.refresh_seq != req_seq {
+                    return;
+                }
                 this.sessions = list;
                 this.workspaces = workspaces;
                 this.loading = false;

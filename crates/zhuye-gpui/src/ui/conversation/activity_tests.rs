@@ -232,21 +232,27 @@ async fn running_activity_shows_current_work_and_session_lights_breathe(cx: &mut
     });
 
     // 2) 为侧栏注入会话并置为 Streaming 运行态，检查会话灯/顶栏灯/活动组灯呼吸特效
-    for _ in 0..4 {
+    let sidebar = vcx.read(|cx| shell.read(cx).sidebar.clone());
+    for _ in 0..200 {
+        if !vcx.read(|cx| sidebar.read(cx).loading) {
+            break;
+        }
         vcx.read(|cx| {
-            let _ = cx
-                .global::<crate::app::HostRuntime>()
+            cx.global::<crate::app::HostRuntime>()
                 .tokio
-                .block_on(tokio::task::yield_now());
+                .block_on(async {
+                    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+                });
         });
         settle(&mut vcx);
     }
     let sid = zhuye_protocol::ThreadId::new();
     let sid_str = sid.to_string();
     let store = vcx.read(|cx| cx.global::<AgentStoreHandle>().0.clone());
-    let sidebar = vcx.read(|cx| shell.read(cx).sidebar.clone());
     vcx.update(|_, cx| {
         sidebar.update(cx, |sb, cx| {
+            sb.refresh_seq = sb.refresh_seq.wrapping_add(1);
+            sb.loading = false;
             sb.sessions = vec![zhuye_protocol::SessionInfo {
                 session_id: sid,
                 model: "stub/test".into(),

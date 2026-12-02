@@ -280,9 +280,9 @@ mod tests {
     #[test]
     fn clear_logo_crop_trims_transparent_halo_and_preserves_alpha() {
         let bytes = include_bytes!("../../../../zhuye-agent/res/clear-logo.png");
-        let (rgba, w, h) =
-            load_cropped_clear_logo_rgba(bytes, 64).expect("load cropped clear-logo");
-        assert_eq!(h, 64);
+        let (rgba, w, h) = load_cropped_clear_logo_rgba(bytes, super::TRAY_ICON_PIXEL_HEIGHT)
+            .expect("load cropped clear-logo");
+        assert_eq!(h, super::TRAY_ICON_PIXEL_HEIGHT);
         assert!(w > 40 && w < 64, "应紧贴裁切原始纵向徽记比例: w={w}");
         assert_eq!(rgba.len(), (w * h * 4) as usize);
 

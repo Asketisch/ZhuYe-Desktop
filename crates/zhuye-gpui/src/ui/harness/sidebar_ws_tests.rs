@@ -48,13 +48,16 @@ async fn sidebar_workspace_controls_menu_and_five_session_fold(cx: &mut gpui_kit
         NavController::go_home(cx);
     });
     vcx.simulate_resize(gpui_kit::size(px(1280.0), px(820.0)));
-    // 先排空初始化阶段的 `refresh_sessions` Tokio 任务，防止后续 pump Tokio 时覆盖测试注入的列表。
-    for _ in 0..4 {
+    let sidebar_ent = vcx.read(|cx| shell.read(cx).sidebar.clone());
+    // 排空初始化阶段的 `refresh_sessions` Tokio 任务，防止后续 pump Tokio 时覆盖测试注入的列表。
+    for _ in 0..200 {
+        if !vcx.read(|cx| sidebar_ent.read(cx).loading) {
+            break;
+        }
         vcx.read(|cx| {
-            let _ = cx
-                .global::<HostRuntime>()
-                .tokio
-                .block_on(tokio::task::yield_now());
+            cx.global::<HostRuntime>().tokio.block_on(async {
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            });
         });
         draw_and_settle(&mut vcx);
     }
@@ -79,9 +82,9 @@ async fn sidebar_workspace_controls_menu_and_five_session_fold(cx: &mut gpui_kit
     all_sessions.push(sess_b1);
     all_sessions.push(sess_unassigned);
 
-    let sidebar_ent = vcx.read(|cx| shell.read(cx).sidebar.clone());
     vcx.update(|_, cx| {
         sidebar_ent.update(cx, |sb, cx| {
+            sb.refresh_seq = sb.refresh_seq.wrapping_add(1);
             sb.loading = false;
             sb.workspaces.clear();
             sb.sessions = all_sessions;

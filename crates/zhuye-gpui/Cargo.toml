@@ -39,8 +39,6 @@ chrono             = { workspace = true }
 regex              = { workspace = true }
 url                = { workspace = true }
 image              = { workspace = true }
-tray-icon          = { version = "0.24", default-features = false }
-global-hotkey      = "0.8"
 portable-pty       = { workspace = true }
 alacritty_terminal = { workspace = true }
 pulldown-cmark     = { workspace = true }
@@ -57,6 +55,8 @@ zhuye-llm          = { workspace = true }
 zhuye-goal         = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+tray-icon        = { version = "0.24", default-features = false }
+global-hotkey    = "0.8"
 objc2            = "0.5"
 objc2-app-kit    = { version = "0.2", features = ["NSApplication", "NSDockTile"] }
 objc2-foundation = { version = "0.2", features = ["NSString", "NSThread"] }
