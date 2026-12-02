@@ -7,6 +7,25 @@ pub mod dock_tabs;
 mod dock_ux_tests;
 pub mod inbox_overlay;
 pub mod inspector;
+pub mod inspector_ctx;
+pub mod inspector_ctx_contents;
+pub mod inspector_ctx_data;
+pub mod inspector_ctx_die;
+pub mod inspector_ctx_die_data;
+mod inspector_ctx_die_hud;
+pub mod inspector_ctx_die_math;
+mod inspector_ctx_die_paint;
+#[cfg(all(test, feature = "test-support"))]
+mod inspector_ctx_die_tests;
+pub mod inspector_ctx_extract;
+pub mod inspector_ctx_kpis;
+pub mod inspector_ctx_layout;
+pub mod inspector_ctx_legend;
+pub mod inspector_ctx_map;
+#[cfg(all(test, feature = "test-support"))]
+mod inspector_ctx_tests;
+pub mod inspector_ctx_turns;
+pub mod inspector_ctx_waffle;
 pub mod inspector_git;
 pub mod palette;
 pub mod palette_catalog;
