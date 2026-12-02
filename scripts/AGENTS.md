@@ -14,7 +14,7 @@
 | `create_tag.sh` | 一站式发版：版本 bump + CHANGELOG 转正 + 提交 + tag + 推送 | `--dry-run` / `--no-push` / `--yes` |
 | `gc.sh` | 磁盘治理：清 `target/` 中 cargo 不 GC 的 incremental（全 profile）/ `llvm-cov-target` / `examples` | `bash scripts/gc.sh` / `gc-deep` |
 | `gen-update-keys.sh` | 生成 OTA 自更新的 minisign 密钥对（私钥不入库） | 直接运行（依赖 `minisign -G`） |
-| `gen-latest-json.sh` | 汇总各平台 updater 产物生成更新清单 `latest.json`（release CI 专用） | `gen-latest-json.sh <目录> <版本> <owner/repo> <输出>` |
+| `gen-latest-json.sh` | 汇总各平台原生安装包生成更新清单 `latest.json`（release CI 专用） | `[--require-formats=] <目录> <版本> <owner/repo> [输出]` |
 | `gen-icons.sh` | `zhuye-agent/res/logo.png` → `assets/icons/` 全套应用图标；`res/clear-logo.png` → 彩色托盘图标 `icon32.png` + `brand-mark.png` | `--check` / `--dry-run` / `--local` / `--tray-keep` |
 | `install.sh` | 装 `zhuye-desktop` 二进制与 `ZhuYe.app` 到本机 | `--prefix=` / `--app-dir=` / `--dry-run` |
 
@@ -32,8 +32,9 @@
 
 打包前运行 `gen-icons.sh --check`，图标落后于 submodule 源图只打 WARN，不阻断；在调用 Cargo 编译前即校验 `--bundles` 合法性与冲突标志（`validate_bundles`）。按平台输出至 `target/<triple?>/<profile>/bundle/`：
 - macOS：`app,dmg`（装配 `ZhuYe.app`、`Info.plist` 读 `[workspace.package].version`、嵌入 `assets/macos/Entitlements.plist` 并执行 `codesign` 与 `--verify --deep --strict`，再经 `hdiutil` 生成 `.dmg`）
-- Linux：`deb`（默认；或显式 `--bundles=deb,appimage`，需 `appimagetool`；装配 `/usr/bin/zhuye-desktop`、多分辨率图标、`.desktop` 与 `DEBIAN/control` 按目标架构计算）
-- Windows：`exe`（复制 `zhuye-desktop.exe` 与 `zhuye-desktop.exe.manifest` 到 `bundle/exe/`）
+- Linux：`deb`（默认；或显式 `--bundles=deb,appimage`，需 `appimagetool`，打包阶段启用 `APPIMAGE_EXTRACT_AND_RUN=1` 以兼容无 FUSE 容器；装配 `/usr/bin/zhuye-desktop`、多分辨率图标、`.desktop` 与 `DEBIAN/control` 按目标架构计算）
+- Windows：`exe`（默认输出版本化便携 `ZhuYe_<ver>_<arch>.exe`，MSVC 构建通过 `crates/zhuye-gpui/build.rs` 内嵌 `assets/windows/app-manifest.xml`；或显式 `--bundles=exe,msi`，自动探测 WiX Toolset v3 `candle`/`light` 或 v4 `wix` CLI 生成 `ZhuYe_<ver>_<arch>_en-US.msi`）
+- `gen-latest-json.sh`：扫描 `.dmg` / `.AppImage` / `.deb` / `.msi` / `.exe`，输出含 SHA-256、字节大小与分格式 `packages` 的 `latest.json`（强校验 `darwin-arm64` / `darwin-x86_64` / `linux-x86_64` / `windows-x86_64` 与可选 `--require-formats=`，并写入 `darwin-aarch64` 兼容别名；门禁自测 `tests/static/gen-latest-json.test.sh`）
 - `--fast` 使用 `--profile release-fast`；`--offline` / `--locked` 透传 Cargo；`CARGO_BUILD_ARGS` 支持追加构建参数；`--universal`（仅 macOS）并行编译 arm64/x86_64 后 `lipo -create`；`--sync-app` 快速替换现有 `ZhuYe.app` 内的 `zhuye-desktop` 并重签；`--dry-run` 打印执行计划不写入。
 
 ### `create_tag.sh` —— 工作区版本同步契约
