@@ -233,16 +233,38 @@ impl SidebarView {
                 tr("sidebar.section.toggleSessions", cx),
             ))
             .child(
-                icon_btn_tip(
-                    "sb-new-unassigned-chat",
-                    gpui_kit::assets::IconName::MessageCirclePlus,
-                    false,
-                    tr("sidebar.newUnassignedChat", cx),
-                    t,
-                )
-                .w(px(22.0))
-                .h(px(22.0))
-                .on_click(cx.listener(|this, _, _, cx| this.new_unassigned_chat(cx))),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(
+                        icon_btn_tip(
+                            "sb-import-sessions",
+                            gpui_kit::assets::IconName::Download,
+                            false,
+                            tr("palette.item.goImport", cx),
+                            t,
+                        )
+                        .w(px(22.0))
+                        .h(px(22.0))
+                        .on_click(|_, window, cx| {
+                            crate::ui::harness::import_dialog::open_import_sessions_dialog(
+                                window, cx,
+                            );
+                        }),
+                    )
+                    .child(
+                        icon_btn_tip(
+                            "sb-new-unassigned-chat",
+                            gpui_kit::assets::IconName::MessageCirclePlus,
+                            false,
+                            tr("sidebar.newUnassignedChat", cx),
+                            t,
+                        )
+                        .w(px(22.0))
+                        .h(px(22.0))
+                        .on_click(cx.listener(|this, _, _, cx| this.new_unassigned_chat(cx))),
+                    ),
             );
 
         let mut rows: Vec<AnyElement> = Vec::new();

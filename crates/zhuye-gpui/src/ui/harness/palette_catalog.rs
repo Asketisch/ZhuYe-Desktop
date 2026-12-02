@@ -14,6 +14,7 @@ use crate::ui::nav::{NavController, NavRoute, ShellActions};
 pub(crate) enum PaletteAction {
     Navigate(NavRoute),
     NewChat,
+    OpenImportDialog,
     Compact,
     Interrupt,
     ToggleRail,
@@ -45,6 +46,14 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             icon: IconName::Plus,
             category: "palette.cat.session",
             action: PaletteAction::NewChat,
+        },
+        PaletteItem {
+            id: "ses.import",
+            label_key: "palette.item.goImport",
+            keywords: &["import", "claude", "codex", "session", "external", "jsonl"],
+            icon: IconName::FileText,
+            category: "palette.cat.session",
+            action: PaletteAction::OpenImportDialog,
         },
         PaletteItem {
             id: "nav.home",
@@ -235,6 +244,9 @@ pub(crate) fn execute_palette_action(action: PaletteAction, window: &mut Window,
                 h.0.update(cx, |s, cx| s.clear_to_home(cx));
             }
             NavController::go_home(cx);
+        }
+        PaletteAction::OpenImportDialog => {
+            crate::ui::harness::import_dialog::open_import_sessions_dialog(window, cx);
         }
         PaletteAction::Compact => {
             if let Some(host) = cx.try_global::<HostRuntime>().cloned() {

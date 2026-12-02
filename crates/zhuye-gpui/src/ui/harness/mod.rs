@@ -5,6 +5,11 @@ pub mod dock;
 pub mod dock_tabs;
 #[cfg(all(test, feature = "test-support"))]
 mod dock_ux_tests;
+pub mod import_dialog;
+mod import_dialog_parts;
+mod import_dialog_state;
+#[cfg(all(test, feature = "test-support"))]
+mod import_dialog_tests;
 pub mod inbox_overlay;
 pub mod inspector;
 pub mod inspector_ctx;
