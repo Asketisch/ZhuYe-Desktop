@@ -3,10 +3,10 @@
   "skills": {
     "agents-map": {
       "source": "Asketisch/agents-map-skill",
-      "commit": "1fba867cd4c77558901da78567b27d318b8317f3",
+      "commit": "1215248458f5a0eb28d8f5f9eee985976b2619a9",
       "sourceType": "github",
       "skillPath": "SKILL.md",
-      "computedHash": "f04556b09e34a1eba5be70f1955fc94a2b76713c230772256879b16390ca89dd"
+      "computedHash": "121c14bd78afd5b6752f54773d9c3a9c748259b5874802540a4e617827df8bd0"
     },
     "find-skills": {
       "source": "vercel-labs/skills",
