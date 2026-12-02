@@ -112,11 +112,11 @@ jobs:
       matrix:
         include:
           - os: macos-arm64
-            runner: macos-15
+            runner: macos-latest
             bundles: app,dmg
             target: ''
           - os: macos-x86_64
-            runner: macos-15
+            runner: macos-latest
             bundles: app,dmg
             target: x86_64-apple-darwin
           - os: linux
