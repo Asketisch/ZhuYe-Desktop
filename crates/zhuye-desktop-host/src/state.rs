@@ -70,6 +70,12 @@ impl MinimalAgent {
         }
     }
 
+    /// 测试专用第一阶段:空默认配置隔离真实用户 `~/.zhuye`(详见 `agent::build_isolated_inner`)。
+    pub fn new_empty_isolated() -> Self {
+        let inner = Arc::new(agent::build_isolated_inner());
+        Self { inner }
+    }
+
     /// 第二阶段:在异步运行时初始化阶段调用,真构造 AgentThread + 启动 forwarder。
     ///
     /// `async`:model spec 的解析可能要打模型组的模型清单端点

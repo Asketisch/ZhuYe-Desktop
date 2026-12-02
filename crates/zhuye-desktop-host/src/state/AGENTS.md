@@ -11,7 +11,7 @@
 | 文件 / 分组 | 一句话职责 |
 |---|---|
 | `state.rs` | facade：`MinimalAgent` 顶壳、子模块布线、thin 委托 |
-| `agent.rs` | `MinimalAgentInner` 共享内部状态（含后台线程表、**已应答 plan gate 注册表 `resolved_plan_gates`**、启动期 `install_started`/`install_ready` 就绪监视） + `new_empty` + 状态诊断快照；初始 workspace = cwd，cwd 解析失败回退 `$HOME` |
+| `agent.rs` | `MinimalAgentInner` 共享内部状态（含后台线程表、**已应答 plan gate 注册表 `resolved_plan_gates`**、启动期 `install_started`/`install_ready` 就绪监视） + `new_empty` / `new_empty_isolated`（测试隔离：`build_isolated_inner` 注入空默认配置，不读真实用户 `~/.zhuye`） + 状态诊断快照；初始 workspace = cwd，cwd 解析失败回退 `$HOME` |
 | `model_spec.rs` | model spec 解析专题：降级原因 / 显式解析兜底（模型组 `[[model_group]]` 按组 id 查组内凭据）/ 动态清单发现（消费方 install / reload） |
 | `install.rs` / `thread_factory.rs` | 二段构造第二阶段 `install_agent_thread` / install 与 rebind 共享的线程构造路径；子代理继承父线程配置与工作区，治理配置随线程快照；内置工具注册带 bundled 插件门与 verify-hooks 门控注入；线程构造注入 `with_tool_env`（主线程与侧通道线程同源） |
 | `submit.rs` / `session.rs` | per-turn 提交流水（submit / submit_op / interrupt）/ session broadcast 入口 |

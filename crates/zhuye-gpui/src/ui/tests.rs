@@ -33,7 +33,10 @@ pub(crate) fn boot_ui_harness(cx: &mut TestAppContext) -> Entity<HarnessAppShell
         let shell_ui = cx.new(|_| ShellUiStore::from_persisted(&Default::default()));
         cx.set_global(AgentStoreHandle(agent_store));
         cx.set_global(ShellUiHandle(shell_ui));
-        HostRuntime::boot_for_test(MinimalAgent::new_empty(), cx).expect("host boot for test");
+        // 用隔离配置启动宿主:绝不读写真实用户 ~/.zhuye(预设 id 去重等断言
+        // 会被机器上的真实模型组污染,测试持久化也不得落盘到用户目录)。
+        HostRuntime::boot_for_test(MinimalAgent::new_empty_isolated(), cx)
+            .expect("host boot for test");
     });
     let mut shell_out = None;
     let (_root, _vcx) = cx.add_window_view(|window, cx| {

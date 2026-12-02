@@ -149,6 +149,24 @@ pub struct AgentStatus {
 
 /// 构造仅包含状态、尚无 thread 的 MinimalAgent，供 `manage` 调用。
 pub fn build_empty_inner() -> MinimalAgentInner {
+    build_empty_inner_with_config(zhuye_app_core::sandbox::load_config_with_sandbox_baseline())
+}
+
+/// 构造测试隔离 inner:空默认配置 + 沙箱基线归一,不读写真实用户 `~/.zhuye`。
+///
+/// 无头测试 harness 必须经 [`crate::MinimalAgent::new_empty_isolated`] 使用:
+/// 真实用户配置/侧车目录会泄漏进断言(如预设 id 去重撞上用户已有模型组),
+/// 测试写入也会污染用户数据。
+pub fn build_isolated_inner() -> MinimalAgentInner {
+    let mut cfg = zhuye_config::ZhuyeConfig::default();
+    cfg.sandbox.os_level = Some(zhuye_app_core::sandbox::normalize_os_level(
+        cfg.sandbox.os_level,
+    ));
+    build_empty_inner_with_config(cfg)
+}
+
+/// 同 [`build_empty_inner`],但注入初始配置而非读取真实用户 `~/.zhuye`。
+fn build_empty_inner_with_config(cfg: zhuye_config::ZhuyeConfig) -> MinimalAgentInner {
     let (session_tx, _) = broadcast::channel(SESSION_BROADCAST_CAPACITY);
     let (background_tx, _) = broadcast::channel(SESSION_BROADCAST_CAPACITY);
     let (rebind_generation, _) = tokio::sync::watch::channel(0u64);
@@ -160,7 +178,6 @@ pub fn build_empty_inner() -> MinimalAgentInner {
         .ok()
         .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("."));
-    let cfg = zhuye_app_core::sandbox::load_config_with_sandbox_baseline();
     // Task/Team 存储复用核心 crate 默认 home（`$ZHUYE_HOME` > `$HOME/.zhuye`），
     // 与 CLI 共享 `~/.zhuye/tasks/` 与 `~/.zhuye/teams/`。
     // home 解析失败时回退到 cwd 下的 `.zhuye`,保证进程仍可启动(命令会报 I/O 错)。
