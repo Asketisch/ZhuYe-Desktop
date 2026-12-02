@@ -1,0 +1,38 @@
+# crates/zhuye-desktop-host/src/domain/ —— UI 无关领域服务子域
+
+> **何时读我**：新增或修改 UI 无关领域服务（`media` / `pipeline` / `traces` / `stats` / `tailscale` / `discussion` / `sandbox` / `worktree` / `git_branch` / `prompt_env`）前读我；「重叠实现是否收敛上游」的判定流程只在本篇。
+
+## 子区定位
+
+本目录承载原独立 `app-core/`（`zhuye-app-core`）并入 `zhuye-desktop-host` 后的 UI 无关领域逻辑：与桌面并发调度/宿主生命周期解耦，供同 crate 的 `state/`、`media_backend.rs`、`services/*` 调用。`mod.rs` 启用 `#![deny(missing_docs)]`。
+
+## 子区速览
+
+| 模块（`src/domain/`） | 一句话职责 | 备注 |
+|---|---|---|
+| `config_health.rs` | 配置健康问题代码与级别（模型组口径：没有活跃组 / 活跃组无凭据 → `no-provider`） | 供 `services::runtime_status` 返回 |
+| `media.rs`（+ `media_tests.rs`） | Media Studio / Computer Use 的 trait + enum 抽象层 | 真实实现落 `crate::media_backend` |
+| `pipeline.rs` | DAG 流水线（GUI 对应 CLI `zhuye pipeline`） | |
+| `traces.rs`（+ `traces_tests.rs`） | LLM 调用记录只读查询（数据源 telemetry model-io JSONL） | |
+| `stats.rs` | 会话统计只读查询（数据源 rollout JSONL） | |
+| `discussion.rs`（+ `discussion_events.rs`，`pub(crate)`） | 多 agent 讨论编排（GUI 对应 CLI `zhuye discussion`） | |
+| `tailscale.rs` | Tailscale 检测与远程主机建议 | |
+| `sandbox.rs` | OS 沙箱桌面侧胶水（解析已收编上游 `zhuye_sandbox`） | |
+| `prompt_env.rs` | 内置上下文注入 hooks：`AgentsMdHook` + `EnvContextHook`；`state::thread_factory` 注册 | AGENTS.md 上限由桌面偏好 `agents_md_max_bytes` 注入 |
+| `worktree.rs` | git worktree 域服务：`worktree_list/add/remove/prune` + `WorktreeInfo`，判脏复用 `zhuye_tools::worktree_dirty` | 由 `services::git` 调用 |
+| `git_branch.rs` | git 本地分支域服务：`branch_list` + `branch_checkout` + `BranchInfo` | 由 `services::git` 调用 |
+| `activity.rs` | activity 审计：实现已收编上游 `zhuye_telemetry`，本地仅留共享句柄与再导出 | |
+
+## 层通用规则
+
+1. **重叠收敛判定（本篇独有）**：动笔前先查上游是否已有同类能力——已收敛对应关系：`actor` / `squad` → `zhuye-task`、`autopilot` → `zhuye-stream`、`kms` → `zhuye-kms`、`pricing` → `zhuye-llm`、`activity` 实体 → `zhuye-telemetry`、`side-channel` → `zhuye-core`、`paths` → `zhuye-config::paths`、`sandbox` 解析 → `zhuye-sandbox`。上游已有的，本目录只保留桌面装配胶水，不复制实现。
+2. **新增领域服务三段落点**：`crates/zhuye-desktop-host/src/domain/<domain>.rs` → `crates/zhuye-desktop-host/src/services/<domain>.rs`（公开托管函数） → `crates/zhuye-gpui/src/ui/` 或 `stores/` 消费；完整同步链按根 [../../../../AGENTS.md](../../../../AGENTS.md)「开发流程检查表」执行。
+3. 本目录不反向依赖 `crate::state`、`crate::services` 或任何 GUI 框架（`gpui` / `gpui-kit`）；公开项必须有 doc 注释（`deny(missing_docs)`）。
+4. 上游能力缺口先补 ZhuYe 仓库再升 submodule，不在本目录造平行实现。
+5. 数据目录路径只经 `zhuye_config::paths`（归档目录从 `zhuye_rollout::path::default_base()` 派生），不自拼目录名。
+
+## 深入阅读
+
+- [../../AGENTS.md](../../AGENTS.md) — `zhuye-desktop-host` 层契约
+- [../../../../SUBMODULE.md](../../../../SUBMODULE.md) — submodule 升级流程
+- [../../../../docs/codebase-map.md](../../../../docs/codebase-map.md) — 面向任务的代码地图

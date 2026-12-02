@@ -157,7 +157,7 @@ pub struct ConfigInfo {
     /// 当前活跃 agent 名。
     pub active_agent: String,
     /// 配置健康问题及其严重程度。
-    pub issues: Vec<zhuye_app_core::config_health::ConfigHealthIssue>,
+    pub issues: Vec<crate::domain::config_health::ConfigHealthIssue>,
 }
 
 /// 查询配置位置与分析健康度。
@@ -175,7 +175,7 @@ pub fn config_info(agent: &MinimalAgent) -> ConfigInfo {
         analytics_status: zhuye_config::analytics::status_line(cfg.analytics.as_ref()),
         workspace: agent.workspace().display().to_string(),
         active_agent: crate::agent_state::AgentState::active_agent(),
-        issues: zhuye_app_core::config_health::config_health_issues(&cfg),
+        issues: crate::domain::config_health::config_health_issues(&cfg),
     }
 }
 

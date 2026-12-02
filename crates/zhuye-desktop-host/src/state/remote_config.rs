@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 pub struct RemoteConfig {
     /// 远端 daemon 的 `host:port`(iOS 或其他机器)。
     pub host: String,
-    /// 可选 port 覆盖;默认 4732(对应 desktop daemon 在 `app-core::tailscale`
+    /// 可选 port 覆盖;默认 4732(对应 desktop daemon 在 `crate::domain::tailscale`
     /// 中的 `DEFAULT_DAEMON_PORT` 常量)。
     pub port: u16,
     /// 行分隔 JSON-RPC 链路的共享 bearer token。

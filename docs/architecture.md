@@ -13,9 +13,8 @@
 ```
 ZhuYe-Desktop/
 ├── zhuye-agent/                  # git submodule：烛夜 agent 引擎（zhuye-* crate，只读镜像；见 SUBMODULE.md）
-├── app-core/                     # UI 无关领域服务层（app-core/AGENTS.md）
 ├── crates/
-│   ├── zhuye-desktop-host/       # 纯 Rust 桌面宿主运行时与服务层（MinimalAgent + services/ + examples/desktop_ipc_bridge）
+│   ├── zhuye-desktop-host/       # 纯 Rust 桌面宿主运行时、services/ 与 domain/ 领域层（MinimalAgent + examples/desktop_ipc_bridge）
 │   └── zhuye-gpui/               # 纯 Rust GPUI 原生前端（gpui-kit + gpui-fast）
 │       └── src/
 │           ├── main.rs / app/    # 二进制入口、Tokio HostRuntime、GpuiPlatformSink
@@ -29,7 +28,7 @@ ZhuYe-Desktop/
 ├── docs/                         # 架构 / 协议 / 能力矩阵 / 用户指南 / 更新日志
 ├── tests/                        # 分层发布门禁 L1–L6 + 无头 e2e-gateway + 统一调度器（tests/AGENTS.md）
 ├── scripts/                      # 原生构建 / 发版 / 图标 / 安装 / target 治理脚本（scripts/AGENTS.md）
-├── Cargo.toml                    # workspace 根（app-core + crates/zhuye-desktop-host + crates/zhuye-gpui）
+├── Cargo.toml                    # workspace 根（crates/zhuye-desktop-host + crates/zhuye-gpui）
 └── Cargo.lock
 ```
 

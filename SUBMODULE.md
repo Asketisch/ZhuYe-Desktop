@@ -8,9 +8,9 @@
 
 ```
 ZhuYe Desktop (本仓库,workspace 消费端)
-  ├─ app-core/        (Desktop 自有:UI 无关领域服务层,activity / kms / media / squad / side-channel / tailscale / autopilot)
-  ├─ src-tauri/       (Tauri 后端,嵌入 zhuye_core::AgentThread)
-  └─ zhuye-agent/   (submodule → ZhuYe 仓库)
+  ├─ crates/zhuye-desktop-host/ (纯 Rust 宿主与领域层,嵌入 zhuye_core::AgentThread)
+  ├─ src-tauri/                 (archive/tauri 历史 Tauri 壳归档)
+  └─ zhuye-agent/               (submodule → ZhuYe 仓库)
        └─ crates/{protocol,abilities,resources,orchestration,integrations,runtime}/zhuye-*
 ```
 

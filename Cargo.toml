@@ -1,7 +1,6 @@
 [workspace]
 resolver = "2"
 members = [
-    "app-core",
     "crates/zhuye-desktop-host",
     "crates/zhuye-gpui",
 ]
@@ -108,8 +107,7 @@ zhuye-cli  = { path = "zhuye-agent/crates/runtime/zhuye-cli" }
 zhuye-py   = { path = "zhuye-agent/crates/runtime/zhuye-py" }
 zhuye = { path = "zhuye-agent/crates/runtime/zhuye" }
 
-# Desktop 自有共享层(UI 无关应用层,Tauri 与未来其它 runtime 复用)
-zhuye-app-core     = { path = "app-core" }
+# Desktop 自有宿主协调与领域层路径别名
 zhuye-desktop-host = { path = "crates/zhuye-desktop-host" }
 fs2                = "0.4"
 tempfile           = "3"

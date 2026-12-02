@@ -17,11 +17,10 @@
 对于桌面端端到端能力开发，按以下顺序遵循路径：
 
 1. 上游引擎 / 协议类型：`zhuye-agent/crates/protocol/zhuye-protocol/src/{event.rs,event_msg/mod.rs,op.rs,item.rs}` 或 `zhuye-*` 核心 crate（改 ZhuYe 仓库后升级 submodule）
-2. 跨运行时 UI 无关领域服务：`app-core/src/<domain>.rs`
-3. 纯 Rust 桌面宿主机服务：`crates/zhuye-desktop-host/src/services/<domain>`（+ `crates/zhuye-desktop-host/src/state/`）
-4. 无头桥接测试面（如为 CLI/网关全链路暴露）：`crates/zhuye-desktop-host/examples/desktop_ipc_bridge/`
-5. 纯 Rust GPUI 状态与事件归约：`crates/zhuye-gpui/src/stores/{agent,reducer,background_sessions}.rs` + `crates/zhuye-gpui/src/app/runtime.rs`
-6. 纯 Rust GPUI 原生视图与控件：`crates/zhuye-gpui/src/ui/<domain>/` 与 `crates/zhuye-gpui/src/widgets/`
+2. 跨运行时 UI 无关领域逻辑与宿主机服务：`crates/zhuye-desktop-host/src/domain/<domain>.rs` → `crates/zhuye-desktop-host/src/services/<domain>`（+ `crates/zhuye-desktop-host/src/state/`）
+3. 无头桥接测试面（如为 CLI/网关全链路暴露）：`crates/zhuye-desktop-host/examples/desktop_ipc_bridge/`
+4. 纯 Rust GPUI 状态与事件归约：`crates/zhuye-gpui/src/stores/{agent,reducer,background_sessions}.rs` + `crates/zhuye-gpui/src/app/runtime.rs`
+5. 纯 Rust GPUI 原生视图与控件：`crates/zhuye-gpui/src/ui/<domain>/` 与 `crates/zhuye-gpui/src/widgets/`
 
 ---
 
@@ -39,7 +38,7 @@
 | 更改会话列表（侧栏 / 置顶 / 归档） | `crates/zhuye-gpui/src/ui/conversation/sidebar/`、`crates/zhuye-desktop-host/src/services/sessions/` |
 | 更改设置持久化与模型组配置 | `crates/zhuye-gpui/src/ui/settings/`、`crates/zhuye-gpui/src/stores/preferences/`、`crates/zhuye-desktop-host/src/services/config/` |
 | 更改 coding plan / 额度 failover | `crates/zhuye-desktop-host/src/state/quota.rs`、`crates/zhuye-desktop-host/src/state/reload.rs`、`crates/zhuye-gpui/src/ui/knowledge/models.rs` |
-| 更改 OS 沙箱开关生效口径 | `app-core/src/sandbox.rs`、`crates/zhuye-desktop-host/src/state/{sandbox,sandbox_writable,submit}.rs`、`crates/zhuye-gpui/src/ui/connect/` |
+| 更改 OS 沙箱开关生效口径 | `crates/zhuye-desktop-host/src/domain/sandbox.rs`、`crates/zhuye-desktop-host/src/state/{sandbox,sandbox_writable,submit}.rs`、`crates/zhuye-gpui/src/ui/connect/` |
 | 增删命令面板条目 | `crates/zhuye-gpui/src/ui/harness/palette/` |
 | 改动任务板 / Subagents / Automation / Pipeline | `crates/zhuye-gpui/src/ui/orchestration/`、`crates/zhuye-desktop-host/src/services/orchestration/` |
 | 更改主题 / 设计令牌 | `crates/zhuye-gpui/src/theme/{tokens,state}.rs`、`crates/zhuye-gpui/src/ui/primitives/` |
@@ -59,7 +58,7 @@
 ```bash
 cargo run -p zhuye-gpui --bin zhuye-desktop            # 启动纯 Rust GPUI 桌面端
 cargo check --workspace --all-targets                   # 全工作区编译检查
-cargo test -p zhuye-app-core -p zhuye-desktop-host      # 领域层 + 宿主机测试
+cargo test -p zhuye-desktop-host                         # 领域层 + 宿主机测试
 cargo test -p zhuye-gpui --features test-support        # GPUI 前端无头 + 帧预算测试
 bash scripts/build.sh                                   # 原生打包（.app/.dmg / .deb / .exe）
 bash tests/run_all.sh static frontend backend           # 发布门禁（L1–L3）

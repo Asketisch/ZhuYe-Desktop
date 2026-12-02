@@ -12,20 +12,20 @@
 //! logger 经 `ActivityLog` 句柄逐事件取用:Inbox「清空」原地换新 logger
 //! 后,本 task 自动写进新实例,不需要重启订阅。
 
-use zhuye_app_core::activity::map_event;
+use crate::domain::activity::map_event;
 
 use super::MinimalAgent;
 
 /// 按配置构造共享 Activity 日志；关闭 telemetry 时退化为纯内存。
-pub fn build_activity_log() -> std::sync::Arc<zhuye_app_core::activity::ActivityLog> {
+pub fn build_activity_log() -> std::sync::Arc<crate::domain::activity::ActivityLog> {
     let enabled = zhuye_config::load_default()
         .telemetry
         .as_ref()
         .is_none_or(|section| section.activity_enabled());
     if enabled {
-        zhuye_app_core::activity::ActivityLog::with_default_home()
+        crate::domain::activity::ActivityLog::with_default_home()
     } else {
-        zhuye_app_core::activity::ActivityLog::in_memory()
+        crate::domain::activity::ActivityLog::in_memory()
     }
 }
 

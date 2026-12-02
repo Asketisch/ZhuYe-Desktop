@@ -1,7 +1,7 @@
 //! Tailscale 检测与远程主机建议辅助工具。
 //!
 //! 参考既有 Tauri Tailscale 模块的结构，但位于
-//! `app-core`（核心 crate 是只读镜像——见 AGENTS.md）。该辅助工具调用本地
+//! `domain`（核心 crate 是只读镜像——见根 AGENTS.md）。该辅助工具调用本地
 //! `tailscale` CLI 读取状态；发生任何失败时，它
 //! 返回 `degraded_status`，使前端仍能渲染“未
 //! 安装”/“未运行”卡片。

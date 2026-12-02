@@ -25,7 +25,7 @@
 ## 本地契约与同步点
 
 - 宿主状态不变量（`install_agent_thread` 时机、Lagged 容忍、close-to-tray）只认根 [AGENTS.md](../../../AGENTS.md)「关键不变量」，本篇不复述。
-- 与 app-core 的消费关系：本目录经 `state.rs`、`activity.rs`、`agent.rs`、`sandbox.rs`、`submit.rs` 消费 `zhuye_app_core`，完整消费方地图与收敛判定见 [../../../app-core/AGENTS.md](../../../app-core/AGENTS.md)。
+- 与 `domain` 的消费关系：本目录经 `state.rs`、`activity.rs`、`agent.rs`、`sandbox.rs`、`submit.rs`、`thread_factory.rs` 消费 `crate::domain::*`，完整消费方地图与收敛判定见 [../domain/AGENTS.md](../domain/AGENTS.md)。
 - 改 `reload.rs` 行为时同步补 `reload/tests.rs`（`#[cfg(test)] mod tests;` 目录形式，与 `memory_store/tests.rs`、`commands/config/tests.rs` 同一模式）。
 - **模型接入栈热重载的 diff 段**（`provider_stack_changed`）：`active` / **`model_group`（模型组 `[[model_group]]`，组 id 注册为池名）** / `routing` / `model_discovery` 任一变化即重建 registry —— 上游已删除固定的 `[anthropic]` / `[openai]` / `[ollama]` 段（读入时迁移成等价模型组），新增模型接入相关配置段时**必须**把对应字段加进该比对列表，否则改配置不触发热重载。
 - **后台会话线程表（v1.x 后台持续运行）**：`inner.background`（`Vec<(ThreadId, Arc<AgentThread>)>`，上限 `MAX_BACKGROUND_THREADS`）+ `background_tx`（`zhuye_session_event` 通道）+ `background_running`（forwarder 按 turn 生命周期维护）。不变量：跨会话换绑**不得 cancel** 旧线程（会话级令牌 = `Op::Shutdown`，「切走即停」的根因）；**同一 session 不允许两个 live 线程**——原地重建（forced 热重载 / pending error 重试）与超限驱逐仍走 cancel；forced 换绑清空后台表（provider 栈已重建，旧线程攥旧 registry）。`session.rs::route_event` 按 ptr_eq 分流前台/后台；`submit.rs` 的 per-turn forwarder 带提交时 bound sid（流式 delta 只走 per-turn 通道，降级后的 turn 靠它路由到后台通道）。
@@ -40,7 +40,7 @@
 - 不要在异步运行时就绪前调用 `install_agent_thread` —— `new_empty()` 同步初始化、`install_agent_thread()` 在 `HostRuntime::boot` 的异步上下文里安装（见 [../../../docs/architecture.md](../../../docs/architecture.md) §6）。
 - 不要绕过 `MinimalAgent` 顶壳把 `MinimalAgentInner` 内部字段直接暴露给 `zhuye-gpui`。
 - 新增子模块必须同步更新本篇导航表与 `state.rs` 的 `mod` 布线，两处缺一即导航失真。
-- 不要在本目录复制 `app-core` 或上游 crate 已有的领域实现——先过 `app-core` 篇的收敛判定。
+- 不要在本目录复制 `crate::domain` 或上游 crate 已有的领域实现——先过 `domain` 篇的收敛判定。
 
 ## 注意事项
 
@@ -51,5 +51,5 @@
 
 - 根 [AGENTS.md](../../../AGENTS.md) — 架构「关键不变量」
 - [../../AGENTS.md](../../AGENTS.md) — `zhuye-desktop-host` 层篇
-- [../../../app-core/AGENTS.md](../../../app-core/AGENTS.md) — 领域服务层与收敛判定
+- [../domain/AGENTS.md](../domain/AGENTS.md) — 领域服务子域与收敛判定
 - [../../../docs/architecture.md](../../../docs/architecture.md) — 系统架构

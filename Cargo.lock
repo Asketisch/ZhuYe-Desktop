@@ -9584,7 +9584,6 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
- "futures-util",
  "libc",
  "pin-project-lite",
  "tokio",
@@ -12735,39 +12734,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "zhuye-app-core"
-version = "0.0.8"
-dependencies = [
- "anyhow",
- "async-trait",
- "chrono",
- "dirs 5.0.1",
- "parking_lot",
- "rustix 1.1.6",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "toml 0.8.23",
- "tracing",
- "uuid",
- "zhuye-config",
- "zhuye-discussion",
- "zhuye-hooks",
- "zhuye-llm",
- "zhuye-pipeline",
- "zhuye-prompt",
- "zhuye-protocol",
- "zhuye-rollout",
- "zhuye-sandbox",
- "zhuye-subagent",
- "zhuye-task",
- "zhuye-telemetry",
- "zhuye-tools",
-]
-
-[[package]]
 name = "zhuye-ast"
 version = "0.0.8"
 dependencies = [
@@ -12955,7 +12921,6 @@ dependencies = [
  "xcap",
  "zhuye",
  "zhuye-agent-def",
- "zhuye-app-core",
  "zhuye-ast",
  "zhuye-browser",
  "zhuye-config",
@@ -13092,7 +13057,6 @@ dependencies = [
  "unicode-width",
  "url",
  "uuid",
- "zhuye-app-core",
  "zhuye-config",
  "zhuye-desktop-host",
  "zhuye-goal",

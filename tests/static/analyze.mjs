@@ -48,7 +48,6 @@ const isRustTestFile = (p) =>
   p.endsWith('tests.rs') || p.includes('/tests/') || p.endsWith('_tests.rs');
 
 const prodRustFiles = [
-  ...walk('app-core/src', (p) => p.endsWith('.rs')),
   ...walk('crates/zhuye-desktop-host/src', (p) => p.endsWith('.rs')),
   ...walk('crates/zhuye-gpui/src', (p) => p.endsWith('.rs')),
 ].filter((p) => !isRustTestFile(p));
@@ -95,7 +94,6 @@ const MAX_LINES = 500;
 const baseline = existsSync(BASELINE_PATH) ? JSON.parse(read('tests/static/baseline.json')) : {};
 const knownOversized = new Set(baseline['file-size-budget'] ?? []);
 const allOwnRs = [
-  ...walk('app-core/src', (p) => p.endsWith('.rs')),
   ...walk('crates/zhuye-desktop-host/src', (p) => p.endsWith('.rs')),
   ...walk('crates/zhuye-gpui/src', (p) => p.endsWith('.rs')),
 ];

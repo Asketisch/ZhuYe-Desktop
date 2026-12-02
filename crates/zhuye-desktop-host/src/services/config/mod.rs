@@ -115,7 +115,7 @@ pub fn persist_config(
 pub async fn save_config(agent: &MinimalAgent, toml: &str) -> HostResult<()> {
     let _config_write = agent.inner.config_write_lock.lock().await;
     let mut new_cfg = load_from_str(toml)?;
-    new_cfg.sandbox.os_level = Some(zhuye_app_core::sandbox::normalize_os_level(
+    new_cfg.sandbox.os_level = Some(crate::domain::sandbox::normalize_os_level(
         new_cfg.sandbox.os_level,
     ));
     let old_cfg = persist_config(agent, new_cfg.clone())?;

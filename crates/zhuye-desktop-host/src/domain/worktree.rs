@@ -1,11 +1,11 @@
 //! Git worktree 域服务 —— 列表 / 创建 / 删除 / 清理（UI 无关，供命令层复用）。
 //!
-//! ## 为什么在 app-core
+//! ## 为什么在 `domain`
 //!
 //! worktree 管理是 GUI 用户操作面（创建隔离工作树跑会话、删除、清理
 //! 失效登记），不是 agent 能力 —— 上游 `EnterWorktree`/`ExitWorktree`
 //! 工具面向 agent 自身，且上游无第二消费方（无 TUI），故不进 submodule；
-//! 按「共享/领域逻辑进 app-core」红线落在这里，`src-tauri` 命令层只做
+//! 按「UI 无关领域逻辑下沉 `domain`」红线落在这里，`services/git` 只做
 //! 薄封装。未来若 TUI 需要同款操作，按 SUBMODULE.md 流程上游化。
 //!
 //! 判脏复用上游 `zhuye_tools::worktree_dirty`（与 agent 侧同语义，

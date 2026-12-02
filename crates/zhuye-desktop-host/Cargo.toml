@@ -17,7 +17,6 @@ path = "src/lib.rs"
 [dependencies]
 zhuye-protocol     = { workspace = true }
 zhuye-core         = { workspace = true }
-zhuye-app-core     = { workspace = true }
 zhuye-telemetry    = { workspace = true }
 zhuye-config       = { workspace = true }
 zhuye-rollout      = { workspace = true }

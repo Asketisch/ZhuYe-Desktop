@@ -140,7 +140,7 @@ bash scripts/build.sh --help
 ```bash
 cargo run -p zhuye-gpui --bin zhuye-desktop            # 启动纯 Rust GPUI 桌面应用
 cargo check --workspace --all-targets                   # 全工作区类型与借用检查
-cargo test -p zhuye-app-core -p zhuye-desktop-host      # 领域层 + 宿主机测试
+cargo test -p zhuye-desktop-host                         # 领域层 + 宿主机测试
 cargo test -p zhuye-gpui --features test-support        # GPUI 前端无头行为 + 帧预算测试
 bash tests/run_all.sh static frontend backend           # 发布门禁（L1–L3）
 bash tests/e2e_gateway/run.sh                           # 无头 36 场景离线全链路门禁
@@ -153,13 +153,12 @@ bash tests/e2e_gateway/run.sh                           # 无头 36 场景离线
 ```
 ZhuYe-Desktop/
 ├── zhuye-agent/              # ZhuYe 仓库的 git submodule（zhuye-* 核心 crate，只读镜像）
-├── app-core/                 # 共享 UI 无关领域服务（pipeline/traces/stats/discussion/sandbox/worktree）
 ├── crates/
-│   ├── zhuye-desktop-host/   # 纯 Rust 桌面宿主（MinimalAgent + 28 域 services + examples/desktop_ipc_bridge）
+│   ├── zhuye-desktop-host/   # 纯 Rust 桌面宿主与领域层（MinimalAgent + domain/ + 28 域 services + examples/desktop_ipc_bridge）
 │   └── zhuye-gpui/           # 纯 Rust GPUI 原生前端（theme / i18n / stores / widgets / ui / os）
 ├── assets/                   # 应用图标、macOS Entitlements.plist 与 Windows 清单
 ├── archive/tauri/            # 原 Tauri 2 + React 19 历史代码归档（只读）
-├── Cargo.toml                # workspace 根（app-core + zhuye-desktop-host + zhuye-gpui）
+├── Cargo.toml                # workspace 根（zhuye-desktop-host + zhuye-gpui）
 ├── docs/                     # 架构 · 协议桥 · 代码地图 · 能力矩阵 · 更新日志
 └── scripts/                  # build.sh · install.sh · gen-icons.sh · create_tag.sh · gc.sh
 ```

@@ -1,10 +1,10 @@
 //! Git 分支域服务 —— 本地分支列表 / 切换（UI 无关，供命令层复用）。
 //!
-//! ## 为什么在 app-core
+//! ## 为什么在 `domain`
 //!
 //! 分支列表与切换是 GUI 用户操作面（输入卡顶栏的分支胶囊），与
 //! `worktree` 模块同属桌面侧 git 操作域：上游无第二消费方（无 TUI），
-//! 按「共享/领域逻辑进 app-core」红线落在这里，`src-tauri` 命令层只做
+//! 按「UI 无关领域逻辑下沉 `domain`」红线落在这里，`services/git` 只做
 //! workspace 取径 + 薄封装。git 一律走外部 CLI（与桌面 `commands/git.rs`
 //! 同款环境：`core.quotepath=off` + `GIT_LITERAL_PATHSPECS=1`）。
 //!

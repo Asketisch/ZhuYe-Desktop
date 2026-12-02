@@ -1,6 +1,3 @@
 {
-  "file-size-budget": [
-    "app-core/src/media.rs",
-    "app-core/src/traces.rs"
-  ]
+  "file-size-budget": []
 }

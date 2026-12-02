@@ -214,7 +214,7 @@ fn stamp_sandbox_policy_with(
     enabled: bool,
     submission: zhuye_protocol::Submission,
 ) -> zhuye_protocol::Submission {
-    let policy = zhuye_app_core::sandbox::sandbox_policy_for(enabled);
+    let policy = crate::domain::sandbox::sandbox_policy_for(enabled);
     let mut submission = submission;
     if let zhuye_protocol::Op::UserInput {
         thread_settings, ..

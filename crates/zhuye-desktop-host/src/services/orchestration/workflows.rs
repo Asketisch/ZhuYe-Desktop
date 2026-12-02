@@ -4,12 +4,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chrono::Utc;
-use serde::Serialize;
-pub use zhuye_app_core::discussion::{
+pub use crate::domain::discussion::{
     DiscussionEventSink, DiscussionRunOutcome, DiscussionSessionInfo,
 };
-pub use zhuye_app_core::pipeline::PipelineConfigSummary;
+pub use crate::domain::pipeline::PipelineConfigSummary;
+use chrono::Utc;
+use serde::Serialize;
 pub use zhuye_pipeline::PipelineReport;
 use zhuye_protocol::{EVENT_ID_NONE, Event, EventMsg, RolloutRecord};
 pub use zhuye_stream::autopilot::{AutopilotConfig, AutopilotRun, AutopilotRunStatus};
@@ -137,7 +137,7 @@ pub fn clear_autopilot_history(agent: &MinimalAgent) -> HostResult<()> {
 
 /// 列出包含讨论记录的历史会话。
 pub fn list_discussions(discussion_id: Option<&str>) -> HostResult<Vec<DiscussionSessionInfo>> {
-    Ok(zhuye_app_core::discussion::list_discussions(discussion_id)?)
+    Ok(crate::domain::discussion::list_discussions(discussion_id)?)
 }
 
 struct DiscussionCancellationGuard {
@@ -185,7 +185,7 @@ pub async fn run_discussion(
                 .map_err(|e| HostError { msg: e.to_string() })?;
         }
     }
-    Ok(zhuye_app_core::discussion::run_discussion_with_cancel(
+    Ok(crate::domain::discussion::run_discussion_with_cancel(
         config_path,
         Some(sink),
         recorder,
@@ -205,7 +205,7 @@ pub async fn run_team_pipeline(
     team_name: &str,
     topic: &str,
 ) -> HostResult<PipelineReport> {
-    Ok(zhuye_app_core::pipeline::run_team_pipeline(agent.task_manager(), team_name, topic).await?)
+    Ok(crate::domain::pipeline::run_team_pipeline(agent.task_manager(), team_name, topic).await?)
 }
 
 /// 根据 TOML DAG 配置运行流水线。
@@ -216,7 +216,7 @@ pub async fn run_pipeline(
     failure_policy: Option<&str>,
     inputs: HashMap<String, String>,
 ) -> HostResult<PipelineReport> {
-    Ok(zhuye_app_core::pipeline::run_pipeline_config(
+    Ok(crate::domain::pipeline::run_pipeline_config(
         agent.task_manager(),
         config_path,
         topic,
@@ -231,7 +231,7 @@ pub async fn validate_pipeline(
     agent: &MinimalAgent,
     toml_src: &str,
 ) -> HostResult<PipelineConfigSummary> {
-    Ok(zhuye_app_core::pipeline::validate_pipeline_config(agent.task_manager(), toml_src).await?)
+    Ok(crate::domain::pipeline::validate_pipeline_config(agent.task_manager(), toml_src).await?)
 }
 
 fn pipelines_dir() -> Option<PathBuf> {

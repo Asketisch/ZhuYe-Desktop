@@ -7,6 +7,7 @@
 
 pub mod agent_state;
 pub mod browser_backend;
+pub mod domain;
 pub mod error;
 pub mod hook_store;
 pub mod lsp_runtime;

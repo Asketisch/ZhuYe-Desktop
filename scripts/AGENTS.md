@@ -38,7 +38,7 @@
 
 ### `create_tag.sh` —— 工作区版本同步契约
 
-- 版本号唯一权威：`Cargo.toml` 的 `[workspace.package].version`（成员 `app-core`、`crates/zhuye-desktop-host`、`crates/zhuye-gpui` 均以 `version.workspace = true` 继承；`Cargo.lock` 由 `cargo check` 刷新）。
+- 版本号唯一权威：`Cargo.toml` 的 `[workspace.package].version`（成员 `crates/zhuye-desktop-host`、`crates/zhuye-gpui` 均以 `version.workspace = true` 继承；`Cargo.lock` 由 `cargo check` 刷新）。
 - 流程：前置校验（`main` 分支 + 工作区干净 + 不落后远端 + submodule 指针已推上远端）→ bump `[workspace.package].version` → CHANGELOG「未发布」段转正 → 跑 `bash tests/run_all.sh static` → 提交 + annotated tag + 推送。
 
 ### `gc.sh` —— 磁盘治理契约
