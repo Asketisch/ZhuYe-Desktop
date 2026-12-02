@@ -68,8 +68,8 @@ impl From<zhuye_agent_def::AgentDefError> for HostError {
     }
 }
 
-impl From<zhuye_app_core::discussion::DiscussionError> for HostError {
-    fn from(e: zhuye_app_core::discussion::DiscussionError) -> Self {
+impl From<crate::domain::discussion::DiscussionError> for HostError {
+    fn from(e: crate::domain::discussion::DiscussionError) -> Self {
         Self { msg: e.to_string() }
     }
 }
@@ -80,14 +80,14 @@ impl From<zhuye_kms::KmsError> for HostError {
     }
 }
 
-impl From<zhuye_app_core::media::MediaError> for HostError {
-    fn from(e: zhuye_app_core::media::MediaError) -> Self {
+impl From<crate::domain::media::MediaError> for HostError {
+    fn from(e: crate::domain::media::MediaError) -> Self {
         Self { msg: e.to_string() }
     }
 }
 
-impl From<zhuye_app_core::pipeline::PipelineRunError> for HostError {
-    fn from(e: zhuye_app_core::pipeline::PipelineRunError) -> Self {
+impl From<crate::domain::pipeline::PipelineRunError> for HostError {
+    fn from(e: crate::domain::pipeline::PipelineRunError) -> Self {
         Self { msg: e.to_string() }
     }
 }
@@ -98,8 +98,8 @@ impl From<zhuye_task::SquadError> for HostError {
     }
 }
 
-impl From<zhuye_app_core::traces::TraceError> for HostError {
-    fn from(e: zhuye_app_core::traces::TraceError) -> Self {
+impl From<crate::domain::traces::TraceError> for HostError {
+    fn from(e: crate::domain::traces::TraceError) -> Self {
         Self { msg: e.to_string() }
     }
 }

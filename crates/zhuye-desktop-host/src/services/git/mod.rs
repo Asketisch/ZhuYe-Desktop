@@ -8,8 +8,8 @@ use std::process::Command as StdCommand;
 use serde::{Deserialize, Serialize};
 use status::parse_status_z;
 
-pub use zhuye_app_core::git_branch::BranchInfo;
-pub use zhuye_app_core::worktree::WorktreeInfo;
+pub use crate::domain::git_branch::BranchInfo;
+pub use crate::domain::worktree::WorktreeInfo;
 
 use crate::error::{HostError, HostResult};
 use crate::state::MinimalAgent;
@@ -70,7 +70,7 @@ fn same_worktree_path(a: &str, b: &std::path::Path) -> bool {
 /// 列出仓库的 linked worktrees。
 pub fn list_worktrees() -> HostResult<Vec<WorktreeInfo>> {
     let repo = worktree_repo()?;
-    Ok(zhuye_app_core::worktree::worktree_list(&repo).unwrap_or_default())
+    Ok(crate::domain::worktree::worktree_list(&repo).unwrap_or_default())
 }
 
 /// 创建 linked worktree。
@@ -81,11 +81,11 @@ pub fn create_worktree(
 ) -> HostResult<WorktreeInfo> {
     let repo = worktree_repo()?;
     let created =
-        zhuye_app_core::worktree::worktree_add(&repo, name, branch, path.map(std::path::Path::new))
+        crate::domain::worktree::worktree_add(&repo, name, branch, path.map(std::path::Path::new))
             .map_err(|e| HostError {
                 msg: format!("{e}"),
             })?;
-    let list = zhuye_app_core::worktree::worktree_list(&repo).map_err(|e| HostError {
+    let list = crate::domain::worktree::worktree_list(&repo).map_err(|e| HostError {
         msg: format!("{e}"),
     })?;
     list.into_iter()
@@ -98,7 +98,7 @@ pub fn create_worktree(
 /// 删除 linked worktree。
 pub fn remove_worktree(path: &str, force: bool) -> HostResult<()> {
     let repo = worktree_repo()?;
-    zhuye_app_core::worktree::worktree_remove(&repo, std::path::Path::new(path), force).map_err(
+    crate::domain::worktree::worktree_remove(&repo, std::path::Path::new(path), force).map_err(
         |e| HostError {
             msg: format!("{e}"),
         },
@@ -108,7 +108,7 @@ pub fn remove_worktree(path: &str, force: bool) -> HostResult<()> {
 /// 清理失效的 worktree 行政登记。
 pub fn prune_worktrees() -> HostResult<()> {
     let repo = worktree_repo()?;
-    zhuye_app_core::worktree::worktree_prune(&repo).map_err(|e| HostError {
+    crate::domain::worktree::worktree_prune(&repo).map_err(|e| HostError {
         msg: format!("{e}"),
     })
 }
@@ -297,7 +297,7 @@ pub fn git_commit(message: &str) -> HostResult<String> {
 /// 列出仓库本地分支。
 pub fn git_branches() -> HostResult<Vec<BranchInfo>> {
     let repo = worktree_repo()?;
-    zhuye_app_core::git_branch::branch_list(&repo).map_err(|e| HostError {
+    crate::domain::git_branch::branch_list(&repo).map_err(|e| HostError {
         msg: format!("{e}"),
     })
 }
@@ -305,7 +305,7 @@ pub fn git_branches() -> HostResult<Vec<BranchInfo>> {
 /// 切换当前检出的分支。
 pub fn git_checkout(branch: &str) -> HostResult<()> {
     let repo = worktree_repo()?;
-    zhuye_app_core::git_branch::branch_checkout(&repo, branch).map_err(|e| HostError {
+    crate::domain::git_branch::branch_checkout(&repo, branch).map_err(|e| HostError {
         msg: format!("{e}"),
     })
 }

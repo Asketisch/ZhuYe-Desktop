@@ -177,7 +177,7 @@ pub fn construct_thread(
 
     // v1.x:首轮上下文注入(环境块 + AGENTS.md)—— 修复此前「headless CLI
     // 注册而 GUI 从不注册」的半接线(exec 侧 builtin_hooks.rs 头注释声称
-    // 桌面已注册,与实际不符)。实现住在 app-core::prompt_env(exec crate
+    // 桌面已注册,与实际不符)。实现住在 `crate::domain::prompt_env`(exec crate
     // 拖 clap/opentelemetry,不适合 GUI 依赖)。注入通道 UserPromptSubmit
     // 首轮 InjectMessage,引擎循环零触碰;hook 实例随 thread 生命周期,
     // 每会话只注一次。AGENTS.md 挂 `[active] agents_md` 开关(缺省开,
@@ -186,13 +186,13 @@ pub fn construct_thread(
     // 完整注入;设置后超限字符边界截断并附提示)。
     if cfg_snapshot.active.agents_md.unwrap_or(true) {
         let user_data_dir = zhuye_config::data_path_or_relative(&[]);
-        hook_engine.register(zhuye_app_core::prompt_env::AgentsMdHook::new(
+        hook_engine.register(crate::domain::prompt_env::AgentsMdHook::new(
             agent.workspace(),
             Some(user_data_dir),
             crate::agent_state::AgentState::agents_md_max_bytes(),
         ));
     }
-    hook_engine.register(zhuye_app_core::prompt_env::EnvContextHook::new(
+    hook_engine.register(crate::domain::prompt_env::EnvContextHook::new(
         agent.workspace(),
     ));
 

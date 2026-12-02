@@ -234,8 +234,7 @@ OS 集成**。CI 无网时它们**必须**返回结构化错误，不能 panic�
   「mock runtime 下静默 no-op」覆盖,快捷键由人工验收。
 - **启动冒烟默认关**:本机跑门禁会弹真窗口抢焦点;`CI=1` 或
   `ARTIFACT_LAUNCH_SMOKE=1` 时启用,Linux 需 xvfb-run。
-- **`kms_list_pages` 的 `Page.name` 实际带 `.md` 后缀**(与 app-core
-  结构体文档注释「不含 .md」相悖) —— 契约按**实际行为**对齐(fake 与
+- **`kms_list_pages` 的 `Page.name` 实际带 `.md` 后缀**(与上游/领域结构体文档注释「不含 .md」相悖) —— 契约按**实际行为**对齐(fake 与
   roundtrips 均为带后缀形态),上游文档注释待修正。
 - **空字符串工具结果在 OpenAI 兼容网关上有路线性雷**(L6 免费池实测):
   `zhuye-discussion` 的 `read_messages` 空邮箱返回 `text: ""` →

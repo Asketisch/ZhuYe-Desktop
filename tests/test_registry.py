@@ -5,7 +5,7 @@
 四种证据层次(PLAN §4 开头)由这些层分别承担:
 
 - frontend 层:纯 Rust GPUI 视图 / Store / 控制器无头测试（`#[gpui_kit::test]`）
-- backend 层:纯 Rust 宿主机 `zhuye-desktop-host` + `app-core` 服务与集成测试
+- backend 层:纯 Rust 宿主机 `zhuye-desktop-host`（含 `domain/` 与 `services/`）服务与集成测试
 - e2e 层:真实 GPUI 原生窗口冒烟 + 无头全链路 `e2e-gateway`
 - artifact 层:最终安装包(结构、资源、清洁性)
 

@@ -313,7 +313,7 @@ pub fn sandbox_status(agent: &MinimalAgent) -> SandboxStatusInfo {
         let cfg = agent.cfg();
         let guard = cfg.read();
         (
-            zhuye_app_core::sandbox::normalize_os_level(guard.sandbox.os_level),
+            crate::domain::sandbox::normalize_os_level(guard.sandbox.os_level),
             guard.sandbox.writable_dirs.clone(),
             guard.sandbox.allow_network,
         )

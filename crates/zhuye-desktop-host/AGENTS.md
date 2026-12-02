@@ -4,12 +4,13 @@
 
 ## 层定位
 
-本 crate（`zhuye-desktop-host`）承载烛夜桌面端与 GUI 框架完全解耦的宿主协调层与纯 Rust 领域服务，直接为纯 Rust 原生前端 [`zhuye-gpui`](../zhuye-gpui/AGENTS.md) 与无头全链路桥接器 `examples/desktop_ipc_bridge/` 提供服务，遵循「领域下沉 `app-core` / `zhuye-*`、宿主适配不依赖 GUI 框架」红线。
+本 crate（`zhuye-desktop-host`）承载烛夜桌面端与 GUI 框架完全解耦的宿主协调层与纯 Rust 领域服务，直接为纯 Rust 原生前端 [`zhuye-gpui`](../zhuye-gpui/AGENTS.md) 与无头全链路桥接器 `examples/desktop_ipc_bridge/` 提供服务，遵循「领域下沉 `domain/` / `zhuye-*`、宿主适配不依赖 GUI 框架」红线。
 
 ## 子区速览
 
 | 子区 | 一句话职责 | 进它读哪篇 |
 |---|---|---|
+| `src/domain/` | UI 无关纯领域核心（`media` / `pipeline` / `traces` / `stats` / `tailscale` / `discussion` / `sandbox` / `worktree` / `git_branch` / `prompt_env` / `config_health` / `activity`） | [src/domain/AGENTS.md](src/domain/AGENTS.md) |
 | `src/error.rs` | `HostError` / `HostResult<T>` 统一宿主错误包装及上游 `From` 转换 | — |
 | `src/runtime.rs` | `HostPlatformSink` trait（事件广播、浏览器帧分发、异步任务调度） | — |
 | `src/session_replay.rs` | 全树按时间序会话 JSONL 回放、导出与 preload 构造（与 `sessions_base` 同源） | — |

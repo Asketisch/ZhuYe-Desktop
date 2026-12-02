@@ -18,6 +18,10 @@
 use std::io::{Cursor, Write};
 use std::path::Path;
 
+use crate::domain::media::{
+    BackendCapability, ComputerBackend, ComputerUseAction, ImageBackend, ImageFormat,
+    ImageProcessResult, ImageProcessSpec, MediaAsset, MediaError,
+};
 use enigo::{
     Axis::{Horizontal, Vertical},
     Button,
@@ -26,10 +30,6 @@ use enigo::{
     Enigo, Key, Keyboard, Mouse, Settings,
 };
 use image::{DynamicImage, ImageFormat as ImgFmt};
-use zhuye_app_core::media::{
-    BackendCapability, ComputerBackend, ComputerUseAction, ImageBackend, ImageFormat,
-    ImageProcessResult, ImageProcessSpec, MediaAsset, MediaError,
-};
 
 /// 基于 `image` crate 的图像处理器。
 ///

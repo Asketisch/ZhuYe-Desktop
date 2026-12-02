@@ -2,7 +2,7 @@
 //!
 //! 上游同名实现住在 `zhuye-exec::builtin_hooks`（仅 headless CLI 路径注册），
 //! 但 exec crate 拖 clap / opentelemetry 等运行时依赖，不适合作为 GUI 依赖
-//! 引入 —— 桌面在 app-core 复刻同款注入语义（上游收敛候选，见 app-core/AGENTS.md）。
+//! 引入 —— 桌面在 `domain` 复刻同款注入语义（上游收敛候选，见 `domain/AGENTS.md`）。
 //!
 //! 注入通道与上游一致：`UserPromptSubmit` 首轮返回
 //! `HookDecision::InjectMessage(SystemMessage)`（引擎包装为
@@ -22,8 +22,8 @@ use zhuye_hooks::hook::{Hook, HookError};
 /// 单文件最多注入 n 字节，超限在**字符边界**截断并附提示（不静默）。
 ///
 /// 上限由桌面偏好 `~/.zhuye/desktop.json` 的 `agents_md_max_bytes` 控制，
-/// 由 thread_factory 读入后传入 —— app-core 不直接读偏好（依赖方向：
-/// src-tauri → app-core）。
+/// 由 `thread_factory` 读入后传入 —— `domain` 不直接读偏好（依赖方向：
+/// `services/state → domain`）。
 pub type AgentsMdMaxBytes = Option<usize>;
 
 /// 把 `s` 截到不超过 `max_bytes` 字节的最大字符边界处（防切碎 UTF-8

@@ -82,7 +82,7 @@ pub struct MinimalAgentInner {
     /// 跨桌面进程的 Autopilot 独占租约，跨会话重绑定保留。
     pub autopilot_lease: ParkingMutex<Option<std::fs::File>>,
     /// Activity 日志管理器：会话事件审计 timeline。
-    pub activity_log: Arc<zhuye_app_core::activity::ActivityLog>,
+    pub activity_log: Arc<crate::domain::activity::ActivityLog>,
     /// Squad 管理器:复用 `task_manager` 的 TeamFile 存储。
     pub squad_manager: Arc<zhuye_task::SquadManager>,
     /// v1.x 会话持久化:`install_agent_thread` 一次性构造好的共享 ModelRegistry。
@@ -174,7 +174,7 @@ pub fn ensure_isolated_zhuye_home() -> Option<&'static std::path::Path> {
 pub fn build_empty_inner() -> MinimalAgentInner {
     #[cfg(test)]
     let _ = ensure_isolated_zhuye_home();
-    build_empty_inner_with_config(zhuye_app_core::sandbox::load_config_with_sandbox_baseline())
+    build_empty_inner_with_config(crate::domain::sandbox::load_config_with_sandbox_baseline())
 }
 
 /// 构造测试隔离 inner:隔离 `$ZHUYE_HOME` + 空默认配置 + 沙箱基线归一,不读写真实用户 `~/.zhuye`。
@@ -185,7 +185,7 @@ pub fn build_empty_inner() -> MinimalAgentInner {
 pub fn build_isolated_inner() -> MinimalAgentInner {
     let _ = ensure_isolated_zhuye_home();
     let mut cfg = zhuye_config::ZhuyeConfig::default();
-    cfg.sandbox.os_level = Some(zhuye_app_core::sandbox::normalize_os_level(
+    cfg.sandbox.os_level = Some(crate::domain::sandbox::normalize_os_level(
         cfg.sandbox.os_level,
     ));
     build_empty_inner_with_config(cfg)

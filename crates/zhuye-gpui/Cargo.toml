@@ -49,7 +49,6 @@ base64             = "0.22"
 smallvec           = "1.15"
 unicode-width      = "0.2"
 resvg              = "0.49"
-zhuye-app-core     = { workspace = true }
 zhuye-desktop-host = { workspace = true }
 zhuye-protocol     = { workspace = true }
 zhuye-config       = { workspace = true }

@@ -3,7 +3,7 @@
 use zhuye_discussion::models::{DiscussionId, DiscussionMessage, MessageKind};
 use zhuye_protocol::{CollabMessageEvent, EventMsg, RolloutRecord};
 
-use crate::discussion::{DiscussionError, DiscussionEventSink};
+use super::discussion::{DiscussionError, DiscussionEventSink};
 
 pub(crate) fn emit_discussion_message(
     sink: &DiscussionEventSink,

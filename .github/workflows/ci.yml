@@ -65,7 +65,7 @@ jobs:
           components: rustfmt
 
       - name: cargo fmt --check (own crates)
-        run: cargo fmt -p zhuye-app-core -p zhuye-desktop-host -p zhuye-gpui -- --check
+        run: cargo fmt -p zhuye-desktop-host -p zhuye-gpui -- --check
 
   frontend:
     name: gpui frontend (L2 check + headless tests)
@@ -161,7 +161,7 @@ jobs:
 
       - name: cargo clippy (own crates)
         run: |
-          cargo clippy -p zhuye-app-core -p zhuye-desktop-host -p zhuye-gpui --all-targets
+          cargo clippy -p zhuye-desktop-host -p zhuye-gpui --all-targets
 
   test:
     name: rust test (${{ matrix.os }})
@@ -214,7 +214,6 @@ jobs:
 
       - name: cargo test (own crates)
         run: |
-          cargo test -p zhuye-app-core --all-targets
           cargo test -p zhuye-desktop-host --all-targets
           cargo test -p zhuye-gpui --features test-support --all-targets
 

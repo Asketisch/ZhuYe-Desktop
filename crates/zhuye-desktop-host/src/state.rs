@@ -292,7 +292,7 @@ impl MinimalAgent {
     /// Activity 日志管理器。
     /// `install_agent_thread` 会 spawn 一个 task 订阅 session broadcast,
     /// 把 `Event` 映射成 `ActivityEvent` 写入。
-    pub fn activity_log(&self) -> Arc<zhuye_app_core::activity::ActivityLog> {
+    pub fn activity_log(&self) -> Arc<crate::domain::activity::ActivityLog> {
         Arc::clone(&self.inner.activity_log)
     }
 

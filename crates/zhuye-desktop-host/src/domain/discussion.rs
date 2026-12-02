@@ -15,9 +15,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
-use crate::discussion_events::{emit_discussion_message, message_key};
+use super::discussion_events::{emit_discussion_message, message_key};
 
-pub use crate::discussion_events::{DiscussionSessionInfo, list_discussions};
+pub use super::discussion_events::{DiscussionSessionInfo, list_discussions};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;

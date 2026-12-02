@@ -1,7 +1,7 @@
 //! 远程设备接入（iOS daemon 配置 / Tailscale 探测 / SSH 远程开发会话 / 只读状态服务器）宿主服务。
 
+pub use crate::domain::tailscale::TailscaleStatus;
 use serde::Serialize;
-pub use zhuye_app_core::tailscale::TailscaleStatus;
 
 use crate::error::{HostError, HostResult};
 pub use crate::state::remote::RemoteHost;
@@ -55,12 +55,12 @@ pub fn set_remote_config(agent: &MinimalAgent, cfg: RemoteConfig) -> RemoteConfi
 
 /// 探测本机 Tailscale 运行状态。
 pub async fn tailscale_detect() -> TailscaleStatus {
-    zhuye_app_core::tailscale::detect().await
+    crate::domain::tailscale::detect().await
 }
 
 /// 返回 Tailscale daemon 命令提示。
 pub async fn tailscale_daemon_command() -> String {
-    zhuye_app_core::tailscale::daemon_command_preview().await
+    crate::domain::tailscale::daemon_command_preview().await
 }
 
 /// 列出已保存的 SSH 远程主机。
