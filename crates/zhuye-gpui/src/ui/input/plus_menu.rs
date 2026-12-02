@@ -3,8 +3,9 @@
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled, Window, div, px,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ObjectFit,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, StyledImage as _,
+    Window, div, img, px,
 };
 
 use crate::theme::tokens::{RADIUS_MD, RADIUS_XS, ZhuyeTheme};
@@ -27,32 +28,75 @@ where
         .flex_wrap()
         .gap(px(6.0))
         .children(attachments.iter().enumerate().map(|(idx, att)| {
-            let label = match att {
-                StagedAttachment::File { name, .. } => name.clone(),
-                StagedAttachment::Image { name, .. } => format!("🖼 {name}"),
-            };
             let rm = on_remove.clone();
-            div()
+            let mut chip = div()
+                .id(SharedString::from(format!("att-chip-{idx}")))
+                .debug_selector(move || format!("att-chip-{idx}"))
                 .flex()
                 .items_center()
-                .gap(px(4.0))
+                .gap(px(5.0))
                 .px(px(6.0))
-                .py(px(2.0))
+                .py(px(3.0))
                 .rounded(px(RADIUS_XS))
                 .bg(t.fill)
+                .border_1()
+                .border_color(t.line)
                 .text_size(px(t.fs_xs))
-                .text_color(t.fg_2)
-                .child(label)
-                .child(
-                    div()
-                        .id(SharedString::from(format!("att-rm-{idx}")))
-                        .cursor_pointer()
-                        .text_color(t.fg_4)
-                        .on_click(move |_, window, cx| rm(idx, window, cx))
-                        .child("×"),
-                )
+                .text_color(t.fg_2);
+
+            chip = match att {
+                StagedAttachment::File { name, .. } => chip.child(name.clone()),
+                StagedAttachment::Image {
+                    name, bytes, thumb, ..
+                } => {
+                    let chip_with_thumb = if let Some(render_img) = thumb.clone() {
+                        chip.child(
+                            div()
+                                .id(SharedString::from(format!("att-thumb-{idx}")))
+                                .debug_selector(move || format!("att-thumb-{idx}"))
+                                .w(px(20.0))
+                                .h(px(20.0))
+                                .rounded(px(3.0))
+                                .overflow_hidden()
+                                .flex_shrink_0()
+                                .child(
+                                    img(render_img)
+                                        .w_full()
+                                        .h_full()
+                                        .object_fit(ObjectFit::Cover),
+                                ),
+                        )
+                    } else {
+                        chip.child("🖼")
+                    };
+                    chip_with_thumb.child(format_image_chip_label(name, bytes.len()))
+                }
+            };
+
+            chip.child(
+                div()
+                    .id(SharedString::from(format!("att-rm-{idx}")))
+                    .debug_selector(move || format!("att-rm-{idx}"))
+                    .cursor_pointer()
+                    .text_color(t.fg_4)
+                    .on_click(move |_, window, cx| rm(idx, window, cx))
+                    .child("×"),
+            )
         }))
         .into_any_element()
+}
+
+fn format_image_chip_label(name: &str, byte_len: usize) -> String {
+    if byte_len == 0 {
+        return name.to_string();
+    }
+    if byte_len >= 1024 * 1024 {
+        format!("{name} · {:.1} MB", byte_len as f64 / (1024.0 * 1024.0))
+    } else if byte_len >= 1024 {
+        format!("{name} · {} KB", (byte_len + 512) / 1024)
+    } else {
+        format!("{name} · {byte_len} B")
+    }
 }
 
 /// `+` 加号触发的垂直浮动操作菜单（紧贴在 `+` 按钮正上方弹出）。

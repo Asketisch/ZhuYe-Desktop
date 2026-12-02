@@ -277,11 +277,11 @@ pub(crate) fn render_bottom_picker_pills(
 
     let left = div()
         .min_w(px(0.0))
-        .max_w_full()
         .flex()
-        .flex_wrap()
+        .flex_nowrap()
         .items_center()
         .gap(px(4.0))
+        .flex_shrink_0()
         .child(render_footer_picker(
             "pick-perm",
             perm_label,
@@ -307,9 +307,9 @@ pub(crate) fn render_bottom_picker_pills(
     let ctx_rem = render_context_remaining_pill(&agent_state, &st.current_model_spec, t, cx);
     let right = div()
         .min_w(px(0.0))
-        .max_w_full()
+        .flex_shrink(1.0)
         .flex()
-        .flex_wrap()
+        .flex_nowrap()
         .items_center()
         .gap(px(4.0))
         .when_some(ctx_rem, |row, el| row.child(el))

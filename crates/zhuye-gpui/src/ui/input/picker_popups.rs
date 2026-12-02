@@ -35,11 +35,12 @@ pub(crate) fn render_footer_picker(
     cx: &App,
 ) -> AnyElement {
     let is_open = pickers.read(cx).active_picker == Some(kind);
+    let shrinkable = kind == ActivePicker::Model;
     let hover = t.fill;
     let pill = div()
         .id(pill_id)
         .debug_selector(move || pill_id.to_string())
-        .min_w(px(0.0))
+        .min_w(px(if shrinkable { 64.0 } else { 0.0 }))
         .max_w_full()
         .flex()
         .items_center()
@@ -58,9 +59,9 @@ pub(crate) fn render_footer_picker(
         .hover(move |s| s.bg(hover))
         .child(
             div()
-                .max_w(px(150.0))
-                .overflow_hidden()
-                .whitespace_nowrap()
+                .min_w(px(0.0))
+                .max_w(px(180.0))
+                .truncate()
                 .child(label),
         )
         .child(
@@ -68,8 +69,13 @@ pub(crate) fn render_footer_picker(
                 .size(px(10.0))
                 .flex_shrink_0()
                 .text_color(t.fg_4),
-        )
-        .into_any_element();
+        );
+    let pill = if shrinkable {
+        pill.flex_shrink(1.0)
+    } else {
+        pill.flex_shrink_0()
+    }
+    .into_any_element();
     let popover_id = gpui_kit::SharedString::from(format!("{pill_id}-popover"));
     render_picker_popover(popover_id, kind, anchor, pickers, move |_, _| pill, cx)
 }

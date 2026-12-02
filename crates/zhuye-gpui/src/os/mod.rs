@@ -4,6 +4,7 @@ pub mod actions;
 pub mod dialogs;
 pub mod dock;
 pub mod menu;
+pub mod pasteboard;
 pub mod tray;
 pub mod updater;
 

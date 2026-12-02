@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use gpui_kit::component::input::{Position, TextareaState};
 use gpui_kit::{App, Context, Window};
 use zhuye_desktop_host::services;
-use zhuye_desktop_host::services::agent::base64_encode;
 use zhuye_protocol::{SteeringPriorityMirror, UserInputItem};
 
 use crate::app::HostRuntime;
@@ -194,22 +193,13 @@ impl ComposerView {
             let is_img = image_hint
                 || matches!(
                     ext.as_str(),
-                    "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"
+                    "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "ico"
                 );
-            if is_img && let Ok(bytes) = std::fs::read(&path) {
-                let mime = match ext.as_str() {
-                    "jpg" | "jpeg" => "image/jpeg",
-                    "gif" => "image/gif",
-                    "webp" => "image/webp",
-                    _ => "image/png",
-                };
-                let data_url = format!("data:{mime};base64,{}", base64_encode(&bytes));
-                self.attachments.push(StagedAttachment::Image {
-                    name,
-                    mime: mime.to_string(),
-                    bytes,
-                    data_url,
-                });
+            if is_img
+                && let Some(att) =
+                    crate::ui::input::paste::stage_image_from_file(&path, &name, &ext)
+            {
+                self.attachments.push(att);
             } else {
                 self.attachments.push(StagedAttachment::File {
                     name,

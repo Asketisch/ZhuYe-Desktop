@@ -9,6 +9,7 @@ use zhuye_protocol::{ContentBlock, Event, Question, QuestionOption, ToolOutput, 
 use crate::app::HostRuntime;
 use crate::i18n::{I18nState, Locale};
 use crate::stores::{AgentStoreHandle, DockTabKind, PreferencesStore};
+use crate::ui::input::composer::SendMode;
 use crate::ui::nav::{NavController, ShellActions};
 use crate::ui::tests::boot_ui_harness;
 
@@ -364,4 +365,91 @@ async fn ask_user_question_timeout_hides_takeover_card_and_restores_composer(
         vcx.debug_bounds("comp-card-root").is_some(),
         "选项卡隐藏后应恢复主输入卡渲染"
     );
+}
+
+#[gpui_kit::test]
+async fn running_turn_with_inspector_open_stays_single_row_without_duplicate_queue_pill(
+    cx: &mut TestAppContext,
+) {
+    let shell = boot_ui_harness(cx);
+    let win = cx.windows()[0];
+    let mut vcx = VisualTestContext::from_window(win, cx);
+    vcx.simulate_resize(gpui_kit::size(px(1280.0), px(820.0)));
+    vcx.update(|_, cx| {
+        cx.set_global(I18nState {
+            locale: Locale::ZhCn,
+        });
+    });
+    let _store = start_running_turn_in_chat(&mut vcx, "sess-bar-layout");
+    let composer = vcx.read(|cx| shell.read(cx).chat.read(cx).composer.clone());
+    let pickers = vcx.read(|cx| composer.read(cx).pickers.clone());
+
+    vcx.update(|_, cx| {
+        pickers.update(cx, |p, cx| {
+            p.current_model_spec = "other/minimax-code/MiniMax-M3.1-Flash".into();
+            cx.notify();
+        });
+        ShellActions::open_dock_tab(DockTabKind::Inspector, cx);
+        ShellActions::update_with_prefs(cx, |s, _, _| {
+            s.dock_open = true;
+            s.dock_width = 440;
+        });
+    });
+    settle(&mut vcx);
+
+    // 不得在停止按钮旁重复渲染第二个“排队”胶囊
+    assert!(
+        vcx.debug_bounds("comp-mode-steer").is_none(),
+        "运行态底栏不应在分体排队按钮旁重复显示 comp-mode-steer 胶囊"
+    );
+
+    let plus = vcx.debug_bounds("comp-plus").expect("应存在 + 按钮");
+    let perm = vcx.debug_bounds("pick-perm").expect("应存在权限选择器");
+    let ctx = vcx
+        .debug_bounds("comp-context-remaining")
+        .expect("应存在上下文环指示器");
+    let model = vcx.debug_bounds("pick-model").expect("应存在模型选择器");
+    let effort = vcx.debug_bounds("pick-effort").expect("应存在深度选择器");
+    let stop = vcx.debug_bounds("comp-stop").expect("应存在停止按钮");
+    let split = vcx
+        .debug_bounds("comp-send-split")
+        .expect("应存在分体发送按钮");
+
+    for (name, b) in [
+        ("plus", plus),
+        ("perm", perm),
+        ("ctx", ctx),
+        ("model", model),
+        ("effort", effort),
+        ("stop", stop),
+    ] {
+        assert!(
+            (b.center().y - split.center().y).abs() <= px(4.0),
+            "1280px 开侧栏+检查器时底栏 {name} ({b:?}) 应与发送按钮 ({split:?}) 处于同一水平行"
+        );
+    }
+    assert!(
+        perm.right() <= ctx.left() + px(2.0)
+            && ctx.right() <= model.left() + px(2.0)
+            && model.right() <= effort.left() + px(2.0)
+            && effort.right() <= stop.left() + px(2.0)
+            && stop.right() <= split.left() + px(2.0),
+        "底栏各控件必须从左到右有序排列无重叠: perm={perm:?} ctx={ctx:?} model={model:?} effort={effort:?} stop={stop:?} split={split:?}"
+    );
+
+    // 运行态点击分体发送箭头，可在弹出菜单中切换排队 / 转向模式
+    click_id(&mut vcx, "comp-send-menu-btn");
+    assert!(
+        vcx.debug_bounds("comp-send-opt-queue").is_some()
+            && vcx.debug_bounds("comp-send-opt-steer").is_some(),
+        "运行态发送模式菜单应提供排队与转向选项"
+    );
+    click_id(&mut vcx, "comp-send-opt-steer");
+    vcx.read(|cx| {
+        assert_eq!(
+            composer.read(cx).send_mode,
+            SendMode::Steer,
+            "点击转向选项应将 send_mode 切为 Steer"
+        );
+    });
 }
