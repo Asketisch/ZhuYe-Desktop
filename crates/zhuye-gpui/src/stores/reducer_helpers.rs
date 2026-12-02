@@ -5,7 +5,7 @@ use zhuye_protocol::event_msg::{
     ContextCompactedStrategy, InteractionResolvedEvent, LspServerFailedEvent,
     LspServerStartedEvent, McpServerFailedEvent, McpServerStartedEvent, PlanApprovedEvent,
     PlanDraftUpdatedEvent, PlanReadyEvent, PlanRejectedEvent, PlanRequestEvent, PlanStepEvent,
-    PromptSwitchedEvent, SubagentProgressEvent, SubagentProgressKind, TokenCountEvent,
+    PromptSwitchedEvent, SubagentProgressEvent, SubagentProgressKind, TokenCountEvent, TokenUsage,
 };
 
 pub use crate::stores::reducer_todos::{
@@ -26,12 +26,21 @@ pub fn apply_token_count(
     ev: &TokenCountEvent,
     auto_compact_candidate: &mut Option<(u32, Option<String>, Option<u32>)>,
 ) {
+    // 兼容未折叠分段的网关用量：保证 `input_tokens >= cached + cache_write`。
+    let usage = TokenUsage {
+        input_tokens: ev.input_tokens,
+        output_tokens: ev.output_tokens,
+        cached_tokens: ev.cached_tokens,
+        cache_write_tokens: ev.cache_write_tokens,
+        total_tokens: ev.total_tokens,
+    }
+    .repair_unfolded_cache_segments();
     let snap = TokenSnapshot {
-        input: ev.input_tokens,
-        output: ev.output_tokens,
-        cached: ev.cached_tokens,
-        cache_write: ev.cache_write_tokens,
-        total: ev.total_tokens,
+        input: usage.input_tokens,
+        output: usage.output_tokens,
+        cached: usage.cached_tokens,
+        cache_write: usage.cache_write_tokens,
+        total: usage.total_tokens,
         cost_usd: ev.cost_usd,
     };
 
@@ -51,11 +60,26 @@ pub fn apply_token_count(
     tokens.turn = snap;
     tokens.session_total = tokens
         .session_total
-        .saturating_add(u64::from(ev.total_tokens));
+        .saturating_add(u64::from(usage.total_tokens));
     if let Some(cost) = ev.cost_usd {
         tokens.session_cost += cost;
     }
-    tokens.last_call_input = ev.input_tokens;
+    tokens.last_call_input = usage.input_tokens;
+    tokens.last_call_cached = Some(usage.cached_tokens);
+    tokens.last_call_cache_write = Some(usage.cache_write_tokens);
+    if usage.input_tokens > 0 || usage.total_tokens > 0 {
+        let seq = tokens.history.last().map_or(1, |p| p.seq + 1);
+        tokens.history.push(crate::stores::types::TokenPoint {
+            seq,
+            input: usage.input_tokens,
+            cached: usage.cached_tokens,
+            at: now_ms(),
+        });
+        if tokens.history.len() > 240 {
+            let excess = tokens.history.len() - 240;
+            tokens.history.drain(0..excess);
+        }
+    }
     if ev.provider.is_some() {
         tokens.last_provider = ev.provider.clone();
     }
@@ -72,18 +96,18 @@ pub fn apply_token_count(
         .or_else(|| state.session.as_ref().map(|s| s.model.clone()))
         .unwrap_or_else(|| "unknown".to_string());
     let bucket = tokens.by_model.entry(model_key).or_default();
-    bucket.input = bucket.input.saturating_add(u64::from(ev.input_tokens));
-    bucket.output = bucket.output.saturating_add(u64::from(ev.output_tokens));
-    bucket.cached = bucket.cached.saturating_add(u64::from(ev.cached_tokens));
+    bucket.input = bucket.input.saturating_add(u64::from(usage.input_tokens));
+    bucket.output = bucket.output.saturating_add(u64::from(usage.output_tokens));
+    bucket.cached = bucket.cached.saturating_add(u64::from(usage.cached_tokens));
     bucket.cache_write = bucket
         .cache_write
-        .saturating_add(u64::from(ev.cache_write_tokens));
-    bucket.total = bucket.total.saturating_add(u64::from(ev.total_tokens));
+        .saturating_add(u64::from(usage.cache_write_tokens));
+    bucket.total = bucket.total.saturating_add(u64::from(usage.total_tokens));
     bucket.cost_usd += ev.cost_usd.unwrap_or(0.0);
     bucket.calls = bucket.calls.saturating_add(1);
 
     *auto_compact_candidate = Some((
-        ev.input_tokens,
+        usage.input_tokens,
         ev.model.clone().or_else(|| tokens.last_model.clone()),
         state.context_window_size,
     ));

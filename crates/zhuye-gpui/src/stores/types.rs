@@ -190,6 +190,15 @@ pub struct ModelTokenBucket {
     pub calls: u32,
 }
 
+/// 会话内单次模型请求的上下文体量采样点（供「本会话」火花折线图与余量估算消费）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenPoint {
+    pub seq: usize,
+    pub input: u32,
+    pub cached: u32,
+    pub at: u64,
+}
+
 /// 前端累计 token 状态投影。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct TokenState {
@@ -197,6 +206,12 @@ pub struct TokenState {
     pub session_total: u64,
     pub session_cost: f64,
     pub last_call_input: u32,
+    /// 最近一次模型调用命中的缓存输入 token（`None` 表示尚未采集单次调用明细）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_call_cached: Option<u32>,
+    /// 最近一次模型调用写入缓存的 token（`None` 表示尚未采集单次调用明细）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_call_cache_write: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -204,6 +219,42 @@ pub struct TokenState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_model: Option<String>,
     pub by_model: std::collections::BTreeMap<String, ModelTokenBucket>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<TokenPoint>,
+}
+
+impl TokenState {
+    /// 返回最近一次模型调用的上下文占用 token（不被 `turn_total` 回合累计值放大）。
+    pub fn current_context_input(&self) -> u32 {
+        if self.last_call_input > 0 {
+            self.last_call_input
+        } else {
+            self.history
+                .last()
+                .map(|p| p.input)
+                .filter(|&v| v > 0)
+                .unwrap_or(self.turn.input)
+        }
+    }
+
+    /// 返回最近一次模型调用的 `(cache_read, cache_total, has_cache_data)` 指标。
+    ///
+    /// 优先使用 `last_call_cached` / `last_call_input`，避免回合结束 `turn_total = true`
+    /// 覆写 `self.turn` 累计和后将单次请求命中率错误稀释。
+    pub fn current_cache_metrics(&self) -> (u32, u32, bool) {
+        let context_input = self.current_context_input();
+        if context_input == 0 {
+            return (0, 0, false);
+        }
+        let cache_read = if let Some(cached) = self.last_call_cached {
+            cached
+        } else if self.last_call_input > 0 {
+            self.history.last().map_or(self.turn.cached, |p| p.cached)
+        } else {
+            self.turn.cached
+        };
+        (cache_read, context_input.max(cache_read), true)
+    }
 }
 
 /// 单次上下文压缩历史明细。
