@@ -4,7 +4,7 @@ use gpui_kit::base::Popover;
 use gpui_kit::component::Icon;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
-    Anchor, AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _,
+    Anchor, AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 use zhuye_desktop_host::services;
@@ -18,7 +18,7 @@ use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::input::full_access_dialog::{
     apply_permission_selection, open_full_access_confirm_dialog,
 };
-use crate::ui::input::pickers::{ActivePicker, ComposerPickersState};
+use crate::ui::input::pickers::{ActivePicker, ComposerPickersState, ModelPickTarget};
 use crate::ui::input::prompt_picker_popup::render_prompt_cascading_popup;
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{badge_pill, named_debug_selector, theme, tr};
@@ -229,22 +229,32 @@ pub(crate) fn render_picker_popup_body(
             }
         }
         ActivePicker::Model => {
-            for tgt in &st.model_targets {
+            for (idx, tgt) in st.model_targets.iter().enumerate() {
                 let tgt = tgt.clone();
                 let ent_c = ent.clone();
-                rows.push(picker_row(
-                    format!(
-                        "mod-{}-{}",
-                        tgt.group,
-                        tgt.credential.as_deref().unwrap_or("")
-                    ),
-                    tgt.display.clone(),
+                let active = is_active_model_target(&st.current_model_spec, &tgt);
+                let row_id = format!(
+                    "mod-{idx}-{}-{}-{}",
+                    tgt.group,
+                    tgt.credential.as_deref().unwrap_or(""),
+                    tgt.model
+                );
+                let label = if active {
+                    format!("✓ {}", tgt.display)
+                } else {
+                    tgt.display.clone()
+                };
+                rows.push(picker_row_styled(
+                    row_id,
+                    label,
+                    active,
                     &t,
                     move |_, cx| {
                         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
                             return;
                         };
                         let ent2 = ent_c.clone();
+                        ent2.update(cx, |s, cx| s.close(cx));
                         let g = tgt.group.clone();
                         let m = tgt.model.clone();
                         let c = tgt.credential.clone();
@@ -256,10 +266,17 @@ pub(crate) fn render_picker_popup_body(
                                 })
                                 .await;
                             cx.update(|cx| {
+                                let ok_spec = match &res {
+                                    Ok(Ok(spec)) if !spec.is_empty() => Some(spec.clone()),
+                                    _ => None,
+                                };
                                 ent2.update(cx, |s, cx| {
-                                    s.close(cx);
+                                    if let Some(spec) = ok_spec {
+                                        s.current_model_spec = spec;
+                                    }
                                     s.refresh_all(cx);
                                 });
+                                NavController::notify_workspace_changed(cx);
                                 if let Ok(Err(e)) = res
                                     && let Some(h) = cx.try_global::<AgentStoreHandle>().cloned()
                                 {
@@ -321,11 +338,12 @@ pub(crate) fn render_picker_popup_body(
         rows.push(badge_pill(tr("common.none", cx), t.fill, t.fg_4, &t));
     }
 
+    let is_model = matches!(kind, ActivePicker::Model);
     div()
         .id("composer-picker-popup")
         .debug_selector(|| "composer-picker-popup".into())
-        .min_w(px(160.0))
-        .max_w(px(340.0))
+        .min_w(px(if is_model { 220.0 } else { 160.0 }))
+        .max_w(px(if is_model { 400.0 } else { 340.0 }))
         .max_h(px(240.0))
         .overflow_y_scrollbar()
         .p(px(4.0))
@@ -341,7 +359,25 @@ pub(crate) fn render_picker_popup_body(
         .into_any_element()
 }
 
+fn is_active_model_target(current_spec: &str, tgt: &ModelPickTarget) -> bool {
+    let (cur_group, cur_model) = current_spec.split_once('/').unwrap_or((current_spec, ""));
+    cur_group == tgt.group && (tgt.model.is_empty() || cur_model == tgt.model)
+}
+
 fn picker_row<F>(id: String, label: String, t: &ZhuyeTheme, on_click: F) -> AnyElement
+where
+    F: Fn(&mut Window, &mut App) + 'static,
+{
+    picker_row_styled(id, label, false, t, on_click)
+}
+
+fn picker_row_styled<F>(
+    id: String,
+    label: String,
+    active: bool,
+    t: &ZhuyeTheme,
+    on_click: F,
+) -> AnyElement
 where
     F: Fn(&mut Window, &mut App) + 'static,
 {
@@ -354,7 +390,17 @@ where
             .py(px(5.0))
             .rounded(px(RADIUS_XS))
             .text_size(px(t.fs_xs))
-            .text_color(t.fg_2)
+            .font_weight(if active {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::NORMAL
+            })
+            .text_color(if active { t.accent } else { t.fg_2 })
+            .bg(if active {
+                t.accent_bg
+            } else {
+                t.surface.opacity(0.0)
+            })
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .on_click(move |_, window, cx| on_click(window, cx))

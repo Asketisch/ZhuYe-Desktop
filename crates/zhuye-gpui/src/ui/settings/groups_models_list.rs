@@ -13,7 +13,7 @@ use zhuye_desktop_host::services::models::{ConfiguredModelEntry, format_window_b
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::primitives::{tr, tr_vars};
 use crate::ui::settings::groups_section::{GroupsSectionView, ModelTestStatus};
-use crate::ui::settings::model_dialog::open_model_editor_dialog;
+use crate::ui::settings::model_dialog::open_model_editor_dialog_with_provider;
 use crate::ui::settings::provider_icons::{render_provider_avatar, ui_icon_pencil, ui_icon_unplug};
 
 /// 渲染固定在顶部区域、不随下方模型列表滚动的供应商广告位条目（无条目时保持零占高）。
@@ -145,6 +145,7 @@ pub(crate) fn render_models_list_card(
     }
 
     let weak_view = cx.entity().downgrade();
+    let provider_ctx = this.current_provider_ctx(cx);
     div()
         .w_full()
         .max_h_full()
@@ -173,6 +174,7 @@ pub(crate) fn render_models_list_card(
                     let entry_clone = entry.clone();
                     let gid_edit = gid.to_string();
                     let view_edit = weak_view.clone();
+                    let ctx_edit = provider_ctx.clone();
 
                     let cw_badge = format_window_badge(entry.context_window);
                     let show_vision = entry.input.image;
@@ -236,10 +238,11 @@ pub(crate) fn render_models_list_card(
                                         .icon(ui_icon_pencil())
                                         .tooltip(tr("settings.models.editModelTooltip", cx))
                                         .on_click(move |_, window, cx| {
-                                            open_model_editor_dialog(
+                                            open_model_editor_dialog_with_provider(
                                                 view_edit.clone(),
                                                 gid_edit.clone(),
                                                 Some(entry_clone.clone()),
+                                                Some(ctx_edit.clone()),
                                                 window,
                                                 cx,
                                             );
