@@ -2,18 +2,35 @@
 
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, Window};
+use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::models::{
-    ConfiguredModelEntry, ModelCapabilityFlags, ModelInputFlags, smart_model_defaults,
+    ApiFormat, ConfiguredModelEntry, ModelCapabilityFlags, ModelInputFlags, ProviderModelInfo,
+    smart_model_defaults,
 };
 
+use crate::app::HostRuntime;
 use crate::ui::primitives::tr;
 
 pub(super) const ALL_EFFORT_TIERS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
+
+/// 当前供应商接口上下文（用于添加/编辑模型弹窗内直连拉取远端模型清单）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderEndpointCtx {
+    pub base_url: String,
+    pub api_key: String,
+    pub format: ApiFormat,
+}
 
 /// 单模型弹窗的受控表单状态（在打开 Dialog 前创建以保证重绘幂等）。
 pub struct ModelDialogState {
     pub is_edit: bool,
     pub smart_config: bool,
+    pub provider_ctx: Option<ProviderEndpointCtx>,
+    pub fetched_models: Vec<ProviderModelInfo>,
+    pub fetching_models: bool,
+    pub fetch_error: Option<String>,
+    pub selected_remote_id: Option<String>,
+    pub in_model_filter: Entity<InputState>,
     pub in_model_id: Entity<InputState>,
     pub in_context_window: Entity<InputState>,
     pub in_max_output: Entity<InputState>,
@@ -27,11 +44,19 @@ pub struct ModelDialogState {
     pub effort_levels: Vec<String>,
     pub in_effort_mapping: Entity<TextareaState>,
     pub validation_error: Option<String>,
+    suppress_smart_sync: bool,
 }
 
 #[derive(Clone)]
 pub(super) struct DialogSnapshot {
     pub smart_config: bool,
+    pub has_provider: bool,
+    pub fetching_models: bool,
+    pub fetch_error: Option<String>,
+    pub fetched_models: Vec<ProviderModelInfo>,
+    pub selected_remote_id: Option<String>,
+    pub current_model_id: String,
+    pub filter_query: String,
     pub advanced_open: bool,
     pub input_image: bool,
     pub input_video: bool,
@@ -44,17 +69,29 @@ pub(super) struct DialogSnapshot {
 }
 
 impl ModelDialogState {
-    /// 构建「添加模型」或「编辑模型」表单实体，并挂载智能配置实时推导。
+    /// 构建「添加模型」或「编辑模型」表单实体（无远端供应商上下文的兼容入口）。
     pub fn new(
         editing: Option<&ConfiguredModelEntry>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::new_with_provider(editing, None, window, cx)
+    }
+
+    /// 构建携带供应商连接信息的表单实体，支持直接从提供方拉取模型清单并点选回填默认参数。
+    pub fn new_with_provider(
+        editing: Option<&ConfiguredModelEntry>,
+        provider_ctx: Option<ProviderEndpointCtx>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let ph_id = tr("settings.models.modelIdPlaceholder", cx);
+        let ph_filter = tr("settings.models.filterPlaceholder", cx);
         let ph_cw = tr("settings.models.contextWindowPlaceholder", cx);
         let ph_out = tr("settings.models.maxOutputPlaceholder", cx);
         let ph_map = tr("settings.models.effortParamPlaceholder", cx);
 
+        let in_model_filter = cx.new(|cx| InputState::new(window, cx).placeholder(ph_filter));
         let in_model_id = cx.new(|cx| InputState::new(window, cx).placeholder(ph_id));
         let in_context_window = cx.new(|cx| InputState::new(window, cx).placeholder(ph_cw));
         let in_max_output = cx.new(|cx| InputState::new(window, cx).placeholder(ph_out));
@@ -67,6 +104,12 @@ impl ModelDialogState {
         let mut this = Self {
             is_edit: editing.is_some(),
             smart_config: editing.is_none_or(|e| e.smart_config),
+            provider_ctx,
+            fetched_models: Vec::new(),
+            fetching_models: false,
+            fetch_error: None,
+            selected_remote_id: None,
+            in_model_filter: in_model_filter.clone(),
             in_model_id: in_model_id.clone(),
             in_context_window,
             in_max_output,
@@ -80,6 +123,7 @@ impl ModelDialogState {
             effort_levels: editing.map_or_else(Vec::new, |e| e.effort_levels.clone()),
             in_effort_mapping,
             validation_error: None,
+            suppress_smart_sync: false,
         };
 
         if let Some(entry) = editing {
@@ -90,7 +134,7 @@ impl ModelDialogState {
             &in_model_id,
             window,
             |this, _, ev: &InputEvent, window, cx| {
-                if matches!(ev, InputEvent::Change) {
+                if matches!(ev, InputEvent::Change) && !this.suppress_smart_sync {
                     this.validation_error = None;
                     if this.smart_config {
                         this.apply_smart_from_input(window, cx);
@@ -101,12 +145,26 @@ impl ModelDialogState {
         )
         .detach();
 
+        cx.subscribe(&in_model_filter, |_, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
+
         this
     }
 
-    pub(super) fn clone_snapshot(&self) -> DialogSnapshot {
+    pub(super) fn clone_snapshot(&self, cx: &App) -> DialogSnapshot {
         DialogSnapshot {
             smart_config: self.smart_config,
+            has_provider: self.provider_ctx.is_some(),
+            fetching_models: self.fetching_models,
+            fetch_error: self.fetch_error.clone(),
+            fetched_models: self.fetched_models.clone(),
+            selected_remote_id: self.selected_remote_id.clone(),
+            current_model_id: self.in_model_id.read(cx).value().trim().to_string(),
+            filter_query: self.in_model_filter.read(cx).value().trim().to_string(),
             advanced_open: self.advanced_open,
             input_image: self.input_image,
             input_video: self.input_video,
@@ -117,6 +175,97 @@ impl ModelDialogState {
             effort_levels: self.effort_levels.clone(),
             validation_error: self.validation_error.clone(),
         }
+    }
+
+    /// 异步向提供方拉取可用模型清单，供用户在弹窗内直接点选并回填默认参数。
+    pub fn fetch_provider_models(&mut self, cx: &mut Context<Self>) {
+        let Some(ctx) = self.provider_ctx.clone() else {
+            return;
+        };
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        self.fetching_models = true;
+        self.fetch_error = None;
+        cx.notify();
+
+        cx.spawn(async move |weak, cx| {
+            let res = host
+                .tokio
+                .spawn(async move {
+                    services::models::list_provider_models_for_format(
+                        &host.agent,
+                        &ctx.base_url,
+                        &ctx.api_key,
+                        ctx.format,
+                    )
+                    .await
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.fetching_models = false;
+                match res {
+                    Ok(Ok(result)) => {
+                        if result.models.is_empty() {
+                            this.fetch_error = Some(tr("settings.models.fetchEmpty", cx));
+                        }
+                        this.fetched_models = result.models;
+                    }
+                    Ok(Err(e)) => this.fetch_error = Some(e.msg),
+                    Err(e) => this.fetch_error = Some(e.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 注入/更新拉取到的提供方模型列表（供单测及离线测试复用）。
+    pub fn set_fetched_models(&mut self, models: Vec<ProviderModelInfo>, cx: &mut Context<Self>) {
+        self.fetched_models = models;
+        self.fetching_models = false;
+        self.fetch_error = None;
+        cx.notify();
+    }
+
+    /// 选中提供方返回列表中的某个模型后，回填模型 ID 及默认窗口、输出上限、视觉与推理等级。
+    pub fn apply_selected_provider_model(
+        &mut self,
+        info: &ProviderModelInfo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected_remote_id = Some(info.id.clone());
+        self.validation_error = None;
+        self.suppress_smart_sync = true;
+        let id_val = info.id.clone();
+        self.in_model_id
+            .update(cx, |st, cx| st.set_value(id_val, window, cx));
+
+        let smart = smart_model_defaults(&info.id);
+        let cw_str = info
+            .context_window
+            .or(smart.context_window)
+            .map(|v| v.to_string())
+            .unwrap_or_default();
+        let out_str = info
+            .max_output_tokens
+            .or(smart.max_output_tokens)
+            .map(|v| v.to_string())
+            .unwrap_or_default();
+
+        self.in_context_window
+            .update(cx, |st, cx| st.set_value(cw_str, window, cx));
+        self.in_max_output
+            .update(cx, |st, cx| st.set_value(out_str, window, cx));
+        self.input_image = info.supports_vision.unwrap_or(smart.supports_vision);
+        self.effort_levels = info
+            .effort_levels
+            .clone()
+            .filter(|v| !v.is_empty())
+            .unwrap_or(smart.effort_levels);
+        self.suppress_smart_sync = false;
+        cx.notify();
     }
 
     fn load_entry(

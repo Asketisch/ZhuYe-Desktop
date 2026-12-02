@@ -389,9 +389,8 @@ pub(crate) fn render_bottom_picker_pills(
         tr("shell.noModel", cx)
     } else {
         st.current_model_spec
-            .rsplit('/')
-            .next()
-            .unwrap_or(&st.current_model_spec)
+            .split_once('/')
+            .map_or(st.current_model_spec.as_str(), |(_, m)| m)
             .to_string()
     };
     let effort_label = st

@@ -7959,9 +7959,21 @@
     "en": "{ \"high\": { \"reasoning_effort\": \"high\" } }",
     "zh-CN": "{ \"high\": { \"reasoning_effort\": \"high\" } }"
   },
+  "settings.models.fetchEmpty": {
+    "en": "Provider returned no models",
+    "zh-CN": "提供方未返回任何模型"
+  },
   "settings.models.fetchedAdded": {
     "en": "Fetched {total} models ({added} added)",
     "zh-CN": "已拉取 {total} 个模型（新增 {added} 个）"
+  },
+  "settings.models.filterPlaceholder": {
+    "en": "Filter fetched models…",
+    "zh-CN": "筛选已拉取的模型…"
+  },
+  "settings.models.freeBadge": {
+    "en": "Free",
+    "zh-CN": "免费"
   },
   "settings.models.groupId": {
     "en": "Group ID",

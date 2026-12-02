@@ -14,6 +14,8 @@ pub mod sections_agent;
 pub mod view;
 
 #[cfg(all(test, feature = "test-support"))]
+mod groups_picker_tests;
+#[cfg(all(test, feature = "test-support"))]
 mod groups_tests;
 
 pub use groups_section::GroupsSectionView;

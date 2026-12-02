@@ -431,6 +431,7 @@ impl GroupsSectionView {
         };
         if !self.persist_host_disk {
             *host.agent.cfg().write() = self.cfg.clone();
+            crate::ui::nav::NavController::notify_workspace_changed(cx);
             if show_toast {
                 push_saved_toast(cx);
             }
@@ -455,8 +456,13 @@ impl GroupsSectionView {
                 match res {
                     Ok(Err(e)) => this.error = Some(e.msg),
                     Err(e) => this.error = Some(e.to_string()),
-                    Ok(Ok(())) if show_toast => push_saved_toast(cx),
-                    Ok(Ok(())) => {}
+                    Ok(Ok(())) if show_toast => {
+                        push_saved_toast(cx);
+                        crate::ui::nav::NavController::notify_workspace_changed(cx);
+                    }
+                    Ok(Ok(())) => {
+                        crate::ui::nav::NavController::notify_workspace_changed(cx);
+                    }
                 }
                 cx.notify();
             });

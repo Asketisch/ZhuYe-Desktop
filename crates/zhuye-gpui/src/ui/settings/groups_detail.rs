@@ -19,7 +19,7 @@ use crate::ui::settings::groups_models_list::{
     render_models_list_card, render_promo_slots, status_pill,
 };
 use crate::ui::settings::groups_section::GroupsSectionView;
-use crate::ui::settings::model_dialog::open_model_editor_dialog;
+use crate::ui::settings::model_dialog::open_model_editor_dialog_with_provider;
 use crate::ui::settings::provider_icons::render_provider_avatar;
 
 /// 渲染右侧供应商详情编辑视图（顶部广告位与表单固定不滚，仅下方模型列表独立滚动）。
@@ -44,6 +44,7 @@ pub(crate) fn render_provider_detail(
         .map(|m| m.models.clone())
         .unwrap_or_default();
     let cred_count = group.credentials.len();
+    let provider_ctx = this.current_provider_ctx(cx);
     let view_entity = cx.entity().downgrade();
     let gid_add = gid.clone();
     let gid_menu = gid.clone();
@@ -189,13 +190,15 @@ pub(crate) fn render_provider_detail(
                             Button::new("grp-add-model-btn")
                                 .outline()
                                 .small()
+                                .debug_selector(|| "grp-add-model-btn".into())
                                 .icon(IconName::Plus)
                                 .label(tr("settings.models.addModel", cx))
                                 .on_click(move |_, window, cx| {
-                                    open_model_editor_dialog(
+                                    open_model_editor_dialog_with_provider(
                                         view_entity.clone(),
                                         gid_add.clone(),
                                         None,
+                                        Some(provider_ctx.clone()),
                                         window,
                                         cx,
                                     );
