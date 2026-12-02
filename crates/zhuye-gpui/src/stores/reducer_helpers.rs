@@ -1,6 +1,5 @@
 //! Reducer 领域分组纯函数（保持主 `reducer.rs` 精炼可读）。
 
-use zhuye_protocol::ToolOutput;
 use zhuye_protocol::event_msg::{
     CollabFinishedEvent, CollabMessageEvent, CollabStartedEvent, ContextCompactedEvent,
     ContextCompactedStrategy, InteractionResolvedEvent, LspServerFailedEvent,
@@ -9,12 +8,16 @@ use zhuye_protocol::event_msg::{
     PromptSwitchedEvent, SubagentProgressEvent, SubagentProgressKind, TokenCountEvent,
 };
 
+pub use crate::stores::reducer_todos::{
+    apply_todos_from_tool_begin, apply_todos_from_tool_end, parse_todos_from_metadata,
+    sync_plan_steps_from_markdown,
+};
 use crate::stores::turns::{append_item, ensure_turn_idx};
 use crate::stores::types::{
     AgentState, CollabMessageEntry, CollabSession, CollabSessionStatus, CompactionRecord,
     LspServerEntry, McpServerEntry, PendingPlan, PendingPlanKind, PlanDocState, PlanDocStatus,
-    PlanDraftState, PlanStepState, PromptState, ServerRuntimeStatus, TodoItemState, TodoItemStatus,
-    TokenSnapshot, TokenState, TurnItem, now_ms,
+    PlanDraftState, PlanStepState, PromptState, ServerRuntimeStatus, TokenSnapshot, TokenState,
+    TurnItem, now_ms,
 };
 
 /// 更新 token 统计，并区分回合累计（`turn_total = true`）与单次模型调用。
@@ -324,6 +327,7 @@ pub fn apply_plan_ready(state: &mut AgentState, ev: &PlanReadyEvent) {
         status: PlanDocStatus::Ready,
     });
     state.plan_draft = None;
+    sync_plan_steps_from_markdown(&mut state.plan_steps, &ev.markdown);
 }
 
 pub fn apply_plan_approved(state: &mut AgentState, ev: &PlanApprovedEvent) {
@@ -358,6 +362,7 @@ pub fn apply_plan_draft_updated(state: &mut AgentState, turn_id: &str, ev: &Plan
         path: path.clone(),
         updated_at: now_ms(),
     });
+    sync_plan_steps_from_markdown(&mut state.plan_steps, &ev.markdown);
     if !turn_id.is_empty() {
         let idx = ensure_turn_idx(&mut state.turns, turn_id);
         for item in state.turns[idx].items.iter_mut().rev() {
@@ -418,53 +423,4 @@ pub fn should_toast_prompt_switched(prev: Option<&PromptState>, ev: &PromptSwitc
         return true;
     }
     false
-}
-
-/// 从 `TodoWrite` 工具输出 `metadata.todos` 解析完整待办数组。
-pub fn parse_todos_from_metadata(meta: &serde_json::Value) -> Option<Vec<TodoItemState>> {
-    let arr = meta.get("todos")?.as_array()?;
-    let mut todos = Vec::with_capacity(arr.len());
-    for entry in arr {
-        let Some(content) = entry
-            .get("content")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
-            continue;
-        };
-        let status = match entry.get("status").and_then(|v| v.as_str()).unwrap_or("") {
-            "completed" => TodoItemStatus::Completed,
-            "in_progress" => TodoItemStatus::InProgress,
-            _ => TodoItemStatus::Pending,
-        };
-        let active_form = entry
-            .get("activeForm")
-            .or_else(|| entry.get("active_form"))
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToString::to_string);
-        todos.push(TodoItemState {
-            content: content.to_string(),
-            status,
-            active_form,
-        });
-    }
-    Some(todos)
-}
-
-/// 在 `TodoWrite` 成功收尾时覆盖同步 `state.todos`。
-pub fn apply_todos_from_tool_end(
-    state: &mut AgentState,
-    tool_name: Option<&str>,
-    is_error: bool,
-    output: &ToolOutput,
-) {
-    if is_error || tool_name != Some("TodoWrite") {
-        return;
-    }
-    if let Some(todos) = parse_todos_from_metadata(&output.metadata) {
-        state.todos = todos;
-    }
 }

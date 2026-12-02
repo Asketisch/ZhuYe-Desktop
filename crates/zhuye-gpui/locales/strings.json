@@ -1827,6 +1827,14 @@
     "en": "Context {pct}% — nearly full, consider /compact",
     "zh-CN": "上下文已用 {pct}%，接近上限，可执行 /compact"
   },
+  "composer.contextRemaining": {
+    "en": "{remaining} left ({pct}%)",
+    "zh-CN": "剩余 {remaining} ({pct}%)"
+  },
+  "composer.contextRemainingTip": {
+    "en": "Context remaining: {remaining} ({pct}%) · Used {used} / {window}",
+    "zh-CN": "上下文剩余: {remaining} ({pct}%) · 已用 {used} / {window}"
+  },
   "composer.contextTooltip": {
     "en": "Context {pct}% · in {input} · out {output} · cached {cached}",
     "zh-CN": "上下文 {pct}% · 输入 {input} · 输出 {output} · 缓存 {cached}"
@@ -2258,6 +2266,30 @@
   "composer.sendLock.on": {
     "en": "Send locked — Enter for newline, ⌘/Ctrl+Enter to send",
     "zh-CN": "已锁定发送：Enter 换行，⌘/Ctrl+Enter 发送"
+  },
+  "composer.sendMenu.tip": {
+    "en": "Sending & lock options",
+    "zh-CN": "发送与锁定设置"
+  },
+  "composer.sendMode.enterSub": {
+    "en": "Shift + Enter for new line",
+    "zh-CN": "Shift + Enter 换行"
+  },
+  "composer.sendMode.enterTitle": {
+    "en": "Send with Enter",
+    "zh-CN": "Enter 发送消息"
+  },
+  "composer.sendMode.lockSub": {
+    "en": "Enter inserts new line to prevent accidental sends",
+    "zh-CN": "Enter 仅换行，避免误触发送"
+  },
+  "composer.sendMode.lockTitleMac": {
+    "en": "Lock · Send with ⌘ + Enter",
+    "zh-CN": "锁定发送 · ⌘ + Enter 发送"
+  },
+  "composer.sendMode.lockTitleOther": {
+    "en": "Lock · Send with Ctrl + Enter",
+    "zh-CN": "锁定发送 · Ctrl + Enter 发送"
   },
   "composer.slash.compacting": {
     "en": "Compacting context...",
@@ -3231,9 +3263,37 @@
     "en": "Collapse",
     "zh-CN": "折叠"
   },
+  "harness.corner.collapseAll": {
+    "en": "Collapse all",
+    "zh-CN": "全部折叠"
+  },
+  "harness.corner.deliverables.empty": {
+    "en": "No deliverables yet",
+    "zh-CN": "暂无交付物"
+  },
+  "harness.corner.deliverables.openDiff": {
+    "en": "Review diff",
+    "zh-CN": "查看改动"
+  },
+  "harness.corner.deliverables.title": {
+    "en": "Deliverables",
+    "zh-CN": "交付物"
+  },
+  "harness.corner.env.openGit": {
+    "en": "Git panel",
+    "zh-CN": "Git 面板"
+  },
+  "harness.corner.env.title": {
+    "en": "Environment",
+    "zh-CN": "环境信息"
+  },
   "harness.corner.expand": {
     "en": "Expand",
     "zh-CN": "展开"
+  },
+  "harness.corner.expandAll": {
+    "en": "Expand all",
+    "zh-CN": "全部展开"
   },
   "harness.corner.goal.budgetShort": {
     "en": "{budget} budget",
@@ -3290,6 +3350,22 @@
   "harness.corner.goal.turns": {
     "en": "{turns} turns",
     "zh-CN": "第 {turns} 轮"
+  },
+  "harness.corner.hidePanel": {
+    "en": "Hide panel",
+    "zh-CN": "收起隐藏"
+  },
+  "harness.corner.panelTitle": {
+    "en": "Workspace panel",
+    "zh-CN": "工作区面板"
+  },
+  "harness.corner.progress.title": {
+    "en": "Progress",
+    "zh-CN": "进度"
+  },
+  "harness.corner.showPanel": {
+    "en": "Show workspace panel",
+    "zh-CN": "展开工作区面板"
   },
   "harness.corner.subagents.interrupt": {
     "en": "Stop",
@@ -6675,6 +6751,10 @@
     "en": "yes",
     "zh-CN": "是"
   },
+  "sandbox.allowNet": {
+    "en": "Allow [sandbox].allow_network",
+    "zh-CN": "允许 [sandbox].allow_network"
+  },
   "sandbox.backend": {
     "en": "backend: {name}",
     "zh-CN": "后端：{name}"
@@ -6695,6 +6775,22 @@
     "en": "Overridden by ZHUYE_SANDBOX_OS_LEVEL={val}",
     "zh-CN": "ZHUYE_SANDBOX_OS_LEVEL={val} 覆盖中"
   },
+  "sandbox.netAllowed": {
+    "en": "Outbound Network: Allowed",
+    "zh-CN": "出站网络：已放行"
+  },
+  "sandbox.netBlockedHint": {
+    "en": "OS sandbox blocked outbound network (local_only). Enable outbound network in Sandbox / Settings or switch to Full access.",
+    "zh-CN": "当前 OS 沙箱禁止出站网络（仅限本机）：请在「沙箱 / 设置 -> 行为与安全」开启出站网络，或切换到「完全访问」"
+  },
+  "sandbox.netLocalOnly": {
+    "en": "Outbound Network: Local Only",
+    "zh-CN": "出站网络：仅限本机"
+  },
+  "sandbox.netSavedToast": {
+    "en": "Sandbox network policy saved",
+    "zh-CN": "已保存沙箱出站网络策略"
+  },
   "sandbox.passthrough": {
     "en": "Passthrough",
     "zh-CN": "透传未拦截"
@@ -6702,6 +6798,10 @@
   "sandbox.protectedDirs": {
     "en": "Default protected read-only metadata dirs: {dirs}",
     "zh-CN": "默认受保护只读元数据目录：{dirs}"
+  },
+  "sandbox.restrictNet": {
+    "en": "Restrict [sandbox].allow_network",
+    "zh-CN": "限制 [sandbox].allow_network"
   },
   "sandbox.savedToast": {
     "en": "OS sandbox policy saved",
@@ -9039,6 +9139,10 @@
     "en": "Project actions",
     "zh-CN": "项目操作"
   },
+  "sidebar.group.collapseAllSessions": {
+    "en": "Collapse all workspace sessions",
+    "zh-CN": "折叠所有工作区会话"
+  },
   "sidebar.group.collapseAria": {
     "en": "Toggle project section",
     "zh-CN": "展开或折叠项目"
@@ -9054,6 +9158,10 @@
   "sidebar.group.editProject": {
     "en": "Edit project",
     "zh-CN": "编辑项目"
+  },
+  "sidebar.group.expandAllSessions": {
+    "en": "Expand all workspace sessions",
+    "zh-CN": "展开所有工作区会话"
   },
   "sidebar.group.manageProjects": {
     "en": "Manage projects…",
@@ -9103,6 +9211,14 @@
     "en": "Workspace & Tools",
     "zh-CN": "工作台导航"
   },
+  "sidebar.section.toggleSessions": {
+    "en": "Collapse or expand sessions",
+    "zh-CN": "折叠或展开会话"
+  },
+  "sidebar.section.toggleWorkspaces": {
+    "en": "Collapse or expand workspaces",
+    "zh-CN": "折叠或展开工作区"
+  },
   "sidebar.loading": {
     "en": "Loading…",
     "zh-CN": "加载中…"
@@ -9110,6 +9226,10 @@
   "sidebar.newChat": {
     "en": "New chat",
     "zh-CN": "新建对话"
+  },
+  "sidebar.newUnassignedChat": {
+    "en": "New session without workspace",
+    "zh-CN": "新建无工作区会话"
   },
   "sidebar.openProject": {
     "en": "Open project…",

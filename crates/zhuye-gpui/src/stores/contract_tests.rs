@@ -261,7 +261,7 @@ fn agent_store_and_headless_runtime_notify_listeners(cx: &mut gpui_kit::TestAppC
     use gpui_kit::AppContext as _;
     cx.update(|cx| {
         gpui_kit::init(cx);
-        let agent = zhuye_desktop_host::state::MinimalAgent::new_empty();
+        let agent = zhuye_desktop_host::state::MinimalAgent::new_empty_isolated();
         let runtime = crate::app::HostRuntime::boot_for_test(agent.clone(), cx).unwrap();
         let store = cx.new(|_| crate::stores::AgentStore::new());
         cx.set_global(crate::stores::AgentStoreHandle(store.clone()));
@@ -287,4 +287,92 @@ fn agent_store_and_headless_runtime_notify_listeners(cx: &mut gpui_kit::TestAppC
             TurnItem::AssistantText { text, streaming: true } if text == "GPUI ready"
         ));
     });
+}
+
+#[test]
+fn tool_call_end_local_only_network_error_emits_actionable_toast() {
+    let mut state = AgentState::default();
+    let ev = Event::new(
+        "t-net",
+        EventMsg::ToolCallEnd(zhuye_protocol::event_msg::ToolCallEndEvent {
+            call_id: "c-npm".into(),
+            output: zhuye_protocol::ToolOutput {
+                content: vec![zhuye_protocol::ContentBlock::text(
+                    "npm error code EPERM\nnpm error FetchError: request failed",
+                )],
+                is_error: true,
+                metadata: serde_json::json!({
+                    "exit_code": 1,
+                    "network_restriction": "local_only"
+                }),
+                elapsed_ms: 42,
+            },
+            is_error: true,
+            elapsed_ms: 42,
+            child_id: None,
+            args: None,
+        }),
+    );
+    let effects = reduce_event(&mut state, &ev);
+    assert!(
+        effects.toasts.iter().any(|t| {
+            t.kind == crate::stores::types::ToastKind::Warn
+                && t.i18n_key == Some("sandbox.netBlockedHint")
+        }),
+        "local_only EPERM 错误必须提示用户检查沙箱出站网络设置或切换完全访问: {:?}",
+        effects.toasts
+    );
+}
+
+#[test]
+fn ask_user_question_timeout_tool_end_clears_pending_questions() {
+    let mut state = AgentState::default();
+    let start = Event::new(
+        "t-q-timeout",
+        EventMsg::ToolCallBegin(zhuye_protocol::event_msg::ToolCallBeginEvent {
+            call_id: "call_q1".into(),
+            tool_name: "ask_user_question".into(),
+            args: serde_json::json!({}),
+            child_id: None,
+        }),
+    );
+    reduce_event(&mut state, &start);
+    let ask = Event::new(
+        "t-q-timeout",
+        EventMsg::AskUserQuestion(zhuye_protocol::event_msg::AskUserQuestionEvent {
+            request_id: "req_q1".into(),
+            questions: vec![zhuye_protocol::Question {
+                header: "风格".into(),
+                question: "选择主题".into(),
+                options: vec![],
+                multi_select: false,
+            }],
+        }),
+    );
+    reduce_event(&mut state, &ask);
+    assert!(!state.pending_questions.is_empty());
+
+    let timeout_end = Event::new(
+        "t-q-timeout",
+        EventMsg::ToolCallEnd(zhuye_protocol::event_msg::ToolCallEndEvent {
+            call_id: "call_q1".into(),
+            output: zhuye_protocol::ToolOutput {
+                content: vec![zhuye_protocol::ContentBlock::text(
+                    "tool 'ask_user_question' timed out after 120001ms",
+                )],
+                is_error: true,
+                metadata: serde_json::json!({ "timeout_ms": 120000 }),
+                elapsed_ms: 120001,
+            },
+            is_error: true,
+            elapsed_ms: 120001,
+            child_id: None,
+            args: None,
+        }),
+    );
+    reduce_event(&mut state, &timeout_end);
+    assert!(
+        state.pending_questions.is_empty(),
+        "ask_user_question 超时结束后必须自动隐藏问题选项卡"
+    );
 }

@@ -1,11 +1,11 @@
 //! 人机交互请求、错误、路由与提示词事件分组归约器（自 `reducer.rs` 拆出守 ≤500 行预算）。
 
-use zhuye_protocol::EVENT_ID_NONE;
 use zhuye_protocol::event_msg::{
     ApprovalKind, ApprovalRequestEvent, AskUserInputEvent, AskUserQuestionEvent, ErrorEvent,
     McpElicitationEvent, PromptListEvent, PromptSwitchedEvent, RoutingEvent, RoutingEventKind,
     StreamErrorEvent,
 };
+use zhuye_protocol::{ContentBlock, EVENT_ID_NONE, ToolOutput};
 
 use crate::stores::reducer::{PendingToast, ReduceEffects};
 use crate::stores::reducer_helpers::should_toast_prompt_switched;
@@ -195,5 +195,61 @@ pub fn apply_prompt_switched(
             "toast.promptRefreshed",
             vec![],
         ));
+    }
+}
+
+/// 当命令因 OS 沙箱 `local_only` / `blocked_sockets` 禁出站网络失败时生成可操作提示。
+pub fn sandbox_network_block_toast(is_error: bool, output: &ToolOutput) -> Option<PendingToast> {
+    if !is_error {
+        return None;
+    }
+    let restricted = matches!(
+        output
+            .metadata
+            .get("network_restriction")
+            .and_then(|v| v.as_str()),
+        Some("local_only" | "blocked_sockets")
+    );
+    if !restricted {
+        return None;
+    }
+    let exit_7 = output.metadata.get("exit_code").and_then(|v| v.as_i64()) == Some(7);
+    let net_err = exit_7
+        || output.content.iter().any(|b| match b {
+            ContentBlock::Text { text } => {
+                let t = text.trim();
+                t == "000"
+                    || text.contains("EPERM")
+                    || text.contains("Operation not permitted")
+                    || text.contains("Failed to connect")
+                    || text.contains("Could not resolve")
+            }
+            _ => false,
+        });
+    net_err.then(|| PendingToast::key(ToastKind::Warn, "sandbox.netBlockedHint", vec![]))
+}
+
+/// 当 `ask_user_question` / `ask_user` 工具调用结束或超时（未下发 `InteractionResolved`）时清理遗留阻塞弹窗。
+///
+/// 无关工具的 `ToolCallEnd` 不得影响挂起中的问题交互态。
+pub fn clear_finished_question_gate(
+    state: &mut AgentState,
+    matched_tool: Option<&str>,
+    is_error: bool,
+    output: &ToolOutput,
+) {
+    let matches = |expected: &str, needle: &str| {
+        matched_tool.is_some_and(|n| n.eq_ignore_ascii_case(expected))
+            || (is_error
+                && output.content.iter().any(|b| match b {
+                    ContentBlock::Text { text } => text.contains(needle),
+                    _ => false,
+                }))
+    };
+    if matches("ask_user_question", "tool 'ask_user_question' timed out") {
+        state.pending_questions.clear();
+    }
+    if matches("ask_user", "tool 'ask_user' timed out") {
+        state.pending_ask_user.clear();
     }
 }

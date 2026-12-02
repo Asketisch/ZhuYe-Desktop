@@ -1,0 +1,135 @@
+//! Rollout 重放（消息/附件/Todo/Token 用量与缓存快照重构）单元测试。
+
+use zhuye_protocol::{MessageRole, RolloutRecord, TurnId};
+
+use super::replay::{
+    strip_injected_system_blocks, todos_from_rollout, tokens_from_rollout, turns_from_rollout,
+};
+use super::types::{TurnItem, UserAttachmentMeta};
+
+#[test]
+fn strip_injected_blocks_preserves_user_prose() {
+    let raw = "<system-reminder>env info\nmultiline</system-reminder>\nHello ZhuYe";
+    assert_eq!(strip_injected_system_blocks(raw), "Hello ZhuYe");
+}
+
+#[test]
+fn replay_restores_attachments_and_messages() {
+    let tid = TurnId::new();
+    let records = vec![
+        RolloutRecord::Message {
+            turn_id: tid,
+            role: MessageRole::User,
+            content: serde_json::json!([
+                { "type": "text", "text": "@src/lib.rs:L1-L20" },
+                { "type": "text", "text": "[图片 #1：剪贴板粘贴]" },
+                { "type": "image", "data": [1u8, 2, 3], "mime_type": "image/png" },
+                { "type": "text", "text": "Look at this" }
+            ]),
+        },
+        RolloutRecord::Message {
+            turn_id: tid,
+            role: MessageRole::Assistant,
+            content: serde_json::json!("Done!"),
+        },
+    ];
+    let (turns, _) = turns_from_rollout(&records);
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].items.len(), 3);
+    match &turns[0].items[0] {
+        TurnItem::UserAttachments { attachments } => {
+            assert_eq!(attachments.len(), 2);
+            assert!(matches!(
+                &attachments[1],
+                UserAttachmentMeta::Image { source: Some(s), .. } if s.contains("图片 #1")
+            ));
+        }
+        other => panic!("expected attachments, got {other:?}"),
+    }
+}
+
+#[test]
+fn todos_from_rollout_restores_latest_todowrite_list() {
+    let tid = TurnId::new();
+    let records = vec![RolloutRecord::Message {
+        turn_id: tid,
+        role: MessageRole::Assistant,
+        content: serde_json::json!([
+            { "type": "tool_use", "id": "call-t1", "name": "TodoWrite", "args": {} },
+            {
+                "type": "tool_result",
+                "call_id": "call-t1",
+                "output": {
+                    "content": [],
+                    "is_error": false,
+                    "metadata": {
+                        "todos": [
+                            { "content": "step A", "status": "completed" },
+                            { "content": "step B", "status": "in_progress", "activeForm": "working B" }
+                        ]
+                    },
+                    "elapsed_ms": 2
+                }
+            }
+        ]),
+    }];
+    let todos = todos_from_rollout(&records);
+    assert_eq!(todos.len(), 2);
+    assert_eq!(todos[0].content, "step A");
+    assert_eq!(todos[1].active_form.as_deref(), Some("working B"));
+}
+
+#[test]
+fn tokens_from_rollout_reconstructs_session_usage_and_cache() {
+    let tid = TurnId::new();
+    let records = vec![
+        RolloutRecord::SessionMeta {
+            session_id: zhuye_protocol::ThreadId::new(),
+            model: "relay/minimax-code/MiniMax-M3.1-Flash".into(),
+            started_at: chrono::Utc::now(),
+            workspace: None,
+            parent_session_id: None,
+        },
+        RolloutRecord::TokenCount {
+            turn_id: tid,
+            usage: zhuye_protocol::event_msg::TokenUsage {
+                input_tokens: 1000,
+                output_tokens: 200,
+                cached_tokens: 0,
+                cache_write_tokens: 0,
+                total_tokens: 1200,
+            },
+            cost_usd: Some(0.01),
+            model: None,
+            provider: Some("relay".into()),
+            at: chrono::Utc::now(),
+        },
+        RolloutRecord::TokenCount {
+            turn_id: tid,
+            usage: zhuye_protocol::event_msg::TokenUsage {
+                input_tokens: 2000,
+                output_tokens: 100,
+                cached_tokens: 500,
+                cache_write_tokens: 0,
+                total_tokens: 2100,
+            },
+            cost_usd: Some(0.02),
+            model: Some("relay/minimax-code/MiniMax-M3.1-Flash".into()),
+            provider: Some("relay".into()),
+            at: chrono::Utc::now(),
+        },
+    ];
+    let state = tokens_from_rollout(&records).expect("should restore token state");
+    assert_eq!(state.session_total, 3300);
+    assert_eq!(state.turn.input, 2000);
+    assert_eq!(state.turn.cached, 500);
+    assert_eq!(state.last_call_input, 2000);
+    assert_eq!(
+        state.last_model.as_deref(),
+        Some("relay/minimax-code/MiniMax-M3.1-Flash")
+    );
+    let bucket = &state.by_model["relay/minimax-code/MiniMax-M3.1-Flash"];
+    assert_eq!(bucket.input, 3000);
+    assert_eq!(bucket.cached, 500);
+    assert_eq!(bucket.calls, 2);
+}
