@@ -15,8 +15,8 @@ use crate::stores::types::{Turn, TurnRunStatus};
 use crate::theme::tokens::{RADIUS_LG, RADIUS_MD, RADIUS_XS, ZhuyeTheme};
 use crate::ui::conversation::activity::{GroupedTurnBlock, derive_turn_changes, group_turn_items};
 use crate::ui::conversation::message_rows::{
-    ThinkingRenderOpts, TurnChangesCardCtx, render_activity_group, render_thinking_block,
-    render_turn_actions, render_turn_changes_card, render_user_attachments,
+    ActivityGroupRenderOpts, ThinkingRenderOpts, TurnChangesCardCtx, render_activity_group,
+    render_thinking_block, render_turn_actions, render_turn_changes_card, render_user_attachments,
 };
 use crate::ui::conversation::queue_strip::render_queued_strip;
 use crate::ui::conversation::scroll_follow::MessageScrollFollower;
@@ -243,19 +243,19 @@ impl MessageListView {
                         },
                     ));
                 }
-                GroupedTurnBlock::ActivityGroup { key, steps } => {
-                    let expanded = self.expanded_keys.contains(&key);
-                    let key_toggle = key.clone();
+                GroupedTurnBlock::ActivityGroup { key, entries } => {
                     let weak = cx.entity().downgrade();
                     rendered_blocks.push(render_activity_group(
                         key,
-                        &steps,
-                        expanded,
-                        t,
+                        &entries,
+                        ActivityGroupRenderOpts {
+                            expanded_keys: &self.expanded_keys,
+                            turn_streaming: is_streaming,
+                            theme: t,
+                        },
                         cx,
-                        move |_, cx| {
-                            let _ =
-                                weak.update(cx, |this, cx| this.toggle_key(key_toggle.clone(), cx));
+                        move |k, _, cx| {
+                            let _ = weak.update(cx, |this, cx| this.toggle_key(k, cx));
                         },
                     ));
                 }

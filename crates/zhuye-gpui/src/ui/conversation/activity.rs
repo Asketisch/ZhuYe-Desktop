@@ -18,6 +18,22 @@ pub struct ActivityStep {
     pub is_error: bool,
 }
 
+/// 活动聚合组内单段推理思考的摘要与起止计时。
+#[derive(Debug, Clone)]
+pub struct ActivityThinking {
+    pub index: usize,
+    pub text: String,
+    pub started_at: Option<u64>,
+    pub ended_at: Option<u64>,
+}
+
+/// 活动聚合组内的有序步骤成员（思考或工具调用）。
+#[derive(Debug, Clone)]
+pub enum ActivityEntry {
+    Thinking(ActivityThinking),
+    Tool(ActivityStep),
+}
+
 /// 分组归并后的消息流渲染单元。
 #[derive(Debug, Clone)]
 pub enum GroupedTurnBlock {
@@ -35,7 +51,7 @@ pub enum GroupedTurnBlock {
     },
     ActivityGroup {
         key: String,
-        steps: Vec<ActivityStep>,
+        entries: Vec<ActivityEntry>,
     },
     AssistantMarkdown {
         index: usize,
@@ -67,7 +83,8 @@ pub enum GroupedTurnBlock {
 
 type ToolOutputMeta = (String, Option<String>, Option<String>, bool, Option<u64>);
 
-/// 将单轮零散的 `Thinking`/`ToolCall`/`ToolOutput` 归并成紧凑活动分组。
+/// 将单轮零散的 `Thinking`/`ToolCall`/`ToolOutput` 归并成紧凑活动分组：
+/// 相邻或交替出现的思考与工具调用合并到同一外部可折叠区域，不互相打断。
 pub fn group_turn_items(turn: &Turn) -> Vec<GroupedTurnBlock> {
     let mut outputs_by_call: HashMap<&str, ToolOutputMeta> = HashMap::new();
     for item in &turn.items {
@@ -95,29 +112,42 @@ pub fn group_turn_items(turn: &Turn) -> Vec<GroupedTurnBlock> {
     }
 
     let mut out = Vec::new();
-    let mut pending_steps: Vec<ActivityStep> = Vec::new();
+    let mut pending_entries: Vec<ActivityEntry> = Vec::new();
     let mut group_seq = 0usize;
 
-    let flush_steps =
-        |steps: &mut Vec<ActivityStep>, out: &mut Vec<GroupedTurnBlock>, seq: &mut usize| {
-            if !steps.is_empty() {
-                let taken = std::mem::take(steps);
-                out.push(GroupedTurnBlock::ActivityGroup {
-                    key: format!("{}:act:{}", turn.id, *seq),
-                    steps: taken,
-                });
-                *seq += 1;
+    let flush_entries =
+        |entries: &mut Vec<ActivityEntry>, out: &mut Vec<GroupedTurnBlock>, seq: &mut usize| {
+            if entries.is_empty() {
+                return;
             }
+            let mut taken = std::mem::take(entries);
+            if taken.len() == 1
+                && let Some(ActivityEntry::Thinking(th)) = taken.first().cloned()
+            {
+                taken.clear();
+                out.push(GroupedTurnBlock::Thinking {
+                    index: th.index,
+                    text: th.text,
+                    started_at: th.started_at,
+                    ended_at: th.ended_at,
+                });
+                return;
+            }
+            out.push(GroupedTurnBlock::ActivityGroup {
+                key: format!("{}:act:{}", turn.id, *seq),
+                entries: taken,
+            });
+            *seq += 1;
         };
 
     for (idx, item) in turn.items.iter().enumerate() {
         match item {
             TurnItem::UserText { text } => {
-                flush_steps(&mut pending_steps, &mut out, &mut group_seq);
+                flush_entries(&mut pending_entries, &mut out, &mut group_seq);
                 out.push(GroupedTurnBlock::UserText { text: text.clone() });
             }
             TurnItem::UserAttachments { attachments } => {
-                flush_steps(&mut pending_steps, &mut out, &mut group_seq);
+                flush_entries(&mut pending_entries, &mut out, &mut group_seq);
                 out.push(GroupedTurnBlock::UserAttachments {
                     attachments: attachments.clone(),
                 });
@@ -128,27 +158,37 @@ pub fn group_turn_items(turn: &Turn) -> Vec<GroupedTurnBlock> {
                 ended_at,
                 ..
             } => {
-                flush_steps(&mut pending_steps, &mut out, &mut group_seq);
-                out.push(GroupedTurnBlock::Thinking {
+                // 思考不打断前后工具段，统一并入当前活动聚合组。
+                pending_entries.push(ActivityEntry::Thinking(ActivityThinking {
                     index: idx,
                     text: text.clone(),
                     started_at: *started_at,
                     ended_at: *ended_at,
-                });
+                }));
             }
             TurnItem::ToolCall {
                 tool_name,
                 args_summary,
                 call_id,
                 status,
+                args_stream,
                 output_stream,
                 ..
             } => {
                 let matched = outputs_by_call.get(call_id.as_str());
-                pending_steps.push(ActivityStep {
+                let summary_text = if !args_summary.trim().is_empty() {
+                    args_summary.clone()
+                } else {
+                    args_stream
+                        .as_deref()
+                        .map(str::trim)
+                        .unwrap_or("")
+                        .to_string()
+                };
+                pending_entries.push(ActivityEntry::Tool(ActivityStep {
                     call_id: call_id.clone(),
                     tool_name: tool_name.clone(),
-                    args_summary: args_summary.clone(),
+                    args_summary: summary_text,
                     status: *status,
                     output_text: matched
                         .map(|m| m.0.clone())
@@ -157,13 +197,17 @@ pub fn group_turn_items(turn: &Turn) -> Vec<GroupedTurnBlock> {
                     path: matched.and_then(|m| m.2.clone()),
                     is_error: matched.is_some_and(|m| m.3) || *status == ToolCallStatus::Error,
                     elapsed_ms: matched.and_then(|m| m.4),
-                });
+                }));
             }
             TurnItem::ToolOutput { .. } | TurnItem::SubagentTool { .. } => {
                 // 已配对进 ToolCall；跳过重复展开。
             }
             TurnItem::AssistantText { text, streaming } => {
-                flush_steps(&mut pending_steps, &mut out, &mut group_seq);
+                // 空白占位文本不产生可见气泡，避免无意义切碎活动分组。
+                if text.trim().is_empty() {
+                    continue;
+                }
+                flush_entries(&mut pending_entries, &mut out, &mut group_seq);
                 out.push(GroupedTurnBlock::AssistantMarkdown {
                     index: idx,
                     text: text.clone(),
@@ -175,7 +219,7 @@ pub fn group_turn_items(turn: &Turn) -> Vec<GroupedTurnBlock> {
                 role,
                 text,
             } => {
-                flush_steps(&mut pending_steps, &mut out, &mut group_seq);
+                flush_entries(&mut pending_entries, &mut out, &mut group_seq);
                 out.push(GroupedTurnBlock::SubagentNote {
                     child_id: child_id.clone(),
                     role: role.clone(),
@@ -183,11 +227,11 @@ pub fn group_turn_items(turn: &Turn) -> Vec<GroupedTurnBlock> {
                 });
             }
             TurnItem::SystemNote { text } => {
-                flush_steps(&mut pending_steps, &mut out, &mut group_seq);
+                flush_entries(&mut pending_entries, &mut out, &mut group_seq);
                 out.push(GroupedTurnBlock::SystemNote { text: text.clone() });
             }
             TurnItem::Error { code, message } => {
-                flush_steps(&mut pending_steps, &mut out, &mut group_seq);
+                flush_entries(&mut pending_entries, &mut out, &mut group_seq);
                 out.push(GroupedTurnBlock::Error {
                     code: code.clone(),
                     message: message.clone(),
@@ -199,7 +243,7 @@ pub fn group_turn_items(turn: &Turn) -> Vec<GroupedTurnBlock> {
                 after_tokens,
                 ..
             } => {
-                flush_steps(&mut pending_steps, &mut out, &mut group_seq);
+                flush_entries(&mut pending_entries, &mut out, &mut group_seq);
                 out.push(GroupedTurnBlock::Compaction {
                     removed_messages: *removed_messages,
                     before_tokens: *before_tokens,
@@ -209,7 +253,7 @@ pub fn group_turn_items(turn: &Turn) -> Vec<GroupedTurnBlock> {
             TurnItem::PlanDraft {
                 draft_id, markdown, ..
             } => {
-                flush_steps(&mut pending_steps, &mut out, &mut group_seq);
+                flush_entries(&mut pending_entries, &mut out, &mut group_seq);
                 out.push(GroupedTurnBlock::PlanDraft {
                     draft_id: draft_id.clone(),
                     markdown: markdown.clone(),
@@ -217,7 +261,7 @@ pub fn group_turn_items(turn: &Turn) -> Vec<GroupedTurnBlock> {
             }
         }
     }
-    flush_steps(&mut pending_steps, &mut out, &mut group_seq);
+    flush_entries(&mut pending_entries, &mut out, &mut group_seq);
     out
 }
 
