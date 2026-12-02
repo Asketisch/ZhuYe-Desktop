@@ -15,7 +15,7 @@ use crate::stores::{
 use crate::theme::{ThemePreference, ThemeState, UiPrefs};
 use crate::ui::HarnessAppShell;
 use crate::ui::conversation::activity::{
-    GroupedTurnBlock, count_diff_lines, derive_turn_changes, edit_rewind_target_for,
+    ActivityEntry, GroupedTurnBlock, count_diff_lines, derive_turn_changes, edit_rewind_target_for,
     group_turn_items,
 };
 use crate::ui::harness::sidebar_row::SUB_SESSION_FOLD_LIMIT;
@@ -24,6 +24,7 @@ use crate::ui::nav::{NavController, NavRoute, ShellActions};
 use crate::ui::primitives::{fuzzy_score, theme};
 
 pub(crate) fn boot_ui_harness(cx: &mut TestAppContext) -> Entity<HarnessAppShell> {
+    let _ = zhuye_desktop_host::state::agent::ensure_isolated_zhuye_home();
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_global(PreferencesStore::load_from(None));
@@ -104,16 +105,110 @@ fn activity_grouping_and_turn_changes_match_wave1_rules() {
     };
 
     let grouped = group_turn_items(&turn);
-    assert_eq!(grouped.len(), 4);
+    assert_eq!(grouped.len(), 3);
     assert!(matches!(grouped[0], GroupedTurnBlock::UserText { .. }));
-    assert!(matches!(grouped[1], GroupedTurnBlock::Thinking { .. }));
     assert!(matches!(
-        &grouped[2],
-        GroupedTurnBlock::ActivityGroup { steps, .. } if steps.len() == 2
+        &grouped[1],
+        GroupedTurnBlock::ActivityGroup { entries, .. }
+            if entries.len() == 3
+                && matches!(entries[0], ActivityEntry::Thinking(_))
+                && matches!(entries[1], ActivityEntry::Tool(_))
+                && matches!(entries[2], ActivityEntry::Tool(_))
     ));
     assert!(matches!(
-        grouped[3],
+        grouped[2],
         GroupedTurnBlock::AssistantMarkdown { .. }
+    ));
+
+    // 仅单一思考块（无相邻工具）保持独立折叠；多轮交替“工具 <-> 思考”合并为一个活动组。
+    let single_think_turn = Turn {
+        id: "turn-single-think".to_string(),
+        rollout_id: None,
+        status: TurnRunStatus::Done,
+        tokens: None,
+        duration_ms: None,
+        completed_at: None,
+        complete_status: None,
+        items: vec![
+            TurnItem::UserText {
+                text: "hi".to_string(),
+            },
+            TurnItem::Thinking {
+                text: "only think".to_string(),
+                variant: ThinkingDeltaKind::Summary,
+                started_at: Some(10),
+                ended_at: Some(20),
+            },
+            TurnItem::AssistantText {
+                text: "hello".to_string(),
+                streaming: false,
+            },
+        ],
+    };
+    let single_grouped = group_turn_items(&single_think_turn);
+    assert!(matches!(
+        single_grouped[1],
+        GroupedTurnBlock::Thinking { .. }
+    ));
+
+    let multi_turn = Turn {
+        id: "turn-chain".to_string(),
+        rollout_id: None,
+        status: TurnRunStatus::Done,
+        tokens: None,
+        duration_ms: None,
+        completed_at: None,
+        complete_status: None,
+        items: vec![
+            TurnItem::AssistantText {
+                text: "I'll start.".to_string(),
+                streaming: false,
+            },
+            TurnItem::ToolCall {
+                tool_name: "bash".to_string(),
+                args_summary: "pwd".to_string(),
+                call_id: "b1".to_string(),
+                status: crate::stores::types::ToolCallStatus::Done,
+                child_id: None,
+                args_stream: None,
+                output_stream: None,
+            },
+            TurnItem::Thinking {
+                text: "t1".to_string(),
+                variant: ThinkingDeltaKind::Summary,
+                started_at: Some(0),
+                ended_at: Some(100),
+            },
+            TurnItem::AssistantText {
+                text: "   ".to_string(),
+                streaming: false,
+            },
+            TurnItem::ToolCall {
+                tool_name: "read".to_string(),
+                args_summary: "Cargo.toml".to_string(),
+                call_id: "r1".to_string(),
+                status: crate::stores::types::ToolCallStatus::Done,
+                child_id: None,
+                args_stream: None,
+                output_stream: None,
+            },
+            TurnItem::Thinking {
+                text: "t2".to_string(),
+                variant: ThinkingDeltaKind::Summary,
+                started_at: Some(100),
+                ended_at: Some(300),
+            },
+            TurnItem::AssistantText {
+                text: "Done.".to_string(),
+                streaming: false,
+            },
+        ],
+    };
+    let chain = group_turn_items(&multi_turn);
+    assert_eq!(chain.len(), 3, "全部交替思考与工具段应折叠进同一个活动组");
+    assert!(matches!(
+        &chain[1],
+        GroupedTurnBlock::ActivityGroup { entries, .. } if entries.len() == 4
     ));
 
     let changes = derive_turn_changes(&turn);

@@ -7,14 +7,16 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 
-use crate::stores::types::{ToolCallStatus, UserAttachmentMeta};
-use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
-use crate::ui::conversation::activity::ActivityStep;
+use crate::stores::types::UserAttachmentMeta;
+use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::conversation::message_list::TurnActionHandlers;
-use crate::ui::primitives::{badge_pill, mini_action_chip, tr, tr_vars};
+use crate::ui::primitives::{badge_pill, mini_action_chip, status_dot, tr};
 use crate::widgets::markdown::{ImageLightbox, LightboxImage};
 
 // 保持 `conversation::message_rows` 原有重导出契约不变。
+pub(crate) use crate::ui::conversation::activity_rows::{
+    ActivityGroupRenderOpts, render_activity_group,
+};
 pub(crate) use crate::ui::conversation::turn_changes::{
     TurnChangesCardCtx, render_turn_changes_card,
 };
@@ -138,6 +140,8 @@ where
         tr("chat.thinking", cx)
     };
     let hover = t.fill;
+    let think_dbg = format!("think-{id_key}");
+    let body_dbg = format!("think-body-{id_key}");
 
     div()
         .rounded(px(RADIUS_SM))
@@ -148,7 +152,8 @@ where
         .flex_col()
         .child(
             div()
-                .id(gpui_kit::SharedString::from(format!("think-{id_key}")))
+                .id(gpui_kit::SharedString::from(think_dbg.clone()))
+                .debug_selector(move || think_dbg.clone())
                 .flex()
                 .items_center()
                 .gap(px(6.0))
@@ -166,6 +171,14 @@ where
                     .size(px(12.0))
                     .text_color(t.fg_4),
                 )
+                .when(streaming, |row| {
+                    row.child(status_dot(
+                        format!("think-dot-{id_key}"),
+                        6.0,
+                        t.accent,
+                        true,
+                    ))
+                })
                 .child(
                     div()
                         .text_size(px(t.fs_xs))
@@ -177,6 +190,8 @@ where
         .when(expanded, |this| {
             this.child(
                 div()
+                    .id(gpui_kit::SharedString::from(body_dbg.clone()))
+                    .debug_selector(move || body_dbg.clone())
                     .px(px(12.0))
                     .pb(px(8.0))
                     .text_size(px(t.fs_xs))
@@ -185,198 +200,6 @@ where
             )
         })
         .into_any_element()
-}
-
-/// 渲染折叠的连续工具调用分组（运行状态 + 参数摘要 + 输出展开）。
-pub(crate) fn render_activity_group<F>(
-    group_key: String,
-    steps: &[ActivityStep],
-    expanded: bool,
-    t: &ZhuyeTheme,
-    cx: &App,
-    on_toggle: F,
-) -> AnyElement
-where
-    F: Fn(&mut Window, &mut App) + 'static,
-{
-    let running = steps.iter().any(|s| s.status == ToolCallStatus::Running);
-    let errors = steps.iter().filter(|s| s.is_error).count();
-    let names_preview: String = steps
-        .iter()
-        .take(3)
-        .map(|s| s.tool_name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let base_summary = tr_vars(
-        "chat.activityGroup.toolsList",
-        &[("count", steps.len().to_string()), ("names", names_preview)],
-        cx,
-    );
-    let summary = if steps.len() > 3 {
-        format!("{base_summary} (+{})", steps.len() - 3)
-    } else {
-        base_summary
-    };
-    let hover = t.fill;
-
-    div()
-        .rounded(px(RADIUS_MD))
-        .bg(t.surface)
-        .border_1()
-        .border_color(if errors > 0 {
-            t.danger.opacity(0.45)
-        } else if running {
-            t.accent_line
-        } else {
-            t.line
-        })
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .id(gpui_kit::SharedString::from(format!("act-{group_key}")))
-                .flex()
-                .items_center()
-                .justify_between()
-                .px(px(10.0))
-                .py(px(6.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, window, cx| on_toggle(window, cx))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            Icon::new(if expanded {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .size(px(12.0))
-                            .text_color(t.fg_4),
-                        )
-                        .child(
-                            div()
-                                .w(px(6.0))
-                                .h(px(6.0))
-                                .rounded(px(99.0))
-                                .bg(if errors > 0 {
-                                    t.danger
-                                } else if running {
-                                    t.accent
-                                } else {
-                                    t.ok
-                                }),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(t.fs_xs))
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                .text_color(t.fg_2)
-                                .child(summary),
-                        ),
-                )
-                .when(errors > 0, |this| {
-                    this.child(badge_pill(
-                        format!("{errors} err"),
-                        t.danger_bg,
-                        t.danger,
-                        t,
-                    ))
-                }),
-        )
-        .when(expanded, |this| {
-            this.child(
-                div()
-                    .px(px(10.0))
-                    .pb(px(8.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .children(steps.iter().map(|step| render_activity_step(step, t))),
-            )
-        })
-        .into_any_element()
-}
-
-fn render_activity_step(step: &ActivityStep, t: &ZhuyeTheme) -> gpui_kit::Div {
-    let status_color = match step.status {
-        ToolCallStatus::Running => t.accent,
-        ToolCallStatus::Done if !step.is_error => t.ok,
-        _ => t.danger,
-    };
-    let preview_out = step.output_text.as_deref().map(|txt| {
-        if txt.chars().count() > 360 {
-            let head: String = txt.chars().take(360).collect();
-            format!("{head}…")
-        } else {
-            txt.to_string()
-        }
-    });
-    div()
-        .p(px(7.0))
-        .rounded(px(RADIUS_SM))
-        .bg(t.surface_2)
-        .border_1()
-        .border_color(t.line)
-        .flex()
-        .flex_col()
-        .gap(px(3.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.0))
-                        .child(
-                            div()
-                                .w(px(5.0))
-                                .h(px(5.0))
-                                .rounded(px(99.0))
-                                .bg(status_color),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(t.fs_xs))
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(t.fg)
-                                .child(step.tool_name.clone()),
-                        ),
-                )
-                .when_some(step.elapsed_ms, |el, ms| {
-                    el.child(
-                        div()
-                            .text_size(px(t.fs_xs - 1.0))
-                            .text_color(t.fg_4)
-                            .child(format!("{ms}ms")),
-                    )
-                }),
-        )
-        .when(!step.args_summary.is_empty(), |el| {
-            el.child(
-                div()
-                    .text_size(px(t.fs_xs))
-                    .text_color(t.fg_3)
-                    .child(step.args_summary.clone()),
-            )
-        })
-        .when_some(preview_out, |el, out| {
-            el.child(
-                div()
-                    .p(px(6.0))
-                    .rounded(px(RADIUS_XS))
-                    .bg(t.bg)
-                    .text_size(px(t.fs_xs))
-                    .text_color(if step.is_error { t.danger } else { t.fg_2 })
-                    .child(out),
-            )
-        })
 }
 
 /// 渲染每轮末尾的交互操作芯片行（Fork / Rewind / Regenerate / Continue）。
