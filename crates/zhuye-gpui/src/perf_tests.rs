@@ -15,6 +15,11 @@ use zhuye_protocol::{Event, TurnId};
 use crate::i18n::catalog::catalog;
 use crate::stores::reducer::reduce_event;
 use crate::stores::types::AgentState;
+use crate::ui::harness::inspector_ctx_data::{
+    CtxCountState, CtxItem, CtxPart, CtxPartKind, CtxWindowData,
+};
+use crate::ui::harness::inspector_ctx_die_data::{CtxDieGranularity, build_die_scene};
+use crate::ui::harness::inspector_ctx_die_math::{Camera3D, PrismSpec, point_in_quad};
 use crate::ui::nav::{NavController, NavRoute};
 use crate::ui::tests::boot_ui_harness;
 use crate::widgets::markdown::blocks::{extract_images, parse_markdown_segments};
@@ -164,4 +169,105 @@ async fn harness_boot_and_route_switch_stay_within_budget(cx: &mut TestAppContex
 
     assert!(boot_elapsed < Duration::from_secs(5));
     assert!(nav_elapsed < Duration::from_secs(5));
+}
+
+#[test]
+fn silicon_die_1000_frames_projection_and_hittest_within_budget() {
+    let data = CtxWindowData {
+        provider: "openai".into(),
+        model: "m1".into(),
+        session_crumbs: "perf".into(),
+        count_state: CtxCountState::Live,
+        used_tokens: 542_000,
+        window_tokens: 1_000_000,
+        turns_count: 14,
+        cache_read: 414_000,
+        cache_total: 542_000,
+        has_cache_data: true,
+        headroom_requests: Some(32),
+        compacted_note: false,
+        parts: vec![
+            CtxPart {
+                kind: CtxPartKind::System,
+                tokens: 12_000,
+                items: vec![CtxItem::single("prompt", "system", 12_000)],
+            },
+            CtxPart {
+                kind: CtxPartKind::Tools,
+                tokens: 28_000,
+                items: vec![CtxItem::single("schema", "tools", 28_000)],
+            },
+            CtxPart {
+                kind: CtxPartKind::Memory,
+                tokens: 22_000,
+                items: vec![CtxItem::single("reminders", "reminder", 22_000)],
+            },
+            CtxPart {
+                kind: CtxPartKind::Files,
+                tokens: 188_000,
+                items: (0..12)
+                    .map(|i| CtxItem::single(format!("/repo/file_{i}.rs"), "read", 15_600))
+                    .collect(),
+            },
+            CtxPart {
+                kind: CtxPartKind::Results,
+                tokens: 142_000,
+                items: (0..6)
+                    .map(|i| CtxItem::single(format!("tool_{i}"), "result", 23_600))
+                    .collect(),
+            },
+            CtxPart {
+                kind: CtxPartKind::Chat,
+                tokens: 150_000,
+                items: vec![CtxItem::single("14", "turn", 150_000)],
+            },
+        ],
+        series: vec![],
+    };
+
+    let started = Instant::now();
+    let scene = build_die_scene(&data, CtxDieGranularity::Items);
+    let mut hit_count = 0usize;
+    for frame in 0..1000u32 {
+        let cam = Camera3D {
+            yaw: 0.76 + (frame as f32 * 0.001).sin() * 0.25,
+            pitch: 0.56 + (frame as f32 * 0.001).cos() * 0.12,
+            cx: 200.0,
+            cy: 150.0,
+            scale: 0.78,
+        };
+        let _slab = cam.project_prism(&PrismSpec {
+            x0: -172.0,
+            x1: 172.0,
+            y0: -16.0,
+            y1: 0.0,
+            z0: -172.0,
+            z1: 172.0,
+        });
+        for m in &scene.monoliths {
+            let cx = m.grid_pos.0 * 60.0;
+            let cz = m.grid_pos.1 * 60.0;
+            let p = cam.project_prism(&PrismSpec {
+                x0: cx - 19.0,
+                x1: cx + 19.0,
+                y0: 6.0,
+                y1: 96.0,
+                z0: cz - 19.0,
+                z1: cz + 19.0,
+            });
+            if point_in_quad(200.0, 140.0, &p.face_quad(5)) {
+                hit_count += 1;
+            }
+        }
+    }
+    let elapsed = started.elapsed();
+    eprintln!(
+        "[perf] silicon die build + 1,000 frames x {} monoliths = {:.2} ms (hits={hit_count})",
+        scene.monoliths.len(),
+        elapsed.as_secs_f64() * 1000.0
+    );
+    assert!(
+        elapsed < Duration::from_millis(500),
+        "1,000 frames of 3D die projection took {elapsed:?}, exceeded debug budget"
+    );
 }

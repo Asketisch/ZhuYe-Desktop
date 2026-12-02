@@ -2,8 +2,8 @@
 
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::git::{GitLogEntry, GitStatus};
@@ -13,12 +13,15 @@ use crate::stores::types::ServerRuntimeStatus;
 use crate::stores::{AgentStoreHandle, InspectorTab, ShellUiHandle};
 use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};
 use crate::ui::harness::dock_tabs::render_usage_summary_card;
+use crate::ui::harness::inspector_ctx::render_inspector_context_card;
+use crate::ui::harness::inspector_ctx_data::CtxWindowData;
+use crate::ui::harness::inspector_ctx_die::SiliconDieView;
+use crate::ui::harness::inspector_ctx_extract::build_context_window_data;
+use crate::ui::harness::inspector_ctx_map::InspectorCtxUiState;
 use crate::ui::harness::inspector_git::{inspector_card, render_inspector_git_panel};
 use crate::ui::harness::todo_capsule::render_todo_items_list;
 use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{
-    badge_pill, context_ring, format_compact_tokens, format_number, pill_btn, theme, tr, tr_vars,
-};
+use crate::ui::primitives::{badge_pill, pill_btn, theme, tr, tr_vars};
 
 /// 检查器标签页视图（概览 + Git 独有摘要）。
 pub struct InspectorView {
@@ -26,16 +29,30 @@ pub struct InspectorView {
     git_log: Vec<GitLogEntry>,
     git_loading: bool,
     git_error: Option<String>,
-    show_compaction_detail: bool,
+    pub(crate) show_compaction_detail: bool,
+    pub(crate) ctx_ui: InspectorCtxUiState,
+    pub(crate) die_view: Entity<SiliconDieView>,
+    cached_ctx_data: Option<CtxWindowData>,
 }
 
 impl InspectorView {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let weak_self = cx.entity().downgrade();
+        let die_view = cx.new(|_| SiliconDieView::new(weak_self));
+
         if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
-            cx.observe(&agent_store, |_, _, cx| cx.notify()).detach();
+            cx.observe(&agent_store, |this, _, cx| {
+                this.sync_ctx_and_die(cx);
+                cx.notify();
+            })
+            .detach();
         }
         if let Some(shell) = cx.try_global::<ShellUiHandle>().map(|h| h.0.clone()) {
-            cx.observe(&shell, |_, _, cx| cx.notify()).detach();
+            cx.observe(&shell, |this, _, cx| {
+                this.sync_ctx_and_die(cx);
+                cx.notify();
+            })
+            .detach();
         }
         let mut this = Self {
             git_status: None,
@@ -43,9 +60,41 @@ impl InspectorView {
             git_loading: false,
             git_error: None,
             show_compaction_detail: false,
+            ctx_ui: InspectorCtxUiState::default(),
+            die_view,
+            cached_ctx_data: None,
         };
+        this.sync_ctx_and_die(cx);
         this.refresh_git(cx);
         this
+    }
+
+    /// 按需在 Store/Shell 变更时重建 `CtxWindowData` 并同步至 3D 沙盘实体（免去悬停时全量克隆）。
+    pub(crate) fn sync_ctx_and_die(&mut self, cx: &mut Context<Self>) {
+        self.cached_ctx_data = cx
+            .try_global::<AgentStoreHandle>()
+            .map(|h| h.0.clone())
+            .and_then(|store| {
+                let state = &store.read(cx).state;
+                let resolved_win = crate::stores::policy::resolve_app_context_window(state, "", cx);
+                build_context_window_data(state, resolved_win, "")
+            });
+        let snap = self.cached_ctx_data.as_ref();
+        let filter = self.ctx_ui.filter;
+        let hover = self.ctx_ui.hover.clone();
+        self.die_view.update(cx, |die, cx| {
+            die.set_data(snap, cx);
+            die.set_external_state(filter, hover, cx);
+        });
+    }
+
+    /// 同步图例与列表悬停/筛选交互至 3D 沙盘子实体。
+    pub(crate) fn sync_die_interaction(&mut self, cx: &mut Context<Self>) {
+        let filter = self.ctx_ui.filter;
+        let hover = self.ctx_ui.hover.clone();
+        self.die_view.update(cx, |die, cx| {
+            die.set_external_state(filter, hover, cx);
+        });
     }
 
     pub fn refresh_git(&mut self, cx: &mut Context<Self>) {
@@ -85,32 +134,72 @@ impl InspectorView {
     }
 
     fn render_overview(&mut self, t: &ZhuyeTheme, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = cx
-            .try_global::<AgentStoreHandle>()
-            .map(|h| h.0.read(cx).state.clone())
-            .unwrap_or_default();
+        let (
+            compactions,
+            pending_approvals,
+            pending_questions,
+            pending_ask_user,
+            pending_elicitations,
+            mcp_servers,
+            lsp_servers,
+            todo_widget,
+            todo_title_key,
+            last_error,
+        ) = if let Some(store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
+            let state = &store.read(cx).state;
+            let title_key = if !state.todos.is_empty() {
+                "inspector.todoList"
+            } else {
+                "inspector.steps"
+            };
+            (
+                state.compactions.clone(),
+                state.pending_approvals.len(),
+                state.pending_questions.len(),
+                state.pending_ask_user.len(),
+                state.pending_elicitations.len(),
+                state.mcp_servers.clone(),
+                state.lsp_servers.clone(),
+                render_todo_items_list(state, t),
+                title_key,
+                state.last_error.clone(),
+            )
+        } else {
+            (
+                Default::default(),
+                0,
+                0,
+                0,
+                0,
+                Vec::new(),
+                Vec::new(),
+                None,
+                "inspector.steps",
+                None,
+            )
+        };
 
-        let used_tokens = state
-            .tokens
-            .as_ref()
-            .map(|tk| {
-                if tk.last_call_input > 0 {
-                    u64::from(tk.last_call_input)
-                } else {
-                    u64::from(tk.turn.input.saturating_add(tk.turn.output))
-                }
-            })
-            .unwrap_or(0);
-        let resolved_win = crate::stores::policy::resolve_app_context_window(&state, "", cx);
-        let pct = resolved_win.and_then(|win| {
-            (win > 0).then(|| ((used_tokens as f64 / win as f64) * 100.0).min(100.0) as f32)
-        });
-        let pending_total = state.pending_approvals.len()
-            + state.pending_questions.len()
-            + state.pending_ask_user.len()
-            + state.pending_elicitations.len();
-        let show_detail = self.show_compaction_detail;
-        let fill_hover = t.fill;
+        let dock_width = cx
+            .try_global::<ShellUiHandle>()
+            .map(|h| h.0.read(cx).dock_width)
+            .unwrap_or(440);
+        let pal = t.ctx_palette();
+        let pending_total =
+            pending_approvals + pending_questions + pending_ask_user + pending_elicitations;
+        let ui_snapshot = self.ctx_ui.clone();
+        let die_view = self.die_view.clone();
+        let show_compaction_detail = self.show_compaction_detail;
+        let ctx_card = render_inspector_context_card(
+            self.cached_ctx_data.as_ref(),
+            &compactions,
+            show_compaction_detail,
+            &ui_snapshot,
+            &die_view,
+            dock_width,
+            t,
+            &pal,
+            cx,
+        );
 
         div()
             .id("insp-overview-scroll")
@@ -120,148 +209,7 @@ impl InspectorView {
             .flex_col()
             .gap(px(12.0))
             .p(px(12.0))
-            .child(
-                inspector_card(tr("inspector.contextGauge", cx), t)
-                    .child(match pct {
-                        None => div()
-                            .text_size(px(t.fs_sm))
-                            .text_color(t.fg_4)
-                            .child(tr("inspector.contextEmpty", cx))
-                            .into_any_element(),
-                        Some(p) => {
-                            let win = resolved_win.unwrap_or(0);
-                            let win_u64 = u64::from(win);
-                            let remaining = win_u64.saturating_sub(used_tokens);
-                            let rem_pct = if win_u64 == 0 {
-                                100u32.saturating_sub(p.round().clamp(0.0, 100.0) as u32)
-                            } else {
-                                ((remaining as f64 / win_u64 as f64) * 100.0)
-                                    .round()
-                                    .clamp(0.0, 100.0) as u32
-                            };
-                            let rem_label = tr_vars(
-                                "composer.contextRemaining",
-                                &[
-                                    ("remaining", format_compact_tokens(remaining)),
-                                    ("pct", rem_pct.to_string()),
-                                ],
-                                cx,
-                            );
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(6.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(context_ring("inspector-ctx-ring", p, t))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_col()
-                                                .items_end()
-                                                .gap(px(2.0))
-                                                .child(
-                                                    div()
-                                                        .id("inspector-ctx-remaining")
-                                                        .debug_selector(|| {
-                                                            "inspector-ctx-remaining".into()
-                                                        })
-                                                        .text_size(px(t.fs_xs))
-                                                        .text_color(if p >= 80.0 {
-                                                            t.warn
-                                                        } else {
-                                                            t.fg_2
-                                                        })
-                                                        .child(rem_label),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_size(px(t.fs_xs))
-                                                        .text_color(t.fg_3)
-                                                        .child(format!(
-                                                            "{} / {}",
-                                                            format_number(used_tokens),
-                                                            format_number(win_u64)
-                                                        )),
-                                                ),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .h(px(6.0))
-                                        .rounded(px(99.0))
-                                        .bg(t.fill)
-                                        .child(
-                                            div()
-                                                .h_full()
-                                                .rounded(px(99.0))
-                                                .w(gpui_kit::relative(p.clamp(2.0, 100.0) / 100.0))
-                                                .bg(if p >= 80.0 { t.warn } else { t.accent }),
-                                        ),
-                                )
-                                .when(p >= 80.0, |this| {
-                                    this.child(
-                                        div().text_size(px(t.fs_xs)).text_color(t.warn).child(
-                                            tr_vars(
-                                                "composer.contextNearFull",
-                                                &[("pct", &format!("{}", p.round() as u32))],
-                                                cx,
-                                            ),
-                                        ),
-                                    )
-                                })
-                                .into_any_element()
-                        }
-                    })
-                    .when(state.compactions.count > 0, |this| {
-                        this.child(
-                            div()
-                                .id("inspector-compaction-toggle")
-                                .mt(px(4.0))
-                                .pt(px(6.0))
-                                .border_t_1()
-                                .border_color(t.line)
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(fill_hover))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.show_compaction_detail = !this.show_compaction_detail;
-                                    cx.notify();
-                                }))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .text_size(px(t.fs_xs))
-                                        .child(
-                                            div()
-                                                .text_color(t.fg_3)
-                                                .child(tr("inspector.compactions", cx)),
-                                        )
-                                        .child(div().text_color(t.fg_2).child(format!(
-                                            "{} (-{})",
-                                            state.compactions.count,
-                                            format_number(state.compactions.tokens_saved)
-                                        ))),
-                                )
-                                .when(show_detail && state.compactions.last.is_some(), |el| {
-                                    el.child(
-                                        div()
-                                            .mt(px(4.0))
-                                            .text_size(px(t.fs_xs))
-                                            .text_color(t.fg_4)
-                                            .child(
-                                                state.compactions.last.clone().unwrap_or_default(),
-                                            ),
-                                    )
-                                }),
-                        )
-                    }),
-            )
+            .child(ctx_card)
             .child(
                 div()
                     .id("inspector-usage-card")
@@ -280,9 +228,9 @@ impl InspectorView {
                             .child(tr_vars(
                                 "inspector.pendingSummary",
                                 &[
-                                    ("approvals", state.pending_approvals.len().to_string()),
-                                    ("questions", state.pending_questions.len().to_string()),
-                                    ("inputs", state.pending_ask_user.len().to_string()),
+                                    ("approvals", pending_approvals.to_string()),
+                                    ("questions", pending_questions.to_string()),
+                                    ("inputs", pending_ask_user.to_string()),
                                 ],
                                 cx,
                             )),
@@ -290,7 +238,7 @@ impl InspectorView {
                 )
             })
             .child(inspector_card(tr("inspector.mcpLsp", cx), t).child(
-                if state.mcp_servers.is_empty() && state.lsp_servers.is_empty() {
+                if mcp_servers.is_empty() && lsp_servers.is_empty() {
                     div()
                         .text_size(px(t.fs_sm))
                         .text_color(t.fg_4)
@@ -301,7 +249,7 @@ impl InspectorView {
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
-                        .children(state.mcp_servers.iter().map(|srv| {
+                        .children(mcp_servers.iter().map(|srv| {
                             server_row(
                                 &srv.name,
                                 srv.status == ServerRuntimeStatus::Ready,
@@ -309,7 +257,7 @@ impl InspectorView {
                                 t,
                             )
                         }))
-                        .children(state.lsp_servers.iter().map(|srv| {
+                        .children(lsp_servers.iter().map(|srv| {
                             server_row(
                                 &srv.name,
                                 srv.status == ServerRuntimeStatus::Ready,
@@ -320,12 +268,8 @@ impl InspectorView {
                         .into_any_element()
                 },
             ))
-            .when_some(render_todo_items_list(&state, t), |this, list| {
-                let title = if !state.todos.is_empty() {
-                    tr("inspector.todoList", cx)
-                } else {
-                    tr("inspector.steps", cx)
-                };
+            .when_some(todo_widget, |this, list| {
+                let title = tr(todo_title_key, cx);
                 this.child(
                     div()
                         .id("inspector-todo-card")
@@ -333,7 +277,7 @@ impl InspectorView {
                         .child(inspector_card(title, t).child(list)),
                 )
             })
-            .when_some(state.last_error, |this, err| {
+            .when_some(last_error, |this, err| {
                 this.child(
                     inspector_card(tr("shell.errorButton", cx), t)
                         .child(div().text_size(px(t.fs_sm)).text_color(t.danger).child(err))

@@ -2455,6 +2455,286 @@
     "en": "Run the next new session in an isolated worktree (an independent copy, parallel to your local tree)",
     "zh-CN": "下一个新会话在隔离 worktree 中运行（独立副本，与本地并行）"
   },
+  "contextWindow.cacheBreakdown": {
+    "en": "{cached} cached · {fresh} new",
+    "zh-CN": "{cached} 来自缓存 · {fresh} 新增"
+  },
+  "contextWindow.cacheHitWord": {
+    "en": "hit",
+    "zh-CN": "命中"
+  },
+  "contextWindow.die.badge": {
+    "en": "SILICON DIE",
+    "zh-CN": "硅晶核心沙盘"
+  },
+  "contextWindow.die.cachedPrefix": {
+    "en": "KV-Cache prefix locked ({tokens})",
+    "zh-CN": "KV-Cache 前缀物理锁定（{tokens}）"
+  },
+  "contextWindow.die.categories": {
+    "en": "Clusters",
+    "zh-CN": "分类簇"
+  },
+  "contextWindow.die.explode": {
+    "en": "Spacing {pct}%",
+    "zh-CN": "展开 {pct}%"
+  },
+  "contextWindow.die.hint": {
+    "en": "Drag to orbit · Hover monolith to inspect · Click to filter",
+    "zh-CN": "拖拽旋转视角 · 悬停晶柱抬升检视 · 点击锁定分类"
+  },
+  "contextWindow.die.items": {
+    "en": "Monoliths",
+    "zh-CN": "明细柱"
+  },
+  "contextWindow.die.parallax": {
+    "en": "Parallax",
+    "zh-CN": "视差"
+  },
+  "contextWindow.die.reset": {
+    "en": "Reset",
+    "zh-CN": "复位"
+  },
+  "contextWindow.die.shareOfUsed": {
+    "en": "{pct}% of used",
+    "zh-CN": "占已用 {pct}%"
+  },
+  "contextWindow.die.substrate": {
+    "en": "{win} SILICON · ACTIVE {used} / DORMANT {free}",
+    "zh-CN": "{win} 晶圆 · 活跃 {used} / 休眠单元 {free}"
+  },
+  "contextWindow.lookDie": {
+    "en": "Silicon Die 3D",
+    "zh-CN": "3D 硅晶沙盘"
+  },
+  "contextWindow.cacheLabel": {
+    "en": "Prompt cache",
+    "zh-CN": "提示词缓存"
+  },
+  "contextWindow.cacheNone": {
+    "en": "The vendor didn't say",
+    "zh-CN": "供应商未报告"
+  },
+  "contextWindow.cachePending": {
+    "en": "Read once the vendor answers",
+    "zh-CN": "供应商回答后可见"
+  },
+  "contextWindow.compactedNote": {
+    "en": "Compacted",
+    "zh-CN": "已压缩"
+  },
+  "contextWindow.contents": {
+    "en": "Contents",
+    "zh-CN": "内容"
+  },
+  "contextWindow.filesCount": {
+    "en": "{n} files",
+    "zh-CN": "{n} 个文件"
+  },
+  "contextWindow.freeFmt": {
+    "en": "{tokens} free",
+    "zh-CN": "剩余 {tokens}"
+  },
+  "contextWindow.freeSpace": {
+    "en": "Free space",
+    "zh-CN": "剩余空间"
+  },
+  "contextWindow.headroomPlenty": {
+    "en": "plenty of headroom",
+    "zh-CN": "余量充足"
+  },
+  "contextWindow.headroomReq": {
+    "en": "about {n} requests fit",
+    "zh-CN": "约还能容纳 {n} 个请求"
+  },
+  "contextWindow.health.bad": {
+    "en": "Near full",
+    "zh-CN": "将满"
+  },
+  "contextWindow.health.ok": {
+    "en": "Healthy",
+    "zh-CN": "健康"
+  },
+  "contextWindow.health.warn": {
+    "en": "Filling up",
+    "zh-CN": "渐满"
+  },
+  "contextWindow.item.compacted": {
+    "en": "Compacted summary",
+    "zh-CN": "压缩后的摘要"
+  },
+  "contextWindow.item.earlierTurns": {
+    "en": "{n} earlier turns",
+    "zh-CN": "更早的 {n} 轮"
+  },
+  "contextWindow.item.environment": {
+    "en": "Environment notes",
+    "zh-CN": "环境信息"
+  },
+  "contextWindow.item.more": {
+    "en": "{n} more",
+    "zh-CN": "另外 {n} 项"
+  },
+  "contextWindow.item.prompt": {
+    "en": "Agent prompt",
+    "zh-CN": "agent 提示词"
+  },
+  "contextWindow.item.reminders": {
+    "en": "System reminders",
+    "zh-CN": "系统提醒"
+  },
+  "contextWindow.item.skills": {
+    "en": "Skills",
+    "zh-CN": "技能"
+  },
+  "contextWindow.item.turn": {
+    "en": "Turn {n}",
+    "zh-CN": "第 {n} 轮"
+  },
+  "contextWindow.lookGrid": {
+    "en": "Block grid",
+    "zh-CN": "方格"
+  },
+  "contextWindow.lookMap": {
+    "en": "Context map",
+    "zh-CN": "上下文地图"
+  },
+  "contextWindow.note.chat": {
+    "en": "What you and the model said, turn by turn",
+    "zh-CN": "你和模型的对话，逐轮"
+  },
+  "contextWindow.note.files": {
+    "en": "Files it read, and images",
+    "zh-CN": "它读取的文件和图片"
+  },
+  "contextWindow.note.memory": {
+    "en": "Instruction files, memory and reminders",
+    "zh-CN": "指令文件、记忆和提醒"
+  },
+  "contextWindow.note.results": {
+    "en": "What the other tools it called returned",
+    "zh-CN": "它调用的其他工具返回的内容"
+  },
+  "contextWindow.note.skills": {
+    "en": "The skills it can load, by name and what each is for",
+    "zh-CN": "它可加载的技能：每个的名字和用途"
+  },
+  "contextWindow.note.system": {
+    "en": "The agent's own instructions",
+    "zh-CN": "agent 自带的指令"
+  },
+  "contextWindow.note.tools": {
+    "en": "The definitions of the tools it can call",
+    "zh-CN": "它可调用的工具的定义"
+  },
+  "contextWindow.nothingInIt": {
+    "en": "Nothing in it",
+    "zh-CN": "这里没有内容"
+  },
+  "contextWindow.part.chat": {
+    "en": "Conversation",
+    "zh-CN": "会话内容"
+  },
+  "contextWindow.part.files": {
+    "en": "Files",
+    "zh-CN": "文件"
+  },
+  "contextWindow.part.memory": {
+    "en": "Memory",
+    "zh-CN": "记忆"
+  },
+  "contextWindow.part.results": {
+    "en": "Tool results",
+    "zh-CN": "工具结果"
+  },
+  "contextWindow.part.skills": {
+    "en": "Skills",
+    "zh-CN": "技能"
+  },
+  "contextWindow.part.system": {
+    "en": "System prompt",
+    "zh-CN": "系统提示词"
+  },
+  "contextWindow.part.tools": {
+    "en": "Tools",
+    "zh-CN": "工具"
+  },
+  "contextWindow.pctFull": {
+    "en": "{pct} full",
+    "zh-CN": "已用 {pct}"
+  },
+  "contextWindow.requestMany": {
+    "en": "{n} requests",
+    "zh-CN": "{n} 个请求"
+  },
+  "contextWindow.requestOne": {
+    "en": "1 request",
+    "zh-CN": "1 个请求"
+  },
+  "contextWindow.showAll": {
+    "en": "Show all {n}",
+    "zh-CN": "显示全部 {n} 项"
+  },
+  "contextWindow.showFewer": {
+    "en": "Show fewer",
+    "zh-CN": "收起"
+  },
+  "contextWindow.sparkTip": {
+    "en": "Request {n}: {tokens} tokens",
+    "zh-CN": "第 {n} 个请求：{tokens} token"
+  },
+  "contextWindow.sparkTipWindow": {
+    "en": "Request {n}: {tokens} of {window} ({pct})",
+    "zh-CN": "第 {n} 个请求：{tokens} / {window}（{pct}）"
+  },
+  "contextWindow.state.counted": {
+    "en": "Counted",
+    "zh-CN": "已计数"
+  },
+  "contextWindow.state.countedTip": {
+    "en": "As many tokens as the vendor counted; the parts are measured from the request and scaled to it",
+    "zh-CN": "总数是服务商计的 token 数；各部分按请求内容测量，再按比例对齐到总数"
+  },
+  "contextWindow.state.estimated": {
+    "en": "Estimated",
+    "zh-CN": "估算"
+  },
+  "contextWindow.state.estimatedTip": {
+    "en": "Estimated from what the agent sent: the vendor didn't say how many tokens it read",
+    "zh-CN": "按 agent 发送的内容估算：服务商没有告知它读了多少 token"
+  },
+  "contextWindow.state.live": {
+    "en": "Live",
+    "zh-CN": "进行中"
+  },
+  "contextWindow.state.liveTip": {
+    "en": "The request is on its way: the prompt is estimated from what the agent sent",
+    "zh-CN": "请求进行中：提示词按 agent 发送的内容估算"
+  },
+  "contextWindow.thisSession": {
+    "en": "This session",
+    "zh-CN": "本会话"
+  },
+  "contextWindow.title": {
+    "en": "Context window",
+    "zh-CN": "上下文窗口"
+  },
+  "contextWindow.turnOne": {
+    "en": "1 turn",
+    "zh-CN": "1 轮"
+  },
+  "contextWindow.turnsMany": {
+    "en": "{n} turns",
+    "zh-CN": "{n} 轮"
+  },
+  "contextWindow.usedLabel": {
+    "en": "Context used",
+    "zh-CN": "已用上下文"
+  },
+  "contextWindow.windowUnknown": {
+    "en": "The model's window size isn't known",
+    "zh-CN": "模型的窗口大小未知"
+  },
   "debug.clear": {
     "en": "Clear log",
     "zh-CN": "清空日志"

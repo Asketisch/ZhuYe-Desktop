@@ -1,10 +1,12 @@
 //! 主题全局状态与 `gpui-component` 主题注入器。
 
+pub mod ctx_palette;
 pub mod tokens;
 
 use gpui_kit::component::{Theme, ThemeMode as ComponentThemeMode};
 use gpui_kit::{App, Global, SharedString, Window, WindowAppearance, px};
 
+pub use ctx_palette::{CtxPalette, mix_srgb};
 pub use tokens::{
     ActivityBarMode, CompactDensity, RADIUS_LG, RADIUS_MD, RADIUS_SM, RADIUS_XL, RADIUS_XS,
     SIDEBAR_WIDTH, TITLEBAR_HEIGHT, TRAFFIC_LIGHT_GUTTER, ThemePreference, UiPrefs, ZhuyeTheme,
