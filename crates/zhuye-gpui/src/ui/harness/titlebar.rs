@@ -10,7 +10,7 @@ use gpui_kit::{
 use crate::stores::{AgentStoreHandle, PreferencesStore, ShellUiHandle, ShellUiStore};
 use crate::theme::tokens::{TITLEBAR_HEIGHT, TRAFFIC_LIGHT_GUTTER};
 use crate::theme::{ThemePreference, ThemeState};
-use crate::ui::nav::{NavController, ShellActions};
+use crate::ui::nav::{NavController, NavRoute, ShellActions};
 use crate::ui::primitives::{badge_pill, icon_btn_tip, key_hint, theme, tr, with_tooltip};
 
 /// 顶部窗口标题条视图（消费全局 `ShellUiStore` 与 `AgentStore`）。
@@ -35,7 +35,9 @@ impl TitleBarView {
 
     fn workspace_display_name(cx: &App) -> String {
         if let Some(host) = cx.try_global::<crate::app::HostRuntime>() {
-            let ws = host.agent.workspace();
+            let Some(ws) = host.agent.active_workspace() else {
+                return tr("composer.top.noWorkspace", cx);
+            };
             if let Some(name) = ws.file_name().and_then(|n| n.to_str())
                 && !name.is_empty()
             {
@@ -70,6 +72,8 @@ impl Render for TitleBarView {
             .try_global::<ShellUiHandle>()
             .map(|h| h.0.read(cx).clone())
             .unwrap_or_else(|| ShellUiStore::from_persisted(&Default::default()));
+        let settings_active =
+            NavController::entity(cx).read(cx).route == NavRoute::Settings || shell.settings_open;
 
         let ws_name = Self::workspace_display_name(cx);
         let badge_count = Self::unread_badge_count(cx);
@@ -310,6 +314,16 @@ impl Render for TitleBarView {
                                 prefs.update(|d| d.theme = next);
                             }
                         }),
+                    )
+                    .child(
+                        icon_btn_tip(
+                            "titlebar-settings",
+                            IconName::Settings,
+                            settings_active,
+                            tr("harness.title.settings", cx),
+                            &t,
+                        )
+                        .on_click(|_, _, cx| NavController::navigate(NavRoute::Settings, cx)),
                     ),
             )
     }

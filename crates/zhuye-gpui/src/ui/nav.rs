@@ -308,7 +308,17 @@ impl ShellActions {
 
     pub fn toggle_dock(cx: &mut App) {
         Self::update_with_prefs(cx, |s, prefs, cx| {
-            s.dock_open = !s.dock_open;
+            let next_open = !s.dock_open;
+            if next_open && s.open_tabs.is_empty() {
+                if let Some(p) = prefs {
+                    s.open_dock_tab(DockTabKind::Inspector, None, None, p, cx);
+                } else {
+                    let fallback = PreferencesStore::load_from(None);
+                    s.open_dock_tab(DockTabKind::Inspector, None, None, &fallback, cx);
+                }
+                return;
+            }
+            s.dock_open = next_open;
             if let Some(p) = prefs {
                 p.update(|d| d.shell_ui.dock_open = s.dock_open);
             }

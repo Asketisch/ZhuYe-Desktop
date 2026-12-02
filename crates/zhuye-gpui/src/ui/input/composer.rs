@@ -10,8 +10,8 @@ use gpui_kit::{
 };
 use zhuye_desktop_host::services::files::DirEntry;
 
+use super::composer_bar::{BottomBarActions, BottomBarProps, render_composer_bottom_bar};
 use super::composer_submit::set_textarea_value_at_end;
-use crate::app::HostRuntime;
 use crate::i18n::I18nState;
 use crate::stores::queue::select_is_turn_running;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
@@ -24,7 +24,8 @@ use crate::ui::input::popovers::{
     BangRunEntry, render_bang_runs_panel, render_mention_popup, render_plan_approval_bar,
     render_slash_popup,
 };
-use crate::ui::primitives::{badge_pill, icon_btn_tip, pill_btn, theme, tr, with_tooltip};
+use crate::ui::primitives::{badge_pill, icon_btn_tip, pill_btn, theme, tr};
+use gpui_kit::Focusable as _;
 
 #[derive(Debug, Clone)]
 pub enum StagedAttachment {
@@ -59,6 +60,7 @@ pub struct ComposerView {
     pub(crate) slash_idx: usize,
     pub(crate) mention_query: Option<String>,
     pub(crate) plus_open: bool,
+    pub(crate) send_menu_open: bool,
     pub(crate) send_mode: SendMode,
     pub(crate) history: Vec<String>,
     pub(crate) edit_rewind_turn: Option<String>,
@@ -70,16 +72,21 @@ pub struct ComposerView {
 impl ComposerView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let placeholder = tr("composer.placeholder", cx);
+        let send_on_enter = cx
+            .try_global::<PreferencesStore>()
+            .is_none_or(|p| p.snapshot().ui_prefs.send_on_enter);
         let textarea = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(4, 10)
                 .placeholder(placeholder)
+                .submit_on_enter(send_on_enter)
         });
         let pickers = cx.new(ComposerPickersState::new);
-        // 打开任一选择器时收起 `+` 菜单，并在选择器状态变化时刷新 Composer 视图
+        // 打开任一选择器时收起 `+` 与发送模式菜单，并在选择器状态变化时刷新 Composer 视图
         cx.observe(&pickers, |this, ent, cx| {
-            if ent.read(cx).active_picker.is_some() && this.plus_open {
+            if ent.read(cx).active_picker.is_some() {
                 this.plus_open = false;
+                this.send_menu_open = false;
             }
             cx.notify();
         })
@@ -89,7 +96,16 @@ impl ComposerView {
             cx.observe(&store, |_, _, cx| cx.notify()).detach();
         }
         let nav = crate::ui::nav::NavController::entity(cx);
-        cx.observe(&nav, |_, _, cx| cx.notify()).detach();
+        let mut last_ws_rev = nav.read(cx).workspace_rev;
+        cx.observe(&nav, move |this, nav_ent, cx| {
+            let rev = nav_ent.read(cx).workspace_rev;
+            if rev != last_ws_rev {
+                last_ws_rev = rev;
+                this.load_workspace_files(cx);
+            }
+            cx.notify();
+        })
+        .detach();
         // 语言切换时实时刷新输入框占位提示
         cx.observe_global_in::<I18nState>(window, |this, window, cx| {
             let ph = tr("composer.placeholder", cx);
@@ -109,11 +125,11 @@ impl ComposerView {
                     this.persist_draft(&val, cx);
                     cx.notify();
                 }
-                InputEvent::PressEnter { shift, .. } => {
+                InputEvent::PressEnter { secondary, shift } => {
                     let send_on_enter = cx
                         .try_global::<PreferencesStore>()
                         .is_none_or(|p| p.snapshot().ui_prefs.send_on_enter);
-                    if send_on_enter && !*shift {
+                    if *secondary || (send_on_enter && !*shift) {
                         this.submit(window, cx);
                     }
                 }
@@ -134,6 +150,7 @@ impl ComposerView {
             slash_idx: 0,
             mention_query: None,
             plus_open: false,
+            send_menu_open: false,
             send_mode: SendMode::Queue,
             history: Vec::new(),
             edit_rewind_turn: None,
@@ -143,6 +160,23 @@ impl ComposerView {
         };
         this.load_workspace_files(cx);
         this
+    }
+
+    fn set_send_on_enter(
+        &mut self,
+        send_on_enter: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(p) = cx.try_global::<PreferencesStore>() {
+            p.update(|d| d.ui_prefs.send_on_enter = send_on_enter);
+        }
+        self.send_menu_open = false;
+        self.textarea.update(cx, |st, cx| {
+            st.set_submit_on_enter(send_on_enter, cx);
+            st.focus_handle(cx).focus(window, cx);
+        });
+        cx.notify();
     }
 }
 
@@ -242,6 +276,7 @@ impl Render for ComposerView {
                 let _ = weak_open.update(cx, |this, cx| {
                     this.plus_open = *open;
                     if *open {
+                        this.send_menu_open = false;
                         this.pickers.update(cx, |s, cx| s.close(cx));
                     }
                     cx.notify();
@@ -339,11 +374,16 @@ impl Render for ComposerView {
                                                     &t,
                                                 ))
                                                 .child(
-                                                    pill_btn("cancel-edit-turn", tr("common.cancel", cx), false, &t)
-                                                        .on_click(cx.listener(|this, _, window, cx| {
-                                                            this.edit_rewind_turn = None;
-                                                            this.clear_after_send(window, cx);
-                                                        })),
+                                                    pill_btn(
+                                                        "cancel-edit-turn",
+                                                        tr("common.cancel", cx),
+                                                        false,
+                                                        &t,
+                                                    )
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        this.edit_rewind_turn = None;
+                                                        this.clear_after_send(window, cx);
+                                                    })),
                                                 ),
                                         )
                                     })
@@ -363,122 +403,62 @@ impl Render for ComposerView {
                                                     .min_h(px(88.0)),
                                             ),
                                     )
-                                    .child(
-                                        div()
-                                            .id("comp-bottom-bar")
-                                            .debug_selector(|| "comp-bottom-bar".into())
-                                            .px(px(10.0))
-                                            .pt(px(4.0))
-                                            .pb(px(8.0))
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap(px(4.0))
-                                                    .child(plus_popover)
-                                                    .child(left_pickers),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap(px(6.0))
-                                                    .child(right_pickers)
-                                                    .child(with_tooltip(
-                                                        pill_btn(
-                                                            "comp-send-enter",
-                                                            if send_on_enter { "⏎" } else { "⌘⏎" },
-                                                            false,
-                                                            &t,
-                                                        )
-                                                        .on_click(|_, _, cx| {
-                                                            if let Some(p) = cx.try_global::<PreferencesStore>() {
-                                                                p.update(|d| d.ui_prefs.send_on_enter = !d.ui_prefs.send_on_enter);
-                                                            }
-                                                        }),
-                                                        tr(
-                                                            if send_on_enter {
-                                                                "composer.sendLock.off"
-                                                            } else {
-                                                                "composer.sendLock.on"
-                                                            },
-                                                            cx,
-                                                        ),
-                                                    ))
-                                                    .when(is_running, |row| {
-                                                        row.child(
-                                                            pill_btn(
-                                                                "comp-mode-steer",
-                                                                tr(
-                                                                    if self.send_mode == SendMode::Steer {
-                                                                        "composer.mode.steer"
-                                                                    } else {
-                                                                        "composer.mode.queue"
-                                                                    },
-                                                                    cx,
-                                                                ),
-                                                                false,
-                                                                &t,
-                                                            )
-                                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                                this.send_mode = match this.send_mode {
-                                                                    SendMode::Queue => SendMode::Steer,
-                                                                    SendMode::Steer => SendMode::Queue,
-                                                                };
-                                                                cx.notify();
-                                                            })),
-                                                        )
-                                                        .child(
-                                                            icon_btn_tip(
-                                                                "comp-stop",
-                                                                IconName::Square,
-                                                                true,
-                                                                tr("composer.stop", cx),
-                                                                &t,
-                                                            )
-                                                            .on_click(|_, _, cx| {
-                                                                if let (Some(host), Some(h)) = (
-                                                                    cx.try_global::<HostRuntime>().cloned(),
-                                                                    cx.try_global::<AgentStoreHandle>().cloned(),
-                                                                ) {
-                                                                    h.0.update(cx, |s, _| {
-                                                                        s.interrupt(None, host.agent.clone());
-                                                                    });
-                                                                }
-                                                            }),
-                                                        )
-                                                    })
-                                                    .child(
-                                                        pill_btn(
-                                                            "comp-send-btn",
-                                                            if self.worktree_creating {
-                                                                tr("composer.worktree.creating", cx)
-                                                            } else if is_running {
-                                                                tr(
-                                                                    if self.send_mode == SendMode::Steer {
-                                                                        "composer.mode.steer"
-                                                                    } else {
-                                                                        "composer.mode.queue"
-                                                                    },
-                                                                    cx,
-                                                                )
-                                                            } else {
-                                                                tr("composer.send", cx)
-                                                            },
-                                                            can_send && !self.worktree_creating,
-                                                            &t,
-                                                        )
-                                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                                            if can_send && !this.worktree_creating {
-                                                                this.submit(window, cx);
-                                                            }
-                                                        })),
-                                                    ),
-                                            ),
-                                    ),
+                                    .child(render_composer_bottom_bar(
+                                        BottomBarProps {
+                                            plus_popover: plus_popover.into_any_element(),
+                                            left_pickers,
+                                            right_pickers,
+                                            textarea_focus: self.textarea.read(cx).focus_handle(cx),
+                                            send_on_enter,
+                                            send_menu_open: self.send_menu_open,
+                                            is_running,
+                                            is_steer: self.send_mode == SendMode::Steer,
+                                            worktree_creating: self.worktree_creating,
+                                            can_send,
+                                            t: &t,
+                                        },
+                                        BottomBarActions {
+                                            on_toggle_steer: Box::new(cx.listener(
+                                                |this, _, _, cx| {
+                                                    this.send_mode = match this.send_mode {
+                                                        SendMode::Queue => SendMode::Steer,
+                                                        SendMode::Steer => SendMode::Queue,
+                                                    };
+                                                    cx.notify();
+                                                },
+                                            )),
+                                            on_send: Box::new(cx.listener(
+                                                move |this, _, window, cx| {
+                                                    if can_send && !this.worktree_creating {
+                                                        this.submit(window, cx);
+                                                    }
+                                                },
+                                            )),
+                                            on_menu_open_change: {
+                                                let weak = cx.entity().downgrade();
+                                                std::rc::Rc::new(move |open, _, cx| {
+                                                    let _ = weak.update(cx, |this, cx| {
+                                                        this.send_menu_open = *open;
+                                                        if *open {
+                                                            this.plus_open = false;
+                                                            this.pickers
+                                                                .update(cx, |s, cx| s.close(cx));
+                                                        }
+                                                        cx.notify();
+                                                    });
+                                                })
+                                            },
+                                            on_select_send_on_enter: {
+                                                let weak = cx.entity().downgrade();
+                                                std::rc::Rc::new(move |next, window, cx| {
+                                                    let _ = weak.update(cx, |this, cx| {
+                                                        this.set_send_on_enter(next, window, cx);
+                                                    });
+                                                })
+                                            },
+                                        },
+                                        cx,
+                                    )),
                             ),
                     ),
             )

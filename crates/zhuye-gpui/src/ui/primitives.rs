@@ -1,14 +1,18 @@
 //! Wave 1 设计系统原语、上下文环形仪表、模糊匹配引擎与全局 Toast 浮层。
 
+use std::collections::BTreeMap;
+use std::time::Duration;
+
 use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, IconName};
+use gpui_kit::component::{Icon, IconName, IconNamed};
 use gpui_kit::{
     AnyElement, App, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
 
 use crate::i18n::{I18nState, t, t_vars};
+use crate::stores::AgentStoreHandle;
 use crate::stores::types::{Toast, ToastKind};
 use crate::theme::ThemeState;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
@@ -43,6 +47,8 @@ impl ToastDispatch {
         }
     }
 }
+
+pub use super::status_dot::status_dot;
 
 /// 读取当前全局 Warm Graphite 主题令牌。
 #[inline]
@@ -115,7 +121,7 @@ pub fn with_tooltip<E: StatefulInteractiveElement>(el: E, tip: impl Into<SharedS
 /// 带功能提示的统一图标微按钮（用于顶栏 / 工具条等无文字图标按钮）。
 pub fn icon_btn_tip(
     id: impl Into<gpui_kit::ElementId>,
-    icon: IconName,
+    icon: impl IconNamed,
     active: bool,
     tip: impl Into<SharedString>,
     t: &ZhuyeTheme,
@@ -126,7 +132,7 @@ pub fn icon_btn_tip(
 /// 统一图标微按钮（用于标题栏 / 工具条 / 卡片右操作簇）。
 pub fn icon_btn(
     id: impl Into<gpui_kit::ElementId>,
-    icon: IconName,
+    icon: impl IconNamed,
     active: bool,
     t: &ZhuyeTheme,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
@@ -226,6 +232,7 @@ pub fn context_ring(id: &'static str, pct: f32, t: &ZhuyeTheme) -> AnyElement {
         t.accent
     };
     div()
+        .debug_selector(move || id.into())
         .flex()
         .items_center()
         .gap(px(5.0))
@@ -322,6 +329,63 @@ pub fn format_compact_tokens(n: u64) -> String {
     }
 }
 
+/// 按 Toast 类型返回自动关闭延时（Info/Success 较快收起，Warn/Error 略长以便辨识）。
+pub fn toast_auto_dismiss_delay(kind: ToastKind) -> Duration {
+    match kind {
+        ToastKind::Info | ToastKind::Success => Duration::from_millis(3500),
+        ToastKind::Warn | ToastKind::Error => Duration::from_millis(5500),
+    }
+}
+
+/// 为当前活跃的右下角 Toast 维护一次性自动过期定时器；手动关闭后自动丢弃旧计时。
+pub fn sync_toast_auto_dismiss<V: 'static>(
+    timers: &mut BTreeMap<String, Task<()>>,
+    toasts: &[Toast],
+    cx: &mut gpui_kit::Context<V>,
+    remove_timer: fn(&mut V, &str),
+) {
+    timers.retain(|id, _| toasts.iter().any(|t| &t.id == id));
+    let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    for toast in toasts {
+        if timers.contains_key(&toast.id) {
+            continue;
+        }
+        let tid = toast.id.clone();
+        let delay = toast_auto_dismiss_delay(toast.kind);
+        let store = agent_store.clone();
+        let weak = cx.weak_entity();
+        let task = cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(delay).await;
+            cx.update(|cx| {
+                store.update(cx, |s, cx| {
+                    let before = s.state.toasts.len();
+                    s.state.toasts.retain(|item| item.id != tid);
+                    if s.state.toasts.len() != before {
+                        cx.notify();
+                    }
+                });
+                if let Some(view) = weak.upgrade() {
+                    view.update(cx, |v, _| remove_timer(v, &tid));
+                }
+            });
+        });
+        timers.insert(toast.id.clone(), task);
+    }
+}
+
+/// 手动或快捷键关闭指定 ID 的全局轻提示并触发 UI 刷新。
+pub fn dismiss_toast(id: &str, _window: &mut Window, cx: &mut App) {
+    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+        let target = id.to_string();
+        h.0.update(cx, |store, cx| {
+            store.state.toasts.retain(|t| t.id != target);
+            cx.notify();
+        });
+    }
+}
+
 /// 渲染右下角非阻塞 Toast 通知栈。
 pub fn toast_overlay<F>(toasts: &[Toast], on_dismiss: F, t: &ZhuyeTheme) -> AnyElement
 where
@@ -332,6 +396,8 @@ where
     }
     let start = toasts.len().saturating_sub(4);
     div()
+        .id("zhuye-toast-stack")
+        .debug_selector(|| "zhuye-toast-stack".into())
         .absolute()
         .bottom(px(36.0))
         .right(px(16.0))
@@ -347,10 +413,14 @@ where
                 ToastKind::Info => (IconName::Info, t.accent, t.accent_bg),
             };
             let id = toast.id.clone();
+            let card_id = SharedString::from(format!("toast-card-{}", toast.id));
+            let card_dbg = card_id.clone();
             let dismiss_cb = on_dismiss.clone();
             let fill = t.fill;
             let fg_3 = t.fg_3;
             div()
+                .id(card_id)
+                .debug_selector(move || card_dbg.to_string())
                 .flex()
                 .items_start()
                 .gap(px(8.0))

@@ -2,11 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::{Disableable as _, Icon, IconName};
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    Styled, div, prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, Context, IntoElement, ParentElement as _, Styled, div,
+    prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::effort::EffortCapability;
@@ -17,10 +15,11 @@ use zhuye_protocol::{ApprovalPolicy, PromptSelection};
 
 use crate::app::HostRuntime;
 use crate::stores::policy::read_approval_policy;
-use crate::stores::types::WorktreeIntent;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
-use crate::theme::tokens::{RADIUS_XS, ZhuyeTheme};
-use crate::ui::input::picker_popups::{render_footer_picker, render_picker_popover};
+use crate::theme::tokens::ZhuyeTheme;
+pub(crate) use crate::ui::input::composer_top_bar::render_composer_top_bar;
+use crate::ui::input::context_pill::render_context_remaining_pill;
+use crate::ui::input::picker_popups::render_footer_picker;
 use crate::ui::input::prompt_picker_state::{
     current_prompt_selection, effective_prompt_catalog, group_id_for_profile, prompt_pill_label,
 };
@@ -195,11 +194,15 @@ impl ComposerPickersState {
         self.effort = Some(effort);
         self.model_targets = targets;
 
+        let has_ws = host.agent.active_workspace().is_some();
         cx.spawn(async move |weak, cx| {
             let (ws, st, br, wt) = host
                 .tokio
                 .spawn(async move {
                     let ws = services::workspaces::list_workspaces().unwrap_or_default();
+                    if !has_ws {
+                        return (ws, None, Vec::new(), Vec::new());
+                    }
                     let st = services::git::git_status().ok();
                     let br = services::git::git_branches().unwrap_or_default();
                     let wt = services::git::list_worktrees().unwrap_or_default();
@@ -217,140 +220,6 @@ impl ComposerPickersState {
         })
         .detach();
     }
-}
-
-/// 渲染输入卡顶栏（工作区名字 + 非非 Git 仓库隐藏的分支胶囊与 Worktree 复选框）。
-pub(crate) fn render_composer_top_bar(
-    pickers: &gpui_kit::Entity<ComposerPickersState>,
-    t: &ZhuyeTheme,
-    cx: &App,
-) -> AnyElement {
-    let st = pickers.read(cx);
-    let current_ws = cx
-        .try_global::<HostRuntime>()
-        .map(|rt| rt.agent.workspace().display().to_string())
-        .unwrap_or_default();
-    let ws_name = current_ws
-        .rsplit(['/', '\\'])
-        .find(|s| !s.is_empty())
-        .unwrap_or(&current_ws)
-        .to_string();
-    let is_git_repo = st.git_status.as_ref().is_some_and(|g| g.is_repo);
-    let branch_label = st
-        .git_status
-        .as_ref()
-        .filter(|g| g.is_repo)
-        .and_then(|g| g.branch.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned);
-    let (turns_empty, worktree_intent) = cx
-        .try_global::<AgentStoreHandle>()
-        .map(|h| {
-            let state = &h.0.read(cx).state;
-            (state.turns.is_empty(), state.worktree_intent.clone())
-        })
-        .unwrap_or((true, None));
-    let in_worktree = !current_ws.is_empty()
-        && st.worktrees.iter().any(|w| {
-            w.isolated && w.path.trim_end_matches('/') == current_ws.trim_end_matches('/')
-        });
-
-    let (ent_ws, ent_br) = (pickers.clone(), pickers.clone());
-
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(6.0))
-        .px(px(10.0))
-        .py(px(5.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child({
-                    let ws_pill = top_pill(
-                        "top-ws-pill",
-                        IconName::Folder,
-                        if ws_name.is_empty() {
-                            tr("composer.topBar.workspace", cx)
-                        } else {
-                            ws_name
-                        },
-                        st.active_picker == Some(ActivePicker::Workspace),
-                        t,
-                    )
-                    .into_any_element();
-                    render_picker_popover(
-                        "top-ws-popover",
-                        ActivePicker::Workspace,
-                        Anchor::BottomLeft,
-                        &ent_ws,
-                        move |_, _| ws_pill,
-                        cx,
-                    )
-                })
-                .when_some(branch_label, |row, br| {
-                    let br_pill = top_pill(
-                        "top-branch-pill",
-                        IconName::Frame,
-                        br,
-                        st.active_picker == Some(ActivePicker::Branch),
-                        t,
-                    )
-                    .into_any_element();
-                    row.child(render_picker_popover(
-                        "top-branch-popover",
-                        ActivePicker::Branch,
-                        Anchor::BottomLeft,
-                        &ent_br,
-                        move |_, _| br_pill,
-                        cx,
-                    ))
-                }),
-        )
-        .when(is_git_repo && (turns_empty || in_worktree), |bar| {
-            bar.child(
-                div()
-                    .id("top-worktree-toggle")
-                    .debug_selector(|| "top-worktree-toggle".into())
-                    .flex()
-                    .items_center()
-                    .px(px(4.0))
-                    .py(px(1.5))
-                    .rounded(px(RADIUS_XS))
-                    .text_size(px(t.fs_xs))
-                    .text_color(if in_worktree || worktree_intent.is_some() {
-                        t.accent
-                    } else {
-                        t.fg_3
-                    })
-                    .child(
-                        Checkbox::new("top-worktree-checkbox")
-                            .checked(in_worktree || worktree_intent.is_some())
-                            .disabled(in_worktree)
-                            .label(tr("composer.worktree.label", cx))
-                            .on_change(move |checked, _, cx| {
-                                if in_worktree {
-                                    return;
-                                }
-                                if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                                    h.0.update(cx, |store, cx| {
-                                        store.state.worktree_intent = if *checked {
-                                            Some(WorktreeIntent::Auto)
-                                        } else {
-                                            None
-                                        };
-                                        cx.notify();
-                                    });
-                                }
-                            }),
-                    ),
-            )
-        })
-        .into_any_element()
 }
 
 /// 计算底部权限胶囊显示文案：仅展示权限档位（询问 / 自动 / 完全访问），绝不替换为「计划」。
@@ -407,7 +276,10 @@ pub(crate) fn render_bottom_picker_pills(
     );
 
     let left = div()
+        .min_w(px(0.0))
+        .max_w_full()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(4.0))
         .child(render_footer_picker(
@@ -432,10 +304,15 @@ pub(crate) fn render_bottom_picker_pills(
         })
         .into_any_element();
 
+    let ctx_rem = render_context_remaining_pill(&agent_state, &st.current_model_spec, t, cx);
     let right = div()
+        .min_w(px(0.0))
+        .max_w_full()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(4.0))
+        .when_some(ctx_rem, |row, el| row.child(el))
         .child(render_footer_picker(
             "pick-model",
             model_label,
@@ -457,32 +334,4 @@ pub(crate) fn render_bottom_picker_pills(
         .into_any_element();
 
     (left, right)
-}
-
-fn top_pill(
-    id: &'static str,
-    icon: IconName,
-    label: String,
-    active: bool,
-    t: &ZhuyeTheme,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let hover = t.fill;
-    div()
-        .id(id)
-        .debug_selector(move || id.to_string())
-        .flex()
-        .items_center()
-        .gap(px(4.0))
-        .px(px(7.0))
-        .py(px(2.5))
-        .rounded(px(RADIUS_XS))
-        .bg(if active { t.accent_soft } else { t.surface_2 })
-        .border_1()
-        .border_color(if active { t.accent_line } else { t.line })
-        .text_size(px(t.fs_xs))
-        .text_color(if active { t.accent } else { t.fg_2 })
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .child(Icon::new(icon).size(px(11.0)).text_color(t.fg_3))
-        .child(label)
 }

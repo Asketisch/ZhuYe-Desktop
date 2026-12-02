@@ -9,6 +9,7 @@ pub mod nav;
 pub mod orchestration;
 pub mod primitives;
 pub mod settings;
+pub mod status_dot;
 pub mod telemetry;
 pub mod workbench;
 
@@ -48,7 +49,9 @@ use crate::stores::PreferencesStore;
 use crate::ui::harness::plan_dock::{
     PlanSurfaceSnapshot, PlanSurfacingTracker, sync_plan_surfacing,
 };
-use crate::ui::primitives::{badge_pill, pill_btn, theme, toast_overlay, tr};
+use crate::ui::primitives::{
+    badge_pill, dismiss_toast, pill_btn, sync_toast_auto_dismiss, theme, toast_overlay, tr,
+};
 use crate::ui::settings::SettingsView;
 use crate::ui::telemetry::{TracePageView, UsagePageView};
 use crate::ui::workbench::{BrowserPanelView, FilesPageView, GitPageView};
@@ -82,6 +85,7 @@ pub struct HarnessAppShell {
     sandbox_page: Option<Entity<SandboxPageView>>,
     pub(crate) settings_view: Option<Entity<SettingsView>>,
     plan_surfacing: PlanSurfacingTracker,
+    toast_timers: std::collections::BTreeMap<String, gpui_kit::Task<()>>,
     last_width: f32,
 }
 
@@ -107,10 +111,25 @@ impl HarnessAppShell {
         if let Some(shell) = cx.try_global::<ShellUiHandle>().map(|h| h.0.clone()) {
             cx.observe(&shell, |_, _, cx| cx.notify()).detach();
         }
+        let mut toast_timers = std::collections::BTreeMap::new();
         if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
+            let initial_toasts = agent_store.read(cx).state.toasts.clone();
+            sync_toast_auto_dismiss(
+                &mut toast_timers,
+                &initial_toasts,
+                cx,
+                |v: &mut Self, id| {
+                    v.toast_timers.remove(id);
+                },
+            );
             cx.observe(&agent_store, |this, store, cx| {
-                let snap = PlanSurfaceSnapshot::from_state(&store.read(cx).state);
+                let st = &store.read(cx).state;
+                let snap = PlanSurfaceSnapshot::from_state(st);
+                let toasts = st.toasts.clone();
                 sync_plan_surfacing(&mut this.plan_surfacing, snap, cx);
+                sync_toast_auto_dismiss(&mut this.toast_timers, &toasts, cx, |v, id| {
+                    v.toast_timers.remove(id);
+                });
                 cx.notify();
             })
             .detach();
@@ -164,6 +183,7 @@ impl HarnessAppShell {
             sandbox_page: None,
             settings_view: None,
             plan_surfacing: PlanSurfacingTracker::default(),
+            toast_timers,
             last_width: 0.0,
         }
     }
@@ -473,18 +493,6 @@ impl Render for HarnessAppShell {
             .child(self.status_bar.clone())
             .child(self.inbox.clone())
             .child(self.palette.clone())
-            .child(toast_overlay(
-                &toasts,
-                |id, _, cx| {
-                    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                        let target = id.to_string();
-                        h.0.update(cx, |store, cx| {
-                            store.state.toasts.retain(|t| t.id != target);
-                            cx.notify();
-                        });
-                    }
-                },
-                &t,
-            ))
+            .child(toast_overlay(&toasts, dismiss_toast, &t))
     }
 }

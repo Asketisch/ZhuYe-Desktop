@@ -14,9 +14,10 @@ use crate::stores::replay::turns_from_rollout;
 use crate::stores::types::TurnItem;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
-use crate::ui::conversation::activity::{count_diff_lines, edit_rewind_target_for};
+use crate::ui::conversation::activity::edit_rewind_target_for;
 use crate::ui::conversation::chat_view::ChatView;
 use crate::ui::conversation::message_list::TurnActionHandlers;
+use crate::ui::harness::todo_capsule::collect_workspace_git_meta;
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{badge_pill, pill_btn, tr, tr_vars};
 use crate::widgets::code_diff::DiffViewerView;
@@ -132,8 +133,12 @@ impl ChatView {
                 .spawn(async move {
                     let out = services::sessions::bind_session(&host_clone.agent, tid).await?;
                     let records = services::sessions::replay_session_records(tid).await?;
-                    let diff = services::git::git_diff(Some(false)).unwrap_or_default();
-                    Ok::<_, zhuye_desktop_host::error::HostError>((out, records, diff))
+                    let git_meta = if host_clone.agent.active_workspace().is_some() {
+                        collect_workspace_git_meta()
+                    } else {
+                        (None, None)
+                    };
+                    Ok::<_, zhuye_desktop_host::error::HostError>((out, records, git_meta))
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
@@ -142,14 +147,11 @@ impl ChatView {
                 }
                 this.loading = false;
                 match bind_res {
-                    Ok(Ok((out, records, diff))) => {
+                    Ok(Ok((out, records, (branch, summary)))) => {
                         let has_records = !records.is_empty();
-                        let (added, removed) = count_diff_lines(&diff);
-                        this.git_summary = if added + removed > 0 {
-                            Some((added, removed))
-                        } else {
-                            None
-                        };
+                        this.git_branch = branch;
+                        this.git_summary = summary;
+                        NavController::notify_workspace_changed(cx);
                         if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                             h.0.update(cx, |store, cx| {
                                 store.state.permission_mode = out.permission_mode.clone();

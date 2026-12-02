@@ -7,11 +7,10 @@ use gpui_kit::{
 };
 
 use crate::stores::types::ServerRuntimeStatus;
-use crate::stores::{AgentStoreHandle, DockTabKind, InspectorTab, PreferencesStore};
+use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::RADIUS_XS;
 use crate::theme::{ThemePreference, ThemeState};
-use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{context_ring, format_compact_tokens, theme, tr_vars};
+use crate::ui::primitives::{format_compact_tokens, theme, tr_vars};
 
 /// 底部 26px 紧致状态条。
 pub struct StatusBarView;
@@ -34,7 +33,7 @@ impl Render for StatusBarView {
         let t = theme(cx);
         let fill_hover = t.fill;
 
-        let (mcp_servers, lsp_servers, last_error, tokens, ctx_window, turn_count) = cx
+        let (mcp_servers, lsp_servers, last_error, tokens, turn_count) = cx
             .try_global::<AgentStoreHandle>()
             .map(|h| {
                 let st = &h.0.read(cx).state;
@@ -43,11 +42,10 @@ impl Render for StatusBarView {
                     st.lsp_servers.clone(),
                     st.last_error.clone(),
                     st.tokens.clone(),
-                    st.context_window_size,
                     st.turns.len(),
                 )
             })
-            .unwrap_or((vec![], vec![], None, None, None, 0));
+            .unwrap_or((vec![], vec![], None, None, 0));
 
         let mcp_failed = mcp_servers
             .iter()
@@ -57,17 +55,6 @@ impl Render for StatusBarView {
             .iter()
             .filter(|s| s.status == ServerRuntimeStatus::Failed)
             .count();
-
-        let ctx_pct = tokens.as_ref().zip(ctx_window).and_then(|(tk, win)| {
-            (win > 0).then(|| {
-                let used = if tk.last_call_input > 0 {
-                    tk.last_call_input
-                } else {
-                    tk.turn.input.saturating_add(tk.turn.output)
-                };
-                ((used as f64 / win as f64) * 100.0).min(100.0) as f32
-            })
-        });
 
         let theme_pref = cx
             .try_global::<ThemeState>()
@@ -94,29 +81,8 @@ impl Render for StatusBarView {
             .border_color(t.line)
             .text_size(px(t.fs_xs))
             .text_color(t.fg_3)
-            // 左半簇：上下文环形仪表（模型与权限模式已集中在输入卡内控制）
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .when_some(ctx_pct, |this, pct| {
-                        this.child(
-                            div()
-                                .id("statusbar-context-gauge")
-                                .cursor_pointer()
-                                .px(px(4.0))
-                                .py(px(1.0))
-                                .rounded(px(RADIUS_XS))
-                                .hover(move |s| s.bg(fill_hover))
-                                .on_click(|_, _, cx| {
-                                    ShellActions::open_dock_tab(DockTabKind::Inspector, cx);
-                                    ShellActions::set_inspector_tab(InspectorTab::Overview, cx);
-                                })
-                                .child(context_ring("statusbar-ctx-ring", pct, &t)),
-                        )
-                    }),
-            )
+            // 左半簇占位（上下文窗口剩余指示已移至输入卡底栏模型左侧）
+            .child(div())
             // 右半簇：最近错误清除 / MCP·LSP 告警 / Token 汇总 / 回合数 / 主题切换
             .child(
                 div()

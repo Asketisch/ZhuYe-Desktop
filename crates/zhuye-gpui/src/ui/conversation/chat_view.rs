@@ -1,5 +1,6 @@
 //! 主聊天区域控制器与视图（WorkHead、ViewRing、ContextBanner、Hero <-> Chat 过渡及分屏 Diff）。
 
+use crate::app::HostRuntime;
 use crate::stores::queue::{select_has_blocking_form_takeover, select_is_turn_running};
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::RADIUS_MD;
@@ -8,17 +9,22 @@ use crate::ui::conversation::home::HomeHeroView;
 use crate::ui::conversation::message_list::{MessageListView, TurnActionHandlers};
 use crate::ui::conversation::takeovers::TakeoversView;
 use crate::ui::harness::plan_dock::render_chat_plan_capsule;
-use crate::ui::harness::todo_capsule::{render_chat_todo_capsule, render_chat_todo_popover};
+use crate::ui::harness::todo_capsule::{
+    CapsulePanelState, apply_capsule_open, render_capsule_toggle_btn, render_chat_capsule_overlay,
+    render_chat_goal_capsule, render_chat_todo_capsule, spawn_git_meta_refresh,
+};
 use crate::ui::input::ComposerView;
-use crate::ui::nav::{ChatViewMode, NavController, NavRoute};
-use crate::ui::primitives::{badge_pill, icon_btn_tip, pill_btn, theme, tr, tr_vars};
+use crate::ui::nav::{ChatViewMode, NavController};
+use crate::ui::primitives::{badge_pill, icon_btn_tip, pill_btn, status_dot, theme, tr, tr_vars};
 use crate::widgets::code_diff::DiffViewerView;
 use crate::widgets::markdown::ImageLightbox;
 use gpui_kit::component::IconName;
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
+use zhuye_desktop_host::services;
 
 /// 主对话容器（统一管理首页英雄态、活动对话流、子代理只读查看、轨迹模式及 Diff 分屏）。
 pub struct ChatView {
@@ -35,10 +41,13 @@ pub struct ChatView {
     pub(crate) bound_sub_id: Option<String>,
     pub(crate) sub_loading: bool,
     pub(crate) sub_error: Option<String>,
+    pub(crate) git_branch: Option<String>,
     pub(crate) git_summary: Option<(usize, usize)>,
     pub(crate) bind_seq: u64,
     pub(crate) sub_pop_open: bool,
     pub(crate) todo_pop_open: bool,
+    pub(crate) capsule_sections: CapsulePanelState,
+    pub(crate) focus_handle: FocusHandle,
 }
 
 impl ChatView {
@@ -55,6 +64,9 @@ impl ChatView {
         let sub_messages =
             cx.new(|cx| MessageListView::new(lightbox.clone(), TurnActionHandlers::default(), cx));
         let takeovers = cx.new(|cx| TakeoversView::new(window, cx));
+        let capsule_open = cx
+            .try_global::<PreferencesStore>()
+            .is_some_and(|p| p.snapshot().shell_ui.capsule_open);
 
         let mut this = Self {
             hero,
@@ -70,13 +82,17 @@ impl ChatView {
             bound_sub_id: None,
             sub_loading: false,
             sub_error: None,
+            git_branch: None,
             git_summary: None,
             bind_seq: 0,
             sub_pop_open: false,
-            todo_pop_open: false,
+            todo_pop_open: capsule_open,
+            capsule_sections: CapsulePanelState::default(),
+            focus_handle: cx.focus_handle(),
         };
         this.install_observers(cx);
         this.refresh_split_diff(cx);
+        spawn_git_meta_refresh(cx);
         this
     }
 }
@@ -87,10 +103,17 @@ impl Render for ChatView {
 
         let t = theme(cx);
         let nav = NavController::entity(cx).read(cx).clone();
-        let state = cx
+        let (state, stored_goal_snapshot) = cx
             .try_global::<AgentStoreHandle>()
-            .map(|h| h.0.read(cx).state.clone())
+            .map(|h| {
+                let s = h.0.read(cx);
+                (s.state.clone(), s.goal_snapshot.clone())
+            })
             .unwrap_or_default();
+        let goal_snapshot = cx
+            .try_global::<HostRuntime>()
+            .and_then(|rt| services::agent::goal_snapshot(&rt.agent))
+            .or(stored_goal_snapshot);
 
         let split_on = cx
             .try_global::<PreferencesStore>()
@@ -129,11 +152,19 @@ impl Render for ChatView {
             .unwrap_or_else(|| tr("nav.newChat", cx));
 
         div()
+            .id("chat-view-root")
+            .debug_selector(|| "chat-view-root".into())
+            .track_focus(&self.focus_handle)
             .relative()
             .size_full()
             .flex()
             .flex_col()
             .overflow_hidden()
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                if this.todo_pop_open && ev.keystroke.key.as_str() == "escape" {
+                    apply_capsule_open(this, false, cx);
+                }
+            }))
             .child(
                 div()
                     .flex()
@@ -149,6 +180,9 @@ impl Render for ChatView {
                             .flex()
                             .items_center()
                             .gap(px(8.0))
+                            .when(running, |row| {
+                                row.child(status_dot("chat-head-running-dot", 6.0, t.accent, true))
+                            })
                             .child(
                                 div()
                                     .text_size(px(t.fs_sm))
@@ -179,6 +213,14 @@ impl Render for ChatView {
                             .gap(px(6.0))
                             .children(render_chat_todo_capsule(
                                 &state,
+                                self.todo_pop_open,
+                                &t,
+                                cx,
+                                cx.entity().downgrade(),
+                            ))
+                            .children(render_chat_goal_capsule(
+                                &state,
+                                goal_snapshot.as_ref(),
                                 self.todo_pop_open,
                                 &t,
                                 cx,
@@ -235,18 +277,12 @@ impl Render for ChatView {
                                     },
                                 )),
                             )
-                            .child(
-                                icon_btn_tip(
-                                    "head-settings",
-                                    IconName::Settings,
-                                    false,
-                                    tr("harness.title.settings", cx),
-                                    &t,
-                                )
-                                .on_click(|_, _, cx| {
-                                    NavController::navigate(NavRoute::Settings, cx)
-                                }),
-                            ),
+                            .child(render_capsule_toggle_btn(
+                                self.todo_pop_open,
+                                &t,
+                                cx,
+                                cx.entity().downgrade(),
+                            )),
                     ),
             )
             .child(if let Some((_, child_id)) = nav.active_sub_session {
@@ -436,12 +472,12 @@ impl Render for ChatView {
                     })
                     .into_any_element()
             })
-            .children(render_chat_todo_popover(
+            .children(render_chat_capsule_overlay(
+                self,
                 &state,
-                self.todo_pop_open,
+                goal_snapshot.as_ref(),
                 &t,
                 cx,
-                cx.entity().downgrade(),
             ))
             .child(self.lightbox.clone())
     }

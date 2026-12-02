@@ -29,7 +29,13 @@ pub struct PlanDockView {
 }
 
 impl PlanDockView {
-    pub fn new(lightbox: Entity<ImageLightbox>) -> Self {
+    pub fn new(lightbox: Entity<ImageLightbox>, cx: &mut Context<Self>) -> Self {
+        if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
+            cx.observe(&agent_store, |_, _, cx| cx.notify()).detach();
+        }
+        if let Some(shell) = cx.try_global::<ShellUiHandle>().map(|h| h.0.clone()) {
+            cx.observe(&shell, |_, _, cx| cx.notify()).detach();
+        }
         Self {
             md_view: None,
             rendered_key: String::new(),

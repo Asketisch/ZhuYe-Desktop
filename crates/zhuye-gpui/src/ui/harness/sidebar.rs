@@ -1,12 +1,14 @@
-//! 左侧可折叠会话导航侧栏容器（固定入口 + 置顶会话 + 按工作区分组）。
+//! 左侧可折叠会话导航侧栏容器（固定入口 + 置顶会话 + 可折叠工作区与全部历史会话）。
 
 use std::collections::HashSet;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::workspaces::WorkspaceInfo;
@@ -14,10 +16,32 @@ use zhuye_protocol::SessionInfo;
 
 use crate::app::HostRuntime;
 use crate::i18n::I18nState;
-use crate::stores::PreferencesStore;
-use crate::theme::tokens::SIDEBAR_WIDTH;
+use crate::stores::queue::select_is_turn_running;
+use crate::stores::{AgentStore, AgentStoreHandle, PreferencesStore};
+use crate::theme::tokens::{RADIUS_XS, SIDEBAR_WIDTH, ZhuyeTheme};
+use crate::ui::harness::sidebar_sections::SidebarGroups;
+use crate::ui::harness::sidebar_ws::WS_SESSION_FOLD_LIMIT;
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{theme, tr};
+use crate::ui::primitives::{icon_btn_tip, named_debug_selector, theme, tr, with_tooltip};
+
+pub(crate) type SidebarLiveKey = (Option<String>, bool, Vec<String>, usize);
+
+fn sidebar_live_key(store: &AgentStore) -> SidebarLiveKey {
+    let fg_running = select_is_turn_running(&store.state);
+    let mut bg_ids = store.background.running_ids();
+    bg_ids.sort();
+    let pending = store.state.pending_approvals.len()
+        + store.state.pending_questions.len()
+        + store.state.pending_ask_user.len()
+        + store.state.pending_elicitations.len()
+        + usize::from(store.state.pending_plan.is_some());
+    (
+        store.state.loaded_session_id.clone(),
+        fg_running,
+        bg_ids,
+        pending,
+    )
+}
 
 /// 左侧可折叠会话侧栏视图。
 pub struct SidebarView {
@@ -26,14 +50,18 @@ pub struct SidebarView {
     pub(crate) sessions: Vec<SessionInfo>,
     pub(crate) loading: bool,
     pub(crate) last_reload_seq: u64,
-    pub(crate) collapsed_workspaces: HashSet<String>,
+    pub(crate) last_live_key: SidebarLiveKey,
+    pub(crate) workspaces_section_collapsed: bool,
+    pub(crate) sessions_section_collapsed: bool,
+    pub(crate) all_sessions_expanded: bool,
+    pub(crate) expanded_workspaces: HashSet<String>,
     pub(crate) collapsed_sub_parents: HashSet<String>,
     pub(crate) expanded_sub_parents: HashSet<String>,
     pub(crate) expanded_ws_sessions: HashSet<String>,
     pub(crate) hidden_workspaces: HashSet<String>,
-    pub(crate) menu_session_id: Option<String>,
+    pub(crate) menu_session_key: Option<String>,
     pub(crate) menu_workspace_path: Option<String>,
-    pub(crate) rename_session_id: Option<String>,
+    pub(crate) rename_session_key: Option<String>,
     pub(crate) rename_input: Option<Entity<InputState>>,
     pub(crate) rename_workspace_path: Option<String>,
     pub(crate) rename_workspace_input: Option<Entity<InputState>>,
@@ -59,6 +87,23 @@ impl SidebarView {
             cx.notify();
         })
         .detach();
+        let nav = NavController::entity(cx);
+        cx.observe(&nav, |_, _, cx| cx.notify()).detach();
+        let last_live_key =
+            if let Some(store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
+                let init_key = sidebar_live_key(store.read(cx));
+                cx.observe(&store, |this, ent, cx| {
+                    let next = sidebar_live_key(ent.read(cx));
+                    if this.last_live_key != next {
+                        this.last_live_key = next;
+                        cx.notify();
+                    }
+                })
+                .detach();
+                init_key
+            } else {
+                (None, false, Vec::new(), 0)
+            };
 
         let mut this = Self {
             search_input,
@@ -66,14 +111,18 @@ impl SidebarView {
             sessions: Vec::new(),
             loading: false,
             last_reload_seq: 0,
-            collapsed_workspaces: HashSet::new(),
+            last_live_key,
+            workspaces_section_collapsed: false,
+            sessions_section_collapsed: false,
+            all_sessions_expanded: false,
+            expanded_workspaces: HashSet::new(),
             collapsed_sub_parents: HashSet::new(),
             expanded_sub_parents: HashSet::new(),
             expanded_ws_sessions: HashSet::new(),
             hidden_workspaces: HashSet::new(),
-            menu_session_id: None,
+            menu_session_key: None,
             menu_workspace_path: None,
-            rename_session_id: None,
+            rename_session_key: None,
             rename_input: None,
             rename_workspace_path: None,
             rename_workspace_input: None,
@@ -109,6 +158,154 @@ impl SidebarView {
         })
         .detach();
     }
+
+    /// 渲染工作区下方的可折叠「会话」历史总览区（展示全部历史会话 + 右侧创建无工作区会话入口）。
+    pub(crate) fn render_sessions_section(
+        &mut self,
+        groups: &SidebarGroups,
+        active_id: Option<&str>,
+        query: &str,
+        pinned_set: &HashSet<String>,
+        t: &ZhuyeTheme,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let sec_collapsed = self.sessions_section_collapsed && query.is_empty();
+        let expanded = self.all_sessions_expanded || !query.is_empty();
+        let list = &groups.all_sessions;
+        let shown: &[SessionInfo] = if expanded || list.len() <= WS_SESSION_FOLD_LIMIT {
+            list
+        } else {
+            &list[..WS_SESSION_FOLD_LIMIT]
+        };
+        let hover = t.fill;
+
+        let header = div()
+            .id("sb-sessions-header")
+            .debug_selector(|| "sb-sessions-header".into())
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(4.0))
+            .child(with_tooltip(
+                named_debug_selector(
+                    div()
+                        .id("sb-sessions-toggle")
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .px(px(6.0))
+                        .py(px(3.0))
+                        .rounded(px(RADIUS_XS))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.sessions_section_collapsed = !this.sessions_section_collapsed;
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(t.fs_xs))
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(t.fg_3)
+                                .child(tr("harness.sb.sessions", cx)),
+                        )
+                        .child(
+                            Icon::new(if sec_collapsed {
+                                IconName::ChevronRight
+                            } else {
+                                IconName::ChevronDown
+                            })
+                            .size(px(12.0))
+                            .text_color(t.fg_4),
+                        ),
+                    &ElementId::from("sb-sessions-toggle"),
+                ),
+                tr("sidebar.section.toggleSessions", cx),
+            ))
+            .child(
+                icon_btn_tip(
+                    "sb-new-unassigned-chat",
+                    gpui_kit::assets::IconName::MessageCirclePlus,
+                    false,
+                    tr("sidebar.newUnassignedChat", cx),
+                    t,
+                )
+                .w(px(22.0))
+                .h(px(22.0))
+                .on_click(cx.listener(|this, _, _, cx| this.new_unassigned_chat(cx))),
+            );
+
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if !sec_collapsed {
+            for sess in shown {
+                let is_pinned = pinned_set.contains(&sess.session_id.to_string());
+                rows.push(
+                    self.render_session_row(
+                        sess,
+                        "all",
+                        active_id,
+                        &groups.children_map,
+                        &groups.running_ids,
+                        &groups.pending_flags,
+                        is_pinned,
+                        t,
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+            }
+            if list.len() > WS_SESSION_FOLD_LIMIT && query.is_empty() {
+                rows.push(
+                    named_debug_selector(
+                        div()
+                            .id("sb-sessions-show-more")
+                            .px(px(14.0))
+                            .py(px(4.0))
+                            .rounded(px(RADIUS_XS))
+                            .text_size(px(t.fs_xs))
+                            .text_color(t.fg_4)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover).text_color(t.fg_2))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.all_sessions_expanded = !this.all_sessions_expanded;
+                                cx.notify();
+                            }))
+                            .child(tr(
+                                if expanded {
+                                    "sidebar.group.showLess"
+                                } else {
+                                    "sidebar.group.showMore"
+                                },
+                                cx,
+                            )),
+                        &ElementId::from("sb-sessions-show-more"),
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
+
+        div()
+            .id("sb-sessions-section")
+            .debug_selector(|| "sb-sessions-section".into())
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(header)
+            .when(!sec_collapsed && rows.is_empty() && !self.loading, |el| {
+                el.child(
+                    div()
+                        .px(px(6.0))
+                        .py(px(3.0))
+                        .text_size(px(t.fs_xs))
+                        .text_color(t.fg_4)
+                        .child(tr("sidebar.empty", cx)),
+                )
+            })
+            .children(rows)
+    }
 }
 
 impl Render for SidebarView {
@@ -133,36 +330,39 @@ impl Render for SidebarView {
             .unwrap_or_default();
 
         let groups = self.collect_sidebar_groups(&query, &pinned_set, cx);
-        let group_elements = groups
-            .ws_groups
+        let pinned_elements = groups
+            .pinned_rows
             .iter()
-            .map(|(ws_path, list)| {
-                self.render_workspace_group(
-                    ws_path,
-                    list,
+            .map(|sess| {
+                self.render_session_row(
+                    sess,
+                    "pin",
                     active_id.as_deref(),
-                    &query,
-                    &groups,
-                    &pinned_set,
+                    &groups.children_map,
+                    &groups.running_ids,
+                    &groups.pending_flags,
+                    true,
                     &t,
                     cx,
                 )
             })
             .collect::<Vec<_>>();
-
-        let mut pinned_elements = Vec::new();
-        for sess in &groups.pinned_rows {
-            pinned_elements.push(self.render_session_row(
-                sess,
-                active_id.as_deref(),
-                &groups.children_map,
-                &groups.running_ids,
-                &groups.pending_flags,
-                true,
-                &t,
-                cx,
-            ));
-        }
+        let workspaces_section = self.render_workspaces_section(
+            &groups,
+            active_id.as_deref(),
+            &query,
+            &pinned_set,
+            &t,
+            cx,
+        );
+        let sessions_section = self.render_sessions_section(
+            &groups,
+            active_id.as_deref(),
+            &query,
+            &pinned_set,
+            &t,
+            cx,
+        );
 
         div()
             .id("zhuye-sidebar")
@@ -185,7 +385,7 @@ impl Render for SidebarView {
                     .p(px(8.0))
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .when(!pinned_elements.is_empty(), |this| {
                         this.child(
                             div()
@@ -212,7 +412,8 @@ impl Render for SidebarView {
                                 .child(tr("chat.loading", cx)),
                         )
                     })
-                    .children(group_elements),
+                    .child(workspaces_section)
+                    .child(sessions_section),
             )
             .child(self.render_sidebar_footer(&t, cx))
     }
