@@ -140,6 +140,10 @@ async fn import_dialog_discovers_previews_and_imports_external_sessions(cx: &mut
 
 #[gpui_kit::test]
 async fn import_dialog_entrypoints_search_filter_and_open_session_flow(cx: &mut TestAppContext) {
+    // 按坐标点击侧栏入口依赖进程级工作区稳定，持锁与工作区改动方串行化。
+    let _ws_guard = crate::ui::tests::WORKSPACE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let _shell = boot_ui_harness(cx);
     let win = cx.windows()[0];
     let mut vcx = VisualTestContext::from_window(win, cx);

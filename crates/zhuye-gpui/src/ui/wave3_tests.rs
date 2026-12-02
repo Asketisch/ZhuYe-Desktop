@@ -75,6 +75,10 @@ async fn wave3_routes_render_and_settings_tabs_mount(cx: &mut TestAppContext) {
 async fn sidebar_simplified_nav_workspace_session_subagent_and_dropdown_menu(
     cx: &mut TestAppContext,
 ) {
+    // 按坐标点击侧栏行依赖进程级工作区稳定，持锁与工作区改动方串行化。
+    let _ws_guard = crate::ui::tests::WORKSPACE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let shell = boot_ui_harness(cx);
     let win = cx.windows()[0];
     let mut vcx = VisualTestContext::from_window(win, cx);

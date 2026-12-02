@@ -37,6 +37,11 @@ fn make_session(title: &str, ws: &str, age_secs: i64) -> SessionInfo {
 
 #[gpui_kit::test]
 async fn sidebar_workspace_controls_menu_and_five_session_fold(cx: &mut gpui_kit::TestAppContext) {
+    // 侧栏会把进程级 `WorkspaceState` 的当前工作区渲染为首个分组头，并发测试切换工作区时
+    // 其下全部行整体移位，按上一帧坐标的点击会落到相邻行：持锁与所有工作区改动方串行化。
+    let _ws_guard = crate::ui::tests::WORKSPACE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let shell = boot_ui_harness(cx);
     let win = cx.windows()[0];
     let mut vcx = VisualTestContext::from_window(win, cx);
