@@ -39,7 +39,7 @@ jobs:
           python-version: "3.12"
       - name: Run Python scheduler & reliability selector tests
         run: |
-          python -m unittest -v tests.test_runner tests.verification.test_select_reliability
+          python -m unittest -v tests.test_runner tests.test_performance tests.verification.test_select_reliability
           python tests/runner.py list >/dev/null
           printf 'crates/zhuye-gpui/src/stores/reducer.rs\n' | python tests/verification/select_reliability.py --from-file - >/dev/null
       - name: Run artifact codesign entitlements self-test

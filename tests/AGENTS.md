@@ -20,7 +20,7 @@
 | `live/` | L6 实模型演练（默认跳过）：`run.sh` 在 `ZHUYE_LIVE=1` 时转调 `desktop_e2e.sh` 连接真实模型端点验证全链路协议形状；真机窗口实模型入口仍在 `window_e2e.sh` |
 | `fixtures/` | `lsp` / `mcp` stdio 模拟服务器 |
 | `contracts/` | `ops.json` / `events.json` / `payloads.json` / `roundtrips.json` 跨运行时线格式契约 JSON |
-| `runner.py` 等 | 统一调度器（`runner.py` / `test_registry.py` / `test_runner.py` / `performance.py` 支持 `ZHUYE_PERF_BIN`、`ZHUYE_PERF_CARGO_PROFILE` 与 Linux 无头 `xvfb-run`） |
+| `runner.py` 等 | 统一调度器（`runner.py` / `test_registry.py` / `test_runner.py` / `performance.py` / `test_performance.py` 支持 `ZHUYE_PERF_BIN`、`ZHUYE_PERF_CARGO_PROFILE`、`ZHUYE_PERF_TIMEOUT` 与 Linux 无头 `xvfb-run`） |
 | `guest/` | UTM / Tart 来宾的一键依赖安装与离线 L5 入口 |
 | `verification/` | diff 触发的可靠性增量选择器（`reliability.json` 规则对齐纯 Rust/GPUI 路径 + `select_reliability.py` + `test_select_reliability.py`） |
 | 文档 | `README.md` / `COVERAGE.md` / `RUNTIME_COVERAGE.md` / `PLAN.md` |

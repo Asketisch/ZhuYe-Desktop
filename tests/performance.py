@@ -24,27 +24,54 @@ else:
     BINARY = _DEFAULT_BIN
 
 
-_CARGO_TIMEOUT = int(os.environ.get("ZHUYE_PERF_TIMEOUT", "900"))
+_CARGO_TIMEOUT = int(os.environ.get("ZHUYE_PERF_TIMEOUT") or "1500")
 
 
-def _resolve_cargo_profile() -> str | None:
+def _resolve_cargo_profile(binary: Path = BINARY) -> str | None:
     profile = os.environ.get("ZHUYE_PERF_CARGO_PROFILE", "").strip()
     if profile:
         return profile
-    if BINARY.parent.name in ("release-fast", "release"):
-        return BINARY.parent.name
+    if binary.parent.name in ("release-fast", "release"):
+        return binary.parent.name
     return None
 
 
+def _cargo_profile_args(profile: str | None) -> list[str]:
+    if not profile or profile in ("debug", "test"):
+        return []
+    if profile == "release":
+        return ["--release"]
+    return ["--profile", profile]
+
+
+def _decode_timeout_stream(stream: str | bytes | None) -> str:
+    if stream is None:
+        return ""
+    if isinstance(stream, bytes):
+        return stream.decode("utf-8", "replace")
+    return stream
+
+
 def run(command: list[str], *, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        command,
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=_CARGO_TIMEOUT,
-    )
+    try:
+        return subprocess.run(
+            command,
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=_CARGO_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired as exc:
+        stdout = _decode_timeout_stream(exc.stdout)
+        stderr = _decode_timeout_stream(exc.stderr)
+        timeout_msg = f"\n[ERROR] 命令超时（{_CARGO_TIMEOUT}s）: {' '.join(command)}\n"
+        return subprocess.CompletedProcess(
+            args=command,
+            returncode=124,
+            stdout=stdout,
+            stderr=f"{stderr}{timeout_msg}",
+        )
 
 
 def main() -> int:
@@ -104,12 +131,7 @@ def main() -> int:
             cold_start_seconds.append(round(elapsed, 3))
         report["cold_start_seconds"] = cold_start_seconds
 
-    profile_args: list[str] = []
-    cargo_profile = _resolve_cargo_profile()
-    if cargo_profile == "release":
-        profile_args = ["--release"]
-    elif cargo_profile:
-        profile_args = ["--profile", cargo_profile]
+    profile_args = _cargo_profile_args(_resolve_cargo_profile())
 
     frontend = run(["cargo", "test", "--locked", *profile_args, "-p", "zhuye-gpui", "--lib", "--features", "test-support", "perf_tests", "--", "--nocapture"])
     report["frontend_perf"] = {
