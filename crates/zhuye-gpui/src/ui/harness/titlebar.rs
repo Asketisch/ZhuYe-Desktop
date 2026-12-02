@@ -13,6 +13,19 @@ use crate::theme::{ThemePreference, ThemeState};
 use crate::ui::nav::{NavController, NavRoute, ShellActions};
 use crate::ui::primitives::{badge_pill, icon_btn_tip, key_hint, theme, tr, with_tooltip};
 
+/// 响应系统标题栏拖拽区双击：macOS 遵循系统双击偏好；其它平台真实窗口最大化/还原，无头 TestWindow 回退空操作避免未实现 panic。
+fn handle_titlebar_double_click(ev: &gpui_kit::MouseDownEvent, window: &mut Window) {
+    if ev.click_count != 2 {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    window.titlebar_double_click();
+    #[cfg(all(not(target_os = "macos"), not(any(test, feature = "test-support"))))]
+    window.zoom_window();
+    #[cfg(all(not(target_os = "macos"), any(test, feature = "test-support")))]
+    window.titlebar_double_click();
+}
+
 /// 顶部窗口标题条视图（消费全局 `ShellUiStore` 与 `AgentStore`）。
 pub struct TitleBarView;
 
@@ -120,12 +133,7 @@ impl Render for TitleBarView {
                             .h(px(TITLEBAR_HEIGHT))
                             .window_control_area(WindowControlArea::Drag)
                             .on_mouse_down(gpui_kit::MouseButton::Left, |ev, window, _| {
-                                if ev.click_count == 2 {
-                                    #[cfg(target_os = "macos")]
-                                    window.titlebar_double_click();
-                                    #[cfg(not(target_os = "macos"))]
-                                    window.zoom_window();
-                                }
+                                handle_titlebar_double_click(ev, window);
                             }),
                     )
                     .child(
@@ -183,12 +191,7 @@ impl Render for TitleBarView {
                     .h(px(TITLEBAR_HEIGHT))
                     .window_control_area(WindowControlArea::Drag)
                     .on_mouse_down(gpui_kit::MouseButton::Left, |ev, window, _| {
-                        if ev.click_count == 2 {
-                            #[cfg(target_os = "macos")]
-                            window.titlebar_double_click();
-                            #[cfg(not(target_os = "macos"))]
-                            window.zoom_window();
-                        }
+                        handle_titlebar_double_click(ev, window);
                     }),
             )
             // 右簇：通知收件箱、底部终端、右检查器、命令面板 ⌘K、单色开关、主题循环
