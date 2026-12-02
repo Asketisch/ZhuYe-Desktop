@@ -133,7 +133,7 @@ impl Render for ChatView {
             .zip(state.context_window_size)
             .and_then(|(tk, win)| {
                 (win > 0).then(|| {
-                    let used = tk.last_call_input.max(tk.turn.input);
+                    let used = tk.current_context_input();
                     ((used as f64 / win as f64) * 100.0).min(100.0) as u32
                 })
             })

@@ -133,3 +133,29 @@ fn tokens_from_rollout_reconstructs_session_usage_and_cache() {
     assert_eq!(bucket.cached, 500);
     assert_eq!(bucket.calls, 2);
 }
+
+#[test]
+fn tokens_from_rollout_tracks_last_call_cache_and_repairs_unfolded_segments() {
+    let tid = TurnId::new();
+    let records = vec![RolloutRecord::TokenCount {
+        turn_id: tid,
+        usage: zhuye_protocol::event_msg::TokenUsage {
+            input_tokens: 500,
+            output_tokens: 100,
+            cached_tokens: 8_000,
+            cache_write_tokens: 500,
+            total_tokens: 600,
+        },
+        cost_usd: None,
+        model: Some("openai/MiniMax-M3.1-Flash".into()),
+        provider: Some("openai".into()),
+        at: chrono::Utc::now(),
+    }];
+    let state = tokens_from_rollout(&records).expect("should restore unfolded token state");
+    assert_eq!(state.last_call_input, 9_000);
+    assert_eq!(state.last_call_cached, Some(8_000));
+    assert_eq!(state.last_call_cache_write, Some(500));
+    assert_eq!(state.session_total, 9_100);
+    assert_eq!(state.current_context_input(), 9_000);
+    assert_eq!(state.current_cache_metrics(), (8_000, 9_000, true));
+}

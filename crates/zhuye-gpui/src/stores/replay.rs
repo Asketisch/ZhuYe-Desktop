@@ -354,6 +354,21 @@ pub fn tokens_from_rollout(records: &[RolloutRecord]) -> Option<TokenState> {
                     state.session_cost += *cost;
                 }
                 state.last_call_input = usage.input_tokens;
+                state.last_call_cached = Some(usage.cached_tokens);
+                state.last_call_cache_write = Some(usage.cache_write_tokens);
+                if usage.input_tokens > 0 || usage.total_tokens > 0 {
+                    let seq = state.history.last().map_or(1, |p| p.seq + 1);
+                    state.history.push(crate::stores::types::TokenPoint {
+                        seq,
+                        input: usage.input_tokens,
+                        cached: usage.cached_tokens,
+                        at: 0,
+                    });
+                    if state.history.len() > 240 {
+                        let excess = state.history.len() - 240;
+                        state.history.drain(0..excess);
+                    }
+                }
                 if provider.is_some() {
                     state.last_provider = provider.clone();
                 }

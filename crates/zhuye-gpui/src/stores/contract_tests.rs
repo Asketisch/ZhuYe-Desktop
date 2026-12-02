@@ -376,3 +376,74 @@ fn ask_user_question_timeout_tool_end_clears_pending_questions() {
         "ask_user_question 超时结束后必须自动隐藏问题选项卡"
     );
 }
+
+#[test]
+fn token_count_preserves_last_call_metrics_across_turn_total_and_zero_cache() {
+    let mut state = AgentState::new();
+    let call = |input, cached, cache_write, output, total, turn_total| {
+        Event::new(
+            "s-cache",
+            EventMsg::TokenCount(TokenCountEvent {
+                input_tokens: input,
+                output_tokens: output,
+                cached_tokens: cached,
+                cache_write_tokens: cache_write,
+                total_tokens: total,
+                cost_usd: None,
+                provider: Some("openai".into()),
+                credential_label: None,
+                model: Some("MiniMax-M3.1-Flash".into()),
+                turn_total,
+            }),
+        )
+    };
+
+    reduce_event(&mut state, &call(10_000, 9_000, 0, 100, 10_100, false));
+    let tk = state.tokens.as_ref().unwrap();
+    assert_eq!(tk.current_context_input(), 10_000);
+    assert_eq!(tk.current_cache_metrics(), (9_000, 10_000, true));
+
+    // 第 2 次调用未命中缓存时，不得回退到旧 turn.cached。
+    reduce_event(&mut state, &call(12_000, 0, 0, 80, 12_080, false));
+    let tk = state.tokens.as_ref().unwrap();
+    assert_eq!(tk.last_call_cached, Some(0));
+    assert_eq!(tk.current_context_input(), 12_000);
+    assert_eq!(tk.current_cache_metrics(), (0, 12_000, true));
+
+    // 第 3 次调用重新命中缓存，随后收到 turn_total 累计事件。
+    reduce_event(&mut state, &call(13_000, 12_000, 500, 50, 13_050, false));
+    reduce_event(&mut state, &call(35_000, 21_000, 500, 230, 35_230, true));
+    let tk = state.tokens.as_ref().unwrap();
+    assert_eq!(tk.turn.input, 35_000);
+    assert_eq!(tk.turn.cached, 21_000);
+    assert_eq!(tk.current_context_input(), 13_000);
+    assert_eq!(tk.current_cache_metrics(), (12_000, 13_000, true));
+    assert_eq!(tk.last_call_cache_write, Some(500));
+}
+
+#[test]
+fn token_count_repairs_unfolded_cache_segments() {
+    let mut state = AgentState::new();
+    let ev = Event::new(
+        "s-unfolded",
+        EventMsg::TokenCount(TokenCountEvent {
+            input_tokens: 1_000,
+            output_tokens: 100,
+            cached_tokens: 9_000,
+            cache_write_tokens: 500,
+            total_tokens: 1_100,
+            cost_usd: None,
+            provider: Some("openai".into()),
+            credential_label: None,
+            model: Some("relay/model".into()),
+            turn_total: false,
+        }),
+    );
+    reduce_event(&mut state, &ev);
+    let tk = state.tokens.as_ref().unwrap();
+    assert_eq!(tk.last_call_input, 10_500);
+    assert_eq!(tk.last_call_cached, Some(9_000));
+    assert_eq!(tk.last_call_cache_write, Some(500));
+    assert_eq!(tk.session_total, 10_600);
+    assert_eq!(tk.current_cache_metrics(), (9_000, 10_500, true));
+}
