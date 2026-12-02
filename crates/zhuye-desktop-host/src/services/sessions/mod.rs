@@ -2,6 +2,7 @@
 
 mod bind;
 mod crud;
+pub mod import;
 mod list;
 mod name;
 mod search;
@@ -18,6 +19,10 @@ pub use bind::{BindSessionOutput, bind_session, create_session};
 pub use crud::{
     archive_session, delete_session, export_session_json, fork_session, replay_session_records,
     unarchive_session,
+};
+pub use import::{
+    discover_importable_sessions, discover_importable_sessions_scoped, import_sessions,
+    inspect_import_paths,
 };
 pub use list::{list_archived_sessions, list_sessions};
 pub use name::rename as rename_session;

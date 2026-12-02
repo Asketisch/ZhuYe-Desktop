@@ -16,6 +16,7 @@
 #![deny(missing_docs)]
 
 pub mod activity;
+pub mod codec;
 pub mod config_health;
 pub mod discussion;
 pub(crate) mod discussion_events;
@@ -24,6 +25,7 @@ pub mod media;
 pub mod pipeline;
 pub mod prompt_env;
 pub mod sandbox;
+pub mod session_import;
 pub mod stats;
 pub mod tailscale;
 pub mod traces;
