@@ -90,15 +90,22 @@ impl HomeHeroView {
 impl Render for HomeHeroView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let ws = cx
+        let active_ws = cx
             .try_global::<HostRuntime>()
-            .map(|rt| rt.agent.workspace().display().to_string())
+            .and_then(|rt| rt.agent.active_workspace());
+        let ws = active_ws
+            .as_ref()
+            .map(|p| p.display().to_string())
             .unwrap_or_default();
-        let ws_short = ws
-            .rsplit(['/', '\\'])
-            .find(|s| !s.is_empty())
-            .unwrap_or(&ws)
-            .to_string();
+        let ws_short = if ws.is_empty() {
+            tr("composer.top.noWorkspace", cx)
+        } else {
+            ws.rsplit(['/', '\\'])
+                .find(|s| !s.is_empty())
+                .unwrap_or(&ws)
+                .to_string()
+        };
+        let has_ws = active_ws.is_some();
         let fill_2 = t.fill_2;
 
         div()
@@ -130,11 +137,11 @@ impl Render for HomeHeroView {
                                 .items_center()
                                 .gap(px(6.0))
                                 .text_size(px(t.fs_sm))
-                                .text_color(t.fg_3)
+                                .text_color(if has_ws { t.fg_3 } else { t.fg_4 })
                                 .child(
                                     Icon::new(IconName::Folder)
                                         .size(px(13.0))
-                                        .text_color(t.accent),
+                                        .text_color(if has_ws { t.accent } else { t.fg_4 }),
                                 )
                                 .child(ws_short),
                         )

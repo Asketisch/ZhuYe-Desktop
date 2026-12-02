@@ -101,16 +101,24 @@ async fn sidebar_simplified_nav_workspace_session_subagent_and_dropdown_menu(
     }
 
     // 2. 工作区列表 -> 所属会话 -> 历史 subagent 子会话层级及可折叠行为
+    // 先排空初始化阶段的 `refresh_sessions` Tokio 任务，防止后续重绘时覆盖测试注入的列表。
+    let sidebar_ent = vcx.read(|cx| shell.read(cx).sidebar.clone());
+    for _ in 0..40 {
+        let still_loading = vcx.read(|cx| sidebar_ent.read(cx).loading);
+        if !still_loading {
+            break;
+        }
+        vcx.read(|cx| {
+            cx.global::<HostRuntime>().tokio.block_on(async {
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            });
+        });
+        draw_and_settle(&mut vcx);
+    }
+
     let parent_tid = zhuye_protocol::ThreadId::new();
     let child_tid = zhuye_protocol::ThreadId::new();
-    let ws_path = vcx.read(|cx| {
-        cx.global::<HostRuntime>()
-            .agent
-            .workspace()
-            .display()
-            .to_string()
-    });
-    let sidebar_ent = vcx.read(|cx| shell.read(cx).sidebar.clone());
+    let ws_path = "/nonexistent/zhuye-wave3-ws".to_string();
     let ws_for_sess = ws_path.clone();
     vcx.update(|_, cx| {
         sidebar_ent.update(cx, |sb, cx| {
@@ -156,13 +164,15 @@ async fn sidebar_simplified_nav_workspace_session_subagent_and_dropdown_menu(
     let more_sel: &'static str = Box::leak(format!("sb-more-{parent_tid}").into_boxed_str());
 
     let ws_b = vcx.debug_bounds(ws_sel).expect("应渲染工作区分组");
-    let sess_b = vcx.debug_bounds(sess_sel).expect("工作区下应显示主会话");
+    let sess_b = vcx
+        .debug_bounds(sess_sel)
+        .expect("工作区下方会话区应显示主会话");
     let sub_b = vcx
         .debug_bounds(sub_sel)
         .expect("主会话下应显示 subagent 子会话");
     assert!(sess_b.top() > ws_b.top() && sub_b.top() > sess_b.top());
 
-    // 折叠/展开 subagent 与工作区
+    // 折叠/展开 subagent、工作区分组与可折叠工作区大区块
     let tog_b = vcx.debug_bounds(sub_tog).expect("subagent toggle");
     vcx.simulate_click(tog_b.center(), Modifiers::default());
     draw_and_settle(&mut vcx);
@@ -171,17 +181,38 @@ async fn sidebar_simplified_nav_workspace_session_subagent_and_dropdown_menu(
     draw_and_settle(&mut vcx);
     assert!(vcx.debug_bounds(sub_sel).is_some(), "展开后应显示 subagent");
 
-    vcx.simulate_click(ws_b.center(), Modifiers::default());
-    draw_and_settle(&mut vcx);
+    let ws_sess_sel: &'static str = Box::leak(format!("sb-sess-ws-{parent_tid}").into_boxed_str());
     assert!(
-        vcx.debug_bounds(sess_sel).is_none(),
-        "折叠工作区后应隐藏会话"
+        vcx.debug_bounds(ws_sess_sel).is_none(),
+        "单个工作区默认折叠组内会话"
     );
     vcx.simulate_click(ws_b.center(), Modifiers::default());
     draw_and_settle(&mut vcx);
     assert!(
-        vcx.debug_bounds(sess_sel).is_some(),
-        "展开工作区后应显示会话"
+        vcx.debug_bounds(ws_sess_sel).is_some(),
+        "展开工作区后应显示组内会话"
+    );
+    vcx.simulate_click(ws_b.center(), Modifiers::default());
+    draw_and_settle(&mut vcx);
+    assert!(
+        vcx.debug_bounds(ws_sess_sel).is_none(),
+        "再次折叠工作区后应隐藏组内会话"
+    );
+
+    let ws_sec_tog = vcx
+        .debug_bounds("sb-workspaces-toggle")
+        .expect("工作区大区块折叠按钮");
+    vcx.simulate_click(ws_sec_tog.center(), Modifiers::default());
+    draw_and_settle(&mut vcx);
+    assert!(
+        vcx.debug_bounds(ws_sel).is_none(),
+        "折叠工作区大区块后应隐藏工作区项"
+    );
+    vcx.simulate_click(ws_sec_tog.center(), Modifiers::default());
+    draw_and_settle(&mut vcx);
+    assert!(
+        vcx.debug_bounds(ws_sel).is_some(),
+        "展开工作区大区块后应显示工作区项"
     );
 
     // 3. 会话右侧 `...` 选项菜单在按钮底部以垂直列表展开（非 grid）

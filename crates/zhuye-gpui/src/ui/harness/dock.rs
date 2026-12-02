@@ -10,7 +10,7 @@ use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::files::DirEntry;
 
 use crate::app::HostRuntime;
-use crate::stores::{DockTabKind, ShellUiHandle, ShellUiStore};
+use crate::stores::{AgentStoreHandle, DockTabKind, ShellUiHandle, ShellUiStore};
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::harness::dock_tabs::{render_agents_tab, render_dock_launcher, render_files_split};
 use crate::ui::harness::inspector::InspectorView;
@@ -39,8 +39,11 @@ impl DockPanelView {
         lightbox: Entity<ImageLightbox>,
         cx: &mut Context<Self>,
     ) -> Self {
+        if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
+            cx.observe(&agent_store, |_, _, cx| cx.notify()).detach();
+        }
         let inspector = cx.new(InspectorView::new);
-        let plan_dock = cx.new(|_| PlanDockView::new(lightbox));
+        let plan_dock = cx.new(|cx| PlanDockView::new(lightbox, cx));
         let mut this = Self {
             inspector,
             plan_dock,
@@ -269,6 +272,7 @@ impl Render for DockPanelView {
         let is_resizing = shell.dock_resizing.is_some();
         div()
             .id("zhuye-right-dock")
+            .debug_selector(|| "zhuye-right-dock".into())
             .relative()
             .h_full()
             .w(px(effective_w as f32))
@@ -373,28 +377,29 @@ impl Render for DockPanelView {
                                                     })
                                                     .child(title),
                                             )
-                                            .when(tab.kind != DockTabKind::Inspector, |el| {
-                                                el.child(
-                                                    div()
-                                                        .id(gpui_kit::SharedString::from(format!(
-                                                            "dock-tab-close-{}",
-                                                            tab.id
-                                                        )))
-                                                        .p(px(1.0))
-                                                        .rounded(px(RADIUS_XS))
-                                                        .hover(move |s| s.bg(hover))
-                                                        .on_click(move |_, _, cx| {
-                                                            ShellActions::close_dock_tab(
-                                                                &close_id, cx,
-                                                            );
-                                                        })
-                                                        .child(
-                                                            Icon::new(IconName::Close)
-                                                                .size(px(10.0))
-                                                                .text_color(t.fg_4),
-                                                        ),
-                                                )
-                                            })
+                                            .child(
+                                                div()
+                                                    .id(gpui_kit::SharedString::from(format!(
+                                                        "dock-tab-close-{}",
+                                                        tab.id
+                                                    )))
+                                                    .debug_selector({
+                                                        let cid = tab.id.clone();
+                                                        move || format!("dock-tab-close-{cid}")
+                                                    })
+                                                    .p(px(1.0))
+                                                    .rounded(px(RADIUS_XS))
+                                                    .hover(move |s| s.bg(hover))
+                                                    .on_click(move |_, _, cx| {
+                                                        cx.stop_propagation();
+                                                        ShellActions::close_dock_tab(&close_id, cx);
+                                                    })
+                                                    .child(
+                                                        Icon::new(IconName::Close)
+                                                            .size(px(10.0))
+                                                            .text_color(t.fg_4),
+                                                    ),
+                                            )
                                     }))
                                     .child(
                                         icon_btn_tip(

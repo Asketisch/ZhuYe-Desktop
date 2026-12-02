@@ -42,6 +42,35 @@ impl UsagePageView {
             rate_cards: Vec::new(),
         };
         this.refresh(cx);
+        let nav = NavController::entity(cx);
+        cx.observe(&nav, |this, nav, cx| {
+            let cur = &nav.read(cx).active_session_id;
+            if *cur != this.session_id {
+                this.refresh(cx);
+                cx.notify();
+            }
+        })
+        .detach();
+        if let Some(handle) = cx.try_global::<AgentStoreHandle>().cloned() {
+            let mut prev_total = handle
+                .0
+                .read(cx)
+                .state
+                .tokens
+                .as_ref()
+                .map(|t| t.session_total);
+            cx.observe(&handle.0, move |this, store, cx| {
+                let st = &store.read(cx).state;
+                let cur_total = st.tokens.as_ref().map(|t| t.session_total);
+                let sid_changed = st.loaded_session_id != this.session_id;
+                if cur_total != prev_total || sid_changed {
+                    prev_total = cur_total;
+                    this.refresh(cx);
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         this
     }
 

@@ -13,7 +13,7 @@ use crate::app::HostRuntime;
 use crate::i18n::{I18nState, Locale};
 use crate::stores::types::{ToolCallStatus, Turn, TurnItem, TurnRunStatus};
 use crate::stores::{AgentStoreHandle, DockTabKind, ShellUiHandle};
-use crate::ui::nav::{NavController, ShellActions};
+use crate::ui::nav::{NavController, NavRoute, ShellActions};
 use crate::ui::tests::boot_ui_harness;
 
 fn settle(vcx: &mut VisualTestContext) {
@@ -334,9 +334,25 @@ async fn todo_capsule_turn_changes_distinction_and_inspector_usage_merge(cx: &mu
         .expect("TodoWrite 执行后会话右上角应显示 Todo 胶囊");
     vcx.simulate_click(capsule.center(), Modifiers::default());
     settle(&mut vcx);
+    let chat_root = vcx
+        .debug_bounds("chat-view-root")
+        .expect("chat-view-root bounds");
+    let pop_bounds = vcx
+        .debug_bounds("chat-todo-popover")
+        .expect("点击右上角 Todo 胶囊应展开 Todo 清单");
     assert!(
-        vcx.debug_bounds("chat-todo-popover").is_some(),
-        "点击右上角 Todo 胶囊应展开 Todo 清单"
+        pop_bounds.origin.y >= capsule.bottom()
+            && pop_bounds.origin.y <= chat_root.top() + px(80.0),
+        "悬浮胶囊面板必须展开在会话顶部胶囊下方（而非底栏左下角）: capsule={capsule:?}, pop={pop_bounds:?}, chat={chat_root:?}"
+    );
+    assert!(
+        pop_bounds.right() <= chat_root.right() + px(2.0)
+            && pop_bounds.right() >= chat_root.right() - px(40.0),
+        "悬浮胶囊面板必须贴合会话区域右上角: pop={pop_bounds:?}, chat={chat_root:?}"
+    );
+    assert!(
+        pop_bounds.size.height > px(60.0),
+        "悬浮胶囊面板高度不能被内层 Scrollable 折叠为 0: {pop_bounds:?}"
     );
     assert!(
         vcx.debug_bounds("inspector-todo-card").is_some(),
@@ -347,4 +363,127 @@ async fn todo_capsule_turn_changes_distinction_and_inspector_usage_merge(cx: &mu
         "本轮改动卡应渲染为带 accent 区分容器的 changes-card"
     );
     let _ = vcx.read(|cx| cx.global::<HostRuntime>().agent.clone());
+}
+
+#[gpui_kit::test]
+async fn top_right_capsule_shows_plan_and_goal_status_and_opens_at_top_right(
+    cx: &mut TestAppContext,
+) {
+    let _shell = boot_ui_harness(cx);
+    let win = cx.windows()[0];
+    let mut vcx = VisualTestContext::from_window(win, cx);
+    vcx.simulate_resize(gpui_kit::size(px(1360.0), px(860.0)));
+    vcx.update(|_, cx| {
+        cx.set_global(I18nState {
+            locale: Locale::ZhCn,
+        });
+        NavController::go_chat(cx);
+    });
+    settle(&mut vcx);
+
+    let store = vcx.read(|cx| cx.global::<AgentStoreHandle>().0.clone());
+    // 1) 计划模式 + Todo 场景：顶部展示 Plan/Todo 胶囊，展开后悬浮面板固定在会话右上角且含计划状态段
+    vcx.update(|_, cx| {
+        store.update(cx, |s, cx| {
+            s.state.loaded_session_id = Some("sess-cap".into());
+            s.state.permission_mode = "plan".into();
+            s.state.plan_draft = Some(crate::stores::aux_types::PlanDraftState {
+                draft_id: "d1".into(),
+                markdown: "# 官网改造计划\n- 第一步".into(),
+                path: None,
+                updated_at: 1,
+            });
+            s.state.todos.push(crate::stores::types::TodoItemState {
+                content: "初始化项目".into(),
+                status: crate::stores::types::TodoItemStatus::InProgress,
+                active_form: None,
+            });
+            cx.notify();
+        });
+    });
+    settle(&mut vcx);
+
+    let chat_root = vcx
+        .debug_bounds("chat-view-root")
+        .expect("chat-view-root bounds");
+    let todo_cap = vcx
+        .debug_bounds("chat-todo-capsule")
+        .expect("Plan + Todo 下应显示 Todo 胶囊");
+    let plan_cap = vcx
+        .debug_bounds("chat-plan-capsule")
+        .expect("Plan 模式下右上角应显示计划状态胶囊");
+    assert!(
+        plan_cap.left() >= chat_root.center().x && plan_cap.top() <= chat_root.top() + px(44.0),
+        "计划胶囊应位于会话右上角: plan={plan_cap:?}, chat={chat_root:?}"
+    );
+    vcx.simulate_click(todo_cap.center(), Modifiers::default());
+    settle(&mut vcx);
+    let pop = vcx
+        .debug_bounds("chat-todo-popover")
+        .expect("点击胶囊后应在右上角展开悬浮面板");
+    assert!(
+        pop.top() >= todo_cap.bottom()
+            && pop.top() <= chat_root.top() + px(80.0)
+            && pop.right() <= chat_root.right() + px(2.0)
+            && pop.right() >= chat_root.right() - px(40.0),
+        "悬浮胶囊展开面板必须固定于会话右上角: pop={pop:?}, cap={todo_cap:?}, chat={chat_root:?}"
+    );
+    assert!(
+        vcx.debug_bounds("chat-pop-plan-section").is_some(),
+        "处于计划模式时悬浮胶囊面板内应明确展示当前为「计划」状态"
+    );
+
+    // 2) 目标模式（即使无 Todo）场景：顶部展示「目标」状态胶囊，点击在会话右上角展开并支持直达目标页
+    vcx.update(|_, cx| {
+        store.update(cx, |s, cx| {
+            s.state.permission_mode = "auto".into();
+            s.state.plan_draft = None;
+            s.state.todos.clear();
+            s.state.goal_active = true;
+            let mut gs =
+                zhuye_goal::GoalState::new("完成静态站构建".to_string(), None, Some(50_000));
+            gs.turn_count = 2;
+            gs.tokens_used = 1500;
+            s.goal_snapshot = Some(gs);
+            cx.notify();
+        });
+    });
+    settle(&mut vcx);
+
+    // 保持打开态即应切为目标内容；先点击 Goal 胶囊关闭再点开以验证触发行为
+    let goal_cap = vcx
+        .debug_bounds("chat-goal-capsule")
+        .expect("Goal 模式下会话右上角应显示「目标」状态胶囊");
+    assert!(
+        goal_cap.left() >= chat_root.center().x && goal_cap.top() <= chat_root.top() + px(44.0),
+        "目标胶囊应位于会话右上角: goal={goal_cap:?}, chat={chat_root:?}"
+    );
+    assert!(
+        vcx.debug_bounds("chat-pop-goal-section").is_some(),
+        "处于目标模式时悬浮胶囊面板内应展示当前「目标」状态与进度"
+    );
+    vcx.simulate_click(goal_cap.center(), Modifiers::default());
+    settle(&mut vcx);
+    assert!(
+        vcx.debug_bounds("chat-todo-popover").is_none(),
+        "再次点击目标胶囊应收起悬浮面板"
+    );
+    vcx.simulate_click(goal_cap.center(), Modifiers::default());
+    settle(&mut vcx);
+    let pop_goal = vcx
+        .debug_bounds("chat-todo-popover")
+        .expect("点击目标胶囊应可在无 Todo 时展开目标悬浮面板");
+    assert!(
+        pop_goal.right() >= chat_root.right() - px(40.0)
+            && pop_goal.top() <= chat_root.top() + px(80.0),
+        "无 Todo 的 Goal 悬浮面板同样必须定位在会话右上角: {pop_goal:?}"
+    );
+    let open_goals = vcx
+        .debug_bounds("todo-pop-open-goals")
+        .expect("目标悬浮面板内应提供进入 Goals 页面入口");
+    vcx.simulate_click(open_goals.center(), Modifiers::default());
+    settle(&mut vcx);
+    vcx.update(|_, cx| {
+        assert_eq!(NavController::entity(cx).read(cx).route, NavRoute::Goals);
+    });
 }

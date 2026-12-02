@@ -17,7 +17,7 @@ use crate::ui::harness::inspector_git::{inspector_card, render_inspector_git_pan
 use crate::ui::harness::todo_capsule::render_todo_items_list;
 use crate::ui::nav::ShellActions;
 use crate::ui::primitives::{
-    badge_pill, context_ring, format_number, pill_btn, theme, tr, tr_vars,
+    badge_pill, context_ring, format_compact_tokens, format_number, pill_btn, theme, tr, tr_vars,
 };
 
 /// 检查器标签页视图（概览 + Git 独有摘要）。
@@ -31,6 +31,12 @@ pub struct InspectorView {
 
 impl InspectorView {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
+            cx.observe(&agent_store, |_, _, cx| cx.notify()).detach();
+        }
+        if let Some(shell) = cx.try_global::<ShellUiHandle>().map(|h| h.0.clone()) {
+            cx.observe(&shell, |_, _, cx| cx.notify()).detach();
+        }
         let mut this = Self {
             git_status: None,
             git_log: Vec::new(),
@@ -95,7 +101,8 @@ impl InspectorView {
                 }
             })
             .unwrap_or(0);
-        let pct = state.context_window_size.and_then(|win| {
+        let resolved_win = crate::stores::policy::resolve_app_context_window(&state, "", cx);
+        let pct = resolved_win.and_then(|win| {
             (win > 0).then(|| ((used_tokens as f64 / win as f64) * 100.0).min(100.0) as f32)
         });
         let pending_total = state.pending_approvals.len()
@@ -122,7 +129,24 @@ impl InspectorView {
                             .child(tr("inspector.contextEmpty", cx))
                             .into_any_element(),
                         Some(p) => {
-                            let win = state.context_window_size.unwrap_or(0);
+                            let win = resolved_win.unwrap_or(0);
+                            let win_u64 = u64::from(win);
+                            let remaining = win_u64.saturating_sub(used_tokens);
+                            let rem_pct = if win_u64 == 0 {
+                                100u32.saturating_sub(p.round().clamp(0.0, 100.0) as u32)
+                            } else {
+                                ((remaining as f64 / win_u64 as f64) * 100.0)
+                                    .round()
+                                    .clamp(0.0, 100.0) as u32
+                            };
+                            let rem_label = tr_vars(
+                                "composer.contextRemaining",
+                                &[
+                                    ("remaining", format_compact_tokens(remaining)),
+                                    ("pct", rem_pct.to_string()),
+                                ],
+                                cx,
+                            );
                             div()
                                 .flex()
                                 .flex_col()
@@ -134,13 +158,35 @@ impl InspectorView {
                                         .justify_between()
                                         .child(context_ring("inspector-ctx-ring", p, t))
                                         .child(
-                                            div().text_size(px(t.fs_xs)).text_color(t.fg_3).child(
-                                                format!(
-                                                    "{} / {}",
-                                                    format_number(used_tokens),
-                                                    format_number(u64::from(win))
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .items_end()
+                                                .gap(px(2.0))
+                                                .child(
+                                                    div()
+                                                        .id("inspector-ctx-remaining")
+                                                        .debug_selector(|| {
+                                                            "inspector-ctx-remaining".into()
+                                                        })
+                                                        .text_size(px(t.fs_xs))
+                                                        .text_color(if p >= 80.0 {
+                                                            t.warn
+                                                        } else {
+                                                            t.fg_2
+                                                        })
+                                                        .child(rem_label),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(t.fs_xs))
+                                                        .text_color(t.fg_3)
+                                                        .child(format!(
+                                                            "{} / {}",
+                                                            format_number(used_tokens),
+                                                            format_number(win_u64)
+                                                        )),
                                                 ),
-                                            ),
                                         ),
                                 )
                                 .child(

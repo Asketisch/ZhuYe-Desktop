@@ -16,7 +16,9 @@ use crate::stores::types::ToastKind;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::ui::input::composer::{ComposerView, SendMode, StagedAttachment};
 use crate::ui::input::popovers::{BangRunEntry, launch_bang_shell};
-use crate::ui::input::slash::{SlashOutcome, execute_slash_command, is_task_forwarding_slash};
+use crate::ui::input::slash::{
+    SlashOutcome, execute_slash_command, is_task_forwarding_slash, merge_leading_slash_mode,
+};
 use crate::ui::primitives::tr;
 
 impl ComposerView {
@@ -94,6 +96,11 @@ impl ComposerView {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
+        if host.agent.active_workspace().is_none() {
+            self.file_root.clear();
+            self.file_entries.clear();
+            return;
+        }
         cx.spawn(async move |weak, cx| {
             let listing = host
                 .tokio
@@ -290,7 +297,11 @@ impl ComposerView {
             (st.loaded_session_id.clone(), st.worktree_intent.clone())
         };
         let in_worktree = {
-            let current_ws = host.agent.workspace().display().to_string();
+            let current_ws = host
+                .agent
+                .active_workspace()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
             let st = self.pickers.read(cx);
             !current_ws.is_empty()
                 && st.worktrees.iter().any(|w| {
@@ -351,6 +362,7 @@ impl ComposerView {
         }
 
         self.attachments.clear();
+        let submit_ws = host.agent.active_workspace().is_none().then(String::new);
 
         if let Some(rewind_id) = self.edit_rewind_turn.take() {
             let agent = host.agent.clone();
@@ -359,7 +371,7 @@ impl ComposerView {
                 store.submit_user_input(
                     trimmed.clone(),
                     items.clone(),
-                    None,
+                    submit_ws.clone(),
                     source_cmd.clone(),
                     agent.clone(),
                     cx,
@@ -383,7 +395,7 @@ impl ComposerView {
                     store.submit_configured(
                         trimmed.clone(),
                         items,
-                        None,
+                        submit_ws,
                         source_cmd,
                         plan_task,
                         goal_arg,
@@ -471,22 +483,4 @@ pub(crate) fn set_textarea_value_at_end(
     let end = end_cursor_position(&text);
     st.set_value(text, window, cx);
     st.set_cursor_position(end, window, cx);
-}
-
-/// 将 `/plan ` 或 `/goal ` 前置到当前输入最前面（保留已有正文，并替换已有的同类模式前缀）。
-pub(crate) fn merge_leading_slash_mode(current: &str, prefix: &str) -> String {
-    let mut rest = current.trim_start();
-    for tag in ["/plan", "/goal"] {
-        if let Some(after) = rest.strip_prefix(tag)
-            && (after.is_empty() || after.chars().next().is_some_and(char::is_whitespace))
-        {
-            rest = after.trim_start();
-            break;
-        }
-    }
-    if rest.is_empty() {
-        prefix.to_string()
-    } else {
-        format!("{prefix}{rest}")
-    }
 }

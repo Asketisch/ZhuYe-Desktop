@@ -62,6 +62,9 @@ pub(crate) fn apply_permission_selection(
             let _ = host
                 .tokio
                 .spawn(async move {
+                    if policy == ApprovalPolicy::FullAccess {
+                        let _ = services::connect::ensure_full_access_network(&host.agent).await;
+                    }
                     services::agent::set_permission_mode_typed(&host.agent, mode).await
                 })
                 .await;
@@ -355,16 +358,32 @@ mod tests {
             );
         });
 
-        // 5. 勾选风险已知晓并点击「确认启用」，切换为 FullAccess
+        // 5. 勾选风险已知晓并点击「确认启用」，切换为 FullAccess 并同步放行沙箱出站网络
         click(&mut vcx, "pick-perm");
         click(&mut vcx, "perm-full_access");
         click(&mut vcx, "full-access-ack-checkbox");
         click(&mut vcx, "full-access-confirm-btn");
         vcx.update(|window, cx| assert!(!window.has_active_dialog(cx)));
+        let rt = vcx.read(|cx| cx.global::<crate::app::HostRuntime>().tokio.clone());
+        for _ in 0..8 {
+            rt.block_on(async {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            });
+            settle(&mut vcx);
+        }
         vcx.read(|cx| {
             assert_eq!(
                 read_approval_policy(cx.global::<PreferencesStore>(), None),
                 ApprovalPolicy::FullAccess
+            );
+            assert!(
+                cx.global::<crate::app::HostRuntime>()
+                    .agent
+                    .cfg()
+                    .read()
+                    .sandbox
+                    .allow_network,
+                "确认启用完全访问后应放行 [sandbox].allow_network，避免 bash 出站请求 EPERM"
             );
         });
 

@@ -21,10 +21,12 @@ use crate::ui::primitives::{
     badge_pill, icon_btn_tip, named_debug_selector, pill_btn, tr, with_tooltip,
 };
 
-/// 侧栏渲染期会话过滤与按工作区分组后的快照数据。
+/// 侧栏渲染期会话过滤与聚合后的快照数据（置顶 / 工作区 / 全量历史会话）。
 pub(crate) struct SidebarGroups {
     pub(crate) pinned_rows: Vec<SessionInfo>,
+    pub(crate) all_sessions: Vec<SessionInfo>,
     pub(crate) ws_groups: Vec<(String, Vec<SessionInfo>)>,
+    pub(crate) active_ws: Option<String>,
     pub(crate) children_map: HashMap<String, Vec<SessionInfo>>,
     pub(crate) running_ids: HashSet<String>,
     pub(crate) pending_flags: HashMap<String, PendingFlag>,
@@ -90,6 +92,7 @@ impl SidebarView {
             }
             true
         });
+        top_sessions.sort_by_key(|a| std::cmp::Reverse(a.started_at));
 
         let (pinned_ws, aliases) = cx
             .try_global::<PreferencesStore>()
@@ -114,34 +117,47 @@ impl SidebarView {
             .filter(|s| pinned_set.contains(&s.session_id.to_string()))
             .cloned()
             .collect();
+        let all_sessions = top_sessions.clone();
 
         let mut grouped: BTreeMap<String, Vec<SessionInfo>> = BTreeMap::new();
         for sess in top_sessions {
-            let sid = sess.session_id.to_string();
-            if pinned_set.contains(&sid) && query.is_empty() {
-                continue;
-            }
-            let ws_key = sess
+            let Some(ws_key) = sess
                 .workspace
                 .as_deref()
-                .filter(|w| !w.trim().is_empty())
+                .map(str::trim)
+                .filter(|w| {
+                    !w.is_empty()
+                        && !zhuye_desktop_host::services::workspaces::is_placeholder_workspace_path(
+                            w,
+                        )
+                })
                 .map(str::to_string)
-                .unwrap_or_else(|| tr("sidebar.group.noWorkspace", cx));
+            else {
+                continue;
+            };
             if hidden_ws.contains(&ws_key) {
                 continue;
             }
             grouped.entry(ws_key).or_default().push(sess);
         }
 
-        let current_ws = cx
+        let active_ws = cx
             .try_global::<HostRuntime>()
-            .map(|rt| rt.agent.workspace().display().to_string())
-            .unwrap_or_default();
+            .and_then(|rt| rt.agent.active_workspace())
+            .map(|p| p.display().to_string())
+            .filter(|p| {
+                !zhuye_desktop_host::services::workspaces::is_placeholder_workspace_path(p)
+            });
 
         if !self.pending_only {
             let mut register_ws = |path: &str, label: &str| {
                 let trimmed = path.trim();
-                if trimmed.is_empty() || hidden_ws.contains(trimmed) {
+                if trimmed.is_empty()
+                    || zhuye_desktop_host::services::workspaces::is_placeholder_workspace_path(
+                        trimmed,
+                    )
+                    || hidden_ws.contains(trimmed)
+                {
                     return;
                 }
                 if !query.is_empty() {
@@ -155,7 +171,9 @@ impl SidebarView {
                 }
                 grouped.entry(trimmed.to_string()).or_default();
             };
-            register_ws(&current_ws, "");
+            if let Some(cur) = active_ws.as_deref() {
+                register_ws(cur, "");
+            }
             for ws in &self.workspaces {
                 if !ws.hidden {
                     register_ws(&ws.path, &ws.label);
@@ -167,8 +185,8 @@ impl SidebarView {
         ws_groups.sort_by(|a, b| {
             let a_pin = pinned_ws.contains(&a.0);
             let b_pin = pinned_ws.contains(&b.0);
-            let a_cur = a.0 == current_ws;
-            let b_cur = b.0 == current_ws;
+            let a_cur = path_is_active_ws(active_ws.as_deref(), &a.0);
+            let b_cur = path_is_active_ws(active_ws.as_deref(), &b.0);
             b_pin
                 .cmp(&a_pin)
                 .then_with(|| b_cur.cmp(&a_cur))
@@ -177,7 +195,9 @@ impl SidebarView {
 
         SidebarGroups {
             pinned_rows,
+            all_sessions,
             ws_groups,
+            active_ws,
             children_map,
             running_ids,
             pending_flags,
@@ -430,4 +450,15 @@ fn nav_list_row(
             ),
         &elem_id,
     )
+}
+
+/// 判定给定路径是否为当前激活的工作区目录（支持符号链接等价比对）。
+pub(crate) fn path_is_active_ws(active_ws: Option<&str>, ws_path: &str) -> bool {
+    active_ws.is_some_and(|cur| {
+        cur == ws_path
+            || zhuye_desktop_host::workspace_state::same_path(
+                std::path::Path::new(cur),
+                std::path::Path::new(ws_path),
+            )
+    })
 }

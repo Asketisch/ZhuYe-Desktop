@@ -16,7 +16,7 @@ use crate::stores::PreferencesStore;
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::harness::sidebar::SidebarView;
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{badge_pill, named_debug_selector, theme, tr, tr_vars};
+use crate::ui::primitives::{badge_pill, named_debug_selector, status_dot, theme, tr, tr_vars};
 
 /// 父行下默认最多展开的子代理会话条数（超出折叠）。
 pub const SUB_SESSION_FOLD_LIMIT: usize = 3;
@@ -32,6 +32,7 @@ impl SidebarView {
     pub(crate) fn render_session_row(
         &mut self,
         sess: &SessionInfo,
+        scope: &str,
         active_id: Option<&str>,
         children_map: &HashMap<String, Vec<SessionInfo>>,
         running_ids: &HashSet<String>,
@@ -41,6 +42,7 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let sid = sess.session_id.to_string();
+        let scope_key = format!("{scope}:{sid}");
         let is_selected = active_id == Some(sid.as_str());
         let is_running = running_ids.contains(&sid);
         let pending = pending_flags.get(&sid).copied();
@@ -51,7 +53,7 @@ impl SidebarView {
         let sub_expanded = self.expanded_sub_parents.contains(&sid);
         let fill = t.fill;
 
-        if self.rename_session_id.as_deref() == Some(sid.as_str())
+        if self.rename_session_key.as_deref() == Some(scope_key.as_str())
             && let Some(input) = &self.rename_input
         {
             return div().px(px(8.0)).py(px(3.0)).child(Input::new(input));
@@ -59,9 +61,9 @@ impl SidebarView {
 
         let sid_open = sid.clone();
         let sid_toggle_sub = sid.clone();
-        let sid_more = sid.clone();
+        let key_more = scope_key.clone();
         let sid_fold = sid.clone();
-        let menu_open = self.menu_session_id.as_deref() == Some(sid.as_str());
+        let menu_open = self.menu_session_key.as_deref() == Some(scope_key.as_str());
         let shown_kids: &[SessionInfo] = if sub_expanded {
             &sub_kids
         } else {
@@ -87,7 +89,7 @@ impl SidebarView {
                     })
                     .hover(move |s| s.bg(fill))
                     .child({
-                        let sess_id = ElementId::from(SharedString::from(format!("sb-sess-{sid}")));
+                        let sess_id = scoped_sb_id(scope, "sb-sess-", &sid);
                         named_debug_selector(
                             div()
                                 .id(sess_id.clone())
@@ -100,20 +102,18 @@ impl SidebarView {
                                 .on_click(move |_, _, cx| {
                                     NavController::open_session(sid_open.clone(), cx);
                                 })
-                                .child(
-                                    div()
-                                        .w(px(6.0))
-                                        .h(px(6.0))
-                                        .flex_shrink_0()
-                                        .rounded(px(99.0))
-                                        .bg(if is_running {
-                                            t.accent
-                                        } else if is_selected {
-                                            t.ok
-                                        } else {
-                                            t.fg_4.opacity(0.5)
-                                        }),
-                                )
+                                .child(status_dot(
+                                    format!("sb-sess-dot-{scope}-{sid}"),
+                                    6.0,
+                                    if is_running {
+                                        t.accent
+                                    } else if is_selected {
+                                        t.ok
+                                    } else {
+                                        t.fg_4.opacity(0.5)
+                                    },
+                                    is_running,
+                                ))
                                 .when_some(pending, |el, flag| {
                                     el.child(badge_pill(
                                         match flag {
@@ -150,8 +150,7 @@ impl SidebarView {
                         )
                     })
                     .when(!sub_kids.is_empty(), |el| {
-                        let sub_id =
-                            ElementId::from(SharedString::from(format!("sb-sub-toggle-{sid}")));
+                        let sub_id = scoped_sb_id(scope, "sb-sub-toggle-", &sid);
                         el.child(named_debug_selector(
                             div()
                                 .id(sub_id.clone())
@@ -180,18 +179,20 @@ impl SidebarView {
                         ))
                     })
                     .child({
-                        let more_id = ElementId::from(SharedString::from(format!("sb-more-{sid}")));
-                        let pop_id =
-                            ElementId::from(SharedString::from(format!("sb-more-pop-{sid}")));
+                        let more_id = scoped_sb_id(scope, "sb-more-", &sid);
+                        let pop_id = scoped_sb_id(scope, "sb-more-pop-", &sid);
                         let weak_sb = cx.entity().downgrade();
                         let weak_pop = cx.entity().downgrade();
-                        let s_menu = sid_more.clone();
-                        let s_pin = sid.clone();
-                        let s_ren = sid.clone();
-                        let s_fork = sid.clone();
-                        let s_exp = sid.clone();
-                        let s_arc = sid.clone();
-                        let s_del = sid.clone();
+                        let k_menu = key_more.clone();
+                        let k_ren = scope_key.clone();
+                        let (s_pin, s_ren, s_fork, s_exp, s_arc, s_del) = (
+                            sid.clone(),
+                            sid.clone(),
+                            sid.clone(),
+                            sid.clone(),
+                            sid.clone(),
+                            sid.clone(),
+                        );
                         let title_ren = title.clone();
                         let more_btn = named_debug_selector(
                             div()
@@ -216,11 +217,11 @@ impl SidebarView {
                             .on_open_change(move |open, _, cx| {
                                 let _ = weak_sb.update(cx, |this, cx| {
                                     if *open {
-                                        this.menu_session_id = Some(s_menu.clone());
-                                    } else if this.menu_session_id.as_deref()
-                                        == Some(s_menu.as_str())
+                                        this.menu_session_key = Some(k_menu.clone());
+                                    } else if this.menu_session_key.as_deref()
+                                        == Some(k_menu.as_str())
                                     {
-                                        this.menu_session_id = None;
+                                        this.menu_session_key = None;
                                     }
                                     cx.notify();
                                 });
@@ -229,8 +230,8 @@ impl SidebarView {
                             .content(move |_, _, cx| {
                                 let pt = theme(cx);
                                 render_session_dropdown_menu(
-                                    &weak_pop, &s_pin, &s_ren, &title_ren, &s_fork, &s_exp, &s_arc,
-                                    &s_del, is_pinned, &pt, cx,
+                                    &weak_pop, &k_ren, &s_pin, &s_ren, &title_ren, &s_fork, &s_exp,
+                                    &s_arc, &s_del, is_pinned, &pt, cx,
                                 )
                             })
                     }),
@@ -250,8 +251,7 @@ impl SidebarView {
                             let parent_id = sid.clone();
                             let child_id = kid.session_id.to_string();
                             let child_title = session_display_title(kid, cx);
-                            let sub_row_id =
-                                ElementId::from(SharedString::from(format!("sb-sub-{child_id}")));
+                            let sub_row_id = scoped_sb_id(scope, "sb-sub-", &child_id);
                             named_debug_selector(
                                 div()
                                     .id(sub_row_id.clone())
@@ -284,7 +284,7 @@ impl SidebarView {
                         .when(total_kids > SUB_SESSION_FOLD_LIMIT, |sub| {
                             sub.child(
                                 div()
-                                    .id(gpui_kit::SharedString::from(format!("sb-sub-more-{sid}")))
+                                    .id(scoped_sb_id(scope, "sb-sub-more-", &sid))
                                     .px(px(6.0))
                                     .py(px(2.0))
                                     .text_size(px(t.fs_xs - 1.0))
@@ -335,10 +335,20 @@ fn format_relative_time(started_at: chrono::DateTime<chrono::Utc>, cx: &App) -> 
     }
 }
 
+fn scoped_sb_id(scope: &str, prefix: &str, id: &str) -> ElementId {
+    let raw = if scope == "all" {
+        format!("{prefix}{id}")
+    } else {
+        format!("{prefix}{scope}-{id}")
+    };
+    ElementId::from(SharedString::from(raw))
+}
+
 /// 渲染挂载在会话行右侧 `...` 按钮正下方的垂直下拉操作菜单。
 #[allow(clippy::too_many_arguments)]
 fn render_session_dropdown_menu(
     weak_sb: &gpui_kit::WeakEntity<SidebarView>,
+    k_ren: &str,
     s_pin: &str,
     s_ren: &str,
     title_ren: &str,
@@ -350,19 +360,29 @@ fn render_session_dropdown_menu(
     t: &ZhuyeTheme,
     cx: &App,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let w1 = weak_sb.clone();
-    let p1 = s_pin.to_string();
-    let w2 = weak_sb.clone();
-    let r2 = s_ren.to_string();
-    let t2 = title_ren.to_string();
-    let w3 = weak_sb.clone();
-    let f3 = s_fork.to_string();
-    let w4 = weak_sb.clone();
-    let e4 = s_exp.to_string();
-    let w5 = weak_sb.clone();
-    let a5 = s_arc.to_string();
-    let w6 = weak_sb.clone();
-    let d6 = s_del.to_string();
+    let (w1, w2, w3, w4, w5, w6) = (
+        weak_sb.clone(),
+        weak_sb.clone(),
+        weak_sb.clone(),
+        weak_sb.clone(),
+        weak_sb.clone(),
+        weak_sb.clone(),
+    );
+    let (p1, kr2, r2, t2, f3, e4, a5, d6) = (
+        s_pin.to_string(),
+        k_ren.to_string(),
+        s_ren.to_string(),
+        title_ren.to_string(),
+        s_fork.to_string(),
+        s_exp.to_string(),
+        s_arc.to_string(),
+        s_del.to_string(),
+    );
+    let pin_key = if is_pinned {
+        "harness.sb.unpin"
+    } else {
+        "harness.sb.pin"
+    };
 
     div()
         .id("sb-session-menu")
@@ -379,14 +399,7 @@ fn render_session_dropdown_menu(
         .gap(px(2.0))
         .child(menu_list_item(
             "sb-act-pin",
-            tr(
-                if is_pinned {
-                    "harness.sb.unpin"
-                } else {
-                    "harness.sb.pin"
-                },
-                cx,
-            ),
+            tr(pin_key, cx),
             false,
             t,
             move |_, _, cx| {
@@ -394,7 +407,7 @@ fn render_session_dropdown_menu(
                     prefs.toggle_pinned_session(&p1);
                 }
                 let _ = w1.update(cx, |this, cx| {
-                    this.menu_session_id = None;
+                    this.menu_session_key = None;
                     cx.notify();
                 });
             },
@@ -406,7 +419,7 @@ fn render_session_dropdown_menu(
             t,
             move |_, window, cx| {
                 let _ = w2.update(cx, |this, cx| {
-                    this.begin_rename(r2.clone(), t2.clone(), window, cx);
+                    this.begin_rename(kr2.clone(), r2.clone(), t2.clone(), window, cx);
                 });
             },
         ))

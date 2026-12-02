@@ -22,6 +22,10 @@ mod sidebar_ws_tests;
 pub mod status_bar;
 pub mod titlebar;
 pub mod todo_capsule;
+#[cfg(all(test, feature = "test-support"))]
+mod todo_capsule_tests;
+#[cfg(all(test, feature = "test-support"))]
+mod ux_polish_tests;
 
 pub use bottom_dock::BottomTerminalDock;
 pub use dock::DockPanelView;

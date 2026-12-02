@@ -196,6 +196,21 @@ pub(crate) fn render_usage_summary_card(t: &ZhuyeTheme, cx: &App) -> AnyElement 
                 ),
                 t,
             ))
+            .when_some(
+                {
+                    let session_in: u64 = tk.by_model.values().map(|b| b.input).sum();
+                    let session_cached: u64 = tk.by_model.values().map(|b| b.cached).sum();
+                    (session_in > 0).then(|| {
+                        let pct = (session_cached as f64 / session_in as f64) * 100.0;
+                        format!(
+                            "{pct:.1}% ({} / {})",
+                            format_compact_tokens(session_cached),
+                            format_compact_tokens(session_in)
+                        )
+                    })
+                },
+                |col, hit| col.child(usage_row(tr("usage.cachedHitCol", cx), hit, t)),
+            )
             .children(tk.by_model.iter().map(|(model, bucket)| {
                 usage_row(
                     model,

@@ -15,13 +15,14 @@ use crate::ui::primitives::{tr, tr_vars};
 impl SidebarView {
     pub(crate) fn begin_rename(
         &mut self,
+        scope_key: String,
         session_id: String,
         current_title: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.menu_session_id = None;
-        self.rename_session_id = Some(session_id.clone());
+        self.menu_session_key = None;
+        self.rename_session_key = Some(scope_key);
         let rename_ph = tr("sidebar.renamePrompt", cx);
         let input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -46,7 +47,7 @@ impl SidebarView {
         name: String,
         cx: &mut Context<Self>,
     ) {
-        self.rename_session_id = None;
+        self.rename_session_key = None;
         self.rename_input = None;
         let trimmed = name.trim().to_string();
         if trimmed.is_empty() {
@@ -78,7 +79,7 @@ impl SidebarView {
     }
 
     pub(crate) fn fork_session(&mut self, session_id: String, cx: &mut Context<Self>) {
-        self.menu_session_id = None;
+        self.menu_session_key = None;
         let Ok(tid) = ThreadId::parse_str(&session_id) else {
             return;
         };
@@ -104,7 +105,7 @@ impl SidebarView {
     }
 
     pub(crate) fn archive_session(&mut self, session_id: String, cx: &mut Context<Self>) {
-        self.menu_session_id = None;
+        self.menu_session_key = None;
         let Ok(tid) = ThreadId::parse_str(&session_id) else {
             return;
         };
@@ -130,7 +131,7 @@ impl SidebarView {
     }
 
     pub(crate) fn delete_session(&mut self, session_id: String, cx: &mut Context<Self>) {
-        self.menu_session_id = None;
+        self.menu_session_key = None;
         let Ok(tid) = ThreadId::parse_str(&session_id) else {
             return;
         };
@@ -156,7 +157,7 @@ impl SidebarView {
     }
 
     pub(crate) fn export_markdown(&mut self, session_id: String, cx: &mut Context<Self>) {
-        self.menu_session_id = None;
+        self.menu_session_key = None;
         let Ok(tid) = ThreadId::parse_str(&session_id) else {
             return;
         };

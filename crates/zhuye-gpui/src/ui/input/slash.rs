@@ -444,3 +444,21 @@ pub fn execute_slash_command(raw: &str, cx: &mut App) -> SlashOutcome {
         _ => SlashOutcome::ForwardToAgent,
     }
 }
+
+/// 将 `/plan ` 或 `/goal ` 前置到当前输入最前面（保留已有正文，并替换已有的同类模式前缀）。
+pub(crate) fn merge_leading_slash_mode(current: &str, prefix: &str) -> String {
+    let mut rest = current.trim_start();
+    for tag in ["/plan", "/goal"] {
+        if let Some(after) = rest.strip_prefix(tag)
+            && (after.is_empty() || after.chars().next().is_some_and(char::is_whitespace))
+        {
+            rest = after.trim_start();
+            break;
+        }
+    }
+    if rest.is_empty() {
+        prefix.to_string()
+    } else {
+        format!("{prefix}{rest}")
+    }
+}
