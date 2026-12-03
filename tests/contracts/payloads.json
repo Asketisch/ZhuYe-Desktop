@@ -60,6 +60,9 @@
         "repo": "zhuYe"
       }
     },
+    "zhuye_kill_background_task": {
+      "taskId": "bg-1"
+    },
     "zhuye_assign_squad_task": {
       "name": "contract-probe-squad",
       "taskId": 1,

@@ -1,0 +1,89 @@
+//! 记忆（Memory）增删查与上下文一致性校验服务。
+
+use serde::Deserialize;
+
+use crate::error::{HostError, HostResult};
+pub use crate::memory_store::MemoryEntry;
+use crate::state::MinimalAgent;
+
+/// 前端传入的期望上下文，用于防止切换工作区/agent 过程中的过期写入。
+#[derive(Debug, Clone, Deserialize)]
+pub struct MemoryContext {
+    pub workspace: String,
+    pub agent: String,
+}
+
+/// 校验当前工作区与活跃 agent 是否仍与期望上下文一致。
+pub fn validate_context(agent: &MinimalAgent, expected: Option<&MemoryContext>) -> HostResult<()> {
+    if let Some(expected) = expected
+        && (!crate::workspace_state::same_path(
+            std::path::Path::new(&expected.workspace),
+            &agent.workspace(),
+        ) || expected.agent != crate::agent_state::AgentState::active_agent())
+    {
+        return Err(HostError {
+            msg: "memory workspace or active agent changed; reload and retry".into(),
+        });
+    }
+    Ok(())
+}
+
+/// 列出当前工作区与用户作用域的全部记忆条目。
+pub async fn list_memory(
+    agent: &MinimalAgent,
+    expected_context: Option<&MemoryContext>,
+) -> HostResult<Vec<MemoryEntry>> {
+    let _transition = agent.inner.session_transition_lock.lock().await;
+    validate_context(agent, expected_context)?;
+    let _memory = agent.inner.memory_write_lock.lock().await;
+    agent.list_memory().map_err(HostError::from)
+}
+
+/// 新增或更新记忆条目时的可选控制参数。
+#[derive(Debug, Default, Clone)]
+pub struct AddMemoryOptions<'a> {
+    pub replace_document: bool,
+    pub create_only: bool,
+    pub expected_context: Option<&'a MemoryContext>,
+    pub expected_value: Option<String>,
+}
+
+/// 新增或更新记忆条目。
+pub async fn add_memory(
+    agent: &MinimalAgent,
+    scope: String,
+    key: String,
+    value: String,
+    opts: AddMemoryOptions<'_>,
+) -> HostResult<()> {
+    let _transition = agent.inner.session_transition_lock.lock().await;
+    validate_context(agent, opts.expected_context)?;
+    let _memory = agent.inner.memory_write_lock.lock().await;
+    agent
+        .add_memory(
+            scope,
+            key,
+            value,
+            opts.replace_document,
+            opts.create_only,
+            opts.expected_value,
+        )
+        .map_err(HostError::from)
+}
+
+/// 移除或编辑记忆条目。
+pub async fn remove_memory(
+    agent: &MinimalAgent,
+    scope: String,
+    key: String,
+    replace_document: bool,
+    expected_context: Option<&MemoryContext>,
+    expected_value: Option<String>,
+) -> HostResult<()> {
+    let _transition = agent.inner.session_transition_lock.lock().await;
+    validate_context(agent, expected_context)?;
+    let _memory = agent.inner.memory_write_lock.lock().await;
+    agent
+        .remove_memory(scope, key, replace_document, expected_value)
+        .map_err(HostError::from)
+}

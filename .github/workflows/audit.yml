@@ -1,15 +1,13 @@
-# 烛夜 ZhuYe 依赖漏洞扫描。
+# 烛夜 ZhuYe 依赖漏洞扫描（纯 Rust 工程）。
 #
 # 每周一 + PR 触发,跑 cargo-audit(RustSec Advisory Database)。
 # 结果上传到 GitHub Security tab(Code Scanning)。
-#
-# 前端 npm 依赖暂未纳入(可后续补 pnpm audit job —— pnpm-lock.yaml 已入库)。
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
   schedule:
     # 每周一 UTC 06:00(避开周末,便于维护者及时处理)
     - cron: "0 6 * * 1"
@@ -19,6 +17,10 @@ permissions:
   contents: read
   # SARIF 上传到 Code Scanning 需要
   security-events: write
+
+concurrency:
+  group: audit-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   audit:
@@ -145,7 +147,7 @@ jobs:
 
       - name: Upload SARIF to Code Scanning
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: audit.sarif
           category: cargo-audit

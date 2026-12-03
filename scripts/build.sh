@@ -1,158 +1,152 @@
 #!/usr/bin/env bash
-# build.sh —— 烛夜（ZhuYe）跨平台构建入口。
+# build.sh —— 烛夜（ZhuYe）纯 Rust GPUI 跨平台原生构建入口。
 #
-# 检测当前操作系统，选择正确的 Tauri 打包目标，可选地生成
-# macOS 通用二进制，并打印构建产物摘要。
+# 检测当前操作系统，调用 Cargo 构建 `zhuye-gpui`（可执行名 `zhuye-desktop`），
+# 并按平台输出可分发原生产物：
+#   macOS   → ZhuYe.app + codesign(Entitlements) + .dmg
+#   Linux   → .deb（以及可选 .AppImage，需 appimagetool）
+#   Windows → 版本化便携 .exe（Manifest 已内嵌于 MSVC 构建）与可选 .msi 安装包（需 WiX Toolset）
 #
 # 用法：
-#   bash scripts/build.sh                       # 当前系统，默认打包目标
-#   bash scripts/build.sh --fast                # release-fast 配置（无 LTO，更快）
-#   bash scripts/build.sh --universal           # macOS：arm64 + x86_64 通用二进制
-#   bash scripts/build.sh --bundles=app,dmg     # 覆盖打包目标列表
-#   bash scripts/build.sh --target=x86_64-apple-darwin  # 显式指定 rustc 目标
-#   bash scripts/build.sh --no-frontend         # 跳过前端重新构建
-#   bash scripts/build.sh --frontend-only       # 只构建前端（→ dist/），不编译 Rust、不打包
-#   bash scripts/build.sh --sync-app            # 前端改完快速刷新已打包 .app（增量重编应用壳，不重跑打包器）
-#   bash scripts/build.sh --dry-run             # 只打印将执行的命令，不实际执行
+#   bash scripts/build.sh                                # 当前系统默认打包
+#   bash scripts/build.sh --fast                         # release-fast（无 LTO）
+#   bash scripts/build.sh --offline --locked             # 离线锁定构建
+#   bash scripts/build.sh --universal                    # macOS arm64 + x86_64
+#   bash scripts/build.sh --bundles=app,dmg              # 覆盖打包目标清单（Windows 支持 exe,msi）
+#   bash scripts/build.sh --target=x86_64-apple-darwin   # 指定 rustc 目标三元组
+#   bash scripts/build.sh --sync-app                     # macOS 快速替换 .app 二进制并重签
+#   bash scripts/build.sh --dry-run                      # 仅打印命令不执行
 #   bash scripts/build.sh --help
 #
-# 各系统默认打包目标：
-#   macOS    → app,dmg        （通用模式 → 相同，但包内是通用二进制）
-#   Linux    → deb,appimage
-#   Windows  → msi
-#
 # 环境变量覆盖：
-#   SIGNING_IDENTITY   macOS 代码签名身份（默认：ad-hoc，不做公证）
-#   NODE_INSTALLER     包管理器（默认 'pnpm'）| 'npm' | 'yarn'
-#   TAURI_CLI_ARGS     原样追加到 `pnpm tauri build` 的额外参数
+#   SIGNING_IDENTITY   macOS 代码签名身份（默认：'-' ad-hoc 签名）
+#   CARGO_BUILD_ARGS   额外追加到 cargo build 的参数（空格分隔）
 
 set -euo pipefail
 
-# ── Repo root ────────────────────────────────────────────────────────────
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_ROOT"
 
-# ── Defaults ─────────────────────────────────────────────────────────────
 DRY_RUN=false
 FAST=false
+OFFLINE=false
+LOCKED=false
 UNIVERSAL=false
-NO_FRONTEND=false
-FRONTEND_ONLY=false
 SYNC_APP=false
 BUNDLES_OVERRIDE=""
 TARGET_OVERRIDE=""
-NODE_INSTALLER="${NODE_INSTALLER:-pnpm}"
-SIGNING_IDENTITY="${SIGNING_IDENTITY:-}"
+SIGNING_IDENTITY="${SIGNING_IDENTITY:--}"
+STAGE_DIRS=()
 
-# ── Arg parsing ──────────────────────────────────────────────────────────
-# 带值参数同时支持 `--flag value` 与 `--flag=value` 两种写法。
-while [ $# -gt 0 ]; do
-  arg="$1"
-  case "$arg" in
-    --fast)          FAST=true ;;
-    --universal)     UNIVERSAL=true ;;
-    --no-frontend)   NO_FRONTEND=true ;;
-    --frontend-only) FRONTEND_ONLY=true ;;
-    --sync-app)      SYNC_APP=true ;;
-    --dry-run)       DRY_RUN=true ;;
-    --bundles)     BUNDLES_OVERRIDE="${2:?--bundles requires a value}"; shift ;;
-    --bundles=*)   BUNDLES_OVERRIDE="${arg#--bundles=}" ;;
-    --target)      TARGET_OVERRIDE="${2:?--target requires a value}"; shift ;;
-    --target=*)    TARGET_OVERRIDE="${arg#--target=}" ;;
-    -h|--help)
-      cat <<EOF
+usage() {
+  cat <<EOF
 Usage: bash scripts/build.sh [options]
 
 Options:
-  --fast               Use release-fast profile (no LTO, ~2x faster, larger binary)
+  --fast               Use release-fast profile (no LTO, ~2x faster)
+  --offline            Pass --offline to cargo build
+  --locked             Pass --locked to cargo build
   --universal          macOS only: build universal arm64+x86_64 binary
-  --bundles=LIST       Override bundle list (e.g. app,dmg | deb,appimage | msi)
-  --target=TRIPLE      Pass explicit rustc target to tauri build (advanced)
-  --no-frontend        Skip 'pnpm build' (assume dist/ is current)
-  --frontend-only      Build frontend only (→ dist/); skip Rust compile & bundling
-  --sync-app           Fast-refresh packaged ZhuYe.app (macOS; incremental relink, no bundler)
+  --bundles=LIST       Override bundle list (macOS: app,dmg | Linux: deb,appimage | Windows: exe,msi)
+  --target=TRIPLE      Pass explicit rustc target triple to cargo build
+  --sync-app           macOS only: rebuild binary into existing ZhuYe.app & re-sign
   --dry-run            Print commands without executing
   -h, --help           Show this help
 
 Env:
-  SIGNING_IDENTITY     macOS codesign identity (default: ad-hoc, unsigned)
-  NODE_INSTALLER       pnpm (default) | npm | yarn
-  TAURI_CLI_ARGS       Extra args appended to 'pnpm tauri build'
+  SIGNING_IDENTITY     macOS codesign identity (default: '-' ad-hoc)
+  CARGO_BUILD_ARGS     Extra whitespace-separated flags appended to cargo build
 
-Per-OS default bundles:
+Per-OS defaults:
   macOS   → app,dmg
-  Linux   → deb,appimage
-  Windows → msi
+  Linux   → deb       (optional: deb,appimage)
+  Windows → exe       (optional: exe,msi)
 EOF
-      exit 0 ;;
+}
+
+while [ $# -gt 0 ]; do
+  arg="$1"
+  case "$arg" in
+    --fast)        FAST=true ;;
+    --offline)     OFFLINE=true ;;
+    --locked)      LOCKED=true ;;
+    --universal)   UNIVERSAL=true ;;
+    --sync-app)    SYNC_APP=true ;;
+    --dry-run)     DRY_RUN=true ;;
+    --no-frontend) echo "NOTE: --no-frontend 已无需使用（纯 Rust GPUI 随 Cargo 编译）" >&2 ;;
+    --bundles)     BUNDLES_OVERRIDE="${2:?--bundles requires a value}"; shift ;;
+    --bundles=*)   BUNDLES_OVERRIDE="${arg#--bundles=}" ;;
+    --target)      TARGET_OVERRIDE="${2:?--target requires a value}"; shift ;;
+    --target=*)    TARGET_OVERRIDE="${arg#--target=}" ;;
+    -h|--help)     usage; exit 0 ;;
     *)
       echo "unknown arg: $arg (use --help)" >&2
-      exit 1 ;;
+      exit 1
+      ;;
   esac
   shift
 done
 
-# 互斥：--no-frontend 与 --frontend-only 语义相反，同时给即报错；
-# --frontend-only 与 --sync-app 也不可组合（后者已包含前端构建）。
-if $NO_FRONTEND && $FRONTEND_ONLY; then
-  echo "--no-frontend 与 --frontend-only 互斥，不能同时使用" >&2
-  exit 1
-fi
-if $FRONTEND_ONLY && $SYNC_APP; then
-  echo "--frontend-only 与 --sync-app 互斥（后者已包含前端构建）" >&2
-  exit 1
-fi
-
-# ── Run helper: echo + eval, respect DRY_RUN ─────────────────────────────
-run() {
-  echo "+ $*"
+run_cmd() {
+  printf '+ '
+  printf '%q ' "$@"
+  printf '\n'
   if ! $DRY_RUN; then
-    eval "$@"
+    "$@"
   fi
 }
 
-# ── 人类可读的大小辅助函数 ────────────────────────────────────────────────
-# macOS 与 Linux 的 `du -h` 行为一致；若 numfmt/du 不可用则回退到原始字节数。
 human_size() {
   local path="$1"
   if command -v du >/dev/null 2>&1; then
-    # -sh: summary, human-readable. -L not needed; we want bundle dir size.
     du -sh "$path" 2>/dev/null | cut -f1
   else
     echo "?"
   fi
 }
 
-# ── 嵌入前端保鲜 ─────────────────────────────────────────────────────────
-# 前端资产由 generate_context!（src-tauri/src/lib.rs）在编译期嵌进二进制
-# （.app Resources 里没有前端文件），且 tauri-build（≤2.7.x）不监听 dist
-# 变化 —— dist 比目标二进制新时 cargo 不会自己重编，嵌进去的仍是旧前端。
-# touch lib.rs 使指纹失效，只多编一层应用壳（依赖全缓存）。
-refresh_embed_if_stale() {
-  local dist_index="$REPO_ROOT/dist/index.html"
-  local bin="$REPO_ROOT/target/release/zhuye-desktop"
-  if $FAST; then
-    bin="$REPO_ROOT/target/release-fast/zhuye-desktop"
-  fi
-  [ -f "$dist_index" ] && [ -f "$bin" ] || return 0
-  if [ "$dist_index" -nt "$bin" ]; then
-    echo "+ touch src-tauri/src/lib.rs （dist 比二进制新：触发嵌前端 crate 重编）"
-    $DRY_RUN || touch "$REPO_ROOT/src-tauri/src/lib.rs"
-  fi
+workspace_version() {
+  awk '
+    /^\[workspace\.package\]/ { in_sec=1; next }
+    /^\[/ { in_sec=0 }
+    in_sec && /^version[[:space:]]*=/ {
+      sub(/^[^"]*"/, "")
+      sub(/".*$/, "")
+      print
+      exit
+    }
+  ' "$REPO_ROOT/Cargo.toml"
 }
 
-# ── Trap: report abort on Ctrl-C ─────────────────────────────────────────
 cleanup() {
   local code=$?
-  if [ $code -ne 0 ]; then
-    echo "build aborted (exit $code)" >&2
+  local d
+  for d in "${STAGE_DIRS[@]+"${STAGE_DIRS[@]}"}"; do
+    [ -n "$d" ] && rm -rf "$d" 2>/dev/null || true
+  done
+  if [ "$code" -ne 0 ]; then
+    echo "build aborted (exit ${code})" >&2
   fi
-  exit $code
+  exit "$code"
 }
 trap cleanup EXIT INT TERM
 
-# ── OS detection ─────────────────────────────────────────────────────────
+need_cmd() {
+  command -v "$1" >/dev/null 2>&1 || {
+    echo "missing required tool: ${1}" >&2
+    exit 1
+  }
+}
+
+make_stage_dir() {
+  local d
+  d="$(mktemp -d "${TMPDIR:-/tmp}/zhuye-build.XXXXXX")"
+  STAGE_DIRS+=("$d")
+  printf '%s' "$d"
+}
+
 OS_NAME="$(uname -s)"
+HOST_ARCH="$(uname -m)"
 case "$OS_NAME" in
   Darwin)
     PLATFORM="macos"
@@ -160,277 +154,599 @@ case "$OS_NAME" in
     ;;
   Linux)
     PLATFORM="linux"
-    DEFAULT_BUNDLES="deb,appimage"
+    DEFAULT_BUNDLES="deb"
     ;;
   MINGW*|MSYS*|CYGWIN*)
     PLATFORM="windows"
-    DEFAULT_BUNDLES="msi"
+    DEFAULT_BUNDLES="exe"
     ;;
   *)
-    echo "unsupported OS: $OS_NAME" >&2
-    echo "ZhuYe can be built on macOS, Linux, or Windows (Git Bash)." >&2
+    echo "unsupported OS: ${OS_NAME}" >&2
     exit 1
     ;;
 esac
 
-# --universal only meaningful on macOS.
 if $UNIVERSAL && [ "$PLATFORM" != "macos" ]; then
-  echo "WARN: --universal is macOS-only; ignoring on $PLATFORM" >&2
+  echo "WARN: --universal is macOS-only; ignoring on ${PLATFORM}" >&2
   UNIVERSAL=false
 fi
-
-# --frontend-only / --sync-app 不走打包器，打包相关参数在此模式下不生效，提示避免误解。
-# 注意 --fast 对 --sync-app 有意义（决定重编 profile 与 .app 路径），不在提示之列。
-if $FRONTEND_ONLY; then
-  if $FAST || $UNIVERSAL || [ -n "$BUNDLES_OVERRIDE" ] || [ -n "$TARGET_OVERRIDE" ]; then
-    echo "WARN: --frontend-only 只构建前端；--fast/--universal/--bundles/--target 在此模式下不生效" >&2
-  fi
+if $UNIVERSAL && [ -n "$TARGET_OVERRIDE" ]; then
+  echo "ERROR: --universal 与 --target 不能同时指定" >&2
+  exit 1
 fi
-if $SYNC_APP; then
-  if $UNIVERSAL || [ -n "$BUNDLES_OVERRIDE" ] || [ -n "$TARGET_OVERRIDE" ]; then
-    echo "WARN: --sync-app 直接换入新二进制；--universal/--bundles/--target 在此模式下不生效" >&2
-  fi
+if $SYNC_APP && [ "$PLATFORM" != "macos" ]; then
+  echo "ERROR: --sync-app 仅支持 macOS" >&2
+  exit 1
+fi
+if $SYNC_APP && [ -n "$BUNDLES_OVERRIDE" ]; then
+  echo "WARN: --sync-app 直接更新已有 ZhuYe.app；忽略 --bundles=${BUNDLES_OVERRIDE}" >&2
 fi
 
 BUNDLES="${BUNDLES_OVERRIDE:-$DEFAULT_BUNDLES}"
 
-echo "── ZhuYe build ────────────────────────────────────────────"
-if $FRONTEND_ONLY; then
-  MODE="frontend-only"
-elif $SYNC_APP; then
-  MODE="sync-app"
-else
-  MODE="full"
-fi
-echo "mode:          $MODE"
-echo "platform:      $PLATFORM ($OS_NAME)"
-if $FRONTEND_ONLY || $SYNC_APP; then
-  echo "bundles:       (skipped)"
-else
-  echo "bundles:       $BUNDLES"
-fi
-echo "profile:       $([ $FAST = true ] && echo release-fast || echo release)"
-echo "universal:     $UNIVERSAL"
-echo "target:        ${TARGET_OVERRIDE:-<host>}"
-echo "dry-run:       $DRY_RUN"
-echo "───────────────────────────────────────────────────────────"
-
-# ── Toolchain checks ─────────────────────────────────────────────────────
-need_cmd() {
-  command -v "$1" >/dev/null 2>&1 || {
-    echo "missing required tool: $1" >&2
-    exit 1
-  }
+windows_target_arch() {
+  local raw="${TARGET_OVERRIDE:-$HOST_ARCH}"
+  raw="${raw%%-*}"
+  case "$raw" in
+    aarch64|arm64) echo "arm64" ;;
+    i686|x86)      echo "x86" ;;
+    *)             echo "x64" ;;
+  esac
 }
-need_cmd "$NODE_INSTALLER"
-# 仅前端模式不碰 Rust 工具链，cargo/rustc 缺失不阻断。
-if ! $FRONTEND_ONLY; then
-  need_cmd cargo
-  need_cmd rustc
-fi
 
-# ── Frontend deps ────────────────────────────────────────────────────────
-if [ ! -d node_modules ]; then
-  echo "+ $NODE_INSTALLER install (node_modules missing)"
-  $DRY_RUN || "$NODE_INSTALLER" install
-fi
+to_win_path() {
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -aw "$1"
+  else
+    echo "$1"
+  fi
+}
 
-# ── Determine rustc target ───────────────────────────────────────────────
-TARGET_ARGS=()
-if $FRONTEND_ONLY; then
-  : # 仅前端模式不需要 rustc target，也不装 universal 工具链
-elif [ -n "$TARGET_OVERRIDE" ]; then
-  TARGET_ARGS=(--target "$TARGET_OVERRIDE")
-elif $UNIVERSAL; then
-  # Tauri 通过 'apple' 通用目标支持 universal-apple-darwin。
-  # 需要同时安装 aarch64-apple-darwin + x86_64-apple-darwin 工具链。
-  for t in aarch64-apple-darwin x86_64-apple-darwin; do
-    if ! rustup target list --installed 2>/dev/null | grep -q "^$t$"; then
-      echo "+ rustup target add $t (required for universal binary)"
-      $DRY_RUN || rustup target add "$t"
+WIX_BIN_DIR=""
+# 解析可用的 WiX Toolset：优先 PATH，其次 Windows 默认安装目录中的 WiX v3 / v4。
+resolve_wix_mode() {
+  WIX_BIN_DIR=""
+  if command -v candle.exe >/dev/null 2>&1 && command -v light.exe >/dev/null 2>&1; then
+    echo "v3"
+    return 0
+  fi
+  if command -v candle >/dev/null 2>&1 && command -v light >/dev/null 2>&1; then
+    echo "v3"
+    return 0
+  fi
+  local cand_dir=""
+  if [ -n "${WIX:-}" ]; then
+    if command -v cygpath >/dev/null 2>&1; then
+      cand_dir="$(cygpath -au "${WIX}")"
+    else
+      cand_dir="${WIX}"
     fi
-  done
-  TARGET_ARGS=(--target universal-apple-darwin)
-fi
-
-# ── Profile arg ──────────────────────────────────────────────────────────
-PROFILE_ARGS=()
-if $FAST; then
-  PROFILE_ARGS=(-- --profile release-fast)
-fi
-
-# ── Bundles arg ──────────────────────────────────────────────────────────
-BUNDLES_ARGS=(--bundles "$BUNDLES")
-
-# ── macOS signing hook ───────────────────────────────────────────────────
-if ! $FRONTEND_ONLY && [ "$PLATFORM" = "macos" ] && [ -n "$SIGNING_IDENTITY" ] && ! $DRY_RUN; then
-  export APPLE_SIGNING_IDENTITY="$SIGNING_IDENTITY"
-fi
-
-# ── Frontend build ───────────────────────────────────────────────────────
-if ! $NO_FRONTEND; then
-  run "$NODE_INSTALLER run build"
-fi
-
-# ── 应用图标新鲜度 ───────────────────────────────────────────────────────
-# 打包读的是 src-tauri/icons/，改了 zhuye-agent/res/logo.png 忘记重生成就会
-# 静默出旧图标（0.0.5 实际踩过）。这里只做提示：--check 全读、不改任何文件，
-# 因此 dry-run 也跑。
-if ! bash "$REPO_ROOT/scripts/gen-icons.sh" --check >/dev/null 2>&1; then
-  echo "WARN: src-tauri/icons/ 与 zhuye-agent/res/logo.png 不一致 —— 产物可能带旧图标" >&2
-  echo "      修复：bash scripts/gen-icons.sh （或 pnpm icons），然后重新构建" >&2
-fi
-
-# ── 仅前端模式：dist/ 就绪即结束 ─────────────────────────────────────────
-# 不编译 Rust、不打包、不签名，供只改 ts/tsx 的快速验证使用。
-if $FRONTEND_ONLY; then
-  echo ""
-  echo "── frontend-only 完成（跳过 Rust 编译与打包）──────────────"
-  if $DRY_RUN; then
-    echo "(dry-run: skipping dist/ scan)"
-  elif [ -d "$REPO_ROOT/dist" ]; then
-    printf "  %8s  %s\n" "$(human_size "$REPO_ROOT/dist")" "$REPO_ROOT/dist"
-  else
-    echo "WARN: dist/ 不存在 —— 前端构建可能未成功" >&2
+    cand_dir="${cand_dir%/}/bin"
+    if [ -x "${cand_dir}/candle.exe" ] && [ -x "${cand_dir}/light.exe" ]; then
+      WIX_BIN_DIR="$cand_dir"
+      echo "v3"
+      return 0
+    fi
   fi
-  echo "───────────────────────────────────────────────────────────"
-  echo "done."
-  exit 0
-fi
-
-# ── --sync-app：前端快速刷新已打包 .app ──────────────────────────────────
-# 前端资产嵌在二进制里，纯 vite 产物无法被旧 .app 加载。此路径做最小刷新：
-# dist → 增量重编应用壳（依赖全缓存）→ 新二进制换入现有 .app → ad-hoc 重签。
-# 不重跑打包器、不产出 dmg；发版仍走完整构建。
-if $SYNC_APP; then
-  if [ "$PLATFORM" != "macos" ]; then
-    echo "ERROR: --sync-app 目前仅支持 macOS；Linux/Windows 前端同样内嵌，请走完整构建" >&2
-    exit 1
-  fi
-  APP_BUNDLE="$REPO_ROOT/target/release/bundle/macos/ZhuYe.app"
-  BIN_PATH="$REPO_ROOT/target/release/zhuye-desktop"
-  if $FAST; then
-    APP_BUNDLE="$REPO_ROOT/target/release-fast/bundle/macos/ZhuYe.app"
-    BIN_PATH="$REPO_ROOT/target/release-fast/zhuye-desktop"
-  fi
-  if [ ! -d "$APP_BUNDLE" ] || [ ! -f "$BIN_PATH" ]; then
-    echo "ERROR: 未找到已打包产物：$APP_BUNDLE —— 先跑一次完整构建：bash scripts/build.sh" >&2
-    exit 1
-  fi
-  refresh_embed_if_stale
-  # --features tauri/custom-protocol 与 tauri CLI 同口径：v2 的 dev 判定是
-  # tauri-macros 编译期常量（经 tauri/custom-protocol → tauri-macros feature
-  # 链传入），缺了它 generate_context! 走 dev 分支 —— 不嵌 dist、运行时指向
-  # devUrl，产出「假发布」二进制（实测踩过：裸 cargo 构建嵌出空资产表）。
-  if $FAST; then
-    run "cargo build --profile release-fast -p zhuye-desktop --features tauri/custom-protocol"
-  else
-    run "cargo build --release -p zhuye-desktop --features tauri/custom-protocol"
-  fi
-  run "cp '$BIN_PATH' '$APP_BUNDLE/Contents/MacOS/zhuye-desktop'"
-  # 换二进制后原签名失效；与完整构建同口径：ad-hoc + entitlements 重签
-  entitlements=""
-  [ -f "$REPO_ROOT/src-tauri/Entitlements.plist" ] &&
-    entitlements="--entitlements $REPO_ROOT/src-tauri/Entitlements.plist"
-  run "codesign --force --deep --sign - $entitlements '$APP_BUNDLE'"
-  echo ""
-  echo "── sync-app 完成 ──────────────────────────────────────────"
-  printf "  %8s  %s\n" "$(human_size "$APP_BUNDLE")" "$APP_BUNDLE"
-  echo "  要更新 ~/Applications/ZhuYe.app，再跑一次：bash scripts/install.sh"
-  echo "───────────────────────────────────────────────────────────"
-  echo "done."
-  exit 0
-fi
-
-# ── 全量路径嵌入保鲜 ─────────────────────────────────────────────────────
-# beforeBuildCommand 刚重建的 dist 不会触发 cargo 重编（tauri-build 不监听
-# dist），touch 守卫保证完整构建嵌进的是当前前端。
-refresh_embed_if_stale
-
-# ── Assemble final command ───────────────────────────────────────────────
-# 注意：在 `set -u` 下展开空数组会报错。`${arr[@]+"${arr[@]}"}`
-# 在数组为空时展开为空，非空时展开为其元素。
-# shellcheck disable=SC2206,SC2086
-CMD=("$NODE_INSTALLER" tauri build
-  ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"}
-  ${BUNDLES_ARGS[@]+"${BUNDLES_ARGS[@]}"}
-  ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"}
-  ${TAURI_CLI_ARGS:-})
-
-# ── Run the build ────────────────────────────────────────────────────────
-run "${CMD[*]}"
-
-# ── Resolve bundle output dir for summary ────────────────────────────────
-PROFILE_DIR="release"
-if $FAST; then
-  PROFILE_DIR="release-fast"
-fi
-
-# 使用 --target 时，Tauri 将输出放在 target/<target>/<profile>/bundle 下。
-# 使用 universal-apple-darwin 时，输出在 target/universal-apple-darwin/<profile>/bundle 下。
-TARGET_SUBDIR=""
-if [ -n "$TARGET_OVERRIDE" ]; then
-  TARGET_SUBDIR="$TARGET_OVERRIDE/"
-elif $UNIVERSAL; then
-  TARGET_SUBDIR="universal-apple-darwin/"
-fi
-
-case "$PLATFORM" in
-  macos)   BUNDLE_DIR="target/${TARGET_SUBDIR}${PROFILE_DIR}/bundle/macos" ;;
-  linux)   BUNDLE_DIR="target/${TARGET_SUBDIR}${PROFILE_DIR}/bundle/deb target/${TARGET_SUBDIR}${PROFILE_DIR}/bundle/appimage" ;;
-  windows) BUNDLE_DIR="target/${TARGET_SUBDIR}${PROFILE_DIR}/bundle/msi" ;;
-esac
-
-# ── macOS ad-hoc 封印(兜底) ──────────────────────────────────────────────
-# 常规路径:tauri.conf.json 的 bundle.macOS.signingIdentity="-" 让 bundler
-# 在打包期封印 .app —— 关键在**时序**:DMG 由 .app 打出,封印必须发生在
-# DMG 创建之前,否则 DMG 里的 app 无封印,下载后 Gatekeeper 判「已损坏」
-# (v0.0.1 实测翻车:此处的后置封印只救了散装 .app,救不了已打好的 DMG)。
-# 这个循环保留为兜底:绕过 conf 的构建路径(旧 tag / TAURI_CLI_ARGS 覆盖)
-# 至少保证散装 .app 可校验。幂等,已签名会被覆盖。
-if [ "$PLATFORM" = "macos" ] && command -v codesign >/dev/null 2>&1; then
-  for dir in $BUNDLE_DIR; do
-    for app in "$dir"/*.app; do
-      [ -d "$app" ] || continue   # glob didn't match
-      # 常规路径下 tauri 已按 conf( signingIdentity="-" + entitlements )封印;
-      # 此处再 --force 重签会把嵌入的授权剥掉(产物门禁断言
-      # codesign --entitlements 可读,v0.0.3 实测翻车)。已有效签名 → 跳过,
-      # 兜底只救真正未签名的散装 .app;兜底签名也带上 entitlements。
-      if codesign --verify "$app" 2>/dev/null; then
-        continue
+  local pf_dir
+  for pf_dir in "/c/Program Files (x86)" "/c/Program Files"; do
+    [ -d "$pf_dir" ] || continue
+    for cand_dir in "${pf_dir}"/WiX\ Toolset*/bin; do
+      if [ -x "${cand_dir}/candle.exe" ] && [ -x "${cand_dir}/light.exe" ]; then
+        WIX_BIN_DIR="$cand_dir"
+        echo "v3"
+        return 0
       fi
-      entitlements=""
-      [ -f "${REPO_ROOT}/src-tauri/Entitlements.plist" ] &&
-        entitlements="--entitlements ${REPO_ROOT}/src-tauri/Entitlements.plist"
-      run "codesign --force --deep --sign - $entitlements '$app'"
     done
   done
+  if command -v wix >/dev/null 2>&1 || command -v wix.exe >/dev/null 2>&1; then
+    echo "v4"
+    return 0
+  fi
+  return 1
+}
+
+validate_bundles() {
+  case "$BUNDLES" in
+    ''|,*|*,|*,,*)
+      echo "ERROR: 无效的 --bundles 清单: '${BUNDLES}'" >&2
+      exit 1
+      ;;
+  esac
+  local item seen=","
+  local IFS=','
+  for item in $BUNDLES; do
+    case "$seen" in
+      *,"${item}",*)
+        echo "ERROR: 重复打包目标 '${item}'" >&2
+        exit 1
+        ;;
+    esac
+    seen="${seen}${item},"
+    case "${PLATFORM}:${item}" in
+      macos:app|macos:dmg) ;;
+      linux:deb) ;;
+      linux:appimage)
+        $DRY_RUN || need_cmd appimagetool
+        ;;
+      windows:exe) ;;
+      windows:msi)
+        if ! $DRY_RUN && ! resolve_wix_mode >/dev/null 2>&1; then
+          echo "ERROR: 生成 .msi 需要 WiX Toolset（candle/light 或 wix CLI），未检测到安装路径" >&2
+          exit 1
+        fi
+        ;;
+      *)
+        echo "ERROR: 平台 ${PLATFORM} 不支持打包目标 '${item}'" >&2
+        exit 1
+        ;;
+    esac
+  done
+}
+
+$SYNC_APP || validate_bundles
+
+PROFILE_DIR="release"
+CARGO_FLAGS=(
+  build
+  --manifest-path "$REPO_ROOT/Cargo.toml"
+  -p zhuye-gpui
+  --bin zhuye-desktop
+)
+if $FAST; then
+  PROFILE_DIR="release-fast"
+  CARGO_FLAGS+=(--profile release-fast)
+else
+  CARGO_FLAGS+=(--release)
+fi
+$OFFLINE && CARGO_FLAGS+=(--offline)
+$LOCKED && CARGO_FLAGS+=(--locked)
+if [ -n "${CARGO_BUILD_ARGS:-}" ]; then
+  read -r -a EXTRA_CARGO_ARGS <<< "$CARGO_BUILD_ARGS"
+  CARGO_FLAGS+=("${EXTRA_CARGO_ARGS[@]}")
 fi
 
-# ── Artifact summary ─────────────────────────────────────────────────────
+TARGET_SUBDIR=""
+if $UNIVERSAL; then
+  TARGET_SUBDIR="universal-apple-darwin/"
+elif [ -n "$TARGET_OVERRIDE" ]; then
+  TARGET_SUBDIR="${TARGET_OVERRIDE}/"
+fi
+
+APP_VERSION="$(workspace_version)"
+[ -n "$APP_VERSION" ] || {
+  echo "ERROR: 无法从 Cargo.toml 读取 [workspace.package].version" >&2
+  exit 1
+}
+
+BIN_SUFFIX=""
+[ "$PLATFORM" = "windows" ] && BIN_SUFFIX=".exe"
+BIN_PATH="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/zhuye-desktop${BIN_SUFFIX}"
+BUNDLE_ROOT="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/bundle"
+
+echo "── ZhuYe build (Pure Rust GPUI) ───────────────────────────"
+echo "version:       ${APP_VERSION}"
+echo "mode:          $([ "$SYNC_APP" = true ] && echo sync-app || echo full)"
+echo "platform:      ${PLATFORM} (${OS_NAME}/${HOST_ARCH})"
+echo "bundles:       $([ "$SYNC_APP" = true ] && echo '(sync-app)' || echo "${BUNDLES}")"
+echo "profile:       ${PROFILE_DIR}"
+echo "universal:     ${UNIVERSAL}"
+echo "target:        ${TARGET_OVERRIDE:-<host>}"
+echo "offline/lock:  ${OFFLINE}/${LOCKED}"
+echo "dry-run:       ${DRY_RUN}"
+echo "───────────────────────────────────────────────────────────"
+
+need_cmd cargo
+need_cmd rustc
+
+if ! bash "$REPO_ROOT/scripts/gen-icons.sh" --check >/dev/null 2>&1; then
+  echo "WARN: assets/icons/ 与 zhuye-agent/res/logo.png 不一致 —— 可运行 bash scripts/gen-icons.sh 同步" >&2
+fi
+
+build_binary() {
+  if $UNIVERSAL; then
+    $DRY_RUN || need_cmd lipo
+    local t
+    for t in aarch64-apple-darwin x86_64-apple-darwin; do
+      if command -v rustup >/dev/null 2>&1 && ! rustup target list --installed 2>/dev/null | grep -qx "$t"; then
+        run_cmd rustup target add "$t"
+      fi
+      run_cmd cargo "${CARGO_FLAGS[@]}" --target "$t"
+    done
+    local arm_bin="$REPO_ROOT/target/aarch64-apple-darwin/${PROFILE_DIR}/zhuye-desktop"
+    local x64_bin="$REPO_ROOT/target/x86_64-apple-darwin/${PROFILE_DIR}/zhuye-desktop"
+    run_cmd mkdir -p "$(dirname "$BIN_PATH")"
+    run_cmd lipo -create "$arm_bin" "$x64_bin" -output "$BIN_PATH"
+  elif [ -n "$TARGET_OVERRIDE" ]; then
+    run_cmd cargo "${CARGO_FLAGS[@]}" --target "$TARGET_OVERRIDE"
+  else
+    run_cmd cargo "${CARGO_FLAGS[@]}"
+  fi
+}
+
+codesign_app_bundle() {
+  local app="$1"
+  command -v codesign >/dev/null 2>&1 || return 0
+  local sign_args=(--force --deep --sign "$SIGNING_IDENTITY")
+  if [ -f "$REPO_ROOT/assets/macos/Entitlements.plist" ]; then
+    sign_args+=(--entitlements "$REPO_ROOT/assets/macos/Entitlements.plist")
+  fi
+  run_cmd codesign "${sign_args[@]}" "$app"
+  if ! $DRY_RUN; then
+    codesign --verify --deep --strict "$app"
+  fi
+}
+
+if $SYNC_APP; then
+  APP_BUNDLE="${BUNDLE_ROOT}/macos/ZhuYe.app"
+  build_binary
+  if ! $DRY_RUN && [ ! -d "$APP_BUNDLE" ]; then
+    echo "ERROR: 未找到 ${APP_BUNDLE} —— 请先执行完整构建：bash scripts/build.sh" >&2
+    exit 1
+  fi
+  run_cmd install -m 0755 "$BIN_PATH" "${APP_BUNDLE}/Contents/MacOS/zhuye-desktop"
+  codesign_app_bundle "$APP_BUNDLE"
+  echo "sync-app 完成：${APP_BUNDLE}"
+  exit 0
+fi
+
+build_binary
+
+has_bundle() {
+  case ",${BUNDLES}," in *,"${1}",*) return 0 ;; *) return 1 ;; esac
+}
+
+assemble_macos_app() {
+  local app="${BUNDLE_ROOT}/macos/ZhuYe.app"
+  local plist="${app}/Contents/Info.plist"
+  run_cmd rm -rf "$app"
+  run_cmd mkdir -p "${app}/Contents/MacOS" "${app}/Contents/Resources"
+  run_cmd install -m 0755 "$BIN_PATH" "${app}/Contents/MacOS/zhuye-desktop"
+  if [ -f "$REPO_ROOT/assets/icons/icon.icns" ]; then
+    run_cmd install -m 0644 "$REPO_ROOT/assets/icons/icon.icns" "${app}/Contents/Resources/AppIcon.icns"
+  else
+    echo "WARN: 缺少 assets/icons/icon.icns" >&2
+  fi
+  if ! $DRY_RUN; then
+    cat > "$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleDisplayName</key><string>烛夜 ZhuYe</string>
+  <key>CFBundleExecutable</key><string>zhuye-desktop</string>
+  <key>CFBundleIconFile</key><string>AppIcon.icns</string>
+  <key>CFBundleIdentifier</key><string>com.asketisch.zhuyedesktop</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>ZhuYe</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${APP_VERSION}</string>
+  <key>CFBundleVersion</key><string>${APP_VERSION}</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+</dict>
+</plist>
+PLIST
+  else
+    echo "+ write Info.plist (${APP_VERSION}) -> ${plist}"
+  fi
+  codesign_app_bundle "$app"
+}
+
+assemble_macos_dmg() {
+  $DRY_RUN || need_cmd hdiutil
+  local app="${BUNDLE_ROOT}/macos/ZhuYe.app"
+  local arch_tag="$HOST_ARCH"
+  if $UNIVERSAL; then
+    arch_tag="universal"
+  elif [ -n "$TARGET_OVERRIDE" ]; then
+    arch_tag="${TARGET_OVERRIDE%%-*}"
+  fi
+  local dmg_dir="${BUNDLE_ROOT}/dmg"
+  local dmg="${dmg_dir}/ZhuYe_${APP_VERSION}_${arch_tag}.dmg"
+  run_cmd mkdir -p "$dmg_dir"
+  if $DRY_RUN; then
+    echo "+ hdiutil create -volname ZhuYe -srcfolder <stage> -ov -format UDZO ${dmg}"
+    return 0
+  fi
+  local stage
+  stage="$(make_stage_dir)"
+  cp -R "$app" "${stage}/ZhuYe.app"
+  ln -s /Applications "${stage}/Applications"
+  rm -f "$dmg"
+  hdiutil create -volname "ZhuYe" -srcfolder "$stage" -ov -format UDZO "$dmg" >/dev/null
+}
+
+linux_target_arch() {
+  local raw="${TARGET_OVERRIDE:-$HOST_ARCH}"
+  raw="${raw%%-*}"
+  case "$raw" in
+    aarch64|arm64) echo "arm64" ;;
+    armv7*)        echo "armhf" ;;
+    *)             echo "amd64" ;;
+  esac
+}
+
+install_linux_icons() {
+  local prefix="$1"
+  local pairs=("32:32x32.png" "128:128x128.png" "256:256x256.png" "512:icon.png")
+  local entry sz src
+  for entry in "${pairs[@]}"; do
+    sz="${entry%%:*}"
+    src="$REPO_ROOT/assets/icons/${entry#*:}"
+    if [ -f "$src" ]; then
+      mkdir -p "${prefix}/usr/share/icons/hicolor/${sz}x${sz}/apps"
+      install -m 0644 "$src" "${prefix}/usr/share/icons/hicolor/${sz}x${sz}/apps/zhuye-desktop.png"
+    fi
+  done
+}
+
+write_linux_desktop_entry() {
+  local dest="$1"
+  cat > "$dest" <<DSK
+[Desktop Entry]
+Name=ZhuYe
+Comment=ZhuYe AI Agent GUI
+Exec=zhuye-desktop
+Icon=zhuye-desktop
+Terminal=false
+Type=Application
+Categories=Development;Utility;
+StartupWMClass=zhuye-desktop
+DSK
+}
+
+assemble_linux_deb() {
+  $DRY_RUN || need_cmd dpkg-deb
+  local deb_dir="${BUNDLE_ROOT}/deb"
+  local dpkg_arch
+  dpkg_arch="$(linux_target_arch)"
+  local deb_out="${deb_dir}/zhuye-desktop_${APP_VERSION}_${dpkg_arch}.deb"
+  run_cmd mkdir -p "$deb_dir"
+  if $DRY_RUN; then
+    echo "+ dpkg-deb --build <stage> ${deb_out}"
+    return 0
+  fi
+  local stage installed_kb
+  stage="$(make_stage_dir)"
+  mkdir -p "${stage}/DEBIAN" "${stage}/usr/bin" "${stage}/usr/share/applications"
+  install -m 0755 "$BIN_PATH" "${stage}/usr/bin/zhuye-desktop"
+  install_linux_icons "$stage"
+  write_linux_desktop_entry "${stage}/usr/share/applications/zhuye-desktop.desktop"
+  installed_kb="$(du -sk "${stage}/usr" | cut -f1)"
+  cat > "${stage}/DEBIAN/control" <<CTL
+Package: zhuye-desktop
+Version: ${APP_VERSION}
+Section: devel
+Priority: optional
+Architecture: ${dpkg_arch}
+Installed-Size: ${installed_kb}
+Maintainer: ZhuYe Contributors
+Description: Pure Rust GPUI desktop GUI for the ZhuYe agent engine
+CTL
+  dpkg-deb --build "$stage" "$deb_out" >/dev/null
+}
+
+assemble_linux_appimage() {
+  local appimg_dir="${BUNDLE_ROOT}/appimage"
+  local appimg_arch="${HOST_ARCH}"
+  [ -z "$TARGET_OVERRIDE" ] || appimg_arch="${TARGET_OVERRIDE%%-*}"
+  local appimg_out="${appimg_dir}/ZhuYe_${APP_VERSION}_${appimg_arch}.AppImage"
+  run_cmd mkdir -p "$appimg_dir"
+  if $DRY_RUN; then
+    echo "+ appimagetool <AppDir> ${appimg_out}"
+    return 0
+  fi
+  local stage appdir
+  stage="$(make_stage_dir)"
+  appdir="${stage}/ZhuYe.AppDir"
+  mkdir -p "${appdir}/usr/bin"
+  install -m 0755 "$BIN_PATH" "${appdir}/usr/bin/zhuye-desktop"
+  install_linux_icons "$appdir"
+  write_linux_desktop_entry "${appdir}/zhuye-desktop.desktop"
+  [ -f "$REPO_ROOT/assets/icons/icon.png" ] && {
+    install -m 0644 "$REPO_ROOT/assets/icons/icon.png" "${appdir}/zhuye-desktop.png"
+    cp "${appdir}/zhuye-desktop.png" "${appdir}/.DirIcon"
+  }
+  cat > "${appdir}/AppRun" <<'APPRUN'
+#!/usr/bin/env sh
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/bin/zhuye-desktop" "$@"
+APPRUN
+  chmod 0755 "${appdir}/AppRun"
+  APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$appimg_arch" appimagetool "$appdir" "$appimg_out" >/dev/null
+}
+
+assemble_windows_exe() {
+  local exe_dir="${BUNDLE_ROOT}/exe"
+  local win_arch
+  win_arch="$(windows_target_arch)"
+  local exe_out="${exe_dir}/ZhuYe_${APP_VERSION}_${win_arch}.exe"
+  run_cmd mkdir -p "$exe_dir"
+  run_cmd cp "$BIN_PATH" "$exe_out"
+}
+
+assemble_windows_msi() {
+  local wix_mode
+  if $DRY_RUN; then
+    wix_mode="dry-run"
+  else
+    wix_mode="$(resolve_wix_mode)" || {
+      echo "ERROR: 生成 .msi 需要 WiX Toolset（candle/light 或 wix CLI）" >&2
+      exit 1
+    }
+  fi
+  local msi_dir="${BUNDLE_ROOT}/msi"
+  local win_arch
+  win_arch="$(windows_target_arch)"
+  local msi_version="${APP_VERSION%%-*}"
+  local msi_out="${msi_dir}/ZhuYe_${APP_VERSION}_${win_arch}_en-US.msi"
+  run_cmd mkdir -p "$msi_dir"
+  if $DRY_RUN; then
+    echo "+ wix(${wix_mode}) -arch ${win_arch} -> ${msi_out}"
+    return 0
+  fi
+
+  local stage wxs_path wixobj_path bin_win msi_win wxs_win wixobj_win
+  stage="$(make_stage_dir)"
+  wxs_path="${stage}/Product.wxs"
+  wixobj_path="${stage}/Product.wixobj"
+  bin_win="$(to_win_path "$BIN_PATH")"
+  msi_win="$(to_win_path "$msi_out")"
+  wxs_win="$(to_win_path "$wxs_path")"
+  wixobj_win="$(to_win_path "$wixobj_path")"
+
+  local pf_id="ProgramFiles64Folder"
+  [ "$win_arch" = "x86" ] && pf_id="ProgramFilesFolder"
+
+  local icon_src="${REPO_ROOT}/assets/icons/icon.ico"
+  local icon_block="" shortcut_icon_attr=""
+  if [ -f "$icon_src" ]; then
+    local icon_win
+    icon_win="$(to_win_path "$icon_src")"
+    icon_block="    <Icon Id=\"AppIcon\" SourceFile=\"${icon_win}\" />
+    <Property Id=\"ARPPRODUCTICON\" Value=\"AppIcon\" />"
+    shortcut_icon_attr=" Icon=\"AppIcon\""
+  fi
+
+  if [ "$wix_mode" = "v3" ]; then
+    cat > "$wxs_path" <<WXS
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="ZhuYe" Language="1033" Version="${msi_version}" Manufacturer="ZhuYe Contributors" UpgradeCode="7B9E4A10-3C52-4F8B-A6D1-9E204B7C8D3A">
+    <Package InstallerVersion="200" Compressed="yes" InstallScope="perMachine" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of ZhuYe is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+${icon_block}
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="${pf_id}">
+        <Directory Id="INSTALLFOLDER" Name="ZhuYe" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="ZhuYe" />
+      </Directory>
+    </Directory>
+    <ComponentGroup Id="ProductComponents">
+      <Component Id="MainExecutable" Directory="INSTALLFOLDER" Guid="*">
+        <File Id="ZhuyeExe" Name="zhuye-desktop.exe" Source="${bin_win}" KeyPath="yes" />
+      </Component>
+      <Component Id="ApplicationShortcut" Directory="ApplicationProgramsFolder" Guid="*">
+        <Shortcut Id="ApplicationStartMenuShortcut"
+                  Name="ZhuYe"
+                  Description="ZhuYe AI Agent GUI"
+                  Target="[INSTALLFOLDER]zhuye-desktop.exe"
+                  WorkingDirectory="INSTALLFOLDER"${shortcut_icon_attr} />
+        <RemoveFolder Id="CleanUpShortCut" Directory="ApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\\ZhuYe\\ZhuYeDesktop" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+    <Feature Id="ProductFeature" Title="ZhuYe" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+  </Product>
+</Wix>
+WXS
+    local candle_bin="candle" light_bin="light"
+    if [ -n "$WIX_BIN_DIR" ]; then
+      candle_bin="${WIX_BIN_DIR}/candle.exe"
+      light_bin="${WIX_BIN_DIR}/light.exe"
+    elif command -v candle.exe >/dev/null 2>&1; then
+      candle_bin="candle.exe"
+      light_bin="light.exe"
+    fi
+    rm -f "$msi_out"
+    "$candle_bin" -nologo -arch "$win_arch" -out "$wixobj_win" "$wxs_win" >/dev/null
+    "$light_bin" -nologo -sval -out "$msi_win" "$wixobj_win" >/dev/null
+  else
+    local std_pf="ProgramFiles6432Folder"
+    [ "$win_arch" = "x86" ] && std_pf="ProgramFilesFolder"
+    cat > "$wxs_path" <<WXS
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="ZhuYe" Manufacturer="ZhuYe Contributors" Version="${msi_version}" UpgradeCode="7B9E4A10-3C52-4F8B-A6D1-9E204B7C8D3A" Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of ZhuYe is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+${icon_block}
+    <StandardDirectory Id="${std_pf}">
+      <Directory Id="INSTALLFOLDER" Name="ZhuYe" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="ZhuYe" />
+    </StandardDirectory>
+    <Feature Id="ProductFeature" Title="ZhuYe" Level="1">
+      <Component Id="MainExecutable" Directory="INSTALLFOLDER" Guid="*">
+        <File Id="ZhuyeExe" Name="zhuye-desktop.exe" Source="${bin_win}" KeyPath="yes" />
+      </Component>
+      <Component Id="ApplicationShortcut" Directory="ApplicationProgramsFolder" Guid="*">
+        <Shortcut Id="ApplicationStartMenuShortcut"
+                  Name="ZhuYe"
+                  Description="ZhuYe AI Agent GUI"
+                  Target="[INSTALLFOLDER]zhuye-desktop.exe"
+                  WorkingDirectory="INSTALLFOLDER"${shortcut_icon_attr} />
+        <RemoveFolder Id="CleanUpShortCut" Directory="ApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\\ZhuYe\\ZhuYeDesktop" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </Feature>
+  </Package>
+</Wix>
+WXS
+    local wix_bin="wix"
+    command -v wix.exe >/dev/null 2>&1 && wix_bin="wix.exe"
+    rm -f "$msi_out"
+    "$wix_bin" build -nologo -arch "$win_arch" -o "$msi_win" "$wxs_win" >/dev/null
+  fi
+}
+
+BUNDLE_DIRS=()
+case "$PLATFORM" in
+  macos)
+    if has_bundle app || has_bundle dmg; then
+      assemble_macos_app
+      BUNDLE_DIRS+=("${BUNDLE_ROOT}/macos")
+    fi
+    if has_bundle dmg; then
+      assemble_macos_dmg
+      BUNDLE_DIRS+=("${BUNDLE_ROOT}/dmg")
+    fi
+    ;;
+  linux)
+    if has_bundle deb; then
+      assemble_linux_deb
+      BUNDLE_DIRS+=("${BUNDLE_ROOT}/deb")
+    fi
+    if has_bundle appimage; then
+      assemble_linux_appimage
+      BUNDLE_DIRS+=("${BUNDLE_ROOT}/appimage")
+    fi
+    ;;
+  windows)
+    if has_bundle exe; then
+      assemble_windows_exe
+      BUNDLE_DIRS+=("${BUNDLE_ROOT}/exe")
+    fi
+    if has_bundle msi; then
+      assemble_windows_msi
+      BUNDLE_DIRS+=("${BUNDLE_ROOT}/msi")
+    fi
+    ;;
+esac
+
 echo ""
 echo "── artifacts ──────────────────────────────────────────────"
 if $DRY_RUN; then
-  echo "(dry-run: skipping artifact scan of $BUNDLE_DIR)"
+  echo "(dry-run: skipping artifact scan)"
 else
-  FOUND=0
-  for dir in $BUNDLE_DIR; do
+  [ -f "$BIN_PATH" ] && printf "  %8s  %s\n" "$(human_size "$BIN_PATH")" "$BIN_PATH"
+  for dir in "${BUNDLE_DIRS[@]+"${BUNDLE_DIRS[@]}"}"; do
     if [ -d "$dir" ]; then
-      # 列出顶层条目（跳过 . ..）。.app/.dmg/.deb/.msi/.AppImage
-      # 等安装包都直接出现在 bundle/<type>/ 目录下。
       for entry in "$dir"/*; do
-        [ -e "$entry" ] || continue   # glob didn't match
-        base="$(basename "$entry")"
-        size="$(human_size "$entry")"
-        printf "  %8s  %s\n" "$size" "$entry"
+        [ -e "$entry" ] || continue
+        printf "  %8s  %s\n" "$(human_size "$entry")" "$entry"
       done
-      FOUND=1
     fi
   done
-  if [ "$FOUND" -eq 0 ]; then
-    echo "WARN: no artifacts found under expected paths ($BUNDLE_DIR)" >&2
-    echo "      check target/${TARGET_SUBDIR}${PROFILE_DIR}/bundle/ for actual output" >&2
-  fi
 fi
 echo "───────────────────────────────────────────────────────────"
 echo "done."

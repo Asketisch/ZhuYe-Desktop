@@ -10,11 +10,11 @@
 [![CI](https://github.com/Asketisch/ZhuYe-Desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/Asketisch/ZhuYe-Desktop/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Asketisch/ZhuYe-Desktop)](https://github.com/Asketisch/ZhuYe-Desktop/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Tauri 2](https://img.shields.io/badge/Tauri-2-orange)]()
-[![React 19](https://img.shields.io/badge/React-19-149eca)]()
+[![Pure Rust GPUI](https://img.shields.io/badge/GPUI-gpui--fast-orange)]()
+[![Rust](https://img.shields.io/badge/Rust-100%25-dea584)]()
 [![English](https://img.shields.io/badge/README-English-blue.svg)](README.en.md)
 
-> 烛夜（ZhuYe）独立桌面应用：Tauri 2 + React 19，通过 `zhuye-protocol` 协议桥接烛夜 agent 核心。
+> 烛夜（ZhuYe）独立桌面应用：**纯 Rust + GPUI 原生界面**（`longbridge/gpui-kit` + `gpui-fast`），通过纯 Rust 宿主机（`zhuye-desktop-host`）直连烛夜 agent 核心，零 WebView 与零 JS 运行时开销。
 
 ---
 
@@ -22,63 +22,57 @@
 
 ## 项目说明
 
-烛夜的无头执行模式 (`zhuye exec "..."`) 与 SDK 共用同一个 `zhuye_core::AgentThread`。桌面 GUI 需要在 Tauri 窗口中运行相同的线程，但不希望将 Tauri 2 构建产物耦合到无头代理工具中。因此烛夜桌面端将全部 GUI 代码放在本仓库，仅通过 `zhuye-agent/` git submodule 消费代理核心。
+烛夜的无头执行模式 (`zhuye exec "..."`) 与 SDK 共用同一个 `zhuye_core::AgentThread`。桌面 GUI 需要在原生窗口中以 120Hz 高帧率驱动相同的线程，并通过纯 Rust 宿主机 `crates/zhuye-desktop-host/` 与原生界面 `crates/zhuye-gpui/` 实现进程内直连，仅通过 `zhuye-agent/` git submodule 消费代理核心。
 
 ---
+
+## 家族项目
+
+| 项目 | 简述 | 开源地址 |
+|---|---|---|
+| ZhuYe | AI agent 运行时框架 | https://github.com/Asketisch/ZhuYe |
+| ZhuYe-CLI | 跑在终端内的ZhuYe Harness | https://github.com/Asketisch/ZhuYe-CLI |
 
 ## 功能特性
 
 ### 会话与工作区
 
-- 时间分组会话侧边栏：**当前 / 今天 / 昨天 / 本周 / 更早** (`useSessions`)
-- 恢复、回放 (`zhuye_replay_session`)、重命名、归档、删除
-- 每个线程独立的持久化编辑器草稿
+- 置顶 / 归档 / 按工作区折叠分组侧边栏 + 时间分桶列表
+- 恢复、JSONL 全树回放（`services::sessions::replay_session_records`）、重命名、派生、归档、删除
+- 每个线程独立的持久化草稿状态
 
 ### 编辑器与代理控制
 
-- 自动增长文本框，安全支持输入法
-- `/` 斜杠命令弹窗，由 `src/features/composer/slashCommands.ts` 驱动（与终端模式斜杠命令一致）
-- `@` 文件引用，拖拽/粘贴图片
-- 发送：`Cmd+Enter`（macOS）/ `Ctrl+Enter`（Linux/Windows）
-- 中断：`Cmd+.` / `Ctrl+.` → `zhuye_interrupt`
-- 模型选择器、努力级别切换、权限模式切换、批准规则
-- 编辑器归属于 `src/features/composer/`；`src/features/messages/Composer.tsx` 为薄重新导出层
+- 原生 GPUI 多行输入框，完整支持 CJK 中文输入法（IME）与内嵌/浮动编辑
+- `/` 斜杠命令、`@` 文件引用、`!` 命令面板与拖拽/粘贴图片附件
+- 发送：`Enter` / 换行：`Shift+Enter`
+- 中断：`Esc` / 中断按钮（触发 `Op::Interrupt`）
+- 模型组选择器、思考强度切换、权限模式切换与规则允许表
 
-### 聊天渲染
+### 聊天与工作台渲染
 
-- `react-markdown` + Shiki 代码块高亮
-- 通过 `AgentMessageDelta` 事件流式传输（单一 `zhuye_event` 通道）
-- 工具行折叠连续调用；`McpToolInvoked` 添加 `(via <server>)` 徽标
-- 可折叠的思考块 (`ThinkingDelta`)
+- 自研流式分块 Markdown + Mermaid / LaTeX SVG 光栅化 + 代码高亮 + 图片灯箱
+- 通过 `GpuiPlatformSink` 120Hz 批交付与控制流 0ms 直通
+- 原生 VTE + `portable-pty` GPU 栅格终端（CJK 宽字符与 SGR 鼠标）、单槽 CDP 内置浏览器画布、虚拟化 Unified/Split 代码差异审阅与工具连续调用分组卡片
 
-### 批准与用户问答弹窗
+### 批准与用户问答交互
 
-- **批准弹窗**: 工具 / 钩子 / 计划 — 允许一次 / 始终允许 / 拒绝
-- **问答弹窗**: 多问题、多选、"其他" 自定义文本
-- **用户问答弹窗**: 自由文本回复
-- **计划就绪弹窗**: 接受 / 提交更改，附带计划 Markdown 审阅
+- **批准弹窗/内联条**：工具 / 钩子 / 计划 — 允许一次 / 始终允许 / 拒绝
+- **问答面板**：多问题、多选、自定义文本答复
+- **计划审阅与执行**：展开审阅、提交修改、切出方案
 
-### macOS 原生适配
+### 原生系统集成
 
-- 覆盖式标题栏（`macOSPrivateApi: true`，`titleBarStyle: "Overlay"`）
-- Dock 徽标（通过 `objc2`）
-- 关闭到系统托盘（关闭窗口时隐藏）
-- 全局快捷键（`tauri-plugin-global-shortcut`）
+- 无边框 / 透明合并标题栏与 macOS 红绿灯避让
+- Dock 徽标（`NSDockTile`）与 Reopen 唤回主窗口
+- 关闭到系统托盘（彩色徽标）与全局热键
 
-### 后端集成
+### 宿主机与配置
 
-- **进程内** `Arc<AgentThread>`（无守护进程），与终端模式共用同一协议信封
-- Tauri 命令按领域拆分在 `src-tauri/src/commands/<domain>.rs`，由 `src-tauri/src/commands/mod.rs` 重新导出
-- 命令体封装 `zhuye_protocol::Op` 及诊断 / 配置 / 工具 / 会话 / 文件 / Git / Shell / 允许列表 / 工作区 / 技能 / 记忆 / 钩子 / 搜索命令
-- 单一推送事件通道 `zhuye_event`（负载 = `zhuye_protocol::Event`）
-- `tokio::sync::broadcast` 支持多订阅者会话事件广播
-
-### 设置
-
-- 显示（主题：亮色 / 暗色 / 系统跟随、透明度、壁纸）
-- 编辑器（Vim 模式 / 输出样式切换）
-- 模型组（唯一接入层：`[[model_group]]`，组内可挂多条凭据）
-- `ConfigForm` 覆盖 `zhuye-agent/crates/resources/zhuye-config/src/schema/` 中的每个部分；高级原始 TOML 编辑器保留为出口
+- **进程内**纯 Rust 宿主机 `crates/zhuye-desktop-host/`（无守护进程、零 JSON-IPC 序列损耗），与无头端共用同一 `zhuye_core::AgentThread` 与 `zhuye_protocol` 协议模型
+- UI 无关宿主服务拆分为 28 个领域模块（`crates/zhuye-desktop-host/src/services/`）
+- 基于 `ZhuyeTheme` 的暖石墨暗色 / 亮色 / 一键 Monochrome 模式及 84 命名空间、2,927 条内嵌双语 i18n 文案
+- 模型组（唯一接入层：`[[model_group]]`，组内可挂多条凭据）与设置持久化表单
 
 ### 模型组与额度自动切换
 
@@ -92,11 +86,11 @@
 
 ## 环境要求
 
-- Node.js ≥ 20 + pnpm
-- Rust 工具链（stable）
+- Rust 工具链（stable，见 `rust-toolchain.toml`）
+- Python 3.10+（运行无头网关与部分发布检查）
 - macOS：Xcode 命令行工具
-- Linux：`webkit2gtk-4.1`、`libayatana-appindicator3-dev`、`librsvg2-dev`
-- Windows：WebView2（Windows 10+ 自带）、Microsoft C++ 构建工具
+- Linux：X11 / Wayland / Vulkan / EGL / xkbcommon / fontconfig / PipeWire / ALSA / OpenSSL 开发库
+- Windows：MSVC 构建工具（Windows 10+ DirectX 原生支持）
 
 ---
 
@@ -126,19 +120,18 @@ bash scripts/install.sh
 ```bash
 git clone --recursive https://github.com/Asketisch/ZhuYe-Desktop.git
 cd ZhuYe-Desktop
-pnpm install
 git submodule update --init --recursive
-bash scripts/build.sh        # 自动检测操作系统，输出原生安装包
+bash scripts/build.sh        # 自动检测操作系统，输出纯 Rust 原生安装包
 bash scripts/install.sh      # macOS: 安装 .app + 二进制
 ```
 
-`scripts/build.sh` 检测当前操作系统并发出正确的安装包类型：
+`scripts/build.sh` 检测当前操作系统并产出原生二进制与安装包：
 
 | 操作系统   | 默认安装包      | 输出路径                                |
 |----------|-------------|---------------------------------------|
-| macOS    | `app,dmg`   | `target/release/bundle/macos/`        |
-| Linux    | `deb,appimage` | `target/release/bundle/{deb,appimage}/` |
-| Windows  | `msi`       | `target/release/bundle/msi/`          |
+| macOS    | `app,dmg`   | `target/release/bundle/{macos,dmg}/`  |
+| Linux    | `deb`       | `target/release/bundle/deb/`          |
+| Windows  | `exe`       | `target/release/bundle/exe/`          |
 
 常用参数：
 ```bash
@@ -149,21 +142,15 @@ bash scripts/build.sh --dry-run       # 打印命令不执行
 bash scripts/build.sh --help
 ```
 
-等价的 npm 脚本：`pnpm build:native`、`pnpm build:universal`、`pnpm build:fast`。
-
-### 开发模式
+### 开发模式与验证套件
 
 ```bash
-pnpm tauri dev
-# 前端 HMR 监听 :5173，Tauri 窗口打开
-```
-
-### 运行验证套件
-
-```bash
-pnpm typecheck
-pnpm test
-cd src-tauri && cargo check
+cargo run -p zhuye-gpui --bin zhuye-desktop            # 启动纯 Rust GPUI 桌面应用
+cargo check --workspace --all-targets                   # 全工作区类型与借用检查
+cargo test -p zhuye-desktop-host                         # 领域层 + 宿主机测试
+cargo test -p zhuye-gpui --features test-support        # GPUI 前端无头行为 + 帧预算测试
+bash tests/run_all.sh static frontend backend           # 发布门禁（L1–L3）
+bash tests/e2e_gateway/run.sh                           # 无头 36 场景离线全链路门禁
 ```
 
 ---
@@ -172,40 +159,27 @@ cd src-tauri && cargo check
 
 ```
 ZhuYe-Desktop/
-├── zhuye-agent/   # ZhuYe 仓库的 git submodule（zhuye-* 核心 crate）
-│                    # 只读镜像，通过 git submodule update --remote 升级
-├── app-core/       # 共享的 UI 无关 reducer 与状态模块
-├── src/            # React 19 + Vite + 功能切片组件
-│   ├── features/   # 按功能切分的目录（shell/messages/composer/...）
-│   ├── stores/     # 代理状态存储（Zustand），拆分为 agent/ 子模块
-│   ├── services/   # 代理钩子 + 事件总线（兼容 + 引用计数广播）
-│   ├── utils/      # bridge.ts（底层 invoke/listen）+ commands/<domain>.ts
-│   │                # + tauri.ts / commands.ts 兼容桶 + i18n/<domain>/
-│   ├── styles/     # tokens.css + base.css + typography.module.css
-│   └── types/      # 从 zhuye-protocol 模式导出生成
-├── src-tauri/      # Tauri 2 Rust 后端（二进制名：zhuye-desktop）
-│   └── src/
-│       ├── state.rs / events.rs / dock.rs / menu.rs / shortcut.rs
-│       │         / tray.rs / mcp.rs        # 顶层集成模块
-│       ├── commands/mod.rs + commands/<domain>.rs + commands/error.rs
-│       └── hook_store.rs / memory_store.rs / shell_sessions.rs
-│                     / workspace_state.rs   # 私有状态辅助模块
-├── Cargo.toml      # workspace 根（app-core + src-tauri，path 引用 submodule crate）
-├── docs/           # 更新日志 · 协议桥 · 代码地图 · 架构文档 · 用户指南 · 运行手册
-└── scripts/        # install.sh · dump-ts-types.sh · build.sh
+├── zhuye-agent/              # ZhuYe 仓库的 git submodule（zhuye-* 核心 crate，只读镜像）
+├── crates/
+│   ├── zhuye-desktop-host/   # 纯 Rust 桌面宿主与领域层（MinimalAgent + domain/ + 28 域 services + examples/desktop_ipc_bridge）
+│   └── zhuye-gpui/           # 纯 Rust GPUI 原生前端（theme / i18n / stores / widgets / ui / os）
+├── assets/                   # 应用图标、macOS Entitlements.plist 与 Windows 清单
+├── archive/tauri/            # 原 Tauri 2 + React 19 历史代码归档（只读）
+├── Cargo.toml                # workspace 根（zhuye-desktop-host + zhuye-gpui）
+├── docs/                     # 架构 · 协议桥 · 代码地图 · 能力矩阵 · 更新日志
+└── scripts/                  # build.sh · install.sh · gen-icons.sh · create_tag.sh · gc.sh
 ```
 
 ---
 
-## Tauri IPC 命令表
+## 宿主机与 GPUI 直连架构
 
-命令按领域定义在 `src-tauri/src/commands/<domain>.rs`，通过 `src-tauri/src/commands/mod.rs` 重新导出，在 `src-tauri/src/lib.rs` 中通过 `tauri::generate_handler!` 注册。命令覆盖 `zhuye_*` 系列，包含 `Op` 提交、会话 I/O、配置持久化、工具/技能/记忆/钩子列表、文件 + Git + Shell + 工作区 + 允许列表 + 搜索，以及 `ping` 和 `zhuye_set_dock_badge`。
+纯 Rust 前端 `crates/zhuye-gpui` 经 `HostRuntime` 在独立 Tokio 运行时直连 `crates/zhuye-desktop-host/src/services/`（28 个领域模块）及 `MinimalAgent`：
 
-前端包装器位于 `src/utils/commands/<domain>.ts`（新代码），`src/utils/tauri.ts` 和 `src/utils/commands.ts` 保留为兼容桶。底层 `invoke` / `listen` 基元位于 `src/utils/bridge.ts`。
+- 控制与提交动作：`zhuye_desktop_host::services::*` 强类型异步函数 + `Op` 直传 `AgentThread`。
+- 事件扇出：`HostPlatformSink` → `GpuiPlatformSink` 120Hz 批交付与控制流 0ms 直通 → `AgentStore::ingest_foreground_batch`（详尽覆盖 62 个 `EventMsg` 变体）。
 
-推送事件：单一通道 `zhuye_event`，携带 `zhuye_protocol::Event`（snake_case JSON 判别符覆盖 `EventMsg` 各变体）。
-
-完整规范：[`docs/protocol-bridge.md`](docs/protocol-bridge.md)。
+协议信封与无头通道规范：[`docs/protocol-bridge.md`](docs/protocol-bridge.md)。
 
 ---
 
@@ -244,7 +218,7 @@ git add zhuye-agent && git commit -m "chore: bump zhuye-agent submodule"
 | 文档 | 用途 |
 |---|---|
 | [`docs/codebase-map.md`](docs/codebase-map.md) | 面向任务的"需要改 X，编辑 Y"映射 |
-| [`docs/protocol-bridge.md`](docs/protocol-bridge.md) | Tauri ↔ zhuye-protocol 协议信封规范 |
+| [`docs/protocol-bridge.md`](docs/protocol-bridge.md) | 宿主机 ↔ zhuye-protocol 协议信封规范 |
 | [`docs/architecture.md`](docs/architecture.md) | 顶层布局 + 状态流转 |
 | [`docs/user-guide.md`](docs/user-guide.md) | 终端用户手册 |
 | [`docs/changelog.md`](docs/changelog.md) | 版本更新日志 |

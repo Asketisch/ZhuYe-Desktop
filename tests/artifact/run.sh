@@ -3,8 +3,8 @@
 #
 # 这一层不看源码,看**真正要发出去的东西**:
 #   - bundle 是否存在(按平台找 .app / .deb / .AppImage / .msi);
-#   - macOS .app 的 Info.plist 键是否齐、版本是否与 package.json 一致;
-#   - 前端资源是否真的嵌进了二进制(而不是只躺在 dist/ 里);
+#   - macOS .app 的 Info.plist 键是否齐、版本是否与 Cargo.toml 一致;
+#   - 原生 GPUI 资源(.icns / 可执行文件)是否完备;
 #   - bundle 里有没有开发残留(.DS_Store / sourcemap / node_modules);
 #   - macOS 签名封印是否可校验(散装 .app + 挂载 DMG 验里面那份 .app ——
 #     后者才是真正发出去的形态);
@@ -51,6 +51,7 @@ check_expected_artifacts() {
             Linux:deb) dir=deb; pattern='*.deb'; kind=f ;;
             Linux:appimage) dir=appimage; pattern='*.AppImage'; kind=f ;;
             MINGW*:msi|MSYS*:msi|CYGWIN*:msi) dir=msi; pattern='*.msi'; kind=f ;;
+            MINGW*:exe|MSYS*:exe|CYGWIN*:exe) dir=exe; pattern='*.exe'; kind=f ;;
             *) echo "不支持的平台或产物类型:$PLATFORM/$item"; return 1 ;;
         esac
         count=$(find "$DIST_DIR/$dir" -maxdepth 1 -type "$kind" -name "$pattern" 2>/dev/null | wc -l | tr -d ' ')
@@ -75,6 +76,7 @@ APP_BUNDLE=""
 DEB_FILE=""
 APPIMAGE_FILE=""
 MSI_FILE=""
+EXE_FILE=""
 case "$PLATFORM" in
     Darwin)
         APP_BUNDLE=$(find "$DIST_DIR/macos" -maxdepth 1 -type d -name '*.app' 2>/dev/null | head -1)
@@ -85,6 +87,7 @@ case "$PLATFORM" in
         ;;
     MINGW* | MSYS* | CYGWIN*)
         MSI_FILE=$(find "$DIST_DIR/msi" -maxdepth 1 -type f -name '*.msi' 2>/dev/null | head -1)
+        EXE_FILE=$(find "$DIST_DIR/exe" -maxdepth 1 -type f -name '*.exe' 2>/dev/null | head -1)
         ;;
 esac
 
@@ -93,11 +96,25 @@ FOUND_ANY=""
 [ -n "$DEB_FILE" ] && FOUND_ANY=1
 [ -n "$APPIMAGE_FILE" ] && FOUND_ANY=1
 [ -n "$MSI_FILE" ] && FOUND_ANY=1
+[ -n "$EXE_FILE" ] && FOUND_ANY=1
+
+workspace_pkg_version() {
+    awk '
+        /^\[workspace\.package\]/ { in_sec=1; next }
+        /^\[/ { in_sec=0 }
+        in_sec && /^version[[:space:]]*=/ {
+            sub(/^[^"]*"/, "")
+            sub(/".*$/, "")
+            print
+            exit
+        }
+    ' "$ROOT/Cargo.toml"
+}
 
 if [ -z "$FOUND_ANY" ]; then
     if [ "${ARTIFACT_REQUIRED:-0}" = "1" ]; then
         tcase "发布产物存在" false
-        echo "         │ 提示:先执行 bash scripts/build.sh(或 pnpm tauri build)"
+        echo "         │ 提示:先执行 bash scripts/build.sh"
     else
         tskip "artifact" "未找到发布产物($DIST_DIR 下无本平台 bundle);先跑 bash scripts/build.sh"
     fi
@@ -120,32 +137,30 @@ app_executable() {
     printf '%s' "$bundle/Contents/MacOS/$name"
 }
 
-# ── 1. 前端资源已进入产物 ─────────────────────────────────────────────────
-check_frontend_embedded() {
-    local dist="$ROOT/dist"
-    [ -s "$dist/index.html" ] || { echo "dist/index.html 缺失 —— 前端未构建"; return 1; }
-    local binary=""
+# ── 1. 纯 Rust GPUI 原生资源与可执行文件完备 ────────────────────────────
+check_gpui_native_bundle() {
     if [ -n "$APP_BUNDLE" ]; then
+        local binary=""
         binary=$(app_executable "$APP_BUNDLE" || true)
-    fi
-    if [ -z "$binary" ] || [ ! -f "$binary" ]; then
-        # 非 macOS 平台(或 plist 读不出可执行名):退一步确认 dist 存在
-        # (嵌入由 Tauri 打包期保证)。
-        echo "dist/ 前端产物就位(index.html $(wc -c < "$dist/index.html" | tr -d ' ') 字节)"
-        return 0
-    fi
-    # Tauri 把前端资源以 include_bytes 嵌进二进制 —— 二进制里能看到资源名。
-    local marker
-    for marker in "index.html" "assets"; do
-        if ! grep -a -q -F -- "$marker" "$binary"; then
-            echo "二进制里找不到前端资源标记:$marker"
+        [ -n "$binary" ] && [ -x "$binary" ] || {
+            echo "缺少可执行主二进制:$binary"
+            return 1
+        }
+        [ -s "$APP_BUNDLE/Contents/Resources/AppIcon.icns" ] || {
+            echo "macOS .app 缺少 Contents/Resources/AppIcon.icns"
+            return 1
+        }
+        if ! grep -a -q -F -- "zhuye" "$binary"; then
+            echo "二进制里未找到预期 zhuye 原生符号"
             return 1
         fi
-    done
-    echo "前端资源已嵌入二进制($(basename "$binary"))"
+        echo "纯 Rust GPUI 原生 bundle 完备($(basename "$binary"),含 AppIcon.icns)"
+        return 0
+    fi
+    echo "非 macOS bundle 将在后续包内容检查中校验主二进制与图标"
     return 0
 }
-tcase "前端资源已进入发布产物" check_frontend_embedded
+tcase "纯 Rust GPUI 原生资源与可执行文件完备" check_gpui_native_bundle
 
 # ── 2. macOS:.app 结构与 Info.plist ──────────────────────────────────────
 if [ -n "$APP_BUNDLE" ]; then
@@ -193,20 +208,21 @@ if [ -n "$APP_BUNDLE" ]; then
     check_info_version() {
         local plist="$APP_BUNDLE/Contents/Info.plist"
         local pkg short
-        pkg=$(node -p "require('./package.json').version" 2>/dev/null) || {
-            echo "读不到 package.json 版本"
+        pkg=$(workspace_pkg_version)
+        if [ -z "$pkg" ]; then
+            echo "读不到 Cargo.toml [workspace.package].version"
             return 1
-        }
+        fi
         short=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$plist" 2>/dev/null \
             || sed -n 's:.*<key>CFBundleShortVersionString</key>.*<string>\(.*\)</string>.*:\1:p' "$plist" | head -1)
         if [ "$short" != "$pkg" ]; then
-            echo "Info.plist CFBundleShortVersionString=$short ≠ package.json=$pkg"
+            echo "Info.plist CFBundleShortVersionString=$short ≠ Cargo.toml=$pkg"
             return 1
         fi
-        echo "Info.plist 版本与 package.json 一致($pkg)"
+        echo "Info.plist 版本与 Cargo.toml 一致($pkg)"
         return 0
     }
-    tcase "Info.plist 版本与 package.json 一致" check_info_version
+    tcase "Info.plist 版本与 Cargo.toml 一致" check_info_version
 
     check_no_dev_leftovers() {
         local junk
@@ -278,15 +294,12 @@ if [ -n "$APP_BUNDLE" ]; then
                 tail -3 "$RESULT_DIR/codesign-verify.log" 2>/dev/null | sed 's/^/         │ /'
                 return 1
             fi
-            # 授权必须已嵌入签名(src-tauri/Entitlements.plist 经
-            # tauri.conf.json bundle.macOS.entitlements 接线)。封印校验只验
-            # 完整性,授权缺失验不出 —— 而 entitlements 决定分发渠道能力
-            # (公证/App Store),忘了接线要到公证/上架才炸。断言逻辑抽在
-            # artifact/lib.sh,自测(codesign-entitlements.test.sh)跑的是
-            # 生产同一份函数。
+            # 授权必须已嵌入签名(scripts/build.sh 通过 --entitlements 传入
+            # assets/macos/Entitlements.plist)。封印校验只验完整性,授权
+            # 缺失验不出 —— 而 entitlements 决定分发渠道能力(公证/App Store)。
             if ! codesign_entitlements_ok "$APP_BUNDLE" "$RESULT_DIR/codesign-entitlements.log"; then
                 echo "签名未嵌入授权(--entitlements 读不到)—— Entitlements.plist 接线缺失:"
-                echo "         │ 期望 tauri.conf.json bundle.macOS.entitlements → src-tauri/Entitlements.plist"
+                echo "         │ 期望 scripts/build.sh 使用 assets/macos/Entitlements.plist"
                 return 1
             fi
             echo "codesign 封印校验通过 + 授权已嵌入($(codesign -dv "$APP_BUNDLE" 2>&1 | grep -o 'Signature=.*' | head -1))"
@@ -340,14 +353,15 @@ if [ -n "$DEB_FILE" ]; then
     if require_cmd dpkg-deb; then
         check_deb_contents() {
             local pkg_version
-            pkg_version=$(node -p "require('./package.json').version" 2>/dev/null) || {
-                echo "读不到 package.json 版本"; return 1
-            }
-            # control 元数据:版本必须与 package.json 一致。
+            pkg_version=$(workspace_pkg_version)
+            if [ -z "$pkg_version" ]; then
+                echo "读不到 Cargo.toml 版本"; return 1
+            fi
+            # control 元数据:版本必须与 Cargo.toml 一致。
             local deb_version
             deb_version=$(dpkg-deb -f "$DEB_FILE" Version 2>/dev/null)
             if [ "$deb_version" != "$pkg_version" ]; then
-                echo ".deb control Version=$deb_version ≠ package.json=$pkg_version"
+                echo ".deb control Version=$deb_version ≠ Cargo.toml=$pkg_version"
                 return 1
             fi
             # 解包验真实布局:可执行文件 / .desktop / 图标。
@@ -416,14 +430,30 @@ if [ -n "$APPIMAGE_FILE" ]; then
     fi
 fi
 
-# ── 4. Windows:.msi ───────────────────────────────────────────────────────
+# ── 4. Windows:.exe / .msi ──────────────────────────────────────────────
+if [ -n "$EXE_FILE" ]; then
+    check_windows_exe() {
+        [ -s "$EXE_FILE" ] && [ -x "$EXE_FILE" ] || { echo ".exe 缺失或不可执行:$EXE_FILE"; return 1; }
+        local pkg_version out
+        pkg_version=$(workspace_pkg_version)
+        out=$("$EXE_FILE" --version 2>/dev/null | tr -d '\r' || true)
+        if [ -n "$pkg_version" ] && [ -n "$out" ] && [[ "$out" != *"$pkg_version"* ]]; then
+            echo "zhuye-desktop.exe --version='$out' ≠ Cargo.toml=$pkg_version"
+            return 1
+        fi
+        echo "Windows .exe 校验通过($(basename "$EXE_FILE"), $(wc -c < "$EXE_FILE" | tr -d ' ') 字节)"
+    }
+    tcase "Windows .exe 可执行与版本校验" check_windows_exe
+fi
+
 if [ -n "$MSI_FILE" ]; then
     if require_cmd msiexec powershell; then
     check_msi() {
         local pkg_version
-        pkg_version=$(node -p "require('./package.json').version" 2>/dev/null) || {
-            echo "读不到 package.json 版本"; return 1
-        }
+        pkg_version=$(workspace_pkg_version)
+        if [ -z "$pkg_version" ]; then
+            echo "读不到 Cargo.toml 版本"; return 1
+        fi
         # 管理解包路径 A:msiexec /a(服务参与,CI 上偶发挂死 —— 必须
         # 加看门狗,否则审查步骤无限等,烧光整个 job)。
         local dir
@@ -442,7 +472,7 @@ if [ -n "$MSI_FILE" ]; then
             ver=$(powershell -NoProfile -Command "(Get-Item '$(cygpath -w "$exe" 2>/dev/null || echo "$exe")').VersionInfo.ProductVersion" 2>/dev/null | tr -d '\r')
             rm -rf "$dir"
             if [ -n "$ver" ] && [ "$ver" != "$pkg_version" ]; then
-                echo "exe ProductVersion=$ver ≠ package.json=$pkg_version"
+                echo "exe ProductVersion=$ver ≠ Cargo.toml=$pkg_version"
                 return 1
             fi
             echo ".msi 深度校验通过(msiexec 解包,exe 版本 $pkg_version)"
@@ -487,7 +517,7 @@ PSEOF
             return 1
         fi
         if [ -n "$ver" ] && [ "$ver" != "$pkg_version" ]; then
-            echo "ProductVersion=$ver ≠ package.json=$pkg_version"
+            echo "ProductVersion=$ver ≠ Cargo.toml=$pkg_version"
             return 1
         fi
         echo ".msi 深度校验通过(COM 只读表查询,exe 存在,版本 $pkg_version)"

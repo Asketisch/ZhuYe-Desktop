@@ -1,0 +1,263 @@
+//! 会话右上角胶囊及浮层内的「计划 / 目标」模式状态投影子模块。
+
+use gpui_kit::{
+    AnyElement, App, Hsla, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
+    Styled, WeakEntity, div, prelude::FluentBuilder as _, px,
+};
+use zhuye_desktop_host::services;
+use zhuye_goal::{GoalState, GoalStatus};
+
+use super::sections::{CapsuleSection, render_collapsible_section, set_capsule_open_with_prefs};
+use crate::app::HostRuntime;
+use crate::stores::types::AgentState;
+use crate::stores::{AgentStoreHandle, DockTabKind};
+use crate::theme::tokens::ZhuyeTheme;
+use crate::ui::conversation::ChatView;
+use crate::ui::nav::{NavController, NavRoute, ShellActions};
+use crate::ui::primitives::{pill_btn, tr, tr_vars};
+
+/// 判断当前会话是否处于「计划」模式或存在计划草案/成稿。
+pub(super) fn is_plan_active(state: &AgentState) -> bool {
+    state.permission_mode == "plan"
+        || state.plan.is_some()
+        || state.plan_draft.is_some()
+        || state.pending_plan.is_some()
+}
+
+/// 生成当前「计划」状态短标签（如 `计划 · 已就绪` / `计划 · 草稿` / `计划模式`）。
+pub(super) fn plan_status_label(state: &AgentState, cx: &App) -> String {
+    if state.pending_plan.is_some() || state.plan.is_some() {
+        format!(
+            "{} · {}",
+            tr("statusPanel.plan", cx),
+            tr("statusPanel.plan_ready", cx)
+        )
+    } else if state.plan_draft.is_some() {
+        format!(
+            "{} · {}",
+            tr("statusPanel.plan", cx),
+            tr("statusPanel.plan_draft", cx)
+        )
+    } else {
+        tr("plan.title", cx)
+    }
+}
+
+/// 判断当前会话是否处于「目标」模式（激活标志或存在 live 快照）。
+pub(super) fn is_goal_active(state: &AgentState, snapshot: Option<&GoalState>) -> bool {
+    state.goal_active || snapshot.is_some()
+}
+
+/// 生成当前「目标」状态短标签（如 `目标 · 推进中` / `目标 · 受阻`）。
+pub(super) fn goal_status_label(snapshot: Option<&GoalState>, cx: &App) -> String {
+    let status_key = match snapshot.map(|s| s.status) {
+        Some(GoalStatus::Paused) => "harness.corner.goal.status.paused",
+        Some(GoalStatus::Blocked) => "harness.corner.goal.status.blocked",
+        Some(GoalStatus::BudgetLimited) => "harness.corner.goal.status.budgetLimited",
+        Some(GoalStatus::Complete) => "harness.corner.goal.status.complete",
+        Some(GoalStatus::Active) | None => "harness.corner.goal.status.active",
+    };
+    format!("{} · {}", tr("statusPanel.goal", cx), tr(status_key, cx))
+}
+
+/// 按目标状态返回 `(bg, border, fg)` 主题色三元组。
+pub(super) fn goal_tone_colors(
+    snapshot: Option<&GoalState>,
+    open: bool,
+    t: &ZhuyeTheme,
+) -> (Hsla, Hsla, Hsla) {
+    match snapshot.map(|s| s.status) {
+        Some(GoalStatus::Blocked | GoalStatus::BudgetLimited) => (t.warn_bg, t.warn, t.warn),
+        Some(GoalStatus::Complete) => (t.ok_bg, t.ok, t.ok),
+        Some(GoalStatus::Paused) => (if open { t.accent_bg } else { t.surface_2 }, t.line, t.fg_2),
+        Some(GoalStatus::Active) | None => (
+            if open { t.accent_soft } else { t.accent_bg },
+            t.accent_line,
+            t.accent,
+        ),
+    }
+}
+
+/// 渲染悬浮胶囊展开面板内的「目标」可折叠状态分节。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_goal_popover_section(
+    snapshot: Option<&GoalState>,
+    expanded: bool,
+    divider: bool,
+    chat: WeakEntity<ChatView>,
+    t: &ZhuyeTheme,
+    cx: &App,
+) -> AnyElement {
+    let (bg, _, fg) = goal_tone_colors(snapshot, false, t);
+    let label = goal_status_label(snapshot, cx);
+    let summary = snapshot
+        .map(|s| s.goal.clone())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| tr("harness.corner.goal.noSnapshot", cx));
+    let meta = snapshot.map(|s| {
+        let turns = tr_vars(
+            "harness.corner.goal.turns",
+            &[("turns", s.turn_count.to_string())],
+            cx,
+        );
+        let tokens = tr_vars(
+            "harness.corner.goal.tokens",
+            &[("tokens", s.tokens_used.to_string())],
+            cx,
+        );
+        match s.token_budget {
+            Some(budget) => format!(
+                "{turns} · {tokens} / {}",
+                tr_vars(
+                    "harness.corner.goal.budgetShort",
+                    &[("budget", budget.to_string())],
+                    cx,
+                )
+            ),
+            None => format!("{turns} · {tokens}"),
+        }
+    });
+    let chat_open = chat.clone();
+    let chat_exit = chat.clone();
+
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .when_some(meta, |col, meta_txt| {
+            col.child(
+                div()
+                    .text_size(px(t.fs_xs))
+                    .text_color(t.fg_3)
+                    .child(meta_txt),
+            )
+        })
+        .child(
+            div()
+                .text_size(px(t.fs_xs))
+                .text_color(t.fg_2)
+                .child(summary),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    pill_btn("todo-pop-open-goals", tr("nav.goals", cx), false, t).on_click(
+                        move |_, _, cx| {
+                            NavController::navigate(NavRoute::Goals, cx);
+                            set_capsule_open_with_prefs(&chat_open, false, cx);
+                        },
+                    ),
+                )
+                .child(
+                    pill_btn(
+                        "todo-pop-exit-goal",
+                        tr("harness.corner.goal.exit", cx),
+                        false,
+                        t,
+                    )
+                    .on_click(move |_, _, cx| {
+                        if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
+                            cx.spawn(async move |cx| {
+                                let _ = host
+                                    .tokio
+                                    .spawn(async move {
+                                        services::agent::exit_goal_mode(&host.agent).await
+                                    })
+                                    .await;
+                                cx.update(|cx| {
+                                    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                                        h.0.update(cx, |s, cx| {
+                                            s.state.goal_active = false;
+                                            s.goal_snapshot = None;
+                                            cx.notify();
+                                        });
+                                    }
+                                });
+                            })
+                            .detach();
+                        }
+                        set_capsule_open_with_prefs(&chat_exit, false, cx);
+                    }),
+                ),
+        )
+        .into_any_element();
+
+    render_collapsible_section(
+        CapsuleSection::Goal,
+        "chat-pop-goal-section",
+        "chat-pop-goal-toggle",
+        tr("statusPanel.goal", cx),
+        None,
+        Some((label, bg, fg)),
+        expanded,
+        divider,
+        chat,
+        t,
+        cx,
+        body,
+    )
+}
+
+/// 渲染悬浮胶囊展开面板内的「计划」可折叠状态分节（正文仍在右侧计划 Dock，此处展示状态与直达入口）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_plan_popover_section(
+    state: &AgentState,
+    expanded: bool,
+    divider: bool,
+    chat: WeakEntity<ChatView>,
+    t: &ZhuyeTheme,
+    cx: &App,
+) -> AnyElement {
+    let label = plan_status_label(state, cx);
+    let plan_heading = state
+        .plan
+        .as_ref()
+        .map(|p| p.markdown.as_str())
+        .or_else(|| state.plan_draft.as_ref().map(|d| d.markdown.as_str()))
+        .and_then(|md| {
+            md.lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .map(|l| l.trim_start_matches('#').trim().to_string())
+        })
+        .unwrap_or_else(|| tr("plan.subtitle", cx));
+    let chat_plan = chat.clone();
+
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(px(5.0))
+        .child(
+            div()
+                .text_size(px(t.fs_xs))
+                .text_color(t.fg_2)
+                .child(plan_heading),
+        )
+        .child(div().child(
+            pill_btn("todo-pop-open-plan", tr("plan.bar.viewPlan", cx), false, t).on_click(
+                move |_, _, cx| {
+                    ShellActions::open_dock_tab(DockTabKind::Plan, cx);
+                    set_capsule_open_with_prefs(&chat_plan, false, cx);
+                },
+            ),
+        ))
+        .into_any_element();
+
+    render_collapsible_section(
+        CapsuleSection::Plan,
+        "chat-pop-plan-section",
+        "chat-pop-plan-toggle",
+        tr("statusPanel.plan", cx),
+        None,
+        Some((label, t.accent_bg, t.accent)),
+        expanded,
+        divider,
+        chat,
+        t,
+        cx,
+        body,
+    )
+}

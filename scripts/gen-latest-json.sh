@@ -1,79 +1,259 @@
 #!/usr/bin/env bash
-# gen-latest-json.sh —— 汇总各平台 updater 产物生成 tauri-plugin-updater 的
-# latest.json（更新清单：platform → { signature, url }）。
-#
-# 输入目录是 release workflow 中 `download-artifact`(merge-multiple) 合并后的
-# 平铺目录，内含各矩阵 job 暂存的安装包与 updater 产物（.app.tar.gz / .msi.zip
-# / .AppImage.tar.gz 及对应 .sig）。平台识别按 tauri 产物文件名中的架构 token：
-#   aarch64.app.tar.gz        → darwin-aarch64
-#   x64.app.tar.gz            → darwin-x86_64
-#   x64_en-US.msi.zip         → windows-x86_64
-#   amd64.AppImage.tar.gz     → linux-x86_64
+# gen-latest-json.sh —— 为纯 Rust GPUI 多平台发布产物生成 latest.json 更新清单。
 #
 # 用法：
-#   bash scripts/gen-latest-json.sh <artifacts 目录> <版本> <owner/repo> <输出文件>
-#   （版本不含 v 前缀；下载 URL 按 GitHub Releases 固定模式拼装）
+#   bash scripts/gen-latest-json.sh [--require-formats=dmg,deb,appimage,exe,msi] <assets_dir> <version> <repo_slug> [out_json]
+#
+# 说明：
+#   - 遍历 <assets_dir> 下各平台原生包（macOS arm64/x86_64 .dmg、Linux .AppImage/.deb、Windows .msi/.exe）
+#   - 计算每个安装包的 SHA-256 与字节大小，输出各平台主安装包与分格式 packages 映射
+#   - 对四个目标架构（darwin-arm64 / darwin-x86_64 / linux-x86_64 / windows-x86_64）强校验：任一缺失即失败退出，同时写入 darwin-aarch64 兼容别名
 
 set -euo pipefail
 
-if [ "$#" -ne 4 ]; then
-    echo "用法: gen-latest-json.sh <artifacts 目录> <版本> <owner/repo> <输出文件>" >&2
-    exit 1
-fi
-artifacts_dir="$1"
-version="$2"
-repo="$3"
-out="$4"
+REQUIRE_FORMATS=""
 
-command -v jq >/dev/null 2>&1 || { echo "缺少 jq" >&2; exit 1; }
-[ -d "$artifacts_dir" ] || { echo "artifacts 目录不存在: $artifacts_dir" >&2; exit 1; }
+usage() {
+  cat <<'EOF'
+Usage: bash scripts/gen-latest-json.sh [options] <assets_dir> <version> <repo_slug> [out_json]
 
-base_url="https://github.com/${repo}/releases/download/v${version}"
-
-# platform → 架构 token 的映射；每个平台要求 updater 包与 .sig 恰好各一个。
-platform_token() {
-    case "$1" in
-        darwin-aarch64)   echo "aarch64.app.tar.gz" ;;
-        darwin-x86_64)    echo "x64.app.tar.gz" ;;
-        windows-x86_64)   echo "x64_en-US.msi.zip" ;;
-        linux-x86_64)     echo "amd64.AppImage.tar.gz" ;;
-        *) return 1 ;;
-    esac
+Options:
+  --require-formats=LIST   Comma-separated required formats (e.g. dmg,deb,appimage,exe,msi)
+  -h, --help               Show this help
+EOF
 }
 
-# 签名文件转 JSON 字符串（.sig 内容为一行 minisign 签名，保留去尾换行）。
-sig_json() {
-    jq -Rs 'rtrimstr("\n")' < "$1"
-}
-
-entries=""
-missing=0
-for platform in darwin-aarch64 darwin-x86_64 windows-x86_64 linux-x86_64; do
-    token="$(platform_token "$platform")"
-    # 精确匹配:darwin x64 用 *x64.app.tar.gz，不会误吞 aarch64（token 不同）。
-    pkg="$(find "$artifacts_dir" -maxdepth 1 -type f -name "*_${version}_${token}" -print -quit)"
-    sig="$(find "$artifacts_dir" -maxdepth 1 -type f -name "*_${version}_${token}.sig" -print -quit)"
-    if [ -z "$pkg" ] || [ -z "$sig" ]; then
-        echo "缺 ${platform} 的 updater 产物（pkg=${pkg:-无} / sig=${sig:-无}）" >&2
-        missing=1
-        continue
-    fi
-    entry=$(printf '{"signature":%s,"url":"%s/%s"}' \
-        "$(sig_json "$sig")" "$base_url" "$(basename "$pkg")")
-    entries="${entries:+${entries},}\"${platform}\":${entry}"
+POSITIONAL=()
+while [ $# -gt 0 ]; do
+  arg="$1"
+  case "$arg" in
+    --require-formats)
+      REQUIRE_FORMATS="${2:?--require-formats requires a value}"
+      shift
+      ;;
+    --require-formats=*)
+      REQUIRE_FORMATS="${arg#--require-formats=}"
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      while [ $# -gt 0 ]; do
+        POSITIONAL+=("$1")
+        shift
+      done
+      break
+      ;;
+    -*)
+      echo "ERROR: 未知参数: ${arg}" >&2
+      usage >&2
+      exit 2
+      ;;
+    *)
+      POSITIONAL+=("$arg")
+      ;;
+  esac
+  shift
 done
 
-if [ "$missing" -ne 0 ]; then
-    echo "latest.json 未生成：存在缺失的平台产物" >&2
-    exit 1
+if [ "${#POSITIONAL[@]}" -lt 3 ] || [ "${#POSITIONAL[@]}" -gt 4 ]; then
+  usage >&2
+  exit 2
 fi
 
-pub_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-printf '{"version":"%s","notes":"","pub_date":"%s","platforms":{%s}}\n' \
-    "$version" "$pub_date" "$entries" > "$out"
+ASSETS_DIR="${POSITIONAL[0]}"
+RAW_VERSION="${POSITIONAL[1]}"
+REPO_SLUG="${POSITIONAL[2]}"
+OUT_JSON="${POSITIONAL[3]:-${ASSETS_DIR}/latest.json}"
+VERSION="${RAW_VERSION#v}"
 
-# 自校验:合法 JSON 且四个平台齐全,失败即门禁红。
-jq -e '.platforms | keys | length == 4 and (has("darwin-aarch64") and has("darwin-x86_64") and has("windows-x86_64") and has("linux-x86_64"))' "$out" >/dev/null \
-    || { echo "latest.json 平台清单不完整" >&2; exit 1; }
-echo "生成 ${out}:"
-cat "$out"
+if [ ! -d "$ASSETS_DIR" ]; then
+  echo "ERROR: 产物目录不存在: ${ASSETS_DIR}" >&2
+  exit 1
+fi
+
+command -v python3 >/dev/null 2>&1 || {
+  echo "ERROR: 需要 python3 来生成并校验 latest.json" >&2
+  exit 1
+}
+
+python3 - "$ASSETS_DIR" "$VERSION" "$REPO_SLUG" "$OUT_JSON" "$REQUIRE_FORMATS" <<'PY'
+import datetime
+import hashlib
+import json
+import os
+import pathlib
+import sys
+import urllib.parse
+
+assets_dir = pathlib.Path(sys.argv[1])
+version = sys.argv[2]
+repo_slug = sys.argv[3].strip("/")
+out_json = pathlib.Path(sys.argv[4])
+require_formats = [f.strip().lower() for f in sys.argv[5].split(",") if f.strip()]
+
+if not version or not repo_slug:
+    print("ERROR: version 与 repo_slug 均不能为空", file=sys.stderr)
+    sys.exit(2)
+
+tag = f"v{version}"
+base_url = f"https://github.com/{repo_slug}/releases/download/{tag}"
+
+ignored_names = {out_json.name, "latest.json", "SHA256SUMS.txt"}
+all_files = []
+for root, _, filenames in os.walk(assets_dir):
+    rel_depth = len(pathlib.Path(root).relative_to(assets_dir).parts)
+    if rel_depth > 3:
+        continue
+    for fname in sorted(filenames):
+        if fname in ignored_names or fname.endswith((".sig", ".sha256", ".txt", ".json", ".md")):
+            continue
+        all_files.append(pathlib.Path(root) / fname)
+
+
+def file_meta(path: pathlib.Path, fmt: str) -> dict:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    filename = path.name
+    return {
+        "format": fmt,
+        "filename": filename,
+        "url": f"{base_url}/{urllib.parse.quote(filename)}",
+        "sha256": h.hexdigest(),
+        "size": path.stat().st_size,
+    }
+
+
+def pick_match(exact_names, fallback_pred):
+    by_name = {p.name: p for p in all_files}
+    for name in exact_names:
+        if name in by_name:
+            return by_name[name]
+    matches = [p for p in all_files if fallback_pred(p.name)]
+    if matches:
+        return matches[0]
+    return None
+
+
+def make_platform_entry(ordered_pkgs: list[tuple[str, pathlib.Path | None]]) -> dict | None:
+    packages = {}
+    primary = None
+    for fmt, path in ordered_pkgs:
+        if path is None:
+            continue
+        meta = file_meta(path, fmt)
+        packages[fmt] = {
+            "filename": meta["filename"],
+            "url": meta["url"],
+            "sha256": meta["sha256"],
+            "size": meta["size"],
+        }
+        if primary is None:
+            primary = meta
+    if primary is None:
+        return None
+    return {
+        "format": primary["format"],
+        "url": primary["url"],
+        "sha256": primary["sha256"],
+        "size": primary["size"],
+        "packages": packages,
+    }
+
+
+darwin_arm64_dmg = pick_match(
+    [f"ZhuYe_{version}_arm64.dmg", f"ZhuYe_{version}_aarch64.dmg", f"ZhuYe_{version}_universal.dmg"],
+    lambda n: n.endswith(".dmg") and any(k in n.lower() for k in ("_arm64", "_aarch64", "_universal")),
+)
+darwin_x64_dmg = pick_match(
+    [f"ZhuYe_{version}_x86_64.dmg", f"ZhuYe_{version}_x64.dmg", f"ZhuYe_{version}_universal.dmg"],
+    lambda n: n.endswith(".dmg") and any(k in n.lower() for k in ("_x86_64", "_x64", "_universal")),
+)
+linux_appimage = pick_match(
+    [f"ZhuYe_{version}_x86_64.AppImage", f"ZhuYe_{version}_amd64.AppImage"],
+    lambda n: n.endswith(".AppImage") and not any(k in n.lower() for k in ("arm64", "aarch64")),
+)
+linux_deb = pick_match(
+    [f"zhuye-desktop_{version}_amd64.deb", f"zhuye-desktop_{version}_x86_64.deb"],
+    lambda n: n.endswith(".deb") and not any(k in n.lower() for k in ("arm64", "aarch64")),
+)
+win_msi = pick_match(
+    [f"ZhuYe_{version}_x64_en-US.msi", f"ZhuYe_{version}_x64.msi", f"ZhuYe_{version}_x86_64.msi"],
+    lambda n: n.endswith(".msi") and not any(k in n.lower() for k in ("arm64", "aarch64", "_x86.")),
+)
+win_exe = pick_match(
+    [f"ZhuYe_{version}_x64.exe", "zhuye-desktop.exe"],
+    lambda n: n.endswith(".exe") and not any(k in n.lower() for k in ("arm64", "aarch64", "_x86.")),
+)
+
+platforms = {}
+for plat_key, candidates in (
+    ("darwin-arm64", [("dmg", darwin_arm64_dmg)]),
+    ("darwin-x86_64", [("dmg", darwin_x64_dmg)]),
+    ("linux-x86_64", [("appimage", linux_appimage), ("deb", linux_deb)]),
+    ("windows-x86_64", [("msi", win_msi), ("exe", win_exe)]),
+):
+    entry = make_platform_entry(candidates)
+    if entry is not None:
+        platforms[plat_key] = entry
+
+# 兼容 darwin-aarch64 架构命名约定，与 darwin-arm64 指向同一产物。
+if "darwin-arm64" in platforms:
+    platforms["darwin-aarch64"] = dict(platforms["darwin-arm64"])
+
+required_platforms = ("darwin-arm64", "darwin-x86_64", "linux-x86_64", "windows-x86_64")
+missing_platforms = [p for p in required_platforms if p not in platforms]
+if missing_platforms:
+    found = [p.name for p in all_files]
+    print(
+        f"ERROR: 缺少发布平台产物: {', '.join(missing_platforms)} (在 {assets_dir} 找到: {found})",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+
+format_expectations = {
+    "dmg": [("darwin-arm64", "dmg"), ("darwin-x86_64", "dmg")],
+    "deb": [("linux-x86_64", "deb")],
+    "appimage": [("linux-x86_64", "appimage")],
+    "exe": [("windows-x86_64", "exe")],
+    "msi": [("windows-x86_64", "msi")],
+}
+missing_formats = []
+for fmt in require_formats:
+    if fmt not in format_expectations:
+        print(f"ERROR: 未知必需打包格式 '{fmt}'", file=sys.stderr)
+        sys.exit(2)
+    for plat_key, pkg_fmt in format_expectations[fmt]:
+        if pkg_fmt not in platforms.get(plat_key, {}).get("packages", {}):
+            missing_formats.append(f"{plat_key}:{pkg_fmt}")
+
+if missing_formats:
+    print(
+        f"ERROR: 缺少必需发布格式: {', '.join(missing_formats)}",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+
+manifest = {
+    "version": version,
+    "tag": tag,
+    "notes": f"ZhuYe Desktop {tag}",
+    "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "platforms": platforms,
+}
+
+out_json.parent.mkdir(parents=True, exist_ok=True)
+tmp_out = out_json.with_suffix(".json.tmp")
+tmp_out.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+tmp_out.replace(out_json)
+
+summary = ", ".join(
+    f"{k}=[{','.join(platforms[k]['packages'].keys())}]"
+    for k in required_platforms
+)
+print(f"generated {out_json} (v{version}: {summary})")
+PY

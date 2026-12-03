@@ -65,6 +65,16 @@ reload / 换绑走引擎快照（跨进程兜底）。
 - 桌面接线与能力面缺口：`docs/capabilities.md` §3.41；线格式：
   `docs/protocol-bridge.md` §3.14。
 
+## 已落地（第三批：v1.12 智能切换,上游 feat/smart-switch → 尚未合入 develop）
+
+上游分支 `feat/smart-switch`（de353ed → aff1654,基于 develop/main @ 98331ab）,桌面 submodule 暂 pin 该分支 commit;上游合入 develop/main 后恢复正常 `--remote` 跟踪。
+
+- **支柱一:错误体耗尽分类**（`zhuye-llm::billing/exhaustion` 单一词表源 + 五 provider 429 分流保留 body + `zhuye-core::classify_action` 4xx/InvalidRequest 先过耗尽分类 → `RetryAction::QuotaExhausted`）—— 对标社区开源网关的 vendor 错误词表;`outcome_code` 增 `quota_exhausted` 专码。
+- **支柱二:钱包余额 QuotaProvider 九家**（`providers/quota_wallet` + `QuotaSource` 九变体 + `QuotaSnapshot.balance/currency`）—— 端点表对齐 QuotaHub;`detect_wallet_provider` host 路由供无 check_via 预判复用。
+- **支柱三:smart-switch 编排器**（门控型 bundled 插件,默认开）—— 余额轮询提前冷却 / 恢复解除 / `drained_groups` 汇总;协议 additive `RoutingEventKind::group_drained`。
+- **语义修正**:`max_tokens = 0` = 本地窗口不判耗尽（钱包凭据回退路径不误判）。
+- 桌面消费面见 `docs/changelog.md` 未发布条目（quota 镜像 / planFailover 跟随 / 余额 UI / 内置图标）。
+
 ## Roadmap（按价值排序，实现走 SUBMODULE.md 上游流程）
 
 1. **跨进程 gate 应答**：`InteractionRequest` 已落盘，缺「进程重启后重开

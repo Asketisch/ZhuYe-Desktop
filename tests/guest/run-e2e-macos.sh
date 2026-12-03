@@ -14,7 +14,9 @@ for scenario in "$@"; do
     export E2E_SCENARIOS="$*"
 done
 export E2E_REQUIRED=1 GATE_STRICT=1 E2E_SKIP_VISUAL=1
-[ -n "${E2E_APP_BIN:-}" ] || export E2E_APP_BIN="$workspace/target/debug/zhuye-desktop"
+# E2E_PREBUILT=1:被测二进制为纯 Rust GPUI release 构建。
+export E2E_PREBUILT="${E2E_PREBUILT:-1}"
+[ -n "${E2E_APP_BIN:-}" ] || export E2E_APP_BIN="$workspace/target/release/bundle/macos/ZhuYe.app/Contents/MacOS/zhuye-desktop"
 
 bash tests/run_all.sh e2e
 

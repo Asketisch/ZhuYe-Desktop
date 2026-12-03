@@ -27,7 +27,7 @@ func descendants(_ root: AXUIElement) -> [AXUIElement] {
 }
 let args = CommandLine.arguments
 guard args.count >= 3, let pid = Int32(args[1]) else {
-    fail("用法: macos_ax_driver <pid> <snapshot|press|press-first|press-containing-first|set> [role] [name] [value]", 2)
+    fail("用法: macos_ax_driver <pid> <snapshot|press|press-first|press-containing-first|set|enter|key|key-global|resize> [role] [name] [value]", 2)
 }
 guard AXIsProcessTrusted() else { fail("缺少辅助功能权限", 3) }
 let app = AXUIElementCreateApplication(pid)
@@ -75,6 +75,92 @@ if action == "other-session" {
     guard AXUIElementPerformAction(target, kAXPressAction as CFString) == .success else { fail("切换会话失败") }
     exit(0)
 }
+// ── 组合键注入（v1.14 快捷键 E2E）────────────────────────────────────
+// macOS 虚拟键码（kVK_*）;按名查表,未收录的键名直接报用法错。
+func virtualKeyCode(_ name: String) -> CGKeyCode? {
+    switch name.lowercased() {
+    case "a": return 0
+    case "s": return 1
+    case "b": return 11
+    case "comma", ",": return 43
+    case "i": return 34
+    case "k": return 40
+    case "n": return 45
+    case "p": return 35
+    case "r": return 15
+    case "m": return 46
+    case "u": return 32
+    case "return", "enter": return 36
+    case "escape", "esc": return 53
+    case "space": return 49
+    case "grave", "`": return 50
+    case "backslash", "\\": return 42
+    default: return nil
+    }
+}
+/// 组合键:keystroke = "<key>[+cmd][+shift][+alt][+ctrl]"(如 "k+cmd"、"comma+cmd")。
+/// 先激活被测应用再 postToPid,与 enter 动作同一路径 —— 事件直达目标进程,
+/// 不要求它一定是前台应用,但原生菜单 accelerator 需要 key window。
+func postKeyCombo(pid: pid_t, keystroke: String, global: Bool) -> Never {
+    let parts = keystroke.split(separator: "+").map(String.init)
+    guard let keyName = parts.first, let keyCode = virtualKeyCode(keyName) else {
+        fail("未知键名: \(keystroke)", 2)
+    }
+    var flags: CGEventFlags = []
+    for modifier in parts.dropFirst() {
+        switch modifier.lowercased() {
+        case "cmd", "command", "meta": flags.insert(.maskCommand)
+        case "shift": flags.insert(.maskShift)
+        case "alt", "option", "opt": flags.insert(.maskAlternate)
+        case "ctrl", "control": flags.insert(.maskControl)
+        default: fail("未知修饰键: \(modifier)", 2)
+        }
+    }
+    guard NSRunningApplication(processIdentifier: pid)?.activate(options: []) == true else {
+        fail("无法激活被测窗口", 4)
+    }
+    Thread.sleep(forTimeInterval: 0.15)
+    let source = CGEventSource(stateID: .hidSystemState)
+    for down in [true, false] {
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down) else {
+            fail("无法生成按键事件")
+        }
+        event.flags = flags
+        // 统一走全局 HID 层(应用已激活,按键落到其 key window)。实测
+        // postToPid 对部分组合键(⌘I)会被 WKWebView 吞掉,⌘K 却正常 ——
+        // 逐键排查不可维护,组合键一律走全局层(与 System Events
+        // keystroke 同语义)。
+        event.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.05)
+    }
+    // 0.5s 稳定等待:连续组合键之间(如 Esc 关弹窗后紧跟下一个组合键)
+    // 需要给浮层卸载/焦点恢复留窗口,实测 0.1s 会被吞键。
+    Thread.sleep(forTimeInterval: 0.5)
+    exit(0)
+}
+if action == "key" || action == "key-global" {
+    guard args.count == 4 else { fail("key 缺少 keystroke(如 k+cmd)", 2) }
+    postKeyCombo(pid: pid, keystroke: args[3], global: action == "key-global") // global 与 key 等价(见 post 路径注释)
+}
+// ── 窗口缩放:resize <宽> <高> —— 设 AXWindow 的 kAXSizeAttribute。
+// 快捷键场景先放大窗口,避开 useResponsiveShell 的窄窗自动折叠
+// (⌘I 开 dock 会被立即收回,表现为「未翻转」)。
+if action == "resize" {
+    guard args.count == 5, let w = Double(args[3]), let h = Double(args[4]) else {
+        fail("resize 需要 <宽> <高>", 2)
+    }
+    guard let window = windows.first else { fail("应用窗口不可访问", 4) }
+    var size = CGSize(width: w, height: h)
+    guard let sizeValue = AXValueCreate(.cgSize, &size),
+          AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeValue) == .success else {
+        fail("设置窗口尺寸失败", 5)
+    }
+    exit(0)
+}
+// 注意:**没有**按名按压菜单栏项的动作 —— 按 pid 的 AX 菜单栏子树
+// 不完整(实测仅系统 Apple 菜单可遍历,应用自身菜单 children 为空,与
+// 前台化无关)。原生菜单 accelerator 的验证走 `key` 组合键(⌘, 等),
+// 菜单点击与组合键触发的是同一条「menu-* 事件 → 前端动作」链。
 guard args.count >= 5 else { fail("缺少 role 或 name", 2) }
 let role = args[3]
 let name = args[4]

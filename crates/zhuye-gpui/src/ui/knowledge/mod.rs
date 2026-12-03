@@ -1,0 +1,24 @@
+//! Knowledge 知识与能力扩展视图族（记忆/笔记、模型能力与切换、提示词、MCP、技能与插件市场、权限安全）。
+
+pub mod marketplace_ops;
+pub mod marketplace_page;
+pub mod mcp_page;
+pub mod mcp_tabs;
+pub mod memory_notes;
+pub mod memory_ops;
+pub mod memory_page;
+pub mod models_page;
+pub mod permissions_page;
+pub mod plugins_tab;
+pub mod prompts_page;
+pub mod skills_tab;
+
+#[cfg(all(test, feature = "test-support"))]
+mod plugins_tests;
+
+pub use marketplace_page::{MarketplacePageView, MarketplaceTab};
+pub use mcp_page::McpPageView;
+pub use memory_page::MemoryPageView;
+pub use models_page::ModelsPageView;
+pub use permissions_page::PermissionsPageView;
+pub use prompts_page::PromptsPageView;
