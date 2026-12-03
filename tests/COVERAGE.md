@@ -243,12 +243,9 @@ OS 集成**。CI 无网时它们**必须**返回结构化错误，不能 panic�
   wiremock(L3)与 Anthropic 直连不触发,只有部分 OpenAI 兼容路线判死。
   上游待修(工具层占位文本或序列化层归一化);修复前 L6 discussion 场景
   在该路线上稳定 FAIL,属**已定位的上游缺陷**,不是演练层的误判。
-- **`EventMsg::AskUserInput` 的 `discriminant()` 与 serde wire tag 不一致**(上游内部):
-  discriminant 返回 `"ask_user"`,serde `rename_all=snake_case` 的 wire tag 是
-  `ask_user_input`。事件面契约(L3 `ipc_event_contract.rs`)因此锚定
-  **wire type**(重序列化后的 `type` 字段)而非 discriminant —— wire 才是
-  `zhuye_event` 通道上消费者看到的形态。上游待统一(discriminant 跟随
-  serde tag),修复后桌面无感(前端走 wire)。
+- **`EventMsg::AskUserInput` 的 `discriminant()` 已与 serde wire tag 对齐**（上游 `752860d2` 修复）:
+  两者现均返回 `"ask_user_input"`。事件面契约（`event-parity.mjs`）统一锚定
+  **wire type**（重序列化后的 `type` 字段），保持三方奇偶一致。
 - **`ContextCompactedStrategy::LlMSummarize` 的 wire 值是 `ll_m_summarize`**
   (serde snake_case 对 `LlMSummarize` 的缩写分段),不是 `llm_summarize`。
   前端 `ContextCompactedPayload.strategy` 已按 wire 修正 —— 此前类型写的

@@ -11566,5 +11566,145 @@
   "workspaces.use": {
     "en": "Use",
     "zh-CN": "使用"
+  },
+  "marketplace.bundledPluginsTitle": {
+    "en": "Built-in Bundled Plugins",
+    "zh-CN": "内置门控与运行时插件"
+  },
+  "marketplace.installedPluginsTitle": {
+    "en": "Installed Plugins",
+    "zh-CN": "已安装插件"
+  },
+  "marketplace.runtimeActive": {
+    "en": "Active",
+    "zh-CN": "运行中"
+  },
+  "marketplace.runtimeInactive": {
+    "en": "Inactive",
+    "zh-CN": "未激活"
+  },
+  "marketplace.defaultOn": {
+    "en": "Default On",
+    "zh-CN": "默认开启"
+  },
+  "marketplace.defaultOff": {
+    "en": "Default Off",
+    "zh-CN": "默认关闭"
+  },
+  "marketplace.configure": {
+    "en": "Configure",
+    "zh-CN": "配置参数"
+  },
+  "marketplace.hideConfig": {
+    "en": "Close",
+    "zh-CN": "收起"
+  },
+  "marketplace.saveConfig": {
+    "en": "Save Config",
+    "zh-CN": "保存配置"
+  },
+  "marketplace.configSaved": {
+    "en": "Plugin config saved & reloaded.",
+    "zh-CN": "插件配置已保存并热重载。"
+  },
+  "settings.routing.nav": {
+    "en": "Model Routing",
+    "zh-CN": "智能路由"
+  },
+  "settings.routing.subtitle": {
+    "en": "TierRouter auto-grading, effort complexity mapping, fallbacks & Smart-Switch quota polling",
+    "zh-CN": "TierRouter 自动分级、思考强度路由、跨模型降级与 Smart-Switch 配额轮询"
+  },
+  "settings.routing.pluginsCard": {
+    "en": "Routing & Quota Plugins",
+    "zh-CN": "路由与智能切换插件"
+  },
+  "settings.routing.modelRoutingOn": {
+    "en": "model-routing plugin (TierRouter / Complexity / Fallbacks)",
+    "zh-CN": "model-routing 自动路由插件"
+  },
+  "settings.routing.smartSwitchOn": {
+    "en": "smart-switch background quota polling (300s)",
+    "zh-CN": "smart-switch 后台配额轮询与切组信号 (300s)"
+  },
+  "settings.routing.tiersCard": {
+    "en": "TierRouter & Model-Routing Config ([plugins.config.model-routing])",
+    "zh-CN": "启发式分级与插件配置 ([plugins.config.model-routing])"
+  },
+  "settings.routing.autoTier": {
+    "en": "Enable heuristic TierRouter (auto_tier)",
+    "zh-CN": "启用启发式自动分级 (auto_tier)"
+  },
+  "settings.routing.hysteresis": {
+    "en": "Downgrade hysteresis turns (1–20)",
+    "zh-CN": "降档迟滞轮数 hysteresis (1–20)"
+  },
+  "settings.routing.quotaTracking": {
+    "en": "Track quota usage & cooldown (quota_tracking)",
+    "zh-CN": "启用配额记账与耗尽冷却 (quota_tracking)"
+  },
+  "settings.routing.modelsDevRefresh": {
+    "en": "Background models.dev refresh (models_dev_refresh)",
+    "zh-CN": "后台刷新 models.dev 模型目录 (24h)"
+  },
+  "settings.routing.tierCheap": {
+    "en": "Cheap tier (provider/model)",
+    "zh-CN": "Cheap 轻量档模型 (provider/model)"
+  },
+  "settings.routing.tierStandard": {
+    "en": "Standard tier (provider/model)",
+    "zh-CN": "Standard 标准档模型 (provider/model)"
+  },
+  "settings.routing.tierFlagship": {
+    "en": "Flagship tier (provider/model)",
+    "zh-CN": "Flagship 旗舰档模型 (provider/model)"
+  },
+  "settings.routing.complexityCard": {
+    "en": "Complexity Effort Routes & Fallbacks ([routing.main])",
+    "zh-CN": "思考强度复杂度路由与跨模型降级 ([routing.main])"
+  },
+  "settings.routing.maxAttempts": {
+    "en": "Max call attempts (default 10)",
+    "zh-CN": "最大调用尝试次数 max_attempts"
+  },
+  "settings.routing.fallbacks": {
+    "en": "Fallback specs (comma-separated provider/model)",
+    "zh-CN": "跨模型降级列表 fallbacks（逗号分隔）"
+  },
+  "settings.routing.save": {
+    "en": "Save Routing Policy",
+    "zh-CN": "保存路由策略"
+  },
+  "settings.routing.saved": {
+    "en": "Routing policy saved & hot-reloaded.",
+    "zh-CN": "路由策略已保存并热重载。"
+  },
+  "settings.behavior.runtimeCard": {
+    "en": "Runtime Optimization & Gates",
+    "zh-CN": "运行时优化与门控"
+  },
+  "settings.behavior.toolDefer": {
+    "en": "Defer MCP tool schemas (tool-defer / deferred_call)",
+    "zh-CN": "按需延迟加载 MCP 工具架构 (tool-defer)"
+  },
+  "settings.behavior.readBeforeEdit": {
+    "en": "Require reading existing file before editing (read_before_edit)",
+    "zh-CN": "写改前校验文件已读与防覆盖 (read_before_edit)"
+  },
+  "settings.behavior.cacheWarming": {
+    "en": "Prompt cache warming scheduler ([cache_warming])",
+    "zh-CN": "启用 Prompt Cache 保温调度 ([cache_warming])"
+  },
+  "settings.behavior.toolResultsPersist": {
+    "en": "Persist oversized tool results to disk ([tool_results])",
+    "zh-CN": "超长工具输出落盘压缩 ([tool_results])"
+  },
+  "slash.pluginCmd": {
+    "en": "plugin",
+    "zh-CN": "插件"
+  },
+  "slash.userCmd": {
+    "en": "custom",
+    "zh-CN": "自定义"
   }
 }

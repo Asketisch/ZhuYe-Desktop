@@ -74,7 +74,7 @@ pub struct HarnessAppShell {
     models_page: Option<Entity<ModelsPageView>>,
     prompts_page: Option<Entity<PromptsPageView>>,
     mcp_page: Option<Entity<McpPageView>>,
-    marketplace_page: Option<Entity<MarketplacePageView>>,
+    pub(crate) marketplace_page: Option<Entity<MarketplacePageView>>,
     permissions_page: Option<Entity<PermissionsPageView>>,
     automation_page: Option<Entity<AutomationPageView>>,
     hooks_page: Option<Entity<HooksPageView>>,

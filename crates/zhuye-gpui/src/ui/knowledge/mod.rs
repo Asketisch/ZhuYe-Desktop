@@ -9,8 +9,12 @@ pub mod memory_ops;
 pub mod memory_page;
 pub mod models_page;
 pub mod permissions_page;
+pub mod plugins_tab;
 pub mod prompts_page;
 pub mod skills_tab;
+
+#[cfg(all(test, feature = "test-support"))]
+mod plugins_tests;
 
 pub use marketplace_page::{MarketplacePageView, MarketplaceTab};
 pub use mcp_page::McpPageView;

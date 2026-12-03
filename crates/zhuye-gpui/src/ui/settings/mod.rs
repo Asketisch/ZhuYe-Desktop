@@ -9,6 +9,8 @@ pub mod groups_sidebar;
 pub mod model_dialog;
 pub mod nav_sidebar;
 pub mod provider_icons;
+pub mod routing_panel;
+pub mod routing_state;
 pub mod sections;
 pub mod sections_agent;
 pub mod view;
@@ -17,6 +19,8 @@ pub mod view;
 mod groups_picker_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod groups_tests;
+#[cfg(all(test, feature = "test-support"))]
+mod routing_panel_tests;
 
 pub use groups_section::GroupsSectionView;
 pub use view::SettingsView;

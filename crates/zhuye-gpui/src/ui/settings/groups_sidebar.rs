@@ -82,6 +82,7 @@ impl GroupsSectionView {
                     .flex()
                     .flex_col()
                     .gap(px(14.0))
+                    .child(self.render_routing_nav_row(t, cx))
                     .when(!zhipu_groups.is_empty(), |el| {
                         el.child(self.render_sidebar_group(
                             "zhipu",
@@ -155,8 +156,9 @@ impl GroupsSectionView {
             .children(groups.iter().enumerate().map(|(idx, g)| {
                 let id = g.id.clone();
                 let label = g.display_label().to_string();
-                let active =
-                    !self.adding_provider && self.selected_id.as_deref() == Some(id.as_str());
+                let active = !self.adding_provider
+                    && !self.routing_selected
+                    && self.selected_id.as_deref() == Some(id.as_str());
                 let icon_key = self.catalog.icon_key_for(g);
                 let dot = self.provider_health_dot(g);
                 let (dot_color, dot_tip) = match dot {
@@ -185,6 +187,7 @@ impl GroupsSectionView {
                     .gap(px(8.0))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.adding_provider = false;
+                        this.routing_selected = false;
                         this.select_group(id.clone(), window, cx);
                     }))
                     .child(
@@ -218,5 +221,58 @@ impl GroupsSectionView {
                             .child(div().w(px(6.0)).h(px(6.0)).rounded(px(99.0)).bg(dot_color)),
                     )
             }))
+    }
+
+    fn render_routing_nav_row(&self, t: &ZhuyeTheme, cx: &mut Context<Self>) -> impl IntoElement {
+        let active = !self.adding_provider && self.routing_selected;
+        let routing_on = zhuye_desktop_host::services::plugins::bundled_plugin_enabled(
+            "model-routing",
+            &self.cfg.plugins.enabled_plugins,
+            &self.cfg.plugins.disabled_plugins,
+        );
+        div()
+            .id("grp-nav-routing")
+            .w_full()
+            .cursor_pointer()
+            .px(px(10.0))
+            .py(px(8.0))
+            .rounded(px(RADIUS_MD))
+            .bg(if active { t.surface } else { t.bg_2 })
+            .border_1()
+            .border_color(if active { t.line_2 } else { t.bg_2 })
+            .hover(|s| s.bg(t.surface))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.adding_provider = false;
+                this.routing_selected = true;
+                this.error = None;
+                this.notice = None;
+                this.sync_routing_inputs(window, cx);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_size(px(t.fs_sm))
+                    .font_weight(if active {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(t.fg)
+                    .truncate()
+                    .child(tr("settings.routing.nav", cx)),
+            )
+            .child(
+                div()
+                    .w(px(6.0))
+                    .h(px(6.0))
+                    .rounded(px(99.0))
+                    .bg(if routing_on { t.ok } else { t.fg_4 }),
+            )
     }
 }

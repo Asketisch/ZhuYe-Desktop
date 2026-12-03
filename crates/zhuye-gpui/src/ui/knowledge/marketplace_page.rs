@@ -1,6 +1,6 @@
 //! Skills / Plugins / Marketplace 统一扩展中心（支持独立 `/marketplace` 与设置内嵌 Tab）。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -10,13 +10,15 @@ use gpui_kit::{
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use zhuye_desktop_host::services::plugins::{MarketplaceInfo, MarketplacePluginInfo, PluginInfo};
+use zhuye_desktop_host::services::plugins::{
+    BundledPluginInfo, MarketplaceInfo, MarketplacePluginInfo, PluginInfo, PluginUserConfigField,
+};
 use zhuye_desktop_host::services::skills::{SkillInfo, SkillMarketEntryInfo};
 
 use crate::i18n::I18nState;
+use crate::ui::knowledge::plugins_tab::{PluginsTabHandlers, render_plugins_tab};
 use crate::ui::knowledge::skills_tab::{
-    SkillsTabHandlers, SkillsTabState, render_marketplace_tab, render_plugins_tab,
-    render_skills_tab,
+    SkillsTabHandlers, SkillsTabState, render_marketplace_tab, render_skills_tab,
 };
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{pill_btn, theme, tr, tr_vars};
@@ -31,10 +33,15 @@ pub enum MarketplaceTab {
 /// 扩展中心与市场浏览实体。
 pub struct MarketplacePageView {
     embedded: bool,
-    tab: MarketplaceTab,
+    pub(crate) tab: MarketplaceTab,
     pub(super) skills: Vec<SkillInfo>,
     pub(super) market_hits: Vec<SkillMarketEntryInfo>,
+    pub(super) bundled_plugins: Vec<BundledPluginInfo>,
     pub(super) plugins: Vec<PluginInfo>,
+    pub(super) disk_plugin_configs: HashMap<String, Vec<PluginUserConfigField>>,
+    pub(super) expanded_plugin_cfg: HashSet<String>,
+    pub(super) plugin_bool_drafts: HashMap<(String, String), bool>,
+    pub(super) plugin_cfg_inputs: HashMap<(String, String), Entity<InputState>>,
     pub(super) marketplaces: Vec<MarketplaceInfo>,
     pub(super) active_mkt: Option<String>,
     pub(super) mkt_plugins: Vec<MarketplacePluginInfo>,
@@ -82,7 +89,12 @@ impl MarketplacePageView {
             tab: initial_tab,
             skills: Vec::new(),
             market_hits: Vec::new(),
+            bundled_plugins: Vec::new(),
             plugins: Vec::new(),
+            disk_plugin_configs: HashMap::new(),
+            expanded_plugin_cfg: HashSet::new(),
+            plugin_bool_drafts: HashMap::new(),
+            plugin_cfg_inputs: HashMap::new(),
             marketplaces: Vec::new(),
             active_mkt: None,
             mkt_plugins: Vec::new(),
@@ -159,7 +171,11 @@ impl Render for MarketplacePageView {
                                     "mkt-t-plugs",
                                     tr_vars(
                                         "marketplace.pluginsTab",
-                                        &[("count", self.plugins.len().to_string())],
+                                        &[(
+                                            "count",
+                                            (self.bundled_plugins.len() + self.plugins.len())
+                                                .to_string(),
+                                        )],
                                         cx,
                                     ),
                                     self.tab == MarketplaceTab::Plugins,
@@ -256,23 +272,50 @@ impl Render for MarketplacePageView {
                         ))
                     })
                     .when(self.tab == MarketplaceTab::Plugins, |el| {
-                        let (w1, w2, w3) = (
+                        let (w1, w2, w3, w4, w5, w6) = (
+                            cx.entity().downgrade(),
+                            cx.entity().downgrade(),
+                            cx.entity().downgrade(),
                             cx.entity().downgrade(),
                             cx.entity().downgrade(),
                             cx.entity().downgrade(),
                         );
                         el.child(render_plugins_tab(
+                            &self.bundled_plugins,
                             &self.plugins,
+                            &self.disk_plugin_configs,
+                            &self.expanded_plugin_cfg,
+                            &self.plugin_bool_drafts,
+                            &self.plugin_cfg_inputs,
                             &t,
                             cx,
-                            move |_, cx| {
-                                let _ = w1.update(cx, |this, cx| this.install_local_plugin(cx));
-                            },
-                            move |id, next, _, cx| {
-                                let _ = w2.update(cx, |this, cx| this.toggle_plugin(id, next, cx));
-                            },
-                            move |id, sc, _, cx| {
-                                let _ = w3.update(cx, |this, cx| this.uninstall_plugin(id, sc, cx));
+                            PluginsTabHandlers {
+                                on_install_local: Rc::new(move |_, cx| {
+                                    let _ = w1.update(cx, |this, cx| this.install_local_plugin(cx));
+                                }),
+                                on_toggle: Rc::new(move |id, next, _, cx| {
+                                    let _ =
+                                        w2.update(cx, |this, cx| this.toggle_plugin(id, next, cx));
+                                }),
+                                on_uninstall: Rc::new(move |id, sc, _, cx| {
+                                    let _ =
+                                        w3.update(cx, |this, cx| this.uninstall_plugin(id, sc, cx));
+                                }),
+                                on_toggle_cfg: Rc::new(move |id, fields, w, cx| {
+                                    let _ = w4.update(cx, |this, cx| {
+                                        this.toggle_plugin_cfg_panel(id, fields, w, cx);
+                                    });
+                                }),
+                                on_toggle_bool_field: Rc::new(move |id, key, val, _, cx| {
+                                    let _ = w5.update(cx, |this, cx| {
+                                        this.set_plugin_bool_field(id, key, val, cx);
+                                    });
+                                }),
+                                on_save_cfg: Rc::new(move |id, fields, _, cx| {
+                                    let _ = w6.update(cx, |this, cx| {
+                                        this.save_plugin_cfg(id, fields, cx);
+                                    });
+                                }),
                             },
                         ))
                     })

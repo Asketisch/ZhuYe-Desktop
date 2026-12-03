@@ -121,6 +121,10 @@ impl ComposerView {
     pub(crate) fn update_triggers(&mut self, text: &str, cx: &mut Context<Self>) {
         let trimmed = text.trim_start();
         if trimmed.starts_with('/') && !trimmed.contains('\n') && !trimmed.contains(' ') {
+            if self.slash_query.is_none() {
+                self.pickers
+                    .update(cx, |p, cx| p.refresh_plugin_commands(cx));
+            }
             self.slash_query = Some(trimmed.trim_start_matches('/').to_string());
             self.slash_idx = 0;
         } else {

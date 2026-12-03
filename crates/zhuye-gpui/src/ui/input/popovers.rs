@@ -15,7 +15,6 @@ use crate::stores::types::PendingPlanKind;
 use crate::stores::{AgentStoreHandle, DockTabKind};
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::harness::plan_dock::approve_plan_global;
-use crate::ui::input::slash::filter_slash_commands;
 use crate::ui::nav::ShellActions;
 use crate::ui::primitives::{badge_pill, fuzzy_score, pill_btn, tr, tr_vars};
 
@@ -325,79 +324,6 @@ where
                             .child(run.output.clone()),
                     )
                 })
-        }))
-        .into_any_element()
-}
-
-/// `/` 斜杠命令补全浮层。
-pub(crate) fn render_slash_popup<F>(
-    query: &str,
-    active_idx: usize,
-    t: &ZhuyeTheme,
-    cx: &App,
-    on_pick: F,
-) -> AnyElement
-where
-    F: Fn(&'static str, &mut Window, &mut App) + Clone + 'static,
-{
-    let cmds = filter_slash_commands(query);
-    if cmds.is_empty() {
-        return div().into_any_element();
-    }
-    let fill = t.fill;
-    div()
-        .id("composer-slash-popup")
-        .max_h(px(210.0))
-        .overflow_y_scrollbar()
-        .p(px(4.0))
-        .rounded(px(RADIUS_MD))
-        .bg(t.surface_2)
-        .border_1()
-        .border_color(t.line_2)
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .children(cmds.into_iter().enumerate().map(|(idx, cmd)| {
-            let selected = idx == active_idx;
-            let cb = on_pick.clone();
-            let name = cmd.name;
-            div()
-                .id(gpui_kit::SharedString::from(format!("slash-opt-{name}")))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(10.0))
-                .px(px(8.0))
-                .py(px(5.0))
-                .rounded(px(RADIUS_XS))
-                .bg(if selected {
-                    t.accent_soft
-                } else {
-                    t.bg.opacity(0.0)
-                })
-                .cursor_pointer()
-                .hover(move |s| s.bg(fill))
-                .on_click(move |_, window, cx| cb(name, window, cx))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .text_size(px(t.fs_sm))
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                .text_color(t.accent)
-                                .child(format!("/{name}")),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(t.fs_xs))
-                                .text_color(t.fg_3)
-                                .child(tr(cmd.summary_key, cx)),
-                        ),
-                )
-                .child(badge_pill(cmd.category, t.fill, t.fg_4, t))
         }))
         .into_any_element()
 }
