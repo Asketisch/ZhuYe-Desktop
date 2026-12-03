@@ -11786,5 +11786,133 @@
   "bgTask.expand": {
     "en": "Expand",
     "zh-CN": "展开"
+  },
+  "leaderboards.tabTitle": {
+    "en": "Leaderboards",
+    "zh-CN": "模型榜单"
+  },
+  "leaderboards.title": {
+    "en": "Model Intelligence & Cost",
+    "zh-CN": "模型能力与调用成本"
+  },
+  "leaderboards.updatedAt": {
+    "en": "Updated {time}",
+    "zh-CN": "更新于 {time}"
+  },
+  "leaderboards.originProxy": {
+    "en": "Mirror",
+    "zh-CN": "镜像"
+  },
+  "leaderboards.originDirect": {
+    "en": "GitHub",
+    "zh-CN": "直连"
+  },
+  "leaderboards.originCache": {
+    "en": "Cache",
+    "zh-CN": "缓存"
+  },
+  "leaderboards.chartTitle": {
+    "en": "Capability / API Cost",
+    "zh-CN": "能力 / 调用成本"
+  },
+  "leaderboards.frontier": {
+    "en": "Best for the price",
+    "zh-CN": "最优选择线"
+  },
+  "leaderboards.inputShare": {
+    "en": "Input share",
+    "zh-CN": "输入比例"
+  },
+  "leaderboards.chartNote": {
+    "en": "Weighted USD / 1M tokens on log(1+cost) axis ({count} priced models in Top 50).",
+    "zh-CN": "按每百万 token 输入/输出价格加权估算，横轴为 log(1+费用)，展示前 50 名中含完整价格的 {count} 个模型。"
+  },
+  "leaderboards.noPrice": {
+    "en": "No ranked models with complete API pricing.",
+    "zh-CN": "暂无含完整 API 定价的正式排名模型。"
+  },
+  "leaderboards.top50Title": {
+    "en": "Composite Capability TOP 50",
+    "zh-CN": "自研综合能力榜 · 前 50 名"
+  },
+  "leaderboards.methodNote": {
+    "en": "Multi-source 4-pillar relative composite; >= 2 pillars required for official rank (Top 50 shown).",
+    "zh-CN": "综合分为多源四大支柱相对评分，至少覆盖两个支柱方可入榜（右侧栏截取前 50 名）。"
+  },
+  "leaderboards.searchPlaceholder": {
+    "en": "Search model or provider...",
+    "zh-CN": "搜索模型名称、ID 或厂商..."
+  },
+  "leaderboards.allProviders": {
+    "en": "All",
+    "zh-CN": "全部"
+  },
+  "leaderboards.sortRank": {
+    "en": "Rank",
+    "zh-CN": "排名"
+  },
+  "leaderboards.sortScore": {
+    "en": "Score",
+    "zh-CN": "综合分"
+  },
+  "leaderboards.sortCost": {
+    "en": "Cost",
+    "zh-CN": "成本"
+  },
+  "leaderboards.pillars": {
+    "en": "pillars",
+    "zh-CN": "支柱"
+  },
+  "leaderboards.pillarHuman": {
+    "en": "Human Pref",
+    "zh-CN": "人类偏好"
+  },
+  "leaderboards.pillarObjective": {
+    "en": "Objective",
+    "zh-CN": "客观抗污染"
+  },
+  "leaderboards.pillarPrivate": {
+    "en": "Private",
+    "zh-CN": "私有滚测"
+  },
+  "leaderboards.pillarFrontier": {
+    "en": "Frontier Exam",
+    "zh-CN": "硬核考试"
+  },
+  "leaderboards.apiPrice": {
+    "en": "API In/Out",
+    "zh-CN": "API 输入/输出"
+  },
+  "leaderboards.throughput": {
+    "en": "Speed",
+    "zh-CN": "吞吐"
+  },
+  "leaderboards.bestPlan": {
+    "en": "Best Plan",
+    "zh-CN": "最优套餐"
+  },
+  "leaderboards.emptyFilter": {
+    "en": "No Top-50 models match the current filter.",
+    "zh-CN": "没有匹配当前筛选条件的前 50 名模型。"
+  },
+  "leaderboards.loading": {
+    "en": "Loading LLM Leaderboards...",
+    "zh-CN": "正在同步最新模型榜单数据..."
+  },
+  "leaderboards.error": {
+    "en": "Could not load leaderboard data.",
+    "zh-CN": "暂时无法加载模型榜单数据。"
+  },
+  "leaderboards.retry": {
+    "en": "Retry",
+    "zh-CN": "重试"
+  },
+  "leaderboards.staleCache": {
+    "en": "Offline fallback: showing cached snapshot",
+    "zh-CN": "远端暂不可达，当前展示本地缓存快照"
+  },
+  "leaderboards.staleSources": {
+    "en": "Stale sources: {sources}",
+    "zh-CN": "部分来源沿用旧快照：{sources}"
   }
 }

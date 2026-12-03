@@ -4,6 +4,7 @@ pub mod bottom_dock;
 #[cfg(all(test, feature = "test-support"))]
 mod context_ring_tests;
 pub mod dock;
+mod dock_header;
 pub mod dock_tabs;
 #[cfg(all(test, feature = "test-support"))]
 mod dock_ux_tests;
@@ -34,6 +35,14 @@ mod inspector_ctx_tests;
 pub mod inspector_ctx_turns;
 pub mod inspector_ctx_waffle;
 pub mod inspector_git;
+pub mod leaderboards;
+mod leaderboards_chart;
+mod leaderboards_chart_paint;
+mod leaderboards_derive;
+mod leaderboards_detail;
+mod leaderboards_list;
+#[cfg(all(test, feature = "test-support"))]
+mod leaderboards_tests;
 pub mod palette;
 pub mod palette_catalog;
 pub mod plan_dock;
