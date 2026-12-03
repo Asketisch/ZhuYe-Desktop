@@ -302,11 +302,20 @@ jobs:
           bash tests/static/e2e-window-env.test.sh
           bash tests/static/e2e-windows-env.test.sh
 
+      # 预构建调试二进制:单场景 900s 时限原本同时覆盖首次构建与窗口探测,
+      # 托管 runner 上构建吃掉大半预算导致贴线超时(develop run 47177476355
+      # 实证:成功 run 探测阶段也要 ~570s)。构建移出计时窗口后,900s 仅守护
+      # 启动与探测,E2E_APP_BIN 使场景内跳过构建(tests/e2e/run.sh 支持)。
+      - name: Pre-build debug binary (outside scenario timeout)
+        shell: bash
+        run: cargo build -p zhuye-gpui --bin zhuye-desktop
+
       - name: Run native GPUI e2e
         shell: bash
         env:
           E2E_REQUIRED: '1'
           GATE_STRICT: '1'
+          E2E_APP_BIN: ${{ runner.os == 'Windows' && format('{0}/target/debug/zhuye-desktop.exe', github.workspace) || format('{0}/target/debug/zhuye-desktop', github.workspace) }}
         run: bash tests/run_all.sh e2e
 
       - name: Upload native e2e diagnostics
@@ -358,11 +367,16 @@ jobs:
           bash tests/static/e2e-window-env.test.sh
           bash tests/static/e2e-windows-env.test.sh
 
+      # 同 e2e-native:构建移出单场景 900s 计时窗口,900s 仅守护启动与探测。
+      - name: Pre-build debug binary (outside scenario timeout)
+        run: cargo build -p zhuye-gpui --bin zhuye-desktop
+
       - name: Run native GPUI e2e
         shell: bash
         env:
           E2E_REQUIRED: '1'
           GATE_STRICT: '1'
+          E2E_APP_BIN: ${{ github.workspace }}/target/debug/zhuye-desktop
         run: bash tests/run_all.sh e2e
 
       - name: Upload native e2e diagnostics
