@@ -6,11 +6,16 @@ use std::sync::OnceLock;
 use regex::Regex;
 use zhuye_desktop_host::services::agent::base64_encode;
 use zhuye_protocol::item::FileRange;
-use zhuye_protocol::{ContentBlock, MessageRole, RolloutRecord};
+use zhuye_protocol::{ContentBlock, MessageRole, RolloutRecord, ToolOutput};
 
+use crate::stores::aux_types::QuestionCardStatus;
 use crate::stores::policy::is_image_marker_text;
 use crate::stores::reducer_helpers::parse_todos_from_metadata;
 use crate::stores::turns::{summarize_args, summarize_tool_output_value};
+use crate::stores::turns_question::{
+    close_pending_question_cards, is_ask_question_tool, merge_question_tool_output,
+    parse_questions_from_args,
+};
 use crate::stores::types::{
     CompactionStats, PlanDocState, PlanDocStatus, TodoItemState, TokenSnapshot, TokenState,
     ToolCallStatus, Turn, TurnItem, TurnRunStatus, UserAttachmentMeta,
@@ -98,26 +103,28 @@ pub fn turns_from_rollout(records: &[RolloutRecord]) -> (Vec<Turn>, CompactionSt
                 role,
                 content,
             } => {
-                let items = content_to_items(content, *role);
-                if items.is_empty() {
-                    continue;
-                }
                 let tid = turn_id.to_string();
-                let slot = *index.entry(tid.clone()).or_insert_with(|| {
-                    let pos = turns.len();
+                if let Some(&slot) = index.get(&tid) {
+                    append_rollout_content(content, *role, &mut turns[slot].items);
+                } else {
+                    let mut items = Vec::new();
+                    append_rollout_content(content, *role, &mut items);
+                    if items.is_empty() {
+                        continue;
+                    }
+                    let slot = turns.len();
                     turns.push(Turn {
                         id: tid.clone(),
-                        rollout_id: Some(tid),
-                        items: Vec::new(),
+                        rollout_id: Some(tid.clone()),
+                        items,
                         status: TurnRunStatus::Done,
                         tokens: None,
                         duration_ms: None,
                         completed_at: None,
                         complete_status: None,
                     });
-                    pos
-                });
-                turns[slot].items.extend(items);
+                    index.insert(tid, slot);
+                }
             }
             RolloutRecord::Compaction {
                 strategy,
@@ -132,33 +139,55 @@ pub fn turns_from_rollout(records: &[RolloutRecord]) -> (Vec<Turn>, CompactionSt
         }
     }
 
+    for turn in &mut turns {
+        close_pending_question_cards(&mut turn.items, QuestionCardStatus::Cancelled);
+    }
+
     (turns, compactions)
 }
 
 /// 从单条消息 `content`（纯文本或 `ContentBlock` 数组）提取可视化 [`TurnItem`] 列表。
 pub fn content_to_items(content: &serde_json::Value, role: MessageRole) -> Vec<TurnItem> {
-    if !matches!(role, MessageRole::User | MessageRole::Assistant) {
-        return Vec::new();
+    let mut items = Vec::new();
+    append_rollout_content(content, role, &mut items);
+    items
+}
+
+fn append_rollout_content(
+    content: &serde_json::Value,
+    role: MessageRole,
+    items: &mut Vec<TurnItem>,
+) {
+    if !matches!(
+        role,
+        MessageRole::User | MessageRole::Assistant | MessageRole::Tool
+    ) {
+        return;
     }
 
     if let Some(raw) = content.as_str() {
-        let cleaned = strip_injected_system_blocks(raw);
-        if cleaned.is_empty() {
-            return Vec::new();
+        if role == MessageRole::Tool {
+            return;
         }
-        return vec![text_item(role, cleaned)];
+        let cleaned = strip_injected_system_blocks(raw);
+        if !cleaned.is_empty() {
+            items.push(text_item(role, cleaned));
+        }
+        return;
     }
 
     let Some(blocks) = content.as_array() else {
-        return Vec::new();
+        return;
     };
 
-    let mut items: Vec<TurnItem> = Vec::new();
     let mut pending_image_source: Option<String> = None;
 
     for raw_block in blocks {
         if let Ok(block) = serde_json::from_value::<ContentBlock>(raw_block.clone()) {
-            push_typed_block(block, role, &mut items, &mut pending_image_source);
+            if role == MessageRole::Tool && !matches!(block, ContentBlock::ToolResult { .. }) {
+                continue;
+            }
+            push_typed_block(block, role, items, &mut pending_image_source);
             continue;
         }
         // 前向/松散 JSON 回退读取。
@@ -174,6 +203,18 @@ pub fn content_to_items(content: &serde_json::Value, role: MessageRole) -> Vec<T
                 continue;
             }
             let output = raw_block.get("output").unwrap_or(&serde_json::Value::Null);
+            if let Ok(typed_out) = serde_json::from_value::<ToolOutput>(output.clone())
+                && merge_question_tool_output(
+                    items,
+                    call_id,
+                    typed_out.is_error,
+                    &typed_out,
+                    None,
+                    false,
+                )
+            {
+                continue;
+            }
             let summary = summarize_tool_output_value(output);
             let is_error = output
                 .get("is_error")
@@ -192,8 +233,6 @@ pub fn content_to_items(content: &serde_json::Value, role: MessageRole) -> Vec<T
             }
         }
     }
-
-    items
 }
 
 fn push_typed_block(
@@ -254,6 +293,18 @@ fn push_typed_block(
             if id.is_empty() {
                 return;
             }
+            if is_ask_question_tool(&name) {
+                items.push(TurnItem::QuestionCard {
+                    call_id: id,
+                    request_id: None,
+                    questions: parse_questions_from_args(&args),
+                    status: QuestionCardStatus::Pending,
+                    answers: None,
+                    error_message: None,
+                    elapsed_ms: None,
+                });
+                return;
+            }
             let summary = summarize_args(&args, Some(&name));
             items.push(TurnItem::ToolCall {
                 tool_name: name,
@@ -267,6 +318,9 @@ fn push_typed_block(
         }
         ContentBlock::ToolResult { call_id, output } => {
             if call_id.is_empty() {
+                return;
+            }
+            if merge_question_tool_output(items, &call_id, output.is_error, &output, None, false) {
                 return;
             }
             let summary = crate::stores::turns::summarize_tool_output(&output);

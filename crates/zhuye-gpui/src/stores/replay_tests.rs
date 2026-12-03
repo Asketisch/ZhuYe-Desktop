@@ -2,6 +2,7 @@
 
 use zhuye_protocol::{MessageRole, RolloutRecord, TurnId};
 
+use super::aux_types::QuestionCardStatus;
 use super::replay::{
     strip_injected_system_blocks, todos_from_rollout, tokens_from_rollout, turns_from_rollout,
 };
@@ -158,4 +159,82 @@ fn tokens_from_rollout_tracks_last_call_cache_and_repairs_unfolded_segments() {
     assert_eq!(state.session_total, 9_100);
     assert_eq!(state.current_context_input(), 9_000);
     assert_eq!(state.current_cache_metrics(), (8_000, 9_000, true));
+}
+
+#[test]
+fn replay_restores_ask_user_question_card_across_messages() {
+    let tid = TurnId::new();
+    let records = vec![
+        RolloutRecord::Message {
+            turn_id: tid,
+            role: MessageRole::Assistant,
+            content: serde_json::json!([
+                {
+                    "type": "tool_use",
+                    "id": "call-q-1",
+                    "name": "ask_user_question",
+                    "args": {
+                        "questions": [
+                            {
+                                "header": "框架",
+                                "question": "选择渲染方案?",
+                                "options": [
+                                    { "label": "GPUI", "description": "原生 GPU 渲染" },
+                                    { "label": "Web", "description": "网页技术栈" }
+                                ],
+                                "multi_select": false
+                            }
+                        ]
+                    }
+                }
+            ]),
+        },
+        RolloutRecord::Message {
+            turn_id: tid,
+            role: MessageRole::User,
+            content: serde_json::json!([
+                {
+                    "type": "tool_result",
+                    "call_id": "call-q-1",
+                    "output": {
+                        "content": [{ "type": "text", "text": "{\"answers\":[{\"selected\":[0],\"custom\":\"保留暗黑主题\"}]}" }],
+                        "is_error": false,
+                        "metadata": {
+                            "answer_json": {
+                                "answers": [{ "selected": [0], "custom": "保留暗黑主题" }]
+                            }
+                        },
+                        "elapsed_ms": 850
+                    }
+                }
+            ]),
+        },
+    ];
+
+    let (turns, _) = turns_from_rollout(&records);
+    assert_eq!(turns.len(), 1);
+    assert_eq!(
+        turns[0].items.len(),
+        1,
+        "tool_result 不应再泄露原始 ToolOutput"
+    );
+    match &turns[0].items[0] {
+        TurnItem::QuestionCard {
+            call_id,
+            questions,
+            status,
+            answers,
+            elapsed_ms,
+            ..
+        } => {
+            assert_eq!(call_id, "call-q-1");
+            assert_eq!(questions.len(), 1);
+            assert_eq!(*status, QuestionCardStatus::Answered);
+            assert_eq!(*elapsed_ms, Some(850));
+            let ans = answers.as_ref().expect("应还原结构化答案");
+            assert_eq!(ans.answers[0].selected, vec![0]);
+            assert_eq!(ans.answers[0].custom.as_deref(), Some("保留暗黑主题"));
+        }
+        other => panic!("期望 TurnItem::QuestionCard，实际: {other:?}"),
+    }
 }

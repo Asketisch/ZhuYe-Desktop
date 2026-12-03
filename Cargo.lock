@@ -13374,6 +13374,7 @@ version = "0.0.8"
 dependencies = [
  "libc",
  "parking_lot",
+ "regex",
  "serde",
  "serde_json",
  "tempfile",

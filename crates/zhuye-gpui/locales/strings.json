@@ -6707,6 +6707,10 @@
     "en": "Pull requests unavailable",
     "zh-CN": "无法获取拉取请求"
   },
+  "question.customAnswerLabel": {
+    "en": "Custom answer",
+    "zh-CN": "自定义回答"
+  },
   "question.customPlaceholder": {
     "en": "Other custom answer...",
     "zh-CN": "输入其他自定义回答…"
@@ -6715,9 +6719,33 @@
     "en": "Details...",
     "zh-CN": "补充详情…"
   },
+  "question.historyTitle": {
+    "en": "Question prompt",
+    "zh-CN": "问题选项卡"
+  },
   "question.responsePlaceholder": {
     "en": "Type response...",
     "zh-CN": "输入回复内容…"
+  },
+  "question.status.answered": {
+    "en": "Answered",
+    "zh-CN": "已回答"
+  },
+  "question.status.cancelled": {
+    "en": "Cancelled",
+    "zh-CN": "已取消"
+  },
+  "question.status.pending": {
+    "en": "Waiting",
+    "zh-CN": "待回答"
+  },
+  "question.status.skipped": {
+    "en": "Skipped",
+    "zh-CN": "已跳过"
+  },
+  "question.status.timedOut": {
+    "en": "Timed out",
+    "zh-CN": "已超时"
   },
   "question.title": {
     "en": "Question",
@@ -11706,5 +11734,57 @@
   "slash.userCmd": {
     "en": "custom",
     "zh-CN": "自定义"
+  },
+  "bgTask.headerRunning": {
+    "en": "Background Tasks ({active} active)",
+    "zh-CN": "后台进程 ({active} 运行中)"
+  },
+  "bgTask.headerIdle": {
+    "en": "Background Tasks ({total})",
+    "zh-CN": "后台进程 ({total})"
+  },
+  "bgTask.status.pending": {
+    "en": "Queued",
+    "zh-CN": "排队中"
+  },
+  "bgTask.status.running": {
+    "en": "Running",
+    "zh-CN": "运行中"
+  },
+  "bgTask.status.completed": {
+    "en": "Done",
+    "zh-CN": "已完成"
+  },
+  "bgTask.status.failed": {
+    "en": "Failed",
+    "zh-CN": "失败"
+  },
+  "bgTask.status.killed": {
+    "en": "Stopped",
+    "zh-CN": "已终止"
+  },
+  "bgTask.autoWake": {
+    "en": "Auto-wake",
+    "zh-CN": "自动唤醒"
+  },
+  "bgTask.stop": {
+    "en": "Stop",
+    "zh-CN": "终止"
+  },
+  "bgTask.clearFinished": {
+    "en": "Clear finished",
+    "zh-CN": "清除已完成"
+  },
+  "bgTask.exitCode": {
+    "en": "exit {code}",
+    "zh-CN": "退出码 {code}"
+  },
+  "bgTask.collapse": {
+    "en": "Collapse",
+    "zh-CN": "收起"
+  },
+  "bgTask.expand": {
+    "en": "Expand",
+    "zh-CN": "展开"
   }
 }

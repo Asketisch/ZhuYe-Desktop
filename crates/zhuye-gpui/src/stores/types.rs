@@ -6,7 +6,7 @@ use zhuye_protocol::event_msg::{
     TriedCredential, TurnStatus,
 };
 use zhuye_protocol::item::FileRange;
-use zhuye_protocol::{Question, ReasoningEffortMirror, RiskLevel};
+use zhuye_protocol::{AskUserAnswer, Question, ReasoningEffortMirror, RiskLevel};
 
 pub use crate::stores::aux_types::*;
 
@@ -132,6 +132,19 @@ pub enum TurnItem {
         markdown: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
+    },
+    QuestionCard {
+        call_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        questions: Vec<Question>,
+        status: QuestionCardStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answers: Option<AskUserAnswer>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error_message: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elapsed_ms: Option<u64>,
     },
     Error {
         code: String,
@@ -386,6 +399,7 @@ pub struct AgentState {
     pub prompt: Option<PromptState>,
     pub guard_stats: Option<GuardStatsEvent>,
     pub last_stream_error: Option<Vec<TriedCredential>>,
+    pub background_tasks: Vec<BackgroundTaskMirror>,
 }
 
 impl AgentState {

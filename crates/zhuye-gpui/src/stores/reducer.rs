@@ -1,4 +1,4 @@
-//! 协议事件全覆盖状态归约器（穷举匹配 `zhuye_protocol::EventMsg` 全部 62 个变体）。
+//! 协议事件全覆盖状态归约器（穷举匹配 `zhuye_protocol::EventMsg` 全部 63 个变体）。
 
 use zhuye_protocol::event_msg::{
     AbortReason, EventMsg, QuotaExhaustedEvent, RoutingEvent, TurnStatus,
@@ -8,24 +8,23 @@ use zhuye_protocol::{EVENT_ID_NONE, Event};
 use crate::stores::reducer_gates::{
     apply_approval_request, apply_ask_user_input, apply_ask_user_question, apply_error_event,
     apply_mcp_elicitation, apply_prompt_list, apply_prompt_switched, apply_routing_event,
-    apply_stream_error, clear_finished_question_gate, sandbox_network_block_toast,
+    apply_stream_error, apply_tool_call_begin, apply_tool_call_end,
 };
 use crate::stores::reducer_helpers::{
     apply_collab_finished, apply_collab_message, apply_collab_started, apply_context_compacted,
     apply_interaction_resolved, apply_plan_approved, apply_plan_draft_updated, apply_plan_ready,
     apply_plan_rejected, apply_plan_request, apply_plan_step, apply_subagent_progress,
-    apply_todos_from_tool_begin, apply_todos_from_tool_end, apply_token_count,
-    clear_turn_pending_interactions, upsert_lsp_failed, upsert_lsp_started, upsert_mcp_failed,
-    upsert_mcp_started,
+    apply_token_count, clear_turn_pending_interactions, upsert_lsp_failed, upsert_lsp_started,
+    upsert_mcp_failed, upsert_mcp_started,
 };
 use crate::stores::turns::{
     abort_turn_or_latest_streaming, append_assistant_delta, append_item, append_thinking_delta,
-    append_tool_args_delta, append_tool_output_delta, complete_tool, finalize_assistant_text,
-    mark_turn, reset_assistant_streaming_item, rewind_turns, summarize_args, summarize_tool_output,
+    append_tool_args_delta, append_tool_output_delta, finalize_assistant_text, mark_turn,
+    reset_assistant_streaming_item, rewind_turns,
 };
 use crate::stores::types::{
     AgentState, ContextCompositionState, LoadedPluginInfo, McpInvocationEntry, SessionConfigMirror,
-    Toast, ToastKind, ToolCallStatus, TurnItem, TurnRunStatus, now_ms,
+    Toast, ToastKind, TurnItem, TurnRunStatus, now_ms,
 };
 
 /// Reducer 在归约完一条事件后向外围控制器发出的纯粹副作用描述。
@@ -84,7 +83,7 @@ impl PendingToast {
     }
 }
 
-/// 对 `AgentState` 原地归约单条协议事件（全 62 变体穷举，编译器强制奇偶同步）。
+/// 对 `AgentState` 原地归约单条协议事件（全 63 变体穷举，编译器强制奇偶同步）。
 pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
     let mut effects = ReduceEffects::default();
     let event_id = event.id.as_str();
@@ -118,6 +117,9 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
                     completed_at: None,
                     complete_status: None,
                 });
+                crate::stores::reducer_background::maybe_append_background_wake_note(
+                    state, event_id,
+                );
             }
         }
         EventMsg::TurnComplete(ev) => {
@@ -242,21 +244,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
         // ── 工具调用流 ─────────────────────────────────────────────
         EventMsg::ToolCallBegin(ev) => {
             let tid = resolve_active_turn_id(state, event_id);
-            let args_summary = summarize_args(&ev.args, Some(&ev.tool_name));
-            apply_todos_from_tool_begin(state, &ev.tool_name, &ev.args);
-            append_item(
-                &mut state.turns,
-                &tid,
-                TurnItem::ToolCall {
-                    tool_name: ev.tool_name.clone(),
-                    args_summary,
-                    call_id: ev.call_id.clone(),
-                    status: ToolCallStatus::Running,
-                    child_id: ev.child_id.clone(),
-                    args_stream: None,
-                    output_stream: None,
-                },
-            );
+            apply_tool_call_begin(state, &tid, ev);
         }
         EventMsg::ToolCallArgsDelta(ev) => {
             let tid = resolve_active_turn_id(state, event_id);
@@ -268,30 +256,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
         }
         EventMsg::ToolCallEnd(ev) => {
             let tid = resolve_active_turn_id(state, event_id);
-            let summary = summarize_tool_output(&ev.output);
-            if let (Some(path), Some(diff)) = (summary.path, summary.diff) {
-                effects.recorded_diff = Some((path, diff));
-            }
-            let matched_tool = complete_tool(
-                &mut state.turns,
-                &tid,
-                &ev.call_id,
-                ev.is_error,
-                &ev.output,
-                ev.args.as_ref(),
-                ev.child_id.clone(),
-            );
-            apply_todos_from_tool_end(
-                state,
-                matched_tool.as_deref(),
-                ev.is_error,
-                &ev.output,
-                ev.args.as_ref(),
-            );
-            clear_finished_question_gate(state, matched_tool.as_deref(), ev.is_error, &ev.output);
-            if let Some(toast) = sandbox_network_block_toast(ev.is_error, &ev.output) {
-                effects.toasts.push(toast);
-            }
+            apply_tool_call_end(state, &tid, ev, &mut effects);
         }
         EventMsg::ToolExecutionRequest(ev) => {
             let tid = resolve_active_turn_id(state, event_id);
@@ -325,7 +290,10 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
         // ── 人机交互挂起门 ─────────────────────────────────────────
         EventMsg::ApprovalRequest(ev) => apply_approval_request(state, ev),
         EventMsg::InteractionResolved(ev) => apply_interaction_resolved(state, ev),
-        EventMsg::AskUserQuestion(ev) => apply_ask_user_question(state, ev),
+        EventMsg::AskUserQuestion(ev) => {
+            let tid = resolve_active_turn_id(state, event_id);
+            apply_ask_user_question(state, &tid, ev);
+        }
         EventMsg::AskUserInput(ev) => apply_ask_user_input(state, ev),
         EventMsg::PermissionBubble(ev) => {
             let msg = match &ev.args_preview {
@@ -437,6 +405,13 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
             );
         }
         EventMsg::TaskBudgetSnapshot(_) => {}
+        EventMsg::BackgroundTaskUpdated(ev) => {
+            crate::stores::reducer_background::apply_background_task_updated(
+                state,
+                ev,
+                &mut effects,
+            );
+        }
     }
 
     effects

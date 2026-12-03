@@ -4,7 +4,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
     App, AppContext as _, Context, ElementId, InteractiveElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled, Window, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 use zhuye_desktop_host::services;
 
@@ -327,4 +327,86 @@ where
             .child(label),
         &elem_id,
     )
+}
+
+impl SidebarView {
+    /// 渲染侧栏共用的「显示更多 / 收起」折叠切换行。
+    pub(crate) fn render_fold_toggle_row(
+        row_id: ElementId,
+        label: String,
+        on_click: impl Fn(&mut Self, &gpui_kit::ClickEvent, &mut Window, &mut Context<Self>) + 'static,
+        t: &ZhuyeTheme,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        let hover = t.fill;
+        div().child(named_debug_selector(
+            div()
+                .id(row_id.clone())
+                .px(px(14.0))
+                .py(px(4.0))
+                .rounded(px(RADIUS_XS))
+                .text_size(px(t.fs_xs))
+                .text_color(t.fg_4)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover).text_color(t.fg_2))
+                .on_click(cx.listener(on_click))
+                .child(label),
+            &row_id,
+        ))
+    }
+
+    pub(crate) fn render_workspaces_show_more_row(
+        &self,
+        hidden_count: usize,
+        t: &ZhuyeTheme,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        let label = if self.workspaces_expanded {
+            tr("sidebar.group.showLess", cx).to_string()
+        } else {
+            format!("{} ({hidden_count})", tr("sidebar.group.showMore", cx))
+        };
+        Self::render_fold_toggle_row(
+            ElementId::from("sb-workspaces-show-more"),
+            label,
+            |this, _, _, cx| {
+                this.workspaces_expanded = !this.workspaces_expanded;
+                cx.notify();
+            },
+            t,
+            cx,
+        )
+    }
+
+    pub(crate) fn render_ws_show_more_row(
+        &self,
+        ws_path: &str,
+        expanded: bool,
+        t: &ZhuyeTheme,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        let ws_toggle = ws_path.to_string();
+        let row_id = ElementId::from(SharedString::from(format!("sb-ws-show-more-{ws_path}")));
+        let label = tr(
+            if expanded {
+                "sidebar.group.showLess"
+            } else {
+                "sidebar.group.showMore"
+            },
+            cx,
+        )
+        .to_string();
+        Self::render_fold_toggle_row(
+            row_id,
+            label,
+            move |this, _, _, cx| {
+                if !this.expanded_ws_sessions.remove(&ws_toggle) {
+                    this.expanded_ws_sessions.insert(ws_toggle.clone());
+                }
+                cx.notify();
+            },
+            t,
+            cx,
+        )
+    }
 }

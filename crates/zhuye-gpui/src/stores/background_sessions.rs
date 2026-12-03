@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use zhuye_protocol::{Event, EventMsg};
 
+use crate::stores::aux_types::{BackgroundTaskMirror, is_background_task_active};
 use crate::stores::reducer::reduce_event;
 use crate::stores::turns::mark_turn;
 use crate::stores::types::{
@@ -22,6 +23,7 @@ pub struct BackgroundScratch {
     pub pending_plan: Option<PendingPlan>,
     pub todos: Vec<TodoItemState>,
     pub permission_mode: String,
+    pub background_tasks: Vec<BackgroundTaskMirror>,
 }
 
 impl BackgroundScratch {
@@ -36,6 +38,7 @@ impl BackgroundScratch {
             pending_plan: self.pending_plan,
             todos: self.todos,
             permission_mode: self.permission_mode,
+            background_tasks: self.background_tasks,
             ..AgentState::new()
         }
     }
@@ -50,6 +53,7 @@ impl BackgroundScratch {
             pending_plan: s.pending_plan,
             todos: s.todos,
             permission_mode: s.permission_mode,
+            background_tasks: s.background_tasks,
         }
     }
 
@@ -62,11 +66,15 @@ impl BackgroundScratch {
             + usize::from(self.pending_plan.is_some())
     }
 
-    /// 判断是否仍有流式进行中的回合。
+    /// 判断是否仍有流式进行中的回合或活跃后台进程。
     pub fn is_running(&self) -> bool {
         self.turns
             .iter()
             .any(|t| t.status == TurnRunStatus::Streaming)
+            || self
+                .background_tasks
+                .iter()
+                .any(|t| is_background_task_active(t.status))
     }
 }
 
@@ -82,7 +90,7 @@ impl BackgroundSessionsStore {
         Self::default()
     }
 
-    /// 切走前将前台正在跑/有挂起交互/已有缓存的会话降级托管到后台槽。
+    /// 切走前将前台正在跑/有活跃后台进程/有挂起交互/已有缓存的会话降级托管到后台槽。
     pub fn demote(&mut self, session_id: &str, fg: &AgentState) {
         if session_id.is_empty() {
             return;
@@ -91,13 +99,17 @@ impl BackgroundSessionsStore {
             .turns
             .iter()
             .any(|t| t.status == TurnRunStatus::Streaming);
+        let has_active_bg = fg
+            .background_tasks
+            .iter()
+            .any(|t| is_background_task_active(t.status));
         let has_pending = !fg.pending_approvals.is_empty()
             || !fg.pending_questions.is_empty()
             || !fg.pending_ask_user.is_empty()
             || !fg.pending_elicitations.is_empty()
             || fg.pending_plan.is_some();
 
-        if !has_streaming && !has_pending && fg.turns.is_empty() {
+        if !has_streaming && !has_active_bg && !has_pending && fg.turns.is_empty() {
             return;
         }
         let scratch = BackgroundScratch {
@@ -109,8 +121,9 @@ impl BackgroundSessionsStore {
             pending_plan: fg.pending_plan.clone(),
             todos: fg.todos.clone(),
             permission_mode: fg.permission_mode.clone(),
+            background_tasks: fg.background_tasks.clone(),
         };
-        if has_streaming {
+        if has_streaming || has_active_bg {
             self.running_since
                 .entry(session_id.to_string())
                 .or_insert_with(now_ms);
@@ -140,8 +153,25 @@ impl BackgroundSessionsStore {
                     .entry(session_id.to_string())
                     .or_insert_with(now_ms);
             }
+            EventMsg::BackgroundTaskUpdated(bg) => {
+                let has_streaming = temp_state
+                    .turns
+                    .iter()
+                    .any(|t| t.status == TurnRunStatus::Streaming);
+                let has_active_bg = temp_state
+                    .background_tasks
+                    .iter()
+                    .any(|t| is_background_task_active(t.status));
+                if is_background_task_active(bg.status) {
+                    self.running_since
+                        .entry(session_id.to_string())
+                        .or_insert_with(now_ms);
+                } else if !has_streaming && !has_active_bg {
+                    self.running_since.remove(session_id);
+                }
+            }
             EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_) | EventMsg::ShutdownComplete => {
-                // 兜底把未明确关闭的流式 Turn 闭合。
+                // 兜底把未明确关闭的流式 Turn 闭合；若仍有后台进程运行则保留 running_since。
                 let still_streaming: Vec<String> = temp_state
                     .turns
                     .iter()
@@ -151,7 +181,13 @@ impl BackgroundSessionsStore {
                 for tid in still_streaming {
                     mark_turn(&mut temp_state.turns, &tid, TurnRunStatus::Done, None, None);
                 }
-                self.running_since.remove(session_id);
+                if !temp_state
+                    .background_tasks
+                    .iter()
+                    .any(|t| is_background_task_active(t.status))
+                {
+                    self.running_since.remove(session_id);
+                }
             }
             _ => {}
         }

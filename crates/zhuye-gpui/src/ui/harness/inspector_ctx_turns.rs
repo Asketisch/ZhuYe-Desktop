@@ -35,6 +35,31 @@ pub(super) fn extract_turn_parts(state: &AgentState) -> ExtractedTurns {
                 TurnItem::PlanDraft { markdown, .. } => {
                     turn_chat_toks = turn_chat_toks.saturating_add(estimate_tokens(markdown));
                 }
+                TurnItem::QuestionCard {
+                    questions,
+                    answers,
+                    error_message,
+                    ..
+                } => {
+                    let q_toks: u32 = questions
+                        .iter()
+                        .map(|q| estimate_tokens(&q.question).saturating_add(16))
+                        .sum();
+                    let a_toks: u32 = answers
+                        .as_ref()
+                        .map(|a| {
+                            a.answers
+                                .iter()
+                                .filter_map(|item| item.custom.as_deref())
+                                .map(estimate_tokens)
+                                .sum()
+                        })
+                        .unwrap_or(0);
+                    let e_toks = error_message.as_deref().map_or(0, estimate_tokens);
+                    turn_chat_toks = turn_chat_toks.saturating_add(
+                        q_toks.saturating_add(a_toks).saturating_add(e_toks).max(16),
+                    );
+                }
                 TurnItem::Error { message, .. } => {
                     turn_chat_toks = turn_chat_toks.saturating_add(estimate_tokens(message));
                 }

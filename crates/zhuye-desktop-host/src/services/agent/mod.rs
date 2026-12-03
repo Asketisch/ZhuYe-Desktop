@@ -214,6 +214,14 @@ pub async fn mcp_elicitation_response(
         .map_err(HostError::from)
 }
 
+/// 主动终止指定后台进程/命令任务（派发 `Op::KillBackgroundTask`）。
+pub async fn kill_background_task(agent: &MinimalAgent, task_id: String) -> HostResult<String> {
+    agent
+        .submit_op(Op::KillBackgroundTask { task_id })
+        .await
+        .map_err(HostError::from)
+}
+
 /// 设置权限模式（强类型版）。
 pub async fn set_permission_mode_typed(
     agent: &MinimalAgent,

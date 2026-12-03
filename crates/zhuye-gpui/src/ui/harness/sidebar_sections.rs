@@ -53,6 +53,11 @@ impl SidebarView {
                     .turns
                     .iter()
                     .any(|tn| tn.status == TurnRunStatus::Streaming)
+                    || store
+                        .state
+                        .background_tasks
+                        .iter()
+                        .any(|bg| crate::stores::aux_types::is_background_task_active(bg.status))
                 {
                     running_ids.insert(fg_id.clone());
                 }

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
-    App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, ScrollEvent, ScrollHandle, StatefulInteractiveElement as _, Styled,
     Window, div, prelude::FluentBuilder as _, px,
 };
@@ -12,15 +12,17 @@ use gpui_kit::{
 use crate::i18n::I18nState;
 use crate::stores::AgentStoreHandle;
 use crate::stores::types::{Turn, TurnRunStatus};
-use crate::theme::tokens::{RADIUS_LG, RADIUS_MD, RADIUS_XS, ZhuyeTheme};
+use crate::theme::tokens::{RADIUS_MD, RADIUS_XS, ZhuyeTheme};
 use crate::ui::conversation::activity::{GroupedTurnBlock, derive_turn_changes, group_turn_items};
 use crate::ui::conversation::message_rows::{
     ActivityGroupRenderOpts, ThinkingRenderOpts, TurnChangesCardCtx, render_activity_group,
     render_thinking_block, render_turn_actions, render_turn_changes_card, render_user_attachments,
+    render_user_text_row,
 };
+use crate::ui::conversation::question_card::{QuestionCardViewProps, render_history_question_card};
 use crate::ui::conversation::queue_strip::render_queued_strip;
 use crate::ui::conversation::scroll_follow::MessageScrollFollower;
-use crate::ui::primitives::{badge_pill, mini_action_chip, theme, tr, tr_vars};
+use crate::ui::primitives::{badge_pill, theme, tr, tr_vars};
 use crate::widgets::code_diff::DiffViewerView;
 use crate::widgets::markdown::{ImageLightbox, MessageMarkdownView};
 
@@ -44,6 +46,7 @@ pub struct MessageListView {
     scroll_handle: ScrollHandle,
     scroll_follower: MessageScrollFollower,
     expanded_keys: HashSet<String>,
+    question_card_tabs: HashMap<String, usize>,
     md_cache: HashMap<String, Entity<MessageMarkdownView>>,
     active_diff: Option<(String, Entity<DiffViewerView>)>,
     lightbox: Entity<ImageLightbox>,
@@ -65,6 +68,7 @@ impl MessageListView {
             scroll_handle: ScrollHandle::new(),
             scroll_follower: MessageScrollFollower::default(),
             expanded_keys: HashSet::new(),
+            question_card_tabs: HashMap::new(),
             md_cache: HashMap::new(),
             active_diff: None,
             lightbox,
@@ -160,61 +164,14 @@ impl MessageListView {
                     ));
                 }
                 GroupedTurnBlock::UserText { text } => {
-                    let copy_txt = text.clone();
-                    let edit_tid = turn.id.clone();
-                    let edit_cb = self.handlers.on_edit.clone();
-                    rendered_blocks.push(
-                        div()
-                            .w_full()
-                            .flex()
-                            .justify_end()
-                            .child(
-                                div()
-                                    .max_w(px(620.0))
-                                    .px(px(14.0))
-                                    .py(px(10.0))
-                                    .rounded(px(RADIUS_LG))
-                                    .bg(t.surface_2)
-                                    .border_1()
-                                    .border_color(t.line)
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(6.0))
-                                    .child(
-                                        div().text_size(px(t.fs_base)).text_color(t.fg).child(text),
-                                    )
-                                    .when(!read_only, |el| {
-                                        el.child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .justify_end()
-                                                .gap(px(4.0))
-                                                .child(mini_action_chip(
-                                                    format!("copy-u-{}", turn.id),
-                                                    tr("common.copy", cx),
-                                                    t,
-                                                    move |_, cx| {
-                                                        cx.write_to_clipboard(
-                                                            ClipboardItem::new_string(
-                                                                copy_txt.clone(),
-                                                            ),
-                                                        );
-                                                    },
-                                                ))
-                                                .when_some(edit_cb, |b, cb| {
-                                                    b.child(mini_action_chip(
-                                                        format!("edit-u-{}", turn.id),
-                                                        tr("common.edit", cx),
-                                                        t,
-                                                        move |w, cx| cb(edit_tid.clone(), w, cx),
-                                                    ))
-                                                }),
-                                        )
-                                    }),
-                            )
-                            .into_any_element(),
-                    );
+                    rendered_blocks.push(render_user_text_row(
+                        &turn.id,
+                        text,
+                        read_only,
+                        &self.handlers,
+                        t,
+                        cx,
+                    ));
                 }
                 GroupedTurnBlock::Thinking {
                     index,
@@ -361,6 +318,38 @@ impl MessageListView {
                             ))
                             .into_any_element(),
                     );
+                }
+                GroupedTurnBlock::QuestionCard {
+                    call_id,
+                    questions,
+                    status,
+                    answers,
+                    error_message,
+                    elapsed_ms,
+                } => {
+                    let active_tab = self.question_card_tabs.get(&call_id).copied().unwrap_or(0);
+                    let cid_key = call_id.clone();
+                    let weak = cx.entity().downgrade();
+                    rendered_blocks.push(render_history_question_card(
+                        QuestionCardViewProps {
+                            call_id: &call_id,
+                            questions: &questions,
+                            status,
+                            answers: answers.as_ref(),
+                            error_message: error_message.as_deref(),
+                            elapsed_ms,
+                            active_tab,
+                            theme: t,
+                        },
+                        cx,
+                        move |idx, _, cx| {
+                            let cid = cid_key.clone();
+                            let _ = weak.update(cx, |this, cx| {
+                                this.question_card_tabs.insert(cid, idx);
+                                cx.notify();
+                            });
+                        },
+                    ));
                 }
             }
         }

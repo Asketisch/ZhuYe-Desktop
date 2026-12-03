@@ -46,6 +46,7 @@ pub struct ChatView {
     pub(crate) bind_seq: u64,
     pub(crate) sub_pop_open: bool,
     pub(crate) todo_pop_open: bool,
+    pub(crate) bg_strip_collapsed: bool,
     pub(crate) capsule_sections: CapsulePanelState,
     pub(crate) focus_handle: FocusHandle,
 }
@@ -87,6 +88,7 @@ impl ChatView {
             bind_seq: 0,
             sub_pop_open: false,
             todo_pop_open: capsule_open,
+            bg_strip_collapsed: false,
             capsule_sections: CapsulePanelState::default(),
             focus_handle: cx.focus_handle(),
         };
@@ -422,6 +424,17 @@ impl Render for ChatView {
                                                     ))
                                                 }),
                                         ),
+                                )
+                            })
+                            .when(!state.background_tasks.is_empty(), |col| {
+                                col.child(
+                                    crate::ui::conversation::background_strip::render_background_strip(
+                                        &state.background_tasks,
+                                        self.bg_strip_collapsed,
+                                        cx.entity(),
+                                        &t,
+                                        cx,
+                                    ),
                                 )
                             })
                             .child(if has_takeover {

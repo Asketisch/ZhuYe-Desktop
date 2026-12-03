@@ -107,6 +107,13 @@ pub async fn try_dispatch(
             let content = args.get("content").cloned().filter(|v| !v.is_null());
             to_json_res(agent_svc::mcp_elicitation_response(agent, id, action, content).await)
         }
+        "zhuye_kill_background_task" => {
+            let task_id = match req_str(args, "taskId", "task_id") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            to_json_res(agent_svc::kill_background_task(agent, task_id).await)
+        }
         "zhuye_set_permission_mode" => {
             let mode = match req_str(args, "mode", "mode") {
                 Ok(v) => v,

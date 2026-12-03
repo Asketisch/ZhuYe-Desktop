@@ -172,7 +172,7 @@ high = "anthropic/claude-opus-4"
             disabled_plugins: cfg.plugins.disabled_plugins.clone(),
             plugin_configs: cfg.plugins.config.clone(),
             event_tx: None,
-            runtime_plugins: build_runtime_plugins(&cfg, "anthropic/claude-sonnet-4", None),
+            runtime_plugins: build_runtime_plugins(&cfg, "anthropic/claude-sonnet-4", None, None),
         },
     )
     .await;

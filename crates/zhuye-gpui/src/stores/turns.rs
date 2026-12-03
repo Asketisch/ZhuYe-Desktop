@@ -314,6 +314,10 @@ pub fn mark_turn(
             _ => {}
         }
     }
+    crate::stores::turns_question::close_pending_question_cards(
+        &mut turn.items,
+        crate::stores::aux_types::QuestionCardStatus::Cancelled,
+    );
     turn.status = status;
     if tokens.is_some() {
         turn.tokens = tokens;
@@ -360,9 +364,14 @@ pub use crate::stores::turns_summary::{
 
 fn find_turn_with_call(turns: &[Turn], turn_id: &str, call_id: &str) -> Option<usize> {
     let has_call = |t: &Turn| {
-        t.items
-            .iter()
-            .any(|it| matches!(it, TurnItem::ToolCall { call_id: cid, .. } if cid == call_id))
+        t.items.iter().any(|it| {
+            matches!(
+                it,
+                TurnItem::ToolCall { call_id: cid, .. }
+                    | TurnItem::QuestionCard { call_id: cid, .. }
+                    if cid == call_id
+            )
+        })
     };
     turns
         .iter()

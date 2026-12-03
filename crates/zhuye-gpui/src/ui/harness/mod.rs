@@ -1,6 +1,8 @@
 //! Wave 1 核心工作台外壳视图模块集合（TitleBar / Sidebar / Dock / Inspector / StatusBar / Palette）。
 
 pub mod bottom_dock;
+#[cfg(all(test, feature = "test-support"))]
+mod context_ring_tests;
 pub mod dock;
 pub mod dock_tabs;
 #[cfg(all(test, feature = "test-support"))]
@@ -40,6 +42,8 @@ pub mod sidebar_ops;
 pub mod sidebar_row;
 pub mod sidebar_sections;
 pub mod sidebar_ws;
+#[cfg(all(test, feature = "test-support"))]
+mod sidebar_ws_fold_tests;
 pub mod sidebar_ws_ops;
 #[cfg(all(test, feature = "test-support"))]
 mod sidebar_ws_tests;

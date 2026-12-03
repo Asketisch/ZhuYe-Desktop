@@ -27,7 +27,12 @@ use crate::ui::primitives::{icon_btn_tip, named_debug_selector, theme, tr, with_
 pub(crate) type SidebarLiveKey = (Option<String>, bool, Vec<String>, usize);
 
 fn sidebar_live_key(store: &AgentStore) -> SidebarLiveKey {
-    let fg_running = select_is_turn_running(&store.state);
+    let fg_running = select_is_turn_running(&store.state)
+        || store
+            .state
+            .background_tasks
+            .iter()
+            .any(|t| crate::stores::aux_types::is_background_task_active(t.status));
     let mut bg_ids = store.background.running_ids();
     bg_ids.sort();
     let pending = store.state.pending_approvals.len()
@@ -53,6 +58,7 @@ pub struct SidebarView {
     pub(crate) last_reload_seq: u64,
     pub(crate) last_live_key: SidebarLiveKey,
     pub(crate) workspaces_section_collapsed: bool,
+    pub(crate) workspaces_expanded: bool,
     pub(crate) sessions_section_collapsed: bool,
     pub(crate) all_sessions_expanded: bool,
     pub(crate) expanded_workspaces: HashSet<String>,
@@ -115,6 +121,7 @@ impl SidebarView {
             last_reload_seq: 0,
             last_live_key,
             workspaces_section_collapsed: false,
+            workspaces_expanded: false,
             sessions_section_collapsed: false,
             all_sessions_expanded: false,
             expanded_workspaces: HashSet::new(),
@@ -287,30 +294,25 @@ impl SidebarView {
                 );
             }
             if list.len() > WS_SESSION_FOLD_LIMIT && query.is_empty() {
+                let label = tr(
+                    if expanded {
+                        "sidebar.group.showLess"
+                    } else {
+                        "sidebar.group.showMore"
+                    },
+                    cx,
+                )
+                .to_string();
                 rows.push(
-                    named_debug_selector(
-                        div()
-                            .id("sb-sessions-show-more")
-                            .px(px(14.0))
-                            .py(px(4.0))
-                            .rounded(px(RADIUS_XS))
-                            .text_size(px(t.fs_xs))
-                            .text_color(t.fg_4)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover).text_color(t.fg_2))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.all_sessions_expanded = !this.all_sessions_expanded;
-                                cx.notify();
-                            }))
-                            .child(tr(
-                                if expanded {
-                                    "sidebar.group.showLess"
-                                } else {
-                                    "sidebar.group.showMore"
-                                },
-                                cx,
-                            )),
-                        &ElementId::from("sb-sessions-show-more"),
+                    Self::render_fold_toggle_row(
+                        ElementId::from("sb-sessions-show-more"),
+                        label,
+                        |this, _, _, cx| {
+                            this.all_sessions_expanded = !this.all_sessions_expanded;
+                            cx.notify();
+                        },
+                        t,
+                        cx,
                     )
                     .into_any_element(),
                 );
