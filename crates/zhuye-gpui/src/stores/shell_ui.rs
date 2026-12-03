@@ -21,6 +21,7 @@ pub enum DockTabKind {
     Agents,
     Usage,
     Plan,
+    Leaderboards,
     NewTab,
 }
 
@@ -33,6 +34,7 @@ impl DockTabKind {
             "agents" => Self::Agents,
             "usage" => Self::Usage,
             "plan" => Self::Plan,
+            "leaderboards" => Self::Leaderboards,
             "new-tab" => Self::NewTab,
             _ => Self::Inspector,
         }
@@ -47,6 +49,7 @@ impl DockTabKind {
             Self::Agents => "agents",
             Self::Usage => "usage",
             Self::Plan => "plan",
+            Self::Leaderboards => "leaderboards",
             Self::NewTab => "new-tab",
         }
     }
@@ -59,6 +62,7 @@ impl DockTabKind {
             Self::Agents => DockGroup::Agents,
             Self::Usage => DockGroup::Usage,
             Self::Plan => DockGroup::Plan,
+            Self::Leaderboards => DockGroup::Leaderboards,
             Self::NewTab => DockGroup::NewTab,
         }
     }
@@ -73,6 +77,7 @@ pub enum DockGroup {
     Agents,
     Usage,
     Plan,
+    Leaderboards,
     NewTab,
 }
 
@@ -174,6 +179,7 @@ impl ShellUiStore {
             vec![
                 default_tab(DockTabKind::Inspector),
                 default_tab(DockTabKind::Browser),
+                default_tab(DockTabKind::Leaderboards),
             ]
         } else {
             p.open_kinds

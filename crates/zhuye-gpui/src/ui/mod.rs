@@ -99,7 +99,7 @@ impl HarnessAppShell {
         let titlebar = cx.new(TitleBarView::new);
         let sidebar = cx.new(|cx| SidebarView::new(window, cx));
         let chat = cx.new(|cx| ChatView::new(lightbox.clone(), window, cx));
-        let dock = cx.new(|cx| DockPanelView::new(browser_panel, lightbox, cx));
+        let dock = cx.new(|cx| DockPanelView::new(browser_panel, lightbox, window, cx));
         let bottom_dock = cx.new(BottomTerminalDock::new);
         let status_bar = cx.new(StatusBarView::new);
         let palette = cx.new(|cx| CommandPaletteView::new(window, cx));

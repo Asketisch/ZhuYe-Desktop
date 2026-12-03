@@ -160,6 +160,21 @@ pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
             action: PaletteAction::OpenDockTab(DockTabKind::Plan),
         },
         PaletteItem {
+            id: "dock.leaderboards",
+            label_key: "leaderboards.tabTitle",
+            keywords: &[
+                "leaderboard",
+                "models",
+                "ranking",
+                "cost",
+                "benchmark",
+                "price",
+            ],
+            icon: IconName::ChartPie,
+            category: "palette.cat.shell",
+            action: PaletteAction::OpenDockTab(DockTabKind::Leaderboards),
+        },
+        PaletteItem {
             id: "shell.rail",
             label_key: "shell.toggleSidebar",
             keywords: &["sidebar", "rail"],

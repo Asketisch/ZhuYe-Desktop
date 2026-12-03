@@ -1,6 +1,5 @@
 //! 右侧多标签 Dock 工作区外壳（标签条 / 宽度拖拽缩放 / 视图保活宿主）。
 
-use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Window, div,
@@ -11,12 +10,14 @@ use zhuye_desktop_host::services::files::DirEntry;
 
 use crate::app::HostRuntime;
 use crate::stores::{AgentStoreHandle, DockTabKind, ShellUiHandle, ShellUiStore};
-use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
+use crate::theme::tokens::ZhuyeTheme;
+use crate::ui::harness::dock_header::render_dock_header;
 use crate::ui::harness::dock_tabs::{render_agents_tab, render_dock_launcher, render_files_split};
 use crate::ui::harness::inspector::InspectorView;
+use crate::ui::harness::leaderboards::LeaderboardsView;
 use crate::ui::harness::plan_dock::PlanDockView;
 use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{icon_btn_tip, pill_btn, theme, tr, tr_vars, with_tooltip};
+use crate::ui::primitives::{pill_btn, theme, tr, tr_vars, with_tooltip};
 use crate::ui::workbench::BrowserPanelView;
 use crate::widgets::code_diff::{CodeViewerView, DiffViewerView};
 use crate::widgets::markdown::ImageLightbox;
@@ -26,6 +27,7 @@ pub struct DockPanelView {
     inspector: Entity<InspectorView>,
     plan_dock: Entity<PlanDockView>,
     browser: Entity<BrowserPanelView>,
+    pub(crate) leaderboards: Entity<LeaderboardsView>,
     review_diff: Option<Entity<DiffViewerView>>,
     pub(crate) files_entries: Vec<DirEntry>,
     files_loading: bool,
@@ -37,6 +39,7 @@ impl DockPanelView {
     pub fn new(
         browser: Entity<BrowserPanelView>,
         lightbox: Entity<ImageLightbox>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
@@ -44,10 +47,12 @@ impl DockPanelView {
         }
         let inspector = cx.new(InspectorView::new);
         let plan_dock = cx.new(|cx| PlanDockView::new(lightbox, cx));
+        let leaderboards = cx.new(|cx| LeaderboardsView::new(window, cx));
         let mut this = Self {
             inspector,
             plan_dock,
             browser,
+            leaderboards,
             review_diff: None,
             files_entries: Vec::new(),
             files_loading: false,
@@ -158,6 +163,7 @@ impl DockPanelView {
             DockTabKind::Agents => tr("harness.corner.subagents.title", cx),
             DockTabKind::Usage => tr("inspector.title", cx),
             DockTabKind::Plan => tr("plan.title", cx),
+            DockTabKind::Leaderboards => tr("leaderboards.tabTitle", cx),
             DockTabKind::NewTab => "+".to_string(),
         }
     }
@@ -256,6 +262,7 @@ impl Render for DockPanelView {
             }
             DockTabKind::Plan => self.plan_dock.clone().into_any_element(),
             DockTabKind::Browser => self.browser.clone().into_any_element(),
+            DockTabKind::Leaderboards => self.leaderboards.clone().into_any_element(),
             DockTabKind::Agents => render_agents_tab(&t, cx),
             DockTabKind::Files => self.render_files_body(&t, cx).into_any_element(),
             DockTabKind::Review => match &self.review_diff {
@@ -314,177 +321,7 @@ impl Render for DockPanelView {
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .px(px(6.0))
-                            .py(px(4.0))
-                            .border_b_1()
-                            .border_color(t.line)
-                            .bg(t.surface)
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(3.0))
-                                    .overflow_hidden()
-                                    .children(shell.open_tabs.iter().map(|tab| {
-                                        let is_active = tab.id == shell.active_tab_id;
-                                        let tid = tab.id.clone();
-                                        let close_id = tab.id.clone();
-                                        let title = Self::tab_title(tab.kind, &tab.title, cx);
-                                        let hover = t.fill;
-                                        div()
-                                            .id(gpui_kit::SharedString::from(format!(
-                                                "dock-tab-{}",
-                                                tab.id
-                                            )))
-                                            .debug_selector({
-                                                let wire = tab.kind.as_wire();
-                                                move || format!("dock-tab-kind-{wire}")
-                                            })
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(4.0))
-                                            .px(px(7.0))
-                                            .py(px(3.0))
-                                            .rounded(px(RADIUS_SM))
-                                            .bg(if is_active {
-                                                t.surface_2
-                                            } else {
-                                                t.bg.opacity(0.0)
-                                            })
-                                            .border_1()
-                                            .border_color(if is_active {
-                                                t.line
-                                            } else {
-                                                t.bg.opacity(0.0)
-                                            })
-                                            .cursor_pointer()
-                                            .hover(move |s| s.bg(hover))
-                                            .on_click(move |_, _, cx| {
-                                                ShellActions::activate_dock_tab(&tid, cx)
-                                            })
-                                            .child(
-                                                div()
-                                                    .text_size(px(t.fs_xs))
-                                                    .text_color(if is_active {
-                                                        t.fg
-                                                    } else {
-                                                        t.fg_3
-                                                    })
-                                                    .child(title),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id(gpui_kit::SharedString::from(format!(
-                                                        "dock-tab-close-{}",
-                                                        tab.id
-                                                    )))
-                                                    .debug_selector({
-                                                        let cid = tab.id.clone();
-                                                        move || format!("dock-tab-close-{cid}")
-                                                    })
-                                                    .p(px(1.0))
-                                                    .rounded(px(RADIUS_XS))
-                                                    .hover(move |s| s.bg(hover))
-                                                    .on_click(move |_, _, cx| {
-                                                        cx.stop_propagation();
-                                                        ShellActions::close_dock_tab(&close_id, cx);
-                                                    })
-                                                    .child(
-                                                        Icon::new(IconName::Close)
-                                                            .size(px(10.0))
-                                                            .text_color(t.fg_4),
-                                                    ),
-                                            )
-                                    }))
-                                    .child(
-                                        icon_btn_tip(
-                                            "dock-new-tab",
-                                            IconName::Plus,
-                                            false,
-                                            tr("harness.dock.addTab", cx),
-                                            &t,
-                                        )
-                                        .on_click(
-                                            |_, _, cx| {
-                                                ShellActions::open_dock_tab(
-                                                    DockTabKind::NewTab,
-                                                    cx,
-                                                );
-                                            },
-                                        ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(2.0))
-                                    .when(!shell.closed_tabs.is_empty(), |el| {
-                                        el.child(
-                                            icon_btn_tip(
-                                                "dock-reopen",
-                                                IconName::Undo2,
-                                                false,
-                                                tr("harness.dock.recentlyClosed", cx),
-                                                &t,
-                                            )
-                                            .on_click(
-                                                |_, _, cx| {
-                                                    ShellActions::reopen_closed_tab(cx);
-                                                },
-                                            ),
-                                        )
-                                    })
-                                    .child(
-                                        icon_btn_tip(
-                                            "dock-quick-browser",
-                                            IconName::Globe,
-                                            active_kind == DockTabKind::Browser,
-                                            tr("harness.dock.browser", cx),
-                                            &t,
-                                        )
-                                        .on_click(
-                                            |_, _, cx| {
-                                                ShellActions::open_dock_tab(
-                                                    DockTabKind::Browser,
-                                                    cx,
-                                                );
-                                            },
-                                        ),
-                                    )
-                                    .child(
-                                        icon_btn_tip(
-                                            "dock-wide",
-                                            IconName::ChevronsUpDown,
-                                            shell.dock_wide,
-                                            tr("harness.dock.wide", cx),
-                                            &t,
-                                        )
-                                        .on_click(|_, _, cx| ShellActions::toggle_wide(cx)),
-                                    )
-                                    .child(
-                                        icon_btn_tip(
-                                            "dock-full",
-                                            IconName::Maximize,
-                                            shell.full_view_tab_id.is_some(),
-                                            tr("harness.dock.fullView", cx),
-                                            &t,
-                                        )
-                                        .on_click(
-                                            move |_, _, cx| {
-                                                if !active_id.is_empty() {
-                                                    ShellActions::toggle_full_view(&active_id, cx);
-                                                }
-                                            },
-                                        ),
-                                    ),
-                            ),
-                    )
+                    .child(render_dock_header(&shell, active_kind, active_id, &t, cx))
                     .child(div().flex_1().min_h(px(0.0)).overflow_hidden().child(body)),
             )
     }

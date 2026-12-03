@@ -69,7 +69,11 @@ impl Default for PersistedShellUi {
             capsule_open: false,
             inspector_tab: "overview".to_string(),
             active_kind: "inspector".to_string(),
-            open_kinds: vec!["inspector".to_string(), "browser".to_string()],
+            open_kinds: vec![
+                "inspector".to_string(),
+                "browser".to_string(),
+                "leaderboards".to_string(),
+            ],
         }
     }
 }

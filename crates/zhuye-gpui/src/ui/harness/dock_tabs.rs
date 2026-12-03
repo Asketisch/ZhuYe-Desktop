@@ -455,6 +455,7 @@ pub(crate) fn render_dock_launcher(t: &ZhuyeTheme, cx: &App) -> AnyElement {
             tr("harness.corner.subagents.title", cx),
         ),
         (DockTabKind::Plan, tr("plan.title", cx)),
+        (DockTabKind::Leaderboards, tr("leaderboards.tabTitle", cx)),
     ];
     div()
         .p(px(16.0))
