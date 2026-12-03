@@ -1,4 +1,4 @@
-//! 编译期嵌入的多语言字典表（由 49 个领域命名空间合并而成）。
+//! 编译期嵌入的多语言字典表（由 84 个领域命名空间合并而成）。
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
