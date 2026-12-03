@@ -165,6 +165,12 @@ pub fn construct_thread(
         hooks_cfg.enable_hook_names(&["verification", "test_runner"]);
     }
     let hook_engine: Arc<zhuye_hooks::HookEngine> = Arc::new(hooks_cfg.build_engine());
+    let rbe_section = cfg_snapshot.hooks.read_before_edit.as_ref();
+    let (_rbe_state, rbe_hook) = zhuye_hooks::builtins::build_read_before_edit(
+        rbe_section.and_then(|s| s.enabled),
+        rbe_section.and_then(|s| s.mtime_drift_tolerance_ms),
+    );
+    hook_engine.register(rbe_hook);
     agent.inner.hook_store.apply_disabled(&hook_engine)?;
     // v1.x 修复:无条件注册 PlanModeGate(GUI 的 Plan 只读边界)。
     // 此前 GUI 从不注册该 gate,Plan 模式只读性只靠 pre_loop 的 write/edit
@@ -195,6 +201,12 @@ pub fn construct_thread(
     hook_engine.register(crate::domain::prompt_env::EnvContextHook::new(
         agent.workspace(),
     ));
+    let recall_sid = sid.map_or_else(String::new, |s| s.to_string());
+    let mut recall_hook = crate::domain::recall_hook::CrossSessionRecallHook::new(recall_sid);
+    if zhuye_memory::backend_from_env() == zhuye_memory::MemoryBackend::Sqlite {
+        recall_hook = recall_hook.with_workspace_filter(agent.workspace().display().to_string());
+    }
+    hook_engine.register(recall_hook);
 
     // 持久化:仅在 sid = Some 时挂 recorder + 固定 id。bind 命令前不挂,
     // 避免随机 id 产生空文件污染 `~/.zhuye/sessions/`。
@@ -257,6 +269,23 @@ pub fn construct_thread(
         .and_then(|s| s.mode.as_deref())
         .and_then(zhuye_tools::sanitize::provenance::ProvenanceMode::parse)
         .unwrap_or_default();
+    cfg.tool_defer_enabled = zhuye_plugin::bundled_tool_gates(
+        &cfg_snapshot.plugins.enabled_plugins,
+        &cfg_snapshot.plugins.disabled_plugins,
+    )
+    .tool_defer;
+    if let Some(section) = &cfg_snapshot.cache_warming {
+        cfg.enable_cache_warming(section.resolved());
+    }
+    if let Some(section) = &cfg_snapshot.tool_results {
+        let resolved = section.resolved();
+        cfg.result_budget = Some(Arc::new(zhuye_tools::result_budget::ResultBudget {
+            enabled: true,
+            max_inline_bytes: resolved.max_inline_bytes,
+            preview_chars: resolved.preview_chars,
+            persist: resolved.persist,
+        }));
+    }
     // 权限层:与 CLI 同构的三层 store(config > project > user)+ YOLO 分类器。
     // 此前桌面端未挂解析器 —— CLI 里生效的 deny 规则在桌面端被静默忽略。
     cfg = super::permissions::apply_permission_layers(cfg, &cfg_snapshot, &agent.workspace());
@@ -447,6 +476,7 @@ pub fn construct_thread(
                 model: model_for_plugins,
                 registry: registry_for_mount,
                 child_registry: cfg_snapshot.to_child_registry().map(Arc::new),
+                quota_tracker: agent.inner.quota_tracker.lock().clone(),
             }
         });
 

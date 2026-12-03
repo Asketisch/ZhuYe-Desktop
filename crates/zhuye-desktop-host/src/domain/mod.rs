@@ -24,6 +24,7 @@ pub mod git_branch;
 pub mod media;
 pub mod pipeline;
 pub mod prompt_env;
+pub mod recall_hook;
 pub mod sandbox;
 pub mod session_import;
 pub mod stats;

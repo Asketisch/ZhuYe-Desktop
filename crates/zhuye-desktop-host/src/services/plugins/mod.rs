@@ -1,4 +1,11 @@
-//! 插件斜杠命令、已安装插件启停/卸载/安装与插件市场目录服务（UI 无关）。
+//! 插件斜杠命令、已安装插件启停/卸载/安装、内置门控插件与插件市场目录服务（UI 无关）。
+
+pub mod bundled;
+pub use bundled::{
+    BundledPluginInfo, DiskPluginConfigEntry, ModelRoutingConfig, PluginUserConfigField,
+    TierBindingsConfig, bundled_plugin_default_on, bundled_plugin_enabled, list_bundled_plugins,
+    list_disk_plugin_configs, save_plugin_config,
+};
 
 use serde::{Deserialize, Serialize};
 pub use zhuye_plugin::PluginScope;
@@ -68,15 +75,26 @@ pub(crate) async fn plugin_capabilities(
         .collect()
 }
 
-/// 列出当前插件运行时提供的斜杠命令。
+/// 列出当前插件运行时提供的斜杠命令（未绑定会话前兜底扫描用户 commands 目录）。
 pub async fn list_plugin_commands(agent: &MinimalAgent) -> Vec<PluginCommandInfo> {
     let runtime = agent.plugin_runtime();
     let guard = runtime.lock().await;
-    let Some(loaded) = guard.as_ref() else {
-        return Vec::new();
-    };
-    loaded
-        .commands()
+    if let Some(loaded) = guard.as_ref() {
+        return loaded
+            .commands()
+            .list()
+            .into_iter()
+            .map(|c| PluginCommandInfo {
+                name: c.name,
+                description: c.description,
+            })
+            .collect();
+    }
+    drop(guard);
+    let registry = zhuye_plugin::CommandRegistry::new();
+    let dirs = crate::state::plugins::user_command_dirs(&agent.workspace());
+    registry.register_user_dirs(&dirs);
+    registry
         .list()
         .into_iter()
         .map(|c| PluginCommandInfo {
@@ -162,24 +180,31 @@ pub fn list_marketplaces(agent: &MinimalAgent) -> Vec<MarketplaceInfo> {
     out
 }
 
-/// 启用或停用指定插件并立即差量重载运行时。
+/// 启用或停用指定插件（含内置门控插件与磁盘插件）并触发实时重载。
 pub async fn toggle_plugin(agent: &MinimalAgent, id: String, enabled: bool) -> HostResult<()> {
-    let id = PluginId::parse_user_input(&id)
-        .map(|id| id.to_string())
-        .unwrap_or(id);
-    let bare_name = PluginId::parse_user_input(&id)
-        .map(|parsed| parsed.name().to_string())
-        .unwrap_or_else(|_| id.clone());
-    let is_bundled = zhuye_plugin::is_bundled_plugin(&bare_name);
+    let bare_input = id.split('@').next().unwrap_or(&id).trim().to_string();
+    let is_bundled = zhuye_plugin::is_bundled_plugin(&bare_input);
+    let canonical_id = if is_bundled {
+        bare_input.clone()
+    } else {
+        PluginId::parse_user_input(&id)
+            .map(|parsed| parsed.to_string())
+            .unwrap_or(id)
+    };
     let _config_write = agent.inner.config_write_lock.lock().await;
     let mut cfg = agent.inner.cfg.read().clone();
-    let matches_id = |value: &String| match PluginId::parse_user_input(value) {
-        Ok(value) => value.as_str() == id,
-        Err(_) => value == &id,
+    let matches_id = |value: &String| -> bool {
+        if is_bundled {
+            return value.split('@').next() == Some(bare_input.as_str());
+        }
+        match PluginId::parse_user_input(value) {
+            Ok(parsed) => parsed.as_str() == canonical_id,
+            Err(_) => value == &canonical_id,
+        }
     };
     let had = cfg.plugins.enabled_plugins.iter().any(matches_id);
     let enabled_changed = if enabled && !had {
-        cfg.plugins.enabled_plugins.push(id.clone());
+        cfg.plugins.enabled_plugins.push(canonical_id.clone());
         true
     } else if !enabled && had {
         cfg.plugins.enabled_plugins.retain(|v| !matches_id(v));
@@ -191,20 +216,19 @@ pub async fn toggle_plugin(agent: &MinimalAgent, id: String, enabled: bool) -> H
     if enabled {
         cfg.plugins.disabled_plugins.retain(|v| !matches_id(v));
     } else if is_bundled && !cfg.plugins.disabled_plugins.iter().any(matches_id) {
-        cfg.plugins.disabled_plugins.push(id.clone());
+        cfg.plugins.disabled_plugins.push(canonical_id);
     }
     let disabled_changed = cfg.plugins.disabled_plugins.len() != before_disabled;
     if !enabled_changed && !disabled_changed {
         return Ok(());
     }
-    super::config::persist_config(agent, cfg.clone())?;
-    crate::state::plugins::apply_bundled_tool_gates(agent);
-    let _mount = agent.inner.plugin_mount_lock.lock().await;
-    crate::state::plugins::reload_enabled_plugins(agent, &cfg.plugins.enabled_plugins)
-        .await
-        .map_err(|e| HostError {
-            msg: format!("plugin configuration saved, but runtime reload failed: {e:#}"),
-        })?;
+    let old_cfg = super::config::persist_config(agent, cfg.clone())?;
+    if let Some(err) = crate::state::reload::hot_reload_provider_stack(agent, &old_cfg, &cfg).await
+    {
+        return Err(HostError {
+            msg: format!("plugin configuration saved, but runtime reload failed: {err}"),
+        });
+    }
     Ok(())
 }
 

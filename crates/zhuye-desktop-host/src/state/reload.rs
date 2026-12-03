@@ -68,27 +68,33 @@ pub async fn hot_reload_provider_stack(
                     .and_then(|section| section.session_total_tokens),
             ));
     }
-    // 0. 插件段变更:不打断会话,直接 diff 同步挂/卸(exec handle_reload
-    //    的 plugins 分支同语义)。模型接入栈变更触发的 rebind 会走
-    //    spawn_mount 全量重挂,不依赖这里;此分支覆盖「只改了 [plugins]」
-    //    的场景。无绑定会话时挂载目标线程尚未重建,下次 rebind 自然生效。
-    //    触发条件 = enabled / disabled 列表变化或上次挂载有失败待重试
-    //    (marketplace 源变更不触发 —— 挂载列表与工具门都不消费它)。
-    //    `disabled_plugins`(门控型 bundled 插件显式禁用,上游 0.1.16)
-    //    不作用于挂载列表,但改变工具注册门 —— 走 apply_bundled_tool_gates
-    //    差量同步到共享注册表(verify-hooks / lsp 门随下次线程构造 /
-    //    LSP 开启尝试重新判定)。
-    let plugins_changed = old.plugins.enabled_plugins != new.plugins.enabled_plugins
-        || old.plugins.disabled_plugins != new.plugins.disabled_plugins
+    if old.cache_warming != new.cache_warming
+        && let Some(thread) = agent.inner.thread.lock().as_ref()
+    {
+        let settings = new
+            .cache_warming
+            .as_ref()
+            .map_or_else(zhuye_llm::CacheWarmingSettings::default, |s| s.resolved());
+        thread.config().enable_cache_warming(settings);
+    }
+    if old != new
+        && let Some(thread) = agent.inner.thread.lock().as_ref()
+    {
+        thread.config().bump_cache_generation();
+    }
+    // 0. 插件/路由段变更：不打断会话直接 diff 同步 Plugin v2（磁盘插件 +
+    //    disabled_plugins + [plugins.config] + ModelRoutingPlugin）。
+    let plugins_changed = old.plugins != new.plugins
+        || old.routing != new.routing
         || agent.inner.pending_plugin_reload_error.lock().is_some();
     if plugins_changed {
         info!(
-            "[zhuye-gui] plugins section changed; diff-syncing enabled plugins: {:?}",
+            "[zhuye-gui] plugins/routing section changed; syncing Plugin v2 runtime: {:?}",
             new.plugins.enabled_plugins
         );
-        crate::state::plugins::apply_bundled_tool_gates(agent);
+        crate::state::plugins::apply_bundled_tool_gates_with_cfg(agent, new);
         let _mount = agent.inner.plugin_mount_lock.lock().await;
-        match super::plugins::reload_enabled_plugins(agent, &new.plugins.enabled_plugins).await {
+        match super::plugins::reload_plugins_v2_for_config(agent, new).await {
             Ok(()) => clear_pending_plugin_reload(agent),
             Err(error) => {
                 let message = format!("plugin runtime reload failed: {error:#}");
@@ -103,14 +109,35 @@ pub async fn hot_reload_provider_stack(
     if old.prompt_guard != new.prompt_guard {
         super::prompt_guard::sync(agent, new);
     }
-    // 沙箱与治理参数在线程构造时快照，变更后重绑才能生效。
+    let old_gates = zhuye_plugin::bundled_tool_gates(
+        &old.plugins.enabled_plugins,
+        &old.plugins.disabled_plugins,
+    );
+    let new_gates = zhuye_plugin::bundled_tool_gates(
+        &new.plugins.enabled_plugins,
+        &new.plugins.disabled_plugins,
+    );
+    let verify_gate_changed = zhuye_plugin::bundled_plugin_enabled(
+        "verify-hooks",
+        &old.plugins.enabled_plugins,
+        &old.plugins.disabled_plugins,
+    ) != zhuye_plugin::bundled_plugin_enabled(
+        "verify-hooks",
+        &new.plugins.enabled_plugins,
+        &new.plugins.disabled_plugins,
+    );
+    // 沙箱、治理参数与部分门控标志在线程构造时快照，变更后重绑才能生效。
     let thread_config_changed = old.sandbox != new.sandbox
         || old.prompt_guard != new.prompt_guard
         || old.tool_journal != new.tool_journal
         || old.turn_scheduling != new.turn_scheduling
         || old.task_budget != new.task_budget
         || old.dynamic_context != new.dynamic_context
-        || old.provenance != new.provenance;
+        || old.provenance != new.provenance
+        || old.tool_results != new.tool_results
+        || old.active.agents_md != new.active.agents_md
+        || old_gates.tool_defer != new_gates.tool_defer
+        || verify_gate_changed;
     if thread_config_changed {
         info!("[zhuye-gui] thread configuration changed; forcing rebind");
     }
@@ -156,6 +183,13 @@ pub async fn hot_reload_provider_stack(
         if let Some(error) = resolve_error {
             reload_errors.push(error);
         }
+    }
+    if provider_changed
+        || old.plugins.enabled_plugins != new.plugins.enabled_plugins
+        || old.plugins.disabled_plugins != new.plugins.disabled_plugins
+        || old.active != new.active
+    {
+        super::quota::smart_switch::sync_smart_switch_with_cfg(agent, new);
     }
 
     // 动态模型尚未解析时保留现有线程；后续同一配置可重试发现。

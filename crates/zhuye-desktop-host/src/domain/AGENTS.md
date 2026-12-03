@@ -1,6 +1,6 @@
 # crates/zhuye-desktop-host/src/domain/ —— UI 无关领域服务子域
 
-> **何时读我**：新增或修改 UI 无关领域服务（`media` / `pipeline` / `traces` / `stats` / `tailscale` / `discussion` / `sandbox` / `worktree` / `git_branch` / `prompt_env`）前读我；「重叠实现是否收敛上游」的判定流程只在本篇。
+> **何时读我**：新增或修改 UI 无关领域服务（`media` / `pipeline` / `traces` / `stats` / `tailscale` / `discussion` / `sandbox` / `worktree` / `git_branch` / `prompt_env` / `recall_hook`）前读我；「重叠实现是否收敛上游」的判定流程只在本篇。
 
 ## 子区定位
 
@@ -21,6 +21,7 @@
 | `tailscale.rs` | Tailscale 检测与远程主机建议 | |
 | `sandbox.rs` | OS 沙箱桌面侧胶水（解析已收编上游 `zhuye_sandbox`） | |
 | `prompt_env.rs` | 内置上下文注入 hooks：`AgentsMdHook` + `EnvContextHook`；`state::thread_factory` 注册 | AGENTS.md 上限由桌面偏好 `agents_md_max_bytes` 注入 |
+| `recall_hook.rs` | `CrossSessionRecallHook`：每轮 `UserPromptSubmit` 按 BM25 召回其他会话笔记（sqlite 后端按工作区过滤） | 与 `zhuye-exec::builtin_hooks` 同源但剥离 CLI 依赖 |
 | `worktree.rs` | git worktree 域服务：`worktree_list/add/remove/prune` + `WorktreeInfo`，判脏复用 `zhuye_tools::worktree_dirty` | 由 `services::git` 调用 |
 | `git_branch.rs` | git 本地分支域服务：`branch_list` + `branch_checkout` + `BranchInfo` | 由 `services::git` 调用 |
 | `activity.rs` | activity 审计：实现已收编上游 `zhuye_telemetry`，本地仅留共享句柄与再导出 | |

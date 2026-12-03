@@ -154,6 +154,9 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
     let autopilot_driver = super::autopilot::spawn_autopilot_driver(agent);
     *agent.inner.autopilot_driver.lock() = Some(autopilot_driver);
 
+    // 6d. smart-switch 主动配额轮询调度器（仅在 smart-switch 启用且声明 quota 时运行）。
+    super::quota::smart_switch::sync_smart_switch_with_cfg(agent, &cfg_snapshot);
+
     // 7. MCP / LSP bootstrap—— 读 cfg 的 [mcp_servers]/[lsp_servers],
     //    启动 server + 注册 tool。lifecycle event 经 session broadcast 推前端。
     //    在 async runtime 里跑(bootstrap 内部 tokio::spawn + 网络 I/O)。

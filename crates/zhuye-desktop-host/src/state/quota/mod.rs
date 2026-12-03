@@ -12,6 +12,8 @@
 //! 的 `build_quota_tracker` 保持一致(该文件为 headless 参考实现;桌面端
 //! 不依赖 zhuye-exec,故在此平移)。submodule 不动。
 
+pub mod smart_switch;
+
 use tracing::info;
 use zhuye_llm::SharedQuotaTracker;
 
