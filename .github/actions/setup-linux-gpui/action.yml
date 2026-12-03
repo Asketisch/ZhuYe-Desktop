@@ -1,0 +1,82 @@
+# 安装纯 Rust GPUI 在 Ubuntu CI 编译/运行所需的系统依赖。
+name: Setup Linux GPUI deps
+description: 安装 Linux 环境下编译、无头运行或打包 AppImage 所需的系统开发库与可选工具
+
+inputs:
+  xvfb:
+    description: 是否同时安装 Mesa 软件渲染驱动与 Xvfb（用于窗口冒烟 / 性能冷启动）
+    required: false
+    default: 'false'
+  appimage:
+    description: 是否同时安装 appimagetool 与 file（用于生成与校验 Linux AppImage 包）
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Install Linux GPUI system deps
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        pkgs=(
+          libssl-dev
+          patchelf
+          libpipewire-0.3-dev
+          libasound2-dev
+          libgbm-dev
+          libdrm-dev
+          libegl-dev
+          libwayland-dev
+          libx11-dev
+          libxcb-shape0-dev
+          libxcb-xfixes0-dev
+          libxkbcommon-dev
+          libxkbcommon-x11-dev
+          libfontconfig1-dev
+          libvulkan-dev
+        )
+        if [ "${{ inputs.xvfb }}" = "true" ]; then
+          pkgs+=(
+            libgl1-mesa-dri
+            mesa-vulkan-drivers
+            xvfb
+            xauth
+          )
+        fi
+        if [ "${{ inputs.appimage }}" = "true" ]; then
+          pkgs+=(
+            curl
+            desktop-file-utils
+            file
+          )
+        fi
+        sudo apt-get update
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${pkgs[@]}"
+
+    - name: Install appimagetool (FUSE-free extracted)
+      if: runner.os == 'Linux' && inputs.appimage == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if command -v appimagetool >/dev/null 2>&1; then
+          exit 0
+        fi
+        arch="$(uname -m)"
+        case "$arch" in
+          x86_64|amd64) tool_arch="x86_64" ;;
+          aarch64|arm64) tool_arch="aarch64" ;;
+          *) echo "不支持的 AppImage 架构: $arch" >&2; exit 1 ;;
+        esac
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "$tmp"' EXIT
+        curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${tool_arch}.AppImage" \
+          -o "$tmp/appimagetool.AppImage"
+        chmod +x "$tmp/appimagetool.AppImage"
+        (cd "$tmp" && APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool.AppImage --appimage-extract >/dev/null)
+        sudo rm -rf /opt/appimagetool
+        sudo mv "$tmp/squashfs-root" /opt/appimagetool
+        printf '#!/usr/bin/env sh\nexec /opt/appimagetool/AppRun "$@"\n' | sudo tee /usr/local/bin/appimagetool >/dev/null
+        sudo chmod 0755 /usr/local/bin/appimagetool
+        appimagetool --version

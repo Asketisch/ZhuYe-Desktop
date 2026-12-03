@@ -4,6 +4,72 @@
 
 ## 未发布
 
+- **插件化后台进程监听与空闲自动唤醒（`zhuye-agent` 分支 `feat/background-watch-plugin` `fbb5c038`）+ 侧栏/进度条/问答选项卡三项 UX 改进**：
+  1. **子模块 `background-watch` 插件与引擎原语**：`zhuye-protocol` 新增 `EventMsg::BackgroundTaskUpdated`（62→63）与 `Op::KillBackgroundTask`（28→29）；`zhuye-tools` 实现 `BackgroundWatchPolicy`、`background_wait`、`background_kill` 并纳入 `ALWAYS_ON_TOOLS` 与 `PlanModeGate`；`zhuye-core` `BackgroundTaskQueue` 补齐 `watch::Sender<u64>` 状态信号、每任务子取消令牌、`Failed` 唤醒修复与 `submission_loop` 会话空闲自动注入 `bg-wake-*` 续跑回合；`zhuye-plugin` 新增 `BackgroundWatchPlugin`（支持 `[plugins].disabled_plugins` 热卸载并复位 `auto_wake_on_finish`）与 `plugins/background-watch/plugin.toml`；`zhuye-shell` 新增按正则/退出唤醒的 MCP `shell_wait` 工具。
+  2. **宿主机与 GPUI 原生后台监视面板**：`zhuye-desktop-host` 挂载 `BackgroundWatchPlugin`、`bundled` 暴露第 9 项内置门控插件及 `[plugins.config.background-watch]` 配置校验、新增 `services::agent::kill_background_task`（含无头桥 `zhuye_kill_background_task`）并在 `rebind` 驱逐策略保护含活跃后台进程的会话；GPUI 新增 `BackgroundTaskMirror`、`reducer_background`、底栏可折叠 `BackgroundStrip`（终止 / 清除已完成）及侧栏运行态呼吸灯。
+  3. **三项对话与侧栏交互改进**：侧栏工作区列表超 5 个默认折叠为「显示更多」（`WS_GROUP_FOLD_LIMIT = 5`，检索自动展开）；Composer 与检查器未使用（`used == 0`）上下文进度圆环渲染中性空轨道并隔离空/会话元素 ID；`ask_user_question` 交互以只读 `TurnItem::QuestionCard` 持久化进入消息流并支持 `RolloutRecord` 跨消息历史回放与多题标签切换。
+
+- **submodule 前移 `d79b2d82` → `e8b04b37` —— Plugin v2 / `ModelRoutingPlugin` / `smart-switch` / `tool-defer` 全链路与原生 UI 接线**：
+  1. **构建与契约修复**：`Cargo.toml` 与 `zhuye-desktop-host` 引入上游 `zhuye-model-routing`；`list_hook_events` 与 `PluginHookForwarder::events` 补齐 `BeforeModelCall`、`OnModelPoolExhausted`、`AfterModelCall` 三类模型生命周期事件。
+  2. **宿主运行时接线**：`state/plugins/` 升级 `bootstrap_plugins_v2` / `reload_plugins_v2` 挂载 `ModelRoutingPlugin` 与用户命令目录；`apply_bundled_tool_gates` 与 `thread_factory` 补齐 `deferred_call` 与 `tool_defer_enabled`；`state/quota/smart_switch.rs` 启动 `SmartSwitchController` 后台配额轮询发射 `GroupDrained`；`thread_factory` / `reload` 补齐 `[cache_warming]`、`[tool_results]`、`build_read_before_edit` 与 `CrossSessionRecallHook`。
+  3. **桌面 UI 暴露**：`services::plugins::bundled` 与扩展中心「插件」页支持 8 个内置门控插件启停与 `[plugins.config]` / `user_config` 动态表单配置；模型设置左侧新增「智能路由」面板编辑 `TierRouter`、`[routing.main.complexity]`、`fallbacks` 与 `smart-switch`；行为设置页暴露 `tool-defer` / `read_before_edit` / `cache_warming` / `tool_results` 开关；Composer `/` 补全融合插件命令与用户自定义命令目录。
+
+- **纯 Rust GPUI 原生前端重构与遗留 Tauri / React 栈彻底退场**：
+  ① **核心桌面栈架构升级**：用基于 `longbridge/gpui-kit`（`gpui-fast` 原生 Metal / Vulkan / DX12 后端）构建的纯 Rust 前端 `crates/zhuye-gpui` 替换原 React 19 + Vite + Tauri 2 WebView 外壳；抽离完全 UI 无关的纯 Rust 宿主层 `crates/zhuye-desktop-host`（承接 `MinimalAgent`、`HostPlatformSink`、28 域 `services/` 与无头全链路桥接器 `examples/desktop_ipc_bridge/`）。
+  ② **原生控件、状态机与主题体系**：实现 `ZhuyeTheme` 暖石墨暗色/亮色与一键 Monochrome 覆盖、内嵌全量双语 `locales/strings.json`（49 命名空间、2,257 条文案）、62 变体详尽 `EventMsg` 归约器、8ms/120Hz 节流批交付与控制通道 0ms 直通；自研流式 Markdown / Mermaid / LaTeX、VTE+PTY GPU 栅格终端（CJK 宽字符与 SGR 鼠标）、单槽 CDP 浏览器视图、虚拟化 Code/Diff 编辑器与「焰羽生花」矢量/粒子徽章，全覆盖 6 路由工作台、`BottomDock`、`Inspector` 5 档、命令面板、`SettingsView`、`AutomationPage`、`Trace/Usage`、`Connect` 与原生菜单/托盘/热键/macOS Dock 角标。
+  ③ **遗留代码归档与工程门禁重构**：将重构前的完整原 Tauri 2 + React 19 代码（`src-tauri/`、`src/`、`public/`、`index.html`、`package.json`、`pnpm-lock.yaml` 及 Vite/Vitest/TS 配置）从提交 `93909fd2` 归档至只读目录 `archive/tauri/`（通过 `[workspace].exclude` 与 CI 门禁隔离）；移除根目录 Web 工具链入口与 WebDriver/Playwright 脚手架；应用图标/授权迁移至 `assets/` 并由纯 Rust `scripts/build.sh` 与纯 Python `scripts/gen-icons.sh` 驱动 `.app`/`.dmg`/`.deb`/`.AppImage`/`.exe` 打包；门禁 L1–L6、CI workflows 与 `desktop_ipc_bridge` 全数切换至纯 Rust 工作区。
+
+- **修复 `7cfd87a8` 合并后三平台 CI 失败与实测暴露的切回重复渲染 / dock 隐藏缺陷**：
+  ① **Windows Rust 测试与 E2E 环境隔离**：`src-tauri/src/workspace_state.rs` 单测改用 `tempfile::tempdir()` 替代硬编码 `/tmp`；`tests/e2e/window-env.sh` 在 `MINGW*/MSYS*/CYGWIN*` 下改用 `mkdir -p` 替代会触发 `Permission denied` 的 `mkdir -m 700`。
+  ② **Ubuntu Rust 列表竞态与本地模型替身 `<system-reminder>` 匹配**：`src-tauri/tests/ipc_workspace.rs::session_meta_stays_first_line_when_mode_changed_before_first_message` 等待会话进入 `zhuye_list_sessions` 索引；`tests/e2e/mock-provider.mjs` 在识别当前轮用户提示词前剥除引擎追加的 `<system-reminder>` 块，修复 `approval-allow` / `question` / `switch-approval` 工具回执后误判 `unexpected prompt`。
+  ③ **会话切回重复轮与 dock 收起态 / macOS AX 修复**：`Turn` 记录 `turn_started.turn_id` 为 `rolloutId`，`backgroundSessions.mergePendingInto` 同时按 `Submission.id` 与 `rolloutId` 原地合并去重（保留 `Submission.id` 承接后续在飞事件）；`.app.no-inspector .inspector` 补齐 `visibility: hidden` 与 `aria-hidden`；`window.scenario.test.ts` 与 `macos_agent_scenario.sh` 修复常驻 DOM 假阳性、WebKit 分裂 `Viewing session` AX 节点及英文大小写匹配。
+
+- **快捷键注入 E2E 场景落地 + 原生菜单事件全接通（v1.14 快捷键基建）**：
+  ① **产品修复**：原生菜单派发的 7 个 `menu-*` 事件此前只有 check-updates 有前端消费者（菜单 accelerator 还会吞掉按键，webview 侧同名快捷键永不触发）——`useMenuEvents` 全量接线（⌘, 设置 / ⌘B 侧栏 / ⌘\` 终端 / ⌘⇧M 切换模型 / ⌘⇧R 切换思考深度 / ⌘N 新建 / ⌘⇧I 中断），循环切换纯函数化（`menuActions.ts`：读当前 → 取下一档 → 写回 → 记 per-session 偏好，与模型页同款）。消解双重绑定：webview 删掉与菜单 accelerator 撞键的 ⌘N / ⌘⇧M / ⌘⇧R 分支，收件箱 / 单色模式改绑 ⌘⇧N / ⌘⇧U。
+  ② **AX 驱动扩展**（`tests/e2e/macos_ax_driver.swift`）：`key <键名+修饰>` 组合键注入（全局 HID 层，activate 应用后投递；实测 `postToPid` 对部分组合键会被 WKWebView 吞掉，⌘K 正常而 ⌘I 无效，故组合键一律走全局层）、`resize <宽> <高>`（避开 useResponsiveShell 窄窗自动折叠）。已知边界：按 pid 的 AX 菜单栏子树不完整（仅系统 Apple 菜单可遍历），按名按压菜单项不可行。
+  ③ **快捷键场景**：`shortcuts`（WebDriver）/ `shortcuts-macos`（AX 驱动）——⌘I dock「关→开」+ ⌘K 命令面板 + ⌘, 设置弹窗（`menu-settings` 消费链，含复按可重复触发）+ ⌘\` 终端面板，每步「按 → AX/DOM 断言 → 复原」。本机宿主 `shortcuts-macos` 已 PASS。已知产品怪癖登记：dock **开着**时 ⌘I 关不掉（store→UI 绑定「开→关」方向断开，稳定复现待修）；dock/终端开关状态持久化在 WebView localStorage（不随 `ZHUYE_HOME` 隔离），场景以 AXPress 按钮恢复基态。
+  ④ **E2E 基建**：`E2E_PREBUILT=1` 跳过 Vite dev server（release 构建前端内嵌，UTM 来宾免装 pnpm，`tests/guest/*.sh` 默认开启）；AX 等待循环加 System Events「戳」（WKWebView 辅助功能树需 AX 客户端首连才构建——此前偶发「AX 树未就绪」SKIP 与组合键断言不稳的共同根因）+ 上限 20s→60s；`RUST_LOG=info,zhuye_desktop_lib=debug` 默认导出（应用日志不再只有 ERROR）。
+- **桌面端非 GUI 全链路演练与离线网关门禁 + 四项后端接线问题修复**：对齐上游
+  `zhuye-agent/tests/live/cli_e2e.*` 与 `tests/e2e_gateway/run.sh`，在不改动真机 GUI 窗口测试的前提下
+  补齐桌面端完整 IPC + AgentThread + HTTP/SSE 全链路验证，并修复全链路实测揭露的四项桌面后端既有缺口。
+  - **无头桥接器**：`src-tauri/examples/desktop_ipc_bridge.rs` 复用 `tauri::test::mock_builder()`
+    与 `zhuye_desktop_lib::configure()` 生产唯一命令注册表、`events.rs` 及 `side_channel_forwarder`，
+    通过 stdio JSONL 驱动全量 IPC 命令与事件流。
+  - **双轨场景矩阵**：`tests/live/desktop_e2e.sh` / `desktop_e2e_run.py` / `desktop_e2e_lib.py` /
+    `desktop_e2e_scenarios/` 组织 12 组 36 场景，支持 `ZHUYE_E2E_GATEWAY=1`（复用上游 `ScriptedGateway`
+    离线确定性网关，零 token）与 `ZHUYE_LIVE=1`（对接 `desktop_e2e.toml` 真模型）；按场景隔离工作目录与进程，
+    检查项经 `suite_absorb` 折算为标准 `.status`/`.cases`。
+  - **门禁与 CI 集成**：新增 `tests/e2e_gateway/run.sh`、`tests/run_all.sh e2e-gateway` 独立入口（保持全量
+    `ALL_SUITES` 不变）、`.github/workflows/ci.yml` 独立 `e2e-gateway` job（`GATE_STRICT=1`）、
+    `tests/test_registry.py` 条目 `desktop.e2e.gateway` 及 L1 自测 `tests/static/desktop-e2e-contract.test.sh`；
+    退役旧 Rust 骨架测试 `src-tauri/tests/ipc_live_cli_e2e.rs`。
+  - **修复四项桌面后端既有缺陷**（均补齐单测/集成测试与网关端到端强断言）：
+    ① 新增 `src-tauri/src/state/prompt_guard.rs` 并在 `install.rs` / `thread_factory.rs` / `reload.rs` /
+    `agent.rs` 同步装配 `PromptGuard` 与共享 `GuardStats`（挂载 `agent.inner.tools`、主线程、子代理与侧通道，
+    支持 `[prompt_guard]` 与 `ZHUYE_PROMPT_GUARD` 热同步及 `zhuye_query_guard_stats` 真实统计）；
+    ② `thread_factory.rs` 补接 `.with_policy(Arc::new(cfg.routing_policy_with(&model_spec)))` 与
+    `.with_effort_model_routes(cfg.effort_model_routes())`，打通跨组 `[routing.main].fallbacks`
+    与 `[routing.main.complexity]` 思考强度分级路由；
+    ③ `src-tauri/src/state/permissions.rs` 的 `FailsafePermissionResolver` 覆盖
+    `resolve_with_resource` / `resolve_with_resources` 并委托 `PolicyEngine::default().evaluate_resources`，
+    消除含 `resource_glob` 的 `deny` 规则对非目标路径的 fail-closed 误拦截；
+    ④ 修复 `app-core/src/activity.rs::ActivityLog::clear_memory` 在 `persist=true` 时先占位释放旧 `Arc`
+    再获取/新建持久化 logger，消除 `OnceLock` `Weak` 缓存导致 `zhuye_clear_activity()` 内存清空失效的问题。
+- **智能切换（smart-switch）全链路落地（上游 feat/smart-switch，submodule 16abdff→aff1654 系列）**：模型组额度耗尽的准确识别与整组自动切换，引擎能力下沉上游（其他上游消费者共享），桌面做接线与第二步骤（图标 / 余额 UI）。
+  ① **引擎侧（上游四能力提交）**：错误体耗尽分类（`billing/exhaustion`：402 一律钱包耗尽、`insufficient_quota` / `credit_balance_too_low` / `RESOURCE_EXHAUSTED` / `usage limit` / 中文余额额度词为强特征码，每分钟限流负向词一票否决）——4xx 余额类错误从 `GiveUp` 终止回合改为 `QuotaExhausted` 长冷却 + failover，五个 provider 的 429 分流保留 body 交统一分类；钱包余额 QuotaProvider 九家（DeepSeek / Moonshot / 硅基流动 / StepFun / OpenRouter / Novita / 智谱余额 / AiHubMix / new-api 中转站，端点对齐 QuotaHub，`QuotaSnapshot` 增 `balance` / `currency`，`balance <= 0` 判耗尽）；smart-switch 门控型 bundled 插件（`plugins/smart-switch/`，默认开）：余额主动轮询（默认 5 分钟）提前冷却、充值 / 窗口重置恢复解除冷却、整组耗尽发 `Routing{group_drained}` 前瞻信号（协议 additive）；`max_tokens = 0` = 本地窗口不判耗尽（钱包凭据 API 瞬时失败回退不误判）。
+  ② **桌面接线**：`state/quota.rs` / `commands/config.rs` 镜像九家映射，`PlanQuotaSnapshot` 增 `balance` / `currency`；planFailover 主路径升级为引擎 routing 信号持久化跟随（`group_drained` 迁移 `[active].group`、`spec_fallback` 按 `targetHint` 跟随引擎实际切换目标），错误文案匹配降为兜底；模型组页凭据行加 `check_via` 余额来源下拉（13 家）与「查余额」试查 chip，`GroupNav` 加「整组冷却」耗尽徽标。
+  ③ **内置 Provider 图标（第二步骤）**：`public/icons/providers/` 内置 58 个第一方厂商 SVG（lobehub/icons 体系，MIT 许可本地转拷），`providerIcon.ts` 本地化（离线可用，取代 models.dev 在线拉取）+ 关键词映射扩至全量 58 家；单色 SVG 走 CSS mask 跟随主题色（暗色不黑块）；`GroupDetail` base_url 输入行实时识别徽标。
+- **修复非 macOS 平台编译失败（CI 三平台全红）—— shell_env PATH 补全的 cfg 门控不一致**：GUI 启动 PATH 补全
+  （`src-tauri/src/shell_env.rs`，随 7d3fc67d 引入）里 `ENV_BEGIN_MARKER` / `ENV_END_MARKER` 两个定界标记带
+  `#[cfg(target_os = "macos")]`，而消费它们的 `parse_snapshot_path`（纯函数）与 `capture_login_shell_path` 的脚本
+  拼装**没有**同样的门控 —— macOS 本地编译通过，Linux/Windows 直接报 `cannot find value ENV_BEGIN_MARKER`
+  （E0425 × 6 处）。CI 上表现为 clippy / cargo test 三平台全红 + native e2e 三平台窗口场景超时 900s（应用构建
+  失败的次生症状，非独立问题）。修复：两个 marker 是平台无关字节串，**去掉 cfg 门控**（单测须在所有平台编入）；
+  非 macOS 下生产路径不采样，仅单测引用 → 给 marker 与两个纯函数加 `cfg_attr(not(target_os = "macos"),
+  allow(dead_code))` 放行无意义警告。顺带清理三处 clippy 硬错误（`models.rs` 模块 doc 列表缩进、
+  `ipc_live_cli_e2e.rs` 的 doc 列表续行缩进 / 单模式 match / 多余 `format!`）—— 均为 `cargo fmt` 重排后暴露的
+  存量 lint，语义不变。验证：非 macOS 分支用隔离 crate 模拟（编译零 error 零 dead_code 警告）、macOS 侧
+  `cargo test` 全量 257 suite 通过、`cargo clippy --workspace --all-targets` 零 error、`cargo fmt --check` 干净。
 - **Gemini 线格式接入模型组编辑器 + Persona 开关进设置表单（引擎 2eb29377）**：上游三能力批的桌面接线补全（此前仅指针前移，两处「有命令但无 UI 消费面」的半接线本轮补出界面）。
   ① **`endpoint = "google"`（Gemini `streamGenerateContent`）**：模型组编辑器线格式下拉收录 `google`；base_url 留空 =
   官方端点（`generativelanguage.googleapis.com`，版本段 `v1`/`v1beta`/`v1alpha`/`v1beta1` 归一，其余补默认 `v1beta`），

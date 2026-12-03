@@ -19,6 +19,24 @@ done
 [ -z "${ZHUYE_MAIN_MODEL+x}${HTTP_PROXY+x}${no_proxy+x}" ]
 [ "$NO_PROXY" = '*' ] && [ "$ZHUYE_MODELS_DEV_REFRESH" = 0 ]
 
+# Windows Git Bash 宿主下即便是模拟 Linux 用例，也不应对 $TMPDIR / $XDG_RUNTIME_DIR 调用 `mkdir -m`。
+(
+    make_isolated_env "$fixture"
+    uname() { echo 'MINGW64_NT-10.0-20348'; }
+    mkdir() {
+        for arg in "$@"; do
+            [ "$arg" = '-m' ] && { echo 'Windows 宿主不应调用 mkdir -m' >&2; return 1; }
+        done
+        command mkdir "$@"
+    }
+    configure_window_environment MINGW64_NT-10.0-20348
+    [ -d "$TMPDIR" ] && [ "$ZHUYE_HOME" = "$ISO_HOME/.zhuye" ]
+    configure_window_environment Linux
+    [ -d "$XDG_RUNTIME_DIR" ] && [ -d "$TMPDIR" ]
+    cd "$ROOT"
+    cleanup_isolated_env
+)
+
 # 实模型显式入口仍可沿用系统代理。
 (
     export TMPDIR="$fixture" E2E_LIVE_MODE=1 HTTPS_PROXY='http://explicit.invalid'

@@ -1,8 +1,9 @@
 # 折叠 libtest 忽略项，并用汇总计数校验日志是否完整。
 /^[[:space:]]*Running / {
     binary = $0
+    gsub(/\\/, "/", binary)
     sub(/^.*\//, "", binary)
-    sub(/-[[:xdigit:]]+\).*$/, "", binary)
+    sub(/(\.exe)?-[[:xdigit:]]+\).*$/, "", binary)
 }
 /^test .* \.\.\. ignored([,[:space:]]|$)/ {
     line = $0
@@ -10,9 +11,7 @@
     sub(/^test /, "", name)
     sub(/ \.\.\. ignored.*$/, "", name)
     seen++
-    optional = (binary == "ipc_live_capabilities" && name == "live_capability_matrix") ||
-        (binary == "ipc_live_free_model" && name == "live_free_model_practice") ||
-        (binary == "zhuye_desktop_lib" && name == "browser_backend::page::tests::chrome_streams_frames_after_navigation") ||
+    optional = (binary == "zhuye_desktop_host" && name == "browser_backend::page::tests::chrome_streams_frames_after_navigation") ||
         (binary == "zhuye_tools" && (name == "builtins::web::web_fetch::tests::fetches_html_and_returns_markdown" || name == "builtins::web::web_search::tests::real_brave_search"))
     if (optional) printf "INFO\t可选外网演练(%s)\t%s\n", name, binary
     else printf "SKIP\tRust 忽略的测试(%s)\t%s: %s\n", name, binary, line

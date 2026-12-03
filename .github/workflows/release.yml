@@ -1,10 +1,6 @@
-# 烛夜 ZhuYe 跨平台发布构建器。
+# 烛夜 ZhuYe 跨平台发布构建器（纯 Rust GPUI 原生应用）。
 #
-# 仅由 `git push --tags v*` 触发。在三个操作系统上并行构建原生安装包，
-# 上传产物到 workflow run，并（若 tag 形如发布版本）附加到 GitHub Release。
-#
-# 本地一次性构建不需要它 —— 请改用 `bash scripts/build.sh`。
-# 本 workflow 有意对分支推送保持禁用：日常工作不会触发它。
+# 仅由 `git push --tags v*` 触发，或从 Actions 页签手动 dispatch。
 
 name: release
 
@@ -12,29 +8,18 @@ on:
   push:
     tags:
       - 'v*'
-  workflow_dispatch:    # 从 Actions 页签手动触发
-    inputs:
-      visual_update:
-        description: '重生成视觉基线(runner 渲染),上传 visual-baselines artifact 供人工审查入库'
-        type: boolean
-        default: false
+  workflow_dispatch:
 
 permissions:
-  contents: write       # softprops/action-gh-release 上传资产所需
+  contents: write
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  # ─────────────────────────────────────────────────────────────────────
-  # 发布门禁:在**构建之前**把全部功能面审一遍。
-  #
-  # 三层(静态审查 / 前端行为 / 真后端能力覆盖)全绿才允许出包;出包之后
-  # 还有一层产物审查(见 build job 里的 "Audit release artifact")。
-  # 详见 tests/README.md 与 tests/COVERAGE.md。
-  # ─────────────────────────────────────────────────────────────────────
   gate:
     name: release gate (static + frontend + backend + e2e)
-    # 固定 24.04,不用 ubuntu-latest:后者 2026-10 起迁到 Ubuntu 26,
-    # `webkit2gtk-driver`(L5 真窗口冒烟的 WebKitWebDriver)在 26 里已无
-    # 安装候选,apt 步骤直接退出 100。发布门禁要的是可复现的已知环境。
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout (with submodules)
@@ -42,18 +27,17 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      # Node 24:与 ci.yml / package.json `engines.node` 对齐(jsdom 30 →
-      # undici 8 要求 Node ≥ 22.19)。
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - name: Setup Node (static parity scripts)
+        uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Pillow (enable real icon image self-tests)
+        run: python -m pip install --disable-pip-version-check pillow
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -65,72 +49,21 @@ jobs:
         with:
           workspaces: '. -> target'
 
-      # Linux:Tauri 编译期依赖(能力覆盖层要编译整个 src-tauri)。
-      - name: Install Linux system deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libssl-dev \
-            patchelf \
-            libpipewire-0.3-dev \
-            libasound2-dev \
-            libgbm-dev \
-            libdrm-dev \
-            libegl-dev \
-            libwayland-dev \
-            webkit2gtk-driver \
-            xvfb
+      - name: Setup Linux GPUI & Xvfb deps
+        uses: ./.github/actions/setup-linux-gpui
+        with:
+          xvfb: 'true'
 
-      - name: Install frontend deps
-        run: pnpm install --frozen-lockfile
-
-      # L5 视觉回归用 playwright-core(免浏览器 postinstall),浏览器二进制
-      # 要显式装;必须走仓库内 playwright-core —— 浏览器 revision 与驱动
-      # 版本绑定,`pnpm dlx playwright` 会装到不匹配的 revision。
-      # --with-deps:apt 补 chromium 运行库(nss 等)。
-      - name: Install Playwright chromium
-        run: pnpm exec playwright-core install --with-deps chromium
-
-      # GATE_STRICT 门禁把 Rust #[ignore] 测试计为跳过 → 判失败。上游
-      # browser_backend 的 chrome_streams_frames_after_navigation(真实
-      # Chrome 帧流审计)在无 Chrome 环境被 #[ignore] —— 把 playwright
-      # chromium 链入 PATH,让 discover_executable 命中并真实执行。
-      - name: Link Playwright chromium into PATH
-        run: |
-          chrome_bin="$(find ~/.cache/ms-playwright -type f -name chrome -path '*chrome-linux*' | head -1)"
-          test -n "$chrome_bin"
-          sudo ln -sf "$chrome_bin" /usr/local/bin/chromium
-          chromium --version
-
-      # L5 真窗口冒烟要 tauri-driver(Linux 直连 webkit2gtk)。
-      - name: Install tauri-driver
-        run: cargo install tauri-driver --locked
-
-      # 此阶段执行选定套件；产物层在各平台构建后另行强制执行。
-      # E2E_REQUIRED=1:L5 依赖已装齐,
-      # 视觉回归 + 真窗口冒烟必须真跑,缺失依赖判失败(不允许静默跳过)。
-      # VISUAL_UPDATE=1(经 workflow_dispatch 的 visual_update 输入)时
-      # 视觉层改为重生成全部基线 —— 基线由 runner 渲染产生,跨平台
-      # 像素对比才有意义(dev 机的字体栅化与 runner 不同)。
       - name: Run release gate
         env:
           E2E_REQUIRED: '1'
-          # GATE_STRICT:跳过 = 没真正审过。发布流水线依赖已装齐(上面两步
-          # install),任何整层/层内跳过都判失败 —— 不允许「没跑」静默放行。
           GATE_STRICT: '1'
-          VISUAL_UPDATE: ${{ inputs.visual_update && '1' || '0' }}
+          BACKEND_COVERAGE: '0'
         run: bash tests/run_all.sh static frontend backend e2e
 
-      # 发布审查报告:门禁**失败时最需要看它** —— 所以 always() 上传,
-      # 失败也能拿到逐用例明细。include-hidden-files 必须显式开:
-      # .test-results 是点开头的隐藏目录,upload-artifact v4.4 起默认
-      # 排除隐藏文件/目录(路径写全也没用),不开启则永远 warn + 空产物。
       - name: Upload release review report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-review
           path: |
@@ -141,74 +74,70 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      # visual_update dispatch:重生成后的基线上传为 artifact,由维护者
-      # 人工审查(像素级过一遍)后替换仓库内 tests/visual/__baselines__/。
-      # always():窗口冒烟失败不该吞掉已经重生成好的基线。
-      - name: Upload regenerated visual baselines
-        if: always() && inputs.visual_update
-        uses: actions/upload-artifact@v4
+  e2e-gateway:
+    name: release gate (headless e2e gateway)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v7
         with:
-          name: visual-baselines
-          path: tests/visual/__baselines__/
-          if-no-files-found: error
-          retention-days: 30
+          submodules: recursive
 
-  # ─────────────────────────────────────────────────────────────────────
-  # 覆盖三个操作系统的 matrix job。每个 entry 产出自己目标的原生安装包。
-  # macOS x86_64 在 arm64 runner 上交叉编译 —— macos-13 / macos-14 runner
-  # 均已被 GitHub 淘汰（macos-14 于 2026-11-02 完全退役），固定 macos-15
-  # 而不用 macos-latest:后者会漂到 macos-26,包内 SDK/工具链版本随之漂移。
-  # 对 Apple 平台 arm64→x86_64 是受支持的目标交叉(cc 无需外部工具链)。
-  # ─────────────────────────────────────────────────────────────────────
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+
+      - name: Setup Linux GPUI system deps
+        uses: ./.github/actions/setup-linux-gpui
+
+      - name: Run headless desktop e2e gateway suite
+        env:
+          GATE_STRICT: '1'
+        run: bash tests/run_all.sh e2e-gateway
+
   build:
     name: build (${{ matrix.os }} / ${{ matrix.bundles }})
-    needs: gate
-    if: ${{ !inputs.visual_update }}
+    needs: [gate, e2e-gateway]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-arm64
-            runner: macos-15
+            runner: macos-latest
             bundles: app,dmg
             target: ''
           - os: macos-x86_64
-            runner: macos-15
+            runner: macos-latest
             bundles: app,dmg
             target: x86_64-apple-darwin
           - os: linux
-            # 24.04 而非 22.04:xcap 0.9 在 Linux 硬依赖 pipewire 0.10,
-            # libspa 0.10 的绑定要 SPA 0.3.65+ 的 API(spa_meta_first /
-            # spa_meta_region_is_valid / spa_video_info_raw.flags)。
-            # 22.04 只有 pipewire 0.3.48,头文件编不过;24.04 是 1.0.5。
-            # glibc 2.39 也仍是当前主流桌面发行版基线。
             runner: ubuntu-24.04
             bundles: deb,appimage
             target: ''
           - os: windows
             runner: windows-latest
-            bundles: msi
+            bundles: exe,msi
             target: ''
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          # 必须递归拉 submodule —— 核心 crate(zhuye-protocol / zhuye-core
-          # 等)全在 zhuye-agent/ 里,缺了就编不过。
           submodules: recursive
 
-      - name: Install Node + pnpm
-        uses: pnpm/action-setup@v4
+      - name: Setup Python (gen-icons check)
+        uses: actions/setup-python@v7
         with:
-          version: 10
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
+          python-version: "3.12"
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -220,68 +149,26 @@ jobs:
         with:
           workspaces: '. -> target'
 
-      # Linux：Tauri 运行时依赖（webkit2gtk-4.1、appindicator、librsvg）+
-      # **链接期**开发库(pipewire/alsa/gbm/drm/egl/wayland —— xcap 截屏链经
-      # libspa-sys 要 pkg-config 找到 libpipewire-0.3,缺了 release 构建直接
-      # panic;与 ci.yml 的 clippy/test 同一批)。deb.depends 是运行时口径,
-      # 别拿它当构建期清单用。
-      - name: Install Linux system deps
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libssl-dev \
-            patchelf \
-            libpipewire-0.3-dev \
-            libasound2-dev \
-            libgbm-dev \
-            libdrm-dev \
-            libegl-dev \
-            libwayland-dev \
-            xvfb \
-            xauth
-
-      - name: Install frontend deps
-        run: pnpm install --frozen-lockfile
+      - name: Setup Linux GPUI, Xvfb & AppImage deps
+        uses: ./.github/actions/setup-linux-gpui
+        with:
+          xvfb: 'true'
+          appimage: 'true'
 
       - name: Build native bundles
-        # --no-frontend：pnpm tauri build 的 beforeBuildCommand 已运行
-        # `pnpm build`；在 CI runner 上跑两次是浪费。
-        # --target：macOS x86_64 在 arm64 runner 上交叉编译，其余为空（宿主目标）。
-        env:
-          # 应用自更新（OTA）：tauri-plugin-updater 需要 minisign 签名。私钥
-          # 生成见 scripts/gen-update-keys.sh；未配置 secret 时构建**硬失败**
-          #（不做静默降级 —— 发布出去的包必须带可校验的更新签名）。
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # 仅发布构建开启 updater 产物（本地构建不要求签名密钥）：
-          # macOS *.app.tar.gz / Windows *.msi.zip / Linux *.AppImage.tar.gz + .sig。
-          # 经 build.sh 的 TAURI_CLI_ARGS 透传；单引号在 build.sh 的 eval 中保护 JSON。
-          TAURI_CLI_ARGS: >-
-            --config '{"bundle":{"createUpdaterArtifacts":true}}'
+        shell: bash
         run: >-
-          bash scripts/build.sh --bundles=${{ matrix.bundles }} --no-frontend
+          bash scripts/build.sh --locked --bundles=${{ matrix.bundles }}
           ${{ matrix.target != '' && format('--target={0}', matrix.target) || '' }}
-        # Windows runner 在 GHA 中默认没有 bash，但 windows-latest
-        # 预装了 Git Bash，是带 `bash` 前缀的 `run:` 步骤的默认 shell。
 
-      # 产物审查:审**刚打出来的**这个包 —— .app 结构 / Info.plist 键与
-      # 版本 / 前端资源已嵌入 / 无开发残留 / 签名。审的是"真要发出去的
-      # 那个文件",不是源码。
       - name: Audit release artifact
         shell: bash
         env:
           ARTIFACT_REQUIRED: '1'
           ARTIFACT_EXPECTED: ${{ matrix.bundles }}
           GATE_STRICT: '1'
-          # --target 交叉编译时 Tauri 输出在 target/<triple>/release/bundle;
-          # tests/lib.sh 的 DIST_DIR 默认只认宿主路径 target/release/bundle,
-          # 不传的话 macos-x86_64 会以「发布产物存在 FAIL」误判。
-          # 审查脚本先 `cd "$ROOT"`,相对路径即可;宿主目标留空走默认值。
           DIST_DIR: ${{ matrix.target != '' && format('target/{0}/release/bundle', matrix.target) || '' }}
+          LIBGL_ALWAYS_SOFTWARE: '1'
         run: bash tests/run_all.sh artifact
 
       - name: Locate artifacts
@@ -295,43 +182,31 @@ jobs:
           bash tests/artifact/stage.sh "$BUNDLE_ROOT" "$BUNDLE_TYPES" artifacts
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: zhuye-desktop-${{ matrix.os }}
           path: artifacts/*
           if-no-files-found: error
           retention-days: 30
 
-  # ─────────────────────────────────────────────────────────────────────
-  # 发布上传：仅在所有 matrix job 成功后运行，且仅在
-  # 由 tag 推送触发时。手动 dispatch 只暂存产物。
-  # ─────────────────────────────────────────────────────────────────────
   release:
     name: attach to release
     needs: build
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     steps:
-      # gen-latest-json.sh 在仓库 scripts/ 下 —— 本 job 也要 checkout 才能
-      # 调到它(此前无 checkout,workspace 只有 artifacts,脚本报 127)。
-      # 不需要 submodules:脚本只依赖 jq(runner 自带)。
       - name: Checkout (scripts only)
         uses: actions/checkout@v7
 
-      # 只取**安装包** artifact(pattern 限定),不 dump 全部:不加 pattern
-      # 时 merge-multiple 会把 release-review(.test-results 下的审查日志)
-      # 一起拉进来,最终把 .log 当作发布附件挂到 Release 上。
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: zhuye-desktop-*
           path: release-assets
           merge-multiple: true
 
-      # 发布审查报告单独取(不混进安装包目录)—— 审查结论要跟二进制
-      # 一起挂在 Release 上,评审者一眼能看到「这批包审过没有、审了什么」。
       - name: Download release review report
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-review
           path: release-review
@@ -339,24 +214,22 @@ jobs:
       - name: List downloaded
         run: ls -la release-assets/ release-review/ 2>/dev/null || true
 
-      # 应用自更新（OTA）：汇总各平台 updater 产物生成 latest.json 更新清单，
-      # 与安装包同批挂到 Release（endpoint 指 releases/latest/download/latest.json）。
-      # 挂账(tauri v2.12 产物形态迁移):latest.json 生成器按 v1 updater
-      # 假设写(`*_v_<token>.tar.gz/.msi.zip` 四平台齐),而 v2.12 是主包
-      # 直签 —— linux 签 *.AppImage.sig / *.deb.sig(无 .tar.gz zip)、
-      # windows 签 *.msi.sig(无 .msi.zip)、两 mac 的 *.app.tar.gz 同名
-      # 互覆。缺任一平台即硬失败 → v0.0.7 起安装包永远发不出去。改为
-      # 宽松:生成失败不阻塞安装包发布(OTA 清单暂缺,known-issue);
-      # OTA 作者按 v2 形态重写 gen-latest-json.sh 与 stage 收集契约后,
-      # 移除 continue-on-error 恢复硬失败。
-      - name: Generate updater latest.json
-        continue-on-error: true
+      - name: Generate updater latest.json & SHA256SUMS
         env:
           UPDATE_VERSION: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          bash scripts/gen-latest-json.sh release-assets "${UPDATE_VERSION#v}" \
+          bash scripts/gen-latest-json.sh \
+            --require-formats=dmg,deb,appimage,exe,msi \
+            release-assets "${UPDATE_VERSION#v}" \
             "${{ github.repository }}" release-assets/latest.json
+          (
+            cd release-assets
+            rm -f SHA256SUMS.txt
+            LC_ALL=C sha256sum -- * > ../SHA256SUMS.txt
+            mv ../SHA256SUMS.txt SHA256SUMS.txt
+          )
+          cat release-assets/SHA256SUMS.txt
 
       - name: Attach to GitHub Release
         uses: softprops/action-gh-release@v2

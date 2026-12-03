@@ -4,7 +4,7 @@
   <a href="architecture.md">中文</a> · <b>English</b>
 </p>
 
-> **What this covers**: the system-level architecture of the desktop app — top-level layout, IPC contract, build pipeline, state flow, and submodule organization.
+> **What this covers**: the system-level architecture of the pure-Rust GPUI desktop app — top-level layout, host/UI contract, build pipeline, state flow, and submodule organization.
 > **Audience**: readers who need to understand the internals or do secondary development; for day-to-day "to change X, edit Y" see [codebase-map.md](codebase-map.md).
 > **Division of labor**: [README.md](../README.md) covers installation and usage; the root [AGENTS.md](../AGENTS.md) carries the development contracts and layered navigation; [protocol-bridge.md](protocol-bridge.md) is the authoritative wire-format spec.
 
@@ -12,109 +12,81 @@
 
 ```
 ZhuYe-Desktop/
-├── zhuye-agent/            # git submodule: ZhuYe agent engine (zhuye-* crates, read-only mirror; see SUBMODULE.md)
-├── app-core/               # UI-agnostic domain service layer (app-core/AGENTS.md)
-├── src/                    # React 19 + Vite frontend (src/AGENTS.md)
-│   ├── features/           # Feature slices: views + controllers/hooks + colocated tests (slice overview in src/features/AGENTS.md)
-│   ├── stores/             # Zustand state layer (src/stores/AGENTS.md)
-│   ├── utils/              # IPC wrappers (commands/, per domain), i18n runtime, bridge fallback (src/utils/AGENTS.md)
-│   ├── services/           # agentEventBus (the single zhuye_event subscription point) + agent.ts compat layer
-│   ├── types/              # Hand-written per-domain protocol types; dump-ts-types.sh output is not kept in the worktree
-│   ├── styles/             # tokens.css, the single source of truth for design tokens
-│   └── components/         # Cross-slice shared components
-├── src-tauri/              # Rust backend (Tauri 2; src-tauri/AGENTS.md)
-│   └── src/
-│       ├── main.rs         # Binary entry point
-│       ├── lib.rs          # Tauri builder + setup + invoke_handler! (command registry)
-│       ├── state.rs        # AgentThread host (MinimalAgent wrapper; state/ submodules in src-tauri/src/state/AGENTS.md)
-│       ├── events.rs       # Single event channel forwarder
-│       ├── commands/       # Domain command files + error.rs (src-tauri/src/commands/AGENTS.md)
-│       ├── tray.rs / menu.rs / shortcut.rs / dock.rs
-│       └── {hook_store,memory_store,shell_sessions,workspace_state}.rs   # Private state helper modules
-├── docs/                   # This directory: architecture / protocol / capability matrix / user guide / changelog / gui/ (archived design docs)
-├── tests/                  # Layered release gate + app-level suites (tests/AGENTS.md)
-├── scripts/                # Build / release / icon scripts (scripts/AGENTS.md)
-├── Cargo.toml              # Workspace root
-└── package.json            # Frontend manifest (vite + tauri)
+├── zhuye-agent/                  # git submodule: ZhuYe agent engine (zhuye-* crates, read-only mirror; see SUBMODULE.md)
+├── crates/
+│   ├── zhuye-desktop-host/       # Pure-Rust desktop host runtime, services/ and domain/ layer (MinimalAgent + examples/desktop_ipc_bridge)
+│   └── zhuye-gpui/               # Pure-Rust GPUI native frontend (gpui-kit + gpui-fast)
+│       └── src/
+│           ├── main.rs / app/    # Binary entry point, Tokio HostRuntime, GpuiPlatformSink
+│           ├── stores/           # AgentStore + 62-variant exhaustive reduce_event + background projections
+│           ├── theme/ / i18n/    # ZhuyeTheme warm-graphite system + embedded locales/strings.json
+│           ├── widgets/          # Markdown / VTE PTY / Browser / Code+Diff / emblem controls
+│           ├── os/               # Native menu, tray, hotkeys, Dock badge, file pickers, notifications
+│           └── ui/               # harness / conversation / input / workbench / knowledge / settings / orchestration / connect / telemetry
+├── assets/                       # App icons (icons/), macOS Entitlements.plist, Windows manifest
+├── archive/tauri/                # Archived pre-refactor Tauri 2 + React 19 source (read-only, excluded from the workspace)
+├── docs/                         # Architecture / protocol / capability matrix / user guide / changelog
+├── tests/                        # Layered release gate L1–L6 + headless e2e-gateway + unified runner (tests/AGENTS.md)
+├── scripts/                      # Native build / release / icon / install / target-governance scripts (scripts/AGENTS.md)
+├── Cargo.toml                    # Workspace root (crates/zhuye-desktop-host + crates/zhuye-gpui)
+└── Cargo.lock
 ```
 
-The full map of slices and files is deliberately not maintained here (hard-coding a mutable set guarantees drift): the feature-slice list lives in the `src/features/AGENTS.md` overview table, and the file-level path mapping lives in [codebase-map.md](codebase-map.md).
+The full map of views and files is deliberately not maintained here (hard-coding a mutable set guarantees drift): the module layout lives in the `crates/zhuye-gpui/AGENTS.md` overview, and the file-level path mapping lives in [codebase-map.md](codebase-map.md).
 
-## 2. IPC contract
+## 2. Host & protocol contract
 
-The wire format is exactly `zhuye-protocol::Event` / `Submission` (snake_case JSON), with no custom serializer. The envelope structure, the `Op` → Tauri command mapping, and the event tables live in [protocol-bridge.md](protocol-bridge.md).
+The wire format still follows `zhuye-protocol::Event` / `Submission` exactly (see [protocol-bridge.md](protocol-bridge.md)), sharing one protocol model with the headless CLI and `examples/desktop_ipc_bridge`:
 
-The command surface (`#[tauri::command]`) is registered in `src-tauri/src/lib.rs::invoke_handler` and defined per domain in `src-tauri/src/commands/<domain>.rs`; the thin barrel `commands/mod.rs` re-exports the domain modules plus the shared `error` types (`CommandError` / `CommandResult`). On the event side, the single push channel `zhuye_event` is emitted by `events::forward_agent_events`; terminal output goes through the separate channel `zhuye_terminal_output`.
-
-The concrete command list is not registered here: it is guarded by the four-way consistency gate — the backend registry ↔ the frontend `src/utils/commands/` wrappers ↔ `fakeBackend` implementations ↔ [protocol-bridge.md](protocol-bridge.md) coverage (the `tests/static/analyze.mjs` ratchet floor + the `src-tauri/tests/ipc_*.rs` real-backend contracts).
+- **UI → host**: `crates/zhuye-gpui` calls `zhuye_desktop_host::services::*` functions directly, or submits `zhuye_protocol::Submission { id, op }` to `MinimalAgent`, from `HostRuntime` on its own multi-threaded Tokio runtime (zero WebView JSON-IPC serialization cost).
+- **Host → UI**: `MinimalAgent` and the background-thread table push `zhuye_protocol::Event`, background session events, `HostEventGap`, terminal output chunks and browser CDP frames to the abstract trait `HostPlatformSink`; `GpuiPlatformSink` batches high-frequency output into an 8 ms (120 Hz) window for `AgentStore`, while control commands and interaction gates (approval / question / plan) pass through with 0 ms delay.
 
 ## 3. Build pipeline
 
 ```text
-                pnpm tauri dev/build
-                       │
-        ┌──────────────┴──────────────┐
-        ▼                              ▼
-   Frontend                        src-tauri/
-   (Vite + tsc)                   (Tauri 2 + cargo build)
-        │                              │
-        │  bundled into dist/          │  produces binary + .app/.msi/.deb
-        └──────────────┬───────────────┘
-                       ▼
-            target/release/...
-            ├── zhuye-desktop (Mach-O)
-            ├── bundle/macos/ZhuYe.app
-            └── bundle/{dmg,msi,deb,appimage}/...
+           bash scripts/build.sh
+                     │
+                     ▼
+   cargo build --release -p zhuye-gpui --bin zhuye-desktop
+                     │
+                     ▼
+        target/release/...
+        ├── zhuye-desktop
+        ├── bundle/macos/ZhuYe.app (+ Entitlements codesign)
+        └── bundle/{dmg,deb,exe}/...
 ```
 
-`scripts/install.sh` consumes the binary + installer packages. Core crates are referenced via the git submodule (`zhuye-agent/`) and upgraded with `git submodule update --remote` (full procedure in `SUBMODULE.md`). The two are independent of each other — no build-time dependency exists between them.
+`scripts/install.sh` consumes the `zhuye-desktop` binary and `ZhuYe.app`. Core crates are referenced via the git submodule (`zhuye-agent/`) and upgraded with `git submodule update --remote zhuye-agent` (full procedure in [../SUBMODULE.md](../SUBMODULE.md)).
 
 ## 4. State flow
 
 ```text
-┌───────────────── React 19（single Zustand store）─────────────────┐
-│ features/shell/AppShell（ActivityBar / Sidebar / Main / Inspector）│
-│   ↑                                                                   │
-│   │ shell/hooks/{useCommandPaletteShortcut, usePaletteActions,       │
-│   │   useThemeCycle}                                                  │
-│ features/messages/ChatView（MessageList + Composer re-export）        │
-│   ↑                                                                   │
-│ features/composer/{Composer, SlashPopup, useComposerInput,         │
-│   │   useComposerSubmission, useAttachments, usePromptHistory}       │
-│ features/memory/MemoryView ← useMemoryController                     │
-│ features/terminal/TerminalView ← useTerminalController               │
-│ features/modals/ModalStack（Approval/Question/AskUser/PlanReady）     │
-│   ↑                                                                   │
-│   │ useAgentStore（stores/agent/store.ts）— single source of truth    │
-│   │   dispatcher: stores/agent/reducer.ts                             │
-│   │ useAgent（services/agent.ts）— compat re-export                   │
-│   │ event fan-out: services/agentEventBus.ts (reference-counted)      │
-│   ▼                                                                   │
-│ onZhuyeEvent → agentEventBus → reducer（agent/reducer.ts）          │
-└─────────────────────────┬─────────────────────────────────────────┘
-                          │ Tauri 2 IPC（invoke / listen）
-┌─────────────────────────▼─────────────────────────────────────────┐
-│ src-tauri/                                                          │
-│   bridge: src/utils/bridge.ts（invoke/listen + fallback）             │
-│   command barrel: src-tauri/src/commands/mod.rs                      │
-│     └─ per-domain command bodies in src-tauri/src/commands/<domain>.rs│
-│   state::MinimalAgent                                                │
-│     ├─ mpsc Sender<Submission>                                       │
-│     ├─ broadcast Receiver<Event> fan-out                             │
-│     ├─ shell_sessions / hook_store / memory_store / workspace_state │
-│     └─ MinimalAgentInner                                            │
-│                                                                       │
-│      ↔ zhuye_core::AgentThread                                     │
-│     + upstream shared builtin tool table（Bash/Read/Write/Q&A/AST/...）│
-│     + ModelRegistry                                                  │
-│     + ConfigWatcher                                                  │
-│     + zhuye-rollout::JsonlRolloutWriter                            │
-└────────────────────────────────────────────────────────────────────┘
+┌─────────────────── Pure-Rust GPUI (crates/zhuye-gpui)──────────────────┐
+│ ui/harness/HarnessAppShell (TitleBar / ActivityBar / Sidebar / Main /  │
+│   BottomDock / Inspector / CommandPalette / SettingsView / StatusBar)  │
+│   ↑ cx.observe(&agent_store) / cx.notify()                              │
+│   │                                                                      │
+│ stores/agent.rs (AgentStore) — the single source of foreground truth     │
+│   ├─ reducer.rs (exhaustively matches all 62 EventMsg variants)         │
+│   ├─ background_sessions.rs / replay.rs / pending_gates.rs               │
+│   └─ receives the 8ms/120Hz batched delivery and 0ms passthrough signals │
+└─────────────────────────┬──────────────────────────▲─────────────────────┘
+                          │ Tokio spawn + Arc        │ GpuiPlatformSink
+                          ▼                          │
+┌─────────────────── Pure-Rust host (zhuye-desktop-host)────────────────┐
+│ services/* (28 domain modules) + state::MinimalAgent                     │
+│   ├─ mpsc Sender<Submission> + broadcast Receiver<Event> fan-out        │
+│   ├─ shell_sessions / hook_store / memory_store / workspace_state        │
+│   └─ browser_backend / lsp_runtime / mcp / remote / quota / sandbox      │
+│                                                                          │
+│     ↔ zhuye_core::AgentThread + BuiltinTools + ModelRegistry +           │
+│       ConfigWatcher + zhuye_rollout::JsonlRolloutWriter                  │
+└──────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## 5. Core submodule
 
-`zhuye-agent/` is a **read-only** git submodule mirror of the ZhuYe agent engine's zhuye-* crates (referenced on the desktop via the `zhuye-*` dependency aliases). The submodule model lets the GUI keep its own release cadence, independent of the engine repo's CI, while still receiving bug fixes from zhuye-protocol / zhuye-core and the rest.
+`zhuye-agent/` is a **read-only** git submodule mirror of the ZhuYe agent engine's `zhuye-*` crates (referenced on the desktop side via the `zhuye-*` dependency aliases). The submodule model lets the GUI keep its own release cadence, independent of the engine repo's CI, while still receiving bug fixes from zhuye-protocol / zhuye-core and the rest.
 
 Upgrading:
 
@@ -126,4 +98,48 @@ git add zhuye-agent
 git commit -m "chore: bump zhuye-agent submodule"
 ```
 
-The submodule intentionally excludes the parts the GUI does not depend on (such as the `zhuye` top-level binary and other TUI/CLI-only artifacts). The full crate set kept in sync is in the root `Cargo.toml`'s `[workspace.dependencies]` and in `SUBMODULE.md`.
+The submodule intentionally excludes the parts the GUI does not depend on (such as the `zhuye` top-level binary and other TUI/CLI-only artifacts). The full crate set kept in sync is in the root `Cargo.toml`'s `[workspace].dependencies]` and in `SUBMODULE.md`.
+
+## 6. Runtime & session invariants
+
+**Protocol invariants**:
+
+- `Event` / `Submission` protocol invariants are jointly locked by `zhuye-protocol` and `tests/contracts/{events,ops}.json`.
+- `crates/zhuye-gpui/src/stores/reducer.rs` forbids a `_ =>` wildcard swallowing unknown events; all 62 `EventMsg` variants are matched explicitly.
+- `Submission.id` ↔ `Event.id` pairing drives stream correlation; `EVENT_ID_NONE = ""` marks lifecycle events.
+
+**AgentThread host-state invariants**:
+
+- `MinimalAgent` is constructed in two stages: `new_empty()` is created synchronously early in app startup, and `install_agent_thread()` installs the `AgentThread` inside the async context of `HostRuntime::boot`.
+- When a slow subscriber hits `RecvError::Lagged(n)`, a `HostEventGap` is emitted to trigger incremental convergence via `replay_session`, while background tasks keep running.
+- On macOS the close button hides the window to the tray (close-to-tray) via `configure_main_window_lifecycle`; clicking the Dock icon brings the main window back via `install_reopen_handler`.
+
+**Session hierarchy invariants**:
+
+- `zhuye_desktop_host::services::sessions::list_sessions` and `replay_session_records` are the single source of truth for session indexing and full-tree JSONL replay.
+- **Switching away must degrade, switching back must restore**: when leaving a session that has in-flight turns or pending interaction gates, it is degraded and saved into `BackgroundSessions`, and merged back on return, so half-rendered stream text, run state and approval dialogs are never lost.
+
+## 7. Scenario commands (uncommon; the root AGENTS.md keeps only the daily four)
+
+```bash
+# Release build and install
+bash scripts/build.sh                  # Per-OS default native bundles (app,dmg / deb / exe)
+bash scripts/build.sh --bundles=app    # macOS .app only
+bash scripts/build.sh --sync-app       # Quickly swap the binary into a packaged ZhuYe.app and re-sign
+bash scripts/install.sh                # → /usr/local/bin/zhuye-desktop + ~/Applications/ZhuYe.app
+
+# Icon regeneration (source art lives read-only in the submodule; output lands in assets/icons/)
+bash scripts/gen-icons.sh
+bash scripts/gen-icons.sh --check      # Verify only: completeness / sizes / tray transparency / freshness
+
+# Submodule upgrade (details in SUBMODULE.md)
+git submodule update --remote zhuye-agent
+git diff --submodule zhuye-agent
+git add zhuye-agent && git commit -m "chore: bump zhuye-agent submodule"
+
+# Disk governance
+bash scripts/gc.sh                     # Clear target/**/incremental + llvm-cov-target + examples
+bash scripts/gc.sh gc-deep             # Also clear target/debug/deps
+```
+
+Icon / gc / version-sync contracts live in [scripts/AGENTS.md](../scripts/AGENTS.md).

@@ -1,0 +1,83 @@
+[package]
+name = "zhuye-desktop-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "烛夜桌面（ZhuYe Desktop）纯 Rust 宿主运行时与领域协调层（UI 与 Tauri 无关）"
+
+[lints]
+workspace = true
+
+[lib]
+name = "zhuye_desktop_host"
+path = "src/lib.rs"
+
+[dependencies]
+zhuye-protocol     = { workspace = true }
+zhuye-core         = { workspace = true }
+zhuye-telemetry    = { workspace = true }
+zhuye-config       = { workspace = true }
+zhuye-rollout      = { workspace = true }
+zhuye-skills       = { workspace = true }
+zhuye-notes        = { workspace = true }
+zhuye-sandbox      = { workspace = true }
+zhuye-prompt       = { workspace = true }
+zhuye-memory       = { workspace = true }
+zhuye-kms          = { workspace = true }
+zhuye-shell        = { workspace = true }
+zhuye-permissions  = { workspace = true }
+zhuye-tools        = { workspace = true }
+zhuye-ast          = { workspace = true }
+zhuye-llm          = { workspace = true }
+zhuye-hooks        = { workspace = true }
+zhuye-mcp          = { workspace = true }
+zhuye-lsp          = { workspace = true }
+url                = { workspace = true }
+lsp-types          = { workspace = true }
+zhuye              = { workspace = true }
+zhuye-task         = { workspace = true }
+zhuye-stream       = { workspace = true }
+zhuye-agent-def    = { workspace = true }
+zhuye-plugin       = { workspace = true }
+zhuye-model-routing = { workspace = true }
+zhuye-subagent     = { workspace = true }
+zhuye-browser      = { workspace = true }
+zhuye-integration  = { workspace = true }
+rmcp               = { workspace = true }
+zhuye-discussion   = { workspace = true }
+zhuye-pipeline     = { workspace = true }
+zhuye-goal         = { workspace = true }
+zhuye-sanitize     = { workspace = true }
+serde              = { workspace = true }
+serde_json         = { workspace = true }
+serde_yaml         = { workspace = true }
+reqwest            = { workspace = true }
+tokio              = { workspace = true }
+tokio-util         = { workspace = true }
+anyhow             = { workspace = true }
+async-trait        = { workspace = true }
+tracing            = { workspace = true }
+parking_lot        = { workspace = true }
+fs2                = { workspace = true }
+futures            = { workspace = true }
+futures-util       = { workspace = true }
+uuid               = { workspace = true }
+dirs               = { workspace = true }
+chrono             = { workspace = true }
+toml               = { workspace = true }
+tempfile           = { workspace = true }
+once_cell          = { workspace = true }
+image              = { workspace = true }
+xcap               = { workspace = true }
+enigo              = { workspace = true }
+portable-pty       = { workspace = true }
+tokio-tungstenite  = { workspace = true }
+
+[dev-dependencies]
+tokio-util         = { workspace = true }
+chrono             = { workspace = true }
+wiremock           = { workspace = true }
+proptest           = { workspace = true }
+tracing-subscriber = { workspace = true }

@@ -515,6 +515,15 @@
       "unknown_calls": 0,
       "estimate_overrun_tokens": 0,
       "dispatched_subagents": 1
+    },
+    "background_task_updated": {
+      "type": "background_task_updated",
+      "task_id": "bg-1",
+      "kind": "bash",
+      "command": "cargo build",
+      "status": "running",
+      "elapsed_ms": 120,
+      "auto_wake": true
     }
   }
 }

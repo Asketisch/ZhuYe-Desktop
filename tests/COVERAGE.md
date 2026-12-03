@@ -17,7 +17,8 @@
 | L3 | `tests/backend/` | **真后端**：`cargo fmt` / `clippy` / doc-test（`///` 示例绊网，`--all-targets` 不含 doctest）/ `cargo test --workspace --all-targets`（含能力覆盖层 `src-tauri/tests/ipc_*.rs`）/ llvm-cov 行覆盖报告（装了才跑，可通过 `BACKEND_COVERAGE=0` 关闭；报告型无门槛） | **真** | 0 = 通过 |
 | L4 | `tests/artifact/` | 发布产物：`.app` 结构 / Info.plist 键与版本 / 前端资源已嵌入 / 无开发残留 / **签名封印 + 授权已嵌入**（`codesign_entitlements_ok`，自测 `codesign-entitlements.test.sh` 同步编排）/ DMG 内封印 | 真产物 | 0 = 通过 |
 | L5 | `tests/e2e/` | 视觉回归（全路由 + 交互面(弹窗)× dark/light 截图产出，**像素判定当前关闭**，真实前端 + fakeBackend 浏览器态构建）+ 真窗口冒烟（Linux/Windows WebDriver；macOS 系统窗口与辅助功能）；`E2E_REQUIRED=1` 强制 | 模拟（视觉）/ 真（窗口） | 0 = 通过（skip 不算失败） |
-| L6 | `tests/live/` | **实模型演练**：`zhuye_submit` → AgentThread → 真 provider（免费模型池）→ 真 SSE → `zhuye_event` 通道的完整一轮；模型从清单**实时发现**（`model = "free"`）。默认跳过，`ZHUYE_LIVE=1` 开启。另有 CLI headless 链路（`zhuye serve`）的**场景套件**（31 个场景：plan / goal / compact / cache / interact / session / ext / guard，含压缩熔断、目标模式、审批、中断、续作回放、沙箱越界拦截等协议面）—— **在上游** `zhuye-agent/tests/live/cli_e2e.sh`（本地专用，不进 CI；配置模板 + gitignore 的本地 toml；直接对上游仓库运行，`ZHUYE_E2E_BIN` 可指桌面构建的二进制验 pin 态；`ZHUYE_E2E_MOCK=1` 为离线自检模式） | **真**（模型也是真的） | 0 = 通过（skip 不算失败） |
+| `e2e-gateway` | `tests/e2e_gateway/` | **无头全链路离线门禁**（显式子命令，不进默认 6 层）：`desktop_ipc_bridge`（生产唯一 `configure()`）+ 上游 `ScriptedGateway`（OpenAI / Anthropic / Google / Responses SSE），逐场景独立子进程跑完 12 组 36 场景（含桌面独有调度 / Autopilot / 后台并发会话 / Task·Team·Squad / MCP·LSP·WASM / SSH 远端 / 状态服务器），零 token、零 GUI 依赖 | **真**（网关假，HTTP/SSE 真） | 0 = 通过 |
+| L6 | `tests/live/` | **实模型演练**：`run.sh` 走免费模型池（`ipc_live_free_model.rs` / `ipc_live_capabilities.rs`）；`desktop_e2e.sh` 在 `ZHUYE_LIVE=1` 下复用同一批 36 场景驱动真模型（`desktop_e2e.toml` / `cli_e2e.toml`；真机窗口测试仍在 `tests/e2e/` 与 `window_e2e.sh`，不纳入本套件） | **真**（模型也是真的） | 0 = 通过（skip 不算失败） |
 
 **为什么 L2、L3 与 L6 都要有**：L2 验前端行为与线格式（后端是模拟的），
 L3 验真后端命令体的行为（但模型是假的）。模拟后端的 bug 会把真后端的 bug
@@ -105,7 +106,7 @@ L6 与 submodule 的 `zhuye-agent/tests/live/` 同口径：默认 SKIP（不进 
 | **实模型全链路** | 有**真模型**的完整一轮:`zhuye_submit` → AgentThread → 真 provider(免费模型池)→ 真 SSE → `zhuye_event` 通道。断言:model spec 解析成真实 id(非占位串)、turn 有终态、usage 字段齐全、工具调用成对。**不断言回答文本** | L6 `ipc_live_free_model.rs`(默认 SKIP,`ZHUYE_LIVE=1` 开启) | — |
 | **模型发现(清单实时拉取)** | `model = "free"` → 运行时查 provider 清单 → 按免费规则挑一个 → 写进运行时配置;失败**如实上报**(不回落占位串) | L6 `ipc_live_free_model.rs`(随实模型层跑) | — |
 | **实模型能力域矩阵** | 15 个场景覆盖**其余依赖模型的命令面**:工具调用(bubble 自动批准)/ 工具审批(prompt→批准→真跑)/ 中断 / 压缩 / 回退 / plan 模式(plan_request→plan_ready→plan_approved)/ goal 模式 / 会话标题生成 / 任务工具 / 子代理 / 追问 / 讨论(llmBacked=true)/ 流水线 / 团队流水线。**模型不配合判跳过**(非失败) | L6 `ipc_live_capabilities.rs`(默认 SKIP) | — |
-| **实模型全任务端到端(桌面)** | 上游 `cli_e2e.toml` 的 `[task]` 完整任务接进**桌面 IPC 链路**:plan 模式提交 → `plan_ready` → `zhuye_plan_approval(auto_mode)` → 开发回合(真工具调用 + 沙箱内 git init/add/commit)→ `continue_prompt` 收尾回合 → 验收 `expect_artifact` 存在 + `expect_commit_subject` 匹配;协议形状(plan 产出/工具成对/usage/模式切换留痕)逐项断言。配置查找:`ZHUYE_E2E_TOML` → 上游工作检出 → submodule 镜像,字段级 `ZHUYE_E2E_*` 覆盖(与上游 `cli_e2e_lib.load_config` 同口径);限流/地区门/配置缺失判 SKIP。**本地专用**(与上游 cli_e2e.sh 互补——那条走 headless serve 链路,这条覆盖桌面独有的 plan 审批真模型行为与沙箱 `.git` 归属快照回归) | L6 `ipc_live_cli_e2e.rs` + `live/desktop_e2e.sh`(默认 SKIP,`ZHUYE_LIVE=1 bash tests/live/desktop_e2e.sh`) | — |
+| **实模型与双轨无头全链路(桌面)** | **12 组 36 场景双轨套件**（`tests/live/desktop_e2e.sh` + `desktop_e2e_run.py` + `desktop_ipc_bridge`）：离线网关轨（`tests/e2e_gateway/run.sh` / `bash tests/run_all.sh e2e-gateway`）全绿覆盖 plan / 交互 / 后台多会话 / 压缩回退 / Goal / 工具与 Worktree / 子代理·侧通道·Task·Team·Squad·讨论流水线 / Cron·Autopilot / 热重载与容灾方言 / 沙箱权限·Hooks·脱敏 / Memory·Notes·KMS·Skills·WASM 插件·MCP·LSP / 可观测与 stub-ssh 远端；真模型轨（`ZHUYE_LIVE=1`）消费 `desktop_e2e.toml` 或 `cli_e2e.toml`；真机窗口交互仍属 `tests/e2e/` 与 `window_e2e.sh` | `tests/e2e_gateway/run.sh` + `live/desktop_e2e.sh`（网关轨确定全绿；真模型轨默认 SKIP） | — |
 
 | **事件面线格式契约(全变体)** | 协议 `EventMsg` **全部 50 个变体**的最小合法样本(`tests/contracts/events.json`):真协议 serde 反序列化 + wire roundtrip + 未知 type/缺必填字段探测器 | L2 `ipc.event-contract` + L3 `ipc_event_contract.rs` + L1 `event-parity`(Rust enum ↔ TS 联合 ↔ 样本表三方奇偶) | 同左(fakeBackend 侧) |
 | **协议回放与属性(前端 reducer 兼容哨兵)** | 核心仓 `events.json` **全部变体样本**逐一喂给 `reduceEvent` 不抛错;运行时未知变体返回空 patch 且不吞后续事件(Protocol v0 加变体承诺);fast-check 属性:流式等价(delta 分片 ≡ 整段 agent_message)+ 回放幂等(完整回合重放不重复) | `desktop.contract.replay`(`src/stores/agent/protocol-replay.test.ts`,PR/main 必跑) | `agentStore` reducer |
@@ -141,6 +142,8 @@ Linux 与 Windows 共用 WebDriver 场景；macOS 使用 Swift 辅助功能驱�
 | `switch-approval` | 切回后可操作待审批请求，批准后验证落盘 | 通过 | 定向运行通过，已核对文件内容 | 待验 |
 | `terminal` | 窗口执行命令，显示真实 stdout 与退出码 | 通过 | 调试中补发定向回车后观察到 stdout 与退出码 0；整合后的自动回车待验 | 待验 |
 | `file-edit` | 在编辑器修改工作区夹具，保存后读磁盘核对 | 通过 | 定向运行通过 | 待验 |
+| `shortcuts` | webview 快捷键链路：⌘K/Ctrl+K 命令面板、⌘I dock 双向开合（校验 `.no-inspector` 与真实可见性）、⌘\` 终端——按 → 断言 → 复原（保持默认布局） | 待验 | 待验 | 待验 |
+| `shortcuts-macos` | macOS AX 组合键注入：⌘I dock「关→开 / 开→关」（`.no-inspector` 同步 `visibility: hidden` + `aria-hidden` 收敛 AX 树）+ ⌘K 命令面板 + **⌘, 设置弹窗（原生菜单 accelerator → `menu-settings` 事件消费链，A1 修复后可断言）** + 复按可重复触发 + ⌘\` 终端面板；dock/终端开关状态持久化在 WebView localStorage（不随 `ZHUYE_HOME` 隔离），场景以 AXPress 按钮兜底恢复基态 | 待验 | **通过**（本机宿主，组合键注入 + 断言全链路；复原为尽力而为） | 待验 |
 
 macOS 的缺依赖自测已验证默认跳过、严格门禁拒绝跳过和强制依赖模式报错。超时后的真机清理，以及当前代码一次完整执行全部离线场景的结果，随整轮验收核对。Windows 已接入严格门禁，尚无本次原生窗口执行报告。
 
@@ -231,8 +234,7 @@ OS 集成**。CI 无网时它们**必须**返回结构化错误，不能 panic�
   「mock runtime 下静默 no-op」覆盖,快捷键由人工验收。
 - **启动冒烟默认关**:本机跑门禁会弹真窗口抢焦点;`CI=1` 或
   `ARTIFACT_LAUNCH_SMOKE=1` 时启用,Linux 需 xvfb-run。
-- **`kms_list_pages` 的 `Page.name` 实际带 `.md` 后缀**(与 app-core
-  结构体文档注释「不含 .md」相悖) —— 契约按**实际行为**对齐(fake 与
+- **`kms_list_pages` 的 `Page.name` 实际带 `.md` 后缀**(与上游/领域结构体文档注释「不含 .md」相悖) —— 契约按**实际行为**对齐(fake 与
   roundtrips 均为带后缀形态),上游文档注释待修正。
 - **空字符串工具结果在 OpenAI 兼容网关上有路线性雷**(L6 免费池实测):
   `zhuye-discussion` 的 `read_messages` 空邮箱返回 `text: ""` →
@@ -241,12 +243,9 @@ OS 集成**。CI 无网时它们**必须**返回结构化错误，不能 panic�
   wiremock(L3)与 Anthropic 直连不触发,只有部分 OpenAI 兼容路线判死。
   上游待修(工具层占位文本或序列化层归一化);修复前 L6 discussion 场景
   在该路线上稳定 FAIL,属**已定位的上游缺陷**,不是演练层的误判。
-- **`EventMsg::AskUserInput` 的 `discriminant()` 与 serde wire tag 不一致**(上游内部):
-  discriminant 返回 `"ask_user"`,serde `rename_all=snake_case` 的 wire tag 是
-  `ask_user_input`。事件面契约(L3 `ipc_event_contract.rs`)因此锚定
-  **wire type**(重序列化后的 `type` 字段)而非 discriminant —— wire 才是
-  `zhuye_event` 通道上消费者看到的形态。上游待统一(discriminant 跟随
-  serde tag),修复后桌面无感(前端走 wire)。
+- **`EventMsg::AskUserInput` 的 `discriminant()` 已与 serde wire tag 对齐**（上游 `752860d2` 修复）:
+  两者现均返回 `"ask_user_input"`。事件面契约（`event-parity.mjs`）统一锚定
+  **wire type**（重序列化后的 `type` 字段），保持三方奇偶一致。
 - **`ContextCompactedStrategy::LlMSummarize` 的 wire 值是 `ll_m_summarize`**
   (serde snake_case 对 `LlMSummarize` 的缩写分段),不是 `llm_summarize`。
   前端 `ContextCompactedPayload.strategy` 已按 wire 修正 —— 此前类型写的

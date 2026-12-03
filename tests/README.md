@@ -94,7 +94,13 @@ bash tests/guest/run-e2e-linux.sh
 # Windows ARM64 来宾(Git Bash)与 Tart macOS 来宾同理
 bash tests/guest/run-e2e-windows.sh
 bash tests/guest/run-e2e-macos.sh
+
+# 快捷键场景(默认布局无侵入:按 → 断言 → 复原)
+bash tests/guest/run-e2e-macos.sh shortcuts-macos
+bash tests/guest/run-e2e-linux.sh shortcuts
 ```
+
+来宾脚本默认 `E2E_PREBUILT=1`：被测二进制为 release 构建（前端资产内嵌），**跳过 Vite dev server**——来宾不必装 pnpm/Vite（仍需 node 跑 mock provider；macOS 需 Xcode CLT 编译 AX 驱动）。`E2E_APP_BIN` 缺省指向 `target/release/` 产物（macOS 为 .app 内的二进制）；显式传 Bash 绝对路径可覆盖。macOS 来宾需在「系统设置 → 隐私与安全性」给**发起测试的进程**（Terminal / sshd / 驱动固定路径二进制）授辅助功能与屏幕录制——一次性手动；快捷键场景对默认布局无残留（每步复原）。
 
 入口先运行视觉测试，再按 `e2e/scenario-names.txt` 逐项启动真实桌面应用。每项使用独立 HOME、工作区、应用数据和回环模型端点。首次构建和场景操作共用 `E2E_SCENARIO_TIMEOUT` 时限（秒，默认 900）。`E2E_KEEP=1` 保留 HOME 和工作区，路径写入场景日志。
 
@@ -106,7 +112,7 @@ bash tests/guest/run-e2e-macos.sh
 
 三平台均需前端环境。默认构建路径还需 Rust 工具链。安装前端依赖后运行 `pnpm exec playwright-core install chromium` 准备视觉层；WebDriver 场景使用本机 4444 端口，调试窗口从本机 5173 端口加载前端。视觉层使用 Playwright 和 `fakeBackend` 生成双主题截图，当前像素比对关闭。
 
-逐项结果写入 `.test-results/release-review.md`，场景目录 `.test-results/e2e-scenarios/<场景>/` 保存运行日志、驱动结果和可取得的窗口截图。macOS 同时保存辅助功能树。未选中、缺依赖和缺辅助功能权限的场景均有记录。具体断言与实机覆盖见 [覆盖矩阵](COVERAGE.md#桌面窗口场景矩阵)。
+逐项结果写入 `.test-results/release-review.md`，场景目录 `.test-results/e2e-scenarios/<场景>/` 保存运行日志、驱动结果和可取得的窗口截图。应用日志在 `e2e-*-window.log`（stdout+stderr），默认 `RUST_LOG=info,zhuye_desktop_lib=debug`（可在调用前显式覆盖）；引擎 traces（`$ZHUYE_HOME/traces/*.jsonl`，span / model-io）在隔离 HOME 内，需 `E2E_KEEP=1` 才随现场保留。macOS 同时保存辅助功能树。未选中、缺依赖和缺辅助功能权限的场景均有记录。具体断言与实机覆盖见 [覆盖矩阵](COVERAGE.md#桌面窗口场景矩阵)。
 
 #### 在 Linux Docker 后台运行
 
@@ -145,18 +151,19 @@ L6 由**两个**测试二进制组成：
 | `src-tauri/tests/ipc_live_free_model.rs` | **主回合**：真模型 → 正文 → token → 终态 |
 | `src-tauri/tests/ipc_live_capabilities.rs` | **能力域矩阵**（15 个场景）：工具调用 / 工具审批 / 中断 / 压缩 / 回退 / plan 模式 / goal 模式 / 会话标题 / 任务工具 / 子代理 / 追问 / 讨论 / 流水线 / 团队流水线 |
 
-另有**全任务端到端**（本地专用，不进 CI 门禁链）：
+另有**双轨无头全链路端到端**（不包含 GUI 窗口；真机窗口测试仍在 `tests/e2e/` 与 `window_e2e.sh`）：
 
 ```bash
+# 1) 离线网关轨（零 token / 零外网 / 12 组 36 场景；支持 GATE_STRICT=1）
+bash tests/e2e_gateway/run.sh
+# 或经门禁总入口显式触发：
+bash tests/run_all.sh e2e-gateway
+
+# 2) 真模型轨（需 desktop_e2e.toml 或回退 cli_e2e.toml；本地专用，不进 CI）
 ZHUYE_LIVE=1 bash tests/live/desktop_e2e.sh
 ```
 
-`ipc_live_cli_e2e.rs` 消费上游 `tests/live/cli_e2e.toml`（查找顺序：`ZHUYE_E2E_TOML`
-→ 上游工作检出 `../ZhuYe/tests/live/cli_e2e.toml` → submodule 镜像；字段级
-`ZHUYE_E2E_*` 环境变量覆盖，与上游 `cli_e2e_lib.load_config` 同口径），跑 `[task]`
-段的完整任务：plan 模式提交 → plan_ready → auto_mode 批准 → 开发回合（真工具 +
-沙箱内 git init/add/commit）→ continue_prompt 收尾 → 验收产物与提交主题。模型
-收尾不交计划时驱动器先催稿再强制 exit 兜底；限流/地区门/配置缺失判 SKIP。
+`desktop_e2e.sh` 逐场景启动独立 Python 驱动进程（`desktop_e2e_run.py`）连接无头 `desktop_ipc_bridge`（`MockRuntime` + 生产唯一 `configure()` 命令表，不启图形窗口），在 `e2e-gateway` 下对接 submodule 的 `ScriptedGateway`，在 `ZHUYE_LIVE=1` 下读取 `desktop_e2e.toml`（配置查找顺序：`ZHUYE_E2E_TOML` → `tests/live/desktop_e2e.toml` → `../ZhuYe/tests/live/cli_e2e.toml` → submodule 镜像）。原单场景 `ipc_live_cli_e2e.rs` 已由 `sc_plan.py::plan_dev_commit` 双轨接管并退役。
 
 能力域矩阵的纪律：**模型不配合 ≠ 产品缺陷** —— 模型没发起工具调用 /
 没提问 / 没进 plan，判**跳过**（附理由）而不是失败；这一层测的是

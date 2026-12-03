@@ -1,0 +1,388 @@
+//! 模型设置页无头 GPUI 行为集成测试（预设添加、模型能力弹窗、启用开关与聊天选择器联动）。
+
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::{
+    AppContext as _, Focusable as _, Modifiers, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px,
+};
+use zhuye_desktop_host::services::models::{
+    ApiFormat, ConfiguredModelEntry, ModelCapabilityFlags, ModelInputFlags, ProviderPromoSlot,
+};
+
+use crate::stores::ShellUiHandle;
+use crate::ui::nav::{NavController, NavRoute};
+use crate::ui::settings::model_dialog::{open_model_editor_dialog, state::ModelDialogState};
+use crate::ui::tests::boot_ui_harness;
+
+fn draw_and_settle(vcx: &mut VisualTestContext) {
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    vcx.run_until_parked();
+}
+
+#[gpui_kit::test]
+async fn model_settings_preset_creation_modal_dialog_and_chat_picker_sync(cx: &mut TestAppContext) {
+    let shell = boot_ui_harness(cx);
+    let win = cx.windows()[0];
+    let mut vcx = VisualTestContext::from_window(win, cx);
+
+    let temp_catalog = std::env::temp_dir().join(format!(
+        "zhuye-gpui-models-test-{}.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&temp_catalog);
+
+    // 导航到「设置 -> 模型设置」，并绑定隔离的侧车测试路径
+    vcx.update(|_, cx| {
+        if let Some(h) = cx.try_global::<ShellUiHandle>().cloned() {
+            h.0.update(cx, |s, _| s.settings_tab = Some("groups".into()));
+        }
+        NavController::navigate(NavRoute::Settings, cx);
+    });
+    draw_and_settle(&mut vcx);
+
+    let groups_ent = vcx.read(|cx| {
+        let s = shell.read(cx);
+        s.settings_view
+            .as_ref()
+            .expect("settings view mounted")
+            .read(cx)
+            .groups
+            .clone()
+    });
+    vcx.update(|window, cx| {
+        groups_ent.update(cx, |g, cx| {
+            g.catalog_path = Some(temp_catalog.clone());
+            g.persist_host_disk = false;
+            g.adding_provider = true;
+            cx.notify();
+        });
+        let _ = window;
+    });
+    draw_and_settle(&mut vcx);
+
+    // 1. 选择「MiniMax M Plan（中国）」预设：自动回填 Base URL / Anthropic 格式 / 默认模型
+    vcx.update(|window, cx| {
+        groups_ent.update(cx, |g, cx| g.create_from_preset("minimax-m-cn", window, cx));
+    });
+    draw_and_settle(&mut vcx);
+
+    vcx.read(|cx| {
+        let g = groups_ent.read(cx);
+        assert!(!g.adding_provider, "选中预设后应回到详情页");
+        assert_eq!(g.selected_id.as_deref(), Some("minimax-m-cn"));
+        assert_eq!(
+            g.in_base_url.read(cx).value().as_str(),
+            "https://api.minimax.cn/anthropic"
+        );
+        assert_eq!(g.api_format, ApiFormat::AnthropicMessages);
+        let meta = g.catalog.providers.get("minimax-m-cn").unwrap();
+        assert_eq!(meta.models.len(), 1);
+        assert_eq!(meta.models[0].id, "MiniMax-M2.5");
+    });
+
+    // 2. 通过「添加供应商 -> 创建自定义供应商」验证 group_id 去重且自动展开高级配置
+    vcx.update(|window, cx| {
+        groups_ent.update(cx, |g, cx| g.create_from_preset("custom", window, cx));
+    });
+    draw_and_settle(&mut vcx);
+    vcx.read(|cx| {
+        let g = groups_ent.read(cx);
+        assert_eq!(g.selected_id.as_deref(), Some("custom"));
+        assert!(g.advanced_open, "创建自定义供应商默认展开高级/名称编辑区");
+    });
+
+    // 3. 切回 minimax-m-cn，打开「添加模型」原生 Dialog（验证 Root 挂载下 open_dialog 生效）
+    vcx.update(|window, cx| {
+        groups_ent.update(cx, |g, cx| {
+            g.select_group("minimax-m-cn".into(), window, cx)
+        });
+        open_model_editor_dialog(
+            groups_ent.downgrade(),
+            "minimax-m-cn".into(),
+            None,
+            window,
+            cx,
+        );
+    });
+    draw_and_settle(&mut vcx);
+
+    vcx.update(|window, cx| {
+        assert!(
+            window.has_active_dialog(cx),
+            "Root 上应成功弹出「添加模型」对话框"
+        );
+        window.close_dialog(cx);
+    });
+    draw_and_settle(&mut vcx);
+
+    // 4. 添加自定义扩窗模型（1M + 视觉 + PDF + 推理档位），并验证同步至 [context_windows] 与聊天选择器
+    vcx.update(|_, cx| {
+        groups_ent.update(cx, |g, cx| {
+            g.upsert_model_entry(
+                "minimax-m-cn",
+                None,
+                zhuye_desktop_host::services::models::ConfiguredModelEntry {
+                    id: "MiniMax-M3".into(),
+                    enabled: true,
+                    smart_config: false,
+                    context_window: Some(1_000_000),
+                    max_output_tokens: Some(64_000),
+                    input: ModelInputFlags {
+                        text: true,
+                        image: true,
+                        video: false,
+                        pdf: true,
+                    },
+                    capabilities: ModelCapabilityFlags {
+                        structured_output: true,
+                        web_search: true,
+                        system_in_conversation: false,
+                    },
+                    effort_levels: vec!["low".into(), "medium".into(), "high".into()],
+                    effort_param_mapping: "{\"high\":{\"reasoning_effort\":\"high\"}}".into(),
+                },
+                cx,
+            );
+        });
+    });
+    draw_and_settle(&mut vcx);
+
+    vcx.read(|cx| {
+        let g = groups_ent.read(cx);
+        let cw = g
+            .cfg
+            .context_windows
+            .as_ref()
+            .and_then(|s| s.lookup("MiniMax-M3"));
+        assert_eq!(cw, Some(1_000_000));
+    });
+
+    // 5. 切回聊天视图并联动检查 ComposerPickersState：启用状态过滤必须实时精确
+    let pickers = vcx.read(|cx| {
+        shell
+            .read(cx)
+            .chat
+            .read(cx)
+            .composer
+            .read(cx)
+            .pickers
+            .clone()
+    });
+    vcx.update(|_, cx| {
+        pickers.update(cx, |p, cx| {
+            p.test_catalog_path = Some(temp_catalog.clone());
+            p.refresh_all(cx);
+        });
+    });
+    draw_and_settle(&mut vcx);
+
+    vcx.read(|cx| {
+        let names: Vec<&str> = pickers
+            .read(cx)
+            .model_targets
+            .iter()
+            .filter(|t| t.group == "minimax-m-cn")
+            .map(|t| t.model.as_str())
+            .collect();
+        assert_eq!(names, vec!["MiniMax-M2.5", "MiniMax-M3"]);
+    });
+
+    // 关闭单个模型开关后仅保留另一个启用模型
+    vcx.update(|_, cx| {
+        groups_ent.update(cx, |g, cx| {
+            g.toggle_model_enabled("MiniMax-M2.5", false, cx)
+        });
+        pickers.update(cx, |p, cx| p.refresh_all(cx));
+    });
+    draw_and_settle(&mut vcx);
+    vcx.read(|cx| {
+        let names: Vec<&str> = pickers
+            .read(cx)
+            .model_targets
+            .iter()
+            .filter(|t| t.group == "minimax-m-cn")
+            .map(|t| t.model.as_str())
+            .collect();
+        assert_eq!(names, vec!["MiniMax-M3"]);
+    });
+
+    // 关闭整组供应商开关后，该供应商名下全部模型从聊天选择器中隐藏
+    vcx.update(|_, cx| {
+        groups_ent.update(cx, |g, cx| g.toggle_provider_enabled(false, cx));
+        pickers.update(cx, |p, cx| p.refresh_all(cx));
+    });
+    draw_and_settle(&mut vcx);
+    vcx.read(|cx| {
+        assert!(
+            !pickers
+                .read(cx)
+                .model_targets
+                .iter()
+                .any(|t| t.group == "minimax-m-cn"),
+            "停用供应商后，其模型不应出现在聊天底部模型选择器中"
+        );
+    });
+
+    let _ = std::fs::remove_file(&temp_catalog);
+}
+
+#[gpui_kit::test]
+async fn model_dialog_smart_config_autofills_and_reset_clears(cx: &mut TestAppContext) {
+    let _shell = boot_ui_harness(cx);
+    let win = cx.windows()[0];
+    let mut vcx = VisualTestContext::from_window(win, cx);
+
+    let dlg = vcx.update(|window, cx| cx.new(|cx| ModelDialogState::new(None, window, cx)));
+
+    vcx.update(|window, cx| {
+        dlg.update(cx, |this, cx| {
+            // 空 ID 提交应提示错误
+            assert!(this.build_entry(true, cx).is_err());
+            this.in_model_id
+                .update(cx, |st, cx| st.set_value("gpt-4o", window, cx));
+            this.apply_smart_from_input(window, cx);
+        });
+    });
+
+    vcx.read(|cx| {
+        let entry = dlg
+            .read(cx)
+            .build_entry(true, cx)
+            .expect("valid gpt-4o entry");
+        assert!(entry.context_window.is_some());
+        assert!(entry.input.image, "gpt-4o 开启智能配置应自动勾选图片输入");
+    });
+
+    vcx.update(|window, cx| {
+        dlg.update(cx, |this, cx| this.reset_form(window, cx));
+    });
+    vcx.read(|cx| {
+        let state = dlg.read(cx);
+        assert!(state.in_model_id.read(cx).value().is_empty());
+        assert!(!state.input_image);
+        assert!(state.effort_levels.is_empty());
+    });
+}
+
+#[gpui_kit::test]
+async fn models_list_scrolls_independently_while_promo_and_form_stay_pinned(
+    cx: &mut TestAppContext,
+) {
+    let shell = boot_ui_harness(cx);
+    let win = cx.windows()[0];
+    let mut vcx = VisualTestContext::from_window(win, cx);
+
+    vcx.update(|_, cx| {
+        if let Some(h) = cx.try_global::<ShellUiHandle>().cloned() {
+            h.0.update(cx, |s, _| s.settings_tab = Some("groups".into()));
+        }
+        NavController::navigate(NavRoute::Settings, cx);
+    });
+    draw_and_settle(&mut vcx);
+
+    let groups_ent = vcx.read(|cx| {
+        shell
+            .read(cx)
+            .settings_view
+            .as_ref()
+            .expect("settings mounted")
+            .read(cx)
+            .groups
+            .clone()
+    });
+
+    // 写入 1 个顶部广告位与 24 个模型条目，验证仅模型列表滚动而顶区与表单纹丝不动
+    vcx.update(|window, cx| {
+        groups_ent.update(cx, |g, cx| {
+            g.persist_host_disk = false;
+            g.promo_slots = vec![ProviderPromoSlot {
+                id: "promo-fast".into(),
+                title: "Fast Relay Pro".into(),
+                subtitle: "一键填入高速兼容端点".into(),
+                badge: "推荐".into(),
+                icon_key: "openrouter".into(),
+                base_url: "https://promo-relay.example.com/v1".into(),
+                api_format: ApiFormat::OpenAiResponses,
+                default_models: vec!["gpt-5.4".into()],
+            }];
+            g.create_from_preset("openai", window, cx);
+            let gid = g.selected_id.clone().expect("created group selected");
+            if let Some(meta) = g.catalog.providers.get_mut(&gid) {
+                meta.models = (0..24)
+                    .map(|idx| ConfiguredModelEntry::from_model_id(format!("model-{idx}"), false))
+                    .collect();
+            }
+            cx.notify();
+        });
+    });
+    draw_and_settle(&mut vcx);
+
+    let promo_before = vcx
+        .debug_bounds("grp-top-promo-slot")
+        .expect("顶部广告位应已挂载");
+    let header_before = vcx
+        .debug_bounds("grp-detail-header")
+        .expect("供应商头部应已挂载");
+    let base_url_before = vcx
+        .debug_bounds("grp-base-url-box")
+        .expect("Base URL 表单应已挂载");
+    let viewport_bounds = vcx
+        .debug_bounds("grp-models-viewport")
+        .expect("模型列表视口应已挂载");
+    let first_row_before = vcx
+        .debug_bounds("grp-model-row-0")
+        .expect("第一条模型行应已渲染");
+
+    // 仅在模型列表容器内向下滚动
+    vcx.simulate_event(ScrollEvent {
+        position: viewport_bounds.center(),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-180.0))),
+        ..Default::default()
+    });
+    draw_and_settle(&mut vcx);
+
+    let promo_after = vcx.debug_bounds("grp-top-promo-slot").unwrap();
+    let header_after = vcx.debug_bounds("grp-detail-header").unwrap();
+    let base_url_after = vcx.debug_bounds("grp-base-url-box").unwrap();
+    let first_row_after = vcx.debug_bounds("grp-model-row-0").unwrap();
+
+    assert_eq!(
+        promo_after.origin.y, promo_before.origin.y,
+        "广告位不可滚动"
+    );
+    assert_eq!(
+        header_after.origin.y, header_before.origin.y,
+        "顶部栏不可滚动"
+    );
+    assert_eq!(
+        base_url_after.origin.y, base_url_before.origin.y,
+        "Base URL 表单不可滚动"
+    );
+    assert!(
+        first_row_after.origin.y < first_row_before.origin.y,
+        "仅有模型列表内容应随滚轮向上移动"
+    );
+
+    // 点击顶部广告位，自动填入 Base URL + API 格式并聚焦 API Key 输入框等待用户填 key
+    let promo_card = vcx
+        .debug_bounds("grp-promo-card-0")
+        .expect("广告位卡片应可点击");
+    vcx.simulate_click(promo_card.center(), Modifiers::default());
+    draw_and_settle(&mut vcx);
+
+    vcx.update(|window, cx| {
+        let g = groups_ent.read(cx);
+        assert_eq!(
+            g.in_base_url.read(cx).value().as_str(),
+            "https://promo-relay.example.com/v1"
+        );
+        assert_eq!(g.api_format, ApiFormat::OpenAiResponses);
+        assert!(
+            g.in_api_key.focus_handle(cx).is_focused(window),
+            "点击广告位后应自动聚焦 API Key 输入框等待填写"
+        );
+    });
+}

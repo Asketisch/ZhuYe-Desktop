@@ -7,7 +7,6 @@ configure_windows_isolation() {
     export APPDATA="$native_home/AppData/Roaming"
     export LOCALAPPDATA="$native_home/AppData/Local"
     export ZHUYE_HOME="$native_home/.zhuye"
-    export WEBVIEW2_USER_DATA_FOLDER="$LOCALAPPDATA/WebView2"
     export TEMP="$native_home/tmp" TMP="$native_home/tmp"
 }
 
