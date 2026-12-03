@@ -6,6 +6,7 @@ use gpui_kit::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_config::ZhuyeConfig;
+use zhuye_desktop_host::services::plugins::{bundled_plugin_default_on, bundled_plugin_enabled};
 
 use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};
 use crate::ui::primitives::{badge_pill, pill_btn, tr, tr_vars};
@@ -93,7 +94,8 @@ where
         cfg.clone(),
         cfg.clone(),
     );
-    let (cb1, cb2, cb3, cb4, cb5) = (
+    let (cb1, cb2, cb3, cb4, cb5, cb_rt) = (
+        on_update_cfg.clone(),
         on_update_cfg.clone(),
         on_update_cfg.clone(),
         on_update_cfg.clone(),
@@ -203,8 +205,114 @@ where
                     t,
                 )),
         )
+        .child(render_runtime_gates_card(cfg, t, cx, cb_rt))
         .child(div().h(px(360.0)).child(st.permissions.clone()))
         .into_any_element()
+}
+
+fn toggle_bundled_plugin(cfg: &mut ZhuyeConfig, name: &str, enable: bool) {
+    let matches_name = |v: &String| v.split('@').next() == Some(name);
+    if enable {
+        cfg.plugins.disabled_plugins.retain(|v| !matches_name(v));
+        if !bundled_plugin_default_on(name) && !cfg.plugins.enabled_plugins.iter().any(matches_name)
+        {
+            cfg.plugins.enabled_plugins.push(name.to_string());
+        }
+    } else {
+        cfg.plugins.enabled_plugins.retain(|v| !matches_name(v));
+        if !cfg.plugins.disabled_plugins.iter().any(matches_name) {
+            cfg.plugins.disabled_plugins.push(name.to_string());
+        }
+    }
+}
+
+fn render_runtime_gates_card<FToggleCfg>(
+    cfg: &ZhuyeConfig,
+    t: &ZhuyeTheme,
+    cx: &App,
+    on_update_cfg: FToggleCfg,
+) -> impl IntoElement
+where
+    FToggleCfg: Fn(ZhuyeConfig, &mut Window, &mut App) + Clone + 'static,
+{
+    let tool_defer = bundled_plugin_enabled(
+        "tool-defer",
+        &cfg.plugins.enabled_plugins,
+        &cfg.plugins.disabled_plugins,
+    );
+    let rbe = cfg
+        .hooks
+        .read_before_edit
+        .as_ref()
+        .and_then(|r| r.enabled)
+        .unwrap_or(true);
+    let cw = cfg
+        .cache_warming
+        .as_ref()
+        .and_then(|c| c.enabled)
+        .unwrap_or(false);
+    let tr_persist = cfg
+        .tool_results
+        .as_ref()
+        .and_then(|r| r.persist)
+        .unwrap_or(true);
+    let (d1, d2, d3, d4) = (cfg.clone(), cfg.clone(), cfg.clone(), cfg.clone());
+    let (cb1, cb2, cb3, cb4) = (
+        on_update_cfg.clone(),
+        on_update_cfg.clone(),
+        on_update_cfg.clone(),
+        on_update_cfg,
+    );
+    let on_off = |on: bool, cx: &App| {
+        if on {
+            tr("common.on", cx)
+        } else {
+            tr("common.off", cx)
+        }
+    };
+
+    settings_card(tr("settings.behavior.runtimeCard", cx), t)
+        .child(settings_row(
+            tr("settings.behavior.toolDefer", cx),
+            pill_btn("beh-defer", on_off(tool_defer, cx), tool_defer, t).on_click(
+                move |_, w, cx| {
+                    let mut n = d1.clone();
+                    toggle_bundled_plugin(&mut n, "tool-defer", !tool_defer);
+                    cb1(n, w, cx);
+                },
+            ),
+            t,
+        ))
+        .child(settings_row(
+            tr("settings.behavior.readBeforeEdit", cx),
+            pill_btn("beh-rbe", on_off(rbe, cx), rbe, t).on_click(move |_, w, cx| {
+                let mut n = d2.clone();
+                n.hooks
+                    .read_before_edit
+                    .get_or_insert_with(Default::default)
+                    .enabled = Some(!rbe);
+                cb2(n, w, cx);
+            }),
+            t,
+        ))
+        .child(settings_row(
+            tr("settings.behavior.cacheWarming", cx),
+            pill_btn("beh-cw", on_off(cw, cx), cw, t).on_click(move |_, w, cx| {
+                let mut n = d3.clone();
+                n.cache_warming.get_or_insert_with(Default::default).enabled = Some(!cw);
+                cb3(n, w, cx);
+            }),
+            t,
+        ))
+        .child(settings_row(
+            tr("settings.behavior.toolResultsPersist", cx),
+            pill_btn("beh-trp", on_off(tr_persist, cx), tr_persist, t).on_click(move |_, w, cx| {
+                let mut n = d4.clone();
+                n.tool_results.get_or_insert_with(Default::default).persist = Some(!tr_persist);
+                cb4(n, w, cx);
+            }),
+            t,
+        ))
 }
 
 /// 渲染高级分区（原始 `config.toml` 编辑器与凭据池健康诊断）。

@@ -9,6 +9,7 @@ use gpui_kit::{
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::effort::EffortCapability;
 use zhuye_desktop_host::services::git::{BranchInfo, GitStatus, WorktreeInfo};
+use zhuye_desktop_host::services::plugins::PluginCommandInfo;
 use zhuye_desktop_host::services::prompts::PromptCatalogSnapshot;
 use zhuye_desktop_host::services::workspaces::WorkspaceInfo;
 use zhuye_protocol::{ApprovalPolicy, PromptSelection};
@@ -55,6 +56,7 @@ pub struct ComposerPickersState {
     pub model_targets: Vec<ModelPickTarget>,
     pub current_model_spec: String,
     pub prompt_catalog: PromptCatalogSnapshot,
+    pub plugin_cmds: Vec<PluginCommandInfo>,
     pub auto_prompt_preview: Option<String>,
     pub expanded_prompt_groups: BTreeSet<String>,
     pub active_prompt_group: Option<String>,
@@ -76,6 +78,7 @@ impl ComposerPickersState {
             model_targets: Vec::new(),
             current_model_spec: String::new(),
             prompt_catalog: PromptCatalogSnapshot::default(),
+            plugin_cmds: Vec::new(),
             auto_prompt_preview: None,
             expanded_prompt_groups: BTreeSet::new(),
             active_prompt_group: None,
@@ -196,17 +199,18 @@ impl ComposerPickersState {
 
         let has_ws = host.agent.active_workspace().is_some();
         cx.spawn(async move |weak, cx| {
-            let (ws, st, br, wt) = host
+            let (ws, st, br, wt, cmds) = host
                 .tokio
                 .spawn(async move {
+                    let cmds = services::plugins::list_plugin_commands(&host.agent).await;
                     let ws = services::workspaces::list_workspaces().unwrap_or_default();
                     if !has_ws {
-                        return (ws, None, Vec::new(), Vec::new());
+                        return (ws, None, Vec::new(), Vec::new(), cmds);
                     }
                     let st = services::git::git_status().ok();
                     let br = services::git::git_branches().unwrap_or_default();
                     let wt = services::git::list_worktrees().unwrap_or_default();
-                    (ws, st, br, wt)
+                    (ws, st, br, wt, cmds)
                 })
                 .await
                 .unwrap_or_default();
@@ -215,7 +219,29 @@ impl ComposerPickersState {
                 this.git_status = st;
                 this.branches = br;
                 this.worktrees = wt;
+                this.plugin_cmds = cmds;
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 异步刷新当前挂载的插件与用户自定义斜杠命令清单。
+    pub fn refresh_plugin_commands(&mut self, cx: &mut Context<Self>) {
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        cx.spawn(async move |weak, cx| {
+            let cmds = host
+                .tokio
+                .spawn(async move { services::plugins::list_plugin_commands(&host.agent).await })
+                .await
+                .unwrap_or_default();
+            let _ = weak.update(cx, |this, cx| {
+                if this.plugin_cmds != cmds {
+                    this.plugin_cmds = cmds;
+                    cx.notify();
+                }
             });
         })
         .detach();

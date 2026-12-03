@@ -4,6 +4,11 @@
 
 ## 未发布
 
+- **submodule 前移 `d79b2d82` → `e8b04b37` —— Plugin v2 / `ModelRoutingPlugin` / `smart-switch` / `tool-defer` 全链路与原生 UI 接线**：
+  1. **构建与契约修复**：`Cargo.toml` 与 `zhuye-desktop-host` 引入上游 `zhuye-model-routing`；`list_hook_events` 与 `PluginHookForwarder::events` 补齐 `BeforeModelCall`、`OnModelPoolExhausted`、`AfterModelCall` 三类模型生命周期事件。
+  2. **宿主运行时接线**：`state/plugins/` 升级 `bootstrap_plugins_v2` / `reload_plugins_v2` 挂载 `ModelRoutingPlugin` 与用户命令目录；`apply_bundled_tool_gates` 与 `thread_factory` 补齐 `deferred_call` 与 `tool_defer_enabled`；`state/quota/smart_switch.rs` 启动 `SmartSwitchController` 后台配额轮询发射 `GroupDrained`；`thread_factory` / `reload` 补齐 `[cache_warming]`、`[tool_results]`、`build_read_before_edit` 与 `CrossSessionRecallHook`。
+  3. **桌面 UI 暴露**：`services::plugins::bundled` 与扩展中心「插件」页支持 8 个内置门控插件启停与 `[plugins.config]` / `user_config` 动态表单配置；模型设置左侧新增「智能路由」面板编辑 `TierRouter`、`[routing.main.complexity]`、`fallbacks` 与 `smart-switch`；行为设置页暴露 `tool-defer` / `read_before_edit` / `cache_warming` / `tool_results` 开关；Composer `/` 补全融合插件命令与用户自定义命令目录。
+
 - **纯 Rust GPUI 原生前端重构与遗留 Tauri / React 栈彻底退场**：
   ① **核心桌面栈架构升级**：用基于 `longbridge/gpui-kit`（`gpui-fast` 原生 Metal / Vulkan / DX12 后端）构建的纯 Rust 前端 `crates/zhuye-gpui` 替换原 React 19 + Vite + Tauri 2 WebView 外壳；抽离完全 UI 无关的纯 Rust 宿主层 `crates/zhuye-desktop-host`（承接 `MinimalAgent`、`HostPlatformSink`、28 域 `services/` 与无头全链路桥接器 `examples/desktop_ipc_bridge/`）。
   ② **原生控件、状态机与主题体系**：实现 `ZhuyeTheme` 暖石墨暗色/亮色与一键 Monochrome 覆盖、内嵌全量双语 `locales/strings.json`（49 命名空间、2,257 条文案）、62 变体详尽 `EventMsg` 归约器、8ms/120Hz 节流批交付与控制通道 0ms 直通；自研流式 Markdown / Mermaid / LaTeX、VTE+PTY GPU 栅格终端（CJK 宽字符与 SGR 鼠标）、单槽 CDP 浏览器视图、虚拟化 Code/Diff 编辑器与「焰羽生花」矢量/粒子徽章，全覆盖 6 路由工作台、`BottomDock`、`Inspector` 5 档、命令面板、`SettingsView`、`AutomationPage`、`Trace/Usage`、`Connect` 与原生菜单/托盘/热键/macOS Dock 角标。

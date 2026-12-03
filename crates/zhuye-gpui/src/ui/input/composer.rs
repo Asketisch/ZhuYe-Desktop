@@ -22,8 +22,8 @@ use crate::ui::input::pickers::{
 use crate::ui::input::plus_menu::{render_attachments_strip, render_plus_menu};
 use crate::ui::input::popovers::{
     BangRunEntry, render_bang_runs_panel, render_mention_popup, render_plan_approval_bar,
-    render_slash_popup,
 };
+use crate::ui::input::slash_popup::composer_slash_popup;
 use crate::ui::primitives::{badge_pill, icon_btn_tip, pill_btn, theme, tr};
 use gpui_kit::Focusable as _;
 
@@ -216,22 +216,7 @@ impl Render for ComposerView {
             }
         });
 
-        let slash_popup = if let Some(q) = &self.slash_query {
-            let weak = cx.entity().downgrade();
-            render_slash_popup(q, self.slash_idx, &t, cx, move |name, window, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    this.slash_query = None;
-                    let fill = format!("/{name} ");
-                    this.persist_draft(&fill, cx);
-                    this.textarea.update(cx, |st, cx| {
-                        set_textarea_value_at_end(st, fill, window, cx);
-                    });
-                    cx.notify();
-                });
-            })
-        } else {
-            div().into_any_element()
-        };
+        let slash_popup = composer_slash_popup(self, &t, cx);
 
         let mention_popup = if let Some(q) = &self.mention_query {
             let weak = cx.entity().downgrade();

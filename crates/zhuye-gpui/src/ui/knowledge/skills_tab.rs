@@ -7,13 +7,11 @@ use gpui_kit::{
     AnyElement, App, Entity, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
     Styled, Window, div, prelude::FluentBuilder as _, px,
 };
-use zhuye_desktop_host::services::plugins::{MarketplaceInfo, MarketplacePluginInfo, PluginInfo};
+use zhuye_desktop_host::services::plugins::{MarketplaceInfo, MarketplacePluginInfo};
 use zhuye_desktop_host::services::skills::{SkillInfo, SkillMarketEntryInfo};
 
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
-use crate::ui::primitives::{
-    TargetUiCallback, UnitUiCallback, badge_pill, danger_btn, pill_btn, tr,
-};
+use crate::ui::primitives::{TargetUiCallback, UnitUiCallback, badge_pill, pill_btn, tr};
 
 /// Skills 页动作闭包集合。
 pub(crate) struct SkillsTabHandlers {
@@ -290,97 +288,6 @@ where
                         t,
                     )
                     .on_click(move |_, w, cx| cb(mn.clone(), pn.clone(), w, cx)),
-                )
-        }))
-        .into_any_element()
-}
-
-/// 渲染已安装插件列表与启停/卸载/本地目录安装按钮。
-pub(crate) fn render_plugins_tab<FInst, FTog, FUninst>(
-    plugins: &[PluginInfo],
-    t: &ZhuyeTheme,
-    cx: &App,
-    on_install_local: FInst,
-    on_toggle: FTog,
-    on_uninstall: FUninst,
-) -> AnyElement
-where
-    FInst: Fn(&mut Window, &mut App) + 'static,
-    FTog: Fn(String, bool, &mut Window, &mut App) + Clone + 'static,
-    FUninst: Fn(String, String, &mut Window, &mut App) + Clone + 'static,
-{
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .child(
-            div().flex().justify_end().child(
-                pill_btn("pl-inst-local", tr("marketplace.installLocal", cx), true, t)
-                    .on_click(move |_, w, cx| on_install_local(w, cx)),
-            ),
-        )
-        .children(plugins.iter().enumerate().map(|(i, p)| {
-            let (id1, id2, sc, next_en) = (p.id.clone(), p.id.clone(), p.scope.clone(), !p.enabled);
-            let cb_tog = on_toggle.clone();
-            let cb_un = on_uninstall.clone();
-            div()
-                .p(px(12.0))
-                .rounded(px(RADIUS_MD))
-                .bg(t.surface)
-                .border_1()
-                .border_color(t.line)
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .child(
-                                    div()
-                                        .text_size(px(t.fs_sm))
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .text_color(t.fg)
-                                        .child(p.id.clone()),
-                                )
-                                .child(badge_pill(&p.version, t.surface_2, t.fg_2, t))
-                                .child(badge_pill(&p.scope, t.surface_2, t.fg_3, t)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(t.fs_xs))
-                                .text_color(t.fg_4)
-                                .child(p.install_path.clone()),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            pill_btn(
-                                format!("pl-tog-{i}"),
-                                if p.enabled {
-                                    tr("common.enabled", cx)
-                                } else {
-                                    tr("common.disabled", cx)
-                                },
-                                p.enabled,
-                                t,
-                            )
-                            .on_click(move |_, w, cx| cb_tog(id1.clone(), next_en, w, cx)),
-                        )
-                        .child(
-                            danger_btn(format!("pl-un-{i}"), tr("harness.market.uninstall", cx), t)
-                                .on_click(move |_, w, cx| cb_un(id2.clone(), sc.clone(), w, cx)),
-                        ),
                 )
         }))
         .into_any_element()

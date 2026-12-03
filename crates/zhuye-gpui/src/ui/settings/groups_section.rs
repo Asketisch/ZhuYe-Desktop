@@ -21,6 +21,7 @@ use crate::theme::tokens::RADIUS_LG;
 use crate::ui::primitives::{theme, tr};
 use crate::ui::settings::groups_detail::render_provider_detail;
 use crate::ui::settings::groups_presets::render_add_provider_presets;
+use crate::ui::settings::routing_panel::{RoutingPanelInputs, render_routing_panel};
 
 /// API 格式下拉项包装（实现 GPUI Kit `SelectItem` 协议）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,8 +56,10 @@ pub struct GroupsSectionView {
     pub promo_slots: Vec<ProviderPromoSlot>,
     pub pool_status: Vec<CredentialPoolStatus>,
     pub selected_id: Option<String>,
+    pub routing_selected: bool,
     pub adding_provider: bool,
     pub advanced_open: bool,
+    pub routing_inputs: RoutingPanelInputs,
     pub api_format: ApiFormat,
     pub format_select: Entity<SelectState<SearchableVec<ApiFormatOption>>>,
     pub in_id: Entity<InputState>,
@@ -131,14 +134,17 @@ impl GroupsSectionView {
         )
         .detach();
 
+        let routing_inputs = RoutingPanelInputs::new(window, cx);
         let mut view = Self {
             cfg: ZhuyeConfig::default(),
             catalog: ModelProvidersUiCatalog::default(),
             promo_slots: default_promo_slots(),
             pool_status: Vec::new(),
             selected_id: None,
+            routing_selected: false,
             adding_provider: false,
             advanced_open: false,
+            routing_inputs,
             api_format: ApiFormat::OpenAiChat,
             format_select,
             in_id,
@@ -248,6 +254,7 @@ impl GroupsSectionView {
                                     .label(tr("settings.models.addProvider", cx))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.adding_provider = true;
+                                        this.routing_selected = false;
                                         this.error = None;
                                         this.notice = None;
                                         cx.notify();
@@ -325,6 +332,8 @@ impl Render for GroupsSectionView {
                             .bg(t.bg_2)
                             .child(if self.adding_provider {
                                 render_add_provider_presets(&t, cx).into_any_element()
+                            } else if self.routing_selected {
+                                render_routing_panel(self, &t, cx).into_any_element()
                             } else {
                                 render_provider_detail(self, &t, cx).into_any_element()
                             }),

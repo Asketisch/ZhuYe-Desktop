@@ -66,6 +66,7 @@ impl GroupsSectionView {
             self.selected_id = None;
             self.clear_inputs(window, cx);
         }
+        self.sync_routing_inputs(window, cx);
         cx.notify();
     }
 
