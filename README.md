@@ -26,6 +26,13 @@
 
 ---
 
+## 家族项目
+
+| 项目 | 简述 | 开源地址 |
+|---|---|---|
+| ZhuYe | AI agent 运行时框架 | https://github.com/Asketisch/ZhuYe |
+| ZhuYe-CLI | 跑在终端内的ZhuYe Harness | https://github.com/Asketisch/ZhuYe-CLI |
+
 ## 功能特性
 
 ### 会话与工作区
@@ -64,7 +71,7 @@
 
 - **进程内**纯 Rust 宿主机 `crates/zhuye-desktop-host/`（无守护进程、零 JSON-IPC 序列损耗），与无头端共用同一 `zhuye_core::AgentThread` 与 `zhuye_protocol` 协议模型
 - UI 无关宿主服务拆分为 28 个领域模块（`crates/zhuye-desktop-host/src/services/`）
-- 基于 `ZhuyeTheme` 的暖石墨暗色 / 亮色 / 一键 Monochrome 模式及 49 命名空间、2,257 条内嵌双语 i18n 文案
+- 基于 `ZhuyeTheme` 的暖石墨暗色 / 亮色 / 一键 Monochrome 模式及 84 命名空间、2,927 条内嵌双语 i18n 文案
 - 模型组（唯一接入层：`[[model_group]]`，组内可挂多条凭据）与设置持久化表单
 
 ### 模型组与额度自动切换

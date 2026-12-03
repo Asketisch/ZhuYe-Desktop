@@ -9,98 +9,91 @@
 [![CI](https://github.com/Asketisch/ZhuYe-Desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/Asketisch/ZhuYe-Desktop/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Asketisch/ZhuYe-Desktop)](https://github.com/Asketisch/ZhuYe-Desktop/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Tauri 2](https://img.shields.io/badge/Tauri-2-orange)]()
-[![React 19](https://img.shields.io/badge/React-19-149eca)]()
+[![Pure Rust GPUI](https://img.shields.io/badge/GPUI-gpui--fast-orange)]()
+[![Rust](https://img.shields.io/badge/Rust-100%25-dea584)]()
 [![中文](https://img.shields.io/badge/README-中文-red.svg)](README.md)
 
-> A standalone desktop app for the ZhuYe agent: Tauri 2 + React 19, bridging the ZhuYe core through the `zhuye-protocol` envelope.
+> ZhuYe is a standalone desktop app for the ZhuYe agent: a **pure Rust + GPUI native UI** (`longbridge/gpui-kit` + `gpui-fast`) that talks to the ZhuYe agent core through a pure-Rust host (`zhuye-desktop-host`) — no WebView, no JS runtime overhead.
 
+---
 
 <p align="center"><img src="res/main.jpg" alt="烛夜官方 logo" width="1024"></p>
 
----
+## Overview
 
-## What is this?
-
-The headless mode (`zhuye exec "..."`) of ZhuYe and the SDKs share the same `zhuye_core::AgentThread`. The desktop GUI needs to run the same thread inside a Tauri window without coupling Tauri 2 build artifacts into the headless agent tool. ZhuYe desktop therefore keeps all GUI code in this repository and consumes the agent core solely through the `zhuye-agent/` git submodule.
+ZhuYe's headless mode (`zhuye exec "..."`) and the SDKs share the same `zhuye_core::AgentThread`. The desktop GUI drives that very thread inside a native window at a 120 Hz frame rate, connecting in-process through the pure-Rust host (`crates/zhuye-desktop-host/`) and the native interface (`crates/zhuye-gpui/`), and consumes the agent core solely through the `zhuye-agent/` git submodule.
 
 ---
+
+## Family Projects
+
+| Project | Description | Repository |
+|---|---|---|
+| ZhuYe | AI agent runtime framework | https://github.com/Asketisch/ZhuYe |
+| ZhuYe-CLI | The ZhuYe Harness that runs in your terminal | https://github.com/Asketisch/ZhuYe-CLI |
 
 ## Features
 
 ### Sessions & workspaces
 
-- Session sidebar with time grouping: **Now / Today / Yesterday / This week / Earlier** (`useSessions`)
-- Resume, replay (`zhuye_replay_session`), rename, archive, delete
+- Sidebar with pinning, archiving, workspace-collapsed groups and time-bucketed lists
+- Resume, full-tree JSONL replay (`services::sessions::replay_session_records`), rename, fork, archive, delete
 - Per-thread persisted editor drafts
 
 ### Editor & agent controls
 
-- Auto-growing textarea with IME-safe input
-- `/` slash-command palette driven by `src/features/composer/slashCommands.ts` (consistent with terminal slash commands)
-- `@` file references; drag-and-drop / paste images
-- Send: `Cmd+Enter` (macOS) / `Ctrl+Enter` (Linux/Windows)
-- Interrupt: `Cmd+.` / `Ctrl+.` → `zhuye_interrupt`
-- Model picker, effort level, permission mode, approval rules
-- The editor lives in `src/features/composer/`; `src/features/messages/Composer.tsx` is a thin re-export layer
+- Native GPUI multi-line input with full CJK IME support, plus inline and floating editing
+- `/` slash commands, `@` file references, `!` command palette, and drag-and-drop / pasted image attachments
+- Send: `Enter` · newline: `Shift+Enter`
+- Interrupt: `Esc` / interrupt button (raises `Op::Interrupt`)
+- Model-group picker, reasoning-effort switch, permission-mode switch and the rule allowlist
 
-### Chat rendering
+### Chat & workbench rendering
 
-- `react-markdown` + Shiki code-block highlighting
-- Streaming via `AgentMessageDelta` events (single `zhuye_event` channel)
-- Collapsed consecutive tool calls; `McpToolInvoked` adds a `(via <server>)` badge
-- Collapsible thinking blocks (`ThinkingDelta`)
+- In-house streaming chunked Markdown + Mermaid / LaTeX SVG rasterization + code highlighting + image lightbox
+- 120 Hz batched delivery via `GpuiPlatformSink`, with 0 ms passthrough for control-flow events
+- Native GPU-rasterized terminal (VTE + `portable-pty`, CJK wide chars and SGR mouse), single-slot CDP browser canvas, virtualized Unified/Split code-diff review, and grouped cards for consecutive tool calls
 
-### Approval & user-question modals
+### Approvals & user questions
 
-- **Approval modal**: tools / hooks / plans — allow once / always allow / deny
-- **Question modal**: multiple questions, multiple choice, "other" free text
-- **Ask-user modal**: free-text replies
-- **Plan-ready modal**: accept / submit changes, with plan Markdown review
+- **Approval dialog / inline bar**: tools / hooks / plans — allow once / always allow / deny
+- **Question panel**: multiple questions, multiple choice, free-text answers
+- **Plan review & execution**: expand the review, submit changes, switch the proposal
 
-### macOS native integration
+### Native OS integration
 
-- Overlay title bar (`macOSPrivateApi: true`, `titleBarStyle: "Overlay"`)
-- Dock badge (via `objc2`)
-- Close to system tray (hides instead of quitting)
-- Global shortcuts (`tauri-plugin-global-shortcut`)
+- Frameless / transparent merged title bar with macOS traffic-light avoidance
+- Dock badge (`NSDockTile`) and Reopen-to-restore of the main window
+- Close to system tray (colored badge) and global hotkeys
 
-### Backend integration
+### Host & configuration
 
-- **In-process** `Arc<AgentThread>` (no daemon), sharing the same protocol envelope as terminal mode
-- Tauri commands split by domain in `src-tauri/src/commands/<domain>.rs`, re-exported by `src-tauri/src/commands/mod.rs`
-- Command bodies wrap `zhuye_protocol::Op` covering diagnostics / config / tools / sessions / files / Git / Shell / allowlist / workspaces / skills / memory / hooks / search
-- Single push-event channel `zhuye_event` (payload = `zhuye_protocol::Event`)
-- `tokio::sync::broadcast` fan-out for multi-subscriber session events
+- **In-process** pure-Rust host `crates/zhuye-desktop-host/` (no daemon, zero JSON-IPC serialization cost), sharing the same `zhuye_core::AgentThread` and `zhuye_protocol` model as the headless side
+- UI-agnostic host services split into 28 domain modules (`crates/zhuye-desktop-host/src/services/`)
+- `ZhuyeTheme`-based warm-graphite dark / light themes with a one-click Monochrome mode, plus 84 namespaces and 2,927 embedded bilingual i18n strings
+- Model groups (the single access layer: `[[model_group]]`, each group able to hold multiple credentials) and persisted settings forms
 
-### Settings
+### Model groups & automatic quota failover
 
-- Display (light / dark / system-follow theme, opacity, wallpaper)
-- Editor (Vim mode / output style)
-- Providers (default provider + API key placeholder)
-- `ConfigForm` covers every section of `zhuye-agent/crates/resources/zhuye-config/src/schema/`; an advanced raw TOML editor remains as an escape hatch
-
-### Coding plans & quota failover
-
-- Multiple plans per provider via `[[<provider>.credentials]]` entries (label / api_key / base_url / model / quota window), managed in Settings → Coding Plans or the Models page
-- One-click default provider switch (`[active].provider`): saving hot-rebuilds the credential pool and force-rebinds the current session — no restart, context preserved
-- Within a provider pool, 401 / 429 / 5xx / network errors rotate credentials automatically; `routing` events surface each switch in the status bar
-- Cross-provider failover on quota exhaustion: `quota_exhausted` and exhaustion-shaped errors trigger an automatic switch to the next provider with an available plan, with a toast notification (toggleable in Settings, 60s debounce)
-- Quota checks via official usage APIs: zhipu / kimi / minimax / zenmux; other providers fall back to local token accounting
+- A model group is the only unit of access: each group can hold multiple `[[<group id>.credentials]]` entries (label / api_key / base_url / model / quota window declaration), managed in Settings → Model Groups or the Models page
+- One-click default group switch (`[active].group`): saving hot-rebuilds the credential pool and force-rebinds the current session — context preserved, no restart
+- Within a group pool, 401 / 429 / 5xx / network errors rotate credentials automatically; `routing` events surface each switch in the status bar
+- Cross-group failover on quota exhaustion: `quota_exhausted` and exhaustion-shaped errors trigger an automatic switch to the next group with an available credential, with a toast notification (toggleable in Settings, 60 s debounce)
+- Quota checks via official usage APIs: zhipu / kimi / minimax / zenmux; other endpoints fall back to local token accounting
 
 ---
 
 ## Requirements
 
-- Node.js ≥ 20 + pnpm
-- Rust toolchain (stable)
+- Rust toolchain (stable, see `rust-toolchain.toml`)
+- Python 3.10+ (runs the headless gateway and some release checks)
 - macOS: Xcode command-line tools
-- Linux: `webkit2gtk-4.1`, `libayatana-appindicator3-dev`, `librsvg2-dev`
-- Windows: WebView2 (bundled with Windows 10+), Microsoft C++ Build Tools
+- Linux: X11 / Wayland / Vulkan / EGL / xkbcommon / fontconfig / PipeWire / ALSA / OpenSSL development libraries
+- Windows: MSVC build tools (native DirectX support on Windows 10+)
 
 ---
 
-## Quick start
+## Quick Start
 
 ### Install a prebuilt build (macOS arm64)
 
@@ -111,12 +104,22 @@ bash scripts/install.sh
 #   ~/Applications/ZhuYe.app                 (launchable bundle)
 ```
 
+> **DMG reports "damaged" on open?** Release builds are ad-hoc signed (no Apple
+> developer certificate, no notarization). macOS quarantines every downloaded
+> app, and Gatekeeper reports "damaged, can't open" for any package with no
+> developer identity — that's system policy, not a broken package. Run:
+>
+> ```bash
+> xattr -cr /Applications/ZhuYe.app   # or your actual install path
+> ```
+>
+> It then opens normally. In-app features are unaffected.
+
 ### Build from source
 
 ```bash
 git clone --recursive https://github.com/Asketisch/ZhuYe-Desktop.git
 cd ZhuYe-Desktop
-pnpm install
 git submodule update --init --recursive
 bash scripts/build.sh        # Detects the OS and produces native bundles
 bash scripts/install.sh      # macOS: installs .app + binary
@@ -126,9 +129,11 @@ bash scripts/install.sh      # macOS: installs .app + binary
 
 | OS       | Default bundles | Output path                             |
 |----------|-----------------|-----------------------------------------|
-| macOS    | `app,dmg`       | `target/release/bundle/macos/`          |
-| Linux    | `deb,appimage`  | `target/release/bundle/{deb,appimage}/` |
-| Windows  | `msi`           | `target/release/bundle/msi/`            |
+| macOS    | `app,dmg`       | `target/release/bundle/{macos,dmg}/`     |
+| Linux    | `deb`           | `target/release/bundle/deb/`             |
+| Windows  | `exe`           | `target/release/bundle/exe/`             |
+
+Linux can additionally emit `appimage` (needs `appimagetool`), and Windows can emit `msi` (needs the WiX Toolset) — pass them via `--bundles`.
 
 Common flags:
 
@@ -140,63 +145,44 @@ bash scripts/build.sh --dry-run       # print commands without executing
 bash scripts/build.sh --help
 ```
 
-Equivalent npm scripts: `pnpm build:native`, `pnpm build:universal`, `pnpm build:fast`.
-
-### Development mode
+### Development mode & verification suite
 
 ```bash
-pnpm tauri dev
-# Frontend HMR on :5173, Tauri window opens
-```
-
-### Run the verification suite
-
-```bash
-pnpm typecheck
-pnpm test
-cd src-tauri && cargo check
+cargo run -p zhuye-gpui --bin zhuye-desktop            # Launch the pure-Rust GPUI desktop app
+cargo check --workspace --all-targets                   # Whole-workspace type and borrow checks
+cargo test -p zhuye-desktop-host                         # Domain layer + host tests
+cargo test -p zhuye-gpui --features test-support        # Headless GPUI frontend behaviour + frame-budget tests
+bash tests/run_all.sh static frontend backend           # Release gates (L1–L3)
+bash tests/e2e_gateway/run.sh                           # Headless 36-scenario offline end-to-end gate
 ```
 
 ---
 
-## Repository layout
+## Repository Layout
 
 ```
 ZhuYe-Desktop/
-├── zhuye-agent/   # git submodule of the ZhuYe repo (zhuye-* core crates)
-│                    # read-only mirror; upgrade via git submodule update --remote
-├── app-core/       # shared UI-agnostic reducer & state modules
-├── src/            # React 19 + Vite feature-sliced frontend
-│   ├── features/   # sliced directories (shell/messages/composer/...)
-│   ├── stores/     # agent state store (Zustand), split into agent/ submodules
-│   ├── services/   # agent hooks + event bus (compat + refcounted broadcast)
-│   ├── utils/      # bridge.ts (low-level invoke/listen) + commands/<domain>.ts
-│   │                # + tauri.ts / commands.ts compat barrels + i18n/<domain>/
-│   ├── styles/     # tokens.css + base.css + typography.module.css
-│   └── types/      # generated from the zhuye-protocol schemas
-├── src-tauri/      # Tauri 2 Rust backend (binary name: zhuye-desktop)
-│   └── src/
-│       ├── state.rs / events.rs / dock.rs / menu.rs / shortcut.rs
-│       │         / tray.rs / mcp.rs        # top-level integration modules
-│       ├── commands/mod.rs + commands/<domain>.rs + commands/error.rs
-│       └── hook_store.rs / memory_store.rs / shell_sessions.rs
-│                     / workspace_state.rs   # private state helpers
-├── Cargo.toml      # workspace root (app-core + src-tauri, path refs into the submodule)
-├── docs/           # changelog · protocol bridge · code map · architecture · user guide · runbooks
-└── scripts/        # install.sh · dump-ts-types.sh · build.sh
+├── zhuye-agent/              # git submodule of the ZhuYe repo (zhuye-* core crates, read-only mirror)
+├── crates/
+│   ├── zhuye-desktop-host/   # Pure-Rust desktop host & domain layer (MinimalAgent + domain/ + 28 domain services + examples/desktop_ipc_bridge)
+│   └── zhuye-gpui/           # Pure-Rust GPUI native frontend (theme / i18n / stores / widgets / ui / os)
+├── assets/                   # App icons, macOS Entitlements.plist and Windows manifests
+├── archive/tauri/            # Archived pre-refactor Tauri 2 + React 19 source (read-only)
+├── Cargo.toml                # Workspace root (zhuye-desktop-host + zhuye-gpui)
+├── docs/                     # Architecture · protocol bridge · codebase map · capability matrix · changelog
+└── scripts/                  # build.sh · install.sh · gen-icons.sh · gen-latest-json.sh · gen-update-keys.sh · create_tag.sh · gc.sh
 ```
 
 ---
 
-## Tauri IPC command surface
+## In-Process Host ↔ GPUI Architecture
 
-Commands are defined per domain in `src-tauri/src/commands/<domain>.rs`, re-exported via `src-tauri/src/commands/mod.rs`, and registered in `src-tauri/src/lib.rs` through `tauri::generate_handler!`. Commands cover the `zhuye_*` family: `Op` submissions, session I/O, config persistence, tool/skill/memory/hook listings, files + Git + Shell + workspaces + allowlist + search, plus `ping` and `zhuye_set_dock_badge`.
+The pure-Rust frontend `crates/zhuye-gpui` reaches `crates/zhuye-desktop-host/src/services/` (28 domain modules) and `MinimalAgent` directly from `HostRuntime` on its own Tokio runtime:
 
-Frontend wrappers live in `src/utils/commands/<domain>.ts` (canonical); `src/utils/tauri.ts` and `src/utils/commands.ts` remain compat barrels. The low-level `invoke` / `listen` primitives are in `src/utils/bridge.ts`.
+- Control and submission actions: strongly-typed async functions in `zhuye_desktop_host::services::*` plus `Op` passed straight to `AgentThread`.
+- Event fan-out: `HostPlatformSink` → `GpuiPlatformSink` (120 Hz batched delivery, 0 ms passthrough for control flow) → `AgentStore::ingest_foreground_batch` (exhaustively covering all 62 `EventMsg` variants).
 
-Push events: a single channel `zhuye_event` carrying `zhuye_protocol::Event` (snake_case JSON discriminators covering every `EventMsg` variant).
-
-Full specification: [`docs/protocol-bridge.md`](docs/protocol-bridge.md).
+Protocol envelope and headless channel spec: [`docs/protocol-bridge.en.md`](docs/protocol-bridge.en.md).
 
 ---
 
@@ -214,9 +200,9 @@ Full history: [`docs/changelog.md`](docs/changelog.md).
 
 ---
 
-## Upgrading the agent core (submodule)
+## Upgrading the Agent Core (submodule)
 
-When ZhuYe publishes a new version:
+When the upstream ZhuYe repository (submodule `zhuye-agent`, GitHub: Asketisch/ZhuYe) publishes a new version:
 
 ```bash
 git submodule update --remote zhuye-agent
@@ -224,19 +210,19 @@ git diff --submodule zhuye-agent
 git add zhuye-agent && git commit -m "chore: bump zhuye-agent submodule"
 ```
 
-`zhuye-agent/` is a read-only mirror — never edit it in place; submit changes to the ZhuYe repo and bump the submodule (full runbook in [`SUBMODULE.md`](SUBMODULE.md)).
+`zhuye-agent/` is a read-only mirror — never edit it in place; submit changes to the upstream ZhuYe repo first, then bump the submodule (full flow in [`SUBMODULE.md`](SUBMODULE.md)).
 
 Complete runbook: [`docs/multi-agent-sync-runbook.md`](docs/multi-agent-sync-runbook.md).
 
 ---
 
-## Documentation map
+## Documentation Map
 
 | Document | Purpose |
 |---|---|
 | [`docs/codebase-map.md`](docs/codebase-map.md) | Task-oriented "to change X, edit Y" map |
-| [`docs/protocol-bridge.md`](docs/protocol-bridge.md) | Tauri ↔ zhuye-protocol envelope spec |
-| [`docs/architecture.md`](docs/architecture.md) | Top-level layout + state flow |
+| [`docs/protocol-bridge.en.md`](docs/protocol-bridge.en.md) | Host ↔ zhuye-protocol envelope spec |
+| [`docs/architecture.en.md`](docs/architecture.en.md) | Top-level layout + state flow |
 | [`docs/user-guide.md`](docs/user-guide.md) | End-user manual |
 | [`docs/changelog.md`](docs/changelog.md) | Version changelog |
 | [`docs/gui/`](docs/gui/) | Historical design docs (M1 snapshot) |
