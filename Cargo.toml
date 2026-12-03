@@ -97,6 +97,7 @@ zhuye-mcp = { path = "zhuye-agent/crates/integrations/zhuye-mcp" }
 zhuye-lsp = { path = "zhuye-agent/crates/integrations/zhuye-lsp" }
 zhuye-integration = { path = "zhuye-agent/crates/integrations/zhuye-integration" }
 zhuye-stream = { path = "zhuye-agent/crates/integrations/zhuye-stream" }
+zhuye-model-routing = { path = "zhuye-agent/crates/integrations/zhuye-model-routing" }
 zhuye-computer-use = { path = "zhuye-agent/crates/integrations/zhuye-computer-use" }
 zhuye-shell = { path = "zhuye-agent/crates/integrations/zhuye-shell" }
 zhuye-git-tools = { path = "zhuye-agent/crates/integrations/zhuye-git-tools" }

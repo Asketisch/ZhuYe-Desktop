@@ -41,6 +41,7 @@ zhuye-task         = { workspace = true }
 zhuye-stream       = { workspace = true }
 zhuye-agent-def    = { workspace = true }
 zhuye-plugin       = { workspace = true }
+zhuye-model-routing = { workspace = true }
 zhuye-subagent     = { workspace = true }
 zhuye-browser      = { workspace = true }
 zhuye-integration  = { workspace = true }

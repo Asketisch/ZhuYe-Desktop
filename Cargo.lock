@@ -3234,7 +3234,7 @@ dependencies = [
  "smallvec",
  "smol",
  "tracing",
- "tree-sitter 0.26.13",
+ "tree-sitter",
  "tree-sitter-astro-next",
  "tree-sitter-bash 0.23.3",
  "tree-sitter-c",
@@ -9896,26 +9896,6 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter"
-version = "0.19.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad726ec26496bf4c083fff0f43d4eb3a2ad1bba305323af5ff91383c0b6ecac0"
-dependencies = [
- "cc",
- "regex",
-]
-
-[[package]]
-name = "tree-sitter"
-version = "0.20.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e747b1f9b7b931ed39a548c1fae149101497de3c1fc8d9e18c62c1a66c683d3d"
-dependencies = [
- "cc",
- "regex",
-]
-
-[[package]]
-name = "tree-sitter"
 version = "0.26.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "17ebdd3a5a7e28a1890b876fdbd0c3c0fe0a6336cffaa104f11b9f720c9daa29"
@@ -10149,16 +10129,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tree-sitter-kotlin"
-version = "0.3.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8df217a0e1fec649f3e13157de932439f3d37ea4e265038dd0873971ef56e726"
-dependencies = [
- "cc",
- "tree-sitter 0.20.10",
-]
-
-[[package]]
 name = "tree-sitter-kotlin-sg"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10192,16 +10162,6 @@ checksum = "c5998dc7cbcbdab19fae8aefef982bf2d6544513d8d2e69cc44aec4c63810104"
 dependencies = [
  "cc",
  "tree-sitter-language",
-]
-
-[[package]]
-name = "tree-sitter-markdown"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7c1cfe0396b0e500cc99067bcd2d48720eb08a077e2690194f0c3a3d105f9a0"
-dependencies = [
- "cc",
- "tree-sitter 0.19.5",
 ]
 
 [[package]]
@@ -10332,16 +10292,6 @@ checksum = "fe36052155b9dd69ca82b3b8f1b4ccfb2d867125ac1a4db1dd7331829242668c"
 dependencies = [
  "cc",
  "tree-sitter-language",
-]
-
-[[package]]
-name = "tree-sitter-toml"
-version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca517f578a98b23d20780247cc2688407fa81effad5b627a5a364ec3339b53e8"
-dependencies = [
- "cc",
- "tree-sitter 0.20.10",
 ]
 
 [[package]]
@@ -12703,6 +12653,7 @@ dependencies = [
  "zhuye-llm",
  "zhuye-mcp",
  "zhuye-memory",
+ "zhuye-model-routing",
  "zhuye-notes",
  "zhuye-plugin",
  "zhuye-prompt",
@@ -12748,7 +12699,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
- "tree-sitter 0.26.13",
+ "tree-sitter",
  "tree-sitter-bash 0.25.1",
  "tree-sitter-c",
  "tree-sitter-c-sharp",
@@ -12761,15 +12712,15 @@ dependencies = [
  "tree-sitter-java",
  "tree-sitter-javascript 0.25.0",
  "tree-sitter-json",
- "tree-sitter-kotlin",
- "tree-sitter-markdown",
+ "tree-sitter-kotlin-sg",
+ "tree-sitter-md",
  "tree-sitter-php 0.25.1",
  "tree-sitter-python 0.25.0",
  "tree-sitter-ruby",
  "tree-sitter-rust",
  "tree-sitter-scala 0.26.0",
  "tree-sitter-swift",
- "tree-sitter-toml",
+ "tree-sitter-toml-ng",
  "tree-sitter-typescript",
  "tree-sitter-yaml",
  "zhuye-protocol",
@@ -12872,6 +12823,7 @@ dependencies = [
  "zhuye-hooks",
  "zhuye-llm",
  "zhuye-memory",
+ "zhuye-model-routing",
  "zhuye-notes",
  "zhuye-permissions",
  "zhuye-prompt",
@@ -12934,6 +12886,7 @@ dependencies = [
  "zhuye-lsp",
  "zhuye-mcp",
  "zhuye-memory",
+ "zhuye-model-routing",
  "zhuye-notes",
  "zhuye-permissions",
  "zhuye-pipeline",
@@ -13190,6 +13143,7 @@ name = "zhuye-memory"
 version = "0.0.8"
 dependencies = [
  "chrono",
+ "fs2",
  "parking_lot",
  "rusqlite",
  "serde",
@@ -13203,6 +13157,29 @@ dependencies = [
  "zhuye-bm25",
  "zhuye-fs",
  "zhuye-protocol",
+]
+
+[[package]]
+name = "zhuye-model-routing"
+version = "0.0.8"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml 0.8.23",
+ "tracing",
+ "zhuye-config",
+ "zhuye-hooks",
+ "zhuye-llm",
+ "zhuye-mcp",
+ "zhuye-plugin",
+ "zhuye-protocol",
+ "zhuye-tools",
 ]
 
 [[package]]
@@ -13437,6 +13414,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "chrono",
+ "fs2",
  "parking_lot",
  "serde",
  "serde_json",
@@ -13531,6 +13509,7 @@ dependencies = [
  "chrono",
  "filetime",
  "futures",
+ "globset",
  "htmd",
  "ignore",
  "once_cell",

@@ -64,6 +64,9 @@ pub fn list_hook_events() -> Vec<HookEventInfo> {
     use zhuye_hooks::HookEventKind::*;
     const INTERCEPT: &[&str] = &["allow", "block", "inject_message"];
     const NOTIFY: &[&str] = &["allow"];
+    const MODEL_BEFORE: &[&str] = &["allow", "block", "inject_message", "switch_model"];
+    const MODEL_EXHAUSTED: &[&str] = &["allow", "switch_model"];
+    const MODEL_AFTER: &[&str] = &["allow", "cooldown_credential"];
     let table = [
         (
             PreToolUse,
@@ -81,6 +84,21 @@ pub fn list_hook_events() -> Vec<HookEventInfo> {
         (TaskCreated, "任务创建后触发（仅通知）", NOTIFY),
         (TaskCompleted, "任务标记完成后触发", NOTIFY),
         (TaskUpdated, "任务其他字段变更后触发", NOTIFY),
+        (
+            BeforeModelCall,
+            "模型调用发起前触发，可切换模型或 effort 路由、注入提示或拒绝",
+            MODEL_BEFORE,
+        ),
+        (
+            OnModelPoolExhausted,
+            "当前模型凭据池全部耗尽/冷却时触发，可返回跨模型降级切换",
+            MODEL_EXHAUSTED,
+        ),
+        (
+            AfterModelCall,
+            "模型单次流式调用成功后触发，用于配额记账或主动冷却凭据",
+            MODEL_AFTER,
+        ),
     ];
     table
         .into_iter()
@@ -98,6 +116,9 @@ pub fn list_hook_events() -> Vec<HookEventInfo> {
                 TaskCreated => "task_created",
                 TaskCompleted => "task_completed",
                 TaskUpdated => "task_updated",
+                BeforeModelCall => "before_model_call",
+                OnModelPoolExhausted => "on_model_pool_exhausted",
+                AfterModelCall => "after_model_call",
             };
             HookEventInfo {
                 kind: k.to_string(),

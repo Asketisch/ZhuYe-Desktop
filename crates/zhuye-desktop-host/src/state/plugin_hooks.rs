@@ -158,6 +158,9 @@ impl Hook for PluginHookForwarder {
             HookEventKind::TaskCreated,
             HookEventKind::TaskCompleted,
             HookEventKind::TaskUpdated,
+            HookEventKind::BeforeModelCall,
+            HookEventKind::OnModelPoolExhausted,
+            HookEventKind::AfterModelCall,
         ]
     }
 
