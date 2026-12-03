@@ -184,7 +184,7 @@ hkdf               = "0.12"
 wasmtime           = { version = "=36.0.22", default-features = false, features = [
     "async", "cranelift", "component-model", "runtime",
 ] }
-wasmtime-wasi      = { version = "=36.0.22", default-features = false }
+wasmtime-wasi      = { version = "=50.0.3", default-features = false }
 filetime           = "0.2"
 pollster           = "0.4"
 lsp-types          = { version = "=0.97", default-features = false }
