@@ -12,6 +12,9 @@ pub mod export;
 pub mod files;
 pub mod git;
 pub mod health;
+pub mod leaderboards;
+#[cfg(test)]
+mod leaderboards_tests;
 pub mod lsp;
 pub mod maintenance;
 pub mod mcp;
