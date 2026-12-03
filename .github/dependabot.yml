@@ -13,6 +13,12 @@ updates:
     # 自动 rebase Dependabot PR,减少维护负担
     rebase-strategy: "auto"
     open-pull-requests-limit: 5
+    # wasmtime 系列在根 Cargo.toml 按 =36.0.22 精确锁定(与 guest 侧
+    # wit-bindgen 0.40 同代,RUSTSEC 修复版),且消费方 zhuye-wasm 属引擎
+    # submodule(只读);单包 bump 必然造成双版本共存并破坏 submodule 编译,
+    # 升级只能随引擎 submodule 迁移,不收 dependabot PR。
+    ignore:
+      - dependency-name: "wasmtime*"
     labels:
       - "dependencies"
       - "cargo"
