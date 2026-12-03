@@ -43,4 +43,4 @@ jobs:
             exit 0
           fi
           echo "纯基础设施失败(runner 获取超时类),重试失败 job"
-          gh run rerun "${RUN_ID}" --failed
+          gh run rerun -R "${REPO}" "${RUN_ID}" --failed
