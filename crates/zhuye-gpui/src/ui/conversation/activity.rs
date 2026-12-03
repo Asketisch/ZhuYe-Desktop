@@ -2,6 +2,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use zhuye_protocol::{AskUserAnswer, Question};
+
+use crate::stores::aux_types::QuestionCardStatus;
 use crate::stores::types::{ToolCallStatus, Turn, TurnItem, UserAttachmentMeta};
 
 /// 一组配对后的工具调用 + 输出行。
@@ -78,6 +81,14 @@ pub enum GroupedTurnBlock {
     PlanDraft {
         draft_id: String,
         markdown: String,
+    },
+    QuestionCard {
+        call_id: String,
+        questions: Vec<Question>,
+        status: QuestionCardStatus,
+        answers: Option<AskUserAnswer>,
+        error_message: Option<String>,
+        elapsed_ms: Option<u64>,
     },
 }
 
@@ -257,6 +268,25 @@ pub fn group_turn_items(turn: &Turn) -> Vec<GroupedTurnBlock> {
                 out.push(GroupedTurnBlock::PlanDraft {
                     draft_id: draft_id.clone(),
                     markdown: markdown.clone(),
+                });
+            }
+            TurnItem::QuestionCard {
+                call_id,
+                questions,
+                status,
+                answers,
+                error_message,
+                elapsed_ms,
+                ..
+            } => {
+                flush_entries(&mut pending_entries, &mut out, &mut group_seq);
+                out.push(GroupedTurnBlock::QuestionCard {
+                    call_id: call_id.clone(),
+                    questions: questions.clone(),
+                    status: *status,
+                    answers: answers.clone(),
+                    error_message: error_message.clone(),
+                    elapsed_ms: *elapsed_ms,
                 });
             }
         }

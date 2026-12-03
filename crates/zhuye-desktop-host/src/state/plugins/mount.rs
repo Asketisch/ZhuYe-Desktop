@@ -138,7 +138,12 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
                 disabled_plugins: cfg.plugins.disabled_plugins.clone(),
                 plugin_configs: cfg.plugins.config.clone(),
                 event_tx: Some(event_tx),
-                runtime_plugins: build_runtime_plugins(&cfg, &model, quota_tracker),
+                runtime_plugins: build_runtime_plugins(
+                    &cfg,
+                    &model,
+                    quota_tracker,
+                    Some(thread.background_watch_policy()),
+                ),
             },
         )
         .await;

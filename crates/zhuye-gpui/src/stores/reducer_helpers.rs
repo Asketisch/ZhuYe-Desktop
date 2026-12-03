@@ -132,6 +132,16 @@ pub fn apply_interaction_resolved(state: &mut AgentState, ev: &InteractionResolv
     if state.pending_plan.as_ref().is_some_and(|p| &p.id == id) {
         state.pending_plan = None;
     }
+    if matches!(
+        ev.kind,
+        zhuye_protocol::event_msg::InteractionKind::Question
+    ) {
+        crate::stores::turns_question::resolve_question_by_outcome(
+            &mut state.turns,
+            id,
+            ev.outcome,
+        );
+    }
 }
 
 /// 处理子代理中间进度（同时更新侧栏 feed 与主对话时间线）。

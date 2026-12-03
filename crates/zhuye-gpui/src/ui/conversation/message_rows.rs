@@ -2,13 +2,13 @@
 
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _,
-    StatefulInteractiveElement as _, Styled, StyledImage as _, Window, div, img,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ClipboardItem, Entity, InteractiveElement as _, IntoElement, ObjectFit,
+    ParentElement as _, StatefulInteractiveElement as _, Styled, StyledImage as _, Window, div,
+    img, prelude::FluentBuilder as _, px,
 };
 
 use crate::stores::types::UserAttachmentMeta;
-use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
+use crate::theme::tokens::{RADIUS_LG, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::conversation::message_list::TurnActionHandlers;
 use crate::ui::primitives::{badge_pill, mini_action_chip, status_dot, tr};
 use crate::widgets::markdown::{ImageLightbox, LightboxImage};
@@ -20,6 +20,66 @@ pub(crate) use crate::ui::conversation::activity_rows::{
 pub(crate) use crate::ui::conversation::turn_changes::{
     TurnChangesCardCtx, render_turn_changes_card,
 };
+
+/// 渲染右对齐用户文本消息气泡与悬浮操作（复制/编辑回溯）。
+pub(crate) fn render_user_text_row(
+    turn_id: &str,
+    text: String,
+    read_only: bool,
+    handlers: &TurnActionHandlers,
+    t: &ZhuyeTheme,
+    cx: &App,
+) -> AnyElement {
+    let copy_txt = text.clone();
+    let edit_tid = turn_id.to_string();
+    let edit_cb = handlers.on_edit.clone();
+    div()
+        .w_full()
+        .flex()
+        .justify_end()
+        .child(
+            div()
+                .max_w(px(620.0))
+                .px(px(14.0))
+                .py(px(10.0))
+                .rounded(px(RADIUS_LG))
+                .bg(t.surface_2)
+                .border_1()
+                .border_color(t.line)
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(div().text_size(px(t.fs_base)).text_color(t.fg).child(text))
+                .when(!read_only, |el| {
+                    el.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(4.0))
+                            .child(mini_action_chip(
+                                format!("copy-u-{turn_id}"),
+                                tr("common.copy", cx),
+                                t,
+                                move |_, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        copy_txt.clone(),
+                                    ));
+                                },
+                            ))
+                            .when_some(edit_cb, |b, cb| {
+                                b.child(mini_action_chip(
+                                    format!("edit-u-{turn_id}"),
+                                    tr("common.edit", cx),
+                                    t,
+                                    move |w, cx| cb(edit_tid.clone(), w, cx),
+                                ))
+                            }),
+                    )
+                }),
+        )
+        .into_any_element()
+}
 
 /// 渲染用户消息附加的文件/技能/图片芯片与可点击放大图片缩略图。
 pub(crate) fn render_user_attachments(

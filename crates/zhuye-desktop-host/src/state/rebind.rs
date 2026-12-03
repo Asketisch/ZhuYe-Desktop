@@ -263,10 +263,19 @@ fn demote_background(agent: &MinimalAgent, sid: ThreadId, thread: Arc<zhuye_core
         bg.push((sid, thread));
         while bg.len() > super::agent::MAX_BACKGROUND_THREADS {
             let running = agent.inner.background_running.lock();
-            // 空闲线程优先驱逐;全在跑则驱逐最旧(表头,Vec 尾部为新入)。
+            // 空闲线程优先驱逐;全在跑（含活跃后台进程）则驱逐最旧(表头,Vec 尾部为新入)。
             let idx = bg
                 .iter()
-                .position(|(s, _)| !running.contains(s))
+                .position(|(s, t)| {
+                    !running.contains(s)
+                        && !t.background_tasks().snapshot().iter().any(|task| {
+                            matches!(
+                                task.status,
+                                zhuye_core::BackgroundTaskStatus::Pending
+                                    | zhuye_core::BackgroundTaskStatus::Running
+                            )
+                        })
+                })
                 .unwrap_or(0);
             drop(running);
             evicted.push(bg.remove(idx));

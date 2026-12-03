@@ -3,16 +3,21 @@
 use zhuye_protocol::event_msg::{
     ApprovalKind, ApprovalRequestEvent, AskUserInputEvent, AskUserQuestionEvent, ErrorEvent,
     McpElicitationEvent, PromptListEvent, PromptSwitchedEvent, RoutingEvent, RoutingEventKind,
-    StreamErrorEvent,
+    StreamErrorEvent, ToolCallBeginEvent, ToolCallEndEvent,
 };
 use zhuye_protocol::{ContentBlock, EVENT_ID_NONE, ToolOutput};
 
 use crate::stores::reducer::{PendingToast, ReduceEffects};
-use crate::stores::reducer_helpers::should_toast_prompt_switched;
-use crate::stores::turns::{append_item, summarize_args};
+use crate::stores::reducer_helpers::{
+    apply_todos_from_tool_begin, apply_todos_from_tool_end, should_toast_prompt_switched,
+};
+use crate::stores::turns::{append_item, complete_tool, summarize_args, summarize_tool_output};
+use crate::stores::turns_question::{
+    attach_question_request, begin_question_card, complete_question_card, is_ask_question_tool,
+};
 use crate::stores::types::{
     AgentState, PendingApproval, PendingApprovalKind, PendingAskUser, PendingElicitation,
-    PendingQuestion, PromptState, RoutingSnapshot, ToastKind, TurnItem, now_ms,
+    PendingQuestion, PromptState, RoutingSnapshot, ToastKind, ToolCallStatus, TurnItem, now_ms,
 };
 
 pub fn apply_approval_request(state: &mut AgentState, ev: &ApprovalRequestEvent) {
@@ -56,7 +61,7 @@ pub fn apply_approval_request(state: &mut AgentState, ev: &ApprovalRequestEvent)
     }
 }
 
-pub fn apply_ask_user_question(state: &mut AgentState, ev: &AskUserQuestionEvent) {
+pub fn apply_ask_user_question(state: &mut AgentState, turn_id: &str, ev: &AskUserQuestionEvent) {
     if !state
         .pending_questions
         .iter()
@@ -66,6 +71,74 @@ pub fn apply_ask_user_question(state: &mut AgentState, ev: &AskUserQuestionEvent
             id: ev.request_id.clone(),
             questions: ev.questions.clone(),
         });
+    }
+    attach_question_request(&mut state.turns, turn_id, &ev.request_id, &ev.questions);
+}
+
+/// 归约工具调用开始事件；`ask_user_question` 写入一级只读问题选项卡而非折叠工具条目。
+pub fn apply_tool_call_begin(state: &mut AgentState, turn_id: &str, ev: &ToolCallBeginEvent) {
+    if is_ask_question_tool(&ev.tool_name) {
+        begin_question_card(&mut state.turns, turn_id, &ev.call_id, &ev.args);
+        return;
+    }
+    let args_summary = summarize_args(&ev.args, Some(&ev.tool_name));
+    apply_todos_from_tool_begin(state, &ev.tool_name, &ev.args);
+    append_item(
+        &mut state.turns,
+        turn_id,
+        TurnItem::ToolCall {
+            tool_name: ev.tool_name.clone(),
+            args_summary,
+            call_id: ev.call_id.clone(),
+            status: ToolCallStatus::Running,
+            child_id: ev.child_id.clone(),
+            args_stream: None,
+            output_stream: None,
+        },
+    );
+}
+
+/// 归约工具调用完成事件；`ask_user_question` 直接定型问题选项卡并清理阻塞门。
+pub fn apply_tool_call_end(
+    state: &mut AgentState,
+    turn_id: &str,
+    ev: &ToolCallEndEvent,
+    effects: &mut ReduceEffects,
+) {
+    if complete_question_card(
+        &mut state.turns,
+        turn_id,
+        &ev.call_id,
+        ev.is_error,
+        &ev.output,
+        ev.args.as_ref(),
+    ) {
+        clear_finished_question_gate(state, Some("ask_user_question"), ev.is_error, &ev.output);
+        return;
+    }
+    let summary = summarize_tool_output(&ev.output);
+    if let (Some(path), Some(diff)) = (summary.path, summary.diff) {
+        effects.recorded_diff = Some((path, diff));
+    }
+    let matched_tool = complete_tool(
+        &mut state.turns,
+        turn_id,
+        &ev.call_id,
+        ev.is_error,
+        &ev.output,
+        ev.args.as_ref(),
+        ev.child_id.clone(),
+    );
+    apply_todos_from_tool_end(
+        state,
+        matched_tool.as_deref(),
+        ev.is_error,
+        &ev.output,
+        ev.args.as_ref(),
+    );
+    clear_finished_question_gate(state, matched_tool.as_deref(), ev.is_error, &ev.output);
+    if let Some(toast) = sandbox_network_block_toast(ev.is_error, &ev.output) {
+        effects.toasts.push(toast);
     }
 }
 

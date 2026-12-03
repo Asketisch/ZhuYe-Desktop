@@ -20,6 +20,8 @@ use crate::ui::primitives::{icon_btn_tip, named_debug_selector, theme, tr, with_
 
 /// 单个工作区与全量会话区默认最多直接展示的主会话条数（超出显示「显示更多」可展开）。
 pub const WS_SESSION_FOLD_LIMIT: usize = 5;
+/// 左侧栏「工作区」区块默认最多直接展示的工作区目录数（超出折叠为「显示更多」）。
+pub const WS_GROUP_FOLD_LIMIT: usize = 5;
 
 impl SidebarView {
     /// 渲染可折叠「工作区」大区块（头部折叠触发 + 一键展开/折叠 + `+` 添加工作区按钮 + 项目行）。
@@ -139,11 +141,18 @@ impl SidebarView {
                     ),
             );
 
+        let total_ws = groups.ws_groups.len();
+        let should_fold_ws =
+            query.is_empty() && !self.workspaces_expanded && total_ws > WS_GROUP_FOLD_LIMIT;
+        let visible_ws = if should_fold_ws {
+            &groups.ws_groups[..WS_GROUP_FOLD_LIMIT]
+        } else {
+            &groups.ws_groups[..]
+        };
         let ws_items = if sec_collapsed {
             Vec::new()
         } else {
-            groups
-                .ws_groups
+            visible_ws
                 .iter()
                 .map(|(ws_path, list)| {
                     self.render_workspace_group(
@@ -174,6 +183,13 @@ impl SidebarView {
                 },
             )
             .children(ws_items)
+            .when(
+                !sec_collapsed && query.is_empty() && total_ws > WS_GROUP_FOLD_LIMIT,
+                |el| {
+                    let hidden = total_ws.saturating_sub(WS_GROUP_FOLD_LIMIT);
+                    el.child(self.render_workspaces_show_more_row(hidden, t, cx))
+                },
+            )
     }
 
     /// 渲染单个工作区分组及其所属会话列表（默认紧凑单行，点击展开并支持超限「显示更多」折叠）。
@@ -417,43 +433,5 @@ impl SidebarView {
                 })),
             )
             .child(more_popover)
-    }
-
-    fn render_ws_show_more_row(
-        &self,
-        ws_path: &str,
-        expanded: bool,
-        t: &ZhuyeTheme,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::Div {
-        let hover = t.fill;
-        let ws_toggle = ws_path.to_string();
-        let row_id = ElementId::from(SharedString::from(format!("sb-ws-show-more-{ws_path}")));
-        div().child(named_debug_selector(
-            div()
-                .id(row_id.clone())
-                .px(px(14.0))
-                .py(px(4.0))
-                .rounded(px(RADIUS_XS))
-                .text_size(px(t.fs_xs))
-                .text_color(t.fg_4)
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover).text_color(t.fg_2))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.expanded_ws_sessions.remove(&ws_toggle) {
-                        this.expanded_ws_sessions.insert(ws_toggle.clone());
-                    }
-                    cx.notify();
-                }))
-                .child(tr(
-                    if expanded {
-                        "sidebar.group.showLess"
-                    } else {
-                        "sidebar.group.showMore"
-                    },
-                    cx,
-                )),
-            &row_id,
-        ))
     }
 }

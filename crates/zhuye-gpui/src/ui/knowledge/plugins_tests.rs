@@ -113,12 +113,22 @@ async fn marketplace_plugins_tab_renders_bundled_and_user_config_and_i18n(cx: &m
         let mr_fields = mkt_view.update(cx, |v, cx| {
             assert_eq!(
                 v.bundled_plugins.len(),
-                8,
-                "Plugins 页应加载全部 8 个内置门控插件，actual={:?}",
+                9,
+                "Plugins 页应加载全部 9 个内置门控插件，actual={:?}",
                 v.bundled_plugins
                     .iter()
                     .map(|b| b.name.as_str())
                     .collect::<Vec<_>>()
+            );
+            let bw = v
+                .bundled_plugins
+                .iter()
+                .find(|b| b.name == "background-watch")
+                .expect("background-watch bundled entry");
+            assert!(
+                bw.user_config
+                    .iter()
+                    .any(|f| f.key == "auto_wake_on_finish")
             );
             let mr = v
                 .bundled_plugins

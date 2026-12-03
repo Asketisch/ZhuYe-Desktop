@@ -207,3 +207,39 @@ pub struct PlanFailoverBanner {
     pub reason: String,
     pub at: u64,
 }
+
+/// 会话流内问题选项卡的生命周期状态（供实时渲染与历史重放共用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuestionCardStatus {
+    Pending,
+    Answered,
+    Skipped,
+    TimedOut,
+    Cancelled,
+}
+
+/// 后台命令/进程任务状态镜像（源自 `EventMsg::BackgroundTaskUpdated`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundTaskMirror {
+    pub task_id: String,
+    pub kind: String,
+    pub command: String,
+    pub status: zhuye_protocol::BackgroundTaskStatusMirror,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    pub elapsed_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_preview: Option<String>,
+    #[serde(default)]
+    pub auto_wake: bool,
+}
+
+/// 判断后台任务是否仍处于待启动或运行中的活跃状态。
+pub fn is_background_task_active(status: zhuye_protocol::BackgroundTaskStatusMirror) -> bool {
+    matches!(
+        status,
+        zhuye_protocol::BackgroundTaskStatusMirror::Pending
+            | zhuye_protocol::BackgroundTaskStatusMirror::Running
+    )
+}

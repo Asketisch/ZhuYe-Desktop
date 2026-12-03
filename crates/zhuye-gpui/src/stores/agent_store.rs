@@ -249,6 +249,7 @@ impl AgentStore {
             self.state.pending_plan = None;
             self.state.last_routing = None;
             self.state.worktree_intent = None;
+            self.state.background_tasks.clear();
         }
 
         if let Some(scratch) = scratch_opt {
@@ -257,6 +258,7 @@ impl AgentStore {
             self.state.pending_ask_user = scratch.pending_ask_user;
             self.state.pending_elicitations = scratch.pending_elicitations;
             self.state.pending_plan = scratch.pending_plan;
+            self.state.background_tasks = scratch.background_tasks;
             if !scratch.todos.is_empty() {
                 self.state.todos = scratch.todos;
             }
@@ -316,6 +318,7 @@ impl AgentStore {
         self.state.plan_steps.clear();
         self.state.todos.clear();
         self.state.goal_active = false;
+        self.state.background_tasks.clear();
         self.goal_snapshot = None;
         cx.notify();
     }
@@ -422,5 +425,33 @@ impl AgentStore {
         agent.clone().spawn_task(async move {
             let _ = services::agent::interrupt(&agent, child_id).await;
         });
+    }
+
+    /// 主动终止指定后台进程/命令任务。
+    pub fn kill_background_task(&mut self, task_id: String, agent: MinimalAgent) {
+        agent.clone().spawn_task(async move {
+            let _ = services::agent::kill_background_task(&agent, task_id).await;
+        });
+    }
+
+    /// 从当前状态中移除已结束的后台任务条（传入 `Some(id)` 删除单条，否则清空所有终态项）。
+    pub fn dismiss_finished_background_tasks(
+        &mut self,
+        task_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.state.background_tasks.len();
+        self.state.background_tasks.retain(|t| {
+            if crate::stores::aux_types::is_background_task_active(t.status) {
+                return true;
+            }
+            match task_id {
+                Some(id) => t.task_id != id,
+                None => false,
+            }
+        });
+        if self.state.background_tasks.len() != before {
+            cx.notify();
+        }
     }
 }

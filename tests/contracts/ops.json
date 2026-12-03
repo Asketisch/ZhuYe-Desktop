@@ -27,6 +27,7 @@
     "query_subagents": {"type":"query_subagents", "child_id":"child-1"},
     "start_side_channel": {"type":"start_side_channel", "agent":"helper", "prompt":"summarize"},
     "cancel_side_channel": {"type":"cancel_side_channel", "id":"channel-1"},
-    "query_side_channels": {"type":"query_side_channels", "id":"channel-1"}
+    "query_side_channels": {"type":"query_side_channels", "id":"channel-1"},
+    "kill_background_task": {"type":"kill_background_task", "task_id":"bg-1"}
   }
 }

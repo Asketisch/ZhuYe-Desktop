@@ -57,6 +57,11 @@ impl AgentStore {
         cx: &mut Context<Self>,
     ) {
         self.state.pending_questions.retain(|q| q.id != id);
+        crate::stores::turns_question::apply_optimistic_question_response(
+            &mut self.state.turns,
+            &id,
+            &answers,
+        );
         agent.clone().spawn_task(async move {
             let _ = services::agent::ask_user_question_response_typed(&agent, id, answers).await;
         });

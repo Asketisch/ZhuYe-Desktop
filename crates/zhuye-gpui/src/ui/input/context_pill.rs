@@ -2,15 +2,50 @@
 
 use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::{
-    AnyElement, App, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
-    Styled, div, px,
+    AnyElement, App, Hsla, InteractiveElement as _, ParentElement as _, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, div, px,
 };
 
 use crate::stores::policy::resolve_app_context_window;
 use crate::stores::{AgentState, DockTabKind, InspectorTab};
 use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};
 use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{format_compact_tokens, tr_vars, with_tooltip};
+use crate::ui::primitives::{format_compact_tokens, named_debug_selector, tr_vars, with_tooltip};
+
+/// 根据已用比例计算上下文进度环着色；未使用态（`used_pct <= 0.0`）使用中性空轨色 `t.fg_4`。
+pub(crate) fn context_ring_color(used_pct: f32, t: &ZhuyeTheme) -> Hsla {
+    if used_pct <= 0.0 {
+        t.fg_4
+    } else if used_pct >= 85.0 {
+        t.danger
+    } else if used_pct >= 70.0 {
+        t.warn
+    } else {
+        t.accent
+    }
+}
+
+/// 渲染共享上下文环形指示器（14x14，含空态/活跃态调试选择器与独立的 `ElementId`）。
+pub(crate) fn context_ring_circle(
+    ring_id: SharedString,
+    used_pct: f32,
+    dbg_id: &'static str,
+    t: &ZhuyeTheme,
+) -> Stateful<gpui_kit::Div> {
+    let clamped = used_pct.clamp(0.0, 100.0);
+    let color = context_ring_color(clamped, t);
+    let dbg = gpui_kit::ElementId::from(dbg_id);
+    named_debug_selector(
+        div().id(dbg.clone()).w(px(14.0)).h(px(14.0)).child(
+            ProgressCircle::new(ring_id)
+                .value(clamped)
+                .color(color)
+                .w(px(14.0))
+                .h(px(14.0)),
+        ),
+        &dbg,
+    )
+}
 
 /// 计算上下文微指示器的已用百分比（供环形进度弧使用）与剩余百分比（供悬浮提示使用）。
 pub(crate) fn context_ring_percentages(used: u32, window: u32) -> (f32, u32) {
@@ -48,13 +83,22 @@ pub(crate) fn render_context_remaining_pill(
         })
         .unwrap_or(0);
     let remaining = win.saturating_sub(used);
-    let (used_pct, rem_pct) = context_ring_percentages(used, win);
-    let color = if used_pct >= 85.0 {
-        t.danger
-    } else if used_pct >= 70.0 {
-        t.warn
+    let (raw_used_pct, rem_pct) = context_ring_percentages(used, win);
+    let is_unused = used == 0 || raw_used_pct <= 0.0;
+    let display_pct = if is_unused { 0.0 } else { raw_used_pct };
+    // 按空态与会话作用域隔离 ProgressCircle ElementId，防止从高占用会话
+    // 切换至新建/空会话时因 gpui_base::transition 沿用旧 ID 残留过渡弧度。
+    let (ring_id, dbg_id) = if is_unused {
+        (
+            SharedString::from("comp-ctx-ring-empty"),
+            "comp-ctx-ring-empty",
+        )
     } else {
-        t.accent
+        let scope = agent_state.loaded_session_id.as_deref().unwrap_or("draft");
+        (
+            SharedString::from(format!("comp-ctx-ring-{scope}")),
+            "comp-ctx-ring-active",
+        )
     };
     let rem_str = format_compact_tokens(u64::from(remaining));
     let tip = tr_vars(
@@ -84,14 +128,8 @@ pub(crate) fn render_context_remaining_pill(
             ShellActions::open_dock_tab(DockTabKind::Inspector, cx);
             ShellActions::set_inspector_tab(InspectorTab::Overview, cx);
         })
-        .child(
-            // 与检查器「已用上下文」环形图同向：按已用比例（used_pct）正向前进。
-            ProgressCircle::new("comp-ctx-ring")
-                .value(used_pct)
-                .color(color)
-                .w(px(14.0))
-                .h(px(14.0)),
-        );
+        // 与检查器「已用上下文」环形图同向：按已用比例（display_pct）正向前进；未使用态仅展示空轨。
+        .child(context_ring_circle(ring_id, display_pct, dbg_id, t));
     Some(gpui_kit::IntoElement::into_any_element(with_tooltip(
         pill, tip,
     )))

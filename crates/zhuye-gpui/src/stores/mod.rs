@@ -14,6 +14,7 @@ pub mod policy;
 pub mod preferences;
 pub mod queue;
 pub mod reducer;
+pub mod reducer_background;
 pub mod reducer_gates;
 pub mod reducer_helpers;
 pub mod reducer_todos;
@@ -22,6 +23,7 @@ pub mod replay;
 mod replay_tests;
 pub mod shell_ui;
 pub mod turns;
+pub mod turns_question;
 pub mod turns_summary;
 pub mod types;
 

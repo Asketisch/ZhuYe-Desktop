@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IconName, IconNamed};
 use gpui_kit::{
@@ -221,28 +220,29 @@ pub fn danger_btn(
         .child(label.into())
 }
 
-/// 对齐 `ContextGauge.tsx` 的环形上下文占用率仪表（支持 Normal/Warning/Critical 着色）。
+/// 对齐 `ContextGauge.tsx` 的环形上下文占用率仪表（支持 Empty/Normal/Warning/Critical 着色）。
 pub fn context_ring(id: &'static str, pct: f32, t: &ZhuyeTheme) -> AnyElement {
     let clamped = pct.clamp(0.0, 100.0);
-    let color = if clamped >= 85.0 {
-        t.danger
-    } else if clamped >= 70.0 {
-        t.warn
+    let is_unused = clamped <= 0.0;
+    let color = crate::ui::input::context_pill::context_ring_color(clamped, t);
+    let ring_id: SharedString = if is_unused {
+        format!("{id}-empty").into()
     } else {
-        t.accent
+        id.into()
+    };
+    let dbg_id: &'static str = if is_unused {
+        "inspector-ctx-ring-empty"
+    } else {
+        "inspector-ctx-ring-active"
     };
     div()
         .debug_selector(move || id.into())
         .flex()
         .items_center()
         .gap(px(5.0))
-        .child(
-            ProgressCircle::new(id)
-                .value(clamped)
-                .color(color)
-                .w(px(14.0))
-                .h(px(14.0)),
-        )
+        .child(crate::ui::input::context_pill::context_ring_circle(
+            ring_id, clamped, dbg_id, t,
+        ))
         .child(
             div()
                 .text_size(px(t.fs_xs))

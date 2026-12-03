@@ -88,15 +88,24 @@ where
     }
 }
 
-/// 构造当前配置与模型下的进程内 `RuntimePlugin` 列表（`ModelRoutingPlugin`）。
+/// 构造当前配置与模型下的进程内 `RuntimePlugin` 列表（`ModelRoutingPlugin` 与 `BackgroundWatchPlugin`）。
 pub fn build_runtime_plugins(
     cfg: &zhuye_config::ZhuyeConfig,
     model: &str,
     quota_tracker: Option<SharedQuotaTracker>,
+    background_watch_policy: Option<Arc<zhuye_tools::BackgroundWatchPolicy>>,
 ) -> Vec<Arc<dyn RuntimePlugin>> {
-    vec![Arc::new(
-        zhuye_model_routing::ModelRoutingPlugin::from_zhuye_config(cfg, Some(model), quota_tracker),
-    )]
+    vec![
+        Arc::new(zhuye_model_routing::ModelRoutingPlugin::from_zhuye_config(
+            cfg,
+            Some(model),
+            quota_tracker,
+        )),
+        Arc::new(zhuye_plugin::BackgroundWatchPlugin::new(
+            background_watch_policy,
+            zhuye_plugin::BackgroundWatchConfig::default(),
+        )),
+    ]
 }
 
 /// 收集用户级 slash 命令扫描目录（`<workspace>/.zhuye/commands` 与 `$ZHUYE_HOME/commands`）。
@@ -181,7 +190,13 @@ pub async fn reload_plugins_v2_for_config(
     }
     let model = agent.model_spec();
     let quota_tracker = agent.inner.quota_tracker.lock().clone();
-    let updated_runtime_plugins = build_runtime_plugins(cfg, &model, quota_tracker);
+    let bg_policy = agent
+        .inner
+        .thread
+        .lock()
+        .as_ref()
+        .map(|t| t.background_watch_policy());
+    let updated_runtime_plugins = build_runtime_plugins(cfg, &model, quota_tracker, bg_policy);
     reload_plugins_v2(
         &shared,
         PluginReloadOptions {
@@ -218,6 +233,12 @@ pub async fn refresh_installed_plugins(agent: &MinimalAgent) -> anyhow::Result<(
 
     let model = agent.model_spec();
     let quota_tracker = agent.inner.quota_tracker.lock().clone();
+    let bg_policy = agent
+        .inner
+        .thread
+        .lock()
+        .as_ref()
+        .map(|t| t.background_watch_policy());
     let runtime = bootstrap_plugins_v2(
         context.tools.clone(),
         context.hooks.clone(),
@@ -232,7 +253,7 @@ pub async fn refresh_installed_plugins(agent: &MinimalAgent) -> anyhow::Result<(
             disabled_plugins: cfg.plugins.disabled_plugins.clone(),
             plugin_configs: cfg.plugins.config.clone(),
             event_tx: Some(context.event_tx.clone()),
-            runtime_plugins: build_runtime_plugins(&cfg, &model, quota_tracker),
+            runtime_plugins: build_runtime_plugins(&cfg, &model, quota_tracker, bg_policy),
         },
     )
     .await;
