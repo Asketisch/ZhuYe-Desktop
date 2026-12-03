@@ -5,7 +5,7 @@
 #   - rust-linux：L2（frontend）+ L3（backend，含 cargo metadata、doctest、全量测试、ignored.awk、集成目标完整性）+ --locked 校验
 #   - rust-cross-os：macOS / Windows 双平台 clippy --locked、doctest 与全目标测试
 #   - e2e-gateway：无头 desktop_ipc_bridge + ScriptedGateway 离线全链路（12 组 36 场景）
-#   - e2e-native：三平台 L5 原生 GPUI 窗口冒烟 + 跨平台 harness 自测
+#   - e2e-native / e2e-native-macos：三平台 L5 原生 GPUI 窗口冒烟 + 跨平台 harness 自测（macOS 与 rust-cross-os / package-and-perf 串行错峰，规避托管 macOS arm64 并发排队超时）
 #   - package-and-perf（main/develop push & 手动触发）：scripts/build.sh --fast + L4 发布产物审计 + tests/performance.py 性能门禁
 # 注意：本仓库通过 `zhuye-agent/` submodule 引用核心 crate，Rust 相关 job 必须递归 checkout submodule。
 
@@ -233,8 +233,6 @@ jobs:
         include:
           - os: ubuntu
             runner: ubuntu-24.04
-          - os: macos
-            runner: macos-latest
           - os: windows
             runner: windows-latest
     steps:
@@ -288,9 +286,61 @@ jobs:
             .test-results/e2e-*.log
             .test-results/e2e-scenarios/
 
+  # 单独串行于 rust-cross-os 之后，确保单次 CI 任意时刻最多占用 1 台托管 macOS arm64 Runner，
+  # 避免并行抢占触发 "not acquired by Runner of type hosted" 超时，并复用前序 cargo target 缓存。
+  e2e-native-macos:
+    name: native gpui e2e (macos)
+    needs: [fmt, rust-cross-os]
+    runs-on: macos-latest
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+
+      - name: Test native e2e harness
+        shell: bash
+        run: |
+          bash tests/static/lib.test.sh
+          bash tests/static/e2e-deps.test.sh
+          bash tests/static/e2e-scenarios.test.sh
+          bash tests/static/e2e-window-env.test.sh
+          bash tests/static/e2e-windows-env.test.sh
+
+      - name: Run native GPUI e2e
+        shell: bash
+        env:
+          E2E_REQUIRED: '1'
+          GATE_STRICT: '1'
+        run: bash tests/run_all.sh e2e
+
+      - name: Upload native e2e diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-e2e-macos
+          include-hidden-files: true
+          if-no-files-found: ignore
+          path: |
+            .test-results/release-review.md
+            .test-results/e2e-*.log
+            .test-results/e2e-scenarios/
+
   package-and-perf:
     name: package audit & perf (${{ matrix.os }})
-    needs: [static-audit, rust-linux, rust-cross-os]
+    needs: [static-audit, rust-linux, rust-cross-os, e2e-native-macos]
     if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.runner }}
     strategy:
