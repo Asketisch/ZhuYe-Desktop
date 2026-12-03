@@ -89,6 +89,8 @@ pub struct MinimalAgentInner {
     pub model_registry: ParkingMutex<Option<SharedModelRegistry>>,
     /// coding plan 配额追踪器。
     pub quota_tracker: ParkingMutex<Option<zhuye_llm::SharedQuotaTracker>>,
+    /// smart-switch 后台轮询控制器句柄。
+    pub smart_switch: ParkingMutex<Option<super::quota::smart_switch::SmartSwitchHandle>>,
     /// 当前绑定 session id;`None` 表示 install 后的占位 thread。
     pub bound_session_id: ParkingMutex<Option<ThreadId>>,
     /// 后台会话线程表(v1.x 后台持续运行)。
@@ -265,6 +267,7 @@ fn build_empty_inner_with_config(cfg: zhuye_config::ZhuyeConfig) -> MinimalAgent
         squad_manager,
         model_registry: ParkingMutex::new(None),
         quota_tracker: ParkingMutex::new(None),
+        smart_switch: ParkingMutex::new(None),
         bound_session_id: ParkingMutex::new(None),
         background: ParkingMutex::new(Vec::new()),
         background_tx,

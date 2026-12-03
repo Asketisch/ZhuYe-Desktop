@@ -16,8 +16,8 @@
 | `install.rs` / `thread_factory.rs` | 二段构造第二阶段 `install_agent_thread` / install 与 rebind 共享的线程构造路径；子代理继承父线程配置与工作区，治理配置随线程快照；内置工具注册带 bundled 插件门与 verify-hooks 门控注入；线程构造注入 `with_tool_env`（主线程与侧通道线程同源） |
 | `submit.rs` / `session.rs` | per-turn 提交流水（submit / submit_op / interrupt；`ensure_workspace_matches` 识别显式空串无工作区标记 `""`）/ session broadcast 入口 |
 | `rebind.rs`（+ `rebind/tests.rs`） / `reload.rs`（+ `reload/tests.rs`） | 会话换绑（后台持续运行：demote/promote/后台表） / provider 栈热重载（plugins 段变更含门控工具差量同步） |
-| `plugins.rs` / `plugin_hooks.rs` / `plugin_status.rs` / `prompt_guard.rs` / `web_search.rs` | 插件运行时接线（`apply_bundled_tool_gates`）/ 插件事件桥 / 加载快照 / 提示注入守卫装配（共享 `GuardStats`）/ web_search key 判定 |
-| `autopilot.rs` / `quota.rs` / `remote_config.rs` | Autopilot 装配 / coding plan 额度与钱包余额（九家 `make_provider`；`max_tokens=0` = 本地窗口不判耗尽） / 远端连接配置 |
+| `plugins/` (`mod` / `mount` / `expand` / `tests`) / `plugin_hooks.rs` / `plugin_status.rs` / `prompt_guard.rs` / `web_search.rs` | Plugin v2 接线（`bootstrap_plugins_v2` / `reload_plugins_v2` / `ModelRoutingPlugin` / `user_command_dirs` / `apply_bundled_tool_gates` 含 `deferred_call`）/ 插件事件桥（含 `BeforeModelCall` / `OnModelPoolExhausted` / `AfterModelCall`）/ 加载快照 / 提示注入守卫装配（共享 `GuardStats`）/ web_search key 判定 |
+| `autopilot.rs` / `quota/` (`mod` / `smart_switch`) / `remote_config.rs` | Autopilot 装配 / coding plan 额度与钱包余额（十三家 `make_provider`；`max_tokens=0` = 本地窗口不判耗尽）+ `SmartSwitchController` 主动配额轮询（`GroupDrained`）/ 远端连接配置 |
 | `agent.rs` 内 `browser` 字段 | 受控浏览器管理器（`crate::browser_backend`）：启动/attach + screencast 帧流；tokio Mutex |
 | `remote.rs` | SSH 远程会话管理器：host 注册表（`$ZHUYE_HOME/remote-hosts.json`）+ serve 子进程传输 + 事件泵 + 远端 bootstrap 安装脚本 |
 | `permissions.rs` / `sandbox.rs` / `sandbox_writable.rs` / `recorder_guard.rs` / `side_channel_forwarder.rs` / `subagents.rs` / `task_hooks.rs` / `activity.rs` / `discussion.rs` | 权限层装配 / OS 沙箱落点 / GUI 附加可写目录并入 / 会话写入协调 / 终态事件补发 / 子代理工具注册 / 任务生命周期转发 / activity 订阅 / 讨论运行态 |
@@ -44,7 +44,7 @@
 
 ## 注意事项
 
-- `agent.rs`、`plugins.rs` 逼近 500 行生产文件预算，新增代码优先拆子模块（全部 `.rs` ≤ 500 行）。
+- `agent.rs`、`thread_factory.rs` 逼近 500 行生产文件预算，新增代码优先拆子模块（全部 `.rs` ≤ 500 行；`plugins/`、`quota/`、`reload/` 已拆目录）。
 - `shell_sessions.rs`（本目录之外的同名顶层文件）仅剩类型锚点，实现已收编上游 `zhuye_shell`——别往里回填逻辑。
 
 ## 深入阅读

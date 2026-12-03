@@ -214,7 +214,19 @@ pub async fn try_dispatch(
 
         // ── Plugins / Skills / MCP / LSP / Maintenance ──────────────────
         "zhuye_list_plugin_commands" => ok_json(plugins::list_plugin_commands(agent).await),
+        "zhuye_list_bundled_plugins" => ok_json(plugins::list_bundled_plugins(agent).await),
         "zhuye_list_plugins" => to_json_res(plugins::list_plugins(agent).await),
+        "zhuye_save_plugin_config" => {
+            let id = match req_str(args, "id", "id") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            let config = args
+                .get("config")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({}));
+            to_json_res(plugins::save_plugin_config(agent, id, config).await)
+        }
         "zhuye_list_marketplaces" => ok_json(plugins::list_marketplaces(agent)),
         "zhuye_toggle_plugin" => {
             let id = match req_str(args, "id", "id") {
