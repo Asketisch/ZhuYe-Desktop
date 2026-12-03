@@ -4,6 +4,11 @@
 
 ## 未发布
 
+- **插件化后台进程监听与空闲自动唤醒（`zhuye-agent` 分支 `feat/background-watch-plugin` `fbb5c038`）+ 侧栏/进度条/问答选项卡三项 UX 改进**：
+  1. **子模块 `background-watch` 插件与引擎原语**：`zhuye-protocol` 新增 `EventMsg::BackgroundTaskUpdated`（62→63）与 `Op::KillBackgroundTask`（28→29）；`zhuye-tools` 实现 `BackgroundWatchPolicy`、`background_wait`、`background_kill` 并纳入 `ALWAYS_ON_TOOLS` 与 `PlanModeGate`；`zhuye-core` `BackgroundTaskQueue` 补齐 `watch::Sender<u64>` 状态信号、每任务子取消令牌、`Failed` 唤醒修复与 `submission_loop` 会话空闲自动注入 `bg-wake-*` 续跑回合；`zhuye-plugin` 新增 `BackgroundWatchPlugin`（支持 `[plugins].disabled_plugins` 热卸载并复位 `auto_wake_on_finish`）与 `plugins/background-watch/plugin.toml`；`zhuye-shell` 新增按正则/退出唤醒的 MCP `shell_wait` 工具。
+  2. **宿主机与 GPUI 原生后台监视面板**：`zhuye-desktop-host` 挂载 `BackgroundWatchPlugin`、`bundled` 暴露第 9 项内置门控插件及 `[plugins.config.background-watch]` 配置校验、新增 `services::agent::kill_background_task`（含无头桥 `zhuye_kill_background_task`）并在 `rebind` 驱逐策略保护含活跃后台进程的会话；GPUI 新增 `BackgroundTaskMirror`、`reducer_background`、底栏可折叠 `BackgroundStrip`（终止 / 清除已完成）及侧栏运行态呼吸灯。
+  3. **三项对话与侧栏交互改进**：侧栏工作区列表超 5 个默认折叠为「显示更多」（`WS_GROUP_FOLD_LIMIT = 5`，检索自动展开）；Composer 与检查器未使用（`used == 0`）上下文进度圆环渲染中性空轨道并隔离空/会话元素 ID；`ask_user_question` 交互以只读 `TurnItem::QuestionCard` 持久化进入消息流并支持 `RolloutRecord` 跨消息历史回放与多题标签切换。
+
 - **submodule 前移 `d79b2d82` → `e8b04b37` —— Plugin v2 / `ModelRoutingPlugin` / `smart-switch` / `tool-defer` 全链路与原生 UI 接线**：
   1. **构建与契约修复**：`Cargo.toml` 与 `zhuye-desktop-host` 引入上游 `zhuye-model-routing`；`list_hook_events` 与 `PluginHookForwarder::events` 补齐 `BeforeModelCall`、`OnModelPoolExhausted`、`AfterModelCall` 三类模型生命周期事件。
   2. **宿主运行时接线**：`state/plugins/` 升级 `bootstrap_plugins_v2` / `reload_plugins_v2` 挂载 `ModelRoutingPlugin` 与用户命令目录；`apply_bundled_tool_gates` 与 `thread_factory` 补齐 `deferred_call` 与 `tool_defer_enabled`；`state/quota/smart_switch.rs` 启动 `SmartSwitchController` 后台配额轮询发射 `GroupDrained`；`thread_factory` / `reload` 补齐 `[cache_warming]`、`[tool_results]`、`build_read_before_edit` 与 `CrossSessionRecallHook`。
