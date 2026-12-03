@@ -7,12 +7,11 @@
 #   - e2e-gateway：无头 desktop_ipc_bridge + ScriptedGateway 离线全链路（12 组 36 场景）
 #   - e2e-native / e2e-native-macos：三平台 L5 原生 GPUI 窗口冒烟 + 跨平台 harness 自测
 #   - package-and-perf / package-and-perf-macos（main/develop push & 手动触发）：scripts/build.sh --fast + L4 发布产物审计 + tests/performance.py 性能门禁
-# macOS 车道：托管 macOS arm64 runner 容量紧张,排队超过获取窗口会硬失败
-# ("not acquired by Runner of type hosted")。所有 macOS 重 job(rust-macos /
-# e2e-native-macos / package-and-perf-macos)挂 repo 级 job 并发组
-# `macos-hosted-lane`（cancel-in-progress: false）,把跨 run 的排队从
-# runner 获取阶段转移到并发队列(无获取超时),单次 CI 任意时刻全仓库最多
-# 占用 1 台 macOS runner。
+# macOS 容量策略：托管 macOS arm64 runner 排队超过获取窗口会硬失败
+# ("not acquired by Runner of type hosted")。job 级共享并发组实测反噬
+# （并发队列对排队中请求"最新优先",多 run 并发时旧 run 的排队 job 被取消）,
+# 故跨 run 不设车道,仅保留单 run 内 needs 串行;获取超时类失败由 ci-retry
+# 工作流自动重试失败 job（见 .github/workflows/ci-retry.yml）。
 # 注意：本仓库通过 `zhuye-agent/` submodule 引用核心 crate，Rust 相关 job 必须递归 checkout submodule。
 
 name: ci
@@ -181,15 +180,11 @@ jobs:
           cargo test --locked -p zhuye-desktop-host --all-targets --no-fail-fast
           cargo test --locked -p zhuye-gpui --features test-support --all-targets --no-fail-fast
 
-  # macOS 腿:挂 repo 级共享车道,排队发生在并发队列(无获取超时)而非
-  # runner 获取阶段(超时硬失败),与后续两个 macOS job 跨 run 串行。
+  # macOS 腿:与 Windows 腿分离,便于独立命名检查与后续 needs 串行。
   rust-macos:
     name: rust clippy & test (macos)
     needs: fmt
     runs-on: macos-latest
-    concurrency:
-      group: macos-hosted-lane
-      cancel-in-progress: false
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -306,16 +301,23 @@ jobs:
       # 托管 runner 上构建吃掉大半预算导致贴线超时(develop run 47177476355
       # 实证:成功 run 探测阶段也要 ~570s)。构建移出计时窗口后,900s 仅守护
       # 启动与探测,E2E_APP_BIN 使场景内跳过构建(tests/e2e/run.sh 支持)。
+      # 路径在 bash 内转 POSIX 绝对路径写入 GITHUB_ENV:run.sh 校验要求以
+      # `/` 开头,Windows 的 github.workspace 反斜杠盘符路径会被拒
+      # (main run 47190064915 实证)。
       - name: Pre-build debug binary (outside scenario timeout)
         shell: bash
-        run: cargo build -p zhuye-gpui --bin zhuye-desktop
+        run: |
+          cargo build -p zhuye-gpui --bin zhuye-desktop
+          bin="target/debug/zhuye-desktop"
+          [ "${RUNNER_OS:-}" != "Windows" ] || bin="target/debug/zhuye-desktop.exe"
+          echo "E2E_APP_BIN=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")" >> "$GITHUB_ENV"
 
       - name: Run native GPUI e2e
         shell: bash
         env:
           E2E_REQUIRED: '1'
           GATE_STRICT: '1'
-          E2E_APP_BIN: ${{ runner.os == 'Windows' && format('{0}/target/debug/zhuye-desktop.exe', github.workspace) || format('{0}/target/debug/zhuye-desktop', github.workspace) }}
+          E2E_APP_BIN: ${{ env.E2E_APP_BIN }}
         run: bash tests/run_all.sh e2e
 
       - name: Upload native e2e diagnostics
@@ -330,16 +332,12 @@ jobs:
             .test-results/e2e-*.log
             .test-results/e2e-scenarios/
 
-  # 单独串行于 rust-macos 之后（needs 链内同 run 顺序执行；跨 run 由
-  # macos-hosted-lane 并发组串行），确保全仓库任意时刻最多占用 1 台托管
-  # macOS arm64 Runner，并复用前序 cargo target 缓存。
+  # 单独串行于 rust-macos 之后（needs 链内同 run 顺序执行），复用前序
+  # cargo target 缓存。
   e2e-native-macos:
     name: native gpui e2e (macos)
     needs: [fmt, rust-macos]
     runs-on: macos-latest
-    concurrency:
-      group: macos-hosted-lane
-      cancel-in-progress: false
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -367,16 +365,20 @@ jobs:
           bash tests/static/e2e-window-env.test.sh
           bash tests/static/e2e-windows-env.test.sh
 
-      # 同 e2e-native:构建移出单场景 900s 计时窗口,900s 仅守护启动与探测。
+      # 同 e2e-native:构建移出单场景 900s 计时窗口;路径经 GITHUB_ENV 以
+      # POSIX 绝对路径传入(run.sh 校验要求以 `/` 开头)。
       - name: Pre-build debug binary (outside scenario timeout)
-        run: cargo build -p zhuye-gpui --bin zhuye-desktop
+        shell: bash
+        run: |
+          cargo build -p zhuye-gpui --bin zhuye-desktop
+          echo "E2E_APP_BIN=$(cd target/debug && pwd)/zhuye-desktop" >> "$GITHUB_ENV"
 
       - name: Run native GPUI e2e
         shell: bash
         env:
           E2E_REQUIRED: '1'
           GATE_STRICT: '1'
-          E2E_APP_BIN: ${{ github.workspace }}/target/debug/zhuye-desktop
+          E2E_APP_BIN: ${{ env.E2E_APP_BIN }}
         run: bash tests/run_all.sh e2e
 
       - name: Upload native e2e diagnostics
@@ -467,17 +469,13 @@ jobs:
             .test-results/desktop-performance.json
             .test-results/artifact-*.log
 
-  # macOS 打包与性能腿:从 package-and-perf 矩阵拆出,挂 macos-hosted-lane
-  # 共享车道,与 rust-macos / e2e-native-macos 跨 run 串行,规避托管 macOS
-  # arm64 runner 获取超时(该腿仅 push 触发,PR 上不占车道)。
+  # macOS 打包与性能腿:从 package-and-perf 矩阵拆出以便独立命名(该腿仅
+  # push 触发,PR 上不运行)。
   package-and-perf-macos:
     name: package audit & perf (macos)
     needs: [static-audit, rust-linux, rust-macos, e2e-native-macos]
     if: github.event_name != 'pull_request'
     runs-on: macos-latest
-    concurrency:
-      group: macos-hosted-lane
-      cancel-in-progress: false
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
