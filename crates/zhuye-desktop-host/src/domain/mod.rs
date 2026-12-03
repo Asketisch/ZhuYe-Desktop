@@ -21,6 +21,9 @@ pub mod config_health;
 pub mod discussion;
 pub(crate) mod discussion_events;
 pub mod git_branch;
+pub mod leaderboards;
+#[cfg(test)]
+mod leaderboards_tests;
 pub mod media;
 pub mod pipeline;
 pub mod prompt_env;

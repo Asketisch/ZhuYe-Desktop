@@ -24,6 +24,7 @@
 | `recall_hook.rs` | `CrossSessionRecallHook`：每轮 `UserPromptSubmit` 按 BM25 召回其他会话笔记（sqlite 后端按工作区过滤） | 与 `zhuye-exec::builtin_hooks` 同源但剥离 CLI 依赖 |
 | `worktree.rs` | git worktree 域服务：`worktree_list/add/remove/prune` + `WorktreeInfo`，判脏复用 `zhuye_tools::worktree_dirty` | 由 `services::git` 调用 |
 | `git_branch.rs` | git 本地分支域服务：`branch_list` + `branch_checkout` + `BranchInfo` | 由 `services::git` 调用 |
+| `leaderboards.rs`（+ `leaderboards_tests.rs`） | LLM 模型榜单纯领域计算：Top 50 截断、加权成本、`log(1+cost)` 坐标边界与 Pareto 最优前沿 | 由 `services::leaderboards` 暴露；对齐 `ZhuYe-Pages` / `LLMLeaderboards` |
 | `activity.rs` | activity 审计：实现已收编上游 `zhuye_telemetry`，本地仅留共享句柄与再导出 | |
 
 ## 层通用规则
