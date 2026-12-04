@@ -2,7 +2,7 @@
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
-    AppContext as _, Focusable as _, Modifiers, ScrollDelta, ScrollEvent, TestAppContext,
+    AppContext as _, Entity, Focusable as _, Modifiers, ScrollDelta, ScrollEvent, TestAppContext,
     VisualTestContext, point, px,
 };
 use zhuye_desktop_host::services::models::{
@@ -10,7 +10,9 @@ use zhuye_desktop_host::services::models::{
 };
 
 use crate::stores::ShellUiHandle;
+use crate::ui::HarnessAppShell;
 use crate::ui::nav::{NavController, NavRoute};
+use crate::ui::settings::groups_section::GroupsSectionView;
 use crate::ui::settings::model_dialog::{open_model_editor_dialog, state::ModelDialogState};
 use crate::ui::tests::boot_ui_harness;
 
@@ -22,19 +24,15 @@ fn draw_and_settle(vcx: &mut VisualTestContext) {
     vcx.run_until_parked();
 }
 
-#[gpui_kit::test]
-async fn model_settings_preset_creation_modal_dialog_and_chat_picker_sync(cx: &mut TestAppContext) {
+fn open_groups_tab(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<HarnessAppShell>,
+    VisualTestContext,
+    Entity<GroupsSectionView>,
+) {
     let shell = boot_ui_harness(cx);
-    let win = cx.windows()[0];
-    let mut vcx = VisualTestContext::from_window(win, cx);
-
-    let temp_catalog = std::env::temp_dir().join(format!(
-        "zhuye-gpui-models-test-{}.json",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_file(&temp_catalog);
-
-    // 导航到「设置 -> 模型设置」，并绑定隔离的侧车测试路径
+    let mut vcx = VisualTestContext::from_window(cx.windows()[0], cx);
     vcx.update(|_, cx| {
         if let Some(h) = cx.try_global::<ShellUiHandle>().cloned() {
             h.0.update(cx, |s, _| s.settings_tab = Some("groups".into()));
@@ -42,16 +40,40 @@ async fn model_settings_preset_creation_modal_dialog_and_chat_picker_sync(cx: &m
         NavController::navigate(NavRoute::Settings, cx);
     });
     draw_and_settle(&mut vcx);
-
     let groups_ent = vcx.read(|cx| {
-        let s = shell.read(cx);
-        s.settings_view
+        shell
+            .read(cx)
+            .settings_view
             .as_ref()
-            .expect("settings view mounted")
+            .expect("settings mounted")
             .read(cx)
             .groups
             .clone()
     });
+    (shell, vcx, groups_ent)
+}
+
+fn sample_promo_slot() -> ProviderPromoSlot {
+    ProviderPromoSlot {
+        id: "promo-fast".into(),
+        title: "Fast Relay Pro".into(),
+        subtitle: "一键填入高速兼容端点".into(),
+        badge: "推荐".into(),
+        icon_key: "openrouter".into(),
+        base_url: "https://promo-relay.example.com/v1".into(),
+        api_format: ApiFormat::OpenAiResponses,
+        default_models: vec!["gpt-5.4".into()],
+    }
+}
+
+#[gpui_kit::test]
+async fn model_settings_preset_creation_modal_dialog_and_chat_picker_sync(cx: &mut TestAppContext) {
+    let temp_catalog = std::env::temp_dir().join(format!(
+        "zhuye-gpui-models-test-{}.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&temp_catalog);
+    let (shell, mut vcx, groups_ent) = open_groups_tab(cx);
     vcx.update(|window, cx| {
         groups_ent.update(cx, |g, cx| {
             g.catalog_path = Some(temp_catalog.clone());
@@ -271,43 +293,13 @@ async fn model_dialog_smart_config_autofills_and_reset_clears(cx: &mut TestAppCo
 async fn models_list_scrolls_independently_while_promo_and_form_stay_pinned(
     cx: &mut TestAppContext,
 ) {
-    let shell = boot_ui_harness(cx);
-    let win = cx.windows()[0];
-    let mut vcx = VisualTestContext::from_window(win, cx);
-
-    vcx.update(|_, cx| {
-        if let Some(h) = cx.try_global::<ShellUiHandle>().cloned() {
-            h.0.update(cx, |s, _| s.settings_tab = Some("groups".into()));
-        }
-        NavController::navigate(NavRoute::Settings, cx);
-    });
-    draw_and_settle(&mut vcx);
-
-    let groups_ent = vcx.read(|cx| {
-        shell
-            .read(cx)
-            .settings_view
-            .as_ref()
-            .expect("settings mounted")
-            .read(cx)
-            .groups
-            .clone()
-    });
+    let (_shell, mut vcx, groups_ent) = open_groups_tab(cx);
 
     // 写入 1 个顶部广告位与 24 个模型条目，验证仅模型列表滚动而顶区与表单纹丝不动
     vcx.update(|window, cx| {
         groups_ent.update(cx, |g, cx| {
             g.persist_host_disk = false;
-            g.promo_slots = vec![ProviderPromoSlot {
-                id: "promo-fast".into(),
-                title: "Fast Relay Pro".into(),
-                subtitle: "一键填入高速兼容端点".into(),
-                badge: "推荐".into(),
-                icon_key: "openrouter".into(),
-                base_url: "https://promo-relay.example.com/v1".into(),
-                api_format: ApiFormat::OpenAiResponses,
-                default_models: vec!["gpt-5.4".into()],
-            }];
+            g.promo_slots = vec![sample_promo_slot()];
             g.create_from_preset("openai", window, cx);
             let gid = g.selected_id.clone().expect("created group selected");
             if let Some(meta) = g.catalog.providers.get_mut(&gid) {
@@ -384,5 +376,97 @@ async fn models_list_scrolls_independently_while_promo_and_form_stay_pinned(
             g.in_api_key.focus_handle(cx).is_focused(window),
             "点击广告位后应自动聚焦 API Key 输入框等待填写"
         );
+    });
+}
+
+#[gpui_kit::test]
+async fn add_provider_presets_merges_zhipu_and_hides_empty_promo_slot(cx: &mut TestAppContext) {
+    let (_shell, mut vcx, groups_ent) = open_groups_tab(cx);
+
+    // 1. 默认无广告：不显示广告位与冗余「其他」标题，智谱与自定义/其他供应商同处下方列表
+    vcx.update(|window, cx| {
+        groups_ent.update(cx, |g, cx| {
+            g.persist_host_disk = false;
+            g.promo_slots.clear();
+            g.create_from_preset("openai", window, cx);
+            g.adding_provider = true;
+            cx.notify();
+        });
+    });
+    draw_and_settle(&mut vcx);
+
+    assert!(
+        vcx.debug_bounds("grp-top-promo-slot").is_none(),
+        "无广告时添加供应商页顶部不应渲染广告位"
+    );
+    assert!(
+        vcx.debug_bounds("grp-preset-list-heading").is_none(),
+        "无广告时不应对唯一列表渲染冗余「其他」分组标题"
+    );
+    let custom_b = vcx
+        .debug_bounds("grp-preset-custom")
+        .expect("应渲染自定义卡片");
+    let bigmodel_b = vcx
+        .debug_bounds("grp-preset-bigmodel-coding")
+        .expect("智谱预设应渲染在下方列表");
+    let zai_b = vcx
+        .debug_bounds("grp-preset-zai-coding")
+        .expect("Z.ai Coding 预设应渲染在下方列表");
+    let kimi_b = vcx
+        .debug_bounds("grp-preset-kimi")
+        .expect("Kimi 预设应渲染");
+    assert_eq!(
+        custom_b.origin.y, bigmodel_b.origin.y,
+        "首行应并排展示自定义与智谱"
+    );
+    assert!(zai_b.origin.y > bigmodel_b.origin.y && kimi_b.origin.y > zai_b.origin.y);
+
+    // 2. 配置广告位后：顶部显示且不随列表滚动，点击在新建模式创建新供应商而非覆盖已有组
+    vcx.update(|_, cx| {
+        groups_ent.update(cx, |g, cx| {
+            g.promo_slots = vec![sample_promo_slot()];
+            cx.notify();
+        });
+    });
+    draw_and_settle(&mut vcx);
+
+    let promo_before = vcx
+        .debug_bounds("grp-top-promo-slot")
+        .expect("有广告时顶部应渲染广告位");
+    let scroll_b = vcx
+        .debug_bounds("grp-preset-scroll")
+        .expect("应存在可滚动预设列表容器");
+    let custom_before = vcx.debug_bounds("grp-preset-custom").unwrap();
+    assert!(vcx.debug_bounds("grp-preset-list-heading").is_some());
+    assert!(promo_before.origin.y < scroll_b.origin.y);
+
+    vcx.simulate_event(ScrollEvent {
+        position: scroll_b.center(),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
+        ..Default::default()
+    });
+    draw_and_settle(&mut vcx);
+
+    let promo_after = vcx.debug_bounds("grp-top-promo-slot").unwrap();
+    let custom_after = vcx.debug_bounds("grp-preset-custom").unwrap();
+    assert_eq!(
+        promo_after.origin.y, promo_before.origin.y,
+        "顶部广告位不可滚动"
+    );
+    assert!(
+        custom_after.origin.y < custom_before.origin.y,
+        "下方列表应可滚动"
+    );
+
+    let card = vcx.debug_bounds("grp-promo-card-0").unwrap();
+    vcx.simulate_click(card.center(), Modifiers::default());
+    draw_and_settle(&mut vcx);
+
+    vcx.update(|window, cx| {
+        let g = groups_ent.read(cx);
+        assert!(!g.adding_provider);
+        assert_eq!(g.selected_id.as_deref(), Some("promo-fast"));
+        assert!(g.cfg.model_group.iter().any(|m| m.id == "openai"));
+        assert!(g.in_api_key.focus_handle(cx).is_focused(window));
     });
 }
