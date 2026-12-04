@@ -74,23 +74,32 @@ fn cascading_pane(
     children: Vec<AnyElement>,
     t: &ZhuyeTheme,
 ) -> AnyElement {
+    // 显式为每个级联面板分配独立的 Scrollable ID，避免共享同调用点 CodeLocation
+    // 导致左/右两栏共用同一个 ScrollHandle 并在重绘时把滚动偏移相互钳位回弹。
     div()
         .id(id)
         .debug_selector(move || id.to_string())
         .min_w(px(min_w))
         .max_w(px(max_w))
         .max_h(px(360.0))
-        .overflow_y_scrollbar()
-        .p(px(4.0))
         .rounded(px(RADIUS_MD))
         .bg(t.surface_2)
         .border_1()
         .border_color(t.line_2)
         .shadow_md()
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .children(children)
+        .overflow_hidden()
+        .child(
+            div()
+                .w_full()
+                .max_h(px(358.0))
+                .overflow_y_scrollbar()
+                .id(SharedString::from(format!("{id}-scroll")))
+                .p(px(4.0))
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .children(children),
+        )
         .into_any_element()
 }
 

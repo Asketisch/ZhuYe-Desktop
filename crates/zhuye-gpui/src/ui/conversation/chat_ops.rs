@@ -14,7 +14,7 @@ use crate::stores::replay::turns_from_rollout;
 use crate::stores::types::TurnItem;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
-use crate::ui::conversation::activity::edit_rewind_target_for;
+use crate::ui::conversation::activity::{edit_rewind_target_for, rollout_or_turn_id};
 use crate::ui::conversation::chat_view::ChatView;
 use crate::ui::conversation::message_list::TurnActionHandlers;
 use crate::ui::harness::todo_capsule::collect_workspace_git_meta;
@@ -224,7 +224,13 @@ impl ChatView {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
-        let turn_id = up_to_turn_id.and_then(|s| TurnId::parse_str(&s).ok());
+        let turns = cx
+            .try_global::<AgentStoreHandle>()
+            .map(|h| h.0.read(cx).state.turns.clone())
+            .unwrap_or_default();
+        let turn_id = up_to_turn_id
+            .map(|id| rollout_or_turn_id(&turns, &id))
+            .and_then(|s| TurnId::parse_str(&s).ok());
         cx.spawn(async move |_, cx| {
             let res = host
                 .tokio
@@ -252,11 +258,17 @@ impl ChatView {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
+        let target_turn_id = cx
+            .try_global::<AgentStoreHandle>()
+            .map(|h| rollout_or_turn_id(&h.0.read(cx).state.turns, &turn_id))
+            .unwrap_or(turn_id);
         let sid = self.bound_session_id.clone();
         cx.spawn(async move |weak, cx| {
             let res = host
                 .tokio
-                .spawn(async move { services::agent::rewind(&host.agent, Some(turn_id)).await })
+                .spawn(
+                    async move { services::agent::rewind(&host.agent, Some(target_turn_id)).await },
+                )
                 .await;
             if let Ok(Ok(_)) = res {
                 let _ = weak.update(cx, |this, cx| {
@@ -303,12 +315,14 @@ impl ChatView {
         let agent = host.agent.clone();
         let rt = host.tokio.clone();
         cx.spawn(async move |_, cx| {
+            let rewind_bg = rewind_id.clone();
             let res = rt
-                .spawn(async move { services::agent::rewind(&agent, Some(rewind_id)).await })
+                .spawn(async move { services::agent::rewind(&agent, Some(rewind_bg)).await })
                 .await;
             if let Ok(Ok(_)) = res {
                 let items = vec![zhuye_protocol::UserInputItem::Text { text: text.clone() }];
                 store_h.0.update(cx, |store, cx| {
+                    store.apply_optimistic_rewind(&rewind_id);
                     store.submit_user_input(text, items, None, None, host.agent.clone(), cx);
                 });
             }

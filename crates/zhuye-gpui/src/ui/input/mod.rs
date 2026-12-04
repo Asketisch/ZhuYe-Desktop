@@ -23,5 +23,7 @@ mod composer_paste_tests;
 mod composer_send_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod composer_tests;
+#[cfg(all(test, feature = "test-support"))]
+mod slash_prompt_tests;
 
 pub use composer::ComposerView;

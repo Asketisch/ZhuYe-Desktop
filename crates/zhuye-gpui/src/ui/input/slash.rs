@@ -218,6 +218,11 @@ fn split_slash(raw: &str) -> Option<(String, String)> {
     Some((cmd, arg))
 }
 
+/// 是否为 `/plan` 指令（含无后续参数或带任务参数的形式）。
+pub fn is_plan_slash(raw: &str) -> bool {
+    matches!(split_slash(raw), Some((cmd, _)) if cmd == "plan")
+}
+
 /// 是否为携带真实任务正文的 `/plan <task>` 或 `/goal <goal>`（即使开启了 Worktree 也应先建工作树再执行）。
 pub fn is_task_forwarding_slash(raw: &str) -> bool {
     matches!(
@@ -285,6 +290,7 @@ pub fn execute_slash_command(raw: &str, cx: &mut App) -> SlashOutcome {
             if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                 h.0.update(cx, |store, cx| {
                     store.state.permission_mode = "plan".to_string();
+                    store.pending_permission_sync = arg.is_empty();
                     cx.notify();
                 });
             }
