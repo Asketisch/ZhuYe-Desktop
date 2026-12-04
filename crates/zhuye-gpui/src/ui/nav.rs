@@ -220,6 +220,16 @@ impl NavController {
         });
     }
 
+    /// 原子广播会话列表与工作区列表刷新信号（外部会话导入完成后同步驱动侧栏、首页与选择器刷新）。
+    pub fn refresh_sessions_and_workspaces(cx: &mut App) {
+        let entity = Self::entity(cx);
+        entity.update(cx, |s, cx| {
+            s.session_reload_seq = s.session_reload_seq.saturating_add(1);
+            s.workspace_rev = s.workspace_rev.saturating_add(1);
+            cx.notify();
+        });
+    }
+
     /// 在左侧栏右侧的主工作区中打开指定相对路径文件（类似 VS Code 编辑区，而非底部预览）。
     pub fn open_workspace_file(rel_path: impl Into<String>, cx: &mut App) {
         let path = rel_path.into();

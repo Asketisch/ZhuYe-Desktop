@@ -80,6 +80,101 @@ pub fn upsert_history(path: &Path, entry: WorkspaceInfo, unhide: bool) -> HostRe
     Ok(())
 }
 
+/// 批量登记外部导入会话关联的工作区目录到 `workspaces.json`（取消既有隐藏标记，不覆盖当前活跃工作区的最近使用顺位）。
+pub fn register_imported_workspaces_in(path: &Path, workspaces: &[String]) -> HostResult<usize> {
+    let mut candidates: Vec<String> = Vec::new();
+    for raw in workspaces {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || is_placeholder_workspace_path(trimmed) {
+            continue;
+        }
+        let target = Path::new(trimmed);
+        if candidates
+            .iter()
+            .any(|seen| crate::workspace_state::same_path(Path::new(seen), target))
+        {
+            continue;
+        }
+        candidates.push(trimmed.to_string());
+    }
+    if candidates.is_empty() {
+        return Ok(0);
+    }
+
+    let mut list = read_history(path)?;
+    list.retain(|entry| !is_placeholder_workspace_path(&entry.path));
+    // 新增或恢复隐藏项时避免抢占用户当前最近使用工作区的置顶顺位（无可见工作区时再取当前时间）。
+    let import_ts = list
+        .iter()
+        .filter(|e| !e.hidden && e.last_used > 0)
+        .map(|e| e.last_used)
+        .max()
+        .map_or_else(unix_now, |max_ts| max_ts.saturating_sub(1).max(1));
+
+    let mut changed = 0usize;
+    for ws in &candidates {
+        let target = Path::new(ws);
+        let mut matched_any = false;
+        for entry in list.iter_mut() {
+            if crate::workspace_state::same_path(Path::new(&entry.path), target) {
+                matched_any = true;
+                if entry.hidden {
+                    entry.hidden = false;
+                    entry.last_used = import_ts;
+                    changed += 1;
+                } else if entry.last_used == 0 {
+                    entry.last_used = import_ts;
+                    changed += 1;
+                }
+            }
+        }
+        if !matched_any && target.is_dir() {
+            let label = target
+                .file_name()
+                .map_or_else(|| ws.clone(), |n| n.to_string_lossy().into_owned());
+            list.push(WorkspaceInfo {
+                path: ws.clone(),
+                label,
+                last_used: import_ts,
+                session_count: 0,
+                hidden: false,
+            });
+            changed += 1;
+        }
+    }
+
+    if changed == 0 {
+        return Ok(0);
+    }
+
+    list.sort_by_key(|a| std::cmp::Reverse(a.last_used));
+    let mut visible = 0;
+    list.retain(|entry| {
+        if entry.hidden {
+            return true;
+        }
+        visible += 1;
+        visible <= WORKSPACE_HISTORY_CAP
+    });
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(&list).map_err(|e| HostError {
+        msg: format!("serialize workspaces.json: {e}"),
+    })?;
+    crate::persistence::write_atomic(path, json.as_bytes())?;
+    Ok(changed)
+}
+
+/// 将导入会话关联的工作区目录批量登记到当前 `$ZHUYE_HOME/workspaces.json`。
+pub fn register_imported_workspaces(workspaces: &[String]) -> HostResult<usize> {
+    let _guard = HISTORY_LOCK.lock();
+    let Some(file) = workspaces_file() else {
+        return Ok(0);
+    };
+    register_imported_workspaces_in(&file, workspaces)
+}
+
 /// 列出已知 workspace（从 `~/.zhuye/workspaces.json` 读取）。
 pub fn list_workspaces() -> HostResult<Vec<WorkspaceInfo>> {
     let _guard = HISTORY_LOCK.lock();

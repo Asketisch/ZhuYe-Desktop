@@ -46,7 +46,7 @@ pub async fn inspect_import_paths(
     .map_err(|e| crate::error::HostError::from(format!("解析手动挑选会话文件失败: {e}")))
 }
 
-/// 将选定会话文件批量转换写入本地 Rollout 存储（`$ZHUYE_HOME/sessions/`）。
+/// 将选定会话文件批量转换写入本地 Rollout 存储（`$ZHUYE_HOME/sessions/`），并同步登记其所属工作区。
 pub async fn import_sessions(
     paths: Vec<PathBuf>,
     kind: ImportSourceKind,
@@ -54,8 +54,21 @@ pub async fn import_sessions(
     base_override: Option<PathBuf>,
 ) -> HostResult<ImportBatchReport> {
     tokio::task::spawn_blocking(move || {
+        let is_default_base = base_override.is_none();
         let base = base_override.unwrap_or_else(default_base);
-        import_paths(&base, &paths, kind, &opts)
+        let report = import_paths(&base, &paths, kind, &opts);
+        if is_default_base && !opts.dry_run && !report.imported.is_empty() {
+            let workspaces: Vec<String> = report
+                .imported
+                .iter()
+                .filter_map(|item| item.workspace.clone())
+                .collect();
+            if let Err(err) = crate::services::workspaces::register_imported_workspaces(&workspaces)
+            {
+                tracing::warn!(error = %err.msg, "登记导入会话工作区历史失败");
+            }
+        }
+        report
     })
     .await
     .map_err(|e| crate::error::HostError::from(format!("导入外部会话任务失败: {e}")))
@@ -110,6 +123,7 @@ mod tests {
         .unwrap();
         assert_eq!(report.imported.len(), 1);
         assert_eq!(report.imported[0].thread_id, tid);
+        assert_eq!(report.imported[0].workspace.as_deref(), Some("/demo"));
         assert!(crate::domain::session_import::session_exists_in_base(
             &base,
             zhuye_protocol::ThreadId::parse_str(tid).unwrap()

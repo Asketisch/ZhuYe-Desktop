@@ -1,5 +1,6 @@
 //! `claude_code` 本地对话 JSONL 解析器（`$HOME/.claude/projects/<project>/<uuid>.jsonl`）。
 
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -7,8 +8,8 @@ use serde_json::Value;
 
 use crate::domain::codec::base64_decode;
 use crate::domain::session_import::helpers::{
-    extract_text_value, first_non_empty_line, flatten_tool_output, flush_turn, parse_timestamp,
-    resolve_thread_id, user_home_dir,
+    extract_text_value, flatten_tool_output, flush_turn, parse_timestamp, resolve_thread_id,
+    user_home_dir,
 };
 use crate::domain::session_import::model::{
     Entry, ImportError, ImportOptions, ImportSourceKind, ImportWarning, ImportedSession,
@@ -28,15 +29,35 @@ fn is_injected(text: &str) -> bool {
     INJECTED_PREFIXES.iter().any(|p| trimmed.starts_with(p))
 }
 
-/// 探测文件首条非空行是否为 `claude_code` 格式（带顶层 `type` 与 `sessionId`）。
+/// 探测文件前 12 条非空行中是否为 `claude_code` 格式（带顶层 `type` 与 `sessionId`）。
 pub fn probe(path: &Path) -> bool {
-    let Some(first) = first_non_empty_line(path) else {
+    let Ok(file) = std::fs::File::open(path) else {
         return false;
     };
-    let Ok(v) = serde_json::from_str::<Value>(&first) else {
-        return false;
-    };
-    v.get("type").is_some_and(Value::is_string) && v.get("sessionId").is_some()
+    let mut reader = std::io::BufReader::new(file);
+    let mut buf = String::new();
+    let mut checked = 0usize;
+    while checked < 12 {
+        buf.clear();
+        let Ok(n) = reader.read_line(&mut buf) else {
+            return false;
+        };
+        if n == 0 {
+            break;
+        }
+        let trimmed = buf.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        checked += 1;
+        let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
+            return false;
+        };
+        if v.get("type").is_some_and(Value::is_string) && v.get("sessionId").is_some() {
+            return true;
+        }
+    }
+    false
 }
 
 /// 扫描默认目录下全部可用会话文件（按文件名稳定排序）。

@@ -321,3 +321,64 @@ fn discover_sessions_with_home_scans_multiple_sources_and_skips_empty_batch_entr
             .already_exists
     );
 }
+
+#[test]
+fn claude_probe_handles_leading_snapshot_line_without_session_id() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("snapshot-first.jsonl");
+    let tid = "77777777-8888-4999-8aaa-cccccccccccc";
+    std::fs::write(
+        &file,
+        format!(
+            r#"{{"type":"file-history-snapshot","messageId":"m1","snapshot":{{}}}}
+{{"type":"user","sessionId":"{tid}","timestamp":"2026-10-18T10:00:00Z","cwd":"/demo/snap","message":{{"role":"user","content":"首行快照后正常识别"}}}}"#
+        ),
+    )
+    .unwrap();
+    assert_eq!(sniff_format(&file), Some(ImportSourceKind::ClaudeCode));
+}
+
+#[test]
+fn codex_assistant_only_subagent_session_derives_preview_title_and_lists() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let base = tmp.path().join("sessions");
+    let codex_dir = home.join(".codex/sessions/2026/12/04");
+    std::fs::create_dir_all(&codex_dir).unwrap();
+
+    let tid = "01a23cc2-33d5-7db3-a8d2-8c10299e8c1f";
+    let src = codex_dir.join(format!("rollout-2026-12-04T00-34-49-{tid}.jsonl"));
+    std::fs::write(
+        &src,
+        format!(
+            r#"{{"timestamp":"2026-12-03T16:34:50Z","type":"session_meta","payload":{{"id":"{tid}","cwd":"/repo/pages","source":{{"subagent":{{"thread_spawn":{{"parent_thread_id":"01a23ca9-6fbb-79e0-b8e6-23b045a8591e","depth":1}}}}}}}}}}
+{{"timestamp":"2026-12-03T16:34:50Z","type":"turn_context","payload":{{"model":"gpt-6.2-sol","cwd":"/repo/pages"}}}}
+{{"timestamp":"2026-12-03T16:34:50Z","type":"response_item","payload":{{"type":"message","role":"user","content":[{{"type":"input_text","text":"<environment_context><cwd>/repo/pages</cwd></environment_context>"}}]}}}}
+{{"timestamp":"2026-12-03T16:34:55Z","type":"response_item","payload":{{"type":"message","role":"assistant","content":[{{"type":"output_text","text":"我会先核对仓库约定与榜单结构，再完成赞助页。"}}]}}}}
+{{"timestamp":"2026-12-03T16:34:56Z","type":"token_usage_record","payload":{{"turn_token_usage":{{"input_tokens":100,"output_tokens":20}}}}}}"#
+        ),
+    )
+    .unwrap();
+
+    let discovered = discover_sessions_with_home(&base, Some(&home), ImportSourceKind::Auto);
+    assert_eq!(discovered.len(), 1);
+    assert_eq!(
+        discovered[0].title,
+        "我会先核对仓库约定与榜单结构，再完成赞助页。"
+    );
+
+    let report = import_paths(
+        &base,
+        &[src],
+        ImportSourceKind::Auto,
+        &ImportOptions::default(),
+    );
+    assert_eq!(report.imported.len(), 1);
+    assert_eq!(
+        report.imported[0].title,
+        "我会先核对仓库约定与榜单结构，再完成赞助页。"
+    );
+    let listed = list_sessions(&base).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].session_id.to_string(), tid);
+}
