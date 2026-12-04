@@ -4,6 +4,10 @@
 
 ## 未发布
 
+(无)
+
+## 0.0.9 — 2026-12-04
+
 - **插件化后台进程监听与空闲自动唤醒（`zhuye-agent` 分支 `feat/background-watch-plugin` `fbb5c038`）+ 侧栏/进度条/问答选项卡三项 UX 改进**：
   1. **子模块 `background-watch` 插件与引擎原语**：`zhuye-protocol` 新增 `EventMsg::BackgroundTaskUpdated`（62→63）与 `Op::KillBackgroundTask`（28→29）；`zhuye-tools` 实现 `BackgroundWatchPolicy`、`background_wait`、`background_kill` 并纳入 `ALWAYS_ON_TOOLS` 与 `PlanModeGate`；`zhuye-core` `BackgroundTaskQueue` 补齐 `watch::Sender<u64>` 状态信号、每任务子取消令牌、`Failed` 唤醒修复与 `submission_loop` 会话空闲自动注入 `bg-wake-*` 续跑回合；`zhuye-plugin` 新增 `BackgroundWatchPlugin`（支持 `[plugins].disabled_plugins` 热卸载并复位 `auto_wake_on_finish`）与 `plugins/background-watch/plugin.toml`；`zhuye-shell` 新增按正则/退出唤醒的 MCP `shell_wait` 工具。
   2. **宿主机与 GPUI 原生后台监视面板**：`zhuye-desktop-host` 挂载 `BackgroundWatchPlugin`、`bundled` 暴露第 9 项内置门控插件及 `[plugins.config.background-watch]` 配置校验、新增 `services::agent::kill_background_task`（含无头桥 `zhuye_kill_background_task`）并在 `rebind` 驱逐策略保护含活跃后台进程的会话；GPUI 新增 `BackgroundTaskMirror`、`reducer_background`、底栏可折叠 `BackgroundStrip`（终止 / 清除已完成）及侧栏运行态呼吸灯。
