@@ -198,8 +198,9 @@ impl GroupsSectionView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let was_adding = self.adding_provider;
         self.adding_provider = false;
-        if self.selected_id.is_none() {
+        if was_adding || self.selected_id.is_none() {
             let new_id = next_unique_group_id(&slot.id, &self.cfg.model_group);
             let (ep, resp) = slot.api_format.to_endpoint_and_responses();
             self.cfg.model_group.push(ModelGroupSection {
@@ -222,6 +223,7 @@ impl GroupsSectionView {
                     models: Vec::new(),
                 },
             );
+            self.advanced_open = false;
             self.select_group(new_id, window, cx);
         }
 

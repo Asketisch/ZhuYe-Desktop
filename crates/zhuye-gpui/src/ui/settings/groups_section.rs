@@ -331,7 +331,7 @@ impl Render for GroupsSectionView {
                             .overflow_hidden()
                             .bg(t.bg_2)
                             .child(if self.adding_provider {
-                                render_add_provider_presets(&t, cx).into_any_element()
+                                render_add_provider_presets(self, &t, cx).into_any_element()
                             } else if self.routing_selected {
                                 render_routing_panel(self, &t, cx).into_any_element()
                             } else {
