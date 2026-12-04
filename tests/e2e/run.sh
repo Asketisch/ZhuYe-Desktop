@@ -64,7 +64,7 @@ cleanup_e2e() {
     fi
     cd "$ROOT" || return 1
     if [ "${E2E_KEEP:-0}" = 1 ] && [ -n "${ISO_HOME:-}" ]; then
-        echo "  保留隔离现场: HOME=$ISO_HOME 工作区=$ISO_CWD（HOME 可能包含凭据）"
+        echo "  保留隔离现场: HOME=$ISO_HOME 工作区=${ISO_CWD}（HOME 可能包含凭据）"
         ISO_HOME=""
         ISO_CWD=""
     else

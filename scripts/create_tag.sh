@@ -63,7 +63,7 @@ CUR="$(cargo_version)"
 
 if [ -n "$VER_ARG" ]; then
   NEW="${VER_ARG#v}"
-  is_semver "$NEW" || die "非法版本号：$VER_ARG（应为 0.1.0 这样的三段式）"
+  is_semver "$NEW" || die "非法版本号：${VER_ARG}（应为 0.1.0 这样的三段式）"
 else
   LAST="${CUR##*.}"
   printf '%s' "$LAST" | grep -Eq '^[0-9]+$' \
@@ -75,14 +75,15 @@ fi
 git -C "$ROOT" rev-parse -q --verify "refs/tags/v$NEW" > /dev/null \
   && die "tag v$NEW 已存在。"
 
-echo "发版计划：$CUR → $NEW，tag v$NEW（分支 $BRANCH）"
+# 变量后紧跟非 ASCII 字符时必须用 ${} 定界，否则 bash 会把 CJK 首字节并入变量名
+echo "发版计划：${CUR} → ${NEW}，tag v${NEW}（分支 ${BRANCH}）"
 
 if $DRY_RUN; then
   echo
   echo "── dry-run：将执行以下动作 ──"
-  echo "  1. bump 版本：$CARGO_TOML（全工作区成员 crate 走 workspace 继承）"
+  echo "  1. bump 版本：${CARGO_TOML}（全工作区成员 crate 走 workspace 继承）"
   echo "  2. cargo check --workspace 刷新 Cargo.lock"
-  echo "  3. CHANGELOG「## 未发布」段改题为 $NEW，顶部补新「未发布」段"
+  echo "  3. CHANGELOG「## 未发布」段改题为 ${NEW}，顶部补新「未发布」段"
   echo "  4. bash tests/static/run.sh"
   echo "  5. git commit + git tag -a v$NEW"
   $NO_PUSH && echo "  6. (--no-push) 不推送" \
