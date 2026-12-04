@@ -42,6 +42,7 @@ pub struct AgentStore {
     pub(crate) failover: PlanFailoverController,
     pub(crate) active_turn_started_at: Option<(String, Instant)>,
     pub(crate) last_turn_notify_at: Option<Instant>,
+    pub(crate) pending_permission_sync: bool,
 }
 
 impl Default for AgentStore {
@@ -61,6 +62,7 @@ impl AgentStore {
             failover: PlanFailoverController::new(),
             active_turn_started_at: None,
             last_turn_notify_at: None,
+            pending_permission_sync: false,
         }
     }
 
@@ -83,6 +85,12 @@ impl AgentStore {
             }
             if matches!(&event.msg, zhuye_protocol::EventMsg::TurnStarted(_)) {
                 self.active_turn_started_at = Some((event.id.clone(), Instant::now()));
+            }
+            if matches!(
+                &event.msg,
+                zhuye_protocol::EventMsg::PermissionModeChanged(_)
+            ) {
+                self.pending_permission_sync = false;
             }
             let effects = reduce_event(&mut self.state, event);
             self.materialize_toasts(&effects.toasts, locale);

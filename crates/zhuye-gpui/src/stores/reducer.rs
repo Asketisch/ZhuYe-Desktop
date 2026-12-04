@@ -189,9 +189,10 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
             effects.drain_queue = true;
         }
         EventMsg::TurnRewound(ev) => {
-            rewind_turns(&mut state.turns, ev.to_turn_id.as_deref());
-            state.plan_draft = None;
-            clear_turn_pending_interactions(state);
+            if rewind_turns(&mut state.turns, ev.to_turn_id.as_deref()) {
+                state.plan_draft = None;
+                clear_turn_pending_interactions(state);
+            }
             if ev.truncated_after > 0 {
                 effects.toasts.push(PendingToast::key(
                     ToastKind::Info,

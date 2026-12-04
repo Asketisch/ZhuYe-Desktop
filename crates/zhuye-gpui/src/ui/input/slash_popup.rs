@@ -1,8 +1,9 @@
 //! `/` 斜杠命令补全过滤与浮层渲染（合并内置命令、已挂载插件命令及用户 commands 目录命令）。
 
+use gpui_kit::component::input::{Escape, IndentInline, MoveDown, MoveUp};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Stateful,
     StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 use zhuye_desktop_host::services::plugins::PluginCommandInfo;
@@ -32,16 +33,78 @@ pub(crate) fn composer_slash_popup(
         cx,
         move |name, window, cx| {
             let _ = weak.update(cx, |this, cx| {
-                this.slash_query = None;
-                let fill = format!("/{name} ");
-                this.persist_draft(&fill, cx);
-                this.textarea.update(cx, |st, cx| {
-                    set_textarea_value_at_end(st, fill, window, cx);
-                });
-                cx.notify();
+                apply_slash_completion(this, &name, window, cx);
             });
         },
     )
+}
+
+fn apply_slash_completion(
+    view: &mut ComposerView,
+    name: &str,
+    window: &mut Window,
+    cx: &mut Context<ComposerView>,
+) {
+    view.slash_query = None;
+    view.slash_idx = 0;
+    let fill = format!("/{name} ");
+    view.persist_draft(&fill, cx);
+    view.textarea.update(cx, |st, cx| {
+        set_textarea_value_at_end(st, fill, window, cx);
+    });
+    cx.notify();
+}
+
+fn current_slash_suggestions(view: &ComposerView, cx: &App) -> Vec<SlashSuggestion> {
+    let Some(q) = view.slash_query.as_deref() else {
+        return Vec::new();
+    };
+    let plugin_cmds = &view.pickers.read(cx).plugin_cmds;
+    filter_slash_suggestions(q, plugin_cmds)
+}
+
+/// 为输入包裹容器挂载斜杠浮层键盘拦截（`Tab` 补全高亮项、`↑/↓` 切换、`Esc` 关闭）。
+pub(crate) fn attach_slash_key_handlers(
+    el: Stateful<gpui_kit::Div>,
+    cx: &mut Context<ComposerView>,
+) -> Stateful<gpui_kit::Div> {
+    el.capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+        let cmds = current_slash_suggestions(this, cx);
+        if cmds.is_empty() {
+            return;
+        }
+        let idx = this.slash_idx.min(cmds.len() - 1);
+        apply_slash_completion(this, &cmds[idx].name, window, cx);
+        cx.stop_propagation();
+    }))
+    .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+        let cmds = current_slash_suggestions(this, cx);
+        if cmds.is_empty() {
+            return;
+        }
+        let idx = this.slash_idx.min(cmds.len() - 1);
+        this.slash_idx = (idx + 1) % cmds.len();
+        cx.notify();
+        cx.stop_propagation();
+    }))
+    .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+        let cmds = current_slash_suggestions(this, cx);
+        if cmds.is_empty() {
+            return;
+        }
+        let idx = this.slash_idx.min(cmds.len() - 1);
+        this.slash_idx = if idx == 0 { cmds.len() - 1 } else { idx - 1 };
+        cx.notify();
+        cx.stop_propagation();
+    }))
+    .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+        if this.slash_query.is_some() {
+            this.slash_query = None;
+            this.slash_idx = 0;
+            cx.notify();
+            cx.stop_propagation();
+        }
+    }))
 }
 
 /// 单条斜杠命令补全候选（静态内置或动态插件/用户命令）。
@@ -129,8 +192,10 @@ where
     let fill = t.fill;
     div()
         .id("composer-slash-popup")
+        .debug_selector(|| "composer-slash-popup".into())
         .max_h(px(230.0))
         .overflow_y_scrollbar()
+        .id("composer-slash-popup-scroll")
         .p(px(4.0))
         .rounded(px(RADIUS_MD))
         .bg(t.surface_2)
