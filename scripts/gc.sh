@@ -31,7 +31,7 @@ mode="${1:-gc}"
 case "$mode" in
   gc|gc-deep) ;;
   *)
-    echo "未知模式: $mode（支持 gc / gc-deep）" >&2
+    echo "未知模式: ${mode}（支持 gc / gc-deep）" >&2
     exit 2
     ;;
 esac

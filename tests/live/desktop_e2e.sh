@@ -152,7 +152,7 @@ is_selected() {
 if [ "$GATEWAY" = "1" ]; then
     echo "  模式: 离线网关（真实桌面 IPC + AgentThread + ScriptedGateway HTTP/SSE，零 token）"
 else
-    echo "  模式: 真模型（配置: $TOML）"
+    echo "  模式: 真模型（配置: ${TOML}）"
 fi
 
 # ── 5. 逐场景独立执行（隔离根放仓库 .test-results 下，避开系统 /tmp 放行）───
