@@ -304,6 +304,9 @@ pub struct ImportOutcome {
     pub kind: ImportSourceKind,
     /// 展示标题。
     pub title: String,
+    /// 关联工作区绝对路径（若源中有记录）。
+    #[serde(default)]
+    pub workspace: Option<String>,
     /// 导入的有效轮数。
     pub turns: usize,
     /// 生成的 Rollout 记录总数。

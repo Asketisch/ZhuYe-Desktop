@@ -150,3 +150,81 @@ fn history_update_preserves_symlink_and_respects_read_only_file() {
     assert!(upsert_history(&link, entry("/tmp/b", 20), false).is_err());
     assert_eq!(read_history(&target).unwrap().len(), 1);
 }
+
+#[test]
+fn register_imported_workspaces_adds_existing_and_unhides_variants_without_stealing_top() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("workspaces.json");
+    let active_ws = dir.path().join("active-proj");
+    let hidden_ws = dir.path().join("hidden-proj");
+    let new_ws = dir.path().join("new-imported-proj");
+    let missing_ws = dir.path().join("missing-on-disk");
+    std::fs::create_dir_all(&active_ws).unwrap();
+    std::fs::create_dir_all(&hidden_ws).unwrap();
+    std::fs::create_dir_all(&new_ws).unwrap();
+
+    upsert_history(
+        &file,
+        WorkspaceInfo {
+            path: active_ws.display().to_string(),
+            label: "active-proj".into(),
+            last_used: 5_000,
+            session_count: 2,
+            hidden: false,
+        },
+        false,
+    )
+    .unwrap();
+    upsert_history(
+        &file,
+        WorkspaceInfo {
+            path: hidden_ws.display().to_string(),
+            label: "hidden-proj".into(),
+            last_used: 1_000,
+            session_count: 1,
+            hidden: true,
+        },
+        false,
+    )
+    .unwrap();
+
+    let hidden_variant = hidden_ws.join("..").join("hidden-proj");
+    let changed = register_imported_workspaces_in(
+        &file,
+        &[
+            "".into(),
+            ".".into(),
+            "/".into(),
+            hidden_variant.display().to_string(),
+            new_ws.display().to_string(),
+            missing_ws.display().to_string(),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        changed, 2,
+        "应恢复 1 个隐藏工作区并新增 1 个真实存在的工作区"
+    );
+
+    let list = read_history(&file).unwrap();
+    assert_eq!(
+        list[0].path,
+        active_ws.display().to_string(),
+        "已有活跃工作区必须保留置顶顺位"
+    );
+    let restored = list
+        .iter()
+        .find(|w| w.path == hidden_ws.display().to_string())
+        .expect("原隐藏工作区应保留并恢复可见");
+    assert!(!restored.hidden);
+    let added = list
+        .iter()
+        .find(|w| w.path == new_ws.display().to_string())
+        .expect("新增真实目录应写入 workspaces.json");
+    assert!(!added.hidden);
+    assert!(
+        list.iter()
+            .all(|w| w.path != missing_ws.display().to_string()),
+        "磁盘上不存在且历史里未出现过的路径不应写进可选工作区列表"
+    );
+}

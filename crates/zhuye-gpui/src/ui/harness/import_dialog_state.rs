@@ -227,15 +227,27 @@ impl ImportDialogState {
         if self.running || self.loading {
             return;
         }
-        let paths: Vec<PathBuf> = self
+        let selected_items: Vec<&DiscoveredImportSession> = self
             .items
             .iter()
             .filter(|item| self.selected.contains(&item.path))
-            .map(|item| item.path.clone())
             .collect();
-        if paths.is_empty() {
+        if selected_items.is_empty() {
             return;
         }
+        let paths: Vec<PathBuf> = selected_items
+            .iter()
+            .map(|item| item.path.clone())
+            .collect();
+        let kind = if self.source_filter != ImportSourceKind::Auto
+            && selected_items
+                .iter()
+                .all(|item| item.kind == self.source_filter)
+        {
+            self.source_filter
+        } else {
+            ImportSourceKind::Auto
+        };
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -243,7 +255,6 @@ impl ImportDialogState {
         self.error = None;
         cx.notify();
 
-        let kind = self.source_filter;
         let opts = ImportOptions {
             include_thinking: self.include_thinking,
             keep_injected: false,
@@ -294,7 +305,29 @@ impl ImportDialogState {
                 }
             }
             if self.base_override.is_none() {
-                NavController::trigger_session_refresh(cx);
+                let mut imported_workspaces = Vec::new();
+                for outcome in &report.imported {
+                    if let Some(ws) = outcome
+                        .workspace
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|w| !w.is_empty())
+                        && !imported_workspaces.iter().any(|seen| seen == ws)
+                    {
+                        imported_workspaces.push(ws.to_string());
+                    }
+                }
+                let imported_sids: Vec<String> = report
+                    .imported
+                    .iter()
+                    .map(|o| o.thread_id.clone())
+                    .collect();
+                crate::ui::harness::sidebar_ops::record_pending_import_reveal(
+                    imported_workspaces,
+                    imported_sids,
+                    cx,
+                );
+                NavController::refresh_sessions_and_workspaces(cx);
             }
             let count = report.imported.len().to_string();
             let msg = tr_vars("import.doneToast", &[("count", &count)], cx);

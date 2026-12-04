@@ -95,7 +95,13 @@ impl SidebarView {
         })
         .detach();
         let nav = NavController::entity(cx);
-        cx.observe(&nav, |_, _, cx| cx.notify()).detach();
+        let initial_reload_seq = nav.read(cx).session_reload_seq;
+        cx.observe(&nav, |this, nav_ent, cx| {
+            let seq = nav_ent.read(cx).session_reload_seq;
+            this.sync_nav_reload(seq, cx);
+            cx.notify();
+        })
+        .detach();
         let last_live_key =
             if let Some(store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
                 let init_key = sidebar_live_key(store.read(cx));
@@ -118,7 +124,7 @@ impl SidebarView {
             sessions: Vec::new(),
             loading: false,
             refresh_seq: 0,
-            last_reload_seq: 0,
+            last_reload_seq: initial_reload_seq,
             last_live_key,
             workspaces_section_collapsed: false,
             workspaces_expanded: false,
@@ -141,7 +147,7 @@ impl SidebarView {
         this
     }
 
-    /// 异步拉取最近会话列表（limit=120）与已登记工作区列表。
+    /// 异步拉取全量会话列表（不截断旧日期历史）与已登记工作区列表。
     pub fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
@@ -153,8 +159,8 @@ impl SidebarView {
             let (list, workspaces) = host
                 .tokio
                 .spawn(async move {
-                    let list = services::sessions::list_sessions(None, Some(120), Some(0))
-                        .unwrap_or_default();
+                    let list =
+                        services::sessions::list_sessions(None, None, Some(0)).unwrap_or_default();
                     let workspaces = services::workspaces::list_workspaces().unwrap_or_default();
                     (list, workspaces)
                 })
@@ -168,6 +174,7 @@ impl SidebarView {
                 this.sessions = list;
                 this.workspaces = workspaces;
                 this.loading = false;
+                this.reveal_pending_imported(cx);
                 cx.notify();
             });
         })
@@ -344,10 +351,7 @@ impl Render for SidebarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let nav = NavController::entity(cx).read(cx).clone();
-        if nav.session_reload_seq != self.last_reload_seq {
-            self.last_reload_seq = nav.session_reload_seq;
-            self.refresh_sessions(cx);
-        }
+        self.sync_nav_reload(nav.session_reload_seq, cx);
 
         let active_id = nav.active_session_id.clone();
         let query = self

@@ -66,11 +66,12 @@ pub async fn bind_session(agent: &MinimalAgent, id: ThreadId) -> HostResult<Bind
                         agent.set_workspace(target.to_path_buf());
                         crate::workspace_state::WorkspaceState::set_additional_dirs(Vec::new());
                     } else {
-                        return Err(HostError {
-                            msg: format!(
-                                "session belongs to workspace {workspace}; select that workspace before opening it"
-                            ),
-                        });
+                        // 外部导入或已迁移的历史会话原目录可能已不在本机：回退为无归属安全态，保证仍可打开回放。
+                        tracing::warn!(
+                            workspace = %workspace,
+                            "会话所属工作区目录不存在，回退为无工作区只读/安全运行目录"
+                        );
+                        crate::workspace_state::WorkspaceState::set_unassigned();
                     }
                 } else if crate::workspace_state::WorkspaceState::is_unassigned() && target.is_dir()
                 {
@@ -180,6 +181,29 @@ mod tests {
             .expect("bind ws_b session");
         assert!(!WorkspaceState::is_unassigned());
         assert!(same_path(&agent.workspace(), ws_b.path()));
+
+        // 3) 打开工作区目录已不在本机的历史导入会话：回退无工作区态而不阻断回放。
+        let sid_missing = ThreadId::new();
+        let missing_dir = ws_a.path().join("removed-worktree");
+        let writer_m = JsonlRolloutWriter::new(
+            sessions_base().expect("isolated sessions base"),
+            sid_missing,
+        );
+        writer_m
+            .record(RolloutRecord::SessionMeta {
+                parent_session_id: None,
+                session_id: sid_missing,
+                model: "stub/test".into(),
+                started_at: chrono::Utc::now(),
+                workspace: Some(missing_dir.display().to_string()),
+            })
+            .await
+            .expect("write missing ws meta");
+        bind_session(&agent, sid_missing)
+            .await
+            .expect("bind session with missing workspace should fall back cleanly");
+        assert!(WorkspaceState::is_unassigned());
+        assert!(agent.active_workspace().is_none());
 
         if let Some(p) = prev {
             WorkspaceState::set(p);

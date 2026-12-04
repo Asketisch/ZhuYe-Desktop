@@ -1,6 +1,6 @@
 //! 会话标题三级精化（自定义名 > AI 标题 > 首条消息派生）与 AI 标题生成。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use zhuye_llm::{
@@ -176,34 +176,47 @@ pub(super) fn message_text(content: &serde_json::Value) -> Option<String> {
 }
 
 pub(super) fn refine_session_titles(base: &Path, sessions: &mut [SessionInfo]) {
+    let _ = refine_session_titles_with_activity(base, sessions);
+}
+
+/// 精化会话标题并返回确实包含对话记录（消息或压缩摘要）的会话 ID 集合，用于过滤空壳文件。
+pub(super) fn refine_session_titles_with_activity(
+    base: &Path,
+    sessions: &mut [SessionInfo],
+) -> HashSet<String> {
     if sessions.is_empty() {
-        return;
+        return HashSet::new();
     }
     let custom = custom_names(base);
     let ai = ai_titles(base);
     let derived = derived_titles(base);
+    let active_ids = derived
+        .iter()
+        .filter(|(_, meta)| meta.has_conversation)
+        .map(|(id, _)| id.clone())
+        .collect();
     for s in sessions.iter_mut() {
         let id = s.session_id.to_string();
         if let Some(name) = custom.get(&id) {
             s.title = Some(strip_injection(name));
         } else if let Some(title) = ai.get(&id) {
             s.title = Some(strip_injection(title));
-        } else if let Some(title) = derived.get(&id) {
+        } else if let Some(title) = derived.get(&id).and_then(|m| m.title.as_deref()) {
             s.title = Some(strip_injection(title));
         }
     }
+    active_ids
 }
 
-pub(super) fn strip_injection(title: &str) -> String {
-    let mut out = String::with_capacity(title.len());
-    let mut rest = title;
-    const CLOSE: &str = "</system-reminder>";
-    while let Some(start) = rest.find("<system-reminder>") {
+fn strip_tagged_segment(text: &str, open: &str, close: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(open) {
         out.push_str(&rest[..start]);
         let after = &rest[start..];
-        match after.find(CLOSE) {
+        match after.find(close) {
             Some(end) => {
-                rest = &after[end + CLOSE.len()..];
+                rest = &after[end + close.len()..];
             }
             None => {
                 rest = "";
@@ -211,6 +224,11 @@ pub(super) fn strip_injection(title: &str) -> String {
         }
     }
     out.push_str(rest);
+    out
+}
+
+pub(super) fn strip_injection(title: &str) -> String {
+    let out = strip_tagged_segment(title, "<system-reminder>", "</system-reminder>");
     let cleaned = out.trim();
     if cleaned.is_empty() {
         return title.trim().to_string();
@@ -258,13 +276,19 @@ pub(super) fn custom_names(base: &Path) -> HashMap<String, String> {
     out
 }
 
-fn derived_titles(base: &Path) -> HashMap<String, String> {
+struct DerivedFileMeta {
+    title: Option<String>,
+    is_user_title: bool,
+    has_conversation: bool,
+}
+
+fn derived_titles(base: &Path) -> HashMap<String, DerivedFileMeta> {
     let mut out = HashMap::new();
     walk_for_titles(base, &mut out);
     out
 }
 
-fn walk_for_titles(dir: &Path, out: &mut HashMap<String, String>) {
+fn walk_for_titles(dir: &Path, out: &mut HashMap<String, DerivedFileMeta>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -274,18 +298,40 @@ fn walk_for_titles(dir: &Path, out: &mut HashMap<String, String>) {
         if path.is_dir() {
             walk_for_titles(&path, out);
         } else if path.extension().and_then(|s| s.to_str()) == Some("jsonl")
-            && let Some((session_id, title)) = first_user_message_title_file(&path)
+            && let Some((session_id, meta)) = scan_session_title_and_activity(&path)
         {
-            out.entry(session_id).or_insert(title);
+            out.entry(session_id)
+                .and_modify(|existing| {
+                    existing.has_conversation |= meta.has_conversation;
+                    if (meta.is_user_title && !existing.is_user_title && meta.title.is_some())
+                        || (existing.title.is_none() && meta.title.is_some())
+                    {
+                        existing.title = meta.title.clone();
+                        existing.is_user_title = meta.is_user_title;
+                    }
+                })
+                .or_insert(meta);
         }
     }
 }
 
-fn first_user_message_title_file(path: &Path) -> Option<(String, String)> {
+fn assistant_fallback_title(content: &serde_json::Value) -> Option<String> {
+    let raw = message_text(content)?;
+    let no_thinking = strip_tagged_segment(&raw, "<thinking>", "</thinking>");
+    let cleaned = strip_tagged_segment(&no_thinking, "<system-reminder>", "</system-reminder>");
+    if cleaned.trim().is_empty() {
+        return None;
+    }
+    derive_title(&cleaned)
+}
+
+fn scan_session_title_and_activity(path: &Path) -> Option<(String, DerivedFileMeta)> {
     use std::io::BufRead;
     let file = std::fs::File::open(path).ok()?;
     let lines = std::io::BufReader::new(file).lines();
     let mut meta_id: Option<String> = None;
+    let mut has_conversation = false;
+    let mut fallback_title: Option<String> = None;
     for line in lines {
         let line = line.ok()?;
         let trimmed = line.trim();
@@ -304,6 +350,7 @@ fn first_user_message_title_file(path: &Path) -> Option<(String, String)> {
                 content,
                 ..
             } => {
+                has_conversation = true;
                 let Some(text) = message_text(&content) else {
                     continue;
                 };
@@ -311,12 +358,46 @@ fn first_user_message_title_file(path: &Path) -> Option<(String, String)> {
                     continue;
                 };
                 let session_id = meta_id.or_else(|| session_file_id(path))?;
-                return Some((session_id, title));
+                return Some((
+                    session_id,
+                    DerivedFileMeta {
+                        title: Some(title),
+                        is_user_title: true,
+                        has_conversation: true,
+                    },
+                ));
+            }
+            RolloutRecord::Message {
+                role: MessageRole::Assistant,
+                content,
+                ..
+            } => {
+                has_conversation = true;
+                if fallback_title.is_none() {
+                    fallback_title = assistant_fallback_title(&content);
+                }
+            }
+            RolloutRecord::Compaction { summary, .. } => {
+                has_conversation = true;
+                if fallback_title.is_none() {
+                    fallback_title = derive_title(&strip_injection(&summary));
+                }
             }
             _ => {}
         }
     }
-    None
+    if !has_conversation && fallback_title.is_none() {
+        return None;
+    }
+    let session_id = meta_id.or_else(|| session_file_id(path))?;
+    Some((
+        session_id,
+        DerivedFileMeta {
+            title: fallback_title,
+            is_user_title: false,
+            has_conversation,
+        },
+    ))
 }
 
 pub(super) fn session_file_id(path: &Path) -> Option<String> {

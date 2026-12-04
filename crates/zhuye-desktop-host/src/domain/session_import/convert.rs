@@ -212,23 +212,33 @@ pub fn parse_zhuye_rollout_file(
     };
 
     let mut turn_ids = HashSet::new();
-    let mut preview = None;
+    let mut user_preview = None;
+    let mut fallback_preview = None;
     for r in &records {
-        if let RolloutRecord::Message {
-            turn_id,
-            role,
-            content,
-        } = r
-        {
-            turn_ids.insert(*turn_id);
-            if preview.is_none() && *role == MessageRole::User {
-                preview = extract_user_preview_from_json(content);
+        match r {
+            RolloutRecord::Message {
+                turn_id,
+                role,
+                content,
+            } => {
+                turn_ids.insert(*turn_id);
+                if *role == MessageRole::User && user_preview.is_none() {
+                    user_preview = extract_message_preview_from_json(content);
+                } else if *role == MessageRole::Assistant && fallback_preview.is_none() {
+                    fallback_preview = extract_message_preview_from_json(content);
+                }
             }
+            RolloutRecord::Compaction { summary, .. }
+                if fallback_preview.is_none() && !summary.trim().is_empty() =>
+            {
+                fallback_preview = Some(summary.trim().chars().take(60).collect());
+            }
+            _ => {}
         }
     }
-    let title = preview
-        .clone()
-        .or_else(|| Some(zhuye_rollout::derive_title_from_body(&content)).flatten());
+    let title = user_preview
+        .or(fallback_preview)
+        .or_else(|| zhuye_rollout::derive_title_from_body(&content));
 
     let session = ImportedSession {
         kind: ImportSourceKind::ZhuyeJsonl,
@@ -246,18 +256,20 @@ pub fn parse_zhuye_rollout_file(
     Ok((session, records))
 }
 
-fn extract_user_preview_from_json(content: &serde_json::Value) -> Option<String> {
-    if let Some(s) = content.as_str()
-        && !s.trim().is_empty()
-    {
-        return Some(s.trim().chars().take(60).collect());
+fn extract_message_preview_from_json(content: &serde_json::Value) -> Option<String> {
+    if let Some(s) = content.as_str() {
+        let trimmed = s.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with("<thinking>") {
+            return Some(trimmed.chars().take(60).collect());
+        }
     }
     if let Some(arr) = content.as_array() {
         for item in arr {
-            if let Some(t) = item.get("text").and_then(|v| v.as_str())
-                && !t.trim().is_empty()
-            {
-                return Some(t.trim().chars().take(60).collect());
+            if let Some(t) = item.get("text").and_then(|v| v.as_str()) {
+                let trimmed = t.trim();
+                if !trimmed.is_empty() && !trimmed.starts_with("<thinking>") {
+                    return Some(trimmed.chars().take(60).collect());
+                }
             }
         }
     }

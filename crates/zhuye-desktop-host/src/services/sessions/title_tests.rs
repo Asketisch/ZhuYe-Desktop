@@ -7,8 +7,8 @@ use tempfile::tempdir;
 use zhuye_protocol::{MessageRole, RolloutRecord, SessionInfo, ThreadId, TurnId, derive_title};
 
 use super::titles::{
-    ai_titles, extract_title_seed, message_text, refine_session_titles, session_file_id,
-    strip_injection, truncate_seed,
+    ai_titles, extract_title_seed, message_text, refine_session_titles,
+    refine_session_titles_with_activity, session_file_id, strip_injection, truncate_seed,
 };
 
 fn write_file(dir: &Path, name: &str, body: &str) -> PathBuf {
@@ -252,4 +252,62 @@ fn strip_injection_removes_system_reminder_blocks() {
         "<system-reminder>x</system-reminder>"
     );
     assert_eq!(strip_injection("a  b\nc"), "a b c");
+}
+
+#[test]
+fn refine_derives_assistant_or_compaction_fallback_and_prefers_user_fragment() {
+    let dir = tempdir().unwrap();
+    let base = dir.path();
+    let day = base.join("2026").join("12").join("03");
+
+    // 1) 仅含助手回复（含 thinking 块）
+    let assist_id = ThreadId::new();
+    let assist_line = r#"{"type":"message","turn_id":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee","role":"assistant","content":[{"type":"text","text":"<thinking>\n推理草稿\n</thinking>"},{"type":"text","text":"完成双语赞助页与榜单改造"}]}"#;
+    write_file(
+        &day,
+        &format!("{assist_id}.jsonl"),
+        &format!("{}\n{assist_line}\n", meta_line(&assist_id)),
+    );
+
+    // 2) 仅含压缩摘要
+    let compact_id = ThreadId::new();
+    let compact_line = r#"{"type":"compaction","turn_id":"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff","strategy":"llm_summarize","removed_count":4,"summary":"旧会话摘要内容","before_tokens":100,"after_tokens":20}"#;
+    write_file(
+        &day,
+        &format!("{compact_id}.jsonl"),
+        &format!("{}\n{compact_line}\n", meta_line(&compact_id)),
+    );
+
+    // 3) 轮转分片：.1 仅助手回复，活跃分片含真实 user 问句，应优先保留 user 标题
+    let rot_id = ThreadId::new();
+    write_file(
+        &day,
+        &format!("{rot_id}.1.jsonl"),
+        &format!("{}\n{assist_line}\n", meta_line(&rot_id)),
+    );
+    write_file(
+        &day,
+        &format!("{rot_id}.jsonl"),
+        &format!("{}\n{BLOCK_ARRAY_USER_MSG}\n", meta_line(&rot_id)),
+    );
+
+    // 4) 空壳（无对话消息）：不纳入活跃 ID 集合
+    let empty_id = ThreadId::new();
+    write_file(&day, &format!("{empty_id}.jsonl"), &meta_line(&empty_id));
+
+    let mut infos = vec![
+        session_info(assist_id, None),
+        session_info(compact_id, None),
+        session_info(rot_id, None),
+        session_info(empty_id, None),
+    ];
+    let active = refine_session_titles_with_activity(base, &mut infos);
+    assert_eq!(infos[0].title.as_deref(), Some("完成双语赞助页与榜单改造"));
+    assert_eq!(infos[1].title.as_deref(), Some("旧会话摘要内容"));
+    assert_eq!(infos[2].title.as_deref(), Some("修复滚动条问题"));
+    assert_eq!(infos[3].title, None);
+    assert!(active.contains(&assist_id.to_string()));
+    assert!(active.contains(&compact_id.to_string()));
+    assert!(active.contains(&rot_id.to_string()));
+    assert!(!active.contains(&empty_id.to_string()));
 }
