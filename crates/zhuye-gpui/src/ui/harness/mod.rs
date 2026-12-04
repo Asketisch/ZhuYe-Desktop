@@ -9,6 +9,8 @@ pub mod dock_tabs;
 #[cfg(all(test, feature = "test-support"))]
 mod dock_ux_tests;
 pub mod import_dialog;
+#[cfg(all(test, feature = "test-support"))]
+mod import_dialog_fixtures;
 mod import_dialog_parts;
 mod import_dialog_state;
 #[cfg(all(test, feature = "test-support"))]

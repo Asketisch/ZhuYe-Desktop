@@ -389,17 +389,21 @@ async fn new_unassigned_chat_button_switches_to_no_workspace_and_sends_cleanly(
         .debug_bounds("sb-new-unassigned-chat")
         .expect("会话区头应渲染新建无工作区会话按钮");
     vcx.simulate_click(btn.center(), Modifiers::default());
-    for _ in 0..8 {
+    // 事件驱动等待异步 clear_workspace 链路完成：单线程 Tokio 运行时可能被
+    // 侧栏全量会话扫描占用（共享隔离 $ZHUYE_HOME + Windows 慢盘），
+    // 固定 8×10ms 等待在 Windows CI 上会超时。
+    let mut entered_unassigned = false;
+    for _ in 0..200 {
         rt.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         });
         draw_and_settle(&mut vcx);
+        if vcx.read(|_| agent.is_unassigned_workspace() && agent.active_workspace().is_none()) {
+            entered_unassigned = true;
+            break;
+        }
     }
-
-    vcx.read(|_| {
-        assert!(agent.is_unassigned_workspace(), "点击后应进入无工作区态");
-        assert!(agent.active_workspace().is_none());
-    });
+    assert!(entered_unassigned, "点击后应进入无工作区态");
     assert!(
         vcx.debug_bounds("top-branch-pill").is_none(),
         "无工作区态不应展示分支胶囊"
