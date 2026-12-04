@@ -159,4 +159,79 @@ impl ComposerView {
         })
         .detach();
     }
+
+    /// 编辑历史消息后重新发送：先阻塞等待后端 `Op::Rewind` 完成截断并刷新内存，再同步回退 UI 回合并按原/新模式投递。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn submit_edited_turn_after_rewind(
+        &self,
+        rewind_id: String,
+        was_running: bool,
+        preview: String,
+        items: Vec<UserInputItem>,
+        workspace: Option<String>,
+        source_command: Option<String>,
+        plan_task: bool,
+        goal_arg: Option<String>,
+        host: HostRuntime,
+        store_h: AgentStoreHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let target_sid = store_h.0.read(cx).state.loaded_session_id.clone();
+        let agent = host.agent.clone();
+        let rt = host.tokio.clone();
+        let agent_for_store = host.agent.clone();
+
+        cx.spawn(async move |_, cx| {
+            let rewind_bg = rewind_id.clone();
+            let res = rt
+                .spawn(async move {
+                    if let Some(sid_str) = target_sid.as_deref()
+                        && let Ok(tid) = ThreadId::parse_str(sid_str)
+                        && agent.model_registry_ready()
+                        && agent.bound_session_id() != Some(tid)
+                    {
+                        services::sessions::bind_session(&agent, tid).await?;
+                    }
+                    if was_running {
+                        let _ = services::agent::interrupt(&agent, None).await;
+                    }
+                    services::agent::rewind(&agent, Some(rewind_bg)).await
+                })
+                .await;
+
+            match res {
+                Ok(Ok(_)) => {
+                    store_h.0.update(cx, |store, cx| {
+                        store.apply_optimistic_rewind(&rewind_id);
+                        store.submit_configured(
+                            preview,
+                            items,
+                            workspace,
+                            source_command,
+                            plan_task,
+                            goal_arg,
+                            agent_for_store,
+                            cx,
+                        );
+                    });
+                }
+                Ok(Err(err)) => {
+                    tracing::error!(error = %err.msg, "编辑历史消息回退失败");
+                    store_h.0.update(cx, |store, cx| {
+                        push_toast(&mut store.state, ToastKind::Error, err.msg);
+                        cx.notify();
+                    });
+                }
+                Err(join_err) => {
+                    let msg = format!("编辑回退任务异常终止: {join_err}");
+                    tracing::error!(error = %msg);
+                    store_h.0.update(cx, |store, cx| {
+                        push_toast(&mut store.state, ToastKind::Error, msg);
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
 }

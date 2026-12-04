@@ -9,7 +9,7 @@ use zhuye_llm::reasoning_effort::{effort_menu_for_model, effort_wire_str};
 
 use presets_data::PRESETS;
 
-/// 供应商分类（对应设置左侧栏与「添加供应商」页面的两组分组）。
+/// 供应商分类（对应设置左侧栏「智谱 / 自定义供应商」分组）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresetCategory {
     Zhipu,

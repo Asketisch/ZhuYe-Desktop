@@ -345,17 +345,19 @@ pub fn abort_turn_or_latest_streaming(turns: &mut [Turn], turn_id: &str) {
 }
 
 /// 回退 Turn 列表到 `to_turn_id` 之前（按 `id` 或 `rollout_id` 匹配；`None` 丢弃末尾一轮）。
-pub fn rewind_turns(turns: &mut Vec<Turn>, to_turn_id: Option<&str>) {
+/// 返回是否实际移除了至少一轮（用于避免乐观回退后迟到的 `TurnRewound` 误清后续新建回合状态）。
+pub fn rewind_turns(turns: &mut Vec<Turn>, to_turn_id: Option<&str>) -> bool {
     let Some(target) = to_turn_id.filter(|s| !s.is_empty()) else {
-        turns.pop();
-        return;
+        return turns.pop().is_some();
     };
     if let Some(pos) = turns
         .iter()
         .position(|t| t.id == target || t.rollout_id.as_deref() == Some(target))
     {
         turns.truncate(pos);
+        return true;
     }
+    false
 }
 
 pub use crate::stores::turns_summary::{
