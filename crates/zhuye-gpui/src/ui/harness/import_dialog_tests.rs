@@ -14,6 +14,7 @@ use zhuye_protocol::{RolloutRecord, ThreadId, TurnId};
 use crate::app::HostRuntime;
 use crate::i18n::{I18nState, Locale};
 use crate::ui::harness::import_dialog::open_import_sessions_dialog_scoped;
+use crate::ui::harness::import_dialog_fixtures::write_assistant_only_history_fixtures;
 use crate::ui::harness::palette_catalog::{PaletteAction, execute_palette_action, palette_catalog};
 use crate::ui::nav::{NavController, NavRoute};
 use crate::ui::tests::boot_ui_harness;
@@ -367,25 +368,8 @@ async fn import_dialog_commit_registers_hidden_workspace_and_reveals_session_in_
     }
 
     let tid = "99999999-aaaa-4bbb-8ccc-dddddddddddd";
-    std::fs::write(
-        claude_dir.join(format!("{tid}.jsonl")),
-        format!(
-            r#"{{"type":"user","sessionId":"{tid}","timestamp":"2026-06-01T08:00:00Z","cwd":"{ws_str}","message":{{"role":"user","content":"旧历史工作区问题"}}}}
-{{"type":"assistant","sessionId":"{tid}","timestamp":"2026-06-01T08:00:02Z","message":{{"role":"assistant","model":"anthropic/claude-sonnet-4-5","content":[{{"type":"text","text":"历史答案"}}]}}}}"#
-        ),
-    )
-    .unwrap();
     let codex_tid = "01a23cc2-33d5-7db3-a8d2-8c10299e8c1f";
-    std::fs::write(
-        codex_dir.join(format!("rollout-{codex_tid}.jsonl")),
-        format!(
-            r#"{{"timestamp":"2026-12-03T16:34:50Z","type":"session_meta","payload":{{"id":"{codex_tid}","cwd":"{ws_str}"}}}}
-{{"timestamp":"2026-12-03T16:34:50Z","type":"turn_context","payload":{{"model":"gpt-6.2-sol","cwd":"{ws_str}"}}}}
-{{"timestamp":"2026-12-03T16:34:50Z","type":"response_item","payload":{{"type":"message","role":"user","content":[{{"type":"input_text","text":"<environment_context><cwd>{ws_str}</cwd></environment_context>"}}]}}}}
-{{"timestamp":"2026-12-03T16:34:55Z","type":"response_item","payload":{{"type":"message","role":"assistant","content":[{{"type":"output_text","text":"我会先检查历史工作区导入流程"}}]}}}}"#
-        ),
-    )
-    .unwrap();
+    write_assistant_only_history_fixtures(&claude_dir, &codex_dir, &ws_str, tid, codex_tid);
 
     // 1) 打开写入默认隔离 $ZHUYE_HOME 的导入弹窗并等待发现完成
     let dlg_state = vcx.update(|window, cx| {
