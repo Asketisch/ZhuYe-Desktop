@@ -91,10 +91,9 @@ pub async fn compact(agent: &MinimalAgent, instructions: Option<String>) -> Host
         .map_err(HostError::from)
 }
 
-/// 回滚会话至指定 turn。
+/// 回滚会话至指定 turn（等待后端截断落盘与回退事件路由完成再返回，防止后续提交读到未截断历史）。
 pub async fn rewind(agent: &MinimalAgent, to_turn_id: Option<String>) -> HostResult<String> {
-    agent
-        .submit_op(Op::Rewind { to_turn_id })
+    crate::state::submit::submit_op_and_wait(agent, Op::Rewind { to_turn_id })
         .await
         .map_err(HostError::from)
 }
@@ -222,13 +221,12 @@ pub async fn kill_background_task(agent: &MinimalAgent, task_id: String) -> Host
         .map_err(HostError::from)
 }
 
-/// 设置权限模式（强类型版）。
+/// 设置权限模式（强类型版；等待引擎切换生效以保证紧随其后的消息立即按新模式执行）。
 pub async fn set_permission_mode_typed(
     agent: &MinimalAgent,
     mode: PermissionMode,
 ) -> HostResult<String> {
-    agent
-        .submit_op(Op::SetPermissionMode { mode })
+    crate::state::submit::submit_op_and_wait(agent, Op::SetPermissionMode { mode })
         .await
         .map_err(HostError::from)
 }

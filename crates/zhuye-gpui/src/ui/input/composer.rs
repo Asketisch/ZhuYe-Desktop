@@ -386,6 +386,9 @@ impl Render for ComposerView {
                                             .min_h(px(88.0))
                                             .flex()
                                             .flex_col()
+                                            .map(|el| {
+                                                crate::ui::input::slash_popup::attach_slash_key_handlers(el, cx)
+                                            })
                                             .capture_action(cx.listener(
                                                 |this, _: &gpui_kit::component::input::Paste, _, cx| {
                                                     if cx.read_from_clipboard().is_none()

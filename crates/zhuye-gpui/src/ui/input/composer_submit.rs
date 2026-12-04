@@ -16,7 +16,8 @@ use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::ui::input::composer::{ComposerView, SendMode, StagedAttachment};
 use crate::ui::input::popovers::{BangRunEntry, launch_bang_shell};
 use crate::ui::input::slash::{
-    SlashOutcome, execute_slash_command, is_task_forwarding_slash, merge_leading_slash_mode,
+    SlashOutcome, execute_slash_command, is_plan_slash, is_task_forwarding_slash,
+    merge_leading_slash_mode,
 };
 use crate::ui::primitives::tr;
 
@@ -302,13 +303,16 @@ impl ComposerView {
                     w.isolated && w.path.trim_end_matches('/') == current_ws.trim_end_matches('/')
                 })
         };
-        let should_create_worktree =
-            worktree_intent.is_some() && !in_worktree && loaded_sid.is_none();
+        let should_create_worktree = worktree_intent.is_some()
+            && !in_worktree
+            && loaded_sid.is_none()
+            && self.edit_rewind_turn.is_none();
 
         if should_create_worktree
             && trimmed.starts_with('/')
             && self.attachments.is_empty()
             && !is_task_forwarding_slash(&trimmed)
+            && !is_plan_slash(&trimmed)
         {
             let msg = tr("composer.worktree.slashUnsupported", cx);
             store_h.0.update(cx, |store, cx| {
@@ -321,11 +325,18 @@ impl ComposerView {
         let source_cmd = trimmed.starts_with('/').then(|| trimmed.clone());
         let mut plan_task = false;
         let mut start_goal = false;
-        if trimmed.starts_with('/') && self.attachments.is_empty() {
+        let has_attachments = !self.attachments.is_empty();
+        if trimmed.starts_with('/') {
             match execute_slash_command(&trimmed, cx) {
                 SlashOutcome::Handled => {
-                    self.clear_after_send(window, cx);
-                    return;
+                    // 携带图片/文件时若直接输入 `/plan`（无后续文本），保留已切换到计划模式的动作并把附件发给 Agent。
+                    if has_attachments && is_plan_slash(&trimmed) {
+                        trimmed.clear();
+                        plan_task = true;
+                    } else {
+                        self.clear_after_send(window, cx);
+                        return;
+                    }
                 }
                 SlashOutcome::PlanTask(task) => {
                     trimmed = task;
@@ -359,24 +370,20 @@ impl ComposerView {
         let submit_ws = host.agent.active_workspace().is_none().then(String::new);
 
         if let Some(rewind_id) = self.edit_rewind_turn.take() {
-            let agent = host.agent.clone();
-            let rt = host.tokio.clone();
-            store_h.0.update(cx, |store, cx| {
-                store.submit_user_input(
-                    trimmed.clone(),
-                    items.clone(),
-                    submit_ws.clone(),
-                    source_cmd.clone(),
-                    agent.clone(),
-                    cx,
-                );
-            });
-            cx.spawn(async move |_, _| {
-                let _ = rt
-                    .spawn(async move { services::agent::rewind(&agent, Some(rewind_id)).await })
-                    .await;
-            })
-            .detach();
+            let goal_arg = start_goal.then(|| trimmed.clone());
+            self.submit_edited_turn_after_rewind(
+                rewind_id,
+                is_running,
+                trimmed.clone(),
+                items,
+                submit_ws,
+                source_cmd,
+                plan_task,
+                goal_arg,
+                host,
+                store_h,
+                cx,
+            );
         } else {
             let revising_plan = crate::ui::harness::plan_dock::revise_pending_plan_if_any(cx);
             if is_running && (self.send_mode == SendMode::Steer || revising_plan) {

@@ -173,6 +173,14 @@ impl AgentStore {
         }
     }
 
+    /// 在发送重新生成的回合前先乐观回退 UI 回合与挂起门状态，避免迟到 `TurnRewound` 误截断新回合。
+    pub(crate) fn apply_optimistic_rewind(&mut self, to_turn_id: &str) {
+        if crate::stores::turns::rewind_turns(&mut self.state.turns, Some(to_turn_id)) {
+            self.state.plan_draft = None;
+            crate::stores::reducer_helpers::clear_turn_pending_interactions(&mut self.state);
+        }
+    }
+
     pub(crate) fn pending_interaction_count(&self) -> usize {
         active_pending_interaction_count(&self.state, self.background.total_pending_count())
     }
@@ -191,7 +199,8 @@ impl AgentStore {
     ) {
         let can_bind = agent.model_registry_ready() || agent.is_install_started();
         let had_session = self.state.loaded_session_id.is_some();
-        let read_prefs = (!had_session && can_bind) || sync_prefs_even_if_bound;
+        let force_perm_sync = std::mem::take(&mut self.pending_permission_sync);
+        let read_prefs = (!had_session && can_bind) || sync_prefs_even_if_bound || force_perm_sync;
         let pref_sid = self.state.loaded_session_id.as_deref();
         let (approval_policy, pending_perm_mode, pending_prompt_sel) = cx
             .try_global::<PreferencesStore>()

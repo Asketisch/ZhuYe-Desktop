@@ -144,9 +144,22 @@ pub async fn submit(
 ///
 /// 供 `commands/mod.rs` 的 12 个 Op 命令统一调用。
 pub async fn submit_op(agent: &MinimalAgent, op: zhuye_protocol::Op) -> anyhow::Result<String> {
-    // 前台远程会话:op(interrupt / 审批 / compact / permission …)直接写
-    // 远端 stdin;submission id 由远端回执事件按 id 关联(无本地 per-turn
-    // 通道,泵统一分流)。
+    submit_op_with_wait(agent, op, false).await
+}
+
+/// 投递控制类 `Op` 并等待其在后端主循环执行完毕且完成事件路由（用于回退、权限切换等需严格定序的步骤）。
+pub async fn submit_op_and_wait(
+    agent: &MinimalAgent,
+    op: zhuye_protocol::Op,
+) -> anyhow::Result<String> {
+    submit_op_with_wait(agent, op, true).await
+}
+
+async fn submit_op_with_wait(
+    agent: &MinimalAgent,
+    op: zhuye_protocol::Op,
+    wait: bool,
+) -> anyhow::Result<String> {
     if let Some(sid) = super::remote::foreground_remote(agent) {
         let submission = zhuye_protocol::Submission::with_id(uuid::Uuid::new_v4().to_string(), op);
         let id = submission.id.clone();
@@ -154,7 +167,7 @@ pub async fn submit_op(agent: &MinimalAgent, op: zhuye_protocol::Op) -> anyhow::
         return Ok(id);
     }
     let thread = current_thread(agent)?;
-    let _transition = agent.inner.session_transition_lock.lock().await;
+    let transition = agent.inner.session_transition_lock.lock().await;
     ensure_current_thread(agent, &thread)?;
     if matches!(op, zhuye_protocol::Op::Steer { .. }) {
         ensure_workspace_matches(
@@ -166,22 +179,25 @@ pub async fn submit_op(agent: &MinimalAgent, op: zhuye_protocol::Op) -> anyhow::
     let shutdown = matches!(op, zhuye_protocol::Op::Shutdown);
     let submission = zhuye_protocol::Submission::with_id(uuid::Uuid::new_v4().to_string(), op);
     let id = submission.id.clone();
-    // 这类 op 通常无 per-turn 流式输出(审批/effort/permission 立即生效),
-    // 但仍走 submit 以保持生命周期事件(SessionConfigured / PermissionModeChanged 等)
-    // 的 fan-out 一致性。
     let mut handle = thread.submit(submission).await;
+    drop(transition);
     if shutdown {
         thread.cancel_token().cancel();
     }
-    let inner = agent.inner.clone();
-    let sid = agent.bound_session_id();
-    let sub_id = id.clone();
+    let (done_tx, done_rx) = wait.then(tokio::sync::oneshot::channel::<()>).unzip();
+    let (inner, sid, sub_id) = (agent.inner.clone(), agent.bound_session_id(), id.clone());
     agent.spawn_task(async move {
         while let Some(event) = handle.next().await {
             super::session::route_event(&inner, &thread, sid, event);
         }
+        if let Some(tx) = done_tx {
+            let _ = tx.send(());
+        }
         tracing::debug!("[zhuye-gui] op turn {} forwarder closed", sub_id);
     });
+    if let Some(rx) = done_rx {
+        let _ = rx.await;
+    }
     Ok(id)
 }
 

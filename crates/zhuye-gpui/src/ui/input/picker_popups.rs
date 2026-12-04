@@ -433,6 +433,7 @@ pub(crate) fn render_picker_popup_body(
         .max_w(px(if is_model { 400.0 } else { 340.0 }))
         .max_h(px(240.0))
         .overflow_y_scrollbar()
+        .id(("composer-picker-scroll", kind as usize))
         .p(px(4.0))
         .rounded(px(RADIUS_MD))
         .bg(t.surface_2)

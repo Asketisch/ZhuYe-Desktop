@@ -347,6 +347,17 @@ pub fn count_diff_lines(diff: &str) -> (usize, usize) {
     (added, removed)
 }
 
+/// 将前端 UI `Turn.id` 解析为持久化 rollout `turn_id`（实时流式回合两 ID 不同；若尚无 `rollout_id` 则退回原 ID）。
+pub fn rollout_or_turn_id(turns: &[Turn], turn_id: &str) -> String {
+    turns
+        .iter()
+        .find(|t| t.id == turn_id)
+        .and_then(|t| t.rollout_id.as_deref())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(turn_id)
+        .to_string()
+}
+
 /// 编辑历史用户消息时的回退目标计算（对齐 `ChatBinding.tsx::editRewindTargetFor`）。
 pub fn edit_rewind_target_for(turns: &[Turn], turn_id: &str) -> Option<(String, String)> {
     let turn = turns.iter().find(|t| t.id == turn_id)?;
@@ -354,5 +365,11 @@ pub fn edit_rewind_target_for(turns: &[Turn], turn_id: &str) -> Option<(String, 
         TurnItem::UserText { text } => Some(text.clone()),
         _ => None,
     })?;
-    Some((turn_id.to_string(), user_text))
+    let target_id = turn
+        .rollout_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&turn.id)
+        .to_string();
+    Some((target_id, user_text))
 }
