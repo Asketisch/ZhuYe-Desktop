@@ -1,0 +1,134 @@
+//! `AgentStore` 对外语义写操作收口（消除视图层对 `AgentState` 字段的直接写入）。
+
+use gpui_kit::Context;
+use zhuye_desktop_host::state::MinimalAgent;
+use zhuye_protocol::PromptSelection;
+
+use crate::stores::agent_store::AgentStore;
+use crate::stores::policy::promote_new_session_prefs;
+use crate::stores::preferences::PreferencesStore;
+use crate::stores::queue::remove_queued_message as queue_remove;
+use crate::stores::reducer::push_toast;
+use crate::stores::types::{PromptState, ToastKind, WorktreeIntent};
+
+impl AgentStore {
+    /// 推入一条全局轻提示并触发 UI 刷新。
+    pub fn push_toast(&mut self, kind: ToastKind, message: String, cx: &mut Context<Self>) {
+        push_toast(&mut self.state, kind, message);
+        cx.notify();
+    }
+
+    /// 关闭指定 ID 的全局轻提示（若存在则刷新 UI）。
+    pub fn dismiss_toast(&mut self, id: &str, cx: &mut Context<Self>) {
+        let before = self.state.toasts.len();
+        self.state.toasts.retain(|t| t.id != id);
+        if self.state.toasts.len() != before {
+            cx.notify();
+        }
+    }
+
+    /// 更新当前会话权限模式标记，并可选同步标记首次提交需下发偏好到宿主机。
+    pub fn set_permission_mode(
+        &mut self,
+        mode: impl Into<String>,
+        pending_sync: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.current.permission_mode = mode.into();
+        if pending_sync {
+            self.pending_permission_sync = true;
+        }
+        cx.notify();
+    }
+
+    /// 同步提示词选择与可选 Plan 模式切换（Prompt 选择器提交专用）。
+    pub fn update_prompt_selection(
+        &mut self,
+        selection: PromptSelection,
+        profile: String,
+        fallback: PromptState,
+        switch_to_plan: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let updated = match self.state.prompt.take() {
+            Some(mut prev) => {
+                prev.selection = selection;
+                prev.profile = profile;
+                prev
+            }
+            None => fallback,
+        };
+        self.state.prompt = Some(updated);
+        if switch_to_plan {
+            self.state.current.permission_mode = "plan".to_string();
+        }
+        cx.notify();
+    }
+
+    /// 更新当前会话 Goal 模式激活状态，并在退出时清理快照。
+    pub fn set_goal_active(&mut self, active: bool, clear_snapshot: bool, cx: &mut Context<Self>) {
+        self.state.current.goal_active = active;
+        if clear_snapshot {
+            self.goal_snapshot = None;
+        }
+        cx.notify();
+    }
+
+    /// 清除状态栏/检查器展示的最近会话级错误。
+    pub fn clear_last_error(&mut self, cx: &mut Context<Self>) {
+        if self.state.current.last_error.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// 设置或清除新会话首条提交前的隔离 worktree 意图。
+    pub fn set_worktree_intent(&mut self, intent: Option<WorktreeIntent>, cx: &mut Context<Self>) {
+        self.state.current.worktree_intent = intent;
+        cx.notify();
+    }
+
+    /// 延迟创建 worktree 成功后同步清理意图、提示用户并转正预分配会话 ID 与偏好。
+    pub fn apply_worktree_created(
+        &mut self,
+        bound_sid: Option<String>,
+        toast_msg: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.current.worktree_intent = None;
+        push_toast(&mut self.state, ToastKind::Info, toast_msg);
+        if let Some(sid) = bound_sid {
+            self.state.current.loaded_session_id = Some(sid.clone());
+            if let Some(prefs) = cx.try_global::<PreferencesStore>() {
+                promote_new_session_prefs(prefs, &sid);
+            }
+        }
+        cx.notify();
+    }
+
+    /// 从发送队列移除一条消息，并可选立即转向（Steer）发送。
+    pub fn remove_queued_message(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        let removed = queue_remove(&mut self.state, id);
+        if removed {
+            cx.notify();
+        }
+        removed
+    }
+
+    /// 当后台事件通道出现 `LagGap` 丢消息时，按宿主机存活后台线程表校准本地运行态，消除幽灵呼吸灯。
+    pub fn reconcile_background_with_host(&mut self, agent: &MinimalAgent, cx: &mut Context<Self>) {
+        let live: std::collections::HashSet<String> = agent
+            .live_background_session_ids()
+            .into_iter()
+            .map(|id| id.to_string())
+            .collect();
+        if self.background.reconcile_with_host(&live) {
+            cx.notify();
+        }
+    }
+
+    /// 在不触发外部 `cx` 的测试场景更新全局配置镜像。
+    #[cfg(test)]
+    pub(crate) fn state_mut_for_test(&mut self) -> &mut crate::stores::types::AgentState {
+        &mut self.state
+    }
+}

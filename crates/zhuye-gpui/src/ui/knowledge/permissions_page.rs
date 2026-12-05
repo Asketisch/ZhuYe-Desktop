@@ -161,7 +161,7 @@ impl Render for PermissionsPageView {
         let t = theme(cx);
         let guard = cx
             .try_global::<AgentStoreHandle>()
-            .and_then(|h| h.0.read(cx).state.guard_stats.clone());
+            .and_then(|h| h.0.read(cx).state().guard_stats().cloned());
 
         div()
             .id("zhuye-permissions-page")

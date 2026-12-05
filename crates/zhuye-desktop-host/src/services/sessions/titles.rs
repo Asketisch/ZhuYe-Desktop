@@ -9,6 +9,10 @@ use zhuye_llm::{
 };
 use zhuye_protocol::{MessageRole, RolloutRecord, SessionInfo, ThreadId, derive_title};
 
+use crate::domain::session_title::TitleScanState;
+pub(super) use crate::domain::session_title::{
+    extract_rollout_message_text as message_text, strip_injection,
+};
 use crate::error::{HostError, HostResult};
 use crate::session_replay::{replay_session, sessions_base};
 use crate::state::MinimalAgent;
@@ -155,26 +159,6 @@ pub(super) fn extract_title_seed(records: &[RolloutRecord]) -> (Option<String>, 
     (user, assistant)
 }
 
-pub(super) fn message_text(content: &serde_json::Value) -> Option<String> {
-    match content {
-        serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
-        serde_json::Value::Array(blocks) => {
-            let texts: Vec<&str> = blocks
-                .iter()
-                .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("text"))
-                .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
-                .collect();
-            let joined = texts.join(" ");
-            if joined.trim().is_empty() {
-                None
-            } else {
-                Some(joined)
-            }
-        }
-        _ => None,
-    }
-}
-
 pub(super) fn refine_session_titles(base: &Path, sessions: &mut [SessionInfo]) {
     let _ = refine_session_titles_with_activity(base, sessions);
 }
@@ -202,38 +186,10 @@ pub(super) fn refine_session_titles_with_activity(
         } else if let Some(title) = ai.get(&id) {
             s.title = Some(strip_injection(title));
         } else if let Some(title) = derived.get(&id).and_then(|m| m.title.as_deref()) {
-            s.title = Some(strip_injection(title));
+            s.title = Some(title.to_string());
         }
     }
     active_ids
-}
-
-fn strip_tagged_segment(text: &str, open: &str, close: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find(open) {
-        out.push_str(&rest[..start]);
-        let after = &rest[start..];
-        match after.find(close) {
-            Some(end) => {
-                rest = &after[end + close.len()..];
-            }
-            None => {
-                rest = "";
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-pub(super) fn strip_injection(title: &str) -> String {
-    let out = strip_tagged_segment(title, "<system-reminder>", "</system-reminder>");
-    let cleaned = out.trim();
-    if cleaned.is_empty() {
-        return title.trim().to_string();
-    }
-    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub(super) fn ai_titles(base: &Path) -> HashMap<String, String> {
@@ -315,24 +271,11 @@ fn walk_for_titles(dir: &Path, out: &mut HashMap<String, DerivedFileMeta>) {
     }
 }
 
-fn assistant_fallback_title(content: &serde_json::Value) -> Option<String> {
-    let raw = message_text(content)?;
-    let no_thinking = strip_tagged_segment(&raw, "<thinking>", "</thinking>");
-    let cleaned = strip_tagged_segment(&no_thinking, "<system-reminder>", "</system-reminder>");
-    if cleaned.trim().is_empty() {
-        return None;
-    }
-    derive_title(&cleaned)
-}
-
 fn scan_session_title_and_activity(path: &Path) -> Option<(String, DerivedFileMeta)> {
     use std::io::BufRead;
     let file = std::fs::File::open(path).ok()?;
-    let lines = std::io::BufReader::new(file).lines();
-    let mut meta_id: Option<String> = None;
-    let mut has_conversation = false;
-    let mut fallback_title: Option<String> = None;
-    for line in lines {
+    let mut state = TitleScanState::new();
+    for line in std::io::BufReader::new(file).lines() {
         let line = line.ok()?;
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -341,61 +284,22 @@ fn scan_session_title_and_activity(path: &Path) -> Option<(String, DerivedFileMe
         let Ok(record) = serde_json::from_str::<RolloutRecord>(trimmed) else {
             continue;
         };
-        match record {
-            RolloutRecord::SessionMeta { session_id, .. } => {
-                meta_id = Some(session_id.to_string());
-            }
-            RolloutRecord::Message {
-                role: MessageRole::User,
-                content,
-                ..
-            } => {
-                has_conversation = true;
-                let Some(text) = message_text(&content) else {
-                    continue;
-                };
-                let Some(title) = derive_title(&text) else {
-                    continue;
-                };
-                let session_id = meta_id.or_else(|| session_file_id(path))?;
-                return Some((
-                    session_id,
-                    DerivedFileMeta {
-                        title: Some(title),
-                        is_user_title: true,
-                        has_conversation: true,
-                    },
-                ));
-            }
-            RolloutRecord::Message {
-                role: MessageRole::Assistant,
-                content,
-                ..
-            } => {
-                has_conversation = true;
-                if fallback_title.is_none() {
-                    fallback_title = assistant_fallback_title(&content);
-                }
-            }
-            RolloutRecord::Compaction { summary, .. } => {
-                has_conversation = true;
-                if fallback_title.is_none() {
-                    fallback_title = derive_title(&strip_injection(&summary));
-                }
-            }
-            _ => {}
+        state.push(&record);
+        if state.is_ready_to_stop() {
+            break;
         }
     }
-    if !has_conversation && fallback_title.is_none() {
+    let meta = state.finish();
+    if !meta.has_conversation && meta.title.is_none() {
         return None;
     }
-    let session_id = meta_id.or_else(|| session_file_id(path))?;
+    let session_id = meta.session_id.or_else(|| session_file_id(path))?;
     Some((
         session_id,
         DerivedFileMeta {
-            title: fallback_title,
-            is_user_title: false,
-            has_conversation,
+            title: meta.title,
+            is_user_title: meta.is_user_title,
+            has_conversation: meta.has_conversation,
         },
     ))
 }

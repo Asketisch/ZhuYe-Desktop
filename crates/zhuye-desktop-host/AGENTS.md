@@ -10,12 +10,12 @@
 
 | 子区 | 一句话职责 | 进它读哪篇 |
 |---|---|---|
-| `src/domain/` | UI 无关纯领域核心（`codec` / `media` / `pipeline` / `traces` / `stats` / `tailscale` / `discussion` / `sandbox` / `session_import` / `worktree` / `git_branch` / `leaderboards` / `prompt_env` / `recall_hook` / `config_health` / `activity`） | [src/domain/AGENTS.md](src/domain/AGENTS.md) |
+| `src/domain/` | UI 无关纯领域核心（`codec` / `media` / `pipeline` / `traces` / `stats` / `tailscale` / `discussion` / `sandbox` / `session_import` / `session_title` / `worktree` / `git_branch` / `leaderboards` / `prompt_env` / `recall_hook` / `config_health` / `activity`） | [src/domain/AGENTS.md](src/domain/AGENTS.md) |
 | `src/error.rs` | `HostError` / `HostResult<T>` 统一宿主错误包装及上游 `From` 转换 | — |
 | `src/runtime.rs` | `HostPlatformSink` trait（事件广播、浏览器帧分发、异步任务调度） | — |
 | `src/session_replay.rs` | 全树按时间序会话 JSONL 回放、导出与 preload 构造（与 `sessions_base` 同源） | — |
 | `src/state/` | `MinimalAgent` 宿主 facade：安装、提交、换绑、后台线程表、热重载、插件/MCP/远程接入 | [src/state/AGENTS.md](src/state/AGENTS.md) |
-| `src/services/` | 纯 Rust 宿主服务：`health` / `leaderboards`（`gh-proxy.com` 优先 + GitHub 原始回退 + `~/.zhuye/cache/leaderboards/` 6h TTL 缓存）/ `agent`（含 `kill_background_task` 终止后台进程）/ `effort` / `permissions` / `prompts` / `memory` / `runtime_status` / `workspaces`（含 `clear_workspace` 无归属模式切换与 `register_imported_workspaces` 历史导入工作区登记/取消隐藏）/ `config` / `export` / `sessions`（`bind_session` 自动对齐无归属、跨工作区与已失效目录会话回退，`list` + `titles` 对无 `user` 文本的助手回复/压缩摘要派生标题并在过滤纯空壳时保留非空对话，含 `import` 外部会话发现、预览与落盘）/ `models`（含 `presets` 预设目录与 `catalog_store` 侧车同步） / `files` / `search` / `git` / `pty` / `shell` / `lsp` / `mcp` / `plugins`（`mod` + `bundled` 内置 9 门控含 `background-watch` 与 `[plugins.config]`/`user_config` 校验保存） / `skills` / `notes` / `preview` / `maintenance` / `agents` / `orchestration` / `connect` / `telemetry` | — |
+| `src/services/` | 纯 Rust 宿主服务：`health` / `leaderboards`（`gh-proxy.com` 优先 + GitHub 原始回退 + `~/.zhuye/cache/leaderboards/` 6h TTL 缓存；解析与快照拼装下沉 `domain::leaderboards`）/ `agent`（含 `kill_background_task` 终止后台进程）/ `effort` / `permissions` / `prompts` / `memory` / `runtime_status` / `workspaces`（含 `clear_workspace` 无归属模式切换与 `register_imported_workspaces` 历史导入工作区登记/取消隐藏）/ `config` / `export` / `sessions`（`bind_session_with_records` 单次读盘复用到前端，`list` + `titles` 复用 `domain::session_title::TitleScanState` O(1) 行流式扫描并在无 `user` 文本时回退助手/压缩摘要，含 `import` 外部会话发现、预览与落盘）/ `models`（含 `presets` 预设目录与 `catalog_store` 侧车同步） / `files` / `search` / `git` / `pty` / `shell` / `lsp` / `mcp` / `plugins`（`mod` + `bundled` 内置 9 门控含 `background-watch` 与 `[plugins.config]`/`user_config` 校验保存） / `skills` / `notes` / `preview` / `maintenance` / `agents` / `orchestration` / `connect` / `telemetry` | — |
 | `examples/desktop_ipc_bridge/` | 无头 JSONL 全链路桥接二进制，驱动 `services/` 与 `AgentThread` 供 `tests/e2e_gateway/` 与 `tests/live/` 验证 | — |
 | `tests/perf_budgets.rs` | 500 会话索引与 5k 记录回放性能预算集成测试 | — |
 | 顶层支撑模块 | `agent_state`、`browser_backend`、`hook_store`、`lsp_runtime`、`mcp`、`mcp_tools`、`media_backend`、`memory_store`、`persistence`、`shell_env`、`shell_sessions`、`status_server`、`workspace_state`（含 `WorkspaceSelection::Unassigned` 无归属工作区态与 `$HOME`/`$ZHUYE_HOME` 安全运行目录回退） | — |
@@ -24,7 +24,7 @@
 
 - 禁止引入任何 `gpui` / GUI 框架依赖（及已退役的 `tauri`）；向 UI 推流、派发浏览器帧或异步任务时一律经 `HostPlatformSink` 抽象完成。
 - 所有自有生产文件与测试子模块严格控制在 ≤ 500 行内（如 `services/sessions/` 按 `bind` / `list` / `crud` / `titles` / `search` / `name` / `sidecar` / `title_commit` 拆模块）。
-- 与 `zhuye-gpui` 直连约定：`zhuye-gpui::app::HostRuntime` 持有 `MinimalAgent` 并在独立 Tokio 运行时驱动 `services/*`，视图层不直接触碰 `MinimalAgentInner`。
+- 与 `zhuye-gpui` 直连约定：`zhuye-gpui::app::HostRuntime` 持有 `MinimalAgent` 并在独立 Tokio 运行时驱动 `services/*`；`MinimalAgent.inner` 与 `MinimalAgentInner` 严格保持 `pub(crate)`，UI 与集成测试通过 `MinimalAgent` 公开 facade（及 `test-support` 特性测试接口）交互。
 
 ## 深入阅读
 

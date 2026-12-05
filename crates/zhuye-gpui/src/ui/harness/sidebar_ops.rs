@@ -332,8 +332,7 @@ impl SidebarView {
                         Ok(Err(e)) => tr_vars("sidebar.exportErr", &[("err", e.msg)], cx),
                         Err(e) => tr_vars("sidebar.exportErr", &[("err", e.to_string())], cx),
                     };
-                    crate::stores::reducer::push_toast(&mut store.state, ToastKind::Info, msg);
-                    cx.notify();
+                    store.push_toast(ToastKind::Info, msg, cx);
                 });
             }
         })

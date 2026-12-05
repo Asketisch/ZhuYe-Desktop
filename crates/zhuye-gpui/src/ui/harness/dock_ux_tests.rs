@@ -126,7 +126,7 @@ async fn plan_surfacing_opens_dock_and_composer_bar_never_clips_actions(cx: &mut
     settle(&mut vcx);
     vcx.read(|cx| {
         assert!(
-            store.read(cx).state.pending_plan.is_none(),
+            store.read(cx).state().pending_plan().is_none(),
             "输入框提交修订意见应以 Revise 放行并清理挂起计划"
         );
     });
@@ -245,7 +245,8 @@ async fn todo_capsule_turn_changes_distinction_and_inspector_usage_merge(cx: &mu
     let agent = vcx.read(|cx| cx.global::<HostRuntime>().agent.clone());
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
-            s.state.loaded_session_id = Some("sess-ux".into());
+            s.state_mut_for_test()
+                .set_loaded_session_id_for_test(Some("sess-ux".into()));
             let mut turn = Turn {
                 id: "t-ux".into(),
                 rollout_id: None,
@@ -276,7 +277,7 @@ async fn todo_capsule_turn_changes_distinction_and_inspector_usage_merge(cx: &mu
                 child_id: None,
                 elapsed_ms: Some(10),
             });
-            s.state.turns.push(turn);
+            s.state_mut_for_test().push_turn_for_test(turn);
             s.ingest_foreground_batch(
                 &[
                     Event::new(
@@ -385,15 +386,16 @@ async fn top_right_capsule_shows_plan_and_goal_status_and_opens_at_top_right(
     // 1) 计划模式 + Todo 场景：顶部展示 Plan/Todo 胶囊，展开后悬浮面板固定在会话右上角且含计划状态段
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
-            s.state.loaded_session_id = Some("sess-cap".into());
-            s.state.permission_mode = "plan".into();
-            s.state.plan_draft = Some(crate::stores::aux_types::PlanDraftState {
+            let st = s.state_mut_for_test();
+            st.set_loaded_session_id_for_test(Some("sess-cap".into()));
+            st.set_permission_mode_for_test("plan");
+            st.set_plan_draft_for_test(Some(crate::stores::aux_types::PlanDraftState {
                 draft_id: "d1".into(),
                 markdown: "# 官网改造计划\n- 第一步".into(),
                 path: None,
                 updated_at: 1,
-            });
-            s.state.todos.push(crate::stores::types::TodoItemState {
+            }));
+            st.push_todo_for_test(crate::stores::types::TodoItemState {
                 content: "初始化项目".into(),
                 status: crate::stores::types::TodoItemStatus::InProgress,
                 active_form: None,
@@ -436,10 +438,11 @@ async fn top_right_capsule_shows_plan_and_goal_status_and_opens_at_top_right(
     // 2) 目标模式（即使无 Todo）场景：顶部展示「目标」状态胶囊，点击在会话右上角展开并支持直达目标页
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
-            s.state.permission_mode = "auto".into();
-            s.state.plan_draft = None;
-            s.state.todos.clear();
-            s.state.goal_active = true;
+            let st = s.state_mut_for_test();
+            st.set_permission_mode_for_test("auto");
+            st.set_plan_draft_for_test(None);
+            st.clear_todos_for_test();
+            st.set_goal_active_for_test(true);
             let mut gs =
                 zhuye_goal::GoalState::new("完成静态站构建".to_string(), None, Some(50_000));
             gs.turn_count = 2;

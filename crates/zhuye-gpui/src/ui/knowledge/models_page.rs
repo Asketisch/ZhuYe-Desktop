@@ -111,8 +111,7 @@ impl ModelsPageView {
                     && let Some(h) = cx.try_global::<AgentStoreHandle>().cloned()
                 {
                     h.0.update(cx, |s, cx| {
-                        crate::stores::reducer::push_toast(&mut s.state, ToastKind::Error, e.msg);
-                        cx.notify();
+                        s.push_toast(ToastKind::Error, e.msg, cx);
                     });
                 }
                 this.refresh(cx);

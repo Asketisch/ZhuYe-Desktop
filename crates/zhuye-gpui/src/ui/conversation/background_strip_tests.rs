@@ -66,7 +66,8 @@ async fn background_strip_renders_collapses_and_dismisses_finished(
     ];
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
-            s.state.loaded_session_id = Some("sess-bg-1".into());
+            s.state_mut_for_test()
+                .set_loaded_session_id_for_test(Some("sess-bg-1".into()));
             s.ingest_foreground_batch(&events, false, &agent, cx);
         });
     });
@@ -164,7 +165,8 @@ async fn sidebar_shows_running_indicator_for_background_process_session(
             cx.notify();
         });
         store.update(cx, |s, cx| {
-            s.state.loaded_session_id = Some(tid_str.clone());
+            s.state_mut_for_test()
+                .set_loaded_session_id_for_test(Some(tid_str.clone()));
             s.ingest_foreground_batch(&ev, false, &agent, cx);
         });
     });

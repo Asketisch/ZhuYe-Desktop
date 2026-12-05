@@ -54,12 +54,7 @@ pub fn truncate_notification_body(text: &str) -> String {
 
 /// 计算当前活跃状态中的待审批/交互总数。
 pub fn active_pending_interaction_count(state: &AgentState, background_pending: usize) -> usize {
-    state.pending_approvals.len()
-        + state.pending_questions.len()
-        + state.pending_ask_user.len()
-        + state.pending_elicitations.len()
-        + usize::from(state.pending_plan.is_some())
-        + background_pending
+    state.pending_interaction_count() + background_pending
 }
 
 /// 同步更新 macOS Dock 徽标计数。

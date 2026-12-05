@@ -71,9 +71,8 @@ pub(crate) fn render_queued_strip(
                             cx.try_global::<AgentStoreHandle>().cloned(),
                         ) {
                             h.0.update(cx, |s, cx| {
-                                s.state.queued_messages.retain(|m| m.id != qid_steer);
+                                s.remove_queued_message(&qid_steer, cx);
                                 s.steer(items.clone(), None, host.agent.clone());
-                                cx.notify();
                             });
                         }
                     }),
@@ -88,8 +87,7 @@ pub(crate) fn render_queued_strip(
                     .on_click(move |_, _, cx| {
                         if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                             h.0.update(cx, |s, cx| {
-                                s.state.queued_messages.retain(|m| m.id != qid_rm);
-                                cx.notify();
+                                s.remove_queued_message(&qid_rm, cx);
                             });
                         }
                     }),

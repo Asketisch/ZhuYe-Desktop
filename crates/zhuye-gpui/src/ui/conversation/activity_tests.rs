@@ -80,8 +80,9 @@ async fn multiple_commands_and_thinking_fold_into_one_outer_group_with_collapsed
 
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
-            s.state.loaded_session_id = Some("sess-act-mix".into());
-            s.state.turns = vec![Turn {
+            let st = s.state_mut_for_test();
+            st.set_loaded_session_id_for_test(Some("sess-act-mix".into()));
+            st.set_turns_for_test(vec![Turn {
                 id: "turn-mix".into(),
                 rollout_id: None,
                 status: TurnRunStatus::Done,
@@ -112,7 +113,7 @@ async fn multiple_commands_and_thinking_fold_into_one_outer_group_with_collapsed
                         streaming: false,
                     },
                 ],
-            }];
+            }]);
             cx.notify();
         });
     });
@@ -269,8 +270,9 @@ async fn running_activity_shows_current_work_and_session_lights_breathe(cx: &mut
             cx.notify();
         });
         store.update(cx, |s, cx| {
-            s.state.loaded_session_id = Some(sid_str.clone());
-            s.state.turns = vec![Turn {
+            let st = s.state_mut_for_test();
+            st.set_loaded_session_id_for_test(Some(sid_str.clone()));
+            st.set_turns_for_test(vec![Turn {
                 id: "turn-live".into(),
                 rollout_id: None,
                 status: TurnRunStatus::Streaming,
@@ -287,7 +289,7 @@ async fn running_activity_shows_current_work_and_session_lights_breathe(cx: &mut
                     args_stream: None,
                     output_stream: None,
                 }],
-            }];
+            }]);
             cx.notify();
         });
     });
@@ -305,8 +307,9 @@ async fn running_activity_shows_current_work_and_session_lights_breathe(cx: &mut
     // 3) 回合完成后，呼吸特效立即收起
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
-            s.state.turns[0].status = TurnRunStatus::Done;
-            if let TurnItem::ToolCall { status, .. } = &mut s.state.turns[0].items[0] {
+            let turns = s.state_mut_for_test().turns_mut_for_test();
+            turns[0].status = TurnRunStatus::Done;
+            if let TurnItem::ToolCall { status, .. } = &mut turns[0].items[0] {
                 *status = ToolCallStatus::Done;
             }
             cx.notify();
@@ -331,8 +334,9 @@ async fn turn_changes_card_renders_headerless_tool_diff_without_header_error(
 
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
-            s.state.loaded_session_id = Some("sess-diff-hl".into());
-            s.state.turns = vec![Turn {
+            let st = s.state_mut_for_test();
+            st.set_loaded_session_id_for_test(Some("sess-diff-hl".into()));
+            st.set_turns_for_test(vec![Turn {
                 id: "turn-hl".into(),
                 rollout_id: None,
                 status: TurnRunStatus::Done,
@@ -361,7 +365,7 @@ async fn turn_changes_card_renders_headerless_tool_diff_without_header_error(
                         streaming: false,
                     },
                 ],
-            }];
+            }]);
             cx.notify();
         });
     });

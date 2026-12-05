@@ -34,7 +34,7 @@ impl AgentStore {
         agent: MinimalAgent,
         cx: &mut Context<Self>,
     ) {
-        self.state.pending_approvals.retain(|a| a.id != id);
+        self.state.current.pending_approvals.retain(|a| a.id != id);
         agent.clone().spawn_task(async move {
             let res = if is_hook {
                 services::agent::hook_approval(&agent, id, decision).await
@@ -56,9 +56,9 @@ impl AgentStore {
         agent: MinimalAgent,
         cx: &mut Context<Self>,
     ) {
-        self.state.pending_questions.retain(|q| q.id != id);
+        self.state.current.pending_questions.retain(|q| q.id != id);
         crate::stores::turns_question::apply_optimistic_question_response(
-            &mut self.state.turns,
+            &mut self.state.current.turns,
             &id,
             &answers,
         );
@@ -76,7 +76,7 @@ impl AgentStore {
         agent: MinimalAgent,
         cx: &mut Context<Self>,
     ) {
-        self.state.pending_ask_user.retain(|u| u.id != id);
+        self.state.current.pending_ask_user.retain(|u| u.id != id);
         agent.clone().spawn_task(async move {
             let _ = services::agent::ask_user_input_response(&agent, id, text).await;
         });
@@ -91,7 +91,7 @@ impl AgentStore {
         agent: MinimalAgent,
         cx: &mut Context<Self>,
     ) {
-        self.state.pending_plan = None;
+        self.state.current.pending_plan = None;
         agent.clone().spawn_task(async move {
             let _ = services::agent::plan_approval(&agent, id, choice).await;
         });
@@ -106,6 +106,7 @@ impl AgentStore {
         cx: &mut Context<Self>,
     ) {
         self.state
+            .current
             .pending_elicitations
             .retain(|e| e.id != response.id);
         agent.clone().spawn_task(async move {
@@ -146,7 +147,7 @@ impl AgentStore {
         promote_new_session_prefs(prefs, session_id);
         if !has_records
             && let Some(mode) = read_permission_preference(prefs, Some(session_id))
-            && mode != self.state.permission_mode
+            && mode != self.state.current.permission_mode
         {
             let agent_clone = agent.clone();
             agent.spawn_task(async move {
@@ -175,9 +176,9 @@ impl AgentStore {
 
     /// 在发送重新生成的回合前先乐观回退 UI 回合与挂起门状态，避免迟到 `TurnRewound` 误截断新回合。
     pub(crate) fn apply_optimistic_rewind(&mut self, to_turn_id: &str) {
-        if crate::stores::turns::rewind_turns(&mut self.state.turns, Some(to_turn_id)) {
-            self.state.plan_draft = None;
-            crate::stores::reducer_helpers::clear_turn_pending_interactions(&mut self.state);
+        if crate::stores::turns::rewind_turns(&mut self.state.current.turns, Some(to_turn_id)) {
+            self.state.current.plan_draft = None;
+            crate::stores::reducer::clear_turn_pending_interactions(&mut self.state);
         }
     }
 
@@ -198,10 +199,10 @@ impl AgentStore {
         cx: &mut Context<Self>,
     ) {
         let can_bind = agent.model_registry_ready() || agent.is_install_started();
-        let had_session = self.state.loaded_session_id.is_some();
+        let had_session = self.state.current.loaded_session_id.is_some();
         let force_perm_sync = std::mem::take(&mut self.pending_permission_sync);
         let read_prefs = (!had_session && can_bind) || sync_prefs_even_if_bound || force_perm_sync;
-        let pref_sid = self.state.loaded_session_id.as_deref();
+        let pref_sid = self.state.current.loaded_session_id.as_deref();
         let (approval_policy, pending_perm_mode, pending_prompt_sel) = cx
             .try_global::<PreferencesStore>()
             .map(|p| {
@@ -219,7 +220,7 @@ impl AgentStore {
 
         let created_sid = if !had_session && can_bind {
             let new_sid = services::sessions::create_session();
-            self.state.loaded_session_id = Some(new_sid.clone());
+            self.state.current.loaded_session_id = Some(new_sid.clone());
             if let Some(prefs) = cx.try_global::<PreferencesStore>() {
                 promote_new_session_prefs(prefs, &new_sid);
             }
@@ -227,20 +228,20 @@ impl AgentStore {
         } else {
             None
         };
-        let target_sid = self.state.loaded_session_id.clone();
+        let target_sid = self.state.current.loaded_session_id.clone();
 
         let sub_id = uuid::Uuid::new_v4().to_string();
         let attachments = user_attachments_from_items(&items);
         if !attachments.is_empty() {
             append_item(
-                &mut self.state.turns,
+                &mut self.state.current.turns,
                 &sub_id,
                 TurnItem::UserAttachments { attachments },
             );
         }
         if !preview.trim().is_empty() {
             append_item(
-                &mut self.state.turns,
+                &mut self.state.current.turns,
                 &sub_id,
                 TurnItem::UserText { text: preview },
             );
@@ -331,10 +332,10 @@ impl AgentStore {
             let _ = weak.update(cx, |this, cx| match res {
                 Ok(Ok(())) => {
                     if had_goal {
-                        this.state.goal_active = true;
+                        this.state.current.goal_active = true;
                     }
                     if let Some(sid) = created_sid
-                        && this.state.loaded_session_id.as_deref() == Some(sid.as_str())
+                        && this.state.current.loaded_session_id.as_deref() == Some(sid.as_str())
                     {
                         NavController::open_session(sid, cx);
                         NavController::trigger_session_refresh(cx);
@@ -365,26 +366,26 @@ impl AgentStore {
         cx: &mut Context<Self>,
     ) {
         if let Some(created) = clear_created_sid
-            && self.state.loaded_session_id.as_deref() == Some(created)
+            && self.state.current.loaded_session_id.as_deref() == Some(created)
         {
-            self.state.loaded_session_id = None;
+            self.state.current.loaded_session_id = None;
         }
         mark_turn(
-            &mut self.state.turns,
+            &mut self.state.current.turns,
             sub_id,
             TurnRunStatus::Aborted,
             None,
             None,
         );
         append_item(
-            &mut self.state.turns,
+            &mut self.state.current.turns,
             sub_id,
             TurnItem::Error {
                 code: "SUBMIT_ERROR".to_string(),
                 message: msg.clone(),
             },
         );
-        self.state.last_error = Some(msg.clone());
+        self.state.current.last_error = Some(msg.clone());
         push_toast(&mut self.state, ToastKind::Error, msg);
         cx.notify();
     }
@@ -404,7 +405,7 @@ async fn ensure_and_submit(
         .await;
 
     if !agent.model_registry_ready() {
-        if let Some(reason) = agent.inner.degraded_reason.lock().clone() {
+        if let Some(reason) = agent.degraded_reason() {
             return Err(reason);
         }
         if agent.is_install_started() {

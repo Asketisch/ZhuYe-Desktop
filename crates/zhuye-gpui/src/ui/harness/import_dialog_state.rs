@@ -333,8 +333,7 @@ impl ImportDialogState {
             let msg = tr_vars("import.doneToast", &[("count", &count)], cx);
             if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                 h.0.update(cx, |s, cx| {
-                    crate::stores::reducer::push_toast(&mut s.state, ToastKind::Success, msg);
-                    cx.notify();
+                    s.push_toast(ToastKind::Success, msg, cx);
                 });
             }
         }

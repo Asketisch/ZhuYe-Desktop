@@ -5,17 +5,25 @@ use zhuye_protocol::event_msg::{
 };
 use zhuye_protocol::{EVENT_ID_NONE, Event};
 
-use crate::stores::reducer_gates::{
+mod background;
+mod gates;
+mod helpers;
+mod todos;
+
+pub(in crate::stores) use self::helpers::clear_turn_pending_interactions;
+pub(in crate::stores) use self::todos::{parse_todos_from_metadata, sync_plan_steps_from_markdown};
+
+use self::gates::{
     apply_approval_request, apply_ask_user_input, apply_ask_user_question, apply_error_event,
     apply_mcp_elicitation, apply_prompt_list, apply_prompt_switched, apply_routing_event,
     apply_stream_error, apply_tool_call_begin, apply_tool_call_end,
 };
-use crate::stores::reducer_helpers::{
+use self::helpers::{
     apply_collab_finished, apply_collab_message, apply_collab_started, apply_context_compacted,
     apply_interaction_resolved, apply_plan_approved, apply_plan_draft_updated, apply_plan_ready,
     apply_plan_rejected, apply_plan_request, apply_plan_step, apply_subagent_progress,
-    apply_token_count, clear_turn_pending_interactions, upsert_lsp_failed, upsert_lsp_started,
-    upsert_mcp_failed, upsert_mcp_started,
+    apply_token_count, upsert_lsp_failed, upsert_lsp_started, upsert_mcp_failed,
+    upsert_mcp_started,
 };
 use crate::stores::turns::{
     abort_turn_or_latest_streaming, append_assistant_delta, append_item, append_thinking_delta,
@@ -91,23 +99,23 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
     match &event.msg {
         // ── 生命周期 ───────────────────────────────────────────────
         EventMsg::SessionConfigured(ev) => {
-            state.session = Some(SessionConfigMirror {
+            state.current.session = Some(SessionConfigMirror {
                 session_id: ev.session_id.to_string(),
                 model: ev.model.clone(),
                 provider: ev.provider.clone(),
-                effort: state.session.as_ref().and_then(|s| s.effort),
+                effort: state.current.session.as_ref().and_then(|s| s.effort),
             });
             if ev.context_window_size.is_some() {
-                state.context_window_size = ev.context_window_size;
+                state.current.context_window_size = ev.context_window_size;
             }
         }
         EventMsg::TurnStarted(ev) => {
             let rollout = ev.turn_id.to_string();
-            if let Some(t) = state.turns.iter_mut().find(|t| t.id == event_id) {
+            if let Some(t) = state.current.turns.iter_mut().find(|t| t.id == event_id) {
                 t.rollout_id = Some(rollout);
                 t.status = TurnRunStatus::Streaming;
             } else if !event_id.is_empty() && event_id != EVENT_ID_NONE {
-                state.turns.push(crate::stores::types::Turn {
+                state.current.turns.push(crate::stores::types::Turn {
                     id: event_id.to_string(),
                     rollout_id: Some(rollout),
                     items: Vec::new(),
@@ -117,9 +125,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
                     completed_at: None,
                     complete_status: None,
                 });
-                crate::stores::reducer_background::maybe_append_background_wake_note(
-                    state, event_id,
-                );
+                self::background::maybe_append_background_wake_note(state, event_id);
             }
         }
         EventMsg::TurnComplete(ev) => {
@@ -133,7 +139,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
                 cost_usd: None,
             };
             mark_turn(
-                &mut state.turns,
+                &mut state.current.turns,
                 &target_id,
                 TurnRunStatus::Done,
                 Some(snap),
@@ -150,7 +156,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
                 };
                 if !note.is_empty() {
                     append_item(
-                        &mut state.turns,
+                        &mut state.current.turns,
                         &target_id,
                         TurnItem::SystemNote {
                             text: note.to_string(),
@@ -164,10 +170,11 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
         EventMsg::TurnAborted(ev) => {
             let rollout_s = ev.turn_id.to_string();
             let target_id = resolve_turn_key(state, event_id, Some(&rollout_s));
-            abort_turn_or_latest_streaming(&mut state.turns, &target_id);
+            abort_turn_or_latest_streaming(&mut state.current.turns, &target_id);
             if let AbortReason::Error { code, message } = &ev.reason {
-                state.last_error = Some(message.clone());
+                state.current.last_error = Some(message.clone());
                 let active_id = state
+                    .current
                     .turns
                     .iter()
                     .rev()
@@ -176,7 +183,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
                     .unwrap_or_else(|| target_id.clone());
                 if !active_id.is_empty() {
                     append_item(
-                        &mut state.turns,
+                        &mut state.current.turns,
                         &active_id,
                         TurnItem::Error {
                             code: code.clone(),
@@ -189,8 +196,8 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
             effects.drain_queue = true;
         }
         EventMsg::TurnRewound(ev) => {
-            if rewind_turns(&mut state.turns, ev.to_turn_id.as_deref()) {
-                state.plan_draft = None;
+            if rewind_turns(&mut state.current.turns, ev.to_turn_id.as_deref()) {
+                state.current.plan_draft = None;
                 clear_turn_pending_interactions(state);
             }
             if ev.truncated_after > 0 {
@@ -214,15 +221,15 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
         // ── LLM 输出与用量 ─────────────────────────────────────────
         EventMsg::AgentMessage(ev) => {
             let tid = resolve_active_turn_id(state, event_id);
-            finalize_assistant_text(&mut state.turns, &tid, &ev.text);
+            finalize_assistant_text(&mut state.current.turns, &tid, &ev.text);
         }
         EventMsg::AgentMessageDelta(ev) => {
             let tid = resolve_active_turn_id(state, event_id);
-            append_assistant_delta(&mut state.turns, &tid, &ev.delta);
+            append_assistant_delta(&mut state.current.turns, &tid, &ev.delta);
         }
         EventMsg::AgentMessageReset(ev) => {
             let tid = resolve_active_turn_id(state, event_id);
-            reset_assistant_streaming_item(&mut state.turns, &tid);
+            reset_assistant_streaming_item(&mut state.current.turns, &tid);
             effects.toasts.push(PendingToast::raw(
                 ToastKind::Warn,
                 format!("{} (retry in {}ms)", ev.reason_code, ev.retry_in_ms),
@@ -230,13 +237,13 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
         }
         EventMsg::ThinkingDelta(ev) => {
             let tid = resolve_active_turn_id(state, event_id);
-            append_thinking_delta(&mut state.turns, &tid, &ev.delta, ev.kind);
+            append_thinking_delta(&mut state.current.turns, &tid, &ev.delta, ev.kind);
         }
         EventMsg::TokenCount(ev) => {
             apply_token_count(state, ev, &mut effects.auto_compact_check);
         }
         EventMsg::ContextComposition(ev) => {
-            state.context_composition = Some(ContextCompositionState {
+            state.current.context_composition = Some(ContextCompositionState {
                 categories: ev.categories.clone(),
                 updated_at: now_ms(),
             });
@@ -249,11 +256,11 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
         }
         EventMsg::ToolCallArgsDelta(ev) => {
             let tid = resolve_active_turn_id(state, event_id);
-            append_tool_args_delta(&mut state.turns, &tid, &ev.call_id, &ev.delta);
+            append_tool_args_delta(&mut state.current.turns, &tid, &ev.call_id, &ev.delta);
         }
         EventMsg::ToolCallOutputDelta(ev) => {
             let tid = resolve_active_turn_id(state, event_id);
-            append_tool_output_delta(&mut state.turns, &tid, &ev.call_id, &ev.delta);
+            append_tool_output_delta(&mut state.current.turns, &tid, &ev.call_id, &ev.delta);
         }
         EventMsg::ToolCallEnd(ev) => {
             let tid = resolve_active_turn_id(state, event_id);
@@ -262,7 +269,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
         EventMsg::ToolExecutionRequest(ev) => {
             let tid = resolve_active_turn_id(state, event_id);
             append_item(
-                &mut state.turns,
+                &mut state.current.turns,
                 &tid,
                 TurnItem::SystemNote {
                     text: format!(
@@ -284,7 +291,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
             effects.side_channel_changed = true;
         }
         EventMsg::SubagentStatus(ev) => {
-            state.subagents.last_status = Some(ev.children.clone());
+            state.current.subagents.last_status = Some(ev.children.clone());
             effects.subagent_status_updated = true;
         }
 
@@ -349,7 +356,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
         EventMsg::PlanApproved(ev) => apply_plan_approved(state, ev),
         EventMsg::PlanRejected(ev) => apply_plan_rejected(state, ev),
         EventMsg::PermissionModeChanged(ev) => {
-            state.permission_mode = ev.to.as_str().to_string();
+            state.current.permission_mode = ev.to.as_str().to_string();
         }
         EventMsg::PlanDraftUpdated(ev) => {
             let tid = resolve_existing_or_empty_turn(state, event_id);
@@ -395,7 +402,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
         EventMsg::ToolExecutionUncertain(ev) => {
             let tid = resolve_active_turn_id(state, event_id);
             append_item(
-                &mut state.turns,
+                &mut state.current.turns,
                 &tid,
                 TurnItem::SystemNote {
                     text: format!(
@@ -407,11 +414,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
         }
         EventMsg::TaskBudgetSnapshot(_) => {}
         EventMsg::BackgroundTaskUpdated(ev) => {
-            crate::stores::reducer_background::apply_background_task_updated(
-                state,
-                ev,
-                &mut effects,
-            );
+            self::background::apply_background_task_updated(state, ev, &mut effects);
         }
     }
 
@@ -419,11 +422,12 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
 }
 
 fn resolve_turn_key(state: &AgentState, event_id: &str, rollout_id: Option<&str>) -> String {
-    if !event_id.is_empty() && state.turns.iter().any(|t| t.id == event_id) {
+    if !event_id.is_empty() && state.current.turns.iter().any(|t| t.id == event_id) {
         return event_id.to_string();
     }
     if let Some(rid) = rollout_id
         && let Some(found) = state
+            .current
             .turns
             .iter()
             .rev()
@@ -439,6 +443,7 @@ fn resolve_active_turn_id(state: &AgentState, event_id: &str) -> String {
         return event_id.to_string();
     }
     state
+        .current
         .turns
         .last()
         .map(|t| t.id.clone())
@@ -450,6 +455,7 @@ fn resolve_existing_or_empty_turn(state: &AgentState, event_id: &str) -> String 
         return event_id.to_string();
     }
     state
+        .current
         .turns
         .iter()
         .rev()

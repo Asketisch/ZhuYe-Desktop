@@ -147,7 +147,7 @@ impl Render for AgentsTabState {
         let t = theme(cx);
         let lanes = cx
             .try_global::<AgentStoreHandle>()
-            .and_then(|h| h.0.read(cx).state.subagents.last_status.clone())
+            .and_then(|h| h.0.read(cx).state().subagents().last_status.clone())
             .unwrap_or_default();
 
         div()

@@ -14,9 +14,10 @@ use crate::app::HostRuntime;
 use crate::stores::types::PendingPlanKind;
 use crate::stores::{AgentStoreHandle, DockTabKind};
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
+use crate::ui::fuzzy::{fuzzy_rank, fuzzy_score};
 use crate::ui::harness::plan_dock::approve_plan_global;
 use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{badge_pill, fuzzy_score, pill_btn, tr, tr_vars};
+use crate::ui::primitives::{badge_pill, pill_btn, tr, tr_vars};
 
 /// 本地 `!` bang Shell 面板的一条运行记录。
 #[derive(Debug, Clone)]
@@ -30,15 +31,18 @@ pub struct BangRunEntry {
 
 /// 计划审批快捷横条（置于输入卡内上方，取代全屏弹窗）。
 pub(crate) fn render_plan_approval_bar(t: &ZhuyeTheme, cx: &App) -> AnyElement {
-    let state = cx
+    let (pending, permission_mode) = cx
         .try_global::<AgentStoreHandle>()
-        .map(|h| h.0.read(cx).state.clone())
+        .map(|h| {
+            let st = h.0.read(cx).state();
+            (st.pending_plan().cloned(), st.permission_mode().to_owned())
+        })
         .unwrap_or_default();
-    let Some(pending) = state.pending_plan else {
+    let Some(pending) = pending else {
         return div().into_any_element();
     };
     let is_request = pending.kind == PendingPlanKind::Request;
-    if is_request && state.permission_mode == "plan" {
+    if is_request && permission_mode == "plan" {
         return div().into_any_element();
     }
 
@@ -339,23 +343,14 @@ pub(crate) fn render_mention_popup<F>(
 where
     F: Fn(String, &mut Window, &mut App) + Clone + 'static,
 {
-    let mut hits: Vec<(i32, String)> = entries
-        .iter()
-        .filter(|e| e.kind != "dir")
-        .filter_map(|e| {
-            let rel = e
-                .path
-                .strip_prefix(root)
-                .map(|s| s.trim_start_matches(['/', '\\']))
-                .unwrap_or(&e.path)
-                .to_string();
-            fuzzy_score(query, &rel).map(|s| (s, rel))
-        })
-        .collect();
-    if !query.trim().is_empty() {
-        hits.sort_by_key(|a| std::cmp::Reverse(a.0));
-    }
-    hits.truncate(15);
+    let candidates = entries.iter().filter(|e| e.kind != "dir").map(|e| {
+        e.path
+            .strip_prefix(root)
+            .map(|s| s.trim_start_matches(['/', '\\']))
+            .unwrap_or(&e.path)
+            .to_string()
+    });
+    let hits = fuzzy_rank(query, candidates, 15, |q, rel| fuzzy_score(q, rel));
     if hits.is_empty() {
         return div().into_any_element();
     }
@@ -372,7 +367,7 @@ where
         .flex()
         .flex_col()
         .gap(px(2.0))
-        .children(hits.into_iter().enumerate().map(|(idx, (_, rel))| {
+        .children(hits.into_iter().enumerate().map(|(idx, rel)| {
             let rel_pick = rel.clone();
             let cb = on_pick.clone();
             div()

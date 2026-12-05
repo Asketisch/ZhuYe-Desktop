@@ -71,13 +71,15 @@ async fn workspace_capsule_supports_section_collapse_fold_all_and_hide_button(
             cx.notify();
         });
         store.update(cx, |s, cx| {
-            s.state.loaded_session_id = Some("sess-cap-fold".into());
-            s.state.todos = vec![TodoItemState {
+            let st = s.state_mut_for_test();
+            st.set_loaded_session_id_for_test(Some("sess-cap-fold".into()));
+            st.clear_todos_for_test();
+            st.push_todo_for_test(TodoItemState {
                 content: "整理胶囊区域".into(),
                 status: TodoItemStatus::InProgress,
                 active_form: None,
-            }];
-            s.state.subagents.last_status = Some(vec![SubagentStatusSnapshot {
+            });
+            st.set_subagents_status_for_test(Some(vec![SubagentStatusSnapshot {
                 child_id: "sub-audit-1".into(),
                 role: "审计子代理".into(),
                 state: SubagentRunStateMirror::Running,
@@ -87,8 +89,8 @@ async fn workspace_capsule_supports_section_collapse_fold_all_and_hide_button(
                 current_tool: None,
                 total_tokens: 128,
                 last_event: None,
-            }]);
-            s.state.turns.push(Turn {
+            }]));
+            st.push_turn_for_test(Turn {
                 id: "t-deliv".into(),
                 rollout_id: None,
                 items: vec![

@@ -59,7 +59,7 @@ pub use agent::AgentStatus;
 /// 应用初始化同步阶段调用,`install_agent_thread()` 在异步运行时上下文里调用。
 #[derive(Clone)]
 pub struct MinimalAgent {
-    pub inner: Arc<agent::MinimalAgentInner>,
+    pub(crate) inner: Arc<agent::MinimalAgentInner>,
 }
 
 impl MinimalAgent {

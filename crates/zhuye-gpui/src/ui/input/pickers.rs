@@ -18,7 +18,6 @@ use crate::app::HostRuntime;
 use crate::stores::policy::read_approval_policy;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::ZhuyeTheme;
-pub(crate) use crate::ui::input::composer_top_bar::render_composer_top_bar;
 use crate::ui::input::context_pill::render_context_remaining_pill;
 use crate::ui::input::picker_popups::render_footer_picker;
 use crate::ui::input::prompt_picker_state::{
@@ -270,16 +269,18 @@ pub(crate) fn render_bottom_picker_pills(
     cx: &App,
 ) -> (AnyElement, AnyElement) {
     let st = pickers.read(cx);
-    let agent_state = cx
+    let (agent_state, turns_empty) = cx
         .try_global::<AgentStoreHandle>()
-        .map(|h| h.0.read(cx).state.clone())
-        .unwrap_or_default();
-    let turns_empty = agent_state.turns.is_empty();
+        .map(|h| {
+            let st = h.0.read(cx).state();
+            (st.clone_chrome(false), st.turns().is_empty())
+        })
+        .unwrap_or_else(|| (crate::stores::types::AgentState::default(), true));
     let approval_policy = cx
         .try_global::<PreferencesStore>()
-        .map(|p| read_approval_policy(p, agent_state.loaded_session_id.as_deref()))
+        .map(|p| read_approval_policy(p, agent_state.loaded_session_id()))
         .unwrap_or(ApprovalPolicy::Auto);
-    let perm_label = permission_pill_label(&agent_state.permission_mode, approval_policy, cx);
+    let perm_label = permission_pill_label(agent_state.permission_mode(), approval_policy, cx);
     let model_label = if st.current_model_spec.is_empty() {
         tr("shell.noModel", cx)
     } else {

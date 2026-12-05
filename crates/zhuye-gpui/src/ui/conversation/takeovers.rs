@@ -261,27 +261,30 @@ impl TakeoversView {
 impl Render for TakeoversView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let state = cx
+        let Some(takeover) = cx
             .try_global::<AgentStoreHandle>()
-            .map(|h| h.0.read(cx).state.clone())
-            .unwrap_or_default();
+            .and_then(|h| h.0.read(cx).state().first_pending_takeover())
+        else {
+            return div().into_any_element();
+        };
 
-        if let Some(ap) = state.pending_approvals.first() {
-            return self.render_approval(ap, &t, cx);
+        match takeover {
+            crate::stores::state_accessors::PendingTakeover::Approval(ref ap) => {
+                self.render_approval(ap, &t, cx)
+            }
+            crate::stores::state_accessors::PendingTakeover::Question(ref q) => {
+                self.render_question(q, window, &t, cx)
+            }
+            crate::stores::state_accessors::PendingTakeover::AskUser(ref ask) => {
+                self.render_ask_user(ask, window, &t, cx)
+            }
+            crate::stores::state_accessors::PendingTakeover::Elicitation(ref elicit) => {
+                self.render_elicitation(elicit, window, &t, cx)
+            }
+            crate::stores::state_accessors::PendingTakeover::Plan => {
+                crate::ui::input::popovers::render_plan_approval_bar(&t, cx)
+            }
         }
-        if let Some(q) = state.pending_questions.first() {
-            return self.render_question(q, window, &t, cx);
-        }
-        if let Some(ask) = state.pending_ask_user.first() {
-            return self.render_ask_user(ask, window, &t, cx);
-        }
-        if let Some(elicit) = state.pending_elicitations.first() {
-            return self.render_elicitation(elicit, window, &t, cx);
-        }
-        if state.pending_plan.is_some() {
-            return crate::ui::input::popovers::render_plan_approval_bar(&t, cx);
-        }
-        div().into_any_element()
     }
 }
 

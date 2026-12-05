@@ -16,9 +16,8 @@ use crate::i18n::I18nState;
 use crate::stores::queue::select_is_turn_running;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::RADIUS_LG;
-use crate::ui::input::pickers::{
-    ComposerPickersState, render_bottom_picker_pills, render_composer_top_bar,
-};
+use crate::ui::input::composer_top_bar::render_composer_top_bar;
+use crate::ui::input::pickers::{ComposerPickersState, render_bottom_picker_pills};
 use crate::ui::input::plus_menu::{render_attachments_strip, render_plus_menu};
 use crate::ui::input::popovers::{
     BangRunEntry, render_bang_runs_panel, render_mention_popup, render_plan_approval_bar,
@@ -50,25 +49,22 @@ pub enum SendMode {
 
 /// 主聊天输入卡片（集成顶栏上下文胶囊、内联附件、命令补全及提交路由）。
 pub struct ComposerView {
-    pub textarea: Entity<TextareaState>,
+    pub(crate) textarea: Entity<TextareaState>,
     pub(crate) pickers: Entity<ComposerPickersState>,
-    pub(crate) attachments: Vec<StagedAttachment>,
-    pub(crate) next_paste_seq: usize,
-    pub(crate) bang_runs: Vec<BangRunEntry>,
-    pub(crate) bang_updates: std::sync::Arc<parking_lot::Mutex<Vec<BangRunEntry>>>,
-    pub(crate) file_entries: Vec<DirEntry>,
-    pub(crate) file_root: String,
-    pub(crate) slash_query: Option<String>,
-    pub(crate) slash_idx: usize,
-    pub(crate) mention_query: Option<String>,
-    pub(crate) plus_open: bool,
-    pub(crate) send_menu_open: bool,
-    pub(crate) send_mode: SendMode,
-    pub(crate) history: Vec<String>,
-    pub(crate) edit_rewind_turn: Option<String>,
-    pub(crate) loaded_draft_key: String,
-    pub(crate) worktree_creating: bool,
-    pub(crate) pending_clear_after_send: bool,
+    pub(super) attachments: Vec<StagedAttachment>,
+    pub(super) next_paste_seq: usize,
+    pub(super) bang_runs: Vec<BangRunEntry>,
+    pub(super) file_entries: Vec<DirEntry>,
+    pub(super) file_root: String,
+    pub(super) slash_query: Option<String>,
+    pub(super) slash_idx: usize,
+    pub(super) mention_query: Option<String>,
+    pub(super) plus_open: bool,
+    pub(super) send_menu_open: bool,
+    pub(super) send_mode: SendMode,
+    pub(super) edit_rewind_turn: Option<String>,
+    pub(super) loaded_draft_key: String,
+    pub(super) worktree_creating: bool,
 }
 
 impl ComposerView {
@@ -93,9 +89,13 @@ impl ComposerView {
             cx.notify();
         })
         .detach();
-        // 状态库与导航变化时刷新输入区状态徽标、底栏提示与队列计数
+        // 状态库与导航变化时刷新输入区草稿、状态徽标、底栏提示与队列计数
         if let Some(store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
-            cx.observe(&store, |_, _, cx| cx.notify()).detach();
+            cx.observe_in(&store, window, |this, _, window, cx| {
+                this.sync_draft_on_session_change(window, cx);
+                cx.notify();
+            })
+            .detach();
         }
         let nav = crate::ui::nav::NavController::entity(cx);
         let mut last_ws_rev = nav.read(cx).workspace_rev;
@@ -146,7 +146,6 @@ impl ComposerView {
             attachments: Vec::new(),
             next_paste_seq: 1,
             bang_runs: Vec::new(),
-            bang_updates: std::sync::Arc::new(parking_lot::Mutex::new(Vec::new())),
             file_entries: Vec::new(),
             file_root: String::new(),
             slash_query: None,
@@ -155,13 +154,12 @@ impl ComposerView {
             plus_open: false,
             send_menu_open: false,
             send_mode: SendMode::Queue,
-            history: Vec::new(),
             edit_rewind_turn: None,
             loaded_draft_key: String::new(),
             worktree_creating: false,
-            pending_clear_after_send: false,
         };
         this.load_workspace_files(cx);
+        this.sync_draft_on_session_change(window, cx);
         this
     }
 
@@ -184,18 +182,11 @@ impl ComposerView {
 }
 
 impl Render for ComposerView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.pull_bang_updates();
-        if self.pending_clear_after_send {
-            self.pending_clear_after_send = false;
-            self.clear_after_send(window, cx);
-        }
-        self.sync_draft_on_session_change(window, cx);
-
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let is_running = cx
             .try_global::<AgentStoreHandle>()
-            .is_some_and(|h| select_is_turn_running(&h.0.read(cx).state));
+            .is_some_and(|h| select_is_turn_running(h.0.read(cx).state()));
         let send_on_enter = cx
             .try_global::<PreferencesStore>()
             .is_none_or(|p| p.snapshot().ui_prefs.send_on_enter);
@@ -324,7 +315,7 @@ impl Render for ComposerView {
                                     })
                                     .when_some(
                                         cx.try_global::<AgentStoreHandle>()
-                                            .and_then(|h| h.0.read(cx).state.pending_plan.as_ref())
+                                            .and_then(|h| h.0.read(cx).state().pending_plan())
                                             .map(|_| ()),
                                         |card, _| {
                                             card.child(

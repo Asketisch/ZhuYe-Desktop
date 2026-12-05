@@ -92,9 +92,9 @@ fn ctx_formatting_health_and_headroom_follow_contract() {
 #[test]
 fn extract_calibrates_categories_and_decomposes_turn_messages() {
     let mut state = AgentState::new();
-    state.loaded_session_id = Some("1796127813564abcdef".into());
-    state.context_window_size = Some(1_000_000);
-    state.mcp_servers.push(McpServerEntry {
+    state.set_loaded_session_id_for_test(Some("1796127813564abcdef".into()));
+    state.set_context_window_size_for_test(Some(1_000_000));
+    state.push_mcp_server_for_test(McpServerEntry {
         name: "github".into(),
         status: ServerRuntimeStatus::Ready,
         tool_count: 6,
@@ -102,32 +102,34 @@ fn extract_calibrates_categories_and_decomposes_turn_messages() {
         transport: None,
         error: None,
     });
-    state.context_composition = Some(crate::stores::aux_types::ContextCompositionState {
-        categories: vec![
-            CompositionCategory {
-                id: CompositionCategoryId::SystemPrompt,
-                tokens: 3_100,
-            },
-            CompositionCategory {
-                id: CompositionCategoryId::ToolSchemas,
-                tokens: 4_300,
-            },
-            CompositionCategory {
-                id: CompositionCategoryId::McpTools,
-                tokens: 800,
-            },
-            CompositionCategory {
-                id: CompositionCategoryId::Memory,
-                tokens: 874,
-            },
-            CompositionCategory {
-                id: CompositionCategoryId::Messages,
-                tokens: 15_826,
-            },
-        ],
-        updated_at: 1,
-    });
-    state.tokens = Some(TokenState {
+    state.set_context_composition_for_test(Some(
+        crate::stores::aux_types::ContextCompositionState {
+            categories: vec![
+                CompositionCategory {
+                    id: CompositionCategoryId::SystemPrompt,
+                    tokens: 3_100,
+                },
+                CompositionCategory {
+                    id: CompositionCategoryId::ToolSchemas,
+                    tokens: 4_300,
+                },
+                CompositionCategory {
+                    id: CompositionCategoryId::McpTools,
+                    tokens: 800,
+                },
+                CompositionCategory {
+                    id: CompositionCategoryId::Memory,
+                    tokens: 874,
+                },
+                CompositionCategory {
+                    id: CompositionCategoryId::Messages,
+                    tokens: 15_826,
+                },
+            ],
+            updated_at: 1,
+        },
+    ));
+    state.set_tokens_for_test(Some(TokenState {
         turn: TokenSnapshot {
             input: 24_900,
             output: 420,
@@ -154,8 +156,8 @@ fn extract_calibrates_categories_and_decomposes_turn_messages() {
             },
         ],
         ..TokenState::default()
-    });
-    state.turns.push(Turn {
+    }));
+    state.push_turn_for_test(Turn {
         id: "t1".into(),
         rollout_id: None,
         status: TurnRunStatus::Done,
@@ -289,9 +291,10 @@ async fn inspector_context_window_supports_map_grid_filter_and_fold(cx: &mut Tes
     let agent = vcx.read(|cx| cx.global::<HostRuntime>().agent.clone());
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
-            s.state.loaded_session_id = Some("sess-ctx-viz".into());
-            s.state.context_window_size = Some(1_000_000);
-            s.state.turns.push(Turn {
+            let st = s.state_mut_for_test();
+            st.set_loaded_session_id_for_test(Some("sess-ctx-viz".into()));
+            st.set_context_window_size_for_test(Some(1_000_000));
+            st.push_turn_for_test(Turn {
                 id: "t1".into(),
                 rollout_id: None,
                 status: TurnRunStatus::Done,
@@ -451,7 +454,7 @@ async fn inspector_context_window_supports_map_grid_filter_and_fold(cx: &mut Tes
 #[test]
 fn inspector_uses_last_call_metrics_instead_of_cumulative_turn_totals() {
     let mut state = AgentState::new();
-    state.tokens = Some(TokenState {
+    state.set_tokens_for_test(Some(TokenState {
         // 模拟回合结束 `turn_total = true` 覆写 `turn` 为多轮累加和（100K/80K），
         // 而最近一次 LLM 请求本身是 25K 上下文、命中 22.5K（90%）。
         turn: TokenSnapshot {
@@ -468,7 +471,7 @@ fn inspector_uses_last_call_metrics_instead_of_cumulative_turn_totals() {
         last_provider: Some("openai".into()),
         last_model: Some("openai/MiniMax-M3.1-Flash".into()),
         ..TokenState::default()
-    });
+    }));
     let data = build_context_window_data(&state, Some(1_000_000), "s-cache").expect("ctx data");
     assert_eq!(data.used_tokens, 25_000);
     assert_eq!(data.cache_read, 22_500);
