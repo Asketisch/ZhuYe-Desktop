@@ -72,8 +72,7 @@ pub(crate) fn render_context_remaining_pill(
         return None;
     }
     let used = agent_state
-        .tokens
-        .as_ref()
+        .tokens()
         .map(|tk| {
             if tk.last_call_input > 0 {
                 tk.last_call_input
@@ -94,7 +93,7 @@ pub(crate) fn render_context_remaining_pill(
             "comp-ctx-ring-empty",
         )
     } else {
-        let scope = agent_state.loaded_session_id.as_deref().unwrap_or("draft");
+        let scope = agent_state.loaded_session_id().unwrap_or("draft");
         (
             SharedString::from(format!("comp-ctx-ring-{scope}")),
             "comp-ctx-ring-active",

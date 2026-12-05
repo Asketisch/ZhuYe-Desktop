@@ -94,7 +94,7 @@ async fn workspace_new_chat_creates_session_triggers_agent_and_keeps_composer_vi
 
     agent.set_workspace(ws_a.path().to_path_buf());
     rt.block_on(async {
-        *agent.inner.cfg.write() = zhuye_config::ZhuyeConfig::default();
+        *agent.cfg().write() = zhuye_config::ZhuyeConfig::default();
         agent.install_agent_thread().await;
     });
     let mut session_rx = agent.subscribe_session();
@@ -124,8 +124,8 @@ async fn workspace_new_chat_creates_session_triggers_agent_and_keeps_composer_vi
             cx.global::<AgentStoreHandle>()
                 .0
                 .read(cx)
-                .state
-                .loaded_session_id
+                .state()
+                .loaded_session_id()
                 .is_none()
         );
     });
@@ -171,10 +171,10 @@ async fn workspace_new_chat_creates_session_triggers_agent_and_keeps_composer_vi
             Some(bound.to_string().as_str())
         );
         assert_eq!(
-            store.state.loaded_session_id.as_deref(),
+            store.state().loaded_session_id(),
             Some(bound.to_string().as_str())
         );
-        assert_eq!(store.state.turns.len(), 1);
+        assert_eq!(store.state().turns().len(), 1);
         let thread_ws = agent.thread_workspace().expect("绑定线程应记录工作区");
         assert!(
             zhuye_desktop_host::workspace_state::same_path(&thread_ws, ws_b.path()),
@@ -209,7 +209,7 @@ async fn deferred_submit_while_install_in_flight_waits_binds_and_succeeds(cx: &m
     let ws = tempfile::tempdir().expect("ws");
     let agent = vcx.read(|cx| cx.global::<HostRuntime>().agent.clone());
     agent.set_workspace(ws.path().to_path_buf());
-    *agent.inner.cfg.write() = zhuye_config::ZhuyeConfig::default();
+    *agent.cfg().write() = zhuye_config::ZhuyeConfig::default();
     agent.mark_install_started();
     let mut session_rx = agent.subscribe_session();
 
@@ -244,7 +244,7 @@ async fn deferred_submit_while_install_in_flight_waits_binds_and_succeeds(cx: &m
     );
     vcx.read(|cx| {
         let store = cx.global::<AgentStoreHandle>().0.read(cx);
-        assert!(store.state.last_error.is_none());
+        assert!(store.state().last_error().is_none());
         assert!(agent.bound_session_id().is_some());
     });
 }
@@ -256,7 +256,7 @@ async fn tall_message_list_never_pushes_composer_out_of_viewport(cx: &mut TestAp
 
     vcx.update(|_, cx| {
         agent_store.update(cx, |s, cx| {
-            s.state.turns = (0..25)
+            let turns = (0..25)
                 .map(|i| Turn {
                     id: format!("t-{i}"),
                     rollout_id: None,
@@ -276,6 +276,7 @@ async fn tall_message_list_never_pushes_composer_out_of_viewport(cx: &mut TestAp
                     ],
                 })
                 .collect();
+            s.state_mut_for_test().set_turns_for_test(turns);
             cx.notify();
         });
     });
@@ -301,9 +302,8 @@ async fn submission_failure_surfaces_error_item_and_toast_instead_of_silent_hang
 ) {
     let (shell, mut vcx, rt) = setup_chat_window(cx);
     let agent = vcx.read(|cx| cx.global::<HostRuntime>().agent.clone());
-    *agent.inner.degraded_reason.lock() = Some("missing api key".to_string());
     agent.mark_install_started();
-    let _ = agent.inner.install_ready.send(true);
+    agent.set_degraded_for_test("missing api key");
 
     let composer = vcx.read(|cx| shell.read(cx).chat.read(cx).composer.clone());
     vcx.update(|window, cx| {
@@ -322,18 +322,17 @@ async fn submission_failure_surfaces_error_item_and_toast_instead_of_silent_hang
     }
 
     vcx.read(|cx| {
-        let store = cx.global::<AgentStoreHandle>().0.read(cx);
-        assert!(store.state.loaded_session_id.is_none());
-        assert_eq!(store.state.turns.len(), 1);
-        assert_eq!(store.state.turns[0].status, TurnRunStatus::Aborted);
-        assert!(store.state.turns[0]
+        let st = cx.global::<AgentStoreHandle>().0.read(cx).state();
+        assert!(st.loaded_session_id().is_none());
+        assert_eq!(st.turns().len(), 1);
+        assert_eq!(st.turns()[0].status, TurnRunStatus::Aborted);
+        assert!(st.turns()[0]
             .items
             .iter()
             .any(|it| matches!(it, TurnItem::Error { message, .. } if message.contains("missing api key"))));
-        assert_eq!(store.state.last_error.as_deref(), Some("missing api key"));
-        assert!(store
-            .state
-            .toasts
+        assert_eq!(st.last_error(), Some("missing api key"));
+        assert!(st
+            .toasts()
             .iter()
             .any(|t| t.kind == ToastKind::Error && t.message.contains("missing api key")));
     });
@@ -361,7 +360,7 @@ async fn plan_and_goal_slash_commands_create_session_trigger_agent_and_keep_comp
             "[[model_group]]\nid=\"minimax\"\nendpoint=\"anthropic\"\nmodel=\"MiniMax-M3.1-Flash\"\n[active]\ngroup=\"minimax\"",
         )
         .expect("minimax cfg");
-        *agent.inner.cfg.write() = cfg;
+        *agent.cfg().write() = cfg;
         agent.install_agent_thread().await;
     });
     let mut session_rx = agent.subscribe_session();
@@ -400,20 +399,14 @@ async fn plan_and_goal_slash_commands_create_session_trigger_agent_and_keep_comp
         "MiniMax + /plan 不得触发 PROMPT_PROFILE_NOT_FOUND；实际={plan_events:?}"
     );
     vcx.read(|cx| {
-        let store = cx.global::<AgentStoreHandle>().0.read(cx);
+        let st = cx.global::<AgentStoreHandle>().0.read(cx).state();
         assert!(agent.bound_session_id().is_some());
-        assert_eq!(store.state.turns.len(), 1);
-        assert!(store.state.pending_plan.is_none());
-        assert_eq!(store.state.permission_mode, "plan");
-        assert!(
-            !store
-                .state
-                .toasts
-                .iter()
-                .any(|t| t.kind == ToastKind::Error)
-        );
+        assert_eq!(st.turns().len(), 1);
+        assert!(st.pending_plan().is_none());
+        assert_eq!(st.permission_mode(), "plan");
+        assert!(!st.toasts().iter().any(|t| t.kind == ToastKind::Error));
         assert!(matches!(
-            store.state.turns[0].items.first(),
+            st.turns()[0].items.first(),
             Some(TurnItem::UserText { text }) if text == "构建官网介绍项目"
         ));
     });
@@ -454,9 +447,9 @@ async fn plan_and_goal_slash_commands_create_session_trigger_agent_and_keep_comp
         "actual={goal_events:?}"
     );
     vcx.read(|cx| {
-        let store = cx.global::<AgentStoreHandle>().0.read(cx);
-        assert!(store.state.goal_active && agent.bound_session_id().is_some());
-        assert_eq!(store.state.turns.len(), 1);
+        let st = cx.global::<AgentStoreHandle>().0.read(cx).state();
+        assert!(st.goal_active() && agent.bound_session_id().is_some());
+        assert_eq!(st.turns().len(), 1);
     });
 }
 

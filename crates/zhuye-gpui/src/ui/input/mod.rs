@@ -15,6 +15,7 @@ pub mod prompt_picker_popup;
 pub mod prompt_picker_state;
 pub mod slash;
 pub mod slash_popup;
+pub mod submit_plan;
 pub mod worktree_submit;
 
 #[cfg(all(test, feature = "test-support"))]

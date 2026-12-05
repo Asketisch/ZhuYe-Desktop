@@ -61,7 +61,7 @@ fn reducer_processes_10k_streaming_events_within_budget() {
         elapsed.as_secs_f64() * 1000.0
     );
 
-    assert_eq!(state.turns.len(), 1);
+    assert_eq!(state.turns().len(), 1);
     assert!(
         elapsed < Duration::from_secs(2),
         "10k streaming delta reductions took {elapsed:?}, exceeded debug budget"

@@ -139,7 +139,7 @@ impl HostRuntime {
         spawn_session_pump(&tokio_rt, session_rx, fg_tx);
         spawn_background_pump(&tokio_rt, background_rx, bg_tx);
         spawn_gpui_foreground_consumer(fg_rx, agent.clone(), cx);
-        spawn_gpui_background_consumer(bg_rx, cx);
+        spawn_gpui_background_consumer(bg_rx, agent.clone(), cx);
 
         let runtime = Self {
             tokio: tokio_rt,
@@ -296,7 +296,11 @@ fn spawn_gpui_foreground_consumer(
     .detach();
 }
 
-fn spawn_gpui_background_consumer(mut rx: UnboundedReceiver<BackgroundSignal>, cx: &mut App) {
+fn spawn_gpui_background_consumer(
+    mut rx: UnboundedReceiver<BackgroundSignal>,
+    agent: MinimalAgent,
+    cx: &mut App,
+) {
     cx.spawn(async move |cx| {
         while let Some(first) = rx.next().await {
             let mut batch = vec![first];
@@ -310,10 +314,17 @@ fn spawn_gpui_background_consumer(mut rx: UnboundedReceiver<BackgroundSignal>, c
                 cx.update(|cx| {
                     if let Some(handle) = cx.try_global::<AgentStoreHandle>().cloned() {
                         handle.0.update(cx, |store, cx| {
+                            let mut had_gap = false;
                             for item in batch {
-                                if let BackgroundSignal::Event { session_id, event } = item {
-                                    store.ingest_background_event(&session_id, &event, cx);
+                                match item {
+                                    BackgroundSignal::Event { session_id, event } => {
+                                        store.ingest_background_event(&session_id, &event, cx);
+                                    }
+                                    BackgroundSignal::LagGap(_) => had_gap = true,
                                 }
+                            }
+                            if had_gap {
+                                store.reconcile_background_with_host(&agent, cx);
                             }
                         });
                     }

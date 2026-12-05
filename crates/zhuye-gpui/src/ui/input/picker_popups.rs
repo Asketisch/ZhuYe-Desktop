@@ -129,7 +129,7 @@ pub(crate) fn render_picker_popup_body(
         ActivePicker::Workspace => {
             let turns_empty = cx
                 .try_global::<AgentStoreHandle>()
-                .is_none_or(|h| h.0.read(cx).state.turns.is_empty());
+                .is_none_or(|h| h.0.read(cx).state().turns().is_empty());
             if turns_empty {
                 let ent_none = ent.clone();
                 rows.push(picker_row(
@@ -300,9 +300,9 @@ pub(crate) fn render_picker_popup_body(
                         ent_c.update(cx, |s, cx| s.close(cx));
                         let already_full = policy == ApprovalPolicy::FullAccess
                             && cx.try_global::<PreferencesStore>().is_some_and(|prefs| {
-                                let sid = cx
-                                    .try_global::<AgentStoreHandle>()
-                                    .and_then(|h| h.0.read(cx).state.loaded_session_id.clone());
+                                let sid = cx.try_global::<AgentStoreHandle>().and_then(|h| {
+                                    h.0.read(cx).state().loaded_session_id().map(str::to_owned)
+                                });
                                 read_approval_policy(prefs, sid.as_deref())
                                     == ApprovalPolicy::FullAccess
                             });
@@ -368,12 +368,7 @@ pub(crate) fn render_picker_popup_body(
                                     && let Some(h) = cx.try_global::<AgentStoreHandle>().cloned()
                                 {
                                     h.0.update(cx, |st, cx| {
-                                        crate::stores::reducer::push_toast(
-                                            &mut st.state,
-                                            ToastKind::Error,
-                                            e.msg,
-                                        );
-                                        cx.notify();
+                                        st.push_toast(ToastKind::Error, e.msg, cx);
                                     });
                                 }
                             });

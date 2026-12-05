@@ -44,8 +44,8 @@ pub(crate) fn render_composer_top_bar(
     let (turns_empty, worktree_intent) = cx
         .try_global::<AgentStoreHandle>()
         .map(|h| {
-            let state = &h.0.read(cx).state;
-            (state.turns.is_empty(), state.worktree_intent.clone())
+            let state = h.0.read(cx).state();
+            (state.turns().is_empty(), state.worktree_intent().cloned())
         })
         .unwrap_or((true, None));
     let in_worktree = !current_ws.is_empty()
@@ -134,13 +134,13 @@ pub(crate) fn render_composer_top_bar(
                                     return;
                                 }
                                 if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                                    let intent = if *checked {
+                                        Some(WorktreeIntent::Auto)
+                                    } else {
+                                        None
+                                    };
                                     h.0.update(cx, |store, cx| {
-                                        store.state.worktree_intent = if *checked {
-                                            Some(WorktreeIntent::Auto)
-                                        } else {
-                                            None
-                                        };
-                                        cx.notify();
+                                        store.set_worktree_intent(intent, cx);
                                     });
                                 }
                             }),

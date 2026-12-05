@@ -42,8 +42,7 @@ impl SidebarView {
                 {
                     if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                         h.0.update(cx, |s, cx| {
-                            crate::stores::reducer::push_toast(&mut s.state, ToastKind::Error, msg);
-                            cx.notify();
+                            s.push_toast(ToastKind::Error, msg, cx);
                         });
                     }
                     return;

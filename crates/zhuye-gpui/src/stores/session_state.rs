@@ -1,0 +1,137 @@
+//! 会话级前端状态切片（与进程级全局镜像隔离，作为切换重置与后台托管的单一事实源）。
+
+use zhuye_protocol::event_msg::TriedCredential;
+
+use crate::stores::aux_types::{
+    BackgroundTaskMirror, PlanDraftState, PlanStepState, RoutingSnapshot, SubagentsState,
+    is_background_task_active,
+};
+use crate::stores::types::{
+    CompactionStats, ContextCompositionState, PendingApproval, PendingAskUser, PendingElicitation,
+    PendingPlan, PendingQuestion, PlanDocState, SessionConfigMirror, TodoItemState, TokenState,
+    Turn, TurnRunStatus, WorktreeIntent,
+};
+
+/// 严格属于单个会话的前端状态（切走时随会话托管，回首页/切新会话时整体原子复位）。
+#[derive(Debug, Clone, Default)]
+pub struct SessionState {
+    pub(in crate::stores) loaded_session_id: Option<String>,
+    pub(in crate::stores) session: Option<SessionConfigMirror>,
+    pub(in crate::stores) permission_mode: String,
+    pub(in crate::stores) turns: Vec<Turn>,
+    pub(in crate::stores) pending_approvals: Vec<PendingApproval>,
+    pub(in crate::stores) pending_questions: Vec<PendingQuestion>,
+    pub(in crate::stores) pending_ask_user: Vec<PendingAskUser>,
+    pub(in crate::stores) pending_elicitations: Vec<PendingElicitation>,
+    pub(in crate::stores) pending_plan: Option<PendingPlan>,
+    pub(in crate::stores) plan: Option<PlanDocState>,
+    pub(in crate::stores) plan_draft: Option<PlanDraftState>,
+    pub(in crate::stores) plan_steps: Vec<PlanStepState>,
+    pub(in crate::stores) todos: Vec<TodoItemState>,
+    pub(in crate::stores) tokens: Option<TokenState>,
+    pub(in crate::stores) context_window_size: Option<u32>,
+    pub(in crate::stores) context_composition: Option<ContextCompositionState>,
+    pub(in crate::stores) compactions: CompactionStats,
+    pub(in crate::stores) last_error: Option<String>,
+    pub(in crate::stores) worktree_intent: Option<WorktreeIntent>,
+    pub(in crate::stores) goal_active: bool,
+    pub(in crate::stores) subagents: SubagentsState,
+    pub(in crate::stores) background_tasks: Vec<BackgroundTaskMirror>,
+    pub(in crate::stores) last_routing: Option<RoutingSnapshot>,
+    pub(in crate::stores) last_stream_error: Option<Vec<TriedCredential>>,
+}
+
+impl SessionState {
+    /// 构造默认会话级状态（权限模式默认 `"auto"`）。
+    pub fn new() -> Self {
+        Self {
+            permission_mode: "auto".to_string(),
+            ..Self::default()
+        }
+    }
+
+    /// 唯一权威重置路径：整体重建结构体，新增会话级字段由编译器强制自动清零。
+    pub fn reset(&mut self, permission_mode: impl Into<String>) {
+        *self = Self {
+            permission_mode: permission_mode.into(),
+            ..Self::default()
+        };
+    }
+
+    /// 全部 5 类待决交互（审批 / 多选提问 / 自由输入 / MCP 征询 / 计划）总数。
+    pub fn pending_interaction_count(&self) -> usize {
+        self.pending_approvals.len()
+            + self.pending_questions.len()
+            + self.pending_ask_user.len()
+            + self.pending_elicitations.len()
+            + usize::from(self.pending_plan.is_some())
+    }
+
+    /// 是否存在任意待决交互（含 `pending_plan`）。
+    pub fn has_pending_interaction(&self) -> bool {
+        self.pending_interaction_count() > 0
+    }
+
+    /// 4 类阻塞表单接管门控（不含 `pending_plan`）总数。
+    pub fn blocking_takeover_count(&self) -> usize {
+        self.pending_approvals.len()
+            + self.pending_questions.len()
+            + self.pending_ask_user.len()
+            + self.pending_elicitations.len()
+    }
+
+    /// 是否存在需要表单接管卡片覆盖输入框的待决项。
+    pub fn has_blocking_takeover(&self) -> bool {
+        self.blocking_takeover_count() > 0
+    }
+
+    /// 当前会话是否处于活跃运行态（存在流式 Turn 或活跃后台进程）。
+    pub fn is_session_active(&self) -> bool {
+        self.turns
+            .iter()
+            .any(|t| t.status == TurnRunStatus::Streaming)
+            || self
+                .background_tasks
+                .iter()
+                .any(|t| is_background_task_active(t.status))
+    }
+
+    /// 切回目标会话时，将后台托管快照中的实时门控、后台进程与未落盘态并入刚水合的会话。
+    ///
+    /// 保留已合并的 `turns`、`loaded_session_id` 与宿主机权威 `permission_mode` 不被旧快照覆盖。
+    pub(in crate::stores) fn promote_background(&mut self, bg: SessionState) {
+        self.pending_approvals = bg.pending_approvals;
+        self.pending_questions = bg.pending_questions;
+        self.pending_ask_user = bg.pending_ask_user;
+        self.pending_elicitations = bg.pending_elicitations;
+        self.pending_plan = bg.pending_plan;
+        self.background_tasks = bg.background_tasks;
+        if !bg.todos.is_empty() {
+            self.todos = bg.todos;
+        }
+        if !bg.plan_steps.is_empty() && self.plan_steps.is_empty() {
+            self.plan_steps = bg.plan_steps;
+        }
+        if self.plan.is_none() {
+            self.plan = bg.plan;
+        }
+        if self.plan_draft.is_none() {
+            self.plan_draft = bg.plan_draft;
+        }
+        if !bg.subagents.feed.is_empty() || bg.subagents.last_status.is_some() {
+            self.subagents = bg.subagents;
+        }
+        if self.last_error.is_none() {
+            self.last_error = bg.last_error;
+        }
+        if self.session.is_none() {
+            self.session = bg.session;
+        }
+        if self.context_window_size.is_none() {
+            self.context_window_size = bg.context_window_size;
+        }
+        if self.context_composition.is_none() {
+            self.context_composition = bg.context_composition;
+        }
+    }
+}

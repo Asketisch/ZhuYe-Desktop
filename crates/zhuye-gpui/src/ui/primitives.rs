@@ -40,8 +40,7 @@ impl ToastDispatch {
     fn push(kind: crate::stores::types::ToastKind, msg: String, cx: &mut App) {
         if let Some(h) = cx.try_global::<crate::stores::AgentStoreHandle>().cloned() {
             h.0.update(cx, |s, cx| {
-                crate::stores::reducer::push_toast(&mut s.state, kind, msg);
-                cx.notify();
+                s.push_toast(kind, msg, cx);
             });
         }
     }
@@ -252,59 +251,6 @@ pub fn context_ring(id: &'static str, pct: f32, t: &ZhuyeTheme) -> AnyElement {
         .into_any_element()
 }
 
-/// 对齐 `src/logic/input/fuzzy.ts` 的轻量化模糊匹配打分函数。
-/// 返回 `None` 表示未命中，返回 `Some(score)` 时分值越高越匹配。
-pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
-    let q = query.trim().to_ascii_lowercase();
-    if q.is_empty() {
-        return Some(0);
-    }
-    let text = candidate.to_ascii_lowercase();
-    if text == q {
-        return Some(200);
-    }
-    if text.starts_with(&q) {
-        return Some(100);
-    }
-    if text.contains(&q) {
-        return Some(60);
-    }
-    let q_chars: Vec<char> = q.chars().collect();
-    let mut qi = 0usize;
-    let mut run = 0i32;
-    let mut best_run = 0i32;
-    let mut score = 0i32;
-    let mut first_hit: Option<usize> = None;
-    let mut last_hit: usize = 0;
-
-    for (idx, ch) in text.chars().enumerate() {
-        if qi < q_chars.len() && ch == q_chars[qi] {
-            if first_hit.is_none() {
-                first_hit = Some(idx);
-            }
-            last_hit = idx;
-            run += 1;
-            best_run = best_run.max(run);
-            score += 1 + if run > 1 { 2 * (run - 1) } else { 0 };
-            qi += 1;
-        } else {
-            run = 0;
-        }
-    }
-    if qi < q_chars.len() {
-        return None;
-    }
-    if best_run == q_chars.len() as i32 {
-        score += 12;
-    }
-    if let Some(first) = first_hit
-        && last_hit.saturating_sub(first) + 1 == q_chars.len()
-    {
-        score += 8;
-    }
-    Some(score)
-}
-
 /// 数字千分位格式化（用于 Token 与上下文窗展示）。
 pub fn format_number(n: u64) -> String {
     let raw = n.to_string();
@@ -360,11 +306,7 @@ pub fn sync_toast_auto_dismiss<V: 'static>(
             cx.background_executor().timer(delay).await;
             cx.update(|cx| {
                 store.update(cx, |s, cx| {
-                    let before = s.state.toasts.len();
-                    s.state.toasts.retain(|item| item.id != tid);
-                    if s.state.toasts.len() != before {
-                        cx.notify();
-                    }
+                    s.dismiss_toast(&tid, cx);
                 });
                 if let Some(view) = weak.upgrade() {
                     view.update(cx, |v, _| remove_timer(v, &tid));
@@ -380,8 +322,7 @@ pub fn dismiss_toast(id: &str, _window: &mut Window, cx: &mut App) {
     if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
         let target = id.to_string();
         h.0.update(cx, |store, cx| {
-            store.state.toasts.retain(|t| t.id != target);
-            cx.notify();
+            store.dismiss_toast(&target, cx);
         });
     }
 }

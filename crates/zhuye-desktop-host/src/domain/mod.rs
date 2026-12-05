@@ -30,6 +30,9 @@ pub mod prompt_env;
 pub mod recall_hook;
 pub mod sandbox;
 pub mod session_import;
+pub mod session_title;
+#[cfg(test)]
+mod session_title_tests;
 pub mod stats;
 pub mod tailscale;
 pub mod traces;

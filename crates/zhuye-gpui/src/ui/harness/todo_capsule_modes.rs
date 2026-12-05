@@ -18,21 +18,21 @@ use crate::ui::primitives::{pill_btn, tr, tr_vars};
 
 /// 判断当前会话是否处于「计划」模式或存在计划草案/成稿。
 pub(super) fn is_plan_active(state: &AgentState) -> bool {
-    state.permission_mode == "plan"
-        || state.plan.is_some()
-        || state.plan_draft.is_some()
-        || state.pending_plan.is_some()
+    state.permission_mode() == "plan"
+        || state.plan().is_some()
+        || state.plan_draft().is_some()
+        || state.pending_plan().is_some()
 }
 
 /// 生成当前「计划」状态短标签（如 `计划 · 已就绪` / `计划 · 草稿` / `计划模式`）。
 pub(super) fn plan_status_label(state: &AgentState, cx: &App) -> String {
-    if state.pending_plan.is_some() || state.plan.is_some() {
+    if state.pending_plan().is_some() || state.plan().is_some() {
         format!(
             "{} · {}",
             tr("statusPanel.plan", cx),
             tr("statusPanel.plan_ready", cx)
         )
-    } else if state.plan_draft.is_some() {
+    } else if state.plan_draft().is_some() {
         format!(
             "{} · {}",
             tr("statusPanel.plan", cx),
@@ -45,7 +45,7 @@ pub(super) fn plan_status_label(state: &AgentState, cx: &App) -> String {
 
 /// 判断当前会话是否处于「目标」模式（激活标志或存在 live 快照）。
 pub(super) fn is_goal_active(state: &AgentState, snapshot: Option<&GoalState>) -> bool {
-    state.goal_active || snapshot.is_some()
+    state.goal_active() || snapshot.is_some()
 }
 
 /// 生成当前「目标」状态短标签（如 `目标 · 推进中` / `目标 · 受阻`）。
@@ -170,9 +170,7 @@ pub(super) fn render_goal_popover_section(
                                 cx.update(|cx| {
                                     if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                                         h.0.update(cx, |s, cx| {
-                                            s.state.goal_active = false;
-                                            s.goal_snapshot = None;
-                                            cx.notify();
+                                            s.set_goal_active(false, true, cx);
                                         });
                                     }
                                 });
@@ -213,10 +211,9 @@ pub(super) fn render_plan_popover_section(
 ) -> AnyElement {
     let label = plan_status_label(state, cx);
     let plan_heading = state
-        .plan
-        .as_ref()
+        .plan()
         .map(|p| p.markdown.as_str())
-        .or_else(|| state.plan_draft.as_ref().map(|d| d.markdown.as_str()))
+        .or_else(|| state.plan_draft().map(|d| d.markdown.as_str()))
         .and_then(|md| {
             md.lines()
                 .map(str::trim)

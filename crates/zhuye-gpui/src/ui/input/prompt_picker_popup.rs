@@ -26,7 +26,7 @@ pub(crate) fn render_prompt_cascading_popup(
     let st = pickers.read(cx);
     let sid = cx
         .try_global::<AgentStoreHandle>()
-        .and_then(|h| h.0.read(cx).state.loaded_session_id.clone());
+        .and_then(|h| h.0.read(cx).state().loaded_session_id().map(str::to_owned));
     let sel = current_prompt_selection(st, cx);
     let (groups, available, fallback_reason) = effective_prompt_catalog(st, cx);
     let level1_rows = build_prompt_level1_rows(

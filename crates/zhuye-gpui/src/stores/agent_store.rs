@@ -16,13 +16,13 @@ use crate::stores::notify::{
     active_pending_interaction_count, notify_pending_attention, sync_dock_badge,
 };
 use crate::stores::pending_gates::{filter_stale_plan_request_gates, gates_to_synthetic_events};
+use crate::stores::policy::read_permission_preference;
 use crate::stores::policy::{AutoCompactController, PlanFailoverController};
 use crate::stores::preferences::PreferencesStore;
 use crate::stores::queue::select_is_turn_running;
 use crate::stores::reducer::reduce_event;
 use crate::stores::replay::{
     plan_from_rollout, todos_from_rollout, tokens_from_rollout, turns_from_rollout,
-    turns_from_rollout_values,
 };
 use crate::stores::types::{AgentState, CompactionStats, SubagentsState, Turn};
 
@@ -34,7 +34,7 @@ impl Global for AgentStoreHandle {}
 
 /// 主前端状态模型：拥有当前前台 [`AgentState`]、后台会话缓存与全部领域策略控制器。
 pub struct AgentStore {
-    pub state: AgentState,
+    pub(in crate::stores) state: AgentState,
     pub background: BackgroundSessionsStore,
     pub goal_snapshot: Option<zhuye_goal::GoalState>,
     seq_tracker: SessionSeqTracker,
@@ -64,6 +64,11 @@ impl AgentStore {
             last_turn_notify_at: None,
             pending_permission_sync: false,
         }
+    }
+
+    /// 只读访问当前聚合状态（写操作一律经 `AgentStore` 语义方法完成）。
+    pub fn state(&self) -> &AgentState {
+        &self.state
     }
 
     /// 批量消费前台协议事件（适配 8ms/120Hz delta 合批刷新）：只触发一次 `cx.notify()`。
@@ -103,14 +108,14 @@ impl AgentStore {
         }
 
         if let Some(snapshot) = agent.goal_snapshot() {
-            self.state.goal_active = true;
+            self.state.current.goal_active = true;
             self.goal_snapshot = Some(snapshot);
         }
 
         let new_pending = self.pending_interaction_count();
         self.refresh_notifications_and_dock(prev_pending, new_pending, locale, cx);
 
-        if need_resync && let Some(sid) = self.state.loaded_session_id.clone() {
+        if need_resync && let Some(sid) = self.state.current.loaded_session_id.clone() {
             self.trigger_background_resync(sid, agent.clone(), cx);
         }
 
@@ -124,7 +129,7 @@ impl AgentStore {
         event: &Event,
         cx: &mut Context<Self>,
     ) {
-        if self.state.loaded_session_id.as_deref() == Some(session_id) {
+        if self.state.current.loaded_session_id.as_deref() == Some(session_id) {
             return;
         }
         let prev = self.background.total_pending_count();
@@ -143,7 +148,37 @@ impl AgentStore {
         cx.notify();
     }
 
-    /// 切换并水合强类型 `RolloutRecord` 流（本地重放与 Gap 同步直通路径）。
+    /// 原子完成会话切换：一次性执行后台托管恢复、状态水合、挂起门控补齐与策略同步。
+    pub fn complete_session_bind(
+        &mut self,
+        session_id: String,
+        out: services::sessions::BindSessionOutput,
+        records: &[RolloutRecord],
+        agent: &MinimalAgent,
+        cx: &mut Context<Self>,
+    ) {
+        let (replayed_turns, compactions) = turns_from_rollout(records);
+        let plan = plan_from_rollout(records);
+        let todos = todos_from_rollout(records);
+        let tokens = tokens_from_rollout(records);
+        self.apply_hydrated_session_inner(
+            session_id.clone(),
+            replayed_turns,
+            compactions,
+            plan,
+            todos,
+            tokens,
+            Some(&out.permission_mode),
+            agent,
+        );
+        if !out.pending_gates.is_empty() {
+            self.apply_pending_gates(&out.pending_gates);
+        }
+        self.sync_new_session_policies(&session_id, !records.is_empty(), agent, cx);
+        cx.notify();
+    }
+
+    /// 切换并水合强类型 `RolloutRecord` 流（Gap 同步与无绑定输出直通路径）。
     pub fn hydrate_session_typed(
         &mut self,
         session_id: String,
@@ -155,48 +190,21 @@ impl AgentStore {
         let plan = plan_from_rollout(typed_records);
         let todos = todos_from_rollout(typed_records);
         let tokens = tokens_from_rollout(typed_records);
-        self.apply_hydrated_session(
+        self.apply_hydrated_session_inner(
             session_id,
             replayed_turns,
             compactions,
             plan,
             todos,
             tokens,
+            None,
             agent,
-            cx,
         );
-    }
-
-    /// 切换并水合 JSON 形态会话记录（兼容通道路径）。
-    pub fn hydrate_session(
-        &mut self,
-        session_id: String,
-        records: &[serde_json::Value],
-        agent: &MinimalAgent,
-        cx: &mut Context<Self>,
-    ) {
-        let (replayed_turns, compactions) = turns_from_rollout_values(records);
-        let typed_records: Vec<RolloutRecord> = records
-            .iter()
-            .filter_map(|v| serde_json::from_value::<RolloutRecord>(v.clone()).ok())
-            .collect();
-        let plan = plan_from_rollout(&typed_records);
-        let todos = todos_from_rollout(&typed_records);
-        let tokens = tokens_from_rollout(&typed_records);
-        self.apply_hydrated_session(
-            session_id,
-            replayed_turns,
-            compactions,
-            plan,
-            todos,
-            tokens,
-            agent,
-            cx,
-        );
+        cx.notify();
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn apply_hydrated_session(
+    fn apply_hydrated_session_inner(
         &mut self,
         session_id: String,
         replayed_turns: Vec<Turn>,
@@ -204,129 +212,114 @@ impl AgentStore {
         plan: Option<crate::stores::types::PlanDocState>,
         todos: Vec<crate::stores::types::TodoItemState>,
         tokens: Option<crate::stores::types::TokenState>,
+        authoritative_perm_mode: Option<&str>,
         agent: &MinimalAgent,
-        cx: &mut Context<Self>,
     ) {
-        if let Some(prev_id) = self.state.loaded_session_id.clone()
+        if let Some(prev_id) = self.state.current.loaded_session_id.clone()
             && prev_id != session_id
         {
-            self.background.demote(&prev_id, &self.state);
+            self.background.demote(&prev_id, &self.state.current);
         }
 
-        let changed = self.state.loaded_session_id.as_deref() != Some(session_id.as_str());
+        let changed = self.state.current.loaded_session_id.as_deref() != Some(session_id.as_str());
         if changed {
             self.seq_tracker.reset();
+            let keep_mode = authoritative_perm_mode
+                .map(str::to_string)
+                .unwrap_or_else(|| self.state.current.permission_mode.clone());
+            self.state.current.reset(keep_mode);
+        } else if let Some(mode) = authoritative_perm_mode {
+            self.state.current.permission_mode = mode.to_string();
         }
 
-        let (merged_turns, scratch_opt) = self
+        let (merged_turns, bg_opt) = self
             .background
             .merge_pending_into(&session_id, replayed_turns);
 
-        self.state.turns = merged_turns;
-        self.state.compactions = compactions;
-        self.state.loaded_session_id = Some(session_id.clone());
-        self.state.last_error = None;
-        self.state.plan = plan;
-        self.state.plan_draft = None;
-        self.state.goal_active = false;
+        let cur = &mut self.state.current;
+        cur.turns = merged_turns;
+        cur.compactions = compactions;
+        cur.loaded_session_id = Some(session_id);
+        cur.last_error = None;
+        cur.plan = plan;
+        cur.plan_draft = None;
+        cur.goal_active = false;
         self.goal_snapshot = agent.goal_snapshot();
-        if let Some(g) = &self.goal_snapshot {
-            self.state.goal_active = true;
-            let _ = g;
+        if self.goal_snapshot.is_some() {
+            cur.goal_active = true;
         }
-        self.state.subagents = SubagentsState::default();
-        self.state.plan_steps.clear();
-        self.state.todos = todos;
-        if self.state.todos.is_empty()
-            && let Some(p) = self.state.plan.as_ref()
+        cur.subagents = SubagentsState::default();
+        cur.plan_steps.clear();
+        cur.todos = todos;
+        if cur.todos.is_empty()
+            && let Some(p) = cur.plan.as_ref()
         {
-            crate::stores::reducer_helpers::sync_plan_steps_from_markdown(
-                &mut self.state.plan_steps,
-                &p.markdown,
-            );
+            crate::stores::reducer::sync_plan_steps_from_markdown(&mut cur.plan_steps, &p.markdown);
         }
-        self.state.tokens = tokens;
-        self.state.context_window_size = None;
-        self.state.context_composition = None;
+        cur.tokens = tokens;
+        cur.context_window_size = None;
+        cur.context_composition = None;
 
-        if changed {
-            self.state.pending_approvals.clear();
-            self.state.pending_questions.clear();
-            self.state.pending_ask_user.clear();
-            self.state.pending_elicitations.clear();
-            self.state.pending_plan = None;
-            self.state.last_routing = None;
-            self.state.worktree_intent = None;
-            self.state.background_tasks.clear();
+        if let Some(bg) = bg_opt {
+            cur.promote_background(bg);
         }
-
-        if let Some(scratch) = scratch_opt {
-            self.state.pending_approvals = scratch.pending_approvals;
-            self.state.pending_questions = scratch.pending_questions;
-            self.state.pending_ask_user = scratch.pending_ask_user;
-            self.state.pending_elicitations = scratch.pending_elicitations;
-            self.state.pending_plan = scratch.pending_plan;
-            self.state.background_tasks = scratch.background_tasks;
-            if !scratch.todos.is_empty() {
-                self.state.todos = scratch.todos;
-            }
-            if !scratch.permission_mode.is_empty() {
-                self.state.permission_mode = scratch.permission_mode;
-            }
+        if let Some(mode) = authoritative_perm_mode {
+            cur.permission_mode = mode.to_string();
         }
 
         self.seq_tracker.complete_resync();
-        cx.notify();
     }
 
-    /// 以引擎权威挂起交互快照补齐（reload/换绑不丢审批条）。
-    pub fn hydrate_pending_gates(&mut self, gates: &[PendingInteraction], cx: &mut Context<Self>) {
+    fn apply_pending_gates(&mut self, gates: &[PendingInteraction]) {
         let mut known_ids: Vec<String> = self
             .state
+            .current
             .pending_approvals
             .iter()
             .map(|a| a.id.clone())
-            .chain(self.state.pending_questions.iter().map(|q| q.id.clone()))
-            .chain(self.state.pending_ask_user.iter().map(|u| u.id.clone()))
+            .chain(
+                self.state
+                    .current
+                    .pending_questions
+                    .iter()
+                    .map(|q| q.id.clone()),
+            )
+            .chain(
+                self.state
+                    .current
+                    .pending_ask_user
+                    .iter()
+                    .map(|u| u.id.clone()),
+            )
+            .chain(
+                self.state
+                    .current
+                    .pending_elicitations
+                    .iter()
+                    .map(|e| e.id.clone()),
+            )
             .collect();
-        if let Some(p) = &self.state.pending_plan {
+        if let Some(p) = &self.state.current.pending_plan {
             known_ids.push(p.id.clone());
         }
-        let effective = filter_stale_plan_request_gates(gates, &self.state.permission_mode);
+        let effective = filter_stale_plan_request_gates(gates, &self.state.current.permission_mode);
         let owned: Vec<PendingInteraction> = effective.into_iter().cloned().collect();
         for msg in gates_to_synthetic_events(&owned, &known_ids) {
             let _ = reduce_event(&mut self.state, &Event::new("", msg));
         }
-        cx.notify();
     }
 
-    /// 回到新建草稿首页前将运行中的旧会话托管至后台，再复位当前视图投影。
+    /// 回到新建草稿首页 / 开始切会话前：单次托管活跃或待决旧会话，并通过 `SessionState::reset` 整体清零。
     pub fn clear_to_home(&mut self, cx: &mut Context<Self>) {
-        if let Some(sid) = self.state.loaded_session_id.clone() {
-            self.background.demote(&sid, &self.state);
+        if let Some(sid) = self.state.current.loaded_session_id.clone() {
+            self.background.demote(&sid, &self.state.current);
         }
         self.seq_tracker.reset();
-        self.state.turns.clear();
-        self.state.loaded_session_id = None;
-        self.state.pending_approvals.clear();
-        self.state.pending_questions.clear();
-        self.state.pending_ask_user.clear();
-        self.state.pending_elicitations.clear();
-        self.state.pending_plan = None;
-        self.state.plan = None;
-        self.state.plan_draft = None;
-        self.state.worktree_intent = None;
-        self.state.session = None;
-        self.state.tokens = None;
-        self.state.context_window_size = None;
-        self.state.context_composition = None;
-        self.state.compactions = CompactionStats::default();
-        self.state.last_routing = None;
-        self.state.subagents = SubagentsState::default();
-        self.state.plan_steps.clear();
-        self.state.todos.clear();
-        self.state.goal_active = false;
-        self.state.background_tasks.clear();
+        let next_mode = cx
+            .try_global::<PreferencesStore>()
+            .and_then(|p| read_permission_preference(p, None))
+            .unwrap_or_else(|| "auto".to_string());
+        self.state.current.reset(next_mode);
         self.goal_snapshot = None;
         cx.notify();
     }
@@ -448,8 +441,8 @@ impl AgentStore {
         task_id: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        let before = self.state.background_tasks.len();
-        self.state.background_tasks.retain(|t| {
+        let before = self.state.current.background_tasks.len();
+        self.state.current.background_tasks.retain(|t| {
             if crate::stores::aux_types::is_background_task_active(t.status) {
                 return true;
             }
@@ -458,7 +451,7 @@ impl AgentStore {
                 None => false,
             }
         });
-        if self.state.background_tasks.len() != before {
+        if self.state.current.background_tasks.len() != before {
             cx.notify();
         }
     }

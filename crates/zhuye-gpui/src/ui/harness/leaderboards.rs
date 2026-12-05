@@ -3,7 +3,6 @@
 //! 展示「能力 / 调用成本」交互式最优前沿折线图与「自研综合能力榜（前 50 名）」。
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::component::input::InputState;
@@ -15,8 +14,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services::leaderboards::{
-    DEFAULT_CACHE_TTL_SECS, DEFAULT_TOP_LIMIT, LeaderboardEndpointConfig, LeaderboardSnapshot,
-    default_cache_dir, get_leaderboards_snapshot_with, load_cached_snapshot, top_ranked_models,
+    DEFAULT_CACHE_TTL_SECS, DEFAULT_TOP_LIMIT, LeaderboardSnapshot, default_cache_dir,
+    get_leaderboards_snapshot, load_cached_snapshot, top_ranked_models,
 };
 
 use super::leaderboards_chart::render_cost_chart_card;
@@ -137,24 +136,6 @@ impl LeaderboardsView {
 
     /// 触发远程榜单拉取（`force = true` 时忽略 TTL 强制刷新）。
     pub fn refresh(&mut self, force: bool, cx: &mut Context<Self>) {
-        self.refresh_with_config(
-            LeaderboardEndpointConfig::default(),
-            default_cache_dir(),
-            DEFAULT_CACHE_TTL_SECS,
-            force,
-            cx,
-        );
-    }
-
-    /// 使用可注入端点与缓存目录异步拉取快照（供测试与自定义源复用）。
-    pub fn refresh_with_config(
-        &mut self,
-        cfg: LeaderboardEndpointConfig,
-        cache_dir: Option<PathBuf>,
-        ttl_secs: u64,
-        force: bool,
-        cx: &mut Context<Self>,
-    ) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -167,10 +148,7 @@ impl LeaderboardsView {
         cx.spawn(async move |weak, cx| {
             let res = host
                 .tokio
-                .spawn(async move {
-                    get_leaderboards_snapshot_with(&cfg, cache_dir.as_deref(), ttl_secs, force)
-                        .await
-                })
+                .spawn(async move { get_leaderboards_snapshot(force).await })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 if this.refresh_seq != req_seq {

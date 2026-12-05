@@ -39,7 +39,7 @@ fn turn_aborted_falls_back_to_latest_streaming_turn() {
             }),
         ),
     );
-    assert_eq!(state.turns[0].status, TurnRunStatus::Streaming);
+    assert_eq!(state.turns()[0].status, TurnRunStatus::Streaming);
 
     // 模拟空闲期中断带上全新的 TurnId
     reduce_event(
@@ -52,7 +52,7 @@ fn turn_aborted_falls_back_to_latest_streaming_turn() {
             }),
         ),
     );
-    assert_eq!(state.turns[0].status, TurnRunStatus::Aborted);
+    assert_eq!(state.turns()[0].status, TurnRunStatus::Aborted);
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn turn_rewound_truncates_strictly_before_matching_rollout_or_sub_id() {
     let mut state = AgentState::new();
     let r1 = TurnId::new().to_string();
     let r2 = TurnId::new().to_string();
-    state.turns.push(Turn {
+    state.push_turn_for_test(Turn {
         id: "s1".into(),
         rollout_id: Some(r1),
         items: Vec::new(),
@@ -70,7 +70,7 @@ fn turn_rewound_truncates_strictly_before_matching_rollout_or_sub_id() {
         completed_at: None,
         complete_status: None,
     });
-    state.turns.push(Turn {
+    state.push_turn_for_test(Turn {
         id: "s2".into(),
         rollout_id: Some(r2.clone()),
         items: Vec::new(),
@@ -91,8 +91,8 @@ fn turn_rewound_truncates_strictly_before_matching_rollout_or_sub_id() {
             }),
         ),
     );
-    assert_eq!(state.turns.len(), 1);
-    assert_eq!(state.turns[0].id, "s1");
+    assert_eq!(state.turns().len(), 1);
+    assert_eq!(state.turns()[0].id, "s1");
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn token_count_turn_total_does_not_double_count_session_totals() {
         &mut state,
         &Event::new("s1", EventMsg::TokenCount(per_call)),
     );
-    assert_eq!(state.tokens.as_ref().unwrap().session_total, 150);
+    assert_eq!(state.tokens().unwrap().session_total, 150);
 
     let turn_total = TokenCountEvent {
         input_tokens: 100,
@@ -132,7 +132,7 @@ fn token_count_turn_total_does_not_double_count_session_totals() {
         &mut state,
         &Event::new("s1", EventMsg::TokenCount(turn_total)),
     );
-    assert_eq!(state.tokens.as_ref().unwrap().session_total, 150);
+    assert_eq!(state.tokens().unwrap().session_total, 150);
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn thinking_delta_splits_on_variant_switch_and_closes_timing_on_text() {
         ),
     );
 
-    let items = &state.turns[0].items;
+    let items = &state.turns()[0].items;
     assert_eq!(items.len(), 3);
     assert!(matches!(
         &items[0],
@@ -205,7 +205,7 @@ fn approval_ignores_plan_and_tool_end_preserves_pending_questions() {
             }),
         ),
     );
-    assert!(state.pending_approvals.is_empty());
+    assert!(state.pending_approvals().is_empty());
 
     let q = Question::new(
         "Lang",
@@ -232,7 +232,7 @@ fn approval_ignores_plan_and_tool_end_preserves_pending_questions() {
             EventMsg::AskUserQuestion(AskUserQuestionEvent::new("q1", vec![q])),
         ),
     );
-    assert_eq!(state.pending_questions.len(), 1);
+    assert_eq!(state.pending_questions().len(), 1);
 
     reduce_event(
         &mut state,
@@ -253,7 +253,7 @@ fn approval_ignores_plan_and_tool_end_preserves_pending_questions() {
             }),
         ),
     );
-    assert_eq!(state.pending_questions.len(), 1);
+    assert_eq!(state.pending_questions().len(), 1);
 }
 
 #[gpui_kit::test]
@@ -281,9 +281,9 @@ fn agent_store_and_headless_runtime_notify_listeners(cx: &mut gpui_kit::TestAppC
         });
 
         let read = store.read(cx);
-        assert_eq!(read.state.turns.len(), 1);
+        assert_eq!(read.state().turns().len(), 1);
         assert!(matches!(
-            &read.state.turns[0].items[0],
+            &read.state().turns()[0].items[0],
             TurnItem::AssistantText { text, streaming: true } if text == "GPUI ready"
         ));
     });
@@ -350,7 +350,7 @@ fn ask_user_question_timeout_tool_end_clears_pending_questions() {
         }),
     );
     reduce_event(&mut state, &ask);
-    assert!(!state.pending_questions.is_empty());
+    assert!(!state.pending_questions().is_empty());
 
     let timeout_end = Event::new(
         "t-q-timeout",
@@ -372,7 +372,7 @@ fn ask_user_question_timeout_tool_end_clears_pending_questions() {
     );
     reduce_event(&mut state, &timeout_end);
     assert!(
-        state.pending_questions.is_empty(),
+        state.pending_questions().is_empty(),
         "ask_user_question 超时结束后必须自动隐藏问题选项卡"
     );
 }
@@ -399,13 +399,13 @@ fn token_count_preserves_last_call_metrics_across_turn_total_and_zero_cache() {
     };
 
     reduce_event(&mut state, &call(10_000, 9_000, 0, 100, 10_100, false));
-    let tk = state.tokens.as_ref().unwrap();
+    let tk = state.tokens().unwrap();
     assert_eq!(tk.current_context_input(), 10_000);
     assert_eq!(tk.current_cache_metrics(), (9_000, 10_000, true));
 
     // 第 2 次调用未命中缓存时，不得回退到旧 turn.cached。
     reduce_event(&mut state, &call(12_000, 0, 0, 80, 12_080, false));
-    let tk = state.tokens.as_ref().unwrap();
+    let tk = state.tokens().unwrap();
     assert_eq!(tk.last_call_cached, Some(0));
     assert_eq!(tk.current_context_input(), 12_000);
     assert_eq!(tk.current_cache_metrics(), (0, 12_000, true));
@@ -413,7 +413,7 @@ fn token_count_preserves_last_call_metrics_across_turn_total_and_zero_cache() {
     // 第 3 次调用重新命中缓存，随后收到 turn_total 累计事件。
     reduce_event(&mut state, &call(13_000, 12_000, 500, 50, 13_050, false));
     reduce_event(&mut state, &call(35_000, 21_000, 500, 230, 35_230, true));
-    let tk = state.tokens.as_ref().unwrap();
+    let tk = state.tokens().unwrap();
     assert_eq!(tk.turn.input, 35_000);
     assert_eq!(tk.turn.cached, 21_000);
     assert_eq!(tk.current_context_input(), 13_000);
@@ -440,7 +440,7 @@ fn token_count_repairs_unfolded_cache_segments() {
         }),
     );
     reduce_event(&mut state, &ev);
-    let tk = state.tokens.as_ref().unwrap();
+    let tk = state.tokens().unwrap();
     assert_eq!(tk.last_call_input, 10_500);
     assert_eq!(tk.last_call_cached, Some(9_000));
     assert_eq!(tk.last_call_cache_write, Some(500));

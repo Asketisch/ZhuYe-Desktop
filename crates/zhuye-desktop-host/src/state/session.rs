@@ -17,7 +17,7 @@ use super::MinimalAgent;
 /// 事件路由:v1.x 后台持续运行改造 —— 非前台线程的事件不再丢弃,
 /// 带 session id 发到 `background_tx`(sid = `None` 的 install 占位线程
 /// 仍丢弃,与旧行为一致)。检查和发送之间持有槽锁,避免重绑时混入旧事件。
-pub fn route_event(
+pub(crate) fn route_event(
     inner: &super::agent::MinimalAgentInner,
     thread: &Arc<zhuye_core::AgentThread>,
     sid: Option<ThreadId>,
@@ -34,17 +34,22 @@ pub fn route_event(
     }
 }
 
-/// forwarder 顺带维护 `background_running`(该会话是否有 turn 在跑,
-/// 服务后台线程的驱逐策略)。
+/// forwarder 顺带维护 `background_running` 与 `active_turn_sessions`
+/// （该会话是否有 turn 在跑，服务后台线程的驱逐与 re-demote 策略）。
 fn track_running(inner: &super::agent::MinimalAgentInner, sid: Option<ThreadId>, event: &Event) {
     let Some(sid) = sid else { return };
     let mut running = inner.background_running.lock();
+    let mut active = inner.active_turn_sessions.lock();
     match &event.msg {
         zhuye_protocol::EventMsg::TurnStarted(_) => {
             running.insert(sid);
+            active.insert(sid);
         }
-        zhuye_protocol::EventMsg::TurnComplete(_) | zhuye_protocol::EventMsg::TurnAborted(_) => {
+        zhuye_protocol::EventMsg::TurnComplete(_)
+        | zhuye_protocol::EventMsg::TurnAborted(_)
+        | zhuye_protocol::EventMsg::ShutdownComplete => {
             running.remove(&sid);
+            active.remove(&sid);
         }
         _ => {}
     }

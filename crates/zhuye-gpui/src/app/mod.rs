@@ -100,12 +100,7 @@ fn wire_menu_commands(cx: &mut App) {
                                 t_vars("updater.failed", locale, &[("err", &err_s)])
                             }
                         };
-                        crate::stores::reducer::push_toast(
-                            &mut store.state,
-                            crate::stores::types::ToastKind::Info,
-                            msg,
-                        );
-                        cx.notify();
+                        store.push_toast(crate::stores::types::ToastKind::Info, msg, cx);
                     });
                 })
                 .detach();
@@ -151,9 +146,8 @@ fn wire_menu_commands(cx: &mut App) {
                 let current = agent_store
                     .0
                     .read(cx)
-                    .state
-                    .session
-                    .as_ref()
+                    .state()
+                    .session()
                     .and_then(|s| s.effort)
                     .unwrap_or(ReasoningEffortMirror::Low);
                 let next = match current {

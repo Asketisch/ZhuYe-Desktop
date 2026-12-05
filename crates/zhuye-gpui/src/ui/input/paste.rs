@@ -13,7 +13,6 @@ use zhuye_desktop_host::services::agent::base64_encode;
 
 use crate::os::pasteboard::read_macos_clipboard_image_fallback;
 use crate::stores::AgentStoreHandle;
-use crate::stores::reducer::push_toast;
 use crate::stores::types::ToastKind;
 use crate::ui::input::composer::{ComposerView, StagedAttachment};
 use crate::ui::primitives::tr_vars;
@@ -276,8 +275,7 @@ impl ComposerView {
             let msg = err.into_toast_message(cx);
             if let Some(store_h) = cx.try_global::<AgentStoreHandle>().cloned() {
                 store_h.0.update(cx, |store, cx| {
-                    push_toast(&mut store.state, ToastKind::Error, msg);
-                    cx.notify();
+                    store.push_toast(ToastKind::Error, msg, cx);
                 });
             }
         }

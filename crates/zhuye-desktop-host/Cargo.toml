@@ -14,6 +14,10 @@ workspace = true
 name = "zhuye_desktop_host"
 path = "src/lib.rs"
 
+[features]
+default = []
+test-support = []
+
 [dependencies]
 zhuye-protocol     = { workspace = true }
 zhuye-core         = { workspace = true }

@@ -66,25 +66,28 @@ impl PlanDockView {
 impl Render for PlanDockView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let state = cx
+        let (state, running) = cx
             .try_global::<AgentStoreHandle>()
-            .map(|h| h.0.read(cx).state.clone())
+            .map(|h| {
+                let st = h.0.read(cx).state();
+                let running = st
+                    .turns()
+                    .iter()
+                    .any(|tn| tn.status == TurnRunStatus::Streaming);
+                (st.clone_chrome(false), running)
+            })
             .unwrap_or_default();
 
-        let pending = state.pending_plan.clone();
-        let draft = state.plan_draft.clone();
-        let plan = state.plan.clone();
-        let running = state
-            .turns
-            .iter()
-            .any(|tn| tn.status == TurnRunStatus::Streaming);
-        let show_request = pending
-            .as_ref()
-            .is_some_and(|p| p.kind == PendingPlanKind::Request && state.permission_mode != "plan");
+        let pending = state.pending_plan().cloned();
+        let draft = state.plan_draft().cloned();
+        let plan = state.plan().cloned();
+        let show_request = pending.as_ref().is_some_and(|p| {
+            p.kind == PendingPlanKind::Request && state.permission_mode() != "plan"
+        });
         let show_ready = pending
             .as_ref()
             .is_some_and(|p| p.kind != PendingPlanKind::Request);
-        let show_draft_submit = state.permission_mode == "plan"
+        let show_draft_submit = state.permission_mode() == "plan"
             && plan.is_none()
             && draft.is_some()
             && pending.is_none()
@@ -242,7 +245,7 @@ impl Render for PlanDockView {
                 )
             })
             .when(
-                state.permission_mode == "plan"
+                state.permission_mode() == "plan"
                     && !show_request
                     && !show_ready
                     && !show_draft_submit,
@@ -250,9 +253,9 @@ impl Render for PlanDockView {
                     this.child(plan_card(tr("plan.title", cx), &t).child(
                         pill_btn("plan-dock-exit", tr("plan.exit", cx), false, &t).on_click(
                             |_, _, cx| {
-                                let sid = cx
-                                    .try_global::<AgentStoreHandle>()
-                                    .and_then(|h| h.0.read(cx).state.loaded_session_id.clone());
+                                let sid = cx.try_global::<AgentStoreHandle>().and_then(|h| {
+                                    h.0.read(cx).state().loaded_session_id().map(str::to_owned)
+                                });
                                 let next_mode = cx
                                     .try_global::<PreferencesStore>()
                                     .filter(|p| {
@@ -266,8 +269,7 @@ impl Render for PlanDockView {
                                 }
                                 if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                                     h.0.update(cx, |s, cx| {
-                                        s.state.permission_mode = next_mode.to_string();
-                                        cx.notify();
+                                        s.set_permission_mode(next_mode, false, cx);
                                     });
                                 }
                                 if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
@@ -316,13 +318,9 @@ pub(crate) fn approve_plan_global(id: String, choice: PlanApprovalChoice, cx: &m
 
 /// 当输入框提交修订意见时，若当前存在挂起的 Plan 审批则同步以 `Revise` 放行，返回是否命中。
 pub(crate) fn revise_pending_plan_if_any(cx: &mut App) -> bool {
-    let pending_id = cx.try_global::<AgentStoreHandle>().and_then(|h| {
-        h.0.read(cx)
-            .state
-            .pending_plan
-            .as_ref()
-            .map(|p| p.id.clone())
-    });
+    let pending_id = cx
+        .try_global::<AgentStoreHandle>()
+        .and_then(|h| h.0.read(cx).state().pending_plan().map(|p| p.id.clone()));
     let Some(id) = pending_id else {
         return false;
     };
@@ -350,13 +348,12 @@ pub(crate) struct PlanSurfaceSnapshot {
 impl PlanSurfaceSnapshot {
     pub(crate) fn from_state(state: &AgentState) -> Self {
         Self {
-            session_id: state.loaded_session_id.clone(),
-            permission_mode: state.permission_mode.clone(),
-            pending_id_and_kind: state.pending_plan.as_ref().map(|p| (p.id.clone(), p.kind)),
-            plan_id: state.plan.as_ref().map(|p| p.plan_id.clone()),
+            session_id: state.loaded_session_id().map(str::to_owned),
+            permission_mode: state.permission_mode().to_owned(),
+            pending_id_and_kind: state.pending_plan().map(|p| (p.id.clone(), p.kind)),
+            plan_id: state.plan().map(|p| p.plan_id.clone()),
             draft_path: state
-                .plan_draft
-                .as_ref()
+                .plan_draft()
                 .map(|d| d.path.clone().unwrap_or_else(|| d.draft_id.clone())),
         }
     }
@@ -439,20 +436,20 @@ pub(crate) fn render_chat_plan_capsule(
     t: &ZhuyeTheme,
     cx: &App,
 ) -> Option<AnyElement> {
-    let active = state.permission_mode == "plan"
-        || state.plan.is_some()
-        || state.plan_draft.is_some()
-        || state.pending_plan.is_some();
+    let active = state.permission_mode() == "plan"
+        || state.plan().is_some()
+        || state.plan_draft().is_some()
+        || state.pending_plan().is_some();
     if !active {
         return None;
     }
-    let label = if state.pending_plan.is_some() || state.plan.is_some() {
+    let label = if state.pending_plan().is_some() || state.plan().is_some() {
         format!(
             "{} · {}",
             tr("statusPanel.plan", cx),
             tr("statusPanel.plan_ready", cx)
         )
-    } else if state.plan_draft.is_some() {
+    } else if state.plan_draft().is_some() {
         format!(
             "{} · {}",
             tr("statusPanel.plan", cx),

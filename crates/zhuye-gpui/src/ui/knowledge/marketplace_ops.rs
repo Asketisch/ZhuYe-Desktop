@@ -124,12 +124,7 @@ impl MarketplacePageView {
                 } else {
                     if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                         h.0.update(cx, |s, cx| {
-                            crate::stores::reducer::push_toast(
-                                &mut s.state,
-                                ToastKind::Success,
-                                "Skill installed".to_string(),
-                            );
-                            cx.notify();
+                            s.push_toast(ToastKind::Success, "Skill installed".to_string(), cx);
                         });
                     }
                     this.refresh(cx);
@@ -397,12 +392,7 @@ impl MarketplacePageView {
                         if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                             let msg = tr("marketplace.configSaved", cx);
                             h.0.update(cx, |s, cx| {
-                                crate::stores::reducer::push_toast(
-                                    &mut s.state,
-                                    ToastKind::Success,
-                                    msg,
-                                );
-                                cx.notify();
+                                s.push_toast(ToastKind::Success, msg, cx);
                             });
                         }
                         this.refresh(cx);

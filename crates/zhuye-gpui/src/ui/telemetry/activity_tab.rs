@@ -74,13 +74,7 @@ impl Render for ActivityTabState {
         let t = theme(cx);
         let pending_count = cx
             .try_global::<AgentStoreHandle>()
-            .map(|h| {
-                let s = &h.0.read(cx).state;
-                s.pending_approvals.len()
-                    + s.pending_questions.len()
-                    + s.pending_ask_user.len()
-                    + s.pending_elicitations.len()
-            })
+            .map(|h| h.0.read(cx).state().blocking_takeover_count())
             .unwrap_or(0);
 
         let levels = [

@@ -23,8 +23,11 @@ pub(crate) fn current_prompt_selection(
     let (sid, state_prompt) = cx
         .try_global::<AgentStoreHandle>()
         .map(|h| {
-            let st = &h.0.read(cx).state;
-            (st.loaded_session_id.clone(), st.prompt.clone())
+            let st = h.0.read(cx).state();
+            (
+                st.loaded_session_id().map(str::to_owned),
+                st.prompt().cloned(),
+            )
         })
         .unwrap_or((None, None));
     if let Some(prefs) = cx.try_global::<PreferencesStore>()
@@ -44,7 +47,7 @@ pub(crate) fn effective_prompt_catalog(
 ) -> (Vec<PromptGroup>, Vec<String>, Option<String>) {
     let state_prompt = cx
         .try_global::<AgentStoreHandle>()
-        .and_then(|h| h.0.read(cx).state.prompt.clone());
+        .and_then(|h| h.0.read(cx).state().prompt().cloned());
     let groups = state_prompt
         .as_ref()
         .map(|p| p.groups.clone())
@@ -146,29 +149,24 @@ pub(crate) fn apply_prompt_pick(
         }
     }
     let catalog = ent.read(cx).prompt_catalog.clone();
+    let fallback = PromptState {
+        available: catalog.available,
+        current_spec: catalog.current_spec,
+        active_layers: catalog.active_layers,
+        selection: selection.clone(),
+        profile: profile_str.clone(),
+        fallback_reason: None,
+        groups: catalog.groups,
+    };
     if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
         h.0.update(cx, |store, cx| {
-            let updated = match store.state.prompt.take() {
-                Some(mut prev) => {
-                    prev.selection = selection.clone();
-                    prev.profile = profile_str.clone();
-                    prev
-                }
-                None => PromptState {
-                    available: catalog.available,
-                    current_spec: catalog.current_spec,
-                    active_layers: catalog.active_layers,
-                    selection: selection.clone(),
-                    profile: profile_str,
-                    fallback_reason: None,
-                    groups: catalog.groups,
-                },
-            };
-            store.state.prompt = Some(updated);
-            if switch_to_plan {
-                store.state.permission_mode = "plan".to_string();
-            }
-            cx.notify();
+            store.update_prompt_selection(
+                selection.clone(),
+                profile_str,
+                fallback,
+                switch_to_plan,
+                cx,
+            );
         });
     }
     ent.update(cx, |s, cx| {

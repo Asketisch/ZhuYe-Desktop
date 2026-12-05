@@ -7,32 +7,26 @@ use crate::stores::types::{AgentState, QueuedMessage, TurnRunStatus, now_ms};
 /// 判断当前会话是否存在正在运行中的 Turn。
 pub fn select_is_turn_running(state: &AgentState) -> bool {
     state
+        .current
         .turns
         .iter()
         .any(|t| t.status == TurnRunStatus::Streaming)
 }
 
-/// 判断是否存在阻塞队列排空的挂起交互（审批 / 提问 / 输入 / 计划）。
+/// 判断是否存在阻塞队列排空的挂起交互（审批 / 提问 / 输入 / MCP 征询 / 计划）。
 pub fn select_has_pending_interaction(state: &AgentState) -> bool {
-    !state.pending_approvals.is_empty()
-        || !state.pending_questions.is_empty()
-        || !state.pending_ask_user.is_empty()
-        || state.pending_plan.is_some()
-        || !state.pending_elicitations.is_empty()
+    state.has_pending_interaction()
 }
 
 /// 判断是否存在需要整体顶替输入框的交互表单（审批 / 多选 / 文本询问 / MCP 表单）；
 /// `pending_plan` 由输入框内置 `PlanApprovalBar` 与右侧 `PlanDock` 承接，不隐藏输入框。
 pub fn select_has_blocking_form_takeover(state: &AgentState) -> bool {
-    !state.pending_approvals.is_empty()
-        || !state.pending_questions.is_empty()
-        || !state.pending_ask_user.is_empty()
-        || !state.pending_elicitations.is_empty()
+    state.has_blocking_takeover()
 }
 
 /// 取仅属于当前激活会话（含旧无绑定项）的排队消息切片。
 pub fn select_queued_for_active_session(state: &AgentState) -> Vec<&QueuedMessage> {
-    let active = state.loaded_session_id.as_deref();
+    let active = state.current.loaded_session_id.as_deref();
     state
         .queued_messages
         .iter()
@@ -54,14 +48,14 @@ pub fn enqueue_message(
         items,
         enqueued_at: now_ms(),
         workspace,
-        session_id: state.loaded_session_id.clone(),
+        session_id: state.current.loaded_session_id.clone(),
     });
     id
 }
 
 /// 弹出当前激活会话队首的待发送消息（用于回合结束或中断后的自动排空）。
 pub fn pop_next_for_active_session(state: &mut AgentState) -> Option<QueuedMessage> {
-    let active = state.loaded_session_id.as_deref();
+    let active = state.current.loaded_session_id.as_deref();
     let idx = state
         .queued_messages
         .iter()

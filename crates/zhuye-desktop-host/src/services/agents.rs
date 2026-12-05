@@ -1,6 +1,6 @@
 //! Agent 定义、活跃 Agent 切换与子代理（Subagent）规格管理服务。
 //!
-//! 从 `src-tauri/src/commands/{agents,subagents}.rs` 下沉为 UI 无关宿主服务：
+//! UI 无关宿主服务：
 //! - `~/.zhuye/agents/*.md` 与插件 agent 定义的合并列表、读写、删除与 frontmatter 校验；
 //! - 活跃 agent 状态读取与强制会话重绑切换（含失败回滚）；
 //! - 子代理规格列表（TOML > workspace `.zhuye/subagents/` > home > 内置 explorer）。
