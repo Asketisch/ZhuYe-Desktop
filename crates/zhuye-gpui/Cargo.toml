@@ -65,3 +65,5 @@ objc2-foundation = { version = "0.2", features = ["NSString", "NSThread"] }
 tempfile = "3"
 gpui-kit = { workspace = true, features = ["test-support"] }
 zhuye-desktop-host = { workspace = true, features = ["test-support"] }
+# 偏好审批测试预置 pending 条目(与 preference 工具同一写入路径)。
+zhuye-memory = { workspace = true }

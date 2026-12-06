@@ -134,6 +134,10 @@ pub(crate) struct MinimalAgentInner {
     pub install_started: std::sync::atomic::AtomicBool,
     /// 启动期 `install_agent_thread` 就绪通知（`true` 表示核心线程/registry 已构造或失败退出）。
     pub install_ready: tokio::sync::watch::Sender<bool>,
+    /// 后台记忆整理任务是否已启动（agent 生命周期只起一个，重复 install 不重复起）。
+    pub memory_consolidation_started: std::sync::atomic::AtomicBool,
+    /// 已接线的 goal-queue：模型侧 `queue` / `goal` 工具所属会话的队列 driver 句柄。
+    pub goal_queue: ParkingMutex<Option<super::exec_tools::GoalQueueWiring>>,
 }
 
 /// agent 诊断快照 —— 给前端显示状态徽标(ready / 是否有 API key / 模型 / 工作区)。
@@ -294,6 +298,8 @@ fn build_empty_inner_with_config(cfg: zhuye_config::ZhuyeConfig) -> MinimalAgent
         resolved_plan_gates: ParkingMutex::new(std::collections::HashSet::new()),
         prompt_guard: ParkingMutex::new(None),
         install_started: std::sync::atomic::AtomicBool::new(false),
+        memory_consolidation_started: std::sync::atomic::AtomicBool::new(false),
+        goal_queue: ParkingMutex::new(None),
         install_ready,
     }
 }

@@ -90,10 +90,7 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
         crate::mcp::spawn_mcp_lifecycle_forwarder(
             lifecycle_rx,
             session_tx,
-            crate::mcp::McpLifecycleDeps {
-                elicitations: inner.mcp_elicitations.lock().clone(),
-                tools: None,
-            },
+            crate::mcp::McpLifecycleDeps::new(inner.mcp_elicitations.lock().clone(), None),
         );
 
         // 3. 最小 SubAgentFactory：只作插件 agents 能力挂载点。

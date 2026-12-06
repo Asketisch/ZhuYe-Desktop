@@ -21,6 +21,8 @@ test-support = []
 [dependencies]
 zhuye-protocol     = { workspace = true }
 zhuye-core         = { workspace = true }
+zhuye-session      = { workspace = true }
+zhuye-exec         = { workspace = true }
 zhuye-telemetry    = { workspace = true }
 zhuye-config       = { workspace = true }
 zhuye-rollout      = { workspace = true }
@@ -40,7 +42,6 @@ zhuye-mcp          = { workspace = true }
 zhuye-lsp          = { workspace = true }
 url                = { workspace = true }
 lsp-types          = { workspace = true }
-zhuye              = { workspace = true }
 zhuye-task         = { workspace = true }
 zhuye-stream       = { workspace = true }
 zhuye-agent-def    = { workspace = true }

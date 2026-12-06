@@ -102,8 +102,9 @@ zhuye-computer-use = { path = "zhuye-agent/crates/integrations/zhuye-computer-us
 zhuye-shell = { path = "zhuye-agent/crates/integrations/zhuye-shell" }
 zhuye-git-tools = { path = "zhuye-agent/crates/integrations/zhuye-git-tools" }
 zhuye-browser = { path = "zhuye-agent/crates/integrations/zhuye-browser" }
-zhuye-core = { path = "zhuye-agent/crates/runtime/zhuye-core" }
-zhuye-exec = { path = "zhuye-agent/crates/runtime/zhuye-exec" }
+zhuye-core    = { path = "zhuye-agent/crates/runtime/zhuye-core" }
+zhuye-session = { path = "zhuye-agent/crates/runtime/zhuye-session" }
+zhuye-exec    = { path = "zhuye-agent/crates/runtime/zhuye-exec" }
 zhuye-cli  = { path = "zhuye-agent/crates/runtime/zhuye-cli" }
 zhuye-py   = { path = "zhuye-agent/crates/runtime/zhuye-py" }
 zhuye = { path = "zhuye-agent/crates/runtime/zhuye" }

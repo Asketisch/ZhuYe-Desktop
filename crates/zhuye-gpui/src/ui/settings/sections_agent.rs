@@ -81,11 +81,13 @@ where
         .as_ref()
         .and_then(|p| p.enabled)
         .unwrap_or(true);
+    // 未表态即开启:与运行时 `Sanitizer::from_config` 同口径(只有显式
+    // `enabled = false` 才关闭),显示必须如实反映正在跑的脱敏状态。
     let san = cfg
         .sanitize
         .as_ref()
         .and_then(|s| s.enabled)
-        .unwrap_or(false);
+        .unwrap_or(true);
     let bundled = cfg.active.bundled_skills;
     let (c1, c2, c3, c4, c5) = (
         cfg.clone(),

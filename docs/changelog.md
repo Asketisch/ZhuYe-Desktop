@@ -4,6 +4,15 @@
 
 ## 未发布
 
+- **submodule 前移 `dd468570` → `611b20c4` —— `zhuye-session` 装配单源接线，闭合 7 处桌面装配缺口、7 处宿主侧滞后与 exec 专属工具缺位**：
+  1. **升级适配**：上游新增 `zhuye-session` crate（46→47，headless 与库门面共用会话装配）；根 `Cargo.toml` 与 `zhuye-desktop-host` 补 `zhuye-session` 继承键（缺键则整个 workspace 无法解析）。协议面零变化（`Op` 29 / `EventMsg` 63）。
+  2. **引擎内自动生效的行为增量**：`zhuye-tools` 把执行队列按工具名硬编码的 bash 特判上提为 `Tool` trait 声明 —— 声明 `Deny` 的工具在 Auto / 无 gate 模式同样被拦截、任意 `RiskLevel::High` 工具强制显式审批、`FloorEnforcingTool` 钳制外部工具（Plan 模式不得自降 Auto、风险不得自报 Low）；goal 队列回合错位校验与校验失败探针停摆修复。
+  3. **闭合的桌面装配缺口**：① coding plan 配额窗口跨重启恢复（`install_quota_tracker` 补 `load_state`，此前重启或任何触发 tracker 重建的配置保存都会把已用额度清零）；② `[sanitize]` 段接入运行时脱敏器（此前设置页「输出敏感信息脱敏」是死开关，未配置时显示「关」而实际在跑默认规则）；③ coordinator 模式补齐 worker worktree 隔离、footer、`WriteNote` / `ReadNotes` 工具与团队 spec 同步（此前只注入了 system prompt，worker 在共享目录裸跑）；④ 压缩摘要复用主对话 prompt cache（compact 主前缀槽），摘要器与子代理的模型调用进会话 model-io；⑤ explorer 回落提示词按子代理实际模型解析；⑥ 配置热重载改用上游 `ConfigDiff` —— `[model]` / `[context_windows]` 变更重建 registry 并重绑，`[sanitize]` / `[compact]` / `[prompts]` / `[subagent_models]` / `[[subagents]]` / `[coordinator]` / `[web_search]` / `[permissions]` / `[telemetry]` 变更对当前会话重绑，填入 web_search key 即注册工具（此前要重启）。
+  4. **收敛**：删除桌面镜像的配额 tracker 构建与厂商 provider 映射，改用上游 `ZhuyeConfig::build_quota_tracker` / `QuotaSource::build_provider`；会话级依赖装配收拢到 `state/session_deps.rs`，`zhuye-desktop-host` 不再依赖库门面 crate `zhuye`。
+  5. **闭合的宿主侧滞后**（以 exec 引导流程为对照逐项核对 M4 / M5 / M6 / LSP / hooks / 后台任务）：① MCP elicitation 面板按服务端 schema 逐字段渲染并回 `{字段名: 值}`（此前无视 schema 只回固定的 `{"value"}`，URL 引导模式没有打开链接入口），未应答请求补 300 秒 TTL 兜底（此前一直挂到重绑会话）；② MCP 工具改以 `ToolSource::Mcp` 注册，tool-defer 目录、`deferred_call` 展开与外部来源标注自此对 MCP 工具生效（此前设置页开关实际无效）；③ `lsp` 与 `add_session_note` 工具补上外部来源权限 floor 与工具定义扫描；④ MCP 工具注册收拢到 lifecycle 转发器按最新快照对账，消除与清单变更的互踩，`McpServerStarted` 事件不再先于注册到达；⑤ 新增后台记忆整理任务（此前桌面从不整理 MEMORY.md 的同名与空条目）；⑥ 动态模型（`model = "free"`）解析后上下文窗口覆盖表按最终模型重灌。
+  6. **exec 专属工具接线与偏好审批面**：`zhuye-desktop-host` 补 `zhuye-exec` 依赖（clap / OpenTelemetry 随之为纯 Rust 传递依赖），`state/exec_tools.rs` 按 headless 口径注册模型侧 `memory` / `preference` / `cron` 与 goal-queue 插件的 `queue` / `goal`（队列 driver 句柄存 agent，随插件门即时接线 / 撤除）；偏好审批门补 `services::preference` 与 Memory 页「偏好」页签（接受 / 拒绝 / 忘记，与 CLI 同一份 `preferences.json` 跨进程锁共享）—— 模型观察的 pending 偏好自此可在桌面确认生效。
+  7. **待决策**：无（此前登记的 exec 专属工具缺位已由第 6 点闭合；详见 `docs/capabilities.md` §3.42 / §4）。
+
 - **插件化后台进程监听与空闲自动唤醒（`zhuye-agent` 分支 `feat/background-watch-plugin` `fbb5c038`）+ 侧栏/进度条/问答选项卡三项 UX 改进**：
   1. **子模块 `background-watch` 插件与引擎原语**：`zhuye-protocol` 新增 `EventMsg::BackgroundTaskUpdated`（62→63）与 `Op::KillBackgroundTask`（28→29）；`zhuye-tools` 实现 `BackgroundWatchPolicy`、`background_wait`、`background_kill` 并纳入 `ALWAYS_ON_TOOLS` 与 `PlanModeGate`；`zhuye-core` `BackgroundTaskQueue` 补齐 `watch::Sender<u64>` 状态信号、每任务子取消令牌、`Failed` 唤醒修复与 `submission_loop` 会话空闲自动注入 `bg-wake-*` 续跑回合；`zhuye-plugin` 新增 `BackgroundWatchPlugin`（支持 `[plugins].disabled_plugins` 热卸载并复位 `auto_wake_on_finish`）与 `plugins/background-watch/plugin.toml`；`zhuye-shell` 新增按正则/退出唤醒的 MCP `shell_wait` 工具。
   2. **宿主机与 GPUI 原生后台监视面板**：`zhuye-desktop-host` 挂载 `BackgroundWatchPlugin`、`bundled` 暴露第 9 项内置门控插件及 `[plugins.config.background-watch]` 配置校验、新增 `services::agent::kill_background_task`（含无头桥 `zhuye_kill_background_task`）并在 `rebind` 驱逐策略保护含活跃后台进程的会话；GPUI 新增 `BackgroundTaskMirror`、`reducer_background`、底栏可折叠 `BackgroundStrip`（终止 / 清除已完成）及侧栏运行态呼吸灯。
@@ -572,7 +581,7 @@
   未决请求随 oneshot drop 快速失败），插件侧与主线程同表共享。回执
   命令 `zhuye_mcp_elicitation_response` + IPC 包装 + op/event 类型 +
   契约样本 + 真后端 IPC 测试已接线；**GUI elicitation 弹窗待接**
-  （未决请求由引擎 TTL 以 `cancel` 兜底，fail-closed 不悬挂）。跟踪
+  （未决请求由引擎 TTL 以 `cancel` 兜底，fail-closed 不悬挂；面板与宿主侧 TTL 兜底已在「未发布」的 `611b20c` 轮闭合）。跟踪
   分支自 develop 切回 main（`.gitmodules`，SUBMODULE.md 同步改述）。
   同批适配：上游权限求值安全加固 —— 带 `shell_pattern` 的 Allow 规则
   命中含未解析 shell 语法（`$` / 反引号 / 重定向 / `{}` / `()` 等）的

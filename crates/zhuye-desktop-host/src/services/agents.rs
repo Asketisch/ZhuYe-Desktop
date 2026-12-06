@@ -389,6 +389,8 @@ pub fn list_subagent_specs(agent: &MinimalAgent) -> Vec<SubagentSpecInfo> {
         );
     }
     if merged.is_empty() {
+        // 内置 explorer 的运行时 spec `system_prompt` 留空,由工厂在 spawn 时按
+        // 子代理实际模型解析提示词库 `subagent.explorer`;这里展示的是默认层文案。
         merged.insert(
             "explorer".to_string(),
             SubagentSpecInfo {

@@ -30,7 +30,7 @@
 
 ## 层通用规则
 
-1. **重叠收敛判定（本篇独有）**：动笔前先查上游是否已有同类能力——已收敛对应关系：`actor` / `squad` → `zhuye-task`、`autopilot` → `zhuye-stream`、`kms` → `zhuye-kms`、`pricing` → `zhuye-llm`、`activity` 实体 → `zhuye-telemetry`、`side-channel` → `zhuye-core`、`paths` → `zhuye-config::paths`、`sandbox` 解析 → `zhuye-sandbox`。上游已有的，本目录只保留桌面装配胶水，不复制实现。
+1. **重叠收敛判定（本篇独有）**：动笔前先查上游是否已有同类能力——已收敛对应关系：`actor` / `squad` → `zhuye-task`、`autopilot` → `zhuye-stream`、`kms` → `zhuye-kms`、`pricing` → `zhuye-llm`、`activity` 实体 → `zhuye-telemetry`、`side-channel` → `zhuye-core`、`paths` → `zhuye-config::paths`、`sandbox` 解析 → `zhuye-sandbox`、会话级装配（`M4Deps` / 脱敏器 / coordinator）→ `zhuye-session`、配额 tracker 构建与配置差异判定 → `zhuye-config`（`ZhuyeConfig::build_quota_tracker` / `ZhuyeConfig::diff`）。上游已有的，本目录只保留桌面装配胶水，不复制实现。
 2. **新增领域服务三段落点**：`crates/zhuye-desktop-host/src/domain/<domain>.rs` → `crates/zhuye-desktop-host/src/services/<domain>.rs`（公开托管函数） → `crates/zhuye-gpui/src/ui/` 或 `stores/` 消费；完整同步链按根 [../../../../AGENTS.md](../../../../AGENTS.md)「开发流程检查表」执行。
 3. 本目录不反向依赖 `crate::state`、`crate::services` 或任何 GUI 框架（`gpui` / `gpui-kit`）；公开项必须有 doc 注释（`deny(missing_docs)`）。
 4. 上游能力缺口先补 ZhuYe 仓库再升 submodule，不在本目录造平行实现。

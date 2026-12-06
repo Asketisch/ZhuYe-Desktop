@@ -6,39 +6,79 @@
 //! 应用才生效 —— 对"额度耗尽自动切换备用计划"的体验是致命断点。
 //!
 //! 本模块在保存配置后:
-//! 1. 检测模型接入相关段(`active` / `model_group` / `routing` /
-//!    `model_discovery`)或 hooks 是否变化;无关段(显示、MCP…)变更不打扰
-//!    运行中的会话。例外:`[plugins]` 段变更走轻量 diff 同步(挂/卸插件,
-//!    不动线程,见 `hot_reload_provider_stack` 步骤 0)。
+//! 1. 用上游 `ZhuyeConfig::diff` 取强类型配置差异,判定模型接入栈
+//!    (`provider_stack_changed`)或线程构造期快照的段(`thread_config_changed`)
+//!    是否变化;无关段(显示、MCP…)变更不打扰运行中的会话。例外:
+//!    `[plugins]` 段变更走轻量 diff 同步(挂/卸插件,不动线程,见
+//!    `hot_reload_provider_stack` 步骤 0),`[web_search]` 变更先差量同步
+//!    工具门(按 API key 有无注册 / 反注册 `web_search`)。
 //! 2. 模型接入栈变化时重建 ModelRegistry + QuotaTracker 并热替换 inner。
-//! 3. 模型接入栈或 hooks 变化且当前有绑定会话时,replay 历史后
-//!    `rebind_session_forced` —— 运行中的线程换到新 registry 上,对话
-//!    上下文经 preload 保留。回放失败时保留旧线程，避免丢失活跃上下文。
+//! 3. 模型接入栈、hooks 或线程构造期快照的段变化且当前有绑定会话时,
+//!    replay 历史后 `rebind_session_forced` —— 运行中的线程换到新配置上,
+//!    对话上下文经 preload 保留。回放失败时保留旧线程，避免丢失活跃上下文。
 
 use tracing::{info, warn};
 
+use zhuye_config::{ConfigDiff, ConfigSection, ZhuyeConfig};
+
 use super::MinimalAgent;
 
-/// 判断模型组相关段是否发生变化(决定是否值得打断当前线程重建)。
+/// 模型接入栈是否变化(决定是否重建 `ModelRegistry` 并打断当前线程)。
 ///
-/// 比对段:`model_group`(模型组本身)+ `active`(活跃组 / 钉住的凭据)+
-/// `routing`(路由策略)+ `model_discovery`(模型清单发现规则)。
-/// 上游已删除固定的 `[anthropic]` / `[openai]` / `[ollama]` 段,旧的
-/// 三个固定段在读入时已被迁移成等价模型组 —— 改它们必然改
-/// `model_group`,无需单列。
-fn provider_stack_changed(
-    old: &zhuye_config::ZhuyeConfig,
-    new: &zhuye_config::ZhuyeConfig,
-) -> bool {
-    old.active != new.active
-        // 模型组(`[[model_group]]`)变更也触发重建 —— 组 id 注册为
-        // 池名,增删改组都要重建 registry 才能生效。
-        || old.model_group != new.model_group
-        || old.routing != new.routing
-        // `[model_discovery]` 段变更也必须触发重载 —— 它决定 `model = "free"`
-        // 从清单里挑哪个模型(开关 / 偏好 / 免费判定规则)。不改这段,
-        // 用户改了发现规则却要等下次切模型组才生效。
-        || old.model_discovery != new.model_discovery
+/// 词表与差异判定由上游 `ZhuyeConfig::diff` 提供 —— 强类型穷尽解构,上游
+/// 新增顶层配置段时必须在 `ConfigSection` 显式归类,漏报在编译期暴露(手抄
+/// 字段比对曾漏掉 `model` / `context_windows`,改窗口覆盖要等下次切会话才
+/// 生效)。口径 = 上游 `affects_model_registry`(`model_group` / `active` /
+/// `model` / `context_windows` / `model_discovery`)+ `routing`(路由策略与
+/// effort 路由随线程一起重建)。
+fn provider_stack_changed(diff: &ConfigDiff) -> bool {
+    diff.affects_model_registry() || diff.contains(ConfigSection::Routing)
+}
+
+/// 线程构造期快照的配置段是否变化(变化 → 强制重绑当前会话)。
+///
+/// 桌面的热重载是「重建线程」而非上游的原地更新:凡 `construct_thread` 在
+/// 构造期读取的段都在此列出,不列则改配置要等下次切会话才生效 ——
+/// 沙箱、治理参数、脱敏、压缩、提示词默认方案、子代理模型与 spec、
+/// coordinator、web_search key、权限规则与 telemetry 均随重绑对当前会话
+/// 生效。`active.agents_md` 已随 `active` 段计入接入栈;门控标志
+/// (verify-hooks / tool-defer)由 `plugins` 段派生。
+fn thread_snapshot_changed(diff: &ConfigDiff, old: &ZhuyeConfig, new: &ZhuyeConfig) -> bool {
+    if diff.any(&[
+        ConfigSection::Compact,
+        ConfigSection::TaskBudget,
+        ConfigSection::Sandbox,
+        ConfigSection::Sanitize,
+        ConfigSection::PromptGuard,
+        ConfigSection::Provenance,
+        ConfigSection::DynamicContext,
+        ConfigSection::Prompts,
+        ConfigSection::SubagentModels,
+        ConfigSection::Subagents,
+        ConfigSection::Coordinator,
+        ConfigSection::WebSearch,
+        ConfigSection::Permissions,
+        ConfigSection::ToolResults,
+        ConfigSection::ToolJournal,
+        ConfigSection::TurnScheduling,
+        ConfigSection::Telemetry,
+    ]) {
+        return true;
+    }
+    let gates = |cfg: &ZhuyeConfig| {
+        zhuye_plugin::bundled_tool_gates(
+            &cfg.plugins.enabled_plugins,
+            &cfg.plugins.disabled_plugins,
+        )
+    };
+    let verify_hooks = |cfg: &ZhuyeConfig| {
+        zhuye_plugin::bundled_plugin_enabled(
+            "verify-hooks",
+            &cfg.plugins.enabled_plugins,
+            &cfg.plugins.disabled_plugins,
+        )
+    };
+    gates(old).tool_defer != gates(new).tool_defer || verify_hooks(old) != verify_hooks(new)
 }
 
 /// 保存配置后的模型接入栈热重载(见模块文档)。
@@ -82,10 +122,10 @@ pub async fn hot_reload_provider_stack(
     {
         thread.config().bump_cache_generation();
     }
+    let diff = old.diff(new);
     // 0. 插件/路由段变更：不打断会话直接 diff 同步 Plugin v2（磁盘插件 +
     //    disabled_plugins + [plugins.config] + ModelRoutingPlugin）。
-    let plugins_changed = old.plugins != new.plugins
-        || old.routing != new.routing
+    let plugins_changed = diff.any(&[ConfigSection::Plugins, ConfigSection::Routing])
         || agent.inner.pending_plugin_reload_error.lock().is_some();
     if plugins_changed {
         info!(
@@ -103,41 +143,19 @@ pub async fn hot_reload_provider_stack(
                 reload_errors.push(message);
             }
         }
+    } else if diff.contains(ConfigSection::WebSearch) {
+        // `web_search` 工具门按 API key 有无差量注册 / 反注册（与上面同一
+        // 同步入口）。此前只在 plugins / routing 变更时才走到这里：填了
+        // key 工具也不进注册表，要重启才生效。
+        crate::state::plugins::apply_bundled_tool_gates_with_cfg(agent, new);
     }
-    let provider_changed = provider_stack_changed(old, new)
-        || agent.inner.pending_model_discovery_error.lock().is_some();
-    if old.prompt_guard != new.prompt_guard {
+    let provider_changed =
+        provider_stack_changed(&diff) || agent.inner.pending_model_discovery_error.lock().is_some();
+    if diff.contains(ConfigSection::PromptGuard) {
         super::prompt_guard::sync(agent, new);
     }
-    let old_gates = zhuye_plugin::bundled_tool_gates(
-        &old.plugins.enabled_plugins,
-        &old.plugins.disabled_plugins,
-    );
-    let new_gates = zhuye_plugin::bundled_tool_gates(
-        &new.plugins.enabled_plugins,
-        &new.plugins.disabled_plugins,
-    );
-    let verify_gate_changed = zhuye_plugin::bundled_plugin_enabled(
-        "verify-hooks",
-        &old.plugins.enabled_plugins,
-        &old.plugins.disabled_plugins,
-    ) != zhuye_plugin::bundled_plugin_enabled(
-        "verify-hooks",
-        &new.plugins.enabled_plugins,
-        &new.plugins.disabled_plugins,
-    );
-    // 沙箱、治理参数与部分门控标志在线程构造时快照，变更后重绑才能生效。
-    let thread_config_changed = old.sandbox != new.sandbox
-        || old.prompt_guard != new.prompt_guard
-        || old.tool_journal != new.tool_journal
-        || old.turn_scheduling != new.turn_scheduling
-        || old.task_budget != new.task_budget
-        || old.dynamic_context != new.dynamic_context
-        || old.provenance != new.provenance
-        || old.tool_results != new.tool_results
-        || old.active.agents_md != new.active.agents_md
-        || old_gates.tool_defer != new_gates.tool_defer
-        || verify_gate_changed;
+    // 线程构造期快照的段（沙箱、治理参数、门控标志等）变更后重绑才能生效。
+    let thread_config_changed = thread_snapshot_changed(&diff, old, new);
     if thread_config_changed {
         info!("[zhuye-gui] thread configuration changed; forcing rebind");
     }
@@ -177,6 +195,8 @@ pub async fn hot_reload_provider_stack(
             super::quota::install_quota_tracker(agent, new);
             agent.inner.pending_model_discovery_error.lock().take();
             let model_spec = resolved_spec.unwrap_or_else(|| "stub/test".to_string());
+            // 上下文窗口覆盖表随最终模型重灌(动态模型解析出的真实 id 重新键入)。
+            super::model_spec::sync_context_window_overrides(new, &model_spec);
             *agent.inner.model_spec.write() = model_spec;
             *agent.inner.degraded_reason.lock() = super::model_spec::compute_degraded_reason(new);
         }
@@ -291,3 +311,5 @@ fn finish_reload(agent: &MinimalAgent, errors: Vec<String>) -> Option<String> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wiring_tests;

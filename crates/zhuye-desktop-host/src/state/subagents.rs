@@ -32,7 +32,7 @@ use zhuye_core::config::M4Deps;
 use zhuye_llm::SharedModelRegistry;
 use zhuye_protocol::ThreadId;
 use zhuye_subagent::{CallSubAgentTool, SubAgentFactory, SubAgentSpec};
-use zhuye_tools::{ToolRegistry, ToolSource};
+use zhuye_tools::ToolRegistry;
 
 /// 注册任务工具(任务板的操作面)。
 ///
@@ -53,11 +53,13 @@ pub fn expose_task_tools(m4: &M4Deps, task_manager: Arc<zhuye_task::TaskManager>
 ///
 /// 笔记落盘到 `<notes_home>/session-notes/<thread_id>.jsonl` —— 与
 /// `commands/notes.rs` 的读取面同源。**每个会话一个 store**(路径含
-/// thread id),所以 rebind 时要重新注册(同名覆盖)。
+/// thread id),所以 rebind 时要重新注册(同名覆盖)。与 exec bootstrap
+/// 同款走 `register_runtime_tool`:套 runtime 源的权限 floor 与工具
+/// 定义扫描。
 pub fn register_note_tool(tools: &Arc<ToolRegistry>, m4: &M4Deps) {
     let tool: Arc<dyn zhuye_tools::Tool> =
         Arc::new(zhuye_notes::AddSessionNoteTool::new(m4.note_store.clone()));
-    tools.register_with_source(ToolSource::Runtime, tool);
+    tools.register_runtime_tool(tool);
 }
 
 /// 构建子代理工厂并注册 `call_<role>` 工具。
@@ -113,19 +115,16 @@ pub fn bootstrap_subagents(
     let toml_specs = cfg.subagents.clone();
     let mut configs = zhuye_subagent::merge_by_priority(vec![home_md, ws_md, toml_specs]);
 
-    // 全部源为空 → 回落硬编码 explorer(向后兼容,同 CLI)。
+    // 全部源为空 → 回落硬编码 explorer(向后兼容,同 CLI)。`system_prompt`
+    // 留空:角色提示词由工厂在 spawn 时按**子代理实际模型**解析
+    // `subagent.explorer`(与主线程提示词同一条匹配链,换模型后跟随)。启动
+    // 时用 `resolve("")` 把默认层文案焊死进 spec 是上游 v1.13 前的旧口径。
     if configs.is_empty() {
         configs.push(zhuye_config::SubagentSpecConfig {
             name: "Explorer".into(),
             role: "explorer".into(),
             model: None,
-            system_prompt: zhuye_prompt::library()
-                .resolve("")
-                .get_or(
-                    "subagent.explorer",
-                    "You are an explorer subagent. Inspect the codebase and return a concise summary.",
-                )
-                .into(),
+            system_prompt: String::new(),
             allowed_tools: vec!["bash".into(), "read".into(), "grep".into(), "glob".into()],
             allowed_skills: vec![],
             max_turns: None,
