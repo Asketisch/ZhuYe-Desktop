@@ -9,7 +9,9 @@
 > `crates/zhuye-desktop-host/src/**`（宿主机协调层）+ `crates/zhuye-gpui/src/**`（纯 Rust GPUI 原生前端）。
 > 历史各轮审计流水见文末「[历史审计记录](#历史审计记录)」。
 
-> 最近审计：submodule `dd46857`（上一审计 `ec80946`）。本批为上游单笔跟进修复：`dd468570` 清理 `4f305cb3` 回合截断回退代码的 clippy 违规（仅 `zhuye-rollout` `writer.rs`：`extract_active_header` 改 `map_or` 写法、一处测试由 `collect` 收集改 `count` 计数）。**引擎对外协议面（`Op` 29 / `EventMsg` 63）、内置工具、配置 schema 与公开 API 零变化**，桌面端零代码适配。
+> 最近审计：submodule `611b20c`（上一审计 `dd46857`）。本批为上游 `main` 两笔（`dd468570..611b20c4`）：①`2b2f0603` 新增 `zhuye-session` crate（46→47）—— headless 与库门面的「`ZhuyeConfig → AgentConfig` / `M4Deps` / `HookEngine` / `Sanitizer` / `Telemetry` / coordinator / side-channel」装配收敛为单一事实源；`zhuye-core` 大模块拆分（`submission_loop/`、`plan/`、`session_io`、`config/handles`，纯内部搬移）；`zhuye-config` 新增 `ConfigDiff` / `ConfigSection` 与 `ZhuyeConfig::build_quota_tracker`；`QuotaConfig` / `QuotaSource` 迁至 `zhuye-llm`（`zhuye-config` 根级重导出兼容）并新增 `QuotaSource::build_provider`；`zhuye-sandbox` 把「两处手工同步」的凭证读拒绝后缀 / `.zhuye` 写保护子项 / 候选 home 提升为唯一定义；`zhuye-tools` 把执行队列里按工具名硬编码的 bash 特判上提为 `Tool` trait 的模式感知权限与风险声明；`zhuye-rollout` 的 `truncate_file_after_turn` 让位给跨轮转的 `index::truncate_session_after_turn`（桌面未使用）。②`611b20c4` 修复队列 goal 任务的回合错位校验与校验失败探针停摆（引擎内建目标模式）。**引擎对外协议面零变化**（`zhuye-protocol` crate 无 diff：`Op` 29 / `EventMsg` 63 不变），外部依赖零新增，新增继承键 `zhuye-session`。**行为面增量（引擎内自动生效，协议形状不变）**：声明 `PermissionMode::Deny` 的工具在 Auto / 无 gate 模式下同样被拦截；任意声明 `RiskLevel::High` 的工具强制显式审批（从 bash 专属泛化到全部工具）；`FloorEnforcingTool` 钳制外部 / 插件工具（Plan 模式不得自降 Auto、风险不得自报 Low）。桌面适配与接线闭合见 §3.42（装配 7 处 + 以 exec 引导流程为对照查出的宿主侧滞后 7 处 + exec 专属工具能力缺位 1 处）。
+
+> 上一轮审计（回合截断回退代码 clippy 跟进）：submodule `dd46857`（上一审计 `ec80946`）。本批为上游单笔跟进修复：`dd468570` 清理 `4f305cb3` 回合截断回退代码的 clippy 违规（仅 `zhuye-rollout` `writer.rs`：`extract_active_header` 改 `map_or` 写法、一处测试由 `collect` 收集改 `count` 计数）。**引擎对外协议面（`Op` 29 / `EventMsg` 63）、内置工具、配置 schema 与公开 API 零变化**，桌面端零代码适配。
 
 > 上一轮审计（desktop-patches 合入与跨轮转截断回退）：submodule `ec80946`（上一审计 `b65a330`）。本批为上游 `desktop-patches` 分支合入 `develop`（`ec80946e` 合并收口）的两笔：`4f305cb3` 修复 `zhuye-rollout` 回合截断仅能作用于当前 JSONL 的限制——新增 `truncate_session_files` 跨已轮转历史分片回退截断（按 `resolve_target_turn_id` 定位目标回合、保留活跃会话头、边界回合清零并原地重写受影响分片），「回退到更早回合」在日志已轮转的长期会话上不再漏删（全部 `pub(crate)` / 私有实现）；`116ab3f7`（`fa1a5753` 合并收口）升级事故回放用例：跟进询问档只读语义与差分投影配对修复（纯 `tests/verification` 测试与回放脚本改动）。**引擎对外协议面（`Op` 29 / `EventMsg` 63）、内置工具、配置 schema 与公开 API 零变化**，桌面端零代码适配。
 
@@ -46,7 +48,7 @@
 > 上一轮审计：submodule `98072c5`（上一审计 `d5e2912`）：范围 d5e29122..98072c5e（3 提交）—— ①**沙箱顶层 `.git` 归属改会话快照 + 空仓库归 agent**（16ccf1f5 + a6bd50c1，后者取代前者）：两轮真实模型演练（桌面 sess_99d9bf0a）实证的保护口径缺陷。第一轮：`DEFAULT_PROTECTED_ENTRIES` 对每个可写根无条件 deny 顶层 `.git` 写入，非仓库 workspace 的 `git init` 直接 EPERM（mkdir/touch .git 全拒）。第二轮（「存在才 deny」）：profile 每条命令重建，「存在性」逐命令重判 —— agent 同一条命令里 `git init` + `git add` 成功，下一条命令起整个 `.git` 变只读，commit 永远拿不到 index.lock。定案（a6bd50c1）：`GitProtectionSnapshot`（会话级归属快照）—— 只读保护**会话开始前已有提交历史的用户仓库**（改 hook 即提权面）；agent `git init` 的空仓库（unborn HEAD）归 agent、全程可写；提交历史一经产生，下个会话起恢复保护；判定失败（worktree 指针 / 读不到 HEAD）fail-closed 视为用户资产；`.agents` / `.aws` / `.zhuye` 恒保护。机制：`AgentConfig::new` 创建 → `tool_context()` 透传 `ToolContext.git_protection` → 前台 BashTool 与后台 bash（`BackgroundBashSandbox` 同源）应用，子代理工厂显式继承父判定；无快照的直连调用方保持恒保护历史口径。真机回归 `agent_can_init_add_and_commit_across_commands`（反向验证变异回逐命令语义即红，精确复现 index.lock EPERM）。②**compact 阈值按当前模型重算**（98072c5e）：启动时冻结的阈值在模型热切后失配；「只截断、无移除」的真实压缩被当成空操作。现每次压缩决策按当前模型窗口重算阈值，实际改动写入 `RolloutRecord::Compaction.context_snapshot`（可选字段，serde default 容忍旧记录）供 resume 恢复，上下文超限且无法压缩时返回可诊断错误。**Op / EventMsg / 命令面零变化**（RolloutRecord additive 可选字段）；桌面零代码适配。桌面配套：CLI 真模型端到端演练脚本落地上游 `tests/live/cli_e2e.sh`（本地专用，配置模板 `cli_e2e.example.toml` 入库、真实 toml gitignore），桌面仓库不保留副本。
  **沙箱顶层 `.git` 归属改会话快照 + 空仓库归 agent**（16ccf1f5 + a6bd50c1，后者取代前者）：两轮真实模型演练（桌面 sess_99d9bf0a）实证的保护口径缺陷。第一轮：`DEFAULT_PROTECTED_ENTRIES` 对每个可写根无条件 deny 顶层 `.git` 写入，非仓库 workspace 的 `git init` 直接 EPERM（mkdir/touch .git 全拒）。第二轮（「存在才 deny」）：profile 每条命令重建，「存在性」逐命令重判 —— agent 同一条命令里 `git init` + `git add` 成功，下一条命令起整个 `.git` 变只读，commit 永远拿不到 index.lock。定案（a6bd50c1）：`GitProtectionSnapshot`（会话级归属快照）—— 只读保护**会话开始前已有提交历史的用户仓库**（改 hook 即提权面）；agent `git init` 的空仓库（unborn HEAD）归 agent、全程可写；提交历史一经产生，下个会话起恢复保护；判定失败（worktree 指针 / 读不到 HEAD）fail-closed 视为用户资产；`.agents` / `.aws` / `.zhuye` 恒保护。机制：`AgentConfig::new` 创建 → `tool_context()` 透传 `ToolContext.git_protection` → 前台 BashTool 与后台 bash（`BackgroundBashSandbox` 同源）应用，子代理工厂显式继承父判定；无快照的直连调用方保持恒保护历史口径。真机回归 `agent_can_init_add_and_commit_across_commands`（反向验证变异回逐命令语义即红，精确复现 index.lock EPERM）。**协议 / 命令 / 事件面零变化**；桌面接线零代码（`AgentConfig::new` 自动生效）。桌面配套：`tests/live/cli_e2e.sh` + `cli_e2e_driver.py` —— CLI 真模型端到端演练脚本（plan → 确认 → 开发 → git commit 全流程自动化，隔离假 HOME，端点不可达判 SKIP），本批沙箱 / 压缩修复的真实模型回归载体。
 > 上一轮审计：submodule `d5e2912`（main tip；上一审计 `e246299`）：范围 e246299e..d5e29122（2 提交）—— ①**幽灵压缩修复**（87f18aeb）：压缩器三级（microcompact 提前退出 / smart_prune 未越阈 / 摘要不可用）全部空转时，消息列表原样却被包装成 `SmartPrune(removed=0)` 返回，pre_loop 只看策略名就给 rapid-refill 守卫登记锚点，上下文没变小 → 后续每步越阈被判 refill、3 连击 Abort 误杀健康 turn（实证：MiniMax-M3.1-Flash（1M 窗口）的 12K token plan-mode 会话被 `compact_rapid_refill` 熔断，本地估算 chars/3.5 对中文偏低是幽灵的主通道）。修复：提前返回与尾部兜底在 removed=0 且 truncated=0 时一律降级 `Noop`（不回写、不广播、不上膛）；pre_loop 上膛与 wire 事件口径收紧为「有效压缩」（removed>0 或有摘要，与落盘空压守卫同齐）。②**触发阈值按模型窗口推导**（d5e29122）：`触发点 = 模型上下文窗口 × [compact].trigger_ratio（默认 0.85）`，窗口解析顺序 显式配置（`[context_windows]` / `[model].context_window`）→ 静态表 → models.dev → 128K 兜底，取代一刀切 10K（1M 窗口模型在 12K token 就触发压缩判定）；配置面新增 `[compact].trigger_ratio`（`Option<f32>`，>1 钳 1、≤0/非有限回落默认）与 CLI `config set compact.trigger_ratio` 键，`trigger_tokens` 保留为显式绝对值逃生舱；exec 与库 facade（`build_default_m4`）两条装配路径统一走 `compactor_config_with_window`（此前 facade 只认 env/TOML 显式值、窗口联动静默失效）。桌面接线：零代码，facade 路径升级即受益；GUI autoCompact 控制器的组级 `auto_compact`（默认 0.85）与引擎新阈值口径天然对齐。Op / EventMsg / 命令面零变化。
-> 上一轮审计：submodule `e246299`（main tip；跟踪分支自 develop 切回 main；上一审计 `28c0b9a`）：范围 28c0b9a8..e246299e（5 提交）—— ①**协议面增量**：`Op` 27→28（新增元组形式 `McpElicitationResponse(McpElicitationResponse)`，回执按 request_id 解锁阻塞中的 rmcp 请求）+ `EventMsg` 59→60（`McpElicitation`，MCP server 的人机交互请求：form 收集字段 / link 引导 url）；`McpLifecycleEvent` 宿主互操作通道新增 `Elicitation`（带 oneshot 回执）与 `ToolsChanged`（服务端 `notifications/tools/list_changed` 后的完整工具清单，按注册表现状求差集）两变体。②**执行边界加固**：`tool_exec` 节点承接工具结果预算（原 `AgentThread` 构造期 `with_result_budget` 接线移除，`AgentConfig.result_budget` 字段保留，模型上下文在发送宿主事件后应用）；`background_tasks` 宿主互操作扩容。③**权限求值安全加固**：带 `shell_pattern` 的 Allow 规则命中含未解析 shell 语法（`$` / 反引号 / 重定向 / `{}` / `()` 等）的命令时，glob 命中也降级 `Ask`（glob 不理解 shell 展开，命中 ≠ 已授权）。④**facade 修复**：`build_default_m4` 透传 `[compact].trigger_tokens`（桌面路径阈值配置此前失效）；gated-bundled-plugins 分支合入 main；清除其它产品品牌名 + 下线外部 harness 导入能力。桌面接线：lifecycle 转发器对齐 exec bootstrap 处理两新变体（elicitation 先登记 waiter 再推事件、ToolsChanged 按 `McpTools` 所有权增量同步注册表）、`zhuye_mcp_elicitation_response` 命令 + 前端四层契约（op/event 类型 + ops/events/payloads 样本 + fakeBackend handler）+ IPC 测试（§3.12）；permissions 测试按新契约改写（`escaped_literal_shell_pattern` Allow→Ask + 无特殊字符正向对照）；`op-parity` 门禁变体正则补元组形式。GUI elicitation 弹窗待接（引擎 TTL 以 `cancel` 兜底）。
+> 上一轮审计：submodule `e246299`（main tip；跟踪分支自 develop 切回 main；上一审计 `28c0b9a`）：范围 28c0b9a8..e246299e（5 提交）—— ①**协议面增量**：`Op` 27→28（新增元组形式 `McpElicitationResponse(McpElicitationResponse)`，回执按 request_id 解锁阻塞中的 rmcp 请求）+ `EventMsg` 59→60（`McpElicitation`，MCP server 的人机交互请求：form 收集字段 / link 引导 url）；`McpLifecycleEvent` 宿主互操作通道新增 `Elicitation`（带 oneshot 回执）与 `ToolsChanged`（服务端 `notifications/tools/list_changed` 后的完整工具清单，按注册表现状求差集）两变体。②**执行边界加固**：`tool_exec` 节点承接工具结果预算（原 `AgentThread` 构造期 `with_result_budget` 接线移除，`AgentConfig.result_budget` 字段保留，模型上下文在发送宿主事件后应用）；`background_tasks` 宿主互操作扩容。③**权限求值安全加固**：带 `shell_pattern` 的 Allow 规则命中含未解析 shell 语法（`$` / 反引号 / 重定向 / `{}` / `()` 等）的命令时，glob 命中也降级 `Ask`（glob 不理解 shell 展开，命中 ≠ 已授权）。④**facade 修复**：`build_default_m4` 透传 `[compact].trigger_tokens`（桌面路径阈值配置此前失效）；gated-bundled-plugins 分支合入 main；清除其它产品品牌名 + 下线外部 harness 导入能力。桌面接线：lifecycle 转发器对齐 exec bootstrap 处理两新变体（elicitation 先登记 waiter 再推事件、ToolsChanged 按 `McpTools` 所有权增量同步注册表）、`zhuye_mcp_elicitation_response` 命令 + 前端四层契约（op/event 类型 + ops/events/payloads 样本 + fakeBackend handler）+ IPC 测试（§3.12）；permissions 测试按新契约改写（`escaped_literal_shell_pattern` Allow→Ask + 无特殊字符正向对照）；`op-parity` 门禁变体正则补元组形式。GUI elicitation 面板与宿主侧 TTL 兜底在 `611b20c` 轮闭合（见 §3.12 / §3.42）。
 > 上一轮审计：submodule `28c0b9a`（fix/effort-xhigh-ladder tip；基于 develop `70291c4`；上一审计 `73f61e5`）：模型组新增 `auto_compact` 字段（`ModelGroupSection.auto_compact: Option<f64>`，占上下文窗口比例 0.0-1.0）—— **引擎本体不消费**（Option 容忍、builder 零接线），仅作桌面 GUI 自动压缩阈值的持久化位：runtime 自动压缩只认全局 `[compact].trigger_tokens`（固定 token 数），桌面 autoCompact 控制器按「已上报输入 token ≥ 窗口 × 本字段」触发 `Op::Compact`（缺省 None = GUI 默认 0.85；桌面落盘走 serde 重序列化，GUI 私有键会被静默丢弃，故必须进 schema）。桌面接线：`[[model_group]]` 解析/渲染 `auto_compact`（groups.ts）、GroupDetail 高级配置加「自动压缩阈值」百分比输入（空 = 默认 85%）、autoCompact 控制器读组级阈值（越界钳 5%-95%）、设置页全局自动压缩开关移除。Op / EventMsg 与内置工具集合零变化，无新增命令。（2026-11-24 起：该 fix 分支已经 b31b02a6 合入 main，gitlink 漂移风险解除。）
 > 上一轮审计：submodule `73f61e5`（fix/effort-xhigh-ladder tip；基于 develop `70291c4`；上一审计 `637eb52`）：effort 菜单精确化 —— 新增 `effort_menu_for_model`：models.dev 收录该模型时把厂商档位词表逐词映射（去重、阶梯升序、`none`/`minimal` 等非阶梯词丢弃）后**原样作为 UI 菜单**，目录未收录回落 `supported_efforts_for_model` 阶梯合成；钳制语义不变（wire 前仍 `clamp_effort_for_model` 线性 min）—— 菜单忠实于厂商声明（qwen3.8 系 `low/medium/xhigh`，不凭空补厂商没声明的 `high`），钳制保守于线性阶梯，职责分离。桌面接线：`zhuye_effort_capability` 的 `supported` 改用菜单函数。Op / EventMsg 与内置工具集合零变化，无新增命令。⚠️ gitlink 指向未合入 develop 的 fix 分支，合入前 `update --remote` 会重置回 develop。
 > 上一轮审计：submodule `637eb52`（同分支上一提交）：思考强度阶梯新增 `XHigh` 档（wire 词 `xhigh`，声明序 High < XHigh < Max）—— ①**zhuye-protocol / zhuye-llm**：`ReasoningEffortMirror` 与 `ReasoningEffort` 各加 `XHigh`（serde 显式 `rename=xhigh` 避开 snake_case 的 `x_high`；`From` 桥接同步）；`EFFORT_CAP_TABLE` 增 `("qwen3.8" → XHigh)` 排在泛 `("qwen" → High)` 之前（starts_with 先命中先用），使 qwen3.8 系上限为 XHigh、选 `max` 降钳到厂商顶档 `xhigh`；`ladder_cap` 补 `xhigh` 词表映射（此前 models.dev 的 `xhigh` 被静默丢弃，目录投票取 max 得 `medium` 的反常修复）。②**zhuye-config / zhuye-cli**：`ComplexityRoutes` 加 `xhigh` 字段 + `route_for` 穷尽分支 + 反查表；`FromStr` / `config set model.reasoning_effort` 校验清单 / `doctor` 路由 JSON 同步。桌面接线：`commands/effort.rs` 三处 match 加 `XHigh` 分支 + `parse_effort` 认 `xhigh`；前端 `ALL_EFFORTS` / `/effort` 校验 / ModelsBinding 档位提示纳入 xhigh；`EffortPicker` 显示值改随 capability 生效档。Op / EventMsg 与内置工具集合零变化，无新增命令。
@@ -78,32 +80,32 @@
 |---|---|---|---|
 | 协议 Op / EventMsg | `zhuye-protocol` | `Op`（29 变体）/ `EventMsg`（63 变体） | 🟡 26 个 Op 有桌面命令/服务接线，另 2 个是远程工具协议专用；63 个事件均由 GPUI reducer 穷尽匹配并与 `tests/contracts/events.json` 保持三方奇偶。接线不等于运行态已验证。**v1.12 三支柱**：`Event.seq` 缺口检测 + `interaction_resolved` 了结广播 + `context_composition` 六类分解已接线（§3.34）。**v1.x 可靠性批次**：`stream_recovery_started` toast + 保温/恢复审计事件类型层接线（§3.41）。**v1.x MCP 互操作**：`mcp_elicitation` 事件 + `Op::McpElicitationResponse` 回执通道已接线（§3.12）。**后台进程监听**：`EventMsg::BackgroundTaskUpdated` + `Op::KillBackgroundTask` 已全链路接线 |
 | 线程运行时 | `zhuye-core` | `AgentThread` / `AgentConfig` / `TurnHandle` | 🟡 权限解析器已接线（§3.1）；运行态覆盖缺口见 `tests/RUNTIME_COVERAGE.md` |
-| LLM / Provider | `zhuye-llm` | `ModelRegistry` / `CredentialPool` / `RoutingPolicy` / `output_budget` / `reasoning_effort` / `models_dev` | 🟡 plans / quota、凭证池健康度、自适应输出预算、`max` / `ultra` 档位与按模型钳制已接线；**models.dev 四维能力（窗口/输出/视觉/思考）经目录补齐并展示**（§3.33）；冷却原因在核心内不公开 |
+| LLM / Provider | `zhuye-llm` | `ModelRegistry` / `CredentialPool` / `RoutingPolicy` / `output_budget` / `reasoning_effort` / `models_dev` | 🟡 plans / quota、凭证池健康度、自适应输出预算、`max` / `ultra` 档位与按模型钳制已接线；**models.dev 四维能力（窗口/输出/视觉/思考）经目录补齐并展示**（§3.33）；配额窗口经 `quota-state.json` 跨重启恢复（§3.42）；冷却原因在核心内不公开 |
 | 计价 | `zhuye-llm::providers` | `pricing_table` / `pricing_for` / `RateCard` | ✅ 费率卡直接读核心公开费率表（develop 收编;桌面反解 shim 已删） |
 | 可靠性与治理（v1.x） | `zhuye-core` / `zhuye-llm` / `zhuye-tools` | 流锚点恢复 / Prompt Snapshot / 输入守恒 ledger / cache warming 调度器 / 结果预算 / tool-defer / rapid-refill 熔断 | 🟡 恢复启动 toast 已接线，保温 / 恢复审计事件类型层已接、无独立消费面（§3.41）；功能面默认关闭或引擎内部自愈，无配置 UI |
 | Autopilot | `zhuye-stream::autopilot` | 配置/历史持久化 + 到期判定 + `fire_if_due` 闭环 | 🟡 桌面后台驱动已接线，指定 agent 经 side-channel 执行；历史终态关联存在并发错配风险，见 `tests/RUNTIME_COVERAGE.md` |
 | 侧通道 | `zhuye-core::side_channel` | `SideChannelDriver` / `SideChannelRegistry` / `Op::Start\|Cancel\|QuerySideChannels` | ✅ **引擎原生执行**(develop WP9 收编):driver 经线程工厂注入,命令走协议三 Op,事件三变体全接线(reducer + 视图订阅);registry 进程级共享,跨会话 rebind 存活 |
 | 权限 | `zhuye-permissions` | `FilePermissionStore` / `StorePermissionResolver` / 回合审批策略 | ✅ 三层 store 已挂载；Settings 可见规则，会话可独立选择审批策略及 Plan 工作模式 |
-| 配置 | `zhuye-config` | `ZhuyeConfig`(~30 段) / `ConfigWatcher` / `[context_windows]` / `[prompt_guard]` | 🟡 结构化表单覆盖大部分 + **配置位置 / 分析健康度**（§3.15）；上下文窗口、思考强度和 prompt guard 随配置生效；**provider 段 `max_tokens` 表单已补**（§3.33），但 guard / 窗口明细仍没有专属配置面 |
+| 配置 | `zhuye-config` | `ZhuyeConfig`(~40 段) / `ConfigWatcher` / `ConfigDiff` / `[context_windows]` / `[prompt_guard]` / `[sanitize]` | 🟡 结构化表单覆盖大部分 + **配置位置 / 分析健康度**（§3.15）；上下文窗口、思考强度、prompt guard 与输出脱敏随配置生效；动态模型（`model = "free"`）解析出真实 id 后上下文窗口覆盖表按最终模型重灌（§3.42）；热重载差异判定随上游 `ConfigDiff`，构造期快照的段变更即对当前会话重绑（§3.42）；**provider 段 `max_tokens` 表单已补**（§3.33），但 guard / 窗口明细仍没有专属配置面 |
 | 思考强度 | `zhuye-llm::reasoning_effort` | 按模型族与端点描述支持档位 / 拒绝后逐级降档 / **models.dev 目录档位映射** | ✅ Composer 与 Models 页共用 `zhuye_effort_capability`，只提供可用档位并显示实际生效值；静态表未收录的新模型由目录档位投票补档（§3.33） |
 | 模型清单发现 | `zhuye-config::discovery` / `zhuye-llm::model_catalog` / `zhuye-llm::models_dev` | `resolve_model_spec` / `fetch_catalog` / `pick_free_model` / `FreeModelRules` / `abilities_for` | ✅ `model = "free"` 解析成真实 id + **`[model_discovery]` 可配** + 模型列表标注免费（§3.24）+ **models.dev 目录补四维能力**（§3.33） |
-| MCP | `zhuye-mcp` | `McpConnectionManager` / registry | ✅ 观测 + **增删 + 精选 catalog + 资源/prompt 浏览**（§3.12 / §3.16）；**elicitation / ToolsChanged 宿主互操作已接**（§3.12，GUI 弹窗待接） |
-| LSP | `zhuye-lsp` | `LspConnectionManager` / `DiagnosticRegistry` | ✅ 启停 + 预热 + **诊断可见**（§3.10） |
-| 工具注册表 | `zhuye-tools` | `register_builtin_tools` / `ToolRegistry` / `Sanitizer` / `WorktreeCoordinator` / `LoopGuard` / `checkpoint_tool` | ✅ 与上游共用 27 个内置工具清单，桌面注入 AST；工具列表、worktree 状态、checkpoint 与循环失控守卫随运行时生效（§3.16） |
+| MCP | `zhuye-mcp` | `McpConnectionManager` / registry | ✅ 观测 + **增删 + 精选 catalog + 资源/prompt 浏览**（§3.12 / §3.16）；**elicitation 宿主互操作全链路已接**（TTL 兜底 + GUI 表单/URL 面板，§3.12）；工具清单按最新快照对账注册表，MCP 工具进 tool-defer 目录（§3.42） |
+| LSP | `zhuye-lsp` | `LspConnectionManager` / `DiagnosticRegistry` | ✅ 启停 + 预热 + **诊断可见**（§3.10）；`lsp` 工具经 runtime 来源权限 floor 注册（§3.42） |
+| 工具注册表 | `zhuye-tools` | `register_builtin_tools` / `ToolRegistry` / `Sanitizer` / `WorktreeCoordinator` / `LoopGuard` / `checkpoint_tool` | ✅ 与上游共用 27 个内置工具清单，桌面注入 AST；工具列表、worktree 状态、checkpoint 与循环失控守卫随运行时生效（§3.16）；输出脱敏读 `[sanitize]` 段（§3.42）；审批路由由 `Tool` trait 声明（`RiskLevel::High` 强制显式审批、`Deny` 统一拦截，引擎内自动生效）；外部来源工具（MCP / LSP / 会话笔记 / skills / `call_<role>`）统一经上游权限 floor 与定义扫描注册（§3.42） |
 | 注入防护（F01） | `zhuye-sanitize` | `PromptGuard` / `GuardStats` / `Op::QueryGuardStats` / `EventMsg::GuardStats` | ✅ 默认开启（设置「提示注入防护」开关）；工具输出 Block/Review 在消息流渲染 🛡 注入徽标；外部工具定义注册期扫描由引擎侧 fail-closed 执行 |
 | Hooks | `zhuye-hooks` | `HookEngine` / `HookEventKind`(12) | ✅ 当前引擎注册表与启停 + **事件类型与可用决策**（§3.16）；未注册的内置项需先在配置中启用 |
 | Skills | `zhuye-skills` | `SkillsCatalog` / `scan_skills_dirs` / `merge_bundled` | ✅ 已改为与运行时同源（消除列表分叉，见 §3.2） |
-| 记忆 | `zhuye-memory` | `MemoryStore` / `retrieve_relevant` | 🟡 CRUD + 路径对齐（§3.9）+ **分段视图 + 注入预算**（§3.15）；相关性排序仍不可见 |
-| 会话笔记 | `zhuye-notes` | `NoteStore` / `FileBackedNoteStore` | ✅ 只读面已补（Memory 视图 §3.3） |
+| 记忆 | `zhuye-memory` | `MemoryStore` / `retrieve_relevant` / `Consolidator` | 🟡 CRUD + 路径对齐（§3.9）+ **分段视图 + 注入预算**（§3.15）；后台记忆整理任务已接线（§3.42）；agent 侧 `memory` 工具已注册（§3.42）；相关性排序仍不可见；`preference` 工具已注册且审批面已接（§3.42） |
+| 会话笔记 | `zhuye-notes` | `NoteStore` / `FileBackedNoteStore` | ✅ 只读面已补（Memory 视图 §3.3）；`add_session_note` 工具经 runtime 来源权限 floor 注册（§3.42） |
 | 恢复 | `zhuye-recovery` | `SubagentRegistry` / `ActiveFileRecovery` | ✅ **已完成的子代理调用**可查（§3.15）；活跃文件恢复仍需消息历史 |
 | 提示词 | `zhuye-prompt` | `PromptLibrary` / `PromptSet` / `split_spec` / `catalog`（v1.7：工具×模型两级目录 + auto 匹配） | ✅ 层列表 + 重扫 + **生效正文**（§3.8）+ **两级菜单（工具 → 模型变体）**（§3.8） |
-| 压缩 | `zhuye-compact` | `Compactor` / `CompactReport` | ✅ 次数 / 节省 token + **逐次明细**（§3.7） |
+| 压缩 | `zhuye-compact` | `Compactor` / `CompactReport` | ✅ 次数 / 节省 token + **逐次明细**（§3.7）；摘要请求复用主对话 prompt cache（compact 主前缀槽，§3.42） |
 | Rollout / 会话 | `zhuye-rollout` | `replay` / `to_markdown` / `session_stats` / `all_model_usage` | ✅ |
-| Telemetry | `zhuye-telemetry` | model-io + **span 日志** | ✅ 两面都已接线（§3.4） |
-| 子代理 | `zhuye-subagent` | `SubAgentSpec` / `SubAgentFactory` / `Op::Interrupt.child_id` | ✅ 运行态可见与取消、**agent 侧 `call_*` 已注册**（§3.14）+ **spec 可编辑**（§3.16）；`mode=async` 异步派发引擎侧自动生效（占位回执进消息流、进度照常入 feed，打断级联取消），GUI「后台运行中」标注待接（最近审计） |
+| Telemetry | `zhuye-telemetry` | model-io + **span 日志** | ✅ 两面都已接线（§3.4）；子代理与压缩摘要的模型调用进会话 model-io（§3.42） |
+| 子代理 | `zhuye-subagent` | `SubAgentSpec` / `SubAgentFactory` / `Op::Interrupt.child_id` | ✅ 运行态可见与取消、**agent 侧 `call_*` 已注册**（§3.14）+ **spec 可编辑**（§3.16）；`mode=async` 异步派发引擎侧自动生效（占位回执进消息流、进度照常入 feed，打断级联取消），explorer 回落提示词按子代理实际模型解析（§3.42），GUI「后台运行中」标注待接 |
 | Agent 定义 | `zhuye-agent-def` | `AgentDefinition` / `source` | ✅ 含 v1.6 `source` 字段语义 + **活跃 agent 可切换**（§3.9） |
-| 目标模式 | `zhuye-goal` | `GoalController` / `GoalState` | ✅ enter/exit + **状态快照读口**（v1.7 上游 `GoalController::snapshot()`，`zhuye_goal_snapshot` 命令 + 徽标 tooltip + 投影校准，§4.1） |
-| 任务 / 团队 | `zhuye-task` | `TaskManager` / `TodoWriteTool` | ✅ CRUD + claim + **产出 / 停止 / 释放**（§3.11）+ **agent 侧任务工具**（§3.14）；**todo 清单已展示**（§3.18），清单回灌已由上游闭合（§3.18） |
+| 目标模式 | `zhuye-goal` | `GoalController` / `GoalState` | ✅ enter/exit + **状态快照读口**（v1.7 上游 `GoalController::snapshot()`，`zhuye_goal_snapshot` 命令 + 徽标 tooltip + 投影校准，§4.1）；模型侧 `goal` 工具随 goal-queue 插件门注册（§3.42） |
+| 任务 / 团队 | `zhuye-task` | `TaskManager` / `TodoWriteTool` | ✅ CRUD + claim + **产出 / 停止 / 释放**（§3.11）+ **agent 侧任务工具**（§3.14）；**todo 清单已展示**（§3.18），清单回灌已由上游闭合（§3.18）；**coordinator 模式已接线**（worker worktree 隔离 + scratchpad 笔记工具，§3.42；暂无专属配置面，经高级 TOML 配置） |
 | 讨论 | `zhuye-discussion` | `DiscussionOrchestrator` | ✅ 顺序和并发讨论可运行，实时事件、失败与取消终态、历史筛选、取消入口和 transcript 持久化已接线 |
 | 流水线 | `zhuye-pipeline` | `Pipeline::from_toml` / `PipelineReport` | ✅ shell 节点可执行；桌面适配层透传自定义模板输入并保留失败传播 |
 | 插件 | `zhuye-plugin` / `zhuye-wasm` | `PluginManager` / `PluginManifest` / Wasm Hook + Tool / `BUNDLED_PLUGIN_DEFAULTS` 门控 | ✅ 列表 / 启停 / 卸载 / 本地安装 + marketplace；**门控型 bundled 插件已接线**（上游 0.1.16 + `background-watch` 共 9 项：`[plugins].disabled_plugins` 显式禁用 → `bundled_tool_gates` 判定源三路同源，且进程内挂载 `model-routing` 与 `background-watch` 并支持 `[plugins.config]` 热重载；toggle 语义对齐 CLI）；WASM hook/tool 随插件运行时加载，但详情面仅到文件与启停状态（§3.13） |
@@ -189,16 +191,9 @@ Inspector 只有一行 hover 摘要 → `CompactionStats.records` 逐次明细�
 
 GUI 只能观测，加 server 要手改 config → `commands/mcp.rs` 四命令：`list_mcp_servers`（含运行状态与失败原因）/ `mcp_catalog`（核心精选 catalog）/ `upsert` / `delete`（经核心 `mcp_server_configs()` 编译校验，非法不落盘，运行时起停复用 `bootstrap_mcp` 同款路径）；Collaboration 视图 McpManager 面板。
 
-**宿主互操作（submodule e246299e 起）**：lifecycle 转发器对齐 exec
-bootstrap 参考实现处理两个新宿主变体 —— `Elicitation`（先登记 waiter
-进 `AgentInner.mcp_elicitations`（agent 生命周期唯一一张，thread_factory
-装进线程 `approval_context`，插件侧同表共享；rebind 清空重建）再推
-`mcp_elicitation` 事件，broadcast 无订阅者时立即 cancel 不杀循环）与
-`ToolsChanged`（按 `McpTools` 所有权增量同步注册表：消失的反注册、
-新增绑活连接重注册；插件挂载级 manager 工具不经注册表，只记日志）。
-回执命令 `zhuye_mcp_elicitation_response`（`commands/agent.rs`）+
-IPC 包装 + op/event 类型 + 契约样本 + IPC 测试已接线；**GUI elicitation
-弹窗待接** —— 未决请求由引擎 TTL 以 `cancel` 了结（fail-closed）。
+**宿主互操作**：lifecycle 转发器（`mcp.rs::spawn_mcp_lifecycle_forwarder`）与 exec bootstrap 同款处理四个变体 —— `Elicitation`（先登记 waiter 进 agent 生命周期唯一的等待表（thread_factory 装进线程 `approval_context`，插件挂载级 manager 同表共享；rebind 清空重建）再推 `mcp_elicitation` 事件；broadcast 无订阅者时立即 cancel 不杀循环，有订阅者则起 TTL 兜底任务（默认 300 秒，`ZHUYE_MCP_ELICITATION_TTL_SECS` 可覆盖），到期未裁决按 `cancel` 了结，rmcp 请求不会永久挂在连接上）、`Started` / `ToolsChanged`（按 manager 最新快照对账注册表：消失的反注册、新增绑活连接注册；对账先于 `McpServerStarted` 发出，事件里的清单即注册表现状；插件挂载级 manager 工具不经注册表，只记日志）与 `Failed`。MCP 工具以 `ToolSource::Mcp` 注册并套权限 floor —— tool-defer 目录、`deferred_call` 展开、外部来源标注与工具搜索标签都按该来源识别。回执经 `services::agent::mcp_elicitation_response` 提交 `Op::McpElicitationResponse`，由线程提交环路路由回等待表的 waiter。
+
+**GUI 面板**（`ui/conversation/takeover_elicitation.rs`）按 `McpElicitationKind` 逐字段渲染：表单模式收集文本 / 掩码 / 数值 / 布尔 / 单选与多选枚举，必填缺失或数值非法时不放行并给出对应提示，回执 `content` 为 `{字段名: 值}`；URL 模式提供「打开链接 / 完成 / 拒绝」。
 
 ### 3.13 插件管理
 
@@ -304,7 +299,7 @@ SDK 文档门禁进 CI、协议全集补齐；运行时新增 `[prompt_guard]`�
 | 运行时安全（PromptGuard / 审批 TTL / 循环守卫 / 中毒判定） | 🟡 自动生效；guard 与中毒退役无专属 UI |
 | Provider / 配置（输出预算 / 档位钳制 / 上下文窗口 / 免 Key） | ✅ Composer / Models / plans 消费 |
 | 工具（单一事实源 / checkpoint / 循环守卫 / Bash 参数面） | ✅ 共享清单，语义纳入 IPC 回归 |
-| 编排（side-channel / steering / queue scheduler / cron / autopilot） | ✅ 已接线（queue scheduler 不接，桌面有自己的会话队列） |
+| 编排（side-channel / steering / queue scheduler / cron / autopilot） | ✅ 已接线（GUI 会话队列走桌面自有实现；goal-queue 启用时模型侧另有 `queue` / `goal` 工具与队列 driver，§3.42） |
 | 导入 / 插件（外部会话导入 / WASM / 用户级 slash） | ✅ 外部会话导入（`claude_code` / `"codex"` / 原生 JSONL 发现、预演、批量落盘与侧栏/命令面板/设置入口）及插件与用户级 slash 已全端打通 |
 | Rollout / KMS / 费率 / 编排 / CLI SDK | ✅ 已接线；⛔ CLI/SDK 形态不强制映射 GUI |
 
@@ -429,10 +424,11 @@ worktree 是 GUI 用户操作面而非 agent 能力，不上游化（agent 侧 `
 
 ## 4. 剩余缺口与后续
 
-当前子模块的能力矩阵已按 `f4bb7057` 复审；接线不等于全链路运行态验证。
+当前子模块的能力矩阵最近复审至 `611b20c`（见文首「最近审计」与 §3.42）；接线不等于全链路运行态验证。
 已确认的运行态覆盖与待验证项见 `tests/RUNTIME_COVERAGE.md`；
-以下记录此前已处理的项目。
+以下记录此前已处理的项目与仍待决策的缺口。
 
+- 「agent 侧 `memory` / `preference` 工具在桌面不可用」→ **已闭合**（§3.42）：`zhuye-desktop-host` 依赖 `zhuye-exec` 并经 `state/exec_tools.rs` 注册 `memory` / `preference` / `cron` 与 goal-queue 的 `queue` / `goal`；`preference` 的 accept / reject / forget 审批门接了 `services::preference` + Memory 页「偏好」页签（与 CLI 同一份 `preferences.json`）。F19 两半（persona 注入 + 偏好观察/确认）自此在桌面完整生效。
 - 「todo 清单只出不进」→ **上游已闭合**（zhuye-agent v1.7 `d621397`：
   `AgentConfig.todos_slot` 共享槽 + `tool_exec` 渲染清单 + `pre_loop`
   注入 `## Current Todo List` 段 —— agent 每轮都能看到自己刚写的清单）。
@@ -490,9 +486,15 @@ worktree 是 GUI 用户操作面而非 agent 能力，不上游化（agent 侧 `
 
 - 基座升级（`git submodule update --remote`）后**重新跑一遍本审计**：
   新的 `Op` / `EventMsg` 变体、新的 crate 公开 API 都要在此登记。
-- 协议不变量（`AGENTS.md`）：**所有 `Op` 变体 → Tauri 命令**、
-  **所有 `EventMsg` 变体 → TS 类型 + reducer**。核对脚本见
+- 协议不变量（根 `AGENTS.md`）：`EventMsg` 全部变体 → GPUI reducer 穷尽匹配，
+  并与 `tests/contracts/events.json` 保持三方奇偶；`Op` 变体的桌面接线见 §1
+  首行。核对脚本 `tests/static/{op,event}-parity.mjs`，线格式见
   `docs/protocol-bridge.md`。
+- 装配类升级以 `zhuye-session` 为对照：headless / 库门面新增的装配项（配额
+  `load_state`、compact 主前缀槽、telemetry 这类）须同步进桌面
+  `state/session_deps.rs` 与 `thread_factory.rs`，对照结论记入本审计。
+- 线程构造期新读取的配置段须登记到 `state/reload.rs` 的
+  `thread_snapshot_changed`，否则改配置要等下次切会话才生效。
 - 表中状态由「命令是否存在」+「前端是否有消费面」两项共同决定 ——
   有命令但无 UI 视为 🟡（半接线），不是 ✅。
 - 本文档头部的「最近审计」锚行是静态门禁依赖（`tests/static/run.sh`
@@ -549,3 +551,35 @@ toast（半成品输出被 `agent_message_reset` 清空后的显性反馈），�
 §3.14。
 
 子代理续派复用 `call_<role>` 的 `session_id` 参数；消息活动标识续派，子会话历史可在侧栏查看。任务预算等引擎治理参数经高级 TOML 配置，预算快照暂未提供独立界面。
+
+### 3.42 `zhuye-session` 装配单源接线（submodule `dd46857` → `611b20c`）
+
+上游把 headless 与库门面的会话装配收敛为 `zhuye_session` 单一事实源后，桌面 `construct_thread` 这第三套手工装配有了权威对照物。逐项比对 `apply_zhuye_config`（28 项 `ZhuyeConfig → AgentConfig` 治理映射）与 `bootstrap_m4` / hooks / coordinator / observability：治理映射逐项同源，无漂移；装配层查出 **7 处缺口**。随后以 exec `headless.rs` 主流程为线索逐项核对宿主侧引导（M4 / M5 / M6 / LSP / hooks / 后台任务），再查出 **7 处滞后**与 **1 处能力缺位**（exec 专属工具整体未接）。16 处本批全部闭合。
+
+**必须适配**：根 `Cargo.toml` 与宿主机清单补 `zhuye-session` 继承键（上游 `zhuye` / `zhuye-exec` 经 `workspace = true` 继承，缺键则整个 workspace 无法解析）；门面 crate `zhuye` 自此不再被桌面依赖（根清单保留该键以维持奇偶）。会话级依赖装配收拢到 `state/session_deps.rs`。
+
+| 缺口 | 现象 | 闭合 |
+|---|---|---|
+| 配额窗口不恢复 | 引擎每次 `record_usage` 后把窗口状态写到 `~/.zhuye/quota-state.json`，但桌面从不 `load_state` —— 重启或任何触发 tracker 重建的配置保存都把已用额度清零，已耗尽的 coding plan「复活」 | `install_quota_tracker` 建 tracker 后 `load_state`（headless / 门面同款） |
+| `[sanitize]` 是死开关 | 线程恒用 `Sanitizer::with_defaults()`：设置页「输出敏感信息脱敏」写盘不进运行时，且未配置时显示「关」而实际在跑默认规则 | 改用 `zhuye_session::build_sanitizer`（`enabled` / `marker` / `disable_default_patterns` / `extra_patterns` / `pii` 随配置生效）；设置页默认显示对齐运行时（未表态即开启） |
+| coordinator 只接一半 | `bootstrap_m4` 把 `Coordinator` 段注入 system prompt，但工厂从不进 coordinator 模式 —— worker 在共享目录裸跑、scratchpad 笔记工具不存在 | `zhuye_session::apply_coordinator_from_config`（worktree 隔离 / footer / `WriteNote`·`ReadNotes`）+ 团队 spec 经 `sync_team_specs` 在宿主运行时补入 |
+| 压缩摘要不复用主前缀缓存 | 门面 `build_default_m4` 不传 compact 主前缀槽，摘要请求恒走无缓存前缀（比 headless 更贵更慢） | 直连 `zhuye_session::bootstrap_m4`：主前缀槽同时交给摘要器与线程（`with_compact_main_prefix_slot`）；配置取线程构造时的内存快照，摘要器接会话 telemetry sink |
+| 子代理调用不落 model-io | 工厂未 `set_telemetry`，子会话的模型调用不进 Traces | `bootstrap_subagents` 后注入会话 sink |
+| explorer 提示词焊死 | 启动时 `resolve("")` 取默认层文案写进 spec，换模型后角色提示词不跟随（上游 v1.13 已改） | `system_prompt` 留空，由工厂在 spawn 时按子代理实际模型解析 |
+| 热重载漏段 | 手抄字段比对漏掉 `[model]` / `[context_windows]`（改窗口覆盖要等下次切会话）；`[sanitize]` / `[compact]` / `[prompts]` / `[subagent_models]` / `[[subagents]]` / `[coordinator]` / `[web_search]` / `[permissions]` / `[telemetry]` 变更不重绑；填 web_search key 后工具不注册（要重启） | 差异判定改用上游 `ZhuyeConfig::diff`：接入栈 = `affects_model_registry` + `routing`；构造期快照的段登记进 `thread_snapshot_changed`；`[web_search]` 变更差量同步工具门 |
+| MCP elicitation 回执不合约 | 面板无视 `McpElicitationKind`，只给一个自由文本框并固定回 `{"value": 文本}` —— 服务端请求的字段只要不叫 `value` 就收不到输入；URL 引导模式没有打开链接的入口 | `ui/conversation/takeover_elicitation.rs` 按 schema 逐字段渲染并组装回执（`content` = `{字段名: 值}`），必填缺失 / 数值非法分型提示；URL 模式提供打开链接 / 完成 / 拒绝 |
+| elicitation 无 TTL 兜底 | 桌面转发器只处理「无订阅者立即 cancel」，无人应答的请求一直挂在 MCP 连接上直到重绑会话（exec 有 300 秒死线） | `McpLifecycleDeps` 带 `elicitation_ttl`（默认 300 秒，`ZHUYE_MCP_ELICITATION_TTL_SECS` 可覆盖），到期按 `cancel` 了结；回执经真实 `AgentThread` 提交环路路由回 waiter 的同表不变量由测试锁定 |
+| tool-defer 对 MCP 工具不生效 | MCP 工具被注册成 `ToolSource::Runtime`：`deferred_tool_names()` 恒空、`deferred_call` 不展开，设置页的「tool-defer」开关实际只注册了一个用不上的入口；MCP 工具返回的内容也不被标为外部来源 | `McpTools::register` 改用 `ToolSource::Mcp`（与 exec bootstrap 同款） |
+| LSP / 会话笔记工具绕过权限 floor | 两工具走旧的 `register_with_source`：不套外部来源的 `Prompt` 下限（自报 `Auto` 即静默执行），定义也不进 prompt_guard 扫描面 | 改用 `register_runtime_tool`（exec 注册路径同款） |
+| MCP 工具注册与清单变更互踩 | 启动任务各按启动快照注册工具：与 `ToolsChanged` 对账并发时会把刚下线的工具复活；`McpServerStarted` 事件也可能先于注册到达前端 | 注册收拢到 lifecycle 转发器的串行循环：`Started` / `ToolsChanged` 均按 manager 最新快照对账，且先于事件发出 |
+| 后台记忆整理从不运行 | 「定期整理」是宿主侧运维特性（核心只提供 `Consolidator` 幂等纯函数），桌面没有对应任务 —— MEMORY.md 的同名条目与空条目永不合并 | `state/memory_consolidation.rs`：agent 生命周期一个任务，按前台工作区每 300 秒整理 Project + User 两个 scope（`ZHUYE_MEMORY_CONSOLIDATE_SECS` 可覆盖，sqlite 后端不整理） |
+| 动态模型下上下文窗口不生效 | 覆盖表只在 `build_registry` 里按静态 spec 灌入：`model = "free"` 解析出真实 id 后 `[model].context_window` 仍键在占位串上，活跃模型查不到窗口 | 安装与热重载在模型解析后经 `sync_context_window_overrides` 按最终模型重灌（exec `bootstrap_common` 同款） |
+| exec 专属工具不可用 | `memory` / `preference` / `cron` 与 goal-queue 插件的模型侧 `queue` / `goal` 定义在 `zhuye-exec`，桌面此前不依赖该 crate —— 模型无法固化记忆发现、观察用户偏好（审批门在用户侧，桌面连 accept 入口都没有）、管理 cron 调度或使用队列 / 目标工具入口 | `zhuye-desktop-host` 依赖 `zhuye-exec`，`state/exec_tools.rs` 按其 headless 注册口径接线：`memory` / `preference` 随会话装配注册（Runtime 来源权限 floor）、`cron` 绑 agent 级调度器（Builtin）、goal-queue 的 `queue` / `goal` 按插件门接线（队列 driver 句柄存 agent，同会话幂等、换会话重接、停用撤除）；偏好审批门补 `services::preference` + Memory 页「偏好」页签（接受 / 拒绝 / 忘记，与 CLI 同一份 `preferences.json` 跨进程锁共享） |
+
+**收敛**：配额 tracker 构建与厂商 provider 映射删除桌面镜像实现，改用上游 `ZhuyeConfig::build_quota_tracker` / `QuotaSource::build_provider`（新增 `QuotaSource` 变体时上游编译期穷尽匹配强制落位，桌面零适配）。权限层（规则集不完整时 fail-closed 的解析器）、提示注入守卫（实例复用保累计统计）与 web_search key 判定（空白 key 拒绝）是桌面有意的加强，对照后保留。
+
+**经装配单源自动获得**：`[active] tools` / `disallowed_tools` 对主 agent 定义的裁切、压缩摘要器使用真实 routing policy（旧门面写死默认策略）、兼容旧版 `~/.zhuye/prompts.md`、`ZHUYE_MEMORY_CONSOLIDATION` 记忆固化接入 compactor。
+
+**核对后保留的既定取舍**：goal-queue 的队列 driver tick 兜底间隔沿用 exec 的 2 秒口径；tiktoken 精确分词是 `zhuye-compact` 的编译期可选特性（`tokenizer`），上游 exec 默认同样不开启，桌面维持默认。
+
+回归用例：`state/reload/wiring_tests.rs`（差分口径 / 窗口覆盖重绑 / web_search 工具门 / 脱敏重绑）、`state/session_deps.rs`（coordinator 开关）、`state/quota/mod.rs`（配额窗口恢复）。

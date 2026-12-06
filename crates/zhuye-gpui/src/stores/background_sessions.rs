@@ -1,88 +1,23 @@
-//! 后台运行会话缓存与切换投影（对齐 `src/stores/backgroundSessions.ts`）。
+//! 后台运行会话缓存与切换投影（直接托管有界 `SessionState`，消除字段镜像漂移与内存无界增长）。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
-use zhuye_protocol::{Event, EventMsg};
+use zhuye_protocol::{BackgroundTaskStatusMirror, Event, EventMsg};
 
-use crate::stores::aux_types::{BackgroundTaskMirror, is_background_task_active};
+use crate::stores::aux_types::is_background_task_active;
 use crate::stores::reducer::reduce_event;
+use crate::stores::session_state::SessionState;
 use crate::stores::turns::mark_turn;
-use crate::stores::types::{
-    AgentState, PendingApproval, PendingAskUser, PendingElicitation, PendingPlan, PendingQuestion,
-    TodoItemState, Turn, TurnRunStatus, now_ms,
-};
+use crate::stores::types::{AgentState, Turn, TurnRunStatus};
 
-/// 单个切走后的后台会话轻量投影快照。
-#[derive(Debug, Clone, Default)]
-pub struct BackgroundScratch {
-    pub turns: Vec<Turn>,
-    pub pending_approvals: Vec<PendingApproval>,
-    pub pending_questions: Vec<PendingQuestion>,
-    pub pending_ask_user: Vec<PendingAskUser>,
-    pub pending_elicitations: Vec<PendingElicitation>,
-    pub pending_plan: Option<PendingPlan>,
-    pub todos: Vec<TodoItemState>,
-    pub permission_mode: String,
-    pub background_tasks: Vec<BackgroundTaskMirror>,
-}
-
-impl BackgroundScratch {
-    /// 构建可复用主 `reduce_event` 的轻量 [`AgentState`]。
-    fn into_agent_state(self) -> AgentState {
-        AgentState {
-            turns: self.turns,
-            pending_approvals: self.pending_approvals,
-            pending_questions: self.pending_questions,
-            pending_ask_user: self.pending_ask_user,
-            pending_elicitations: self.pending_elicitations,
-            pending_plan: self.pending_plan,
-            todos: self.todos,
-            permission_mode: self.permission_mode,
-            background_tasks: self.background_tasks,
-            ..AgentState::new()
-        }
-    }
-
-    fn from_agent_state(s: AgentState) -> Self {
-        Self {
-            turns: s.turns,
-            pending_approvals: s.pending_approvals,
-            pending_questions: s.pending_questions,
-            pending_ask_user: s.pending_ask_user,
-            pending_elicitations: s.pending_elicitations,
-            pending_plan: s.pending_plan,
-            todos: s.todos,
-            permission_mode: s.permission_mode,
-            background_tasks: s.background_tasks,
-        }
-    }
-
-    /// 统计当前待用户裁决的挂起交互总数。
-    pub fn pending_count(&self) -> usize {
-        self.pending_approvals.len()
-            + self.pending_questions.len()
-            + self.pending_ask_user.len()
-            + self.pending_elicitations.len()
-            + usize::from(self.pending_plan.is_some())
-    }
-
-    /// 判断是否仍有流式进行中的回合或活跃后台进程。
-    pub fn is_running(&self) -> bool {
-        self.turns
-            .iter()
-            .any(|t| t.status == TurnRunStatus::Streaming)
-            || self
-                .background_tasks
-                .iter()
-                .any(|t| is_background_task_active(t.status))
-    }
-}
+/// 前台后台会话托管槽上限（对齐宿主机 `MAX_BACKGROUND_THREADS = 8`）。
+const MAX_BACKGROUND_SESSIONS: usize = 8;
 
 /// 后台会话多槽状态中心。
 #[derive(Debug, Default)]
 pub struct BackgroundSessionsStore {
-    by_session: BTreeMap<String, BackgroundScratch>,
-    running_since: BTreeMap<String, u64>,
+    by_session: BTreeMap<String, SessionState>,
+    lru_order: Vec<String>,
 }
 
 impl BackgroundSessionsStore {
@@ -90,125 +25,98 @@ impl BackgroundSessionsStore {
         Self::default()
     }
 
-    /// 切走前将前台正在跑/有活跃后台进程/有挂起交互/已有缓存的会话降级托管到后台槽。
-    pub fn demote(&mut self, session_id: &str, fg: &AgentState) {
+    fn touch_lru(&mut self, session_id: &str) {
+        self.lru_order.retain(|id| id != session_id);
+        self.lru_order.push(session_id.to_string());
+    }
+
+    fn evict_if_over_cap(&mut self) {
+        while self.by_session.len() > MAX_BACKGROUND_SESSIONS {
+            let candidate = self
+                .lru_order
+                .iter()
+                .position(|id| {
+                    self.by_session
+                        .get(id)
+                        .is_some_and(|s| !s.is_session_active() && !s.has_pending_interaction())
+                })
+                .unwrap_or(0);
+            let evicted_id = self.lru_order.remove(candidate);
+            self.by_session.remove(&evicted_id);
+        }
+    }
+
+    /// 切走前仅当会话仍在运行或存在待决交互时才托管入有界后台表；纯空闲会话已落盘，切回走磁盘重放即可。
+    pub(in crate::stores) fn demote(&mut self, session_id: &str, fg: &SessionState) {
         if session_id.is_empty() {
             return;
         }
-        let has_streaming = fg
-            .turns
-            .iter()
-            .any(|t| t.status == TurnRunStatus::Streaming);
-        let has_active_bg = fg
-            .background_tasks
-            .iter()
-            .any(|t| is_background_task_active(t.status));
-        let has_pending = !fg.pending_approvals.is_empty()
-            || !fg.pending_questions.is_empty()
-            || !fg.pending_ask_user.is_empty()
-            || !fg.pending_elicitations.is_empty()
-            || fg.pending_plan.is_some();
-
-        if !has_streaming && !has_active_bg && !has_pending && fg.turns.is_empty() {
+        if !fg.is_session_active() && !fg.has_pending_interaction() {
+            self.clear(session_id);
             return;
         }
-        let scratch = BackgroundScratch {
-            turns: fg.turns.clone(),
-            pending_approvals: fg.pending_approvals.clone(),
-            pending_questions: fg.pending_questions.clone(),
-            pending_ask_user: fg.pending_ask_user.clone(),
-            pending_elicitations: fg.pending_elicitations.clone(),
-            pending_plan: fg.pending_plan.clone(),
-            todos: fg.todos.clone(),
-            permission_mode: fg.permission_mode.clone(),
-            background_tasks: fg.background_tasks.clone(),
-        };
-        if has_streaming || has_active_bg {
-            self.running_since
-                .entry(session_id.to_string())
-                .or_insert_with(now_ms);
-        }
-        self.by_session.insert(session_id.to_string(), scratch);
+        let mut snapshot = fg.clone();
+        snapshot.loaded_session_id = Some(session_id.to_string());
+        self.by_session.insert(session_id.to_string(), snapshot);
+        self.touch_lru(session_id);
+        self.evict_if_over_cap();
     }
 
-    /// 消费一条来自后台扇出通道的协议事件（直接复走主 `reduce_event`）。
+    /// 消费一条来自后台扇出通道的协议事件（直接复走主 `reduce_event` 并保留完整 `SessionState`）。
     pub fn ingest(&mut self, session_id: &str, event: &Event) {
         if session_id.is_empty() {
             return;
         }
-        let mut temp_state = self
+        let session = self
             .by_session
             .remove(session_id)
-            .map(BackgroundScratch::into_agent_state)
-            .unwrap_or_default();
+            .unwrap_or_else(|| SessionState {
+                loaded_session_id: Some(session_id.to_string()),
+                ..SessionState::new()
+            });
+        let mut temp_state = AgentState {
+            current: session,
+            ..AgentState::new()
+        };
 
         let _ = reduce_event(&mut temp_state, event);
 
-        match &event.msg {
-            EventMsg::TurnStarted(_)
-            | EventMsg::AgentMessageDelta(_)
-            | EventMsg::ThinkingDelta(_)
-            | EventMsg::ToolCallBegin(_) => {
-                self.running_since
-                    .entry(session_id.to_string())
-                    .or_insert_with(now_ms);
+        if matches!(
+            &event.msg,
+            EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_) | EventMsg::ShutdownComplete
+        ) {
+            close_streaming_turns(&mut temp_state.current);
+            if matches!(&event.msg, EventMsg::ShutdownComplete) {
+                mark_active_tasks_killed(&mut temp_state.current);
             }
-            EventMsg::BackgroundTaskUpdated(bg) => {
-                let has_streaming = temp_state
-                    .turns
-                    .iter()
-                    .any(|t| t.status == TurnRunStatus::Streaming);
-                let has_active_bg = temp_state
-                    .background_tasks
-                    .iter()
-                    .any(|t| is_background_task_active(t.status));
-                if is_background_task_active(bg.status) {
-                    self.running_since
-                        .entry(session_id.to_string())
-                        .or_insert_with(now_ms);
-                } else if !has_streaming && !has_active_bg {
-                    self.running_since.remove(session_id);
-                }
-            }
-            EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_) | EventMsg::ShutdownComplete => {
-                // 兜底把未明确关闭的流式 Turn 闭合；若仍有后台进程运行则保留 running_since。
-                let still_streaming: Vec<String> = temp_state
-                    .turns
-                    .iter()
-                    .filter(|t| t.status == TurnRunStatus::Streaming)
-                    .map(|t| t.id.clone())
-                    .collect();
-                for tid in still_streaming {
-                    mark_turn(&mut temp_state.turns, &tid, TurnRunStatus::Done, None, None);
-                }
-                if !temp_state
-                    .background_tasks
-                    .iter()
-                    .any(|t| is_background_task_active(t.status))
-                {
-                    self.running_since.remove(session_id);
-                }
-            }
-            _ => {}
         }
 
-        let scratch = BackgroundScratch::from_agent_state(temp_state);
-        self.by_session.insert(session_id.to_string(), scratch);
+        if temp_state.current.is_session_active()
+            || temp_state.current.has_pending_interaction()
+            || !temp_state.current.turns.is_empty()
+        {
+            self.by_session
+                .insert(session_id.to_string(), temp_state.current);
+            self.touch_lru(session_id);
+            self.evict_if_over_cap();
+        } else {
+            self.lru_order.retain(|id| id != session_id);
+        }
     }
 
     /// 切回目标会话时，把磁盘 rollout 重放列表与后台内存中更鲜的未落盘/流式回合按双 ID 并集合并。
-    pub fn merge_pending_into(
+    pub(in crate::stores) fn merge_pending_into(
         &mut self,
         session_id: &str,
         replayed_turns: Vec<Turn>,
-    ) -> (Vec<Turn>, Option<BackgroundScratch>) {
-        self.running_since.remove(session_id);
-        let Some(scratch) = self.by_session.remove(session_id) else {
+    ) -> (Vec<Turn>, Option<SessionState>) {
+        self.lru_order.retain(|id| id != session_id);
+        let Some(bg_state) = self.by_session.remove(session_id) else {
             return (replayed_turns, None);
         };
 
         let mut merged = replayed_turns;
-        for live_turn in &scratch.turns {
+        for live_turn in &bg_state.turns {
             let match_pos = merged.iter().position(|replayed| {
                 replayed.id == live_turn.id
                     || replayed.rollout_id.as_deref() == Some(live_turn.id.as_str())
@@ -233,20 +141,33 @@ impl BackgroundSessionsStore {
             }
         }
 
-        (merged, Some(scratch))
+        (merged, Some(bg_state))
+    }
+
+    /// 当后台事件通道滞后（`LagGap`）或宿主机驱逐/清场后，按宿主机存活后台表校准运行态，消除幽灵呼吸灯。
+    pub fn reconcile_with_host(&mut self, live_bg_ids: &HashSet<String>) -> bool {
+        let mut changed = false;
+        for (sid, sess) in &mut self.by_session {
+            if sess.is_session_active() && !live_bg_ids.contains(sid) {
+                close_streaming_turns(sess);
+                mark_active_tasks_killed(sess);
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// 清理某会话的后台快照。
     pub fn clear(&mut self, session_id: &str) {
         self.by_session.remove(session_id);
-        self.running_since.remove(session_id);
+        self.lru_order.retain(|id| id != session_id);
     }
 
     /// 返回当前所有仍在运行的后台会话 ID 列表。
     pub fn running_ids(&self) -> Vec<String> {
         self.by_session
             .iter()
-            .filter(|(_, s)| s.is_running())
+            .filter(|(_, s)| s.is_session_active())
             .map(|(id, _)| id.clone())
             .collect()
     }
@@ -255,20 +176,44 @@ impl BackgroundSessionsStore {
     pub fn total_pending_count(&self) -> usize {
         self.by_session
             .values()
-            .map(BackgroundScratch::pending_count)
+            .map(SessionState::pending_interaction_count)
             .sum()
     }
 
-    /// 查询特定会话的待确认数。
-    pub fn pending_count(&self, session_id: &str) -> usize {
+    /// 返回存在待决交互的后台会话列表：`(session_id, is_plan)`（`pending_plan` 优先）。
+    pub fn pending_sessions(&self) -> Vec<(String, bool)> {
         self.by_session
-            .get(session_id)
-            .map_or(0, BackgroundScratch::pending_count)
+            .iter()
+            .filter_map(|(id, s)| {
+                if s.pending_plan.is_some() {
+                    Some((id.clone(), true))
+                } else if s.has_blocking_takeover() {
+                    Some((id.clone(), false))
+                } else {
+                    None
+                }
+            })
+            .collect()
     }
+}
 
-    /// 查询后台运行时长起始时间戳。
-    pub fn running_since(&self, session_id: &str) -> Option<u64> {
-        self.running_since.get(session_id).copied()
+fn close_streaming_turns(sess: &mut SessionState) {
+    let still_streaming: Vec<String> = sess
+        .turns
+        .iter()
+        .filter(|t| t.status == TurnRunStatus::Streaming)
+        .map(|t| t.id.clone())
+        .collect();
+    for tid in still_streaming {
+        mark_turn(&mut sess.turns, &tid, TurnRunStatus::Done, None, None);
+    }
+}
+
+fn mark_active_tasks_killed(sess: &mut SessionState) {
+    for task in &mut sess.background_tasks {
+        if is_background_task_active(task.status) {
+            task.status = BackgroundTaskStatusMirror::Killed;
+        }
     }
 }
 
@@ -321,5 +266,62 @@ mod tests {
         assert_eq!(merged[0].id, "sub-42");
         assert_eq!(merged[0].rollout_id.as_deref(), Some(tid_str.as_str()));
         assert_eq!(merged[0].status, TurnRunStatus::Streaming);
+    }
+
+    #[test]
+    fn reconcile_clears_ghost_running_and_shutdown_closes_streaming() {
+        let mut store = BackgroundSessionsStore::new();
+        store.ingest(
+            "sess-evicted",
+            &Event::new(
+                "sub-1",
+                EventMsg::TurnStarted(TurnStartedEvent {
+                    turn_id: TurnId::new(),
+                    user_message_id: None,
+                }),
+            ),
+        );
+        assert_eq!(store.running_ids(), vec!["sess-evicted".to_string()]);
+        assert!(store.reconcile_with_host(&HashSet::new()));
+        assert!(store.running_ids().is_empty());
+    }
+
+    #[test]
+    fn demote_skips_idle_sessions_and_caps_background_slots() {
+        let mut store = BackgroundSessionsStore::new();
+        let idle = SessionState {
+            turns: vec![Turn {
+                id: "t1".into(),
+                rollout_id: None,
+                items: Vec::new(),
+                status: TurnRunStatus::Done,
+                tokens: None,
+                duration_ms: None,
+                completed_at: None,
+                complete_status: None,
+            }],
+            ..SessionState::new()
+        };
+        store.demote("idle-1", &idle);
+        assert!(
+            store.by_session.is_empty(),
+            "纯空闲会话不应常驻后台内存缓存"
+        );
+
+        for i in 0..(MAX_BACKGROUND_SESSIONS + 3) {
+            let mut active = SessionState::new();
+            active.turns.push(Turn {
+                id: format!("t-{i}"),
+                rollout_id: None,
+                items: Vec::new(),
+                status: TurnRunStatus::Streaming,
+                tokens: None,
+                duration_ms: None,
+                completed_at: None,
+                complete_status: None,
+            });
+            store.demote(&format!("active-{i}"), &active);
+        }
+        assert_eq!(store.by_session.len(), MAX_BACKGROUND_SESSIONS);
     }
 }

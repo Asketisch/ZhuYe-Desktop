@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::component::input::{Position, TextareaState};
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::{App, Context, Window};
 use zhuye_desktop_host::services;
 use zhuye_protocol::{SteeringPriorityMirror, UserInputItem};
@@ -10,14 +10,15 @@ use zhuye_protocol::{SteeringPriorityMirror, UserInputItem};
 use crate::app::HostRuntime;
 use crate::os::dialogs::pick_files;
 use crate::stores::queue::select_is_turn_running;
-use crate::stores::reducer::push_toast;
 use crate::stores::types::ToastKind;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::ui::input::composer::{ComposerView, SendMode, StagedAttachment};
 use crate::ui::input::popovers::{BangRunEntry, launch_bang_shell};
 use crate::ui::input::slash::{
-    SlashOutcome, execute_slash_command, is_plan_slash, is_task_forwarding_slash,
-    merge_leading_slash_mode,
+    apply_plan_mode_selection, execute_slash_command, merge_leading_slash_mode,
+};
+use crate::ui::input::submit_plan::{
+    SubmitInputs, SubmitIntent, end_cursor_position, is_workspace_in_worktree, plan_submit,
 };
 use crate::ui::primitives::tr;
 
@@ -147,7 +148,7 @@ impl ComposerView {
     pub(crate) fn persist_draft(&self, text: &str, cx: &App) {
         let key = cx
             .try_global::<AgentStoreHandle>()
-            .and_then(|h| h.0.read(cx).state.loaded_session_id.clone())
+            .and_then(|h| h.0.read(cx).state().loaded_session_id().map(str::to_owned))
             .unwrap_or_else(|| "__new__".to_string());
         if let Some(prefs) = cx.try_global::<PreferencesStore>() {
             prefs.write_draft(&key, text);
@@ -161,7 +162,7 @@ impl ComposerView {
     ) {
         let key = cx
             .try_global::<AgentStoreHandle>()
-            .and_then(|h| h.0.read(cx).state.loaded_session_id.clone())
+            .and_then(|h| h.0.read(cx).state().loaded_session_id().map(str::to_owned))
             .unwrap_or_else(|| "__new__".to_string());
         if key == self.loaded_draft_key {
             return;
@@ -234,52 +235,8 @@ impl ComposerView {
         .detach();
     }
 
-    /// 执行消息 / `!` 本地命令 / `/` 斜杠命令提交流程（勾选 Worktree 时先建树切目录再启动任务）。
+    /// 执行消息 / `!` 本地命令 / `/` 斜杠命令提交流程（委托 `plan_submit` 纯决策核心）。
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.worktree_creating {
-            return;
-        }
-        let raw = self.textarea.read(cx).value().to_string();
-        let mut trimmed = raw.trim().to_string();
-        if trimmed.is_empty() && self.attachments.is_empty() {
-            return;
-        }
-
-        if let Some(cmd) = trimmed
-            .strip_prefix('!')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let run_id = format!("bang-{}", crate::stores::types::now_ms());
-            self.bang_runs.push(BangRunEntry {
-                id: run_id.clone(),
-                command: cmd.to_string(),
-                output: String::new(),
-                exit_code: None,
-                running: true,
-            });
-            let sink = std::sync::Arc::clone(&self.bang_updates);
-            let cmd_s = cmd.to_string();
-            launch_bang_shell(
-                cmd_s.clone(),
-                run_id,
-                std::sync::Arc::new(move |id, out, code| {
-                    let mut guard = sink.lock();
-                    guard.retain(|r| r.id != id);
-                    guard.push(BangRunEntry {
-                        id,
-                        command: cmd_s.clone(),
-                        output: out,
-                        exit_code: code,
-                        running: code.is_none(),
-                    });
-                }),
-                cx,
-            );
-            self.clear_after_send(window, cx);
-            return;
-        }
-
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -287,127 +244,187 @@ impl ComposerView {
             return;
         };
 
-        let (loaded_sid, worktree_intent) = {
-            let st = &store_h.0.read(cx).state;
-            (st.loaded_session_id.clone(), st.worktree_intent.clone())
+        let raw_text = self.textarea.read(cx).value().to_string();
+        let (has_loaded_session, worktree_intent, is_running, has_pending_plan) = {
+            let st = store_h.0.read(cx).state();
+            (
+                st.loaded_session_id().is_some(),
+                st.worktree_intent().cloned(),
+                select_is_turn_running(st),
+                st.pending_plan().is_some(),
+            )
         };
-        let in_worktree = {
-            let current_ws = host
-                .agent
-                .active_workspace()
-                .map(|p| p.display().to_string())
-                .unwrap_or_default();
-            let st = self.pickers.read(cx);
-            !current_ws.is_empty()
-                && st.worktrees.iter().any(|w| {
-                    w.isolated && w.path.trim_end_matches('/') == current_ws.trim_end_matches('/')
-                })
-        };
-        let should_create_worktree = worktree_intent.is_some()
-            && !in_worktree
-            && loaded_sid.is_none()
-            && self.edit_rewind_turn.is_none();
+        let current_ws = host
+            .agent
+            .active_workspace()
+            .map(|p| p.display().to_string());
+        let in_worktree =
+            is_workspace_in_worktree(current_ws.as_deref(), &self.pickers.read(cx).worktrees);
 
-        if should_create_worktree
-            && trimmed.starts_with('/')
-            && self.attachments.is_empty()
-            && !is_task_forwarding_slash(&trimmed)
-            && !is_plan_slash(&trimmed)
-        {
-            let msg = tr("composer.worktree.slashUnsupported", cx);
-            store_h.0.update(cx, |store, cx| {
-                push_toast(&mut store.state, ToastKind::Error, msg);
-                cx.notify();
-            });
-            return;
-        }
+        let intent = plan_submit(&SubmitInputs {
+            raw_text: &raw_text,
+            has_attachments: !self.attachments.is_empty(),
+            worktree_creating: self.worktree_creating,
+            has_worktree_intent: worktree_intent.is_some(),
+            in_worktree,
+            has_loaded_session,
+            edit_rewind_turn: self.edit_rewind_turn.as_deref(),
+            is_running,
+            send_is_steer: self.send_mode == SendMode::Steer,
+            has_pending_plan,
+        });
 
-        let source_cmd = trimmed.starts_with('/').then(|| trimmed.clone());
-        let mut plan_task = false;
-        let mut start_goal = false;
-        let has_attachments = !self.attachments.is_empty();
-        if trimmed.starts_with('/') {
-            match execute_slash_command(&trimmed, cx) {
-                SlashOutcome::Handled => {
-                    // 携带图片/文件时若直接输入 `/plan`（无后续文本），保留已切换到计划模式的动作并把附件发给 Agent。
-                    if has_attachments && is_plan_slash(&trimmed) {
-                        trimmed.clear();
-                        plan_task = true;
-                    } else {
-                        self.clear_after_send(window, cx);
-                        return;
-                    }
-                }
-                SlashOutcome::PlanTask(task) => {
-                    trimmed = task;
-                    plan_task = true;
-                }
-                SlashOutcome::StartGoal(goal) => {
-                    trimmed = goal;
-                    start_goal = true;
-                }
-                SlashOutcome::ForwardToAgent => {}
+        match intent {
+            SubmitIntent::Noop => {}
+            SubmitIntent::BangShell { command } => {
+                self.launch_bang_command(command, window, cx);
             }
-        }
-
-        let items = collect_user_items(&self.attachments, &trimmed);
-        let is_running = select_is_turn_running(&store_h.0.read(cx).state);
-
-        if should_create_worktree {
-            self.submit_after_worktree(
-                trimmed,
-                items,
-                source_cmd,
-                worktree_intent,
-                host,
-                store_h,
-                cx,
-            );
-            return;
-        }
-
-        self.attachments.clear();
-        let submit_ws = host.agent.active_workspace().is_none().then(String::new);
-
-        if let Some(rewind_id) = self.edit_rewind_turn.take() {
-            let goal_arg = start_goal.then(|| trimmed.clone());
-            self.submit_edited_turn_after_rewind(
-                rewind_id,
-                is_running,
-                trimmed.clone(),
-                items,
-                submit_ws,
-                source_cmd,
-                plan_task,
+            SubmitIntent::RejectWorktreeSlash => {
+                let msg = tr("composer.worktree.slashUnsupported", cx);
+                store_h.0.update(cx, |store, cx| {
+                    store.push_toast(ToastKind::Error, msg, cx);
+                });
+            }
+            SubmitIntent::RunLocalSlash { raw } => {
+                let _ = execute_slash_command(&raw, cx);
+                self.clear_after_send(window, cx);
+            }
+            SubmitIntent::CreateWorktreeThenSubmit {
+                trimmed_text,
+                source_command,
+                enter_plan_mode,
                 goal_arg,
-                host,
-                store_h,
-                cx,
-            );
-        } else {
-            let revising_plan = crate::ui::harness::plan_dock::revise_pending_plan_if_any(cx);
-            if is_running && (self.send_mode == SendMode::Steer || revising_plan) {
+            } => {
+                let items = collect_user_items(&self.attachments, &trimmed_text);
+                self.submit_after_worktree(
+                    trimmed_text,
+                    items,
+                    source_command,
+                    enter_plan_mode,
+                    goal_arg,
+                    worktree_intent,
+                    host,
+                    store_h,
+                    window,
+                    cx,
+                );
+            }
+            SubmitIntent::RewindAndSubmit {
+                rewind_id,
+                was_running,
+                trimmed_text,
+                source_command,
+                enter_plan_mode,
+                goal_arg,
+            } => {
+                let items = self.prepare_direct_submit(&trimmed_text, enter_plan_mode, cx);
+                self.edit_rewind_turn = None;
+                let submit_ws = host.agent.active_workspace().is_none().then(String::new);
+                self.submit_edited_turn_after_rewind(
+                    rewind_id,
+                    was_running,
+                    trimmed_text,
+                    items,
+                    submit_ws,
+                    source_command,
+                    enter_plan_mode,
+                    goal_arg,
+                    host,
+                    store_h,
+                    cx,
+                );
+                self.clear_after_send(window, cx);
+            }
+            SubmitIntent::Steer {
+                trimmed_text,
+                enter_plan_mode,
+            } => {
+                let items = self.prepare_direct_submit(&trimmed_text, enter_plan_mode, cx);
+                let _ = crate::ui::harness::plan_dock::revise_pending_plan_if_any(cx);
                 store_h.0.update(cx, |store, _| {
                     store.steer(items, Some(SteeringPriorityMirror::Now), host.agent.clone());
                 });
-            } else {
-                let goal_arg = start_goal.then(|| trimmed.clone());
+                self.clear_after_send(window, cx);
+            }
+            SubmitIntent::SubmitTask {
+                trimmed_text,
+                source_command,
+                enter_plan_mode,
+                goal_arg,
+            } => {
+                let items = self.prepare_direct_submit(&trimmed_text, enter_plan_mode, cx);
+                let _ = crate::ui::harness::plan_dock::revise_pending_plan_if_any(cx);
+                let submit_ws = host.agent.active_workspace().is_none().then(String::new);
                 store_h.0.update(cx, |store, cx| {
                     store.submit_configured(
-                        trimmed.clone(),
+                        trimmed_text,
                         items,
                         submit_ws,
-                        source_cmd,
-                        plan_task,
+                        source_command,
+                        enter_plan_mode,
                         goal_arg,
                         host.agent.clone(),
                         cx,
                     );
                 });
+                self.clear_after_send(window, cx);
             }
         }
+    }
 
-        self.history.push(trimmed);
+    fn prepare_direct_submit(
+        &mut self,
+        trimmed_text: &str,
+        enter_plan_mode: bool,
+        cx: &mut App,
+    ) -> Vec<UserInputItem> {
+        if enter_plan_mode {
+            apply_plan_mode_selection(cx, false);
+        }
+        let items = collect_user_items(&self.attachments, trimmed_text);
+        self.attachments.clear();
+        items
+    }
+
+    fn launch_bang_command(
+        &mut self,
+        command: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let run_id = format!("bang-{}", crate::stores::types::now_ms());
+        self.bang_runs.push(BangRunEntry {
+            id: run_id.clone(),
+            command: command.clone(),
+            output: String::new(),
+            exit_code: None,
+            running: true,
+        });
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<BangRunEntry>();
+        launch_bang_shell(
+            command,
+            run_id,
+            std::sync::Arc::new(move |id, output, exit_code| {
+                let _ = tx.unbounded_send(BangRunEntry {
+                    id,
+                    command: String::new(),
+                    output,
+                    exit_code,
+                    running: exit_code.is_none(),
+                });
+            }),
+            cx,
+        );
+        cx.spawn(async move |weak, cx| {
+            use futures::StreamExt as _;
+            while let Some(upd) = rx.next().await {
+                let _ = weak.update(cx, |this, cx| {
+                    this.apply_bang_update(upd);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         self.clear_after_send(window, cx);
     }
 
@@ -421,17 +438,11 @@ impl ComposerView {
         cx.notify();
     }
 
-    pub(crate) fn pull_bang_updates(&mut self) {
-        let mut updates = self.bang_updates.lock();
-        if updates.is_empty() {
-            return;
-        }
-        for upd in updates.drain(..) {
-            if let Some(slot) = self.bang_runs.iter_mut().find(|r| r.id == upd.id) {
-                slot.output = upd.output;
-                slot.exit_code = upd.exit_code;
-                slot.running = upd.running;
-            }
+    pub(super) fn apply_bang_update(&mut self, upd: BangRunEntry) {
+        if let Some(slot) = self.bang_runs.iter_mut().find(|r| r.id == upd.id) {
+            slot.output = upd.output;
+            slot.exit_code = upd.exit_code;
+            slot.running = upd.running;
         }
     }
 }
@@ -456,22 +467,6 @@ fn collect_user_items(attachments: &[StagedAttachment], trimmed: &str) -> Vec<Us
         });
     }
     items
-}
-
-/// 计算多行文本末尾对应的 LSP 零基坐标 `(line, utf16_col)`。
-pub(crate) fn end_cursor_position(text: &str) -> Position {
-    let mut line = 0u32;
-    let mut last = text;
-    for (idx, seg) in text.split('\n').enumerate() {
-        line = idx as u32;
-        last = seg;
-    }
-    let col = last
-        .strip_suffix('\r')
-        .unwrap_or(last)
-        .encode_utf16()
-        .count() as u32;
-    Position::new(line, col)
 }
 
 /// 写入输入正文并把光标移动到文本结尾（`TextareaState::set_value` 会将多行选区重置为 `0..0`）。

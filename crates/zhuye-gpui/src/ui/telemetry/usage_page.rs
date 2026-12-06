@@ -52,17 +52,11 @@ impl UsagePageView {
         })
         .detach();
         if let Some(handle) = cx.try_global::<AgentStoreHandle>().cloned() {
-            let mut prev_total = handle
-                .0
-                .read(cx)
-                .state
-                .tokens
-                .as_ref()
-                .map(|t| t.session_total);
+            let mut prev_total = handle.0.read(cx).state().tokens().map(|t| t.session_total);
             cx.observe(&handle.0, move |this, store, cx| {
-                let st = &store.read(cx).state;
-                let cur_total = st.tokens.as_ref().map(|t| t.session_total);
-                let sid_changed = st.loaded_session_id != this.session_id;
+                let st = store.read(cx).state();
+                let cur_total = st.tokens().map(|t| t.session_total);
+                let sid_changed = st.loaded_session_id() != this.session_id.as_deref();
                 if cur_total != prev_total || sid_changed {
                     prev_total = cur_total;
                     this.refresh(cx);
@@ -93,7 +87,7 @@ impl UsagePageView {
             }
         }
         if let Some(h) = cx.try_global::<AgentStoreHandle>()
-            && let Some(tk) = &h.0.read(cx).state.tokens
+            && let Some(tk) = h.0.read(cx).state().tokens()
         {
             for k in tk.by_model.keys() {
                 model_names.insert(k.clone());
@@ -147,7 +141,7 @@ impl Render for UsagePageView {
             .max(1);
         let live_by_model = cx
             .try_global::<AgentStoreHandle>()
-            .and_then(|h| h.0.read(cx).state.tokens.clone())
+            .and_then(|h| h.0.read(cx).state().tokens().cloned())
             .map(|tk| tk.by_model.into_iter().collect::<Vec<_>>())
             .unwrap_or_default();
 

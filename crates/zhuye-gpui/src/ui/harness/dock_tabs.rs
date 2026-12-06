@@ -19,12 +19,16 @@ use crate::widgets::code_diff::CodeViewerView;
 
 /// 渲染「子代理」标签页内容。
 pub(crate) fn render_agents_tab(t: &ZhuyeTheme, cx: &App) -> AnyElement {
-    let state = cx
+    let (last_status, feed) = cx
         .try_global::<AgentStoreHandle>()
-        .map(|h| h.0.read(cx).state.clone())
+        .map(|h| {
+            let sub = h.0.read(cx).state().subagents();
+            (
+                sub.last_status.clone().unwrap_or_default(),
+                sub.feed.clone(),
+            )
+        })
         .unwrap_or_default();
-    let last_status = state.subagents.last_status.unwrap_or_default();
-    let feed = state.subagents.feed;
 
     div()
         .id("dock-agents-scroll")
@@ -152,7 +156,7 @@ pub(crate) fn render_agents_tab(t: &ZhuyeTheme, cx: &App) -> AnyElement {
 pub(crate) fn render_usage_summary_card(t: &ZhuyeTheme, cx: &App) -> AnyElement {
     let tokens = cx
         .try_global::<AgentStoreHandle>()
-        .and_then(|h| h.0.read(cx).state.tokens.clone());
+        .and_then(|h| h.0.read(cx).state().tokens().cloned());
 
     match tokens {
         None => div()

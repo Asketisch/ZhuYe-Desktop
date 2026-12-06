@@ -1,16 +1,16 @@
-//! 后台进程状态事件归约与唤醒回合标记辅助函数。
+//! 后台进程状态事件归约与唤醒回合标记辅助函数（`reducer` 私有实现）。
 
 use zhuye_protocol::event_msg::{BackgroundTaskEvent, BackgroundTaskStatusMirror};
 
+use super::{PendingToast, ReduceEffects};
 use crate::stores::aux_types::{BackgroundTaskMirror, is_background_task_active};
-use crate::stores::reducer::{PendingToast, ReduceEffects};
 use crate::stores::turns::append_item;
 use crate::stores::types::{AgentState, ToastKind, TurnItem};
 
 const MAX_FINISHED_BG_TASKS: usize = 12;
 
 /// 归约单条 `EventMsg::BackgroundTaskUpdated`：按 `task_id` 就地更新或追加，并在非自动唤醒异常失败时发提示。
-pub fn apply_background_task_updated(
+pub(super) fn apply_background_task_updated(
     state: &mut AgentState,
     ev: &BackgroundTaskEvent,
     effects: &mut ReduceEffects,
@@ -26,21 +26,23 @@ pub fn apply_background_task_updated(
         auto_wake: ev.auto_wake,
     };
     let prev_status = state
+        .current
         .background_tasks
         .iter()
         .find(|t| t.task_id == ev.task_id)
         .map(|t| t.status);
     if let Some(existing) = state
+        .current
         .background_tasks
         .iter_mut()
         .find(|t| t.task_id == ev.task_id)
     {
         *existing = next;
     } else {
-        state.background_tasks.push(next);
+        state.current.background_tasks.push(next);
     }
 
-    trim_finished_background_tasks(&mut state.background_tasks);
+    trim_finished_background_tasks(&mut state.current.background_tasks);
 
     // 若后台进程非正常退出且未开启空闲自动唤醒（或已在关闭自动唤醒策略下），给出一次性失败提示。
     if ev.status == BackgroundTaskStatusMirror::Failed
@@ -59,12 +61,12 @@ pub fn apply_background_task_updated(
 }
 
 /// 若回合是由引擎空闲自动唤醒触发（`bg-wake-*`），向该回合顶部追加简洁系统说明项。
-pub fn maybe_append_background_wake_note(state: &mut AgentState, event_id: &str) {
+pub(super) fn maybe_append_background_wake_note(state: &mut AgentState, event_id: &str) {
     if !event_id.starts_with("bg-wake-") {
         return;
     }
     append_item(
-        &mut state.turns,
+        &mut state.current.turns,
         event_id,
         TurnItem::SystemNote {
             text: "后台进程已结束，已自动唤醒会话继续执行".to_string(),
@@ -116,8 +118,8 @@ mod tests {
                 &mut effects,
             );
         }
-        assert_eq!(state.background_tasks.len(), MAX_FINISHED_BG_TASKS);
-        assert_eq!(state.background_tasks.first().unwrap().task_id, "bg-3");
+        assert_eq!(state.background_tasks().len(), MAX_FINISHED_BG_TASKS);
+        assert_eq!(state.background_tasks().first().unwrap().task_id, "bg-3");
 
         let mut effects = ReduceEffects::default();
         let ev = Event::new(
@@ -133,9 +135,9 @@ mod tests {
                 auto_wake: false,
             }),
         );
-        let eff = crate::stores::reducer::reduce_event(&mut state, &ev);
+        let eff = super::super::reduce_event(&mut state, &ev);
         assert_eq!(eff.toasts.len(), 1);
-        assert!(state.background_tasks.iter().any(|t| {
+        assert!(state.background_tasks().iter().any(|t| {
             t.task_id == "bg-active" && t.status == BackgroundTaskStatusMirror::Failed
         }));
         let _ = &mut effects;

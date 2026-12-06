@@ -84,6 +84,9 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
     let (resolved_spec, discovery_error) =
         super::model_spec::resolve_model_spec_with_discovery(&cfg_snapshot, &registry).await;
     let model_spec = resolved_spec.unwrap_or_else(|| "stub/test".to_string());
+    // 上下文窗口覆盖表按最终模型重灌(`build_registry` 只用静态 spec 灌过表,
+    // `model = "free"` 解析出的真实 id 需要重新键入)。
+    super::model_spec::sync_context_window_overrides(&cfg_snapshot, &model_spec);
     *agent.inner.model_spec.write() = model_spec.clone();
     *agent.inner.pending_model_discovery_error.lock() = discovery_error.clone();
     *agent.inner.degraded_reason.lock() =
@@ -145,6 +148,18 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
     let (scheduler, driver_handle) = agent.spawn_cron_scheduler(cron_sender);
     *agent.inner.cron_scheduler.write() = Some(scheduler);
     *agent.inner.cron_driver.lock() = Some(driver_handle);
+    // 模型侧 `cron` 工具绑定同一份调度器(headless 同款)。
+    super::exec_tools::register_cron_tool(
+        &agent.inner.tools,
+        Arc::new(
+            agent
+                .inner
+                .cron_scheduler
+                .read()
+                .clone()
+                .expect("cron scheduler just stored"),
+        ),
+    );
 
     // 6c. Autopilot 驱动共享配置/历史管理器；每次 tick 读取当前线程，
     // 会话 rebind 后无需重启即可改投新 submission sender。
@@ -187,6 +202,9 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
         )));
         tools.register(Arc::new(zhuye_mcp::GetMcpPromptTool::new(manager)));
     }
+
+    // 8. 后台记忆整理:agent 生命周期一个任务,按前台工作区定期合并 MEMORY.md。
+    super::memory_consolidation::spawn_memory_consolidation(agent);
 
     tracing::info!(
         "[zhuye-gui] AgentThread installed (model={}, workspace={}, degraded={})",

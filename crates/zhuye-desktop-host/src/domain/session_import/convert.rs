@@ -211,33 +211,13 @@ pub fn parse_zhuye_rollout_file(
         return Err(ImportError::UnknownFormat(path.display().to_string()));
     };
 
-    let mut turn_ids = HashSet::new();
-    let mut user_preview = None;
-    let mut fallback_preview = None;
+    let mut title_state = crate::domain::session_title::TitleScanState::new();
     for r in &records {
-        match r {
-            RolloutRecord::Message {
-                turn_id,
-                role,
-                content,
-            } => {
-                turn_ids.insert(*turn_id);
-                if *role == MessageRole::User && user_preview.is_none() {
-                    user_preview = extract_message_preview_from_json(content);
-                } else if *role == MessageRole::Assistant && fallback_preview.is_none() {
-                    fallback_preview = extract_message_preview_from_json(content);
-                }
-            }
-            RolloutRecord::Compaction { summary, .. }
-                if fallback_preview.is_none() && !summary.trim().is_empty() =>
-            {
-                fallback_preview = Some(summary.trim().chars().take(60).collect());
-            }
-            _ => {}
-        }
+        title_state.push(r);
     }
-    let title = user_preview
-        .or(fallback_preview)
+    let meta = title_state.finish();
+    let title = meta
+        .title
         .or_else(|| zhuye_rollout::derive_title_from_body(&content));
 
     let session = ImportedSession {
@@ -248,30 +228,10 @@ pub fn parse_zhuye_rollout_file(
         started_at,
         workspace,
         title,
-        entries: (0..turn_ids.len())
+        entries: (0..meta.turn_count)
             .map(|_| Entry::Turn(ImportedTurn::empty()))
             .collect(),
         warnings: Vec::new(),
     };
     Ok((session, records))
-}
-
-fn extract_message_preview_from_json(content: &serde_json::Value) -> Option<String> {
-    if let Some(s) = content.as_str() {
-        let trimmed = s.trim();
-        if !trimmed.is_empty() && !trimmed.starts_with("<thinking>") {
-            return Some(trimmed.chars().take(60).collect());
-        }
-    }
-    if let Some(arr) = content.as_array() {
-        for item in arr {
-            if let Some(t) = item.get("text").and_then(|v| v.as_str()) {
-                let trimmed = t.trim();
-                if !trimmed.is_empty() && !trimmed.starts_with("<thinking>") {
-                    return Some(trimmed.chars().take(60).collect());
-                }
-            }
-        }
-    }
-    None
 }

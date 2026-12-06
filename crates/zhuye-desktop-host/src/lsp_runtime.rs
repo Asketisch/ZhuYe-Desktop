@@ -10,7 +10,6 @@ use std::sync::Arc;
 use zhuye_config::ZhuyeConfig;
 use zhuye_lsp::{LspConnectionManager, LspLifecycleEvent, LspServerConfig, LspTool};
 use zhuye_protocol::{EVENT_ID_NONE, Event, EventMsg};
-use zhuye_tools::ToolSource;
 
 /// bootstrap LSP servers + 返回 manager 句柄。
 pub async fn bootstrap_lsp(
@@ -79,7 +78,8 @@ pub async fn bootstrap_lsp(
     // 常驻 manager 存进 MinimalAgent,供开关命令启停与文件预热。
     *agent.inner.lsp_manager.lock() = Some(manager.clone());
     let tool = Arc::new(LspTool::new(manager.clone()));
-    tools.register_with_source(ToolSource::Runtime, tool);
+    // 与 exec bootstrap 同款:走 runtime 源的权限 floor 与工具定义扫描。
+    tools.register_runtime_tool(tool);
 
     for cfg_shape in &configs {
         let lsp_cfg: LspServerConfig = match cfg_shape.clone().try_into() {
@@ -142,4 +142,44 @@ pub async fn bootstrap_lsp(
         "LSP bootstrap: spawning start tasks"
     );
     Ok(Some(manager))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zhuye_tools::Tool as _;
+
+    /// LSP 工具按 runtime 来源注册(与 exec bootstrap 同款):套权限
+    /// floor —— 工具自报表里为 `Auto` 的只读 action 不得低于 `Prompt`。
+    #[tokio::test]
+    async fn lsp_tool_is_registered_with_runtime_floor() {
+        let agent = crate::state::MinimalAgent::new_empty_isolated();
+        let cfg = zhuye_config::load_from_str(
+            "[lsp_servers.probe]\ncommand = \"/nonexistent/zhuye-lsp-test\"\n\
+             file_patterns = [{ glob = \"**/*.rs\", language_id = \"rust\" }]\n",
+        )
+        .unwrap();
+        bootstrap_lsp(&agent, &cfg).await.unwrap().unwrap();
+        let registered = agent.tools().get("lsp").expect("lsp 工具已注册");
+        assert!(
+            agent
+                .tools()
+                .list_with_source()
+                .contains(&("lsp".to_string(), zhuye_tools::ToolSource::Runtime)),
+            "lsp 工具应记为 runtime 来源"
+        );
+
+        // 同一份参数:裸工具按 action 表放行为 Auto,注册表里的经 floor 抬到 Prompt。
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let raw = LspTool::new(Arc::new(LspConnectionManager::new(tx)));
+        let hover = serde_json::json!({ "action": "hover", "file_path": "src/lib.rs" });
+        assert_eq!(
+            raw.action_permission(&hover),
+            zhuye_protocol::PermissionMode::Auto
+        );
+        assert_eq!(
+            registered.action_permission(&hover),
+            zhuye_protocol::PermissionMode::Prompt
+        );
+    }
 }

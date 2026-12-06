@@ -2,6 +2,7 @@
 
 pub mod agent_effects;
 pub mod agent_store;
+mod agent_store_actions;
 mod agent_store_ops;
 pub mod aux_types;
 pub mod background_sessions;
@@ -14,14 +15,14 @@ pub mod policy;
 pub mod preferences;
 pub mod queue;
 pub mod reducer;
-pub mod reducer_background;
-pub mod reducer_gates;
-pub mod reducer_helpers;
-pub mod reducer_todos;
 pub mod replay;
 #[cfg(test)]
 mod replay_tests;
+pub mod session_state;
+#[cfg(test)]
+mod session_switch_tests;
 pub mod shell_ui;
+pub mod state_accessors;
 pub mod turns;
 pub mod turns_question;
 pub mod turns_summary;

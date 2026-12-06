@@ -77,8 +77,9 @@ async fn message_list_auto_scrolls_to_bottom_unless_user_scrolls_up(cx: &mut Tes
 
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
-            s.state.loaded_session_id = Some("sess-scroll".into());
-            s.state.turns = (0..10).map(sample_turn).collect();
+            let st = s.state_mut_for_test();
+            st.set_loaded_session_id_for_test(Some("sess-scroll".into()));
+            st.set_turns_for_test((0..10).map(sample_turn).collect());
             cx.notify();
         });
     });
@@ -105,7 +106,7 @@ async fn message_list_auto_scrolls_to_bottom_unless_user_scrolls_up(cx: &mut Tes
     // 1) 跟随状态下追加新回复，必须自动滚动到新底部
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
-            s.state.turns.push(Turn {
+            s.state_mut_for_test().push_turn_for_test(Turn {
                 id: "turn-stream".into(),
                 rollout_id: None,
                 items: vec![TurnItem::AssistantText {
@@ -159,8 +160,11 @@ async fn message_list_auto_scrolls_to_bottom_unless_user_scrolls_up(cx: &mut Tes
 
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
-            if let Some(TurnItem::AssistantText { text, .. }) =
-                s.state.turns.last_mut().and_then(|t| t.items.last_mut())
+            if let Some(TurnItem::AssistantText { text, .. }) = s
+                .state_mut_for_test()
+                .turns_mut_for_test()
+                .last_mut()
+                .and_then(|t| t.items.last_mut())
             {
                 text.push_str("\n\n用户上滑后到来的新增分段内容\n\n再加一行撑高内容");
             }
@@ -245,7 +249,7 @@ async fn question_takeover_auto_advances_has_prev_next_and_hides_submit_until_co
 
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
-            s.state.pending_questions.push(pq);
+            s.state_mut_for_test().push_pending_question_for_test(pq);
             cx.notify();
         });
     });
@@ -306,8 +310,7 @@ async fn plan_mode_moves_to_chat_top_right_capsule_and_never_replaces_permission
         write_approval_policy(prefs, None, ApprovalPolicy::Prompt);
         write_permission_preference(prefs, None, "plan");
         store.update(cx, |s, cx| {
-            s.state.permission_mode = "plan".to_string();
-            cx.notify();
+            s.set_permission_mode("plan", false, cx);
         });
     });
     settle(&mut vcx);
@@ -332,10 +335,10 @@ async fn plan_mode_moves_to_chat_top_right_capsule_and_never_replaces_permission
         let prefs = cx.global::<PreferencesStore>();
         let policy = crate::stores::policy::read_approval_policy(prefs, None);
         assert_eq!(policy, ApprovalPolicy::Prompt);
-        let st = &cx.global::<AgentStoreHandle>().0.read(cx).state;
-        assert_eq!(st.permission_mode, "plan");
+        let st = cx.global::<AgentStoreHandle>().0.read(cx).state();
+        assert_eq!(st.permission_mode(), "plan");
         assert_eq!(
-            crate::ui::input::pickers::permission_pill_label(&st.permission_mode, policy, cx),
+            crate::ui::input::pickers::permission_pill_label(st.permission_mode(), policy, cx),
             crate::i18n::t("composer.controls.perm.ask", Locale::ZhCn)
         );
         assert_eq!(
@@ -366,8 +369,8 @@ async fn plan_mode_moves_to_chat_top_right_capsule_and_never_replaces_permission
             cx.global::<AgentStoreHandle>()
                 .0
                 .read(cx)
-                .state
-                .permission_mode,
+                .state()
+                .permission_mode(),
             "prompt"
         );
     });

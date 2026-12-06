@@ -380,7 +380,7 @@ async fn new_unassigned_chat_button_switches_to_no_workspace_and_sends_cleanly(
     let agent = vcx.read(|cx| cx.global::<HostRuntime>().agent.clone());
     agent.set_workspace(ws_dir.path().to_path_buf());
     rt.block_on(async {
-        *agent.inner.cfg.write() = zhuye_config::ZhuyeConfig::default();
+        *agent.cfg().write() = zhuye_config::ZhuyeConfig::default();
         agent.install_agent_thread().await;
     });
     let mut session_rx = agent.subscribe_session();
@@ -441,9 +441,9 @@ async fn new_unassigned_chat_button_switches_to_no_workspace_and_sends_cleanly(
             cx.global::<AgentStoreHandle>()
                 .0
                 .read(cx)
-                .state
-                .loaded_session_id
-                .clone()
+                .state()
+                .loaded_session_id()
+                .map(str::to_owned)
         });
         if started && sid_opt.is_some() {
             let sessions =

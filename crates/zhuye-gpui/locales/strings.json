@@ -2931,6 +2931,18 @@
     "en": "{total} · ${cost} ({calls} calls)",
     "zh-CN": "{total} · ${cost} ({calls} 次调用)"
   },
+  "elicit.incomplete": {
+    "en": "Complete the required fields first.",
+    "zh-CN": "请先完成必填项。"
+  },
+  "elicit.invalidNumber": {
+    "en": "Some number fields are not valid numbers.",
+    "zh-CN": "有数值项格式不正确。"
+  },
+  "elicit.linkHint": {
+    "en": "Finish the action in the opened page, then confirm here.",
+    "zh-CN": "请在打开的页面中完成操作，再回到这里确认。"
+  },
   "files.acceptAll": {
     "en": "Accept all",
     "zh-CN": "全部接受"
@@ -5406,6 +5418,46 @@
   "memory.notesTab": {
     "en": "Notes ({count})",
     "zh-CN": "笔记 ({count})"
+  },
+  "memory.prefsTab": {
+    "en": "Preferences ({count})",
+    "zh-CN": "偏好 ({count})"
+  },
+  "pref.accept": {
+    "en": "Accept",
+    "zh-CN": "接受"
+  },
+  "pref.empty": {
+    "en": "No preferences yet. Preferences observed by the model via the preference tool appear here for your review; they only take effect after you accept them.",
+    "zh-CN": "暂无偏好记录。模型经 preference 工具观察到的偏好会出现在这里等你确认，接受后才会注入后续会话。"
+  },
+  "pref.evidenceLabel": {
+    "en": "Evidence",
+    "zh-CN": "依据"
+  },
+  "pref.forget": {
+    "en": "Forget",
+    "zh-CN": "忘记"
+  },
+  "pref.observations": {
+    "en": "Observed {count} times",
+    "zh-CN": "观察到 {count} 次"
+  },
+  "pref.reject": {
+    "en": "Reject",
+    "zh-CN": "拒绝"
+  },
+  "pref.status.active": {
+    "en": "Active",
+    "zh-CN": "生效中"
+  },
+  "pref.status.pending": {
+    "en": "Pending",
+    "zh-CN": "待确认"
+  },
+  "pref.status.rejected": {
+    "en": "Rejected",
+    "zh-CN": "已拒绝"
   },
   "memory.resumeEdit": {
     "en": "Resume draft",

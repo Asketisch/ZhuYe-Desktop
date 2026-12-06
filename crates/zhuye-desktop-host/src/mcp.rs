@@ -12,6 +12,8 @@
 //!   `EventMsg::McpServerStarted/Failed` / `McpElicitation` / ToolsChanged
 //!   注册表同步,通过 `MinimalAgent::subscribe_session` 的 broadcast 反向
 //!   推送(用 MinimalAgent 暴露的 session_tx 句柄);
+//! - elicitation 请求登记进会话级等待表并带 TTL 兜底:到期未获宿主裁决按
+//!   `cancel` 了结(fail-closed,请求不会永久挂在 MCP 连接上);
 //! - MCP 工具按服务追踪注册所有权(`mcp_tools::McpTools`),避免卸载 /
 //!   清单刷新时误删其他工具。
 //!
@@ -66,23 +68,22 @@ pub async fn bootstrap_mcp(
     spawn_mcp_lifecycle_forwarder(
         internal_rx,
         session_tx,
-        McpLifecycleDeps {
-            elicitations: agent.inner.mcp_elicitations.lock().clone(),
-            tools: Some(McpToolsSync {
+        McpLifecycleDeps::new(
+            agent.inner.mcp_elicitations.lock().clone(),
+            Some(McpToolsSync {
                 registry: tools.clone(),
                 ownership: agent.inner.mcp_tools.clone(),
                 manager: manager.clone(),
                 invoked_tx: Some(invoked_tx.clone()),
             }),
-        },
+        ),
     );
 
-    // 并发启动每个 server;每个 task 拿 handle 后注册其 tools。
+    // 并发启动每个 server;工具注册收拢在 lifecycle 转发器的 Started 分支
+    // (按 manager 最新快照对账,先于 `McpServerStarted` 发出)。
     for cfg_shape in &configs {
         let mcp_cfg: McpServerConfig = McpServerConfig::from(cfg_shape.clone());
         let mgr = manager.clone();
-        let tools_clone = tools.clone();
-        let invoked_tx = invoked_tx.clone();
         let inner = agent.inner.clone();
         let expected = cfg.mcp_servers.servers.get(&cfg_shape.name).cloned();
         tokio::spawn(async move {
@@ -90,15 +91,7 @@ pub async fn bootstrap_mcp(
             if inner.cfg.read().mcp_servers.servers.get(&mcp_cfg.name) != expected.as_ref() {
                 return;
             }
-            if let Err(error) = start_one_server(
-                &mgr,
-                &tools_clone,
-                &inner.mcp_tools,
-                mcp_cfg.clone(),
-                Some(invoked_tx),
-            )
-            .await
-            {
+            if let Err(error) = start_one_server(&mgr, mcp_cfg.clone()).await {
                 tracing::warn!(server = %mcp_cfg.name, %error, "MCP server failed to start");
             }
         });
@@ -111,44 +104,23 @@ pub async fn bootstrap_mcp(
     (manager, invoked_tx)
 }
 
-/// 运行时启动**单个** MCP server 并注册其工具。
+/// 运行时启动**单个** MCP server。
 ///
-/// 与 `bootstrap_mcp` 的逐 server 启动路径同款 —— 复用同一个
-/// `invoked_tx`,因此 GUI 新增的 server 与启动时的 server 行为一致
-/// (工具注册 + 调用事件都进同一通道)。
+/// 与 `bootstrap_mcp` 的逐 server 启动路径同款:只负责启动,工具注册由
+/// manager 对应的 lifecycle 转发器在 `Started` 分支完成 —— 启动任务各自
+/// 注册会与 `ToolsChanged` 并发互踩(按过期快照把刚下线的工具复活)。
 ///
-/// 返回注册成功的工具全名列表;启动失败 → `Err(原因)`。
+/// 返回启动快照里的工具全名列表;启动失败 → `Err(原因)`。
 pub async fn start_one_server(
     manager: &Arc<McpConnectionManager>,
-    tools: &Arc<ToolRegistry>,
-    ownership: &McpTools,
     cfg: McpServerConfig,
-    invoked_tx: Option<tokio::sync::mpsc::Sender<Event>>,
 ) -> Result<Vec<String>, String> {
-    let handle = manager
-        .start_server(cfg.clone())
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut names = Vec::new();
-    for desc in &handle.tools {
-        let adapter = McpToolAdapter::from_descriptor(
-            handle.inner.clone(),
-            desc,
-            &cfg.name,
-            cfg.timeout,
-            invoked_tx.clone(),
-        );
-        let arc: Arc<dyn zhuye_tools::Tool> = Arc::new(adapter);
-        if ownership.register(tools, &cfg.name, arc) {
-            names.push(desc.full_name.clone());
-        } else {
-            tracing::warn!(
-                tool = %desc.full_name,
-                "MCP tool name collision, skipped"
-            );
-        }
-    }
-    Ok(names)
+    let handle = manager.start_server(cfg).await.map_err(|e| e.to_string())?;
+    Ok(handle
+        .tools
+        .iter()
+        .map(|desc| desc.full_name.clone())
+        .collect())
 }
 
 /// 运行时停止单个 MCP server 并反注册其工具。
@@ -175,6 +147,22 @@ fn transport_mirror(transport: zhuye_mcp::McpTransport) -> zhuye_protocol::McpTr
     }
 }
 
+/// MCP elicitation 未获宿主裁决的兜底死线(秒);与 `zhuye-exec` 的
+/// `MCP_ELICITATION_TTL_SECS` 同口径。
+const MCP_ELICITATION_TTL_SECS: u64 = 300;
+
+/// 本进程实际生效的 elicitation 死线:默认 [`MCP_ELICITATION_TTL_SECS`],
+/// `ZHUYE_MCP_ELICITATION_TTL_SECS` 可覆盖(无人值守等场景需要更短的兜底
+/// 时间);非正数视为未设置。
+fn mcp_elicitation_ttl() -> std::time::Duration {
+    let secs = std::env::var("ZHUYE_MCP_ELICITATION_TTL_SECS")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(MCP_ELICITATION_TTL_SECS);
+    std::time::Duration::from_secs(secs)
+}
+
 /// lifecycle 转发器的宿主侧依赖(exec bootstrap 同款约定)。
 pub struct McpLifecycleDeps {
     /// 会话级 MCP elicitation 回执等待表。**必须**与线程
@@ -185,9 +173,22 @@ pub struct McpLifecycleDeps {
     /// ToolsChanged 的注册表同步上下文。插件挂载级 manager 的工具不经
     /// `ToolRegistry`,传 `None` —— 清单刷新只记日志。
     pub tools: Option<McpToolsSync>,
+    /// 单条 elicitation 请求等待宿主裁决的死线;到期未决按 `cancel` 了结。
+    pub elicitation_ttl: std::time::Duration,
 }
 
-/// ToolsChanged 注册表同步所需的一组句柄(用户 MCP 路径专用)。
+impl McpLifecycleDeps {
+    /// 按本进程生效的 TTL 装配依赖(用户 MCP 与插件 MCP 两条路径共用)。
+    pub fn new(elicitations: McpElicitationWaiters, tools: Option<McpToolsSync>) -> Self {
+        Self {
+            elicitations,
+            tools,
+            elicitation_ttl: mcp_elicitation_ttl(),
+        }
+    }
+}
+
+/// 工具注册表同步所需的一组句柄(用户 MCP 路径专用)。
 pub struct McpToolsSync {
     registry: Arc<ToolRegistry>,
     ownership: Arc<McpTools>,
@@ -195,11 +196,63 @@ pub struct McpToolsSync {
     invoked_tx: Option<tokio::sync::mpsc::Sender<Event>>,
 }
 
+impl McpToolsSync {
+    /// 按 manager 的最新快照对账某个 server 的工具注册表:反注册清单里
+    /// 消失的,补登新增的(同名已被别的实现占用则跳过)。返回快照里的工具
+    /// 全名(保持声明序)。
+    async fn reconcile(
+        &self,
+        server: &str,
+        descriptors: &[zhuye_mcp::McpToolDescriptor],
+    ) -> Vec<String> {
+        // 注册表是 LLM 可见面的唯一真相 —— 不同步就会让模型看见已下线的
+        // 工具(调用报错)或看不见新工具。
+        let keep: HashSet<String> = descriptors
+            .iter()
+            .map(|descriptor| descriptor.full_name.clone())
+            .collect();
+        let removed = self.ownership.remove_except(&self.registry, server, &keep);
+        // 新增工具必须绑到该 server 的**活连接**上(不是新建 peer);
+        // 已在册的名字 register_if_absent 会跳过(含被顶替实现)。
+        let Some((client, timeout)) = self.manager.server_client(server).await else {
+            tracing::warn!(server = %server, "同步工具清单时找不到活连接,跳过注册");
+            return descriptors
+                .iter()
+                .map(|descriptor| descriptor.full_name.clone())
+                .collect();
+        };
+        for descriptor in descriptors {
+            if self.registry.get(&descriptor.full_name).is_some() {
+                continue;
+            }
+            let adapter = McpToolAdapter::from_descriptor(
+                client.clone(),
+                descriptor,
+                server,
+                timeout,
+                self.invoked_tx.clone(),
+            );
+            self.ownership
+                .register(&self.registry, server, Arc::new(adapter));
+        }
+        tracing::info!(
+            server = %server,
+            current = descriptors.len(),
+            removed = removed.len(),
+            "MCP 工具清单已同步"
+        );
+        descriptors
+            .iter()
+            .map(|descriptor| descriptor.full_name.clone())
+            .collect()
+    }
+}
+
 /// 把 `McpConnectionManager` 的 internal lifecycle event 流转成协议事件推
 /// session broadcast(Started / Failed;Stopped 静默;Elicitation 登记
-/// waiter 后透传;ToolsChanged 同步注册表)。用户 MCP(`bootstrap_mcp`)
-/// 与插件 MCP(`state/plugins.rs` 挂载级 manager)共用同一转换,前端按
-/// `msg.type` 分发即可见两类 server 的启动/失败。
+/// waiter 后透传;Started 与 ToolsChanged 按最新快照对账注册表)。用户
+/// MCP(`bootstrap_mcp`)与插件 MCP(`state/plugins.rs` 挂载级 manager)共用
+/// 同一转换,前端按 `msg.type` 分发即可见两类 server 的启动/失败。
 pub fn spawn_mcp_lifecycle_forwarder(
     mut internal_rx: tokio::sync::mpsc::Receiver<McpLifecycleEvent>,
     session_tx: broadcast::Sender<Event>,
@@ -210,15 +263,26 @@ pub fn spawn_mcp_lifecycle_forwarder(
             let msg = match evt {
                 McpLifecycleEvent::Started {
                     server,
-                    tools,
-                    tool_names,
+                    mut tools,
+                    mut tool_names,
                     transport,
-                } => EventMsg::McpServerStarted(zhuye_protocol::McpServerStartedEvent {
-                    server,
-                    tool_count: tools,
-                    tool_names,
-                    transport: transport_mirror(transport),
-                }),
+                } => {
+                    // 与 exec bootstrap 同款:注册收拢在本串行循环内,按
+                    // manager 最新快照对账并先于事件发出 —— 事件里的清单即
+                    // 注册表现状,启动任务不再各自注册。
+                    if let Some(sync) = &deps.tools
+                        && let Some(descriptors) = sync.manager.server_tool_snapshot(&server).await
+                    {
+                        tool_names = sync.reconcile(&server, &descriptors).await;
+                        tools = tool_names.len();
+                    }
+                    EventMsg::McpServerStarted(zhuye_protocol::McpServerStartedEvent {
+                        server,
+                        tool_count: tools,
+                        tool_names,
+                        transport: transport_mirror(transport),
+                    })
+                }
                 McpLifecycleEvent::Failed {
                     server,
                     error,
@@ -234,26 +298,28 @@ pub fn spawn_mcp_lifecycle_forwarder(
                     // 事件 —— 反过来的话宿主可能在登记完成前就回执,回执被
                     // 引擎按「无对应 waiter」丢弃,rmcp 请求只能等 TTL。
                     let request_id = event.request_id.clone();
+                    let server = event.server.clone();
                     deps.elicitations.lock().insert(request_id.clone(), respond);
                     let ev = Event::new(EVENT_ID_NONE, EventMsg::McpElicitation(event));
                     if session_tx.send(ev).is_err() {
                         // broadcast 已无订阅者(会话退出 / 前端重载窗口):
                         // 立即按 cancel 了结,不等 TTL。不 break —— 订阅者
                         // 回来后后续 lifecycle 事件还要继续转发。
-                        if let Some(tx) = deps.elicitations.lock().remove(&request_id) {
-                            let _ = tx.send(McpElicitationResponse {
-                                id: request_id,
-                                action: "cancel".into(),
-                                content: None,
-                            });
-                        }
+                        cancel_elicitation(&deps.elicitations, &request_id);
+                    } else {
+                        // 绝对死线兜底(fail-closed):无人应答 / 客户端失联时
+                        // 统一按 cancel 了结,rmcp 请求不会永久挂在连接上。
+                        spawn_elicitation_ttl(
+                            deps.elicitations.clone(),
+                            request_id,
+                            server,
+                            deps.elicitation_ttl,
+                        );
                     }
                     continue;
                 }
                 McpLifecycleEvent::ToolsChanged { server, tools } => {
-                    // 服务端主动改了工具清单:反注册消失的、注册新增的。
-                    // 注册表是 LLM 可见面的唯一真相 —— 不同步就会让模型
-                    // 看见已下线的工具(调用报错)或看不见新工具。
+                    // 服务端主动改了工具清单:按新清单对账注册表。
                     let Some(sync) = &deps.tools else {
                         tracing::debug!(
                             server = %server,
@@ -262,37 +328,7 @@ pub fn spawn_mcp_lifecycle_forwarder(
                         );
                         continue;
                     };
-                    let new_names: HashSet<String> =
-                        tools.iter().map(|d| d.full_name.clone()).collect();
-                    let removed = sync
-                        .ownership
-                        .remove_except(&sync.registry, &server, &new_names);
-                    // 新增工具必须绑到该 server 的**活连接**上(不是新建 peer);
-                    // 已在册的名字 register_if_absent 会跳过(含被顶替实现)。
-                    let Some((client, timeout)) = sync.manager.server_client(&server).await else {
-                        tracing::warn!(server = %server, "工具清单刷新时找不到活连接,跳过注册");
-                        continue;
-                    };
-                    for descriptor in &tools {
-                        if sync.registry.get(&descriptor.full_name).is_some() {
-                            continue;
-                        }
-                        let adapter = McpToolAdapter::from_descriptor(
-                            client.clone(),
-                            descriptor,
-                            &server,
-                            timeout,
-                            sync.invoked_tx.clone(),
-                        );
-                        sync.ownership
-                            .register(&sync.registry, &server, Arc::new(adapter));
-                    }
-                    tracing::info!(
-                        server = %server,
-                        current = tools.len(),
-                        removed = removed.len(),
-                        "MCP 工具清单已刷新"
-                    );
+                    sync.reconcile(&server, &tools).await;
                     continue;
                 }
             };
@@ -300,6 +336,42 @@ pub fn spawn_mcp_lifecycle_forwarder(
         }
     });
 }
+
+/// 按 fail-closed 口径了结一条 elicitation 请求:摘下 waiter 并回 `cancel`
+/// (不带内容)。waiter 已被宿主回执摘走时什么也不做。
+fn cancel_elicitation(waiters: &McpElicitationWaiters, request_id: &str) {
+    if let Some(tx) = waiters.lock().remove(request_id) {
+        let _ = tx.send(McpElicitationResponse {
+            id: request_id.to_string(),
+            action: "cancel".into(),
+            content: None,
+        });
+    }
+}
+
+/// 为一条已登记的 elicitation 请求起 TTL 兜底任务:到期仍未被宿主裁决即
+/// 按 `cancel` 了结(oneshot 送达 `zhuye-mcp` 客户端,rmcp 请求随即返回)。
+fn spawn_elicitation_ttl(
+    waiters: McpElicitationWaiters,
+    request_id: String,
+    server: String,
+    ttl: std::time::Duration,
+) {
+    tokio::spawn(async move {
+        tokio::time::sleep(ttl).await;
+        if waiters.lock().contains_key(&request_id) {
+            tracing::warn!(
+                server = %server,
+                request_id = %request_id,
+                "MCP elicitation 未在 TTL 内获宿主裁决;按 cancel 了结"
+            );
+            cancel_elicitation(&waiters, &request_id);
+        }
+    });
+}
+
+#[cfg(test)]
+mod elicitation_tests;
 
 #[cfg(test)]
 mod tests {
@@ -339,17 +411,7 @@ mod tests {
             .mcp_server_configs()
             .unwrap()
             .remove(0);
-        assert!(
-            start_one_server(
-                &manager,
-                &agent.tools(),
-                &agent.inner.mcp_tools,
-                shape.into(),
-                Some(invoked)
-            )
-            .await
-            .is_err()
-        );
+        assert!(start_one_server(&manager, shape.into()).await.is_err());
         let event = tokio::time::timeout(std::time::Duration::from_secs(2), async {
             loop {
                 let event = events.recv().await.unwrap();

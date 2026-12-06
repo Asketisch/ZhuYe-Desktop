@@ -146,8 +146,9 @@ async fn silicon_die_pointer_orbit_double_click_and_spring_tick(cx: &mut TestApp
     let agent = vcx.read(|cx| cx.global::<crate::app::HostRuntime>().agent.clone());
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
-            s.state.context_window_size = Some(1_000_000);
-            s.state.turns.push(Turn {
+            let st = s.state_mut_for_test();
+            st.set_context_window_size_for_test(Some(1_000_000));
+            st.push_turn_for_test(Turn {
                 id: "die-t1".into(),
                 rollout_id: None,
                 status: TurnRunStatus::Done,

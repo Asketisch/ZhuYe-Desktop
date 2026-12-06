@@ -6,7 +6,7 @@
 
 烛夜（ZhuYe）是烛夜 agent 引擎的**纯 Rust 原生桌面 GUI 应用**，基于 `longbridge/gpui-kit`（`gpui-fast` Metal / Vulkan / DX12 原生 GPU 渲染后端）与纯 Rust 宿主机运行时构建。
 
-- 原生 UI 与状态层：`crates/zhuye-gpui/`（GPUI 组件、主题系统 `ZhuyeTheme`、2,927 条双语 `i18n`、63 变体详尽 `EventMsg` 归约器、高性能终端/Markdown/Browser/CodeDiff 控件、`os` 原生集成）
+- 原生 UI 与状态层：`crates/zhuye-gpui/`（GPUI 组件、主题系统 `ZhuyeTheme`、2,992 条双语 `i18n`、63 变体详尽 `EventMsg` 归约器、高性能终端/Markdown/Browser/CodeDiff 控件、`os` 原生集成）
 - 桌面宿主机与领域层：`crates/zhuye-desktop-host/`（UI 无关宿主服务 `services/*`、领域子域 `domain/*`、`MinimalAgent`、`HostPlatformSink`、无头桥接器 `examples/desktop_ipc_bridge/`）
 - 引擎子模块：`zhuye-*` 核心 crate 通过 git submodule 复用（见 `zhuye-agent/`），升级流程见 [`SUBMODULE.md`](SUBMODULE.md)
 - 历史归档：`archive/tauri/` 保留纯 Rust 重构前的原 Tauri 2 + React 19 只读源码快照（已通过 `Cargo.toml` `[workspace].exclude` 与门禁隔离）
@@ -72,7 +72,7 @@ bash tests/run_all.sh static frontend backend
 | 宿主运行时与领域层 | `crates/zhuye-desktop-host/` | UI 无关桌面宿主协调与领域核心：`MinimalAgent`、`state/` 子模块、`services/`（28 个领域模块）、`domain/`（无 UI 领域服务与上游胶水）、`HostPlatformSink`、`examples/desktop_ipc_bridge/` 无头桥 |
 | 引擎 | `zhuye-agent/` | submodule 只读镜像：烛夜 agent 引擎 `zhuye-*` crate（协议 / 能力 / 资源 / 编排 / 集成 / 运行时） |
 
-与 submodule 重叠的实现已收敛到上游：actor / squad → `zhuye-task`，autopilot → `zhuye-stream`，kms → `zhuye-kms`，pricing → `zhuye-llm`，activity 实体 → `zhuye-telemetry`，side-channel → `zhuye-core`，paths → `zhuye-config::paths`（收敛判定见 [crates/zhuye-desktop-host/src/domain/AGENTS.md](crates/zhuye-desktop-host/src/domain/AGENTS.md)）。
+与 submodule 重叠的实现已收敛到上游：actor / squad → `zhuye-task`，autopilot → `zhuye-stream`，kms → `zhuye-kms`，pricing → `zhuye-llm`，activity 实体 → `zhuye-telemetry`，side-channel → `zhuye-core`，paths → `zhuye-config::paths`，会话级装配（`M4Deps` / 脱敏器 / coordinator）→ `zhuye-session`，配额 tracker 构建与配置热重载差异判定 → `zhuye-config`（`ZhuyeConfig::build_quota_tracker` / `ZhuyeConfig::diff`）（收敛判定见 [crates/zhuye-desktop-host/src/domain/AGENTS.md](crates/zhuye-desktop-host/src/domain/AGENTS.md)）。
 
 ### 核心数据流
 

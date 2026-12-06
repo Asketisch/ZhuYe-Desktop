@@ -15,7 +15,7 @@ mod crud_tests;
 #[cfg(test)]
 mod title_tests;
 
-pub use bind::{BindSessionOutput, bind_session, create_session};
+pub use bind::{BindSessionOutput, bind_session, bind_session_with_records, create_session};
 pub use crud::{
     archive_session, delete_session, export_session_json, fork_session, replay_session_records,
     unarchive_session,

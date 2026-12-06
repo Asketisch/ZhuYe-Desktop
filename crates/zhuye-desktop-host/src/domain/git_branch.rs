@@ -5,7 +5,7 @@
 //! 分支列表与切换是 GUI 用户操作面（输入卡顶栏的分支胶囊），与
 //! `worktree` 模块同属桌面侧 git 操作域：上游无第二消费方（无 TUI），
 //! 按「UI 无关领域逻辑下沉 `domain`」红线落在这里，`services/git` 只做
-//! workspace 取径 + 薄封装。git 一律走外部 CLI（与桌面 `commands/git.rs`
+//! workspace 取径 + 薄封装。git 一律走外部 CLI（与 `services::git`
 //! 同款环境：`core.quotepath=off` + `GIT_LITERAL_PATHSPECS=1`）。
 //!
 //! 只覆盖本地分支：远端分支的列表/追踪超出输入卡顶栏的交互范围

@@ -55,8 +55,9 @@ async fn context_ring_renders_empty_track_on_new_session_and_after_clear_to_home
     // 1. 初始未使用会话：输入卡与检查器均显示空轨标记，无活跃环残影。
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
-            s.state.context_window_size = Some(100_000);
-            s.state.tokens = None;
+            let st = s.state_mut_for_test();
+            st.set_context_window_size_for_test(Some(100_000));
+            st.set_tokens_for_test(None);
             cx.notify();
         });
     });
@@ -74,8 +75,9 @@ async fn context_ring_renders_empty_track_on_new_session_and_after_clear_to_home
     // 2. 注入真实用量：两个进度环同步切换为活跃态。
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
-            s.state.loaded_session_id = Some("sess-used".into());
-            s.state.context_window_size = Some(100_000);
+            let st = s.state_mut_for_test();
+            st.set_loaded_session_id_for_test(Some("sess-used".into()));
+            st.set_context_window_size_for_test(Some(100_000));
             s.ingest_foreground_batch(
                 &[Event::new(
                     "t-used",
@@ -101,7 +103,8 @@ async fn context_ring_renders_empty_track_on_new_session_and_after_clear_to_home
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
             s.clear_to_home(cx);
-            s.state.context_window_size = Some(100_000);
+            s.state_mut_for_test()
+                .set_context_window_size_for_test(Some(100_000));
             cx.notify();
         });
     });

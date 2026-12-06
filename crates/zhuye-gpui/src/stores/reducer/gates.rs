@@ -1,4 +1,4 @@
-//! 人机交互请求、错误、路由与提示词事件分组归约器（自 `reducer.rs` 拆出守 ≤500 行预算）。
+//! 人机交互请求、错误、路由与提示词事件分组归约器（`reducer` 私有实现）。
 
 use zhuye_protocol::event_msg::{
     ApprovalKind, ApprovalRequestEvent, AskUserInputEvent, AskUserQuestionEvent, ErrorEvent,
@@ -7,10 +7,9 @@ use zhuye_protocol::event_msg::{
 };
 use zhuye_protocol::{ContentBlock, EVENT_ID_NONE, ToolOutput};
 
-use crate::stores::reducer::{PendingToast, ReduceEffects};
-use crate::stores::reducer_helpers::{
-    apply_todos_from_tool_begin, apply_todos_from_tool_end, should_toast_prompt_switched,
-};
+use super::helpers::should_toast_prompt_switched;
+use super::todos::{apply_todos_from_tool_begin, apply_todos_from_tool_end};
+use super::{PendingToast, ReduceEffects};
 use crate::stores::turns::{append_item, complete_tool, summarize_args, summarize_tool_output};
 use crate::stores::turns_question::{
     attach_question_request, begin_question_card, complete_question_card, is_ask_question_tool,
@@ -20,15 +19,16 @@ use crate::stores::types::{
     PendingQuestion, PromptState, RoutingSnapshot, ToastKind, ToolCallStatus, TurnItem, now_ms,
 };
 
-pub fn apply_approval_request(state: &mut AgentState, ev: &ApprovalRequestEvent) {
+pub(super) fn apply_approval_request(state: &mut AgentState, ev: &ApprovalRequestEvent) {
     match &ev.kind {
         ApprovalKind::Tool { tool_name, args } => {
             if !state
+                .current
                 .pending_approvals
                 .iter()
                 .any(|a| a.id == ev.request_id)
             {
-                state.pending_approvals.push(PendingApproval {
+                state.current.pending_approvals.push(PendingApproval {
                     id: ev.request_id.clone(),
                     kind: PendingApprovalKind::Tool,
                     title: tool_name.clone(),
@@ -43,11 +43,12 @@ pub fn apply_approval_request(state: &mut AgentState, ev: &ApprovalRequestEvent)
             decision_preview,
         } => {
             if !state
+                .current
                 .pending_approvals
                 .iter()
                 .any(|a| a.id == ev.request_id)
             {
-                state.pending_approvals.push(PendingApproval {
+                state.current.pending_approvals.push(PendingApproval {
                     id: ev.request_id.clone(),
                     kind: PendingApprovalKind::Hook,
                     title: hook_name.clone(),
@@ -61,30 +62,44 @@ pub fn apply_approval_request(state: &mut AgentState, ev: &ApprovalRequestEvent)
     }
 }
 
-pub fn apply_ask_user_question(state: &mut AgentState, turn_id: &str, ev: &AskUserQuestionEvent) {
+pub(super) fn apply_ask_user_question(
+    state: &mut AgentState,
+    turn_id: &str,
+    ev: &AskUserQuestionEvent,
+) {
     if !state
+        .current
         .pending_questions
         .iter()
         .any(|q| q.id == ev.request_id)
     {
-        state.pending_questions.push(PendingQuestion {
+        state.current.pending_questions.push(PendingQuestion {
             id: ev.request_id.clone(),
             questions: ev.questions.clone(),
         });
     }
-    attach_question_request(&mut state.turns, turn_id, &ev.request_id, &ev.questions);
+    attach_question_request(
+        &mut state.current.turns,
+        turn_id,
+        &ev.request_id,
+        &ev.questions,
+    );
 }
 
 /// 归约工具调用开始事件；`ask_user_question` 写入一级只读问题选项卡而非折叠工具条目。
-pub fn apply_tool_call_begin(state: &mut AgentState, turn_id: &str, ev: &ToolCallBeginEvent) {
+pub(super) fn apply_tool_call_begin(
+    state: &mut AgentState,
+    turn_id: &str,
+    ev: &ToolCallBeginEvent,
+) {
     if is_ask_question_tool(&ev.tool_name) {
-        begin_question_card(&mut state.turns, turn_id, &ev.call_id, &ev.args);
+        begin_question_card(&mut state.current.turns, turn_id, &ev.call_id, &ev.args);
         return;
     }
     let args_summary = summarize_args(&ev.args, Some(&ev.tool_name));
     apply_todos_from_tool_begin(state, &ev.tool_name, &ev.args);
     append_item(
-        &mut state.turns,
+        &mut state.current.turns,
         turn_id,
         TurnItem::ToolCall {
             tool_name: ev.tool_name.clone(),
@@ -99,14 +114,14 @@ pub fn apply_tool_call_begin(state: &mut AgentState, turn_id: &str, ev: &ToolCal
 }
 
 /// 归约工具调用完成事件；`ask_user_question` 直接定型问题选项卡并清理阻塞门。
-pub fn apply_tool_call_end(
+pub(super) fn apply_tool_call_end(
     state: &mut AgentState,
     turn_id: &str,
     ev: &ToolCallEndEvent,
     effects: &mut ReduceEffects,
 ) {
     if complete_question_card(
-        &mut state.turns,
+        &mut state.current.turns,
         turn_id,
         &ev.call_id,
         ev.is_error,
@@ -121,7 +136,7 @@ pub fn apply_tool_call_end(
         effects.recorded_diff = Some((path, diff));
     }
     let matched_tool = complete_tool(
-        &mut state.turns,
+        &mut state.current.turns,
         turn_id,
         &ev.call_id,
         ev.is_error,
@@ -142,9 +157,14 @@ pub fn apply_tool_call_end(
     }
 }
 
-pub fn apply_ask_user_input(state: &mut AgentState, ev: &AskUserInputEvent) {
-    if !state.pending_ask_user.iter().any(|u| u.id == ev.request_id) {
-        state.pending_ask_user.push(PendingAskUser {
+pub(super) fn apply_ask_user_input(state: &mut AgentState, ev: &AskUserInputEvent) {
+    if !state
+        .current
+        .pending_ask_user
+        .iter()
+        .any(|u| u.id == ev.request_id)
+    {
+        state.current.pending_ask_user.push(PendingAskUser {
             id: ev.request_id.clone(),
             prompt: ev.prompt.clone(),
             secret: ev.secret.unwrap_or(false),
@@ -153,13 +173,14 @@ pub fn apply_ask_user_input(state: &mut AgentState, ev: &AskUserInputEvent) {
     }
 }
 
-pub fn apply_mcp_elicitation(state: &mut AgentState, ev: &McpElicitationEvent) {
+pub(super) fn apply_mcp_elicitation(state: &mut AgentState, ev: &McpElicitationEvent) {
     if !state
+        .current
         .pending_elicitations
         .iter()
         .any(|e| e.id == ev.request_id)
     {
-        state.pending_elicitations.push(PendingElicitation {
+        state.current.pending_elicitations.push(PendingElicitation {
             id: ev.request_id.clone(),
             server: ev.server.clone(),
             message: ev.message.clone(),
@@ -168,13 +189,13 @@ pub fn apply_mcp_elicitation(state: &mut AgentState, ev: &McpElicitationEvent) {
     }
 }
 
-pub fn apply_error_event(
+pub(super) fn apply_error_event(
     state: &mut AgentState,
     event_id: &str,
     ev: &ErrorEvent,
     effects: &mut ReduceEffects,
 ) {
-    state.last_error = Some(ev.message.clone());
+    state.current.last_error = Some(ev.message.clone());
     effects.toasts.push(PendingToast::raw(
         ToastKind::Error,
         format!("[{}] {}", ev.code, ev.message),
@@ -185,7 +206,7 @@ pub fn apply_error_event(
     }
     if !event_id.is_empty() && event_id != EVENT_ID_NONE {
         append_item(
-            &mut state.turns,
+            &mut state.current.turns,
             event_id,
             TurnItem::Error {
                 code: ev.code.clone(),
@@ -195,20 +216,24 @@ pub fn apply_error_event(
     }
 }
 
-pub fn apply_stream_error(
+pub(super) fn apply_stream_error(
     state: &mut AgentState,
     ev: &StreamErrorEvent,
     effects: &mut ReduceEffects,
 ) {
-    state.last_stream_error = ev.tried.clone();
+    state.current.last_stream_error = ev.tried.clone();
     effects.toasts.push(PendingToast::raw(
         ToastKind::Warn,
         format!("[{}] {} (retry {}ms)", ev.code, ev.message, ev.retry_in_ms),
     ));
 }
 
-pub fn apply_routing_event(state: &mut AgentState, ev: &RoutingEvent, effects: &mut ReduceEffects) {
-    state.last_routing = Some(RoutingSnapshot {
+pub(super) fn apply_routing_event(
+    state: &mut AgentState,
+    ev: &RoutingEvent,
+    effects: &mut ReduceEffects,
+) {
+    state.current.last_routing = Some(RoutingSnapshot {
         kind: ev.kind,
         role: ev.role.clone(),
         from_credential: ev.from_credential.clone(),
@@ -225,7 +250,7 @@ pub fn apply_routing_event(state: &mut AgentState, ev: &RoutingEvent, effects: &
     }
 }
 
-pub fn apply_prompt_list(state: &mut AgentState, ev: &PromptListEvent) {
+pub(super) fn apply_prompt_list(state: &mut AgentState, ev: &PromptListEvent) {
     state.prompt = Some(PromptState {
         available: ev.available.clone(),
         current_spec: ev.current_spec.clone(),
@@ -237,7 +262,7 @@ pub fn apply_prompt_list(state: &mut AgentState, ev: &PromptListEvent) {
     });
 }
 
-pub fn apply_prompt_switched(
+pub(super) fn apply_prompt_switched(
     state: &mut AgentState,
     ev: &PromptSwitchedEvent,
     effects: &mut ReduceEffects,
@@ -272,7 +297,7 @@ pub fn apply_prompt_switched(
 }
 
 /// 当命令因 OS 沙箱 `local_only` / `blocked_sockets` 禁出站网络失败时生成可操作提示。
-pub fn sandbox_network_block_toast(is_error: bool, output: &ToolOutput) -> Option<PendingToast> {
+fn sandbox_network_block_toast(is_error: bool, output: &ToolOutput) -> Option<PendingToast> {
     if !is_error {
         return None;
     }
@@ -305,7 +330,7 @@ pub fn sandbox_network_block_toast(is_error: bool, output: &ToolOutput) -> Optio
 /// 当 `ask_user_question` / `ask_user` 工具调用结束或超时（未下发 `InteractionResolved`）时清理遗留阻塞弹窗。
 ///
 /// 无关工具的 `ToolCallEnd` 不得影响挂起中的问题交互态。
-pub fn clear_finished_question_gate(
+fn clear_finished_question_gate(
     state: &mut AgentState,
     matched_tool: Option<&str>,
     is_error: bool,
@@ -320,9 +345,9 @@ pub fn clear_finished_question_gate(
                 }))
     };
     if matches("ask_user_question", "tool 'ask_user_question' timed out") {
-        state.pending_questions.clear();
+        state.current.pending_questions.clear();
     }
     if matches("ask_user", "tool 'ask_user' timed out") {
-        state.pending_ask_user.clear();
+        state.current.pending_ask_user.clear();
     }
 }

@@ -68,13 +68,8 @@ impl TitleBarView {
         let Some(handle) = cx.try_global::<AgentStoreHandle>() else {
             return 0;
         };
-        let state = &handle.0.read(cx).state;
-        state.pending_approvals.len()
-            + state.pending_questions.len()
-            + state.pending_ask_user.len()
-            + state.pending_elicitations.len()
-            + usize::from(state.pending_plan.is_some())
-            + usize::from(state.last_error.is_some())
+        let state = handle.0.read(cx).state();
+        state.pending_interaction_count() + usize::from(state.last_error().is_some())
     }
 }
 

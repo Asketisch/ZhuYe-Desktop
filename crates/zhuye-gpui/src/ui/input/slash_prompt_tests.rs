@@ -269,7 +269,7 @@ async fn plan_slash_with_image_attachment_and_edit_rewind_order_work(cx: &mut Te
     let agent = vcx.read(|cx| cx.global::<HostRuntime>().agent.clone());
     agent.set_workspace(ws.path().to_path_buf());
     rt.block_on(async {
-        *agent.inner.cfg.write() = zhuye_config::ZhuyeConfig::default();
+        *agent.cfg().write() = zhuye_config::ZhuyeConfig::default();
         agent.install_agent_thread().await;
     });
     let mut rx = agent.subscribe_session();
@@ -299,12 +299,12 @@ async fn plan_slash_with_image_attachment_and_edit_rewind_order_work(cx: &mut Te
     );
 
     let (turn1_ui_id, turn1_rollout_id, sid) = vcx.read(|cx| {
-        let st = &cx.global::<AgentStoreHandle>().0.read(cx).state;
-        let t = &st.turns[0];
+        let st = cx.global::<AgentStoreHandle>().0.read(cx).state();
+        let t = &st.turns()[0];
         (
             t.id.clone(),
             t.rollout_id.clone().expect("实时回合应已写入 rollout_id"),
-            st.loaded_session_id.clone().expect("已绑定会话"),
+            st.loaded_session_id().expect("已绑定会话").to_owned(),
         )
     });
     assert_ne!(turn1_ui_id, turn1_rollout_id);
@@ -367,10 +367,10 @@ async fn plan_slash_with_image_attachment_and_edit_rewind_order_work(cx: &mut Te
     );
 
     vcx.read(|cx| {
-        let st = &cx.global::<AgentStoreHandle>().0.read(cx).state;
-        assert_eq!(st.permission_mode, "plan");
-        assert_eq!(st.turns.len(), 1, "旧回合应被回退且仅保留新编辑回合");
-        assert!(st.turns[0].items.iter().any(|it| matches!(
+        let st = cx.global::<AgentStoreHandle>().0.read(cx).state();
+        assert_eq!(st.permission_mode(), "plan");
+        assert_eq!(st.turns().len(), 1, "旧回合应被回退且仅保留新编辑回合");
+        assert!(st.turns()[0].items.iter().any(|it| matches!(
             it,
             TurnItem::UserText { text } if text == "inspect chart"
         )));
@@ -437,11 +437,11 @@ async fn plan_slash_with_image_attachment_and_edit_rewind_order_work(cx: &mut Te
         "无正文 `/plan` 配图片也应正常发起计划模式回合: {evs3:?}"
     );
     vcx.read(|cx| {
-        let st = &cx.global::<AgentStoreHandle>().0.read(cx).state;
-        assert_eq!(st.permission_mode, "plan");
-        assert_eq!(st.turns.len(), 2);
+        let st = cx.global::<AgentStoreHandle>().0.read(cx).state();
+        assert_eq!(st.permission_mode(), "plan");
+        assert_eq!(st.turns().len(), 2);
         assert!(
-            st.turns[1]
+            st.turns()[1]
                 .items
                 .iter()
                 .any(|it| matches!(it, TurnItem::UserAttachments { attachments } if !attachments.is_empty())),

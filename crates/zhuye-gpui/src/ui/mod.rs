@@ -2,6 +2,7 @@
 
 pub mod connect;
 pub mod conversation;
+pub mod fuzzy;
 pub mod harness;
 pub mod input;
 pub mod knowledge;
@@ -70,7 +71,7 @@ pub struct HarnessAppShell {
     inbox: Entity<InboxOverlay>,
     files_page: Option<Entity<FilesPageView>>,
     git_page: Option<Entity<GitPageView>>,
-    memory_page: Option<Entity<MemoryPageView>>,
+    pub(crate) memory_page: Option<Entity<MemoryPageView>>,
     models_page: Option<Entity<ModelsPageView>>,
     prompts_page: Option<Entity<PromptsPageView>>,
     mcp_page: Option<Entity<McpPageView>>,
@@ -113,7 +114,7 @@ impl HarnessAppShell {
         }
         let mut toast_timers = std::collections::BTreeMap::new();
         if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
-            let initial_toasts = agent_store.read(cx).state.toasts.clone();
+            let initial_toasts = agent_store.read(cx).state().toasts().to_vec();
             sync_toast_auto_dismiss(
                 &mut toast_timers,
                 &initial_toasts,
@@ -123,9 +124,9 @@ impl HarnessAppShell {
                 },
             );
             cx.observe(&agent_store, |this, store, cx| {
-                let st = &store.read(cx).state;
+                let st = store.read(cx).state();
                 let snap = PlanSurfaceSnapshot::from_state(st);
-                let toasts = st.toasts.clone();
+                let toasts = st.toasts().to_vec();
                 sync_plan_surfacing(&mut this.plan_surfacing, snap, cx);
                 sync_toast_auto_dismiss(&mut this.toast_timers, &toasts, cx, |v, id| {
                     v.toast_timers.remove(id);
@@ -390,7 +391,7 @@ impl Render for HarnessAppShell {
         let nav = NavController::entity(cx).read(cx).clone();
         let toasts = cx
             .try_global::<AgentStoreHandle>()
-            .map(|h| h.0.read(cx).state.toasts.clone())
+            .map(|h| h.0.read(cx).state().toasts().to_vec())
             .unwrap_or_default();
 
         let main_area = if shell.settings_open || nav.route == NavRoute::Settings {
@@ -480,7 +481,7 @@ impl Render for HarnessAppShell {
                         ShellActions::toggle_inbox(cx);
                     } else if let Some(host) = cx.try_global::<HostRuntime>().cloned()
                         && let Some(h) = cx.try_global::<AgentStoreHandle>().cloned()
-                        && crate::stores::queue::select_is_turn_running(&h.0.read(cx).state)
+                        && crate::stores::queue::select_is_turn_running(h.0.read(cx).state())
                     {
                         h.0.update(cx, |s, _| s.interrupt(None, host.agent.clone()));
                     } else if let Some(host) = cx.try_global::<HostRuntime>().cloned() {

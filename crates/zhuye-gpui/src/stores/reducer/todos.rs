@@ -1,4 +1,4 @@
-//! Reducer 待办清单（TodoWrite）与 Plan Markdown 任务复选框同步辅助函数。
+//! Reducer 待办清单（TodoWrite）与 Plan Markdown 任务复选框同步辅助函数（`reducer` 私有实现）。
 
 use zhuye_protocol::event_msg::PlanStepStatus;
 use zhuye_protocol::{ContentBlock, ToolOutput};
@@ -6,7 +6,9 @@ use zhuye_protocol::{ContentBlock, ToolOutput};
 use crate::stores::types::{AgentState, PlanStepState, TodoItemState, TodoItemStatus};
 
 /// 从 `TodoWrite` 参数或输出 `metadata.todos` 解析完整待办数组。
-pub fn parse_todos_from_metadata(meta: &serde_json::Value) -> Option<Vec<TodoItemState>> {
+pub(in crate::stores) fn parse_todos_from_metadata(
+    meta: &serde_json::Value,
+) -> Option<Vec<TodoItemState>> {
     let arr = meta.get("todos")?.as_array()?;
     let mut todos = Vec::with_capacity(arr.len());
     for entry in arr {
@@ -40,7 +42,7 @@ pub fn parse_todos_from_metadata(meta: &serde_json::Value) -> Option<Vec<TodoIte
 }
 
 /// 当 `TodoWrite` 在 `ToolCallBegin` 阶段已携带完整参数时先行同步，避免等待长尾或失配延迟。
-pub fn apply_todos_from_tool_begin(
+pub(super) fn apply_todos_from_tool_begin(
     state: &mut AgentState,
     tool_name: &str,
     args: &serde_json::Value,
@@ -48,12 +50,12 @@ pub fn apply_todos_from_tool_begin(
     if tool_name == "TodoWrite"
         && let Some(todos) = parse_todos_from_metadata(args)
     {
-        state.todos = todos;
+        state.current.todos = todos;
     }
 }
 
 /// 在 `TodoWrite` 成功收尾时覆盖同步 `state.todos`（支持 `metadata.todos` 与 `args.todos` 兜底）。
-pub fn apply_todos_from_tool_end(
+pub(super) fn apply_todos_from_tool_end(
     state: &mut AgentState,
     tool_name: Option<&str>,
     is_error: bool,
@@ -86,13 +88,16 @@ pub fn apply_todos_from_tool_end(
     if let Some(todos) = parse_todos_from_metadata(&output.metadata)
         .or_else(|| final_args.and_then(parse_todos_from_metadata))
     {
-        state.todos = todos;
+        state.current.todos = todos;
     }
 }
 
 /// 从 Plan Markdown（草稿或终稿）解析显式 `- [ ]` / `- [~]` / `- [x]` 任务复选框并投影到 `plan_steps`。
 /// 仅在当前不存在引擎原语 `PlanStep` 事件时生效，避免覆盖显式步骤进度；一旦 `TodoWrite` 写入 `state.todos`，胶囊与检查器优先展示 `todos`。
-pub fn sync_plan_steps_from_markdown(steps: &mut Vec<PlanStepState>, markdown: &str) {
+pub(in crate::stores) fn sync_plan_steps_from_markdown(
+    steps: &mut Vec<PlanStepState>,
+    markdown: &str,
+) {
     if !steps.is_empty() && !steps.iter().all(|s| s.plan_id == "md-plan") {
         return;
     }

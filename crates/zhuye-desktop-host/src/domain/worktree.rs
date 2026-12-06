@@ -10,7 +10,7 @@
 //!
 //! 判脏复用上游 `zhuye_tools::worktree_dirty`（与 agent 侧同语义，
 //! 上游 0.1.17 目录重组后由 `checkpoint::worktree` 根级 re-export）；git
-//! 一律走外部 CLI（与桌面 `commands/git.rs` 同款环境：
+//! 一律走外部 CLI（与 `services::git` 同款环境：
 //! `core.quotepath=off` + `GIT_LITERAL_PATHSPECS=1`）。
 
 use std::path::{Path, PathBuf};

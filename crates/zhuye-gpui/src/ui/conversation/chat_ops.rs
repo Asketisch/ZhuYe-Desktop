@@ -49,7 +49,11 @@ impl ChatView {
     /// 订阅导航/状态库/语言切换通知，确保 `gpui-fast` 保留渲染树在切换与流式期间及时重绘。
     pub(crate) fn install_observers(&self, cx: &mut Context<Self>) {
         let nav = NavController::entity(cx);
-        cx.observe(&nav, |_, _, cx| cx.notify()).detach();
+        cx.observe(&nav, |this, _, cx| {
+            this.sync_session_binding(cx);
+            cx.notify();
+        })
+        .detach();
         cx.observe_global::<I18nState>(|_, cx| cx.notify()).detach();
         cx.observe_global::<PreferencesStore>(|_, cx| cx.notify())
             .detach();
@@ -63,9 +67,8 @@ impl ChatView {
         if nav.active_session_id != self.bound_session_id {
             let next_id = nav.active_session_id.clone();
             let already_loaded = next_id.as_ref().is_some_and(|nid| {
-                cx.try_global::<AgentStoreHandle>().is_some_and(|h| {
-                    h.0.read(cx).state.loaded_session_id.as_deref() == Some(nid.as_str())
-                })
+                cx.try_global::<AgentStoreHandle>()
+                    .is_some_and(|h| h.0.read(cx).state().loaded_session_id() == Some(nid.as_str()))
             });
             self.bound_session_id = next_id.clone();
             if already_loaded {
@@ -74,21 +77,7 @@ impl ChatView {
                 return;
             }
             if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                h.0.update(cx, |store, cx| {
-                    if let Some(prev) = store.state.loaded_session_id.clone() {
-                        let has_pending = !store.state.pending_approvals.is_empty()
-                            || !store.state.pending_questions.is_empty()
-                            || !store.state.pending_ask_user.is_empty()
-                            || !store.state.pending_elicitations.is_empty()
-                            || store.state.pending_plan.is_some();
-                        if !store.state.turns.is_empty() || has_pending {
-                            store.background.demote(&prev, &store.state);
-                        } else {
-                            store.background.clear(&prev);
-                        }
-                    }
-                    store.clear_to_home(cx);
-                });
+                h.0.update(cx, |store, cx| store.clear_to_home(cx));
             }
             if let Some(sid) = next_id {
                 self.load_and_bind(sid, cx);
@@ -131,8 +120,9 @@ impl ChatView {
             let bind_res = host
                 .tokio
                 .spawn(async move {
-                    let out = services::sessions::bind_session(&host_clone.agent, tid).await?;
-                    let records = services::sessions::replay_session_records(tid).await?;
+                    let (out, records) =
+                        services::sessions::bind_session_with_records(&host_clone.agent, tid)
+                            .await?;
                     let git_meta = if host_clone.agent.active_workspace().is_some() {
                         collect_workspace_git_meta()
                     } else {
@@ -148,25 +138,15 @@ impl ChatView {
                 this.loading = false;
                 match bind_res {
                     Ok(Ok((out, records, (branch, summary)))) => {
-                        let has_records = !records.is_empty();
                         this.git_branch = branch;
                         this.git_summary = summary;
                         NavController::notify_workspace_changed(cx);
                         if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                             h.0.update(cx, |store, cx| {
-                                store.state.permission_mode = out.permission_mode.clone();
-                                store.hydrate_session_typed(
+                                store.complete_session_bind(
                                     session_id.clone(),
+                                    out,
                                     &records,
-                                    &host.agent,
-                                    cx,
-                                );
-                                if !out.pending_gates.is_empty() {
-                                    store.hydrate_pending_gates(&out.pending_gates, cx);
-                                }
-                                store.sync_new_session_policies(
-                                    &session_id,
-                                    has_records,
                                     &host.agent,
                                     cx,
                                 );
@@ -226,7 +206,7 @@ impl ChatView {
         };
         let turns = cx
             .try_global::<AgentStoreHandle>()
-            .map(|h| h.0.read(cx).state.turns.clone())
+            .map(|h| h.0.read(cx).state().turns().to_vec())
             .unwrap_or_default();
         let turn_id = up_to_turn_id
             .map(|id| rollout_or_turn_id(&turns, &id))
@@ -260,7 +240,7 @@ impl ChatView {
         };
         let target_turn_id = cx
             .try_global::<AgentStoreHandle>()
-            .map(|h| rollout_or_turn_id(&h.0.read(cx).state.turns, &turn_id))
+            .map(|h| rollout_or_turn_id(h.0.read(cx).state().turns(), &turn_id))
             .unwrap_or(turn_id);
         let sid = self.bound_session_id.clone();
         cx.spawn(async move |weak, cx| {
@@ -289,7 +269,7 @@ impl ChatView {
     ) {
         let turns = cx
             .try_global::<AgentStoreHandle>()
-            .map(|h| h.0.read(cx).state.turns.clone())
+            .map(|h| h.0.read(cx).state().turns().to_vec())
             .unwrap_or_default();
         if let Some((rewind_id, text)) = edit_rewind_target_for(&turns, &turn_id) {
             self.composer.update(cx, |comp, cx| {
@@ -301,7 +281,7 @@ impl ChatView {
     pub(crate) fn regenerate_turn(&mut self, turn_id: String, cx: &mut Context<Self>) {
         let turns = cx
             .try_global::<AgentStoreHandle>()
-            .map(|h| h.0.read(cx).state.turns.clone())
+            .map(|h| h.0.read(cx).state().turns().to_vec())
             .unwrap_or_default();
         let Some((rewind_id, text)) = edit_rewind_target_for(&turns, &turn_id) else {
             return;

@@ -16,8 +16,7 @@ use zhuye_protocol::SessionInfo;
 
 use crate::app::HostRuntime;
 use crate::i18n::I18nState;
-use crate::stores::queue::select_is_turn_running;
-use crate::stores::{AgentStore, AgentStoreHandle, PreferencesStore};
+use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::{RADIUS_XS, SIDEBAR_WIDTH, ZhuyeTheme};
 use crate::ui::harness::sidebar_sections::SidebarGroups;
 use crate::ui::harness::sidebar_ws::WS_SESSION_FOLD_LIMIT;
@@ -26,22 +25,14 @@ use crate::ui::primitives::{icon_btn_tip, named_debug_selector, theme, tr, with_
 
 pub(crate) type SidebarLiveKey = (Option<String>, bool, Vec<String>, usize);
 
-fn sidebar_live_key(store: &AgentStore) -> SidebarLiveKey {
-    let fg_running = select_is_turn_running(&store.state)
-        || store
-            .state
-            .background_tasks
-            .iter()
-            .any(|t| crate::stores::aux_types::is_background_task_active(t.status));
+fn sidebar_live_key(store: &crate::stores::AgentStore) -> SidebarLiveKey {
+    let fg_running = store.state().is_session_active();
     let mut bg_ids = store.background.running_ids();
     bg_ids.sort();
-    let pending = store.state.pending_approvals.len()
-        + store.state.pending_questions.len()
-        + store.state.pending_ask_user.len()
-        + store.state.pending_elicitations.len()
-        + usize::from(store.state.pending_plan.is_some());
+    let pending =
+        store.state().pending_interaction_count() + store.background.total_pending_count();
     (
-        store.state.loaded_session_id.clone(),
+        store.state().loaded_session_id().map(str::to_owned),
         fg_running,
         bg_ids,
         pending,

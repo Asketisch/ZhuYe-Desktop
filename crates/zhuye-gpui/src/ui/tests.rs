@@ -18,10 +18,12 @@ use crate::ui::conversation::activity::{
     ActivityEntry, GroupedTurnBlock, count_diff_lines, derive_turn_changes, edit_rewind_target_for,
     group_turn_items,
 };
+use crate::ui::fuzzy::fuzzy_score;
 use crate::ui::harness::sidebar_row::SUB_SESSION_FOLD_LIMIT;
-use crate::ui::input::slash::{SlashOutcome, execute_slash_command, filter_slash_commands};
+use crate::ui::input::slash::{SlashOutcome, execute_slash_command};
+use crate::ui::input::slash_popup::filter_slash_suggestions;
 use crate::ui::nav::{NavController, NavRoute, ShellActions};
-use crate::ui::primitives::{fuzzy_score, theme};
+use crate::ui::primitives::theme;
 
 pub(crate) fn boot_ui_harness(cx: &mut TestAppContext) -> Entity<HarnessAppShell> {
     let _ = zhuye_desktop_host::state::agent::ensure_isolated_zhuye_home();
@@ -228,7 +230,7 @@ fn fuzzy_and_slash_filter_rank_exact_matches_first() {
     assert!(fuzzy_score("cfg", "config.toml").expect("subseq") > 0);
     assert!(fuzzy_score("zzzz", "Settings").is_none());
 
-    let compact = filter_slash_commands("comp");
+    let compact = filter_slash_suggestions("comp", &[]);
     assert!(!compact.is_empty());
     assert_eq!(compact[0].name, "compact");
     assert_eq!(SUB_SESSION_FOLD_LIMIT, 3);
@@ -279,7 +281,8 @@ async fn composer_prefill_and_takeovers_state_transitions(cx: &mut TestAppContex
 
         let agent_h = cx.global::<AgentStoreHandle>().0.clone();
         agent_h.update(cx, |store, cx| {
-            store.state.pending_approvals.push(PendingApproval {
+            let st = store.state_mut_for_test();
+            st.push_pending_approval_for_test(PendingApproval {
                 id: "req-1".to_string(),
                 kind: PendingApprovalKind::Tool,
                 title: "bash".to_string(),
@@ -287,21 +290,21 @@ async fn composer_prefill_and_takeovers_state_transitions(cx: &mut TestAppContex
                 args: None,
                 risk: RiskLevel::Low,
             });
-            store.state.pending_plan = Some(PendingPlan {
+            st.set_pending_plan_for_test(Some(PendingPlan {
                 id: "plan-1".to_string(),
                 kind: PendingPlanKind::Ready,
                 content: "# Ready".to_string(),
                 path: None,
-            });
+            }));
             cx.notify();
         });
     });
     cx.run_until_parked();
 
     cx.update(|cx| {
-        let state = &cx.global::<AgentStoreHandle>().0.read(cx).state;
-        assert_eq!(state.pending_approvals.len(), 1);
-        assert!(state.pending_plan.is_some());
+        let state = cx.global::<AgentStoreHandle>().0.read(cx).state();
+        assert_eq!(state.pending_approvals().len(), 1);
+        assert!(state.pending_plan().is_some());
 
         // 通过事件投影验证 PlanReady 更新，与 UI 一致的收敛语义。
         let ev = Event {
@@ -322,8 +325,8 @@ async fn composer_prefill_and_takeovers_state_transitions(cx: &mut TestAppContex
             cx.global::<AgentStoreHandle>()
                 .0
                 .read(cx)
-                .state
-                .pending_plan
+                .state()
+                .pending_plan()
                 .is_some()
         );
     });

@@ -11,12 +11,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 pub use crate::domain::leaderboards::{
     ChartAxisBounds, CostCapabilityPoint, DEFAULT_TOP_LIMIT, DataOrigin, LeaderboardEconomics,
     LeaderboardMethodology, LeaderboardModel, LeaderboardSnapshot, ManifestPayload, ManifestSource,
-    UnifiedModelsPayload, chart_bounds, compute_cost_points, top_ranked_models, weighted_cost,
+    UnifiedModelsPayload, build_snapshot, chart_bounds, compute_cost_points, parse_manifest_bytes,
+    parse_unified_bytes, top_ranked_models, weighted_cost,
 };
 use crate::error::{HostError, HostResult};
 
@@ -178,15 +178,19 @@ async fn fetch_remote_pair(
     DataOrigin,
 )> {
     let (unified_bytes, origin) = fetch_with_fallback(client, cfg, UNIFIED_MODELS_PATH, |bytes| {
-        parse_unified_bytes(bytes).map(|_| ())
+        parse_unified_bytes(bytes)
+            .map(|_| ())
+            .map_err(|msg| HostError { msg })
     })
     .await?;
-    let unified = parse_unified_bytes(&unified_bytes)?;
+    let unified = parse_unified_bytes(&unified_bytes).map_err(|msg| HostError { msg })?;
 
     // 与 `ZhuYe-Pages` 相同：manifest 失败不阻断主榜单展示，降级为无来源状态提示。
     let (manifest_bytes, manifest) =
         match fetch_with_fallback(client, cfg, MANIFEST_PATH, |bytes| {
-            parse_manifest_bytes(bytes).map(|_| ())
+            parse_manifest_bytes(bytes)
+                .map(|_| ())
+                .map_err(|msg| HostError { msg })
         })
         .await
         {
@@ -301,34 +305,6 @@ fn build_candidate_urls(
     out
 }
 
-fn parse_unified_bytes(bytes: &[u8]) -> HostResult<UnifiedModelsPayload> {
-    let v: Value = serde_json::from_slice(bytes).map_err(|e| HostError {
-        msg: format!("invalid unified_models JSON: {e}"),
-    })?;
-    if !v.is_object() || !v.get("models").is_some_and(Value::is_array) {
-        return Err(HostError {
-            msg: "invalid unified_models schema: expected object with 'models' array".into(),
-        });
-    }
-    serde_json::from_value(v).map_err(|e| HostError {
-        msg: format!("failed to decode unified_models payload: {e}"),
-    })
-}
-
-fn parse_manifest_bytes(bytes: &[u8]) -> HostResult<ManifestPayload> {
-    let v: Value = serde_json::from_slice(bytes).map_err(|e| HostError {
-        msg: format!("invalid manifest JSON: {e}"),
-    })?;
-    if !v.is_object() || !v.get("sources").is_some_and(Value::is_array) {
-        return Err(HostError {
-            msg: "invalid manifest schema: expected object with 'sources' array".into(),
-        });
-    }
-    serde_json::from_value(v).map_err(|e| HostError {
-        msg: format!("failed to decode manifest payload: {e}"),
-    })
-}
-
 fn persist_cache(
     dir: &Path,
     unified_bytes: &[u8],
@@ -350,49 +326,6 @@ fn persist_cache(
     })?;
     crate::persistence::write_atomic(&dir.join(META_FILE), &meta_bytes)?;
     Ok(())
-}
-
-fn build_snapshot(
-    unified: &UnifiedModelsPayload,
-    manifest: Option<&ManifestPayload>,
-    fetched_at_unix: u64,
-    origin: DataOrigin,
-    using_stale_cache: bool,
-    last_error: Option<String>,
-) -> LeaderboardSnapshot {
-    let top_models = top_ranked_models(&unified.models, DEFAULT_TOP_LIMIT);
-    let ranked_count_actual = unified
-        .models
-        .iter()
-        .filter(|m| m.composite_rank.is_some())
-        .count();
-    let ranked_total = unified.ranked_composite_count.max(ranked_count_actual);
-    let model_total = unified.model_count.max(unified.models.len());
-
-    let stale_sources = manifest
-        .map(|m| {
-            m.sources
-                .iter()
-                .filter(|s| matches!(s.status.as_str(), "stale" | "error" | "empty"))
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
-
-    LeaderboardSnapshot {
-        generated_at: unified
-            .generated_at
-            .clone()
-            .or_else(|| manifest.and_then(|m| m.generated_at.clone())),
-        fetched_at_unix,
-        ranked_total,
-        model_total,
-        top_models,
-        stale_sources,
-        origin,
-        using_stale_cache,
-        last_error,
-    }
 }
 
 fn now_unix_secs() -> u64 {

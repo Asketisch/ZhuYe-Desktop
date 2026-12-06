@@ -6,11 +6,9 @@
 //!
 //! ## 公开 API
 //!
-//! `new_empty` / `install_agent_thread` / `submit` / `submit_op` /
-//! `subscribe_session` / `session_tx` / `interrupt` / `model_spec` /
-//! `workspace` / `agent_status` / `cfg` / `tools` / domain APIs。
-//! `commands/mod.rs` 与 `lib.rs` 不需要改协议面(Submission/Event 形态不变)。
-
+//! `new_empty` / `install_agent_thread` / `submit` / `submit_op` / `subscribe_session` /
+//! `session_tx` / `interrupt` / `model_spec` / `workspace` / `agent_status` / `cfg` /
+//! `tools` / domain APIs(`services/*` 与 `zhuye-gpui` 只消费这层 facade,协议面不变)。
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -26,7 +24,9 @@ pub mod activity;
 pub mod agent;
 pub mod autopilot;
 pub mod discussion;
+pub mod exec_tools;
 pub mod install;
+pub mod memory_consolidation;
 pub mod model_spec;
 pub mod permissions;
 pub mod plugin_hooks;
@@ -42,6 +42,7 @@ pub mod remote_config;
 pub mod sandbox;
 pub mod sandbox_writable;
 pub mod session;
+pub mod session_deps;
 pub mod side_channel_forwarder;
 pub mod subagents;
 pub mod submit;
@@ -49,9 +50,8 @@ pub mod task_hooks;
 pub mod thread_factory;
 pub mod web_search;
 
-pub use autopilot::AutopilotDriverHandle;
-
 pub use agent::AgentStatus;
+pub use autopilot::AutopilotDriverHandle;
 
 /// 主结构:封装一个 `AgentThread` + session 级 broadcast + 共享 config/tools。
 ///
@@ -59,7 +59,7 @@ pub use agent::AgentStatus;
 /// 应用初始化同步阶段调用,`install_agent_thread()` 在异步运行时上下文里调用。
 #[derive(Clone)]
 pub struct MinimalAgent {
-    pub inner: Arc<agent::MinimalAgentInner>,
+    pub(crate) inner: Arc<agent::MinimalAgentInner>,
 }
 
 impl MinimalAgent {

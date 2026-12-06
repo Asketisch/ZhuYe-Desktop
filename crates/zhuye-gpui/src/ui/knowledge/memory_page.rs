@@ -8,10 +8,12 @@ use gpui_kit::{
 };
 use zhuye_desktop_host::services::memory::MemoryEntry;
 use zhuye_desktop_host::services::notes::{NoteSessionInfo, SessionNoteInfo};
+use zhuye_desktop_host::services::preference::PreferenceInfo;
 
 use crate::i18n::I18nState;
 use crate::theme::tokens::RADIUS_MD;
 use crate::ui::knowledge::memory_notes::{render_add_memory_form, render_notes_browser};
+use crate::ui::knowledge::memory_preferences::render_preferences;
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, theme, tr, tr_vars};
 
@@ -21,6 +23,7 @@ enum MemoryScopeFilter {
     User,
     Project,
     Notes,
+    Preferences,
 }
 
 /// 记忆条目管理 + 会话笔记浏览器。
@@ -38,6 +41,8 @@ pub struct MemoryPageView {
     pub(super) note_sessions: Vec<NoteSessionInfo>,
     pub(super) selected_note_sid: Option<String>,
     pub(super) notes: Vec<SessionNoteInfo>,
+    /// 偏好审批条目(pending 在前)。
+    pub(super) prefs: Vec<PreferenceInfo>,
     pub(super) busy: bool,
     pub(super) loaded: bool,
     pub(super) error: Option<String>,
@@ -80,6 +85,7 @@ impl MemoryPageView {
             note_sessions: Vec::new(),
             selected_note_sid: None,
             notes: Vec::new(),
+            prefs: Vec::new(),
             busy: false,
             loaded: false,
             error: None,
@@ -102,7 +108,7 @@ impl Render for MemoryPageView {
                 MemoryScopeFilter::All => true,
                 MemoryScopeFilter::User => e.scope == "user",
                 MemoryScopeFilter::Project => e.scope == "project",
-                MemoryScopeFilter::Notes => false,
+                MemoryScopeFilter::Notes | MemoryScopeFilter::Preferences => false,
             })
             .filter(|e| {
                 q.is_empty()
@@ -207,6 +213,25 @@ impl Render for MemoryPageView {
                                         cx.notify();
                                     },
                                 )),
+                            )
+                            .child(
+                                pill_btn(
+                                    "mem-f-prefs",
+                                    tr_vars(
+                                        "memory.prefsTab",
+                                        &[("count", self.prefs.len().to_string())],
+                                        cx,
+                                    ),
+                                    self.filter == MemoryScopeFilter::Preferences,
+                                    &t,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.filter = MemoryScopeFilter::Preferences;
+                                        this.load_preferences(cx);
+                                        cx.notify();
+                                    },
+                                )),
                             ),
                     )
                     .child(
@@ -250,9 +275,13 @@ impl Render for MemoryPageView {
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
-                    .when(self.filter != MemoryScopeFilter::Notes, |el| {
-                        el.child(Input::new(&self.filter_input).cleanable(true))
-                    })
+                    .when(
+                        !matches!(
+                            self.filter,
+                            MemoryScopeFilter::Notes | MemoryScopeFilter::Preferences
+                        ),
+                        |el| el.child(Input::new(&self.filter_input).cleanable(true)),
+                    )
                     .when(self.show_add, |el| {
                         el.child(render_add_memory_form(
                             self.new_scope_user,
@@ -406,6 +435,9 @@ impl Render for MemoryPageView {
                                     weak_np.update(cx, |this, cx| this.load_session_notes(sid, cx));
                             },
                         ))
+                    })
+                    .when(self.filter == MemoryScopeFilter::Preferences, |el| {
+                        el.child(render_preferences(&self.prefs, self.busy, &t, cx))
                     }),
             )
     }

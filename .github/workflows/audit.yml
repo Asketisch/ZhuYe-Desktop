@@ -47,10 +47,15 @@ jobs:
         run: cargo install cargo-audit --locked --version "^0.22"
 
       - name: Run cargo audit
-        # 检出漏洞时 cargo-audit 以非零码退出;退出码经 GITHUB_ENV 传给
-        # 最后的 Annotate 步骤(shell 变量不会自动进入 env 上下文)。
+        # cargo-audit 在漏洞或 --deny warnings 覆盖的警告(unmaintained 等)
+        # 上以非零码退出。默认 shell 是 bash -e:不在 exit 1 上放行的话
+        # 脚本在 echo 之前中止,AUDIT_EXIT 永远记不下来,Annotate 步骤
+        # 恒被跳过(2026-12-06 实测:历史全部 run 都留有一条被
+        # continue-on-error 掩盖的 ##[error] 注解)。这里 set +e 放行,
+        # 退出码显式传给后面的 Fail-on-vulnerabilities 步骤裁决。
         continue-on-error: true
         run: |
+          set +e
           cargo audit --format json --deny warnings > audit.json
           echo "AUDIT_EXIT=$?" >> "$GITHUB_ENV"
 
@@ -152,8 +157,18 @@ jobs:
           sarif_file: audit.sarif
           category: cargo-audit
 
-      - name: Annotate audit failure
-        if: env.AUDIT_EXIT != '0'
+      - name: Fail on vulnerabilities
+        if: always()
         run: |
-          echo "::error::cargo-audit 检测到漏洞,详见 Security tab。"
-          exit 1
+          # 漏洞(vulnerabilities.list)非空才红:unmaintained / yanked 等
+          # 警告是上游传递依赖,只进 Security tab 与 ::warning:: 注解,不挡
+          # 门禁(修复它们需要上游父 crate 换实现,不由本仓锁文件决定)。
+          count=$(python3 -c "import json;print(len((json.load(open('audit.json')).get('vulnerabilities') or {}).get('list') or []))" 2>/dev/null || echo 0)
+          echo "vulnerabilities=$count"
+          if [ "$count" != "0" ]; then
+            echo "::error::cargo-audit 检测到 $count 条漏洞,详见 Security tab。"
+            exit 1
+          fi
+          if [ "${AUDIT_EXIT:-0}" != "0" ]; then
+            echo "::warning::cargo-audit 报告非漏洞告警(unmaintained 等),详见 Security tab。"
+          fi

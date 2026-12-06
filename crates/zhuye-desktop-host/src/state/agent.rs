@@ -26,7 +26,7 @@ pub const MAX_BACKGROUND_THREADS: usize = 8;
 
 /// Agent 共享 inner:由 `Arc<MinimalAgentInner>` 包装,所有 `MinimalAgent`
 /// 的 clone 共享同一份状态。
-pub struct MinimalAgentInner {
+pub(crate) struct MinimalAgentInner {
     /// `Option` 因为 `new_empty` 时还没建。
     pub thread: ParkingMutex<Option<Arc<AgentThread>>>,
     /// 配置写入及包含异步回放的会话切换各自串行。
@@ -97,8 +97,10 @@ pub struct MinimalAgentInner {
     pub background: ParkingMutex<Vec<(ThreadId, Arc<AgentThread>)>>,
     /// 后台会话事件通道:`(session_id, Event)`。
     pub background_tx: broadcast::Sender<(ThreadId, Event)>,
-    /// 后台会话是否有 turn 在跑。
+    /// 后台会话是否有 turn 在跑（仅计当前停留在后台表中的线程）。
     pub background_running: ParkingMutex<std::collections::HashSet<ThreadId>>,
+    /// 所有活跃线程中尚有 Turn 在运行的会话集合（不随 promote 清除，供 re-demote 恢复）。
+    pub active_turn_sessions: ParkingMutex<std::collections::HashSet<ThreadId>>,
     /// 已启动的 session forwarder 计数(诊断 / 回归断言用)。
     pub forwarder_count: std::sync::atomic::AtomicUsize,
     /// rebind 代数:每次成功换绑(含 promote)自增。
@@ -132,6 +134,10 @@ pub struct MinimalAgentInner {
     pub install_started: std::sync::atomic::AtomicBool,
     /// 启动期 `install_agent_thread` 就绪通知（`true` 表示核心线程/registry 已构造或失败退出）。
     pub install_ready: tokio::sync::watch::Sender<bool>,
+    /// 后台记忆整理任务是否已启动（agent 生命周期只起一个，重复 install 不重复起）。
+    pub memory_consolidation_started: std::sync::atomic::AtomicBool,
+    /// 已接线的 goal-queue：模型侧 `queue` / `goal` 工具所属会话的队列 driver 句柄。
+    pub goal_queue: ParkingMutex<Option<super::exec_tools::GoalQueueWiring>>,
 }
 
 /// agent 诊断快照 —— 给前端显示状态徽标(ready / 是否有 API key / 模型 / 工作区)。
@@ -173,7 +179,7 @@ pub fn ensure_isolated_zhuye_home() -> Option<&'static std::path::Path> {
 }
 
 /// 构造仅包含状态、尚无 thread 的 MinimalAgent，供 `manage` 调用。
-pub fn build_empty_inner() -> MinimalAgentInner {
+pub(crate) fn build_empty_inner() -> MinimalAgentInner {
     #[cfg(test)]
     let _ = ensure_isolated_zhuye_home();
     build_empty_inner_with_config(crate::domain::sandbox::load_config_with_sandbox_baseline())
@@ -184,7 +190,7 @@ pub fn build_empty_inner() -> MinimalAgentInner {
 /// 无头测试 harness 必须经 [`crate::MinimalAgent::new_empty_isolated`] 使用:
 /// 真实用户配置/侧车目录会泄漏进断言(如预设 id 去重撞上用户已有模型组),
 /// 测试写入也会污染用户数据。
-pub fn build_isolated_inner() -> MinimalAgentInner {
+pub(crate) fn build_isolated_inner() -> MinimalAgentInner {
     let _ = ensure_isolated_zhuye_home();
     let mut cfg = zhuye_config::ZhuyeConfig::default();
     cfg.sandbox.os_level = Some(crate::domain::sandbox::normalize_os_level(
@@ -272,6 +278,7 @@ fn build_empty_inner_with_config(cfg: zhuye_config::ZhuyeConfig) -> MinimalAgent
         background: ParkingMutex::new(Vec::new()),
         background_tx,
         background_running: ParkingMutex::new(std::collections::HashSet::new()),
+        active_turn_sessions: ParkingMutex::new(std::collections::HashSet::new()),
         forwarder_count: std::sync::atomic::AtomicUsize::new(0),
         rebind_generation,
         cron_driver: ParkingMutex::new(None),
@@ -291,6 +298,8 @@ fn build_empty_inner_with_config(cfg: zhuye_config::ZhuyeConfig) -> MinimalAgent
         resolved_plan_gates: ParkingMutex::new(std::collections::HashSet::new()),
         prompt_guard: ParkingMutex::new(None),
         install_started: std::sync::atomic::AtomicBool::new(false),
+        memory_consolidation_started: std::sync::atomic::AtomicBool::new(false),
+        goal_queue: ParkingMutex::new(None),
         install_ready,
     }
 }
@@ -348,6 +357,18 @@ impl MinimalAgent {
     /// 启动期 `install_agent_thread` 是否已到达可绑定状态（或已失败退出）。
     pub fn is_install_done(&self) -> bool {
         *self.inner.install_ready.borrow()
+    }
+
+    /// 返回当前降级运行原因（供前端在安装完成后展示显式错误）。
+    pub fn degraded_reason(&self) -> Option<String> {
+        self.inner.degraded_reason.lock().clone()
+    }
+
+    /// 测试专用：注入降级原因并标记安装就绪，避免跨 crate 直写内部锁。
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_degraded_for_test(&self, reason: impl Into<String>) {
+        *self.inner.degraded_reason.lock() = Some(reason.into());
+        let _ = self.inner.install_ready.send(true);
     }
 
     /// 返回当前显式选中的工作区目录；处于「无归属工作区」态或占位路径时返回 `None`。

@@ -93,6 +93,7 @@ impl ChatView {
             focus_handle: cx.focus_handle(),
         };
         this.install_observers(cx);
+        this.sync_session_binding(cx);
         this.refresh_split_diff(cx);
         spawn_git_meta_refresh(cx);
         this
@@ -101,15 +102,21 @@ impl ChatView {
 
 impl Render for ChatView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_session_binding(cx);
-
         let t = theme(cx);
         let nav = NavController::entity(cx).read(cx).clone();
-        let (state, stored_goal_snapshot) = cx
+        let (state, stored_goal_snapshot, has_turns, has_takeover, running) = cx
             .try_global::<AgentStoreHandle>()
             .map(|h| {
                 let s = h.0.read(cx);
-                (s.state.clone(), s.goal_snapshot.clone())
+                let st = s.state();
+                let include_turns = nav.view_mode == ChatViewMode::Trajectory || self.todo_pop_open;
+                (
+                    st.clone_chrome(include_turns),
+                    s.goal_snapshot.clone(),
+                    !st.turns().is_empty(),
+                    select_has_blocking_form_takeover(st),
+                    select_is_turn_running(st),
+                )
             })
             .unwrap_or_default();
         let goal_snapshot = cx
@@ -120,19 +127,16 @@ impl Render for ChatView {
         let split_on = cx
             .try_global::<PreferencesStore>()
             .is_some_and(|p| p.snapshot().ui_prefs.chat_diff_split);
-        let is_hero = !self.loading && self.error.is_none() && state.turns.is_empty();
-        let has_takeover = select_has_blocking_form_takeover(&state);
-        let running = select_is_turn_running(&state);
+        let is_hero = !self.loading && self.error.is_none() && !has_turns;
         let running_subs = state
-            .subagents
+            .subagents()
             .last_status
             .as_ref()
             .map(|list| list.len())
             .unwrap_or(0);
         let ctx_warn_pct = state
-            .tokens
-            .as_ref()
-            .zip(state.context_window_size)
+            .tokens()
+            .zip(state.context_window_size())
             .and_then(|(tk, win)| {
                 (win > 0).then(|| {
                     let used = tk.current_context_input();
@@ -142,8 +146,7 @@ impl Render for ChatView {
             .filter(|pct| *pct >= 80);
 
         let title = state
-            .loaded_session_id
-            .as_deref()
+            .loaded_session_id()
             .map(|id| {
                 tr_vars(
                     "chat.sessionTitle",
@@ -326,7 +329,7 @@ impl Render for ChatView {
                     )
                     .into_any_element()
             } else if nav.view_mode == ChatViewMode::Trajectory {
-                render_trajectory_view(&state.turns, &t, cx)
+                render_trajectory_view(state.turns(), &t, cx)
             } else {
                 div()
                     .flex_1()
@@ -426,10 +429,10 @@ impl Render for ChatView {
                                         ),
                                 )
                             })
-                            .when(!state.background_tasks.is_empty(), |col| {
+                            .when(!state.background_tasks().is_empty(), |col| {
                                 col.child(
                                     crate::ui::conversation::background_strip::render_background_strip(
-                                        &state.background_tasks,
+                                        state.background_tasks(),
                                         self.bg_strip_collapsed,
                                         cx.entity(),
                                         &t,

@@ -79,9 +79,8 @@ impl GoalsPageView {
                 if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                     h.0.update(cx, |s, cx| {
                         if res.as_ref().is_ok_and(|inner| inner.is_ok()) {
-                            s.state.goal_active = true;
+                            s.set_goal_active(true, false, cx);
                         }
-                        cx.notify();
                     });
                 }
                 if let Ok(Err(e)) = res {
@@ -106,9 +105,7 @@ impl GoalsPageView {
             cx.update(|cx| {
                 if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                     h.0.update(cx, |s, cx| {
-                        s.state.goal_active = false;
-                        s.goal_snapshot = None;
-                        cx.notify();
+                        s.set_goal_active(false, true, cx);
                     });
                 }
                 if let Ok(Err(e)) = res {
@@ -131,7 +128,7 @@ impl Render for GoalsPageView {
                     .try_global::<HostRuntime>()
                     .and_then(|rt| services::agent::goal_snapshot(&rt.agent));
                 (
-                    st.state.goal_active,
+                    st.state().goal_active(),
                     live.or_else(|| st.goal_snapshot.clone()),
                 )
             })

@@ -3,8 +3,7 @@
 //! 提供无外部依赖的 trait + enum + 元数据扫描：
 //!
 //! - [`MediaAsset`] / [`ImageProcessSpec`] / [`ImageFormat`] —— 图片元数据与处理
-//!   spec 描述；**真实图片处理留作后续**（需要 `image` crate,加到
-//!   `src-tauri/Cargo.toml`,不进 核心 crate 镜像）。
+//!   spec 描述；真实图片后端位于 `crate::media_backend`。
 //! - [`ComputerUseAction`] —— 抽象层：鼠标 / 键盘 / 截图动作。
 //! - [`ImageBackend`] / [`ComputerBackend`] —— trait 抽象,真实实现落 `crate::media_backend`
 //!   (`xcap` / `enigo` + macOS 权限),与 `domain` 抽象层解耦。
@@ -200,7 +199,7 @@ pub enum BackendCapability {
     Unavailable,
 }
 
-/// 图片后端 trait(`src-tauri` 提供 `image`-backed 实现,本模块默认 None)。
+/// 图片后端 trait（`crate::media_backend` 提供 `image`-backed 实现，本模块默认 None）。
 pub trait ImageBackend: Send + Sync {
     /// 当前能力。
     fn capability(&self) -> BackendCapability;
@@ -210,7 +209,7 @@ pub trait ImageBackend: Send + Sync {
     fn process(&self, spec: &ImageProcessSpec) -> Result<ImageProcessResult, MediaError>;
 }
 
-/// Computer use 后端 trait(`src-tauri` 提供 `xcap` + `enigo` 实现)。
+/// Computer use 后端 trait（`crate::media_backend` 提供 `xcap` + `enigo` 实现）。
 pub trait ComputerBackend: Send + Sync {
     /// 当前能力。
     fn capability(&self) -> BackendCapability;

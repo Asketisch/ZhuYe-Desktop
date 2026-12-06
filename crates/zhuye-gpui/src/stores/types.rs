@@ -2,8 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use zhuye_protocol::event_msg::{
-    ContextCompactedStrategy, GuardStatsEvent, McpElicitationKind, ThinkingDeltaKind,
-    TriedCredential, TurnStatus,
+    ContextCompactedStrategy, GuardStatsEvent, McpElicitationKind, ThinkingDeltaKind, TurnStatus,
 };
 use zhuye_protocol::item::FileRange;
 use zhuye_protocol::{AskUserAnswer, Question, ReasoningEffortMirror, RiskLevel};
@@ -363,52 +362,57 @@ pub struct SessionConfigMirror {
 }
 
 /// 全局/当前会话完整状态模型（`AgentState`）。
+///
+/// 会话级字段封装在 `current`（[`crate::stores::session_state::SessionState`]）中；
+/// 所有字段仅 `stores` 模块树内可见，外部一律通过只读方法与 [`crate::stores::AgentStore`] 语义操作交互。
 #[derive(Debug, Clone, Default)]
 pub struct AgentState {
-    pub turns: Vec<Turn>,
-    pub session: Option<SessionConfigMirror>,
-    pub permission_mode: String,
-    pub pending_approvals: Vec<PendingApproval>,
-    pub pending_questions: Vec<PendingQuestion>,
-    pub pending_ask_user: Vec<PendingAskUser>,
-    pub pending_elicitations: Vec<PendingElicitation>,
-    pub pending_plan: Option<PendingPlan>,
-    pub plan: Option<PlanDocState>,
-    pub plan_draft: Option<PlanDraftState>,
-    pub mcp_servers: Vec<McpServerEntry>,
-    pub lsp_servers: Vec<LspServerEntry>,
-    pub last_error: Option<String>,
-    pub loaded_session_id: Option<String>,
-    pub worktree_intent: Option<WorktreeIntent>,
-    pub tokens: Option<TokenState>,
-    pub context_window_size: Option<u32>,
-    pub context_composition: Option<ContextCompositionState>,
-    pub queued_messages: Vec<QueuedMessage>,
-    pub collab_sessions: Vec<CollabSession>,
-    pub mcp_invocations: Vec<McpInvocationEntry>,
-    pub last_routing: Option<RoutingSnapshot>,
-    pub config_reloaded_at: Option<u64>,
-    pub plan_failover: Option<PlanFailoverBanner>,
-    pub compactions: CompactionStats,
-    pub toasts: Vec<Toast>,
-    pub goal_active: bool,
-    pub subagents: SubagentsState,
-    pub plan_steps: Vec<PlanStepState>,
-    pub todos: Vec<TodoItemState>,
-    pub loaded_plugins: Vec<LoadedPluginInfo>,
-    pub prompt: Option<PromptState>,
-    pub guard_stats: Option<GuardStatsEvent>,
-    pub last_stream_error: Option<Vec<TriedCredential>>,
-    pub background_tasks: Vec<BackgroundTaskMirror>,
+    pub(in crate::stores) current: crate::stores::session_state::SessionState,
+    pub(in crate::stores) queued_messages: Vec<QueuedMessage>,
+    pub(in crate::stores) mcp_servers: Vec<McpServerEntry>,
+    pub(in crate::stores) lsp_servers: Vec<LspServerEntry>,
+    pub(in crate::stores) collab_sessions: Vec<CollabSession>,
+    pub(in crate::stores) mcp_invocations: Vec<McpInvocationEntry>,
+    pub(in crate::stores) config_reloaded_at: Option<u64>,
+    pub(in crate::stores) plan_failover: Option<PlanFailoverBanner>,
+    pub(in crate::stores) toasts: Vec<Toast>,
+    pub(in crate::stores) loaded_plugins: Vec<LoadedPluginInfo>,
+    pub(in crate::stores) prompt: Option<PromptState>,
+    pub(in crate::stores) guard_stats: Option<GuardStatsEvent>,
 }
 
 impl AgentState {
     /// 构造默认初始状态（权限模式默认 `"auto"`）。
     pub fn new() -> Self {
         Self {
-            permission_mode: "auto".to_string(),
+            current: crate::stores::session_state::SessionState::new(),
             ..Self::default()
         }
+    }
+
+    /// 全部 5 类待决交互（审批 / 多选提问 / 自由输入 / MCP 征询 / 计划）总数。
+    pub fn pending_interaction_count(&self) -> usize {
+        self.current.pending_interaction_count()
+    }
+
+    /// 是否存在任意待决交互（含 `pending_plan`）。
+    pub fn has_pending_interaction(&self) -> bool {
+        self.current.has_pending_interaction()
+    }
+
+    /// 4 类阻塞表单接管门控（不含 `pending_plan`，计划走输入框内联审批条与右侧 PlanDock）总数。
+    pub fn blocking_takeover_count(&self) -> usize {
+        self.current.blocking_takeover_count()
+    }
+
+    /// 是否存在需要表单接管卡片覆盖输入框的待决项。
+    pub fn has_blocking_takeover(&self) -> bool {
+        self.current.has_blocking_takeover()
+    }
+
+    /// 当前会话是否处于活跃运行态（存在流式 Turn 或活跃后台进程）。
+    pub fn is_session_active(&self) -> bool {
+        self.current.is_session_active()
     }
 }
 

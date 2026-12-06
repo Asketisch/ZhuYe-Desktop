@@ -43,9 +43,9 @@ enum TodoBadgeKind {
 }
 
 fn collect_todo_entries(state: &AgentState) -> Vec<(String, TodoBadgeKind, Option<String>)> {
-    if !state.todos.is_empty() {
+    if !state.todos().is_empty() {
         return state
-            .todos
+            .todos()
             .iter()
             .map(|td| {
                 let kind = match td.status {
@@ -58,7 +58,7 @@ fn collect_todo_entries(state: &AgentState) -> Vec<(String, TodoBadgeKind, Optio
             .collect();
     }
     state
-        .plan_steps
+        .plan_steps()
         .iter()
         .map(|st| {
             let kind = match st.status {
@@ -246,8 +246,8 @@ pub(crate) fn render_chat_capsule_overlay(
     let env_meta = CapsuleEnvMeta {
         branch: view.git_branch.as_deref(),
         git_summary: view.git_summary,
-        tokens: state.tokens.as_ref(),
-        context_window_size: state.context_window_size,
+        tokens: state.tokens(),
+        context_window_size: state.context_window_size(),
     };
     render_chat_todo_popover(
         state,
