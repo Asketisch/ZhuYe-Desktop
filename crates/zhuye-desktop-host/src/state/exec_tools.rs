@@ -229,9 +229,16 @@ mod tests {
     /// goal-queue 默认关闭时 `queue` / `goal` 不出现;绑定真实会话(rebind)
     /// 后 `memory` / `preference`(Runtime 来源)随会话装配在册 —— 这五个
     /// exec 专属工具自此在桌面「模型真的能用」。
+    ///
+    /// `bind_session` 会按会话 meta 切换**进程级**工作区:与 bind 域测试
+    /// 同款全程持有工作区测试锁串行化,并用当前工作区写 meta + 结束恢复,
+    /// 不给并发测试留 unassigned 态(CI ubuntu 实测的竞态根因)。
     #[tokio::test]
     async fn install_and_bind_expose_exec_only_tools() {
         use zhuye_protocol::{RolloutRecord, RolloutRecorder as _, ThreadId};
+
+        let _ws_lock = crate::workspace_state::tests::lock_workspace_for_test_async().await;
+        let prev_ws = crate::workspace_state::WorkspaceState::get();
 
         let agent = isolated_agent();
         agent.install_agent_thread().await;
@@ -248,6 +255,7 @@ mod tests {
         );
 
         // 绑定一个真实会话(services::sessions::bind 同款:先写 SessionMeta)。
+        // meta 带当前工作区 → bind 命中 same_path 短路,不切全局态。
         let base = crate::session_replay::sessions_base().expect("隔离 sessions 目录");
         let sid = ThreadId::new();
         let writer = zhuye_rollout::JsonlRolloutWriter::new(base, sid);
@@ -257,7 +265,7 @@ mod tests {
                 session_id: sid,
                 model: "stub/test".into(),
                 started_at: chrono::Utc::now(),
-                workspace: None,
+                workspace: Some(agent.workspace().display().to_string()),
             })
             .await
             .expect("写入会话 meta");
@@ -271,6 +279,10 @@ mod tests {
                 sources.contains(&(name.to_string(), ToolSource::Runtime)),
                 "绑定后 {name} 应以 runtime 来源在册: {sources:?}"
             );
+        }
+
+        if let Some(prev) = prev_ws {
+            crate::workspace_state::WorkspaceState::set(prev);
         }
     }
 
