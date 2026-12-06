@@ -10,7 +10,7 @@ use zhuye_protocol::{ContentBlock, MessageRole, RolloutRecord, ToolOutput};
 
 use crate::stores::aux_types::QuestionCardStatus;
 use crate::stores::policy::is_image_marker_text;
-use crate::stores::reducer_helpers::parse_todos_from_metadata;
+use crate::stores::reducer::parse_todos_from_metadata;
 use crate::stores::turns::{summarize_args, summarize_tool_output_value};
 use crate::stores::turns_question::{
     close_pending_question_cards, is_ask_question_tool, merge_question_tool_output,
@@ -79,15 +79,6 @@ pub fn todos_from_rollout(records: &[RolloutRecord]) -> Vec<TodoItemState> {
         }
     }
     latest
-}
-
-/// 从 JSON 值切片重放回合列表与压缩统计（兼容服务层 JSONL 重放返回）。
-pub fn turns_from_rollout_values(records: &[serde_json::Value]) -> (Vec<Turn>, CompactionStats) {
-    let typed: Vec<RolloutRecord> = records
-        .iter()
-        .filter_map(|v| serde_json::from_value::<RolloutRecord>(v.clone()).ok())
-        .collect();
-    turns_from_rollout(&typed)
 }
 
 /// 从强类型 [`RolloutRecord`] 切片构造回合列表与压缩统计（对齐 `turnsFromRollout`）。

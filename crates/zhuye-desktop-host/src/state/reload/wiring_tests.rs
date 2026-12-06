@@ -1,0 +1,140 @@
+//! 配置段接线回归 —— 上游 `ConfigDiff` 口径下,线程构造期快照的段变更必须
+//! 对当前会话生效(`reload/tests.rs` 已逼近行数预算,新增用例落在本文件)。
+
+use super::*;
+use crate::state::MinimalAgent;
+
+fn cfg(toml: &str) -> zhuye_config::ZhuyeConfig {
+    zhuye_config::load_from_str(toml).expect("config parses")
+}
+
+fn with_group(extra: &str) -> zhuye_config::ZhuyeConfig {
+    cfg(&format!(
+        "[[model_group]]\nid = \"openai\"\nendpoint = \"openai\"\nmodel = \"m\"\n\n\
+         [active]\ngroup = \"openai\"\n{extra}"
+    ))
+}
+
+/// 模型接入栈口径随上游 `affects_model_registry`:`[model]` 与
+/// `[context_windows]` 变更同样重建 registry —— 此前手抄字段比对漏掉这
+/// 两段,改窗口覆盖要等下次切会话才生效。无关段不重建。
+#[test]
+fn provider_stack_diff_follows_upstream_registry_sections() {
+    let base = cfg("");
+    let rebuild = |extra: &str| provider_stack_changed(&base.diff(&cfg(extra)));
+    assert!(rebuild("[model]\ncontext_window = 128000\n"));
+    assert!(rebuild("[context_windows]\n\"m\" = 65536\n"));
+    assert!(rebuild(
+        "[[model_group]]\nid = \"g\"\nendpoint = \"openai\"\n"
+    ));
+    assert!(!rebuild("[goal]\nmax_turns = 7\n"), "无关段不得重建接入栈");
+}
+
+/// 线程构造期快照的段都进重绑清单:脱敏、压缩、coordinator、web_search key
+/// 任一变化即重绑;无关段不打扰当前会话。
+#[test]
+fn thread_snapshot_diff_covers_sections_read_at_construction() {
+    let base = cfg("");
+    let rebinds = |extra: &str| thread_snapshot_changed(&base.diff(&cfg(extra)), &base, &base);
+    assert!(rebinds("[sanitize]\nenabled = false\n"));
+    assert!(rebinds("[compact]\ntrigger_ratio = 0.5\n"));
+    assert!(rebinds("[coordinator]\nenabled = true\n"));
+    assert!(rebinds("[web_search]\napi_key = \"k\"\n"));
+    assert!(!rebinds("[goal]\nmax_turns = 7\n"), "无关段不得强制重绑");
+}
+
+/// `[context_windows]` 变更:registry 重建 + 当前会话强制重绑,新线程确实
+/// 带上窗口覆盖(此前两步都不发生,GUI 容量卡分母要重启才更新)。
+#[tokio::test]
+async fn hot_reload_applies_context_window_change_to_bound_session() {
+    let agent = MinimalAgent::new_empty();
+    agent.install_agent_thread().await;
+    let sid = zhuye_protocol::ThreadId::new();
+    super::super::rebind::rebind_session(&agent, sid, vec![], None).unwrap();
+    let thread_before = agent.inner.thread.lock().clone().unwrap();
+    let registry_before = agent.inner.model_registry.lock().clone().unwrap();
+
+    let old = with_group("");
+    let new = with_group("\n[context_windows]\n\"m\" = 65536\n");
+    // 与 `save_config` 同序:新配置先换进内存,重绑时 `construct_thread` 读它。
+    *agent.inner.cfg.write() = new.clone();
+    let _ = hot_reload_provider_stack(&agent, &old, &new).await;
+
+    let thread_after = agent.inner.thread.lock().clone().unwrap();
+    let registry_after = agent.inner.model_registry.lock().clone().unwrap();
+    assert!(
+        !std::sync::Arc::ptr_eq(&registry_before, &registry_after),
+        "窗口覆盖属于接入栈,必须重建 registry"
+    );
+    assert!(
+        !std::sync::Arc::ptr_eq(&thread_before, &thread_after),
+        "窗口覆盖在线程构造时快照,必须强制重绑"
+    );
+    assert_eq!(
+        thread_after
+            .config()
+            .context_window_override_for("openai/m"),
+        Some(65536),
+        "重绑后的线程必须读到新的窗口覆盖"
+    );
+    assert_eq!(agent.bound_session_id(), Some(sid), "会话 id 保持不变");
+}
+
+/// 填入 `[web_search].api_key` 后工具立即进共享注册表,删掉即反注册 ——
+/// 此前差量同步只在 plugins / routing 变更时触发,填了 key 也要重启。
+#[tokio::test]
+async fn hot_reload_syncs_web_search_tool_gate_with_api_key() {
+    if std::env::var_os("BRAVE_API_KEY").is_some() {
+        // 进程 env 已提供 key 时工具门恒开,本用例的前提(无 key 不注册)不成立。
+        return;
+    }
+    let agent = MinimalAgent::new_empty();
+    agent.install_agent_thread().await;
+    assert!(
+        agent.tools().get("web_search").is_none(),
+        "未配置 key 时 web_search 不进注册表"
+    );
+
+    let without = cfg("");
+    let with_key = cfg("[web_search]\napi_key = \"brave-test-key\"\n");
+    let _ = hot_reload_provider_stack(&agent, &without, &with_key).await;
+    assert!(
+        agent.tools().get("web_search").is_some(),
+        "保存 key 后 web_search 必须立即注册"
+    );
+
+    let _ = hot_reload_provider_stack(&agent, &with_key, &without).await;
+    assert!(
+        agent.tools().get("web_search").is_none(),
+        "删除 key 后 web_search 必须反注册"
+    );
+}
+
+/// `[sanitize]` 变更强制重绑:脱敏器在线程构造时按该段构建,不重绑则
+/// 设置页「输出敏感信息脱敏」开关对当前会话不生效。
+#[tokio::test]
+async fn hot_reload_detects_sanitize_section_change() {
+    let agent = MinimalAgent::new_empty();
+    agent.install_agent_thread().await;
+    let sid = zhuye_protocol::ThreadId::new();
+    super::super::rebind::rebind_session(&agent, sid, vec![], None).unwrap();
+    let thread_before = agent.inner.thread.lock().clone().unwrap();
+    let registry_before = agent.inner.model_registry.lock().clone().unwrap();
+
+    let old = with_group("");
+    let new = with_group("\n[sanitize]\nenabled = false\n");
+    let _ = hot_reload_provider_stack(&agent, &old, &new).await;
+
+    let thread_after = agent.inner.thread.lock().clone().unwrap();
+    assert!(
+        !std::sync::Arc::ptr_eq(&thread_before, &thread_after),
+        "脱敏段变化必须强制重绑"
+    );
+    assert!(
+        std::sync::Arc::ptr_eq(
+            &registry_before,
+            &agent.inner.model_registry.lock().clone().unwrap()
+        ),
+        "脱敏不属于接入栈,不得重建 registry"
+    );
+}

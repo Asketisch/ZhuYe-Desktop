@@ -40,8 +40,8 @@ pub fn canonical_enabled(enabled: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// 把门控型 bundled 插件工具门（`web_search` / `notebook_edit` / `deferred_call`）同步到共享
-/// `ToolRegistry` —— 按**当前配置**即时 register/unregister。
+/// 把门控型 bundled 插件工具门（`web_search` / `notebook_edit` / `deferred_call` / `goal-queue` 的
+/// `queue`·`goal`）同步到共享 `ToolRegistry` —— 按**当前配置**即时 register/unregister。
 pub fn apply_bundled_tool_gates(agent: &MinimalAgent) {
     let cfg = agent.inner.cfg.read().clone();
     apply_bundled_tool_gates_with_cfg(agent, &cfg);
@@ -72,6 +72,9 @@ pub fn apply_bundled_tool_gates_with_cfg(agent: &MinimalAgent, cfg: &zhuye_confi
             )
         },
     );
+    // goal-queue 的模型侧 `queue` / `goal` 工具随插件开关即时接线 / 撤除:
+    // 队列 driver 绑定当前前台线程,故单独走 `exec_tools` 的同步入口。
+    super::exec_tools::sync_goal_queue(agent, cfg);
 }
 
 fn sync_gated_tool<F>(tools: &Arc<zhuye_tools::ToolRegistry>, name: &str, gate_on: bool, make: F)

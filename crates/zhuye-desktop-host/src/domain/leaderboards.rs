@@ -10,6 +10,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// 桌面右侧栏默认仅展示的正式综合排名上限（前 50 名）。
 pub const DEFAULT_TOP_LIMIT: usize = 50;
@@ -365,5 +366,69 @@ pub fn chart_bounds(points: &[CostCapabilityPoint]) -> ChartAxisBounds {
         max_cost,
         min_score,
         max_score,
+    }
+}
+
+/// 校验并反序列化远端或缓存中的 `unified_models.json` 原始字节载荷。
+pub fn parse_unified_bytes(bytes: &[u8]) -> Result<UnifiedModelsPayload, String> {
+    let v: Value =
+        serde_json::from_slice(bytes).map_err(|e| format!("invalid unified_models JSON: {e}"))?;
+    if !v.is_object() || !v.get("models").is_some_and(Value::is_array) {
+        return Err("invalid unified_models schema: expected object with 'models' array".into());
+    }
+    serde_json::from_value(v).map_err(|e| format!("failed to decode unified_models payload: {e}"))
+}
+
+/// 校验并反序列化远端或缓存中的 `manifest.json` 原始字节载荷。
+pub fn parse_manifest_bytes(bytes: &[u8]) -> Result<ManifestPayload, String> {
+    let v: Value =
+        serde_json::from_slice(bytes).map_err(|e| format!("invalid manifest JSON: {e}"))?;
+    if !v.is_object() || !v.get("sources").is_some_and(Value::is_array) {
+        return Err("invalid manifest schema: expected object with 'sources' array".into());
+    }
+    serde_json::from_value(v).map_err(|e| format!("failed to decode manifest payload: {e}"))
+}
+
+/// 将已解析的模型主载荷与可选来源健康清单合成为桌面消费的轻量榜单快照（截取前 50 名）。
+pub fn build_snapshot(
+    unified: &UnifiedModelsPayload,
+    manifest: Option<&ManifestPayload>,
+    fetched_at_unix: u64,
+    origin: DataOrigin,
+    using_stale_cache: bool,
+    last_error: Option<String>,
+) -> LeaderboardSnapshot {
+    let top_models = top_ranked_models(&unified.models, DEFAULT_TOP_LIMIT);
+    let ranked_count_actual = unified
+        .models
+        .iter()
+        .filter(|m| m.composite_rank.is_some())
+        .count();
+    let ranked_total = unified.ranked_composite_count.max(ranked_count_actual);
+    let model_total = unified.model_count.max(unified.models.len());
+
+    let stale_sources = manifest
+        .map(|m| {
+            m.sources
+                .iter()
+                .filter(|s| matches!(s.status.as_str(), "stale" | "error" | "empty"))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+
+    LeaderboardSnapshot {
+        generated_at: unified
+            .generated_at
+            .clone()
+            .or_else(|| manifest.and_then(|m| m.generated_at.clone())),
+        fetched_at_unix,
+        ranked_total,
+        model_total,
+        top_models,
+        stale_sources,
+        origin,
+        using_stale_cache,
+        last_error,
     }
 }

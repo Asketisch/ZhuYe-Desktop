@@ -122,7 +122,8 @@ async fn plan_and_todowrite_update_both_capsule_and_inspector_live(cx: &mut Test
     // 1) Plan 阶段若产出 Markdown 复选框步骤，胶囊与已挂载检查器应同步可见
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
-            s.state.loaded_session_id = Some("sess-plan-todo".into());
+            s.state_mut_for_test()
+                .set_loaded_session_id_for_test(Some("sess-plan-todo".into()));
             s.ingest_foreground_batch(
                 &[Event::new(
                     "turn-plan",
@@ -145,7 +146,7 @@ async fn plan_and_todowrite_update_both_capsule_and_inspector_live(cx: &mut Test
     );
     vcx.read(|cx| {
         assert_eq!(
-            store.read(cx).state.plan_steps.len(),
+            store.read(cx).state().plan_steps().len(),
             2,
             "PlanReady Markdown 复选框应同步写入 plan_steps"
         );
@@ -211,7 +212,7 @@ async fn plan_and_todowrite_update_both_capsule_and_inspector_live(cx: &mut Test
     settle(&mut vcx);
 
     vcx.read(|cx| {
-        let todos = &store.read(cx).state.todos;
+        let todos = store.read(cx).state().todos();
         assert_eq!(
             todos.len(),
             3,
@@ -270,8 +271,8 @@ async fn plan_and_todowrite_update_both_capsule_and_inspector_live(cx: &mut Test
     vcx.read(|cx| {
         let completed = store
             .read(cx)
-            .state
-            .todos
+            .state()
+            .todos()
             .iter()
             .filter(|t| t.status == TodoItemStatus::Completed)
             .count();
@@ -299,8 +300,9 @@ async fn settings_moved_to_titlebar_and_context_remaining_left_of_model(cx: &mut
     let agent = vcx.read(|cx| cx.global::<HostRuntime>().agent.clone());
     vcx.update(|_, cx| {
         store.update(cx, |s, cx| {
-            s.state.loaded_session_id = Some("sess-ctx".into());
-            s.state.context_window_size = Some(100_000);
+            let st = s.state_mut_for_test();
+            st.set_loaded_session_id_for_test(Some("sess-ctx".into()));
+            st.set_context_window_size_for_test(Some(100_000));
             s.ingest_foreground_batch(
                 &[Event::new(
                     "t-ctx",
@@ -397,7 +399,7 @@ async fn toasts_auto_dismiss_without_manual_close(cx: &mut TestAppContext) {
         "派发轻提示后右下角 Toast 栈应可见"
     );
     vcx.read(|cx| {
-        assert_eq!(store.read(cx).state.toasts.len(), 1);
+        assert_eq!(store.read(cx).state().toasts().len(), 1);
     });
 
     vcx.executor().advance_clock(Duration::from_millis(3600));
@@ -405,7 +407,7 @@ async fn toasts_auto_dismiss_without_manual_close(cx: &mut TestAppContext) {
 
     vcx.read(|cx| {
         assert!(
-            store.read(cx).state.toasts.is_empty(),
+            store.read(cx).state().toasts().is_empty(),
             "超过自动关闭延时后右下角轻提示应自动清理"
         );
     });

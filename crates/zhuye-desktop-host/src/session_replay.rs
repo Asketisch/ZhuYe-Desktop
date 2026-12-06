@@ -1,7 +1,7 @@
 //! 会话回放与文件定位共享实现（UI 无关）。
 //!
 //! 作为全树 JSONL 扫描与回放的唯一事实源，供 `state/reload.rs`、
-//! 过渡期 `src-tauri/commands/sessions.rs` 及纯 Rust GPUI 前端共用。
+//! 宿主会话服务及纯 Rust GPUI 前端共用。
 
 use std::path::{Path, PathBuf};
 

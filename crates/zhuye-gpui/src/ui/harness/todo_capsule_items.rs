@@ -27,16 +27,16 @@ pub(super) fn render_subagents_section(
     t: &ZhuyeTheme,
     cx: &App,
 ) -> Option<AnyElement> {
-    let list: &[SubagentStatusSnapshot] = state.subagents.last_status.as_deref().unwrap_or(&[]);
-    if list.is_empty() && state.subagents.feed.is_empty() {
+    let list: &[SubagentStatusSnapshot] = state.subagents().last_status.as_deref().unwrap_or(&[]);
+    if list.is_empty() && state.subagents().feed.is_empty() {
         return None;
     }
     let count = if !list.is_empty() {
         list.len()
     } else {
-        state.subagents.feed.len()
+        state.subagents().feed.len()
     };
-    let parent_sid = state.loaded_session_id.clone();
+    let parent_sid = state.loaded_session_id().map(str::to_owned);
     let chat_all = chat.clone();
     let hover = t.fill;
 
@@ -104,7 +104,7 @@ pub(super) fn render_subagents_section(
                 ))
         }))
         .when(list.is_empty(), |col| {
-            col.children(state.subagents.feed.iter().rev().take(4).map(|entry| {
+            col.children(state.subagents().feed.iter().rev().take(4).map(|entry| {
                 div()
                     .flex()
                     .items_center()
@@ -149,7 +149,7 @@ pub(super) fn render_subagents_section(
 
 fn collect_session_file_changes(state: &AgentState) -> Vec<TurnFileChange> {
     let mut map: BTreeMap<String, TurnFileChange> = BTreeMap::new();
-    for turn in &state.turns {
+    for turn in state.turns() {
         for ch in derive_turn_changes(turn) {
             map.insert(ch.path.clone(), ch);
         }
@@ -167,10 +167,9 @@ pub(super) fn render_deliverables_section(
 ) -> Option<AnyElement> {
     let changes = collect_session_file_changes(state);
     let plan_title = state
-        .plan
-        .as_ref()
+        .plan()
         .map(|p| p.markdown.as_str())
-        .or_else(|| state.plan_draft.as_ref().map(|d| d.markdown.as_str()))
+        .or_else(|| state.plan_draft().map(|d| d.markdown.as_str()))
         .map(|md| {
             md.lines()
                 .map(str::trim)

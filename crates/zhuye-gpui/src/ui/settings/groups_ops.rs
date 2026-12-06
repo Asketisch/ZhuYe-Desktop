@@ -477,12 +477,8 @@ impl GroupsSectionView {
 fn push_saved_toast(cx: &mut App) {
     if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
         h.0.update(cx, |s, cx| {
-            crate::stores::reducer::push_toast(
-                &mut s.state,
-                ToastKind::Success,
-                tr("common.saved", cx),
-            );
-            cx.notify();
+            let msg = tr("common.saved", cx);
+            s.push_toast(ToastKind::Success, msg, cx);
         });
     }
 }

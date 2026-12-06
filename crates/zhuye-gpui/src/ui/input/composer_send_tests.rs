@@ -121,7 +121,7 @@ async fn locked_send_blocks_plain_enter_but_submits_on_cmd_enter(cx: &mut TestAp
         let ta_val = composer.read(cx).textarea.read(cx).value().to_string();
         assert_eq!(ta_val, "line 1\n", "锁定发送时普通 Enter 应仅插入换行");
         assert!(
-            store.read(cx).state.queued_messages.is_empty(),
+            store.read(cx).state().queued_messages().is_empty(),
             "锁定发送时普通 Enter 不得提交消息"
         );
     });
@@ -139,7 +139,7 @@ async fn locked_send_blocks_plain_enter_but_submits_on_cmd_enter(cx: &mut TestAp
     vcx.read(|cx| {
         let ta_val = composer.read(cx).textarea.read(cx).value().to_string();
         assert!(ta_val.is_empty(), "Cmd/Ctrl+Enter 提交后应清空输入框");
-        let queued = &store.read(cx).state.queued_messages;
+        let queued = store.read(cx).state().queued_messages();
         assert_eq!(queued.len(), 1, "Cmd/Ctrl+Enter 必须在锁定状态下完成提交");
         assert_eq!(queued[0].preview, "line 1\nline 2");
     });
@@ -161,7 +161,7 @@ async fn locked_send_blocks_plain_enter_but_submits_on_cmd_enter(cx: &mut TestAp
     settle(&mut vcx);
 
     vcx.read(|cx| {
-        let queued = &store.read(cx).state.queued_messages;
+        let queued = store.read(cx).state().queued_messages();
         assert_eq!(queued.len(), 2, "解锁后普通 Enter 应直接提交");
         assert_eq!(queued[1].preview, "quick send");
     });
@@ -182,7 +182,7 @@ async fn locked_send_blocks_plain_enter_but_submits_on_cmd_enter(cx: &mut TestAp
         "点击分体发送按钮左半区域不得弹出模式菜单"
     );
     vcx.read(|cx| {
-        let queued = &store.read(cx).state.queued_messages;
+        let queued = store.read(cx).state().queued_messages();
         assert_eq!(queued.len(), 3, "点击分体发送左半区域应提交消息");
         assert_eq!(queued[2].preview, "via split click");
     });

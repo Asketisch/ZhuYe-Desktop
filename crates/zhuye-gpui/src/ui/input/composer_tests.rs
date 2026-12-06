@@ -392,8 +392,8 @@ async fn worktree_checkbox_git_visibility_and_deferred_submit_in_temp_repo(
             cx.global::<AgentStoreHandle>()
                 .0
                 .read(cx)
-                .state
-                .worktree_intent
+                .state()
+                .worktree_intent()
                 .is_none(),
             "Worktree 复选框默认必须关闭"
         );
@@ -407,8 +407,8 @@ async fn worktree_checkbox_git_visibility_and_deferred_submit_in_temp_repo(
             cx.global::<AgentStoreHandle>()
                 .0
                 .read(cx)
-                .state
-                .worktree_intent
+                .state()
+                .worktree_intent()
                 .is_some(),
             "点击 Worktree 复选框后应开启 worktree_intent"
         );
@@ -423,10 +423,10 @@ async fn worktree_checkbox_git_visibility_and_deferred_submit_in_temp_repo(
     });
     draw_and_settle(&mut vcx);
     vcx.read(|cx| {
-        let st = &cx.global::<AgentStoreHandle>().0.read(cx).state;
-        assert!(st.worktree_intent.is_some());
-        assert!(st.turns.is_empty());
-        assert!(!st.toasts.is_empty());
+        let st = cx.global::<AgentStoreHandle>().0.read(cx).state();
+        assert!(st.worktree_intent().is_some());
+        assert!(st.turns().is_empty());
+        assert!(!st.toasts().is_empty());
     });
 
     // 发普通任务：先同步进入创建等待态（turns 为空），完成后才切换工作区到新建 worktree 并落库回合
@@ -441,8 +441,8 @@ async fn worktree_checkbox_git_visibility_and_deferred_submit_in_temp_repo(
             cx.global::<AgentStoreHandle>()
                 .0
                 .read(cx)
-                .state
-                .turns
+                .state()
+                .turns()
                 .is_empty(),
             "worktree 创建完成前不得预先启动任务回合"
         );
@@ -472,9 +472,9 @@ async fn worktree_checkbox_git_visibility_and_deferred_submit_in_temp_repo(
             "完成后应把工作区切进新建 worktree 目录，实际={}",
             current_ws.display()
         );
-        let st = &cx.global::<AgentStoreHandle>().0.read(cx).state;
-        assert!(st.worktree_intent.is_none(), "一次性 worktree 意图应清空");
-        assert_eq!(st.turns.len(), 1, "worktree 就绪后应正式发起任务回合");
+        let st = cx.global::<AgentStoreHandle>().0.read(cx).state();
+        assert!(st.worktree_intent().is_none(), "一次性 worktree 意图应清空");
+        assert_eq!(st.turns().len(), 1, "worktree 就绪后应正式发起任务回合");
     });
 
     // 恢复进程级 workspace override 并清理工作树目录

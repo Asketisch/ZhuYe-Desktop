@@ -85,6 +85,17 @@ pub async fn resolve_model_spec_with_discovery(
     }
 }
 
+/// 模型 spec 定下来之后,把上下文窗口覆盖表按**最终模型**重灌到 `zhuye-llm`
+/// 进程级全局表(与 exec `bootstrap_common` / 热重载同款)。
+///
+/// `build_registry` 里的 `apply_to_registry` 用静态 spec 灌表;`model = "free"`
+/// 这类动态值解析出的真实 id 与静态 spec 不同 —— 不重灌的话
+/// `[model].context_window` 键在占位串上,活跃模型查不到窗口(自适应输出
+/// 预算等读全局表的消费方口径随之失真)。静态模型下与灌表结果一致,幂等。
+pub fn sync_context_window_overrides(cfg: &ZhuyeConfig, model_spec: &str) {
+    zhuye_llm::set_context_window_overrides(&cfg.effective_context_window_overrides(model_spec));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,6 +167,53 @@ mod tests {
         let (spec, err) = resolve_model_spec_with_discovery(&cfg, &registry).await;
         assert!(spec.is_none());
         assert!(err.is_none(), "没配 model 不是错误,是缺省");
+    }
+
+    /// 上下文窗口覆盖表按**最终模型**重灌的回归测试:动态模型
+    /// (`model = "free"` 这类运行时才知道的值)解析出的真实 id 与静态
+    /// spec 不同,`[model].context_window` 必须重新键入到真实 id ——
+    /// 否则活跃模型查不到窗口,自适应输出预算等读全局表的消费方失真。
+    /// 用独占的模型名,避免与并行测试读写同一张 `zhuye_llm` 进程级表互扰。
+    #[test]
+    fn context_window_overrides_rekey_to_final_model() {
+        let cfg = zhuye_config::load_from_str(
+            "[[model_group]]\nid = \"zy-cw\"\nendpoint = \"openai\"\nmodel = \"free\"\n\n\
+             [active]\ngroup = \"zy-cw\"\n\n\
+             [model]\ncontext_window = 4096\n",
+        )
+        .unwrap();
+
+        // 动态模型解析出真实 id "zy-cw/zy-free-8b" 后重灌:
+        // `[model].context_window` 键到归一化后的最终模型("zy-free-8b")。
+        sync_context_window_overrides(&cfg, "zy-cw/zy-free-8b");
+        assert_eq!(
+            zhuye_llm::context_window_override_for("zy-cw/zy-free-8b"),
+            Some(4096),
+            "最终模型必须命中 [model].context_window"
+        );
+        // 归一化(去 provider 前缀 / ollama tag / 大小写)后同样命中。
+        assert_eq!(
+            zhuye_llm::context_window_override_for("zy-cw/ZY-FREE-8B:latest"),
+            Some(4096)
+        );
+
+        // 对照:只按静态占位 spec 灌表(旧路径)时真实 id 查不到 ——
+        // 这正是本函数存在的理由。
+        zhuye_llm::set_context_window_overrides(
+            &cfg.effective_context_window_overrides("zy-cw/free"),
+        );
+        assert_eq!(
+            zhuye_llm::context_window_override_for("zy-cw/zy-free-8b"),
+            None,
+            "只灌静态 spec 时,真实 id 不得命中(回归锚点)"
+        );
+
+        // 静态模型路径幂等:与动态解析结果一致时重灌无副作用。
+        sync_context_window_overrides(&cfg, "zy-cw/zy-free-8b");
+        assert_eq!(
+            zhuye_llm::context_window_override_for("zy-cw/zy-free-8b"),
+            Some(4096)
+        );
     }
 
     /// 悬空钉住(`[active].credential` 指向不存在的 label)+ 组内凭证条目带

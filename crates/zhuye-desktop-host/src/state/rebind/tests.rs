@@ -382,3 +382,48 @@ async fn recovery_records_are_injected_only_for_new_threads() {
     rebind_session_with_recovery(&agent, sid, vec![], None, vec![uncertain]).unwrap();
     assert!(thread.config().recovered_tool_executions.lock().is_empty());
 }
+
+/// 活跃 Turn 会话切回前台后再次切走（re-demote）仍保持运行态保护，
+/// 超限驱逐优先保留它而取消真正空闲的会话，且驱逐向 `background_tx` 广播终态。
+#[tokio::test]
+async fn redemoted_active_session_is_protected_and_eviction_notifies_background_tx() {
+    let agent = MinimalAgent::new_empty();
+    agent.install_agent_thread().await;
+    let mut bg_rx = agent.subscribe_background();
+
+    let sid_active = ThreadId::new();
+    rebind_session(&agent, sid_active, vec![], None).unwrap();
+    agent.inner.active_turn_sessions.lock().insert(sid_active);
+
+    // 切到空闲会话再切回 A（promote）：background_running 清除但 active_turn_sessions 保留。
+    let sid_idle = ThreadId::new();
+    rebind_session(&agent, sid_idle, vec![], None).unwrap();
+    rebind_session(&agent, sid_active, vec![], None).unwrap();
+    assert!(!agent.inner.background_running.lock().contains(&sid_active));
+
+    // 再切走 A 并填满 MAX_BACKGROUND_THREADS 个空闲会话触发驱逐。
+    rebind_session(&agent, sid_idle, vec![], None).unwrap();
+    assert!(
+        agent.inner.background_running.lock().contains(&sid_active),
+        "re-demote 必须恢复运行态保护标记"
+    );
+    for _ in 0..=crate::state::agent::MAX_BACKGROUND_THREADS {
+        rebind_session(&agent, ThreadId::new(), vec![], None).unwrap();
+    }
+
+    assert!(
+        live_background_session_ids(&agent).contains(&sid_active),
+        "活跃运行中的会话不得被空闲会话挤出"
+    );
+    let mut saw_shutdown = false;
+    while let Ok((sid, ev)) = bg_rx.try_recv() {
+        if sid != sid_active && matches!(ev.msg, zhuye_protocol::EventMsg::ShutdownComplete) {
+            saw_shutdown = true;
+            break;
+        }
+    }
+    assert!(
+        saw_shutdown,
+        "被驱逐后台会话必须广播 ShutdownComplete 通知前端清理徽标"
+    );
+}

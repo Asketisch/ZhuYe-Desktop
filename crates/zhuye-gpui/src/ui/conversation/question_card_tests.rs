@@ -224,7 +224,7 @@ async fn question_card_persists_in_message_list_after_submit_and_supports_tabs(
 
     // 3. 验证状态已定型且能经 rollout 历史重放渲染
     vcx.read(|cx| {
-        let turn = store.read(cx).state.turns.last().unwrap();
+        let turn = store.read(cx).state().turns().last().unwrap();
         assert!(matches!(
             &turn.items[0],
             TurnItem::QuestionCard {

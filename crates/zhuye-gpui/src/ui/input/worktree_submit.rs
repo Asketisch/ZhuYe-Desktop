@@ -1,15 +1,14 @@
 //! 勾选 Worktree 时延迟发起任务的异步创建与会话绑定流。
 
-use gpui_kit::Context;
+use gpui_kit::{Context, Window};
 use zhuye_desktop_host::error::HostError;
 use zhuye_desktop_host::services;
 use zhuye_protocol::{PromptAction, ThreadId, UserInputItem};
 
 use crate::app::HostRuntime;
 use crate::stores::policy::{
-    promote_new_session_prefs, read_permission_preference, read_prompt_selection,
+    read_permission_preference, read_prompt_selection, write_permission_preference,
 };
-use crate::stores::reducer::push_toast;
 use crate::stores::types::{ToastKind, WorktreeIntent};
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::ui::input::composer::ComposerView;
@@ -24,9 +23,12 @@ impl ComposerView {
         trimmed: String,
         items: Vec<UserInputItem>,
         source_cmd: Option<String>,
+        enter_plan_mode: bool,
+        goal_arg: Option<String>,
         worktree_intent: Option<WorktreeIntent>,
         host: HostRuntime,
         store_h: AgentStoreHandle,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.worktree_creating = true;
@@ -49,7 +51,7 @@ impl ComposerView {
         let agent = host.agent.clone();
         let rt = host.tokio.clone();
 
-        cx.spawn(async move |weak, cx| {
+        cx.spawn_in(window, async move |weak, cx| {
             let wt_name_bg = wt_name.clone();
             let res = rt
                 .spawn(async move {
@@ -57,12 +59,17 @@ impl ComposerView {
                         services::git::create_worktree(&wt_name_bg, branch_ref.as_deref(), None)?;
                     services::workspaces::set_workspace(&agent, wt.path.clone(), Some(true))
                         .await?;
+                    let effective_perm_mode = if enter_plan_mode {
+                        Some("plan".to_string())
+                    } else {
+                        pending_perm_mode
+                    };
                     let bound_sid = if agent.model_registry_ready() {
                         let new_sid = services::sessions::create_session();
                         let tid = ThreadId::parse_str(&new_sid)
                             .map_err(|e| HostError { msg: e.to_string() })?;
                         services::sessions::bind_session(&agent, tid).await?;
-                        if let Some(mode) = pending_perm_mode {
+                        if let Some(mode) = effective_perm_mode {
                             let _ = services::agent::set_permission_mode(&agent, &mode).await;
                         }
                         if let Some(sel) = pending_prompt_sel
@@ -84,7 +91,7 @@ impl ComposerView {
                 })
                 .await;
 
-            cx.update(|cx| {
+            let _ = cx.update(|window, cx| {
                 let err_msg = match res {
                     Ok(Ok((wt, bound_sid))) => {
                         let display_name = if wt.branch.is_empty() {
@@ -94,37 +101,25 @@ impl ComposerView {
                         };
                         let toast_msg =
                             tr_vars("composer.worktree.created", &[("name", display_name)], cx);
+                        if enter_plan_mode && let Some(prefs) = cx.try_global::<PreferencesStore>()
+                        {
+                            write_permission_preference(prefs, bound_sid.as_deref(), "plan");
+                        }
                         store_h.0.update(cx, |store, cx| {
-                            store.state.worktree_intent = None;
-                            push_toast(&mut store.state, ToastKind::Info, toast_msg);
-                            if let Some(ref sid) = bound_sid {
-                                store.state.loaded_session_id = Some(sid.clone());
-                                if let Some(prefs) = cx.try_global::<PreferencesStore>() {
-                                    promote_new_session_prefs(prefs, sid);
-                                }
+                            store.apply_worktree_created(bound_sid.clone(), toast_msg, cx);
+                            if enter_plan_mode {
+                                store.set_permission_mode("plan", false, cx);
                             }
-                            if source_cmd
-                                .as_deref()
-                                .is_some_and(|s| s.starts_with("/goal "))
-                            {
-                                store.submit_goal_task(
-                                    trimmed.clone(),
-                                    items,
-                                    Some(wt.path.clone()),
-                                    source_cmd,
-                                    host.agent.clone(),
-                                    cx,
-                                );
-                            } else {
-                                store.submit_user_input(
-                                    trimmed.clone(),
-                                    items,
-                                    Some(wt.path.clone()),
-                                    source_cmd,
-                                    host.agent.clone(),
-                                    cx,
-                                );
-                            }
+                            store.submit_configured(
+                                trimmed.clone(),
+                                items,
+                                Some(wt.path.clone()),
+                                source_cmd,
+                                enter_plan_mode,
+                                goal_arg,
+                                host.agent.clone(),
+                                cx,
+                            );
                         });
                         if let Some(sid) = bound_sid {
                             NavController::open_session(sid, cx);
@@ -133,11 +128,8 @@ impl ComposerView {
                             this.worktree_creating = false;
                             this.attachments.clear();
                             this.edit_rewind_turn = None;
-                            this.history.push(trimmed);
-                            this.pending_clear_after_send = true;
-                            this.persist_draft("", cx);
+                            this.clear_after_send(window, cx);
                             this.pickers.update(cx, |p, cx| p.refresh_all(cx));
-                            cx.notify();
                         });
                         NavController::trigger_session_refresh(cx);
                         return;
@@ -148,8 +140,7 @@ impl ComposerView {
 
                 let toast_msg = tr_vars("composer.worktree.createFailed", &[("msg", err_msg)], cx);
                 store_h.0.update(cx, |store, cx| {
-                    push_toast(&mut store.state, ToastKind::Error, toast_msg);
-                    cx.notify();
+                    store.push_toast(ToastKind::Error, toast_msg, cx);
                 });
                 let _ = weak.update(cx, |this, cx| {
                     this.worktree_creating = false;
@@ -176,7 +167,12 @@ impl ComposerView {
         store_h: AgentStoreHandle,
         cx: &mut Context<Self>,
     ) {
-        let target_sid = store_h.0.read(cx).state.loaded_session_id.clone();
+        let target_sid = store_h
+            .0
+            .read(cx)
+            .state()
+            .loaded_session_id()
+            .map(str::to_owned);
         let agent = host.agent.clone();
         let rt = host.tokio.clone();
         let agent_for_store = host.agent.clone();
@@ -218,16 +214,14 @@ impl ComposerView {
                 Ok(Err(err)) => {
                     tracing::error!(error = %err.msg, "编辑历史消息回退失败");
                     store_h.0.update(cx, |store, cx| {
-                        push_toast(&mut store.state, ToastKind::Error, err.msg);
-                        cx.notify();
+                        store.push_toast(ToastKind::Error, err.msg, cx);
                     });
                 }
                 Err(join_err) => {
                     let msg = format!("编辑回退任务异常终止: {join_err}");
                     tracing::error!(error = %msg);
                     store_h.0.update(cx, |store, cx| {
-                        push_toast(&mut store.state, ToastKind::Error, msg);
-                        cx.notify();
+                        store.push_toast(ToastKind::Error, msg, cx);
                     });
                 }
             }

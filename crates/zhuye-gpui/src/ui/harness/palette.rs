@@ -11,9 +11,10 @@ use gpui_kit::{
 use crate::i18n::{I18nState, Locale, t as t_static};
 use crate::stores::ShellUiHandle;
 use crate::theme::tokens::{RADIUS_LG, RADIUS_SM};
+use crate::ui::fuzzy::{best_fuzzy_score, fuzzy_rank};
 use crate::ui::harness::palette_catalog::{PaletteItem, execute_palette_action, palette_catalog};
 use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{badge_pill, fuzzy_score, key_hint, theme, tr};
+use crate::ui::primitives::{badge_pill, key_hint, theme, tr};
 
 // 保持 `harness::palette::InboxOverlay` 对外部调用方的重导出兼容。
 pub use crate::ui::harness::inbox_overlay::InboxOverlay;
@@ -54,30 +55,19 @@ impl CommandPaletteView {
 
     fn filtered(&self, cx: &App) -> Vec<(PaletteItem, String)> {
         let query = self.input.read(cx).value().to_string();
-        let mut hits: Vec<(i32, PaletteItem, String)> = palette_catalog()
-            .into_iter()
-            .filter_map(|item| {
-                let label = tr(item.label_key, cx);
-                let en_label = t_static(item.label_key, Locale::En);
-                let mut best = fuzzy_score(&query, &label);
-                if let Some(s) = fuzzy_score(&query, &en_label) {
-                    best = Some(best.map_or(s, |b| b.max(s)));
-                }
-                for kw in item.keywords {
-                    if let Some(s) = fuzzy_score(&query, kw) {
-                        best = Some(best.map_or(s, |b| b.max(s)));
-                    }
-                }
-                best.map(|score| (score, item, label))
-            })
-            .collect();
-        if !query.trim().is_empty() {
-            hits.sort_by_key(|a| std::cmp::Reverse(a.0));
-        }
-        hits.truncate(24);
-        hits.into_iter()
-            .map(|(_, item, label)| (item, label))
-            .collect()
+        let items = palette_catalog().into_iter().map(|item| {
+            let label = tr(item.label_key, cx);
+            (item, label)
+        });
+        fuzzy_rank(&query, items, 24, |q, (item, label)| {
+            let en_label = t_static(item.label_key, Locale::En);
+            best_fuzzy_score(
+                q,
+                [label.as_str(), en_label.as_str()]
+                    .into_iter()
+                    .chain(item.keywords.iter().copied()),
+            )
+        })
     }
 }
 

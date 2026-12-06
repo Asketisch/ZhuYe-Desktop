@@ -75,7 +75,7 @@ impl InspectorView {
             .try_global::<AgentStoreHandle>()
             .map(|h| h.0.clone())
             .and_then(|store| {
-                let state = &store.read(cx).state;
+                let state = store.read(cx).state();
                 let resolved_win = crate::stores::policy::resolve_app_context_window(state, "", cx);
                 build_context_window_data(state, resolved_win, "")
             });
@@ -139,30 +139,30 @@ impl InspectorView {
             pending_approvals,
             pending_questions,
             pending_ask_user,
-            pending_elicitations,
+            pending_total,
             mcp_servers,
             lsp_servers,
             todo_widget,
             todo_title_key,
             last_error,
         ) = if let Some(store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
-            let state = &store.read(cx).state;
-            let title_key = if !state.todos.is_empty() {
+            let state = store.read(cx).state();
+            let title_key = if !state.todos().is_empty() {
                 "inspector.todoList"
             } else {
                 "inspector.steps"
             };
             (
-                state.compactions.clone(),
-                state.pending_approvals.len(),
-                state.pending_questions.len(),
-                state.pending_ask_user.len(),
-                state.pending_elicitations.len(),
-                state.mcp_servers.clone(),
-                state.lsp_servers.clone(),
+                state.compactions().clone(),
+                state.pending_approvals().len(),
+                state.pending_questions().len(),
+                state.pending_ask_user().len(),
+                state.blocking_takeover_count(),
+                state.mcp_servers().to_vec(),
+                state.lsp_servers().to_vec(),
                 render_todo_items_list(state, t),
                 title_key,
-                state.last_error.clone(),
+                state.last_error().map(str::to_owned),
             )
         } else {
             (
@@ -184,8 +184,6 @@ impl InspectorView {
             .map(|h| h.0.read(cx).dock_width)
             .unwrap_or(440);
         let pal = t.ctx_palette();
-        let pending_total =
-            pending_approvals + pending_questions + pending_ask_user + pending_elicitations;
         let ui_snapshot = self.ctx_ui.clone();
         let die_view = self.die_view.clone();
         let show_compaction_detail = self.show_compaction_detail;
@@ -285,10 +283,7 @@ impl InspectorView {
                             pill_btn("inspector-clear-err", tr("common.clear", cx), false, t)
                                 .on_click(|_, _, cx| {
                                     if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                                        h.0.update(cx, |s, cx| {
-                                            s.state.last_error = None;
-                                            cx.notify();
-                                        });
+                                        h.0.update(cx, |s, cx| s.clear_last_error(cx));
                                     }
                                 }),
                         ),

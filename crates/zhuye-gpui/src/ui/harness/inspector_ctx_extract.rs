@@ -18,20 +18,19 @@ pub fn build_context_window_data(
     session_title: &str,
 ) -> Option<CtxWindowData> {
     let win_u64 = u64::from(window_tokens.unwrap_or(0));
-    let tk = state.tokens.as_ref();
+    let tk = state.tokens();
     let counted_input = tk.map_or(0, TokenState::current_context_input);
     let is_live = state
-        .turns
+        .turns()
         .iter()
         .any(|t| t.status == TurnRunStatus::Streaming);
     let comp_cats = state
-        .context_composition
-        .as_ref()
+        .context_composition()
         .map(|c| c.categories.as_slice())
         .unwrap_or(&[]);
     let comp_sum: u64 = comp_cats.iter().map(|c| u64::from(c.tokens)).sum();
 
-    if win_u64 == 0 && counted_input == 0 && comp_sum == 0 && state.turns.is_empty() {
+    if win_u64 == 0 && counted_input == 0 && comp_sum == 0 && state.turns().is_empty() {
         return None;
     }
 
@@ -182,15 +181,14 @@ pub fn build_context_window_data(
 
     let model = tk
         .and_then(|t| t.last_model.clone())
-        .or_else(|| state.session.as_ref().map(|s| s.model.clone()))
+        .or_else(|| state.session().map(|s| s.model.clone()))
         .unwrap_or_default();
     let provider = tk
         .and_then(|t| t.last_provider.clone())
-        .or_else(|| state.session.as_ref().map(|s| s.provider.clone()))
+        .or_else(|| state.session().map(|s| s.provider.clone()))
         .unwrap_or_default();
     let sid = state
-        .loaded_session_id
-        .as_deref()
+        .loaded_session_id()
         .map(|s| s.chars().take(12).collect::<String>())
         .unwrap_or_default();
     let mut crumbs = vec!["ZhuYe".to_string()];
@@ -207,12 +205,12 @@ pub fn build_context_window_data(
         count_state,
         used_tokens,
         window_tokens: win_u64,
-        turns_count: state.turns.len(),
+        turns_count: state.turns().len(),
         cache_read,
         cache_total,
         has_cache_data,
         headroom_requests: headroom,
-        compacted_note: state.compactions.count > 0,
+        compacted_note: state.compactions().count > 0,
         parts,
         series,
     })
@@ -238,13 +236,17 @@ fn build_tool_items(
 ) -> Vec<CtxItem> {
     let mut items = Vec::new();
     if mcp_tok > 0 {
-        if state.mcp_servers.is_empty() {
+        if state.mcp_servers().is_empty() {
             items.push(CtxItem::single("mcp", "mcp", mcp_tok));
         } else {
-            let total_mcp: usize = state.mcp_servers.iter().map(|s| s.tool_count.max(1)).sum();
+            let total_mcp: usize = state
+                .mcp_servers()
+                .iter()
+                .map(|s| s.tool_count.max(1))
+                .sum();
             let mut left = mcp_tok;
-            for (i, srv) in state.mcp_servers.iter().enumerate() {
-                let share = if i + 1 == state.mcp_servers.len() {
+            for (i, srv) in state.mcp_servers().iter().enumerate() {
+                let share = if i + 1 == state.mcp_servers().len() {
                     left
                 } else {
                     let w = (f64::from(mcp_tok) * (srv.tool_count.max(1) as f64)

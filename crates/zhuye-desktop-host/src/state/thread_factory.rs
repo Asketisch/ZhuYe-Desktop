@@ -12,6 +12,10 @@
 //! 一致(都是 `zhuye_rollout::path::default_base()`),保证 record 与
 //! replay 同源 —— 这是为什么我们替换了原 `dirs::home_dir().join(...)` 的
 //! 直接拼装。
+//!
+//! 会话级依赖(telemetry sink / `M4Deps` / coordinator)的装配住在
+//! [`super::session_deps`];`ZhuyeConfig → AgentConfig` 的治理映射与上游
+//! `zhuye_session::apply_zhuye_config` 逐项同源。
 
 use std::sync::Arc;
 
@@ -19,64 +23,12 @@ use tracing::warn;
 use zhuye_core::{AgentConfig, AgentThread};
 use zhuye_llm::{ChatMessage, ModelRegistry, SharedModelRegistry};
 use zhuye_protocol::{PermissionMode, ThreadId};
-use zhuye_tools::Sanitizer;
 
 use super::MinimalAgent;
 use super::sandbox_writable::merged_sandbox_writable;
-
-/// 按配置构造当前会话的本地 telemetry sink。
-///
-/// 与上游 `ZhuyeBuilder` 的默认语义一致：未配置时默认开启；显式
-/// `enabled = false` 才关闭。model-io 文件名绑定会话 ID，便于 Traces 视图
-/// 与会话列表关联。
-fn build_telemetry_sink(
-    cfg: &zhuye_config::ZhuyeConfig,
-    sid: Option<ThreadId>,
-) -> Option<Arc<zhuye_telemetry::TelemetrySink>> {
-    let default_section = zhuye_config::TelemetrySection::default();
-    let section = cfg.telemetry.as_ref().unwrap_or(&default_section);
-    if !section.is_enabled() {
-        return None;
-    }
-    let base_dir = section
-        .dir
-        .clone()
-        .unwrap_or_else(|| zhuye_telemetry::resolve_traces_dir(None));
-    let session_id = sid.unwrap_or_default().to_string();
-    let write_cfg = zhuye_telemetry::TelemetryWriteConfig {
-        redact: section.should_redact(),
-        max_bytes: section
-            .max_bytes
-            .map_or(zhuye_telemetry::model::MAX_FIELD_CHARS, |n| n as usize),
-    };
-    let sink = zhuye_telemetry::TelemetrySink::new_with_config(
-        base_dir,
-        session_id,
-        write_cfg,
-        section.should_record_tool_schemas(),
-    );
-    if let Some(langfuse) = cfg.hooks.langfuse_tracker.as_ref()
-        && langfuse.enabled.unwrap_or(false)
-        && let (Some(endpoint), Some(public_key), Some(secret_key)) = (
-            langfuse.endpoint.as_ref(),
-            langfuse.public_key.as_ref(),
-            langfuse.secret_key.as_ref(),
-        )
-        && !endpoint.is_empty()
-        && !public_key.is_empty()
-        && !secret_key.is_empty()
-    {
-        let exporter =
-            zhuye_telemetry::LangfuseExporter::start(Some(zhuye_telemetry::LangfuseConfig {
-                endpoint: endpoint.clone(),
-                public_key: public_key.clone(),
-                secret_key: secret_key.clone(),
-                batch_size: 64,
-            }));
-        sink.set_langfuse(exporter);
-    }
-    Some(sink)
-}
+use super::session_deps::{
+    apply_coordinator_mode, bootstrap_session_m4, bootstrap_side_channel_m4, build_telemetry_sink,
+};
 
 /// 构造共享 `ModelRegistry`。逻辑原 `install.rs:47-70` 整体搬过来:
 /// 模型组配置齐 → `cfg.to_registry()`;否则降级到空 registry,
@@ -134,7 +86,11 @@ pub fn construct_thread(
         .clone()
         .expect("model_registry 必须在 install 阶段已建");
 
-    let sanitizer = Arc::new(Sanitizer::with_defaults());
+    // 输出脱敏读 `[sanitize]` 段(上游 `build_sanitizer` 单源):未配置即默认
+    // 规则,`enabled = false` 关闭,`extra_patterns` / `disable_default_patterns`
+    // / `marker` / `pii` 随配置生效;正则解析失败 warn 并回退默认规则。
+    // 此前恒用 `with_defaults()`,设置页「输出敏感信息脱敏」开关是死的。
+    let sanitizer = zhuye_session::build_sanitizer(cfg_snapshot.sanitize.as_ref());
     let (prompt_guard, guard_stats) = super::prompt_guard::sync(agent, &cfg_snapshot);
     let policy = Arc::new(cfg_snapshot.routing_policy_with(&model_spec));
     let effort_model_routes = cfg_snapshot.effort_model_routes();
@@ -289,7 +245,10 @@ pub fn construct_thread(
     // 权限层:与 CLI 同构的三层 store(config > project > user)+ YOLO 分类器。
     // 此前桌面端未挂解析器 —— CLI 里生效的 deny 规则在桌面端被静默忽略。
     cfg = super::permissions::apply_permission_layers(cfg, &cfg_snapshot, &agent.workspace());
-    cfg = cfg.with_telemetry(build_telemetry_sink(&cfg_snapshot, sid));
+    // 会话 telemetry sink:线程、压缩摘要器与子代理工厂共用同一份,子代理的
+    // 模型调用进同一会话的 model-io 落库(与 headless 一致)。
+    let telemetry_sink = build_telemetry_sink(&cfg_snapshot, sid);
+    cfg = cfg.with_telemetry(telemetry_sink.clone());
     cfg.prompt_guard = prompt_guard.clone();
     cfg.guard_stats = guard_stats.clone();
     // MCP elicitation:线程审批上下文指向 agent 生命周期唯一的等待表,
@@ -306,16 +265,23 @@ pub fn construct_thread(
         // 决定加载哪条 agent 定义,以及记忆目录(`.zhuye/agent-memory/<agent>/`)，
         // 与 GUI 的 Agents 视图 / Memory 视图同源。
         let active_agent = crate::agent_state::AgentState::active_agent();
-        // 上游 v1.x 起 `build_default_m4` 不可失败(提示词扫描等失败在
-        // 上游内部降级为日志),直接接 recorder —— 持久化是承诺而非
-        // nice-to-have,GuardedRecorder 的接线不再依赖可失败的组装步骤。
-        let mut m4 = zhuye::m4_bootstrap::build_default_m4(
+        // `bootstrap_m4` 不可失败(提示词扫描等失败在上游内部降级为日志),
+        // 直接接 recorder —— 持久化是承诺而非 nice-to-have,GuardedRecorder
+        // 的接线不依赖可失败的组装步骤。compact 主前缀槽同时交给线程:
+        // model_call 节点往槽里写主请求前缀,摘要器读它复用 prompt cache。
+        let (m4_out, compact_prefix_slot) = bootstrap_session_m4(
             &agent.workspace(),
             &active_agent,
             &cfg.current_model(),
             &registry,
             sid,
+            &cfg_snapshot,
+            telemetry_sink.clone(),
         );
+        // exec 专属的记忆 / 偏好工具随会话装配注册(headless 同款接线):
+        // 模型经 `memory` 固化发现、经 `preference` 观察用户偏好。
+        super::exec_tools::register_memory_tools(&agent.inner.tools, &m4_out, &active_agent, sid);
+        let zhuye_session::M4BootstrapOutput { deps: mut m4, .. } = m4_out;
         // Skill 目录与按需加载工具必须来自同一份 catalog。CLI bootstrap
         // 已注册这两项；桌面此前只展示目录，模型却拿不到 load_skill。
         agent
@@ -332,7 +298,10 @@ pub fn construct_thread(
             super::recorder_guard::gate_for(agent, sid),
         )));
         super::subagents::expose_task_tools(&m4, agent.task_manager());
-        cfg = cfg.with_m4(m4.clone()).with_session_id(sid);
+        cfg = cfg
+            .with_m4(m4.clone())
+            .with_session_id(sid)
+            .with_compact_main_prefix_slot(compact_prefix_slot);
         // 会话笔记工具 + 子代理 `call_<role>` 工具 —— 此前桌面端**都没注册**:
         // agent 既写不了会话笔记(GUI 的笔记面板因此永远是空的),也委派不了
         // 子任务(Inspector 的子代理区块因此永远是空的)。口径与 CLI 的
@@ -348,9 +317,19 @@ pub fn construct_thread(
             &agent.inner.tools,
             &cfg_snapshot,
         );
+        // 子代理的模型调用经会话 sink 落 model-io(headless 同款接线;不设则
+        // 子代理调用不落库,Traces 视图缺子会话)。
+        subagent_factory.set_telemetry(telemetry_sink.clone());
         let subagent_runtime = Arc::new(zhuye_core::SubagentRuntimeRegistry::new());
         subagent_factory.set_runtime_registry(subagent_runtime.clone());
         cfg = cfg.with_subagent_runtime(subagent_runtime);
+        apply_coordinator_mode(
+            agent,
+            &agent.workspace(),
+            &subagent_factory,
+            &m4,
+            &cfg_snapshot,
+        );
         mounted_subagents = Some(subagent_factory);
         mounted_m4 = Some((sid, m4));
     }
@@ -385,6 +364,8 @@ pub fn construct_thread(
             crate::workspace_state::WorkspaceState::additional_dirs(),
         );
         let sandbox_network_for_side = cfg_snapshot.sandbox.allow_network;
+        // 侧通道 M4 与主线程读同一份配置快照(rebind 时随工厂一起重建)。
+        let cfg_for_side = cfg_snapshot.clone();
         // v1.x 修复:主会话的模式句柄 —— 侧通道线程此前以默认 Auto + 零
         // hook 运行,主会话处于 Plan 模式时侧通道可写全量工具(边界穿透)。
         // 与 CLI 侧通道工厂(builder.rs build_side_channel_factory)对齐:
@@ -400,15 +381,14 @@ pub fn construct_thread(
                 let workspace = crate::workspace_state::WorkspaceState::get()
                     .unwrap_or_else(|| inner_for_side.workspace.clone());
                 let model = inner_for_side.model_spec.read().clone();
-                let mut m4 = zhuye::m4_bootstrap::build_default_m4(
+                // 不写主历史:侧通道 M4 不挂 rollout writer。
+                let m4 = bootstrap_side_channel_m4(
                     &workspace,
                     agent_name,
                     &model,
                     &registry_for_side,
-                    ThreadId::new(),
+                    &cfg_for_side,
                 );
-                // 不写主历史:摘掉 recorder。
-                m4.recorder = None;
                 let mut side_cfg = AgentConfig::new(model, workspace)
                     .with_m4(m4)
                     .with_cancel(cancel)
@@ -455,6 +435,10 @@ pub fn construct_thread(
         Some(sanitizer),
         Some(hook_engine),
     ));
+    // goal-queue 插件启用时给模型补 `queue` / `goal` 工具入口(headless 同款)。
+    if let Some(sid) = sid {
+        super::exec_tools::wire_goal_queue(agent, &thread, sid, &cfg_snapshot);
+    }
 
     let plugin_mount = mounted_m4
         .zip(plugin_bridge)

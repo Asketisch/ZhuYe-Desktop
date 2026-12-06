@@ -46,15 +46,14 @@ pub(crate) fn apply_permission_selection(
 ) {
     let sid = cx
         .try_global::<AgentStoreHandle>()
-        .and_then(|h| h.0.read(cx).state.loaded_session_id.clone());
+        .and_then(|h| h.0.read(cx).state().loaded_session_id().map(str::to_owned));
     if let Some(prefs) = cx.try_global::<PreferencesStore>() {
         write_approval_policy(prefs, sid.as_deref(), policy);
         write_permission_preference(prefs, sid.as_deref(), mode.as_str());
     }
     if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
         h.0.update(cx, |s, cx| {
-            s.state.permission_mode = mode.as_str().to_string();
-            cx.notify();
+            s.set_permission_mode(mode.as_str(), false, cx);
         });
     }
     if let Some(host) = cx.try_global::<HostRuntime>().cloned() {

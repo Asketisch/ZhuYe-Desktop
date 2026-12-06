@@ -237,7 +237,7 @@ fn rebind_session_with(
 }
 
 /// 从后台表取出指定会话的线程(promote)。同时清掉 running 标记 ——
-/// 之后它要么回到前台(前端接手展示),要么已被驱逐。
+/// 之后它要么回到前台(前端接手展示),要么已被驱逐；`active_turn_sessions` 保留以便 re-demote 恢复。
 fn take_background(agent: &MinimalAgent, sid: ThreadId) -> Option<Arc<zhuye_core::AgentThread>> {
     let mut bg = agent.inner.background.lock();
     let at = bg.iter().position(|(s, _)| *s == sid)?;
@@ -246,6 +246,7 @@ fn take_background(agent: &MinimalAgent, sid: ThreadId) -> Option<Arc<zhuye_core
     agent.inner.background_running.lock().remove(&sid);
     if thread.cancel_token().is_cancelled() || thread.submission_sender().is_closed() {
         // 后台期间线程死掉(如 app 退出竞态):返回 None 走重建。
+        agent.inner.active_turn_sessions.lock().remove(&sid);
         debug!("rebind_session: {sid} 后台线程已不可用,走重建");
         return None;
     }
@@ -255,6 +256,11 @@ fn take_background(agent: &MinimalAgent, sid: ThreadId) -> Option<Arc<zhuye_core
 /// 旧线程降级入后台表;超限按「空闲优先、最旧兜底」驱逐(驱逐 = cancel,
 /// 与旧换绑行为一致)。调用方保证 `sid` 非占位且不等于目标会话。
 fn demote_background(agent: &MinimalAgent, sid: ThreadId, thread: Arc<zhuye_core::AgentThread>) {
+    // 若该会话在回前台期间仍持有未结束 Turn，re-demote 时恢复其 `background_running` 标记，
+    // 防止驱逐策略误将其当作空闲线程优先取消。
+    if agent.inner.active_turn_sessions.lock().contains(&sid) {
+        agent.inner.background_running.lock().insert(sid);
+    }
     let mut evicted: Vec<(ThreadId, Arc<zhuye_core::AgentThread>)> = Vec::new();
     {
         let mut bg = agent.inner.background.lock();
@@ -284,7 +290,12 @@ fn demote_background(agent: &MinimalAgent, sid: ThreadId, thread: Arc<zhuye_core
     for (evicted_sid, evicted_thread) in evicted {
         tracing::info!("rebind_session: 后台表超限,驱逐会话 {evicted_sid}");
         agent.inner.background_running.lock().remove(&evicted_sid);
+        agent.inner.active_turn_sessions.lock().remove(&evicted_sid);
         evicted_thread.cancel_token().cancel();
+        let _ = agent.inner.background_tx.send((
+            evicted_sid,
+            zhuye_protocol::Event::new("", zhuye_protocol::EventMsg::ShutdownComplete),
+        ));
     }
 }
 
@@ -294,9 +305,47 @@ fn clear_background(agent: &MinimalAgent) {
     let drained: Vec<(ThreadId, Arc<zhuye_core::AgentThread>)> =
         std::mem::take(&mut *agent.inner.background.lock());
     agent.inner.background_running.lock().clear();
+    let mut active = agent.inner.active_turn_sessions.lock();
+    for (sid, _) in &drained {
+        active.remove(sid);
+    }
+    drop(active);
     for (sid, thread) in drained {
         tracing::info!("rebind_session: 热重载清场,取消后台会话 {sid}");
         thread.cancel_token().cancel();
+        let _ = agent.inner.background_tx.send((
+            sid,
+            zhuye_protocol::Event::new("", zhuye_protocol::EventMsg::ShutdownComplete),
+        ));
+    }
+}
+
+/// 返回宿主机后台表中当前仍在运行（活跃 Turn 或活跃后台进程）的会话 ID 集合，供前端校准漂移。
+pub fn live_background_session_ids(agent: &MinimalAgent) -> std::collections::HashSet<ThreadId> {
+    let bg = agent.inner.background.lock();
+    let active = agent.inner.active_turn_sessions.lock();
+    let running = agent.inner.background_running.lock();
+    bg.iter()
+        .filter(|(sid, thread)| {
+            !thread.cancel_token().is_cancelled()
+                && (running.contains(sid)
+                    || active.contains(sid)
+                    || thread.background_tasks().snapshot().iter().any(|task| {
+                        matches!(
+                            task.status,
+                            zhuye_core::BackgroundTaskStatus::Pending
+                                | zhuye_core::BackgroundTaskStatus::Running
+                        )
+                    }))
+        })
+        .map(|(sid, _)| *sid)
+        .collect()
+}
+
+impl MinimalAgent {
+    /// 返回宿主机后台表中当前仍在运行的会话 ID 集合（供前端校准后台运行态徽标）。
+    pub fn live_background_session_ids(&self) -> std::collections::HashSet<ThreadId> {
+        live_background_session_ids(self)
     }
 }
 

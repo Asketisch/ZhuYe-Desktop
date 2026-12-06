@@ -36,13 +36,13 @@ impl Render for StatusBarView {
         let (mcp_servers, lsp_servers, last_error, tokens, turn_count) = cx
             .try_global::<AgentStoreHandle>()
             .map(|h| {
-                let st = &h.0.read(cx).state;
+                let st = h.0.read(cx).state();
                 (
-                    st.mcp_servers.clone(),
-                    st.lsp_servers.clone(),
-                    st.last_error.clone(),
-                    st.tokens.clone(),
-                    st.turns.len(),
+                    st.mcp_servers().to_vec(),
+                    st.lsp_servers().to_vec(),
+                    st.last_error().map(str::to_owned),
+                    st.tokens().cloned(),
+                    st.turns().len(),
                 )
             })
             .unwrap_or((vec![], vec![], None, None, 0));
@@ -105,8 +105,7 @@ impl Render for StatusBarView {
                                 .on_click(|_, _, cx| {
                                     if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                                         h.0.update(cx, |store, cx| {
-                                            store.state.last_error = None;
-                                            cx.notify();
+                                            store.clear_last_error(cx);
                                         });
                                     }
                                 })

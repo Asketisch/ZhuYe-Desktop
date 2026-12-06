@@ -55,7 +55,7 @@ impl AgentStore {
         if effects.clear_stale_prompt_selection
             && let Some(prefs) = cx.try_global::<PreferencesStore>()
         {
-            clear_stale_prompt_selection(prefs, self.state.loaded_session_id.as_deref());
+            clear_stale_prompt_selection(prefs, self.state.current.loaded_session_id.as_deref());
             let a = agent.clone();
             agent.spawn_task(async move {
                 let _ = services::prompts::prompt_command(
@@ -180,6 +180,7 @@ impl AgentStore {
         }
         let body = self
             .state
+            .current
             .turns
             .last()
             .and_then(|turn| {
@@ -234,7 +235,8 @@ impl AgentStore {
         cx.spawn(async move |_, cx| {
             if let Ok(records) = rx.await {
                 entity.update(cx, |store, cx| {
-                    if store.state.loaded_session_id.as_deref() == Some(session_id.as_str()) {
+                    if store.state.current.loaded_session_id.as_deref() == Some(session_id.as_str())
+                    {
                         store.hydrate_session_typed(session_id, &records, &agent, cx);
                     }
                 });

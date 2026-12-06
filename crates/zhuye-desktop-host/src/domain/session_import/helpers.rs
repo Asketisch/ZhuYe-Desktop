@@ -184,16 +184,13 @@ pub fn decode_image_data_url(raw: &str) -> Option<UserBlock> {
 
 /// 从已解析的 IR 提取首句人类可读标题摘要（优先用户首条文本，无用户文本时回退助手文本、思考或压缩摘要）。
 pub fn derive_preview_from_entries(entries: &[Entry], max_chars: usize) -> String {
-    fn normalize_preview(raw: &str, max_chars: usize) -> Option<String> {
-        let single = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-        (!single.is_empty()).then(|| truncate_chars(&single, max_chars))
-    }
+    use crate::domain::session_title::collapse_and_truncate;
 
     for entry in entries {
         if let Entry::Turn(turn) = entry {
             for block in &turn.user {
                 if let UserBlock::Text { text } = block
-                    && let Some(preview) = normalize_preview(text, max_chars)
+                    && let Some(preview) = collapse_and_truncate(text, max_chars)
                 {
                     return preview;
                 }
@@ -204,7 +201,7 @@ pub fn derive_preview_from_entries(entries: &[Entry], max_chars: usize) -> Strin
         if let Entry::Turn(turn) = entry {
             for block in &turn.assistant {
                 if let IrBlock::Text { text } = block
-                    && let Some(preview) = normalize_preview(text, max_chars)
+                    && let Some(preview) = collapse_and_truncate(text, max_chars)
                 {
                     return preview;
                 }
@@ -216,14 +213,14 @@ pub fn derive_preview_from_entries(entries: &[Entry], max_chars: usize) -> Strin
             Entry::Turn(turn) => {
                 for block in &turn.assistant {
                     if let IrBlock::Thinking { text } = block
-                        && let Some(preview) = normalize_preview(text, max_chars)
+                        && let Some(preview) = collapse_and_truncate(text, max_chars)
                     {
                         return preview;
                     }
                 }
             }
             Entry::Compaction { summary, .. } => {
-                if let Some(preview) = normalize_preview(summary, max_chars) {
+                if let Some(preview) = collapse_and_truncate(summary, max_chars) {
                     return preview;
                 }
             }

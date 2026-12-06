@@ -21,7 +21,7 @@ pub(super) fn extract_turn_parts(state: &AgentState) -> ExtractedTurns {
     let mut used_tools: Vec<String> = Vec::new();
     let mut call_meta: BTreeMap<String, (String, String)> = BTreeMap::new();
 
-    for (turn_idx, turn) in state.turns.iter().enumerate() {
+    for (turn_idx, turn) in state.turns().iter().enumerate() {
         let mut turn_chat_toks = 0u32;
         for item in &turn.items {
             match item {

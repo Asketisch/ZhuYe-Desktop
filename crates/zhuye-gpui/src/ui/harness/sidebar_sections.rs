@@ -11,7 +11,6 @@ use gpui_kit::{
 use zhuye_protocol::SessionInfo;
 
 use crate::app::HostRuntime;
-use crate::stores::types::TurnRunStatus;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::harness::sidebar::SidebarView;
@@ -47,28 +46,24 @@ impl SidebarView {
             for rid in store.background.running_ids() {
                 running_ids.insert(rid);
             }
-            if let Some(fg_id) = &store.state.loaded_session_id {
-                if store
-                    .state
-                    .turns
-                    .iter()
-                    .any(|tn| tn.status == TurnRunStatus::Streaming)
-                    || store
-                        .state
-                        .background_tasks
-                        .iter()
-                        .any(|bg| crate::stores::aux_types::is_background_task_active(bg.status))
-                {
-                    running_ids.insert(fg_id.clone());
+            for (pid, is_plan) in store.background.pending_sessions() {
+                pending_flags.insert(
+                    pid,
+                    if is_plan {
+                        PendingFlag::Plan
+                    } else {
+                        PendingFlag::Ask
+                    },
+                );
+            }
+            if let Some(fg_id) = store.state().loaded_session_id() {
+                if store.state().is_session_active() {
+                    running_ids.insert(fg_id.to_owned());
                 }
-                if store.state.pending_plan.is_some() {
-                    pending_flags.insert(fg_id.clone(), PendingFlag::Plan);
-                } else if !store.state.pending_approvals.is_empty()
-                    || !store.state.pending_questions.is_empty()
-                    || !store.state.pending_ask_user.is_empty()
-                    || !store.state.pending_elicitations.is_empty()
-                {
-                    pending_flags.insert(fg_id.clone(), PendingFlag::Ask);
+                if store.state().pending_plan().is_some() {
+                    pending_flags.insert(fg_id.to_owned(), PendingFlag::Plan);
+                } else if store.state().has_blocking_takeover() {
+                    pending_flags.insert(fg_id.to_owned(), PendingFlag::Ask);
                 }
             }
         }

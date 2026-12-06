@@ -12,7 +12,8 @@
 |---|---|---|
 | `config_health.rs` | 配置健康问题代码与级别（模型组口径：没有活跃组 / 活跃组无凭据 → `no-provider`） | 供 `services::runtime_status` 返回 |
 | `codec.rs` | Base64 纯 Rust 编解码原语 | 供 `session_import`、`services::agent` 复用 |
-| `session_import/` | 外部 Agent 会话（`claude_code` / `"codex"` / 原生 JSONL）发现、解析（无用户文本时回退助手正文/思考/压缩摘要生成预览与标题）、IR 转换与脱敏原子落盘（`model` / `helpers` / `claude_code` / `codex` / `convert` / `writer` / `mod`） | 由 `services::sessions::import` 暴露；桌面原生重建（上游已下线） |
+| `session_import/` | 外部 Agent 会话（`claude_code` / `"codex"` / 原生 JSONL）发现、解析（复用 `session_title::TitleScanState` 与 `collapse_and_truncate`，无用户文本时回退助手正文/思考/压缩摘要生成预览与标题）、IR 转换与脱敏原子落盘（`model` / `helpers` / `claude_code` / `codex` / `convert` / `writer` / `mod`） | 由 `services::sessions::import` 暴露；桌面原生重建（上游已下线） |
+| `session_title.rs`（+ `session_title_tests.rs`） | `RolloutRecord` 流式标题状态机 `TitleScanState`（支持首条有效 user 消息即提前终止扫描与唯一 turn 计数）、`<thinking>`/`<system-reminder>` 标签剥离与 `collapse_and_truncate` 文本折叠截断 | 统一 `services::sessions::titles` 与 `session_import::convert` 标题派生语义 |
 | `media.rs`（+ `media_tests.rs`） | Media Studio / Computer Use 的 trait + enum 抽象层 | 真实实现落 `crate::media_backend` |
 | `pipeline.rs` | DAG 流水线（GUI 对应 CLI `zhuye pipeline`） | |
 | `traces.rs`（+ `traces_tests.rs`） | LLM 调用记录只读查询（数据源 telemetry model-io JSONL） | |
@@ -24,12 +25,12 @@
 | `recall_hook.rs` | `CrossSessionRecallHook`：每轮 `UserPromptSubmit` 按 BM25 召回其他会话笔记（sqlite 后端按工作区过滤） | 与 `zhuye-exec::builtin_hooks` 同源但剥离 CLI 依赖 |
 | `worktree.rs` | git worktree 域服务：`worktree_list/add/remove/prune` + `WorktreeInfo`，判脏复用 `zhuye_tools::worktree_dirty` | 由 `services::git` 调用 |
 | `git_branch.rs` | git 本地分支域服务：`branch_list` + `branch_checkout` + `BranchInfo` | 由 `services::git` 调用 |
-| `leaderboards.rs`（+ `leaderboards_tests.rs`） | LLM 模型榜单纯领域计算：Top 50 截断、加权成本、`log(1+cost)` 坐标边界与 Pareto 最优前沿 | 由 `services::leaderboards` 暴露；对齐 `ZhuYe-Pages` / `LLMLeaderboards` |
+| `leaderboards.rs`（+ `leaderboards_tests.rs`） | LLM 模型榜单纯领域计算：Top 50 截断、加权成本、`log(1+cost)` 坐标边界、Pareto 最优前沿、`unified_models`/`manifest` 字节解析校验与快照组装 `build_snapshot` | 由 `services::leaderboards` 暴露；对齐 `ZhuYe-Pages` / `LLMLeaderboards` |
 | `activity.rs` | activity 审计：实现已收编上游 `zhuye_telemetry`，本地仅留共享句柄与再导出 | |
 
 ## 层通用规则
 
-1. **重叠收敛判定（本篇独有）**：动笔前先查上游是否已有同类能力——已收敛对应关系：`actor` / `squad` → `zhuye-task`、`autopilot` → `zhuye-stream`、`kms` → `zhuye-kms`、`pricing` → `zhuye-llm`、`activity` 实体 → `zhuye-telemetry`、`side-channel` → `zhuye-core`、`paths` → `zhuye-config::paths`、`sandbox` 解析 → `zhuye-sandbox`。上游已有的，本目录只保留桌面装配胶水，不复制实现。
+1. **重叠收敛判定（本篇独有）**：动笔前先查上游是否已有同类能力——已收敛对应关系：`actor` / `squad` → `zhuye-task`、`autopilot` → `zhuye-stream`、`kms` → `zhuye-kms`、`pricing` → `zhuye-llm`、`activity` 实体 → `zhuye-telemetry`、`side-channel` → `zhuye-core`、`paths` → `zhuye-config::paths`、`sandbox` 解析 → `zhuye-sandbox`、会话级装配（`M4Deps` / 脱敏器 / coordinator）→ `zhuye-session`、配额 tracker 构建与配置差异判定 → `zhuye-config`（`ZhuyeConfig::build_quota_tracker` / `ZhuyeConfig::diff`）。上游已有的，本目录只保留桌面装配胶水，不复制实现。
 2. **新增领域服务三段落点**：`crates/zhuye-desktop-host/src/domain/<domain>.rs` → `crates/zhuye-desktop-host/src/services/<domain>.rs`（公开托管函数） → `crates/zhuye-gpui/src/ui/` 或 `stores/` 消费；完整同步链按根 [../../../../AGENTS.md](../../../../AGENTS.md)「开发流程检查表」执行。
 3. 本目录不反向依赖 `crate::state`、`crate::services` 或任何 GUI 框架（`gpui` / `gpui-kit`）；公开项必须有 doc 注释（`deny(missing_docs)`）。
 4. 上游能力缺口先补 ZhuYe 仓库再升 submodule，不在本目录造平行实现。

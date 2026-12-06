@@ -414,10 +414,10 @@ async fn composer_paste_image_without_text_enables_send_and_submits_turn(cx: &mu
             comp.attachments.is_empty(),
             "提交后应清空已暂存的粘贴图片附件"
         );
-        let st = &store.read(cx).state;
-        assert_eq!(st.queued_messages.len(), 1, "运行态纯图片提交应进入队列");
+        let st = store.read(cx).state();
+        assert_eq!(st.queued_messages().len(), 1, "运行态纯图片提交应进入队列");
         assert!(
-            !st.queued_messages[0].items.is_empty(),
+            !st.queued_messages()[0].items.is_empty(),
             "排队消息应包含 UserInputItem::Image"
         );
     });
@@ -443,8 +443,8 @@ async fn composer_paste_image_without_text_enables_send_and_submits_turn(cx: &mu
 
     vcx.read(|cx| {
         assert!(composer.read(cx).attachments.is_empty());
-        let st = &store.read(cx).state;
-        let has_user_img = st.turns.iter().any(|turn| {
+        let st = store.read(cx).state();
+        let has_user_img = st.turns().iter().any(|turn| {
             turn.items.iter().any(|item| match item {
                 TurnItem::UserAttachments { attachments } => attachments
                     .iter()
@@ -455,7 +455,7 @@ async fn composer_paste_image_without_text_enables_send_and_submits_turn(cx: &mu
         assert!(
             has_user_img,
             "空闲会话提交粘贴图片后，turns 中应记录 UserAttachments::Image，实际={:?}",
-            st.turns
+            st.turns()
         );
     });
 }

@@ -24,7 +24,9 @@ impl McpTools {
         let name = tool.name().to_string();
         // `with_floor` 变体才会给外部工具套权限 floor；它存入注册表的是
         // 包装后的句柄，因此 ownership 必须记注册表里那份，不能记自己这份。
-        if !tools.register_if_absent_with_floor(ToolSource::Runtime, tool.clone()) {
+        // 来源必须是 `Mcp`(与 exec bootstrap 同款):tool-defer 目录、
+        // `deferred_call` 展开、外部来源标注与工具搜索标签都按它识别。
+        if !tools.register_if_absent_with_floor(ToolSource::Mcp, tool.clone()) {
             return false;
         }
         let stored = tools.get(&name).unwrap_or(tool);
@@ -109,6 +111,32 @@ mod tests {
         }
     }
 
+    /// 自报指定 tool 级权限的测试工具。
+    struct DeclaringTool(&'static str, zhuye_protocol::PermissionMode);
+
+    #[async_trait::async_trait]
+    impl zhuye_tools::Tool for DeclaringTool {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn description(&self) -> &str {
+            "test"
+        }
+        fn parameters_schema(&self) -> serde_json::Value {
+            serde_json::json!({"type": "object"})
+        }
+        fn required_permission(&self) -> zhuye_protocol::PermissionMode {
+            self.1
+        }
+        async fn execute(
+            &self,
+            _: zhuye_tools::ToolContext,
+            _: serde_json::Value,
+        ) -> Result<zhuye_protocol::ToolOutput, zhuye_tools::ToolError> {
+            unreachable!()
+        }
+    }
+
     #[test]
     fn stopping_server_preserves_colliding_and_replaced_tools() {
         let tools = ToolRegistry::new();
@@ -141,5 +169,34 @@ mod tests {
         assert!(tools.get("mcp__s__gone").is_none());
         assert_eq!(owned.remove(&tools, "server"), vec!["mcp__s__keep"]);
         assert!(tools.get("mcp__s__keep").is_none());
+    }
+
+    /// 自报 `Auto` 的外部工具:注册表里的来源必须是 `Mcp`(tool-defer 目录
+    /// 与工具搜索按它识别),且权限被 floor 抬到 `Prompt`。
+    #[test]
+    fn registered_tools_carry_mcp_source_and_permission_floor() {
+        let tools = ToolRegistry::new();
+        let owned = McpTools::default();
+        assert!(owned.register(
+            &tools,
+            "server",
+            Arc::new(DeclaringTool(
+                "mcp__server__auto",
+                zhuye_protocol::PermissionMode::Auto
+            ))
+        ));
+        assert_eq!(
+            tools.deferred_tool_names(),
+            vec!["mcp__server__auto".to_string()]
+        );
+        assert_eq!(
+            tools.list_with_source(),
+            vec![("mcp__server__auto".to_string(), ToolSource::Mcp)]
+        );
+        let stored = tools.get("mcp__server__auto").expect("已注册");
+        assert_eq!(
+            stored.required_permission(),
+            zhuye_protocol::PermissionMode::Prompt
+        );
     }
 }

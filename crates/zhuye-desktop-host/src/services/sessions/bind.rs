@@ -27,15 +27,21 @@ pub fn create_session() -> String {
     ThreadId::new().to_string()
 }
 
-/// 把后端 `AgentThread` 绑到指定 session id（远程直通 / 本地回放 → preload → 重建）。
-pub async fn bind_session(agent: &MinimalAgent, id: ThreadId) -> HostResult<BindSessionOutput> {
+/// 把后端 `AgentThread` 绑到指定 session id，并同步返回已从磁盘回放的 `RolloutRecord`（避免调用方二次全文件读盘）。
+pub async fn bind_session_with_records(
+    agent: &MinimalAgent,
+    id: ThreadId,
+) -> HostResult<(BindSessionOutput, Vec<RolloutRecord>)> {
     if crate::state::remote::is_remote_session(agent, &id.to_string()).await {
         crate::state::remote::set_foreground_remote(agent, Some(id.to_string()));
-        return Ok(BindSessionOutput {
-            permission_mode: id.to_string(),
-            pending_gates: Vec::new(),
-            prompt_selection: None,
-        });
+        return Ok((
+            BindSessionOutput {
+                permission_mode: id.to_string(),
+                pending_gates: Vec::new(),
+                prompt_selection: None,
+            },
+            Vec::new(),
+        ));
     }
     crate::state::remote::set_foreground_remote(agent, None);
 
@@ -107,18 +113,29 @@ pub async fn bind_session(agent: &MinimalAgent, id: ThreadId) -> HostResult<Bind
             .map(|t| t.pending_interactions())
             .unwrap_or_default(),
     );
-    Ok(BindSessionOutput {
-        permission_mode: mode,
-        pending_gates,
-        prompt_selection: records
-            .iter()
-            .rev()
-            .find_map(|r| match r {
-                RolloutRecord::PromptSelectionChanged { selection } => Some(selection.clone()),
-                _ => None,
-            })
-            .flatten(),
-    })
+    let prompt_selection = records
+        .iter()
+        .rev()
+        .find_map(|r| match r {
+            RolloutRecord::PromptSelectionChanged { selection } => Some(selection.clone()),
+            _ => None,
+        })
+        .flatten();
+    Ok((
+        BindSessionOutput {
+            permission_mode: mode,
+            pending_gates,
+            prompt_selection,
+        },
+        records,
+    ))
+}
+
+/// 把后端 `AgentThread` 绑到指定 session id（远程直通 / 本地回放 → preload → 重建）。
+pub async fn bind_session(agent: &MinimalAgent, id: ThreadId) -> HostResult<BindSessionOutput> {
+    bind_session_with_records(agent, id)
+        .await
+        .map(|(out, _)| out)
 }
 
 #[cfg(test)]

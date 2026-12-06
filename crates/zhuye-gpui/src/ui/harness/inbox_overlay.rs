@@ -36,9 +36,9 @@ impl Render for InboxOverlay {
             return div().into_any_element();
         }
         let t = theme(cx);
-        let state = cx
+        let snap = cx
             .try_global::<AgentStoreHandle>()
-            .map(|h| h.0.read(cx).state.clone())
+            .map(|h| h.0.read(cx).state().inbox_snapshot())
             .unwrap_or_default();
 
         div()
@@ -86,11 +86,7 @@ impl Render for InboxOverlay {
                     .flex_col()
                     .gap(px(6.0))
                     .when(
-                        state.pending_approvals.is_empty()
-                            && state.pending_questions.is_empty()
-                            && state.pending_ask_user.is_empty()
-                            && state.pending_plan.is_none()
-                            && state.toasts.is_empty(),
+                        !snap.has_pending_interaction && snap.toasts.is_empty(),
                         |this| {
                             this.child(
                                 div()
@@ -103,10 +99,10 @@ impl Render for InboxOverlay {
                             )
                         },
                     )
-                    .children(state.pending_approvals.iter().map(|ap| {
+                    .children(snap.pending_approvals.iter().map(|ap| {
                         inbox_row(&tr("composer.controls.approval", cx), &ap.title, t.warn, &t)
                     }))
-                    .children(state.pending_questions.iter().map(|q| {
+                    .children(snap.pending_questions.iter().map(|q| {
                         inbox_row(
                             &tr("harness.inbox.kindAsk", cx),
                             q.questions.first().map_or("", |x| x.question.as_str()),
@@ -114,10 +110,17 @@ impl Render for InboxOverlay {
                             &t,
                         )
                     }))
-                    .when_some(state.pending_plan.clone(), |this, pl| {
+                    .children(snap.pending_ask_user.iter().map(|u| {
+                        inbox_row(&tr("harness.inbox.kindAsk", cx), &u.prompt, t.accent, &t)
+                    }))
+                    .children(snap.pending_elicitations.iter().map(|el| {
+                        let msg = format!("{}: {}", el.server, el.message);
+                        inbox_row("MCP", &msg, t.warn, &t)
+                    }))
+                    .when_some(snap.pending_plan.clone(), |this, pl| {
                         this.child(inbox_row(&tr("plan.title", cx), &pl.content, t.accent, &t))
                     })
-                    .children(state.toasts.iter().rev().take(8).map(|toast| {
+                    .children(snap.toasts.iter().rev().take(8).map(|toast| {
                         inbox_row(&tr("inbox.toast", cx), &toast.message, t.fg_3, &t)
                     })),
             )

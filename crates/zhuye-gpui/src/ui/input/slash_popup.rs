@@ -9,10 +9,11 @@ use gpui_kit::{
 use zhuye_desktop_host::services::plugins::PluginCommandInfo;
 
 use crate::theme::tokens::{RADIUS_MD, RADIUS_XS, ZhuyeTheme};
+use crate::ui::fuzzy::{best_fuzzy_score, fuzzy_rank};
 use crate::ui::input::composer::ComposerView;
 use crate::ui::input::composer_submit::set_textarea_value_at_end;
 use crate::ui::input::slash::SLASH_COMMANDS;
-use crate::ui::primitives::{badge_pill, fuzzy_score, tr};
+use crate::ui::primitives::{badge_pill, tr};
 
 /// 为 `ComposerView` 渲染斜杠补全浮层并在点击时填回输入框（保持 `composer.rs` ≤ 500 行）。
 pub(crate) fn composer_slash_popup(
@@ -121,21 +122,16 @@ pub fn filter_slash_suggestions(
     plugin_cmds: &[PluginCommandInfo],
 ) -> Vec<SlashSuggestion> {
     let q = query.trim().trim_start_matches('/');
-    let mut hits: Vec<(i32, SlashSuggestion)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let mut candidates: Vec<(Vec<&str>, SlashSuggestion)> = Vec::new();
 
     for cmd in SLASH_COMMANDS.iter().filter(|c| !c.hidden) {
-        let mut best = fuzzy_score(q, cmd.name);
-        for alias in cmd.aliases {
-            if let Some(s) = fuzzy_score(q, alias) {
-                best = Some(best.map_or(s, |b| b.max(s)));
-            }
-        }
-        if let Some(score) = best
-            && seen.insert(cmd.name.to_string())
-        {
-            hits.push((
-                score,
+        if seen.insert(cmd.name.to_string()) {
+            let mut keys = Vec::with_capacity(1 + cmd.aliases.len());
+            keys.push(cmd.name);
+            keys.extend(cmd.aliases.iter().copied());
+            candidates.push((
+                keys,
                 SlashSuggestion {
                     name: cmd.name.to_string(),
                     description: cmd.summary_key.to_string(),
@@ -146,17 +142,14 @@ pub fn filter_slash_suggestions(
     }
 
     for p in plugin_cmds {
-        if !seen.insert(p.name.clone()) {
-            continue;
-        }
-        if let Some(score) = fuzzy_score(q, &p.name) {
+        if seen.insert(p.name.clone()) {
             let category = if p.name.contains(':') {
                 "slash.pluginCmd"
             } else {
                 "slash.userCmd"
             };
-            hits.push((
-                score,
+            candidates.push((
+                vec![p.name.as_str()],
                 SlashSuggestion {
                     name: p.name.clone(),
                     description: p.description.clone().unwrap_or_default(),
@@ -166,11 +159,12 @@ pub fn filter_slash_suggestions(
         }
     }
 
-    if !q.is_empty() {
-        hits.sort_by_key(|a| std::cmp::Reverse(a.0));
-    }
-    hits.truncate(16);
-    hits.into_iter().map(|(_, s)| s).collect()
+    fuzzy_rank(q, candidates, 16, |query_s, (keys, _)| {
+        best_fuzzy_score(query_s, keys.iter().copied())
+    })
+    .into_iter()
+    .map(|(_, suggestion)| suggestion)
+    .collect()
 }
 
 /// `/` 斜杠命令补全浮层（含插件与用户自定义斜杠命令）。

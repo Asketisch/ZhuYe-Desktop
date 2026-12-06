@@ -406,19 +406,13 @@ impl Render for MessageListView {
         let (active_sid, store_turns, queued) = cx
             .try_global::<AgentStoreHandle>()
             .map(|h| {
-                let st = &h.0.read(cx).state;
-                let active = st.loaded_session_id.clone();
-                let q: Vec<_> = st
-                    .queued_messages
-                    .iter()
-                    .filter(|m| {
-                        active
-                            .as_deref()
-                            .is_none_or(|sid| m.session_id.as_deref() == Some(sid))
-                    })
+                let st = h.0.read(cx).state();
+                let active = st.loaded_session_id().map(str::to_owned);
+                let q: Vec<_> = crate::stores::queue::select_queued_for_active_session(st)
+                    .into_iter()
                     .cloned()
                     .collect();
-                (active, st.turns.clone(), q)
+                (active, st.turns().to_vec(), q)
             })
             .unwrap_or_default();
 
