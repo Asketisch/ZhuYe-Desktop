@@ -71,7 +71,7 @@ pub struct HarnessAppShell {
     inbox: Entity<InboxOverlay>,
     files_page: Option<Entity<FilesPageView>>,
     git_page: Option<Entity<GitPageView>>,
-    memory_page: Option<Entity<MemoryPageView>>,
+    pub(crate) memory_page: Option<Entity<MemoryPageView>>,
     models_page: Option<Entity<ModelsPageView>>,
     prompts_page: Option<Entity<PromptsPageView>>,
     mcp_page: Option<Entity<McpPageView>>,

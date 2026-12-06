@@ -42,6 +42,8 @@ impl MemoryPageView {
                 if let Ok(ns) = notes_res {
                     this.note_sessions = ns;
                 }
+                // 偏好列表随页一并加载(轻量文件读),页签计数保持最新。
+                this.load_preferences(cx);
                 cx.notify();
             });
         })

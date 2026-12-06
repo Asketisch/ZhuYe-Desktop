@@ -197,11 +197,12 @@ pub fn danger_btn(
     label: impl Into<String>,
     t: &ZhuyeTheme,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let id = id.into();
     let bg = t.danger_bg;
     let fg = t.danger;
     let hover = t.fill;
-    div()
-        .id(id)
+    let el = div()
+        .id(id.clone())
         .flex()
         .items_center()
         .gap(px(5.0))
@@ -216,7 +217,8 @@ pub fn danger_btn(
         .font_weight(gpui_kit::FontWeight::MEDIUM)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .child(label.into())
+        .child(label.into());
+    named_debug_selector(el, &id)
 }
 
 /// 对齐 `ContextGauge.tsx` 的环形上下文占用率仪表（支持 Empty/Normal/Warning/Critical 着色）。

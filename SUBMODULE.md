@@ -9,7 +9,7 @@
 ```
 ZhuYe Desktop (本仓库,workspace 消费端)
   ├─ crates/zhuye-desktop-host/ (纯 Rust 宿主与领域层,嵌入 zhuye_core::AgentThread)
-  ├─ src-tauri/                 (archive/tauri 历史 Tauri 壳归档)
+  ├─ crates/zhuye-gpui/         (纯 Rust GPUI 原生前端)
   └─ zhuye-agent/               (submodule → ZhuYe 仓库)
        └─ crates/{protocol,abilities,resources,orchestration,integrations,runtime}/zhuye-*
 ```
@@ -60,18 +60,33 @@ git submodule update --remote zhuye-agent
 
 ### 升级核心后的适配检查
 
-核心升级可能引入协议/结构变更。若 `cargo check` 报错,常见适配点:
+核心升级可能引入协议、公开 API 与装配面的变更。按以下顺序核对:
 
-- `EventMsg` 新增 variant → `src-tauri/src/state/activity.rs` 的 match 补全
-- `Op` 变体形态变更 → `src-tauri/src/commands/` 的命令封装适配
-- `AgentDefinition` 字段变更 → `src-tauri/src/commands/agents.rs` 适配
-- `RolloutRecord` 新增 variant / 字段 → `src-tauri/src/commands/export.rs`
-  的 match 补全
-
-> **注意**:`cargo check` 不编译 `#[cfg(test)]` 代码 —— 协议结构变更
-> 可能只在 `cargo test` 时才暴露编译错误。升级核心后两个命令都要跑
-> (`cargo check` + `cargo test`)。同理,前端 `pnpm typecheck` 不覆盖
-> 测试文件,需补跑 `pnpm test`。
+1. **清单奇偶**:`node tests/static/manifest-parity.mjs zhuye-agent/Cargo.toml Cargo.toml`
+   —— 上游新增 crate 或外部依赖时,根 `[workspace.dependencies]` 必须同名同版本镜像
+   (含 `zhuye-*` 的 path 项),否则 `cargo metadata` 对整个工作区报错。
+2. **编译与测试**:`cargo check --workspace --all-targets` 之后再跑
+   `cargo test -p zhuye-desktop-host` 与 `cargo test -p zhuye-gpui --features test-support`
+   —— 协议变体的行为回归只在测试里暴露。
+3. **协议面**:`EventMsg` 新增变体 → `crates/zhuye-gpui/src/stores/reducer.rs` 穷尽匹配补全,
+   并同步 `tests/contracts/events.json`;`Op` 变体形态变更 → `tests/contracts/ops.json` 与
+   `crates/zhuye-desktop-host/src/services/` 的提交封装。奇偶由
+   `tests/static/{op,event}-parity.mjs` 校验。
+4. **公开 API 删除**:`AgentDefinition` 字段变更 → `services/agents.rs`;
+   `RolloutRecord` 新增变体 → `services/export.rs`。
+5. **装配面(最易静默漂移)**:上游 headless 与库门面的会话装配以 `zhuye-session` 为单源。
+   对照 `zhuye_session::{bootstrap_m4, apply_zhuye_config, apply_coordinator_from_config, build_sanitizer}`
+   与桌面 `crates/zhuye-desktop-host/src/state/{session_deps,thread_factory}.rs`:上游新增装配项时
+   桌面同步接入;线程构造期新读取的配置段登记进 `state/reload.rs` 的
+   `thread_snapshot_changed`。宿主侧引导(MCP / LSP / 后台任务 / 外部工具注册)
+   没有共享单源,以 exec `bootstrap.rs` / `headless.rs` 主流程为对照:逐项核对
+   `crates/zhuye-desktop-host/src/{mcp,mcp_tools,lsp_runtime}.rs` 与
+   `state/{install,subagents}.rs` 的注册入口(外部工具须走带权限 floor 的
+   入口、MCP 工具来源为 `ToolSource::Mcp`)、兜底 TTL 与后台任务。对照结论记入
+   `docs/capabilities.md`。
+6. **能力矩阵锚行**:`docs/capabilities.md` 文首「最近审计」必须更新到新 sha
+   (`tests/static/run.sh` 比对 submodule 指针),并复核根 `AGENTS.md`
+   「上游 submodule 体系索引」各链接仍存在。
 
 ## 当前 submodule 指针
 

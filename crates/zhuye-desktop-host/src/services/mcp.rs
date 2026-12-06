@@ -140,15 +140,11 @@ pub async fn upsert_mcp_server(
 
     let mgr = agent.inner.mcp_manager.lock().clone();
     if let Some(mgr) = mgr {
-        let tools = agent.tools();
         if existed {
-            crate::mcp::stop_one_server(&mgr, &tools, &agent.inner.mcp_tools, &name).await;
+            crate::mcp::stop_one_server(&mgr, &agent.tools(), &agent.inner.mcp_tools, &name).await;
         }
-        let invoked_tx = agent.inner.mcp_invoked_tx.lock().clone();
-        if let Err(e) =
-            crate::mcp::start_one_server(&mgr, &tools, &agent.inner.mcp_tools, mcp_cfg, invoked_tx)
-                .await
-        {
+        // 工具注册由 manager 对应的 lifecycle 转发器在 `Started` 分支完成。
+        if let Err(e) = crate::mcp::start_one_server(&mgr, mcp_cfg).await {
             tracing::warn!(server = %name, error = %e, "MCP server failed to start");
         }
     }

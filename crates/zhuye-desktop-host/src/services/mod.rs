@@ -24,6 +24,7 @@ pub mod notes;
 pub mod orchestration;
 pub mod permissions;
 pub mod plugins;
+pub mod preference;
 pub mod preview;
 pub mod prompts;
 pub mod pty;

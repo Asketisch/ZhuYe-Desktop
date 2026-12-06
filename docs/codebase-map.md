@@ -37,7 +37,12 @@
 | 更改审批 / 问题 / 计划审批条 | `crates/zhuye-gpui/src/ui/input/`（计划审批条）、`crates/zhuye-gpui/src/ui/harness/`（交互门卡/模态） |
 | 更改会话列表（侧栏 / 置顶 / 归档） | `crates/zhuye-gpui/src/ui/conversation/sidebar/`、`crates/zhuye-desktop-host/src/services/sessions/` |
 | 更改设置持久化与模型组配置 | `crates/zhuye-gpui/src/ui/settings/`、`crates/zhuye-gpui/src/stores/preferences/`、`crates/zhuye-desktop-host/src/services/config/` |
-| 更改 coding plan / 额度 failover | `crates/zhuye-desktop-host/src/state/quota.rs`、`crates/zhuye-desktop-host/src/state/reload.rs`、`crates/zhuye-gpui/src/ui/knowledge/models.rs` |
+| 更改 coding plan / 额度 failover | `crates/zhuye-desktop-host/src/state/quota/`、`crates/zhuye-desktop-host/src/state/reload.rs`、`crates/zhuye-gpui/src/ui/knowledge/models.rs` |
+| 更改会话级装配（M4 / 脱敏 / coordinator）或配置热重载口径 | `crates/zhuye-desktop-host/src/state/{session_deps,thread_factory,reload}.rs`（装配逻辑单源在 `zhuye-agent/crates/runtime/zhuye-session/`） |
+| 更改 MCP / LSP 接入、elicitation 交互或外部工具注册 | `crates/zhuye-desktop-host/src/{mcp,mcp_tools,lsp_runtime}.rs`（宿主侧引导以 `zhuye-agent/crates/runtime/zhuye-exec/src/bootstrap.rs` 为对照）、`crates/zhuye-gpui/src/ui/conversation/takeover_elicitation.rs` |
+| 更改后台记忆整理 | `crates/zhuye-desktop-host/src/state/memory_consolidation.rs` |
+| 更改 exec 专属工具接线（memory / preference / cron / queue / goal） | `crates/zhuye-desktop-host/src/state/exec_tools.rs`（工具逻辑在 `zhuye-agent/crates/runtime/zhuye-exec/src/tools/`，不复制）、`crates/zhuye-gpui/src/ui/knowledge/memory_preferences.rs` |
+| 更改偏好审批（接受 / 拒绝 / 忘记） | `crates/zhuye-desktop-host/src/services/preference.rs`、`crates/zhuye-gpui/src/ui/knowledge/{memory_preferences,memory_page}.rs` |
 | 更改 OS 沙箱开关生效口径 | `crates/zhuye-desktop-host/src/domain/sandbox.rs`、`crates/zhuye-desktop-host/src/state/{sandbox,sandbox_writable,submit}.rs`、`crates/zhuye-gpui/src/ui/connect/` |
 | 增删命令面板条目 | `crates/zhuye-gpui/src/ui/harness/palette/` |
 | 改动任务板 / Subagents / Automation / Pipeline | `crates/zhuye-gpui/src/ui/orchestration/`、`crates/zhuye-desktop-host/src/services/orchestration/` |
