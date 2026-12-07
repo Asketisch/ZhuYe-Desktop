@@ -186,16 +186,16 @@ impl SessionCoordinator {
         rebind::rebind_session(self, agent, sid, preload, initial_mode)
     }
 
-    /// 恢复历史会话并在新建线程时注入未结清工具记录。
+    /// 恢复历史会话:把 `SessionLedger` 水合投影接入换绑后的线程
+    /// (prompt 快照 / 污点 / 动态清单 / 未决工具执行统一恢复)。
     pub(crate) fn rebind_with_recovery(
         &self,
         agent: &MinimalAgent,
         sid: ThreadId,
-        preload: Vec<ChatMessage>,
+        hydrated: zhuye_core::HydratedSession,
         initial_mode: Option<PermissionMode>,
-        unsettled: Vec<zhuye_protocol::ToolExecutionUncertainEvent>,
     ) -> anyhow::Result<()> {
-        rebind::rebind_session_with_recovery(self, agent, sid, preload, initial_mode, unsettled)
+        rebind::rebind_session_with_recovery(self, agent, sid, hydrated, initial_mode)
     }
 
     /// 强制重绑当前会话（跳过同 id 短路并清理滞留旧配置的后台线程）。
