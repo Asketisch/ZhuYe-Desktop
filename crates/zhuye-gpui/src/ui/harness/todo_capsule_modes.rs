@@ -1,20 +1,26 @@
 //! 会话右上角胶囊及浮层内的「计划 / 目标」模式状态投影子模块。
 
+use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    AnyElement, App, Hsla, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
-    Styled, WeakEntity, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled, WeakEntity, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
 use zhuye_goal::{GoalState, GoalStatus};
 
-use super::sections::{CapsuleSection, render_collapsible_section, set_capsule_open_with_prefs};
+use super::sections::{
+    CapsuleSection, render_collapsible_section, set_capsule_open_with_prefs,
+    toggle_capsule_from_trigger,
+};
 use crate::app::HostRuntime;
 use crate::stores::types::AgentState;
 use crate::stores::{AgentStoreHandle, DockTabKind};
 use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::conversation::ChatView;
 use crate::ui::nav::{NavController, NavRoute, ShellActions};
-use crate::ui::primitives::{pill_btn, tr, tr_vars};
+use crate::ui::primitives::{
+    pill_btn, status_dot, tr, tr_vars, with_running_capsule_glow, with_tooltip,
+};
 
 /// 判断当前会话是否处于「计划」模式或存在计划草案/成稿。
 pub(super) fn is_plan_active(state: &AgentState) -> bool {
@@ -76,6 +82,59 @@ pub(super) fn goal_tone_colors(
             t.accent,
         ),
     }
+}
+
+/// 渲染会话顶部右上角「目标」模式状态胶囊（运行中附带外圈柔光呼吸灯，点击展开右上角悬浮胶囊）。
+pub(crate) fn render_chat_goal_capsule(
+    state: &AgentState,
+    snapshot: Option<&GoalState>,
+    open: bool,
+    t: &ZhuyeTheme,
+    cx: &App,
+    chat: WeakEntity<ChatView>,
+) -> Option<AnyElement> {
+    if !is_goal_active(state, snapshot) {
+        return None;
+    }
+    let (bg, border, fg) = goal_tone_colors(snapshot, open, t);
+    let hover = t.accent_soft;
+    let label = goal_status_label(snapshot, cx);
+    let is_running = snapshot.map_or(state.goal_active(), |s| s.status == GoalStatus::Active);
+
+    let pill = div()
+        .id("chat-goal-capsule")
+        .debug_selector(|| "chat-goal-capsule".into())
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .px(px(9.0))
+        .py(px(3.0))
+        .rounded(px(999.0))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .text_size(px(t.fs_xs))
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .text_color(fg)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .on_click(move |_, window, cx| toggle_capsule_from_trigger(&chat, !open, window, cx))
+        .child(if is_running {
+            status_dot("chat-goal-capsule-dot", 5.5, fg, true)
+        } else {
+            Icon::new(IconName::CircleCheck)
+                .size(px(12.0))
+                .text_color(fg)
+                .into_any_element()
+        })
+        .child(label);
+
+    Some(with_running_capsule_glow(
+        with_tooltip(pill, tr("nav.goals", cx)),
+        "chat-goal-capsule-glow",
+        fg,
+        is_running,
+    ))
 }
 
 /// 渲染悬浮胶囊展开面板内的「目标」可折叠状态分节。

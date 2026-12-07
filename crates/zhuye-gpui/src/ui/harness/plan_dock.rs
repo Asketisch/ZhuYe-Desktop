@@ -17,7 +17,9 @@ use crate::stores::{
 };
 use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
 use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{pill_btn, theme, tr, with_tooltip};
+use crate::ui::primitives::{
+    pill_btn, status_dot, theme, tr, with_running_capsule_glow, with_tooltip,
+};
 use crate::widgets::markdown::{ImageLightbox, MessageMarkdownView};
 
 /// 右栏「计划」页签。
@@ -399,9 +401,10 @@ fn plan_card(title: impl Into<String>, t: &ZhuyeTheme) -> gpui_kit::Div {
         )
 }
 
-/// 渲染会话区域右上角计划状态胶囊（替代把「计划」塞入底部权限选择器；点击打开右栏计划面板）。
+/// 渲染会话区域右上角计划状态胶囊（运行态附带外圈柔光呼吸灯，点击打开右栏计划面板）。
 pub(crate) fn render_chat_plan_capsule(
     state: &AgentState,
+    running: bool,
     t: &ZhuyeTheme,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -428,34 +431,39 @@ pub(crate) fn render_chat_plan_capsule(
         tr("plan.title", cx)
     };
     let hover = t.accent_soft;
-    Some(
-        with_tooltip(
-            div()
-                .id("chat-plan-capsule")
-                .debug_selector(|| "chat-plan-capsule".into())
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .px(px(9.0))
-                .py(px(3.0))
-                .rounded(px(999.0))
-                .bg(t.accent_bg)
-                .border_1()
-                .border_color(t.accent_line)
-                .text_size(px(t.fs_xs))
-                .font_weight(gpui_kit::FontWeight::MEDIUM)
+    let plan_running = running && state.permission_mode() == "plan";
+    let pill = div()
+        .id("chat-plan-capsule")
+        .debug_selector(|| "chat-plan-capsule".into())
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .px(px(9.0))
+        .py(px(3.0))
+        .rounded(px(999.0))
+        .bg(t.accent_bg)
+        .border_1()
+        .border_color(t.accent_line)
+        .text_size(px(t.fs_xs))
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .text_color(t.accent)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .on_click(|_, _, cx| ShellActions::open_dock_tab(DockTabKind::Plan, cx))
+        .child(if plan_running {
+            status_dot("chat-plan-capsule-dot", 5.5, t.accent, true)
+        } else {
+            Icon::new(IconName::File)
+                .size(px(12.0))
                 .text_color(t.accent)
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(|_, _, cx| ShellActions::open_dock_tab(DockTabKind::Plan, cx))
-                .child(
-                    Icon::new(IconName::File)
-                        .size(px(12.0))
-                        .text_color(t.accent),
-                )
-                .child(label),
-            tr("plan.title", cx),
-        )
-        .into_any_element(),
-    )
+                .into_any_element()
+        })
+        .child(label);
+
+    Some(with_running_capsule_glow(
+        with_tooltip(pill, tr("plan.title", cx)),
+        "chat-plan-capsule-glow",
+        t.accent,
+        plan_running,
+    ))
 }

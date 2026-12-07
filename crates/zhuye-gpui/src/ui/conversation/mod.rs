@@ -3,7 +3,6 @@
 pub mod activity;
 pub mod activity_rows;
 pub mod activity_summary;
-pub mod background_strip;
 pub(crate) mod chat_header;
 pub mod chat_ops;
 pub mod chat_view;

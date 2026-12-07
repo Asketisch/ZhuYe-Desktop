@@ -15,15 +15,18 @@ use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};
 use crate::ui::conversation::ChatView;
 use crate::ui::conversation::activity::count_diff_lines;
 use crate::ui::nav::{NavController, NavRoute, ShellActions};
-use crate::ui::primitives::{badge_pill, icon_btn_tip, pill_btn, tr, with_tooltip};
+use crate::ui::primitives::{
+    badge_pill, icon_btn_tip, pill_btn, tr, with_running_capsule_glow, with_tooltip,
+};
 
-/// 悬浮胶囊面板内六个功能分节的唯一标识。
+/// 悬浮胶囊面板内七个功能分节的唯一标识。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CapsuleSection {
     Env,
     Goal,
     Plan,
     Todo,
+    Background,
     Subagents,
     Deliverables,
 }
@@ -35,6 +38,7 @@ pub(crate) struct CapsulePanelState {
     pub goal_open: bool,
     pub plan_open: bool,
     pub todo_open: bool,
+    pub background_open: bool,
     pub subagents_open: bool,
     pub deliverables_open: bool,
 }
@@ -46,6 +50,7 @@ impl Default for CapsulePanelState {
             goal_open: true,
             plan_open: true,
             todo_open: true,
+            background_open: true,
             subagents_open: true,
             deliverables_open: true,
         }
@@ -59,6 +64,7 @@ impl CapsulePanelState {
             CapsuleSection::Goal => &mut self.goal_open,
             CapsuleSection::Plan => &mut self.plan_open,
             CapsuleSection::Todo => &mut self.todo_open,
+            CapsuleSection::Background => &mut self.background_open,
             CapsuleSection::Subagents => &mut self.subagents_open,
             CapsuleSection::Deliverables => &mut self.deliverables_open,
         };
@@ -70,6 +76,7 @@ impl CapsulePanelState {
             || self.goal_open
             || self.plan_open
             || self.todo_open
+            || self.background_open
             || self.subagents_open
             || self.deliverables_open
     }
@@ -79,6 +86,7 @@ impl CapsulePanelState {
         self.goal_open = open;
         self.plan_open = open;
         self.todo_open = open;
+        self.background_open = open;
         self.subagents_open = open;
         self.deliverables_open = open;
     }
@@ -167,9 +175,10 @@ pub(crate) fn toggle_capsule_from_trigger(
     }
 }
 
-/// 渲染会话顶栏右上角的「工作区面板」收起/展开开关按钮（始终可达，用于展示或收起隐藏悬浮胶囊）。
+/// 渲染会话顶栏右上角的「工作区面板」收起/展开开关按钮（始终可达，收起态如有进行中任务则亮起外圈柔光灯）。
 pub(crate) fn render_capsule_toggle_btn(
     open: bool,
+    has_running: bool,
     t: &ZhuyeTheme,
     cx: &App,
     chat: WeakEntity<ChatView>,
@@ -179,17 +188,29 @@ pub(crate) fn render_capsule_toggle_btn(
     } else {
         tr("harness.corner.showPanel", cx)
     };
-    icon_btn_tip(
+    let btn = icon_btn_tip(
         "chat-capsule-toggle",
         IconName::GalleryVerticalEnd,
         open,
         tip,
         t,
     )
+    .border_1()
+    .border_color(if !open && has_running {
+        t.accent_line
+    } else {
+        t.bg.opacity(0.0)
+    })
     .on_click(move |_, window, cx| {
         toggle_capsule_from_trigger(&chat, !open, window, cx);
-    })
-    .into_any_element()
+    });
+
+    with_running_capsule_glow(
+        btn,
+        "chat-capsule-toggle-glow",
+        t.accent,
+        !open && has_running,
+    )
 }
 
 /// 通用可折叠分节容器：统一渲染标题、徽标、折起时保留的副标题及右侧 `>` / `v` 折叠箭头。
