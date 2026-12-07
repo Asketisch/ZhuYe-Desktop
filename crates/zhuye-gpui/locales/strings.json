@@ -11871,6 +11871,18 @@
     "en": "Auto-wake",
     "zh-CN": "自动唤醒"
   },
+  "bgTask.capsuleIdle": {
+    "en": "BG · {total}",
+    "zh-CN": "后台 · {total}"
+  },
+  "bgTask.capsuleRunning": {
+    "en": "BG · {active} active",
+    "zh-CN": "后台 · {active} 运行中"
+  },
+  "bgTask.sectionTitle": {
+    "en": "Background tasks",
+    "zh-CN": "后台进程"
+  },
   "bgTask.stop": {
     "en": "Stop",
     "zh-CN": "终止"

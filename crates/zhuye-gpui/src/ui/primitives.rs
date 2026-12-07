@@ -46,7 +46,7 @@ impl ToastDispatch {
     }
 }
 
-pub use super::status_dot::status_dot;
+pub use super::status_dot::{status_dot, with_running_capsule_glow};
 
 /// 读取当前全局 Warm Graphite 主题令牌。
 #[inline]

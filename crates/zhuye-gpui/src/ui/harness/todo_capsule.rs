@@ -1,5 +1,7 @@
 //! 会话顶部右上角 Todo / 目标 / 计划状态胶囊与右上角悬浮展开面板（兼供检查器概览复用）。
 
+#[path = "todo_capsule_bg.rs"]
+mod bg;
 #[path = "todo_capsule_items.rs"]
 mod items;
 #[path = "todo_capsule_modes.rs"]
@@ -16,7 +18,10 @@ use gpui_kit::{
 use zhuye_goal::GoalState;
 use zhuye_protocol::event_msg::PlanStepStatus;
 
+use self::bg::render_background_popover_section;
+pub(crate) use self::bg::render_chat_bg_capsule;
 use self::items::{render_deliverables_section, render_subagents_section};
+pub(crate) use self::modes::render_chat_goal_capsule;
 use self::modes::{
     goal_status_label, goal_tone_colors, is_goal_active, is_plan_active, plan_status_label,
     render_goal_popover_section, render_plan_popover_section,
@@ -28,11 +33,15 @@ pub(crate) use self::sections::{
 };
 use self::sections::{CapsuleSection, render_collapsible_section, render_env_section};
 use crate::stores::DockTabKind;
+use crate::stores::aux_types::is_background_task_active;
 use crate::stores::types::{AgentState, TodoItemStatus};
 use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
 use crate::ui::conversation::ChatView;
 use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{badge_pill, icon_btn_tip, pill_btn, tr, with_tooltip};
+use crate::ui::primitives::{
+    badge_pill, icon_btn_tip, pill_btn, status_dot, tr, tr_vars, with_running_capsule_glow,
+    with_tooltip,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TodoBadgeKind {
@@ -154,84 +163,40 @@ pub(crate) fn render_chat_todo_capsule(
         t.fg_2
     };
 
-    Some(
-        with_tooltip(
-            div()
-                .id("chat-todo-capsule")
-                .debug_selector(|| "chat-todo-capsule".into())
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .px(px(9.0))
-                .py(px(3.0))
-                .rounded(px(999.0))
-                .bg(if open { t.accent_bg } else { t.surface_2 })
-                .border_1()
-                .border_color(border)
-                .text_size(px(t.fs_xs))
-                .font_weight(gpui_kit::FontWeight::MEDIUM)
+    let pill = div()
+        .id("chat-todo-capsule")
+        .debug_selector(|| "chat-todo-capsule".into())
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .px(px(9.0))
+        .py(px(3.0))
+        .rounded(px(999.0))
+        .bg(if open { t.accent_bg } else { t.surface_2 })
+        .border_1()
+        .border_color(border)
+        .text_size(px(t.fs_xs))
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .text_color(fg)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .on_click(move |_, window, cx| toggle_capsule_from_trigger(&chat, !open, window, cx))
+        .child(if has_active {
+            status_dot("chat-todo-capsule-dot", 5.5, t.accent, true)
+        } else {
+            Icon::new(IconName::Check)
+                .size(px(12.0))
                 .text_color(fg)
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, window, cx| {
-                    toggle_capsule_from_trigger(&chat, !open, window, cx);
-                })
-                .child(Icon::new(IconName::Check).size(px(12.0)).text_color(fg))
-                .child(format!("Todo {done}/{total}")),
-            tr("inspector.todoList", cx),
-        )
-        .into_any_element(),
-    )
-}
+                .into_any_element()
+        })
+        .child(format!("Todo {done}/{total}"));
 
-/// 渲染会话顶部右上角「目标」模式状态胶囊（当且仅当处于目标模式或有快照时展示，点击展开右上角悬浮胶囊）。
-pub(crate) fn render_chat_goal_capsule(
-    state: &AgentState,
-    snapshot: Option<&GoalState>,
-    open: bool,
-    t: &ZhuyeTheme,
-    cx: &App,
-    chat: WeakEntity<ChatView>,
-) -> Option<AnyElement> {
-    if !is_goal_active(state, snapshot) {
-        return None;
-    }
-    let (bg, border, fg) = goal_tone_colors(snapshot, open, t);
-    let hover = t.accent_soft;
-    let label = goal_status_label(snapshot, cx);
-
-    Some(
-        with_tooltip(
-            div()
-                .id("chat-goal-capsule")
-                .debug_selector(|| "chat-goal-capsule".into())
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .px(px(9.0))
-                .py(px(3.0))
-                .rounded(px(999.0))
-                .bg(bg)
-                .border_1()
-                .border_color(border)
-                .text_size(px(t.fs_xs))
-                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                .text_color(fg)
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, window, cx| {
-                    toggle_capsule_from_trigger(&chat, !open, window, cx);
-                })
-                .child(
-                    Icon::new(IconName::CircleCheck)
-                        .size(px(12.0))
-                        .text_color(fg),
-                )
-                .child(label),
-            tr("nav.goals", cx),
-        )
-        .into_any_element(),
-    )
+    Some(with_running_capsule_glow(
+        with_tooltip(pill, tr("inspector.todoList", cx)),
+        "chat-todo-capsule-glow",
+        t.accent,
+        has_active,
+    ))
 }
 
 /// 渲染点击胶囊或「工作区面板」按钮后锚定在会话右上角（`.absolute().top(44px).right(16px)`）的悬浮状态面板；
@@ -296,11 +261,25 @@ pub(crate) fn render_chat_todo_popover(
         t,
         cx,
     );
-    let todo_after = subagents_el.is_some() || deliv_el.is_some();
+    let bg_after = subagents_el.is_some() || deliv_el.is_some();
+    let bg_el = render_background_popover_section(
+        state,
+        sections_state.background_open,
+        bg_after,
+        chat.clone(),
+        t,
+        cx,
+    );
+    let todo_after = bg_el.is_some() || bg_after;
     let plan_after = todo_body.is_some() || todo_after;
     let goal_after = has_plan || plan_after;
     let env_after = has_goal || goal_after;
     let any_section_open = sections_state.any_open();
+    let active_bg = state
+        .background_tasks()
+        .iter()
+        .filter(|b| is_background_task_active(b.status))
+        .count();
 
     let chat_inspector = chat.clone();
     let chat_collapse_all = chat.clone();
@@ -367,6 +346,18 @@ pub(crate) fn render_chat_todo_popover(
                             .when(has_plan, |row| {
                                 row.child(badge_pill(
                                     plan_status_label(state, cx),
+                                    t.accent_bg,
+                                    t.accent,
+                                    t,
+                                ))
+                            })
+                            .when(active_bg > 0, |row| {
+                                row.child(badge_pill(
+                                    tr_vars(
+                                        "bgTask.capsuleRunning",
+                                        &[("active", active_bg.to_string())],
+                                        cx,
+                                    ),
                                     t.accent_bg,
                                     t.accent,
                                     t,
@@ -475,6 +466,7 @@ pub(crate) fn render_chat_todo_popover(
                             body.into_any_element(),
                         ))
                     })
+                    .when_some(bg_el, |scroll, bg| scroll.child(bg))
                     .when_some(subagents_el, |scroll, sub| scroll.child(sub))
                     .when_some(deliv_el, |scroll, deliv| scroll.child(deliv)),
             )

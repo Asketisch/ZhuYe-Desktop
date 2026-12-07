@@ -73,30 +73,47 @@ async fn background_strip_renders_collapses_and_dismisses_finished(
     });
     settle(&mut vcx);
 
-    assert!(vcx.debug_bounds("bg-tasks-strip").is_some());
+    assert!(
+        vcx.debug_bounds("bg-tasks-strip").is_none(),
+        "底部输入卡上方不应再渲染厚重的后台进程条"
+    );
+    let bg_capsule = vcx
+        .debug_bounds("chat-bg-capsule")
+        .expect("会话顶栏右上角应渲染紧凑后台进程胶囊");
+    assert!(
+        vcx.debug_bounds("chat-bg-capsule-dot-pulse").is_some(),
+        "存在运行中后台进程时胶囊应点亮外圈呼吸发光灯"
+    );
+
+    // 点击顶栏「后台进程」胶囊展开右上角悬浮胶囊并定位至后台进程分节
+    vcx.simulate_click(bg_capsule.center(), Modifiers::default());
+    settle(&mut vcx);
+
+    assert!(vcx.debug_bounds("chat-todo-popover").is_some());
+    assert!(vcx.debug_bounds("chat-pop-bg-section").is_some());
     assert!(vcx.debug_bounds("bg-task-row-bg-1").is_some());
     assert!(vcx.debug_bounds("bg-kill-bg-1").is_some());
     assert!(vcx.debug_bounds("bg-task-row-bg-2").is_some());
     assert!(vcx.debug_bounds("bg-dismiss-bg-2").is_some());
     assert!(vcx.debug_bounds("bg-strip-clear").is_some());
 
-    // 点击收起：行元素隐藏，条头与切换按钮保留
+    // 点击后台分节标题收起/展开行列表
     let toggle_bounds = vcx
-        .debug_bounds("bg-strip-toggle")
-        .expect("bg-strip-toggle bounds");
+        .debug_bounds("chat-pop-bg-toggle")
+        .expect("chat-pop-bg-toggle bounds");
     vcx.simulate_click(toggle_bounds.center(), Modifiers::default());
     settle(&mut vcx);
-    assert!(vcx.debug_bounds("bg-tasks-strip").is_some());
+    assert!(vcx.debug_bounds("chat-pop-bg-section").is_some());
     assert!(vcx.debug_bounds("bg-task-row-bg-1").is_none());
 
-    // 再次展开并清除已完成项
     let toggle_bounds = vcx
-        .debug_bounds("bg-strip-toggle")
-        .expect("bg-strip-toggle bounds");
+        .debug_bounds("chat-pop-bg-toggle")
+        .expect("chat-pop-bg-toggle bounds");
     vcx.simulate_click(toggle_bounds.center(), Modifiers::default());
     settle(&mut vcx);
     assert!(vcx.debug_bounds("bg-task-row-bg-1").is_some());
 
+    // 清除单个已完成项，运行中任务仍保留并保持发光灯
     let dismiss_bounds = vcx
         .debug_bounds("bg-dismiss-bg-2")
         .expect("bg-dismiss-bg-2 bounds");
@@ -104,6 +121,42 @@ async fn background_strip_renders_collapses_and_dismisses_finished(
     settle(&mut vcx);
     assert!(vcx.debug_bounds("bg-task-row-bg-2").is_none());
     assert!(vcx.debug_bounds("bg-task-row-bg-1").is_some());
+    assert!(vcx.debug_bounds("chat-bg-capsule-dot-pulse").is_some());
+
+    // 运行中任务完成后，呼吸发光灯熄灭；点击「清除已完成」清零所有后台进程后胶囊随之收起
+    vcx.update(|_, cx| {
+        store.update(cx, |s, cx| {
+            s.ingest_foreground_batch(
+                &[Event::new(
+                    "e-run-done",
+                    EventMsg::BackgroundTaskUpdated(BackgroundTaskEvent {
+                        task_id: "bg-1".into(),
+                        kind: "bash".into(),
+                        command: "cargo test --workspace".into(),
+                        status: BackgroundTaskStatusMirror::Completed,
+                        exit_code: Some(0),
+                        elapsed_ms: 4_500,
+                        output_preview: Some("test result: ok".into()),
+                        auto_wake: true,
+                    }),
+                )],
+                false,
+                &agent,
+                cx,
+            );
+        });
+    });
+    settle(&mut vcx);
+    assert!(
+        vcx.debug_bounds("chat-bg-capsule-dot-pulse").is_none(),
+        "全部后台进程结束后不应再保留运行态呼吸发光"
+    );
+    let clear_bounds = vcx
+        .debug_bounds("bg-strip-clear")
+        .expect("bg-strip-clear bounds");
+    vcx.simulate_click(clear_bounds.center(), Modifiers::default());
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("chat-bg-capsule").is_none());
 }
 
 #[gpui_kit::test]

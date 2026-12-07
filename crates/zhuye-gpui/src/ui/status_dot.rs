@@ -71,3 +71,45 @@ pub fn status_dot(
         .child(halo)
         .into_any_element()
 }
+
+/// 为进行中的胶囊附加外圈柔光呼吸灯环（仅脉动外部光晕与边框高亮，正文文本与图标保持全亮不透明）。
+pub fn with_running_capsule_glow(
+    pill: gpui_kit::Stateful<gpui_kit::Div>,
+    anim_id: impl Into<SharedString>,
+    glow_color: Hsla,
+    active: bool,
+) -> AnyElement {
+    if !active {
+        return pill.into_any_element();
+    }
+    let id: SharedString = anim_id.into();
+    pill.with_animation(
+        id,
+        Animation::new(BREATH_PERIOD)
+            .repeat_synced()
+            .with_easing(pulsating_between(0.32, 1.0))
+            .with_max_fps(24.0),
+        move |el, pulse| {
+            let spread = 1.0 + 1.4 * pulse;
+            let blur = 6.0 + 6.0 * pulse;
+            el.border_color(glow_color.opacity(0.48 + 0.44 * pulse))
+                .shadow(vec![
+                    gpui_kit::BoxShadow {
+                        color: glow_color.opacity(0.42 * pulse),
+                        offset: gpui_kit::point(px(0.0), px(0.0)),
+                        blur_radius: px(blur),
+                        spread_radius: px(spread),
+                        inset: false,
+                    },
+                    gpui_kit::BoxShadow {
+                        color: glow_color.opacity(0.20 * pulse),
+                        offset: gpui_kit::point(px(0.0), px(0.0)),
+                        blur_radius: px(blur + 6.0),
+                        spread_radius: px(spread + 1.5),
+                        inset: false,
+                    },
+                ])
+        },
+    )
+    .into_any_element()
+}

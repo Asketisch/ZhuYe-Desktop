@@ -8,13 +8,15 @@ use gpui_kit::{
 use zhuye_goal::GoalState;
 
 use crate::stores::PreferencesStore;
+use crate::stores::aux_types::is_background_task_active;
 use crate::stores::types::AgentState;
 use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::conversation::chat_view::ChatView;
 use crate::ui::conversation::message_list::MessageListView;
 use crate::ui::harness::plan_dock::render_chat_plan_capsule;
 use crate::ui::harness::todo_capsule::{
-    render_capsule_toggle_btn, render_chat_goal_capsule, render_chat_todo_capsule,
+    render_capsule_toggle_btn, render_chat_bg_capsule, render_chat_goal_capsule,
+    render_chat_todo_capsule,
 };
 use crate::ui::nav::{ChatViewMode, NavController};
 use crate::ui::primitives::{icon_btn_tip, pill_btn, status_dot, tr, tr_vars};
@@ -90,6 +92,14 @@ pub(crate) fn render_chat_header(
                 .flex()
                 .items_center()
                 .gap(px(6.0))
+                .children(render_chat_bg_capsule(
+                    opts.state,
+                    chat.todo_pop_open,
+                    chat.capsule_sections.background_open,
+                    t,
+                    cx,
+                    cx.entity().downgrade(),
+                ))
                 .children(render_chat_todo_capsule(
                     opts.state,
                     chat.todo_pop_open,
@@ -105,7 +115,7 @@ pub(crate) fn render_chat_header(
                     cx,
                     cx.entity().downgrade(),
                 ))
-                .children(render_chat_plan_capsule(opts.state, t, cx))
+                .children(render_chat_plan_capsule(opts.state, opts.running, t, cx))
                 .child(
                     pill_btn(
                         "viewring-chat",
@@ -150,6 +160,12 @@ pub(crate) fn render_chat_header(
                 )
                 .child(render_capsule_toggle_btn(
                     chat.todo_pop_open,
+                    opts.running
+                        || opts
+                            .state
+                            .background_tasks()
+                            .iter()
+                            .any(|b| is_background_task_active(b.status)),
                     t,
                     cx,
                     cx.entity().downgrade(),
