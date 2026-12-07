@@ -4,6 +4,10 @@
 
 ## 未发布
 
+- **修复「完全访问（`FullAccess`）」下工作区 `.git` 写操作被 OS 沙箱 / 路径保护持续拦截（submodule `desktop-patches` `7756839d`）**：
+  1. **细粒度 `.git` 写控制与 `FullAccess` 联动**：`zhuye-config` `[sandbox]` 新增 `protect_git: Option<bool>`（`None` 跟随审批策略 / `true` 始终锁定 / `false` 允许工作区 `.git`）；`zhuye-sandbox` `OsSandbox::with_allow_git_write` 在保持系统目录、`.agents`/`.aws`/`.zhuye` 与敏感凭据读保护不变的前提下按需放行已有仓库 `.git` 写入；`zhuye-tools` / `zhuye-core` / `zhuye-session` 将 `allow_git_write` 贯通每轮 `turn_runner`、`ToolContext`、前后台 bash（含 `UntrustedGate::ForceSandbox` 保真）及 `classify_writable_path_with_git`。
+  2. **宿主机与 GPUI 原生控制面**：`thread_factory` 与 `[sandbox]` 热重载同步 `protect_git`；拆分 `services/connect/sandbox.rs` 暴露 `protect_git`、`untrusted_gate_enforced`、`untrusted_gate_status` 与 `set_sandbox_protect_git`；`SandboxPageView` 与设置「行为」页提供三态 `.git` 开关，且当 `os_level = false` 但 `UntrustedGate` 仍拦截模型 bash 命令时如实展示门控状态；工具因 `.git` 保护失败时触发 `sandbox.gitBlockedHint` Toast 指引切换「完全访问」或放行 `.git` 写入。
+
 - **submodule 前移 `dd468570` → `611b20c4` —— `zhuye-session` 装配单源接线，闭合 7 处桌面装配缺口、7 处宿主侧滞后与 exec 专属工具缺位**：
   1. **升级适配**：上游新增 `zhuye-session` crate（46→47，headless 与库门面共用会话装配）；根 `Cargo.toml` 与 `zhuye-desktop-host` 补 `zhuye-session` 继承键（缺键则整个 workspace 无法解析）。协议面零变化（`Op` 29 / `EventMsg` 63）。
   2. **引擎内自动生效的行为增量**：`zhuye-tools` 把执行队列按工具名硬编码的 bash 特判上提为 `Tool` trait 声明 —— 声明 `Deny` 的工具在 Auto / 无 gate 模式同样被拦截、任意 `RiskLevel::High` 工具强制显式审批、`FloorEnforcingTool` 钳制外部工具（Plan 模式不得自降 Auto、风险不得自报 Low）；goal 队列回合错位校验与校验失败探针停摆修复。

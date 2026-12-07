@@ -4,8 +4,9 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use zhuye_desktop_host::services::{
-    browser, connect::misc, lsp, maintenance, mcp, memory, notes, permissions, plugins, skills,
-    telemetry,
+    browser,
+    connect::{misc, sandbox},
+    lsp, maintenance, mcp, memory, notes, permissions, plugins, skills, telemetry,
 };
 use zhuye_desktop_host::state::MinimalAgent;
 
@@ -210,7 +211,7 @@ pub async fn try_dispatch(
             to_json_res(misc::toggle_hook(agent, &name, enabled))
         }
         "zhuye_list_hook_events" => ok_json(misc::list_hook_events()),
-        "zhuye_sandbox_status" => ok_json(misc::sandbox_status(agent)),
+        "zhuye_sandbox_status" => ok_json(sandbox::sandbox_status(agent)),
 
         // ── Plugins / Skills / MCP / LSP / Maintenance ──────────────────
         "zhuye_list_plugin_commands" => ok_json(plugins::list_plugin_commands(agent).await),

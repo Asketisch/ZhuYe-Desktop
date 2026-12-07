@@ -1,16 +1,17 @@
 //! 连接与控制面板宿主服务总成。
 //!
-//! 拆分为 `remote`（SSH 远程 / Tailscale / 只读状态服务器）与 `misc`（Hooks / KMS / SideChannel / OS 沙箱）。
+//! 拆分为 `remote`（SSH 远程 / Tailscale / 只读状态服务器）、`misc`（Hooks / KMS / SideChannel）
+//! 与 `sandbox`（OS 沙箱诊断与策略切换）。
 
 pub mod misc;
 pub mod remote;
+pub mod sandbox;
 
 pub use misc::{
-    DreamResult, HookEventInfo, HookInfo, Page, SandboxStatusInfo, SearchResult, SideChannelInfo,
-    StartSideChannelResult, WikiInfo, cancel_side_channel, create_wiki, delete_wiki,
-    ensure_full_access_network, get_page, get_side_channel, kms_dream, kms_search,
-    list_hook_events, list_hooks, list_pages, list_side_channels, list_wikis, sandbox_status,
-    save_page, set_sandbox_enabled, set_sandbox_network, start_side_channel, toggle_hook,
+    DreamResult, HookEventInfo, HookInfo, Page, SearchResult, SideChannelInfo,
+    StartSideChannelResult, WikiInfo, cancel_side_channel, create_wiki, delete_wiki, get_page,
+    get_side_channel, kms_dream, kms_search, list_hook_events, list_hooks, list_pages,
+    list_side_channels, list_wikis, save_page, start_side_channel, toggle_hook,
 };
 pub use remote::{
     RemoteConfig, RemoteConfigSnapshot, RemoteHost, RemoteSessionInfo, TailscaleStatus,
@@ -18,4 +19,8 @@ pub use remote::{
     remote_connect, remote_disconnect, remove_remote_host, save_remote_host, set_remote_config,
     status_server_hint, status_server_start, status_server_state, status_server_stop,
     tailscale_daemon_command, tailscale_detect, test_remote_host,
+};
+pub use sandbox::{
+    SandboxStatusInfo, ensure_full_access_network, sandbox_status, set_sandbox_enabled,
+    set_sandbox_network, set_sandbox_protect_git,
 };

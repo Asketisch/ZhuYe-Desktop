@@ -145,6 +145,43 @@ async fn hot_reload_detects_sandbox_section_change() {
     assert_eq!(agent.bound_session_id(), Some(sid), "会话 id 保持不变");
 }
 
+/// `[sandbox].protect_git` 变更必须触发重绑并更新线程配置中的 `sandbox_protect_git` 快照。
+#[tokio::test]
+async fn hot_reload_updates_sandbox_protect_git() {
+    let agent = MinimalAgent::new_empty();
+    agent.install_agent_thread().await;
+    let sid = zhuye_protocol::ThreadId::new();
+    agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
+    let thread_before = agent.current_thread().unwrap();
+    assert_eq!(thread_before.config().sandbox_protect_git, None);
+    let registry_before = agent.inner.model_registry.lock().clone().unwrap();
+
+    let base = "[[model_group]]\nid = \"anthropic\"\nendpoint = \"anthropic\"\nmodel = \"m\"\n\n\
+        [active]\ngroup = \"anthropic\"\n";
+    let old = zhuye_config::load_from_str(base).unwrap();
+    let new =
+        zhuye_config::load_from_str(&format!("{base}\n[sandbox]\nprotect_git = false\n")).unwrap();
+    *agent.inner.cfg.write() = new.clone();
+    assert!(
+        hot_reload_provider_stack(&agent, &old, &new)
+            .await
+            .is_none()
+    );
+
+    let thread_after = agent.current_thread().unwrap();
+    let registry_after = agent.inner.model_registry.lock().clone().unwrap();
+    assert!(
+        !std::sync::Arc::ptr_eq(&thread_before, &thread_after),
+        "[sandbox].protect_git 变化必须强制重绑当前会话线程"
+    );
+    assert!(
+        std::sync::Arc::ptr_eq(&registry_before, &registry_after),
+        "模型组段未变时不得重建 registry"
+    );
+    assert_eq!(thread_after.config().sandbox_protect_git, Some(false));
+    assert_eq!(agent.bound_session_id(), Some(sid));
+}
+
 /// 诚实化回归:模型组段变化但无任何显式 model → spec 保持 stub,
 /// 降级原因给出「有模型组但没 model」的可行动指引(而非编造
 /// `openai/gpt-4o` 之类的默认模型名)。
