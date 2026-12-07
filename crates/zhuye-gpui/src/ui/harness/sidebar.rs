@@ -23,18 +23,22 @@ use crate::ui::harness::sidebar_ws::WS_SESSION_FOLD_LIMIT;
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{icon_btn_tip, named_debug_selector, theme, tr, with_tooltip};
 
-pub(crate) type SidebarLiveKey = (Option<String>, bool, Vec<String>, usize);
+pub(crate) type SidebarLiveKey = (Option<String>, bool, bool, Vec<String>, usize, usize);
 
 fn sidebar_live_key(store: &crate::stores::AgentStore) -> SidebarLiveKey {
     let fg_running = store.state().is_session_active();
+    let fg_has_turns = !store.state().turns().is_empty();
     let mut bg_ids = store.background_running_ids();
     bg_ids.sort();
     let pending = store.total_pending_interaction_count();
+    let live_count = store.live_session_snapshots(None).len();
     (
         store.state().loaded_session_id().map(str::to_owned),
         fg_running,
+        fg_has_turns,
         bg_ids,
         pending,
+        live_count,
     )
 }
 
@@ -46,6 +50,7 @@ pub struct SidebarView {
     pub(crate) loading: bool,
     pub(crate) refresh_seq: u64,
     pub(crate) last_reload_seq: u64,
+    pub(crate) last_activation_refresh_at: Option<std::time::Instant>,
     pub(crate) last_live_key: SidebarLiveKey,
     pub(crate) workspaces_section_collapsed: bool,
     pub(crate) workspaces_expanded: bool,
@@ -92,6 +97,10 @@ impl SidebarView {
             cx.notify();
         })
         .detach();
+        cx.observe_window_activation(window, |this, window, cx| {
+            this.maybe_refresh_on_window_activation(window.is_window_active(), cx);
+        })
+        .detach();
         let last_live_key =
             if let Some(store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
                 let init_key = sidebar_live_key(store.read(cx));
@@ -105,7 +114,7 @@ impl SidebarView {
                 .detach();
                 init_key
             } else {
-                (None, false, Vec::new(), 0)
+                (None, false, false, Vec::new(), 0, 0)
             };
 
         let mut this = Self {
@@ -115,6 +124,7 @@ impl SidebarView {
             loading: false,
             refresh_seq: 0,
             last_reload_seq: initial_reload_seq,
+            last_activation_refresh_at: Some(std::time::Instant::now()),
             last_live_key,
             workspaces_section_collapsed: false,
             workspaces_expanded: false,

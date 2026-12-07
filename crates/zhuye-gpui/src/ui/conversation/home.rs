@@ -22,22 +22,29 @@ pub struct HomeHeroView {
     pub(crate) emblem: Entity<ZhuyeEmblemView>,
     recent_sessions: Vec<SessionInfo>,
     last_workspace_rev: u64,
+    last_session_reload_seq: u64,
 }
 
 impl HomeHeroView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let emblem = cx.new(|cx| ZhuyeEmblemView::new(px(230.0), false, cx));
         let nav = NavController::entity(cx);
-        let initial_rev = nav.read(cx).workspace_rev;
+        let nav_snap = nav.read(cx);
+        let initial_rev = nav_snap.workspace_rev;
+        let initial_reload_seq = nav_snap.session_reload_seq;
         let mut this = Self {
             emblem,
             recent_sessions: Vec::new(),
             last_workspace_rev: initial_rev,
+            last_session_reload_seq: initial_reload_seq,
         };
         cx.observe(&nav, |this, nav, cx| {
-            let rev = nav.read(cx).workspace_rev;
-            if rev != this.last_workspace_rev {
+            let snap = nav.read(cx);
+            let rev = snap.workspace_rev;
+            let reload_seq = snap.session_reload_seq;
+            if rev != this.last_workspace_rev || reload_seq != this.last_session_reload_seq {
                 this.last_workspace_rev = rev;
+                this.last_session_reload_seq = reload_seq;
                 this.refresh_recent(cx);
             }
             cx.notify();
@@ -72,6 +79,11 @@ impl HomeHeroView {
             });
         })
         .detach();
+    }
+
+    #[cfg(all(test, feature = "test-support"))]
+    pub(crate) fn last_session_reload_seq(&self) -> u64 {
+        self.last_session_reload_seq
     }
 
     fn greeting(cx: &App) -> String {

@@ -2,12 +2,13 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{AppContext as _, Context, Window};
+use gpui_kit::{App, AppContext as _, Context, Window};
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::workspaces::{is_placeholder_workspace_path, same_path};
-use zhuye_protocol::ThreadId;
+use zhuye_protocol::{SessionInfo, ThreadId};
 
 use crate::app::HostRuntime;
 use crate::stores::types::ToastKind;
@@ -17,6 +18,8 @@ use crate::ui::harness::sidebar_ws::{WS_GROUP_FOLD_LIMIT, WS_SESSION_FOLD_LIMIT}
 use crate::ui::nav::{NavController, NavHandle};
 use crate::ui::primitives::{tr, tr_vars};
 
+const WINDOW_ACTIVATION_REFRESH_COOLDOWN: Duration = Duration::from_secs(3);
+
 impl SidebarView {
     /// 当导航实体中的 `session_reload_seq` 递增时触发一次异步刷新（即使侧栏当前处于隐藏/设置页切换期间）。
     pub(crate) fn sync_nav_reload(&mut self, next_seq: u64, cx: &mut Context<Self>) {
@@ -24,6 +27,45 @@ impl SidebarView {
             self.last_reload_seq = next_seq;
             self.refresh_sessions(cx);
         }
+    }
+
+    /// 窗口从后台切换回前台激活态时按冷却窗口触发一次刷新，同步外部 CLI / 其他窗口创建的会话。
+    pub(crate) fn maybe_refresh_on_window_activation(
+        &mut self,
+        active: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !active || self.loading {
+            return;
+        }
+        let now = Instant::now();
+        if self
+            .last_activation_refresh_at
+            .is_some_and(|prev| now.duration_since(prev) < WINDOW_ACTIVATION_REFRESH_COOLDOWN)
+        {
+            return;
+        }
+        self.last_activation_refresh_at = Some(now);
+        self.refresh_sessions(cx);
+    }
+
+    /// 合并磁盘会话列表与 `AgentStore` 内存活跃/后台会话快照，消除新建会话落盘竞态窗口内的短暂不可见。
+    pub(crate) fn collect_merged_sessions(
+        &self,
+        fallback_ws: Option<&str>,
+        cx: &App,
+    ) -> Vec<SessionInfo> {
+        let mut merged = self.sessions.clone();
+        let Some(store_h) = cx.try_global::<AgentStoreHandle>() else {
+            return merged;
+        };
+        let existing: HashSet<ThreadId> = merged.iter().map(|s| s.session_id).collect();
+        for live in store_h.0.read(cx).live_session_snapshots(fallback_ws) {
+            if !existing.contains(&live.session_id) {
+                merged.push(live);
+            }
+        }
+        merged
     }
 
     /// 刷新完成后显露新导入的工作区与会话（解除侧栏隐藏与默认折叠，确保用户立即可见）。

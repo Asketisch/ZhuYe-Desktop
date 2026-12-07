@@ -213,14 +213,28 @@ impl AgentStore {
         let pending_perm_mode = snap.permission_mode;
         let pending_prompt_sel = snap.prompt_selection;
 
+        let resolved_ws = match workspace.as_deref() {
+            Some("") => Some(String::new()),
+            Some(ws) => Some(ws.to_string()),
+            None => agent.active_workspace().map(|p| p.display().to_string()),
+        };
         let created_sid = if !had_session && can_bind {
             let new_sid = services::sessions::create_session();
             self.state.current.loaded_session_id = Some(new_sid.clone());
+            self.state.current.started_at = Some(chrono::Utc::now());
+            self.state.current.workspace = resolved_ws;
+            self.state.current.session_list_synced = false;
             if let Some(prefs) = cx.try_global::<PreferencesStore>() {
                 promote_new_session_prefs(prefs, &new_sid);
             }
             Some(new_sid)
         } else {
+            if self.state.current.started_at.is_none() {
+                self.state.current.started_at = Some(chrono::Utc::now());
+            }
+            if self.state.current.workspace.is_none() {
+                self.state.current.workspace = resolved_ws;
+            }
             None
         };
         let target_sid = self.state.current.loaded_session_id.clone();

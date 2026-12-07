@@ -215,6 +215,9 @@ impl AgentState {
     pub fn clone_chrome(&self, include_turns: bool) -> AgentState {
         let mut current = crate::stores::session_state::SessionState {
             loaded_session_id: self.current.loaded_session_id.clone(),
+            started_at: self.current.started_at,
+            workspace: self.current.workspace.clone(),
+            session_list_synced: self.current.session_list_synced,
             session: self.current.session.clone(),
             permission_mode: self.current.permission_mode.clone(),
             turns: if include_turns {
