@@ -1,5 +1,9 @@
 //! 工作区管理与最近项目历史服务（经 `MinimalAgent::host_workspace` 按实例隔离执行）。
 
+// Linux 腿 `reveal_path` 的 `parent_or_err` 只在 `all(unix, not(macos))` 下编译,
+// 导入保持同 cfg,避免其余平台出现未使用导入告警。
+#[cfg(all(unix, not(target_os = "macos")))]
+use std::path::Path;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
