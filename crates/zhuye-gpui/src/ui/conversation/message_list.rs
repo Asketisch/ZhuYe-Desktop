@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, ScrollEvent, ScrollHandle, StatefulInteractiveElement as _, Styled,
@@ -347,7 +348,15 @@ impl Render for MessageListView {
             self.scroll_handle.max_offset().y,
         ) {
             self.scroll_handle.scroll_to_bottom();
+            self.scroll_follower.note_snapped(
+                self.scroll_handle.offset().y,
+                self.scroll_handle.max_offset().y,
+            );
         }
+        let show_scroll_to_bottom = self.scroll_follower.should_show_scroll_to_bottom(
+            self.scroll_handle.offset().y,
+            self.scroll_handle.max_offset().y,
+        );
 
         let total = turns.len();
         let mut turn_views = Vec::with_capacity(total);
@@ -364,14 +373,24 @@ impl Render for MessageListView {
             .items_center()
             .overflow_y_scroll()
             .track_scroll(&self.scroll_handle)
-            .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, _cx| {
+            .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| {
                 let delta = ev.delta.pixel_delta(window.line_height());
-                this.scroll_follower.on_wheel(
-                    delta.x,
-                    delta.y,
-                    this.scroll_handle.offset().y,
-                    this.scroll_handle.max_offset().y,
-                );
+                let offset_y = this.scroll_handle.offset().y;
+                let max_offset_y = this.scroll_handle.max_offset().y;
+                let was_following = this.scroll_follower.is_following();
+                let was_visible = this
+                    .scroll_follower
+                    .should_show_scroll_to_bottom(offset_y, max_offset_y);
+                this.scroll_follower
+                    .on_wheel(delta.x, delta.y, offset_y, max_offset_y);
+                let next_y = (offset_y + delta.y).clamp(-max_offset_y.max(px(0.0)), px(0.0));
+                let now_following = this.scroll_follower.is_following();
+                let now_visible = this
+                    .scroll_follower
+                    .should_show_scroll_to_bottom(next_y, max_offset_y);
+                if was_following != now_following || was_visible != now_visible {
+                    cx.notify();
+                }
             }))
             .px(px(20.0))
             .py(px(16.0))
@@ -396,5 +415,58 @@ impl Render for MessageListView {
             .overflow_hidden()
             .child(scroll_list)
             .vertical_scrollbar(&self.scroll_handle)
+            .when(show_scroll_to_bottom, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(px(12.0))
+                        .flex()
+                        .justify_center()
+                        .child(self.render_scroll_to_bottom_btn(&t, cx)),
+                )
+            })
+    }
+}
+
+impl MessageListView {
+    /// 渲染悬浮于输入框上方的「回到底部」胶囊按钮。
+    fn render_scroll_to_bottom_btn(
+        &self,
+        t: &ZhuyeTheme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let label = tr("chat.scrollToBottom", cx);
+        let fill = t.fill;
+        let fg = t.fg;
+        div()
+            .id("chat-scroll-to-bottom")
+            .debug_selector(|| "chat-scroll-to-bottom".into())
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .h(px(28.0))
+            .px(px(11.0))
+            .rounded_full()
+            .border_1()
+            .border_color(t.line_2)
+            .bg(t.surface_2)
+            .shadow_md()
+            .text_size(px(t.fs_xs))
+            .text_color(t.fg_2)
+            .cursor_pointer()
+            .hover(move |s| s.bg(fill).text_color(fg))
+            .child(Icon::new(IconName::ArrowDown).size(px(12.0)))
+            .child(label)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.scroll_follower.snap_to_bottom();
+                this.scroll_handle.scroll_to_bottom();
+                this.scroll_follower.note_snapped(
+                    this.scroll_handle.offset().y,
+                    this.scroll_handle.max_offset().y,
+                );
+                cx.notify();
+            }))
     }
 }

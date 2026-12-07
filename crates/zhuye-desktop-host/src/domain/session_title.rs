@@ -55,7 +55,33 @@ pub fn strip_injection(title: &str) -> String {
     cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// 净化消息正文以派生标题：按需剥离 `<thinking>` 与 `<system-reminder>`，若仅剩空白则返回 `None`。
+/// 早期未包裹 `<system-reminder>` 时落盘的内部 `/goal` 自动续跑文本常量与前缀。
+const LEGACY_GOAL_DIRECT_WAKE: &str =
+    "继续推进并执行当前目标（上一轮校验尚未达成目标，请基于事实状态继续完成改动与验证）。";
+const LEGACY_GOAL_QUEUE_WAKE: &str = "继续推进当前目标(队列 goal 续跑)。";
+const LEGACY_GOAL_CONTINUATION_PREFIX: &str =
+    "[goal continuation] Continue working toward the active goal.";
+
+/// 判断文本是否含有引擎内部 `/goal` 自动续跑标记（含带标签的新格式与未加标签的历史格式）。
+pub fn contains_goal_continuation_marker(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed == LEGACY_GOAL_DIRECT_WAKE
+        || trimmed == LEGACY_GOAL_QUEUE_WAKE
+        || trimmed.starts_with(LEGACY_GOAL_CONTINUATION_PREFIX)
+        || text.contains("[goal continuation] Continue working toward the active goal.")
+        || text.contains(LEGACY_GOAL_DIRECT_WAKE)
+        || text.contains(LEGACY_GOAL_QUEUE_WAKE)
+}
+
+/// 判断已剥离 `<system-reminder>` 的文本是否仅由历史未包裹的 `/goal` 自动续跑指令构成。
+pub fn is_legacy_goal_continuation(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed == LEGACY_GOAL_DIRECT_WAKE
+        || trimmed == LEGACY_GOAL_QUEUE_WAKE
+        || trimmed.starts_with(LEGACY_GOAL_CONTINUATION_PREFIX)
+}
+
+/// 净化消息正文以派生标题：按需剥离 `<thinking>`、`<system-reminder>` 与历史 `/goal` 续跑文本，若仅剩空白则返回 `None`。
 pub fn clean_message_text_for_title(raw: &str, strip_thinking: bool) -> Option<String> {
     let after_thinking = if strip_thinking {
         strip_tagged_segment(raw, "<thinking>", "</thinking>")
@@ -64,7 +90,7 @@ pub fn clean_message_text_for_title(raw: &str, strip_thinking: bool) -> Option<S
     };
     let cleaned = strip_tagged_segment(&after_thinking, "<system-reminder>", "</system-reminder>");
     let trimmed = cleaned.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
+    (!trimmed.is_empty() && !is_legacy_goal_continuation(trimmed)).then(|| trimmed.to_string())
 }
 
 /// 从 `RolloutRecord::Message.content` 提取可读文本（兼容字符串与 `{type:"text"}` 内容块数组）。
@@ -73,12 +99,15 @@ pub fn clean_message_text_for_title(raw: &str, strip_thinking: bool) -> Option<S
 /// 与 `session_import::helpers::extract_text_value` 的全量正文导入保持职责分离。
 pub fn extract_rollout_message_text(content: &serde_json::Value) -> Option<String> {
     match content {
-        serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
+        serde_json::Value::String(s) if !s.trim().is_empty() && !is_legacy_goal_continuation(s) => {
+            Some(s.clone())
+        }
         serde_json::Value::Array(blocks) => {
             let texts: Vec<&str> = blocks
                 .iter()
                 .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("text"))
                 .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+                .filter(|t| !is_legacy_goal_continuation(t))
                 .collect();
             let joined = texts.join(" ");
             (!joined.trim().is_empty()).then_some(joined)

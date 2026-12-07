@@ -1019,6 +1019,10 @@
     "en": "Conversation rewound — continue with a new prompt",
     "zh-CN": "对话已回退 —— 输入新指令继续"
   },
+  "chat.scrollToBottom": {
+    "en": "Scroll to bottom",
+    "zh-CN": "回到底部"
+  },
   "chat.sessionBadgeRunning": {
     "en": "Running",
     "zh-CN": "运行中"

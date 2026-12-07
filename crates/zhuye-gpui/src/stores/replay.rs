@@ -102,6 +102,15 @@ pub fn turns_from_rollout(records: &[RolloutRecord]) -> (Vec<Turn>, CompactionSt
                 } else {
                     let mut items = Vec::new();
                     append_rollout_content(content, *role, &mut items);
+                    if items.is_empty()
+                        && *role == MessageRole::User
+                        && content_has_goal_continuation(content)
+                    {
+                        // 若整条用户落盘消息仅由 `/goal` 自动续跑指令构成，对齐实时流展示只留轻提示而非伪用户气泡
+                        items.push(TurnItem::SystemNote {
+                            text: "Goal 校验未通过，自动进入下一轮继续执行".to_string(),
+                        });
+                    }
                     if items.is_empty() {
                         continue;
                     }
@@ -374,15 +383,32 @@ fn text_item(role: MessageRole, text: String) -> TurnItem {
     }
 }
 
-/// 剥除引擎在用户消息内注入的 `<system-reminder>...</system-reminder>` 环境片段。
+/// 剥除引擎在用户消息内注入的 `<system-reminder>...</system-reminder>` 片段及历史未加标签的 `/goal` 续跑文本。
 pub fn strip_injected_system_blocks(text: &str) -> String {
-    if !text.contains("<system-reminder>") {
-        return text.trim().to_string();
+    let stripped = if !text.contains("<system-reminder>") {
+        text.trim().to_string()
+    } else {
+        let re = INJECTED_BLOCK_RE.get_or_init(|| {
+            Regex::new(r"(?s)<system-reminder>.*?</system-reminder>").expect("valid reminder regex")
+        });
+        re.replace_all(text, "").trim().to_string()
+    };
+    if zhuye_desktop_host::domain::session_title::is_legacy_goal_continuation(&stripped) {
+        String::new()
+    } else {
+        stripped
     }
-    let re = INJECTED_BLOCK_RE.get_or_init(|| {
-        Regex::new(r"(?s)<system-reminder>.*?</system-reminder>").expect("valid reminder regex")
-    });
-    re.replace_all(text, "").trim().to_string()
+}
+
+/// 检查落盘内容数组是否包含 `/goal` 内部自动续跑指令。
+fn content_has_goal_continuation(content: &serde_json::Value) -> bool {
+    content.as_array().is_some_and(|blocks| {
+        blocks.iter().any(|b| {
+            b.get("text").and_then(|v| v.as_str()).is_some_and(
+                zhuye_desktop_host::domain::session_title::contains_goal_continuation_marker,
+            )
+        })
+    })
 }
 
 /// 从 rollout 记录流重构会话累计 Token 用量与缓存状态（使切换回历史会话时底栏与检查器仍显示准确命中与用量）。

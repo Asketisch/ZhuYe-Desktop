@@ -13,7 +13,7 @@
 | `config_health.rs` | 配置健康问题代码与级别（模型组口径：没有活跃组 / 活跃组无凭据 → `no-provider`） | 供 `services::runtime_status` 返回 |
 | `codec.rs` | Base64 纯 Rust 编解码原语 | 供 `session_import`、`services::agent` 复用 |
 | `session_import/` | 外部 Agent 会话（`claude_code` / `"codex"` / 原生 JSONL）发现、解析（复用 `session_title::TitleScanState` 与 `collapse_and_truncate`，无用户文本时回退助手正文/思考/压缩摘要生成预览与标题）、IR 转换与脱敏原子落盘（`model` / `helpers` / `claude_code` / `codex` / `convert` / `writer` / `mod`） | 由 `services::sessions::import` 暴露；桌面原生重建（上游已下线） |
-| `session_title.rs`（+ `session_title_tests.rs`） | `RolloutRecord` 流式标题状态机 `TitleScanState`（支持首条有效 user 消息即提前终止扫描与唯一 turn 计数）、`<thinking>`/`<system-reminder>` 标签剥离与 `collapse_and_truncate` 文本折叠截断 | 统一 `services::sessions::titles` 与 `session_import::convert` 标题派生语义 |
+| `session_title.rs`（+ `session_title_tests.rs`） | `RolloutRecord` 流式标题状态机 `TitleScanState`（支持首条有效 user 消息即提前终止扫描与唯一 turn 计数）、`<thinking>`/`<system-reminder>` 与历史 `/goal` 自动续跑文本剥离/`is_legacy_goal_continuation` 判定、及 `collapse_and_truncate` 文本折叠截断 | 统一 `services::sessions::titles`、`session_import::convert` 与前端 `replay` 过滤语义 |
 | `media.rs`（+ `media_tests.rs`） | Media Studio / Computer Use 的 trait + enum 抽象层 | 真实实现落 `crate::media_backend` |
 | `pipeline.rs` | DAG 流水线（GUI 对应 CLI `zhuye pipeline`） | |
 | `traces.rs`（+ `traces_tests.rs`） | LLM 调用记录只读查询（数据源 telemetry model-io JSONL） | |
