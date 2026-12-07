@@ -2,8 +2,8 @@
 
 use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, px};
 use zhuye_protocol::event_msg::{
-    EventMsg, SubagentRunStateMirror, SubagentStatusSnapshot, TokenUsage, TurnCompleteEvent,
-    TurnStartedEvent, TurnStatus,
+    ErrorEvent, EventMsg, SubagentRunStateMirror, SubagentStatusSnapshot, TokenUsage,
+    TurnCompleteEvent, TurnStartedEvent, TurnStatus,
 };
 use zhuye_protocol::{Event, TurnId};
 
@@ -343,4 +343,53 @@ async fn subagent_badges_goal_sync_and_aborted_turn_notice_behave_consistently(
         vcx.debug_bounds("turn-aborted-notice-t-aborted").is_some(),
         "Aborted 回合应渲染明确的中止提示条"
     );
+
+    // 3) 收到 GOAL_BUDGET_EXCEEDED / GOAL_BLOCKED / GOAL_NO_PROGRESS 时即使无 TurnComplete 也会刷新并清理 goal_active，
+    //    同时在对话消息中保留具体错误说明
+    vcx.update(|_, cx| {
+        store.update(cx, |s, cx| {
+            s.set_goal_active(true, false, cx);
+            s.ingest_foreground_batch(
+                &[
+                    Event::new(
+                        "sub-goal-budget",
+                        EventMsg::TurnStarted(TurnStartedEvent {
+                            turn_id: TurnId::new(),
+                            user_message_id: None,
+                        }),
+                    ),
+                    Event::new(
+                        "sub-goal-budget",
+                        EventMsg::Error(ErrorEvent {
+                            code: "GOAL_BUDGET_EXCEEDED".into(),
+                            message: "Goal 有效 token 消耗已达预算上限（160000 / 150000），已停止自动续跑".into(),
+                            details: None,
+                        }),
+                    ),
+                ],
+                false,
+                &agent,
+                cx,
+            );
+        });
+    });
+    settle(&mut vcx);
+
+    vcx.read(|cx| {
+        let s = store.read(cx);
+        assert!(
+            !s.state().goal_active(),
+            "收到 GOAL_BUDGET_EXCEEDED 后若引擎已退出 Goal，前端 goal_active 必须同步清零"
+        );
+        let budget_turn = s
+            .state()
+            .turns()
+            .iter()
+            .find(|t| t.id == "sub-goal-budget")
+            .expect("goal budget error turn should exist");
+        assert!(budget_turn.items.iter().any(|it| matches!(
+            it,
+            TurnItem::Error { code, .. } if code == "GOAL_BUDGET_EXCEEDED"
+        )));
+    });
 }

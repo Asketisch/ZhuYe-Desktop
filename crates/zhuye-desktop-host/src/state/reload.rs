@@ -109,6 +109,13 @@ pub(crate) async fn hot_reload_provider_stack(
                     .and_then(|section| section.session_total_tokens),
             ));
     }
+    if old.goal != new.goal
+        && let Some(thread) = current_thread.as_ref()
+    {
+        thread
+            .config()
+            .set_goal_max_turns(new.goal.as_ref().and_then(|g| g.max_turns));
+    }
     if old.cache_warming != new.cache_warming
         && let Some(thread) = current_thread.as_ref()
     {

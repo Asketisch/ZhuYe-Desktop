@@ -173,6 +173,7 @@ pub fn construct_thread(
         .with_max_iterations(zhuye_core::config::max_iterations_from_env(
             cfg_snapshot.active.max_iterations,
         ))
+        .with_goal_max_turns(cfg_snapshot.goal.as_ref().and_then(|g| g.max_turns))
         .with_token_budget(zhuye_core::config::token_budget_from_env(
             cfg_snapshot
                 .token_budget

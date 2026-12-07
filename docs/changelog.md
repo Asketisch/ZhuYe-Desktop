@@ -4,6 +4,11 @@
 
 ## 未发布
 
+- **修复 `/goal` 模式因缓存重读与隐式 500k 预算在首轮误判停机、补齐无进度熔断与停机错误反馈（submodule `desktop-patches` `e3974ed7`）**：
+  1. **无上限预算与有效用量计费**：`zhuye-goal` 将 `token_budget = None` 修正为不设 token 预算上限（`DEFAULT_TOKEN_BUDGET` 仅作常量兼容保留），确保目标已达成且命令通过（`met`）优先于预算上限；`zhuye-core` `turn_runner` 新增 `goal_effective_tokens`（先归一化未折叠缓存段，再按 `(input - cached) + output` 排除 90%+ 缓存前缀重读）。
+  2. **无进度熔断、停机显式错误与 `[goal].max_turns` 接线**：`zhuye-goal` 新增 `GoalStopReason` 与连续 3 轮无工具 `unmet` 熔断（`NO_PROGRESS_THRESHOLD = 3`）；`turn_runner` 在非 `Complete` 终态退出 `TurnComplete` 前发射 `GOAL_BUDGET_EXCEEDED` / `GOAL_BLOCKED` / `GOAL_NO_PROGRESS`，修正 telemetry `"goal_turn"` 为真实 Goal 轮次并补充无正文校验上下文兜底；`zhuye-core` / `zhuye-session` / 桌面宿主 `thread_factory` & `reload` 接入 `[goal].max_turns`（支持就地热更新不重绑会话）。
+  3. **单回合触顶检查点提示与 GPUI 同步**：Goal 活跃态触及 `max_iterations` / progress nudge 时不再注入 `FINAL ANSWER:` 误导文案，改为要求输出已验证进展与剩余项检查点；`AgentStore` 在收到 `GOAL_BUDGET_EXCEEDED` / `GOAL_BLOCKED` / `GOAL_NO_PROGRESS` 后同步核对并清理 `goal_active`。
+
 - **修复同步子代理 120s 超时截断、Rollout 轮转与中止 UI 误报及 `/goal` 停在方案不执行（submodule `desktop-patches` `c5615f8c`）**：
   1. **工具分级超时与子代理轮转父级保留**：`zhuye-tools` 为 `Tool` trait 新增 `execution_timeout` 并由 `ToolExecutionQueue` 结合调用方上限动态仲裁（长 `bash` / `background_wait` 保留 +5s 宽限）；`CallSubAgentTool` 将 `mode="sync"` 上限提高至 `900s` 并在工具说明引导优先 `mode="async"`；`zhuye-rollout` `rotate()` 保留 `parent_session_id`。
   2. **直连 `/goal` 校验模型修复与自主续跑**：`zhuye-goal` `verify_with_model` 将剥离组前缀的模型名写入 `ChatRequest.model`（消除空 `model` HTTP 400）；`zhuye-core` 在 `submission_loop` / `turn_runner` 新增独立 `/goal` 自动续跑队列（上限 `16` 轮，`GOAL_VERIFY_FAILED` 显式报错，`Op::Interrupt` 清理活跃 Goal，且与 `__queue_goal_driver__` 隔离），并在 `pre_loop` 注入 `## Goal Mode Active` 执行约束。
