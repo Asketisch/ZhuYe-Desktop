@@ -210,8 +210,43 @@ pub fn group_turn_items(turn: &Turn) -> Vec<GroupedTurnBlock> {
                     elapsed_ms: matched.and_then(|m| m.4),
                 }));
             }
-            TurnItem::ToolOutput { .. } | TurnItem::SubagentTool { .. } => {
+            TurnItem::ToolOutput { .. } => {
                 // 已配对进 ToolCall；跳过重复展开。
+            }
+            TurnItem::SubagentTool {
+                child_id,
+                role,
+                tool_name,
+                call_id,
+                done,
+                is_error,
+            } => {
+                let display_name = if role.trim().is_empty() {
+                    tool_name.clone()
+                } else {
+                    format!("{role} · {tool_name}")
+                };
+                let short_id: String = child_id.chars().take(8).collect();
+                let status = if !*done {
+                    ToolCallStatus::Running
+                } else if *is_error {
+                    ToolCallStatus::Error
+                } else {
+                    ToolCallStatus::Done
+                };
+                pending_entries.push(ActivityEntry::Tool(ActivityStep {
+                    call_id: call_id
+                        .clone()
+                        .unwrap_or_else(|| format!("sub-{child_id}-{idx}")),
+                    tool_name: display_name,
+                    args_summary: short_id,
+                    status,
+                    output_text: None,
+                    diff: None,
+                    path: None,
+                    elapsed_ms: None,
+                    is_error: *is_error,
+                }));
             }
             TurnItem::AssistantText { text, streaming } => {
                 // 空白占位文本不产生可见气泡，避免无意义切碎活动分组。

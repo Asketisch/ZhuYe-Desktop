@@ -17,7 +17,7 @@ use crate::stores::AgentStoreHandle;
 use crate::stores::types::{PendingApproval, PendingAskUser};
 use crate::theme::tokens::{RADIUS_LG, RADIUS_SM, ZhuyeTheme};
 use crate::ui::conversation::takeover_elicitation::FormError;
-use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, theme, tr};
+use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, theme, tr, tr_vars};
 
 /// 占据输入框位置的交互接管面板（按 审批 > 问答 > 询问 > Elicitation 优先级呈现首项）。
 pub struct TakeoversView {
@@ -112,6 +112,18 @@ impl TakeoversView {
     ) -> gpui_kit::AnyElement {
         let is_hook = matches!(ap.kind, crate::stores::types::PendingApprovalKind::Hook);
         let (id_a, id_s, id_d) = (ap.id.clone(), ap.id.clone(), ap.id.clone());
+        let subagent_source = ap.source_role.as_deref().map(|role| {
+            let short_id = ap
+                .source_session_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.chars().take(8).collect::<String>());
+            match short_id {
+                Some(id) => format!("{role} ({id})"),
+                None => role.to_string(),
+            }
+        });
 
         takeover_shell(
             IconName::TriangleAlert,
@@ -122,11 +134,20 @@ impl TakeoversView {
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(8.0))
                 .child(badge_pill(ap.title.clone(), t.warn_bg, t.warn, t))
                 .when(is_hook, |el| {
                     el.child(badge_pill(tr("approval.hookBadge", cx), t.fill, t.fg_3, t))
+                })
+                .when_some(subagent_source, |el, source| {
+                    el.child(badge_pill(
+                        tr_vars("approval.fromSubagent", &[("source", source)], cx),
+                        t.accent_bg,
+                        t.accent,
+                        t,
+                    ))
                 }),
         )
         .when(!ap.preview.trim().is_empty(), |el| {

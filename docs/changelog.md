@@ -4,6 +4,11 @@
 
 ## 未发布
 
+- **修复子代理不继承「完全访问」/沙箱策略、10k 上下文压缩熔断及 GPUI 可观测缺口（submodule `desktop-patches` `69338409`）**：
+  1. **每回合审批/沙箱与 Compactor 继承**：`NodeContext` → `ToolEventForwarder` → `ToolContext` 透传 `approval_policy` 与 `sandbox_policy`，`CallSubAgentTool` 经 `SpawnThreadOverrides` 写入子会话首条 `Op::UserInput.thread_settings`（同时保留 `subagent_scope` 越界写硬拒与 `.git`/`.agents`/`.aws`/`.zhuye` 边界）；`InheritablePolicy` 继承父会话 `compactor` 并新增 `subagent_m4_deps`（缺失时按 `WindowRatio(0.85)` 自适应），解决 1M 窗口模型下子代理在 ~10k token 误触发 `compact_rapid_refill` 中止的问题。
+  2. **审批来源标注、主动状态广播与 `activeWorkers` 修复**：`ApprovalRequestEvent` 新增可选 `source_role` / `source_session_id`（双 SDK 类型同步）；`CallSubAgentTool` 转发审批时补齐外层子代理来源（保留内层嵌套来源），并在 spawn 及所有终态退出路径主动推送 `EventMsg::SubagentStatus`；`activeWorkers` 改按运行中子代理数报告。
+  3. **GPUI 前端可见性与交互闭合**：`TakeoversView` 审批卡展示 `approval.fromSubagent` 来源徽章；`activity.rs` 将 `TurnItem::SubagentTool` 归入活动步骤分组（`role · tool_name`）取代静默跳过；`chat_view.rs` 清理 `sub_pop_open` 死字段并使底栏「子代理 (N)」按钮切换工作区胶囊「子代理」分节；`complete_session_bind` 在活跃线程就绪时主动刷新 `query_subagents`。
+
 - **修复「完全访问（`FullAccess`）」下工作区 `.git` 写操作被 OS 沙箱 / 路径保护持续拦截（submodule `desktop-patches` `7756839d`）**：
   1. **细粒度 `.git` 写控制与 `FullAccess` 联动**：`zhuye-config` `[sandbox]` 新增 `protect_git: Option<bool>`（`None` 跟随审批策略 / `true` 始终锁定 / `false` 允许工作区 `.git`）；`zhuye-sandbox` `OsSandbox::with_allow_git_write` 在保持系统目录、`.agents`/`.aws`/`.zhuye` 与敏感凭据读保护不变的前提下按需放行已有仓库 `.git` 写入；`zhuye-tools` / `zhuye-core` / `zhuye-session` 将 `allow_git_write` 贯通每轮 `turn_runner`、`ToolContext`、前后台 bash（含 `UntrustedGate::ForceSandbox` 保真）及 `classify_writable_path_with_git`。
   2. **宿主机与 GPUI 原生控制面**：`thread_factory` 与 `[sandbox]` 热重载同步 `protect_git`；拆分 `services/connect/sandbox.rs` 暴露 `protect_git`、`untrusted_gate_enforced`、`untrusted_gate_status` 与 `set_sandbox_protect_git`；`SandboxPageView` 与设置「行为」页提供三态 `.git` 开关，且当 `os_level = false` 但 `UntrustedGate` 仍拦截模型 bash 命令时如实展示门控状态；工具因 `.git` 保护失败时触发 `sandbox.gitBlockedHint` Toast 指引切换「完全访问」或放行 `.git` 写入。

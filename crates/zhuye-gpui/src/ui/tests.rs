@@ -289,6 +289,8 @@ async fn composer_prefill_and_takeovers_state_transitions(cx: &mut TestAppContex
                 preview: "cargo check".to_string(),
                 args: None,
                 risk: RiskLevel::Low,
+                source_role: None,
+                source_session_id: None,
             });
             st.set_pending_plan_for_test(Some(PendingPlan {
                 id: "plan-1".to_string(),
@@ -330,4 +332,147 @@ async fn composer_prefill_and_takeovers_state_transitions(cx: &mut TestAppContex
                 .is_some()
         );
     });
+}
+
+#[test]
+fn subagent_tool_items_group_into_activity_steps() {
+    use crate::stores::types::{ToolCallStatus, Turn, TurnItem, TurnRunStatus};
+    use crate::ui::conversation::activity::ActivityEntry;
+
+    let turn = Turn {
+        id: "turn-sub".to_string(),
+        rollout_id: None,
+        status: TurnRunStatus::Streaming,
+        tokens: None,
+        duration_ms: None,
+        completed_at: None,
+        complete_status: None,
+        items: vec![
+            TurnItem::ToolCall {
+                tool_name: "call_explorer".to_string(),
+                args_summary: "inspect".to_string(),
+                call_id: "c-parent".to_string(),
+                status: ToolCallStatus::Running,
+                child_id: None,
+                args_stream: None,
+                output_stream: None,
+            },
+            TurnItem::SubagentTool {
+                child_id: "fad6bcf0-1234".to_string(),
+                role: "explorer".to_string(),
+                tool_name: "bash".to_string(),
+                call_id: Some("c-sub-1".to_string()),
+                done: true,
+                is_error: false,
+            },
+            TurnItem::SubagentTool {
+                child_id: "fad6bcf0-1234".to_string(),
+                role: "explorer".to_string(),
+                tool_name: "glob".to_string(),
+                call_id: Some("c-sub-2".to_string()),
+                done: false,
+                is_error: false,
+            },
+        ],
+    };
+
+    let grouped = group_turn_items(&turn);
+    assert_eq!(grouped.len(), 1, "父子工具调用应折入同一活动组");
+    let GroupedTurnBlock::ActivityGroup { entries, .. } = &grouped[0] else {
+        panic!("预期 ActivityGroup");
+    };
+    assert_eq!(entries.len(), 3, "SubagentTool 不得被静默丢弃");
+    match &entries[1] {
+        ActivityEntry::Tool(step) => {
+            assert_eq!(step.tool_name, "explorer · bash");
+            assert_eq!(step.args_summary, "fad6bcf0");
+            assert_eq!(step.status, ToolCallStatus::Done);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    match &entries[2] {
+        ActivityEntry::Tool(step) => {
+            assert_eq!(step.tool_name, "explorer · glob");
+            assert_eq!(step.status, ToolCallStatus::Running);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+}
+
+#[gpui_kit::test]
+async fn subagent_approval_source_and_dock_button_open_capsule(cx: &mut TestAppContext) {
+    use zhuye_protocol::event_msg::{
+        ApprovalKind, ApprovalRequestEvent, SubagentRunStateMirror, SubagentStatusEvent,
+        SubagentStatusSnapshot,
+    };
+
+    let shell = boot_ui_harness(cx);
+    let win = cx.windows()[0];
+
+    cx.update(|cx| {
+        let agent_h = cx.global::<AgentStoreHandle>().0.clone();
+        let agent = cx.global::<HostRuntime>().agent.clone();
+        agent_h.update(cx, |store, cx| {
+            store.ingest_foreground_batch(
+                &[
+                    Event::new(
+                        "s1",
+                        EventMsg::ApprovalRequest(ApprovalRequestEvent {
+                            request_id: "sub-ap-1".into(),
+                            kind: ApprovalKind::Tool {
+                                tool_name: "bash".into(),
+                                args: serde_json::json!({"cmd": "echo hi"}),
+                            },
+                            risk: RiskLevel::Medium,
+                            source_role: Some("explorer".into()),
+                            source_session_id: Some("fad6bcf0-aabb-ccdd".into()),
+                        }),
+                    ),
+                    Event::new(
+                        "s1",
+                        EventMsg::SubagentStatus(SubagentStatusEvent {
+                            children: vec![SubagentStatusSnapshot {
+                                child_id: "fad6bcf0-aabb-ccdd".into(),
+                                role: "explorer".into(),
+                                state: SubagentRunStateMirror::Running,
+                                started_at: chrono::Utc::now(),
+                                finished_at: None,
+                                iteration: 1,
+                                current_tool: Some("bash".into()),
+                                total_tokens: 100,
+                                last_event: Some("bash".into()),
+                            }],
+                        }),
+                    ),
+                ],
+                false,
+                &agent,
+                cx,
+            );
+        });
+        let st = cx.global::<AgentStoreHandle>().0.read(cx).state();
+        assert_eq!(st.pending_approvals().len(), 1);
+        assert_eq!(
+            st.pending_approvals()[0].source_role.as_deref(),
+            Some("explorer")
+        );
+        assert_eq!(
+            st.pending_approvals()[0].source_session_id.as_deref(),
+            Some("fad6bcf0-aabb-ccdd")
+        );
+    });
+    cx.run_until_parked();
+
+    let _ = cx.update_window(win, |_, window, cx| {
+        let chat = shell.read(cx).chat.clone();
+        chat.update(cx, |this, cx| {
+            this.capsule_sections.subagents_open = true;
+            crate::ui::harness::todo_capsule::apply_capsule_open(this, true, cx);
+            this.focus_handle.focus(window, cx);
+        });
+        let chat_r = chat.read(cx);
+        assert!(chat_r.todo_pop_open);
+        assert!(chat_r.capsule_sections.subagents_open);
+    });
+    cx.run_until_parked();
 }

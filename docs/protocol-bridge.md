@@ -335,7 +335,7 @@ pub struct Submission {
 
 | 变体 | 前端响应 | 配对 Op |
 |---|---|---|
-| `approval_request` (Tool/Hook/Plan) | Open `ApprovalModal` | `tool_approval` / `hook_approval` |
+| `approval_request` (Tool/Hook/Plan) | Open `ApprovalModal`（若带 `source_role` / `source_session_id` 则展示来源子代理徽章） | `tool_approval` / `hook_approval` |
 | `ask_user_question` | Open `QuestionModal` (multi-Q) | `ask_user_question_response` (id = request_id) |
 | `ask_user_input` | Open `AskUserModal` (free text; `secret` 时掩码显示) | `ask_user_input_response` |
 | `permission_bubble` | Non-blocking toast (Bubble mode) | none |
@@ -413,7 +413,7 @@ fallback spec，**跨模型降级**）。
 | 变体 | 字段 | UI |
 |---|---|---|
 | `subagent_progress` | `SubagentProgressEvent`（通道一:推送） | Inspector 子代理区块滚动 feed（封顶 200 条）—— 父级 `CallSubAgentTool` 转发的子代理中间进度（message / tool_begin / tool_end） |
-| `subagent_status` | `SubagentStatusEvent`（通道二:查询应答） | Inspector 子代理区块状态快照（`zhuye_query_subagents` 发起;turn 收尾且 feed 非空时自动刷新,亦可手动） |
+| `subagent_status` | `SubagentStatusEvent`（查询应答与 `CallSubAgentTool` 主动推送） | Inspector / 悬浮胶囊与底栏「子代理」徽章状态快照（`CallSubAgentTool` spawn 与终态退出主动推送，`complete_session_bind` 与 `zhuye_query_subagents` 亦触发刷新） |
 
 续派沿用 `call_<role>`，参数 `session_id` 指向同角色已完成的子会话；活动组与工具行显示“继续子代理对话”，侧栏仍使用该子会话查看历史。
 

@@ -32,6 +32,8 @@ pub fn gate_to_synthetic_event(gate: &PendingInteraction) -> Option<EventMsg> {
                     args,
                 },
                 risk: RiskLevel::Medium,
+                source_role: None,
+                source_session_id: None,
             }))
         }
         InteractionKind::Hook { hook_name } => {
@@ -50,6 +52,8 @@ pub fn gate_to_synthetic_event(gate: &PendingInteraction) -> Option<EventMsg> {
                     decision_preview: preview,
                 },
                 risk: RiskLevel::Medium,
+                source_role: None,
+                source_session_id: None,
             }))
         }
         InteractionKind::Question => {

@@ -44,7 +44,6 @@ pub struct ChatView {
     pub(crate) git_branch: Option<String>,
     pub(crate) git_summary: Option<(usize, usize)>,
     pub(crate) bind_seq: u64,
-    pub(crate) sub_pop_open: bool,
     pub(crate) todo_pop_open: bool,
     pub(crate) bg_strip_collapsed: bool,
     pub(crate) capsule_sections: CapsulePanelState,
@@ -86,7 +85,6 @@ impl ChatView {
             git_branch: None,
             git_summary: None,
             bind_seq: 0,
-            sub_pop_open: false,
             todo_pop_open: capsule_open,
             bg_strip_collapsed: false,
             capsule_sections: CapsulePanelState::default(),
@@ -254,12 +252,21 @@ impl Render for ChatView {
                                                                 )],
                                                                 cx,
                                                             ),
-                                                            self.sub_pop_open,
+                                                            self.todo_pop_open
+                                                                && self.capsule_sections.subagents_open,
                                                             &t,
                                                         )
-                                                        .on_click(cx.listener(|this, _, _, cx| {
-                                                            this.sub_pop_open = !this.sub_pop_open;
-                                                            cx.notify();
+                                                        .on_click(cx.listener(|this, _, window, cx| {
+                                                            let next = !(this.todo_pop_open
+                                                                && this
+                                                                    .capsule_sections
+                                                                    .subagents_open);
+                                                            this.capsule_sections.subagents_open =
+                                                                true;
+                                                            apply_capsule_open(this, next, cx);
+                                                            if next {
+                                                                this.focus_handle.focus(window, cx);
+                                                            }
                                                         })),
                                                     )
                                                 })
