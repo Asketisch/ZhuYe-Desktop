@@ -81,6 +81,45 @@ pub fn badge_pill(label: impl Into<String>, bg: Hsla, fg: Hsla, t: &ZhuyeTheme) 
         .into_any_element()
 }
 
+/// 计算子代理运行态徽章对应的文案键、背景色与前景色。
+pub(crate) fn subagent_state_badge_spec(
+    state: zhuye_protocol::event_msg::SubagentRunStateMirror,
+    neutral_done: bool,
+    t: &ZhuyeTheme,
+) -> (&'static str, Hsla, Hsla) {
+    use zhuye_protocol::event_msg::SubagentRunStateMirror;
+
+    match state {
+        SubagentRunStateMirror::Running => (
+            "common.running",
+            if neutral_done {
+                t.accent_soft
+            } else {
+                t.accent_bg
+            },
+            t.accent,
+        ),
+        SubagentRunStateMirror::Completed => (
+            "harness.lanes.done",
+            if neutral_done { t.fill } else { t.ok_bg },
+            if neutral_done { t.fg_3 } else { t.ok },
+        ),
+        SubagentRunStateMirror::Cancelled => ("harness.lanes.cancelled", t.warn_bg, t.warn),
+        SubagentRunStateMirror::Failed => ("harness.lanes.failed", t.danger_bg, t.danger),
+    }
+}
+
+/// 将子代理运行态映射为统一语义徽章，避免把 Cancelled / Failed 误渲染为已完成。
+pub fn subagent_state_badge(
+    state: zhuye_protocol::event_msg::SubagentRunStateMirror,
+    neutral_done: bool,
+    t: &ZhuyeTheme,
+    cx: &App,
+) -> AnyElement {
+    let (key, bg, fg) = subagent_state_badge_spec(state, neutral_done, t);
+    badge_pill(tr(key, cx), bg, fg, t)
+}
+
 /// 键盘快捷键提示标签（如 `⌘K`、`Esc`、`↑↓`）。
 pub fn key_hint(label: impl Into<String>, t: &ZhuyeTheme) -> AnyElement {
     div()

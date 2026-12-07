@@ -4,6 +4,11 @@
 
 ## 未发布
 
+- **修复同步子代理 120s 超时截断、Rollout 轮转与中止 UI 误报及 `/goal` 停在方案不执行（submodule `desktop-patches` `c5615f8c`）**：
+  1. **工具分级超时与子代理轮转父级保留**：`zhuye-tools` 为 `Tool` trait 新增 `execution_timeout` 并由 `ToolExecutionQueue` 结合调用方上限动态仲裁（长 `bash` / `background_wait` 保留 +5s 宽限）；`CallSubAgentTool` 将 `mode="sync"` 上限提高至 `900s` 并在工具说明引导优先 `mode="async"`；`zhuye-rollout` `rotate()` 保留 `parent_session_id`。
+  2. **直连 `/goal` 校验模型修复与自主续跑**：`zhuye-goal` `verify_with_model` 将剥离组前缀的模型名写入 `ChatRequest.model`（消除空 `model` HTTP 400）；`zhuye-core` 在 `submission_loop` / `turn_runner` 新增独立 `/goal` 自动续跑队列（上限 `16` 轮，`GOAL_VERIFY_FAILED` 显式报错，`Op::Interrupt` 清理活跃 Goal，且与 `__queue_goal_driver__` 隔离），并在 `pre_loop` 注入 `## Goal Mode Active` 执行约束。
+  3. **GPUI 子代理四态语义徽章、Rollout 对账与 Goal 同步**：`primitives::subagent_state_badge` 替换 3 处 `common.done` 二分映射，正确区分 `Running` / `Done` / `Cancelled` / `Failed`；`replay` 与 `replay_reconcile` 对账 `InputDisposition` 与 `ToolExecution` / 未闭合工具调用；`message_rows::render_aborted_turn_notice` 为 `TurnRunStatus::Aborted` 渲染只读警示条；`AgentStore` 与 `reducer::background` 同步清理终态 `goal_active` 并标注 `goal-cont-*` 自动续行说明。
+
 - **修复子代理不继承「完全访问」/沙箱策略、10k 上下文压缩熔断及 GPUI 可观测缺口（submodule `desktop-patches` `69338409`）**：
   1. **每回合审批/沙箱与 Compactor 继承**：`NodeContext` → `ToolEventForwarder` → `ToolContext` 透传 `approval_policy` 与 `sandbox_policy`，`CallSubAgentTool` 经 `SpawnThreadOverrides` 写入子会话首条 `Op::UserInput.thread_settings`（同时保留 `subagent_scope` 越界写硬拒与 `.git`/`.agents`/`.aws`/`.zhuye` 边界）；`InheritablePolicy` 继承父会话 `compactor` 并新增 `subagent_m4_deps`（缺失时按 `WindowRatio(0.85)` 自适应），解决 1M 窗口模型下子代理在 ~10k token 误触发 `compact_rapid_refill` 中止的问题。
   2. **审批来源标注、主动状态广播与 `activeWorkers` 修复**：`ApprovalRequestEvent` 新增可选 `source_role` / `source_session_id`（双 SDK 类型同步）；`CallSubAgentTool` 转发审批时补齐外层子代理来源（保留内层嵌套来源），并在 spawn 及所有终态退出路径主动推送 `EventMsg::SubagentStatus`；`activeWorkers` 改按运行中子代理数报告。

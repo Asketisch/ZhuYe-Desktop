@@ -1,14 +1,20 @@
 //! 悬浮工作区胶囊面板的多分节折叠、全部折叠与点按按钮/Esc 收起隐藏 UI 回归测试。
 
 use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, px};
-use zhuye_protocol::event_msg::{SubagentRunStateMirror, SubagentStatusSnapshot};
+use zhuye_protocol::event_msg::{
+    EventMsg, SubagentRunStateMirror, SubagentStatusSnapshot, TokenUsage, TurnCompleteEvent,
+    TurnStartedEvent, TurnStatus,
+};
+use zhuye_protocol::{Event, TurnId};
 
+use crate::app::HostRuntime;
 use crate::i18n::{I18nState, Locale};
 use crate::stores::types::{
     TodoItemState, TodoItemStatus, ToolCallStatus, Turn, TurnItem, TurnRunStatus,
 };
 use crate::stores::{AgentStoreHandle, PreferencesStore, ShellUiHandle};
 use crate::ui::nav::NavController;
+use crate::ui::primitives::{subagent_state_badge_spec, theme, tr};
 use crate::ui::tests::boot_ui_harness;
 
 fn settle(vcx: &mut VisualTestContext) {
@@ -229,5 +235,112 @@ async fn workspace_capsule_supports_section_collapse_fold_all_and_hide_button(
     assert!(
         vcx.debug_bounds("chat-todo-popover").is_none(),
         "按 Esc 应可关闭右上角悬浮胶囊面板"
+    );
+}
+
+#[gpui_kit::test]
+async fn subagent_badges_goal_sync_and_aborted_turn_notice_behave_consistently(
+    cx: &mut TestAppContext,
+) {
+    let _shell = boot_ui_harness(cx);
+    let win = cx.windows()[0];
+    let mut vcx = VisualTestContext::from_window(win, cx);
+    vcx.simulate_resize(gpui_kit::size(px(1380.0), px(880.0)));
+    vcx.update(|_, cx| {
+        cx.set_global(I18nState {
+            locale: Locale::ZhCn,
+        });
+        NavController::go_chat(cx);
+    });
+    settle(&mut vcx);
+
+    // 1) 子代理四态语义徽章在 Cancelled / Failed 时不得退回显示为“已完成 / Done”
+    vcx.read(|cx| {
+        let t = theme(cx);
+        let (k_run, _, _) = subagent_state_badge_spec(SubagentRunStateMirror::Running, false, &t);
+        let (k_done, _, _) = subagent_state_badge_spec(SubagentRunStateMirror::Completed, true, &t);
+        let (k_cancel, _, _) =
+            subagent_state_badge_spec(SubagentRunStateMirror::Cancelled, false, &t);
+        let (k_fail, _, _) = subagent_state_badge_spec(SubagentRunStateMirror::Failed, false, &t);
+        assert_eq!(k_run, "common.running");
+        assert_eq!(k_done, "harness.lanes.done");
+        assert_eq!(k_cancel, "harness.lanes.cancelled");
+        assert_eq!(k_fail, "harness.lanes.failed");
+        assert_ne!(tr(k_cancel, cx), tr("harness.lanes.done", cx));
+        assert_ne!(tr(k_fail, cx), tr("harness.lanes.done", cx));
+        assert_eq!(
+            tr("chat.turn.abortedHint", cx),
+            "本轮在完成前已中止，输出可能不完整。"
+        );
+    });
+
+    // 2) goal-cont-* 自动续行会在 Turn 顶部插入系统说明，且 TurnComplete + 无 snapshot 会清理 goal_active
+    let store = vcx.read(|cx| cx.global::<AgentStoreHandle>().0.clone());
+    let agent = vcx.read(|cx| cx.global::<HostRuntime>().agent.clone());
+    vcx.update(|_, cx| {
+        store.update(cx, |s, cx| {
+            s.hydrate_session_typed("sess-goal-aborted-ui".into(), &[], &agent, cx);
+            s.set_goal_active(true, false, cx);
+            s.ingest_foreground_batch(
+                &[
+                    Event::new(
+                        "goal-cont-1",
+                        EventMsg::TurnStarted(TurnStartedEvent {
+                            turn_id: TurnId::new(),
+                            user_message_id: None,
+                        }),
+                    ),
+                    Event::new(
+                        "goal-cont-1",
+                        EventMsg::TurnComplete(TurnCompleteEvent {
+                            turn_id: TurnId::new(),
+                            usage: TokenUsage::default(),
+                            status: TurnStatus::Success,
+                        }),
+                    ),
+                ],
+                false,
+                &agent,
+                cx,
+            );
+            let st = s.state_mut_for_test();
+            st.push_turn_for_test(Turn {
+                id: "t-aborted".into(),
+                rollout_id: Some("t-aborted".into()),
+                items: vec![TurnItem::AssistantText {
+                    text: "partial response".into(),
+                    streaming: false,
+                }],
+                status: TurnRunStatus::Aborted,
+                tokens: None,
+                duration_ms: None,
+                completed_at: None,
+                complete_status: None,
+            });
+            cx.notify();
+        });
+    });
+    settle(&mut vcx);
+
+    vcx.read(|cx| {
+        let s = store.read(cx);
+        assert!(
+            !s.state().goal_active(),
+            "TurnComplete 后若引擎已无 goal_snapshot，前端 goal_active 应同步清理"
+        );
+        let cont_turn = s
+            .state()
+            .turns()
+            .iter()
+            .find(|t| t.id == "goal-cont-1")
+            .expect("goal-cont turn should exist");
+        assert!(cont_turn.items.iter().any(|it| matches!(
+            it,
+            TurnItem::SystemNote { text } if text.contains("Goal")
+        )));
+    });
+    assert!(
+        vcx.debug_bounds("turn-aborted-notice-t-aborted").is_some(),
+        "Aborted 回合应渲染明确的中止提示条"
     );
 }

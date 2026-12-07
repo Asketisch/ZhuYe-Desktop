@@ -1,12 +1,12 @@
 //! Rollout 重放（消息/附件/Todo/Token 用量与缓存快照重构）单元测试。
 
-use zhuye_protocol::{MessageRole, RolloutRecord, TurnId};
+use zhuye_protocol::{MessageRole, RolloutRecord, ThreadId, ToolExecutionPhase, TurnId};
 
 use super::aux_types::QuestionCardStatus;
 use super::replay::{
     strip_injected_system_blocks, todos_from_rollout, tokens_from_rollout, turns_from_rollout,
 };
-use super::types::{TurnItem, UserAttachmentMeta};
+use super::types::{ToolCallStatus, TurnItem, TurnRunStatus, UserAttachmentMeta};
 
 #[test]
 fn strip_injected_blocks_preserves_user_prose() {
@@ -237,4 +237,121 @@ fn replay_restores_ask_user_question_card_across_messages() {
         }
         other => panic!("期望 TurnItem::QuestionCard，实际: {other:?}"),
     }
+}
+
+#[test]
+fn replay_marks_aborted_turn_unclosed_tools_and_unknown_phase_as_error() {
+    let tid = TurnId::new();
+    let sid = ThreadId::new();
+    let records = vec![
+        RolloutRecord::Message {
+            turn_id: tid,
+            role: MessageRole::User,
+            content: serde_json::json!([{ "type": "text", "text": "run child" }]),
+        },
+        RolloutRecord::Message {
+            turn_id: tid,
+            role: MessageRole::Assistant,
+            content: serde_json::json!([
+                { "type": "tool_use", "id": "call-ok", "name": "Read", "args": { "path": "a.rs" } },
+                { "type": "tool_use", "id": "call-hang", "name": "call_coder", "args": {} },
+                { "type": "tool_use", "id": "call-missing", "name": "bash", "args": {} }
+            ]),
+        },
+        RolloutRecord::Message {
+            turn_id: tid,
+            role: MessageRole::Tool,
+            content: serde_json::json!([
+                {
+                    "type": "tool_result",
+                    "call_id": "call-ok",
+                    "output": { "content": [], "is_error": false, "metadata": {}, "elapsed_ms": 5 }
+                }
+            ]),
+        },
+        RolloutRecord::ToolExecution {
+            session_id: sid,
+            turn_id: tid,
+            call_id: "call-hang".into(),
+            tool_name: "call_coder".into(),
+            phase: ToolExecutionPhase::Unknown,
+            is_error: None,
+            at: chrono::Utc::now(),
+        },
+        RolloutRecord::InputDisposition {
+            turn_id: tid,
+            disposition: "aborted".into(),
+            reason: "user_interrupt".into(),
+            at: chrono::Utc::now(),
+        },
+    ];
+
+    let (turns, _) = turns_from_rollout(&records);
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].status, TurnRunStatus::Aborted);
+
+    let tool_status = |cid: &str| {
+        turns[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                TurnItem::ToolCall {
+                    call_id, status, ..
+                } if call_id == cid => Some(*status),
+                _ => None,
+            })
+            .expect("tool call should exist")
+    };
+    assert_eq!(tool_status("call-ok"), ToolCallStatus::Done);
+    assert_eq!(tool_status("call-hang"), ToolCallStatus::Error);
+    assert_eq!(tool_status("call-missing"), ToolCallStatus::Error);
+}
+
+#[test]
+fn replay_records_failed_input_disposition_and_error_tool_result() {
+    let tid = TurnId::new();
+    let records = vec![
+        RolloutRecord::Message {
+            turn_id: tid,
+            role: MessageRole::Assistant,
+            content: serde_json::json!([
+                { "type": "tool_use", "id": "call-fail", "name": "bash", "args": {} }
+            ]),
+        },
+        RolloutRecord::Message {
+            turn_id: tid,
+            role: MessageRole::Tool,
+            content: serde_json::json!([
+                {
+                    "type": "tool_result",
+                    "call_id": "call-fail",
+                    "output": {
+                        "content": [{ "type": "text", "text": "boom" }],
+                        "is_error": true,
+                        "metadata": {},
+                        "elapsed_ms": 12
+                    }
+                }
+            ]),
+        },
+        RolloutRecord::InputDisposition {
+            turn_id: tid,
+            disposition: "failed".into(),
+            reason: "error:GOAL_VERIFY_FAILED:model must be nonempty".into(),
+            at: chrono::Utc::now(),
+        },
+    ];
+
+    let (turns, _) = turns_from_rollout(&records);
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].status, TurnRunStatus::Aborted);
+    assert!(turns[0].items.iter().any(|item| matches!(
+        item,
+        TurnItem::ToolCall { call_id, status: ToolCallStatus::Error, .. } if call_id == "call-fail"
+    )));
+    assert!(turns[0].items.iter().any(|item| matches!(
+        item,
+        TurnItem::Error { code, message }
+            if code == "GOAL_VERIFY_FAILED" && message == "model must be nonempty"
+    )));
 }

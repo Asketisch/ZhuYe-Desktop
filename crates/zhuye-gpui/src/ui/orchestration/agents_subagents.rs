@@ -7,12 +7,14 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
-use zhuye_protocol::event_msg::{SubagentRunStateMirror, SubagentStatusSnapshot};
+use zhuye_protocol::event_msg::SubagentStatusSnapshot;
 
 use super::agents_tab::AgentsTabState;
 use crate::app::HostRuntime;
 use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
-use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, tr, tr_vars};
+use crate::ui::primitives::{
+    ToastDispatch, badge_pill, icon_btn, pill_btn, subagent_state_badge, tr, tr_vars,
+};
 
 impl AgentsTabState {
     fn save_spec(&mut self, cx: &mut Context<Self>) {
@@ -187,7 +189,6 @@ impl AgentsTabState {
                 )
             })
             .children(lanes.into_iter().map(|lane| {
-                let is_running = lane.state == SubagentRunStateMirror::Running;
                 div()
                     .p(px(10.0))
                     .rounded(px(RADIUS_MD))
@@ -223,19 +224,7 @@ impl AgentsTabState {
                                     )),
                             ),
                     )
-                    .child(badge_pill(
-                        tr(
-                            if is_running {
-                                "common.running"
-                            } else {
-                                "common.done"
-                            },
-                            cx,
-                        ),
-                        if is_running { t.accent_soft } else { t.fill },
-                        if is_running { t.accent } else { t.fg_3 },
-                        t,
-                    ))
+                    .child(subagent_state_badge(lane.state, true, t, cx))
             }))
     }
 }
