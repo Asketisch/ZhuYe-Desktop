@@ -4,7 +4,8 @@ use serde_json::json;
 use zhuye_protocol::{MessageRole, RolloutRecord, ThreadId, TurnId};
 
 use super::session_title::{
-    TitleScanState, collapse_and_truncate, derive_rollout_message_title, strip_injection,
+    TitleScanState, clean_message_text_for_title, collapse_and_truncate,
+    derive_rollout_message_title, extract_rollout_message_text, strip_injection,
 };
 
 #[test]
@@ -90,5 +91,33 @@ fn collapse_and_truncate_and_strip_injection_preserve_edge_semantics() {
     assert_eq!(
         strip_injection("<system-reminder>x</system-reminder>"),
         "<system-reminder>x</system-reminder>"
+    );
+}
+
+#[test]
+fn filters_legacy_and_wrapped_goal_continuation_from_titles() {
+    let direct_wake =
+        "继续推进并执行当前目标（上一轮校验尚未达成目标，请基于事实状态继续完成改动与验证）。";
+    let cont_block = "[goal continuation] Continue working toward the active goal.\n\n<objective>build</objective>";
+    assert_eq!(clean_message_text_for_title(direct_wake, false), None);
+    assert_eq!(clean_message_text_for_title(cont_block, false), None);
+    assert_eq!(
+        clean_message_text_for_title("继续推进当前目标(队列 goal 续跑)。", false),
+        None
+    );
+
+    let combined = json!([
+        {"type": "text", "text": direct_wake},
+        {"type": "text", "text": cont_block}
+    ]);
+    assert_eq!(extract_rollout_message_text(&combined), None);
+
+    let mixed_user = json!([
+        {"type": "text", "text": "帮我看下构建日志"},
+        {"type": "text", "text": cont_block}
+    ]);
+    assert_eq!(
+        extract_rollout_message_text(&mixed_user).as_deref(),
+        Some("帮我看下构建日志")
     );
 }

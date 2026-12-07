@@ -380,3 +380,103 @@ async fn plan_mode_moves_to_chat_top_right_capsule_and_never_replaces_permission
     );
     let _ = vcx.read(|cx| cx.global::<HostRuntime>().agent.clone());
 }
+
+#[gpui_kit::test]
+async fn scroll_to_bottom_button_tracks_scroll_position_and_ignores_goal_continuation(
+    cx: &mut TestAppContext,
+) {
+    let (shell, mut vcx) = setup(cx);
+    let store = vcx.read(|cx| cx.global::<AgentStoreHandle>().0.clone());
+
+    vcx.update(|_, cx| {
+        store.update(cx, |s, cx| {
+            let st = s.state_mut_for_test();
+            st.set_loaded_session_id_for_test(Some("sess-goal-scroll".into()));
+            st.set_turns_for_test((0..10).map(sample_turn).collect());
+            cx.notify();
+        });
+    });
+    settle(&mut vcx);
+
+    let msgs = vcx.read(|cx| shell.read(cx).chat.read(cx).messages.clone());
+    assert!(
+        vcx.debug_bounds("chat-scroll-to-bottom").is_none(),
+        "初始位于底部时不应显示回到底部按钮"
+    );
+
+    // 1) 上滑后按钮显现，且追加 goal-cont-* 续跑回合与流式输出时保持阅读位置不拉底
+    let list_bounds = vcx
+        .debug_bounds("zhuye-message-list")
+        .expect("应渲染 zhuye-message-list");
+    vcx.simulate_event(ScrollEvent {
+        position: list_bounds.center(),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(180.0))),
+        ..Default::default()
+    });
+    settle(&mut vcx);
+
+    assert!(
+        vcx.debug_bounds("chat-scroll-to-bottom").is_some(),
+        "用户向上滑动离开底部后，输入框上方应出现回到底部按钮"
+    );
+    let paused_y = vcx.read(|cx| msgs.read(cx).scroll_handle().offset().y);
+
+    vcx.update(|_, cx| {
+        store.update(cx, |s, cx| {
+            s.state_mut_for_test().push_turn_for_test(Turn {
+                id: "goal-cont-1".into(),
+                rollout_id: None,
+                items: vec![
+                    TurnItem::SystemNote {
+                        text: "Goal 校验未通过，自动进入下一轮继续执行".into(),
+                    },
+                    TurnItem::AssistantText {
+                        text: "第 2 轮自主继续执行输出\n\n继续验证测试".into(),
+                        streaming: true,
+                    },
+                ],
+                status: TurnRunStatus::Streaming,
+                tokens: None,
+                duration_ms: None,
+                completed_at: None,
+                complete_status: None,
+            });
+            cx.notify();
+        });
+    });
+    settle(&mut vcx);
+
+    vcx.read(|cx| {
+        let m = msgs.read(cx);
+        assert!(!m.is_following_bottom());
+        assert!(
+            (m.scroll_handle().offset().y - paused_y).abs() < px(1.0),
+            "Goal 续跑期间不得擅自拉回底部: now={:?}, kept={paused_y:?}",
+            m.scroll_handle().offset().y
+        );
+    });
+    assert!(
+        vcx.debug_bounds("chat-scroll-to-bottom").is_some(),
+        "停留在上部期间回到底部按钮应持续可见"
+    );
+
+    // 2) 点击回到底部按钮：一键跳到底部、隐藏按钮并恢复流式跟随
+    click(&mut vcx, "chat-scroll-to-bottom");
+    settle(&mut vcx);
+    vcx.read(|cx| {
+        let m = msgs.read(cx);
+        let (off, max) = (
+            m.scroll_handle().offset().y,
+            m.scroll_handle().max_offset().y,
+        );
+        assert!(m.is_following_bottom(), "点击回到底部后应恢复跟随状态");
+        assert!(
+            off <= -max + px(1.0),
+            "点击后应立即滚动到底部: off={off:?}, max={max:?}"
+        );
+    });
+    assert!(
+        vcx.debug_bounds("chat-scroll-to-bottom").is_none(),
+        "回到最底部后按钮应自动隐藏"
+    );
+}

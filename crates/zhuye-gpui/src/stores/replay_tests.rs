@@ -355,3 +355,79 @@ fn replay_records_failed_input_disposition_and_error_tool_result() {
             if code == "GOAL_VERIFY_FAILED" && message == "model must be nonempty"
     )));
 }
+
+#[test]
+fn replay_hides_goal_continuation_user_bubbles_for_wrapped_and_legacy_records() {
+    let tid1 = TurnId::new();
+    let tid2 = TurnId::new();
+    let tid3 = TurnId::new();
+    let records = vec![
+        RolloutRecord::Message {
+            turn_id: tid1,
+            role: MessageRole::User,
+            content: serde_json::json!([{ "type": "text", "text": "帮我重构 submodule" }]),
+        },
+        RolloutRecord::Message {
+            turn_id: tid1,
+            role: MessageRole::Assistant,
+            content: serde_json::json!([{ "type": "text", "text": "首轮完成" }]),
+        },
+        // 历史未加标签的双文本块（如会话 a9d8f0d4 落盘结构）
+        RolloutRecord::Message {
+            turn_id: tid2,
+            role: MessageRole::User,
+            content: serde_json::json!([
+                {
+                    "type": "text",
+                    "text": "继续推进并执行当前目标（上一轮校验尚未达成目标，请基于事实状态继续完成改动与验证）。"
+                },
+                {
+                    "type": "text",
+                    "text": "[goal continuation] Continue working toward the active goal.\n\n<objective>goal</objective>"
+                }
+            ]),
+        },
+        RolloutRecord::Message {
+            turn_id: tid2,
+            role: MessageRole::Assistant,
+            content: serde_json::json!([{ "type": "text", "text": "第二轮自主继续" }]),
+        },
+        // 新格式：<system-reminder> 包裹的续跑上下文
+        RolloutRecord::Message {
+            turn_id: tid3,
+            role: MessageRole::User,
+            content: serde_json::json!([
+                {
+                    "type": "text",
+                    "text": "<system-reminder>[goal continuation] Continue working toward the active goal.</system-reminder>"
+                }
+            ]),
+        },
+        RolloutRecord::Message {
+            turn_id: tid3,
+            role: MessageRole::Assistant,
+            content: serde_json::json!([{ "type": "text", "text": "第三轮达成目标" }]),
+        },
+    ];
+
+    let (turns, _) = turns_from_rollout(&records);
+    assert_eq!(turns.len(), 3);
+    assert!(turns[0].items.iter().any(|it| matches!(
+        it,
+        TurnItem::UserText { text } if text == "帮我重构 submodule"
+    )));
+    for (idx, turn) in turns.iter().enumerate().skip(1) {
+        assert!(
+            !turn
+                .items
+                .iter()
+                .any(|it| matches!(it, TurnItem::UserText { .. })),
+            "自动续跑回合 turn[{idx}] 不得还原出伪用户气泡: {:?}",
+            turn.items
+        );
+        assert!(turn.items.iter().any(|it| matches!(
+            it,
+            TurnItem::SystemNote { text } if text.contains("Goal")
+        )));
+    }
+}

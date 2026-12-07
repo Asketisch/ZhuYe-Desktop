@@ -9,7 +9,9 @@
 > `crates/zhuye-desktop-host/src/**`（宿主机协调层）+ `crates/zhuye-gpui/src/**`（纯 Rust GPUI 原生前端）。
 > 历史各轮审计流水见文末「[历史审计记录](#历史审计记录)」。
 
-> 最近审计：submodule `2ab9ff2`（上一审计 `e3974ed`）。本批为桌面端 `desktop-patches` 本地补丁（`e3974ed7..2ab9ff2d`）：**协议面（`Op` 29 / `EventMsg` 63）与外部依赖零变化**。①`zhuye-core` 在 `AgentConfig` 新增会话级固定审批策略槽 `approval_policy: Arc<RwLock<Option<ApprovalPolicy>>>`（`with_approval_policy` / `set_approval_policy` / `current_approval_policy`），并在 `submission_loop::LoopState` 记录最近根回合设置 `last_turn_settings`；②`build_goal_continuation_submission`（`goal-cont-*`）与 `build_background_wake_submission`（`bg-wake-*`）改由 `effective_continuation_settings` 沿用「实时固定策略优先 + `last_turn_settings` 兜底 + `sandbox_default` 回填」，`turn_runner` 为缺省覆盖统一回填会话级 `approval_policy` / `sandbox_policy`（同时消除子代理与 `.git` 写锁在续跑时退回）；桌面端闭环见 §3.48。
+> 最近审计：submodule `fda396d`（上一审计 `2ab9ff2`）。本批为桌面端 `desktop-patches` 本地补丁（`2ab9ff2d..fda396d0`）：**协议面（`Op` 29 / `EventMsg` 63）与外部依赖零变化**。①`zhuye-core` `turn_runner::handle_user_input` 在排空 `steering_queue` 时保留 `SteeringPriority::Attachment` 语义并用 `reminder::wrap_inline` 包裹文本，且 `goal-cont-*` 在 `steering_queue` 已含 `[goal continuation]` 时不叠放重复唤醒文案；②`input::build_goal_continuation_submission` 与 `zhuye-session::queue_driver` 对内部 `/goal` 自动续跑提示统一包裹 `<system-reminder>` 并对齐 `goal-cont-` / `__goal_auto_continue__` 标识；桌面端闭环见 §3.49。
+
+> 上一轮审计：submodule `2ab9ff2`（上一审计 `e3974ed`）。本批为桌面端 `desktop-patches` 本地补丁（`e3974ed7..2ab9ff2d`）：**协议面（`Op` 29 / `EventMsg` 63）与外部依赖零变化**。①`zhuye-core` 在 `AgentConfig` 新增会话级固定审批策略槽 `approval_policy: Arc<RwLock<Option<ApprovalPolicy>>>`（`with_approval_policy` / `set_approval_policy` / `current_approval_policy`），并在 `submission_loop::LoopState` 记录最近根回合设置 `last_turn_settings`；②`build_goal_continuation_submission`（`goal-cont-*`）与 `build_background_wake_submission`（`bg-wake-*`）改由 `effective_continuation_settings` 沿用「实时固定策略优先 + `last_turn_settings` 兜底 + `sandbox_default` 回填」，`turn_runner` 为缺省覆盖统一回填会话级 `approval_policy` / `sandbox_policy`（同时消除子代理与 `.git` 写锁在续跑时退回）；桌面端闭环见 §3.48。
 
 > 上一轮审计：submodule `e3974ed`（上一审计 `c5615f8`）。本批为桌面端 `desktop-patches` 本地补丁（`c5615f8c..e3974ed7`）：**协议面（`Op` 29 / `EventMsg` 63）与外部依赖零变化**。①`zhuye-goal` 修正 `token_budget = None` 的语义为「不设 token 预算上限」（`DEFAULT_TOKEN_BUDGET = 500_000` 仅作常量兼容保留）、新增 `GoalStopReason::{BudgetLimited, RepeatedBlocker, NoProgress}` 与连续无工具 `unmet` 熔断（`NO_PROGRESS_THRESHOLD = 3`），并在 `on_turn_end_with_signals` 中确保 `verdict.is_met() && command_passed` 优先于预算判停且暴露 `turn_count` / `tokens_used` / `stop_reason`；②`zhuye-core` 在 `turn_runner` 新增 `goal_effective_tokens`（先调 `repair_unfolded_cache_segments()` 再按 `(input - cached) + output` 排除 KV 缓存重读）、修正直连 `/goal` 非 `Complete` 终态前发射显式 `GOAL_BUDGET_EXCEEDED` / `GOAL_BLOCKED` / `GOAL_NO_PROGRESS` 错误、修正 telemetry `"goal_turn"` 为真实 `tr.turn_count`、补充无正文时基于工具统计的校验兜底上下文，并将 `[goal].max_turns` 接入 `AgentConfig::goal_max_turns`（经 `zhuye-session::config_map` 与宿主同步支持）；③`zhuye-core` `pre_loop` / `nudge` / `model_call` 在 Goal 活跃态遇到 `max_iterations` / nudge 检查点时不再注入误导性的 `FINAL ANSWER:` 强收口文案，改为引导总结已验证进度与剩余工作供下一轮续跑，桌面端闭环见 §3.47。
 
@@ -673,3 +675,15 @@ toast（半成品输出被 `agent_message_reset` 清空后的显性反馈），�
 | GPUI 零竞态同步 | `session_effects::apply_permission_selection`、`agent_store_ops::sync_new_session_policies`（覆盖新建与切回历史会话）及 `worktree_submit` 同步固定已持久化 `ApprovalPolicy` 到宿主机与后端线程 |
 
 回归用例：`zhuye-core` `agent_config_approval_policy_defaults_none_and_shares_via_clone`、`pinned_approval_policy_applies_to_default_turns_and_switches_live`、`goal_continuation_inherits_turn1_full_access_without_prompt`、`goal_continuation_prefers_live_pinned_policy_over_turn1_settings`、`idle_auto_wake_inherits_turn_approval_policy`、`zhuye-desktop-host` `prepare_and_submit_turn_single_bind_with_full_access_and_goal_preserves_goal`、`hot_reload_forced_rebind_preserves_pinned_approval_policy`、`zhuye-gpui` `complete_session_bind_syncs_saved_full_access_policy_into_host`。
+
+### 3.49 Goal 自主续跑隐藏封装与智能滚动跟随/回底浮钮（submodule `2ab9ff2` → `fda396d`）
+
+针对 `/goal` 自动续跑时内部提示泄漏为用户气泡（如会话 `a9d8f0d4`），以及 `/goal` 执行期间用户向上查看被强制拉回底部、缺少一键回底按钮的问题：
+
+| 维度 | 处理 |
+|---|---|
+| 引擎隐式续跑封装 | `zhuye-core` `handle_user_input` 为 `SteeringPriority::Attachment` 挂载项补齐 `reminder::wrap_inline` 包裹且在 `goal-cont-*` 已含 `[goal continuation]` 时省略冗余中文唤醒文案；`build_goal_continuation_submission` 与 `zhuye-session` `queue_driver` 均包裹 `<system-reminder>` |
+| 历史兼容与回放一致 | `zhuye-desktop-host::domain::session_title` 新增共享判定过滤新旧格式 `/goal` 续跑文本；`zhuye-gpui::stores::replay` 过滤后仅保留居中小号 `TurnItem::SystemNote`，不再产生伪用户气泡及误触发标题/编辑 |
+| 智能滚动与一键回底 | `MessageScrollFollower` 消除微幅上滑死区与贴底吸回陷阱、追踪偏移基线防滚动条上拖失效与内容增高误断开、并禁止 `goal-cont-*` / `bg-wake-*` 抢夺滚动；`MessageListView` 在离开底部时于输入框上方渲染「回到底部」胶囊浮钮（`chat-scroll-to-bottom`）点击一键置底 |
+
+回归用例：`zhuye-core` `standalone_goal_mode_passes_nonempty_model_and_auto_continues_until_met`、`zhuye-desktop-host` `filters_legacy_and_wrapped_goal_continuation_from_titles`、`zhuye-gpui` `replay_hides_goal_continuation_user_bubbles_for_wrapped_and_legacy_records`、`micro_trackpad_scroll_up_and_scrollbar_drag_stay_disengaged`、`streaming_growth_keeps_following_while_goal_cont_turn_does_not_steal_scroll`、`scroll_to_bottom_button_tracks_scroll_position_and_ignores_goal_continuation`。
