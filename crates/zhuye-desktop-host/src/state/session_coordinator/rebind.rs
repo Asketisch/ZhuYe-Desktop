@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tracing::{debug, warn};
 use zhuye_core::AgentThread;
 use zhuye_llm::ChatMessage;
-use zhuye_protocol::{PermissionMode, ThreadId, ToolExecutionUncertainEvent};
+use zhuye_protocol::{PermissionMode, ThreadId};
 
 use super::SessionCoordinator;
 use super::background::{clear_background, demote_background, start_forwarder, take_background};
@@ -23,27 +23,25 @@ pub(super) fn rebind_session(
     rebind_session_inner(coord, agent, sid, preload, initial_mode, false)
 }
 
-/// 恢复会话时仅为新建线程注入尚未结清的工具执行记录。
+/// 恢复历史会话:把 `SessionLedger` 水合投影接入换绑后的线程(exec
+/// `bootstrap_resumed` 同款单源)。水合在 `rebind_session_with` 内部、
+/// 线程实际就位(新建或后台暖线程提升)之后统一生效;同会话短路时不注入。
 pub(super) fn rebind_session_with_recovery(
     coord: &SessionCoordinator,
     agent: &MinimalAgent,
     sid: ThreadId,
-    preload: Vec<ChatMessage>,
+    hydrated: zhuye_core::HydratedSession,
     initial_mode: Option<PermissionMode>,
-    unsettled: Vec<ToolExecutionUncertainEvent>,
 ) -> anyhow::Result<()> {
     rebind_session_with(
         coord,
         agent,
         sid,
-        preload,
+        hydrated.initial_messages.clone(),
         initial_mode,
         false,
-        move |agent, sid, preload, mode| {
-            let thread = construct_thread(agent, sid, preload, mode)?;
-            *thread.config().recovered_tool_executions.lock() = unsettled;
-            Ok(thread)
-        },
+        construct_thread,
+        Some(hydrated),
     )
 }
 
@@ -74,9 +72,11 @@ fn rebind_session_inner(
         initial_mode,
         force,
         construct_thread,
+        None,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn rebind_session_with(
     coord: &SessionCoordinator,
     agent: &MinimalAgent,
@@ -90,6 +90,10 @@ pub(super) fn rebind_session_with(
         Vec<ChatMessage>,
         Option<PermissionMode>,
     ) -> anyhow::Result<Arc<AgentThread>>,
+    // 会话启动水合投影(`Some` 仅恢复路径携带):prompt 快照 / 污点源 /
+    // 动态清单 / 提示词选择 / 未决工具执行写入线程 config;`pre_hydrated`
+    // 槽让引擎首轮 `SessionLedger::open` 直接复用本投影,不再重放 JSONL。
+    hydrate: Option<zhuye_core::HydratedSession>,
 ) -> anyhow::Result<()> {
     let _rebind = coord.rebind_lock.lock();
     if !agent.model_registry_ready() {
@@ -122,6 +126,12 @@ pub(super) fn rebind_session_with(
     } else {
         (build(agent, Some(sid), preload, initial_mode)?, false)
     };
+    // 会话启动水合(exec `bootstrap_resumed` 同款):无论新建还是 promote,
+    // 只要是本次换绑真正就位的线程就注入恢复投影;短路路径不会走到这里。
+    if let Some(hydrated) = hydrate {
+        zhuye_core::SessionLedger::apply_hydrated_to_config(&hydrated, thread.config(), false);
+        *thread.config().pre_hydrated.lock() = Some(hydrated);
+    }
 
     let old_thread = coord.current_thread();
     let old_sid = coord.bound_session_id();

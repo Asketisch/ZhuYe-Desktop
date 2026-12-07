@@ -85,7 +85,9 @@ pub async fn bind_session_with_records(
             }
         }
     }
-    let preload = zhuye_core::resume::records_to_preload(&records);
+    // 一次性水合(exec `bootstrap_resume` 同款):preload / prompt 快照 /
+    // 未决工具 / 污点 / 动态清单 / 提示词选择统一出自 `SessionLedger` 单源。
+    let hydrated = zhuye_core::SessionLedger::hydrate_from_records(id, &records);
     let initial_mode = records.iter().rev().find_map(|r| match r {
         RolloutRecord::PermissionModeChanged { to, .. } => Some(match to {
             PermissionMode::Bypass => PermissionMode::Prompt,
@@ -93,10 +95,9 @@ pub async fn bind_session_with_records(
         }),
         _ => None,
     });
-    let unsettled = zhuye_core::resume::unsettled_tool_executions(&records);
     agent
         .sessions()
-        .rebind_with_recovery(agent, id, preload, initial_mode, unsettled)
+        .rebind_with_recovery(agent, id, hydrated, initial_mode)
         .map_err(|e| HostError {
             msg: format!("rebind_session failed: {e:#}"),
         })?;

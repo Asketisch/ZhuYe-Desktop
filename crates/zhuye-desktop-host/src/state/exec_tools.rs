@@ -1,19 +1,20 @@
 //! exec 专属工具的桌面注册 —— `memory` / `preference` / `cron` / `queue` / `goal`。
 //!
-//! 这五个工具定义在 `zhuye-exec`(headless 可执行所在的 crate),没有共享
-//! 单源;本模块按 exec headless 的注册口径把它们接到桌面共享工具表,不
-//! 复制工具逻辑:
+//! 这五个工具已下沉到 `zhuye-session`(headless / 库门面 / 桌面三方共用的
+//! 装配单源,`zhuye-exec` 仅重导出);本模块按 headless 的注册口径把它们
+//! 接到桌面共享工具表,不复制工具逻辑:
 //! - `memory` / `preference`:随会话装配(`M4BootstrapOutput` 的记忆栈与
 //!   偏好库路径),Runtime 来源,套权限 floor;
 //! - `cron`:Builtin 来源,绑定 agent 级 cron 调度器;
 //! - `queue` / `goal`:仅当 bundled 插件 `goal-queue` 启用,Builtin 来源,
-//!   队列 driver 句柄存进 agent(换会话或停用插件时收尾)。
+//!   事件驱动队列 driver(runtime 层 `zhuye-session::start_queue_driver`,
+//!   无跨层探针、无轮询)句柄存进 agent(换会话或停用插件时收尾)。
 
 use std::sync::Arc;
 
 use zhuye_core::AgentThread;
 use zhuye_protocol::ThreadId;
-use zhuye_stream::{GoalProbeSnapshot, GoalProbeStatus, QueueScheduler};
+use zhuye_stream::QueueScheduler;
 use zhuye_tools::ToolRegistry;
 
 use super::MinimalAgent;
@@ -26,26 +27,22 @@ pub(crate) struct GoalQueueWiring {
 }
 
 /// 注册会话级记忆工具:`memory`(list / read / write / remove)与
-/// `preference`(observe / list)。与 exec `register_exec_m4_tools` 同款:
-/// 走 Runtime 来源(权限 floor + 工具定义扫描),`memory` 的审计记录定位到
-/// 本会话的 rollout。
+/// `preference`(observe / list)。与 exec headless 同款 —— 直接走
+/// `zhuye-session::extensions` 的注册单源(Runtime 来源,权限 floor +
+/// 工具定义扫描),`memory` 的审计记录定位到本会话的 rollout。
 pub fn register_memory_tools(
     tools: &Arc<ToolRegistry>,
     out: &zhuye_session::M4BootstrapOutput,
     agent_name: &str,
     thread_id: ThreadId,
 ) {
-    tools.register_runtime_tool(Arc::new(
-        zhuye_exec::MemoryTool::with_editor(
-            out.memory_stack.file.clone(),
-            out.memory_stack.editor(),
-            agent_name.to_string(),
-        )
-        .with_session(zhuye_rollout::path::default_base(), thread_id),
-    ));
-    tools.register_runtime_tool(Arc::new(zhuye_exec::PreferenceTool::new(
-        &out.preferences_path,
-    )));
+    zhuye_session::register_session_m4_tools(
+        tools,
+        out,
+        agent_name,
+        thread_id,
+        Some(zhuye_rollout::path::default_base().as_path()),
+    );
 }
 
 /// 注册模型侧 `cron` 工具(Builtin 来源,与 exec 同款)。调度器是 agent 级
@@ -64,51 +61,10 @@ fn goal_queue_enabled(cfg: &zhuye_config::ZhuyeConfig) -> bool {
     )
 }
 
-/// `GoalStatus` → 队列探针状态映射(与 exec headless 的 `goal_status_to_probe`
-/// 同款;`zhuye-stream` 不依赖 `zhuye-goal`,只能经宿主侧闭包解耦)。
-fn goal_status_to_probe(status: zhuye_goal::GoalStatus) -> GoalProbeStatus {
-    match status {
-        zhuye_goal::GoalStatus::Active => GoalProbeStatus::Active,
-        zhuye_goal::GoalStatus::Paused => GoalProbeStatus::Paused,
-        zhuye_goal::GoalStatus::Blocked => GoalProbeStatus::Blocked,
-        zhuye_goal::GoalStatus::BudgetLimited => GoalProbeStatus::BudgetLimited,
-        zhuye_goal::GoalStatus::Complete => GoalProbeStatus::Complete,
-    }
-}
-
-/// 按会话线程建队列调度器:出队经线程的提交通道拿 per-turn 事件通道,
-/// goal 探针读线程 `AgentConfig.goal` 槽;持久化到会话级队列存储。
+/// 按会话线程建队列调度器:纯持久化 FIFO 存储(与上游 `wire_goal_queue_plugin`
+/// 同款 —— 不再挂 TurnSubmitter / GoalProbe,出队提交由 runtime 层 driver 直持线程)。
 fn queue_scheduler(thread: &Arc<AgentThread>, sid: ThreadId) -> Arc<QueueScheduler> {
-    let thread_for_queue = Arc::clone(thread);
-    let submitter: zhuye_stream::TurnSubmitter = Arc::new(move |submission| {
-        let thread = Arc::clone(&thread_for_queue);
-        Box::pin(async move { Some(thread.submit(submission).await.into_receiver()) })
-    });
-    let probe_slot = thread.config().goal.clone();
-    let probe: zhuye_stream::GoalProbe = Arc::new(move || {
-        let controller = probe_slot.read().clone();
-        match controller.as_ref().and_then(|c| c.snapshot()) {
-            // 活跃(或 Paused 等):state 仍在,直接映射。
-            Some(state) => GoalProbeSnapshot {
-                status: goal_status_to_probe(state.status),
-                turns: state.turn_count,
-            },
-            // state 已 clear:终态记忆区分 met / blocked / 预算尽;
-            // 无记忆 = 未进入 / 已退出(None)。
-            None => {
-                let controller = controller.as_ref();
-                GoalProbeSnapshot {
-                    status: controller
-                        .and_then(|c| c.outcome())
-                        .map_or(GoalProbeStatus::None, goal_status_to_probe),
-                    turns: 0,
-                }
-            }
-        }
-    });
-    let mut scheduler = QueueScheduler::new(Some(thread.submission_sender()), sid)
-        .with_turn_submitter(submitter)
-        .with_goal_probe(probe);
+    let mut scheduler = QueueScheduler::new(Some(thread.submission_sender()), sid);
     if let Some(base) = zhuye_stream::default_queue_base() {
         scheduler = scheduler.with_store(zhuye_stream::queue_store_path_for(&base, &sid));
     }
@@ -131,7 +87,16 @@ fn install_goal_queue(agent: &MinimalAgent, thread: &Arc<AgentThread>, sid: Thre
         thread.submission_sender(),
         thread.config().goal.clone(),
     )));
-    let driver = (*scheduler).clone().start(2);
+    // 事件驱动队列 + 目标多轮 driver(runtime 层单源):TurnComplete 到达即读
+    // `AgentConfig.goal` 槽内已回合内结清的控制器状态,无跨层探针、无 150ms 轮询。
+    // 句柄存进 agent,换会话或停用插件时收尾。
+    let driver = zhuye_session::start_queue_driver(
+        scheduler,
+        Arc::clone(thread),
+        thread.config().goal.clone(),
+        2,
+        thread.cancel_token().clone(),
+    );
     *slot = Some(GoalQueueWiring {
         thread_id: sid,
         driver,

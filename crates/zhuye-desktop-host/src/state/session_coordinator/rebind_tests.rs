@@ -103,6 +103,7 @@ async fn failed_thread_construction_keeps_current_thread_running() {
         None,
         false,
         |_, _, _, _| anyhow::bail!("construction failed"),
+        None,
     );
     assert!(result.is_err());
     assert!(!old.cancel_token().is_cancelled());
@@ -365,26 +366,25 @@ async fn recovery_records_are_injected_only_for_new_threads() {
     let agent = MinimalAgent::new_empty_isolated();
     agent.install_agent_thread().await;
     let sid = ThreadId::new();
-    let uncertain = zhuye_protocol::ToolExecutionUncertainEvent {
+    // 一条 Started 阶段的工具执行记录 → 水合投影携带未决工具执行
+    // (`SessionLedger::hydrate_from_records` 单源,与 bind 域同款)。
+    let records = vec![zhuye_protocol::RolloutRecord::ToolExecution {
         session_id: sid,
         turn_id: zhuye_protocol::TurnId::new(),
         call_id: "call-1".into(),
         tool_name: "write".into(),
-    };
-    rebind_session_with_recovery(
-        agent.sessions(),
-        &agent,
-        sid,
-        vec![],
-        None,
-        vec![uncertain.clone()],
-    )
-    .unwrap();
+        phase: zhuye_protocol::ToolExecutionPhase::Started,
+        is_error: None,
+        at: chrono::Utc::now(),
+    }];
+    let hydrated = zhuye_core::SessionLedger::hydrate_from_records(sid, &records);
+    rebind_session_with_recovery(agent.sessions(), &agent, sid, hydrated, None).unwrap();
     let thread = agent.sessions().current_thread().unwrap();
     assert_eq!(thread.config().recovered_tool_executions.lock().len(), 1);
     thread.config().recovered_tool_executions.lock().clear();
-    rebind_session_with_recovery(agent.sessions(), &agent, sid, vec![], None, vec![uncertain])
-        .unwrap();
+    // 同会话重复恢复走短路:不重复注入(引擎已消费的未决记录不得复活)。
+    let hydrated_again = zhuye_core::SessionLedger::hydrate_from_records(sid, &records);
+    rebind_session_with_recovery(agent.sessions(), &agent, sid, hydrated_again, None).unwrap();
     assert!(thread.config().recovered_tool_executions.lock().is_empty());
 }
 
