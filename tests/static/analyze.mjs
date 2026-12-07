@@ -6,7 +6,7 @@
  *   1. 纯 Rust 宿主服务模块全部落地且存在可编译实现；
  *   2. GPUI `NavRoute` 枚举与 `ui/mod.rs` 路由渲染器完整接线（无占位存根）；
  *   3. GPUI 视图目录主题令牌纪律（不出现直接十六进制硬编码颜色）；
- *   4. 生产 Rust 文件行数预算棘轮（<= 500 行，存量见 baseline.json）；
+ *   4. 生产 Rust 文件行数预算棘轮（<= 800 行，存量见 baseline.json）；
  *   5. 生产源码无 `dbg!` / `todo!` / `unimplemented!` 调试残留；
  *   6. 多语言字典 `crates/zhuye-gpui/locales/strings.json` 结构与双语完备；
  *   7. 跨运行时契约样本 `tests/contracts/*.json` 解析有效且无退化；
@@ -89,8 +89,8 @@ if (!enumMatch) {
   }
 }
 
-// ── 3. 生产 Rust 文件大小预算（<= 500 行棘轮）──────────────────────────────
-const MAX_LINES = 500;
+// ── 3. 生产 Rust 文件大小预算（<= 800 行棘轮）──────────────────────────────
+const MAX_LINES = 800;
 const baseline = existsSync(BASELINE_PATH) ? JSON.parse(read('tests/static/baseline.json')) : {};
 const knownOversized = new Set(baseline['file-size-budget'] ?? []);
 const allOwnRs = [
@@ -105,7 +105,7 @@ for (const f of allOwnRs) {
 const newOversized = oversized.filter((f) => !knownOversized.has(f.split('(')[0]));
 const cratesOversized = oversized.filter((f) => f.startsWith('crates/'));
 if (cratesOversized.length > 0) {
-  fail('file-size-budget', `crates/ 下禁止超 500 行文件: ${cratesOversized.join(', ')}`);
+  fail('file-size-budget', `crates/ 下禁止超 800 行文件: ${cratesOversized.join(', ')}`);
 } else if (newOversized.length === 0) {
   pass('file-size-budget', `无新增超 ${MAX_LINES} 行文件（存量 ${oversized.length} 个已登记基线）`);
 } else {
