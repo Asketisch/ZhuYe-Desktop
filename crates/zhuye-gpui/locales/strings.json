@@ -7271,6 +7271,38 @@
     "en": "Overridden by ZHUYE_SANDBOX_OS_LEVEL={val}",
     "zh-CN": "ZHUYE_SANDBOX_OS_LEVEL={val} 覆盖中"
   },
+  "sandbox.gitBlockedHint": {
+    "en": "OS sandbox blocked writes to .git. Switch to Full access or allow .git writes in Sandbox / Settings.",
+    "zh-CN": "当前 OS 沙箱禁止写入 .git 目录：请切换到「完全访问」，或在「沙箱 / 设置 -> 行为与安全」放行 .git 写入"
+  },
+  "sandbox.gitPolicyAllow": {
+    "en": "Allow .git writes",
+    "zh-CN": "允许写 .git"
+  },
+  "sandbox.gitPolicyAuto": {
+    "en": "Default (allow in Full access)",
+    "zh-CN": "默认（完全访问放开）"
+  },
+  "sandbox.gitPolicyHint": {
+    "en": "By default existing repos protect .git from writes and auto-allow it in Full access turns; .agents / .aws / .zhuye credentials remain protected.",
+    "zh-CN": "默认情况下已有仓库的 .git 只读，切到「完全访问」回合自动放开；.agents / .aws / .zhuye 凭据与配置仍保持受保护。"
+  },
+  "sandbox.gitPolicyLabel": {
+    "en": ".git write policy",
+    "zh-CN": ".git 写保护策略"
+  },
+  "sandbox.gitPolicyLock": {
+    "en": "Always read-only",
+    "zh-CN": "始终只读"
+  },
+  "sandbox.gitSavedToast": {
+    "en": ".git protection policy saved",
+    "zh-CN": "已保存 .git 写保护策略"
+  },
+  "sandbox.modelGateEnforced": {
+    "en": "Model cmds sandboxed",
+    "zh-CN": "模型命令受沙箱约束"
+  },
   "sandbox.netAllowed": {
     "en": "Outbound Network: Allowed",
     "zh-CN": "出站网络：已放行"
@@ -7499,6 +7531,10 @@
     "en": "Prompt Injection Guard",
     "zh-CN": "提示词注入防护"
   },
+  "settings.behavior.protectGit": {
+    "en": "Protect .git Metadata",
+    "zh-CN": ".git 目录只读保护"
+  },
   "settings.behavior.sanitizeOutput": {
     "en": "Output Sanitize Masking",
     "zh-CN": "输出敏感信息脱敏"
@@ -7658,6 +7694,10 @@
   "settings.config.field.sandbox.os_level": {
     "en": "Sandbox: OS-level (Seatbelt/Landlock)",
     "zh-CN": "Sandbox: OS 级 (Seatbelt/Landlock)"
+  },
+  "settings.config.field.sandbox.protect_git": {
+    "en": "Sandbox: protect .git directory",
+    "zh-CN": "Sandbox: 只读保护 .git 目录"
   },
   "settings.config.field.sanitize.disable_default_patterns": {
     "en": "Sanitize disable default patterns",

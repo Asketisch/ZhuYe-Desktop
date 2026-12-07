@@ -86,6 +86,18 @@ impl SandboxPageView {
             cx,
         );
     }
+
+    fn set_protect_git(&mut self, protect: Option<bool>, cx: &mut Context<Self>) {
+        self.apply_sandbox_toggle(
+            "sandbox.gitSavedToast",
+            move |agent| {
+                Box::pin(async move {
+                    services::connect::set_sandbox_protect_git(&agent, protect).await
+                })
+            },
+            cx,
+        );
+    }
 }
 
 impl Render for SandboxPageView {
@@ -177,6 +189,8 @@ impl Render for SandboxPageView {
                                                 .child(badge_pill(
                                                     if st.active {
                                                         tr("sandbox.enforced", cx)
+                                                    } else if st.untrusted_gate_enforced {
+                                                        tr("sandbox.modelGateEnforced", cx)
                                                     } else {
                                                         tr("sandbox.passthrough", cx)
                                                     },
@@ -250,6 +264,72 @@ impl Render for SandboxPageView {
                                         .text_color(t.fg_2)
                                         .child(st.status_line),
                                 )
+                                .child(
+                                    div()
+                                        .text_size(px(t.fs_xs))
+                                        .text_color(t.fg_3)
+                                        .child(st.untrusted_gate_status),
+                                )
+                                .child(
+                                    div()
+                                        .pt(px(4.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .flex_wrap()
+                                        .gap(px(8.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(t.fs_xs))
+                                                .text_color(t.fg_2)
+                                                .child(tr("sandbox.gitPolicyLabel", cx)),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(6.0))
+                                                .child(
+                                                    pill_btn(
+                                                        "sbx-git-auto",
+                                                        tr("sandbox.gitPolicyAuto", cx),
+                                                        st.protect_git.is_none(),
+                                                        &t,
+                                                    )
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.set_protect_git(None, cx);
+                                                    })),
+                                                )
+                                                .child(
+                                                    pill_btn(
+                                                        "sbx-git-lock",
+                                                        tr("sandbox.gitPolicyLock", cx),
+                                                        st.protect_git == Some(true),
+                                                        &t,
+                                                    )
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.set_protect_git(Some(true), cx);
+                                                    })),
+                                                )
+                                                .child(
+                                                    pill_btn(
+                                                        "sbx-git-allow",
+                                                        tr("sandbox.gitPolicyAllow", cx),
+                                                        st.protect_git == Some(false),
+                                                        &t,
+                                                    )
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.set_protect_git(Some(false), cx);
+                                                    })),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(t.fs_xs))
+                                        .text_color(t.fg_3)
+                                        .child(tr("sandbox.gitPolicyHint", cx)),
+                                )
                                 .child(div().text_size(px(t.fs_xs)).text_color(t.fg_3).child(
                                     tr_vars(
                                         "sandbox.protectedDirs",
@@ -308,6 +388,42 @@ mod tests {
                     .agent
                     .read_cfg(|cfg| cfg.sandbox.allow_network),
                 "点击 sbx-toggle-net 后应开启 [sandbox].allow_network"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    async fn sandbox_page_toggles_protect_git_and_updates_status(cx: &mut TestAppContext) {
+        let _shell = boot_ui_harness(cx);
+        let win = cx.windows()[0];
+        let mut vcx = VisualTestContext::from_window(win, cx);
+        vcx.update(|_, cx| {
+            let agent = &cx.global::<HostRuntime>().agent;
+            let mut cfg = agent.cfg_snapshot();
+            cfg.sandbox.protect_git = None;
+            agent.set_cfg_for_test(cfg);
+            NavController::navigate(NavRoute::Sandbox, cx);
+        });
+        settle(&mut vcx);
+
+        let allow_btn = vcx
+            .debug_bounds("sbx-git-allow")
+            .expect("沙箱页应渲染放行 .git 按钮 sbx-git-allow");
+        vcx.simulate_click(allow_btn.center(), Modifiers::default());
+        let host = vcx.read(|cx| cx.global::<HostRuntime>().clone());
+        for _ in 0..8 {
+            host.block_on(async {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            });
+            settle(&mut vcx);
+        }
+        vcx.read(|cx| {
+            assert_eq!(
+                cx.global::<HostRuntime>()
+                    .agent
+                    .read_cfg(|cfg| cfg.sandbox.protect_git),
+                Some(false),
+                "点击 sbx-git-allow 后应写入 protect_git = Some(false)"
             );
         });
     }

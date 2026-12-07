@@ -196,6 +196,7 @@ pub fn construct_thread(
         // sandbox 段重绑生效。true = Seatbelt `(allow network*)`,false =
         // 拒出站但放行 localhost 与 Unix socket(上游 os_sandbox)。
         .with_sandbox_network(Some(cfg_snapshot.sandbox.allow_network))
+        .with_sandbox_protect_git(cfg_snapshot.sandbox.protect_git)
         // 默认思考强度:`[model].reasoning_effort` → 会话初始档位(与 CLI
         // headless 同款接线,此前桌面端未接 —— GUI 会话初始恒为 low,用户
         // 配置的默认档位死信)。运行时 `Op::SetEffort` 仍可随时覆盖;每次
@@ -366,6 +367,7 @@ pub fn construct_thread(
             agent.additional_dirs(),
         );
         let sandbox_network_for_side = cfg_snapshot.sandbox.allow_network;
+        let sandbox_protect_git_for_side = cfg_snapshot.sandbox.protect_git;
         // 侧通道 M4 与主线程读同一份配置快照(rebind 时随工厂一起重建)。
         let cfg_for_side = cfg_snapshot.clone();
         // v1.x 修复:主会话的模式句柄 —— 侧通道线程此前以默认 Auto + 零
@@ -395,6 +397,7 @@ pub fn construct_thread(
                     .with_cancel(cancel)
                     .with_sandbox_writable(sandbox_writable_for_side.clone())
                     .with_sandbox_network(Some(sandbox_network_for_side))
+                    .with_sandbox_protect_git(sandbox_protect_git_for_side)
                     .with_tool_env(tool_env_for_side.clone());
                 side_cfg.inherited_approval_mode = Some(parent_mode.clone());
                 side_cfg.prompt_guard = side_prompt_guard.clone();

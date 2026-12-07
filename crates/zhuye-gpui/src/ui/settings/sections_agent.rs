@@ -89,14 +89,16 @@ where
         .and_then(|s| s.enabled)
         .unwrap_or(true);
     let bundled = cfg.active.bundled_skills;
-    let (c1, c2, c3, c4, c5) = (
+    let (c1, c2, cg, c3, c4, c5) = (
+        cfg.clone(),
         cfg.clone(),
         cfg.clone(),
         cfg.clone(),
         cfg.clone(),
         cfg.clone(),
     );
-    let (cb1, cb2, cb3, cb4, cb5, cb_rt) = (
+    let (cb1, cb2, cbg, cb3, cb4, cb5, cb_rt) = (
+        on_update_cfg.clone(),
         on_update_cfg.clone(),
         on_update_cfg.clone(),
         on_update_cfg.clone(),
@@ -147,6 +149,11 @@ where
                         n.sandbox.allow_network = !net;
                         cb2(n, w, cx);
                     }),
+                    t,
+                ))
+                .child(settings_row(
+                    tr("settings.behavior.protectGit", cx),
+                    render_git_protection_pills(&cg, t, cx, cbg),
                     t,
                 ))
                 .child(settings_row(
@@ -210,6 +217,36 @@ where
         .child(render_runtime_gates_card(cfg, t, cx, cb_rt))
         .child(div().h(px(360.0)).child(st.permissions.clone()))
         .into_any_element()
+}
+
+fn render_git_protection_pills<FToggleCfg>(
+    cfg: &ZhuyeConfig,
+    t: &ZhuyeTheme,
+    cx: &App,
+    on_update_cfg: FToggleCfg,
+) -> gpui_kit::Div
+where
+    FToggleCfg: Fn(ZhuyeConfig, &mut Window, &mut App) + Clone + 'static,
+{
+    let cur = cfg.sandbox.protect_git;
+    let opts = [
+        ("beh-git-auto", "sandbox.gitPolicyAuto", None),
+        ("beh-git-lock", "sandbox.gitPolicyLock", Some(true)),
+        ("beh-git-allow", "sandbox.gitPolicyAllow", Some(false)),
+    ];
+    let mut row = div().flex().items_center().gap(px(6.0));
+    for (id, key, val) in opts {
+        let base = cfg.clone();
+        let cb = on_update_cfg.clone();
+        row = row.child(
+            pill_btn(id, tr(key, cx), cur == val, t).on_click(move |_, w, cx| {
+                let mut n = base.clone();
+                n.sandbox.protect_git = val;
+                cb(n, w, cx);
+            }),
+        );
+    }
+    row
 }
 
 fn toggle_bundled_plugin(cfg: &mut ZhuyeConfig, name: &str, enable: bool) {

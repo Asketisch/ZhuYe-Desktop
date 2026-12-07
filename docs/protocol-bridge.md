@@ -285,11 +285,11 @@ pub struct Submission {
 | 字段 | 桌面端行为 |
 |---|---|
 | `sandbox_policy` | **无条件覆盖**为后端配置推导出的值（`OsSandbox` = 开 OS 沙箱，`WorkspaceOnly` = 关）。沙箱是安全设置，事实源只能是后端的配置快照。见 `docs/capabilities.md` §3.19。 |
-| `model` / `approval_policy` / `max_tool_concurrency` | 原样透传。前端按会话发送 `prompt`、`auto_approve` 或 `full_access`，该审批策略独立于 Plan；显式拒绝规则和沙箱设置仍生效。`max_tool_concurrency` 可用于每轮调工具并发上限。 |
+| `model` / `approval_policy` / `max_tool_concurrency` | 原样透传。前端按会话发送 `prompt`、`auto_approve` 或 `full_access`，该审批策略独立于 Plan；显式拒绝规则、系统目录、`.agents`/`.aws`/`.zhuye` 保护与 `UntrustedGate` 仍生效。其中在 `full_access` 轮次且 `[sandbox].protect_git` 未显式设为 `true` 时，OS 沙箱与工具路径保护会按需放开工作区 `.git` 写入。`max_tool_concurrency` 可用于每轮调工具并发上限。 |
 
-核心把这三个字段映射成每轮的真实行为（`zhuye-core/src/submission_loop.rs`）：
+核心把这三个字段映射成每轮的真实行为（`zhuye-core/src/submission_loop/turn_runner.rs`）：
 `sandbox_policy` → `ToolContext.os_sandbox`（`OsSandbox` → `Some(true)`，
-其余 → `Some(false)`）→ 前台 `BashTool` 与后台 bash 两条路径都读它。
+其余 → `Some(false)`），`approval_policy` + `[sandbox].protect_git` → `ToolContext.allow_git_write`（仅在 `[sandbox].protect_git = false` 或「`None` 且 `full_access`」时为 `Some(true)`）→ 前台 `BashTool` 与后台 bash 两条路径都读它，并在 `UntrustedGate::ForceSandbox` 强制加沙箱时保留该标记。
 
 ---
 

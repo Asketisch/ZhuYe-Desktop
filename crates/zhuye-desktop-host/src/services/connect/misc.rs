@@ -1,4 +1,4 @@
-//! Hooks 管理、KMS 本地知识库、Side-Channel 旁路任务与 OS 沙箱宿主服务。
+//! Hooks 管理、KMS 本地知识库与 Side-Channel 旁路任务宿主服务。
 
 use std::time::Duration;
 
@@ -6,7 +6,6 @@ use serde::Serialize;
 pub use zhuye_kms::{DreamResult, Page, SearchResult, WikiInfo};
 pub use zhuye_protocol::SideChannelInfo;
 use zhuye_protocol::{Event, EventMsg, Op, SideChannelEvent};
-use zhuye_sandbox::{DEFAULT_PROTECTED_ENTRIES, OsSandbox, OsSandboxStatus, detect_backend};
 
 use crate::error::{HostError, HostResult};
 pub use crate::hook_store::HookInfo;
@@ -29,20 +28,6 @@ pub struct StartSideChannelResult {
     pub agent_name: String,
     pub prompt: String,
     pub started_at_ms: i64,
-}
-
-/// OS 沙箱实时诊断快照（综合配置、env 覆盖与平台后端）。
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SandboxStatusInfo {
-    pub enabled: bool,
-    pub active: bool,
-    pub backend: String,
-    pub config_enabled: bool,
-    pub allow_network: bool,
-    pub env_override: Option<String>,
-    pub status_line: String,
-    pub protected_entries: Vec<String>,
 }
 
 // ── Hooks ───────────────────────────────────────────────────────────────
@@ -326,139 +311,13 @@ pub async fn get_side_channel(agent: &MinimalAgent, id: &str) -> HostResult<Side
         })
 }
 
-// ── OS Sandbox ──────────────────────────────────────────────────────────
-
-/// 获取当前真实 OS 沙箱开关、网络权限、平台后端与受保护路径策略摘要。
-pub fn sandbox_status(agent: &MinimalAgent) -> SandboxStatusInfo {
-    let (config_enabled, writable_dirs, allow_network) = agent.read_cfg(|guard| {
-        (
-            crate::domain::sandbox::normalize_os_level(guard.sandbox.os_level),
-            guard.sandbox.writable_dirs.clone(),
-            guard.sandbox.allow_network,
-        )
-    });
-    let env_override = crate::state::sandbox::env_override();
-    let effective = crate::state::sandbox::effective_os_sandbox_enabled(config_enabled);
-    let sandbox = OsSandbox::resolve(Some(config_enabled), writable_dirs, allow_network);
-    let status = sandbox.status();
-    let backend = match detect_backend() {
-        OsSandboxStatus::Seatbelt => "seatbelt",
-        OsSandboxStatus::Landlock => "landlock",
-        OsSandboxStatus::WindowsJobObject => "windows_job_object",
-        OsSandboxStatus::Disabled => "disabled",
-        OsSandboxStatus::NoBackend => "none",
-    };
-    SandboxStatusInfo {
-        enabled: effective,
-        active: !matches!(
-            status,
-            OsSandboxStatus::Disabled | OsSandboxStatus::NoBackend
-        ),
-        backend: backend.to_string(),
-        config_enabled,
-        allow_network,
-        env_override,
-        status_line: sandbox.status_line(),
-        protected_entries: DEFAULT_PROTECTED_ENTRIES
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
-    }
-}
-
-/// 修改 `[sandbox].os_level` 配置并立即原子落盘、更新内存配置，返回最新状态。
-pub async fn set_sandbox_enabled(
-    agent: &MinimalAgent,
-    enabled: bool,
-) -> HostResult<SandboxStatusInfo> {
-    crate::state::config_tx::mutate_config(
-        agent,
-        crate::state::config_tx::ReloadMode::PersistOnly,
-        crate::state::config_tx::CatalogSync::ReconcileFromConfig,
-        |cfg| {
-            cfg.sandbox.os_level = Some(enabled);
-            Ok(())
-        },
-    )
-    .await?;
-    Ok(sandbox_status(agent))
-}
-
-/// 修改 `[sandbox].allow_network` 配置并立即热重绑当前绑定会话线程，使出站网络权限即时生效。
-pub async fn set_sandbox_network(
-    agent: &MinimalAgent,
-    allow: bool,
-) -> HostResult<SandboxStatusInfo> {
-    crate::state::config_tx::mutate_config_checked(
-        agent,
-        crate::state::config_tx::ReloadMode::BestEffort,
-        crate::state::config_tx::CatalogSync::ReconcileFromConfig,
-        |cfg| {
-            if cfg.sandbox.allow_network == allow {
-                return Ok(crate::state::config_tx::TxStep::Unchanged(()));
-            }
-            cfg.sandbox.allow_network = allow;
-            Ok(crate::state::config_tx::TxStep::Commit(()))
-        },
-    )
-    .await?;
-    Ok(sandbox_status(agent))
-}
-
-/// 在启用或以「完全访问（FullAccess）」提交时，若 `[sandbox].allow_network` 仍为关闭则自动放行并热重绑线程。
-pub async fn ensure_full_access_network(agent: &MinimalAgent) -> HostResult<bool> {
-    if agent.read_cfg(|c| c.sandbox.allow_network) {
-        return Ok(false);
-    }
-    set_sandbox_network(agent, true).await?;
-    Ok(true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn hook_events_and_sandbox_status_are_populated() {
+    fn hook_events_are_populated() {
         let events = list_hook_events();
         assert!(events.iter().any(|e| e.kind == "pre_tool_use"));
-        let agent = MinimalAgent::new_empty_isolated();
-        let sb = sandbox_status(&agent);
-        assert!(!sb.status_line.is_empty());
-        assert!(!sb.allow_network);
-        assert!(sb.protected_entries.iter().any(|p| p == ".git"));
-    }
-
-    #[tokio::test]
-    async fn ensure_full_access_network_rebinds_bound_thread_and_updates_status() {
-        let agent = MinimalAgent::new_empty_isolated();
-        agent.install_agent_thread().await;
-        let sid = zhuye_protocol::ThreadId::new();
-        agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
-
-        let thread_before = agent.current_thread().unwrap();
-        assert_eq!(thread_before.config().sandbox_network, Some(false));
-        assert!(!sandbox_status(&agent).allow_network);
-
-        let changed = ensure_full_access_network(&agent).await.unwrap();
-        assert!(changed);
-        let thread_after = agent.current_thread().unwrap();
-        assert!(!std::sync::Arc::ptr_eq(&thread_before, &thread_after));
-        assert_eq!(thread_after.config().sandbox_network, Some(true));
-        let st_after = sandbox_status(&agent);
-        assert!(st_after.allow_network);
-        if cfg!(target_os = "macos") && st_after.active {
-            assert!(
-                st_after.status_line.contains("网络:允许"),
-                "放行出站网络后诊断行应更新: {}",
-                st_after.status_line
-            );
-        }
-        assert!(!ensure_full_access_network(&agent).await.unwrap());
-
-        let restricted = set_sandbox_network(&agent, false).await.unwrap();
-        assert!(!restricted.allow_network);
-        let thread_restricted = agent.current_thread().unwrap();
-        assert_eq!(thread_restricted.config().sandbox_network, Some(false));
     }
 }
