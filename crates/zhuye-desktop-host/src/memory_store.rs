@@ -12,15 +12,13 @@
 //!
 //! 路径**经核心的 [`zhuye_memory::resolve_path`] 解析**,与运行时
 //! (`zhuye-core` 的 pre_loop 注入)逐字一致 —— 关键是 `<agent>` 这一段
-//! 由**活跃 agent 名**决定(`AgentState::active_agent()`)。GUI 与运行时
+//! 由调用方传入当前实例的**活跃 agent 名**决定。GUI 与运行时
 //! 共用同一条解析,GUI 里编辑的记忆 agent 一定读得到。
 
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use zhuye_memory::{MemoryScope, resolve_path, split_sections};
-
-use crate::agent_state::AgentState;
 
 /// 记忆条目 DTO。
 #[derive(Debug, Clone, Serialize)]
@@ -58,9 +56,13 @@ impl MemoryStore {
     }
 
     /// 列出所有 scope 下的 memory 条目。
-    pub fn list(&self, project_root: &Path) -> anyhow::Result<Vec<MemoryEntry>> {
+    pub fn list(
+        &self,
+        project_root: &Path,
+        active_agent: &str,
+    ) -> anyhow::Result<Vec<MemoryEntry>> {
         let mut entries = Vec::new();
-        for (scope, path) in self.scopes(project_root)? {
+        for (scope, path) in self.scopes(project_root, active_agent)? {
             let content = read_memory_file(&path)?;
             entries.extend(memory_entries(scope, &content));
         }
@@ -71,9 +73,10 @@ impl MemoryStore {
     pub fn sections(
         &self,
         project_root: &Path,
+        active_agent: &str,
     ) -> anyhow::Result<Vec<zhuye_memory::MemorySection>> {
         let mut sections = Vec::new();
-        for (scope, path) in self.scopes(project_root)? {
+        for (scope, path) in self.scopes(project_root, active_agent)? {
             let content = read_memory_file(&path)?;
             if !content.trim().is_empty() {
                 sections.extend(split_sections(memory_scope(scope), &content));
@@ -90,6 +93,7 @@ impl MemoryStore {
         key: &str,
         value: &str,
         project_root: &Path,
+        active_agent: &str,
         replace_document: bool,
         create_only: bool,
         expected_value: Option<&str>,
@@ -98,7 +102,7 @@ impl MemoryStore {
         if replace_document && create_only {
             anyhow::bail!("cannot create a whole-document replacement");
         }
-        let path = self.path(scope, project_root)?;
+        let path = self.path(scope, project_root, active_agent)?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -150,16 +154,18 @@ impl MemoryStore {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn remove(
         &self,
         scope: &str,
         key: &str,
         project_root: &Path,
+        active_agent: &str,
         replace_document: bool,
         expected_value: Option<&str>,
     ) -> anyhow::Result<()> {
         validate_key(key)?;
-        let path = self.path(scope, project_root)?;
+        let path = self.path(scope, project_root, active_agent)?;
         let current = match std::fs::read_to_string(&path) {
             Ok(content) => content,
             Err(error)
@@ -202,10 +208,14 @@ impl MemoryStore {
         Ok(())
     }
 
-    fn scopes(&self, project_root: &Path) -> anyhow::Result<[(&'static str, PathBuf); 2]> {
+    fn scopes(
+        &self,
+        project_root: &Path,
+        active_agent: &str,
+    ) -> anyhow::Result<[(&'static str, PathBuf); 2]> {
         Ok([
-            ("project", self.path("project", project_root)?),
-            ("user", self.path("user", project_root)?),
+            ("project", self.path("project", project_root, active_agent)?),
+            ("user", self.path("user", project_root, active_agent)?),
         ])
     }
 
@@ -213,15 +223,19 @@ impl MemoryStore {
     ///
     /// 经核心的 `resolve_path` —— 与运行时 pre_loop 注入记忆的路径口径
     /// 逐字一致(同一 `<agent>` 段来源)。
-    fn path(&self, scope: &str, project_root: &Path) -> anyhow::Result<PathBuf> {
+    fn path(
+        &self,
+        scope: &str,
+        project_root: &Path,
+        active_agent: &str,
+    ) -> anyhow::Result<PathBuf> {
         let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
         let scope = match scope {
             "project" => MemoryScope::Project,
             "user" => MemoryScope::User,
             other => anyhow::bail!("unknown memory scope: {other}"),
         };
-        let agent_type = AgentState::active_agent();
-        resolve_path(scope, project_root, &home, &agent_type)
+        resolve_path(scope, project_root, &home, active_agent)
             .map_err(|e| anyhow::anyhow!("resolve memory path: {e}"))
     }
 }

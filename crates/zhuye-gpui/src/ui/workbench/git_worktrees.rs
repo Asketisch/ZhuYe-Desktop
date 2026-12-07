@@ -63,11 +63,11 @@ impl GitWorktreeSection {
         self.busy = true;
         cx.notify();
         cx.spawn(async move |weak, cx| {
+            let agent = host.agent.clone();
             let res = host
-                .tokio
                 .spawn(async move {
-                    let wt = services::git::list_worktrees().unwrap_or_default();
-                    let pr = services::git::gh_pr_list(Some(20));
+                    let wt = services::git::list_worktrees(&agent).unwrap_or_default();
+                    let pr = services::git::gh_pr_list(&agent, Some(20));
                     (wt, pr)
                 })
                 .await;
@@ -102,8 +102,9 @@ impl GitWorktreeSection {
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move { services::git::create_worktree(name.trim(), None, None) })
+                .spawn_agent(|agent| async move {
+                    services::git::create_worktree(&agent, name.trim(), None, None)
+                })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.busy = false;
@@ -124,8 +125,9 @@ impl GitWorktreeSection {
         };
         cx.spawn(async move |weak, cx| {
             let _ = host
-                .tokio
-                .spawn(async move { services::git::remove_worktree(&path, false) })
+                .spawn_agent(
+                    |agent| async move { services::git::remove_worktree(&agent, &path, false) },
+                )
                 .await;
             let _ = weak.update(cx, |this, cx| this.refresh(cx));
         })
@@ -138,9 +140,8 @@ impl GitWorktreeSection {
         };
         cx.spawn(async move |_, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
-                    services::workspaces::set_workspace(&host.agent, path, Some(true)).await
+                .spawn_agent(|agent| async move {
+                    services::workspaces::set_workspace(&agent, path, Some(true)).await
                 })
                 .await;
             cx.update(|cx| {
@@ -151,7 +152,7 @@ impl GitWorktreeSection {
                         s.push_toast(ToastKind::Error, e.msg, cx);
                     });
                 } else {
-                    NavController::trigger_session_refresh(cx);
+                    NavController::refresh_sessions_and_workspaces(cx);
                 }
             });
         })
@@ -204,7 +205,10 @@ impl Render for GitWorktreeSection {
                                     .child(
                                         pill_btn("wt-prune", tr("common.prune", cx), false, &t)
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                let _ = services::git::prune_worktrees();
+                                                if let Some(host) = cx.try_global::<HostRuntime>() {
+                                                    let _ =
+                                                        services::git::prune_worktrees(&host.agent);
+                                                }
                                                 this.refresh(cx);
                                             })),
                                     )

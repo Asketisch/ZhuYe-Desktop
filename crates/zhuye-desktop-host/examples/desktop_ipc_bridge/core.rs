@@ -159,7 +159,7 @@ pub async fn try_dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
-            to_json_res(config::persist_menu_locale(&locale).map(|_| ()))
+            to_json_res(config::persist_menu_locale(agent, &locale).map(|_| ()))
         }
         "zhuye_save_config" => {
             let toml = match req_str(args, "toml", "toml") {

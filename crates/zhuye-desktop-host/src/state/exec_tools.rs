@@ -160,7 +160,7 @@ pub fn wire_goal_queue(
 
 /// 插件开关变更(不重绑线程)时的同步入口:对当前前台线程按新配置接线或撤除。
 pub fn sync_goal_queue(agent: &MinimalAgent, cfg: &zhuye_config::ZhuyeConfig) {
-    let Some(thread) = agent.inner.thread.lock().clone() else {
+    let Some(thread) = agent.current_thread() else {
         return;
     };
     let Some(sid) = agent.bound_session_id() else {
@@ -237,9 +237,6 @@ mod tests {
     async fn install_and_bind_expose_exec_only_tools() {
         use zhuye_protocol::{RolloutRecord, RolloutRecorder as _, ThreadId};
 
-        let _ws_lock = crate::workspace_state::tests::lock_workspace_for_test_async().await;
-        let prev_ws = crate::workspace_state::WorkspaceState::get();
-
         let agent = isolated_agent();
         agent.install_agent_thread().await;
         // 占位阶段(sid = None):cron 已在册,memory / preference 随真实
@@ -280,10 +277,6 @@ mod tests {
                 "绑定后 {name} 应以 runtime 来源在册: {sources:?}"
             );
         }
-
-        if let Some(prev) = prev_ws {
-            crate::workspace_state::WorkspaceState::set(prev);
-        }
     }
 
     /// `queue` / `goal` 随 goal-queue 插件门接线与撤除;同一会话重复接线不
@@ -292,7 +285,7 @@ mod tests {
     async fn goal_queue_tools_follow_plugin_gate_and_session() {
         let agent = isolated_agent();
         agent.install_agent_thread().await;
-        let thread = agent.inner.thread.lock().clone().expect("占位线程已安装");
+        let thread = agent.current_thread().expect("占位线程已安装");
         let first = ThreadId::new();
         let second = ThreadId::new();
 

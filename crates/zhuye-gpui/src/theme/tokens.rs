@@ -320,35 +320,38 @@ impl ZhuyeTheme {
         };
 
         if !semantic {
-            if is_dark {
-                let mono = rgb_hex(0x8c8a84);
-                let mono_fg = rgb_hex(0xa8a69f);
-                theme.ok = mono;
-                theme.warn = mono;
-                theme.danger = mono;
-                theme.ok_bg = rgba_u8(140, 138, 132, 0.12);
-                theme.warn_bg = rgba_u8(140, 138, 132, 0.12);
-                theme.danger_bg = rgba_u8(140, 138, 132, 0.12);
-                theme.diff_add_fg = mono_fg;
-                theme.diff_del_fg = mono_fg;
-                theme.diff_add_bg = rgba_u8(140, 138, 132, 0.08);
-                theme.diff_del_bg = rgba_u8(140, 138, 132, 0.08);
-            } else {
-                let mono = rgb_hex(0x6d6b64);
-                let mono_fg = rgb_hex(0x45433e);
-                theme.ok = mono;
-                theme.warn = mono;
-                theme.danger = mono;
-                theme.ok_bg = rgba_u8(109, 107, 100, 0.10);
-                theme.warn_bg = rgba_u8(109, 107, 100, 0.10);
-                theme.danger_bg = rgba_u8(109, 107, 100, 0.10);
-                theme.diff_add_fg = mono_fg;
-                theme.diff_del_fg = mono_fg;
-                theme.diff_add_bg = rgba_u8(109, 107, 100, 0.08);
-                theme.diff_del_bg = rgba_u8(109, 107, 100, 0.08);
-            }
+            Self::apply_monochrome_override(&mut theme, is_dark);
         }
         theme
+    }
+
+    /// 将多语义色（ok / warn / danger / diff）统一收敛为暖灰单色梯度。
+    fn apply_monochrome_override(theme: &mut Self, is_dark: bool) {
+        let (mono, mono_fg, bg_alpha, diff_alpha) = if is_dark {
+            (
+                rgb_hex(0x8c8a84),
+                rgb_hex(0xa8a69f),
+                rgba_u8(140, 138, 132, 0.12),
+                rgba_u8(140, 138, 132, 0.08),
+            )
+        } else {
+            (
+                rgb_hex(0x6d6b64),
+                rgb_hex(0x45433e),
+                rgba_u8(109, 107, 100, 0.10),
+                rgba_u8(109, 107, 100, 0.08),
+            )
+        };
+        theme.ok = mono;
+        theme.warn = mono;
+        theme.danger = mono;
+        theme.ok_bg = bg_alpha;
+        theme.warn_bg = bg_alpha;
+        theme.danger_bg = bg_alpha;
+        theme.diff_add_fg = mono_fg;
+        theme.diff_del_fg = mono_fg;
+        theme.diff_add_bg = diff_alpha;
+        theme.diff_del_bg = diff_alpha;
     }
 
     /// 将烛夜 Warm Graphite 调色盘写入 `gpui-component` 的 `ThemeColor`。

@@ -104,12 +104,12 @@ impl InspectorView {
         self.git_loading = true;
         cx.notify();
         cx.spawn(async move |weak, cx| {
+            let agent = host.agent.clone();
             let res = host
-                .tokio
                 .spawn(async move {
-                    let status = services::git::git_status()?;
+                    let status = services::git::git_status(&agent)?;
                     let log = if status.is_repo {
-                        services::git::git_log(Some(10)).unwrap_or_default()
+                        services::git::git_log(&agent, Some(10)).unwrap_or_default()
                     } else {
                         Vec::new()
                     };

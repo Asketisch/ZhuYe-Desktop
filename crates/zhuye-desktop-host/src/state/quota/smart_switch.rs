@@ -40,12 +40,6 @@ impl Drop for SmartSwitchHandle {
     }
 }
 
-/// 按 `agent.inner.cfg` 同步 smart-switch 后台轮询任务。
-pub fn sync_smart_switch(agent: &MinimalAgent) {
-    let cfg = agent.inner.cfg.read().clone();
-    sync_smart_switch_with_cfg(agent, &cfg);
-}
-
 /// 按给定配置快照同步 smart-switch 后台轮询任务（先停旧再按需启新）。
 pub fn sync_smart_switch_with_cfg(agent: &MinimalAgent, cfg: &zhuye_config::ZhuyeConfig) {
     if let Some(mut prev) = agent.inner.smart_switch.lock().take() {

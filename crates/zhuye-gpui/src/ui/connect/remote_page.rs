@@ -116,11 +116,10 @@ impl RemotePageView {
         self.status_port = services::connect::status_server_state();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
+                .spawn_agent(|agent| async move {
                     let ts = services::connect::tailscale_detect().await;
                     let cmd = services::connect::tailscale_daemon_command().await;
-                    let sess = services::connect::list_remote_sessions(&host.agent).await;
+                    let sess = services::connect::list_remote_sessions(&agent).await;
                     (ts, cmd, sess)
                 })
                 .await;

@@ -23,9 +23,8 @@ impl MemoryPageView {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
-        let rt = host.tokio.clone();
         cx.spawn(async move |weak, cx| {
-            let res = rt
+            let res = host
                 .spawn(async move { services::preference::list_preferences() })
                 .await;
             let _ = weak.update(cx, |this, cx| {
@@ -56,9 +55,8 @@ impl MemoryPageView {
         };
         self.busy = true;
         cx.notify();
-        let rt = host.tokio.clone();
         cx.spawn(async move |weak, cx| {
-            let res = rt
+            let res = host
                 .spawn(async move {
                     match action {
                         "accept" => services::preference::accept_preference(&key),

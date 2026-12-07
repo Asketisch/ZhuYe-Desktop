@@ -38,7 +38,17 @@ pub struct ModelsPageView {
 }
 
 impl ModelsPageView {
-    pub fn new(_cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let nav = NavController::entity(cx);
+        let mut last_model_rev = nav.read(cx).model_config_rev;
+        cx.observe(&nav, move |this, nav_ent, cx| {
+            let rev = nav_ent.read(cx).model_config_rev;
+            if rev != last_model_rev {
+                last_model_rev = rev;
+                this.refresh(cx);
+            }
+        })
+        .detach();
         Self {
             status: None,
             abilities: None,
@@ -67,7 +77,7 @@ impl ModelsPageView {
         } else {
             None
         };
-        let cfg = host.agent.cfg().read().clone();
+        let cfg = host.agent.cfg_snapshot();
         let active_grp = cfg.active.group.as_deref().unwrap_or("");
         self.groups = cfg
             .model_group
@@ -99,12 +109,11 @@ impl ModelsPageView {
             } else {
                 model
             };
-            let res =
-                host.tokio
-                    .spawn(async move {
-                        services::config::set_model(&host.agent, group_id, m, None).await
-                    })
-                    .await;
+            let res = host
+                .spawn_agent(|agent| async move {
+                    services::config::set_model(&agent, group_id, m, None).await
+                })
+                .await;
             let _ = weak.update(cx, |this, cx| {
                 this.switching = None;
                 if let Ok(Err(e)) = res
@@ -115,6 +124,7 @@ impl ModelsPageView {
                     });
                 }
                 this.refresh(cx);
+                NavController::notify_model_config_changed(cx);
             });
         })
         .detach();
@@ -126,8 +136,9 @@ impl ModelsPageView {
         };
         cx.spawn(async move |weak, cx| {
             let _ = host
-                .tokio
-                .spawn(async move { services::effort::set_effort(&host.agent, &level).await })
+                .spawn_agent(
+                    |agent| async move { services::effort::set_effort(&agent, &level).await },
+                )
                 .await;
             let _ = weak.update(cx, |this, cx| this.refresh(cx));
         })

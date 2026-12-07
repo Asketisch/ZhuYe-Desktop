@@ -114,12 +114,10 @@ impl TasksTabState {
         let target_list = self.list_id.clone();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
-                    let tasks =
-                        services::orchestration::list_tasks(&host.agent, &target_list).await?;
-                    let teams = services::orchestration::list_teams(&host.agent).await?;
-                    let squads = services::orchestration::list_squads(&host.agent).await?;
+                .spawn_agent(|agent| async move {
+                    let tasks = services::orchestration::list_tasks(&agent, &target_list).await?;
+                    let teams = services::orchestration::list_teams(&agent).await?;
+                    let squads = services::orchestration::list_squads(&agent).await?;
                     Ok::<_, zhuye_desktop_host::error::HostError>((tasks, teams, squads))
                 })
                 .await;
@@ -161,10 +159,9 @@ impl TasksTabState {
         self.show_create = false;
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
+                .spawn_agent(|agent| async move {
                     services::orchestration::create_task(
-                        &host.agent,
+                        &agent,
                         &list,
                         subject,
                         description,
@@ -192,11 +189,10 @@ impl TasksTabState {
         let list = self.list_id.clone();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
+                .spawn_agent(|agent| async move {
                     match action {
                         TaskAction::SetStatus(id, status) => services::orchestration::update_task(
-                            &host.agent,
+                            &agent,
                             &list,
                             id,
                             TaskPatch {
@@ -208,27 +204,27 @@ impl TasksTabState {
                         .map(|_| None),
                         TaskAction::Claim(id) => {
                             let _ = id;
-                            services::orchestration::claim_task(&host.agent, &list, "desktop-user")
+                            services::orchestration::claim_task(&agent, &list, "desktop-user")
                                 .await
                                 .map(|_| None)
                         }
                         TaskAction::Stop(id) => {
-                            services::orchestration::stop_task(&host.agent, &list, id)
+                            services::orchestration::stop_task(&agent, &list, id)
                                 .await
                                 .map(|_| None)
                         }
                         TaskAction::Release(id) => {
-                            services::orchestration::release_task(&host.agent, &list, id)
+                            services::orchestration::release_task(&agent, &list, id)
                                 .await
                                 .map(|_| None)
                         }
                         TaskAction::Delete(id) => {
-                            services::orchestration::delete_task(&host.agent, &list, id)
+                            services::orchestration::delete_task(&agent, &list, id)
                                 .await
                                 .map(|()| None)
                         }
                         TaskAction::Output(id) => {
-                            services::orchestration::get_task_output(&host.agent, &list, id)
+                            services::orchestration::get_task_output(&agent, &list, id)
                                 .await
                                 .map(|txt| Some((id, txt)))
                         }

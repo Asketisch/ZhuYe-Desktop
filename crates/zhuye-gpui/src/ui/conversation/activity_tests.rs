@@ -239,11 +239,9 @@ async fn running_activity_shows_current_work_and_session_lights_breathe(cx: &mut
             break;
         }
         vcx.read(|cx| {
-            cx.global::<crate::app::HostRuntime>()
-                .tokio
-                .block_on(async {
-                    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-                });
+            cx.global::<crate::app::HostRuntime>().block_on(async {
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            });
         });
         settle(&mut vcx);
     }

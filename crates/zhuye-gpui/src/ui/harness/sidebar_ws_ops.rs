@@ -30,11 +30,10 @@ impl SidebarView {
         let ws = ws_path.clone();
         cx.spawn(async move |weak, cx| {
             let res =
-                host.tokio
-                    .spawn(async move {
-                        services::workspaces::set_workspace(&agent, ws, Some(true)).await
-                    })
-                    .await;
+                host.spawn(async move {
+                    services::workspaces::set_workspace(&agent, ws, Some(true)).await
+                })
+                .await;
             let _ = weak.update(cx, |this, cx| {
                 if let Err(msg) = res
                     .map_err(|err| format!("{err}"))
@@ -67,7 +66,6 @@ impl SidebarView {
             let agent = host.agent.clone();
             cx.spawn(async move |_, cx| {
                 let _ = host
-                    .tokio
                     .spawn(async move { services::workspaces::clear_workspace(&agent).await })
                     .await;
                 cx.update(|cx| {
@@ -98,7 +96,6 @@ impl SidebarView {
         let agent = host.agent.clone();
         cx.spawn(async move |_, cx| {
             let _ = host
-                .tokio
                 .spawn(async move {
                     services::workspaces::set_workspace(&agent, ws_path, Some(true)).await
                 })
@@ -159,10 +156,8 @@ impl SidebarView {
         if let Some(prefs) = cx.try_global::<PreferencesStore>() {
             prefs.remove_workspace_prefs(&ws_path);
         }
-        // 单元测试下避免改写用户真实的 `~/.zhuye/workspaces.json`。
-        #[cfg(not(test))]
-        {
-            let _ = services::workspaces::remove_workspace(ws_path);
+        if let Some(host) = cx.try_global::<HostRuntime>() {
+            let _ = services::workspaces::remove_workspace(&host.agent, ws_path);
         }
         cx.notify();
     }

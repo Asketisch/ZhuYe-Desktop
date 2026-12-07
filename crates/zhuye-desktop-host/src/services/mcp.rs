@@ -120,23 +120,26 @@ pub async fn upsert_mcp_server(
     entry: McpServerEntry,
 ) -> HostResult<()> {
     validate_name(&name)?;
-    let _config_write = agent.inner.config_write_lock.lock().await;
-    let mut cfg = agent.inner.cfg.read().clone();
-    let existed = cfg.mcp_servers.servers.contains_key(&name);
-    cfg.mcp_servers.servers.insert(name.clone(), entry);
-
-    let shapes = cfg.mcp_server_configs().map_err(|e| HostError {
-        msg: format!("invalid MCP server config: {e}"),
-    })?;
-    let shape = shapes
-        .into_iter()
-        .find(|s| s.name == name)
-        .ok_or_else(|| HostError {
-            msg: format!("MCP server {name} not found after insert"),
-        })?;
-    let mcp_cfg = zhuye_mcp::McpServerConfig::from(shape);
-
-    super::config::persist_config(agent, cfg)?;
+    let (existed, mcp_cfg) = crate::state::config_tx::mutate_config(
+        agent,
+        crate::state::config_tx::ReloadMode::PersistOnly,
+        crate::state::config_tx::CatalogSync::ReconcileFromConfig,
+        |cfg| {
+            let existed = cfg.mcp_servers.servers.contains_key(&name);
+            cfg.mcp_servers.servers.insert(name.clone(), entry);
+            let shapes = cfg.mcp_server_configs().map_err(|e| HostError {
+                msg: format!("invalid MCP server config: {e}"),
+            })?;
+            let shape = shapes
+                .into_iter()
+                .find(|s| s.name == name)
+                .ok_or_else(|| HostError {
+                    msg: format!("MCP server {name} not found after insert"),
+                })?;
+            Ok((existed, zhuye_mcp::McpServerConfig::from(shape)))
+        },
+    )
+    .await?;
 
     let mgr = agent.inner.mcp_manager.lock().clone();
     if let Some(mgr) = mgr {
@@ -153,12 +156,21 @@ pub async fn upsert_mcp_server(
 
 /// 删除配置中的 MCP server 并停止其运行实例（若已不存在则幂等成功）。
 pub async fn delete_mcp_server(agent: &MinimalAgent, name: &str) -> HostResult<()> {
-    let _config_write = agent.inner.config_write_lock.lock().await;
-    let mut cfg = agent.inner.cfg.read().clone();
-    if cfg.mcp_servers.servers.remove(name).is_none() {
+    let removed = crate::state::config_tx::mutate_config_checked(
+        agent,
+        crate::state::config_tx::ReloadMode::PersistOnly,
+        crate::state::config_tx::CatalogSync::ReconcileFromConfig,
+        |cfg| {
+            if cfg.mcp_servers.servers.remove(name).is_none() {
+                return Ok(crate::state::config_tx::TxStep::Unchanged(false));
+            }
+            Ok(crate::state::config_tx::TxStep::Commit(true))
+        },
+    )
+    .await?;
+    if !removed {
         return Ok(());
     }
-    super::config::persist_config(agent, cfg)?;
     let mgr = agent.inner.mcp_manager.lock().clone();
     if let Some(mgr) = mgr {
         let tools = agent.tools();

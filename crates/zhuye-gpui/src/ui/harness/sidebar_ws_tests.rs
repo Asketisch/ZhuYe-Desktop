@@ -37,11 +37,6 @@ fn make_session(title: &str, ws: &str, age_secs: i64) -> SessionInfo {
 
 #[gpui_kit::test]
 async fn sidebar_workspace_controls_menu_and_five_session_fold(cx: &mut gpui_kit::TestAppContext) {
-    // 侧栏会把进程级 `WorkspaceState` 的当前工作区渲染为首个分组头，并发测试切换工作区时
-    // 其下全部行整体移位，按上一帧坐标的点击会落到相邻行：持锁与所有工作区改动方串行化。
-    let _ws_guard = crate::ui::tests::WORKSPACE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
     let shell = boot_ui_harness(cx);
     let win = cx.windows()[0];
     let mut vcx = VisualTestContext::from_window(win, cx);
@@ -60,7 +55,7 @@ async fn sidebar_workspace_controls_menu_and_five_session_fold(cx: &mut gpui_kit
             break;
         }
         vcx.read(|cx| {
-            cx.global::<HostRuntime>().tokio.block_on(async {
+            cx.global::<HostRuntime>().block_on(async {
                 tokio::time::sleep(std::time::Duration::from_millis(2)).await;
             });
         });
@@ -324,7 +319,6 @@ async fn sidebar_workspace_controls_menu_and_five_session_fold(cx: &mut gpui_kit
     vcx.read(|cx| {
         let _ = cx
             .global::<HostRuntime>()
-            .tokio
             .block_on(async { tokio::task::yield_now().await });
     });
     draw_and_settle(&mut vcx);
@@ -358,11 +352,6 @@ async fn sidebar_workspace_controls_menu_and_five_session_fold(cx: &mut gpui_kit
 async fn new_unassigned_chat_button_switches_to_no_workspace_and_sends_cleanly(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    let _ws_guard = crate::ui::tests::WORKSPACE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let prev_ws = zhuye_desktop_host::state::MinimalAgent::workspace_override();
-
     let shell = boot_ui_harness(cx);
     let win = cx.windows()[0];
     let mut vcx = VisualTestContext::from_window(win, cx);
@@ -376,11 +365,11 @@ async fn new_unassigned_chat_button_switches_to_no_workspace_and_sends_cleanly(
     draw_and_settle(&mut vcx);
 
     let ws_dir = tempfile::tempdir().expect("ws_dir");
-    let rt = vcx.read(|cx| cx.global::<HostRuntime>().tokio.clone());
+    let host = vcx.read(|cx| cx.global::<HostRuntime>().clone());
     let agent = vcx.read(|cx| cx.global::<HostRuntime>().agent.clone());
     agent.set_workspace(ws_dir.path().to_path_buf());
-    rt.block_on(async {
-        *agent.cfg().write() = zhuye_config::ZhuyeConfig::default();
+    host.block_on(async {
+        agent.set_cfg_for_test(zhuye_config::ZhuyeConfig::default());
         agent.install_agent_thread().await;
     });
     let mut session_rx = agent.subscribe_session();
@@ -394,7 +383,7 @@ async fn new_unassigned_chat_button_switches_to_no_workspace_and_sends_cleanly(
     // 固定 8×10ms 等待在 Windows CI 上会超时。
     let mut entered_unassigned = false;
     for _ in 0..200 {
-        rt.block_on(async {
+        host.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         });
         draw_and_settle(&mut vcx);
@@ -428,7 +417,7 @@ async fn new_unassigned_chat_button_switches_to_no_workspace_and_sends_cleanly(
 
     let mut started = false;
     for _ in 0..25 {
-        rt.block_on(async {
+        host.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         });
         draw_and_settle(&mut vcx);
@@ -466,8 +455,4 @@ async fn new_unassigned_chat_button_switches_to_no_workspace_and_sends_cleanly(
         }
     }
     assert!(started, "无工作区会话点击发送后应真实触发 TurnStarted");
-
-    if let Some(prev) = prev_ws {
-        agent.set_workspace(prev);
-    }
 }

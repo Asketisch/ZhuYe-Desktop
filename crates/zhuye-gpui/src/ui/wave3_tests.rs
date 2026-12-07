@@ -75,10 +75,6 @@ async fn wave3_routes_render_and_settings_tabs_mount(cx: &mut TestAppContext) {
 async fn sidebar_simplified_nav_workspace_session_subagent_and_dropdown_menu(
     cx: &mut TestAppContext,
 ) {
-    // 按坐标点击侧栏行依赖进程级工作区稳定，持锁与工作区改动方串行化。
-    let _ws_guard = crate::ui::tests::WORKSPACE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
     let shell = boot_ui_harness(cx);
     let win = cx.windows()[0];
     let mut vcx = VisualTestContext::from_window(win, cx);
@@ -113,7 +109,7 @@ async fn sidebar_simplified_nav_workspace_session_subagent_and_dropdown_menu(
             break;
         }
         vcx.read(|cx| {
-            cx.global::<HostRuntime>().tokio.block_on(async {
+            cx.global::<HostRuntime>().block_on(async {
                 tokio::time::sleep(std::time::Duration::from_millis(2)).await;
             });
         });
@@ -264,10 +260,6 @@ async fn sidebar_simplified_nav_workspace_session_subagent_and_dropdown_menu(
 
 #[gpui_kit::test]
 async fn dock_files_tab_localized_and_preview_opens_to_right_of_tree(cx: &mut TestAppContext) {
-    let _ws_guard = crate::ui::tests::WORKSPACE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let prev_ws = zhuye_desktop_host::state::MinimalAgent::workspace_override();
     let tmp_ws = tempfile::tempdir().expect("temp dock workspace");
     std::fs::write(
         tmp_ws.path().join("preview_demo.rs"),
@@ -309,7 +301,7 @@ async fn dock_files_tab_localized_and_preview_opens_to_right_of_tree(cx: &mut Te
         );
     });
 
-    let rt = vcx.read(|cx| cx.global::<HostRuntime>().tokio.clone());
+    let host = vcx.read(|cx| cx.global::<HostRuntime>().clone());
     vcx.update(|_, cx| {
         let dock = shell.read(cx).dock.clone();
         dock.update(cx, |d, cx| d.refresh_files(cx));
@@ -317,7 +309,7 @@ async fn dock_files_tab_localized_and_preview_opens_to_right_of_tree(cx: &mut Te
     let mut target_path = None;
     for _ in 0..12 {
         draw_and_settle(&mut vcx);
-        rt.block_on(async {
+        host.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(12)).await;
         });
         vcx.run_until_parked();
@@ -369,10 +361,6 @@ async fn dock_files_tab_localized_and_preview_opens_to_right_of_tree(cx: &mut Te
         vcx.debug_bounds("dock-file-preview-pane").is_none(),
         "点击关闭预览按钮后应收起右侧预览窗格"
     );
-
-    if let Some(prev) = prev_ws {
-        vcx.update(|_, cx| cx.global::<HostRuntime>().agent.set_workspace(prev));
-    }
 }
 
 #[gpui_kit::test]

@@ -7,8 +7,7 @@ use zhuye_desktop_host::domain::session_import::{
     ImportSourceKind, discover_sessions_with_home, session_exists_in_base,
 };
 use zhuye_desktop_host::services;
-use zhuye_desktop_host::session_replay::sessions_base;
-use zhuye_desktop_host::workspace_state::WorkspaceState;
+use zhuye_desktop_host::services::sessions::sessions_base_dir as sessions_base;
 use zhuye_protocol::{RolloutRecord, ThreadId, TurnId};
 
 use crate::app::HostRuntime;
@@ -29,13 +28,13 @@ fn settle(vcx: &mut VisualTestContext) {
 
 /// 驱动 `boot_for_test` 的单线程 Tokio 运行时，直到断言条件满足。
 fn pump_until(vcx: &mut VisualTestContext, mut pred: impl FnMut(&mut VisualTestContext) -> bool) {
-    let rt = vcx.read(|cx| cx.global::<HostRuntime>().tokio.clone());
+    let host = vcx.read(|cx| cx.global::<HostRuntime>().clone());
     for _ in 0..200 {
         settle(vcx);
         if pred(vcx) {
             return;
         }
-        rt.block_on(async {
+        host.block_on(async {
             tokio::time::sleep(Duration::from_millis(10)).await;
         });
     }
@@ -154,10 +153,6 @@ async fn import_dialog_discovers_previews_and_imports_external_sessions(cx: &mut
 
 #[gpui_kit::test]
 async fn import_dialog_entrypoints_search_filter_and_open_session_flow(cx: &mut TestAppContext) {
-    // 按坐标点击侧栏入口依赖进程级工作区稳定，持锁与工作区改动方串行化。
-    let _ws_guard = crate::ui::tests::WORKSPACE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
     let (_shell, mut vcx) = boot_dialog_vcx(cx);
 
     // 1) 点击侧栏导入按钮应呼出导入弹窗，点击关闭按钮应收起
@@ -294,13 +289,7 @@ async fn import_dialog_entrypoints_search_filter_and_open_session_flow(cx: &mut 
 async fn import_dialog_commit_registers_hidden_workspace_and_reveals_session_in_sidebar_and_picker(
     cx: &mut TestAppContext,
 ) {
-    let _ws_guard = crate::ui::tests::WORKSPACE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
     let (shell, mut vcx) = boot_dialog_vcx(cx);
-
-    let prev_ws = WorkspaceState::get();
-    let prev_unassigned = WorkspaceState::is_unassigned();
 
     // 构造隔离的旧历史会话与真实存在的工作区（并模拟此前该工作区处于 hidden 状态 + 已有 > 5 个工作区）。
     let tmp = tempfile::tempdir().unwrap();
@@ -320,24 +309,24 @@ async fn import_dialog_commit_registers_hidden_workspace_and_reveals_session_in_
         extra_dirs.push(d);
     }
     vcx.read(|cx| {
-        let rt = &cx.global::<HostRuntime>().tokio;
-        let agent = &cx.global::<HostRuntime>().agent;
+        let host = cx.global::<HostRuntime>();
+        let agent = &host.agent;
         for d in &extra_dirs {
             let d_str = d.display().to_string();
-            rt.block_on(services::workspaces::set_workspace(
+            host.block_on(services::workspaces::set_workspace(
                 agent,
                 d_str,
                 Some(true),
             ))
             .unwrap();
         }
-        rt.block_on(services::workspaces::set_workspace(
+        host.block_on(services::workspaces::set_workspace(
             agent,
             ws_str.clone(),
             Some(true),
         ))
         .unwrap();
-        services::workspaces::remove_workspace(ws_str.clone()).unwrap();
+        services::workspaces::remove_workspace(agent, ws_str.clone()).unwrap();
     });
     let base = sessions_base().expect("isolated sessions base");
     let mut seeded_ids = Vec::new();
@@ -431,7 +420,8 @@ async fn import_dialog_commit_registers_hidden_workspace_and_reveals_session_in_
         "无 _names 侧车且仅含助手回复的已导入会话在侧栏刷新后仍应保留"
     );
 
-    let workspaces = services::workspaces::list_workspaces().unwrap_or_default();
+    let agent_ref = vcx.read(|cx| cx.global::<HostRuntime>().agent.clone());
+    let workspaces = services::workspaces::list_workspaces(&agent_ref).unwrap_or_default();
     assert!(
         workspaces.iter().any(|w| w.path == ws_str && !w.hidden),
         "workspaces.json 应已登记并恢复显示导入会话的工作区"
@@ -453,12 +443,12 @@ async fn import_dialog_commit_registers_hidden_workspace_and_reveals_session_in_
     });
     assert!(picker_has_ws, "输入区工作区选择器应同步刷新出导入的工作区");
 
-    // 清理测试注入到隔离 $ZHUYE_HOME 的会话与工作区记录，防止污染同进程后续测试。
+    // 清理测试注入到隔离 $ZHUYE_HOME 的会话记录，防止污染同进程后续测试。
     let parsed_tid = ThreadId::parse_str(tid).unwrap();
     let parsed_codex = ThreadId::parse_str(codex_tid).unwrap();
     vcx.read(|cx| {
         let agent = cx.global::<HostRuntime>().agent.clone();
-        cx.global::<HostRuntime>().tokio.block_on(async {
+        cx.global::<HostRuntime>().block_on(async {
             let _ = services::sessions::delete_session(&agent, parsed_tid).await;
             let _ = services::sessions::delete_session(&agent, parsed_codex).await;
             for sid in seeded_ids {
@@ -466,13 +456,4 @@ async fn import_dialog_commit_registers_hidden_workspace_and_reveals_session_in_
             }
         });
     });
-    for d in extra_dirs {
-        let _ = services::workspaces::remove_workspace(d.display().to_string());
-    }
-    let _ = services::workspaces::remove_workspace(ws_str);
-    if prev_unassigned {
-        WorkspaceState::set_unassigned();
-    } else if let Some(p) = prev_ws {
-        WorkspaceState::set(p);
-    }
 }

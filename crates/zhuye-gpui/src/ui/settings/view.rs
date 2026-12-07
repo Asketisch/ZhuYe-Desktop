@@ -6,13 +6,11 @@ use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
-use zhuye_config::{ZhuyeConfig, load_from_str};
-use zhuye_desktop_host::services;
+use zhuye_config::ZhuyeConfig;
 
 use crate::app::HostRuntime;
 use crate::i18n::I18nState;
-use crate::stores::types::ToastKind;
-use crate::stores::{AgentStoreHandle, ShellUiHandle};
+use crate::stores::ShellUiHandle;
 use crate::theme::tokens::RADIUS_MD;
 use crate::ui::connect::{HooksPageView, KmsPanelView};
 use crate::ui::knowledge::{
@@ -26,7 +24,6 @@ use crate::ui::settings::nav_sidebar::render_settings_nav;
 use crate::ui::settings::sections::{
     SettingsSectionState, render_advanced_section, render_appearance_section,
     render_behavior_section, render_general_section, render_personalization_section,
-    serialize_and_validate_cfg,
 };
 use crate::ui::telemetry::UsagePageView;
 use crate::widgets::code_diff::CodeViewerView;
@@ -35,7 +32,7 @@ use crate::widgets::code_diff::CodeViewerView;
 pub struct SettingsView {
     pub(crate) active_section: String,
     search_input: Entity<InputState>,
-    state: SettingsSectionState,
+    pub(crate) state: SettingsSectionState,
     pub(crate) groups: Entity<GroupsSectionView>,
     memory: Entity<MemoryPageView>,
     mcp: Entity<McpPageView>,
@@ -46,8 +43,8 @@ pub struct SettingsView {
     kms: Option<Entity<KmsPanelView>>,
     hooks: Option<Entity<HooksPageView>>,
     usage: Option<Entity<UsagePageView>>,
-    error: Option<String>,
-    loaded: bool,
+    pub(crate) error: Option<String>,
+    pub(crate) loaded: bool,
 }
 
 impl SettingsView {
@@ -102,90 +99,6 @@ impl SettingsView {
         }
     }
 
-    /// 从宿主机重新拉取配置文本、用户指令与运行状态。
-    pub fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.loaded = true;
-        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
-        };
-        let raw = services::config::get_config(&host.agent).unwrap_or_default();
-        self.state.cfg = load_from_str(&raw).unwrap_or_else(|_| host.agent.cfg().read().clone());
-        self.state.raw_toml_editor.update(cx, |ed, cx| {
-            ed.set_document("config.toml", &raw, window, cx)
-        });
-        let inst = services::config::get_user_instructions().unwrap_or_default();
-        self.state
-            .instructions
-            .update(cx, |ta, cx| ta.set_value(inst, window, cx));
-        self.state.cfg_info = Some(services::runtime_status::config_info(&host.agent));
-        self.state.pool_status = services::runtime_status::credential_pool_status(&host.agent);
-        self.groups
-            .update(cx, |g, cx| g.reload_from_host(window, cx));
-        cx.notify();
-    }
-
-    fn commit_cfg(&mut self, cfg: ZhuyeConfig, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
-        };
-        let raw = match serialize_and_validate_cfg(&cfg) {
-            Ok(s) => s,
-            Err(e) => {
-                self.error = Some(e);
-                cx.notify();
-                return;
-            }
-        };
-        self.state.cfg = cfg;
-        self.state.raw_toml_editor.update(cx, |ed, cx| {
-            ed.set_document("config.toml", &raw, window, cx)
-        });
-        self.save_raw_toml(host, raw, cx);
-    }
-
-    fn save_raw_toml(&mut self, host: HostRuntime, raw: String, cx: &mut Context<Self>) {
-        self.error = None;
-        cx.spawn(async move |weak, cx| {
-            let res = host
-                .tokio
-                .spawn(async move { services::config::save_config(&host.agent, &raw).await })
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                if let Ok(Err(e)) = res {
-                    this.error = Some(e.msg);
-                } else if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                    h.0.update(cx, |s, cx| {
-                        let msg = tr("common.saved", cx);
-                        s.push_toast(ToastKind::Success, msg, cx);
-                    });
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn check_updates(&mut self, cx: &mut Context<Self>) {
-        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
-        };
-        cx.spawn(async move |weak, cx| {
-            let res = host
-                .tokio
-                .spawn(async move {
-                    services::maintenance::check_update(env!("CARGO_PKG_VERSION")).await
-                })
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                if let Ok(info) = res {
-                    this.state.update_info = Some(info);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     fn render_section_body(
         &mut self,
         window: &mut Window,
@@ -210,18 +123,7 @@ impl SettingsView {
                 &t,
                 cx,
                 move |_, cx| {
-                    let _ = weak_save_inst.update(cx, |this, cx| {
-                        let txt = this.state.instructions.read(cx).value().to_string();
-                        if let Err(e) = services::config::save_user_instructions(&txt) {
-                            this.error = Some(e.msg);
-                        } else if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                            h.0.update(cx, |s, cx| {
-                                let msg = tr("common.saved", cx);
-                                s.push_toast(ToastKind::Success, msg, cx);
-                            });
-                        }
-                        cx.notify();
-                    });
+                    let _ = weak_save_inst.update(cx, |this, cx| this.save_user_instructions(cx));
                 },
                 move |on, w, cx| {
                     let _ = weak_pers.update(cx, |this, cx| {

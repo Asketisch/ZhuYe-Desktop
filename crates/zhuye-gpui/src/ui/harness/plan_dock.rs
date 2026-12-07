@@ -8,10 +8,9 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
-use zhuye_protocol::{ApprovalPolicy, PlanApprovalChoice};
+use zhuye_protocol::PlanApprovalChoice;
 
 use crate::app::HostRuntime;
-use crate::stores::policy::{read_approval_policy, write_permission_preference};
 use crate::stores::types::{AgentState, PendingPlanKind};
 use crate::stores::{
     AgentStoreHandle, DockTabKind, PreferencesStore, ShellUiHandle, TurnRunStatus,
@@ -233,9 +232,8 @@ impl Render for PlanDockView {
                             };
                             cx.spawn(async move |_| {
                                 let _ = host
-                                    .tokio
-                                    .spawn(async move {
-                                        services::agent::exit_plan_mode(&host.agent).await
+                                    .spawn_agent(|agent| async move {
+                                        services::agent::exit_plan_mode(&agent).await
                                     })
                                     .await;
                             })
@@ -253,36 +251,7 @@ impl Render for PlanDockView {
                     this.child(plan_card(tr("plan.title", cx), &t).child(
                         pill_btn("plan-dock-exit", tr("plan.exit", cx), false, &t).on_click(
                             |_, _, cx| {
-                                let sid = cx.try_global::<AgentStoreHandle>().and_then(|h| {
-                                    h.0.read(cx).state().loaded_session_id().map(str::to_owned)
-                                });
-                                let next_mode = cx
-                                    .try_global::<PreferencesStore>()
-                                    .filter(|p| {
-                                        read_approval_policy(p, sid.as_deref())
-                                            == ApprovalPolicy::Prompt
-                                    })
-                                    .map(|_| "prompt")
-                                    .unwrap_or("auto");
-                                if let Some(prefs) = cx.try_global::<PreferencesStore>() {
-                                    write_permission_preference(prefs, sid.as_deref(), next_mode);
-                                }
-                                if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                                    h.0.update(cx, |s, cx| {
-                                        s.set_permission_mode(next_mode, false, cx);
-                                    });
-                                }
-                                if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
-                                    cx.spawn(async move |_| {
-                                        let _ = host
-                                            .tokio
-                                            .spawn(async move {
-                                                services::agent::exit_plan_mode(&host.agent).await
-                                            })
-                                            .await;
-                                    })
-                                    .detach();
-                                }
+                                crate::stores::session_effects::exit_plan_mode_effect(cx);
                             },
                         ),
                     ))

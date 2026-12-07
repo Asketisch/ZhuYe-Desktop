@@ -6,8 +6,9 @@ use zhuye_desktop_host::services;
 use zhuye_protocol::{PromptAction, ThreadId, UserInputItem};
 
 use crate::app::HostRuntime;
-use crate::stores::policy::{
-    read_permission_preference, read_prompt_selection, write_permission_preference,
+use crate::stores::policy::write_permission_preference;
+use crate::stores::session_effects::{
+    RewindResubmitRequest, read_submit_policy_snapshot, rewind_and_resubmit,
 };
 use crate::stores::types::{ToastKind, WorktreeIntent};
 use crate::stores::{AgentStoreHandle, PreferencesStore};
@@ -34,29 +35,26 @@ impl ComposerView {
         self.worktree_creating = true;
         cx.notify();
 
-        let (pending_prompt_sel, pending_perm_mode) = cx
-            .try_global::<PreferencesStore>()
-            .map(|prefs| {
-                (
-                    read_prompt_selection(prefs, None),
-                    read_permission_preference(prefs, None),
-                )
-            })
-            .unwrap_or((None, None));
+        let snap = read_submit_policy_snapshot(cx, None, true);
+        let pending_prompt_sel = snap.prompt_selection;
+        let pending_perm_mode = snap.permission_mode;
         let branch_ref = match worktree_intent {
             Some(WorktreeIntent::Branch(b)) => Some(b),
             _ => None,
         };
         let wt_name = format!("zhuye-{}", crate::stores::types::now_ms());
         let agent = host.agent.clone();
-        let rt = host.tokio.clone();
 
         cx.spawn_in(window, async move |weak, cx| {
             let wt_name_bg = wt_name.clone();
-            let res = rt
+            let res = host
                 .spawn(async move {
-                    let wt =
-                        services::git::create_worktree(&wt_name_bg, branch_ref.as_deref(), None)?;
+                    let wt = services::git::create_worktree(
+                        &agent,
+                        &wt_name_bg,
+                        branch_ref.as_deref(),
+                        None,
+                    )?;
                     services::workspaces::set_workspace(&agent, wt.path.clone(), Some(true))
                         .await?;
                     let effective_perm_mode = if enter_plan_mode {
@@ -163,69 +161,20 @@ impl ComposerView {
         source_command: Option<String>,
         plan_task: bool,
         goal_arg: Option<String>,
-        host: HostRuntime,
-        store_h: AgentStoreHandle,
         cx: &mut Context<Self>,
     ) {
-        let target_sid = store_h
-            .0
-            .read(cx)
-            .state()
-            .loaded_session_id()
-            .map(str::to_owned);
-        let agent = host.agent.clone();
-        let rt = host.tokio.clone();
-        let agent_for_store = host.agent.clone();
-
-        cx.spawn(async move |_, cx| {
-            let rewind_bg = rewind_id.clone();
-            let res = rt
-                .spawn(async move {
-                    if let Some(sid_str) = target_sid.as_deref()
-                        && let Ok(tid) = ThreadId::parse_str(sid_str)
-                        && agent.model_registry_ready()
-                        && agent.bound_session_id() != Some(tid)
-                    {
-                        services::sessions::bind_session(&agent, tid).await?;
-                    }
-                    if was_running {
-                        let _ = services::agent::interrupt(&agent, None).await;
-                    }
-                    services::agent::rewind(&agent, Some(rewind_bg)).await
-                })
-                .await;
-
-            match res {
-                Ok(Ok(_)) => {
-                    store_h.0.update(cx, |store, cx| {
-                        store.apply_optimistic_rewind(&rewind_id);
-                        store.submit_configured(
-                            preview,
-                            items,
-                            workspace,
-                            source_command,
-                            plan_task,
-                            goal_arg,
-                            agent_for_store,
-                            cx,
-                        );
-                    });
-                }
-                Ok(Err(err)) => {
-                    tracing::error!(error = %err.msg, "编辑历史消息回退失败");
-                    store_h.0.update(cx, |store, cx| {
-                        store.push_toast(ToastKind::Error, err.msg, cx);
-                    });
-                }
-                Err(join_err) => {
-                    let msg = format!("编辑回退任务异常终止: {join_err}");
-                    tracing::error!(error = %msg);
-                    store_h.0.update(cx, |store, cx| {
-                        store.push_toast(ToastKind::Error, msg, cx);
-                    });
-                }
-            }
-        })
-        .detach();
+        rewind_and_resubmit(
+            RewindResubmitRequest {
+                rewind_id,
+                was_running,
+                preview,
+                items,
+                workspace,
+                source_command,
+                plan_task,
+                goal_arg,
+            },
+            cx,
+        );
     }
 }

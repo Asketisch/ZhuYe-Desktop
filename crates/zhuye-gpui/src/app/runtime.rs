@@ -89,17 +89,60 @@ impl HostPlatformSink for GpuiPlatformSink {
 }
 
 /// 全局宿主机运行时句柄（供所有纯 Rust GPUI 视图与控制器直接调用后端服务）。
+///
+/// 内部 `tokio` 运行时与浏览器单槽帧缓冲均保持私有，外部只通过 [`Self::spawn`]、
+/// [`Self::tokio_handle`] 与 [`Self::browser_frame_if_newer`] 等领域安全入口访问。
 #[derive(Clone)]
 pub struct HostRuntime {
-    pub tokio: Arc<tokio::runtime::Runtime>,
+    tokio: Arc<tokio::runtime::Runtime>,
     pub agent: MinimalAgent,
-    pub latest_browser_jpeg: Arc<Mutex<Option<String>>>,
-    pub browser_frame_seq: Arc<AtomicU64>,
+    latest_browser_jpeg: Arc<Mutex<Option<String>>>,
+    browser_frame_seq: Arc<AtomicU64>,
 }
 
 impl Global for HostRuntime {}
 
 impl HostRuntime {
+    /// 在宿主共享 Tokio 运行时上派生异步任务。
+    pub fn spawn<F>(&self, fut: F) -> tokio::task::JoinHandle<F::Output>
+    where
+        F: std::future::Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        self.tokio.spawn(fut)
+    }
+
+    /// 注入克隆后的 `MinimalAgent` 在宿主 Tokio 运行时上派生任务（避免闭包内借用冲突与散落 `.agent.clone()`）。
+    pub fn spawn_agent<F, Fut, T>(&self, f: F) -> tokio::task::JoinHandle<T>
+    where
+        F: FnOnce(MinimalAgent) -> Fut,
+        Fut: std::future::Future<Output = T> + Send + 'static,
+        T: Send + 'static,
+    {
+        self.tokio.spawn(f(self.agent.clone()))
+    }
+
+    /// 返回共享 Tokio 运行时的轻量句柄（供需要 `.handle()` 的长寿命驱动绑定）。
+    pub fn tokio_handle(&self) -> tokio::runtime::Handle {
+        self.tokio.handle().clone()
+    }
+
+    /// 若有更新序列号的受控浏览器截图帧，返回 `(seq, data_url)`。
+    pub fn browser_frame_if_newer(&self, rendered_seq: u64) -> Option<(u64, String)> {
+        let seq = self.browser_frame_seq.load(Ordering::Acquire);
+        if seq <= rendered_seq {
+            return None;
+        }
+        let jpg = self.latest_browser_jpeg.lock().clone()?;
+        Some((seq, jpg))
+    }
+
+    /// 测试专用：在宿主机单线程 Tokio 运行时上同步驱动异步 future。
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn block_on<F: std::future::Future>(&self, fut: F) -> F::Output {
+        self.tokio.block_on(fut)
+    }
+
     /// 启动纯 Rust 宿主机运行时与前/后台事件转发泵。
     pub fn boot(cx: &mut App) -> anyhow::Result<Self> {
         let tokio_rt = Arc::new(
@@ -109,9 +152,8 @@ impl HostRuntime {
                 .build()?,
         );
 
-        // 先于任何工具、MCP、LSP 派生执行 GUI PATH 与工作区恢复。
-        zhuye_desktop_host::shell_env::fix_process_path();
-        zhuye_desktop_host::workspace_state::WorkspaceState::restore_last_used();
+        // 先于任何工具、MCP、LSP 派生执行 GUI PATH 修复。
+        zhuye_desktop_host::fix_process_path();
 
         let (fg_tx, fg_rx) = unbounded::<ForegroundSignal>();
         let (bg_tx, bg_rx) = unbounded::<BackgroundSignal>();
@@ -119,6 +161,7 @@ impl HostRuntime {
         let browser_frame_seq = Arc::new(AtomicU64::new(0));
 
         let agent = MinimalAgent::new_empty();
+        agent.restore_last_used_workspace();
         agent.set_tokio_handle(tokio_rt.handle().clone());
         agent.set_platform_sink(Arc::new(GpuiPlatformSink::new(
             tokio_rt.handle().clone(),
@@ -154,7 +197,7 @@ impl HostRuntime {
     /// 无头测试专用的运行时启动入口（不派生会跨线程唤醒 `TestScheduler` 的后台 OS 泵线程）。
     #[cfg(any(test, feature = "test-support"))]
     pub fn boot_for_test(agent: MinimalAgent, cx: &mut App) -> anyhow::Result<Self> {
-        let _ = zhuye_desktop_host::state::agent::ensure_isolated_zhuye_home();
+        let _ = MinimalAgent::ensure_isolated_zhuye_home_for_test();
         let tokio_rt = Arc::new(
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()

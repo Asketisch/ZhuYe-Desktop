@@ -35,8 +35,8 @@ impl Global for AgentStoreHandle {}
 /// 主前端状态模型：拥有当前前台 [`AgentState`]、后台会话缓存与全部领域策略控制器。
 pub struct AgentStore {
     pub(in crate::stores) state: AgentState,
-    pub background: BackgroundSessionsStore,
-    pub goal_snapshot: Option<zhuye_goal::GoalState>,
+    pub(in crate::stores) background: BackgroundSessionsStore,
+    pub(in crate::stores) goal_snapshot: Option<zhuye_goal::GoalState>,
     seq_tracker: SessionSeqTracker,
     pub(crate) auto_compact: AutoCompactController,
     pub(crate) failover: PlanFailoverController,
@@ -64,11 +64,6 @@ impl AgentStore {
             last_turn_notify_at: None,
             pending_permission_sync: false,
         }
-    }
-
-    /// 只读访问当前聚合状态（写操作一律经 `AgentStore` 语义方法完成）。
-    pub fn state(&self) -> &AgentState {
-        &self.state
     }
 
     /// 批量消费前台协议事件（适配 8ms/120Hz delta 合批刷新）：只触发一次 `cx.notify()`。

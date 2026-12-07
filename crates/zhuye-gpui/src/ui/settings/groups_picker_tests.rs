@@ -31,10 +31,10 @@ fn settle(vcx: &mut VisualTestContext) {
 }
 
 fn drive_host_tokio(vcx: &mut VisualTestContext, rounds: usize) {
-    let rt = vcx.read(|cx| cx.global::<HostRuntime>().tokio.clone());
+    let host = vcx.read(|cx| cx.global::<HostRuntime>().clone());
     for _ in 0..rounds {
         settle(vcx);
-        rt.block_on(async {
+        host.block_on(async {
             tokio::time::sleep(Duration::from_millis(12)).await;
         });
         settle(vcx);
@@ -85,7 +85,7 @@ async fn model_dialog_fetches_provider_models_over_http_and_autofills_on_pick(
             model: Some("gpt-4o".into()),
             ..Default::default()
         });
-        *host.agent.cfg().write() = cfg;
+        host.agent.set_cfg_for_test(cfg);
         NavController::open_settings_tab("groups", cx);
     });
     settle(&mut vcx);
@@ -251,8 +251,8 @@ async fn model_dialog_fetched_filter_and_pick_autofills_window_output_vision_and
 async fn newly_added_model_in_composer_picker_is_distinctly_clickable_and_selected(
     cx: &mut TestAppContext,
 ) {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let cat_path = temp.path().join("model-providers-ui.json");
+    let shell = boot_ui_harness(cx);
+    let mut vcx = VisualTestContext::from_window(cx.windows()[0], cx);
 
     let mut catalog = ModelProvidersUiCatalog::default();
     catalog.providers.insert(
@@ -279,10 +279,6 @@ async fn newly_added_model_in_composer_picker_is_distinctly_clickable_and_select
             )],
         },
     );
-    catalog.save_to(&cat_path).expect("save test catalog");
-
-    let shell = boot_ui_harness(cx);
-    let mut vcx = VisualTestContext::from_window(cx.windows()[0], cx);
 
     let pickers = vcx.read(|cx| {
         shell
@@ -314,9 +310,9 @@ async fn newly_added_model_in_composer_picker_is_distinctly_clickable_and_select
             model: Some("Qwen/Qwen2.5-72B-Instruct".into()),
             ..Default::default()
         });
-        *host.agent.cfg().write() = cfg;
+        host.agent.set_cfg_for_test(cfg);
+        host.agent.set_providers_catalog_for_test(catalog);
         pickers.update(cx, |p, cx| {
-            p.test_catalog_path = Some(cat_path.clone());
             p.refresh_all(cx);
         });
     });

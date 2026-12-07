@@ -118,7 +118,7 @@ pub async fn try_dispatch(
         }
 
         // ── Workspaces ──────────────────────────────────────────────────
-        "zhuye_list_workspaces" => to_json_res(workspaces::list_workspaces()),
+        "zhuye_list_workspaces" => to_json_res(workspaces::list_workspaces(agent)),
         "zhuye_set_workspace" => {
             let path = match req_str(args, "path", "path") {
                 Ok(v) => v,
@@ -132,7 +132,7 @@ pub async fn try_dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
-            to_json_res(workspaces::remove_workspace(path))
+            to_json_res(workspaces::remove_workspace(agent, path))
         }
         "zhuye_current_workspace" => Ok(json!(workspaces::current_workspace(agent))),
         "zhuye_set_workspace_dirs" => {
@@ -218,7 +218,7 @@ pub async fn try_dispatch(
         }
 
         // ── Git & Worktrees ─────────────────────────────────────────────
-        "zhuye_list_worktrees" => to_json_res(git::list_worktrees()),
+        "zhuye_list_worktrees" => to_json_res(git::list_worktrees(agent)),
         "zhuye_create_worktree" => {
             let name = match req_str(args, "name", "name") {
                 Ok(v) => v,
@@ -227,6 +227,7 @@ pub async fn try_dispatch(
             let branch = opt_str(args, "branch", "branch");
             let path = opt_str(args, "path", "path");
             to_json_res(git::create_worktree(
+                agent,
                 &name,
                 branch.as_deref(),
                 path.as_deref(),
@@ -238,42 +239,44 @@ pub async fn try_dispatch(
                 Err(e) => return Some(Err(e)),
             };
             let force = opt_bool(args, "force", "force").unwrap_or(false);
-            to_json_res(git::remove_worktree(&path, force))
+            to_json_res(git::remove_worktree(agent, &path, force))
         }
-        "zhuye_prune_worktrees" => to_json_res(git::prune_worktrees()),
-        "zhuye_git_status" => to_json_res(git::git_status()),
-        "zhuye_git_diff" => to_json_res(git::git_diff(opt_bool(args, "staged", "staged"))),
-        "zhuye_git_log" => to_json_res(git::git_log(opt_usize(args, "limit", "limit"))),
+        "zhuye_prune_worktrees" => to_json_res(git::prune_worktrees(agent)),
+        "zhuye_git_status" => to_json_res(git::git_status(agent)),
+        "zhuye_git_diff" => to_json_res(git::git_diff(agent, opt_bool(args, "staged", "staged"))),
+        "zhuye_git_log" => to_json_res(git::git_log(agent, opt_usize(args, "limit", "limit"))),
         "zhuye_git_stage" => {
             let paths: Vec<String> = match parse_field(args, "paths", "paths") {
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
-            to_json_res(git::git_stage(&paths))
+            to_json_res(git::git_stage(agent, &paths))
         }
         "zhuye_git_unstage" => {
             let paths: Vec<String> = match parse_field(args, "paths", "paths") {
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
-            to_json_res(git::git_unstage(&paths))
+            to_json_res(git::git_unstage(agent, &paths))
         }
         "zhuye_git_commit" => {
             let msg = match req_str(args, "message", "message") {
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
-            to_json_res(git::git_commit(&msg))
+            to_json_res(git::git_commit(agent, &msg))
         }
-        "zhuye_git_branches" => to_json_res(git::git_branches()),
+        "zhuye_git_branches" => to_json_res(git::git_branches(agent)),
         "zhuye_git_checkout" => {
             let branch = match req_str(args, "branch", "branch") {
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
-            to_json_res(git::git_checkout(&branch))
+            to_json_res(git::git_checkout(agent, &branch))
         }
-        "zhuye_gh_pr_list" => to_json_res(git::gh_pr_list(opt_usize(args, "limit", "limit"))),
+        "zhuye_gh_pr_list" => {
+            to_json_res(git::gh_pr_list(agent, opt_usize(args, "limit", "limit")))
+        }
 
         // ── Shell / PTY / Preview ───────────────────────────────────────
         "zhuye_run_shell" => {

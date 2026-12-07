@@ -22,13 +22,12 @@ impl MarketplacePageView {
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
-                    let sk = services::skills::list_skills(&host.agent).await;
-                    let bp = services::plugins::list_bundled_plugins(&host.agent).await;
-                    let pl = services::plugins::list_plugins(&host.agent).await;
-                    let dc = services::plugins::list_disk_plugin_configs(&host.agent);
-                    let mk = services::plugins::list_marketplaces(&host.agent);
+                .spawn_agent(|agent| async move {
+                    let sk = services::skills::list_skills(&agent).await;
+                    let bp = services::plugins::list_bundled_plugins(&agent).await;
+                    let pl = services::plugins::list_plugins(&agent).await;
+                    let dc = services::plugins::list_disk_plugin_configs(&agent);
+                    let mk = services::plugins::list_marketplaces(&agent);
                     (sk, bp, pl, dc, mk)
                 })
                 .await;
@@ -73,7 +72,6 @@ impl MarketplacePageView {
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
                 .spawn(async move { services::skills::search_skill_market(&query, Some(30)).await })
                 .await;
             let _ = weak.update(cx, |this, cx| {
@@ -108,12 +106,11 @@ impl MarketplacePageView {
         self.busy = true;
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
+                .spawn_agent(|agent| async move {
                     if from_market {
-                        services::skills::install_skill_from_market(&host.agent, &source).await
+                        services::skills::install_skill_from_market(&agent, &source).await
                     } else {
-                        services::skills::install_skill(&host.agent, &source).await
+                        services::skills::install_skill(&agent, &source).await
                     }
                 })
                 .await;
@@ -142,9 +139,8 @@ impl MarketplacePageView {
         };
         cx.spawn(async move |weak, cx| {
             let _ = host
-                .tokio
-                .spawn(async move {
-                    services::skills::rescan_extensions(&host.agent, Some(true), Some(true)).await
+                .spawn_agent(|agent| async move {
+                    services::skills::rescan_extensions(&agent, Some(true), Some(true)).await
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| this.refresh(cx));
@@ -162,15 +158,9 @@ impl MarketplacePageView {
             if let Some(dir) = pick.await {
                 let path = dir.display().to_string();
                 let _ = host
-                    .tokio
-                    .spawn(async move {
-                        services::plugins::install_plugin(
-                            &host.agent,
-                            &path,
-                            "local",
-                            PluginScope::User,
-                        )
-                        .await
+                    .spawn_agent(|agent| async move {
+                        services::plugins::install_plugin(&agent, &path, "local", PluginScope::User)
+                            .await
                     })
                     .await;
                 let _ = weak.update(cx, |this, cx| this.refresh(cx));
@@ -187,8 +177,9 @@ impl MarketplacePageView {
         self.busy = true;
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move { services::plugins::toggle_plugin(&host.agent, id, next).await })
+                .spawn_agent(|agent| async move {
+                    services::plugins::toggle_plugin(&agent, id, next).await
+                })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.busy = false;
@@ -215,12 +206,11 @@ impl MarketplacePageView {
             return;
         };
         cx.spawn(async move |weak, cx| {
-            let res =
-                host.tokio
-                    .spawn(async move {
-                        services::plugins::uninstall_plugin(&host.agent, &id, scope).await
-                    })
-                    .await;
+            let res = host
+                .spawn_agent(|agent| async move {
+                    services::plugins::uninstall_plugin(&agent, &id, scope).await
+                })
+                .await;
             let _ = weak.update(cx, |this, cx| {
                 if let Ok(Err(e)) = res {
                     this.error = Some(e.msg);
@@ -258,14 +248,9 @@ impl MarketplacePageView {
         };
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
-                    services::plugins::install_from_marketplace(
-                        &host.agent,
-                        &mkt_name,
-                        &plugin_name,
-                    )
-                    .await
+                .spawn_agent(|agent| async move {
+                    services::plugins::install_from_marketplace(&agent, &mkt_name, &plugin_name)
+                        .await
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
@@ -380,9 +365,8 @@ impl MarketplacePageView {
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
-                    services::plugins::save_plugin_config(&host.agent, id, values).await
+                .spawn_agent(|agent| async move {
+                    services::plugins::save_plugin_config(&agent, id, values).await
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {

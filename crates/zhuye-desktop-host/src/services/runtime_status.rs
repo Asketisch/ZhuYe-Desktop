@@ -79,7 +79,7 @@ pub struct SubagentCallRecord {
 
 /// 查询本会话已完成的子代理调用（core 的 `SubagentRegistry` 快照）。
 pub fn recovery_state(agent: &MinimalAgent) -> Vec<SubagentCallRecord> {
-    let thread = agent.inner.thread.lock().clone();
+    let thread = agent.current_thread();
     let Some(thread) = thread else {
         return Vec::new();
     };
@@ -120,13 +120,13 @@ pub async fn memory_sections(
     agent: &MinimalAgent,
     expected_context: Option<&MemoryContext>,
 ) -> HostResult<Vec<MemorySectionInfo>> {
-    let _transition = agent.inner.session_transition_lock.lock().await;
+    let _transition = agent.lock_session_transition().await;
     validate_context(agent, expected_context)?;
     let _memory = agent.inner.memory_write_lock.lock().await;
     let sections = agent
         .inner
         .memory_store
-        .sections(&agent.workspace())
+        .sections(&agent.workspace(), &agent.active_agent())
         .map_err(HostError::from)?;
     Ok(sections
         .into_iter()
@@ -162,8 +162,8 @@ pub struct ConfigInfo {
 
 /// 查询配置位置与分析健康度。
 pub fn config_info(agent: &MinimalAgent) -> ConfigInfo {
-    let cfg = agent.inner.cfg.read().clone();
-    let path = zhuye_config::default_config_path();
+    let cfg = agent.cfg_snapshot();
+    let path = agent.inner.host_workspace.config_file_path();
     ConfigInfo {
         exists: path.as_ref().is_some_and(|p| p.exists()),
         path: path.map(|p| p.display().to_string()),
@@ -174,7 +174,7 @@ pub fn config_info(agent: &MinimalAgent) -> ConfigInfo {
             .unwrap_or(false),
         analytics_status: zhuye_config::analytics::status_line(cfg.analytics.as_ref()),
         workspace: agent.workspace().display().to_string(),
-        active_agent: crate::agent_state::AgentState::active_agent(),
+        active_agent: agent.active_agent(),
         issues: crate::domain::config_health::config_health_issues(&cfg),
     }
 }

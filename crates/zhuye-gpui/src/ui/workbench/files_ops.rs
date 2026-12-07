@@ -23,11 +23,9 @@ impl FilesPageView {
         cx.spawn(async move |weak, cx| {
             let (h1, h2) = (host.agent.clone(), host.agent.clone());
             let tree_res = host
-                .tokio
                 .spawn(async move { services::files::list_dir(&h1, None, Some(4)) })
                 .await;
             let lsp_res = host
-                .tokio
                 .spawn(async move { services::lsp::lsp_status(&h2).await })
                 .await;
             let _ = weak.update(cx, |this, cx| {
@@ -65,9 +63,8 @@ impl FilesPageView {
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
-                    services::search::search_files(&host.agent, &query, None, Some(120), Some(rank))
+                .spawn_agent(|agent| async move {
+                    services::search::search_files(&agent, &query, None, Some(120), Some(rank))
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
@@ -133,12 +130,12 @@ impl FilesPageView {
         cx.spawn(async move |weak, cx| {
             let (a1, p1) = (host.agent.clone(), path.clone());
             let _ = host
-                .tokio
                 .spawn(async move { services::lsp::lsp_warmup(&a1, &p1).await })
                 .await;
             let diags = host
-                .tokio
-                .spawn(async move { services::lsp::lsp_diagnostics(&host.agent, &path).await })
+                .spawn_agent(
+                    |agent| async move { services::lsp::lsp_diagnostics(&agent, &path).await },
+                )
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 if let Ok(Ok(list)) = diags {
@@ -165,8 +162,9 @@ impl FilesPageView {
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move { services::lsp::lsp_set_enabled(&host.agent, next).await })
+                .spawn_agent(
+                    |agent| async move { services::lsp::lsp_set_enabled(&agent, next).await },
+                )
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.lsp_busy = false;

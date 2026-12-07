@@ -1,10 +1,7 @@
 //! 模型设置的远端端点拉取模型与单模型连通性测试异步操作。
 
-use std::collections::HashSet;
-
 use gpui_kit::Context;
 use zhuye_desktop_host::services;
-use zhuye_desktop_host::services::models::ConfiguredModelEntry;
 
 use crate::app::HostRuntime;
 use crate::ui::primitives::tr_vars;
@@ -29,9 +26,8 @@ impl GroupsSectionView {
 
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
-                    services::models::list_provider_models_for_format(&host.agent, &base, &key, fmt)
+                .spawn_agent(|agent| async move {
+                    services::models::list_provider_models_for_format(&agent, &base, &key, fmt)
                         .await
                 })
                 .await;
@@ -54,34 +50,13 @@ impl GroupsSectionView {
         fetched: Vec<services::models::ProviderModelInfo>,
         cx: &mut Context<Self>,
     ) {
-        let total = fetched.len();
-        let meta = self.catalog.providers.entry(gid.to_string()).or_default();
-        let mut existing: HashSet<String> = meta.models.iter().map(|m| m.id.clone()).collect();
-        let mut added = 0usize;
-        for info in fetched {
-            if existing.insert(info.id.clone()) {
-                let mut entry = ConfiguredModelEntry::from_model_id(&info.id, true);
-                if info.context_window.is_some() {
-                    entry.context_window = info.context_window;
-                }
-                if info.max_output_tokens.is_some() {
-                    entry.max_output_tokens = info.max_output_tokens;
-                }
-                if let Some(v) = info.supports_vision {
-                    entry.input.image = v;
-                }
-                if let Some(levels) = info.effort_levels
-                    && !levels.is_empty()
-                {
-                    entry.effort_levels = levels;
-                }
-                meta.models.push(entry);
-                added += 1;
-            }
-        }
+        let stats = services::models::editor::merge_fetched_models(&mut self.catalog, gid, fetched);
         self.notice = Some(tr_vars(
             "settings.models.fetchedAdded",
-            &[("total", total.to_string()), ("added", added.to_string())],
+            &[
+                ("total", stats.total.to_string()),
+                ("added", stats.added.to_string()),
+            ],
             cx,
         ));
         self.persist_all(true, cx);
@@ -106,7 +81,6 @@ impl GroupsSectionView {
 
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
                 .spawn(async move {
                     services::models::test_provider_connection(&base, &key, fmt, &model).await
                 })

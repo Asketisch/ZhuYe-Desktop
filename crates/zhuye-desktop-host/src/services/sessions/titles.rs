@@ -43,8 +43,8 @@ pub async fn generate_session_title(
     }
 
     let (gate, records) = {
-        let _transition = agent.inner.session_transition_lock.lock().await;
-        let gate = crate::state::recorder_guard::gate_for(agent, id);
+        let _transition = agent.lock_session_transition().await;
+        let gate = agent.sessions().gate_for(id);
         let records = replay_session(&base, &id).await.map_err(|e| HostError {
             msg: format!("replay_session({id}) failed: {e:#}"),
         })?;

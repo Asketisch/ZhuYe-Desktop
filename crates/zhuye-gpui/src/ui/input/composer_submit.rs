@@ -104,8 +104,9 @@ impl ComposerView {
         }
         cx.spawn(async move |weak, cx| {
             let listing = host
-                .tokio
-                .spawn(async move { services::files::list_dir(&host.agent, None, Some(3)).ok() })
+                .spawn_agent(|agent| async move {
+                    services::files::list_dir(&agent, None, Some(3)).ok()
+                })
                 .await
                 .ok()
                 .flatten();
@@ -329,8 +330,6 @@ impl ComposerView {
                     source_command,
                     enter_plan_mode,
                     goal_arg,
-                    host,
-                    store_h,
                     cx,
                 );
                 self.clear_after_send(window, cx);

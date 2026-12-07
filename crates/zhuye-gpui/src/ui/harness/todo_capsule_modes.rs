@@ -162,9 +162,8 @@ pub(super) fn render_goal_popover_section(
                         if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
                             cx.spawn(async move |cx| {
                                 let _ = host
-                                    .tokio
-                                    .spawn(async move {
-                                        services::agent::exit_goal_mode(&host.agent).await
+                                    .spawn_agent(|agent| async move {
+                                        services::agent::exit_goal_mode(&agent).await
                                     })
                                     .await;
                                 cx.update(|cx| {

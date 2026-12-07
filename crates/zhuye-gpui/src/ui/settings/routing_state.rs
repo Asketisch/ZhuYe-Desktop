@@ -2,10 +2,8 @@
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::{App, AppContext as _, Context, Entity, Window};
-use zhuye_config::schema::RoutingSection;
-use zhuye_config::schema::agent::ComplexityRoutes;
-use zhuye_desktop_host::services::plugins::{
-    ModelRoutingConfig, TierBindingsConfig, bundled_plugin_default_on,
+use zhuye_desktop_host::services::models::editor::{
+    RoutingPolicyPatch, apply_routing_policy, parsed_model_routing_cfg, toggle_model_routing_bool,
 };
 
 use crate::ui::primitives::tr;
@@ -46,34 +44,6 @@ impl RoutingPanelInputs {
             in_eff_ultra: mk("provider/flagship-model", cx),
             in_max_attempts: mk("10", cx),
             in_fallbacks: mk("openai/gpt-4o-mini, anthropic/claude-haiku-4-5", cx),
-        }
-    }
-}
-
-pub(crate) fn parsed_model_routing_cfg(cfg: &zhuye_config::ZhuyeConfig) -> ModelRoutingConfig {
-    cfg.plugins
-        .config
-        .get("model-routing")
-        .and_then(|v| serde_json::from_value::<ModelRoutingConfig>(v.clone()).ok())
-        .unwrap_or_default()
-}
-
-pub(crate) fn set_bundled_plugin_flag(
-    cfg: &mut zhuye_config::ZhuyeConfig,
-    name: &str,
-    enable: bool,
-) {
-    let matches_name = |v: &String| v.split('@').next() == Some(name);
-    if enable {
-        cfg.plugins.disabled_plugins.retain(|v| !matches_name(v));
-        if !bundled_plugin_default_on(name) && !cfg.plugins.enabled_plugins.iter().any(matches_name)
-        {
-            cfg.plugins.enabled_plugins.push(name.to_string());
-        }
-    } else {
-        cfg.plugins.enabled_plugins.retain(|v| !matches_name(v));
-        if !cfg.plugins.disabled_plugins.iter().any(matches_name) {
-            cfg.plugins.disabled_plugins.push(name.to_string());
         }
     }
 }
@@ -157,18 +127,7 @@ impl GroupsSectionView {
 
     /// 切换 `model-routing` 插件配置中的单个布尔项并立即保存热重载。
     pub(crate) fn toggle_mr_bool(&mut self, field: &str, next: bool, cx: &mut Context<Self>) {
-        let mut val = self
-            .cfg
-            .plugins
-            .config
-            .get("model-routing")
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default();
-        val.insert(field.to_string(), serde_json::Value::Bool(next));
-        self.cfg
-            .plugins
-            .config
-            .insert("model-routing".to_string(), serde_json::Value::Object(val));
+        toggle_model_routing_bool(&mut self.cfg, field, next);
         self.error = None;
         self.persist_all(false, cx);
     }
@@ -179,86 +138,40 @@ impl GroupsSectionView {
             let v = ent.read(cx).value().trim().to_string();
             (!v.is_empty()).then_some(v)
         };
-        let hyst_raw = self
-            .routing_inputs
-            .in_hysteresis
-            .read(cx)
-            .value()
-            .trim()
-            .to_string();
-        let hysteresis: u32 = match hyst_raw.parse::<u32>() {
-            Ok(v) if (1..=20).contains(&v) => v,
-            _ => {
-                self.error = Some("hysteresis must be an integer between 1 and 20".into());
-                cx.notify();
-                return;
-            }
+        let patch = RoutingPolicyPatch {
+            hysteresis_raw: self
+                .routing_inputs
+                .in_hysteresis
+                .read(cx)
+                .value()
+                .to_string(),
+            max_attempts_raw: self
+                .routing_inputs
+                .in_max_attempts
+                .read(cx)
+                .value()
+                .to_string(),
+            tier_cheap: opt(&self.routing_inputs.in_tier_cheap),
+            tier_standard: opt(&self.routing_inputs.in_tier_standard),
+            tier_flagship: opt(&self.routing_inputs.in_tier_flagship),
+            eff_low: opt(&self.routing_inputs.in_eff_low),
+            eff_medium: opt(&self.routing_inputs.in_eff_medium),
+            eff_high: opt(&self.routing_inputs.in_eff_high),
+            eff_xhigh: opt(&self.routing_inputs.in_eff_xhigh),
+            eff_max: opt(&self.routing_inputs.in_eff_max),
+            eff_ultra: opt(&self.routing_inputs.in_eff_ultra),
+            fallbacks_raw: self
+                .routing_inputs
+                .in_fallbacks
+                .read(cx)
+                .value()
+                .to_string(),
         };
-        let max_attempts_raw = self
-            .routing_inputs
-            .in_max_attempts
-            .read(cx)
-            .value()
-            .trim()
-            .to_string();
-        let max_attempts = if max_attempts_raw.is_empty() {
-            None
-        } else {
-            match max_attempts_raw.parse::<u32>() {
-                Ok(v) if v >= 1 => Some(v),
-                _ => {
-                    self.error = Some("max_attempts must be a positive integer".into());
-                    cx.notify();
-                    return;
-                }
-            }
-        };
-
-        let mut mr = parsed_model_routing_cfg(&self.cfg);
-        mr.hysteresis = hysteresis;
-        mr.tiers = TierBindingsConfig {
-            cheap: opt(&self.routing_inputs.in_tier_cheap),
-            standard: opt(&self.routing_inputs.in_tier_standard),
-            flagship: opt(&self.routing_inputs.in_tier_flagship),
-        };
-        if let Ok(val) = serde_json::to_value(&mr) {
-            self.cfg
-                .plugins
-                .config
-                .insert("model-routing".to_string(), val);
+        if let Err(err) = apply_routing_policy(&mut self.cfg, patch) {
+            self.error = Some(err.message().into());
+            cx.notify();
+            return;
         }
-
-        let complexity = ComplexityRoutes {
-            low: opt(&self.routing_inputs.in_eff_low),
-            medium: opt(&self.routing_inputs.in_eff_medium),
-            high: opt(&self.routing_inputs.in_eff_high),
-            xhigh: opt(&self.routing_inputs.in_eff_xhigh),
-            max: opt(&self.routing_inputs.in_eff_max),
-            ultra: opt(&self.routing_inputs.in_eff_ultra),
-        };
-        let has_complexity = complexity.low.is_some()
-            || complexity.medium.is_some()
-            || complexity.high.is_some()
-            || complexity.xhigh.is_some()
-            || complexity.max.is_some()
-            || complexity.ultra.is_some();
-
-        let fallbacks: Vec<String> = self
-            .routing_inputs
-            .in_fallbacks
-            .read(cx)
-            .value()
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToString::to_string)
-            .collect();
-
-        let routing = self.cfg.routing.get_or_insert_with(RoutingSection::default);
-        routing.max_attempts = max_attempts;
-        routing.main.fallbacks = fallbacks;
-        routing.main.complexity = has_complexity.then_some(complexity);
-
         self.error = None;
         self.notice = Some(tr("settings.routing.saved", cx));
         self.persist_all(false, cx);

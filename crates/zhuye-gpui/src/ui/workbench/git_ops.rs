@@ -19,13 +19,13 @@ impl GitPageView {
         self.loading = true;
         cx.notify();
         cx.spawn(async move |weak, cx| {
+            let agent = host.agent.clone();
             let res = host
-                .tokio
                 .spawn(async move {
-                    let st = services::git::git_status()?;
-                    let diff = services::git::git_diff(Some(staged))?;
-                    let log = services::git::git_log(Some(25))?;
-                    let br = services::git::git_branches().unwrap_or_default();
+                    let st = services::git::git_status(&agent)?;
+                    let diff = services::git::git_diff(&agent, Some(staged))?;
+                    let log = services::git::git_log(&agent, Some(25))?;
+                    let br = services::git::git_branches(&agent).unwrap_or_default();
                     Ok::<_, zhuye_desktop_host::HostError>((st, diff, log, br))
                 })
                 .await;
@@ -65,12 +65,11 @@ impl GitPageView {
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
+                .spawn_agent(|agent| async move {
                     if unstage {
-                        services::git::git_unstage(&paths)
+                        services::git::git_unstage(&agent, &paths)
                     } else {
-                        services::git::git_stage(&paths)
+                        services::git::git_stage(&agent, &paths)
                     }
                 })
                 .await;
@@ -102,8 +101,7 @@ impl GitPageView {
             .update(cx, |i, cx| i.set_value("", window, cx));
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move { services::git::git_commit(&msg) })
+                .spawn_agent(|agent| async move { services::git::git_commit(&agent, &msg) })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.mutating = false;
@@ -134,8 +132,7 @@ impl GitPageView {
         self.branch_menu_open = false;
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move { services::git::git_checkout(&branch) })
+                .spawn_agent(|agent| async move { services::git::git_checkout(&agent, &branch) })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 if let Ok(Err(e)) = res {

@@ -70,9 +70,8 @@ impl GoalsPageView {
         self.goal_in.update(cx, |s, cx| s.set_value("", window, cx));
         cx.spawn(async move |_, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
-                    services::agent::enter_goal_mode(&host.agent, goal, verify, budget).await
+                .spawn_agent(|agent| async move {
+                    services::agent::enter_goal_mode(&agent, goal, verify, budget).await
                 })
                 .await;
             cx.update(|cx| {
@@ -99,8 +98,7 @@ impl GoalsPageView {
         };
         cx.spawn(async move |_, cx| {
             let res = host
-                .tokio
-                .spawn(async move { services::agent::exit_goal_mode(&host.agent).await })
+                .spawn_agent(|agent| async move { services::agent::exit_goal_mode(&agent).await })
                 .await;
             cx.update(|cx| {
                 if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
@@ -129,7 +127,7 @@ impl Render for GoalsPageView {
                     .and_then(|rt| services::agent::goal_snapshot(&rt.agent));
                 (
                     st.state().goal_active(),
-                    live.or_else(|| st.goal_snapshot.clone()),
+                    live.or_else(|| st.goal_snapshot().cloned()),
                 )
             })
             .unwrap_or((false, None));

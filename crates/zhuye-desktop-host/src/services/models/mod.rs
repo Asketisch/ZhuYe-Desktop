@@ -3,6 +3,9 @@
 mod abilities;
 mod catalog;
 pub mod catalog_store;
+pub mod editor;
+#[cfg(test)]
+mod editor_tests;
 mod google;
 pub mod presets;
 #[cfg(test)]

@@ -191,10 +191,9 @@ impl ModelDialogState {
 
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
+                .spawn_agent(|agent| async move {
                     services::models::list_provider_models_for_format(
-                        &host.agent,
+                        &agent,
                         &ctx.base_url,
                         &ctx.api_key,
                         ctx.format,

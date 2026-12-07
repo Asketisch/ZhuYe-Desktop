@@ -22,7 +22,7 @@ fn draw_and_settle(vcx: &mut VisualTestContext) {
     vcx.run_until_parked();
 }
 
-fn drive_async(vcx: &mut VisualTestContext, rt: &tokio::runtime::Runtime, rounds: usize) {
+fn drive_async(vcx: &mut VisualTestContext, rt: &HostRuntime, rounds: usize) {
     for _ in 0..rounds {
         draw_and_settle(vcx);
         rt.block_on(async {
@@ -309,12 +309,8 @@ async fn worktree_checkbox_git_visibility_and_deferred_submit_in_temp_repo(
     let shell = boot_ui_harness(cx);
     let win = cx.windows()[0];
     let mut vcx = VisualTestContext::from_window(win, cx);
-    let rt = vcx.read(|cx| cx.global::<HostRuntime>().tokio.clone());
+    let rt = vcx.read(|cx| cx.global::<HostRuntime>().clone());
 
-    let _ws_guard = crate::ui::tests::WORKSPACE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let prev_ws = zhuye_desktop_host::state::MinimalAgent::workspace_override();
     let non_git = tempfile::tempdir().expect("temp non-git dir");
     let git_parent = tempfile::tempdir().expect("temp git parent");
     let git_repo = git_parent.path().join("demo-repo");
@@ -476,11 +472,4 @@ async fn worktree_checkbox_git_visibility_and_deferred_submit_in_temp_repo(
         assert!(st.worktree_intent().is_none(), "一次性 worktree 意图应清空");
         assert_eq!(st.turns().len(), 1, "worktree 就绪后应正式发起任务回合");
     });
-
-    // 恢复进程级 workspace override 并清理工作树目录
-    if let Some(prev) = prev_ws {
-        vcx.update(|_, cx| {
-            cx.global::<HostRuntime>().agent.set_workspace(prev);
-        });
-    }
 }

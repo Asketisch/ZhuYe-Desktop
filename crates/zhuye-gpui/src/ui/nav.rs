@@ -2,7 +2,11 @@
 
 use gpui_kit::{App, AppContext as _, Entity, Global};
 
-use crate::stores::{DockTabKind, InspectorTab, PreferencesStore, ShellUiHandle, ShellUiStore};
+use crate::stores::ShellUiHandle;
+
+#[path = "nav_shell_actions.rs"]
+mod shell_actions;
+pub use shell_actions::ShellActions;
 
 /// 聊天主区视图切换环模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -74,10 +78,16 @@ pub struct NavState {
     pub session_reload_seq: u64,
     /// 工作区切换版本号（`new_chat_in_workspace` / 工作区选择器变更时递增，通知首页与选择条刷新）。
     pub workspace_rev: u64,
+    /// 模型与提示词配置版本号（切模型/保存模型组时递增，与 `workspace_rev` 隔离以避免误扫磁盘文件树）。
+    pub model_config_rev: u64,
     /// 从侧栏/Dock 点击工作区文件时递交给 `FilesPageView` 在右侧主工作区打开的相对路径。
     pub pending_file_open: Option<String>,
     /// 从侧栏工作区菜单触发直达 Git Worktrees 标签页。
     pub pending_git_worktrees: bool,
+    /// 导入会话后待由侧栏展开揭示的工作区列表。
+    pending_import_reveal_workspaces: Vec<String>,
+    /// 导入会话后待由侧栏展开揭示的会话 ID 列表。
+    pending_import_reveal_sessions: Vec<String>,
 }
 
 impl NavState {
@@ -220,6 +230,54 @@ impl NavController {
         });
     }
 
+    /// 广播模型/提示词配置变更信号（通知 Composer 选择器与模型总览页同步刷新，不触发工作区目录扫描）。
+    pub fn notify_model_config_changed(cx: &mut App) {
+        let entity = Self::entity(cx);
+        entity.update(cx, |s, cx| {
+            s.model_config_rev = s.model_config_rev.saturating_add(1);
+            cx.notify();
+        });
+    }
+
+    /// 登记新近导入的工作区与会话 ID，供侧栏下一次刷新完成后取消隐藏并展开展示。
+    pub fn queue_import_reveal(workspaces: Vec<String>, sessions: Vec<String>, cx: &mut App) {
+        if workspaces.is_empty() && sessions.is_empty() {
+            return;
+        }
+        let entity = Self::entity(cx);
+        entity.update(cx, |s, _| {
+            for ws in workspaces {
+                if !s.pending_import_reveal_workspaces.contains(&ws) {
+                    s.pending_import_reveal_workspaces.push(ws);
+                }
+            }
+            for sid in sessions {
+                if !s.pending_import_reveal_sessions.contains(&sid) {
+                    s.pending_import_reveal_sessions.push(sid);
+                }
+            }
+        });
+    }
+
+    /// 取出并清空等待侧栏显露的导入工作区与会话队列。
+    pub fn take_import_reveal(cx: &mut App) -> (Vec<String>, Vec<String>) {
+        let entity = Self::entity(cx);
+        let has_any = {
+            let st = entity.read(cx);
+            !st.pending_import_reveal_workspaces.is_empty()
+                || !st.pending_import_reveal_sessions.is_empty()
+        };
+        if !has_any {
+            return (Vec::new(), Vec::new());
+        }
+        entity.update(cx, |s, _| {
+            (
+                std::mem::take(&mut s.pending_import_reveal_workspaces),
+                std::mem::take(&mut s.pending_import_reveal_sessions),
+            )
+        })
+    }
+
     /// 原子广播会话列表与工作区列表刷新信号（外部会话导入完成后同步驱动侧栏、首页与选择器刷新）。
     pub fn refresh_sessions_and_workspaces(cx: &mut App) {
         let entity = Self::entity(cx);
@@ -284,209 +342,34 @@ impl NavController {
     }
 }
 
-/// 全局工作台壳层状态更新辅助函数（自动传入并同步 `PreferencesStore`）。
-pub struct ShellActions;
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
 
-impl ShellActions {
-    pub fn update_with_prefs(
-        cx: &mut App,
-        f: impl FnOnce(
-            &mut ShellUiStore,
-            Option<&PreferencesStore>,
-            &mut gpui_kit::Context<ShellUiStore>,
-        ),
+    use super::*;
+
+    #[gpui_kit::test]
+    fn model_config_signal_is_isolated_from_workspace_rev_and_import_reveal_dedups(
+        cx: &mut TestAppContext,
     ) {
-        let Some(handle) = cx.try_global::<ShellUiHandle>().cloned() else {
-            return;
-        };
-        let prefs = cx.try_global::<PreferencesStore>().cloned();
-        handle.0.update(cx, |s, cx| {
-            f(s, prefs.as_ref(), cx);
-        });
-    }
+        cx.update(|cx| {
+            let nav = NavController::entity(cx);
+            let before = nav.read(cx).clone();
+            NavController::notify_model_config_changed(cx);
+            let after = nav.read(cx).clone();
+            assert_eq!(after.workspace_rev, before.workspace_rev);
+            assert_eq!(after.model_config_rev, before.model_config_rev + 1);
 
-    pub fn toggle_rail(cx: &mut App) {
-        Self::update_with_prefs(cx, |s, prefs, cx| {
-            if let Some(p) = prefs {
-                s.toggle_rail(p, cx);
-            } else {
-                s.rail_open = !s.rail_open;
-                cx.notify();
-            }
-        });
-    }
-
-    pub fn toggle_dock(cx: &mut App) {
-        Self::update_with_prefs(cx, |s, prefs, cx| {
-            let next_open = !s.dock_open;
-            if next_open && s.open_tabs.is_empty() {
-                if let Some(p) = prefs {
-                    s.open_dock_tab(DockTabKind::Inspector, None, None, p, cx);
-                } else {
-                    let fallback = PreferencesStore::load_from(None);
-                    s.open_dock_tab(DockTabKind::Inspector, None, None, &fallback, cx);
-                }
-                return;
-            }
-            s.dock_open = next_open;
-            if let Some(p) = prefs {
-                p.update(|d| d.shell_ui.dock_open = s.dock_open);
-            }
-            cx.notify();
-        });
-    }
-
-    pub fn toggle_term(cx: &mut App) {
-        Self::update_with_prefs(cx, |s, prefs, cx| {
-            if let Some(p) = prefs {
-                s.toggle_term(p, cx);
-            } else {
-                s.term_open = !s.term_open;
-                cx.notify();
-            }
-        });
-    }
-
-    pub fn toggle_wide(cx: &mut App) {
-        Self::update_with_prefs(cx, |s, prefs, cx| {
-            if let Some(p) = prefs {
-                s.toggle_wide(p, cx);
-            } else {
-                s.dock_wide = !s.dock_wide;
-                cx.notify();
-            }
-        });
-    }
-
-    pub fn toggle_semantic(cx: &mut App) -> bool {
-        let mut next = true;
-        Self::update_with_prefs(cx, |s, prefs, cx| {
-            s.semantic = !s.semantic;
-            next = s.semantic;
-            if let Some(p) = prefs {
-                p.update(|d| d.shell_ui.semantic = s.semantic);
-            }
-            cx.notify();
-        });
-        next
-    }
-
-    pub fn toggle_inbox(cx: &mut App) {
-        let Some(handle) = cx.try_global::<ShellUiHandle>().cloned() else {
-            return;
-        };
-        handle.0.update(cx, |s, cx| {
-            s.inbox_open = !s.inbox_open;
-            if s.inbox_open {
-                s.unread = false;
-            }
-            cx.notify();
-        });
-    }
-
-    pub fn toggle_palette(open: Option<bool>, cx: &mut App) {
-        let Some(handle) = cx.try_global::<ShellUiHandle>().cloned() else {
-            return;
-        };
-        handle.0.update(cx, |s, cx| s.toggle_palette(open, cx));
-    }
-
-    pub fn open_settings(tab: Option<&str>, cx: &mut App) {
-        let Some(handle) = cx.try_global::<ShellUiHandle>().cloned() else {
-            return;
-        };
-        let tab_owned = tab.map(str::to_string);
-        handle.0.update(cx, |s, cx| s.open_settings(tab_owned, cx));
-    }
-
-    pub fn open_dock_tab(kind: DockTabKind, cx: &mut App) {
-        Self::update_with_prefs(cx, |s, prefs, cx| {
-            if let Some(p) = prefs {
-                s.open_dock_tab(kind, None, None, p, cx);
-            } else {
-                let fallback = PreferencesStore::load_from(None);
-                s.open_dock_tab(kind, None, None, &fallback, cx);
-            }
-        });
-    }
-
-    pub fn close_dock_tab(id: &str, cx: &mut App) {
-        let tab_id = id.to_string();
-        Self::update_with_prefs(cx, move |s, prefs, cx| {
-            if let Some(p) = prefs {
-                s.close_dock_tab(&tab_id, p, cx);
-            } else {
-                let fallback = PreferencesStore::load_from(None);
-                s.close_dock_tab(&tab_id, &fallback, cx);
-            }
-        });
-    }
-
-    pub fn activate_dock_tab(id: &str, cx: &mut App) {
-        let tab_id = id.to_string();
-        Self::update_with_prefs(cx, move |s, prefs, cx| {
-            if s.open_tabs.iter().any(|t| t.id == tab_id) {
-                s.active_tab_id = tab_id;
-                s.dock_open = true;
-                if let Some(p) = prefs {
-                    let active_kind = s
-                        .open_tabs
-                        .iter()
-                        .find(|t| t.id == s.active_tab_id)
-                        .map(|t| t.kind.as_wire().to_string());
-                    p.update(|d| {
-                        d.shell_ui.dock_open = true;
-                        if let Some(k) = active_kind {
-                            d.shell_ui.active_kind = k;
-                        }
-                    });
-                }
-                cx.notify();
-            }
-        });
-    }
-
-    pub fn reopen_closed_tab(cx: &mut App) {
-        Self::update_with_prefs(cx, |s, prefs, cx| {
-            if let Some(p) = prefs {
-                s.reopen_closed_tab(p, cx);
-            } else {
-                let fallback = PreferencesStore::load_from(None);
-                s.reopen_closed_tab(&fallback, cx);
-            }
-        });
-    }
-
-    pub fn set_inspector_tab(tab: InspectorTab, cx: &mut App) {
-        Self::update_with_prefs(cx, |s, prefs, cx| {
-            s.inspector_tab = tab;
-            if let Some(p) = prefs {
-                let wire = match tab {
-                    InspectorTab::Overview => "overview",
-                    InspectorTab::Changes => "changes",
-                    InspectorTab::Plan => "plan",
-                    InspectorTab::Browser => "browser",
-                    InspectorTab::Sessions => "sessions",
-                    InspectorTab::Diff => "diff",
-                };
-                p.update(|d| d.shell_ui.inspector_tab = wire.to_string());
-            }
-            cx.notify();
-        });
-    }
-
-    pub fn toggle_full_view(tab_id: &str, cx: &mut App) {
-        let Some(handle) = cx.try_global::<ShellUiHandle>().cloned() else {
-            return;
-        };
-        let target = tab_id.to_string();
-        handle.0.update(cx, |s, cx| {
-            if s.full_view_tab_id.as_deref() == Some(target.as_str()) {
-                s.full_view_tab_id = None;
-            } else {
-                s.full_view_tab_id = Some(target);
-            }
-            cx.notify();
+            NavController::queue_import_reveal(
+                vec!["/tmp/a".into(), "/tmp/a".into()],
+                vec!["s-1".into()],
+                cx,
+            );
+            let (ws, sids) = NavController::take_import_reveal(cx);
+            assert_eq!(ws, vec!["/tmp/a".to_string()]);
+            assert_eq!(sids, vec!["s-1".to_string()]);
+            let (ws2, sids2) = NavController::take_import_reveal(cx);
+            assert!(ws2.is_empty() && sids2.is_empty());
         });
     }
 }

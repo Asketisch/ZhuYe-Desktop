@@ -5,14 +5,13 @@
 //! - `BrowserCanvasView` 仅比较 `browser_frame_seq` 序列号，通过后台线程池解码最新帧，
 //!   中间积压旧帧自动丢弃；
 //! - 鼠标按下/移动/抬起/滚轮与键盘事件经 `input.rs` 归一化到 `[0, 1]` 并直接派发至
-//!   `zhuye_desktop_host::browser_backend::dispatch_input`。
+//!   `zhuye_desktop_host::services::browser::dispatch_input`。
 
 pub mod input;
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
@@ -21,8 +20,7 @@ use gpui_kit::{
     Render, RenderImage, ScrollEvent, Styled, StyledImage, Task, Window, canvas, div, img, px,
 };
 use image::ImageFormat;
-use zhuye_desktop_host::browser_backend::input::BrowserInputEvent;
-use zhuye_desktop_host::browser_backend::{self, BrowserStatusDto};
+use zhuye_desktop_host::services::browser::{self, BrowserInputEvent, BrowserStatusDto};
 
 use crate::app::HostRuntime;
 use crate::theme::{RADIUS_MD, ThemeState};
@@ -133,49 +131,49 @@ impl BrowserCanvasView {
     /// 启动浏览器实例与 CDP 帧流。
     pub fn start_browser(&mut self, cx: &mut Context<Self>) {
         self.run_host_command(cx, |agent| {
-            Box::pin(async move { browser_backend::start(&agent).await })
+            Box::pin(async move { browser::start(&agent).await })
         });
     }
 
     /// 停止浏览器面板帧流并回收由应用拉起的实例。
     pub fn stop_browser(&mut self, cx: &mut Context<Self>) {
         self.run_host_command(cx, |agent| {
-            Box::pin(async move { browser_backend::stop(&agent).await })
+            Box::pin(async move { browser::stop(&agent).await })
         });
     }
 
     /// 刷新当前浏览器页面状态。
     pub fn refresh_status(&mut self, cx: &mut Context<Self>) {
         self.run_host_command(cx, |agent| {
-            Box::pin(async move { browser_backend::status(&agent).await })
+            Box::pin(async move { browser::status(&agent).await })
         });
     }
 
     /// 导航至目标 URL。
     pub fn navigate(&mut self, url: String, cx: &mut Context<Self>) {
         self.run_host_command(cx, move |agent| {
-            Box::pin(async move { browser_backend::navigate(&agent, &url).await })
+            Box::pin(async move { browser::navigate(&agent, &url).await })
         });
     }
 
     /// 后退一步。
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
         self.run_host_command(cx, |agent| {
-            Box::pin(async move { browser_backend::back(&agent).await })
+            Box::pin(async move { browser::back(&agent).await })
         });
     }
 
     /// 前进一步。
     pub fn go_forward(&mut self, cx: &mut Context<Self>) {
         self.run_host_command(cx, |agent| {
-            Box::pin(async move { browser_backend::forward(&agent).await })
+            Box::pin(async move { browser::forward(&agent).await })
         });
     }
 
     /// 重载当前页面。
     pub fn reload_page(&mut self, cx: &mut Context<Self>) {
         self.run_host_command(cx, |agent| {
-            Box::pin(async move { browser_backend::reload(&agent).await })
+            Box::pin(async move { browser::reload(&agent).await })
         });
     }
 
@@ -184,7 +182,7 @@ impl BrowserCanvasView {
         self.device = preset;
         let (w, h) = preset.viewport();
         self.run_host_command(cx, move |agent| {
-            Box::pin(async move { browser_backend::set_device(&agent, w, h).await })
+            Box::pin(async move { browser::set_device(&agent, w, h).await })
         });
     }
 
@@ -201,7 +199,7 @@ impl BrowserCanvasView {
             return;
         };
         let agent = rt.agent.clone();
-        let tokio_handle = rt.tokio.handle().clone();
+        let tokio_handle = rt.tokio_handle();
         let weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = tokio_handle.spawn(async move { op(agent).await }).await;
@@ -234,8 +232,8 @@ impl BrowserCanvasView {
             return;
         };
         let agent = rt.agent.clone();
-        rt.tokio.spawn(async move {
-            let _ = browser_backend::dispatch_input(&agent, event).await;
+        rt.spawn(async move {
+            let _ = browser::dispatch_input(&agent, event).await;
         });
     }
 
@@ -248,21 +246,13 @@ impl BrowserCanvasView {
                     let Some(rt) = cx.try_global::<HostRuntime>() else {
                         return false;
                     };
-                    let seq = rt.browser_frame_seq.load(Ordering::Acquire);
-                    let raw = if let Some(entity) = weak.upgrade() {
-                        let should_decode = {
-                            let view = entity.read(cx);
-                            seq > view.rendered_seq && !view.decoding
-                        };
-                        if should_decode {
-                            rt.latest_browser_jpeg.lock().clone()
-                        } else {
-                            None
-                        }
-                    } else {
-                        return false;
-                    };
-                    if let (Some(entity), Some(encoded)) = (weak.upgrade(), raw) {
+                    let frame = weak.upgrade().and_then(|entity| {
+                        let view = entity.read(cx);
+                        (!view.decoding)
+                            .then(|| rt.browser_frame_if_newer(view.rendered_seq))
+                            .flatten()
+                    });
+                    if let (Some(entity), Some((seq, encoded))) = (weak.upgrade(), frame) {
                         entity.update(cx, |view, cx| {
                             view.schedule_frame_decode(seq, encoded, cx);
                         });

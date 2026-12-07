@@ -66,7 +66,6 @@ impl BrowserPanelView {
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
                 .spawn(async move { preview::scan_ports(&[], &[]) })
                 .await;
             let _ = weak.update(cx, |this, cx| {

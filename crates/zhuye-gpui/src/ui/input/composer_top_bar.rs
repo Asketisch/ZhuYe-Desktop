@@ -27,11 +27,8 @@ pub(crate) fn render_composer_top_bar(
         .and_then(|rt| rt.agent.active_workspace())
         .map(|p| p.display().to_string())
         .unwrap_or_default();
-    let ws_name = current_ws
-        .rsplit(['/', '\\'])
-        .find(|s| !s.is_empty())
-        .unwrap_or(&current_ws)
-        .to_string();
+    let ws_name = crate::ui::workspace_tokens::active_workspace_name(cx)
+        .unwrap_or_else(|| current_ws.clone());
     let is_git_repo = !current_ws.is_empty() && st.git_status.as_ref().is_some_and(|g| g.is_repo);
     let branch_label = st
         .git_status
@@ -49,9 +46,10 @@ pub(crate) fn render_composer_top_bar(
         })
         .unwrap_or((true, None));
     let in_worktree = !current_ws.is_empty()
-        && st.worktrees.iter().any(|w| {
-            w.isolated && w.path.trim_end_matches('/') == current_ws.trim_end_matches('/')
-        });
+        && st
+            .worktrees
+            .iter()
+            .any(|w| w.isolated && crate::ui::workspace_tokens::path_str_eq(&w.path, &current_ws));
 
     let (ent_ws, ent_br) = (pickers.clone(), pickers.clone());
 

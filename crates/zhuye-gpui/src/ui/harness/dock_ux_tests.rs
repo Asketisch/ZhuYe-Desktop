@@ -447,7 +447,7 @@ async fn top_right_capsule_shows_plan_and_goal_status_and_opens_at_top_right(
                 zhuye_goal::GoalState::new("完成静态站构建".to_string(), None, Some(50_000));
             gs.turn_count = 2;
             gs.tokens_used = 1500;
-            s.goal_snapshot = Some(gs);
+            s.set_goal_snapshot_for_test(Some(gs));
             cx.notify();
         });
     });

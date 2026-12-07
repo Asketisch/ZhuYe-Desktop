@@ -1,0 +1,54 @@
+//! 前端工作区路径比对、叶目录名称提取与当前激活工作区显示令牌。
+
+use std::path::Path;
+
+use gpui_kit::App;
+use zhuye_desktop_host::services::workspaces::same_path;
+
+use crate::app::HostRuntime;
+use crate::ui::primitives::tr;
+
+/// 复用宿主机归一化语义比较两个工作区字符串路径（规避尾随 `/` 或大小写差异导致的误判）。
+pub(crate) fn path_str_eq(a: &str, b: &str) -> bool {
+    same_path(Path::new(a), Path::new(b))
+}
+
+/// 从工作区路径提取展示用目录叶名；根目录或空组件时回退完整路径展示。
+pub(crate) fn workspace_leaf_name(path: &Path) -> String {
+    if let Some(name) = path.file_name().and_then(|n| n.to_str())
+        && !name.is_empty()
+    {
+        return name.to_string();
+    }
+    let raw = path.display().to_string();
+    raw.rsplit(['/', '\\'])
+        .find(|s| !s.is_empty())
+        .unwrap_or(&raw)
+        .to_string()
+}
+
+/// 提取当前激活工作区的目录展示名；处于无归属模式时返回 `None`。
+pub(crate) fn active_workspace_name(cx: &App) -> Option<String> {
+    cx.try_global::<HostRuntime>()
+        .and_then(|rt| rt.agent.active_workspace())
+        .map(|ws| workspace_leaf_name(&ws))
+        .filter(|s| !s.is_empty())
+}
+
+/// 渲染顶栏/标题条当前工作区名称；无宿主机或未选中工作区时使用统一 i18n 回退键。
+pub(crate) fn active_workspace_label(cx: &App, unassigned_key: &str) -> String {
+    active_workspace_name(cx).unwrap_or_else(|| tr(unassigned_key, cx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaf_name_and_path_eq_normalize_separators() {
+        assert_eq!(workspace_leaf_name(Path::new("/tmp/my-repo")), "my-repo");
+        assert_eq!(workspace_leaf_name(Path::new("/tmp/my-repo/")), "my-repo");
+        assert!(path_str_eq("/tmp/a/", "/tmp/a"));
+        assert!(!path_str_eq("/tmp/a", "/tmp/b"));
+    }
+}

@@ -50,8 +50,8 @@ async fn hot_reload_applies_context_window_change_to_bound_session() {
     let agent = MinimalAgent::new_empty();
     agent.install_agent_thread().await;
     let sid = zhuye_protocol::ThreadId::new();
-    super::super::rebind::rebind_session(&agent, sid, vec![], None).unwrap();
-    let thread_before = agent.inner.thread.lock().clone().unwrap();
+    agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
+    let thread_before = agent.current_thread().unwrap();
     let registry_before = agent.inner.model_registry.lock().clone().unwrap();
 
     let old = with_group("");
@@ -60,7 +60,7 @@ async fn hot_reload_applies_context_window_change_to_bound_session() {
     *agent.inner.cfg.write() = new.clone();
     let _ = hot_reload_provider_stack(&agent, &old, &new).await;
 
-    let thread_after = agent.inner.thread.lock().clone().unwrap();
+    let thread_after = agent.current_thread().unwrap();
     let registry_after = agent.inner.model_registry.lock().clone().unwrap();
     assert!(
         !std::sync::Arc::ptr_eq(&registry_before, &registry_after),
@@ -117,15 +117,15 @@ async fn hot_reload_detects_sanitize_section_change() {
     let agent = MinimalAgent::new_empty();
     agent.install_agent_thread().await;
     let sid = zhuye_protocol::ThreadId::new();
-    super::super::rebind::rebind_session(&agent, sid, vec![], None).unwrap();
-    let thread_before = agent.inner.thread.lock().clone().unwrap();
+    agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
+    let thread_before = agent.current_thread().unwrap();
     let registry_before = agent.inner.model_registry.lock().clone().unwrap();
 
     let old = with_group("");
     let new = with_group("\n[sanitize]\nenabled = false\n");
     let _ = hot_reload_provider_stack(&agent, &old, &new).await;
 
-    let thread_after = agent.inner.thread.lock().clone().unwrap();
+    let thread_after = agent.current_thread().unwrap();
     assert!(
         !std::sync::Arc::ptr_eq(&thread_before, &thread_after),
         "脱敏段变化必须强制重绑"

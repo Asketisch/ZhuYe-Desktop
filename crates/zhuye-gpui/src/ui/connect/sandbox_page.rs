@@ -52,7 +52,7 @@ impl SandboxPageView {
             return;
         };
         cx.spawn(async move |weak, cx| {
-            let res = host.tokio.spawn(update(host.agent)).await;
+            let res = host.spawn_agent(update).await;
             let _ = weak.update(cx, |this, cx| match res {
                 Ok(Ok(st)) => {
                     this.status = Some(st);
@@ -283,12 +283,10 @@ mod tests {
         let win = cx.windows()[0];
         let mut vcx = VisualTestContext::from_window(win, cx);
         vcx.update(|_, cx| {
-            cx.global::<HostRuntime>()
-                .agent
-                .cfg()
-                .write()
-                .sandbox
-                .allow_network = false;
+            let agent = &cx.global::<HostRuntime>().agent;
+            let mut cfg = agent.cfg_snapshot();
+            cfg.sandbox.allow_network = false;
+            agent.set_cfg_for_test(cfg);
             NavController::navigate(NavRoute::Sandbox, cx);
         });
         settle(&mut vcx);
@@ -297,9 +295,9 @@ mod tests {
             .debug_bounds("sbx-toggle-net")
             .expect("沙箱页应渲染出站网络开关 sbx-toggle-net");
         vcx.simulate_click(btn.center(), Modifiers::default());
-        let rt = vcx.read(|cx| cx.global::<HostRuntime>().tokio.clone());
+        let host = vcx.read(|cx| cx.global::<HostRuntime>().clone());
         for _ in 0..8 {
-            rt.block_on(async {
+            host.block_on(async {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             });
             settle(&mut vcx);
@@ -308,10 +306,7 @@ mod tests {
             assert!(
                 cx.global::<HostRuntime>()
                     .agent
-                    .cfg()
-                    .read()
-                    .sandbox
-                    .allow_network,
+                    .read_cfg(|cfg| cfg.sandbox.allow_network),
                 "点击 sbx-toggle-net 后应开启 [sandbox].allow_network"
             );
         });

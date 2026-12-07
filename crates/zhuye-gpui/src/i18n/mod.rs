@@ -172,7 +172,11 @@ impl I18nState {
     /// 设置当前语言、同步写盘桌面菜单语言偏好并触发原生菜单重建。
     pub fn set_locale(locale: Locale, cx: &mut App) {
         cx.set_global(Self { locale });
-        if let Err(err) = zhuye_desktop_host::services::config::persist_menu_locale(locale.as_str())
+        if let Some(host) = cx.try_global::<crate::app::HostRuntime>()
+            && let Err(err) = zhuye_desktop_host::services::config::persist_menu_locale(
+                &host.agent,
+                locale.as_str(),
+            )
         {
             tracing::warn!(error = %err, "同步桌面菜单语言失败");
         }

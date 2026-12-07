@@ -23,8 +23,8 @@ pub async fn fork_session(
     let gate;
     let _operation;
     {
-        let _transition = agent.inner.session_transition_lock.lock().await;
-        gate = crate::state::recorder_guard::gate_for(agent, id);
+        let _transition = agent.lock_session_transition().await;
+        gate = agent.sessions().gate_for(id);
         _operation = gate.acquire().await.map_err(HostError::from)?;
     }
     let base = sessions_base().ok_or_else(|| HostError {
@@ -69,7 +69,7 @@ async fn restore_after_failed_operation(
         return error;
     };
     let restored = match replay_for_preload(&id).await {
-        Ok(preload) => crate::state::rebind::rebind_session(agent, id, preload, Some(mode)),
+        Ok(preload) => agent.sessions().rebind(agent, id, preload, Some(mode)),
         Err(error) => Err(error),
     };
     match restored {
@@ -86,11 +86,11 @@ async fn restore_after_failed_operation(
 /// 删除 session（全部 rollout JSONL、自定义名、AI 标题与旧布局目录）。
 pub async fn delete_session(agent: &MinimalAgent, id: ThreadId) -> HostResult<()> {
     let _config = agent.inner.config_write_lock.lock().await;
-    let _transition = agent.inner.session_transition_lock.lock().await;
+    let _transition = agent.lock_session_transition().await;
     let base = sessions_base().ok_or_else(|| HostError {
         msg: "no home dir".into(),
     })?;
-    let mode = crate::state::recorder_guard::deactivate_session(agent, id).await;
+    let mode = agent.sessions().deactivate_session(agent, id).await;
     let removed = match delete_session_paths(&base, &id) {
         Ok(removed) => removed,
         Err(error) => return Err(restore_after_failed_operation(agent, id, mode, error).await),
@@ -106,14 +106,14 @@ pub async fn delete_session(agent: &MinimalAgent, id: ThreadId) -> HostResult<()
 /// 归档 session（从 `~/.zhuye/sessions` 整树相对路径搬移到 `sessions-archive`）。
 pub async fn archive_session(agent: &MinimalAgent, id: ThreadId) -> HostResult<()> {
     let _config = agent.inner.config_write_lock.lock().await;
-    let _transition = agent.inner.session_transition_lock.lock().await;
+    let _transition = agent.lock_session_transition().await;
     let base = sessions_base().ok_or_else(|| HostError {
         msg: "no home dir".into(),
     })?;
     let archive = archive_base().ok_or_else(|| HostError {
         msg: "no home dir".into(),
     })?;
-    let mode = crate::state::recorder_guard::deactivate_session(agent, id).await;
+    let mode = agent.sessions().deactivate_session(agent, id).await;
     let moved = match move_session_tree(&base, &archive, &id) {
         Ok(moved) => moved,
         Err(error) => return Err(restore_after_failed_operation(agent, id, mode, error).await),
@@ -129,7 +129,7 @@ pub async fn archive_session(agent: &MinimalAgent, id: ThreadId) -> HostResult<(
 /// 恢复归档 session（搬回 `~/.zhuye/sessions` 原相对路径）。
 pub async fn unarchive_session(agent: &MinimalAgent, id: ThreadId) -> HostResult<()> {
     let _config = agent.inner.config_write_lock.lock().await;
-    let _transition = agent.inner.session_transition_lock.lock().await;
+    let _transition = agent.lock_session_transition().await;
     if agent.bound_session_id() == Some(id) {
         return Err(HostError {
             msg: "Cannot restore an archived session while the same session is active; switch sessions first".into(),

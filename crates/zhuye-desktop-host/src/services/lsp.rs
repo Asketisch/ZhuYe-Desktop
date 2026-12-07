@@ -75,13 +75,13 @@ pub async fn lsp_status(agent: &MinimalAgent) -> LspStatus {
 pub async fn lsp_set_enabled(agent: &MinimalAgent, enabled: bool) -> HostResult<LspStatus> {
     let _lifecycle = agent.inner.lsp_lifecycle_lock.lock().await;
     if enabled {
-        if agent.cfg().read().plugins.is_disabled("lsp") {
+        if agent.read_cfg(|cfg| cfg.plugins.is_disabled("lsp")) {
             return Err(HostError {
                 msg: "lsp plugin is disabled via [plugins].disabled_plugins; remove 'lsp' from that list to enable LSP".into(),
             });
         }
         if agent.inner.lsp_manager.lock().is_none() {
-            let cfg = agent.cfg().read().clone();
+            let cfg = agent.cfg_snapshot();
             crate::lsp_runtime::bootstrap_lsp(agent, &cfg)
                 .await
                 .map_err(|msg| HostError { msg })?;

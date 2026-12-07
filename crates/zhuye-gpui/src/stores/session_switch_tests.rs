@@ -183,9 +183,9 @@ fn reconcile_background_clears_ghost_running_and_preserves_toasts(cx: &mut TestA
                 ),
                 cx,
             );
-            assert_eq!(s.background.running_ids(), vec![bg_id.clone()]);
+            assert_eq!(s.background_running_ids(), vec![bg_id.clone()]);
             s.reconcile_background_with_host(&agent, cx);
-            assert!(s.background.running_ids().is_empty());
+            assert!(s.background_running_ids().is_empty());
             s.clear_to_home(cx);
             assert_eq!(s.state().toasts().len(), 1);
         });

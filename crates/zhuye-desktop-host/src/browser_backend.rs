@@ -44,9 +44,9 @@ pub mod input;
 mod nav;
 mod page;
 
-pub use input::{BrowserInputEvent, dispatch as dispatch_input};
+pub use input::dispatch as dispatch_input;
 pub use nav::{back, forward, navigate, reload, set_device};
-pub use page::PageCommand;
+use page::PageCommand;
 
 use page::{connect_page_session, run_page_session};
 
@@ -64,14 +64,6 @@ pub struct BrowserStatusDto {
     pub streaming: bool,
     /// 附加说明(如「attach 外部实例」),给前端展示。
     pub message: Option<String>,
-}
-
-/// `zhuye_browser_frame` 事件负载(base64 JPEG)。
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BrowserFramePayload {
-    /// base64 编码的 JPEG 帧。
-    pub data: String,
 }
 
 /// 浏览器管理器:持有的进程与 screencast 取消令牌。
@@ -375,12 +367,5 @@ mod tests {
         assert!(json.get("running").is_some());
         assert!(json.get("streaming").is_some());
         assert!(json.get("title").is_some());
-    }
-
-    #[test]
-    fn frame_payload_serializes_data_field() {
-        let payload = BrowserFramePayload { data: "abc".into() };
-        let json = serde_json::to_value(&payload).unwrap();
-        assert_eq!(json["data"], "abc");
     }
 }

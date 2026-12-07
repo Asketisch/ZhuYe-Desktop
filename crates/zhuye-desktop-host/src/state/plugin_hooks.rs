@@ -169,6 +169,77 @@ impl Hook for PluginHookForwarder {
     }
 }
 
+impl super::MinimalAgent {
+    /// 列出已注册的 hook。
+    pub fn list_hooks(&self) -> anyhow::Result<Vec<crate::hook_store::HookInfo>> {
+        let thread = self
+            .current_thread()
+            .ok_or_else(|| anyhow::anyhow!("agent thread is not ready"))?;
+        let mut hooks = self.inner.hook_store.list(&thread.hook_engine());
+        hooks.retain(|hook| hook.name != FORWARDER_NAME);
+        if let Some(engine) = self.plugin_hook_engine(&thread) {
+            hooks.extend(self.inner.hook_store.list(&engine));
+        }
+        Ok(hooks)
+    }
+
+    /// 切换 hook 的启用状态。
+    pub fn toggle_hook(&self, name: String, enabled: bool) -> anyhow::Result<()> {
+        let thread = self
+            .current_thread()
+            .ok_or_else(|| anyhow::anyhow!("agent thread is not ready"))?;
+        if name == FORWARDER_NAME {
+            anyhow::bail!("internal hook cannot be toggled");
+        }
+        let engine = self
+            .plugin_hook_engine(&thread)
+            .filter(|engine| {
+                engine
+                    .hook_names()
+                    .iter()
+                    .any(|registered| registered == &name)
+            })
+            .unwrap_or_else(|| thread.hook_engine());
+        self.inner.hook_store.toggle(&engine, &name, enabled)
+    }
+
+    pub(crate) fn plugin_hook_engine(&self, thread: &Arc<AgentThread>) -> Option<Arc<HookEngine>> {
+        let slot = self.inner.plugin_hook_slot.lock();
+        let slot = slot.as_ref()?;
+        let owner = slot.thread.upgrade()?;
+        Arc::ptr_eq(&owner, thread).then(|| slot.bridge.engine.clone())
+    }
+
+    /// 激活当前线程对应的插件 hook 事件桥。
+    pub fn activate_plugin_mount(&self, thread: &Arc<AgentThread>) {
+        if let Some(slot) = self.inner.plugin_hook_slot.lock().as_ref()
+            && slot
+                .thread
+                .upgrade()
+                .is_some_and(|owner| Arc::ptr_eq(&owner, thread))
+        {
+            slot.activate.send_replace(true);
+        }
+    }
+
+    /// 等待当前线程关联的插件 hook 就绪。
+    pub async fn wait_for_plugins(&self, thread: &Arc<AgentThread>) -> anyhow::Result<()> {
+        let bridge = {
+            let slot = self.inner.plugin_hook_slot.lock();
+            slot.as_ref().and_then(|slot| {
+                slot.thread
+                    .upgrade()
+                    .filter(|owner| Arc::ptr_eq(owner, thread))
+                    .map(|_| slot.bridge.clone())
+            })
+        };
+        if let Some(bridge) = bridge {
+            bridge.wait_ready().await?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

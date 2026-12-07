@@ -279,7 +279,7 @@ fn persist_json(path: &Path, data: &GpuiPrefsData) -> anyhow::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let bytes = serde_json::to_vec_pretty(data)?;
-    zhuye_desktop_host::persistence::write_atomic(path, &bytes)?;
+    zhuye_desktop_host::write_atomic(path, &bytes)?;
     Ok(())
 }
 

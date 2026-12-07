@@ -43,10 +43,10 @@ impl SidebarView {
         let mut pending_flags: HashMap<String, PendingFlag> = HashMap::new();
         if let Some(h) = cx.try_global::<AgentStoreHandle>() {
             let store = h.0.read(cx);
-            for rid in store.background.running_ids() {
+            for rid in store.background_running_ids() {
                 running_ids.insert(rid);
             }
-            for (pid, is_plan) in store.background.pending_sessions() {
+            for (pid, is_plan) in store.background_pending_sessions() {
                 pending_flags.insert(
                     pid,
                     if is_plan {
@@ -456,7 +456,7 @@ fn nav_list_row(
 pub(crate) fn path_is_active_ws(active_ws: Option<&str>, ws_path: &str) -> bool {
     active_ws.is_some_and(|cur| {
         cur == ws_path
-            || zhuye_desktop_host::workspace_state::same_path(
+            || zhuye_desktop_host::services::workspaces::same_path(
                 std::path::Path::new(cur),
                 std::path::Path::new(ws_path),
             )

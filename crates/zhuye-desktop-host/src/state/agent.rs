@@ -7,38 +7,20 @@ use std::sync::Arc;
 
 use parking_lot::{Mutex as ParkingMutex, RwLock};
 use serde::Serialize;
-use tokio::sync::broadcast;
 use zhuye_config::ZhuyeConfig;
-use zhuye_core::AgentThread;
 use zhuye_llm::SharedModelRegistry;
-use zhuye_protocol::{Event, ThreadId};
 use zhuye_tools::ToolRegistry;
 
 use super::{MinimalAgent, discussion::DiscussionCancellations, remote_config::RemoteConfig};
 
-/// Session-level broadcast 通道容量。覆盖 1024 个 event 后最旧事件被丢;
-/// 桌面端 UI 通常只关心最近 50-100 个事件,这个容量远超实际需要。
-pub const SESSION_BROADCAST_CAPACITY: usize = 1024;
-
-/// 后台会话线程表上限。切走的会话若 turn 仍在跑,线程保活继续运行;
-/// 超限时按「空闲优先、最旧兜底」驱逐(驱逐 = cancel,等同旧换绑行为)。
-pub const MAX_BACKGROUND_THREADS: usize = 8;
-
 /// Agent 共享 inner:由 `Arc<MinimalAgentInner>` 包装,所有 `MinimalAgent`
 /// 的 clone 共享同一份状态。
 pub(crate) struct MinimalAgentInner {
-    /// `Option` 因为 `new_empty` 时还没建。
-    pub thread: ParkingMutex<Option<Arc<AgentThread>>>,
-    /// 配置写入及包含异步回放的会话切换各自串行。
-    pub rebind_lock: ParkingMutex<()>,
+    /// 实例级会话生命周期协调器（槽位、后台表、前/后台事件转发、录制闸门与过渡锁）。
+    pub sessions: super::session_coordinator::SessionCoordinator,
+    /// 配置写入串行锁（遵循「配置写锁 → 会话过渡锁」唯一全序）。
     pub config_write_lock: tokio::sync::Mutex<()>,
-    pub session_transition_lock: tokio::sync::Mutex<()>,
-    pub recorder_gates: ParkingMutex<
-        std::collections::HashMap<ThreadId, std::sync::Weak<super::recorder_guard::RecorderGate>>,
-    >,
     pub memory_write_lock: tokio::sync::Mutex<()>,
-    /// 会话事件广播 — 多个命令 / 运行时订阅者可各自订阅。
-    pub session_tx: broadcast::Sender<Event>,
     pub discussion_cancellations: DiscussionCancellations,
     /// 共享 config —— 热重载 / settings 读写命令共用。
     pub cfg: Arc<RwLock<ZhuyeConfig>>,
@@ -46,8 +28,8 @@ pub(crate) struct MinimalAgentInner {
     pub tools: Arc<ToolRegistry>,
     /// 当前 model spec 字符串(诊断用,真实值从 cfg 解析)。
     pub model_spec: RwLock<String>,
-    /// 工作区根 —— 当前固定 cwd;M4.x 由前端 settings 切换。
-    pub workspace: PathBuf,
+    /// 实例级工作区与桌面偏好状态（取代原全局 `WorkspaceState` 与 `AgentState`）。
+    pub host_workspace: crate::workspace::HostWorkspace,
     /// 降级原因(无 API key 等);None 表示正常就绪。
     pub degraded_reason: ParkingMutex<Option<String>>,
     pub pending_rebind_error: ParkingMutex<Option<String>>,
@@ -59,8 +41,6 @@ pub(crate) struct MinimalAgentInner {
     pub browser: tokio::sync::Mutex<crate::browser_backend::BrowserManager>,
     /// SSH 远程会话管理器(state/remote.rs):活跃 serve 子进程表。
     pub remote_manager: tokio::sync::Mutex<super::remote::RemoteManager>,
-    /// 前台远程会话插槽(Some = submit/submit_op 路由远端 stdin)。
-    pub foreground_remote: ParkingMutex<Option<String>>,
     pub memory_store: crate::memory_store::MemoryStore,
     pub hook_store: crate::hook_store::HookStore,
     /// Task/Team 管理器(供多 agent 命令面调用)。
@@ -91,20 +71,6 @@ pub(crate) struct MinimalAgentInner {
     pub quota_tracker: ParkingMutex<Option<zhuye_llm::SharedQuotaTracker>>,
     /// smart-switch 后台轮询控制器句柄。
     pub smart_switch: ParkingMutex<Option<super::quota::smart_switch::SmartSwitchHandle>>,
-    /// 当前绑定 session id;`None` 表示 install 后的占位 thread。
-    pub bound_session_id: ParkingMutex<Option<ThreadId>>,
-    /// 后台会话线程表(v1.x 后台持续运行)。
-    pub background: ParkingMutex<Vec<(ThreadId, Arc<AgentThread>)>>,
-    /// 后台会话事件通道:`(session_id, Event)`。
-    pub background_tx: broadcast::Sender<(ThreadId, Event)>,
-    /// 后台会话是否有 turn 在跑（仅计当前停留在后台表中的线程）。
-    pub background_running: ParkingMutex<std::collections::HashSet<ThreadId>>,
-    /// 所有活跃线程中尚有 Turn 在运行的会话集合（不随 promote 清除，供 re-demote 恢复）。
-    pub active_turn_sessions: ParkingMutex<std::collections::HashSet<ThreadId>>,
-    /// 已启动的 session forwarder 计数(诊断 / 回归断言用)。
-    pub forwarder_count: std::sync::atomic::AtomicUsize,
-    /// rebind 代数:每次成功换绑(含 promote)自增。
-    pub rebind_generation: tokio::sync::watch::Sender<u64>,
     /// cron driver 句柄。
     pub cron_driver: ParkingMutex<Option<zhuye_stream::cron::CronDriverHandle>>,
     pub autopilot_driver: ParkingMutex<Option<super::AutopilotDriverHandle>>,
@@ -115,7 +81,7 @@ pub(crate) struct MinimalAgentInner {
     /// MCP 连接管理器句柄；安装期间创建。
     pub mcp_manager: ParkingMutex<Option<std::sync::Arc<zhuye_mcp::McpConnectionManager>>>,
     pub mcp_tools: std::sync::Arc<crate::mcp::McpTools>,
-    pub mcp_invoked_tx: ParkingMutex<Option<tokio::sync::mpsc::Sender<Event>>>,
+    pub mcp_invoked_tx: ParkingMutex<Option<tokio::sync::mpsc::Sender<zhuye_protocol::Event>>>,
     /// MCP elicitation 回执等待表(agent 生命周期唯一一张,长存)。
     pub mcp_elicitations: ParkingMutex<zhuye_tools::McpElicitationWaiters>,
     /// 插件运行时句柄。
@@ -182,10 +148,13 @@ pub fn ensure_isolated_zhuye_home() -> Option<&'static std::path::Path> {
 pub(crate) fn build_empty_inner() -> MinimalAgentInner {
     #[cfg(test)]
     let _ = ensure_isolated_zhuye_home();
-    build_empty_inner_with_config(crate::domain::sandbox::load_config_with_sandbox_baseline())
+    build_empty_inner_with_config(
+        crate::domain::sandbox::load_config_with_sandbox_baseline(),
+        false,
+    )
 }
 
-/// 构造测试隔离 inner:隔离 `$ZHUYE_HOME` + 空默认配置 + 沙箱基线归一,不读写真实用户 `~/.zhuye`。
+/// 构造测试隔离 inner:隔离 `$ZHUYE_HOME` + 独立临时工作区数据目录 + 空默认配置 + 沙箱基线归一。
 ///
 /// 无头测试 harness 必须经 [`crate::MinimalAgent::new_empty_isolated`] 使用:
 /// 真实用户配置/侧车目录会泄漏进断言(如预设 id 去重撞上用户已有模型组),
@@ -196,22 +165,27 @@ pub(crate) fn build_isolated_inner() -> MinimalAgentInner {
     cfg.sandbox.os_level = Some(crate::domain::sandbox::normalize_os_level(
         cfg.sandbox.os_level,
     ));
-    build_empty_inner_with_config(cfg)
+    build_empty_inner_with_config(cfg, true)
 }
 
-/// 同 [`build_empty_inner`],但注入初始配置而非读取真实用户 `~/.zhuye`。
-fn build_empty_inner_with_config(cfg: zhuye_config::ZhuyeConfig) -> MinimalAgentInner {
-    let (session_tx, _) = broadcast::channel(SESSION_BROADCAST_CAPACITY);
-    let (background_tx, _) = broadcast::channel(SESSION_BROADCAST_CAPACITY);
-    let (rebind_generation, _) = tokio::sync::watch::channel(0u64);
+/// 同 [`build_empty_inner`],但允许注入初始配置与工作区数据隔离策略。
+fn build_empty_inner_with_config(
+    cfg: zhuye_config::ZhuyeConfig,
+    isolated_workspace_data: bool,
+) -> MinimalAgentInner {
     let (install_ready, _) = tokio::sync::watch::channel(false);
     // cwd 解析失败(如启动目录已被删除)时回退 $HOME —— 占位路径 "."
     // 一旦成为工作区会被写进 SessionMeta,侧栏出现裸「.」分组
-    // (与 workspace_state::restore_last_used 的 $HOME 回退同口径)。
-    let workspace = std::env::current_dir()
+    // (与 `HostWorkspace::restore_last_used` 的 $HOME 回退同口径)。
+    let fallback_workspace = std::env::current_dir()
         .ok()
         .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("."));
+    let host_workspace = if isolated_workspace_data {
+        crate::workspace::HostWorkspace::new_isolated(fallback_workspace)
+    } else {
+        crate::workspace::HostWorkspace::new_global(fallback_workspace)
+    };
     // Task/Team 存储复用核心 crate 默认 home（`$ZHUYE_HOME` > `$HOME/.zhuye`），
     // 与 CLI 共享 `~/.zhuye/tasks/` 与 `~/.zhuye/teams/`。
     // home 解析失败时回退到 cwd 下的 `.zhuye`,保证进程仍可启动(命令会报 I/O 错)。
@@ -236,18 +210,14 @@ fn build_empty_inner_with_config(cfg: zhuye_config::ZhuyeConfig) -> MinimalAgent
     // SquadManager 复用 task_manager(team 存储),必须在 task_manager 之后构造。
     let squad_manager = Arc::new(zhuye_task::SquadManager::new(Arc::clone(&task_manager)));
     MinimalAgentInner {
-        thread: ParkingMutex::new(None),
-        rebind_lock: ParkingMutex::new(()),
+        sessions: super::session_coordinator::SessionCoordinator::new(),
         config_write_lock: tokio::sync::Mutex::new(()),
-        session_transition_lock: tokio::sync::Mutex::new(()),
-        recorder_gates: ParkingMutex::new(std::collections::HashMap::new()),
         memory_write_lock: tokio::sync::Mutex::new(()),
-        session_tx,
         discussion_cancellations: DiscussionCancellations::default(),
         cfg: Arc::new(RwLock::new(cfg)),
         tools: Arc::new(ToolRegistry::new()),
         model_spec: RwLock::new("stub/test".to_string()),
-        workspace,
+        host_workspace,
         degraded_reason: ParkingMutex::new(None),
         pending_rebind_error: ParkingMutex::new(None),
         pending_plugin_reload_error: ParkingMutex::new(None),
@@ -255,7 +225,6 @@ fn build_empty_inner_with_config(cfg: zhuye_config::ZhuyeConfig) -> MinimalAgent
         shell_sessions: crate::shell_sessions::ShellSessions::default(),
         browser: tokio::sync::Mutex::new(crate::browser_backend::BrowserManager::new()),
         remote_manager: tokio::sync::Mutex::new(super::remote::RemoteManager::new()),
-        foreground_remote: ParkingMutex::new(None),
         memory_store: crate::memory_store::MemoryStore,
         hook_store: crate::hook_store::HookStore::default(),
         task_manager,
@@ -274,13 +243,6 @@ fn build_empty_inner_with_config(cfg: zhuye_config::ZhuyeConfig) -> MinimalAgent
         model_registry: ParkingMutex::new(None),
         quota_tracker: ParkingMutex::new(None),
         smart_switch: ParkingMutex::new(None),
-        bound_session_id: ParkingMutex::new(None),
-        background: ParkingMutex::new(Vec::new()),
-        background_tx,
-        background_running: ParkingMutex::new(std::collections::HashSet::new()),
-        active_turn_sessions: ParkingMutex::new(std::collections::HashSet::new()),
-        forwarder_count: std::sync::atomic::AtomicUsize::new(0),
-        rebind_generation,
         cron_driver: ParkingMutex::new(None),
         autopilot_driver: ParkingMutex::new(None),
         lsp_manager: ParkingMutex::new(None),
@@ -371,27 +333,9 @@ impl MinimalAgent {
         let _ = self.inner.install_ready.send(true);
     }
 
-    /// 返回当前显式选中的工作区目录；处于「无归属工作区」态或占位路径时返回 `None`。
-    pub fn active_workspace(&self) -> Option<PathBuf> {
-        if crate::workspace_state::WorkspaceState::is_unassigned() {
-            return None;
-        }
-        let ws = self.workspace();
-        let text = ws.to_string_lossy();
-        (!crate::services::workspaces::is_placeholder_workspace_path(&text)).then_some(ws)
-    }
-
-    /// 当前是否处于「不属于任何工作区」的无归属模式。
-    pub fn is_unassigned_workspace(&self) -> bool {
-        self.active_workspace().is_none()
-    }
-
     /// 返回当前占位或已绑定线程内部记录的工作区（`None` 表示尚未安装线程）。
     pub fn thread_workspace(&self) -> Option<PathBuf> {
-        self.inner
-            .thread
-            .lock()
-            .as_ref()
+        self.current_thread()
             .map(|thread| thread.config().current_workspace())
     }
 
@@ -419,7 +363,7 @@ mod tests {
     #[test]
     fn new_empty_has_no_thread() {
         let agent = MinimalAgent::new_empty();
-        assert!(agent.inner.thread.lock().is_none());
+        assert!(agent.sessions().current_thread().is_none());
         // model_spec 初始为降级标记。
         assert_eq!(agent.model_spec(), "stub/test");
     }
@@ -437,8 +381,7 @@ mod tests {
     #[test]
     fn cfg_loads_from_real_config() {
         let agent = MinimalAgent::new_empty();
-        let cfg_handle = agent.cfg();
-        let cfg = cfg_handle.read();
+        let cfg = agent.cfg_snapshot();
         // active_group() 要么从 [active].group 读到已声明的模型组 id,
         // 要么从 env(OPENAI_API_KEY / ANTHROPIC_API_KEY)推断。
         // CI 无配置时为 None,本地开发机通常有 ~/.zhuye/config.toml。

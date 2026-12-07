@@ -53,10 +53,8 @@ pub struct GhPullRequest {
     pub draft: bool,
 }
 
-fn worktree_repo() -> HostResult<PathBuf> {
-    git_in_workspace().ok_or_else(|| HostError {
-        msg: "no workspace".into(),
-    })
+fn worktree_repo(agent: &MinimalAgent) -> HostResult<PathBuf> {
+    Ok(agent.workspace())
 }
 
 fn same_worktree_path(a: &str, b: &std::path::Path) -> bool {
@@ -68,18 +66,19 @@ fn same_worktree_path(a: &str, b: &std::path::Path) -> bool {
 }
 
 /// 列出仓库的 linked worktrees。
-pub fn list_worktrees() -> HostResult<Vec<WorktreeInfo>> {
-    let repo = worktree_repo()?;
+pub fn list_worktrees(agent: &MinimalAgent) -> HostResult<Vec<WorktreeInfo>> {
+    let repo = worktree_repo(agent)?;
     Ok(crate::domain::worktree::worktree_list(&repo).unwrap_or_default())
 }
 
 /// 创建 linked worktree。
 pub fn create_worktree(
+    agent: &MinimalAgent,
     name: &str,
     branch: Option<&str>,
     path: Option<&str>,
 ) -> HostResult<WorktreeInfo> {
-    let repo = worktree_repo()?;
+    let repo = worktree_repo(agent)?;
     let created =
         crate::domain::worktree::worktree_add(&repo, name, branch, path.map(std::path::Path::new))
             .map_err(|e| HostError {
@@ -96,8 +95,8 @@ pub fn create_worktree(
 }
 
 /// 删除 linked worktree。
-pub fn remove_worktree(path: &str, force: bool) -> HostResult<()> {
-    let repo = worktree_repo()?;
+pub fn remove_worktree(agent: &MinimalAgent, path: &str, force: bool) -> HostResult<()> {
+    let repo = worktree_repo(agent)?;
     crate::domain::worktree::worktree_remove(&repo, std::path::Path::new(path), force).map_err(
         |e| HostError {
             msg: format!("{e}"),
@@ -106,24 +105,15 @@ pub fn remove_worktree(path: &str, force: bool) -> HostResult<()> {
 }
 
 /// 清理失效的 worktree 行政登记。
-pub fn prune_worktrees() -> HostResult<()> {
-    let repo = worktree_repo()?;
+pub fn prune_worktrees(agent: &MinimalAgent) -> HostResult<()> {
+    let repo = worktree_repo(agent)?;
     crate::domain::worktree::worktree_prune(&repo).map_err(|e| HostError {
         msg: format!("{e}"),
     })
 }
 
-fn git_in_workspace() -> Option<PathBuf> {
-    if let Some(p) = MinimalAgent::workspace_override() {
-        return Some(p);
-    }
-    std::env::current_dir().ok()
-}
-
-fn run_git(args: &[&str]) -> HostResult<std::process::Output> {
-    let cwd = git_in_workspace().ok_or_else(|| HostError {
-        msg: "no workspace".into(),
-    })?;
+fn run_git(agent: &MinimalAgent, args: &[&str]) -> HostResult<std::process::Output> {
+    let cwd = agent.workspace();
     StdCommand::new("git")
         .current_dir(&cwd)
         .env("GIT_LITERAL_PATHSPECS", "1")
@@ -136,8 +126,8 @@ fn run_git(args: &[&str]) -> HostResult<std::process::Output> {
 }
 
 /// 查询当前工作区的 `git status`。
-pub fn git_status() -> HostResult<GitStatus> {
-    let probe = run_git(&["rev-parse", "--is-inside-work-tree"])?;
+pub fn git_status(agent: &MinimalAgent) -> HostResult<GitStatus> {
+    let probe = run_git(agent, &["rev-parse", "--is-inside-work-tree"])?;
     let is_repo = String::from_utf8_lossy(&probe.stdout).trim() == "true";
     if !is_repo {
         return Ok(GitStatus {
@@ -150,7 +140,7 @@ pub fn git_status() -> HostResult<GitStatus> {
             is_repo: false,
         });
     }
-    let out = run_git(&["status", "--porcelain=v1", "--branch"])?;
+    let out = run_git(agent, &["status", "--porcelain=v1", "--branch"])?;
     if !out.status.success() {
         return Err(HostError {
             msg: format!(
@@ -160,7 +150,7 @@ pub fn git_status() -> HostResult<GitStatus> {
         });
     }
     let raw = String::from_utf8_lossy(&out.stdout).to_string();
-    let paths_out = run_git(&["status", "--porcelain=v1", "--branch", "-z"])?;
+    let paths_out = run_git(agent, &["status", "--porcelain=v1", "--branch", "-z"])?;
     if !paths_out.status.success() {
         return Err(HostError {
             msg: format!(
@@ -182,13 +172,13 @@ pub fn git_status() -> HostResult<GitStatus> {
 }
 
 /// 读取当前工作区 unified diff 文本。
-pub fn git_diff(staged: Option<bool>) -> HostResult<String> {
+pub fn git_diff(agent: &MinimalAgent, staged: Option<bool>) -> HostResult<String> {
     let args: Vec<&str> = if staged.unwrap_or(false) {
         vec!["diff", "--no-color", "--staged"]
     } else {
         vec!["diff", "--no-color"]
     };
-    let out = run_git(&args)?;
+    let out = run_git(agent, &args)?;
     if !out.status.success() {
         return Err(HostError {
             msg: format!("git diff failed: {}", String::from_utf8_lossy(&out.stderr)),
@@ -198,10 +188,10 @@ pub fn git_diff(staged: Option<bool>) -> HostResult<String> {
 }
 
 /// 读取最近 N 条 git 提交日志。
-pub fn git_log(limit: Option<usize>) -> HostResult<Vec<GitLogEntry>> {
+pub fn git_log(agent: &MinimalAgent, limit: Option<usize>) -> HostResult<Vec<GitLogEntry>> {
     let n = limit.unwrap_or(20).to_string();
     let fmt = "%H%x1f%h%x1f%an%x1f%at%x1f%s";
-    let out = run_git(&["log", &format!("--pretty=format:{fmt}"), "-n", &n])?;
+    let out = run_git(agent, &["log", &format!("--pretty=format:{fmt}"), "-n", &n])?;
     if !out.status.success() {
         return Err(HostError {
             msg: format!("git log failed: {}", String::from_utf8_lossy(&out.stderr)),
@@ -227,13 +217,13 @@ pub fn git_log(limit: Option<usize>) -> HostResult<Vec<GitLogEntry>> {
 }
 
 /// stage 文件；`paths` 为空时相当于 `git add --all`。
-pub fn git_stage(paths: &[String]) -> HostResult<()> {
+pub fn git_stage(agent: &MinimalAgent, paths: &[String]) -> HostResult<()> {
     let output = if paths.is_empty() {
-        run_git(&["add", "--all"])
+        run_git(agent, &["add", "--all"])
     } else {
         let mut args: Vec<&str> = vec!["add", "--"];
         args.extend(paths.iter().map(String::as_str));
-        run_git(&args)
+        run_git(agent, &args)
     }?;
     if !output.status.success() {
         return Err(HostError {
@@ -247,13 +237,13 @@ pub fn git_stage(paths: &[String]) -> HostResult<()> {
 }
 
 /// unstage 文件；`paths` 为空时相当于全量 `git reset HEAD`。
-pub fn git_unstage(paths: &[String]) -> HostResult<()> {
+pub fn git_unstage(agent: &MinimalAgent, paths: &[String]) -> HostResult<()> {
     let output = if paths.is_empty() {
-        run_git(&["reset", "HEAD"])
+        run_git(agent, &["reset", "HEAD"])
     } else {
         let mut args: Vec<&str> = vec!["reset", "HEAD", "--"];
         args.extend(paths.iter().map(String::as_str));
-        run_git(&args)
+        run_git(agent, &args)
     }?;
     if !output.status.success() {
         return Err(HostError {
@@ -267,14 +257,14 @@ pub fn git_unstage(paths: &[String]) -> HostResult<()> {
 }
 
 /// 执行 `git commit -m <message>`，返回短 hash。
-pub fn git_commit(message: &str) -> HostResult<String> {
+pub fn git_commit(agent: &MinimalAgent, message: &str) -> HostResult<String> {
     let trimmed = message.trim();
     if trimmed.is_empty() {
         return Err(HostError {
             msg: "commit message is empty".into(),
         });
     }
-    let output = run_git(&["commit", "-m", trimmed])?;
+    let output = run_git(agent, &["commit", "-m", trimmed])?;
     if !output.status.success() {
         return Err(HostError {
             msg: format!(
@@ -295,25 +285,25 @@ pub fn git_commit(message: &str) -> HostResult<String> {
 }
 
 /// 列出仓库本地分支。
-pub fn git_branches() -> HostResult<Vec<BranchInfo>> {
-    let repo = worktree_repo()?;
+pub fn git_branches(agent: &MinimalAgent) -> HostResult<Vec<BranchInfo>> {
+    let repo = worktree_repo(agent)?;
     crate::domain::git_branch::branch_list(&repo).map_err(|e| HostError {
         msg: format!("{e}"),
     })
 }
 
 /// 切换当前检出的分支。
-pub fn git_checkout(branch: &str) -> HostResult<()> {
-    let repo = worktree_repo()?;
+pub fn git_checkout(agent: &MinimalAgent, branch: &str) -> HostResult<()> {
+    let repo = worktree_repo(agent)?;
     crate::domain::git_branch::branch_checkout(&repo, branch).map_err(|e| HostError {
         msg: format!("{e}"),
     })
 }
 
 /// 调用 `gh pr list` 列出当前仓库打开中的 GitHub PR。
-pub fn gh_pr_list(limit: Option<usize>) -> HostResult<Vec<GhPullRequest>> {
+pub fn gh_pr_list(agent: &MinimalAgent, limit: Option<usize>) -> HostResult<Vec<GhPullRequest>> {
     let limit = limit.unwrap_or(20).clamp(1, 50);
-    let cwd = worktree_repo()?;
+    let cwd = worktree_repo(agent)?;
     let output = StdCommand::new("gh")
         .current_dir(&cwd)
         .args([

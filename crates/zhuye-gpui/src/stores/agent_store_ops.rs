@@ -8,18 +8,19 @@ use zhuye_desktop_host::state::MinimalAgent;
 use zhuye_protocol::event_msg::McpElicitationResponse;
 use zhuye_protocol::{
     AskUserAnswer, Op, PlanApprovalChoice, PromptSelection, ReviewDecision, SteeringPriorityMirror,
-    Submission, ThreadId, ThreadSettingsOverrides, UserInputItem,
+    Submission, ThreadSettingsOverrides, UserInputItem,
 };
 
 use super::agent_store::AgentStore;
 use crate::app::HostRuntime;
 use crate::stores::notify::active_pending_interaction_count;
 use crate::stores::policy::{
-    clear_stale_prompt_selection, promote_new_session_prefs, read_approval_policy,
-    read_permission_preference, read_prompt_selection,
+    clear_stale_prompt_selection, promote_new_session_prefs, read_permission_preference,
+    read_prompt_selection,
 };
 use crate::stores::preferences::PreferencesStore;
 use crate::stores::reducer::push_toast;
+use crate::stores::session_effects::read_submit_policy_snapshot;
 use crate::stores::turns::{append_item, mark_turn, user_attachments_from_items};
 use crate::stores::types::{ToastKind, TurnItem, TurnRunStatus};
 use crate::ui::nav::NavController;
@@ -203,20 +204,10 @@ impl AgentStore {
         let force_perm_sync = std::mem::take(&mut self.pending_permission_sync);
         let read_prefs = (!had_session && can_bind) || sync_prefs_even_if_bound || force_perm_sync;
         let pref_sid = self.state.current.loaded_session_id.as_deref();
-        let (approval_policy, pending_perm_mode, pending_prompt_sel) = cx
-            .try_global::<PreferencesStore>()
-            .map(|p| {
-                (
-                    read_approval_policy(p, pref_sid),
-                    read_prefs
-                        .then(|| read_permission_preference(p, pref_sid))
-                        .flatten(),
-                    read_prefs
-                        .then(|| read_prompt_selection(p, pref_sid))
-                        .flatten(),
-                )
-            })
-            .unwrap_or_default();
+        let snap = read_submit_policy_snapshot(cx, pref_sid, read_prefs);
+        let approval_policy = snap.approval_policy;
+        let pending_perm_mode = snap.permission_mode;
+        let pending_prompt_sel = snap.prompt_selection;
 
         let created_sid = if !had_session && can_bind {
             let new_sid = services::sessions::create_session();
@@ -293,20 +284,18 @@ impl AgentStore {
         cx: &mut Context<Self>,
     ) {
         let had_goal = pre_submit_goal.is_some();
+        let spec = services::agent::PreparedTurnSpec {
+            target_session_id: target_sid,
+            permission_mode: pending_perm_mode,
+            prompt_selection: pending_prompt_sel,
+            sync_prefs_even_if_bound,
+            pre_submit_goal,
+            submission,
+        };
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             agent.clone().spawn_task(async move {
-                if let Err(err) = ensure_and_submit(
-                    &agent,
-                    target_sid,
-                    pending_perm_mode,
-                    pending_prompt_sel,
-                    sync_prefs_even_if_bound,
-                    pre_submit_goal,
-                    submission,
-                )
-                .await
-                {
-                    tracing::error!(error = %err, "提交用户消息到 Agent 失败");
+                if let Err(err) = services::agent::prepare_and_submit_turn(&agent, spec).await {
+                    tracing::error!(error = %err.msg, "提交用户消息到 Agent 失败");
                 }
             });
             return;
@@ -314,18 +303,11 @@ impl AgentStore {
 
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
                 .spawn(async move {
-                    ensure_and_submit(
-                        &agent,
-                        target_sid,
-                        pending_perm_mode,
-                        pending_prompt_sel,
-                        sync_prefs_even_if_bound,
-                        pre_submit_goal,
-                        submission,
-                    )
-                    .await
+                    services::agent::prepare_and_submit_turn(&agent, spec)
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| e.msg)
                 })
                 .await;
 
@@ -389,78 +371,4 @@ impl AgentStore {
         push_toast(&mut self.state, ToastKind::Error, msg);
         cx.notify();
     }
-}
-
-async fn ensure_and_submit(
-    agent: &MinimalAgent,
-    target_sid: Option<String>,
-    pending_perm_mode: Option<String>,
-    pending_prompt_sel: Option<PromptSelection>,
-    sync_prefs_even_if_bound: bool,
-    pre_submit_goal: Option<String>,
-    submission: Submission,
-) -> Result<(), String> {
-    agent
-        .wait_until_installed(std::time::Duration::from_secs(25))
-        .await;
-
-    if !agent.model_registry_ready() {
-        if let Some(reason) = agent.degraded_reason() {
-            return Err(reason);
-        }
-        if agent.is_install_started() {
-            return Err("Agent 引擎尚未就绪，请稍后重试".to_string());
-        }
-    }
-
-    if agent.model_registry_ready() {
-        let mut need_sync = sync_prefs_even_if_bound;
-        if let Some(sid_str) = target_sid.as_deref() {
-            let tid = ThreadId::parse_str(sid_str).map_err(|e| format!("会话 ID 无效: {e}"))?;
-            let ws_mismatch = agent.thread_workspace().is_some_and(|tw| {
-                !zhuye_desktop_host::workspace_state::same_path(&tw, &agent.workspace())
-            });
-            if agent.bound_session_id() != Some(tid) || ws_mismatch {
-                services::sessions::bind_session(agent, tid)
-                    .await
-                    .map_err(|e| e.msg)?;
-                need_sync = true;
-            }
-        }
-        if need_sync {
-            if let Some(mode) = pending_perm_mode {
-                let _ = services::agent::set_permission_mode(agent, &mode).await;
-            }
-            if let Some(sel) = pending_prompt_sel
-                && services::prompts::is_prompt_selection_valid(agent, &sel)
-            {
-                let _ = services::prompts::prompt_command(
-                    agent,
-                    zhuye_protocol::op_prompt::PromptAction::Select {
-                        selection: Some(sel),
-                    },
-                )
-                .await;
-            }
-        }
-        if let Some(goal) = pre_submit_goal {
-            services::agent::enter_goal_mode(agent, goal, None, None)
-                .await
-                .map_err(|e| e.msg)?;
-        }
-    }
-
-    if matches!(
-        &submission.op,
-        Op::UserInput {
-            thread_settings, ..
-        } if thread_settings.approval_policy == Some(zhuye_protocol::ApprovalPolicy::FullAccess)
-    ) {
-        let _ = services::connect::ensure_full_access_network(agent).await;
-    }
-
-    services::agent::submit_submission(agent, submission)
-        .await
-        .map(|_| ())
-        .map_err(|e| format!("{e:#}"))
 }

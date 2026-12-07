@@ -73,10 +73,7 @@ fn wire_menu_commands(cx: &mut App) {
             }
             MenuCommand::CheckUpdates => {
                 cx.spawn(async move |cx| {
-                    let info_res = host
-                        .tokio
-                        .spawn(crate::os::updater::check_for_updates())
-                        .await;
+                    let info_res = host.spawn(crate::os::updater::check_for_updates()).await;
                     agent_store.0.update(cx, |store, cx| {
                         let locale = I18nState::current_locale(cx);
                         let msg = match info_res {

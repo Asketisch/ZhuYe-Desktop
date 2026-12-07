@@ -69,11 +69,9 @@ impl PermissionsPageView {
             let a1 = host.agent.clone();
             let a2 = host.agent.clone();
             let r = host
-                .tokio
                 .spawn(async move { services::permissions::list_permission_rules(&a1).await })
                 .await;
             let _ = host
-                .tokio
                 .spawn(async move { services::skills::query_guard_stats(&a2).await })
                 .await;
             let _ = weak.update(cx, |this, cx| {
@@ -109,7 +107,6 @@ impl PermissionsPageView {
             .update(cx, |i, cx| i.set_value("", window, cx));
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
                 .spawn(async move { services::permissions::add_permission_rule(input).await })
                 .await;
             let _ = weak.update(cx, |this, cx| {
@@ -135,8 +132,9 @@ impl PermissionsPageView {
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move { services::maintenance::run_security_scan(&host.agent).await })
+                .spawn_agent(|agent| async move {
+                    services::maintenance::run_security_scan(&agent).await
+                })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.scanning = false;

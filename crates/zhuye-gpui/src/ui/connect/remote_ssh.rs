@@ -44,7 +44,6 @@ impl RemotePageView {
         };
         cx.spawn(async move |weak, cx| {
             let res = rt
-                .tokio
                 .spawn(async move {
                     services::connect::test_remote_host(host.host, Some(host.port), host.user).await
                 })
@@ -67,10 +66,9 @@ impl RemotePageView {
         };
         cx.spawn(async move |weak, cx| {
             let res = rt
-                .tokio
-                .spawn(
-                    async move { services::connect::bootstrap_remote_host(&rt.agent, &name).await },
-                )
+                .spawn_agent(|agent| async move {
+                    services::connect::bootstrap_remote_host(&agent, &name).await
+                })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.probe_msg = Some(match res {
@@ -91,10 +89,9 @@ impl RemotePageView {
         let cwd = self.ssh_cwd_in.read(cx).value().trim().to_string();
         cx.spawn(async move |weak, cx| {
             let res = rt
-                .tokio
-                .spawn(
-                    async move { services::connect::remote_connect(&rt.agent, &name, &cwd).await },
-                )
+                .spawn_agent(|agent| async move {
+                    services::connect::remote_connect(&agent, &name, &cwd).await
+                })
                 .await;
             let _ = weak.update(cx, |this, cx| match res {
                 Ok(Ok(sid)) => {
@@ -115,8 +112,9 @@ impl RemotePageView {
         };
         cx.spawn(async move |weak, cx| {
             let _ = rt
-                .tokio
-                .spawn(async move { services::connect::remote_bind(&rt.agent, &sid).await })
+                .spawn_agent(
+                    |agent| async move { services::connect::remote_bind(&agent, &sid).await },
+                )
                 .await;
             let _ = weak.update(cx, |this, cx| this.refresh(cx));
         })
@@ -129,8 +127,9 @@ impl RemotePageView {
         };
         cx.spawn(async move |weak, cx| {
             let _ = rt
-                .tokio
-                .spawn(async move { services::connect::remote_disconnect(&rt.agent, &sid).await })
+                .spawn_agent(|agent| async move {
+                    services::connect::remote_disconnect(&agent, &sid).await
+                })
                 .await;
             let _ = weak.update(cx, |this, cx| this.refresh(cx));
         })

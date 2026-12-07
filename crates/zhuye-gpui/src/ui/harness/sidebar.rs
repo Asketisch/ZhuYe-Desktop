@@ -27,10 +27,9 @@ pub(crate) type SidebarLiveKey = (Option<String>, bool, Vec<String>, usize);
 
 fn sidebar_live_key(store: &crate::stores::AgentStore) -> SidebarLiveKey {
     let fg_running = store.state().is_session_active();
-    let mut bg_ids = store.background.running_ids();
+    let mut bg_ids = store.background_running_ids();
     bg_ids.sort();
-    let pending =
-        store.state().pending_interaction_count() + store.background.total_pending_count();
+    let pending = store.total_pending_interaction_count();
     (
         store.state().loaded_session_id().map(str::to_owned),
         fg_running,
@@ -147,12 +146,13 @@ impl SidebarView {
         let req_seq = self.refresh_seq;
         self.loading = true;
         cx.spawn(async move |weak, cx| {
+            let agent = host.agent.clone();
             let (list, workspaces) = host
-                .tokio
                 .spawn(async move {
                     let list =
                         services::sessions::list_sessions(None, None, Some(0)).unwrap_or_default();
-                    let workspaces = services::workspaces::list_workspaces().unwrap_or_default();
+                    let workspaces =
+                        services::workspaces::list_workspaces(&agent).unwrap_or_default();
                     (list, workspaces)
                 })
                 .await

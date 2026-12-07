@@ -15,6 +15,9 @@ mod crud_tests;
 #[cfg(test)]
 mod title_tests;
 
+pub use crate::session_replay::{
+    replay_session as replay_session_at, sessions_base as sessions_base_dir,
+};
 pub use bind::{BindSessionOutput, bind_session, bind_session_with_records, create_session};
 pub use crud::{
     archive_session, delete_session, export_session_json, fork_session, replay_session_records,

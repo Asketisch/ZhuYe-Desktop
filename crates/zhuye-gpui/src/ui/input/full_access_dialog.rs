@@ -1,5 +1,7 @@
 //! 「完全访问（FullAccess）」权限安全确认弹窗与风险勾选护栏。
 
+use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
+use crate::ui::primitives::{theme, tr};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::DialogFooter;
@@ -8,14 +10,6 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Window, div, px,
 };
-use zhuye_desktop_host::services;
-use zhuye_protocol::{ApprovalPolicy, PermissionMode};
-
-use crate::app::HostRuntime;
-use crate::stores::policy::{write_approval_policy, write_permission_preference};
-use crate::stores::{AgentStoreHandle, PreferencesStore};
-use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
-use crate::ui::primitives::{theme, tr};
 
 /// 「完全访问」确认弹窗受控状态（持有风险已阅勾选框与键盘焦点句柄）。
 pub(crate) struct FullAccessConfirmState {
@@ -38,38 +32,15 @@ impl Focusable for FullAccessConfirmState {
     }
 }
 
+use zhuye_protocol::{ApprovalPolicy, PermissionMode};
+
 /// 将用户选择的权限档位（工作模式 + 回合审批策略）持久化并同步到当前会话。
 pub(crate) fn apply_permission_selection(
     mode: PermissionMode,
     policy: ApprovalPolicy,
     cx: &mut App,
 ) {
-    let sid = cx
-        .try_global::<AgentStoreHandle>()
-        .and_then(|h| h.0.read(cx).state().loaded_session_id().map(str::to_owned));
-    if let Some(prefs) = cx.try_global::<PreferencesStore>() {
-        write_approval_policy(prefs, sid.as_deref(), policy);
-        write_permission_preference(prefs, sid.as_deref(), mode.as_str());
-    }
-    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-        h.0.update(cx, |s, cx| {
-            s.set_permission_mode(mode.as_str(), false, cx);
-        });
-    }
-    if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
-        cx.spawn(async move |_| {
-            let _ = host
-                .tokio
-                .spawn(async move {
-                    if policy == ApprovalPolicy::FullAccess {
-                        let _ = services::connect::ensure_full_access_network(&host.agent).await;
-                    }
-                    services::agent::set_permission_mode_typed(&host.agent, mode).await
-                })
-                .await;
-        })
-        .detach();
-    }
+    crate::stores::session_effects::apply_permission_selection(mode, Some(policy), false, cx);
 }
 
 /// 打开切换为「完全访问（FullAccess）」前的风险提示确认弹窗；仅在勾选风险确认并点击「确认启用」后生效。
@@ -363,9 +334,9 @@ mod tests {
         click(&mut vcx, "full-access-ack-checkbox");
         click(&mut vcx, "full-access-confirm-btn");
         vcx.update(|window, cx| assert!(!window.has_active_dialog(cx)));
-        let rt = vcx.read(|cx| cx.global::<crate::app::HostRuntime>().tokio.clone());
+        let host = vcx.read(|cx| cx.global::<crate::app::HostRuntime>().clone());
         for _ in 0..8 {
-            rt.block_on(async {
+            host.block_on(async {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             });
             settle(&mut vcx);
@@ -378,10 +349,7 @@ mod tests {
             assert!(
                 cx.global::<crate::app::HostRuntime>()
                     .agent
-                    .cfg()
-                    .read()
-                    .sandbox
-                    .allow_network,
+                    .read_cfg(|cfg| cfg.sandbox.allow_network),
                 "确认启用完全访问后应放行 [sandbox].allow_network，避免 bash 出站请求 EPERM"
             );
         });

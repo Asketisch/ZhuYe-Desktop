@@ -24,7 +24,7 @@ pub struct PluginStatus {
 
 impl PluginStatus {
     pub fn new(agent: &MinimalAgent) -> Arc<Self> {
-        let broadcast = agent.inner.session_tx.clone();
+        let broadcast = agent.session_tx();
         let (events, mut receiver) = mpsc::channel::<Event>(32);
         let (barrier_tx, barrier) = watch::channel(0_u64);
         let loaded = Arc::new(Mutex::new(HashMap::new()));

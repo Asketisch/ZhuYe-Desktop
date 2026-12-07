@@ -33,7 +33,7 @@ pub async fn bind_session_with_records(
     id: ThreadId,
 ) -> HostResult<(BindSessionOutput, Vec<RolloutRecord>)> {
     if crate::state::remote::is_remote_session(agent, &id.to_string()).await {
-        crate::state::remote::set_foreground_remote(agent, Some(id.to_string()));
+        agent.sessions().set_foreground_remote(Some(id.to_string()));
         return Ok((
             BindSessionOutput {
                 permission_mode: id.to_string(),
@@ -43,10 +43,10 @@ pub async fn bind_session_with_records(
             Vec::new(),
         ));
     }
-    crate::state::remote::set_foreground_remote(agent, None);
+    agent.sessions().set_foreground_remote(None);
 
     let _config_write = agent.inner.config_write_lock.lock().await;
-    let _transition = agent.inner.session_transition_lock.lock().await;
+    let _transition = agent.lock_session_transition().await;
     if !agent.model_registry_ready() {
         return Err(HostError {
             msg: "agent not installed yet".into(),
@@ -64,23 +64,22 @@ pub async fn bind_session_with_records(
     }) {
         match meta_ws.map(str::trim).filter(|w| !w.is_empty()) {
             // 无归属会话：绑定前切至无工作区态，避免沿用先前项目目录或误报错。
-            None => crate::workspace_state::WorkspaceState::set_unassigned(),
+            None => agent.set_unassigned_workspace(),
             Some(workspace) => {
                 let target = std::path::Path::new(workspace);
-                if !crate::workspace_state::same_path(target, &agent.workspace()) {
+                if !crate::workspace::same_path(target, &agent.workspace()) {
                     if target.is_dir() {
                         agent.set_workspace(target.to_path_buf());
-                        crate::workspace_state::WorkspaceState::set_additional_dirs(Vec::new());
+                        agent.set_additional_dirs(Vec::new());
                     } else {
                         // 外部导入或已迁移的历史会话原目录可能已不在本机：回退为无归属安全态，保证仍可打开回放。
                         tracing::warn!(
                             workspace = %workspace,
                             "会话所属工作区目录不存在，回退为无工作区只读/安全运行目录"
                         );
-                        crate::workspace_state::WorkspaceState::set_unassigned();
+                        agent.set_unassigned_workspace();
                     }
-                } else if crate::workspace_state::WorkspaceState::is_unassigned() && target.is_dir()
-                {
+                } else if agent.is_unassigned_workspace() && target.is_dir() {
                     agent.set_workspace(target.to_path_buf());
                 }
             }
@@ -95,24 +94,18 @@ pub async fn bind_session_with_records(
         _ => None,
     });
     let unsettled = zhuye_core::resume::unsettled_tool_executions(&records);
-    crate::state::rebind::rebind_session_with_recovery(agent, id, preload, initial_mode, unsettled)
+    agent
+        .sessions()
+        .rebind_with_recovery(agent, id, preload, initial_mode, unsettled)
         .map_err(|e| HostError {
             msg: format!("rebind_session failed: {e:#}"),
         })?;
 
-    let mode = agent.inner.thread.lock().as_ref().map_or_else(
+    let mode = agent.sessions().current_permission_mode().map_or_else(
         || "auto".to_string(),
-        |t| permission_mode_str(t.config().permission_mode()).to_string(),
+        |m| permission_mode_str(m).to_string(),
     );
-    let pending_gates = agent.filter_resolved_plan_gates(
-        agent
-            .inner
-            .thread
-            .lock()
-            .as_ref()
-            .map(|t| t.pending_interactions())
-            .unwrap_or_default(),
-    );
+    let pending_gates = agent.filter_resolved_plan_gates(agent.sessions().pending_interactions());
     let prompt_selection = records
         .iter()
         .rev()
@@ -142,15 +135,13 @@ pub async fn bind_session(agent: &MinimalAgent, id: ThreadId) -> HostResult<Bind
 mod tests {
     use super::*;
     use crate::state::MinimalAgent;
-    use crate::workspace_state::{WorkspaceState, same_path};
+    use crate::workspace::same_path;
     use zhuye_config::ZhuyeConfig;
     use zhuye_protocol::RolloutRecorder as _;
     use zhuye_rollout::JsonlRolloutWriter;
 
     #[tokio::test]
     async fn bind_session_handles_unassigned_and_cross_workspace_sessions() {
-        let _ws_lock = crate::workspace_state::tests::lock_workspace_for_test_async().await;
-        let prev = WorkspaceState::get();
         let ws_a = tempfile::tempdir().expect("ws_a");
         let ws_b = tempfile::tempdir().expect("ws_b");
         let agent = MinimalAgent::new_empty_isolated();
@@ -189,14 +180,14 @@ mod tests {
         bind_session(&agent, sid_unassigned)
             .await
             .expect("bind unassigned session");
-        assert!(WorkspaceState::is_unassigned());
+        assert!(agent.is_unassigned_workspace());
         assert!(agent.active_workspace().is_none());
 
         // 2) 打开属于其它现有工作区的会话：自动对齐工作区到目标目录。
         bind_session(&agent, sid_ws_b)
             .await
             .expect("bind ws_b session");
-        assert!(!WorkspaceState::is_unassigned());
+        assert!(!agent.is_unassigned_workspace());
         assert!(same_path(&agent.workspace(), ws_b.path()));
 
         // 3) 打开工作区目录已不在本机的历史导入会话：回退无工作区态而不阻断回放。
@@ -219,11 +210,7 @@ mod tests {
         bind_session(&agent, sid_missing)
             .await
             .expect("bind session with missing workspace should fall back cleanly");
-        assert!(WorkspaceState::is_unassigned());
+        assert!(agent.is_unassigned_workspace());
         assert!(agent.active_workspace().is_none());
-
-        if let Some(p) = prev {
-            WorkspaceState::set(p);
-        }
     }
 }

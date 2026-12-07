@@ -13,7 +13,7 @@ use gpui_kit::{
     point, px, size,
 };
 use image::{ImageFormat, Rgba, RgbaImage};
-use zhuye_desktop_host::browser_backend::input::BrowserInputEvent;
+use zhuye_desktop_host::services::browser::BrowserInputEvent;
 
 use super::browser::BrowserCanvasView;
 use super::browser::input::{

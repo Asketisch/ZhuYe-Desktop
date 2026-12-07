@@ -1,16 +1,17 @@
 //! 纯 Rust GPUI 前端核心状态机与偏好管理模块集合。
 
-pub mod agent_effects;
+mod agent_effects;
 pub mod agent_store;
 mod agent_store_actions;
 mod agent_store_ops;
+mod agent_store_reads;
 pub mod aux_types;
-pub mod background_sessions;
+mod background_sessions;
 pub mod diff_hunks;
 pub mod editor_store;
-pub mod event_gap;
+mod event_gap;
 pub mod notify;
-pub mod pending_gates;
+mod pending_gates;
 pub mod policy;
 pub mod preferences;
 pub mod queue;
@@ -18,7 +19,8 @@ pub mod reducer;
 pub mod replay;
 #[cfg(test)]
 mod replay_tests;
-pub mod session_state;
+pub mod session_effects;
+mod session_state;
 #[cfg(test)]
 mod session_switch_tests;
 pub mod shell_ui;
@@ -33,4 +35,5 @@ pub use background_sessions::BackgroundSessionsStore;
 pub use editor_store::{EditorStore, EditorStoreHandle};
 pub use preferences::{NotifyOptions, PreferencesStore};
 pub use shell_ui::{DockTabKind, InspectorTab, ShellUiHandle, ShellUiStore};
+pub use state_accessors::PendingTakeover;
 pub use types::{AgentState, Turn, TurnItem, TurnRunStatus};

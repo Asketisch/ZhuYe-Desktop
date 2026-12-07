@@ -19,10 +19,11 @@ impl MemoryPageView {
         };
         self.busy = true;
         cx.notify();
-        let rt = host.tokio.clone();
         cx.spawn(async move |weak, cx| {
-            let mem_res = rt
-                .spawn(async move { services::memory::list_memory(&host.agent, None).await })
+            let mem_res = host
+                .spawn_agent(
+                    |agent| async move { services::memory::list_memory(&agent, None).await },
+                )
                 .await;
             let notes_res = cx
                 .background_executor()
@@ -84,10 +85,9 @@ impl MemoryPageView {
         self.new_val.update(cx, |i, cx| i.set_value("", window, cx));
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
+                .spawn_agent(|agent| async move {
                     services::memory::add_memory(
-                        &host.agent,
+                        &agent,
                         scope,
                         key,
                         val,
@@ -123,10 +123,9 @@ impl MemoryPageView {
         self.busy = true;
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
+                .spawn_agent(|agent| async move {
                     services::memory::add_memory(
-                        &host.agent,
+                        &agent,
                         scope,
                         key,
                         next_val,
@@ -169,10 +168,9 @@ impl MemoryPageView {
         self.busy = true;
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
+                .spawn_agent(|agent| async move {
                     services::memory::remove_memory(
-                        &host.agent,
+                        &agent,
                         entry.scope,
                         entry.key,
                         whole,

@@ -267,8 +267,9 @@ pub(crate) fn execute_palette_action(action: PaletteAction, window: &mut Window,
             if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
                 cx.spawn(async move |_| {
                     let _ = host
-                        .tokio
-                        .spawn(async move { services::agent::compact(&host.agent, None).await })
+                        .spawn_agent(
+                            |agent| async move { services::agent::compact(&agent, None).await },
+                        )
                         .await;
                 })
                 .detach();

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 use tempfile::tempdir;
-use zhuye_desktop_host::session_replay::replay_session;
+use zhuye_desktop_host::services::sessions::replay_session_at as replay_session;
 use zhuye_protocol::ThreadId;
 use zhuye_rollout::index as rollout_index;
 

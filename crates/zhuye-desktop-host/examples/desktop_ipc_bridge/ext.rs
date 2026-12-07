@@ -3,9 +3,9 @@
 use std::path::Path;
 
 use serde_json::{Value, json};
-use zhuye_desktop_host::browser_backend;
 use zhuye_desktop_host::services::{
-    connect::misc, lsp, maintenance, mcp, memory, notes, permissions, plugins, skills, telemetry,
+    browser, connect::misc, lsp, maintenance, mcp, memory, notes, permissions, plugins, skills,
+    telemetry,
 };
 use zhuye_desktop_host::state::MinimalAgent;
 
@@ -400,11 +400,14 @@ pub async fn try_dispatch(
             to_json_res(telemetry::process_image(&spec))
         }
         "zhuye_media_capabilities" => ok_json(telemetry::media_capabilities()),
-        "zhuye_browser_env" => Ok(json!({
-            "executableOverride": std::env::var("ZHUYE_BROWSER_EXECUTABLE").is_ok(),
-            "profileDir": browser_backend::profile_dir().display().to_string(),
-        })),
-        "zhuye_browser_status" => match browser_backend::status(agent).await {
+        "zhuye_browser_env" => {
+            let env = browser::browser_env();
+            Ok(json!({
+                "executableOverride": env.executable_override,
+                "profileDir": env.profile_dir.display().to_string(),
+            }))
+        }
+        "zhuye_browser_status" => match browser::status(agent).await {
             Ok(s) => ok_json(s),
             Err(e) => Err(err_msg(e)),
         },

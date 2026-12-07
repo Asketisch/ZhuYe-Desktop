@@ -268,7 +268,7 @@ fn resolve_active_def(name: &str, workspace: &Path) -> (bool, Vec<String>) {
 
 /// 查询当前活跃 agent 状态及其记忆注入路径。
 pub fn active_agent_info(agent: &MinimalAgent) -> ActiveAgentInfo {
-    let name = crate::agent_state::AgentState::active_agent();
+    let name = agent.active_agent();
     let workspace = agent.workspace();
     let (def_found, memory_scopes) = resolve_active_def(&name, &workspace);
     let home = dirs::home_dir().unwrap_or_default();
@@ -295,14 +295,9 @@ pub fn active_agent_info(agent: &MinimalAgent) -> ActiveAgentInfo {
 /// 切换活跃 agent 并强制重绑当前会话（失败时自动回滚至原活跃 agent）。
 pub async fn set_active_agent(agent: &MinimalAgent, name: &str) -> HostResult<ActiveAgentInfo> {
     let _config_write = agent.inner.config_write_lock.lock().await;
-    let _transition = agent.inner.session_transition_lock.lock().await;
+    let _transition = agent.lock_session_transition().await;
     let bound = if let Some(sid) = agent.bound_session_id() {
-        let current_mode = agent
-            .inner
-            .thread
-            .lock()
-            .as_ref()
-            .map(|t| t.config().permission_mode());
+        let current_mode = agent.sessions().current_permission_mode();
         let preload = crate::session_replay::replay_for_preload(&sid)
             .await
             .map_err(|e| HostError {
@@ -312,15 +307,16 @@ pub async fn set_active_agent(agent: &MinimalAgent, name: &str) -> HostResult<Ac
     } else {
         None
     };
-    let previous = crate::agent_state::AgentState::active_agent();
-    crate::agent_state::AgentState::set_active_agent(name).map_err(|e| HostError {
+    let previous = agent.active_agent();
+    agent.set_active_agent(name).map_err(|e| HostError {
         msg: format!("set active agent failed: {e:#}"),
     })?;
     if let Some((sid, current_mode, preload)) = bound
-        && let Err(error) =
-            crate::state::rebind::rebind_session_forced(agent, sid, preload, current_mode)
+        && let Err(error) = agent
+            .sessions()
+            .rebind_forced(agent, sid, preload, current_mode)
     {
-        let rollback = crate::agent_state::AgentState::set_active_agent(&previous);
+        let rollback = agent.set_active_agent(&previous);
         return Err(HostError {
             msg: match rollback {
                 Ok(()) => format!("rebind for active agent failed: {error:#}"),
@@ -370,24 +366,24 @@ pub fn list_subagent_specs(agent: &MinimalAgent) -> Vec<SubagentSpecInfo> {
     for (role, info) in load_subagent_dir(&ws_dir, SubagentSpecSource::ProjectMarkdown) {
         merged.insert(role, info);
     }
-    let cfg_lock = agent.cfg();
-    let cfg = cfg_lock.read();
-    for spec in &cfg.subagents {
-        merged.insert(
-            spec.role.clone(),
-            SubagentSpecInfo {
-                role: spec.role.clone(),
-                name: spec.name.clone(),
-                model: spec.model.clone(),
-                system_prompt: spec.system_prompt.clone(),
-                allowed_tools: spec.allowed_tools.clone(),
-                allowed_skills: spec.allowed_skills.clone(),
-                max_turns: spec.max_turns,
-                source: SubagentSpecSource::Config,
-                path: None,
-            },
-        );
-    }
+    agent.read_cfg(|cfg| {
+        for spec in &cfg.subagents {
+            merged.insert(
+                spec.role.clone(),
+                SubagentSpecInfo {
+                    role: spec.role.clone(),
+                    name: spec.name.clone(),
+                    model: spec.model.clone(),
+                    system_prompt: spec.system_prompt.clone(),
+                    allowed_tools: spec.allowed_tools.clone(),
+                    allowed_skills: spec.allowed_skills.clone(),
+                    max_turns: spec.max_turns,
+                    source: SubagentSpecSource::Config,
+                    path: None,
+                },
+            );
+        }
+    });
     if merged.is_empty() {
         // 内置 explorer 的运行时 spec `system_prompt` 留空,由工厂在 spawn 时按
         // 子代理实际模型解析提示词库 `subagent.explorer`;这里展示的是默认层文案。
