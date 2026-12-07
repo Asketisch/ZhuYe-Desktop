@@ -118,7 +118,7 @@ pub async fn bootstrap_lsp(
                             if let Some(inner) = inner.upgrade() {
                                 let current = inner.lsp_manager.lock();
                                 if current.as_ref().is_some_and(|m| Arc::ptr_eq(m, &mgr)) {
-                                    let _ = inner.session_tx.send(Event::new(
+                                    inner.sessions.emit_session_event(Event::new(
                                         EVENT_ID_NONE,
                                         EventMsg::LspServerFailed(
                                             zhuye_protocol::LspServerFailedEvent {

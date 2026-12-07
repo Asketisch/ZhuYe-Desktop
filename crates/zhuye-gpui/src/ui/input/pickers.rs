@@ -59,14 +59,17 @@ pub struct ComposerPickersState {
     pub auto_prompt_preview: Option<String>,
     pub expanded_prompt_groups: BTreeSet<String>,
     pub active_prompt_group: Option<String>,
-    pub test_catalog_path: Option<std::path::PathBuf>,
     last_workspace_rev: u64,
+    last_model_config_rev: u64,
 }
 
 impl ComposerPickersState {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let nav = crate::ui::nav::NavController::entity(cx);
-        let initial_rev = nav.read(cx).workspace_rev;
+        let (initial_ws_rev, initial_model_rev) = {
+            let st = nav.read(cx);
+            (st.workspace_rev, st.model_config_rev)
+        };
         let mut this = Self {
             active_picker: None,
             workspaces: Vec::new(),
@@ -81,14 +84,22 @@ impl ComposerPickersState {
             auto_prompt_preview: None,
             expanded_prompt_groups: BTreeSet::new(),
             active_prompt_group: None,
-            test_catalog_path: None,
-            last_workspace_rev: initial_rev,
+            last_workspace_rev: initial_ws_rev,
+            last_model_config_rev: initial_model_rev,
         };
         cx.observe(&nav, |this, nav, cx| {
-            let rev = nav.read(cx).workspace_rev;
-            if rev != this.last_workspace_rev {
-                this.last_workspace_rev = rev;
+            let (ws_rev, model_rev) = {
+                let st = nav.read(cx);
+                (st.workspace_rev, st.model_config_rev)
+            };
+            if ws_rev != this.last_workspace_rev {
+                this.last_workspace_rev = ws_rev;
+                this.last_model_config_rev = model_rev;
                 this.refresh_all(cx);
+            } else if model_rev != this.last_model_config_rev {
+                this.last_model_config_rev = model_rev;
+                this.refresh_model_and_prompt_sync(cx);
+                cx.notify();
             }
         })
         .detach();
@@ -144,8 +155,8 @@ impl ComposerPickersState {
         }
     }
 
-    /// 并行刷新工作区列表、Git 状态/分支/Worktree、模型组列表、提示词目录与推理深度能力。
-    pub fn refresh_all(&mut self, cx: &mut Context<Self>) {
+    /// 仅同步刷新模型目录、推理深度与提示词配置（模型切换/设置保存时调用，不重扫工作区与 Git）。
+    pub fn refresh_model_and_prompt_sync(&mut self, cx: &App) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -161,54 +172,50 @@ impl ComposerPickersState {
             services::prompts::preview_prompt_selection(&host.agent, &PromptSelection::Auto);
         self.prompt_catalog = prompt_catalog;
         self.auto_prompt_preview = auto_fallback.is_none().then_some(auto_profile);
-        let mut catalog = if let Some(path) = &self.test_catalog_path {
-            services::models::ModelProvidersUiCatalog::load_from(path)
-        } else if cfg!(test) {
-            services::models::ModelProvidersUiCatalog::default()
-        } else {
-            services::models::ModelProvidersUiCatalog::load_default()
-        };
-        let targets = {
-            let cfg_lock = host.agent.cfg();
-            let cfg = cfg_lock.read();
-            catalog.reconcile_with_config(&cfg);
-            services::models::collect_chat_model_targets(&cfg, &catalog)
-                .into_iter()
-                .map(|entry| {
-                    let display = match (entry.model.is_empty(), entry.credential_label.as_deref())
-                    {
-                        (true, _) => entry.group_label,
-                        (false, Some(cred)) => {
-                            format!("{} · {} ({cred})", entry.group_label, entry.model)
-                        }
-                        (false, None) => format!("{} · {}", entry.group_label, entry.model),
-                    };
-                    ModelPickTarget {
-                        group: entry.group_id,
-                        model: entry.model,
-                        credential: entry.credential_label,
-                        display,
+        let (cfg, catalog) = services::config::load_config_and_catalog(&host.agent);
+        let targets = services::models::collect_chat_model_targets(&cfg, &catalog)
+            .into_iter()
+            .map(|entry| {
+                let display = match (entry.model.is_empty(), entry.credential_label.as_deref()) {
+                    (true, _) => entry.group_label,
+                    (false, Some(cred)) => {
+                        format!("{} · {} ({cred})", entry.group_label, entry.model)
                     }
-                })
-                .collect()
-        };
+                    (false, None) => format!("{} · {}", entry.group_label, entry.model),
+                };
+                ModelPickTarget {
+                    group: entry.group_id,
+                    model: entry.model,
+                    credential: entry.credential_label,
+                    display,
+                }
+            })
+            .collect();
         self.current_model_spec = cur_spec;
         self.effort = Some(effort);
         self.model_targets = targets;
+    }
+
+    /// 并行刷新工作区列表、Git 状态/分支/Worktree、模型组列表、提示词目录与推理深度能力。
+    pub fn refresh_all(&mut self, cx: &mut Context<Self>) {
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        self.refresh_model_and_prompt_sync(cx);
 
         let has_ws = host.agent.active_workspace().is_some();
         cx.spawn(async move |weak, cx| {
+            let agent = host.agent.clone();
             let (ws, st, br, wt, cmds) = host
-                .tokio
                 .spawn(async move {
-                    let cmds = services::plugins::list_plugin_commands(&host.agent).await;
-                    let ws = services::workspaces::list_workspaces().unwrap_or_default();
+                    let cmds = services::plugins::list_plugin_commands(&agent).await;
+                    let ws = services::workspaces::list_workspaces(&agent).unwrap_or_default();
                     if !has_ws {
                         return (ws, None, Vec::new(), Vec::new(), cmds);
                     }
-                    let st = services::git::git_status().ok();
-                    let br = services::git::git_branches().unwrap_or_default();
-                    let wt = services::git::list_worktrees().unwrap_or_default();
+                    let st = services::git::git_status(&agent).ok();
+                    let br = services::git::git_branches(&agent).unwrap_or_default();
+                    let wt = services::git::list_worktrees(&agent).unwrap_or_default();
                     (ws, st, br, wt, cmds)
                 })
                 .await
@@ -232,8 +239,9 @@ impl ComposerPickersState {
         };
         cx.spawn(async move |weak, cx| {
             let cmds = host
-                .tokio
-                .spawn(async move { services::plugins::list_plugin_commands(&host.agent).await })
+                .spawn_agent(|agent| async move {
+                    services::plugins::list_plugin_commands(&agent).await
+                })
                 .await
                 .unwrap_or_default();
             let _ = weak.update(cx, |this, cx| {

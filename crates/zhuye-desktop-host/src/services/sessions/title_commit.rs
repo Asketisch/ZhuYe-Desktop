@@ -9,7 +9,7 @@ use super::titles::{custom_names, extract_title_seed};
 use crate::error::{HostError, HostResult};
 use crate::session_replay::replay_session;
 use crate::state::MinimalAgent;
-use crate::state::recorder_guard::RecorderGate;
+use crate::state::session_coordinator::recorder_guard::RecorderGate;
 
 pub(super) async fn commit(
     agent: &MinimalAgent,
@@ -20,7 +20,7 @@ pub(super) async fn commit(
     title: &str,
     gate: &Arc<RecorderGate>,
 ) -> HostResult<String> {
-    let _transition = agent.inner.session_transition_lock.lock().await;
+    let _transition = agent.lock_session_transition().await;
     let _operation = gate.acquire().await.map_err(HostError::from)?;
     let records = replay_session(base, &id).await.map_err(HostError::from)?;
     if extract_title_seed(&records).0.as_deref() != Some(expected_user) {
@@ -68,8 +68,8 @@ mod tests {
         let agent = MinimalAgent::new_empty();
         let id = ThreadId::new();
         session(root.path(), id);
-        let gate = crate::state::recorder_guard::gate_for(&agent, id);
-        crate::state::recorder_guard::deactivate_session(&agent, id).await;
+        let gate = agent.sessions().gate_for(id);
+        agent.sessions().deactivate_session(&agent, id).await;
         std::fs::remove_file(root.path().join(format!("{id}.jsonl"))).unwrap();
         assert!(
             commit(
@@ -93,7 +93,7 @@ mod tests {
         let agent = MinimalAgent::new_empty();
         let id = ThreadId::new();
         session(root.path(), id);
-        let gate = crate::state::recorder_guard::gate_for(&agent, id);
+        let gate = agent.sessions().gate_for(id);
         zhuye_rollout::index::rename_session(root.path(), id, "manual").unwrap();
         assert_eq!(
             commit(
@@ -118,7 +118,7 @@ mod tests {
         let agent = MinimalAgent::new_empty();
         let id = ThreadId::new();
         session(root.path(), id);
-        let gate = crate::state::recorder_guard::gate_for(&agent, id);
+        let gate = agent.sessions().gate_for(id);
         assert!(
             commit(
                 &agent,

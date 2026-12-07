@@ -21,7 +21,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use zhuye_desktop_host::state::MinimalAgent;
-use zhuye_desktop_host::state::side_channel_forwarder::spawn_side_channel_forwarder_with_sink;
 use zhuye_desktop_host::{BoxFuture, HostPlatformSink};
 use zhuye_protocol::{Event, ThreadId};
 
@@ -212,8 +211,7 @@ fn main() {
 
     spawn_foreground_forwarder(rt.handle(), agent.subscribe_session(), out_tx.clone());
     spawn_background_forwarder(rt.handle(), agent.subscribe_background(), out_tx.clone());
-    let registry = agent.side_channel_registry();
-    spawn_side_channel_forwarder_with_sink(&agent, sink, &registry);
+    agent.spawn_side_channel_forwarder(sink);
 
     let status = agent.agent_status();
     let _ = out_tx.send(Some(BridgeMessage::Ready {

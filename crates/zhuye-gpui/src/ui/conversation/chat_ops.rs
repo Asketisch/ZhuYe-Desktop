@@ -118,13 +118,12 @@ impl ChatView {
         cx.spawn(async move |weak, cx| {
             let host_clone = host.clone();
             let bind_res = host
-                .tokio
                 .spawn(async move {
                     let (out, records) =
                         services::sessions::bind_session_with_records(&host_clone.agent, tid)
                             .await?;
                     let git_meta = if host_clone.agent.active_workspace().is_some() {
-                        collect_workspace_git_meta()
+                        collect_workspace_git_meta(&host_clone.agent)
                     } else {
                         (None, None)
                     };
@@ -174,7 +173,6 @@ impl ChatView {
         self.sub_error = None;
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
                 .spawn(async move { services::sessions::replay_session_records(tid).await })
                 .await;
             let _ = weak.update(cx, |this, cx| {
@@ -213,15 +211,9 @@ impl ChatView {
             .and_then(|s| TurnId::parse_str(&s).ok());
         cx.spawn(async move |_, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
-                    services::sessions::fork_session(
-                        &host.agent,
-                        tid,
-                        Some("manual".into()),
-                        turn_id,
-                    )
-                    .await
+                .spawn_agent(|agent| async move {
+                    services::sessions::fork_session(&agent, tid, Some("manual".into()), turn_id)
+                        .await
                 })
                 .await;
             if let Ok(Ok(child)) = res {
@@ -245,10 +237,9 @@ impl ChatView {
         let sid = self.bound_session_id.clone();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(
-                    async move { services::agent::rewind(&host.agent, Some(target_turn_id)).await },
-                )
+                .spawn_agent(|agent| async move {
+                    services::agent::rewind(&agent, Some(target_turn_id)).await
+                })
                 .await;
             if let Ok(Ok(_)) = res {
                 let _ = weak.update(cx, |this, cx| {
@@ -279,35 +270,36 @@ impl ChatView {
     }
 
     pub(crate) fn regenerate_turn(&mut self, turn_id: String, cx: &mut Context<Self>) {
-        let turns = cx
+        let (turns, was_running) = cx
             .try_global::<AgentStoreHandle>()
-            .map(|h| h.0.read(cx).state().turns().to_vec())
+            .map(|h| {
+                let st = h.0.read(cx).state();
+                (
+                    st.turns().to_vec(),
+                    crate::stores::queue::select_is_turn_running(st),
+                )
+            })
             .unwrap_or_default();
         let Some((rewind_id, text)) = edit_rewind_target_for(&turns, &turn_id) else {
             return;
         };
-        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
-        };
-        let Some(store_h) = cx.try_global::<AgentStoreHandle>().cloned() else {
-            return;
-        };
-        let agent = host.agent.clone();
-        let rt = host.tokio.clone();
-        cx.spawn(async move |_, cx| {
-            let rewind_bg = rewind_id.clone();
-            let res = rt
-                .spawn(async move { services::agent::rewind(&agent, Some(rewind_bg)).await })
-                .await;
-            if let Ok(Ok(_)) = res {
-                let items = vec![zhuye_protocol::UserInputItem::Text { text: text.clone() }];
-                store_h.0.update(cx, |store, cx| {
-                    store.apply_optimistic_rewind(&rewind_id);
-                    store.submit_user_input(text, items, None, None, host.agent.clone(), cx);
-                });
-            }
-        })
-        .detach();
+        let workspace = cx
+            .try_global::<HostRuntime>()
+            .and_then(|host| host.agent.active_workspace().is_none().then(String::new));
+        let items = vec![zhuye_protocol::UserInputItem::Text { text: text.clone() }];
+        crate::stores::session_effects::rewind_and_resubmit(
+            crate::stores::session_effects::RewindResubmitRequest {
+                rewind_id,
+                was_running,
+                preview: text,
+                items,
+                workspace,
+                source_command: None,
+                plan_task: false,
+                goal_arg: None,
+            },
+            cx,
+        );
     }
 
     pub(crate) fn continue_turn(&mut self, cx: &mut Context<Self>) {
@@ -337,8 +329,9 @@ impl ChatView {
         };
         cx.spawn(async move |weak, cx| {
             let patch = host
-                .tokio
-                .spawn(async move { services::git::git_diff(Some(false)).unwrap_or_default() })
+                .spawn_agent(|agent| async move {
+                    services::git::git_diff(&agent, Some(false)).unwrap_or_default()
+                })
                 .await
                 .unwrap_or_default();
             let _ = weak.update(cx, |this, cx| {
@@ -459,8 +452,9 @@ pub(crate) fn render_context_warn_banner(pct: u32, t: &ZhuyeTheme, cx: &App) -> 
                 if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
                     cx.spawn(async move |_| {
                         let _ = host
-                            .tokio
-                            .spawn(async move { services::agent::compact(&host.agent, None).await })
+                            .spawn_agent(|agent| async move {
+                                services::agent::compact(&agent, None).await
+                            })
                             .await;
                     })
                     .detach();

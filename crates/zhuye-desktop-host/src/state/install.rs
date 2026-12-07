@@ -34,7 +34,7 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
 
     // 1. 读 cfg 快照。
     let cfg_snapshot = agent.inner.cfg.read().clone();
-    let workspace = agent.inner.workspace.clone();
+    let workspace = agent.workspace();
     let activity_enabled = cfg_snapshot
         .telemetry
         .as_ref()
@@ -108,13 +108,13 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
         }
     };
     // 5. 写回 inner(共享 registry 已在步骤 3d 记入 inner,rebind 复用)。
-    *agent.inner.thread.lock() = Some(thread.clone());
+    agent.sessions().install_placeholder_thread(thread.clone());
     *agent.inner.task_hook_target.write() = Some(thread.hook_engine());
     // 核心 registry 与占位线程均已就绪，放行正在等待首条消息绑定的前端请求。
     let _ = agent.inner.install_ready.send(true);
 
     // 6. 启动会话事件转发器(占位线程无会话归属,sid=None:非前台事件丢弃)。
-    super::session::start_forwarder(agent, None);
+    agent.sessions().start_forwarder(agent, None);
 
     // 6a. 启动 Activity logger 订阅:独立 broadcast receiver
     //     把每个 Event 映射成 ActivityEvent 写入本地 timeline,与 forwarder
@@ -128,11 +128,7 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
     //     registry 的广播,把终态映射回事件通道,前端才能
     //     实时感知旁路 agent 完成(而非等下一次快照查询)。
     if let Some(sink) = agent.platform_sink() {
-        super::side_channel_forwarder::spawn_side_channel_forwarder_with_sink(
-            agent,
-            sink,
-            &agent.inner.side_channels,
-        );
+        agent.spawn_side_channel_forwarder(sink);
     }
 
     // 6b. 注入 Cron 调度器 + 启动后台 driver。
@@ -182,13 +178,8 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
         // 与设置命令串行化，发布 manager 后才允许后台启动或修改配置。
         let _config = agent.inner.config_write_lock.lock().await;
         let current_cfg = agent.inner.cfg.read().clone();
-        let (manager, invoked_tx) = crate::mcp::bootstrap_mcp(
-            agent,
-            &current_cfg,
-            tools.clone(),
-            agent.inner.session_tx.clone(),
-        )
-        .await;
+        let (manager, invoked_tx) =
+            crate::mcp::bootstrap_mcp(agent, &current_cfg, tools.clone(), agent.session_tx()).await;
         *agent.inner.mcp_manager.lock() = Some(manager.clone());
         *agent.inner.mcp_invoked_tx.lock() = Some(invoked_tx);
         tools.register(Arc::new(zhuye_mcp::ListMcpResourcesTool::new(

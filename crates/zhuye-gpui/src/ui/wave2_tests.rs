@@ -250,7 +250,7 @@ async fn settings_memory_tab_refreshes_without_tokio_panic(cx: &mut TestAppConte
     let _shell = boot_ui_harness(cx);
     let win = cx.windows()[0];
     let mut vcx = VisualTestContext::from_window(win, cx);
-    let rt = vcx.read(|cx| cx.global::<crate::app::HostRuntime>().tokio.clone());
+    let host = vcx.read(|cx| cx.global::<crate::app::HostRuntime>().clone());
 
     // 打开设置页并真实点击左侧「记忆」导航项（set-nav-memory）。
     vcx.update(|_, cx| NavController::open_settings_tab("general", cx));
@@ -265,7 +265,7 @@ async fn settings_memory_tab_refreshes_without_tokio_panic(cx: &mut TestAppConte
     // 内的 `list_memory` 与 `list_note_sessions` 异步阶段全部真正执行完成而不崩溃。
     for _ in 0..8 {
         draw_and_settle(&mut vcx);
-        rt.block_on(async {
+        host.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         });
         vcx.run_until_parked();
@@ -319,7 +319,7 @@ async fn settings_memory_tab_refreshes_without_tokio_panic(cx: &mut TestAppConte
     ] {
         vcx.update(|_, cx| NavController::open_settings_tab(tab, cx));
         draw_and_settle(&mut vcx);
-        rt.block_on(async {
+        host.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         });
         vcx.run_until_parked();

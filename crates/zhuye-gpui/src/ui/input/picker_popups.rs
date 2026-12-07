@@ -143,9 +143,8 @@ pub(crate) fn render_picker_popup_body(
                         let e2 = ent_none.clone();
                         cx.spawn(async move |cx| {
                             let _ = host
-                                .tokio
-                                .spawn(async move {
-                                    services::workspaces::clear_workspace(&host.agent).await
+                                .spawn_agent(|agent| async move {
+                                    services::workspaces::clear_workspace(&agent).await
                                 })
                                 .await;
                             cx.update(|cx| {
@@ -177,9 +176,8 @@ pub(crate) fn render_picker_popup_body(
                         let e2 = ent_c.clone();
                         cx.spawn(async move |cx| {
                             let res = host
-                                .tokio
-                                .spawn(async move {
-                                    services::workspaces::set_workspace(&host.agent, p2, Some(true))
+                                .spawn_agent(|agent| async move {
+                                    services::workspaces::set_workspace(&agent, p2, Some(true))
                                         .await
                                 })
                                 .await;
@@ -189,8 +187,7 @@ pub(crate) fn render_picker_popup_body(
                                     s.refresh_all(cx);
                                 });
                                 if let Ok(Ok(())) = res {
-                                    NavController::notify_workspace_changed(cx);
-                                    NavController::trigger_session_refresh(cx);
+                                    NavController::refresh_sessions_and_workspaces(cx);
                                 }
                             });
                         })
@@ -217,17 +214,14 @@ pub(crate) fn render_picker_popup_body(
                         };
                         let p2 = picked.display().to_string();
                         let res = host
-                            .tokio
-                            .spawn(async move {
-                                services::workspaces::set_workspace(&host.agent, p2, Some(true))
-                                    .await
+                            .spawn_agent(|agent| async move {
+                                services::workspaces::set_workspace(&agent, p2, Some(true)).await
                             })
                             .await;
                         cx.update(|cx| {
                             e2.update(cx, |s, cx| s.refresh_all(cx));
                             if let Ok(Ok(())) = res {
-                                NavController::notify_workspace_changed(cx);
-                                NavController::trigger_session_refresh(cx);
+                                NavController::refresh_sessions_and_workspaces(cx);
                             }
                         });
                     })
@@ -255,8 +249,9 @@ pub(crate) fn render_picker_popup_body(
                         let e2 = ent_c.clone();
                         cx.spawn(async move |cx| {
                             let _ = host
-                                .tokio
-                                .spawn(async move { services::git::git_checkout(&bn) })
+                                .spawn_agent(|agent| async move {
+                                    services::git::git_checkout(&agent, &bn)
+                                })
                                 .await;
                             cx.update(|cx| {
                                 e2.update(cx, |s, cx| {
@@ -347,9 +342,8 @@ pub(crate) fn render_picker_popup_body(
                         let c = tgt.credential.clone();
                         cx.spawn(async move |cx| {
                             let res = host
-                                .tokio
-                                .spawn(async move {
-                                    services::config::set_model(&host.agent, g, m, c).await
+                                .spawn_agent(|agent| async move {
+                                    services::config::set_model(&agent, g, m, c).await
                                 })
                                 .await;
                             cx.update(|cx| {
@@ -363,7 +357,7 @@ pub(crate) fn render_picker_popup_body(
                                     }
                                     s.refresh_all(cx);
                                 });
-                                NavController::notify_workspace_changed(cx);
+                                NavController::notify_model_config_changed(cx);
                                 if let Ok(Err(e)) = res
                                     && let Some(h) = cx.try_global::<AgentStoreHandle>().cloned()
                                 {
@@ -395,10 +389,9 @@ pub(crate) fn render_picker_popup_body(
                     let ent2 = ent_c.clone();
                     cx.spawn(async move |cx| {
                         let _ = host
-                            .tokio
-                            .spawn(
-                                async move { services::effort::set_effort(&host.agent, &lv).await },
-                            )
+                            .spawn_agent(|agent| async move {
+                                services::effort::set_effort(&agent, &lv).await
+                            })
                             .await;
                         cx.update(|cx| {
                             ent2.update(cx, |s, cx| {

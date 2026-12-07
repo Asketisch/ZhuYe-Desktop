@@ -87,8 +87,9 @@ impl AgentsTabState {
         self.busy = true;
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move { services::agents::set_active_agent(&host.agent, &name).await })
+                .spawn_agent(|agent| async move {
+                    services::agents::set_active_agent(&agent, &name).await
+                })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.busy = false;

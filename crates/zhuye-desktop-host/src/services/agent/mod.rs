@@ -70,6 +70,11 @@ pub fn normalize_image_data(v: serde_json::Value) -> HostResult<serde_json::Valu
 
 pub use crate::domain::codec::{base64_decode, base64_encode};
 
+mod turn_prep;
+pub use turn_prep::{
+    PreparedTurnSpec, prepare_and_submit_turn, submission_requires_full_access_network,
+};
+
 /// 中断当前主会话或指定子代理。
 pub async fn interrupt(agent: &MinimalAgent, child_id: Option<String>) -> HostResult<String> {
     match child_id {
@@ -309,7 +314,7 @@ pub async fn exit_goal_mode(agent: &MinimalAgent) -> HostResult<String> {
 
 /// 直读当前目标模式状态快照。
 pub fn goal_snapshot(agent: &MinimalAgent) -> Option<zhuye_goal::GoalState> {
-    let thread = agent.inner.thread.lock().clone();
+    let thread = agent.current_thread();
     thread.as_ref().and_then(|t| t.goal_snapshot())
 }
 

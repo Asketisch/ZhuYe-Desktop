@@ -1,6 +1,5 @@
 //! 会话 sidecar 文件（`_names/<id>.name`、`_titles/<id>.title`）的链接校验与安全写入。
 
-use std::io::Write;
 use std::path::Path;
 
 use zhuye_protocol::ThreadId;
@@ -9,35 +8,9 @@ use crate::error::{HostError, HostResult};
 
 /// `path` 及其父目录若已存在，必须不是符号链接 / 重解析点。
 pub(super) fn reject_links(path: &Path) -> HostResult<()> {
-    if let Some(dir) = path.parent() {
-        reject_self_link(dir)?;
-    }
-    reject_self_link(path)
-}
-
-fn reject_self_link(path: &Path) -> HostResult<()> {
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) if is_link_or_reparse(&metadata) => Err(HostError {
-            msg: format!("会话 sidecar 路径是符号链接，拒绝写入: {}", path.display()),
-        }),
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(HostError::from(error)),
-    }
-}
-
-fn is_link_or_reparse(metadata: &std::fs::Metadata) -> bool {
-    let is_symlink = metadata.file_type().is_symlink();
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        is_symlink || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    }
-    #[cfg(not(windows))]
-    {
-        is_symlink
-    }
+    crate::persistence::reject_links(path).map_err(|error| HostError {
+        msg: format!("会话 sidecar 路径是符号链接，拒绝写入: {error}"),
+    })
 }
 
 /// 会话 sidecar 原子写入：`<base>/_<kind>s/<id>.<kind>`。
@@ -50,12 +23,11 @@ pub(super) fn write_session_sidecar(
     let dir = base.join(format!("_{kind}s"));
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(format!("{id}.{kind}"));
-    reject_links(&path).map_err(|error| std::io::Error::other(error.msg))?;
-    let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
-    temp.as_file_mut().write_all(content)?;
-    temp.as_file().sync_all()?;
-    temp.persist(&path).map_err(|error| error.error)?;
-    Ok(())
+    crate::persistence::write_atomic_bytes(
+        &path,
+        content,
+        crate::persistence::SymlinkPolicy::RejectLink,
+    )
 }
 
 #[cfg(all(test, unix))]

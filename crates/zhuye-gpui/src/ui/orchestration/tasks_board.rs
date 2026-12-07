@@ -36,8 +36,9 @@ impl TasksTabState {
         };
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move { services::orchestration::upsert_team(&host.agent, team).await })
+                .spawn_agent(|agent| async move {
+                    services::orchestration::upsert_team(&agent, team).await
+                })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 if let Ok(Err(e)) = res {

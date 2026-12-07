@@ -20,6 +20,7 @@ fn sections_can_be_created_updated_and_removed_independently() {
             "one",
             "first",
             workspace.path(),
+            "default",
             false,
             true,
             None,
@@ -31,6 +32,7 @@ fn sections_can_be_created_updated_and_removed_independently() {
             "two",
             "second",
             workspace.path(),
+            "default",
             false,
             true,
             None,
@@ -43,6 +45,7 @@ fn sections_can_be_created_updated_and_removed_independently() {
                 "one",
                 "replace",
                 workspace.path(),
+                "default",
                 false,
                 true,
                 None
@@ -55,12 +58,13 @@ fn sections_can_be_created_updated_and_removed_independently() {
             "one",
             "updated",
             workspace.path(),
+            "default",
             false,
             false,
             None,
         )
         .unwrap();
-    let entries = store.list(workspace.path()).unwrap();
+    let entries = store.list(workspace.path(), "default").unwrap();
     let one = entries
         .iter()
         .find(|e| e.scope == "project" && e.key == "one")
@@ -72,9 +76,9 @@ fn sections_can_be_created_updated_and_removed_independently() {
     assert_eq!(one.value, "updated");
     assert_eq!(two.value.trim_end(), "second");
     store
-        .remove("project", "one", workspace.path(), false, None)
+        .remove("project", "one", workspace.path(), "default", false, None)
         .unwrap();
-    let entries = store.list(workspace.path()).unwrap();
+    let entries = store.list(workspace.path(), "default").unwrap();
     assert!(
         !entries
             .iter()
@@ -91,11 +95,11 @@ fn sections_can_be_created_updated_and_removed_independently() {
 fn editing_an_unchanged_section_preserves_its_whitespace() {
     let workspace = tempfile::tempdir().unwrap();
     let store = MemoryStore;
-    let path = store.path("project", workspace.path()).unwrap();
+    let path = store.path("project", workspace.path(), "default").unwrap();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let original = "## one\ncontent with spaces  \n\n## two\nsecond\n";
     std::fs::write(&path, original).unwrap();
-    let entries = store.list(workspace.path()).unwrap();
+    let entries = store.list(workspace.path(), "default").unwrap();
     let entry = entries
         .iter()
         .find(|e| e.scope == "project" && e.key == "one")
@@ -107,6 +111,7 @@ fn editing_an_unchanged_section_preserves_its_whitespace() {
             "one",
             &entry.value,
             workspace.path(),
+            "default",
             false,
             false,
             None,
@@ -119,7 +124,7 @@ fn editing_an_unchanged_section_preserves_its_whitespace() {
 fn ambiguous_or_unheaded_memory_is_editable_as_a_document() {
     let workspace = tempfile::tempdir().unwrap();
     let store = MemoryStore;
-    let path = store.path("project", workspace.path()).unwrap();
+    let path = store.path("project", workspace.path(), "default").unwrap();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     for content in [
         "legacy text",
@@ -127,7 +132,7 @@ fn ambiguous_or_unheaded_memory_is_editable_as_a_document() {
         "## one\na\n## one\nb\n",
     ] {
         std::fs::write(&path, content).unwrap();
-        let entries = store.list(workspace.path()).unwrap();
+        let entries = store.list(workspace.path(), "default").unwrap();
         let entry = entries.iter().find(|e| e.scope == "project").unwrap();
         assert_eq!(entry.key, "(all)");
         assert_eq!(entry.whole_document, Some(true));
@@ -140,6 +145,7 @@ fn ambiguous_or_unheaded_memory_is_editable_as_a_document() {
                 "(all)",
                 "new",
                 workspace.path(),
+                "default",
                 false,
                 true,
                 None
@@ -152,6 +158,7 @@ fn ambiguous_or_unheaded_memory_is_editable_as_a_document() {
             "(all)",
             "updated document",
             workspace.path(),
+            "default",
             true,
             false,
             None,
@@ -159,7 +166,7 @@ fn ambiguous_or_unheaded_memory_is_editable_as_a_document() {
         .unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "updated document");
     store
-        .remove("project", "(all)", workspace.path(), true, None)
+        .remove("project", "(all)", workspace.path(), "default", true, None)
         .unwrap();
     assert!(!path.exists());
 }
@@ -180,14 +187,14 @@ fn malformed_memory_keys_and_unreadable_files_are_rejected() {
 fn memory_path_matches_core_resolution() {
     let ws = PathBuf::from("/tmp/zhuye-memory-path-test");
     let home = dirs::home_dir().unwrap_or_default();
-    let agent = AgentState::active_agent();
+    let agent = crate::workspace::DEFAULT_ACTIVE_AGENT;
     let store = MemoryStore;
     for (scope, enum_scope) in [
         ("project", MemoryScope::Project),
         ("user", MemoryScope::User),
     ] {
-        let expected = resolve_path(enum_scope, &ws, &home, &agent).unwrap();
-        let actual = store.path(scope, &ws).unwrap();
+        let expected = resolve_path(enum_scope, &ws, &home, agent).unwrap();
+        let actual = store.path(scope, &ws, agent).unwrap();
         assert_eq!(actual, expected, "{scope} scope 路径与核心不一致");
     }
 }

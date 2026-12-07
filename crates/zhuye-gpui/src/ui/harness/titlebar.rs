@@ -47,21 +47,10 @@ impl TitleBarView {
     }
 
     fn workspace_display_name(cx: &App) -> String {
-        if let Some(host) = cx.try_global::<crate::app::HostRuntime>() {
-            let Some(ws) = host.agent.active_workspace() else {
-                return tr("composer.top.noWorkspace", cx);
-            };
-            if let Some(name) = ws.file_name().and_then(|n| n.to_str())
-                && !name.is_empty()
-            {
-                return name.to_string();
-            }
-            let raw = ws.display().to_string();
-            if !raw.is_empty() {
-                return raw;
-            }
+        if cx.try_global::<crate::app::HostRuntime>().is_none() {
+            return tr("app.title", cx);
         }
-        tr("app.title", cx)
+        crate::ui::workspace_tokens::active_workspace_label(cx, "composer.top.noWorkspace")
     }
 
     fn unread_badge_count(cx: &App) -> usize {

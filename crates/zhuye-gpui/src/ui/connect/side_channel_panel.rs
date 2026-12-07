@@ -55,8 +55,9 @@ impl SideChannelPanelView {
         };
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move { services::connect::list_side_channels(&host.agent).await })
+                .spawn_agent(
+                    |agent| async move { services::connect::list_side_channels(&agent).await },
+                )
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 match res {
@@ -106,14 +107,9 @@ impl Render for SideChannelPanelView {
                                     .update(cx, |s, cx| s.set_value("", window, cx));
                                 cx.spawn(async move |weak, cx| {
                                     let res = host
-                                        .tokio
-                                        .spawn(async move {
-                                            services::connect::start_side_channel(
-                                                &host.agent,
-                                                ag,
-                                                pr,
-                                            )
-                                            .await
+                                        .spawn_agent(|agent| async move {
+                                            services::connect::start_side_channel(&agent, ag, pr)
+                                                .await
                                         })
                                         .await;
                                     let _ = weak.update(cx, |this, cx| match res {
@@ -201,11 +197,9 @@ impl Render for SideChannelPanelView {
                                             let id = id_cancel.clone();
                                             cx.spawn(async move |weak, cx| {
                                                 let _ = host
-                                                    .tokio
-                                                    .spawn(async move {
+                                                    .spawn_agent(|agent| async move {
                                                         services::connect::cancel_side_channel(
-                                                            &host.agent,
-                                                            &id,
+                                                            &agent, &id,
                                                         )
                                                         .await
                                                     })

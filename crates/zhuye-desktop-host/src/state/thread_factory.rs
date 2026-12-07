@@ -151,7 +151,7 @@ pub fn construct_thread(
         hook_engine.register(crate::domain::prompt_env::AgentsMdHook::new(
             agent.workspace(),
             Some(user_data_dir),
-            crate::agent_state::AgentState::agents_md_max_bytes(),
+            agent.agents_md_max_bytes(),
         ));
     }
     hook_engine.register(crate::domain::prompt_env::EnvContextHook::new(
@@ -189,7 +189,7 @@ pub fn construct_thread(
         // 快照,会话生命周期内不变(与 workspace 语义一致)。
         .with_sandbox_writable(merged_sandbox_writable(
             cfg_snapshot.sandbox.writable_dirs.clone(),
-            crate::workspace_state::WorkspaceState::additional_dirs(),
+            agent.additional_dirs(),
         ))
         // workspace-write:`[sandbox].allow_network` 接进运行时。此前只
         // 写进 toml 不被消费,bash 恒为禁网;设置页拨动后经 reload 的
@@ -264,7 +264,7 @@ pub fn construct_thread(
         // 活跃 agent 名:桌面端偏好(缺省 "default",与 CLI 一致)——
         // 决定加载哪条 agent 定义,以及记忆目录(`.zhuye/agent-memory/<agent>/`)，
         // 与 GUI 的 Agents 视图 / Memory 视图同源。
-        let active_agent = crate::agent_state::AgentState::active_agent();
+        let active_agent = agent.active_agent();
         // `bootstrap_m4` 不可失败(提示词扫描等失败在上游内部降级为日志),
         // 直接接 recorder —— 持久化是承诺而非 nice-to-have,GuardedRecorder
         // 的接线不依赖可失败的组装步骤。compact 主前缀槽同时交给线程:
@@ -293,10 +293,12 @@ pub fn construct_thread(
         agent.inner.tools.register_runtime_tool(Arc::new(
             zhuye_skills::ReadSkillResourceTool::new(m4.skills.clone()),
         ));
-        m4.recorder = Some(Arc::new(super::recorder_guard::GuardedRecorder::new(
-            zhuye_rollout::JsonlRolloutWriter::new(zhuye_rollout::path::default_base(), sid),
-            super::recorder_guard::gate_for(agent, sid),
-        )));
+        m4.recorder = Some(Arc::new(
+            super::session_coordinator::recorder_guard::GuardedRecorder::new(
+                zhuye_rollout::JsonlRolloutWriter::new(zhuye_rollout::path::default_base(), sid),
+                agent.sessions().gate_for(sid),
+            ),
+        ));
         super::subagents::expose_task_tools(&m4, agent.task_manager());
         cfg = cfg
             .with_m4(m4.clone())
@@ -361,7 +363,7 @@ pub fn construct_thread(
         // 线程不一致(bind 时快照,与主线程同生命周期)。
         let sandbox_writable_for_side = merged_sandbox_writable(
             cfg_snapshot.sandbox.writable_dirs.clone(),
-            crate::workspace_state::WorkspaceState::additional_dirs(),
+            agent.additional_dirs(),
         );
         let sandbox_network_for_side = cfg_snapshot.sandbox.allow_network;
         // 侧通道 M4 与主线程读同一份配置快照(rebind 时随工厂一起重建)。
@@ -378,8 +380,7 @@ pub fn construct_thread(
         let side_guard_stats = guard_stats.clone();
         let factory: zhuye_core::side_channel::SideThreadFactory = Arc::new(
             move |agent_name: &str, cancel: tokio_util::sync::CancellationToken| {
-                let workspace = crate::workspace_state::WorkspaceState::get()
-                    .unwrap_or_else(|| inner_for_side.workspace.clone());
+                let workspace = inner_for_side.host_workspace.workspace();
                 let model = inner_for_side.model_spec.read().clone();
                 // 不写主历史:侧通道 M4 不挂 rollout writer。
                 let m4 = bootstrap_side_channel_m4(

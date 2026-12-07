@@ -78,8 +78,8 @@ async fn hot_reload_rebuilds_registry_and_rebinds() {
     let agent = MinimalAgent::new_empty();
     agent.install_agent_thread().await;
     let sid = zhuye_protocol::ThreadId::new();
-    super::super::rebind::rebind_session(&agent, sid, vec![], None).unwrap();
-    let thread_before = agent.inner.thread.lock().clone().unwrap();
+    agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
+    let thread_before = agent.current_thread().unwrap();
     let registry_before = agent.inner.model_registry.lock().clone().unwrap();
 
     // 模型组未变 → 不重建。
@@ -95,7 +95,7 @@ async fn hot_reload_rebuilds_registry_and_rebinds() {
     let changed = cfg_with_group("openai");
     let _ = hot_reload_provider_stack(&agent, &unchanged, &changed).await;
     let registry_after = agent.inner.model_registry.lock().clone().unwrap();
-    let thread_after = agent.inner.thread.lock().clone().unwrap();
+    let thread_after = agent.current_thread().unwrap();
     assert!(
         !std::sync::Arc::ptr_eq(&registry_before, &registry_after),
         "模型组段变化必须重建 registry"
@@ -120,8 +120,8 @@ async fn hot_reload_detects_sandbox_section_change() {
     let agent = MinimalAgent::new_empty();
     agent.install_agent_thread().await;
     let sid = zhuye_protocol::ThreadId::new();
-    super::super::rebind::rebind_session(&agent, sid, vec![], None).unwrap();
-    let thread_before = agent.inner.thread.lock().clone().unwrap();
+    agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
+    let thread_before = agent.current_thread().unwrap();
     let registry_before = agent.inner.model_registry.lock().clone().unwrap();
 
     let base = "[[model_group]]\nid = \"anthropic\"\nendpoint = \"anthropic\"\nmodel = \"m\"\n\n\
@@ -132,7 +132,7 @@ async fn hot_reload_detects_sandbox_section_change() {
     assert_ne!(old.sandbox, new.sandbox, "测试前提:两边的沙箱段确实不同");
     let _ = hot_reload_provider_stack(&agent, &old, &new).await;
 
-    let thread_after = agent.inner.thread.lock().clone().unwrap();
+    let thread_after = agent.current_thread().unwrap();
     let registry_after = agent.inner.model_registry.lock().clone().unwrap();
     assert!(
         !std::sync::Arc::ptr_eq(&thread_before, &thread_after),
@@ -285,9 +285,11 @@ async fn discovery_retries_unchanged_config_and_refreshes_changed_endpoint() {
     let agent = MinimalAgent::new_empty();
     *agent.inner.cfg.write() = zhuye_config::ZhuyeConfig::default();
     agent.install_agent_thread().await;
-    super::super::rebind::rebind_session(&agent, zhuye_protocol::ThreadId::new(), vec![], None)
+    agent
+        .sessions()
+        .rebind(&agent, zhuye_protocol::ThreadId::new(), vec![], None)
         .unwrap();
-    let old_thread = agent.inner.thread.lock().clone().unwrap();
+    let old_thread = agent.current_thread().unwrap();
     let old_registry = agent.inner.model_registry.lock().clone().unwrap();
     let old = zhuye_config::ZhuyeConfig::default();
     let first_cfg = config(&first.uri());
@@ -301,13 +303,15 @@ async fn discovery_retries_unchanged_config_and_refreshes_changed_endpoint() {
     assert!(agent.inner.pending_model_discovery_error.lock().is_some());
     assert!(Arc::ptr_eq(
         &old_thread,
-        agent.inner.thread.lock().as_ref().unwrap()
+        agent.current_thread().as_ref().unwrap()
     ));
     assert!(Arc::ptr_eq(
         &old_registry,
         agent.inner.model_registry.lock().as_ref().unwrap()
     ));
-    super::super::rebind::rebind_session(&agent, zhuye_protocol::ThreadId::new(), vec![], None)
+    agent
+        .sessions()
+        .rebind(&agent, zhuye_protocol::ThreadId::new(), vec![], None)
         .unwrap();
     assert_eq!(agent.agent_status().model, "stub/test");
     available.store(true, Ordering::SeqCst);
@@ -319,7 +323,7 @@ async fn discovery_retries_unchanged_config_and_refreshes_changed_endpoint() {
     assert_eq!(agent.model_spec(), "openai/first-free");
     assert!(!Arc::ptr_eq(
         &old_thread,
-        agent.inner.thread.lock().as_ref().unwrap()
+        agent.current_thread().as_ref().unwrap()
     ));
     assert_eq!(agent.agent_status().model, "openai/first-free");
     assert!(agent.inner.pending_model_discovery_error.lock().is_none());
@@ -385,7 +389,7 @@ high = "fb/fb-model"
     *agent.inner.cfg.write() = initial.clone();
     agent.install_agent_thread().await;
 
-    let initial_thread = agent.inner.thread.lock().clone().unwrap();
+    let initial_thread = agent.current_thread().unwrap();
     let policy_main = initial_thread.config().policy.resolve(Role::Main);
     assert_eq!(policy_main.primary, "openai/base-model");
     assert_eq!(policy_main.fallbacks, vec!["fb/fb-model".to_string()]);
@@ -400,7 +404,9 @@ high = "fb/fb-model"
     assert!(agent.inner.tools.guard_stats_snapshot().is_some());
 
     // 绑定真实会话后，热重载关闭 prompt_guard 与调整 complexity 必须同步到新线程与 tools。
-    super::super::rebind::rebind_session(&agent, zhuye_protocol::ThreadId::new(), vec![], None)
+    agent
+        .sessions()
+        .rebind(&agent, zhuye_protocol::ThreadId::new(), vec![], None)
         .unwrap();
     let updated = zhuye_config::load_from_str(
         r#"
@@ -436,7 +442,7 @@ enabled = false
             .is_none()
     );
 
-    let updated_thread = agent.inner.thread.lock().clone().unwrap();
+    let updated_thread = agent.current_thread().unwrap();
     assert!(updated_thread.config().prompt_guard.is_none());
     assert!(agent.inner.tools.guard_stats_snapshot().is_none());
     assert_eq!(

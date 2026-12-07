@@ -61,7 +61,6 @@ impl HomeHeroView {
         };
         cx.spawn(async move |weak, cx| {
             let list = host
-                .tokio
                 .spawn(async move {
                     services::sessions::list_sessions(None, Some(4), Some(0)).unwrap_or_default()
                 })

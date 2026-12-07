@@ -147,7 +147,6 @@ impl LeaderboardsView {
 
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
                 .spawn(async move { get_leaderboards_snapshot(force).await })
                 .await;
             let _ = weak.update(cx, |this, cx| {

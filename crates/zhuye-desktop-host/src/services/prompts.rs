@@ -31,7 +31,7 @@ pub struct EffectivePrompt {
 /// 查询当前模型实际生效的提示词内容。
 pub fn get_effective_prompt(agent: &MinimalAgent) -> EffectivePrompt {
     let model = agent.model_spec();
-    let thread = agent.inner.thread.lock().clone();
+    let thread = agent.current_thread();
     let set = thread
         .as_ref()
         .map(|thread| thread.config().resolve_prompt(&model).set)
@@ -124,7 +124,7 @@ fn scan_prompt_library(agent: &MinimalAgent) -> zhuye_prompt::PromptLibrary {
 /// 同步查询当前提示词可选目录（支持在未启动对话线程前展示全部厂商/模型分组）。
 pub fn list_prompt_catalog(agent: &MinimalAgent) -> PromptCatalogSnapshot {
     let groups = zhuye_prompt::tool_catalog();
-    let thread = agent.inner.thread.lock().clone();
+    let thread = agent.current_thread();
     if let Some(thread) = thread {
         let spec = thread.config().current_model();
         let lib = thread.config().prompt_library.read().clone();
@@ -159,7 +159,7 @@ pub fn preview_prompt_selection(
     agent: &MinimalAgent,
     selection: &zhuye_protocol::PromptSelection,
 ) -> (String, Option<String>) {
-    let thread = agent.inner.thread.lock().clone();
+    let thread = agent.current_thread();
     let spec = thread
         .as_ref()
         .map_or_else(|| agent.model_spec(), |t| t.config().current_model());
@@ -248,7 +248,6 @@ mod tests {
 
     #[test]
     fn list_prompt_catalog_exposes_groups_variants_and_custom_layers() {
-        let _ws_lock = crate::workspace_state::tests::lock_workspace_for_test_blocking();
         let dir = tempfile::tempdir().expect("temp workspace");
         let prompts_dir = dir.path().join(".zhuye").join("prompts");
         std::fs::create_dir_all(&prompts_dir).expect("mkdir prompts");
@@ -258,14 +257,10 @@ mod tests {
         )
         .expect("write custom prompt layer");
 
-        let agent = MinimalAgent::new_empty();
-        let prev_ws = MinimalAgent::workspace_override();
+        let agent = MinimalAgent::new_empty_isolated();
         agent.set_workspace(dir.path().to_path_buf());
 
         let snap = list_prompt_catalog(&agent);
-        if let Some(prev) = prev_ws {
-            agent.set_workspace(prev);
-        }
 
         assert!(
             snap.groups

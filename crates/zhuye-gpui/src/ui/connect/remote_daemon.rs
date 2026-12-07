@@ -46,13 +46,12 @@ impl RemotePageView {
         let port = self.config.as_ref().map(|c| c.port);
         cx.spawn(async move |weak, cx| {
             let next_port = host
-                .tokio
-                .spawn(async move {
+                .spawn_agent(|agent| async move {
                     if running {
                         services::connect::status_server_stop().await;
                         Ok(None)
                     } else {
-                        services::connect::status_server_start(&host.agent, port)
+                        services::connect::status_server_start(&agent, port)
                             .await
                             .map(Some)
                     }

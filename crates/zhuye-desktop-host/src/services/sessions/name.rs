@@ -23,7 +23,7 @@ pub(super) async fn rename_in(
     id: ThreadId,
     name: &str,
 ) -> HostResult<()> {
-    let _transition = agent.inner.session_transition_lock.lock().await;
+    let _transition = agent.lock_session_transition().await;
     super::sidecar::reject_links(&base.join("_names").join(format!("{id}.name")))?;
     std::fs::create_dir_all(base.join("_names")).map_err(HostError::from)?;
     rollout_index::rename_session(base, id, name).map_err(HostError::from)
@@ -38,7 +38,7 @@ mod tests {
         let agent = MinimalAgent::new_empty();
         let dir = tempfile::tempdir().unwrap();
         let id = ThreadId::new();
-        let transition = agent.inner.session_transition_lock.lock().await;
+        let transition = agent.lock_session_transition().await;
         let task = {
             let agent = agent.clone();
             let base = dir.path().to_path_buf();

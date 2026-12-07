@@ -42,7 +42,8 @@ pub fn canonical_enabled(enabled: &[String]) -> Vec<String> {
 
 /// 把门控型 bundled 插件工具门（`web_search` / `notebook_edit` / `deferred_call` / `goal-queue` 的
 /// `queue`·`goal`）同步到共享 `ToolRegistry` —— 按**当前配置**即时 register/unregister。
-pub fn apply_bundled_tool_gates(agent: &MinimalAgent) {
+#[cfg(test)]
+pub(crate) fn apply_bundled_tool_gates(agent: &MinimalAgent) {
     let cfg = agent.inner.cfg.read().clone();
     apply_bundled_tool_gates_with_cfg(agent, &cfg);
 }
@@ -158,17 +159,6 @@ pub(crate) fn empty_reload_options() -> PluginReloadOptions {
     }
 }
 
-/// 兼容旧入口：使用 `enabled` 与当前 `agent` 配置全量同步 Plugin v2。
-/// 调用方持有 `plugin_mount_lock`。
-pub async fn reload_enabled_plugins(
-    agent: &MinimalAgent,
-    enabled: &[String],
-) -> anyhow::Result<()> {
-    let mut cfg = agent.inner.cfg.read().clone();
-    cfg.plugins.enabled_plugins = enabled.to_vec();
-    reload_plugins_v2_for_config(agent, &cfg).await
-}
-
 /// 按给定配置全量同步磁盘插件、`disabled_plugins`、`[plugins.config]` 与 `ModelRoutingPlugin`。
 /// 调用方持有 `plugin_mount_lock`。
 pub async fn reload_plugins_v2_for_config(
@@ -193,12 +183,7 @@ pub async fn reload_plugins_v2_for_config(
     }
     let model = agent.model_spec();
     let quota_tracker = agent.inner.quota_tracker.lock().clone();
-    let bg_policy = agent
-        .inner
-        .thread
-        .lock()
-        .as_ref()
-        .map(|t| t.background_watch_policy());
+    let bg_policy = agent.current_thread().map(|t| t.background_watch_policy());
     let updated_runtime_plugins = build_runtime_plugins(cfg, &model, quota_tracker, bg_policy);
     reload_plugins_v2(
         &shared,
@@ -236,12 +221,7 @@ pub async fn refresh_installed_plugins(agent: &MinimalAgent) -> anyhow::Result<(
 
     let model = agent.model_spec();
     let quota_tracker = agent.inner.quota_tracker.lock().clone();
-    let bg_policy = agent
-        .inner
-        .thread
-        .lock()
-        .as_ref()
-        .map(|t| t.background_watch_policy());
+    let bg_policy = agent.current_thread().map(|t| t.background_watch_policy());
     let runtime = bootstrap_plugins_v2(
         context.tools.clone(),
         context.hooks.clone(),

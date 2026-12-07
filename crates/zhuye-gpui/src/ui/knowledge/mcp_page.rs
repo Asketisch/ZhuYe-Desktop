@@ -95,11 +95,10 @@ impl McpPageView {
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
-                    let s = services::mcp::list_mcp_servers(&host.agent).await;
-                    let r = services::mcp::list_mcp_resources(&host.agent).await;
-                    let p = services::mcp::list_mcp_prompts(&host.agent).await;
+                .spawn_agent(|agent| async move {
+                    let s = services::mcp::list_mcp_servers(&agent).await;
+                    let r = services::mcp::list_mcp_resources(&agent).await;
+                    let p = services::mcp::list_mcp_prompts(&agent).await;
                     (s, r, p)
                 })
                 .await;
@@ -160,10 +159,9 @@ impl McpPageView {
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(
-                    async move { services::mcp::upsert_mcp_server(&host.agent, name, entry).await },
-                )
+                .spawn_agent(|agent| async move {
+                    services::mcp::upsert_mcp_server(&agent, name, entry).await
+                })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.busy = false;
@@ -192,8 +190,9 @@ impl McpPageView {
         self.busy = true;
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move { services::mcp::delete_mcp_server(&host.agent, &name).await })
+                .spawn_agent(|agent| async move {
+                    services::mcp::delete_mcp_server(&agent, &name).await
+                })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.busy = false;

@@ -89,16 +89,17 @@ fn thread_snapshot_changed(diff: &ConfigDiff, old: &ZhuyeConfig, new: &ZhuyeConf
 ///
 /// 返回模型解析、会话回放或重绑失败的原因；配置已写盘，错误同步到
 /// `agent_status.degraded_reason`，调用方可据此提示用户。
-pub async fn hot_reload_provider_stack(
+pub(crate) async fn hot_reload_provider_stack(
     agent: &MinimalAgent,
     old: &zhuye_config::ZhuyeConfig,
     new: &zhuye_config::ZhuyeConfig,
 ) -> Option<String> {
     // 调用方持有配置写锁；会话切换也遵循配置锁 → 会话锁的顺序。
-    let _transition = agent.inner.session_transition_lock.lock().await;
+    let _transition = agent.lock_session_transition().await;
     let mut reload_errors = Vec::new();
+    let current_thread = agent.current_thread();
     if old.token_budget != new.token_budget
-        && let Some(thread) = agent.inner.thread.lock().as_ref()
+        && let Some(thread) = current_thread.as_ref()
     {
         thread
             .config()
@@ -109,7 +110,7 @@ pub async fn hot_reload_provider_stack(
             ));
     }
     if old.cache_warming != new.cache_warming
-        && let Some(thread) = agent.inner.thread.lock().as_ref()
+        && let Some(thread) = current_thread.as_ref()
     {
         let settings = new
             .cache_warming
@@ -118,7 +119,7 @@ pub async fn hot_reload_provider_stack(
         thread.config().enable_cache_warming(settings);
     }
     if old != new
-        && let Some(thread) = agent.inner.thread.lock().as_ref()
+        && let Some(thread) = current_thread.as_ref()
     {
         thread.config().bump_cache_generation();
     }
@@ -134,7 +135,7 @@ pub async fn hot_reload_provider_stack(
         );
         crate::state::plugins::apply_bundled_tool_gates_with_cfg(agent, new);
         let _mount = agent.inner.plugin_mount_lock.lock().await;
-        match super::plugins::reload_plugins_v2_for_config(agent, new).await {
+        match Box::pin(super::plugins::reload_plugins_v2_for_config(agent, new)).await {
             Ok(()) => clear_pending_plugin_reload(agent),
             Err(error) => {
                 let message = format!("plugin runtime reload failed: {error:#}");
@@ -223,12 +224,7 @@ pub async fn hot_reload_provider_stack(
         info!("[zhuye-gui] no bound session; updated configuration takes effect on next bind");
         return finish_reload(agent, reload_errors);
     };
-    let current_mode = agent
-        .inner
-        .thread
-        .lock()
-        .as_ref()
-        .map(|t| t.config().permission_mode());
+    let current_mode = agent.sessions().current_permission_mode();
     let preload = match crate::session_replay::replay_for_preload(&sid).await {
         Ok(p) => p,
         Err(e) => {
@@ -239,7 +235,10 @@ pub async fn hot_reload_provider_stack(
             return finish_reload(agent, reload_errors);
         }
     };
-    match super::rebind::rebind_session_forced(agent, sid, preload, current_mode) {
+    match agent
+        .sessions()
+        .rebind_forced(agent, sid, preload, current_mode)
+    {
         Ok(()) => info!("[zhuye-gui] hot rebind for session {sid} completed or became stale"),
         Err(e) => {
             let message = format!("session rebind failed during configuration reload: {e:#}");

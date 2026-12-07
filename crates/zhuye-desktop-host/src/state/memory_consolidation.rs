@@ -71,8 +71,8 @@ pub fn spawn_memory_consolidation(agent: &MinimalAgent) {
                 return;
             };
             let (workspace, agent_name, user_data_dir) = (
-                inner.workspace.clone(),
-                crate::agent_state::AgentState::active_agent(),
+                inner.host_workspace.workspace(),
+                inner.host_workspace.active_agent(),
                 zhuye_config::paths::data_path_or_relative(&[]),
             );
             // 文件 I/O 放阻塞池,不占事件循环;失败只记日志

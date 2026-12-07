@@ -1,7 +1,7 @@
 //! 受控浏览器画布输入归一与双击状态机（1:1 映射 `src/logic/workbench/browser/browserInput.ts`）。
 
 use gpui_kit::{Bounds, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, Pixels, Point};
-use zhuye_desktop_host::browser_backend::input::{BrowserInputEvent, virtual_key_code};
+use zhuye_desktop_host::services::browser::{BrowserInputEvent, virtual_key_code};
 
 /// 连击时间窗（毫秒，对齐 DOUBLE_CLICK_MS）。
 const DOUBLE_CLICK_MS: u64 = 500;

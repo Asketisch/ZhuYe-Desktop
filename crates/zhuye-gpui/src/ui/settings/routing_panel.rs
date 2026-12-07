@@ -11,12 +11,14 @@ use gpui_kit::{
     Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     Styled as _, div, prelude::FluentBuilder as _, px,
 };
+use zhuye_desktop_host::services::models::editor::{
+    parsed_model_routing_cfg, set_bundled_plugin_flag,
+};
 use zhuye_desktop_host::services::plugins::bundled_plugin_enabled;
 
 use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
 use crate::ui::primitives::{badge_pill, tr};
 use crate::ui::settings::groups_section::GroupsSectionView;
-use crate::ui::settings::routing_state::{parsed_model_routing_cfg, set_bundled_plugin_flag};
 use crate::ui::settings::sections::{settings_card, settings_row};
 
 pub use crate::ui::settings::routing_state::RoutingPanelInputs;

@@ -331,22 +331,21 @@ pub async fn save_plugin_config(
         });
     }
     let normalized_values = validate_plugin_config(&key, values)?;
-    let _config_write = agent.inner.config_write_lock.lock().await;
-    let mut new_cfg = agent.inner.cfg.read().clone();
-    // 兼容 `<name>@<mkt>` 与裸名双键写法：清理旧裸名并写规范键。
-    let bare = key.split('@').next().unwrap_or(&key);
-    if bare != key {
-        new_cfg.plugins.config.remove(bare);
-    }
-    new_cfg.plugins.config.insert(key, normalized_values);
-    let old_cfg = super::super::config::persist_config(agent, new_cfg.clone())?;
-    if let Some(err) =
-        crate::state::reload::hot_reload_provider_stack(agent, &old_cfg, &new_cfg).await
-    {
-        return Err(HostError {
-            msg: format!("plugin config saved, but runtime reload failed: {err}"),
-        });
-    }
+    crate::state::config_tx::mutate_config(
+        agent,
+        crate::state::config_tx::ReloadMode::Strict,
+        crate::state::config_tx::CatalogSync::ReconcileFromConfig,
+        |new_cfg| {
+            // 兼容 `<name>@<mkt>` 与裸名双键写法：清理旧裸名并写规范键。
+            let bare = key.split('@').next().unwrap_or(&key);
+            if bare != key {
+                new_cfg.plugins.config.remove(bare);
+            }
+            new_cfg.plugins.config.insert(key, normalized_values);
+            Ok(())
+        },
+    )
+    .await?;
     Ok(())
 }
 

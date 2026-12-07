@@ -2,8 +2,6 @@
 
 use serde::Serialize;
 
-use zhuye_config::{default_config_path, load_from_str};
-
 use crate::error::{HostError, HostResult};
 use crate::state::{AgentStatus, MinimalAgent};
 
@@ -32,11 +30,12 @@ pub fn agent_status(agent: &MinimalAgent) -> AgentStatus {
     agent.agent_status()
 }
 
-/// 返回当前 `~/.zhuye/config.toml` 的 TOML 字符串。
+/// 返回当前 `config.toml` 的 TOML 字符串。
 pub fn get_config(agent: &MinimalAgent) -> HostResult<String> {
-    let cfg = agent.cfg();
-    toml::to_string_pretty(&*cfg.read()).map_err(|e| HostError {
-        msg: format!("serialize config: {e}"),
+    agent.read_cfg(|cfg| {
+        toml::to_string_pretty(cfg).map_err(|e| HostError {
+            msg: format!("serialize config: {e}"),
+        })
     })
 }
 
@@ -67,7 +66,7 @@ pub fn save_user_instructions(content: &str) -> HostResult<()> {
 }
 
 /// 校验并持久化桌面菜单/界面语言到 `desktop.json`，返回规范化后的 locale（`"zh-CN"` 或 `"en"`）。
-pub fn persist_menu_locale(locale: &str) -> HostResult<&'static str> {
+pub fn persist_menu_locale(agent: &MinimalAgent, locale: &str) -> HostResult<&'static str> {
     let normalized = match locale {
         "zh-CN" | "zh" => "zh-CN",
         "en" => "en",
@@ -77,54 +76,44 @@ pub fn persist_menu_locale(locale: &str) -> HostResult<&'static str> {
             });
         }
     };
-    crate::agent_state::AgentState::set_menu_locale(normalized).map_err(|e| HostError {
-        msg: format!("persist menu locale: {e}"),
-    })?;
+    agent
+        .inner
+        .host_workspace
+        .set_menu_locale(normalized)
+        .map_err(|e| HostError {
+            msg: format!("persist menu locale: {e}"),
+        })?;
     tracing::info!(locale = normalized, "menu locale updated");
     Ok(normalized)
 }
 
-/// 将新配置原子写盘并热替换共享 cfg；返回旧配置快照供差量重载对比。
-pub fn persist_config(
-    agent: &MinimalAgent,
-    new_cfg: zhuye_config::ZhuyeConfig,
-) -> HostResult<zhuye_config::ZhuyeConfig> {
-    let toml = toml::to_string_pretty(&new_cfg).map_err(|e| HostError {
-        msg: format!("serialize config: {e}"),
-    })?;
-    let path = default_config_path().ok_or_else(|| HostError {
-        msg: "no HOME dir for config".into(),
-    })?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    crate::persistence::write_atomic(&path, toml.as_bytes())?;
-    let old_cfg = {
-        let cfg_arc = agent.cfg();
-        let mut guard = cfg_arc.write();
-        std::mem::replace(&mut *guard, new_cfg)
-    };
-    tracing::info!(
-        "[zhuye-gui] config saved to {} (hot-reloaded in-memory)",
-        path.display()
-    );
-    Ok(old_cfg)
+/// 校验、写盘、对账模型侧车并热重载 `config.toml`。
+pub async fn save_config(agent: &MinimalAgent, toml: &str) -> HostResult<()> {
+    crate::state::config_tx::save_config_toml(agent, toml).await
 }
 
-/// 校验、写盘并热重载 `~/.zhuye/config.toml`。
-pub async fn save_config(agent: &MinimalAgent, toml: &str) -> HostResult<()> {
-    let _config_write = agent.inner.config_write_lock.lock().await;
-    let mut new_cfg = load_from_str(toml)?;
-    new_cfg.sandbox.os_level = Some(crate::domain::sandbox::normalize_os_level(
-        new_cfg.sandbox.os_level,
-    ));
-    let old_cfg = persist_config(agent, new_cfg.clone())?;
-    if let Some(err) =
-        crate::state::reload::hot_reload_provider_stack(agent, &old_cfg, &new_cfg).await
-    {
-        tracing::warn!("[zhuye-gui] model group reload failed after save: {err}");
-    }
-    Ok(())
+/// 原子提交结构化配置与 UI 模型侧车目录并触发差量热重载。
+pub async fn save_config_and_catalog(
+    agent: &MinimalAgent,
+    cfg: zhuye_config::ZhuyeConfig,
+    catalog: crate::services::models::ModelProvidersUiCatalog,
+) -> HostResult<()> {
+    crate::state::config_tx::save_config_and_catalog(agent, cfg, catalog).await
+}
+
+/// 读取并就地对账实例当前的 `(ZhuyeConfig, ModelProvidersUiCatalog)`。
+pub fn load_config_and_catalog(
+    agent: &MinimalAgent,
+) -> (
+    zhuye_config::ZhuyeConfig,
+    crate::services::models::ModelProvidersUiCatalog,
+) {
+    crate::state::config_tx::load_config_and_catalog(agent)
+}
+
+/// 原子切换 `[active].group` 并触发完整热重载（供 Failover 自动切换与快捷切组使用）。
+pub async fn switch_active_group(agent: &MinimalAgent, group_id: &str) -> HostResult<()> {
+    crate::state::config_tx::switch_active_group(agent, group_id).await
 }
 
 /// 运行中切换模型 / 钉住模型组内的 coding plan，返回解析后的完整 spec。
@@ -134,42 +123,37 @@ pub async fn set_model(
     model: String,
     label: Option<String>,
 ) -> HostResult<String> {
-    let _config_write = agent.inner.config_write_lock.lock().await;
     let group = group.trim().to_string();
-    let declared: Vec<String> = {
-        let cfg_lock = agent.cfg();
-        let cfg = cfg_lock.read();
-        cfg.model_group
-            .iter()
-            .map(|g| g.id.trim().to_string())
-            .filter(|id| !id.is_empty())
-            .collect()
-    };
-    if !declared.iter().any(|id| id == &group) {
-        return Err(HostError {
-            msg: if declared.is_empty() {
-                format!(
-                    "unknown model group: '{group}' (no model group declared in [[model_group]])"
-                )
-            } else {
-                format!(
-                    "unknown model group: '{group}' (available model groups: {}; \
-                     declare groups in [[model_group]])",
-                    declared.join(", ")
-                )
-            },
-        });
-    }
-    let mut new_cfg = agent.cfg().read().clone();
-    apply_model_switch(&mut new_cfg, &group, &model, label.as_deref())?;
-    let old_cfg = persist_config(agent, new_cfg.clone())?;
-    if let Some(err) =
-        crate::state::reload::hot_reload_provider_stack(agent, &old_cfg, &new_cfg).await
-    {
-        return Err(HostError {
-            msg: format!("model group reload failed: {err}"),
-        });
-    }
+    crate::state::config_tx::mutate_config(
+        agent,
+        crate::state::config_tx::ReloadMode::Strict,
+        crate::state::config_tx::CatalogSync::ReconcileFromConfig,
+        |cfg| {
+            let declared: Vec<String> = cfg
+                .model_group
+                .iter()
+                .map(|g| g.id.trim().to_string())
+                .filter(|id| !id.is_empty())
+                .collect();
+            if !declared.iter().any(|id| id == &group) {
+                return Err(HostError {
+                    msg: if declared.is_empty() {
+                        format!(
+                            "unknown model group: '{group}' (no model group declared in [[model_group]])"
+                        )
+                    } else {
+                        format!(
+                            "unknown model group: '{group}' (available model groups: {}; \
+                             declare groups in [[model_group]])",
+                            declared.join(", ")
+                        )
+                    },
+                });
+            }
+            apply_model_switch(cfg, &group, &model, label.as_deref())
+        },
+    )
+    .await?;
     let spec = match agent.model_spec().as_str() {
         "stub/test" => String::new(),
         s => s.to_string(),

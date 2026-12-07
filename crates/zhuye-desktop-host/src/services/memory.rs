@@ -16,10 +16,10 @@ pub struct MemoryContext {
 /// 校验当前工作区与活跃 agent 是否仍与期望上下文一致。
 pub fn validate_context(agent: &MinimalAgent, expected: Option<&MemoryContext>) -> HostResult<()> {
     if let Some(expected) = expected
-        && (!crate::workspace_state::same_path(
+        && (!crate::workspace::same_path(
             std::path::Path::new(&expected.workspace),
             &agent.workspace(),
-        ) || expected.agent != crate::agent_state::AgentState::active_agent())
+        ) || expected.agent != agent.active_agent())
     {
         return Err(HostError {
             msg: "memory workspace or active agent changed; reload and retry".into(),
@@ -33,7 +33,7 @@ pub async fn list_memory(
     agent: &MinimalAgent,
     expected_context: Option<&MemoryContext>,
 ) -> HostResult<Vec<MemoryEntry>> {
-    let _transition = agent.inner.session_transition_lock.lock().await;
+    let _transition = agent.lock_session_transition().await;
     validate_context(agent, expected_context)?;
     let _memory = agent.inner.memory_write_lock.lock().await;
     agent.list_memory().map_err(HostError::from)
@@ -56,7 +56,7 @@ pub async fn add_memory(
     value: String,
     opts: AddMemoryOptions<'_>,
 ) -> HostResult<()> {
-    let _transition = agent.inner.session_transition_lock.lock().await;
+    let _transition = agent.lock_session_transition().await;
     validate_context(agent, opts.expected_context)?;
     let _memory = agent.inner.memory_write_lock.lock().await;
     agent
@@ -80,7 +80,7 @@ pub async fn remove_memory(
     expected_context: Option<&MemoryContext>,
     expected_value: Option<String>,
 ) -> HostResult<()> {
-    let _transition = agent.inner.session_transition_lock.lock().await;
+    let _transition = agent.lock_session_transition().await;
     validate_context(agent, expected_context)?;
     let _memory = agent.inner.memory_write_lock.lock().await;
     agent

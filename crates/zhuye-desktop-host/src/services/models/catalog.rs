@@ -8,7 +8,7 @@ use crate::error::{HostError, HostResult};
 use crate::state::MinimalAgent;
 
 /// 单个模型条目。
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct ProviderModelInfo {
     pub id: String,
     pub display_name: String,
@@ -28,13 +28,7 @@ pub struct ProviderModelsResult {
 }
 
 pub(super) fn free_model_rules(agent: &MinimalAgent) -> FreeModelRules {
-    agent
-        .cfg()
-        .read()
-        .model_discovery
-        .clone()
-        .unwrap_or_default()
-        .rules()
+    agent.read_cfg(|cfg| cfg.model_discovery.clone().unwrap_or_default().rules())
 }
 
 pub(super) fn detect_vision(item: &Value) -> Option<bool> {

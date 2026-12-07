@@ -36,9 +36,6 @@ fn make_session(title: &str, ws: &str, age_secs: i64) -> SessionInfo {
 
 #[gpui_kit::test]
 async fn sidebar_workspaces_fold_beyond_five_directories(cx: &mut gpui_kit::TestAppContext) {
-    let _ws_guard = crate::ui::tests::WORKSPACE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
     let shell = boot_ui_harness(cx);
     let win = cx.windows()[0];
     let mut vcx = VisualTestContext::from_window(win, cx);
@@ -56,7 +53,7 @@ async fn sidebar_workspaces_fold_beyond_five_directories(cx: &mut gpui_kit::Test
             break;
         }
         vcx.read(|cx| {
-            cx.global::<HostRuntime>().tokio.block_on(async {
+            cx.global::<HostRuntime>().block_on(async {
                 tokio::time::sleep(std::time::Duration::from_millis(2)).await;
             });
         });

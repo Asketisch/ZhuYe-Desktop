@@ -24,7 +24,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
-use zhuye_protocol::{Event, ThreadId};
+use zhuye_protocol::Event;
 
 use super::MinimalAgent;
 
@@ -58,8 +58,6 @@ fn default_port() -> u16 {
 
 /// 一个活跃的远程会话(serve 子进程 + 写入端)。
 pub struct RemoteSessionHandle {
-    /// 远端会话 id(来自 session_configured 握手)。
-    pub sid: ThreadId,
     /// 主机显示名。
     pub host: String,
     /// 远端工作目录。
@@ -114,12 +112,12 @@ pub fn save_hosts(hosts: &[RemoteHost]) -> Result<(), String> {
 
 /// 当前前台远程会话(有 → submit/submit_op 路由到远端 stdin)。
 pub fn foreground_remote(agent: &MinimalAgent) -> Option<String> {
-    agent.inner.foreground_remote.lock().clone()
+    agent.sessions().foreground_remote()
 }
 
 /// 置前台远程会话;`None` = 切回本地会话时清除。
 pub fn set_foreground_remote(agent: &MinimalAgent, sid: Option<String>) {
-    *agent.inner.foreground_remote.lock() = sid;
+    agent.sessions().set_foreground_remote(sid);
 }
 
 // ====== 连接 / 断开 ======
@@ -240,7 +238,6 @@ pub async fn connect(agent: &MinimalAgent, host: &RemoteHost, cwd: &str) -> Resu
 
     let cancel = CancellationToken::new();
     let handle = Arc::new(RemoteSessionHandle {
-        sid,
         host: host.name.clone(),
         cwd: cwd.to_string(),
         child: Mutex::new(child),
@@ -289,23 +286,19 @@ pub async fn connect(agent: &MinimalAgent, host: &RemoteHost, cwd: &str) -> Resu
 /// 事件分流:前台(用户正在看的远程会话)进 session_tx;其余带 sid 进
 /// background_tx —— 与本地线程 route_event 同语义。
 fn route_remote_event(agent: &MinimalAgent, sid: &str, event: Event) {
-    let inner = &agent.inner;
     if foreground_remote(agent).as_deref() == Some(sid) {
-        let _ = inner.session_tx.send(event);
+        agent.sessions().emit_session_event(event);
     } else {
         // ThreadId(uuid)重建:协议 id 是 uuid 字符串。
         if let Ok(tid) = zhuye_protocol::ThreadId::parse_str(sid) {
-            let _ = inner.background_tx.send((tid, event));
+            agent.sessions().emit_background_event(tid, event);
         }
     }
 }
 
 /// 仅当前台插槽当前指 `sid` 时清除(泵退出 / 断开时避免误伤新会话)。
 fn set_foreground_remote_if(agent: &MinimalAgent, sid: &str, value: Option<String>) {
-    let mut slot = agent.inner.foreground_remote.lock();
-    if slot.as_deref() == Some(sid) {
-        *slot = value;
-    }
+    agent.sessions().set_foreground_remote_if(sid, value);
 }
 
 /// 断开远程会话:取消泵 → 杀 serve 子进程(远端 rollout 已落盘,可 resume)。

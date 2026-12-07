@@ -4,10 +4,9 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{App, AppContext as _, BorrowAppContext as _, Context, Global, Window};
+use gpui_kit::{AppContext as _, Context, Window};
 use zhuye_desktop_host::services;
-use zhuye_desktop_host::services::workspaces::is_placeholder_workspace_path;
-use zhuye_desktop_host::workspace_state::same_path;
+use zhuye_desktop_host::services::workspaces::{is_placeholder_workspace_path, same_path};
 use zhuye_protocol::ThreadId;
 
 use crate::app::HostRuntime;
@@ -17,53 +16,6 @@ use crate::ui::harness::sidebar::SidebarView;
 use crate::ui::harness::sidebar_ws::{WS_GROUP_FOLD_LIMIT, WS_SESSION_FOLD_LIMIT};
 use crate::ui::nav::{NavController, NavHandle};
 use crate::ui::primitives::{tr, tr_vars};
-
-/// 待在侧栏刷新完成后自动显露并展开的导入工作区与会话 ID 队列。
-#[derive(Default)]
-pub(crate) struct PendingImportReveal {
-    pub(crate) workspaces: Vec<String>,
-    pub(crate) sessions: Vec<String>,
-}
-
-impl Global for PendingImportReveal {}
-
-/// 登记新近导入的工作区与会话 ID，供侧栏下一次刷新完成后取消隐藏并展开展示。
-pub(crate) fn record_pending_import_reveal(
-    workspaces: Vec<String>,
-    sessions: Vec<String>,
-    cx: &mut App,
-) {
-    if workspaces.is_empty() && sessions.is_empty() {
-        return;
-    }
-    if !cx.has_global::<PendingImportReveal>() {
-        cx.set_global(PendingImportReveal::default());
-    }
-    cx.update_global::<PendingImportReveal, _>(|pending, _| {
-        for ws in workspaces {
-            if !pending.workspaces.contains(&ws) {
-                pending.workspaces.push(ws);
-            }
-        }
-        for sid in sessions {
-            if !pending.sessions.contains(&sid) {
-                pending.sessions.push(sid);
-            }
-        }
-    });
-}
-
-fn take_pending_import_reveal(cx: &mut App) -> (Vec<String>, Vec<String>) {
-    if !cx.has_global::<PendingImportReveal>() {
-        return (Vec::new(), Vec::new());
-    }
-    cx.update_global::<PendingImportReveal, _>(|pending, _| {
-        (
-            std::mem::take(&mut pending.workspaces),
-            std::mem::take(&mut pending.sessions),
-        )
-    })
-}
 
 impl SidebarView {
     /// 当导航实体中的 `session_reload_seq` 递增时触发一次异步刷新（即使侧栏当前处于隐藏/设置页切换期间）。
@@ -76,7 +28,7 @@ impl SidebarView {
 
     /// 刷新完成后显露新导入的工作区与会话（解除侧栏隐藏与默认折叠，确保用户立即可见）。
     pub(crate) fn reveal_pending_imported(&mut self, cx: &mut Context<Self>) {
-        let (mut reveal_ws, reveal_sids) = take_pending_import_reveal(cx);
+        let (mut reveal_ws, reveal_sids) = NavController::take_import_reveal(cx);
         if reveal_ws.is_empty() && reveal_sids.is_empty() {
             return;
         }
@@ -218,7 +170,6 @@ impl SidebarView {
         let agent = host.agent.clone();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
                 .spawn(
                     async move { services::sessions::rename_session(&agent, tid, &trimmed).await },
                 )
@@ -244,7 +195,6 @@ impl SidebarView {
         let agent = host.agent.clone();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
                 .spawn(
                     async move { services::sessions::fork_session(&agent, tid, None, None).await },
                 )
@@ -270,7 +220,6 @@ impl SidebarView {
         let agent = host.agent.clone();
         cx.spawn(async move |weak, cx| {
             let _ = host
-                .tokio
                 .spawn(async move { services::sessions::archive_session(&agent, tid).await })
                 .await;
             let _ = weak.update(cx, |this, cx| {
@@ -296,7 +245,6 @@ impl SidebarView {
         let agent = host.agent.clone();
         cx.spawn(async move |weak, cx| {
             let _ = host
-                .tokio
                 .spawn(async move { services::sessions::delete_session(&agent, tid).await })
                 .await;
             let _ = weak.update(cx, |this, cx| {
@@ -322,7 +270,6 @@ impl SidebarView {
         let store_h = cx.try_global::<AgentStoreHandle>().cloned();
         cx.spawn(async move |_, cx| {
             let res = host
-                .tokio
                 .spawn(async move { services::export::export_session_markdown(tid).await })
                 .await;
             if let Some(h) = store_h {

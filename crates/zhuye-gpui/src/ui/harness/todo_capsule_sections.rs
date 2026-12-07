@@ -94,15 +94,17 @@ pub(crate) struct CapsuleEnvMeta<'a> {
 }
 
 /// 在异步后台读取当前工作区的 Git 分支与 diff 行数摘要。
-pub(crate) fn collect_workspace_git_meta() -> (Option<String>, Option<(usize, usize)>) {
-    if zhuye_desktop_host::workspace_state::WorkspaceState::is_unassigned() {
+pub(crate) fn collect_workspace_git_meta(
+    agent: &zhuye_desktop_host::state::MinimalAgent,
+) -> (Option<String>, Option<(usize, usize)>) {
+    if agent.is_unassigned_workspace() {
         return (None, None);
     }
-    let branch = services::git::git_status()
+    let branch = services::git::git_status(agent)
         .ok()
         .filter(|s| s.is_repo)
         .and_then(|s| s.branch);
-    let summary = services::git::git_diff(Some(false))
+    let summary = services::git::git_diff(agent, Some(false))
         .ok()
         .map(|diff| count_diff_lines(&diff))
         .filter(|(a, d)| a + d > 0);
@@ -114,10 +116,10 @@ pub(crate) fn spawn_git_meta_refresh(cx: &mut Context<ChatView>) {
     let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
         return;
     };
+    let agent = host.agent.clone();
     cx.spawn(async move |weak, cx| {
         let meta = host
-            .tokio
-            .spawn(async move { collect_workspace_git_meta() })
+            .spawn(async move { collect_workspace_git_meta(&agent) })
             .await
             .ok();
         if let Some((branch, summary)) = meta {

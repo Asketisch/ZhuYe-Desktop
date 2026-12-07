@@ -4,9 +4,59 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
 
-/// 覆盖式原子写：先把完整内容写进同目录临时文件，再替换目标。
+/// 原子写入目标若已存在符号链接（或重解析点）时的处理策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SymlinkPolicy {
+    /// 跟随目标符号链接，对所指向的真实文件执行原子替换（桌面状态文件默认）。
+    FollowTarget,
+    /// 不跟随符号链接，直接用新文件原子替换该符号链接路径本身，不修改原指向目标。
+    ReplaceLink,
+    /// 拒绝写入任何符号链接或重解析点（检查目标自身与直接父目录）。
+    RejectLink,
+}
+
+/// 校验目标路径及其直接父目录不是符号链接或重解析点。
+pub fn reject_links(path: &Path) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        reject_self_link(dir)?;
+    }
+    reject_self_link(path)
+}
+
+fn reject_self_link(path: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if is_link_or_reparse(&metadata) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("目标路径是符号链接，拒绝写入: {}", path.display()),
+        )),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn is_link_or_reparse(metadata: &std::fs::Metadata) -> bool {
+    let is_symlink = metadata.file_type().is_symlink();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        is_symlink || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        is_symlink
+    }
+}
+
+/// 覆盖式原子写（默认跟随已有符号链接）：先把完整内容写进同目录临时文件，再替换目标。
 pub fn write_atomic(path: &Path, content: &[u8]) -> io::Result<()> {
     write_atomic_with(path, |file| file.write_all(content))
+}
+
+/// 按指定符号链接策略原子写入字节切片。
+pub fn write_atomic_bytes(path: &Path, content: &[u8], symlink: SymlinkPolicy) -> io::Result<()> {
+    write_atomic_with_policy(path, symlink, |file| file.write_all(content))
 }
 
 /// 写完整并同步临时文件后替换目标；现有符号链接继续指向原目标。
@@ -17,18 +67,34 @@ pub fn write_atomic_with(
     path: &Path,
     write: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {
-    let target = match std::fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => path.canonicalize()?,
-        Ok(_) => path.to_path_buf(),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => path.to_path_buf(),
-        Err(error) => return Err(error),
+    write_atomic_with_policy(path, SymlinkPolicy::FollowTarget, write)
+}
+
+/// 按显式 [`SymlinkPolicy`] 原子写并 `sync_all` 临时文件后替换目标。
+pub fn write_atomic_with_policy(
+    path: &Path,
+    symlink: SymlinkPolicy,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    let target = match symlink {
+        SymlinkPolicy::FollowTarget => match std::fs::symlink_metadata(path) {
+            Ok(metadata) if is_link_or_reparse(&metadata) => path.canonicalize()?,
+            Ok(_) => path.to_path_buf(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => path.to_path_buf(),
+            Err(error) => return Err(error),
+        },
+        SymlinkPolicy::ReplaceLink => path.to_path_buf(),
+        SymlinkPolicy::RejectLink => {
+            reject_links(path)?;
+            path.to_path_buf()
+        }
     };
     let parent = target
         .parent()
         .ok_or_else(|| io::Error::other("state file has no parent directory"))?;
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-    match std::fs::metadata(&target) {
-        Ok(metadata) => {
+    match std::fs::symlink_metadata(&target) {
+        Ok(metadata) if !is_link_or_reparse(&metadata) => {
             if metadata.permissions().readonly() {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
@@ -39,6 +105,7 @@ pub fn write_atomic_with(
             std::fs::OpenOptions::new().write(true).open(&target)?;
             temp.as_file().set_permissions(metadata.permissions())?;
         }
+        Ok(_) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
@@ -154,5 +221,50 @@ mod tests {
             0o640,
             "atomic replace must not widen the file mode"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replace_link_policy_swaps_symlink_without_mutating_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.txt");
+        let link = dir.path().join("alias.txt");
+        std::fs::write(&original, "keep-target").unwrap();
+        symlink(&original, &link).unwrap();
+
+        write_atomic_bytes(&link, b"replaced-link", SymlinkPolicy::ReplaceLink).unwrap();
+        assert_eq!(std::fs::read_to_string(&original).unwrap(), "keep-target");
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "replaced-link");
+        assert!(
+            !std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reject_link_policy_refuses_symlink_file_or_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("protected.txt");
+        std::fs::write(&target, "untouched").unwrap();
+        let link = dir.path().join("link.txt");
+        symlink(&target, &link).unwrap();
+
+        let err = write_atomic_bytes(&link, b"bad", SymlinkPolicy::RejectLink).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "untouched");
+
+        let linked_dir = dir.path().join("sub");
+        symlink(outside.path(), &linked_dir).unwrap();
+        let err_dir = write_atomic_bytes(
+            &linked_dir.join("nested.txt"),
+            b"bad",
+            SymlinkPolicy::RejectLink,
+        )
+        .unwrap_err();
+        assert_eq!(err_dir.kind(), io::ErrorKind::InvalidInput);
     }
 }

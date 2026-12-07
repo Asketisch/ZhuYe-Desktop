@@ -81,7 +81,7 @@ async fn marketplace_plugins_tab_renders_bundled_and_user_config_and_i18n(cx: &m
         });
     }
 
-    let rt = vcx.read(|cx| cx.global::<crate::app::HostRuntime>().tokio.clone());
+    let host = vcx.read(|cx| cx.global::<crate::app::HostRuntime>().clone());
     vcx.update(|_, cx| NavController::navigate(NavRoute::Marketplace, cx));
     draw_and_settle(&mut vcx);
 
@@ -100,7 +100,7 @@ async fn marketplace_plugins_tab_renders_bundled_and_user_config_and_i18n(cx: &m
     });
     for _ in 0..10 {
         draw_and_settle(&mut vcx);
-        rt.block_on(async {
+        host.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         });
         vcx.run_until_parked();

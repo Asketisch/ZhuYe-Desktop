@@ -1,0 +1,116 @@
+//! 系统设置主视图与宿主机之间的异步配置加载、提交、用户指令写入与更新检查控制器。
+
+use gpui_kit::{Context, Window};
+use zhuye_config::{ZhuyeConfig, load_from_str};
+use zhuye_desktop_host::services;
+
+use crate::app::HostRuntime;
+use crate::stores::AgentStoreHandle;
+use crate::stores::types::ToastKind;
+use crate::ui::primitives::tr;
+use crate::ui::settings::sections::serialize_and_validate_cfg;
+use crate::ui::settings::view::SettingsView;
+
+impl SettingsView {
+    /// 从宿主机重新拉取配置文本、用户指令与运行状态。
+    pub fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.loaded = true;
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        let raw = services::config::get_config(&host.agent).unwrap_or_default();
+        self.state.cfg = load_from_str(&raw).unwrap_or_else(|_| host.agent.cfg_snapshot());
+        self.state.raw_toml_editor.update(cx, |ed, cx| {
+            ed.set_document("config.toml", &raw, window, cx)
+        });
+        let inst = services::config::get_user_instructions().unwrap_or_default();
+        self.state
+            .instructions
+            .update(cx, |ta, cx| ta.set_value(inst, window, cx));
+        self.state.cfg_info = Some(services::runtime_status::config_info(&host.agent));
+        self.state.pool_status = services::runtime_status::credential_pool_status(&host.agent);
+        self.groups
+            .update(cx, |g, cx| g.reload_from_host(window, cx));
+        cx.notify();
+    }
+
+    pub(super) fn commit_cfg(
+        &mut self,
+        cfg: ZhuyeConfig,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        let raw = match serialize_and_validate_cfg(&cfg) {
+            Ok(s) => s,
+            Err(e) => {
+                self.error = Some(e);
+                cx.notify();
+                return;
+            }
+        };
+        self.state.cfg = cfg;
+        self.state.raw_toml_editor.update(cx, |ed, cx| {
+            ed.set_document("config.toml", &raw, window, cx)
+        });
+        self.save_raw_toml(host, raw, cx);
+    }
+
+    pub(super) fn save_raw_toml(&mut self, host: HostRuntime, raw: String, cx: &mut Context<Self>) {
+        self.error = None;
+        cx.spawn(async move |weak, cx| {
+            let res = host
+                .spawn_agent(
+                    |agent| async move { services::config::save_config(&agent, &raw).await },
+                )
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                if let Ok(Err(e)) = res {
+                    this.error = Some(e.msg);
+                } else if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                    h.0.update(cx, |s, cx| {
+                        let msg = tr("common.saved", cx);
+                        s.push_toast(ToastKind::Success, msg, cx);
+                    });
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn save_user_instructions(&mut self, cx: &mut Context<Self>) {
+        let txt = self.state.instructions.read(cx).value().to_string();
+        if let Err(e) = services::config::save_user_instructions(&txt) {
+            self.error = Some(e.msg);
+        } else if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+            h.0.update(cx, |s, cx| {
+                let msg = tr("common.saved", cx);
+                s.push_toast(ToastKind::Success, msg, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    pub(super) fn check_updates(&mut self, cx: &mut Context<Self>) {
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        cx.spawn(async move |weak, cx| {
+            let res = host
+                .spawn(async move {
+                    services::maintenance::check_update(env!("CARGO_PKG_VERSION")).await
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                if let Ok(info) = res {
+                    this.state.update_info = Some(info);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}

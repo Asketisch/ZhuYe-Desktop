@@ -5,9 +5,11 @@ use zhuye_desktop_host::services;
 use zhuye_protocol::ThreadId;
 
 use crate::app::HostRuntime;
-use crate::stores::policy::write_permission_preference;
+use crate::stores::session_effects::{
+    apply_permission_selection, exit_plan_mode_effect, sync_local_permission_mode,
+};
 use crate::stores::types::ToastKind;
-use crate::stores::{AgentStoreHandle, DockTabKind, PreferencesStore};
+use crate::stores::{AgentStoreHandle, DockTabKind};
 use crate::ui::nav::{NavController, NavHandle, NavRoute, ShellActions};
 use crate::ui::primitives::tr_vars;
 
@@ -233,19 +235,9 @@ pub fn parse_slash_command(raw: &str) -> ParsedSlashCommand {
 
 /// 将当前会话权限模式切换为 `plan` 并写入持久化偏好（供 Composer 与 `/plan` 共用）。
 pub(crate) fn apply_plan_mode_selection(cx: &mut App, pending_sync: bool) {
-    let loaded_sid = cx
-        .try_global::<AgentStoreHandle>()
-        .and_then(|h| h.0.read(cx).state().loaded_session_id().map(str::to_owned));
     // Plan 模式的指引由 `PermissionMode::Plan` 自动注入（`system.plan-mode`），
     // 不伪造不存在的 `"plan"` PromptSelection，以免覆盖模型/默认提示词或触发 `PROMPT_PROFILE_NOT_FOUND`。
-    if let Some(prefs) = cx.try_global::<PreferencesStore>() {
-        write_permission_preference(prefs, loaded_sid.as_deref(), "plan");
-    }
-    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-        h.0.update(cx, |store, cx| {
-            store.set_permission_mode("plan", pending_sync, cx);
-        });
-    }
+    sync_local_permission_mode("plan", pending_sync, cx);
 }
 
 fn notify_toast(kind: ToastKind, msg: String, cx: &mut App) {
@@ -268,18 +260,7 @@ pub fn execute_slash_command(raw: &str, cx: &mut App) -> SlashOutcome {
             SlashOutcome::PlanTask(task)
         }
         ParsedSlashCommand::BarePlan => {
-            apply_plan_mode_selection(cx, true);
-            if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
-                cx.spawn(async move |_| {
-                    let _ = host
-                        .tokio
-                        .spawn(async move {
-                            let _ = services::agent::set_permission_mode(&host.agent, "plan").await;
-                        })
-                        .await;
-                })
-                .detach();
-            }
+            apply_permission_selection(zhuye_protocol::PermissionMode::Plan, None, true, cx);
             SlashOutcome::Handled
         }
         ParsedSlashCommand::LocalOnly { cmd, arg } => execute_local_slash(&cmd, arg, cx),
@@ -311,8 +292,9 @@ fn execute_local_slash(cmd: &str, arg: String, cx: &mut App) -> SlashOutcome {
             let inst = (!arg.is_empty()).then_some(arg);
             cx.spawn(async move |_| {
                 let _ = host
-                    .tokio
-                    .spawn(async move { services::agent::compact(&host.agent, inst).await })
+                    .spawn_agent(
+                        |agent| async move { services::agent::compact(&agent, inst).await },
+                    )
                     .await;
             })
             .detach();
@@ -321,16 +303,7 @@ fn execute_local_slash(cmd: &str, arg: String, cx: &mut App) -> SlashOutcome {
         }
         "plan" => SlashOutcome::Handled,
         "exit-plan" | "exitplan" => {
-            let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-                return SlashOutcome::Handled;
-            };
-            cx.spawn(async move |_| {
-                let _ = host
-                    .tokio
-                    .spawn(async move { services::agent::exit_plan_mode(&host.agent).await })
-                    .await;
-            })
-            .detach();
+            exit_plan_mode_effect(cx);
             SlashOutcome::Handled
         }
         "mode" => {
@@ -342,17 +315,9 @@ fn execute_local_slash(cmd: &str, arg: String, cx: &mut App) -> SlashOutcome {
                 );
                 return SlashOutcome::Handled;
             }
-            if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
-                let mode_str = arg.clone();
-                cx.spawn(async move |_| {
-                    let _ = host
-                        .tokio
-                        .spawn(async move {
-                            services::agent::set_permission_mode(&host.agent, &mode_str).await
-                        })
-                        .await;
-                })
-                .detach();
+            match services::agent::parse_permission_mode(&arg) {
+                Ok(mode) => apply_permission_selection(mode, None, true, cx),
+                Err(err) => notify_toast(ToastKind::Error, err.msg, cx),
             }
             SlashOutcome::Handled
         }
@@ -368,8 +333,9 @@ fn execute_local_slash(cmd: &str, arg: String, cx: &mut App) -> SlashOutcome {
             if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
                 cx.spawn(async move |_| {
                     let _ = host
-                        .tokio
-                        .spawn(async move { services::effort::set_effort(&host.agent, &arg).await })
+                        .spawn_agent(|agent| async move {
+                            services::effort::set_effort(&agent, &arg).await
+                        })
                         .await;
                 })
                 .detach();
@@ -390,7 +356,6 @@ fn execute_local_slash(cmd: &str, arg: String, cx: &mut App) -> SlashOutcome {
                 let h = cx.try_global::<AgentStoreHandle>().cloned();
                 cx.spawn(async move |cx| {
                     let res = host
-                        .tokio
                         .spawn(async move { services::export::export_session_markdown(tid).await })
                         .await;
                     if let Some(store_h) = h {
@@ -423,7 +388,6 @@ fn execute_local_slash(cmd: &str, arg: String, cx: &mut App) -> SlashOutcome {
                 let agent = host.agent.clone();
                 cx.spawn(async move |cx| {
                     let res = host
-                        .tokio
                         .spawn(async move {
                             services::sessions::rename_session(&agent, tid, &arg).await
                         })

@@ -34,10 +34,9 @@ impl TasksTabState {
         };
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(
-                    async move { services::orchestration::create_squad(&host.agent, spec).await },
-                )
+                .spawn_agent(|agent| async move {
+                    services::orchestration::create_squad(&agent, spec).await
+                })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 if let Ok(Err(e)) = res {
@@ -56,9 +55,8 @@ impl TasksTabState {
         };
         cx.spawn(async move |_, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
-                    services::orchestration::delegate_next(&host.agent, &name, &leader).await
+                .spawn_agent(|agent| async move {
+                    services::orchestration::delegate_next(&agent, &name, &leader).await
                 })
                 .await;
             cx.update(|cx| match res {
@@ -87,10 +85,9 @@ impl TasksTabState {
         };
         cx.spawn(async move |weak, cx| {
             let _ = host
-                .tokio
-                .spawn(
-                    async move { services::orchestration::delete_squad(&host.agent, &name).await },
-                )
+                .spawn_agent(|agent| async move {
+                    services::orchestration::delete_squad(&agent, &name).await
+                })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.selected_squad = None;

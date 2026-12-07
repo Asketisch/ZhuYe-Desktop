@@ -330,15 +330,13 @@ pub async fn get_side_channel(agent: &MinimalAgent, id: &str) -> HostResult<Side
 
 /// 获取当前真实 OS 沙箱开关、网络权限、平台后端与受保护路径策略摘要。
 pub fn sandbox_status(agent: &MinimalAgent) -> SandboxStatusInfo {
-    let (config_enabled, writable_dirs, allow_network) = {
-        let cfg = agent.cfg();
-        let guard = cfg.read();
+    let (config_enabled, writable_dirs, allow_network) = agent.read_cfg(|guard| {
         (
             crate::domain::sandbox::normalize_os_level(guard.sandbox.os_level),
             guard.sandbox.writable_dirs.clone(),
             guard.sandbox.allow_network,
         )
-    };
+    });
     let env_override = crate::state::sandbox::env_override();
     let effective = crate::state::sandbox::effective_os_sandbox_enabled(config_enabled);
     let sandbox = OsSandbox::resolve(Some(config_enabled), writable_dirs, allow_network);
@@ -368,31 +366,21 @@ pub fn sandbox_status(agent: &MinimalAgent) -> SandboxStatusInfo {
     }
 }
 
-fn should_persist_sandbox_to_disk() -> bool {
-    !cfg!(test) || std::env::var_os("ZHUYE_HOME").is_some()
-}
-
-fn save_sandbox_cfg(
-    agent: &MinimalAgent,
-    new_cfg: zhuye_config::ZhuyeConfig,
-) -> HostResult<zhuye_config::ZhuyeConfig> {
-    if should_persist_sandbox_to_disk() {
-        return crate::services::config::persist_config(agent, new_cfg);
-    }
-    let cfg_arc = agent.cfg();
-    let mut guard = cfg_arc.write();
-    Ok(std::mem::replace(&mut *guard, new_cfg))
-}
-
 /// 修改 `[sandbox].os_level` 配置并立即原子落盘、更新内存配置，返回最新状态。
 pub async fn set_sandbox_enabled(
     agent: &MinimalAgent,
     enabled: bool,
 ) -> HostResult<SandboxStatusInfo> {
-    let _guard = agent.inner.config_write_lock.lock().await;
-    let mut cfg = agent.cfg().read().clone();
-    cfg.sandbox.os_level = Some(enabled);
-    let _ = save_sandbox_cfg(agent, cfg)?;
+    crate::state::config_tx::mutate_config(
+        agent,
+        crate::state::config_tx::ReloadMode::PersistOnly,
+        crate::state::config_tx::CatalogSync::ReconcileFromConfig,
+        |cfg| {
+            cfg.sandbox.os_level = Some(enabled);
+            Ok(())
+        },
+    )
+    .await?;
     Ok(sandbox_status(agent))
 }
 
@@ -401,25 +389,25 @@ pub async fn set_sandbox_network(
     agent: &MinimalAgent,
     allow: bool,
 ) -> HostResult<SandboxStatusInfo> {
-    let _guard = agent.inner.config_write_lock.lock().await;
-    let mut cfg = agent.cfg().read().clone();
-    if cfg.sandbox.allow_network == allow {
-        return Ok(sandbox_status(agent));
-    }
-    cfg.sandbox.allow_network = allow;
-    let old_cfg = save_sandbox_cfg(agent, cfg.clone())?;
-    if old_cfg.sandbox.allow_network != cfg.sandbox.allow_network
-        && let Some(err) =
-            crate::state::reload::hot_reload_provider_stack(agent, &old_cfg, &cfg).await
-    {
-        tracing::warn!("[zhuye-gui] sandbox network hot-reload failed: {err}");
-    }
+    crate::state::config_tx::mutate_config_checked(
+        agent,
+        crate::state::config_tx::ReloadMode::BestEffort,
+        crate::state::config_tx::CatalogSync::ReconcileFromConfig,
+        |cfg| {
+            if cfg.sandbox.allow_network == allow {
+                return Ok(crate::state::config_tx::TxStep::Unchanged(()));
+            }
+            cfg.sandbox.allow_network = allow;
+            Ok(crate::state::config_tx::TxStep::Commit(()))
+        },
+    )
+    .await?;
     Ok(sandbox_status(agent))
 }
 
 /// 在启用或以「完全访问（FullAccess）」提交时，若 `[sandbox].allow_network` 仍为关闭则自动放行并热重绑线程。
 pub async fn ensure_full_access_network(agent: &MinimalAgent) -> HostResult<bool> {
-    if agent.cfg().read().sandbox.allow_network {
+    if agent.read_cfg(|c| c.sandbox.allow_network) {
         return Ok(false);
     }
     set_sandbox_network(agent, true).await?;
@@ -446,15 +434,15 @@ mod tests {
         let agent = MinimalAgent::new_empty_isolated();
         agent.install_agent_thread().await;
         let sid = zhuye_protocol::ThreadId::new();
-        crate::state::rebind::rebind_session(&agent, sid, vec![], None).unwrap();
+        agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
 
-        let thread_before = agent.inner.thread.lock().clone().unwrap();
+        let thread_before = agent.current_thread().unwrap();
         assert_eq!(thread_before.config().sandbox_network, Some(false));
         assert!(!sandbox_status(&agent).allow_network);
 
         let changed = ensure_full_access_network(&agent).await.unwrap();
         assert!(changed);
-        let thread_after = agent.inner.thread.lock().clone().unwrap();
+        let thread_after = agent.current_thread().unwrap();
         assert!(!std::sync::Arc::ptr_eq(&thread_before, &thread_after));
         assert_eq!(thread_after.config().sandbox_network, Some(true));
         let st_after = sandbox_status(&agent);
@@ -470,7 +458,7 @@ mod tests {
 
         let restricted = set_sandbox_network(&agent, false).await.unwrap();
         assert!(!restricted.allow_network);
-        let thread_restricted = agent.inner.thread.lock().clone().unwrap();
+        let thread_restricted = agent.current_thread().unwrap();
         assert_eq!(thread_restricted.config().sandbox_network, Some(false));
     }
 }

@@ -116,53 +116,62 @@ pub(crate) fn render_user_attachments(
                     badge_pill(format!("/{name}"), t.accent_bg, t.accent, t)
                 }
                 UserAttachmentMeta::Image { src, .. } => {
-                    let src_click = src.clone();
-                    let lb_click = lb.clone();
-                    let alt_click = img_alt.clone();
-                    div()
-                        .id(gpui_kit::SharedString::from(format!(
-                            "att-img-{turn_id}-{idx}"
-                        )))
-                        .w(px(64.0))
-                        .h(px(64.0))
-                        .rounded(px(RADIUS_SM))
-                        .bg(t.surface_2)
-                        .border_1()
-                        .border_color(t.line)
-                        .overflow_hidden()
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| {
-                            if let Ok((bytes, fmt)) =
-                                crate::widgets::decode_image_data_url(&src_click)
-                                && let Ok((img, w, h)) =
-                                    crate::widgets::decode_encoded_image_to_render_image(
-                                        &bytes, fmt,
-                                    )
-                            {
-                                lb_click.update(cx, |v, cx| {
-                                    v.open(
-                                        LightboxImage {
-                                            alt: alt_click.clone().into(),
-                                            image: img,
-                                            width: w,
-                                            height: h,
-                                        },
-                                        None,
-                                        cx,
-                                    )
-                                });
-                            }
-                        })
-                        .child(
-                            img(src.clone())
-                                .w_full()
-                                .h_full()
-                                .object_fit(ObjectFit::Cover),
-                        )
-                        .into_any_element()
+                    render_image_attachment_tile(turn_id, idx, src, &lb, &img_alt, t)
                 }
             }
         }))
+        .into_any_element()
+}
+
+/// 渲染单个可点击在灯箱内放大的图片附件缩略图。
+fn render_image_attachment_tile(
+    turn_id: &str,
+    idx: usize,
+    src: &str,
+    lightbox: &Entity<ImageLightbox>,
+    alt: &str,
+    t: &ZhuyeTheme,
+) -> AnyElement {
+    let src_click = src.to_string();
+    let lb_click = lightbox.clone();
+    let alt_click = alt.to_string();
+    div()
+        .id(gpui_kit::SharedString::from(format!(
+            "att-img-{turn_id}-{idx}"
+        )))
+        .w(px(64.0))
+        .h(px(64.0))
+        .rounded(px(RADIUS_SM))
+        .bg(t.surface_2)
+        .border_1()
+        .border_color(t.line)
+        .overflow_hidden()
+        .cursor_pointer()
+        .on_click(move |_, _, cx| {
+            if let Ok((bytes, fmt)) = crate::widgets::decode_image_data_url(&src_click)
+                && let Ok((img, w, h)) =
+                    crate::widgets::decode_encoded_image_to_render_image(&bytes, fmt)
+            {
+                lb_click.update(cx, |v, cx| {
+                    v.open(
+                        LightboxImage {
+                            alt: alt_click.clone().into(),
+                            image: img,
+                            width: w,
+                            height: h,
+                        },
+                        None,
+                        cx,
+                    )
+                });
+            }
+        })
+        .child(
+            img(src.to_string())
+                .w_full()
+                .h_full()
+                .object_fit(ObjectFit::Cover),
+        )
         .into_any_element()
 }
 

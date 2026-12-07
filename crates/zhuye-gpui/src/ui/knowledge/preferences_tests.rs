@@ -38,7 +38,7 @@ fn seed_pending_preference(key: &str, value: &str) {
 /// 轮询到条件成立(异步加载 / 审批动作经宿主运行时,单次 settle 不保证完成)。
 fn wait_until(
     vcx: &mut VisualTestContext,
-    rt: &tokio::runtime::Runtime,
+    rt: &crate::app::HostRuntime,
     view: &Entity<MemoryPageView>,
     mut cond: impl FnMut(&MemoryPageView) -> bool,
 ) {
@@ -69,7 +69,7 @@ async fn preferences_tab_renders_pending_and_accept_transitions_to_active(cx: &m
     });
     seed_pending_preference("ui_test_verbosity", "brief");
 
-    let rt = vcx.read(|cx| cx.global::<crate::app::HostRuntime>().tokio.clone());
+    let rt = vcx.read(|cx| cx.global::<crate::app::HostRuntime>().clone());
     vcx.update(|_, cx| NavController::navigate(NavRoute::Memory, cx));
     settle(&mut vcx);
 

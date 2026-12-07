@@ -28,7 +28,7 @@ fn setup(
 ) -> (
     gpui_kit::Entity<crate::ui::HarnessAppShell>,
     VisualTestContext,
-    std::sync::Arc<tokio::runtime::Runtime>,
+    HostRuntime,
 ) {
     let shell = boot_ui_harness(cx);
     let win = cx.windows()[0];
@@ -40,14 +40,14 @@ fn setup(
         });
     });
     settle(&mut vcx);
-    let rt = vcx.read(|cx| cx.global::<HostRuntime>().tokio.clone());
+    let rt = vcx.read(|cx| cx.global::<HostRuntime>().clone());
     (shell, vcx, rt)
 }
 
 /// 排空 session 广播并同步喂入 `AgentStore::ingest_foreground_batch`（模拟真实桌面事件泵）。
 fn pump_store_events(
     vcx: &mut VisualTestContext,
-    rt: &tokio::runtime::Runtime,
+    rt: &HostRuntime,
     rx: &mut tokio::sync::broadcast::Receiver<zhuye_protocol::Event>,
     agent: &MinimalAgent,
     rounds: usize,
@@ -259,17 +259,12 @@ async fn prompt_cascading_popup_scrolls_down_without_jitter_when_level2_open(
 
 #[gpui_kit::test]
 async fn plan_slash_with_image_attachment_and_edit_rewind_order_work(cx: &mut TestAppContext) {
-    let _ws_guard = crate::ui::tests::WORKSPACE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let prev_ws = MinimalAgent::workspace_override();
-
     let (shell, mut vcx, rt) = setup(cx);
     let ws = tempfile::tempdir().expect("ws");
     let agent = vcx.read(|cx| cx.global::<HostRuntime>().agent.clone());
     agent.set_workspace(ws.path().to_path_buf());
     rt.block_on(async {
-        *agent.cfg().write() = zhuye_config::ZhuyeConfig::default();
+        agent.set_cfg_for_test(zhuye_config::ZhuyeConfig::default());
         agent.install_agent_thread().await;
     });
     let mut rx = agent.subscribe_session();
@@ -429,9 +424,6 @@ async fn plan_slash_with_image_attachment_and_edit_rewind_order_work(cx: &mut Te
         msgs.iter()
             .any(|m| matches!(m, EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_)))
     });
-    if let Some(prev) = prev_ws {
-        agent.set_workspace(prev);
-    }
     assert!(
         evs3.iter().any(|m| matches!(m, EventMsg::TurnStarted(_))),
         "无正文 `/plan` 配图片也应正常发起计划模式回合: {evs3:?}"

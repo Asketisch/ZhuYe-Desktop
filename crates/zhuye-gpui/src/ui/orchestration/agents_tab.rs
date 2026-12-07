@@ -116,11 +116,10 @@ impl AgentsTabState {
         self.error = None;
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
-                    let active = services::agents::active_agent_info(&host.agent);
-                    let defs = services::agents::list_agent_defs(&host.agent).await?;
-                    let specs = services::agents::list_subagent_specs(&host.agent);
+                .spawn_agent(|agent| async move {
+                    let active = services::agents::active_agent_info(&agent);
+                    let defs = services::agents::list_agent_defs(&agent).await?;
+                    let specs = services::agents::list_subagent_specs(&agent);
                     Ok::<_, zhuye_desktop_host::error::HostError>((active, defs, specs))
                 })
                 .await;

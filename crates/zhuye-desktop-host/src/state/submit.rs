@@ -14,10 +14,7 @@ use std::sync::Arc;
 
 fn current_thread(agent: &MinimalAgent) -> anyhow::Result<Arc<zhuye_core::AgentThread>> {
     agent
-        .inner
-        .thread
-        .lock()
-        .clone()
+        .current_thread()
         .ok_or_else(|| anyhow::anyhow!("agent thread not installed yet; setup not complete"))
 }
 
@@ -39,9 +36,7 @@ fn ensure_current_thread(
     thread: &Arc<zhuye_core::AgentThread>,
 ) -> anyhow::Result<()> {
     if !agent
-        .inner
-        .thread
-        .lock()
+        .current_thread()
         .as_ref()
         .is_some_and(|current| Arc::ptr_eq(current, thread))
     {
@@ -58,7 +53,7 @@ fn ensure_workspace_matches(
     current_workspace: &Path,
     submitted_workspace: Option<&str>,
 ) -> anyhow::Result<()> {
-    use crate::workspace_state::same_path;
+    use crate::workspace::same_path;
     let submitted_mismatch = submitted_workspace
         .map(str::trim)
         .filter(|path| !path.is_empty())
@@ -88,7 +83,7 @@ pub async fn submit(
     // v1.x 后台持续运行:换绑不再 cancel 旧线程,等待改由 rebind 代数
     // 显式解除 —— 会话切走时快速失败,不无限挂在可能卡死的挂载上。
     if matches!(submission.op, zhuye_protocol::Op::UserInput { .. }) {
-        let mut generation_rx = agent.inner.rebind_generation.subscribe();
+        let mut generation_rx = agent.sessions().subscribe_rebind_generation();
         let generation_at_wait = *generation_rx.borrow();
         tokio::select! {
             result = agent.wait_for_plugins(&thread) => {
@@ -99,7 +94,7 @@ pub async fn submit(
             }
         }
     }
-    let _transition = agent.inner.session_transition_lock.lock().await;
+    let _transition = agent.lock_session_transition().await;
     ensure_current_thread(agent, &thread)?;
     if matches!(submission.op, zhuye_protocol::Op::UserInput { .. }) {
         ensure_workspace_matches(
@@ -130,7 +125,7 @@ pub async fn submit(
     let sub_id = submission.id.clone();
     agent.spawn_task(async move {
         while let Some(event) = handle.next().await {
-            super::session::route_event(&inner, &thread, sid, event);
+            inner.sessions.route_event(&thread, sid, event);
         }
         tracing::debug!("[zhuye-gui] turn {} forwarder closed", sub_id);
     });
@@ -167,7 +162,7 @@ async fn submit_op_with_wait(
         return Ok(id);
     }
     let thread = current_thread(agent)?;
-    let transition = agent.inner.session_transition_lock.lock().await;
+    let transition = agent.lock_session_transition().await;
     ensure_current_thread(agent, &thread)?;
     if matches!(op, zhuye_protocol::Op::Steer { .. }) {
         ensure_workspace_matches(
@@ -188,7 +183,7 @@ async fn submit_op_with_wait(
     let (inner, sid, sub_id) = (agent.inner.clone(), agent.bound_session_id(), id.clone());
     agent.spawn_task(async move {
         while let Some(event) = handle.next().await {
-            super::session::route_event(&inner, &thread, sid, event);
+            inner.sessions.route_event(&thread, sid, event);
         }
         if let Some(tx) = done_tx {
             let _ = tx.send(());
@@ -220,7 +215,7 @@ fn stamp_sandbox_policy(
 ) -> zhuye_protocol::Submission {
     // load/save 两条路径都已把 os_level 归一成 Some(有效值);
     // unwrap_or(true) 兜底 = 核心基线(默认要求 OS sandbox)。
-    let cfg_os_level = agent.cfg().read().sandbox.os_level.unwrap_or(true);
+    let cfg_os_level = agent.read_cfg(|c| c.sandbox.os_level.unwrap_or(true));
     let enabled = super::sandbox::effective_os_sandbox_enabled(cfg_os_level);
     stamp_sandbox_policy_with(enabled, submission)
 }
@@ -291,7 +286,7 @@ mod tests {
         let agent = MinimalAgent::new_empty();
         *agent.inner.cfg.write() = zhuye_config::ZhuyeConfig::default();
         agent.install_agent_thread().await;
-        let transition = agent.inner.session_transition_lock.lock().await;
+        let transition = agent.lock_session_transition().await;
 
         let user = super::submit(&agent, user_input_submission());
         let op = super::submit_op(&agent, Op::Compact { instructions: None });
@@ -299,7 +294,9 @@ mod tests {
         assert!(futures::poll!(&mut user).is_pending());
         assert!(futures::poll!(&mut op).is_pending());
 
-        super::super::rebind::rebind_session(&agent, zhuye_protocol::ThreadId::new(), vec![], None)
+        agent
+            .sessions()
+            .rebind(&agent, zhuye_protocol::ThreadId::new(), vec![], None)
             .unwrap();
         drop(transition);
         assert!(
@@ -322,18 +319,22 @@ mod tests {
         *agent.inner.cfg.write() = zhuye_config::ZhuyeConfig::default();
         agent.install_agent_thread().await;
         let mount = agent.inner.plugin_mount_lock.lock().await;
-        super::super::rebind::rebind_session(&agent, zhuye_protocol::ThreadId::new(), vec![], None)
+        agent
+            .sessions()
+            .rebind(&agent, zhuye_protocol::ThreadId::new(), vec![], None)
             .unwrap();
         let pending = super::submit(&agent, user_input_submission());
         tokio::pin!(pending);
         assert!(futures::poll!(&mut pending).is_pending());
         let transition = tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            agent.inner.session_transition_lock.lock(),
+            agent.lock_session_transition(),
         )
         .await
         .expect("plugin wait must not hold the transition lock");
-        super::super::rebind::rebind_session(&agent, zhuye_protocol::ThreadId::new(), vec![], None)
+        agent
+            .sessions()
+            .rebind(&agent, zhuye_protocol::ThreadId::new(), vec![], None)
             .unwrap();
         drop(transition);
         let error = tokio::time::timeout(std::time::Duration::from_secs(2), pending)
@@ -359,7 +360,7 @@ mod tests {
         *agent.inner.cfg.write() = zhuye_config::ZhuyeConfig::default();
         agent.install_agent_thread().await;
         let sid = zhuye_protocol::ThreadId::new();
-        super::super::rebind::rebind_session(&agent, sid, vec![], None).unwrap();
+        agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
         let old = super::current_thread(&agent).unwrap();
         super::submit_op(&agent, Op::Shutdown).await.unwrap();
         assert!(old.cancel_token().is_cancelled());
@@ -373,7 +374,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        super::super::rebind::rebind_session(&agent, sid, vec![], None).unwrap();
+        agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
         let current = super::current_thread(&agent).unwrap();
         assert!(!std::sync::Arc::ptr_eq(&old, &current));
         assert!(!current.cancel_token().is_cancelled());

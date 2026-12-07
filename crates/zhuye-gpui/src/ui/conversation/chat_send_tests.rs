@@ -2,7 +2,6 @@
 
 use gpui_kit::component::input::Position;
 use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, px};
-use zhuye_desktop_host::state::MinimalAgent;
 use zhuye_protocol::EventMsg;
 
 use crate::app::HostRuntime;
@@ -29,7 +28,7 @@ fn click(vcx: &mut VisualTestContext, id: &'static str) {
 
 fn drive_events(
     vcx: &mut VisualTestContext,
-    rt: &tokio::runtime::Runtime,
+    rt: &HostRuntime,
     session_rx: &mut tokio::sync::broadcast::Receiver<zhuye_protocol::Event>,
     rounds: usize,
 ) -> Vec<EventMsg> {
@@ -62,7 +61,7 @@ fn setup_chat_window(
 ) -> (
     gpui_kit::Entity<crate::ui::HarnessAppShell>,
     VisualTestContext,
-    std::sync::Arc<tokio::runtime::Runtime>,
+    HostRuntime,
 ) {
     let shell = boot_ui_harness(cx);
     let win = cx.windows()[0];
@@ -74,7 +73,7 @@ fn setup_chat_window(
     });
     vcx.simulate_resize(gpui_kit::size(px(1280.0), px(820.0)));
     settle(&mut vcx);
-    let rt = vcx.read(|cx| cx.global::<HostRuntime>().tokio.clone());
+    let rt = vcx.read(|cx| cx.global::<HostRuntime>().clone());
     (shell, vcx, rt)
 }
 
@@ -82,11 +81,6 @@ fn setup_chat_window(
 async fn workspace_new_chat_creates_session_triggers_agent_and_keeps_composer_visible(
     cx: &mut TestAppContext,
 ) {
-    let _ws_guard = crate::ui::tests::WORKSPACE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let prev_ws = MinimalAgent::workspace_override();
-
     let (shell, mut vcx, rt) = setup_chat_window(cx);
     let ws_a = tempfile::tempdir().expect("ws_a");
     let ws_b = tempfile::tempdir().expect("ws_b");
@@ -94,7 +88,7 @@ async fn workspace_new_chat_creates_session_triggers_agent_and_keeps_composer_vi
 
     agent.set_workspace(ws_a.path().to_path_buf());
     rt.block_on(async {
-        *agent.cfg().write() = zhuye_config::ZhuyeConfig::default();
+        agent.set_cfg_for_test(zhuye_config::ZhuyeConfig::default());
         agent.install_agent_thread().await;
     });
     let mut session_rx = agent.subscribe_session();
@@ -113,7 +107,7 @@ async fn workspace_new_chat_creates_session_triggers_agent_and_keeps_composer_vi
     }
 
     vcx.read(|cx| {
-        assert!(zhuye_desktop_host::workspace_state::same_path(
+        assert!(zhuye_desktop_host::services::workspaces::same_path(
             &agent.workspace(),
             ws_b.path()
         ));
@@ -149,9 +143,6 @@ async fn workspace_new_chat_creates_session_triggers_agent_and_keeps_composer_vi
     settle(&mut vcx);
 
     let received = drive_events(&mut vcx, &rt, &mut session_rx, 25);
-    if let Some(prev) = prev_ws {
-        agent.set_workspace(prev);
-    }
 
     assert!(
         received
@@ -177,7 +168,7 @@ async fn workspace_new_chat_creates_session_triggers_agent_and_keeps_composer_vi
         assert_eq!(store.state().turns().len(), 1);
         let thread_ws = agent.thread_workspace().expect("绑定线程应记录工作区");
         assert!(
-            zhuye_desktop_host::workspace_state::same_path(&thread_ws, ws_b.path()),
+            zhuye_desktop_host::services::workspaces::same_path(&thread_ws, ws_b.path()),
             "AgentThread 应绑定在新工作区 ws_b，实际={}",
             thread_ws.display()
         );
@@ -200,16 +191,11 @@ async fn workspace_new_chat_creates_session_triggers_agent_and_keeps_composer_vi
 
 #[gpui_kit::test]
 async fn deferred_submit_while_install_in_flight_waits_binds_and_succeeds(cx: &mut TestAppContext) {
-    let _ws_guard = crate::ui::tests::WORKSPACE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let prev_ws = MinimalAgent::workspace_override();
-
     let (shell, mut vcx, rt) = setup_chat_window(cx);
     let ws = tempfile::tempdir().expect("ws");
     let agent = vcx.read(|cx| cx.global::<HostRuntime>().agent.clone());
     agent.set_workspace(ws.path().to_path_buf());
-    *agent.cfg().write() = zhuye_config::ZhuyeConfig::default();
+    agent.set_cfg_for_test(zhuye_config::ZhuyeConfig::default());
     agent.mark_install_started();
     let mut session_rx = agent.subscribe_session();
 
@@ -232,9 +218,6 @@ async fn deferred_submit_while_install_in_flight_waits_binds_and_succeeds(cx: &m
     });
 
     let received = drive_events(&mut vcx, &rt, &mut session_rx, 35);
-    if let Some(prev) = prev_ws {
-        agent.set_workspace(prev);
-    }
 
     assert!(
         received
@@ -346,11 +329,6 @@ async fn submission_failure_surfaces_error_item_and_toast_instead_of_silent_hang
 async fn plan_and_goal_slash_commands_create_session_trigger_agent_and_keep_composer(
     cx: &mut TestAppContext,
 ) {
-    let _ws_guard = crate::ui::tests::WORKSPACE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let prev_ws = MinimalAgent::workspace_override();
-
     let (shell, mut vcx, rt) = setup_chat_window(cx);
     let ws = tempfile::tempdir().expect("ws_plan");
     let agent = vcx.read(|cx| cx.global::<HostRuntime>().agent.clone());
@@ -360,7 +338,7 @@ async fn plan_and_goal_slash_commands_create_session_trigger_agent_and_keep_comp
             "[[model_group]]\nid=\"minimax\"\nendpoint=\"anthropic\"\nmodel=\"MiniMax-M3.1-Flash\"\n[active]\ngroup=\"minimax\"",
         )
         .expect("minimax cfg");
-        *agent.cfg().write() = cfg;
+        agent.set_cfg_for_test(cfg);
         agent.install_agent_thread().await;
     });
     let mut session_rx = agent.subscribe_session();
@@ -430,9 +408,6 @@ async fn plan_and_goal_slash_commands_create_session_trigger_agent_and_keep_comp
         });
     });
     let goal_events = drive_events(&mut vcx, &rt, &mut session_rx, 25);
-    if let Some(prev) = prev_ws {
-        agent.set_workspace(prev);
-    }
 
     let has_goal_err = goal_events
         .iter()

@@ -92,7 +92,6 @@ impl ImportDialogState {
         let home = self.home_override.clone();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
                 .spawn(async move {
                     services::sessions::discover_importable_sessions_scoped(base, home, kind).await
                 })
@@ -135,7 +134,6 @@ impl ImportDialogState {
                 return;
             };
             let res = host
-                .tokio
                 .spawn(async move { services::sessions::inspect_import_paths(picked, base).await })
                 .await;
             let _ = weak.update(cx, |this, cx| {
@@ -265,12 +263,12 @@ impl ImportDialogState {
         let base = self.base_override.clone();
 
         cx.spawn(async move |weak, cx| {
-            let res =
-                host.tokio
-                    .spawn(async move {
-                        services::sessions::import_sessions(paths, kind, opts, base).await
-                    })
-                    .await;
+            let agent = host.agent.clone();
+            let res = host
+                .spawn(async move {
+                    services::sessions::import_sessions(Some(&agent), paths, kind, opts, base).await
+                })
+                .await;
             let _ = weak.update(cx, |this, cx| {
                 this.running = false;
                 match res {
@@ -322,11 +320,7 @@ impl ImportDialogState {
                     .iter()
                     .map(|o| o.thread_id.clone())
                     .collect();
-                crate::ui::harness::sidebar_ops::record_pending_import_reveal(
-                    imported_workspaces,
-                    imported_sids,
-                    cx,
-                );
+                NavController::queue_import_reveal(imported_workspaces, imported_sids, cx);
                 NavController::refresh_sessions_and_workspaces(cx);
             }
             let count = report.imported.len().to_string();

@@ -42,12 +42,11 @@ impl WorkflowsTabState {
         self.discussion_running = true;
         cx.notify();
         cx.spawn(async move |weak, cx| {
-            let res =
-                host.tokio
-                    .spawn(async move {
-                        services::orchestration::run_discussion(&host.agent, &path).await
-                    })
-                    .await;
+            let res = host
+                .spawn_agent(|agent| async move {
+                    services::orchestration::run_discussion(&agent, &path).await
+                })
+                .await;
             let _ = weak.update(cx, |this, cx| {
                 this.discussion_running = false;
                 match res {
@@ -72,9 +71,8 @@ impl WorkflowsTabState {
         let toml = self.pipe_toml_in.read(cx).value().to_string();
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
-                    services::orchestration::save_pipeline_config(&host.agent, &name, &toml).await
+                .spawn_agent(|agent| async move {
+                    services::orchestration::save_pipeline_config(&agent, &name, &toml).await
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| match res {
@@ -107,10 +105,9 @@ impl WorkflowsTabState {
         };
         cx.spawn(async move |weak, cx| {
             let res = host
-                .tokio
-                .spawn(async move {
+                .spawn_agent(|agent| async move {
                     services::orchestration::run_pipeline(
-                        &host.agent,
+                        &agent,
                         &path,
                         &topic,
                         None,

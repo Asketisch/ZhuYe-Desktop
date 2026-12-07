@@ -67,7 +67,7 @@ impl AgentStore {
         }
 
         if let Some((used, model, win_size)) = effects.auto_compact_check {
-            let cfg_snapshot = agent.cfg().read().clone();
+            let cfg_snapshot = agent.cfg_snapshot();
             if self
                 .auto_compact
                 .should_compact(used, model.as_deref(), win_size, &cfg_snapshot)
@@ -82,7 +82,7 @@ impl AgentStore {
         let auto_failover = cx
             .try_global::<PreferencesStore>()
             .is_none_or(|p| p.snapshot().auto_failover);
-        let cfg_snapshot = agent.cfg().read().clone();
+        let cfg_snapshot = agent.cfg_snapshot();
         let failover_decision = effects
             .routing_failover
             .as_ref()
@@ -142,17 +142,17 @@ impl AgentStore {
         reason: String,
         agent: &MinimalAgent,
     ) {
-        let mut next_cfg = agent.cfg().read().clone();
-        next_cfg.active.group = Some(to_group.clone());
-        if let Err(err) = services::config::persist_config(agent, next_cfg) {
-            tracing::warn!(error = %err, "持久化 failover 模型组失败");
-            return;
-        }
         self.state.plan_failover = Some(crate::stores::types::PlanFailoverBanner {
             from: from_group,
-            to: to_group,
+            to: to_group.clone(),
             reason,
             at: now_ms(),
+        });
+        let a = agent.clone();
+        agent.spawn_task(async move {
+            if let Err(err) = services::config::switch_active_group(&a, &to_group).await {
+                tracing::warn!(error = %err, "持久化 failover 模型组失败");
+            }
         });
     }
 

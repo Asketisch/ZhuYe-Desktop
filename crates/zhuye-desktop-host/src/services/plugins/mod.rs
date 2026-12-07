@@ -107,10 +107,10 @@ pub async fn list_plugin_commands(agent: &MinimalAgent) -> Vec<PluginCommandInfo
 /// 列出已安装插件及启用状态。
 pub async fn list_plugins(agent: &MinimalAgent) -> HostResult<Vec<PluginInfo>> {
     let _config = agent.inner.config_write_lock.lock().await;
-    let _transition = agent.inner.session_transition_lock.lock().await;
+    let _transition = agent.lock_session_transition().await;
     let _mount = agent.inner.plugin_mount_lock.lock().await;
     let context = agent.inner.plugin_runtime_context.lock().clone();
-    let current = agent.inner.thread.lock().clone();
+    let current = agent.current_thread();
     let loaded = if let Some(context) = context.filter(|context| {
         context
             .owner
@@ -191,44 +191,44 @@ pub async fn toggle_plugin(agent: &MinimalAgent, id: String, enabled: bool) -> H
             .map(|parsed| parsed.to_string())
             .unwrap_or(id)
     };
-    let _config_write = agent.inner.config_write_lock.lock().await;
-    let mut cfg = agent.inner.cfg.read().clone();
-    let matches_id = |value: &String| -> bool {
-        if is_bundled {
-            return value.split('@').next() == Some(bare_input.as_str());
-        }
-        match PluginId::parse_user_input(value) {
-            Ok(parsed) => parsed.as_str() == canonical_id,
-            Err(_) => value == &canonical_id,
-        }
-    };
-    let had = cfg.plugins.enabled_plugins.iter().any(matches_id);
-    let enabled_changed = if enabled && !had {
-        cfg.plugins.enabled_plugins.push(canonical_id.clone());
-        true
-    } else if !enabled && had {
-        cfg.plugins.enabled_plugins.retain(|v| !matches_id(v));
-        true
-    } else {
-        false
-    };
-    let before_disabled = cfg.plugins.disabled_plugins.len();
-    if enabled {
-        cfg.plugins.disabled_plugins.retain(|v| !matches_id(v));
-    } else if is_bundled && !cfg.plugins.disabled_plugins.iter().any(matches_id) {
-        cfg.plugins.disabled_plugins.push(canonical_id);
-    }
-    let disabled_changed = cfg.plugins.disabled_plugins.len() != before_disabled;
-    if !enabled_changed && !disabled_changed {
-        return Ok(());
-    }
-    let old_cfg = super::config::persist_config(agent, cfg.clone())?;
-    if let Some(err) = crate::state::reload::hot_reload_provider_stack(agent, &old_cfg, &cfg).await
-    {
-        return Err(HostError {
-            msg: format!("plugin configuration saved, but runtime reload failed: {err}"),
-        });
-    }
+    crate::state::config_tx::mutate_config_checked(
+        agent,
+        crate::state::config_tx::ReloadMode::Strict,
+        crate::state::config_tx::CatalogSync::ReconcileFromConfig,
+        |cfg| {
+            let matches_id = |value: &String| -> bool {
+                if is_bundled {
+                    return value.split('@').next() == Some(bare_input.as_str());
+                }
+                match PluginId::parse_user_input(value) {
+                    Ok(parsed) => parsed.as_str() == canonical_id,
+                    Err(_) => value == &canonical_id,
+                }
+            };
+            let had = cfg.plugins.enabled_plugins.iter().any(matches_id);
+            let enabled_changed = if enabled && !had {
+                cfg.plugins.enabled_plugins.push(canonical_id.clone());
+                true
+            } else if !enabled && had {
+                cfg.plugins.enabled_plugins.retain(|v| !matches_id(v));
+                true
+            } else {
+                false
+            };
+            let before_disabled = cfg.plugins.disabled_plugins.len();
+            if enabled {
+                cfg.plugins.disabled_plugins.retain(|v| !matches_id(v));
+            } else if is_bundled && !cfg.plugins.disabled_plugins.iter().any(matches_id) {
+                cfg.plugins.disabled_plugins.push(canonical_id);
+            }
+            let disabled_changed = cfg.plugins.disabled_plugins.len() != before_disabled;
+            if !enabled_changed && !disabled_changed {
+                return Ok(crate::state::config_tx::TxStep::Unchanged(()));
+            }
+            Ok(crate::state::config_tx::TxStep::Commit(()))
+        },
+    )
+    .await?;
     Ok(())
 }
 

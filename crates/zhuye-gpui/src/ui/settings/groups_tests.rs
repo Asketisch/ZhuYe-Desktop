@@ -24,6 +24,19 @@ fn draw_and_settle(vcx: &mut VisualTestContext) {
     vcx.run_until_parked();
 }
 
+fn drive_persist_and_settle(vcx: &mut VisualTestContext, groups_ent: &Entity<GroupsSectionView>) {
+    let host = vcx.read(|cx| cx.global::<crate::app::HostRuntime>().clone());
+    for _ in 0..40 {
+        host.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        });
+        draw_and_settle(vcx);
+        if !vcx.read(|cx| groups_ent.read(cx).busy) {
+            break;
+        }
+    }
+}
+
 fn open_groups_tab(
     cx: &mut TestAppContext,
 ) -> (
@@ -68,16 +81,9 @@ fn sample_promo_slot() -> ProviderPromoSlot {
 
 #[gpui_kit::test]
 async fn model_settings_preset_creation_modal_dialog_and_chat_picker_sync(cx: &mut TestAppContext) {
-    let temp_catalog = std::env::temp_dir().join(format!(
-        "zhuye-gpui-models-test-{}.json",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_file(&temp_catalog);
     let (shell, mut vcx, groups_ent) = open_groups_tab(cx);
     vcx.update(|window, cx| {
         groups_ent.update(cx, |g, cx| {
-            g.catalog_path = Some(temp_catalog.clone());
-            g.persist_host_disk = false;
             g.adding_provider = true;
             cx.notify();
         });
@@ -89,7 +95,7 @@ async fn model_settings_preset_creation_modal_dialog_and_chat_picker_sync(cx: &m
     vcx.update(|window, cx| {
         groups_ent.update(cx, |g, cx| g.create_from_preset("minimax-m-cn", window, cx));
     });
-    draw_and_settle(&mut vcx);
+    drive_persist_and_settle(&mut vcx, &groups_ent);
 
     vcx.read(|cx| {
         let g = groups_ent.read(cx);
@@ -109,7 +115,7 @@ async fn model_settings_preset_creation_modal_dialog_and_chat_picker_sync(cx: &m
     vcx.update(|window, cx| {
         groups_ent.update(cx, |g, cx| g.create_from_preset("custom", window, cx));
     });
-    draw_and_settle(&mut vcx);
+    drive_persist_and_settle(&mut vcx, &groups_ent);
     vcx.read(|cx| {
         let g = groups_ent.read(cx);
         assert_eq!(g.selected_id.as_deref(), Some("custom"));
@@ -183,6 +189,7 @@ async fn model_settings_preset_creation_modal_dialog_and_chat_picker_sync(cx: &m
     });
 
     // 5. 切回聊天视图并联动检查 ComposerPickersState：启用状态过滤必须实时精确
+    drive_persist_and_settle(&mut vcx, &groups_ent);
     let pickers = vcx.read(|cx| {
         shell
             .read(cx)
@@ -195,7 +202,6 @@ async fn model_settings_preset_creation_modal_dialog_and_chat_picker_sync(cx: &m
     });
     vcx.update(|_, cx| {
         pickers.update(cx, |p, cx| {
-            p.test_catalog_path = Some(temp_catalog.clone());
             p.refresh_all(cx);
         });
     });
@@ -217,6 +223,9 @@ async fn model_settings_preset_creation_modal_dialog_and_chat_picker_sync(cx: &m
         groups_ent.update(cx, |g, cx| {
             g.toggle_model_enabled("MiniMax-M2.5", false, cx)
         });
+    });
+    drive_persist_and_settle(&mut vcx, &groups_ent);
+    vcx.update(|_, cx| {
         pickers.update(cx, |p, cx| p.refresh_all(cx));
     });
     draw_and_settle(&mut vcx);
@@ -234,6 +243,9 @@ async fn model_settings_preset_creation_modal_dialog_and_chat_picker_sync(cx: &m
     // 关闭整组供应商开关后，该供应商名下全部模型从聊天选择器中隐藏
     vcx.update(|_, cx| {
         groups_ent.update(cx, |g, cx| g.toggle_provider_enabled(false, cx));
+    });
+    drive_persist_and_settle(&mut vcx, &groups_ent);
+    vcx.update(|_, cx| {
         pickers.update(cx, |p, cx| p.refresh_all(cx));
     });
     draw_and_settle(&mut vcx);
@@ -247,8 +259,6 @@ async fn model_settings_preset_creation_modal_dialog_and_chat_picker_sync(cx: &m
             "停用供应商后，其模型不应出现在聊天底部模型选择器中"
         );
     });
-
-    let _ = std::fs::remove_file(&temp_catalog);
 }
 
 #[gpui_kit::test]
@@ -298,7 +308,6 @@ async fn models_list_scrolls_independently_while_promo_and_form_stay_pinned(
     // 写入 1 个顶部广告位与 24 个模型条目，验证仅模型列表滚动而顶区与表单纹丝不动
     vcx.update(|window, cx| {
         groups_ent.update(cx, |g, cx| {
-            g.persist_host_disk = false;
             g.promo_slots = vec![sample_promo_slot()];
             g.create_from_preset("openai", window, cx);
             let gid = g.selected_id.clone().expect("created group selected");
@@ -386,7 +395,6 @@ async fn add_provider_presets_merges_zhipu_and_hides_empty_promo_slot(cx: &mut T
     // 1. 默认无广告：不显示广告位与冗余「其他」标题，智谱与自定义/其他供应商同处下方列表
     vcx.update(|window, cx| {
         groups_ent.update(cx, |g, cx| {
-            g.persist_host_disk = false;
             g.promo_slots.clear();
             g.create_from_preset("openai", window, cx);
             g.adding_provider = true;

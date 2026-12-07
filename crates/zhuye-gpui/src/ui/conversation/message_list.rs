@@ -12,8 +12,9 @@ use gpui_kit::{
 use crate::i18n::I18nState;
 use crate::stores::AgentStoreHandle;
 use crate::stores::types::{Turn, TurnRunStatus};
-use crate::theme::tokens::{RADIUS_MD, RADIUS_XS, ZhuyeTheme};
+use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::conversation::activity::{GroupedTurnBlock, derive_turn_changes, group_turn_items};
+use crate::ui::conversation::message_items::render_passive_turn_block;
 use crate::ui::conversation::message_rows::{
     ActivityGroupRenderOpts, ThinkingRenderOpts, TurnChangesCardCtx, render_activity_group,
     render_thinking_block, render_turn_actions, render_turn_changes_card, render_user_attachments,
@@ -22,7 +23,7 @@ use crate::ui::conversation::message_rows::{
 use crate::ui::conversation::question_card::{QuestionCardViewProps, render_history_question_card};
 use crate::ui::conversation::queue_strip::render_queued_strip;
 use crate::ui::conversation::scroll_follow::MessageScrollFollower;
-use crate::ui::primitives::{badge_pill, theme, tr, tr_vars};
+use crate::ui::primitives::{theme, tr};
 use crate::widgets::code_diff::DiffViewerView;
 use crate::widgets::markdown::{ImageLightbox, MessageMarkdownView};
 
@@ -153,6 +154,10 @@ impl MessageListView {
         let read_only = self.override_turns.is_some();
 
         for block in blocks {
+            if let Some(el) = render_passive_turn_block(&block, t, cx) {
+                rendered_blocks.push(el);
+                continue;
+            }
             match block {
                 GroupedTurnBlock::UserAttachments { attachments } => {
                     rendered_blocks.push(render_user_attachments(
@@ -227,98 +232,6 @@ impl MessageListView {
                         rendered_blocks.push(div().w_full().child(ent).into_any_element());
                     }
                 }
-                GroupedTurnBlock::SubagentNote { role, text, .. } => {
-                    rendered_blocks.push(
-                        div()
-                            .p(px(8.0))
-                            .rounded(px(RADIUS_MD))
-                            .bg(t.surface)
-                            .border_1()
-                            .border_color(t.line)
-                            .text_size(px(t.fs_xs))
-                            .child(badge_pill(role, t.accent_bg, t.accent, t))
-                            .child(div().mt(px(4.0)).text_color(t.fg_2).child(text))
-                            .into_any_element(),
-                    );
-                }
-                GroupedTurnBlock::SystemNote { text } => {
-                    rendered_blocks.push(
-                        div()
-                            .px(px(10.0))
-                            .py(px(4.0))
-                            .rounded(px(RADIUS_XS))
-                            .bg(t.fill)
-                            .text_size(px(t.fs_xs))
-                            .text_color(t.fg_3)
-                            .child(text)
-                            .into_any_element(),
-                    );
-                }
-                GroupedTurnBlock::Error { code, message } => {
-                    rendered_blocks.push(
-                        div()
-                            .p(px(10.0))
-                            .rounded(px(RADIUS_MD))
-                            .bg(t.danger_bg)
-                            .border_1()
-                            .border_color(t.danger.opacity(0.45))
-                            .text_size(px(t.fs_sm))
-                            .text_color(t.danger)
-                            .child(if code.is_empty() {
-                                message
-                            } else {
-                                format!("[{code}] {message}")
-                            })
-                            .into_any_element(),
-                    );
-                }
-                GroupedTurnBlock::Compaction {
-                    removed_messages,
-                    before_tokens,
-                    after_tokens,
-                } => {
-                    rendered_blocks.push(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .py(px(4.0))
-                            .child(badge_pill(
-                                tr_vars(
-                                    "chat.compactedSummary",
-                                    &[
-                                        ("removed", removed_messages.to_string()),
-                                        ("before", before_tokens.to_string()),
-                                        ("after", after_tokens.to_string()),
-                                    ],
-                                    cx,
-                                ),
-                                t.fill,
-                                t.fg_3,
-                                t,
-                            ))
-                            .into_any_element(),
-                    );
-                }
-                GroupedTurnBlock::PlanDraft { markdown, .. } => {
-                    rendered_blocks.push(
-                        div()
-                            .p(px(8.0))
-                            .rounded(px(RADIUS_MD))
-                            .bg(t.surface)
-                            .border_1()
-                            .border_color(t.accent_line)
-                            .text_size(px(t.fs_xs))
-                            .text_color(t.fg_2)
-                            .child(tr_vars(
-                                "chat.planDraftChars",
-                                &[("count", markdown.chars().count().to_string())],
-                                cx,
-                            ))
-                            .into_any_element(),
-                    );
-                }
                 GroupedTurnBlock::QuestionCard {
                     call_id,
                     questions,
@@ -351,6 +264,11 @@ impl MessageListView {
                         },
                     ));
                 }
+                GroupedTurnBlock::SubagentNote { .. }
+                | GroupedTurnBlock::SystemNote { .. }
+                | GroupedTurnBlock::Error { .. }
+                | GroupedTurnBlock::Compaction { .. }
+                | GroupedTurnBlock::PlanDraft { .. } => {}
             }
         }
 

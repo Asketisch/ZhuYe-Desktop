@@ -177,10 +177,9 @@ pub(crate) fn apply_prompt_pick(
         let sel_c = selection;
         cx.spawn(async move |_| {
             let _ = host
-                .tokio
-                .spawn(async move {
+                .spawn_agent(|agent| async move {
                     let _ = services::prompts::prompt_command(
-                        &host.agent,
+                        &agent,
                         PromptAction::Select {
                             selection: Some(sel_c),
                         },
@@ -188,7 +187,7 @@ pub(crate) fn apply_prompt_pick(
                     .await;
                     if switch_to_plan {
                         let _ = services::agent::set_permission_mode_typed(
-                            &host.agent,
+                            &agent,
                             PermissionMode::Plan,
                         )
                         .await;

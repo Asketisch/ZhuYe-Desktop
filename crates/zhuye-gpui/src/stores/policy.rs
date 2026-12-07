@@ -290,9 +290,9 @@ pub fn resolve_app_context_window(
         .and_then(|tk| tk.last_model.as_deref())
         .unwrap_or(fallback_model);
     if let Some(host) = cx.try_global::<crate::app::HostRuntime>() {
-        let cfg_arc = host.agent.cfg();
-        let cfg = cfg_arc.read();
-        resolve_context_window(state.current.context_window_size, model_hint, Some(&cfg))
+        host.agent.read_cfg(|cfg| {
+            resolve_context_window(state.current.context_window_size, model_hint, Some(cfg))
+        })
     } else {
         resolve_context_window(state.current.context_window_size, model_hint, None)
     }

@@ -5,26 +5,27 @@
 //! 记忆 / Hook 持久化与远端 status HTTP 服务，供纯 Rust GPUI 前端与
 //! 过渡期 Tauri 壳共同复用。
 
-pub mod agent_state;
-pub mod browser_backend;
+pub(crate) mod browser_backend;
 pub mod domain;
 pub mod error;
-pub mod hook_store;
-pub mod lsp_runtime;
-pub mod mcp;
-pub mod mcp_tools;
-pub mod media_backend;
-pub mod memory_store;
-pub mod persistence;
+pub(crate) mod hook_store;
+pub(crate) mod lsp_runtime;
+pub(crate) mod mcp;
+pub(crate) mod mcp_tools;
+pub(crate) mod media_backend;
+pub(crate) mod memory_store;
+pub(crate) mod persistence;
 pub mod runtime;
 pub mod services;
-pub mod session_replay;
-pub mod shell_env;
-pub mod shell_sessions;
+pub(crate) mod session_replay;
+pub(crate) mod shell_env;
+pub(crate) mod shell_sessions;
 pub mod state;
-pub mod status_server;
-pub mod workspace_state;
+pub(crate) mod status_server;
+pub(crate) mod workspace;
 
 pub use error::{HostError, HostResult};
+pub use persistence::write_atomic;
 pub use runtime::{BoxFuture, HostPlatformSink};
+pub use shell_env::fix_process_path;
 pub use state::{AgentStatus, MinimalAgent, RemoteConfig, RemoteStatus};

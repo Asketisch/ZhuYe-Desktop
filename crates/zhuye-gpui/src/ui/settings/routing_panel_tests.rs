@@ -18,9 +18,6 @@ fn draw_and_settle(vcx: &mut VisualTestContext) {
 async fn routing_panel_renders_validates_and_commits_tier_and_complexity_policy(
     cx: &mut TestAppContext,
 ) {
-    let _ws_guard = crate::ui::tests::WORKSPACE_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
     let shell = boot_ui_harness(cx);
     let win = cx.windows()[0];
     let mut vcx = VisualTestContext::from_window(win, cx);
@@ -46,7 +43,6 @@ async fn routing_panel_renders_validates_and_commits_tier_and_complexity_policy(
 
     vcx.update(|window, cx| {
         groups_ent.update(cx, |g, cx| {
-            g.persist_host_disk = false;
             g.routing_selected = true;
             g.adding_provider = false;
             g.sync_routing_inputs(window, cx);

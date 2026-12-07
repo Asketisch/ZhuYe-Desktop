@@ -12,14 +12,14 @@ pub mod primitives;
 pub mod settings;
 pub mod status_dot;
 pub mod telemetry;
-pub mod workbench;
-
 #[cfg(test)]
 pub mod tests;
 #[cfg(test)]
 pub mod wave2_tests;
 #[cfg(test)]
 pub mod wave3_tests;
+pub mod workbench;
+pub(crate) mod workspace_tokens;
 
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,

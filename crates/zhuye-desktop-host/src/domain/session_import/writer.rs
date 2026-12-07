@@ -110,20 +110,24 @@ pub fn write_session(
 }
 
 fn write_atomic(target: &Path, records: &[RolloutRecord]) -> Result<(), ImportError> {
-    let parent = target
-        .parent()
-        .ok_or_else(|| ImportError::Other("目标路径缺少父目录".into()))?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    let mut lines = Vec::with_capacity(records.len());
     for rec in records {
-        let line = serialize_redacted(rec).map_err(|e| ImportError::Json {
+        lines.push(serialize_redacted(rec).map_err(|e| ImportError::Json {
             path: target.display().to_string(),
             detail: format!("记录序列化失败: {e}"),
-        })?;
-        writeln!(tmp.as_file_mut(), "{line}")?;
+        })?);
     }
-    tmp.as_file_mut().flush()?;
-    tmp.persist(target).map_err(|e| ImportError::Io(e.error))?;
-    Ok(())
+    crate::persistence::write_atomic_with_policy(
+        target,
+        crate::persistence::SymlinkPolicy::ReplaceLink,
+        |file| {
+            for line in &lines {
+                writeln!(file, "{line}")?;
+            }
+            Ok(())
+        },
+    )
+    .map_err(ImportError::Io)
 }
 
 fn rotation_stem(path: &Path) -> Option<&str> {

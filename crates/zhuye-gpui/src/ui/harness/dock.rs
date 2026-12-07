@@ -69,9 +69,11 @@ impl DockPanelView {
             return;
         };
         cx.spawn(async move |weak, cx| {
+            let agent = host.agent.clone();
             let diff = host
-                .tokio
-                .spawn(async move { services::git::git_diff(Some(false)).unwrap_or_default() })
+                .spawn(
+                    async move { services::git::git_diff(&agent, Some(false)).unwrap_or_default() },
+                )
                 .await
                 .unwrap_or_default();
             let _ = weak.update(cx, |this, cx| {
@@ -98,9 +100,8 @@ impl DockPanelView {
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let listing = host
-                .tokio
-                .spawn(async move {
-                    services::files::list_dir(&host.agent, None, Some(2)).map(|l| l.entries)
+                .spawn_agent(|agent| async move {
+                    services::files::list_dir(&agent, None, Some(2)).map(|l| l.entries)
                 })
                 .await
                 .ok()

@@ -48,11 +48,13 @@ pub async fn inspect_import_paths(
 
 /// 将选定会话文件批量转换写入本地 Rollout 存储（`$ZHUYE_HOME/sessions/`），并同步登记其所属工作区。
 pub async fn import_sessions(
+    agent: Option<&crate::state::MinimalAgent>,
     paths: Vec<PathBuf>,
     kind: ImportSourceKind,
     opts: ImportOptions,
     base_override: Option<PathBuf>,
 ) -> HostResult<ImportBatchReport> {
+    let agent = agent.cloned();
     tokio::task::spawn_blocking(move || {
         let is_default_base = base_override.is_none();
         let base = base_override.unwrap_or_else(default_base);
@@ -63,8 +65,15 @@ pub async fn import_sessions(
                 .iter()
                 .filter_map(|item| item.workspace.clone())
                 .collect();
-            if let Err(err) = crate::services::workspaces::register_imported_workspaces(&workspaces)
-            {
+            let res = match agent.as_ref() {
+                Some(agent) => {
+                    crate::services::workspaces::register_imported_workspaces(agent, &workspaces)
+                }
+                None => {
+                    crate::services::workspaces::register_imported_workspaces_default(&workspaces)
+                }
+            };
+            if let Err(err) = res {
                 tracing::warn!(error = %err.msg, "登记导入会话工作区历史失败");
             }
         }
@@ -114,6 +123,7 @@ mod tests {
         assert_eq!(inspected[0].thread_id, tid);
 
         let report = import_sessions(
+            None,
             vec![file],
             ImportSourceKind::Auto,
             ImportOptions::default(),

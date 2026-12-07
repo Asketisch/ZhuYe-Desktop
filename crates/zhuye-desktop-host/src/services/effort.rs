@@ -48,8 +48,7 @@ pub async fn set_effort_typed(
 ///
 /// 线程未安装（pre-install）时回落默认 `"low"`。
 pub fn get_effort(agent: &MinimalAgent) -> String {
-    let guard = agent.inner.thread.lock();
-    let Some(thread) = guard.as_ref() else {
+    let Some(thread) = agent.current_thread() else {
         return "low".to_string();
     };
     effort_name(thread.config().current_effort()).to_string()
@@ -57,16 +56,11 @@ pub fn get_effort(agent: &MinimalAgent) -> String {
 
 /// 读取当前会话的思考强度能力快照。
 pub fn effort_capability(agent: &MinimalAgent) -> EffortCapability {
-    let cfg_arc = agent.cfg();
-    let model = cfg_arc.read().resolved_model_spec().unwrap_or_default();
-    drop(cfg_arc);
+    let model = agent.read_cfg(|cfg| cfg.resolved_model_spec().unwrap_or_default());
 
-    let requested = {
-        let guard = agent.inner.thread.lock();
-        match guard.as_ref() {
-            Some(thread) => thread.config().current_effort(),
-            None => ReasoningEffortMirror::Low,
-        }
+    let requested = match agent.current_thread() {
+        Some(thread) => thread.config().current_effort(),
+        None => ReasoningEffortMirror::Low,
     };
     let desired = zhuye_llm::ReasoningEffort::from(requested);
 

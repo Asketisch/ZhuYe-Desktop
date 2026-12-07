@@ -4,21 +4,21 @@ use crate::app::HostRuntime;
 use crate::stores::queue::{select_has_blocking_form_takeover, select_is_turn_running};
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::RADIUS_MD;
+use crate::ui::conversation::chat_header::{
+    ChatHeaderOpts, render_chat_header, render_split_diff_panel, render_subagent_view,
+};
 use crate::ui::conversation::chat_ops::{render_context_warn_banner, render_trajectory_view};
 use crate::ui::conversation::home::HomeHeroView;
 use crate::ui::conversation::message_list::{MessageListView, TurnActionHandlers};
 use crate::ui::conversation::takeovers::TakeoversView;
-use crate::ui::harness::plan_dock::render_chat_plan_capsule;
 use crate::ui::harness::todo_capsule::{
-    CapsulePanelState, apply_capsule_open, render_capsule_toggle_btn, render_chat_capsule_overlay,
-    render_chat_goal_capsule, render_chat_todo_capsule, spawn_git_meta_refresh,
+    CapsulePanelState, apply_capsule_open, render_chat_capsule_overlay, spawn_git_meta_refresh,
 };
 use crate::ui::input::ComposerView;
 use crate::ui::nav::{ChatViewMode, NavController};
-use crate::ui::primitives::{badge_pill, icon_btn_tip, pill_btn, status_dot, theme, tr, tr_vars};
+use crate::ui::primitives::{badge_pill, pill_btn, theme, tr, tr_vars};
 use crate::widgets::code_diff::DiffViewerView;
 use crate::widgets::markdown::ImageLightbox;
-use gpui_kit::component::IconName;
 use gpui_kit::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Window, div,
@@ -112,7 +112,7 @@ impl Render for ChatView {
                 let include_turns = nav.view_mode == ChatViewMode::Trajectory || self.todo_pop_open;
                 (
                     st.clone_chrome(include_turns),
-                    s.goal_snapshot.clone(),
+                    s.goal_snapshot().cloned(),
                     !st.turns().is_empty(),
                     select_has_blocking_form_takeover(st),
                     select_is_turn_running(st),
@@ -145,17 +145,6 @@ impl Render for ChatView {
             })
             .filter(|pct| *pct >= 80);
 
-        let title = state
-            .loaded_session_id()
-            .map(|id| {
-                tr_vars(
-                    "chat.sessionTitle",
-                    &[("id", id[..id.len().min(8)].to_string())],
-                    cx,
-                )
-            })
-            .unwrap_or_else(|| tr("nav.newChat", cx));
-
         div()
             .id("chat-view-root")
             .debug_selector(|| "chat-view-root".into())
@@ -170,164 +159,20 @@ impl Render for ChatView {
                     apply_capsule_open(this, false, cx);
                 }
             }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(16.0))
-                    .py(px(7.0))
-                    .border_b_1()
-                    .border_color(t.line)
-                    .bg(t.bg)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .when(running, |row| {
-                                row.child(status_dot("chat-head-running-dot", 6.0, t.accent, true))
-                            })
-                            .child(
-                                div()
-                                    .text_size(px(t.fs_sm))
-                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                    .text_color(t.fg)
-                                    .child(title),
-                            )
-                            .when_some(self.git_summary, |row, (a, d)| {
-                                row.child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(4.0))
-                                        .text_size(px(t.fs_xs))
-                                        .child(
-                                            div().text_color(t.diff_add_fg).child(format!("+{a}")),
-                                        )
-                                        .child(
-                                            div().text_color(t.diff_del_fg).child(format!("−{d}")),
-                                        ),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .children(render_chat_todo_capsule(
-                                &state,
-                                self.todo_pop_open,
-                                &t,
-                                cx,
-                                cx.entity().downgrade(),
-                            ))
-                            .children(render_chat_goal_capsule(
-                                &state,
-                                goal_snapshot.as_ref(),
-                                self.todo_pop_open,
-                                &t,
-                                cx,
-                                cx.entity().downgrade(),
-                            ))
-                            .children(render_chat_plan_capsule(&state, &t, cx))
-                            .child(
-                                pill_btn(
-                                    "viewring-chat",
-                                    tr("view.chat", cx),
-                                    nav.view_mode == ChatViewMode::Chat,
-                                    &t,
-                                )
-                                .on_click(|_, _, cx| {
-                                    NavController::set_view_mode(ChatViewMode::Chat, cx)
-                                }),
-                            )
-                            .child(
-                                pill_btn(
-                                    "viewring-traj",
-                                    tr("view.traj", cx),
-                                    nav.view_mode == ChatViewMode::Trajectory,
-                                    &t,
-                                )
-                                .on_click(|_, _, cx| {
-                                    NavController::set_view_mode(ChatViewMode::Trajectory, cx)
-                                }),
-                            )
-                            .when(self.bound_session_id.is_some(), |row| {
-                                row.child(
-                                    pill_btn("head-fork", tr("head.fork", cx), false, &t).on_click(
-                                        cx.listener(|this, _, _, cx| this.fork_active(None, cx)),
-                                    ),
-                                )
-                            })
-                            .child(
-                                icon_btn_tip(
-                                    "head-split",
-                                    IconName::LayoutDashboard,
-                                    split_on,
-                                    tr("chat.toggleSplit", cx),
-                                    &t,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        if let Some(p) = cx.try_global::<PreferencesStore>() {
-                                            p.update(|d| {
-                                                d.ui_prefs.chat_diff_split =
-                                                    !d.ui_prefs.chat_diff_split
-                                            });
-                                        }
-                                        this.refresh_split_diff(cx);
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                            .child(render_capsule_toggle_btn(
-                                self.todo_pop_open,
-                                &t,
-                                cx,
-                                cx.entity().downgrade(),
-                            )),
-                    ),
-            )
+            .child(render_chat_header(
+                self,
+                ChatHeaderOpts {
+                    state: &state,
+                    goal_snapshot: goal_snapshot.as_ref(),
+                    view_mode: nav.view_mode,
+                    running,
+                    split_on,
+                    theme: &t,
+                },
+                cx,
+            ))
             .child(if let Some((_, child_id)) = nav.active_sub_session {
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .px(px(16.0))
-                            .py(px(6.0))
-                            .bg(t.accent_bg)
-                            .border_b_1()
-                            .border_color(t.accent_line)
-                            .child(
-                                div()
-                                    .text_size(px(t.fs_xs))
-                                    .text_color(t.accent)
-                                    .child(tr_vars("chat.subagentBanner", &[("id", child_id)], cx)),
-                            )
-                            .child(
-                                pill_btn("sub-back", tr("chat.backToParent", cx), false, &t)
-                                    .on_click(|_, _, cx| NavController::close_sub_session(cx)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .w_full()
-                            .overflow_hidden()
-                            .flex()
-                            .flex_col()
-                            .child(self.sub_messages.clone()),
-                    )
-                    .into_any_element()
+                render_subagent_view(child_id, self.sub_messages.clone(), &t, cx)
             } else if nav.view_mode == ChatViewMode::Trajectory {
                 render_trajectory_view(state.turns(), &t, cx)
             } else {
@@ -459,32 +304,11 @@ impl Render for ChatView {
                             }),
                     )
                     .when(split_on && !is_hero && self.split_diff.is_some(), |row| {
-                        row.child(
-                            div()
-                                .w(px(380.0))
-                                .h_full()
-                                .border_l_1()
-                                .border_color(t.line)
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .px(px(10.0))
-                                        .py(px(6.0))
-                                        .border_b_1()
-                                        .border_color(t.line)
-                                        .text_size(px(t.fs_xs))
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .text_color(t.fg_3)
-                                        .child(tr("chat.diffHeader", cx)),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .overflow_hidden()
-                                        .child(self.split_diff.clone().expect("checked")),
-                                ),
-                        )
+                        row.child(render_split_diff_panel(
+                            self.split_diff.clone().expect("checked"),
+                            &t,
+                            cx,
+                        ))
                     })
                     .into_any_element()
             })

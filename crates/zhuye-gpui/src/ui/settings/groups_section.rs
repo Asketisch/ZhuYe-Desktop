@@ -68,8 +68,6 @@ pub struct GroupsSectionView {
     pub in_api_key: Entity<InputState>,
     pub in_auto_compact: Entity<InputState>,
     pub model_test_status: HashMap<(String, String), ModelTestStatus>,
-    pub catalog_path: Option<std::path::PathBuf>,
-    pub persist_host_disk: bool,
     pub suppress_sync: bool,
     pub busy: bool,
     pub error: Option<String>,
@@ -153,8 +151,6 @@ impl GroupsSectionView {
             in_api_key,
             in_auto_compact,
             model_test_status: HashMap::new(),
-            catalog_path: None,
-            persist_host_disk: !cfg!(test),
             suppress_sync: false,
             busy: false,
             error: None,
@@ -175,34 +171,17 @@ impl GroupsSectionView {
         &self,
         cx: &gpui_kit::App,
     ) -> crate::ui::settings::model_dialog::state::ProviderEndpointCtx {
-        let key_input = self.in_api_key.read(cx).value().trim().to_string();
-        let api_key = if key_input.is_empty() {
-            self.selected_group()
-                .and_then(|g| {
-                    g.credentials
-                        .iter()
-                        .map(|c| c.api_key.trim())
-                        .find(|k| !k.is_empty())
-                })
-                .unwrap_or("")
-                .to_string()
-        } else {
-            key_input
-        };
-        let base_input = self.in_base_url.read(cx).value().trim().to_string();
-        let base_url = if base_input.is_empty() {
-            self.selected_group()
-                .and_then(|g| g.base_url.as_deref())
-                .map(str::trim)
-                .unwrap_or("")
-                .to_string()
-        } else {
-            base_input
-        };
+        let (base_url, api_key, format) =
+            zhuye_desktop_host::services::models::editor::resolve_provider_endpoint(
+                self.selected_group(),
+                &self.in_api_key.read(cx).value(),
+                &self.in_base_url.read(cx).value(),
+                self.api_format,
+            );
         crate::ui::settings::model_dialog::state::ProviderEndpointCtx {
             base_url,
             api_key,
-            format: self.api_format,
+            format,
         }
     }
 

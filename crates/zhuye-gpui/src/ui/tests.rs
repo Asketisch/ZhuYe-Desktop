@@ -26,7 +26,7 @@ use crate::ui::nav::{NavController, NavRoute, ShellActions};
 use crate::ui::primitives::theme;
 
 pub(crate) fn boot_ui_harness(cx: &mut TestAppContext) -> Entity<HarnessAppShell> {
-    let _ = zhuye_desktop_host::state::agent::ensure_isolated_zhuye_home();
+    let _ = MinimalAgent::ensure_isolated_zhuye_home_for_test();
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_global(PreferencesStore::load_from(None));
@@ -331,6 +331,3 @@ async fn composer_prefill_and_takeovers_state_transitions(cx: &mut TestAppContex
         );
     });
 }
-
-/// 串行化依赖进程级工作区覆盖的无头测试，避免并发互相切换工作目录。
-pub(crate) static WORKSPACE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

@@ -120,7 +120,7 @@ async fn sidebar_shows_running_indicator_for_background_process_session(
             break;
         }
         vcx.read(|cx| {
-            cx.global::<HostRuntime>().tokio.block_on(async {
+            cx.global::<HostRuntime>().block_on(async {
                 tokio::time::sleep(std::time::Duration::from_millis(2)).await;
             });
         });

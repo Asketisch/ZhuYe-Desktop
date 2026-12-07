@@ -44,22 +44,16 @@ pub async fn export_session_markdown(id: ThreadId) -> HostResult<MarkdownExportR
     })
 }
 
-/// 原子写导出文件（临时文件 + `sync_all` + `persist` 替换符号链接而不写穿目标）。
+/// 原子写导出文件（临时文件 + `sync_all` + 替换符号链接而不写穿原目标）。
 pub fn write_export(
     path: &std::path::Path,
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    let parent = path.parent().ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "export path has no parent",
-        )
-    })?;
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-    write(temporary.as_file_mut())?;
-    temporary.as_file().sync_all()?;
-    temporary.persist(path).map_err(|error| error.error)?;
-    Ok(())
+    crate::persistence::write_atomic_with_policy(
+        path,
+        crate::persistence::SymlinkPolicy::ReplaceLink,
+        write,
+    )
 }
 
 #[cfg(test)]
