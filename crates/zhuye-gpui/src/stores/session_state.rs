@@ -16,6 +16,9 @@ use crate::stores::types::{
 #[derive(Debug, Clone, Default)]
 pub struct SessionState {
     pub(in crate::stores) loaded_session_id: Option<String>,
+    pub(in crate::stores) started_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub(in crate::stores) workspace: Option<String>,
+    pub(in crate::stores) session_list_synced: bool,
     pub(in crate::stores) session: Option<SessionConfigMirror>,
     pub(in crate::stores) permission_mode: String,
     pub(in crate::stores) turns: Vec<Turn>,
@@ -126,6 +129,12 @@ impl SessionState {
         }
         if self.session.is_none() {
             self.session = bg.session;
+        }
+        if self.started_at.is_none() {
+            self.started_at = bg.started_at;
+        }
+        if self.workspace.is_none() {
+            self.workspace = bg.workspace;
         }
         if self.context_window_size.is_none() {
             self.context_window_size = bg.context_window_size;

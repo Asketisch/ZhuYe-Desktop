@@ -246,6 +246,91 @@ impl AgentStore {
     }
 }
 
+use crate::ui::nav::NavController;
+use zhuye_protocol::{EventMsg, RolloutRecord};
+
 pub(crate) fn is_any_window_active(cx: &App) -> bool {
     cx.active_window().is_some()
+}
+
+pub(crate) fn sync_session_meta_from_records(
+    cur: &mut crate::stores::session_state::SessionState,
+    records: &[RolloutRecord],
+    has_replayed_turns: bool,
+) {
+    if let Some((started_at, ws)) = records.iter().find_map(|r| match r {
+        RolloutRecord::SessionMeta {
+            started_at,
+            workspace,
+            ..
+        } => Some((*started_at, workspace.clone())),
+        _ => None,
+    }) {
+        if cur.started_at.is_none() {
+            cur.started_at = Some(started_at);
+        }
+        if cur.workspace.is_none() {
+            cur.workspace = Some(ws.unwrap_or_default());
+        }
+    }
+    cur.session_list_synced = has_replayed_turns;
+}
+
+impl AgentStore {
+    /// 仅在后端已实质落盘/产出首条内容或回合收尾时同步刷新侧栏与首页会话列表，规避提交瞬间 `0ms` 空壳竞态。
+    pub(crate) fn maybe_refresh_sessions_for_foreground_batch(
+        &mut self,
+        events: &[zhuye_protocol::Event],
+        cx: &mut gpui_kit::App,
+    ) {
+        let has_terminal = events.iter().any(|ev| {
+            matches!(
+                &ev.msg,
+                EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_)
+            )
+        });
+        let has_progress = events.iter().any(|ev| {
+            matches!(
+                &ev.msg,
+                EventMsg::AgentMessage(_)
+                    | EventMsg::AgentMessageDelta(_)
+                    | EventMsg::ToolCallBegin(_)
+                    | EventMsg::ToolCallEnd(_)
+                    | EventMsg::PlanDraftUpdated(_)
+                    | EventMsg::PlanReady(_)
+                    | EventMsg::ContextCompacted(_)
+            )
+        });
+        if has_terminal || (has_progress && !self.state.current.session_list_synced) {
+            self.state.current.session_list_synced = true;
+            NavController::trigger_session_refresh(cx);
+        }
+    }
+
+    /// 后台会话产生成熟输出或回合终态时触发会话列表刷新，维持列表进度与计数同步。
+    pub(crate) fn maybe_refresh_sessions_for_background_event(
+        &mut self,
+        session_id: &str,
+        event: &zhuye_protocol::Event,
+        cx: &mut gpui_kit::App,
+    ) {
+        let should_refresh = match &event.msg {
+            EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_) | EventMsg::ShutdownComplete => {
+                if let Some(bg) = self.background.get_mut(session_id) {
+                    bg.session_list_synced = true;
+                }
+                true
+            }
+            EventMsg::AgentMessage(_)
+            | EventMsg::AgentMessageDelta(_)
+            | EventMsg::ToolCallBegin(_) => self
+                .background
+                .get_mut(session_id)
+                .is_some_and(|bg| !std::mem::replace(&mut bg.session_list_synced, true)),
+            _ => false,
+        };
+        if should_refresh {
+            NavController::trigger_session_refresh(cx);
+        }
+    }
 }

@@ -49,6 +49,8 @@ pub mod palette;
 pub mod palette_catalog;
 pub mod plan_dock;
 pub mod sidebar;
+#[cfg(all(test, feature = "test-support"))]
+mod sidebar_live_sync_tests;
 pub mod sidebar_ops;
 pub mod sidebar_row;
 pub mod sidebar_sections;

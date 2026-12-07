@@ -135,6 +135,7 @@ impl AgentStore {
 
         let new_pending = self.pending_interaction_count();
         self.refresh_notifications_and_dock(prev_pending, new_pending, locale, cx);
+        self.maybe_refresh_sessions_for_foreground_batch(events, cx);
 
         if need_resync && let Some(sid) = self.state.current.loaded_session_id.clone() {
             self.trigger_background_resync(sid, agent.clone(), cx);
@@ -155,6 +156,7 @@ impl AgentStore {
         }
         let prev = self.background.total_pending_count();
         self.background.ingest(session_id, event);
+        self.maybe_refresh_sessions_for_background_event(session_id, event, cx);
         let next = self.background.total_pending_count();
         if let Some(prefs) = cx.try_global::<PreferencesStore>() {
             let opts = prefs.snapshot().notify;
@@ -178,17 +180,9 @@ impl AgentStore {
         agent: &MinimalAgent,
         cx: &mut Context<Self>,
     ) {
-        let (replayed_turns, compactions) = turns_from_rollout(records);
-        let plan = plan_from_rollout(records);
-        let todos = todos_from_rollout(records);
-        let tokens = tokens_from_rollout(records);
-        self.apply_hydrated_session_inner(
+        self.hydrate_from_rollout_records(
             session_id.clone(),
-            replayed_turns,
-            compactions,
-            plan,
-            todos,
-            tokens,
+            records,
             Some(&out.permission_mode),
             agent,
         );
@@ -214,10 +208,22 @@ impl AgentStore {
         agent: &MinimalAgent,
         cx: &mut Context<Self>,
     ) {
-        let (replayed_turns, compactions) = turns_from_rollout(typed_records);
-        let plan = plan_from_rollout(typed_records);
-        let todos = todos_from_rollout(typed_records);
-        let tokens = tokens_from_rollout(typed_records);
+        self.hydrate_from_rollout_records(session_id, typed_records, None, agent);
+        cx.notify();
+    }
+
+    fn hydrate_from_rollout_records(
+        &mut self,
+        session_id: String,
+        records: &[RolloutRecord],
+        authoritative_perm_mode: Option<&str>,
+        agent: &MinimalAgent,
+    ) {
+        let (replayed_turns, compactions) = turns_from_rollout(records);
+        let plan = plan_from_rollout(records);
+        let todos = todos_from_rollout(records);
+        let tokens = tokens_from_rollout(records);
+        let has_turns = !replayed_turns.is_empty();
         self.apply_hydrated_session_inner(
             session_id,
             replayed_turns,
@@ -225,10 +231,14 @@ impl AgentStore {
             plan,
             todos,
             tokens,
-            None,
+            authoritative_perm_mode,
             agent,
         );
-        cx.notify();
+        crate::stores::agent_effects::sync_session_meta_from_records(
+            &mut self.state.current,
+            records,
+            has_turns,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]

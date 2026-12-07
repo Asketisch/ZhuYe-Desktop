@@ -67,13 +67,17 @@ impl BackgroundSessionsStore {
         if session_id.is_empty() {
             return;
         }
-        let session = self
+        let mut session = self
             .by_session
             .remove(session_id)
             .unwrap_or_else(|| SessionState {
                 loaded_session_id: Some(session_id.to_string()),
+                started_at: Some(chrono::Utc::now()),
                 ..SessionState::new()
             });
+        if session.started_at.is_none() {
+            session.started_at = Some(chrono::Utc::now());
+        }
         let mut temp_state = AgentState {
             current: session,
             ..AgentState::new()
@@ -155,6 +159,16 @@ impl BackgroundSessionsStore {
             }
         }
         changed
+    }
+
+    /// 只读迭代当前内存托管的后台会话快照（供侧栏与实时投影读取）。
+    pub(in crate::stores) fn iter(&self) -> impl Iterator<Item = (&String, &SessionState)> {
+        self.by_session.iter()
+    }
+
+    /// 获取指定后台会话的可变引用（用于同步刷新标志位）。
+    pub(in crate::stores) fn get_mut(&mut self, session_id: &str) -> Option<&mut SessionState> {
+        self.by_session.get_mut(session_id)
     }
 
     /// 清理某会话的后台快照。

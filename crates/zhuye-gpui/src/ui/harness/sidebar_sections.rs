@@ -68,16 +68,24 @@ impl SidebarView {
             }
         }
 
+        let active_ws = cx
+            .try_global::<HostRuntime>()
+            .and_then(|rt| rt.agent.active_workspace())
+            .map(|p| p.display().to_string())
+            .filter(|p| {
+                !zhuye_desktop_host::services::workspaces::is_placeholder_workspace_path(p)
+            });
+
         let mut children_map: HashMap<String, Vec<SessionInfo>> = HashMap::new();
         let mut top_sessions: Vec<SessionInfo> = Vec::new();
-        for sess in &self.sessions {
+        for sess in self.collect_merged_sessions(active_ws.as_deref(), cx) {
             if let Some(parent) = &sess.parent_session_id {
                 children_map
                     .entry(parent.to_string())
                     .or_default()
-                    .push(sess.clone());
+                    .push(sess);
             } else {
-                top_sessions.push(sess.clone());
+                top_sessions.push(sess);
             }
         }
         top_sessions.retain(|s| {
@@ -140,14 +148,6 @@ impl SidebarView {
             }
             grouped.entry(ws_key).or_default().push(sess);
         }
-
-        let active_ws = cx
-            .try_global::<HostRuntime>()
-            .and_then(|rt| rt.agent.active_workspace())
-            .map(|p| p.display().to_string())
-            .filter(|p| {
-                !zhuye_desktop_host::services::workspaces::is_placeholder_workspace_path(p)
-            });
 
         if !self.pending_only {
             let mut register_ws = |path: &str, label: &str| {
