@@ -10,7 +10,7 @@ use gpui_kit::{
 use crate::stores::types::UserAttachmentMeta;
 use crate::theme::tokens::{RADIUS_LG, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::conversation::message_list::TurnActionHandlers;
-use crate::ui::primitives::{badge_pill, mini_action_chip, status_dot, tr};
+use crate::ui::primitives::{badge_pill, mini_action_chip, named_debug_selector, status_dot, tr};
 use crate::widgets::markdown::{ImageLightbox, LightboxImage};
 
 // 保持 `conversation::message_rows` 原有重导出契约不变。
@@ -327,4 +327,33 @@ pub(crate) fn render_turn_actions(
                 ))
             })
         })
+}
+
+/// 渲染回合在完成前中止的只读提示条（主会话与子代理只读查看共用，避免误判为正常完成）。
+pub(crate) fn render_aborted_turn_notice(
+    turn_id: &str,
+    t: &ZhuyeTheme,
+    cx: &App,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let id = gpui_kit::ElementId::from(format!("turn-aborted-notice-{turn_id}"));
+    let el = div()
+        .id(id.clone())
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(px(RADIUS_SM))
+        .bg(t.warn_bg)
+        .border_1()
+        .border_color(t.warn)
+        .text_size(px(t.fs_xs))
+        .text_color(t.warn)
+        .child(
+            Icon::new(IconName::TriangleAlert)
+                .size(px(12.0))
+                .text_color(t.warn),
+        )
+        .child(tr("chat.turn.abortedHint", cx));
+    named_debug_selector(el, &id)
 }

@@ -79,6 +79,7 @@ impl AgentStore {
         let locale = I18nState::current_locale(cx);
         let prev_pending = self.pending_interaction_count();
 
+        let mut should_refresh_goal = false;
         for event in events {
             if self.seq_tracker.observe(event) {
                 need_resync = true;
@@ -92,6 +93,17 @@ impl AgentStore {
             ) {
                 self.pending_permission_sync = false;
             }
+            if matches!(
+                &event.msg,
+                zhuye_protocol::EventMsg::TurnComplete(_)
+                    | zhuye_protocol::EventMsg::TurnAborted(_)
+            ) || matches!(
+                &event.msg,
+                zhuye_protocol::EventMsg::Error(err)
+                    if err.code == "GOAL_VERIFY_FAILED" || err.code == "GOAL_TURN_CAP"
+            ) {
+                should_refresh_goal = true;
+            }
             let effects = reduce_event(&mut self.state, event);
             self.materialize_toasts(&effects.toasts, locale);
             combined_effects.push((event.msg.clone(), effects));
@@ -102,9 +114,16 @@ impl AgentStore {
             self.dispatch_effects(msg, effects, agent, cx);
         }
 
-        if let Some(snapshot) = agent.goal_snapshot() {
-            self.state.current.goal_active = true;
-            self.goal_snapshot = Some(snapshot);
+        match agent.goal_snapshot() {
+            Some(snapshot) => {
+                self.state.current.goal_active = true;
+                self.goal_snapshot = Some(snapshot);
+            }
+            None if should_refresh_goal || self.goal_snapshot.is_some() => {
+                self.state.current.goal_active = false;
+                self.goal_snapshot = None;
+            }
+            None => {}
         }
 
         let new_pending = self.pending_interaction_count();

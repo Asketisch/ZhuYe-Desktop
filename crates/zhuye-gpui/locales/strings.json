@@ -1147,6 +1147,10 @@
     "en": "used {tools}",
     "zh-CN": "已使用 {tools}"
   },
+  "chat.turn.abortedHint": {
+    "en": "Run aborted before completion; output may be partial.",
+    "zh-CN": "本轮在完成前已中止，输出可能不完整。"
+  },
   "chat.viewing": {
     "en": "Viewing session",
     "zh-CN": "正在查看会话"

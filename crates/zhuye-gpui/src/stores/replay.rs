@@ -11,10 +11,12 @@ use zhuye_protocol::{ContentBlock, MessageRole, RolloutRecord, ToolOutput};
 use crate::stores::aux_types::QuestionCardStatus;
 use crate::stores::policy::is_image_marker_text;
 use crate::stores::reducer::parse_todos_from_metadata;
+use crate::stores::replay_reconcile::{
+    apply_replayed_lifecycle_record, finalize_replayed_turn, set_replayed_tool_status,
+};
 use crate::stores::turns::{summarize_args, summarize_tool_output_value};
 use crate::stores::turns_question::{
-    close_pending_question_cards, is_ask_question_tool, merge_question_tool_output,
-    parse_questions_from_args,
+    is_ask_question_tool, merge_question_tool_output, parse_questions_from_args,
 };
 use crate::stores::types::{
     CompactionStats, PlanDocState, PlanDocStatus, TodoItemState, TokenSnapshot, TokenState,
@@ -126,12 +128,14 @@ pub fn turns_from_rollout(records: &[RolloutRecord]) -> (Vec<Turn>, CompactionSt
                 compactions.removed_messages += *removed_count;
                 compactions.last = Some(format!("{strategy}: {removed_count} msgs"));
             }
-            _ => {}
+            other => {
+                let _ = apply_replayed_lifecycle_record(&mut turns, &mut index, other);
+            }
         }
     }
 
     for turn in &mut turns {
-        close_pending_question_cards(&mut turn.items, QuestionCardStatus::Cancelled);
+        finalize_replayed_turn(turn);
     }
 
     (turns, compactions)
@@ -211,6 +215,15 @@ fn append_rollout_content(
                 .get("is_error")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            set_replayed_tool_status(
+                items,
+                call_id,
+                if is_error {
+                    ToolCallStatus::Error
+                } else {
+                    ToolCallStatus::Done
+                },
+            );
             if !summary.text.is_empty() || summary.diff.is_some() || is_error {
                 items.push(TurnItem::ToolOutput {
                     call_id: call_id.to_string(),
@@ -301,7 +314,7 @@ fn push_typed_block(
                 tool_name: name,
                 args_summary: summary,
                 call_id: id,
-                status: ToolCallStatus::Done,
+                status: ToolCallStatus::Running,
                 child_id: None,
                 args_stream: None,
                 output_stream: None,
@@ -314,6 +327,15 @@ fn push_typed_block(
             if merge_question_tool_output(items, &call_id, output.is_error, &output, None, false) {
                 return;
             }
+            set_replayed_tool_status(
+                items,
+                &call_id,
+                if output.is_error {
+                    ToolCallStatus::Error
+                } else {
+                    ToolCallStatus::Done
+                },
+            );
             let summary = crate::stores::turns::summarize_tool_output(&output);
             if summary.text.is_empty() && summary.diff.is_none() && !output.is_error {
                 return;

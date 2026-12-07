@@ -60,16 +60,20 @@ pub(super) fn apply_background_task_updated(
     }
 }
 
-/// 若回合是由引擎空闲自动唤醒触发（`bg-wake-*`），向该回合顶部追加简洁系统说明项。
+/// 若回合是由引擎空闲自动唤醒（`bg-wake-*`）或 `/goal` 续行（`goal-cont-*`）触发，向回合顶部追加说明项。
 pub(super) fn maybe_append_background_wake_note(state: &mut AgentState, event_id: &str) {
-    if !event_id.starts_with("bg-wake-") {
+    let note = if event_id.starts_with("bg-wake-") {
+        "后台进程已结束，已自动唤醒会话继续执行"
+    } else if event_id.starts_with("goal-cont-") {
+        "Goal 校验未通过，自动进入下一轮继续执行"
+    } else {
         return;
-    }
+    };
     append_item(
         &mut state.current.turns,
         event_id,
         TurnItem::SystemNote {
-            text: "后台进程已结束，已自动唤醒会话继续执行".to_string(),
+            text: note.to_string(),
         },
     );
 }

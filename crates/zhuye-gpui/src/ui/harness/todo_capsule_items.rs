@@ -7,7 +7,7 @@ use gpui_kit::{
     AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled, WeakEntity, div, prelude::FluentBuilder as _, px,
 };
-use zhuye_protocol::event_msg::{SubagentRunStateMirror, SubagentStatusSnapshot};
+use zhuye_protocol::event_msg::SubagentStatusSnapshot;
 
 use super::sections::{CapsuleSection, render_collapsible_section, set_capsule_open_with_prefs};
 use crate::stores::DockTabKind;
@@ -16,7 +16,7 @@ use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};
 use crate::ui::conversation::ChatView;
 use crate::ui::conversation::activity::{TurnFileChange, derive_turn_changes};
 use crate::ui::nav::{NavController, ShellActions};
-use crate::ui::primitives::{badge_pill, pill_btn, tr};
+use crate::ui::primitives::{badge_pill, pill_btn, subagent_state_badge, tr};
 
 /// 渲染「Subagents」可折叠分节。
 pub(super) fn render_subagents_section(
@@ -53,7 +53,6 @@ pub(super) fn render_subagents_section(
             } else {
                 child.role.clone()
             };
-            let is_running = matches!(child.state, SubagentRunStateMirror::Running);
             div()
                 .id(("chat-pop-sub-row", idx))
                 .flex()
@@ -89,19 +88,7 @@ pub(super) fn render_subagents_section(
                                 .child(label),
                         ),
                 )
-                .child(badge_pill(
-                    tr(
-                        if is_running {
-                            "common.running"
-                        } else {
-                            "common.done"
-                        },
-                        cx,
-                    ),
-                    if is_running { t.accent_bg } else { t.ok_bg },
-                    if is_running { t.accent } else { t.ok },
-                    t,
-                ))
+                .child(subagent_state_badge(child.state, false, t, cx))
         }))
         .when(list.is_empty(), |col| {
             col.children(state.subagents().feed.iter().rev().take(4).map(|entry| {

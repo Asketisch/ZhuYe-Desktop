@@ -17,6 +17,7 @@ pub mod preferences;
 pub mod queue;
 pub mod reducer;
 pub mod replay;
+mod replay_reconcile;
 #[cfg(test)]
 mod replay_tests;
 pub mod session_effects;

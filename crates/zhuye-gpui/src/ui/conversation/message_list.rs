@@ -16,9 +16,9 @@ use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::conversation::activity::{GroupedTurnBlock, derive_turn_changes, group_turn_items};
 use crate::ui::conversation::message_items::render_passive_turn_block;
 use crate::ui::conversation::message_rows::{
-    ActivityGroupRenderOpts, ThinkingRenderOpts, TurnChangesCardCtx, render_activity_group,
-    render_thinking_block, render_turn_actions, render_turn_changes_card, render_user_attachments,
-    render_user_text_row,
+    ActivityGroupRenderOpts, ThinkingRenderOpts, TurnChangesCardCtx, render_aborted_turn_notice,
+    render_activity_group, render_thinking_block, render_turn_actions, render_turn_changes_card,
+    render_user_attachments, render_user_text_row,
 };
 use crate::ui::conversation::question_card::{QuestionCardViewProps, render_history_question_card};
 use crate::ui::conversation::queue_strip::render_queued_strip;
@@ -305,6 +305,9 @@ impl MessageListView {
             .gap(px(8.0))
             .children(rendered_blocks)
             .when(!changes.is_empty(), |el| el.child(changes_card))
+            .when(is_aborted, |el| {
+                el.child(render_aborted_turn_notice(&tid_ch, t, cx))
+            })
             .when(!read_only && !is_streaming, |el| {
                 el.child(render_turn_actions(
                     &tid_ch,

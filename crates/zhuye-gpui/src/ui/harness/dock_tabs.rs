@@ -13,7 +13,7 @@ use crate::stores::{AgentStoreHandle, DockTabKind};
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
 use crate::ui::nav::{NavController, ShellActions};
 use crate::ui::primitives::{
-    badge_pill, format_compact_tokens, icon_btn_tip, pill_btn, tr, tr_vars,
+    format_compact_tokens, icon_btn_tip, pill_btn, subagent_state_badge, tr, tr_vars,
 };
 use crate::widgets::code_diff::CodeViewerView;
 
@@ -80,19 +80,7 @@ pub(crate) fn render_agents_tab(t: &ZhuyeTheme, cx: &App) -> AnyElement {
                                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                                 .text_color(t.fg)
                                 .child(child.role)
-                                .child(badge_pill(
-                                    tr(
-                                        if is_running {
-                                            "common.running"
-                                        } else {
-                                            "common.done"
-                                        },
-                                        cx,
-                                    ),
-                                    if is_running { t.accent_bg } else { t.ok_bg },
-                                    if is_running { t.accent } else { t.ok },
-                                    t,
-                                )),
+                                .child(subagent_state_badge(child.state, false, t, cx)),
                         )
                         .child(
                             div()
