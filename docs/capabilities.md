@@ -9,7 +9,9 @@
 > `crates/zhuye-desktop-host/src/**`（宿主机协调层）+ `crates/zhuye-gpui/src/**`（纯 Rust GPUI 原生前端）。
 > 历史各轮审计流水见文末「[历史审计记录](#历史审计记录)」。
 
-> 最近审计：submodule `fda396d`（上一审计 `2ab9ff2`）。本批为桌面端 `desktop-patches` 本地补丁（`2ab9ff2d..fda396d0`）：**协议面（`Op` 29 / `EventMsg` 63）与外部依赖零变化**。①`zhuye-core` `turn_runner::handle_user_input` 在排空 `steering_queue` 时保留 `SteeringPriority::Attachment` 语义并用 `reminder::wrap_inline` 包裹文本，且 `goal-cont-*` 在 `steering_queue` 已含 `[goal continuation]` 时不叠放重复唤醒文案；②`input::build_goal_continuation_submission` 与 `zhuye-session::queue_driver` 对内部 `/goal` 自动续跑提示统一包裹 `<system-reminder>` 并对齐 `goal-cont-` / `__goal_auto_continue__` 标识；桌面端闭环见 §3.49。
+> 最近审计：submodule `e48db9a`（上一审计 `fda396d`）。本批为桌面端 `desktop-patches` 本地补丁（`fda396d0..e48db9a8`）：**协议面（`Op` 29 / `EventMsg` 63）与外部依赖零变化**。①`zhuye-llm` 收敛流式默认读空闲超时 `DEFAULT_STREAM_READ_TIMEOUT = 120s`（覆盖 `anthropic`/`openai`/`google`/`responses`，建连仍封顶 10s）；②`zhuye-core` `model_call` 将 `RETRY_TOTAL_BUDGET` 升至 `1200s` 以匹配 `10 × 120s` 重试预算，收敛就地重试与冷却切换逻辑到统一辅助函数，且对「单凭据 + 无 fallback」遇 `5xx`/`Overloaded` 改走指数退避就地重试直至跑满 `max_attempts = 10`（保持 `429`/`401`/配额耗尽即时冷却切换语义不变），同时在 `record_failed_model_call` 留存完整 `tried` 与诊断日志；③`zhuye-core` `submission_loop` / `turn_runner` 在 `final_state.deferred_error.take()` 前捕获 `error:{code}:{message} [tried: ...]` 写入 `RolloutRecord::InputDisposition.reason`，并在因凭据/重试/限流/鉴权耗尽终态失败后设置 `suppress_auto_bg_wake` 抑制已完结后台任务立刻自唤醒 0ms 幽灵续跑，待用户主动续行再恢复投递；闭环见 §3.50。
+
+> 上一轮审计：submodule `fda396d`（上一审计 `2ab9ff2`）。本批为桌面端 `desktop-patches` 本地补丁（`2ab9ff2d..fda396d0`）：**协议面（`Op` 29 / `EventMsg` 63）与外部依赖零变化**。①`zhuye-core` `turn_runner::handle_user_input` 在排空 `steering_queue` 时保留 `SteeringPriority::Attachment` 语义并用 `reminder::wrap_inline` 包裹文本，且 `goal-cont-*` 在 `steering_queue` 已含 `[goal continuation]` 时不叠放重复唤醒文案；②`input::build_goal_continuation_submission` 与 `zhuye-session::queue_driver` 对内部 `/goal` 自动续跑提示统一包裹 `<system-reminder>` 并对齐 `goal-cont-` / `__goal_auto_continue__` 标识；桌面端闭环见 §3.49。
 
 > 上一轮审计：submodule `2ab9ff2`（上一审计 `e3974ed`）。本批为桌面端 `desktop-patches` 本地补丁（`e3974ed7..2ab9ff2d`）：**协议面（`Op` 29 / `EventMsg` 63）与外部依赖零变化**。①`zhuye-core` 在 `AgentConfig` 新增会话级固定审批策略槽 `approval_policy: Arc<RwLock<Option<ApprovalPolicy>>>`（`with_approval_policy` / `set_approval_policy` / `current_approval_policy`），并在 `submission_loop::LoopState` 记录最近根回合设置 `last_turn_settings`；②`build_goal_continuation_submission`（`goal-cont-*`）与 `build_background_wake_submission`（`bg-wake-*`）改由 `effective_continuation_settings` 沿用「实时固定策略优先 + `last_turn_settings` 兜底 + `sandbox_default` 回填」，`turn_runner` 为缺省覆盖统一回填会话级 `approval_policy` / `sandbox_policy`（同时消除子代理与 `.git` 写锁在续跑时退回）；桌面端闭环见 §3.48。
 
@@ -687,3 +689,16 @@ toast（半成品输出被 `agent_message_reset` 清空后的显性反馈），�
 | 智能滚动与一键回底 | `MessageScrollFollower` 消除微幅上滑死区与贴底吸回陷阱、追踪偏移基线防滚动条上拖失效与内容增高误断开、并禁止 `goal-cont-*` / `bg-wake-*` 抢夺滚动；`MessageListView` 在离开底部时于输入框上方渲染「回到底部」胶囊浮钮（`chat-scroll-to-bottom`）点击一键置底 |
 
 回归用例：`zhuye-core` `standalone_goal_mode_passes_nonempty_model_and_auto_continues_until_met`、`zhuye-desktop-host` `filters_legacy_and_wrapped_goal_continuation_from_titles`、`zhuye-gpui` `replay_hides_goal_continuation_user_bubbles_for_wrapped_and_legacy_records`、`micro_trackpad_scroll_up_and_scrollbar_drag_stay_disengaged`、`streaming_growth_keeps_following_while_goal_cont_turn_does_not_steal_scroll`、`scroll_to_bottom_button_tracks_scroll_position_and_ignores_goal_continuation`。
+
+### 3.50 单凭据 5xx/超时重试保护、失败诊断落盘与后台幽灵续跑抑制（submodule `fda396d` → `e48db9a`）
+
+针对实测会话 `c77e74bb`（单凭据且无路由 fallback）中流式 `SSE_PARSE_ERROR` 重试至第 9 次后因单一 `5xx`/超时触发凭据冷却即提前 `ALL_CREDENTIALS_EXHAUSTED`、300s 读空闲超时直接打满 300s 重试预算、`InputDisposition.reason` 丢失具体错误与 `tried` 详情，以及失败后 25ms 内被已完成后台任务自动唤醒导致 `0ms` 二次失败的问题：
+
+| 维度 | 处理 |
+|---|---|
+| 读空闲与总重试预算对齐 | `zhuye-llm` `providers/mod.rs` 新增 `DEFAULT_STREAM_READ_TIMEOUT = 120s`（覆盖 `anthropic`/`openai`/`google`/`responses`，建连仍封顶 `10s`）；`zhuye-core` `model_call` 将 `RETRY_TOTAL_BUDGET` 调整为 `1200s`，保证 `max_attempts = 10` 在极端超时下仍有充足预算跑完 |
+| 单凭据 `5xx`/`Overloaded` 保护 | `retry.rs` 新增 `isolated_server_retry_base_ms` 与共享 `build_cooldown_reason`；`stream.rs` 将 `CooldownAndFailover` / `QuotaExhausted` 判定上移 `model_call/mod.rs`，当处于单凭据且无备用模型时遇到 `5xx` 或 `Overloaded` 不再首次冷却唯一凭据，而是按指数退避就地重试至用尽 `max_attempts`（`429 RateLimited` / `Auth` / `QuotaExhausted` 原冷却切池契约保持不变） |
+| 失败诊断信息与 rollout 留存 | `model_call::record_failed_model_call` 输出包含 `tried` 链路的结构化 `tracing::warn!` 并持久化进 telemetry `model-io`；`turn_runner` 在 `.take()` 清空 `deferred_error` 前构造 `error:{code}:{message} [tried: ...]` 写入 `RolloutRecord::InputDisposition.reason`（兼容桌面重放 `replay_reconcile` 解析格式） |
+| 失败后后台自唤醒抑制 | `submission_loop::SessionShared` 新增 `suppress_auto_bg_wake` 开关：当回合以凭据/重试/限流/鉴权耗尽失败收尾时开启抑制，阻断空闲后台任务完成立即触发 `bg-wake-*`；待用户主动发起下一轮 `Op::UserInput` 或正常完结后再解除抑制并如常携带挂起后台输出 |
+
+回归用例：`zhuye-core` `isolated_server_retry_base_ms_matches_5xx_and_overloaded`、`single_cred_mixed_server_errors_burn_all_10_attempts_and_log_tried`、`single_cred_recovers_on_10th_attempt_after_9_timeouts`、`single_cred_rate_limited_still_cools_down_immediately`、`failed_turn_suppresses_auto_bg_wake_until_next_user_input`。
