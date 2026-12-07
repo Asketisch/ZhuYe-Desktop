@@ -475,6 +475,10 @@
     "en": "Deny",
     "zh-CN": "拒绝"
   },
+  "approval.fromSubagent": {
+    "en": "From subagent: {source}",
+    "zh-CN": "来自子代理: {source}"
+  },
   "approval.hookBadge": {
     "en": "Hook",
     "zh-CN": "钩子"

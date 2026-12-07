@@ -170,6 +170,13 @@ impl AgentStore {
             self.apply_pending_gates(&out.pending_gates);
         }
         self.sync_new_session_policies(&session_id, !records.is_empty(), agent, cx);
+        if agent.is_install_done() && agent.thread_workspace().is_some() {
+            // 绑定到运行中/可恢复会话时顺手拉取一次 SubagentStatus 快照，避免重开会话漏显示运行中子代理。
+            let agent_clone = agent.clone();
+            agent.spawn_task(async move {
+                let _ = services::agent::query_subagents(&agent_clone, None).await;
+            });
+        }
         cx.notify();
     }
 

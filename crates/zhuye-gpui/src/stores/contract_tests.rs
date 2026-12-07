@@ -202,6 +202,8 @@ fn approval_ignores_plan_and_tool_end_preserves_pending_questions() {
                     summary: "Plan".into(),
                 },
                 risk: RiskLevel::Low,
+                source_role: None,
+                source_session_id: None,
             }),
         ),
     );

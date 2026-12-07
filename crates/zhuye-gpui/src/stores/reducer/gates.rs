@@ -35,6 +35,8 @@ pub(super) fn apply_approval_request(state: &mut AgentState, ev: &ApprovalReques
                     preview: summarize_args(args, Some(tool_name)),
                     args: Some(args.clone()),
                     risk: ev.risk,
+                    source_role: ev.source_role.clone(),
+                    source_session_id: ev.source_session_id.clone(),
                 });
             }
         }
@@ -55,6 +57,8 @@ pub(super) fn apply_approval_request(state: &mut AgentState, ev: &ApprovalReques
                     preview: decision_preview.clone(),
                     args: None,
                     risk: ev.risk,
+                    source_role: ev.source_role.clone(),
+                    source_session_id: ev.source_session_id.clone(),
                 });
             }
         }
