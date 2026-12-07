@@ -52,6 +52,26 @@ pub async fn prepare_and_submit_turn(
         }
     }
 
+    // 在会话绑定前预先把本轮携带的审批策略固定到目标会话缓存，
+    // 使 bind_session 新建/重绑线程立即带上该策略并在 Goal/后台续跑间保持一致。
+    let submitted_policy = match &spec.submission.op {
+        Op::UserInput {
+            thread_settings, ..
+        } => thread_settings.approval_policy,
+        _ => None,
+    };
+    let target_tid = spec
+        .target_session_id
+        .as_deref()
+        .map(ThreadId::parse_str)
+        .transpose()
+        .map_err(|e| HostError {
+            msg: format!("会话 ID 无效: {e}"),
+        })?;
+    if let Some(policy) = submitted_policy {
+        agent.set_pinned_approval_policy(target_tid.or_else(|| agent.bound_session_id()), policy);
+    }
+
     // 必须在会话绑定与进入 Goal 模式之前放行 `[sandbox].allow_network`，
     // 否则先写进线程内存的 `GoalController` / 权限态会被 `FullAccess` 引发的热重绑冲掉。
     if submission_requires_full_access_network(&spec.submission) {
@@ -60,10 +80,7 @@ pub async fn prepare_and_submit_turn(
 
     if agent.model_registry_ready() {
         let mut need_sync = spec.sync_prefs_even_if_bound;
-        if let Some(sid_str) = spec.target_session_id.as_deref() {
-            let tid = ThreadId::parse_str(sid_str).map_err(|e| HostError {
-                msg: format!("会话 ID 无效: {e}"),
-            })?;
+        if let Some(tid) = target_tid {
             let ws_mismatch = agent
                 .thread_workspace()
                 .is_some_and(|tw| !services::workspaces::same_path(&tw, &agent.workspace()));
@@ -71,6 +88,13 @@ pub async fn prepare_and_submit_turn(
                 services::sessions::bind_session(agent, tid).await?;
                 need_sync = true;
             }
+        }
+        // bind_session 若提升了既有后台线程（绕过 construct_thread），需再同步一次至当前线程。
+        if let Some(policy) = submitted_policy {
+            agent.set_pinned_approval_policy(
+                target_tid.or_else(|| agent.bound_session_id()),
+                policy,
+            );
         }
         if need_sync {
             if let Some(mode) = spec.permission_mode.as_deref() {

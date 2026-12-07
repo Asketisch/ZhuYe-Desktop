@@ -174,6 +174,10 @@ pub fn construct_thread(
             cfg_snapshot.active.max_iterations,
         ))
         .with_goal_max_turns(cfg_snapshot.goal.as_ref().and_then(|g| g.max_turns))
+        .with_sandbox_default(Some(super::sandbox::effective_os_sandbox_enabled(
+            cfg_snapshot.sandbox.os_level.unwrap_or(true),
+        )))
+        .with_approval_policy(agent.effective_pinned_approval_policy(sid))
         .with_token_budget(zhuye_core::config::token_budget_from_env(
             cfg_snapshot
                 .token_budget

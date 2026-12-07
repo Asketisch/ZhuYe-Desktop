@@ -15,8 +15,8 @@ use super::agent_store::AgentStore;
 use crate::app::HostRuntime;
 use crate::stores::notify::active_pending_interaction_count;
 use crate::stores::policy::{
-    clear_stale_prompt_selection, promote_new_session_prefs, read_permission_preference,
-    read_prompt_selection,
+    clear_stale_prompt_selection, promote_new_session_prefs, read_approval_policy,
+    read_permission_preference, read_prompt_selection,
 };
 use crate::stores::preferences::PreferencesStore;
 use crate::stores::reducer::push_toast;
@@ -146,6 +146,10 @@ impl AgentStore {
             return;
         };
         promote_new_session_prefs(prefs, session_id);
+        let pinned_policy = read_approval_policy(prefs, Some(session_id));
+        if let Ok(tid) = zhuye_protocol::ThreadId::parse_str(session_id) {
+            agent.set_pinned_approval_policy(Some(tid), pinned_policy);
+        }
         if !has_records
             && let Some(mode) = read_permission_preference(prefs, Some(session_id))
             && mode != self.state.current.permission_mode

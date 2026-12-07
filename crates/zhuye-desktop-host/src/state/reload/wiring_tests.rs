@@ -169,3 +169,31 @@ async fn hot_reload_updates_goal_max_turns_in_place_without_rebind() {
     );
     assert_eq!(thread_after.config().current_goal_max_turns(), Some(28));
 }
+
+/// 强制热重载重建 `AgentThread` 时，之前为会话固定的 `ApprovalPolicy` 必须由 `thread_factory` 自动带入新线程。
+#[tokio::test]
+async fn hot_reload_forced_rebind_preserves_pinned_approval_policy() {
+    let agent = MinimalAgent::new_empty();
+    agent.install_agent_thread().await;
+    let sid = zhuye_protocol::ThreadId::new();
+    agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
+    agent.set_pinned_approval_policy(Some(sid), zhuye_protocol::ApprovalPolicy::FullAccess);
+    let thread_before = agent.current_thread().unwrap();
+    assert_eq!(
+        thread_before.config().current_approval_policy(),
+        Some(zhuye_protocol::ApprovalPolicy::FullAccess)
+    );
+
+    let old = with_group("");
+    let new = with_group("\n[sanitize]\nenabled = false\n");
+    *agent.inner.cfg.write() = new.clone();
+    let _ = hot_reload_provider_stack(&agent, &old, &new).await;
+
+    let thread_after = agent.current_thread().unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&thread_before, &thread_after));
+    assert_eq!(
+        thread_after.config().current_approval_policy(),
+        Some(zhuye_protocol::ApprovalPolicy::FullAccess),
+        "强制重绑重建线程后必须保持固定的 FullAccess 审批策略"
+    );
+}
