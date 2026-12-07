@@ -100,7 +100,14 @@ impl AgentStore {
             ) || matches!(
                 &event.msg,
                 zhuye_protocol::EventMsg::Error(err)
-                    if err.code == "GOAL_VERIFY_FAILED" || err.code == "GOAL_TURN_CAP"
+                    if matches!(
+                        err.code.as_str(),
+                        "GOAL_VERIFY_FAILED"
+                            | "GOAL_TURN_CAP"
+                            | "GOAL_BUDGET_EXCEEDED"
+                            | "GOAL_BLOCKED"
+                            | "GOAL_NO_PROGRESS"
+                    )
             ) {
                 should_refresh_goal = true;
             }

@@ -138,3 +138,34 @@ async fn hot_reload_detects_sanitize_section_change() {
         "脱敏不属于接入栈,不得重建 registry"
     );
 }
+
+/// `[goal].max_turns` 就地更新 `AgentConfig::goal_max_turns`，不重建接入栈也不重绑会话。
+#[tokio::test]
+async fn hot_reload_updates_goal_max_turns_in_place_without_rebind() {
+    let agent = MinimalAgent::new_empty();
+    agent.install_agent_thread().await;
+    let sid = zhuye_protocol::ThreadId::new();
+    agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
+    let thread_before = agent.current_thread().unwrap();
+    let registry_before = agent.inner.model_registry.lock().clone().unwrap();
+    assert_eq!(thread_before.config().current_goal_max_turns(), None);
+
+    let old = with_group("");
+    let new = with_group("\n[goal]\nmax_turns = 28\n");
+    *agent.inner.cfg.write() = new.clone();
+    let _ = hot_reload_provider_stack(&agent, &old, &new).await;
+
+    let thread_after = agent.current_thread().unwrap();
+    assert!(
+        std::sync::Arc::ptr_eq(&thread_before, &thread_after),
+        "[goal] 变更不应强拆重绑当前会话"
+    );
+    assert!(
+        std::sync::Arc::ptr_eq(
+            &registry_before,
+            &agent.inner.model_registry.lock().clone().unwrap()
+        ),
+        "[goal] 变更不应重建 registry"
+    );
+    assert_eq!(thread_after.config().current_goal_max_turns(), Some(28));
+}
