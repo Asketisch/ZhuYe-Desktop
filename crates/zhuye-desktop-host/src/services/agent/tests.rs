@@ -182,6 +182,18 @@ async fn prepare_and_submit_turn_preserves_goal_after_full_access_network_enable
     }
     let snap = snap.expect("FullAccess + Goal 单次绑定后 GoalController 状态不得丢失");
     assert_eq!(snap.goal, "Verify single bind preserves goal");
+    assert_eq!(
+        agent.effective_pinned_approval_policy(Some(tid)),
+        Some(ApprovalPolicy::FullAccess),
+        "FullAccess 必须同步固定在宿主机每会话缓存中"
+    );
+    assert_eq!(
+        agent
+            .current_thread()
+            .and_then(|t| t.config().current_approval_policy()),
+        Some(ApprovalPolicy::FullAccess),
+        "FullAccess 必须同步固定在当前 AgentThread::config 上供续跑/后台唤醒沿用"
+    );
 }
 
 #[tokio::test]

@@ -157,6 +157,52 @@ fn apply_permission_layers_with_user(
     cfg
 }
 
+impl super::MinimalAgent {
+    /// 固定指定会话（或未建绑占位）的审批策略，并同步更新匹配当前绑定的存活 `AgentThread`。
+    pub fn set_pinned_approval_policy(
+        &self,
+        sid: Option<zhuye_protocol::ThreadId>,
+        policy: zhuye_protocol::ApprovalPolicy,
+    ) {
+        const PINNED_POLICIES_CAP: usize = 1024;
+        match sid {
+            Some(id) => {
+                let mut map = self.inner.pinned_approval_policies.lock();
+                if map.len() >= PINNED_POLICIES_CAP && !map.contains_key(&id) {
+                    map.clear();
+                }
+                map.insert(id, policy);
+                drop(map);
+                *self.inner.pending_unbound_approval_policy.lock() = None;
+                if self.bound_session_id() == Some(id)
+                    && let Some(thread) = self.current_thread()
+                {
+                    thread.config().set_approval_policy(Some(policy));
+                }
+            }
+            None => {
+                *self.inner.pending_unbound_approval_policy.lock() = Some(policy);
+                if self.bound_session_id().is_none()
+                    && let Some(thread) = self.current_thread()
+                {
+                    thread.config().set_approval_policy(Some(policy));
+                }
+            }
+        }
+    }
+
+    /// 查询指定会话（`None` 时查未建绑占位）的固定审批策略，供 `thread_factory` 构造/重绑线程恢复。
+    pub fn effective_pinned_approval_policy(
+        &self,
+        sid: Option<zhuye_protocol::ThreadId>,
+    ) -> Option<zhuye_protocol::ApprovalPolicy> {
+        match sid {
+            Some(id) => self.inner.pinned_approval_policies.lock().get(&id).copied(),
+            None => *self.inner.pending_unbound_approval_policy.lock(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

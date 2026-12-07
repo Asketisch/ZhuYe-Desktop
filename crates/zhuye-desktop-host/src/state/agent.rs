@@ -104,6 +104,12 @@ pub(crate) struct MinimalAgentInner {
     pub memory_consolidation_started: std::sync::atomic::AtomicBool,
     /// 已接线的 goal-queue：模型侧 `queue` / `goal` 工具所属会话的队列 driver 句柄。
     pub goal_queue: ParkingMutex<Option<super::exec_tools::GoalQueueWiring>>,
+    /// 每会话固定的审批策略（切换/绑定/提交时写入），保证续跑、热重载重绑与后台唤醒权限一致。
+    pub pinned_approval_policies: ParkingMutex<
+        std::collections::HashMap<zhuye_protocol::ThreadId, zhuye_protocol::ApprovalPolicy>,
+    >,
+    /// 尚未绑定正式 `ThreadId` 前（首页新建会话前）用户选定的审批策略占位。
+    pub pending_unbound_approval_policy: ParkingMutex<Option<zhuye_protocol::ApprovalPolicy>>,
 }
 
 /// agent 诊断快照 —— 给前端显示状态徽标(ready / 是否有 API key / 模型 / 工作区)。
@@ -262,6 +268,8 @@ fn build_empty_inner_with_config(
         install_started: std::sync::atomic::AtomicBool::new(false),
         memory_consolidation_started: std::sync::atomic::AtomicBool::new(false),
         goal_queue: ParkingMutex::new(None),
+        pinned_approval_policies: ParkingMutex::new(std::collections::HashMap::new()),
+        pending_unbound_approval_policy: ParkingMutex::new(None),
         install_ready,
     }
 }

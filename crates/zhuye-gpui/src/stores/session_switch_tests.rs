@@ -12,6 +12,8 @@ use zhuye_protocol::{
 };
 
 use crate::stores::AgentStore;
+use crate::stores::policy::write_approval_policy;
+use crate::stores::preferences::PreferencesStore;
 use crate::stores::queue::{enqueue_message, select_queued_for_active_session};
 use crate::stores::types::ToastKind;
 
@@ -189,5 +191,37 @@ fn reconcile_background_clears_ghost_running_and_preserves_toasts(cx: &mut TestA
             s.clear_to_home(cx);
             assert_eq!(s.state().toasts().len(), 1);
         });
+    });
+}
+
+#[gpui_kit::test]
+fn complete_session_bind_syncs_saved_full_access_policy_into_host(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let agent = MinimalAgent::new_empty_isolated();
+        let prefs = PreferencesStore::load_from(None);
+        let sid = ThreadId::new();
+        write_approval_policy(&prefs, Some(&sid.to_string()), ApprovalPolicy::FullAccess);
+        cx.set_global(prefs);
+
+        let store = cx.new(|_| AgentStore::new());
+        store.update(cx, |s, cx| {
+            s.complete_session_bind(
+                sid.to_string(),
+                BindSessionOutput {
+                    permission_mode: "auto".into(),
+                    pending_gates: vec![],
+                    prompt_selection: None,
+                },
+                &[],
+                &agent,
+                cx,
+            );
+        });
+
+        assert_eq!(
+            agent.effective_pinned_approval_policy(Some(sid)),
+            Some(ApprovalPolicy::FullAccess),
+            "切回或绑定历史会话时，必须把已持久化的 FullAccess 策略同步固定到宿主机"
+        );
     });
 }

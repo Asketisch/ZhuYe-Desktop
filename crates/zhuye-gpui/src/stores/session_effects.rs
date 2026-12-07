@@ -79,11 +79,21 @@ pub fn apply_permission_selection(
     }
     sync_local_permission_mode(mode.as_str(), pending_sync, cx);
     if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
+        let target_sid = sid.as_deref().and_then(|s| ThreadId::parse_str(s).ok());
+        if let Some(p) = policy {
+            host.agent.set_pinned_approval_policy(
+                target_sid.or_else(|| host.agent.bound_session_id()),
+                p,
+            );
+        }
         cx.spawn(async move |_| {
             let _ = host
                 .spawn_agent(|agent| async move {
-                    if policy == Some(ApprovalPolicy::FullAccess) {
-                        let _ = services::connect::ensure_full_access_network(&agent).await;
+                    if let Some(p) = policy {
+                        if p == ApprovalPolicy::FullAccess {
+                            let _ = services::connect::ensure_full_access_network(&agent).await;
+                        }
+                        let _ = services::agent::set_approval_policy(&agent, target_sid, p).await;
                     }
                     services::agent::set_permission_mode_typed(&agent, mode).await
                 })

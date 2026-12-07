@@ -242,6 +242,17 @@ pub async fn set_permission_mode(agent: &MinimalAgent, mode: &str) -> HostResult
     set_permission_mode_typed(agent, mode).await
 }
 
+/// 将会话审批策略（询问 / 自动 / 完全访问等）固定到宿主机会话缓存与存活 `AgentThread`。
+pub async fn set_approval_policy(
+    agent: &MinimalAgent,
+    session_id: Option<zhuye_protocol::ThreadId>,
+    policy: zhuye_protocol::ApprovalPolicy,
+) -> HostResult<()> {
+    let target_sid = session_id.or_else(|| agent.bound_session_id());
+    agent.set_pinned_approval_policy(target_sid, policy);
+    Ok(())
+}
+
 /// 轮换权限模式。
 pub async fn cycle_permission_mode(agent: &MinimalAgent) -> HostResult<String> {
     agent

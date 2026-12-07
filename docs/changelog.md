@@ -4,6 +4,11 @@
 
 ## 未发布
 
+- **固定会话级审批策略，消除 `/goal` 自动续跑与后台唤醒权限降级弹窗（submodule `desktop-patches` `2ab9ff2d`）**：
+  1. **核心固定槽与自动续跑继承**：`zhuye-core` 为 `AgentConfig` 新增会话级固定审批策略 `approval_policy`（`with_approval_policy` / `set_approval_policy` / `current_approval_policy`），`turn_runner` 缺省时回退会话固定 `approval_policy` 与 `sandbox_default`；`LoopState.last_turn_settings` 配合 `effective_continuation_settings` 让 `goal-cont-*` 与 `bg-wake-*` 一致继承权限、沙箱与模型覆盖（并优先使用中途切换后的实时固定策略）。
+  2. **宿主机每会话缓存与热重载恢复**：`MinimalAgentInner` 新增每会话固定审批策略缓存，`thread_factory` 统一注入 `with_approval_policy` 与 `with_sandbox_default`（热重载强制重绑不丢权限），`services::agent::set_approval_policy` 与 `prepare_and_submit_turn` 在建绑前/后原子固定。
+  3. **GPUI 零竞态同步**：`session_effects::apply_permission_selection`、历史/新建会话 `sync_new_session_policies` 与 `worktree_submit` 均即时将已持久化 `ApprovalPolicy` 固定到宿主机与 `AgentThread`。
+
 - **修复 `/goal` 模式因缓存重读与隐式 500k 预算在首轮误判停机、补齐无进度熔断与停机错误反馈（submodule `desktop-patches` `e3974ed7`）**：
   1. **无上限预算与有效用量计费**：`zhuye-goal` 将 `token_budget = None` 修正为不设 token 预算上限（`DEFAULT_TOKEN_BUDGET` 仅作常量兼容保留），确保目标已达成且命令通过（`met`）优先于预算上限；`zhuye-core` `turn_runner` 新增 `goal_effective_tokens`（先归一化未折叠缓存段，再按 `(input - cached) + output` 排除 90%+ 缓存前缀重读）。
   2. **无进度熔断、停机显式错误与 `[goal].max_turns` 接线**：`zhuye-goal` 新增 `GoalStopReason` 与连续 3 轮无工具 `unmet` 熔断（`NO_PROGRESS_THRESHOLD = 3`）；`turn_runner` 在非 `Complete` 终态退出 `TurnComplete` 前发射 `GOAL_BUDGET_EXCEEDED` / `GOAL_BLOCKED` / `GOAL_NO_PROGRESS`，修正 telemetry `"goal_turn"` 为真实 Goal 轮次并补充无正文校验上下文兜底；`zhuye-core` / `zhuye-session` / 桌面宿主 `thread_factory` & `reload` 接入 `[goal].max_turns`（支持就地热更新不重绑会话）。
