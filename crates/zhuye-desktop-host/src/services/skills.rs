@@ -267,7 +267,9 @@ mod tests {
 
     #[tokio::test]
     async fn skill_candidates_list_promote_and_reject_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
         let agent = MinimalAgent::new_empty_isolated();
+        agent.set_workspace(dir.path().to_path_buf());
         seed_candidate(&agent, "cand-ok", "安全技能说明");
         seed_candidate(&agent, "cand-drop", "待拒绝技能");
 
