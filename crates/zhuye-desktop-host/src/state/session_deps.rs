@@ -205,8 +205,8 @@ pub fn build_side_channel_driver(
     // 侧通道线程与主线程同源的工具级 env(web_search key 等)。
     let tool_env_for_side = tool_env;
     let side_telemetry = telemetry_sink;
-    let factory: SideThreadFactory = Arc::new(
-        move |agent_name: &str, cancel: CancellationToken| {
+    let factory: SideThreadFactory =
+        Arc::new(move |agent_name: &str, cancel: CancellationToken| {
             let workspace = inner_for_side.host_workspace.workspace();
             let model = inner_for_side.model_spec.read().clone();
             // 独立复制主会话工具注册表:侧通道的工具注册 / 改写不回灌主线程
@@ -254,8 +254,7 @@ pub fn build_side_channel_driver(
             );
             side_thread.register_hook(InheritedPlanGate::new(parent_mode.clone()));
             Ok(side_thread)
-        },
-    );
+        });
     SideChannelDriver::new(side_channels, factory)
 }
 
