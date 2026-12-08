@@ -114,6 +114,7 @@ pub(super) async fn list_cursor_models(
             supports_reasoning: item.get("supportsThinking").and_then(Value::as_bool),
             is_free: Some(false),
             effort_levels: None,
+            tos_sensitive: None,
         });
     }
     catalog::enrich_with_catalog(&mut models);
@@ -269,6 +270,7 @@ pub(super) async fn list_minimax_code_models(
                 supports_reasoning: meta.get("reasoning").and_then(Value::as_bool),
                 is_free: Some(false),
                 effort_levels: None,
+                tos_sensitive: None,
             });
         }
     }
@@ -289,6 +291,7 @@ pub(super) async fn list_minimax_code_models(
                 supports_reasoning: Some(true),
                 is_free: Some(false),
                 effort_levels: None,
+                tos_sensitive: None,
             });
         }
     }

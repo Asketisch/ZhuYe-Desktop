@@ -212,6 +212,7 @@ async fn model_dialog_fetched_filter_and_pick_autofills_window_output_vision_and
                         max_output_tokens: Some(4_096),
                         supports_reasoning: Some(false),
                         effort_levels: None,
+                        tos_sensitive: None,
                     },
                     ProviderModelInfo {
                         id: "custom-vision-pro".into(),
@@ -222,6 +223,7 @@ async fn model_dialog_fetched_filter_and_pick_autofills_window_output_vision_and
                         max_output_tokens: Some(32_000),
                         supports_reasoning: Some(true),
                         effort_levels: Some(vec!["low".into(), "high".into()]),
+                        tos_sensitive: None,
                     },
                 ],
                 cx,

@@ -380,3 +380,80 @@ async fn turn_changes_card_renders_headerless_tool_diff_without_header_error(
         "无文件头工具 diff 不得显示解析错误"
     );
 }
+
+#[gpui_kit::test]
+async fn workspace_changes_event_marks_presented_deliverable_in_turn_changes(
+    cx: &mut TestAppContext,
+) {
+    use crate::ui::conversation::activity::derive_turn_changes_with_deliverables;
+    use zhuye_protocol::event_msg::{
+        WorkspaceChangeFile, WorkspaceChangeKind, WorkspaceChangesEvent,
+    };
+    use zhuye_protocol::{Event, EventMsg, TurnId};
+
+    let mut vcx = setup(cx);
+    let store = vcx.read(|cx| cx.global::<AgentStoreHandle>().0.clone());
+    let agent = vcx.read(|cx| cx.global::<crate::app::HostRuntime>().agent.clone());
+
+    let tid = TurnId::parse_str("00000000-0000-0000-0000-0000000000d1").unwrap();
+    let tid_str = tid.to_string();
+    let ev = WorkspaceChangesEvent {
+        turn_id: tid,
+        workspace: "/tmp/demo".into(),
+        files: vec![WorkspaceChangeFile {
+            path: "docs/report.md".into(),
+            kind: WorkspaceChangeKind::Added,
+            added_lines: 3,
+            deleted_lines: 0,
+            presented: true,
+            diff_preview: Some("@@ -0,0 +1,2 @@\n+# Report\n+ok\n".into()),
+        }],
+        total_added: 3,
+        total_deleted: 0,
+        presented_files: vec!["docs/report.md".into()],
+    };
+
+    vcx.update(|_, cx| {
+        store.update(cx, |s, cx| {
+            s.ingest_foreground_batch(
+                &[Event::new("wc-1", EventMsg::WorkspaceChanges(ev.clone()))],
+                false,
+                &agent,
+                cx,
+            );
+            let st = s.state_mut_for_test();
+            st.set_turns_for_test(vec![Turn {
+                id: "turn-deliv".into(),
+                rollout_id: Some(tid_str.clone()),
+                status: TurnRunStatus::Done,
+                tokens: None,
+                duration_ms: None,
+                completed_at: None,
+                complete_status: None,
+                items: vec![TurnItem::UserText {
+                    text: "Generate report".into(),
+                }],
+            }]);
+            cx.notify();
+        });
+    });
+    settle(&mut vcx);
+
+    vcx.read(|cx| {
+        let st = store.read(cx).state();
+        let wc = st
+            .workspace_changes_for_turn("turn-deliv", Some(&tid_str))
+            .expect("归约器应写入 WorkspaceChangesEvent");
+        let turn = &st.turns()[0];
+        let changes = derive_turn_changes_with_deliverables(turn, Some(wc));
+        assert_eq!(changes.len(), 1);
+        assert!(changes[0].presented, "应标记核心交付物 presented = true");
+        assert_eq!(changes[0].added, 3);
+    });
+
+    click(&mut vcx, "changes-turn-deliv");
+    assert!(
+        vcx.debug_bounds("rev-diff-turn-deliv-0").is_some(),
+        "展开交付物摘要卡后应出现 diff 按钮 rev-diff-turn-deliv-0"
+    );
+}

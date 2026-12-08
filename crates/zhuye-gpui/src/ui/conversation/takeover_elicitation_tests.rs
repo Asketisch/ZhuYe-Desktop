@@ -357,3 +357,85 @@ async fn url_panel_confirms_without_content_and_decline_skips_validation(cx: &mu
     assert_eq!(panel.pending_len(), 0, "拒绝不受必填校验阻拦");
     assert!(panel.vcx.debug_bounds("elicit-accept").is_none());
 }
+
+/// 工具审批支持内联编辑参数：合法 JSON 可经 `takeover-approve-edited` 提交并摘除挂起审批，
+/// 非法 JSON 在本地提示错误且不误放行。
+#[gpui_kit::test]
+async fn approval_inline_edit_args_validates_json_then_submits_edited(cx: &mut TestAppContext) {
+    use zhuye_protocol::RiskLevel;
+    use zhuye_protocol::event_msg::{ApprovalKind, ApprovalRequestEvent};
+
+    let mut panel = open_chat(cx);
+    let agent = panel
+        .vcx
+        .read(|cx| cx.global::<HostRuntime>().agent.clone());
+    panel.vcx.update(|_, cx| {
+        panel.store.update(cx, |store, cx| {
+            store.ingest_foreground_batch(
+                &[Event::new(
+                    "ap-edit-1",
+                    EventMsg::ApprovalRequest(ApprovalRequestEvent {
+                        request_id: "ap-edit-req-1".into(),
+                        kind: ApprovalKind::Tool {
+                            tool_name: "bash".into(),
+                            args: json!({ "command": "ls -la" }),
+                        },
+                        risk: RiskLevel::Medium,
+                        source_role: None,
+                        source_session_id: None,
+                    }),
+                )],
+                false,
+                &agent,
+                cx,
+            );
+        });
+    });
+    settle(&mut panel.vcx);
+
+    click(&mut panel.vcx, "takeover-edit-args");
+    assert!(
+        panel.vcx.debug_bounds("takeover-approve-edited").is_some(),
+        "进入参数编辑态后应渲染应用修订并批准按钮"
+    );
+
+    // 非法 JSON 拦截并报错
+    panel.vcx.update(|window, cx| {
+        panel.takeovers.update(cx, |view, cx| {
+            view.approval_args_editor
+                .update(cx, |st, cx| st.set_value("{bad-json", window, cx));
+        });
+    });
+    settle(&mut panel.vcx);
+    click(&mut panel.vcx, "takeover-approve-edited");
+    assert!(
+        panel
+            .vcx
+            .read(|cx| panel.takeovers.read(cx).approval_edit_error.is_some()),
+        "非法 JSON 应展示编辑校验错误"
+    );
+    assert_eq!(
+        panel
+            .vcx
+            .read(|cx| panel.store.read(cx).state().pending_approvals().len()),
+        1
+    );
+
+    // 写入合法修订参数并批准
+    panel.vcx.update(|window, cx| {
+        panel.takeovers.update(cx, |view, cx| {
+            view.approval_args_editor.update(cx, |st, cx| {
+                st.set_value("{\"command\": \"ls -1\"}", window, cx);
+            });
+        });
+    });
+    settle(&mut panel.vcx);
+    click(&mut panel.vcx, "takeover-approve-edited");
+    assert_eq!(
+        panel
+            .vcx
+            .read(|cx| panel.store.read(cx).state().pending_approvals().len()),
+        0,
+        "提交 ApproveEdited 后应清空挂起审批"
+    );
+}

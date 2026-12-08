@@ -413,3 +413,24 @@ pub fn apply_routing_policy(
     routing.main.complexity = has_complexity.then_some(complexity);
     Ok(())
 }
+
+/// 更新 `[routing].strategy` 多凭据调度策略（Sticky / Rotate / Usage / ExpiryFirst）。
+pub fn set_routing_strategy(cfg: &mut ZhuyeConfig, strategy: zhuye_llm::RoutingStrategy) {
+    cfg.routing
+        .get_or_insert_with(RoutingSection::default)
+        .strategy = strategy;
+}
+
+/// 切换 `[routing].intent_routing` 轻量首轮意图分流开关。
+pub fn set_routing_intent_routing(cfg: &mut ZhuyeConfig, enabled: bool) {
+    cfg.routing
+        .get_or_insert_with(RoutingSection::default)
+        .intent_routing = enabled;
+}
+
+/// 切换 `[model_discovery].tos_avoid` 免费池隐私条款避险过滤开关。
+pub fn set_model_discovery_tos_avoid(cfg: &mut ZhuyeConfig, avoid: bool) {
+    cfg.model_discovery
+        .get_or_insert_with(Default::default)
+        .tos_avoid = avoid;
+}

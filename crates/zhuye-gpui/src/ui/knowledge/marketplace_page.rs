@@ -11,11 +11,15 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services::plugins::{
-    BundledPluginInfo, MarketplaceInfo, MarketplacePluginInfo, PluginInfo, PluginUserConfigField,
+    BundledPluginInfo, MarketplaceInfo, MarketplacePluginInfo, PluginInfo, PluginUiHintInfo,
+    PluginUserConfigField,
 };
-use zhuye_desktop_host::services::skills::{SkillInfo, SkillMarketEntryInfo};
+use zhuye_desktop_host::services::skills::{SkillCandidateInfo, SkillInfo, SkillMarketEntryInfo};
 
 use crate::i18n::I18nState;
+use crate::ui::knowledge::marketplace_candidates::{
+    render_plugin_ui_hints_card, render_skill_candidates_card,
+};
 use crate::ui::knowledge::plugins_tab::{PluginsTabHandlers, render_plugins_tab};
 use crate::ui::knowledge::skills_tab::{
     SkillsTabHandlers, SkillsTabState, render_marketplace_tab, render_skills_tab,
@@ -35,6 +39,8 @@ pub struct MarketplacePageView {
     embedded: bool,
     pub(crate) tab: MarketplaceTab,
     pub(super) skills: Vec<SkillInfo>,
+    pub(super) candidates: Vec<SkillCandidateInfo>,
+    pub(super) ui_hints: Vec<PluginUiHintInfo>,
     pub(super) market_hits: Vec<SkillMarketEntryInfo>,
     pub(super) bundled_plugins: Vec<BundledPluginInfo>,
     pub(super) plugins: Vec<PluginInfo>,
@@ -88,6 +94,8 @@ impl MarketplacePageView {
             embedded,
             tab: initial_tab,
             skills: Vec::new(),
+            candidates: Vec::new(),
+            ui_hints: Vec::new(),
             market_hits: Vec::new(),
             bundled_plugins: Vec::new(),
             plugins: Vec::new(),
@@ -119,6 +127,7 @@ impl Render for MarketplacePageView {
         let w_repo = cx.entity().downgrade();
         let w_mkt = cx.entity().downgrade();
         let w_exp = cx.entity().downgrade();
+        let (w_cp, w_cr) = (cx.entity().downgrade(), cx.entity().downgrade());
 
         div()
             .id("zhuye-marketplace-page")
@@ -270,6 +279,18 @@ impl Render for MarketplacePageView {
                                 }),
                             },
                         ))
+                        .child(render_skill_candidates_card(
+                            &self.candidates,
+                            &t,
+                            cx,
+                            move |name, _, cx| {
+                                let _ =
+                                    w_cp.update(cx, |this, cx| this.promote_candidate(name, cx));
+                            },
+                            move |name, _, cx| {
+                                let _ = w_cr.update(cx, |this, cx| this.reject_candidate(name, cx));
+                            },
+                        ))
                     })
                     .when(self.tab == MarketplaceTab::Plugins, |el| {
                         let (w1, w2, w3, w4, w5, w6) = (
@@ -318,6 +339,9 @@ impl Render for MarketplacePageView {
                                 }),
                             },
                         ))
+                        .when(!self.ui_hints.is_empty(), |box_el| {
+                            box_el.child(render_plugin_ui_hints_card(&self.ui_hints, &t, cx))
+                        })
                     })
                     .when(self.tab == MarketplaceTab::Marketplaces, |el| {
                         let mkt_name = self.active_mkt.clone().unwrap_or_default();

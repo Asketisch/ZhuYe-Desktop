@@ -24,26 +24,32 @@ impl MarketplacePageView {
             let res = host
                 .spawn_agent(|agent| async move {
                     let sk = services::skills::list_skills(&agent).await;
+                    let cd = services::skills::list_skill_candidates(&agent);
                     let bp = services::plugins::list_bundled_plugins(&agent).await;
                     let pl = services::plugins::list_plugins(&agent).await;
+                    let uh = services::plugins::list_plugin_ui_hints(&agent).await;
                     let dc = services::plugins::list_disk_plugin_configs(&agent);
                     let mk = services::plugins::list_marketplaces(&agent);
-                    (sk, bp, pl, dc, mk)
+                    (sk, cd, bp, pl, uh, dc, mk)
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.busy = false;
                 this.loaded = true;
-                if let Ok((sk, bp, pl, dc, mk)) = res {
+                if let Ok((sk, cd, bp, pl, uh, dc, mk)) = res {
                     match sk {
                         Ok(list) => this.skills = list,
                         Err(e) => this.error = Some(e.msg),
+                    }
+                    if let Ok(cand) = cd {
+                        this.candidates = cand;
                     }
                     this.bundled_plugins = bp;
                     match pl {
                         Ok(list) => this.plugins = list,
                         Err(e) => this.error = Some(e.msg),
                     }
+                    this.ui_hints = uh;
                     if let Ok(entries) = dc {
                         this.disk_plugin_configs = entries
                             .into_iter()

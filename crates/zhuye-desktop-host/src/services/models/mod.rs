@@ -297,3 +297,49 @@ pub async fn test_provider_connection(
         .unwrap_or_else(|| "ok".to_string());
     Ok(ProviderChatTestResult { reply })
 }
+
+/// 单个 Provider 熔断器只读诊断条目（供路由设置页监控与手动复位）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CircuitBreakerInfo {
+    pub provider: String,
+    pub state: String,
+    pub consecutive_failures: u32,
+    pub open_count: u32,
+    pub retry_after_ms: Option<u64>,
+}
+
+/// 列出当前会话活跃 `ModelRegistry` 中的全部 Provider 熔断器快照。
+pub fn list_circuit_breakers(agent: &MinimalAgent) -> Vec<CircuitBreakerInfo> {
+    let Some(reg) = agent.inner.model_registry.lock().clone() else {
+        return Vec::new();
+    };
+    let mut out: Vec<CircuitBreakerInfo> = reg
+        .all_circuit_breakers()
+        .into_iter()
+        .map(|snap| {
+            let state = match snap.state {
+                zhuye_llm::CircuitState::Closed => "closed",
+                zhuye_llm::CircuitState::Open => "open",
+                zhuye_llm::CircuitState::HalfOpen => "half_open",
+            }
+            .to_string();
+            CircuitBreakerInfo {
+                provider: snap.provider,
+                state,
+                consecutive_failures: snap.consecutive_failures,
+                open_count: snap.open_count,
+                retry_after_ms: snap.retry_after_ms,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.provider.cmp(&b.provider));
+    out
+}
+
+/// 手动复位指定 Provider 的熔断器为 `Closed` 状态，允许立刻重试恢复。
+pub fn reset_circuit_breaker(agent: &MinimalAgent, provider: &str) {
+    if let Some(reg) = agent.inner.model_registry.lock().clone() {
+        reg.reset_circuit_breaker(provider);
+    }
+}

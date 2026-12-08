@@ -92,24 +92,27 @@ where
     }
 }
 
-/// 构造当前配置与模型下的进程内 `RuntimePlugin` 列表（`ModelRoutingPlugin` 与 `BackgroundWatchPlugin`）。
+/// 构造当前配置与会话上下文下的进程内 `RuntimePlugin` 清单（统一委托上游 `zhuye_session`）。
 pub fn build_runtime_plugins(
     cfg: &zhuye_config::ZhuyeConfig,
     model: &str,
     quota_tracker: Option<SharedQuotaTracker>,
-    background_watch_policy: Option<Arc<zhuye_tools::BackgroundWatchPolicy>>,
+    thread: Option<&AgentThread>,
+    memory_editor: Option<Arc<dyn zhuye_memory::storage::editor::MemoryEditor>>,
 ) -> Vec<Arc<dyn RuntimePlugin>> {
-    vec![
-        Arc::new(zhuye_model_routing::ModelRoutingPlugin::from_zhuye_config(
-            cfg,
-            Some(model),
-            quota_tracker,
-        )),
-        Arc::new(zhuye_plugin::BackgroundWatchPlugin::new(
-            background_watch_policy,
-            zhuye_plugin::BackgroundWatchConfig::default(),
-        )),
-    ]
+    zhuye_session::default_runtime_plugins(zhuye_session::DefaultRuntimePluginContext {
+        cfg,
+        model: Some(model),
+        quota_tracker,
+        enabled_plugins: &cfg.plugins.enabled_plugins,
+        background_watch_policy: thread.map(AgentThread::background_watch_policy),
+        side_channel_driver: thread
+            .and_then(|t| t.config().side_channel_driver.clone())
+            .map(Arc::new),
+        spill_registry: thread.map(AgentThread::spill_registry),
+        nested_executor: thread.map(AgentThread::nested_tool_executor),
+        memory_editor,
+    })
 }
 
 /// 收集用户级 slash 命令扫描目录（`<workspace>/.zhuye/commands` 与 `$ZHUYE_HOME/commands`）。
@@ -148,6 +151,7 @@ pub struct PluginRuntimeContext {
     pub status: Arc<super::plugin_status::PluginStatus>,
     pub owner: std::sync::Weak<AgentThread>,
     pub(crate) bridge: Arc<super::plugin_hooks::PluginHookBridge>,
+    pub(crate) memory_editor: Option<Arc<dyn zhuye_memory::storage::editor::MemoryEditor>>,
 }
 
 pub(crate) fn empty_reload_options() -> PluginReloadOptions {
@@ -156,6 +160,7 @@ pub(crate) fn empty_reload_options() -> PluginReloadOptions {
         disabled_plugins: Vec::new(),
         plugin_configs: std::collections::HashMap::new(),
         updated_runtime_plugins: Vec::new(),
+        reload_mode: zhuye_plugin::PluginReloadMode::Immediate,
     }
 }
 
@@ -183,8 +188,8 @@ pub async fn reload_plugins_v2_for_config(
     }
     let model = agent.model_spec();
     let quota_tracker = agent.inner.quota_tracker.lock().clone();
-    let bg_policy = agent.current_thread().map(|t| t.background_watch_policy());
-    let updated_runtime_plugins = build_runtime_plugins(cfg, &model, quota_tracker, bg_policy);
+    let updated_runtime_plugins =
+        zhuye_session::reload_runtime_plugins(cfg, Some(&model), quota_tracker, &enabled, true);
     reload_plugins_v2(
         &shared,
         PluginReloadOptions {
@@ -192,6 +197,7 @@ pub async fn reload_plugins_v2_for_config(
             disabled_plugins: cfg.plugins.disabled_plugins.clone(),
             plugin_configs: cfg.plugins.config.clone(),
             updated_runtime_plugins,
+            ..Default::default()
         },
     )
     .await;
@@ -221,7 +227,10 @@ pub async fn refresh_installed_plugins(agent: &MinimalAgent) -> anyhow::Result<(
 
     let model = agent.model_spec();
     let quota_tracker = agent.inner.quota_tracker.lock().clone();
-    let bg_policy = agent.current_thread().map(|t| t.background_watch_policy());
+    let owner_thread = context.owner.upgrade().or_else(|| agent.current_thread());
+    let sinks = owner_thread
+        .as_deref()
+        .map(zhuye_session::thread_plugin_sinks);
     let runtime = bootstrap_plugins_v2(
         context.tools.clone(),
         context.hooks.clone(),
@@ -236,7 +245,15 @@ pub async fn refresh_installed_plugins(agent: &MinimalAgent) -> anyhow::Result<(
             disabled_plugins: cfg.plugins.disabled_plugins.clone(),
             plugin_configs: cfg.plugins.config.clone(),
             event_tx: Some(context.event_tx.clone()),
-            runtime_plugins: build_runtime_plugins(&cfg, &model, quota_tracker, bg_policy),
+            runtime_plugins: build_runtime_plugins(
+                &cfg,
+                &model,
+                quota_tracker,
+                owner_thread.as_deref(),
+                context.memory_editor.clone(),
+            ),
+            prompt_sections_sink: sinks.as_ref().map(|s| s.0.clone()),
+            traffic_transforms_sink: sinks.as_ref().map(|s| s.1.clone()),
         },
     )
     .await;

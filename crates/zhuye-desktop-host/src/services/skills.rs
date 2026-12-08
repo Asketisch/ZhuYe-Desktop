@@ -36,6 +36,21 @@ pub struct SkillMarketEntryInfo {
     pub official: bool,
 }
 
+/// 隔离区 `.zhuye/skills-candidates/` 中待审/已审候选技能摘要。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillCandidateInfo {
+    pub name: String,
+    pub description: String,
+    pub source: String,
+    pub session_id: Option<String>,
+    pub created_at: String,
+    pub status: String,
+    pub scan_blocked: bool,
+    pub scan_summary: String,
+    pub reason: Option<String>,
+}
+
 /// 列出 agent 当前可用的全部技能（工作区 / 用户级 / bundled / 插件合入）。
 pub async fn list_skills(agent: &MinimalAgent) -> HostResult<Vec<SkillInfo>> {
     let dirs_owned = zhuye_config::default_skill_dirs(&agent.workspace());
@@ -169,4 +184,110 @@ pub async fn refresh_skill_market_index() -> HostResult<u32> {
         .await
         .map_err(|e| crate::HostError { msg: e.to_string() })?;
     Ok(entries.len() as u32)
+}
+
+fn candidate_dirs(
+    agent: &MinimalAgent,
+) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let root = agent.workspace().join(".zhuye");
+    (
+        root.join("skills-candidates"),
+        root.join("skills"),
+        root.join("skills-lock.json"),
+    )
+}
+
+fn to_candidate_info(rec: zhuye_skills::candidates::SkillCandidateRecord) -> SkillCandidateInfo {
+    use zhuye_skills::candidates::SkillCandidateStatus;
+    let status = match rec.meta.status {
+        SkillCandidateStatus::Pending => "pending",
+        SkillCandidateStatus::Approved => "approved",
+        SkillCandidateStatus::Rejected => "rejected",
+    }
+    .to_string();
+    let scan_blocked = rec.meta.scan_report.is_blocked();
+    let scan_summary = rec.meta.scan_report.summary();
+    SkillCandidateInfo {
+        name: rec.meta.name,
+        description: rec.description,
+        source: rec.meta.source,
+        session_id: rec.meta.session_id,
+        created_at: rec.meta.created_at,
+        status,
+        scan_blocked,
+        scan_summary,
+        reason: rec.meta.reason,
+    }
+}
+
+/// 列出当前工作区 `.zhuye/skills-candidates/` 隔离区内的候选技能及安全扫描摘要。
+pub fn list_skill_candidates(agent: &MinimalAgent) -> HostResult<Vec<SkillCandidateInfo>> {
+    let (cand_dir, _, _) = candidate_dirs(agent);
+    let list = zhuye_skills::candidates::list_candidates(&cand_dir)
+        .map_err(|e| crate::HostError { msg: e.to_string() })?;
+    Ok(list.into_iter().map(to_candidate_info).collect())
+}
+
+/// 审核批准候选技能：原子晋升至 `.zhuye/skills/`、写入锁定清单并重扫技能目录，返回安装路径。
+pub async fn promote_skill_candidate(agent: &MinimalAgent, name: &str) -> HostResult<String> {
+    let (cand_dir, active_dir, lock_path) = candidate_dirs(agent);
+    let installed_dir =
+        zhuye_skills::candidates::promote_candidate(&cand_dir, &active_dir, name, Some(&lock_path))
+            .map_err(|e| crate::HostError { msg: e.to_string() })?;
+    let _ = rescan_extensions(agent, Some(true), Some(false)).await;
+    Ok(installed_dir.display().to_string())
+}
+
+/// 拒绝候选技能并保留审计理由。
+pub fn reject_skill_candidate(
+    agent: &MinimalAgent,
+    name: &str,
+    reason: Option<&str>,
+) -> HostResult<SkillCandidateInfo> {
+    let (cand_dir, _, _) = candidate_dirs(agent);
+    let rec = zhuye_skills::candidates::reject_candidate(&cand_dir, name, reason)
+        .map_err(|e| crate::HostError { msg: e.to_string() })?;
+    Ok(to_candidate_info(rec))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seed_candidate(agent: &MinimalAgent, name: &str, body: &str) {
+        let dir = agent
+            .workspace()
+            .join(".zhuye")
+            .join("skills-candidates")
+            .join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = format!("---\nname: {name}\ndescription: test candidate\n---\n{body}\n");
+        std::fs::write(dir.join("SKILL.md"), raw).unwrap();
+    }
+
+    #[tokio::test]
+    async fn skill_candidates_list_promote_and_reject_roundtrip() {
+        let agent = MinimalAgent::new_empty_isolated();
+        seed_candidate(&agent, "cand-ok", "安全技能说明");
+        seed_candidate(&agent, "cand-drop", "待拒绝技能");
+
+        let listed = list_skill_candidates(&agent).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert!(listed.iter().all(|c| c.status == "pending"));
+
+        let promoted_path = promote_skill_candidate(&agent, "cand-ok").await.unwrap();
+        assert!(
+            std::path::Path::new(&promoted_path)
+                .join("SKILL.md")
+                .exists()
+        );
+        assert!(
+            agent.workspace().join(".zhuye/skills-lock.json").exists(),
+            "晋升应写入 skills-lock.json 锁定清单"
+        );
+
+        let rejected = reject_skill_candidate(&agent, "cand-drop", Some("无需保留")).unwrap();
+        assert_eq!(rejected.status, "rejected");
+        assert_eq!(rejected.reason.as_deref(), Some("无需保留"));
+    }
 }

@@ -1,6 +1,6 @@
 //! 会话级前端状态切片（与进程级全局镜像隔离，作为切换重置与后台托管的单一事实源）。
 
-use zhuye_protocol::event_msg::TriedCredential;
+use zhuye_protocol::event_msg::{TriedCredential, WorkspaceChangesEvent};
 
 use crate::stores::aux_types::{
     BackgroundTaskMirror, PlanDraftState, PlanStepState, RoutingSnapshot, SubagentsState,
@@ -42,6 +42,7 @@ pub struct SessionState {
     pub(in crate::stores) background_tasks: Vec<BackgroundTaskMirror>,
     pub(in crate::stores) last_routing: Option<RoutingSnapshot>,
     pub(in crate::stores) last_stream_error: Option<Vec<TriedCredential>>,
+    pub(in crate::stores) workspace_changes: Vec<WorkspaceChangesEvent>,
 }
 
 impl SessionState {
@@ -141,6 +142,9 @@ impl SessionState {
         }
         if self.context_composition.is_none() {
             self.context_composition = bg.context_composition;
+        }
+        if !bg.workspace_changes.is_empty() && self.workspace_changes.is_empty() {
+            self.workspace_changes = bg.workspace_changes;
         }
     }
 }

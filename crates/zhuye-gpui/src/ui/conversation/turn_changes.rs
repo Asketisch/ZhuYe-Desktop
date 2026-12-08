@@ -156,7 +156,21 @@ where
                                     .items_center()
                                     .justify_between()
                                     .text_size(px(t.fs_xs))
-                                    .child(div().text_color(t.fg).child(short))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(div().text_color(t.fg).child(short))
+                                            .when(ch.presented, |el| {
+                                                el.child(badge_pill(
+                                                    tr("turnChanges.presentedBadge", cx),
+                                                    t.ok_bg,
+                                                    t.ok,
+                                                    t,
+                                                ))
+                                            }),
+                                    )
                                     .child(
                                         div()
                                             .flex()

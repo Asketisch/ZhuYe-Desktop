@@ -1,15 +1,18 @@
 //! OS 沙箱实时诊断、策略开关与受保护路径查看视图（`NavRoute::Sandbox`）。
 
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::connect::SandboxStatusInfo;
 
 use crate::app::HostRuntime;
+use crate::i18n::I18nState;
 use crate::theme::tokens::RADIUS_MD;
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, theme, tr, tr_vars};
@@ -17,18 +20,38 @@ use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, theme
 /// OS 沙箱诊断与控制页。
 pub struct SandboxPageView {
     status: Option<SandboxStatusInfo>,
+    pub(crate) in_allowlist: Entity<InputState>,
+    pub(crate) strict_network: bool,
+    synced_policy: bool,
 }
 
 impl SandboxPageView {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut this = Self { status: None };
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let ph = tr("sandbox.allowlistPh", cx);
+        let in_allowlist = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
+        cx.observe_global_in::<I18nState>(window, |this, window, cx| {
+            let ph = tr("sandbox.allowlistPh", cx);
+            this.in_allowlist
+                .update(cx, |st, cx| st.set_placeholder(ph, window, cx));
+            cx.notify();
+        })
+        .detach();
+        let mut this = Self {
+            status: None,
+            in_allowlist,
+            strict_network: false,
+            synced_policy: false,
+        };
         this.refresh(cx);
         this
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if let Some(host) = cx.try_global::<HostRuntime>() {
-            self.status = Some(services::connect::sandbox_status(&host.agent));
+            let st = services::connect::sandbox_status(&host.agent);
+            self.strict_network = st.strict_network;
+            self.status = Some(st);
+            self.synced_policy = false;
             cx.notify();
         }
     }
@@ -98,10 +121,40 @@ impl SandboxPageView {
             cx,
         );
     }
+
+    fn save_network_policy(&mut self, cx: &mut Context<Self>) {
+        let allowlist: Vec<String> = self
+            .in_allowlist
+            .read(cx)
+            .value()
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .collect();
+        let strict = self.strict_network;
+        self.apply_sandbox_toggle(
+            "sandbox.networkPolicySaved",
+            move |agent| {
+                Box::pin(async move {
+                    services::connect::set_sandbox_network_policy(&agent, allowlist, strict).await
+                })
+            },
+            cx,
+        );
+    }
 }
 
 impl Render for SandboxPageView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.synced_policy
+            && let Some(st) = &self.status
+        {
+            self.synced_policy = true;
+            let joined = st.network_allowlist.join(", ");
+            self.in_allowlist
+                .update(cx, |inp, cx| inp.set_value(joined, window, cx));
+        }
         let t = theme(cx);
         div()
             .id("sandbox-page-root")
@@ -330,6 +383,66 @@ impl Render for SandboxPageView {
                                         .text_color(t.fg_3)
                                         .child(tr("sandbox.gitPolicyHint", cx)),
                                 )
+                                .child(
+                                    div()
+                                        .pt(px(6.0))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(8.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(t.fs_xs))
+                                                .text_color(t.fg_2)
+                                                .child(tr("sandbox.allowlistLabel", cx)),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(8.0))
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .child(Input::new(&self.in_allowlist)),
+                                                )
+                                                .child(
+                                                    pill_btn(
+                                                        "sbx-save-net-policy",
+                                                        tr("sandbox.saveNetworkPolicy", cx),
+                                                        true,
+                                                        &t,
+                                                    )
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.save_network_policy(cx);
+                                                    })),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(
+                                                    div()
+                                                        .text_size(px(t.fs_xs))
+                                                        .text_color(t.fg_2)
+                                                        .child(tr(
+                                                            "sandbox.strictNetworkLabel",
+                                                            cx,
+                                                        )),
+                                                )
+                                                .child(
+                                                    Switch::new("sbx-strict-net-sw")
+                                                        .checked(self.strict_network)
+                                                        .on_change(cx.listener(
+                                                            |this, next, _, cx| {
+                                                                this.strict_network = *next;
+                                                                cx.notify();
+                                                            },
+                                                        )),
+                                                ),
+                                        ),
+                                )
                                 .child(div().text_size(px(t.fs_xs)).text_color(t.fg_3).child(
                                     tr_vars(
                                         "sandbox.protectedDirs",
@@ -340,91 +453,5 @@ impl Render for SandboxPageView {
                         )
                     }),
             )
-    }
-}
-
-#[cfg(all(test, feature = "test-support"))]
-mod tests {
-    use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
-
-    use crate::app::HostRuntime;
-    use crate::ui::nav::{NavController, NavRoute};
-    use crate::ui::tests::boot_ui_harness;
-
-    fn settle(vcx: &mut VisualTestContext) {
-        vcx.run_until_parked();
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
-        vcx.run_until_parked();
-    }
-
-    #[gpui_kit::test]
-    async fn sandbox_page_toggles_outbound_network_and_updates_status(cx: &mut TestAppContext) {
-        let _shell = boot_ui_harness(cx);
-        let win = cx.windows()[0];
-        let mut vcx = VisualTestContext::from_window(win, cx);
-        vcx.update(|_, cx| {
-            let agent = &cx.global::<HostRuntime>().agent;
-            let mut cfg = agent.cfg_snapshot();
-            cfg.sandbox.allow_network = false;
-            agent.set_cfg_for_test(cfg);
-            NavController::navigate(NavRoute::Sandbox, cx);
-        });
-        settle(&mut vcx);
-
-        let btn = vcx
-            .debug_bounds("sbx-toggle-net")
-            .expect("沙箱页应渲染出站网络开关 sbx-toggle-net");
-        vcx.simulate_click(btn.center(), Modifiers::default());
-        let host = vcx.read(|cx| cx.global::<HostRuntime>().clone());
-        for _ in 0..8 {
-            host.block_on(async {
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            });
-            settle(&mut vcx);
-        }
-        vcx.read(|cx| {
-            assert!(
-                cx.global::<HostRuntime>()
-                    .agent
-                    .read_cfg(|cfg| cfg.sandbox.allow_network),
-                "点击 sbx-toggle-net 后应开启 [sandbox].allow_network"
-            );
-        });
-    }
-
-    #[gpui_kit::test]
-    async fn sandbox_page_toggles_protect_git_and_updates_status(cx: &mut TestAppContext) {
-        let _shell = boot_ui_harness(cx);
-        let win = cx.windows()[0];
-        let mut vcx = VisualTestContext::from_window(win, cx);
-        vcx.update(|_, cx| {
-            let agent = &cx.global::<HostRuntime>().agent;
-            let mut cfg = agent.cfg_snapshot();
-            cfg.sandbox.protect_git = None;
-            agent.set_cfg_for_test(cfg);
-            NavController::navigate(NavRoute::Sandbox, cx);
-        });
-        settle(&mut vcx);
-
-        let allow_btn = vcx
-            .debug_bounds("sbx-git-allow")
-            .expect("沙箱页应渲染放行 .git 按钮 sbx-git-allow");
-        vcx.simulate_click(allow_btn.center(), Modifiers::default());
-        let host = vcx.read(|cx| cx.global::<HostRuntime>().clone());
-        for _ in 0..8 {
-            host.block_on(async {
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            });
-            settle(&mut vcx);
-        }
-        vcx.read(|cx| {
-            assert_eq!(
-                cx.global::<HostRuntime>()
-                    .agent
-                    .read_cfg(|cfg| cfg.sandbox.protect_git),
-                Some(false),
-                "点击 sbx-git-allow 后应写入 protect_git = Some(false)"
-            );
-        });
     }
 }

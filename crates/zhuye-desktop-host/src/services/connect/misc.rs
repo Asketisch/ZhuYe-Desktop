@@ -84,6 +84,11 @@ pub fn list_hook_events() -> Vec<HookEventInfo> {
             "模型单次流式调用成功后触发，用于配额记账或主动冷却凭据",
             MODEL_AFTER,
         ),
+        (
+            TurnSettled,
+            "回合收尾通知（含工作区变更交付物汇总），用于只读后置观测",
+            NOTIFY,
+        ),
     ];
     table
         .into_iter()
@@ -104,6 +109,7 @@ pub fn list_hook_events() -> Vec<HookEventInfo> {
                 BeforeModelCall => "before_model_call",
                 OnModelPoolExhausted => "on_model_pool_exhausted",
                 AfterModelCall => "after_model_call",
+                TurnSettled => "turn_settled",
             };
             HookEventInfo {
                 kind: k.to_string(),

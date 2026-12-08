@@ -1,12 +1,14 @@
 //! 持久化记忆（user/project scopes）管理与只读会话笔记浏览视图（可供 `/memory` 与 Settings 复用）。
 
+use std::collections::HashMap;
+
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
-use zhuye_desktop_host::services::memory::MemoryEntry;
+use zhuye_desktop_host::services::memory::{MemoryEntry, MemoryEntryStats};
 use zhuye_desktop_host::services::notes::{NoteSessionInfo, SessionNoteInfo};
 use zhuye_desktop_host::services::preference::PreferenceInfo;
 
@@ -31,6 +33,7 @@ pub struct MemoryPageView {
     embedded: bool,
     filter: MemoryScopeFilter,
     pub(super) entries: Vec<MemoryEntry>,
+    pub(super) entry_stats: HashMap<(String, String), MemoryEntryStats>,
     filter_input: Entity<InputState>,
     pub(super) show_add: bool,
     pub(super) new_scope_user: bool,
@@ -75,6 +78,7 @@ impl MemoryPageView {
             embedded,
             filter: MemoryScopeFilter::All,
             entries: Vec::new(),
+            entry_stats: HashMap::new(),
             filter_input,
             show_add: false,
             new_scope_user: false,
@@ -308,6 +312,10 @@ impl Render for MemoryPageView {
                                 .is_some_and(|(s, k)| s == &entry.scope && k == &entry.key);
                             let (e_edit, e_save, e_del) =
                                 (entry.clone(), entry.clone(), entry.clone());
+                            let stats = self
+                                .entry_stats
+                                .get(&(entry.scope.clone(), entry.key.clone()))
+                                .cloned();
                             div()
                                 .p(px(12.0))
                                 .rounded(px(RADIUS_MD))
@@ -325,6 +333,7 @@ impl Render for MemoryPageView {
                                         .child(
                                             div()
                                                 .flex()
+                                                .flex_wrap()
                                                 .items_center()
                                                 .gap(px(8.0))
                                                 .child(badge_pill(
@@ -339,7 +348,38 @@ impl Render for MemoryPageView {
                                                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                                         .text_color(t.fg)
                                                         .child(entry.key.clone()),
-                                                ),
+                                                )
+                                                .when_some(stats, |row, st| {
+                                                    let sid_badge =
+                                                        st.source_session.as_deref().map(|sid| {
+                                                            let short: String =
+                                                                sid.chars().take(8).collect();
+                                                            format!(
+                                                                "{}: {short}",
+                                                                tr("memory.sourceSession", cx)
+                                                            )
+                                                        });
+                                                    row.when_some(sid_badge, |r, s| {
+                                                        r.child(badge_pill(
+                                                            s,
+                                                            t.surface_2,
+                                                            t.fg_3,
+                                                            &t,
+                                                        ))
+                                                    })
+                                                    .when(st.read_count > 0, |r| {
+                                                        r.child(badge_pill(
+                                                            format!(
+                                                                "{}: {}",
+                                                                tr("memory.readHits", cx),
+                                                                st.read_count
+                                                            ),
+                                                            t.ok_bg,
+                                                            t.ok,
+                                                            &t,
+                                                        ))
+                                                    })
+                                                }),
                                         )
                                         .child(
                                             div()

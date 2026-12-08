@@ -18,7 +18,7 @@ ZhuYe-Desktop/
 │   └── zhuye-gpui/               # 纯 Rust GPUI 原生前端（gpui-kit + gpui-fast）
 │       └── src/
 │           ├── main.rs / app/    # 二进制入口、Tokio HostRuntime、GpuiPlatformSink
-│           ├── stores/           # AgentStore + 63 变体详尽 reduce_event + 后台投影
+│           ├── stores/           # AgentStore + 64 变体详尽 reduce_event + 后台投影
 │           ├── theme/ / i18n/    # ZhuyeTheme 暖石墨体系 + 内嵌 locales/strings.json
 │           ├── widgets/          # Markdown / VTE PTY / Browser / Code+Diff / 徽章控件
 │           ├── os/               # 原生菜单、托盘、热键、Dock 角标、文件框、通知
@@ -65,14 +65,14 @@ ZhuYe-Desktop/
 │   ↑ cx.observe(&agent_store) / cx.notify()                             │
 │   │                                                                    │
 │ stores/agent.rs（AgentStore）—— 唯一前台状态事实来源                     │
-│   ├─ reducer.rs（详尽匹配 63 个 EventMsg 变体）                         │
+│   ├─ reducer.rs（详尽匹配 64 个 EventMsg 变体）                         │
 │   ├─ background_sessions.rs / replay.rs / pending_gates.rs             │
 │   └─ 接收 HostRuntime 8ms/120Hz 批交付与 0ms 直通信号                   │
 └─────────────────────────┬──────────────────────────▲───────────────────┘
                           │ Tokio spawn + Arc        │ GpuiPlatformSink
                           ▼                          │
 ┌─────────────────── 纯 Rust 宿主机（zhuye-desktop-host）────────────────┐
-│ services/*（28 域直连函数） + state::MinimalAgent                        │
+│ services/*（33 域直连函数） + state::MinimalAgent                        │
 │   ├─ mpsc Sender<Submission> + broadcast Receiver<Event> 扇出          │
 │   ├─ shell_sessions / hook_store / memory_store / workspace_state      │
 │   └─ browser_backend / lsp_runtime / mcp / remote / quota / sandbox    │
@@ -100,7 +100,7 @@ git add zhuye-agent && git commit -m "chore: bump zhuye-agent submodule"
 **协议不变量**：
 
 - `Event` / `Submission` 协议不变量由 `zhuye-protocol` 与 `tests/contracts/{events,ops}.json` 联合锁定。
-- `crates/zhuye-gpui/src/stores/reducer.rs` 禁止 `_ =>` 通配符吞并未知事件，全部 63 个 `EventMsg` 变体显式匹配。
+- `crates/zhuye-gpui/src/stores/reducer.rs` 禁止 `_ =>` 通配符吞并未知事件，全部 64 个 `EventMsg` 变体显式匹配。
 - `Submission.id` ↔ `Event.id` 配对用于流关联；`EVENT_ID_NONE = ""` 用于生命周期事件。
 
 **AgentThread 宿主状态不变量**：

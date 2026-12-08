@@ -1,10 +1,16 @@
 //! 插件斜杠命令、已安装插件启停/卸载/安装、内置门控插件与插件市场目录服务（UI 无关）。
 
 pub mod bundled;
+mod bundled_catalog;
+pub mod ui_hints;
 pub use bundled::{
     BundledPluginInfo, DiskPluginConfigEntry, ModelRoutingConfig, PluginUserConfigField,
     TierBindingsConfig, bundled_plugin_default_on, bundled_plugin_enabled, list_bundled_plugins,
     list_disk_plugin_configs, save_plugin_config,
+};
+pub use ui_hints::{
+    PluginUiHintInfo, SpillArtifactInfo, ask_btw_side_question, list_plugin_ui_hints,
+    list_session_spills, run_arena_compare, submit_arena_vote,
 };
 
 use serde::{Deserialize, Serialize};

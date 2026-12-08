@@ -18,6 +18,8 @@ pub struct ProviderModelInfo {
     pub max_output_tokens: Option<u32>,
     pub supports_reasoning: Option<bool>,
     pub effort_levels: Option<Vec<String>>,
+    /// 当 `is_free == Some(true)` 时，是否属于服务条款含训练/审计风险的免费池。
+    pub tos_sensitive: Option<bool>,
 }
 
 /// 模型列表 + 查询端口。
@@ -122,10 +124,17 @@ pub(super) fn parse_models_response(
             .get("display_name")
             .and_then(|d| d.as_str())
             .unwrap_or(id);
+        let is_free = extract_is_free(item);
+        let free_tier = if is_free == Some(true) {
+            Some(zhuye_llm::free_tier_hint(id))
+        } else {
+            None
+        };
+        let tos_sensitive = free_tier.as_ref().map(|f| f.tos_sensitive);
         let catalog_entry = ModelInfo {
             id: id.to_string(),
             context_window: extract_context_window(item),
-            is_free: extract_is_free(item),
+            is_free,
             efforts: None,
             owned_by: item
                 .get("owned_by")
@@ -133,6 +142,7 @@ pub(super) fn parse_models_response(
                 .map(str::to_string),
             supports_vision: None,
             max_output_tokens: None,
+            free_tier,
         };
         out.push(ProviderModelInfo {
             id: id.to_string(),
@@ -147,6 +157,7 @@ pub(super) fn parse_models_response(
             max_output_tokens: extract_max_output_tokens(item),
             supports_reasoning: None,
             effort_levels: None,
+            tos_sensitive,
         });
     }
     let mut seen = std::collections::HashSet::new();
@@ -332,6 +343,7 @@ mod tests {
                     max_output_tokens: None,
                     supports_reasoning: None,
                     effort_levels: None,
+                    tos_sensitive: None,
                 },
                 ProviderModelInfo {
                     id: "zzenrich-other".into(),
@@ -342,6 +354,7 @@ mod tests {
                     max_output_tokens: None,
                     supports_reasoning: None,
                     effort_levels: None,
+                    tos_sensitive: None,
                 },
             ];
             enrich_with_catalog(&mut models);

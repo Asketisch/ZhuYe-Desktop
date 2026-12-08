@@ -201,6 +201,10 @@ pub fn construct_thread(
         // sandbox 段重绑生效。true = Seatbelt `(allow network*)`,false =
         // 拒出站但放行 localhost 与 Unix socket(上游 os_sandbox)。
         .with_sandbox_network(Some(cfg_snapshot.sandbox.allow_network))
+        .with_sandbox_network_allowlist(
+            cfg_snapshot.sandbox.network_allowlist.clone(),
+            cfg_snapshot.sandbox.strict_network,
+        )
         .with_sandbox_protect_git(cfg_snapshot.sandbox.protect_git)
         // 默认思考强度:`[model].reasoning_effort` → 会话初始档位(与 CLI
         // headless 同款接线,此前桌面端未接 —— GUI 会话初始恒为 low,用户
@@ -246,8 +250,12 @@ pub fn construct_thread(
             max_inline_bytes: resolved.max_inline_bytes,
             preview_chars: resolved.preview_chars,
             persist: resolved.persist,
+            emit_locator: resolved.emit_locator,
         }));
     }
+    let audit_dir = zhuye_config::data_path_or_relative(&[]);
+    let audit_log = zhuye_session::open_session_audit_log(Some(&audit_dir));
+    cfg = cfg.with_audit_log(Some(audit_log));
     // 权限层:与 CLI 同构的三层 store(config > project > user)+ YOLO 分类器。
     // 此前桌面端未挂解析器 —— CLI 里生效的 deny 规则在桌面端被静默忽略。
     cfg = super::permissions::apply_permission_layers(cfg, &cfg_snapshot, &agent.workspace());
@@ -264,7 +272,11 @@ pub fn construct_thread(
     let elicitations = agent.inner.mcp_elicitations.lock().clone();
     elicitations.lock().clear();
     cfg.approval_context.mcp_elicitations = elicitations;
-    let mut mounted_m4: Option<(ThreadId, zhuye_core::config::M4Deps)> = None;
+    let mut mounted_m4: Option<(
+        ThreadId,
+        zhuye_core::config::M4Deps,
+        Arc<dyn zhuye_memory::storage::editor::MemoryEditor>,
+    )> = None;
     let mut mounted_subagents = None;
     if let Some(sid) = sid {
         // 活跃 agent 名:桌面端偏好(缺省 "default",与 CLI 一致)——
@@ -287,7 +299,12 @@ pub fn construct_thread(
         // exec 专属的记忆 / 偏好工具随会话装配注册(headless 同款接线):
         // 模型经 `memory` 固化发现、经 `preference` 观察用户偏好。
         super::exec_tools::register_memory_tools(&agent.inner.tools, &m4_out, &active_agent, sid);
-        let zhuye_session::M4BootstrapOutput { deps: mut m4, .. } = m4_out;
+        let zhuye_session::M4BootstrapOutput {
+            deps: mut m4,
+            memory_stack,
+            ..
+        } = m4_out;
+        let memory_editor = memory_stack.editor();
         // Skill 目录与按需加载工具必须来自同一份 catalog。CLI bootstrap
         // 已注册这两项；桌面此前只展示目录，模型却拿不到 load_skill。
         agent
@@ -353,7 +370,7 @@ pub fn construct_thread(
             &cfg_snapshot,
         );
         mounted_subagents = Some(subagent_factory);
-        mounted_m4 = Some((sid, m4));
+        mounted_m4 = Some((sid, m4, memory_editor));
     }
     if !preload.is_empty() {
         cfg = cfg.with_preload_messages(preload);
@@ -386,7 +403,7 @@ pub fn construct_thread(
     // 插件挂载材料快照:model spec 与线程配置一致；启用列表在异步
     // 挂载时读取最新配置，避免排队期间的设置变更被旧快照覆盖。
     let model_for_plugins = cfg.current_model();
-    let plugin_bridge = mounted_m4.as_ref().map(|(sid, _)| {
+    let plugin_bridge = mounted_m4.as_ref().map(|(sid, _, _)| {
         let (bridge, ready) = super::plugin_hooks::PluginHookBridge::new(*sid, cfg.cancel.clone());
         hook_engine.register(super::plugin_hooks::PluginHookForwarder(bridge.clone()));
         (bridge, ready)
@@ -408,29 +425,31 @@ pub fn construct_thread(
         super::exec_tools::wire_goal_queue(agent, &thread, sid, &cfg_snapshot);
     }
 
-    let plugin_mount = mounted_m4
-        .zip(plugin_bridge)
-        .map(|((sid, m4), (bridge, ready))| {
-            let (activate, activation) = tokio::sync::watch::channel(false);
-            *agent.inner.plugin_hook_slot.lock() = Some(super::plugin_hooks::PluginHookSlot {
-                thread: Arc::downgrade(&thread),
-                bridge: bridge.clone(),
-                activate,
+    let plugin_mount =
+        mounted_m4
+            .zip(plugin_bridge)
+            .map(|((sid, m4, memory_editor), (bridge, ready))| {
+                let (activate, activation) = tokio::sync::watch::channel(false);
+                *agent.inner.plugin_hook_slot.lock() = Some(super::plugin_hooks::PluginHookSlot {
+                    thread: Arc::downgrade(&thread),
+                    bridge: bridge.clone(),
+                    activate,
+                });
+                super::plugins::PluginMount {
+                    sid,
+                    thread: thread.clone(),
+                    hook_engine: bridge.engine.clone(),
+                    bridge,
+                    ready,
+                    activation,
+                    m4,
+                    memory_editor: Some(memory_editor),
+                    model: model_for_plugins,
+                    registry: registry_for_mount,
+                    child_registry: cfg_snapshot.to_child_registry().map(Arc::new),
+                    quota_tracker: agent.inner.quota_tracker.lock().clone(),
+                }
             });
-            super::plugins::PluginMount {
-                sid,
-                thread: thread.clone(),
-                hook_engine: bridge.engine.clone(),
-                bridge,
-                ready,
-                activation,
-                m4,
-                model: model_for_plugins,
-                registry: registry_for_mount,
-                child_registry: cfg_snapshot.to_child_registry().map(Arc::new),
-                quota_tracker: agent.inner.quota_tracker.lock().clone(),
-            }
-        });
 
     // 插件运行时仅在真实会话挂载。重绑完成后异步启动挂载；线程的
     // SessionStart 和用户输入等待挂载，避免首条事件遗漏插件能力。

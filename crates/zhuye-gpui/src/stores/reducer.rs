@@ -418,6 +418,22 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
         EventMsg::BackgroundTaskUpdated(ev) => {
             self::background::apply_background_task_updated(state, ev, &mut effects);
         }
+        EventMsg::WorkspaceChanges(ev) => {
+            if let Some(existing) = state
+                .current
+                .workspace_changes
+                .iter_mut()
+                .find(|cur| cur.turn_id == ev.turn_id)
+            {
+                *existing = ev.clone();
+            } else {
+                state.current.workspace_changes.push(ev.clone());
+                if state.current.workspace_changes.len() > 50 {
+                    let excess = state.current.workspace_changes.len() - 50;
+                    state.current.workspace_changes.drain(0..excess);
+                }
+            }
+        }
     }
 
     effects

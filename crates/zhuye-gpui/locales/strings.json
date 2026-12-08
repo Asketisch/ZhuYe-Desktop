@@ -12298,5 +12298,209 @@
   "settings.credentials.keyBadge": {
     "en": "API Key",
     "zh-CN": "API Key"
+  },
+  "approval.editArgs": {
+    "en": "Edit Args",
+    "zh-CN": "编辑参数"
+  },
+  "approval.applyEditAndAllow": {
+    "en": "Edit Args & Allow Once",
+    "zh-CN": "确认参数并放行一次"
+  },
+  "approval.cancelEdit": {
+    "en": "Cancel Edit",
+    "zh-CN": "取消编辑"
+  },
+  "approval.invalidArgsJson": {
+    "en": "Arguments must be valid JSON",
+    "zh-CN": "工具参数必须是合法 JSON"
+  },
+  "turnChanges.presentedBadge": {
+    "en": "Presented",
+    "zh-CN": "核心交付物"
+  },
+  "btw.tab": {
+    "en": "/btw Side Q&A",
+    "zh-CN": "/btw 旁白问答"
+  },
+  "btw.arenaTab": {
+    "en": "Model Arena",
+    "zh-CN": "模型盲测竞技场"
+  },
+  "btw.questionPh": {
+    "en": "Ask an ephemeral side question without polluting main chat history...",
+    "zh-CN": "输入临时旁白问题（不写入主对话上下文与归档）…"
+  },
+  "btw.modelPh": {
+    "en": "Optional model spec (e.g. openai/gpt-4o-mini)",
+    "zh-CN": "可选指定模型 spec（留空走侧通道默认）"
+  },
+  "btw.askBtn": {
+    "en": "Ask /btw",
+    "zh-CN": "发送旁白"
+  },
+  "btw.asking": {
+    "en": "Asking…",
+    "zh-CN": "查询中…"
+  },
+  "arena.promptPh": {
+    "en": "Prompt to compare blindly across models...",
+    "zh-CN": "输入要对比评估的盲测提示词…"
+  },
+  "arena.modelsPh": {
+    "en": "2-4 models comma-separated (blank uses configured defaults)",
+    "zh-CN": "2-4 个模型逗号分隔（留空用默认候选模型）"
+  },
+  "arena.compareBtn": {
+    "en": "Run Blind Compare",
+    "zh-CN": "发起并发盲测"
+  },
+  "arena.comparing": {
+    "en": "Comparing…",
+    "zh-CN": "对比请求中…"
+  },
+  "arena.voteWinner": {
+    "en": "Vote Winner",
+    "zh-CN": "投它获胜并揭晓"
+  },
+  "arena.leaderboard": {
+    "en": "Arena Leaderboard",
+    "zh-CN": "盲测胜率榜"
+  },
+  "settings.models.freeBadge": {
+    "en": "Free",
+    "zh-CN": "免费"
+  },
+  "settings.models.tosSensitiveBadge": {
+    "en": "ToS Risk",
+    "zh-CN": "训练条款提示"
+  },
+  "settings.behavior.tosAvoid": {
+    "en": "Avoid ToS-sensitive free pools",
+    "zh-CN": "自动避开含训练条款风险的免费模型"
+  },
+  "settings.routing.strategy": {
+    "en": "Credential Dispatch Strategy",
+    "zh-CN": "多凭据路由策略 ([routing].strategy)"
+  },
+  "settings.routing.intentRouting": {
+    "en": "Intent Routing (first-turn lightweight triage)",
+    "zh-CN": "轻量意图分流 ([routing].intent_routing)"
+  },
+  "settings.routing.circuitTitle": {
+    "en": "Provider Circuit Breakers",
+    "zh-CN": "Provider 熔断器状态与人工复位"
+  },
+  "settings.routing.circuitEmpty": {
+    "en": "No active provider failures recorded.",
+    "zh-CN": "所有 Provider 处于正常闭合态（无异常熔断记录）。"
+  },
+  "settings.routing.circuitReset": {
+    "en": "Reset Circuit",
+    "zh-CN": "立即复位"
+  },
+  "settings.routing.savedToast": {
+    "en": "Circuit breaker reset",
+    "zh-CN": "已复位 Provider 熔断器"
+  },
+  "marketplace.candidatesTitle": {
+    "en": "Skill Candidates Queue",
+    "zh-CN": "候选技能隔离审批队列 (.zhuye/skills-candidates)"
+  },
+  "marketplace.candidatesEmpty": {
+    "en": "No staged skill candidates pending review.",
+    "zh-CN": "当前工作区无待审候选技能。"
+  },
+  "marketplace.promoteCandidate": {
+    "en": "Approve & Promote",
+    "zh-CN": "批准晋升"
+  },
+  "marketplace.rejectCandidate": {
+    "en": "Reject",
+    "zh-CN": "拒绝"
+  },
+  "marketplace.candidatePromoted": {
+    "en": "Skill candidate promoted",
+    "zh-CN": "候选技能已晋升并激活"
+  },
+  "marketplace.candidateRejected": {
+    "en": "Skill candidate rejected",
+    "zh-CN": "已拒绝候选技能"
+  },
+  "marketplace.uiHintsTitle": {
+    "en": "Plugin UI Extension Hints",
+    "zh-CN": "运行时插件 UI 扩展声明 (PluginUiHints)"
+  },
+  "memory.sourceSession": {
+    "en": "Session",
+    "zh-CN": "来源会话"
+  },
+  "memory.readHits": {
+    "en": "Hits",
+    "zh-CN": "命中"
+  },
+  "memory.lastRead": {
+    "en": "Last Hit",
+    "zh-CN": "最近命中"
+  },
+  "inspector.spillsTitle": {
+    "en": "Spilled Tool Artifacts",
+    "zh-CN": "长输出溢出工件 (Spill Locator)"
+  },
+  "sandbox.allowlistLabel": {
+    "en": "Outbound Domain Allowlist ([sandbox].network_allowlist)",
+    "zh-CN": "出站域名白名单 (逗号分隔)"
+  },
+  "sandbox.allowlistPh": {
+    "en": "api.github.com, *.openai.com",
+    "zh-CN": "api.github.com, crates.io"
+  },
+  "sandbox.strictNetworkLabel": {
+    "en": "Fail-closed strict network mode ([sandbox].strict_network)",
+    "zh-CN": "严格阻断模式 (内核不支持域名白名单时 Fail-Closed)"
+  },
+  "sandbox.saveNetworkPolicy": {
+    "en": "Save Network Policy",
+    "zh-CN": "保存网络策略"
+  },
+  "sandbox.networkPolicySaved": {
+    "en": "Sandbox network policy updated",
+    "zh-CN": "沙箱出站白名单与严格模式已保存"
+  },
+  "mcp.oauthLogin": {
+    "en": "OAuth PKCE",
+    "zh-CN": "OAuth 登录"
+  },
+  "mcp.oauthLogout": {
+    "en": "Revoke Token",
+    "zh-CN": "清除令牌"
+  },
+  "mcp.oauthConnected": {
+    "en": "OAuth Token Stored",
+    "zh-CN": "已加密授权"
+  },
+  "mcp.oauthOpening": {
+    "en": "Browser opened for MCP OAuth login…",
+    "zh-CN": "已在浏览器打开 OAuth 授权页，等待回环回调…"
+  },
+  "mcp.oauthAuthUrlPh": {
+    "en": "Optional Authorization URL override (RFC 9728 auto-discovered if blank)",
+    "zh-CN": "可选：Authorization URL（留空尝试 RFC 9728 自动发现）"
+  },
+  "mcp.oauthTokenUrlPh": {
+    "en": "Optional Token URL override",
+    "zh-CN": "可选：Token URL（留空自动发现）"
+  },
+  "mcp.oauthClientIdPh": {
+    "en": "Optional Client ID (default: zhuye-desktop)",
+    "zh-CN": "可选：Client ID（默认 zhuye-desktop）"
+  },
+  "mcp.oauthScopePh": {
+    "en": "Optional Scope",
+    "zh-CN": "可选：Scope"
+  },
+  "traces.pluginHintsTab": {
+    "en": "Plugin Telemetry",
+    "zh-CN": "插件遥测扩展"
   }
 }

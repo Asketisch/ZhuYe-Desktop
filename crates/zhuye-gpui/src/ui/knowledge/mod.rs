@@ -1,7 +1,9 @@
 //! Knowledge 知识与能力扩展视图族（记忆/笔记、模型能力与切换、提示词、MCP、技能与插件市场、权限安全）。
 
+pub mod marketplace_candidates;
 pub mod marketplace_ops;
 pub mod marketplace_page;
+pub mod mcp_oauth_ui;
 pub mod mcp_page;
 pub mod mcp_tabs;
 pub mod memory_notes;

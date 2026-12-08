@@ -1,5 +1,7 @@
 //! 持久化记忆条目与只读会话笔记的宿主异步加载与增删改操作。
 
+use std::collections::HashMap;
+
 use gpui_kit::{Context, Window};
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::memory::{AddMemoryOptions, MemoryEntry};
@@ -20,11 +22,17 @@ impl MemoryPageView {
         self.busy = true;
         cx.notify();
         cx.spawn(async move |weak, cx| {
-            let mem_res = host
-                .spawn_agent(
-                    |agent| async move { services::memory::list_memory(&agent, None).await },
-                )
-                .await;
+            let (mem_res, stats_res) = host
+                .spawn_agent(|agent| async move {
+                    let entries = services::memory::list_memory(&agent, None).await;
+                    let stats = services::memory::list_memory_stats(&agent);
+                    (entries, stats)
+                })
+                .await
+                .map_or_else(
+                    |e| (Err(e.to_string()), Ok(Vec::new())),
+                    |(entries, stats)| (Ok(entries), stats),
+                );
             let notes_res = cx
                 .background_executor()
                 .spawn(async move { services::notes::list_note_sessions() })
@@ -38,7 +46,14 @@ impl MemoryPageView {
                         this.error = None;
                     }
                     Ok(Err(e)) => this.error = Some(e.msg),
-                    Err(e) => this.error = Some(e.to_string()),
+                    Err(e) => this.error = Some(e),
+                }
+                if let Ok(stats) = stats_res {
+                    let mut map = HashMap::new();
+                    for s in stats {
+                        map.insert((s.scope.to_string(), s.key.clone()), s);
+                    }
+                    this.entry_stats = map;
                 }
                 if let Ok(ns) = notes_res {
                     this.note_sessions = ns;

@@ -11,13 +11,23 @@ use zhuye_desktop_host::services::connect::SideChannelInfo;
 use crate::app::HostRuntime;
 use crate::i18n::I18nState;
 use crate::theme::tokens::RADIUS_MD;
+use crate::ui::connect::arena_panel::{BtwArenaState, render_arena_tab, render_btw_tab};
 use crate::ui::primitives::{ToastDispatch, badge_pill, pill_btn, theme, tr, tr_vars};
 
-/// Side-Channel 旁路并发任务控制面板。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SidePanelTab {
+    Channels,
+    Btw,
+    Arena,
+}
+
+/// Side-Channel 旁路并发任务控制面板（含 `/btw` 旁白与 `Arena` 多模型盲测页签）。
 pub struct SideChannelPanelView {
+    tab: SidePanelTab,
     channels: Vec<SideChannelInfo>,
     agent_in: Entity<InputState>,
     prompt_in: Entity<InputState>,
+    pub(super) ext: BtwArenaState,
     error: Option<String>,
 }
 
@@ -26,6 +36,7 @@ impl SideChannelPanelView {
         let ph_name = tr("sideChannel.phName", cx);
         let ph_prompt = tr("sideChannel.phPrompt", cx);
         let mut this = Self {
+            tab: SidePanelTab::Channels,
             channels: Vec::new(),
             agent_in: cx.new(|cx| {
                 InputState::new(window, cx)
@@ -33,6 +44,7 @@ impl SideChannelPanelView {
                     .placeholder(ph_name)
             }),
             prompt_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_prompt)),
+            ext: BtwArenaState::new(window, cx),
             error: None,
         };
         cx.observe_global_in::<I18nState>(window, |this, window, cx| {
@@ -78,10 +90,71 @@ impl SideChannelPanelView {
 impl Render for SideChannelPanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        let tab_bar = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                pill_btn(
+                    "sc-tab-ch",
+                    "Side-Channel",
+                    self.tab == SidePanelTab::Channels,
+                    &t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.tab = SidePanelTab::Channels;
+                    cx.notify();
+                })),
+            )
+            .child(
+                pill_btn(
+                    "sc-tab-btw",
+                    tr("btw.tab", cx),
+                    self.tab == SidePanelTab::Btw,
+                    &t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.tab = SidePanelTab::Btw;
+                    cx.notify();
+                })),
+            )
+            .child(
+                pill_btn(
+                    "sc-tab-arena",
+                    tr("btw.arenaTab", cx),
+                    self.tab == SidePanelTab::Arena,
+                    &t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.tab = SidePanelTab::Arena;
+                    cx.notify();
+                })),
+            );
+
+        if self.tab == SidePanelTab::Btw {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(tab_bar)
+                .child(render_btw_tab(self, &t, cx))
+                .into_any_element();
+        }
+        if self.tab == SidePanelTab::Arena {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(tab_bar)
+                .child(render_arena_tab(self, &t, cx))
+                .into_any_element();
+        }
+
         div()
             .flex()
             .flex_col()
             .gap(px(12.0))
+            .child(tab_bar)
             .child(
                 div()
                     .p(px(12.0))
@@ -214,5 +287,6 @@ impl Render for SideChannelPanelView {
                             }),
                     )
             }))
+            .into_any_element()
     }
 }

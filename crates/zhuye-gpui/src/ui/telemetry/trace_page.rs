@@ -7,12 +7,14 @@ use gpui_kit::{
     Render, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
+use zhuye_desktop_host::services::plugins::PluginUiHintInfo;
 use zhuye_desktop_host::services::telemetry::{
     SpanLogFile, TraceCall, TraceSessionSummary, TraceSpan,
 };
 
 use super::activity_tab::ActivityTabState;
 use super::media_tab::MediaTabState;
+use crate::app::HostRuntime;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{badge_pill, icon_btn, pill_btn, theme, tr, tr_vars};
@@ -23,6 +25,7 @@ pub enum TraceTab {
     Spans,
     Activity,
     Media,
+    Plugins,
 }
 
 /// 可观测性中心实体。
@@ -34,6 +37,7 @@ pub struct TracePageView {
     span_files: Vec<SpanLogFile>,
     selected_day: Option<String>,
     spans: Vec<TraceSpan>,
+    plugin_hints: Vec<PluginUiHintInfo>,
     activity: Entity<ActivityTabState>,
     media: Entity<MediaTabState>,
     error: Option<String>,
@@ -51,6 +55,7 @@ impl TracePageView {
             span_files: Vec::new(),
             selected_day: None,
             spans: Vec::new(),
+            plugin_hints: Vec::new(),
             activity,
             media,
             error: None,
@@ -82,6 +87,22 @@ impl TracePageView {
         }
         self.activity.update(cx, |a, cx| a.refresh(cx));
         self.media.update(cx, |m, cx| m.scan(cx));
+        if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
+            cx.spawn(async move |weak, cx| {
+                let res = host
+                    .spawn_agent(|agent| async move {
+                        services::plugins::list_plugin_ui_hints(&agent).await
+                    })
+                    .await;
+                if let Ok(hints) = res {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.plugin_hints = hints;
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+        }
         cx.notify();
     }
 
@@ -243,6 +264,55 @@ impl TracePageView {
                     )))
             }))
     }
+    fn render_plugin_hints(&self, t: &ZhuyeTheme, cx: &mut Context<Self>) -> gpui_kit::Div {
+        if self.plugin_hints.is_empty() {
+            return div()
+                .p(px(16.0))
+                .rounded(px(RADIUS_MD))
+                .bg(t.surface)
+                .text_size(px(t.fs_sm))
+                .text_color(t.fg_4)
+                .child(tr("traces.empty", cx));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .children(self.plugin_hints.iter().map(|h| {
+                div()
+                    .p(px(10.0))
+                    .rounded(px(RADIUS_MD))
+                    .bg(t.surface)
+                    .border_1()
+                    .border_color(t.line)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(t.fs_xs))
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(t.fg)
+                                    .child(format!("{} · {}", h.plugin, h.label)),
+                            )
+                            .when_some(h.description.clone(), |col, desc| {
+                                col.child(
+                                    div()
+                                        .text_size(px(t.fs_xs - 1.0))
+                                        .text_color(t.fg_3)
+                                        .child(desc),
+                                )
+                            }),
+                    )
+                    .child(badge_pill(&h.slot, t.accent_soft, t.accent, t))
+            }))
+    }
 }
 
 impl Render for TracePageView {
@@ -253,6 +323,7 @@ impl Render for TracePageView {
             (TraceTab::Spans, "Span Tree".to_string()),
             (TraceTab::Activity, "Activity & Inbox".to_string()),
             (TraceTab::Media, tr("media.title", cx)),
+            (TraceTab::Plugins, tr("traces.pluginHintsTab", cx)),
         ];
         div()
             .id("trace-page-root")
@@ -328,6 +399,7 @@ impl Render for TracePageView {
                         TraceTab::Spans => self.render_spans(&t, cx),
                         TraceTab::Activity => div().child(self.activity.clone()),
                         TraceTab::Media => div().child(self.media.clone()),
+                        TraceTab::Plugins => self.render_plugin_hints(&t, cx),
                     }),
             )
     }

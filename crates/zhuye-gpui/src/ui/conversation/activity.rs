@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use zhuye_protocol::event_msg::WorkspaceChangesEvent;
 use zhuye_protocol::{AskUserAnswer, Question};
 
 use crate::stores::aux_types::QuestionCardStatus;
@@ -338,10 +339,19 @@ pub struct TurnFileChange {
     pub added: usize,
     pub removed: usize,
     pub is_error: bool,
+    pub presented: bool,
 }
 
 /// 提取单轮所有工具产生的改动文件摘要（按路径去重合并末版 diff）。
 pub fn derive_turn_changes(turn: &Turn) -> Vec<TurnFileChange> {
+    derive_turn_changes_with_deliverables(turn, None)
+}
+
+/// 合并工具输出 diff 与 `EventMsg::WorkspaceChanges` 回合交付物摘要，保留核心交付物标记与局部预览。
+pub fn derive_turn_changes_with_deliverables(
+    turn: &Turn,
+    deliverables: Option<&WorkspaceChangesEvent>,
+) -> Vec<TurnFileChange> {
     let mut map: BTreeMap<String, TurnFileChange> = BTreeMap::new();
     for item in &turn.items {
         if let TurnItem::ToolOutput {
@@ -361,8 +371,36 @@ pub fn derive_turn_changes(turn: &Turn) -> Vec<TurnFileChange> {
                     added,
                     removed,
                     is_error: *is_error,
+                    presented: false,
                 },
             );
+        }
+    }
+    if let Some(ev) = deliverables {
+        for f in &ev.files {
+            let is_presented = f.presented || ev.presented_files.iter().any(|p| p == &f.path);
+            if let Some(existing) = map.get_mut(&f.path) {
+                existing.added = existing.added.max(f.added_lines as usize);
+                existing.removed = existing.removed.max(f.deleted_lines as usize);
+                existing.presented |= is_presented;
+                if existing.diff.trim().is_empty()
+                    && let Some(preview) = &f.diff_preview
+                {
+                    existing.diff = preview.clone();
+                }
+            } else {
+                map.insert(
+                    f.path.clone(),
+                    TurnFileChange {
+                        path: f.path.clone(),
+                        diff: f.diff_preview.clone().unwrap_or_default(),
+                        added: f.added_lines as usize,
+                        removed: f.deleted_lines as usize,
+                        is_error: false,
+                        presented: is_presented,
+                    },
+                );
+            }
         }
     }
     map.into_values().collect()
