@@ -300,12 +300,10 @@ async fn model_dialog_smart_config_autofills_and_reset_clears(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
-async fn models_list_scrolls_independently_while_promo_and_form_stay_pinned(
-    cx: &mut TestAppContext,
-) {
+async fn detail_pane_scrolls_uniformly_while_promo_and_header_stay_pinned(cx: &mut TestAppContext) {
     let (_shell, mut vcx, groups_ent) = open_groups_tab(cx);
 
-    // 写入 1 个顶部广告位与 24 个模型条目，验证仅模型列表滚动而顶区与表单纹丝不动
+    // 写入 1 个顶部广告位与 24 个模型条目，验证顶区固定不滚而下方表单与模型列表随滚轮统一垂直滚动
     vcx.update(|window, cx| {
         groups_ent.update(cx, |g, cx| {
             g.promo_slots = vec![sample_promo_slot()];
@@ -330,16 +328,16 @@ async fn models_list_scrolls_independently_while_promo_and_form_stay_pinned(
     let base_url_before = vcx
         .debug_bounds("grp-base-url-box")
         .expect("Base URL 表单应已挂载");
-    let viewport_bounds = vcx
-        .debug_bounds("grp-models-viewport")
-        .expect("模型列表视口应已挂载");
+    let detail_scroll_bounds = vcx
+        .debug_bounds("grp-detail-scroll")
+        .expect("右侧详情滚动容器应已挂载");
     let first_row_before = vcx
         .debug_bounds("grp-model-row-0")
         .expect("第一条模型行应已渲染");
 
-    // 仅在模型列表容器内向下滚动
+    // 在右侧详情容器内向下滚动，表单与模型列表应同步上移而顶区广告与标题固定
     vcx.simulate_event(ScrollEvent {
-        position: viewport_bounds.center(),
+        position: detail_scroll_bounds.center(),
         delta: ScrollDelta::Pixels(point(px(0.0), px(-180.0))),
         ..Default::default()
     });
@@ -358,13 +356,13 @@ async fn models_list_scrolls_independently_while_promo_and_form_stay_pinned(
         header_after.origin.y, header_before.origin.y,
         "顶部栏不可滚动"
     );
-    assert_eq!(
-        base_url_after.origin.y, base_url_before.origin.y,
-        "Base URL 表单不可滚动"
+    assert!(
+        base_url_after.origin.y < base_url_before.origin.y,
+        "详情表单应随滚轮向上滚动"
     );
     assert!(
         first_row_after.origin.y < first_row_before.origin.y,
-        "仅有模型列表内容应随滚轮向上移动"
+        "模型列表行应随详情容器一并向上滚动"
     );
 
     // 点击顶部广告位，自动填入 Base URL + API 格式并聚焦 API Key 输入框等待用户填 key
@@ -414,25 +412,38 @@ async fn add_provider_presets_merges_zhipu_and_hides_empty_promo_slot(cx: &mut T
     let custom_b = vcx
         .debug_bounds("grp-preset-custom")
         .expect("应渲染自定义卡片");
-    let bigmodel_b = vcx
-        .debug_bounds("grp-preset-bigmodel-coding")
-        .expect("智谱预设应渲染在下方列表");
-    let zai_b = vcx
-        .debug_bounds("grp-preset-zai-coding")
-        .expect("Z.ai Coding 预设应渲染在下方列表");
+    let zhipu_b = vcx
+        .debug_bounds("grp-preset-zhipu")
+        .expect("智谱聚合预设应渲染在下方列表");
     let kimi_b = vcx
         .debug_bounds("grp-preset-kimi")
-        .expect("Kimi 预设应渲染");
+        .expect("Kimi 聚合预设应渲染");
+    let bailian_b = vcx
+        .debug_bounds("grp-preset-bailian")
+        .expect("阿里云百炼聚合预设应渲染");
+    let opencode_b = vcx
+        .debug_bounds("grp-preset-opencode")
+        .expect("OpenCode 聚合预设应渲染");
+    assert!(
+        vcx.debug_bounds("grp-preset-bigmodel-coding").is_none()
+            && vcx.debug_bounds("grp-preset-zai-coding").is_none()
+            && vcx.debug_bounds("grp-preset-opencode-go-chat").is_none(),
+        "重复的同品牌/同套餐/同协议变体卡片不应再平铺在添加页"
+    );
     assert_eq!(
-        custom_b.origin.y, bigmodel_b.origin.y,
+        custom_b.origin.y, zhipu_b.origin.y,
         "首行应并排展示自定义与智谱"
     );
-    assert!(zai_b.origin.y > bigmodel_b.origin.y && kimi_b.origin.y > zai_b.origin.y);
+    assert!(
+        kimi_b.origin.y > zhipu_b.origin.y
+            && bailian_b.origin.y > kimi_b.origin.y
+            && opencode_b.origin.y > bailian_b.origin.y
+    );
 
-    // 2. 配置广告位后：顶部显示且不随列表滚动，点击在新建模式创建新供应商而非覆盖已有组
+    // 2. 配置多条广告位使下方 8 行列表超出视口：顶部固定不随列表滚动，点击在新建模式创建新供应商而非覆盖已有组
     vcx.update(|_, cx| {
         groups_ent.update(cx, |g, cx| {
-            g.promo_slots = vec![sample_promo_slot()];
+            g.promo_slots = (0..26).map(|_| sample_promo_slot()).collect();
             cx.notify();
         });
     });

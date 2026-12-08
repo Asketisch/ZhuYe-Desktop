@@ -24,11 +24,11 @@ impl GroupsSectionView {
         self.notice = None;
         cx.notify();
 
+        let gid_req = gid.clone();
         cx.spawn(async move |weak, cx| {
             let res = host
                 .spawn_agent(|agent| async move {
-                    services::models::list_provider_models_for_format(&agent, &base, &key, fmt)
-                        .await
+                    services::models::list_group_models(&agent, &gid_req, &base, &key, fmt).await
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
@@ -74,6 +74,7 @@ impl GroupsSectionView {
         let key = self.in_api_key.read(cx).value().trim().to_string();
         let fmt = self.api_format;
         let model = model_id.trim().to_string();
+        let gid_req = gid.clone();
         let status_key = (gid, model.clone());
         self.model_test_status
             .insert(status_key.clone(), ModelTestStatus::Testing);
@@ -81,8 +82,11 @@ impl GroupsSectionView {
 
         cx.spawn(async move |weak, cx| {
             let res = host
-                .spawn(async move {
-                    services::models::test_provider_connection(&base, &key, fmt, &model).await
+                .spawn_agent(|agent| async move {
+                    services::models::test_group_connection(
+                        &agent, &gid_req, &base, &key, fmt, &model,
+                    )
+                    .await
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {

@@ -37,6 +37,8 @@ const SVG_XAI_MONO: &[u8] = include_bytes!("../../../assets/providers/xai.svg");
 const SVG_OPENROUTER_MONO: &[u8] = include_bytes!("../../../assets/providers/openrouter.svg");
 const SVG_OPENCODE_MONO: &[u8] = include_bytes!("../../../assets/providers/opencode.svg");
 const SVG_OLLAMA_MONO: &[u8] = include_bytes!("../../../assets/providers/ollama.svg");
+const SVG_COPILOT_MONO: &[u8] = include_bytes!("../../../assets/providers/copilot.svg");
+const SVG_CURSOR_MONO: &[u8] = include_bytes!("../../../assets/providers/cursor.svg");
 
 /// 返回连通性测试（插头）矢量图标。
 pub fn ui_icon_unplug() -> Icon {
@@ -101,6 +103,8 @@ fn mono_svg_for_key(key: &str) -> Option<&'static [u8]> {
         "openrouter" => Some(SVG_OPENROUTER_MONO),
         "opencode" => Some(SVG_OPENCODE_MONO),
         "ollama" => Some(SVG_OLLAMA_MONO),
+        "copilot" => Some(SVG_COPILOT_MONO),
+        "cursor" => Some(SVG_CURSOR_MONO),
         _ => None,
     }
 }

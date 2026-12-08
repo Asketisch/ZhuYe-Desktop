@@ -1,4 +1,4 @@
-//! 右侧「添加供应商」预设卡片网格页（顶部可选广告位 + 下方全部供应商两栏卡片）。
+//! 右侧「添加供应商」聚合品牌卡片网格页（顶部可选广告位 + 下方按品牌单卡聚合的两栏卡片）。
 
 use gpui_kit::component::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -6,7 +6,7 @@ use gpui_kit::{
     Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use zhuye_desktop_host::services::models::{ProviderPreset, provider_presets};
+use zhuye_desktop_host::services::models::{ProviderPresetFamily, provider_preset_families};
 
 use crate::i18n::{I18nState, Locale};
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
@@ -15,7 +15,7 @@ use crate::ui::settings::groups_models_list::render_promo_slots;
 use crate::ui::settings::groups_section::GroupsSectionView;
 use crate::ui::settings::provider_icons::render_provider_avatar;
 
-/// 渲染「添加供应商」预设选择界面（顶部固定可选广告位，下方统一展示含智谱在内的全部预设卡片）。
+/// 渲染「添加供应商」预设选择界面（顶部固定可选广告位，下方展示按品牌单卡聚合的 16 项列表）。
 pub(crate) fn render_add_provider_presets(
     this: &GroupsSectionView,
     t: &ZhuyeTheme,
@@ -24,10 +24,10 @@ pub(crate) fn render_add_provider_presets(
     let is_zh = cx
         .try_global::<I18nState>()
         .is_none_or(|st| st.locale == Locale::ZhCn);
-    let presets = provider_presets();
-    let mut ordered: Vec<&ProviderPreset> = Vec::with_capacity(presets.len());
-    ordered.extend(presets.iter().filter(|p| p.is_custom));
-    ordered.extend(presets.iter().filter(|p| !p.is_custom));
+    let families = provider_preset_families();
+    let mut ordered: Vec<&ProviderPresetFamily> = Vec::with_capacity(families.len());
+    ordered.extend(families.iter().filter(|f| f.is_custom));
+    ordered.extend(families.iter().filter(|f| !f.is_custom));
     let has_promo = !this.promo_slots.is_empty();
 
     div()
@@ -73,7 +73,7 @@ pub(crate) fn render_add_provider_presets(
                 )
                 .when(has_promo, |el| el.child(render_promo_slots(this, t, cx))),
         )
-        // 下方独立可滚动列表（首项为「+ 创建自定义供应商」，包含智谱在内的全部供应商）
+        // 下方独立可滚动列表（首项为「+ 创建自定义供应商」，其余按品牌单卡聚合）
         .child(
             div()
                 .id("grp-preset-scroll")
@@ -99,12 +99,12 @@ pub(crate) fn render_add_provider_presets(
 
 fn render_preset_group(
     heading: Option<String>,
-    items: &[&'static ProviderPreset],
+    items: &[&'static ProviderPresetFamily],
     is_zh: bool,
     t: &ZhuyeTheme,
     cx: &mut Context<GroupsSectionView>,
 ) -> impl IntoElement {
-    let pairs: Vec<&[&'static ProviderPreset]> = items.chunks(2).collect();
+    let pairs: Vec<&[&'static ProviderPresetFamily]> = items.chunks(2).collect();
 
     div()
         .flex()
@@ -137,19 +137,19 @@ fn render_preset_group(
 }
 
 fn render_preset_card(
-    preset: &'static ProviderPreset,
+    family: &'static ProviderPresetFamily,
     is_zh: bool,
     t: &ZhuyeTheme,
     cx: &mut Context<GroupsSectionView>,
 ) -> impl IntoElement {
-    let pid = preset.id;
-    let label = if preset.is_custom {
+    let fid = family.id;
+    let label = if family.is_custom {
         tr("settings.models.createCustomProvider", cx)
     } else {
-        preset.display_name(is_zh).to_string()
+        family.display_name(is_zh).to_string()
     };
 
-    let lead_icon = if preset.is_custom {
+    let lead_icon = if family.is_custom {
         div()
             .w(px(24.0))
             .h(px(24.0))
@@ -168,12 +168,12 @@ fn render_preset_card(
             )
             .into_any_element()
     } else {
-        render_provider_avatar(preset.icon_key, 24.0, t)
+        render_provider_avatar(family.icon_key, 24.0, t)
     };
 
     div()
-        .id(ElementId::Name(format!("grp-preset-{pid}").into()))
-        .debug_selector(move || format!("grp-preset-{pid}"))
+        .id(ElementId::Name(format!("grp-preset-{fid}").into()))
+        .debug_selector(move || format!("grp-preset-{fid}"))
         .flex_1()
         .min_w(px(0.0))
         .cursor_pointer()
@@ -189,7 +189,7 @@ fn render_preset_card(
         .justify_between()
         .gap(px(10.0))
         .on_click(cx.listener(move |this, _, window, cx| {
-            this.create_from_preset(pid, window, cx);
+            this.create_from_family(fid, window, cx);
         }))
         .child(
             div()

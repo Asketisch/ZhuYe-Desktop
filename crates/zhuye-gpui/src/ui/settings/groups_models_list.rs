@@ -1,7 +1,6 @@
 //! 右侧详情视图中的顶部广告位与独立可滚动「模型列表」卡片。
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::{
@@ -120,7 +119,7 @@ pub(crate) fn render_promo_slots(
         })
 }
 
-/// 渲染独立可垂直滚动的「模型列表」边框卡片（行数少量时紧贴内容，溢出时仅内部滚动）。
+/// 渲染随右侧详情滚动体自然展开的「模型列表」边框卡片（外层 `grp-detail-scroll` 统一承担垂直滚动）。
 pub(crate) fn render_models_list_card(
     this: &GroupsSectionView,
     gid: &str,
@@ -148,7 +147,6 @@ pub(crate) fn render_models_list_card(
     let provider_ctx = this.current_provider_ctx(cx);
     div()
         .w_full()
-        .max_h_full()
         .rounded(px(RADIUS_MD))
         .border_1()
         .border_color(t.line)
@@ -161,9 +159,6 @@ pub(crate) fn render_models_list_card(
                 .id("grp-models-scroll")
                 .debug_selector(|| "grp-models-scroll".into())
                 .w_full()
-                .h_auto()
-                .max_h_full()
-                .overflow_y_scrollbar()
                 .flex()
                 .flex_col()
                 .children(models.iter().enumerate().map(|(idx, entry)| {

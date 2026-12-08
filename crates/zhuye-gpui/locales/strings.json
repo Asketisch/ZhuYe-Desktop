@@ -8711,6 +8711,18 @@
     "en": "Other",
     "zh-CN": "其他"
   },
+  "settings.models.presetEndpointNode": {
+    "en": "Endpoint Node",
+    "zh-CN": "接入节点"
+  },
+  "settings.models.presetPlan": {
+    "en": "Plan",
+    "zh-CN": "接入方案"
+  },
+  "settings.models.presetRegion": {
+    "en": "Region",
+    "zh-CN": "站点区域"
+  },
   "settings.models.promoApplied": {
     "en": "Base URL filled for \"{name}\" — please enter your API Key",
     "zh-CN": "已自动填入「{name}」Base URL，请输入 API Key"
@@ -12138,5 +12150,153 @@
   "leaderboards.staleSources": {
     "en": "Stale sources: {sources}",
     "zh-CN": "部分来源沿用旧快照：{sources}"
+  },
+  "settings.auth.sectionTitle": {
+    "en": "Browser Sign-In",
+    "zh-CN": "网页登录授权"
+  },
+  "settings.auth.sectionHint": {
+    "en": "Sign in via browser or device code (BigModel/Z.ai, StepFun, MiniMax, Xiaomi MiMo, Cursor, ChatGPT, GitHub Copilot, OpenRouter) and store credentials safely.",
+    "zh-CN": "支持智谱、阶跃星辰、MiniMax、小米 MiMo、Cursor、ChatGPT、Copilot 与 OpenRouter 一键网页登录并自动写入账号凭据池"
+  },
+  "settings.auth.waitingBrowser": {
+    "en": "Waiting for browser authorization…",
+    "zh-CN": "正在等待浏览器完成登录授权…"
+  },
+  "settings.auth.browserHostHint": {
+    "en": "Sign-in domain: {host}",
+    "zh-CN": "当前授权域名：{host}"
+  },
+  "settings.auth.browserSwitchHint": {
+    "en": "If your browser auto-authorized another signed-in session, copy the link and open it in an incognito/private window to switch accounts.",
+    "zh-CN": "若浏览器已登录旧账号并自动完成授权，请点「复制链接」在无痕/隐私窗口中打开以切换账号"
+  },
+  "settings.auth.reopenBrowser": {
+    "en": "Reopen Browser",
+    "zh-CN": "重新打开浏览器"
+  },
+  "settings.auth.copyUrl": {
+    "en": "Copy Link",
+    "zh-CN": "复制链接"
+  },
+  "settings.auth.copiedUrl": {
+    "en": "Authorization link copied",
+    "zh-CN": "已复制授权链接"
+  },
+  "settings.auth.devicePrompt": {
+    "en": "Enter this one-time verification code on the opened GitHub page:",
+    "zh-CN": "请在打开的 GitHub 页面中输入以下一次性授权码："
+  },
+  "settings.auth.copyCode": {
+    "en": "Copy Code",
+    "zh-CN": "复制授权码"
+  },
+  "settings.auth.copiedCode": {
+    "en": "Device code copied",
+    "zh-CN": "已复制授权码"
+  },
+  "settings.auth.openDevicePage": {
+    "en": "Open Verification Page",
+    "zh-CN": "打开验证页面"
+  },
+  "settings.auth.customHostPh": {
+    "en": "Enterprise host (optional, e.g. company.ghe.com)",
+    "zh-CN": "企业域名（可选，如 company.ghe.com）"
+  },
+  "settings.auth.switchHost": {
+    "en": "Reconnect with Host",
+    "zh-CN": "使用该域名重连"
+  },
+  "settings.auth.pastedPh": {
+    "en": "Paste http://127.0.0.1:.../?code=... callback URL",
+    "zh-CN": "粘贴 http://127.0.0.1:.../?code=... 回调地址"
+  },
+  "settings.auth.submitPasted": {
+    "en": "Submit Callback",
+    "zh-CN": "提交回调"
+  },
+  "settings.auth.chooseCandidates": {
+    "en": "Multiple plans found for {account}. Choose which credentials to import:",
+    "zh-CN": "账号 {account} 检测到多个可用方案，请勾选要导入的凭据："
+  },
+  "settings.auth.importSelected": {
+    "en": "Import Selected",
+    "zh-CN": "导入选中方案"
+  },
+  "settings.auth.retry": {
+    "en": "Retry",
+    "zh-CN": "重试授权"
+  },
+  "settings.auth.close": {
+    "en": "Close",
+    "zh-CN": "关闭"
+  },
+  "settings.auth.cancel": {
+    "en": "Cancel",
+    "zh-CN": "取消授权"
+  },
+  "settings.auth.preparing": {
+    "en": "Initializing browser authorization…",
+    "zh-CN": "正在准备网页登录授权…"
+  },
+  "settings.auth.planTeamTag": {
+    "en": "Team",
+    "zh-CN": "团队席位"
+  },
+  "settings.auth.planCodingTag": {
+    "en": "Coding Plan",
+    "zh-CN": "Coding Plan"
+  },
+  "settings.credentials.poolTitle": {
+    "en": "Credentials Pool ({count})",
+    "zh-CN": "多账号凭据池（{count}）"
+  },
+  "settings.credentials.poolHint": {
+    "en": "Manage multiple credentials per provider with priority selection and quota checks.",
+    "zh-CN": "支持同一供应商绑定多个账号按优先级使用或独立查询余量"
+  },
+  "settings.credentials.preferred": {
+    "en": "Preferred",
+    "zh-CN": "优先"
+  },
+  "settings.credentials.setPreferred": {
+    "en": "Set Preferred",
+    "zh-CN": "设为优先"
+  },
+  "settings.credentials.checkQuota": {
+    "en": "Quota",
+    "zh-CN": "查配额"
+  },
+  "settings.credentials.checkingQuota": {
+    "en": "Checking…",
+    "zh-CN": "查询中…"
+  },
+  "settings.credentials.remove": {
+    "en": "Remove",
+    "zh-CN": "移除"
+  },
+  "settings.credentials.encryptedOAuth": {
+    "en": "Encrypted OAuth token stored in SecretStore",
+    "zh-CN": "已加密保存 OAuth 令牌"
+  },
+  "settings.credentials.quotaUsed": {
+    "en": "Used {pct}%",
+    "zh-CN": "已用 {pct}%"
+  },
+  "settings.credentials.quotaBalance": {
+    "en": "Balance {amount}",
+    "zh-CN": "余额 {amount}"
+  },
+  "settings.credentials.oauthBadge": {
+    "en": "OAuth",
+    "zh-CN": "OAuth"
+  },
+  "settings.credentials.teamBadge": {
+    "en": "Team",
+    "zh-CN": "团队"
+  },
+  "settings.credentials.keyBadge": {
+    "en": "API Key",
+    "zh-CN": "API Key"
   }
 }
