@@ -41,18 +41,27 @@ if [ ! -d "$TARGET" ]; then
   exit 0
 fi
 
-# ── gc：缓存类产物（删除安全，不触发全量重编）─────────────────────────
+# ── gc：缓存类产物与过期构建单元（不触发热代码全量重编）────────────────
 # incremental 覆盖全部 profile（含 release-fast）与交叉 target（target/<triple>/<profile>/）。
 rm -rf "$TARGET"/*/incremental "$TARGET"/*/*/incremental
 # L3 覆盖率重建树（cargo-llvm-cov 的默认 target-dir）。
 rm -rf "$TARGET"/llvm-cov-target
-# 示例产物。
-rm -rf "$TARGET"/debug/examples
+# 示例产物与临时目录。
+rm -rf "$TARGET"/debug/examples "$TARGET"/tmp
 
-echo "✅ gc 完成：移除 target/**/incremental + llvm-cov-target + debug/examples（保留 deps/.rlib，下次构建不全量重编）"
+# Cargo 1.100+ v2 build-dir 布局：清理超过 GC_DAYS（默认 7 天）的过期 <hash> 单元，保留热缓存。
+GC_DAYS="${GC_DAYS:-7}"
+for d in "$TARGET"/*/build "$TARGET"/*/*/build; do
+  if [ -d "$d" ]; then
+    find "$d" -mindepth 2 -maxdepth 2 -type d -mtime +"$GC_DAYS" -exec rm -rf {} + 2>/dev/null || true
+    find "$d" -mindepth 1 -maxdepth 1 -type d -exec rmdir {} + 2>/dev/null || true
+  fi
+done
+
+echo "✅ gc 完成：移除 incremental + llvm-cov-target + examples + >${GC_DAYS} 天过期构建单元（保留热单元）"
 
 if [ "$mode" = "gc-deep" ]; then
-  # ── gc-deep：再清 deps（下次构建 ≈ 冷构建，仅磁盘告急时用）─────────
-  rm -rf "$TARGET"/debug/deps
-  echo "✅ gc-deep 完成：另移除 target/debug/deps（下次构建接近冷构建）"
+  # ── gc-deep：清空全部中间 build/deps 目录（配合全局 sccache 可快速回填）────
+  rm -rf "$TARGET"/debug/build "$TARGET"/release/build "$TARGET"/release-fast/build "$TARGET"/debug/deps
+  echo "✅ gc-deep 完成：已清理 {debug,release,release-fast}/build 与 debug/deps（全局 sccache 可快速回填）"
 fi
