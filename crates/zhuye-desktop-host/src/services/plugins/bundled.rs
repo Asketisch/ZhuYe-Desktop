@@ -85,7 +85,7 @@ fn bool_field(
     let value = obj
         .and_then(|m| m.get(key))
         .cloned()
-        .unwrap_or_else(|| serde_json::Value::Bool(default));
+        .unwrap_or(serde_json::Value::Bool(default));
     PluginUserConfigField {
         key: key.into(),
         field_type: "boolean".into(),
