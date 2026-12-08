@@ -144,3 +144,135 @@ fn apply_routing_policy_validates_bounds_and_writes_sections() {
         Some("anthropic/claude-sonnet-4")
     );
 }
+
+#[test]
+fn add_from_family_and_variant_switch_respects_user_customizations() {
+    let mut cfg = ZhuyeConfig::default();
+    let mut catalog = ModelProvidersUiCatalog::default();
+
+    // 1. 通过家族卡创建智谱（中文默认 BigModel Coding Plan），并填写 API Key
+    let created = add_provider_from_family(&mut cfg, &mut catalog, "zhipu", true).unwrap();
+    assert_eq!(created.id, "zhipu");
+    assert_eq!(
+        catalog.providers["zhipu"].preset_id.as_deref(),
+        Some("bigmodel-coding")
+    );
+    assert_eq!(
+        catalog.providers["zhipu"].icon_key.as_deref(),
+        Some("zhipu")
+    );
+    cfg.model_group[0].api_key = Some("sk-keep-me".into());
+
+    // 2. 切到海外 Z.ai Coding Plan：未自定义标签与模型时随新变体自动更新，API Key 保留
+    assert!(apply_preset_variant(
+        &mut cfg,
+        &mut catalog,
+        "zhipu",
+        "zai-coding",
+        true
+    ));
+    assert_eq!(
+        cfg.model_group[0].base_url.as_deref(),
+        Some("https://api.z.ai/api/coding/paas/v4")
+    );
+    assert_eq!(
+        cfg.model_group[0].label.as_deref(),
+        Some("Z.ai Coding Plan")
+    );
+    assert_eq!(cfg.model_group[0].api_key.as_deref(), Some("sk-keep-me"));
+    assert_eq!(catalog.providers["zhipu"].icon_key.as_deref(), Some("zai"));
+    assert_eq!(catalog.providers["zhipu"].models.len(), 1);
+
+    // 3. 一旦用户自定义了展示名和模型列表，再次切换变体绝不覆写
+    cfg.model_group[0].label = Some("我的工作智谱".into());
+    upsert_model_entry(
+        &mut catalog,
+        "zhipu",
+        None,
+        ConfiguredModelEntry::from_model_id("glm-custom-1", false),
+    );
+    assert!(apply_preset_variant(
+        &mut cfg,
+        &mut catalog,
+        "zhipu",
+        "bigmodel",
+        true
+    ));
+    assert_eq!(
+        cfg.model_group[0].base_url.as_deref(),
+        Some("https://open.bigmodel.cn/api/paas/v4")
+    );
+    assert_eq!(cfg.model_group[0].label.as_deref(), Some("我的工作智谱"));
+    assert_eq!(catalog.providers["zhipu"].models.len(), 2);
+}
+
+#[test]
+fn opencode_format_switch_syncs_official_url_and_preserves_custom_proxy() {
+    let mut cfg = ZhuyeConfig::default();
+    let mut catalog = ModelProvidersUiCatalog::default();
+
+    let created = add_provider_from_family(&mut cfg, &mut catalog, "opencode", true).unwrap();
+    assert_eq!(created.id, "opencode");
+    assert_eq!(
+        cfg.model_group[0].base_url.as_deref(),
+        Some("https://opencode.ai/inference/go/openai/v1")
+    );
+
+    // 官方前缀下切换为 Anthropic Messages -> 自动联动切换为 /inference/go/anthropic
+    assert_eq!(
+        sync_format_variant_if_official(
+            &mut cfg,
+            &mut catalog,
+            "opencode",
+            ApiFormat::AnthropicMessages,
+            true
+        ),
+        Some(true)
+    );
+    assert_eq!(
+        cfg.model_group[0].base_url.as_deref(),
+        Some("https://opencode.ai/inference/go/anthropic")
+    );
+    assert_eq!(cfg.model_group[0].endpoint, "anthropic");
+
+    // 切到 Zen 方案同时应能再切回 OpenAI Chat Completions
+    assert!(apply_preset_variant(
+        &mut cfg,
+        &mut catalog,
+        "opencode",
+        "opencode-zen-anthropic",
+        true
+    ));
+    assert_eq!(
+        sync_format_variant_if_official(
+            &mut cfg,
+            &mut catalog,
+            "opencode",
+            ApiFormat::OpenAiChat,
+            true
+        ),
+        Some(true)
+    );
+    assert_eq!(
+        cfg.model_group[0].base_url.as_deref(),
+        Some("https://opencode.ai/inference/openai/v1")
+    );
+    assert!(!cfg.model_group[0].responses_api);
+
+    // 用户填写自定义代理后，切换协议绝不覆盖其 Base URL
+    cfg.model_group[0].base_url = Some("https://my-gateway.internal/v1".into());
+    assert_eq!(
+        sync_format_variant_if_official(
+            &mut cfg,
+            &mut catalog,
+            "opencode",
+            ApiFormat::AnthropicMessages,
+            true
+        ),
+        None
+    );
+    assert_eq!(
+        cfg.model_group[0].base_url.as_deref(),
+        Some("https://my-gateway.internal/v1")
+    );
+}

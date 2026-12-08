@@ -3,6 +3,9 @@
 //! 将原先散落在 GPUI 设置视图控制器中的纯配置/侧车变更、组标识校验、
 //! 远端模型能力回填合并及路由参数校验收敛至此，使 UI 层只持有输入控件绑定与视图刷新。
 
+#[path = "editor_presets.rs"]
+mod editor_presets;
+
 use std::collections::HashSet;
 
 use zhuye_config::ZhuyeConfig;
@@ -12,8 +15,13 @@ use zhuye_config::schema::agent::ComplexityRoutes;
 
 use super::catalog::ProviderModelInfo;
 use super::catalog_store::{ConfiguredModelEntry, ModelProvidersUiCatalog, ProviderUiMeta};
-use super::presets::{ApiFormat, ProviderPromoSlot, find_preset, next_unique_group_id};
+use super::presets::{ApiFormat, ProviderPromoSlot, next_unique_group_id};
 use crate::services::plugins::{ModelRoutingConfig, TierBindingsConfig, bundled_plugin_default_on};
+
+pub use editor_presets::{
+    add_provider_from_family, add_provider_from_preset, apply_preset_variant,
+    sync_format_variant_if_official,
+};
 
 /// 预设创建新供应商后的结果元数据。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,57 +88,6 @@ impl RoutingPolicyError {
             Self::InvalidMaxAttempts => "max_attempts must be a positive integer",
         }
     }
-}
-
-/// 按预设 ID 创建新供应商配置组及 UI 侧车元数据。
-pub fn add_provider_from_preset(
-    cfg: &mut ZhuyeConfig,
-    catalog: &mut ModelProvidersUiCatalog,
-    preset_id: &str,
-    zh_cn: bool,
-) -> Option<CreatedProvider> {
-    let preset = find_preset(preset_id)?;
-    let new_id = next_unique_group_id(preset.id, &cfg.model_group);
-    let label = if preset.is_custom {
-        new_id.clone()
-    } else {
-        preset.display_name(zh_cn).to_string()
-    };
-    let (endpoint, responses_api) = preset.default_format.to_endpoint_and_responses();
-    let models: Vec<ConfiguredModelEntry> = preset
-        .default_models
-        .iter()
-        .map(|id| ConfiguredModelEntry::from_model_id(*id, true))
-        .collect();
-    let default_model = models.first().map(|m| m.id.clone());
-
-    cfg.model_group.push(ModelGroupSection {
-        id: new_id.clone(),
-        label: Some(label),
-        endpoint: endpoint.to_string(),
-        base_url: (!preset.default_base_url.is_empty())
-            .then(|| preset.default_base_url.to_string()),
-        api_key: None,
-        model: default_model,
-        responses_api,
-        ..Default::default()
-    });
-    if cfg.active.group.is_none() {
-        cfg.active.group = Some(new_id.clone());
-    }
-    catalog.providers.insert(
-        new_id.clone(),
-        ProviderUiMeta {
-            enabled: true,
-            preset_id: (!preset.is_custom).then(|| preset.id.to_string()),
-            icon_key: Some(preset.icon_key.to_string()),
-            models,
-        },
-    );
-    Some(CreatedProvider {
-        id: new_id,
-        is_custom: preset.is_custom,
-    })
 }
 
 /// 应用推荐广告位配置至新建或当前供应商，并去重加入推荐默认模型。

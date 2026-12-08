@@ -7,8 +7,9 @@ use super::catalog_store::{
     format_window_badge,
 };
 use super::presets::{
-    ApiFormat, PresetCategory, find_preset, infer_icon_key, is_zhipu_group, next_unique_group_id,
-    provider_presets, smart_model_defaults,
+    ApiFormat, PresetCategory, PresetRegion, find_preset, find_preset_family, infer_icon_key,
+    is_zhipu_group, next_unique_group_id, provider_preset_families, provider_presets,
+    resolve_preset_context, smart_model_defaults,
 };
 
 #[test]
@@ -23,7 +24,7 @@ fn presets_catalog_covers_zhipu_and_other_groups() {
         .filter(|p| p.category == PresetCategory::Other)
         .collect();
     assert_eq!(zhipu.len(), 4);
-    assert_eq!(other.len(), 31);
+    assert_eq!(other.len(), 35);
     assert!(other[0].is_custom);
     assert_eq!(
         find_preset("minimax-m-cn").map(|p| p.default_base_url),
@@ -137,4 +138,61 @@ fn catalog_persistence_and_group_id_dedup_work() {
     assert_eq!(next_unique_group_id("openai", &existing), "openai-2");
     assert_eq!(format_window_badge(Some(1_000_000)).as_deref(), Some("1M"));
     assert_eq!(format_window_badge(Some(128_000)).as_deref(), Some("128K"));
+}
+
+#[test]
+fn preset_families_aggregate_all_variants_and_resolve_legacy_configs() {
+    let families = provider_preset_families();
+    assert_eq!(
+        families.len(),
+        18,
+        "应聚合为 1 个自定义 + 17 个品牌共 18 项"
+    );
+    assert!(families[0].is_custom);
+
+    // 所有非自定义变体必须完整归属到某个有效家族，且不丢失任何历史 preset_id
+    for preset in provider_presets().iter().filter(|p| !p.is_custom) {
+        let fam = find_preset_family(preset.family_id).expect("每个变体都应有对应家族");
+        assert!(!fam.is_custom);
+    }
+
+    // 智谱家族涵盖国内 BigModel（2 方案）与海外 Z.ai（2 方案）
+    let zhipu = find_preset_family("zhipu").unwrap();
+    assert_eq!(
+        zhipu.regions(),
+        vec![PresetRegion::Domestic, PresetRegion::Overseas]
+    );
+    assert_eq!(zhipu.plans_for(Some(PresetRegion::Domestic)).len(), 2);
+    assert_eq!(zhipu.plans_for(Some(PresetRegion::Overseas)).len(), 2);
+
+    // 阿里云百炼国内 3 方案、海外 1 方案
+    let bailian = find_preset_family("bailian").unwrap();
+    assert_eq!(bailian.plans_for(Some(PresetRegion::Domestic)).len(), 3);
+    assert_eq!(bailian.plans_for(Some(PresetRegion::Overseas)).len(), 1);
+
+    // OpenCode 聚合 Go / Zen 2 个方案（协议差异由 API 格式联动承担）
+    let opencode = find_preset_family("opencode").unwrap();
+    assert!(opencode.regions().is_empty());
+    assert_eq!(opencode.plans_for(None).len(), 2);
+
+    // 无 preset_id 的存量配置通过 Base URL + ApiFormat 自动反推品牌上下文
+    let legacy_opencode = ModelGroupSection {
+        id: "my-oc".into(),
+        endpoint: "anthropic".into(),
+        base_url: Some("https://opencode.ai/inference/go/anthropic/".into()),
+        ..Default::default()
+    };
+    let ctx =
+        resolve_preset_context(&legacy_opencode, None).expect("应能反推 OpenCode Go Anthropic");
+    assert_eq!(ctx.family.id, "opencode");
+    assert_eq!(ctx.active_variant.id, "opencode-go-anthropic");
+
+    // `zhipu` 家族与 `zai` 均判定为智谱分组
+    let zai_group = ModelGroupSection {
+        id: "zhipu".into(),
+        base_url: Some("https://api.z.ai/api/paas/v4".into()),
+        ..Default::default()
+    };
+    assert!(is_zhipu_group(&zai_group, Some("zai")));
+    assert!(is_zhipu_group(&zai_group, Some("zhipu")));
 }

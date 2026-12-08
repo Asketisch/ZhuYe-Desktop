@@ -1,19 +1,38 @@
-//! 供应商预设目录、API 线格式映射与单模型智能配置推导。
+//! 供应商预设目录、聚合品牌家族与 API 线格式映射。
 
 #[path = "presets_data.rs"]
 mod presets_data;
+#[path = "presets_data_global.rs"]
+mod presets_data_global;
+#[path = "presets_families_data.rs"]
+mod presets_families_data;
+#[path = "presets_resolve.rs"]
+mod presets_resolve;
 
 use serde::{Deserialize, Serialize};
-use zhuye_config::ModelGroupSection;
-use zhuye_llm::reasoning_effort::{effort_menu_for_model, effort_wire_str};
 
-use presets_data::PRESETS;
+use presets_data::all_presets;
+use presets_families_data::PRESET_FAMILIES;
+use presets_resolve::normalize_base_url;
+
+pub use presets_resolve::{
+    ProviderPromoSlot, ResolvedPresetContext, SmartModelDefaults, default_promo_slots,
+    infer_icon_key, is_family_default_label, is_zhipu_group, next_unique_group_id,
+    resolve_preset_context, smart_model_defaults,
+};
 
 /// 供应商分类（对应设置左侧栏「智谱 / 自定义供应商」分组）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresetCategory {
     Zhipu,
     Other,
+}
+
+/// 供应商站点/节点区域（每个品牌最多区分国内与海外两个选项卡）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PresetRegion {
+    Domestic,
+    Overseas,
 }
 
 /// 界面可选 API 线格式（映射到 `[[model_group]].endpoint` 与 `responses_api`）。
@@ -24,16 +43,18 @@ pub enum ApiFormat {
     OpenAiResponses,
     GoogleGemini,
     Ollama,
+    CursorConnect,
 }
 
 impl ApiFormat {
     /// 下拉菜单展示顺序。
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::AnthropicMessages,
         Self::OpenAiChat,
         Self::OpenAiResponses,
         Self::GoogleGemini,
         Self::Ollama,
+        Self::CursorConnect,
     ];
 
     /// 从配置中的 `endpoint` 与 `responses_api` 反推 UI 下拉值。
@@ -42,6 +63,7 @@ impl ApiFormat {
             "anthropic" => Self::AnthropicMessages,
             "google" => Self::GoogleGemini,
             "ollama" => Self::Ollama,
+            "cursor" => Self::CursorConnect,
             "openai" if responses_api => Self::OpenAiResponses,
             _ => Self::OpenAiChat,
         }
@@ -55,6 +77,7 @@ impl ApiFormat {
             Self::OpenAiResponses => ("openai", true),
             Self::GoogleGemini => ("google", false),
             Self::Ollama => ("ollama", false),
+            Self::CursorConnect => ("cursor", false),
         }
     }
 
@@ -66,17 +89,150 @@ impl ApiFormat {
             Self::OpenAiResponses => "OpenAI Responses (/v1/responses)",
             Self::GoogleGemini => "Google Gemini",
             Self::Ollama => "Ollama (/api/chat)",
+            Self::CursorConnect => "Cursor Connect (/agent.v1.AgentService)",
         }
     }
 }
 
-/// 单个供应商预设卡片定义。
+/// 聚合后的品牌预设卡片定义（用于「添加供应商」按品牌单卡展示）。
 #[derive(Debug, Clone, Copy)]
-pub struct ProviderPreset {
+pub struct ProviderPresetFamily {
     pub id: &'static str,
     pub name_zh: &'static str,
     pub name_en: &'static str,
     pub category: PresetCategory,
+    pub icon_key: &'static str,
+    /// `true` 表示该品牌的区域选项卡展示接入节点（如广州 / 新加坡），否则展示国内 / 海外站点。
+    pub region_kind_is_node: bool,
+    pub domestic_label_zh: Option<&'static str>,
+    pub domestic_label_en: Option<&'static str>,
+    pub overseas_label_zh: Option<&'static str>,
+    pub overseas_label_en: Option<&'static str>,
+    pub default_variant_zh: &'static str,
+    pub default_variant_en: &'static str,
+    pub is_custom: bool,
+}
+
+impl ProviderPresetFamily {
+    /// 按当前界面是否中文返回品牌展示名。
+    pub fn display_name(&self, is_zh: bool) -> &'static str {
+        if is_zh { self.name_zh } else { self.name_en }
+    }
+
+    /// 按语言返回点击该品牌卡时默认创建的变体 ID。
+    pub fn default_variant_id(&self, is_zh: bool) -> &'static str {
+        if is_zh {
+            self.default_variant_zh
+        } else {
+            self.default_variant_en
+        }
+    }
+
+    /// 返回指定区域选项卡的本地化标签。
+    pub fn region_label(&self, region: PresetRegion, is_zh: bool) -> &'static str {
+        match (region, is_zh) {
+            (PresetRegion::Domestic, true) => self.domestic_label_zh.unwrap_or("国内"),
+            (PresetRegion::Domestic, false) => self.domestic_label_en.unwrap_or("China"),
+            (PresetRegion::Overseas, true) => self.overseas_label_zh.unwrap_or("海外"),
+            (PresetRegion::Overseas, false) => self.overseas_label_en.unwrap_or("Global"),
+        }
+    }
+
+    /// 枚举属于该品牌的全部预设变体。
+    pub fn variants(&self) -> Vec<&'static ProviderPreset> {
+        provider_presets()
+            .iter()
+            .filter(|p| p.family_id == self.id)
+            .collect()
+    }
+
+    /// 枚举该品牌涵盖的区域列表（保持 Domestic 在前，最多 2 项）。
+    pub fn regions(&self) -> Vec<PresetRegion> {
+        let mut out = Vec::new();
+        for reg in [PresetRegion::Domestic, PresetRegion::Overseas] {
+            if provider_presets()
+                .iter()
+                .any(|p| p.family_id == self.id && p.region == Some(reg))
+            {
+                out.push(reg);
+            }
+        }
+        out
+    }
+
+    /// 枚举指定区域下按 `plan_id` 去重后的可选方案代表变体。
+    pub fn plans_for(&self, region: Option<PresetRegion>) -> Vec<&'static ProviderPreset> {
+        let mut out: Vec<&'static ProviderPreset> = Vec::new();
+        for p in provider_presets()
+            .iter()
+            .filter(|p| p.family_id == self.id && p.region == region)
+        {
+            if !out.iter().any(|existing| existing.plan_id == p.plan_id) {
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    /// 切换区域时优先匹配同 `plan_id` 的变体，若无则回落该区域首个变体。
+    pub fn pick_variant_for_region(
+        &self,
+        region: PresetRegion,
+        preferred_plan_id: Option<&str>,
+    ) -> Option<&'static ProviderPreset> {
+        let in_region: Vec<_> = provider_presets()
+            .iter()
+            .filter(|p| p.family_id == self.id && p.region == Some(region))
+            .collect();
+        if let Some(plan) = preferred_plan_id
+            && let Some(matched) = in_region.iter().copied().find(|p| p.plan_id == plan)
+        {
+            return Some(matched);
+        }
+        in_region.into_iter().next()
+    }
+
+    /// 切换方案时优先保持当前 `ApiFormat` 协议一致的变体，否则回落该方案首个变体。
+    pub fn pick_variant_for_plan(
+        &self,
+        region: Option<PresetRegion>,
+        plan_id: &str,
+        preferred_format: ApiFormat,
+    ) -> Option<&'static ProviderPreset> {
+        let in_plan: Vec<_> = provider_presets()
+            .iter()
+            .filter(|p| p.family_id == self.id && p.region == region && p.plan_id == plan_id)
+            .collect();
+        in_plan
+            .iter()
+            .copied()
+            .find(|p| p.default_format == preferred_format)
+            .or_else(|| in_plan.into_iter().next())
+    }
+
+    /// 判断给定 `base_url` 是否为该品牌任一官方预设地址（忽略空白与末尾斜杠）。
+    pub fn has_official_base_url(&self, base_url: &str) -> bool {
+        let norm = normalize_base_url(base_url);
+        !norm.is_empty()
+            && provider_presets()
+                .iter()
+                .filter(|p| p.family_id == self.id && !p.is_custom)
+                .any(|p| normalize_base_url(p.default_base_url) == norm)
+    }
+}
+
+/// 单个供应商具体变体预设定义。
+#[derive(Debug, Clone, Copy)]
+pub struct ProviderPreset {
+    pub id: &'static str,
+    pub family_id: &'static str,
+    pub name_zh: &'static str,
+    pub name_en: &'static str,
+    pub category: PresetCategory,
+    pub region: Option<PresetRegion>,
+    pub plan_id: &'static str,
+    pub plan_label_zh: &'static str,
+    pub plan_label_en: &'static str,
     pub icon_key: &'static str,
     pub default_base_url: &'static str,
     pub default_format: ApiFormat,
@@ -89,165 +245,33 @@ impl ProviderPreset {
     pub fn display_name(&self, is_zh: bool) -> &'static str {
         if is_zh { self.name_zh } else { self.name_en }
     }
+
+    /// 按当前界面是否中文返回方案选项卡文案。
+    pub fn plan_label(&self, is_zh: bool) -> &'static str {
+        if is_zh {
+            self.plan_label_zh
+        } else {
+            self.plan_label_en
+        }
+    }
 }
 
-/// 返回全部供应商预设列表（包含智谱与其他分类）。
+/// 返回全部具体供应商预设变体列表（含全部历史变体 ID，保证向后兼容）。
 pub fn provider_presets() -> &'static [ProviderPreset] {
-    PRESETS
+    all_presets()
 }
 
-/// 按 preset ID 查找预设。
+/// 返回聚合后的 16 个品牌家族列表（供「添加供应商」两栏网格渲染）。
+pub fn provider_preset_families() -> &'static [ProviderPresetFamily] {
+    PRESET_FAMILIES
+}
+
+/// 按具体变体 preset ID 查找预设。
 pub fn find_preset(id: &str) -> Option<&'static ProviderPreset> {
-    PRESETS.iter().find(|p| p.id == id)
+    provider_presets().iter().find(|p| p.id == id)
 }
 
-/// 判定一个配置组是否归属于左侧「智谱」分组。
-pub fn is_zhipu_group(group: &ModelGroupSection, preset_id: Option<&str>) -> bool {
-    if let Some(pid) = preset_id
-        && let Some(p) = find_preset(pid)
-    {
-        return p.category == PresetCategory::Zhipu;
-    }
-    let id = group.id.to_ascii_lowercase();
-    let label = group.label.as_deref().unwrap_or("").to_ascii_lowercase();
-    let url = group.base_url.as_deref().unwrap_or("").to_ascii_lowercase();
-    id.contains("bigmodel")
-        || id.contains("zhipu")
-        || id.contains("zai")
-        || label.contains("bigmodel")
-        || label.contains("start plan")
-        || label.contains("z.ai")
-        || url.contains("bigmodel.cn")
-        || url.contains("api.z.ai")
-}
-
-/// 根据 preset / 组 ID / 展示名 / Base URL 推断品牌图标 key。
-pub fn infer_icon_key(
-    id: &str,
-    label: Option<&str>,
-    base_url: Option<&str>,
-    preset_id: Option<&str>,
-) -> &'static str {
-    if let Some(pid) = preset_id
-        && let Some(preset) = find_preset(pid)
-    {
-        return preset.icon_key;
-    }
-    let joined = format!(
-        "{} {} {}",
-        id.to_ascii_lowercase(),
-        label.unwrap_or("").to_ascii_lowercase(),
-        base_url.unwrap_or("").to_ascii_lowercase()
-    );
-    const RULES: &[(&[&str], &str)] = &[
-        (&["bigmodel", "zhipu"], "zhipu"),
-        (&["z.ai", "zai", "start plan"], "zai"),
-        (&["kimi", "moonshot"], "kimi"),
-        (&["minimax"], "minimax"),
-        (&["deepseek"], "deepseek"),
-        (&["dashscope", "bailian", "aliyun", "qwen"], "bailian"),
-        (&["xiaomimimo", "xiaomi", "mimo"], "xiaomi"),
-        (&["tokenhub", "tencent"], "tencent"),
-        (&["volces", "volcengine", "ark"], "volcengine"),
-        (&["stepfun"], "stepfun"),
-        (&["openai"], "openai"),
-        (&["anthropic", "claude"], "anthropic"),
-        (&["x.ai", "xai", "grok"], "xai"),
-        (&["siliconflow"], "siliconflow"),
-        (&["openrouter"], "openrouter"),
-        (&["opencode"], "opencode"),
-        (&["generativelanguage", "google", "gemini"], "google"),
-        (&["ollama", "11434"], "ollama"),
-    ];
-    for (needles, key) in RULES {
-        if needles.iter().any(|n| joined.contains(n)) {
-            return key;
-        }
-    }
-    "custom"
-}
-
-/// 生成合法且在现有配置中唯一的模型组 ID。
-pub fn next_unique_group_id(base: &str, existing: &[ModelGroupSection]) -> String {
-    let cleaned: String = base
-        .trim()
-        .to_ascii_lowercase()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let seed = cleaned.trim_matches('-');
-    let seed = if seed.is_empty() || seed == "mock" {
-        "custom-provider"
-    } else {
-        seed
-    };
-    if ModelGroupSection::is_valid_id(seed) && !existing.iter().any(|g| g.id == seed) {
-        return seed.to_string();
-    }
-    for idx in 2..1000 {
-        let candidate = format!("{seed}-{idx}");
-        if ModelGroupSection::is_valid_id(&candidate) && !existing.iter().any(|g| g.id == candidate)
-        {
-            return candidate;
-        }
-    }
-    format!("{seed}-new")
-}
-
-/// 顶部推荐供应商广告位条目（点击后自动填入 Base URL 与协议格式并聚焦 API Key 输入框）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderPromoSlot {
-    pub id: String,
-    pub title: String,
-    pub subtitle: String,
-    pub badge: String,
-    pub icon_key: String,
-    pub base_url: String,
-    pub api_format: ApiFormat,
-    pub default_models: Vec<String>,
-}
-
-/// 返回顶部非滚动推荐/合作供应商广告位（后续可直接在此配置或由远端下发）。
-pub fn default_promo_slots() -> Vec<ProviderPromoSlot> {
-    Vec::new()
-}
-
-/// 智能配置从 `models.dev` 目录推导出的默认模型元数据。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SmartModelDefaults {
-    pub context_window: Option<u32>,
-    pub max_output_tokens: Option<u32>,
-    pub supports_vision: bool,
-    pub supports_reasoning: bool,
-    pub effort_levels: Vec<String>,
-}
-
-/// 根据模型 ID 离线推导智能配置默认值（仅查询本地目录快照/静态表，不发网络请求）。
-pub fn smart_model_defaults(model_id: &str) -> SmartModelDefaults {
-    let id = model_id.trim();
-    if id.is_empty() {
-        return SmartModelDefaults::default();
-    }
-    let abilities = zhuye_llm::abilities_for(id);
-    let efforts = if abilities.supports_reasoning.unwrap_or(false) {
-        effort_menu_for_model(id)
-            .into_iter()
-            .map(|e| effort_wire_str(e).to_string())
-            .collect()
-    } else {
-        Vec::new()
-    };
-    SmartModelDefaults {
-        context_window: abilities.context_window,
-        max_output_tokens: abilities.max_output_tokens,
-        supports_vision: abilities.supports_vision.unwrap_or(false),
-        supports_reasoning: abilities.supports_reasoning.unwrap_or(false),
-        effort_levels: efforts,
-    }
+/// 按品牌家族 ID 查找聚合预设家族。
+pub fn find_preset_family(id: &str) -> Option<&'static ProviderPresetFamily> {
+    PRESET_FAMILIES.iter().find(|f| f.id == id)
 }

@@ -5,6 +5,7 @@
 
 pub mod agent;
 pub mod agents;
+pub mod auth;
 pub mod browser;
 pub mod config;
 pub mod connect;
