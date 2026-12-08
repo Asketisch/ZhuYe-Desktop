@@ -133,8 +133,8 @@ git diff --submodule zhuye-agent
 git add zhuye-agent && git commit -m "chore: bump zhuye-agent submodule"
 
 # 磁盘治理
-bash scripts/gc.sh                     # 清 target/**/incremental + llvm-cov-target + examples
-bash scripts/gc.sh gc-deep             # 再清 target/debug/deps
+bash scripts/gc.sh                     # 清 incremental + llvm-cov-target + examples + >7 天过期单元
+bash scripts/gc.sh gc-deep             # 清全部 {debug,release,release-fast}/build 与 debug/deps
 ```
 
 图标 / gc / 版本同步契约见 [scripts/AGENTS.md](../scripts/AGENTS.md)。

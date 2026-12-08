@@ -12,7 +12,7 @@
 |---|---|---|
 | `build.sh` | 按 OS 选默认打包目标的纯 Rust GPUI 原生构建 | `--fast` / `--offline` / `--locked` / `--universal` / `--bundles=` / `--target=` / `--sync-app` / `--dry-run` |
 | `create_tag.sh` | 一站式发版：版本 bump + CHANGELOG 转正 + 提交 + tag + 推送 | `--dry-run` / `--no-push` / `--yes` |
-| `gc.sh` | 磁盘治理：清 `target/` 中 cargo 不 GC 的 incremental（全 profile）/ `llvm-cov-target` / `examples` | `bash scripts/gc.sh` / `gc-deep` |
+| `gc.sh` | 磁盘治理：清 `incremental` / `llvm-cov-target` / `examples` 与 Cargo 1.100 过期构建单元 | `bash scripts/gc.sh` / `gc-deep` |
 | `gen-update-keys.sh` | 生成 OTA 自更新的 minisign 密钥对（私钥不入库） | 直接运行（依赖 `minisign -G`） |
 | `gen-latest-json.sh` | 汇总各平台原生安装包生成更新清单 `latest.json`（release CI 专用） | `[--require-formats=] <目录> <版本> <owner/repo> [输出]` |
 | `gen-icons.sh` | `zhuye-agent/res/logo.png` → `assets/icons/` 全套应用图标；`res/clear-logo.png` → 彩色托盘图标 `icon32.png` + `brand-mark.png` | `--check` / `--dry-run` / `--local` / `--tray-keep` |
@@ -44,8 +44,8 @@
 
 ### `gc.sh` —— 磁盘治理契约
 
-- `gc`（默认）清理 `target/**/incremental` + `target/llvm-cov-target/` + `target/debug/examples`；保留 deps 的 `.rlib` 与 `.fingerprint`，避免下次全量重编。
-- `gc-deep` 追加清理 `target/debug/deps`（仅磁盘告急时用）。
+- `gc`（默认）清理 `target/**/incremental` + `target/llvm-cov-target/` + `target/debug/examples` + Cargo 1.100 布局下超过 `GC_DAYS`（默认 7 天）的过期构建单元；保留近期热单元与 `.fingerprint`，避免下次全量重编。
+- `gc-deep` 追加清理 `target/{debug,release,release-fast}/build` 与 `target/debug/deps`（配合全局 `sccache` 可快速回填）。
 
 ### `install.sh`
 
