@@ -291,13 +291,12 @@ mod tests {
         .unwrap();
         assert_eq!(st.network_allowlist, vec!["api.openai.com", "*.github.com"]);
         assert!(st.strict_network);
-        assert_eq!(
+        assert!(
             agent
                 .current_thread()
                 .unwrap()
                 .config()
-                .sandbox_strict_network,
-            true
+                .sandbox_strict_network
         );
     }
 }
