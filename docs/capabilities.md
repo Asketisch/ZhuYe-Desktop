@@ -9,7 +9,7 @@
 > `crates/zhuye-desktop-host/src/**`（宿主机协调层）+ `crates/zhuye-gpui/src/**`（纯 Rust GPUI 原生前端）。
 > 历史各轮审计流水见文末「[历史审计记录](#历史审计记录)」。
 
-> 最近审计：submodule `038b4e4`（上一审计 `e790f44`）。本批为上游 `main` 一笔（`e790f44c..038b4e47`）：**协议面（`Op` 29 / `EventMsg` 63）、外部依赖、公开 API 与装配面零变化** —— `zhuye-tools` `builtins/exec/bash.rs` 的 `untrusted_force_sandbox_preserves_allow_git_write` 测试补 `SANDBOX_ENV_LOCK` 持锁串行化 env 保存/恢复（测试二进制并发跑时 env 改写与 `sandbox-exec` spawn 交错会打穿 Seatbelt 的元数据 deny，CI macOS runner 实证 flaky，单跑必过），纯测试层修复，桌面零适配。
+> 最近审计：submodule `038b4e4`（上一审计 `e790f44`）。本批为上游 `main` 一笔（`e790f44c..038b4e47`）：**协议面（`Op` 29 / `EventMsg` 63）、外部依赖、公开 API 与装配面零变化** —— `zhuye-tools` `builtins/exec/bash.rs` 的 `untrusted_force_sandbox_preserves_allow_git_write` 测试补 `SANDBOX_ENV_LOCK` 持锁串行化 env 保存/恢复（测试二进制并发跑时 env 改写与 `sandbox-exec` spawn 交错会打穿 Seatbelt 的元数据 deny，CI macOS runner 实证 flaky，单跑必过），纯测试层修复，桌面零适配。**同批加严做上游 47 crate 级能力覆盖审计**（33 个桌面直依赖 + 14 个未直依赖逐项核实）：功能面全覆盖、无新增真缺口；修正 3 处登记失准 —— 闭环见 §3.52。
 
 > 上一轮审计：submodule `e790f44`（上一审计 `e48db9a`）。本批为上游 `main` 五笔（`e48db9a8..e790f44c`）：**协议面（`Op` 29 / `EventMsg` 63）、外部依赖与公开 API 零变化**。①`132487c3` 构建与 CI 批——上游 CI 加 rust-cache/nextest、`[profile.dev]` / `[profile.test]` 改行号表 `line-tables-only` + 外部依赖 `debug = 0`、`make gc` 适配 Cargo 1.100 v2 build-dir（桌面已同步镜像根 `Cargo.toml` profile 与 `scripts/gc.sh`，`sccache` 快速回填口径一致）；②`1c4a4a70` `zhuye-core` `model_call` RetrySame 回执码改 `map_or_else`（clippy 机械改写，行为等价）；③`51605fdc` / `6b452e18` / `e790f44c` 纯测试稳健性（goal 功能覆盖同步直连 goal 自动续跑语义、serial_turns 等待窗口 5s→30s、task_deadline 截止 500ms→5s 修 CI 随机挂）。装配面（`zhuye-session` 单源 / 宿主引导注册 / reload 配置段）零变化；借此升级完成的全量装配面审计发现 3 真 + 2 轻历史装配缺口（父子审批上下文 / 侧通道安全继承 / set_cancel 级联 / ask_user_question 热重载 / 插件子代理装配），桌面本轮全部闭合 —— 闭环见 §3.51。
 
@@ -105,6 +105,7 @@
 | 可靠性与治理（v1.x） | `zhuye-core` / `zhuye-llm` / `zhuye-tools` | 流锚点恢复 / Prompt Snapshot / 输入守恒 ledger / cache warming 调度器 / 结果预算 / tool-defer / rapid-refill 熔断 | 🟡 恢复启动 toast 已接线，保温 / 恢复审计事件类型层已接、无独立消费面（§3.41）；功能面默认关闭或引擎内部自愈，无配置 UI |
 | Autopilot | `zhuye-stream::autopilot` | 配置/历史持久化 + 到期判定 + `fire_if_due` 闭环 | 🟡 桌面后台驱动已接线，指定 agent 经 side-channel 执行；历史终态关联存在并发错配风险，见 `tests/RUNTIME_COVERAGE.md` |
 | 侧通道 | `zhuye-core::side_channel` | `SideChannelDriver` / `SideChannelRegistry` / `Op::Start\|Cancel\|QuerySideChannels` | ✅ **引擎原生执行**(develop WP9 收编):driver 经线程工厂注入,命令走协议三 Op,事件三变体全接线(reducer + 视图订阅);registry 进程级共享,跨会话 rebind 存活 |
+| 媒体 / Computer Use | 桌面自有实现（`xcap` / `enigo` 直接依赖） | `ComputerBackend` / `RealComputerBackend` / `screenshot_base64` / `execute_computer_use` | ✅ 截图与键鼠执行面已接线 + GPUI 媒体页（`ui/telemetry/media_tab.rs`）；上游 `zhuye-computer-use` crate 是**上游零消费**的插件形态抽象（`real` feature 默认关），桌面按 GUI 需求自有实现（登记口径见 §3.52） |
 | 权限 | `zhuye-permissions` | `FilePermissionStore` / `StorePermissionResolver` / 回合审批策略 | ✅ 三层 store 已挂载；Settings 可见规则，会话可独立选择审批策略及 Plan 工作模式 |
 | 配置 | `zhuye-config` | `ZhuyeConfig`(~40 段) / `ConfigWatcher` / `ConfigDiff` / `[context_windows]` / `[prompt_guard]` / `[sanitize]` | 🟡 结构化表单覆盖大部分 + **配置位置 / 分析健康度**（§3.15）；上下文窗口、思考强度、prompt guard 与输出脱敏随配置生效；动态模型（`model = "free"`）解析出真实 id 后上下文窗口覆盖表按最终模型重灌（§3.42）；热重载差异判定随上游 `ConfigDiff`，构造期快照的段变更即对当前会话重绑（§3.42）；**provider 段 `max_tokens` 表单已补**（§3.33），但 guard / 窗口明细仍没有专属配置面 |
 | 思考强度 | `zhuye-llm::reasoning_effort` | 按模型族与端点描述支持档位 / 拒绝后逐级降档 / **models.dev 目录档位映射** | ✅ Composer 与 Models 页共用 `zhuye_effort_capability`，只提供可用档位并显示实际生效值；静态表未收录的新模型由目录档位投票补档（§3.33） |
@@ -147,6 +148,7 @@
 | `zhuye-py` Python 绑定 / `zhuye-cli` 参数解析 | 无 GUI 类比 |
 | `zhuye_stream::postgres_session` / `sse_redis` | 多租户服务端会话存储 |
 | `zhuye-core::eval` | 测试/评测 harness，非用户面 |
+| `zhuye-eval`（独立 crate：断言库 + LLM judge + 批量 runner） | 与上一行的 `zhuye-core::eval` 是**两个不同 crate** —— 上游仅自带 `bin/zhuye-eval-score` 自用、全仓无消费者；质量评测无 GUI 类比 |
 | `zhuye-ast` `search` / `replace` / `rename_symbol` | 上游 P0 未实现，仅 `list_languages` 可用 |
 | `zhuye-integration::WebhookNotifier` | 上游 stub，无 GUI 配置面对应 |
 | `zhuye_list_shell_sessions` | 桌面端**本地**诊断命令（列后端 shell 进程注册表的**当前活动**会话 id）。Terminal 视图自己就持有这批会话的状态并渲染成页签，比再查一次后端更准 → 界面用自己的状态即可 |
@@ -297,7 +299,8 @@ develop WP9「桌面缺失的那一半」→ `thread_factory.rs` 构造 `SideCha
 | 思考档位 `max` / `ultra` | Composer 控件 + `/effort` + Models 视图 | ✅ |
 | `ThinkingDelta.kind` | payload 类型登记；渲染暂不区分 | 🟡 |
 | `PermissionRule.resource_glob` | 命令输入支持（serde default）；规则 UI 未暴露 | 🟡 |
-| WASM 插件宿主 / 配置导入 / 会话队列调度 / secrets / audit | 随引擎自动生效，无专属消费面 | 🟡 |
+| WASM 插件宿主 / 配置导入 / 会话队列调度 | 随引擎自动生效，无专属消费面（WASM hook/tool 经 `zhuye-plugin` 的 `wasm` 默认 feature 随插件加载） | 🟡 |
+| `zhuye-secrets`（加密密钥存储） / `zhuye-audit`（审计日志） | **上游核心零消费**（`zhuye-secrets` 仅 `zhuye-cli` 的 `secrets set/get/list/delete` 命令依赖，`zhuye-audit` 全仓无消费者）→ 桌面亦无自动生效面。config schema 无 secret 引用机制，引擎无法消费加密存储 → 上游尚未启用的独立能力库，非桌面接线缺口。登记口径修正见 §3.52 | ⛔ |
 | `RolloutError` / `build_default_m4` 不可失败化 | `recorder_guard` / `thread_factory` 跟随适配 | ✅ |
 
 主仓 workspace 镜像 8 个新继承键（wasmtime 锁 `=30.0.1` 与上游同代）。
@@ -722,3 +725,26 @@ submodule 前移到上游 `main` 五笔（`e48db9a8..e790f44c`，CI/profile/clip
 已知限制（待上游 API）：插件工厂的 `ApprovalContext` 仍是独立默认实例 —— 上游库门面与主会话共用同一工厂而桌面插件工厂是分立件，`SubAgentFactory` 无 `set_approval_context` setter；待上游补 setter 后把主线程审批表注入插件工厂（已在代码注释登记）。观察项：上游 `on_tools_synced → bump_cache_generation` 未镜像，正确性无损（引擎每轮按 `tools_fingerprint` 自动失效），仅多一次前缀重算。有意分叉保持：`McpServers` / `LspServers` 段外部改动不打扰会话（GUI 内编辑经 services 起停）。
 
 回归验证：`cargo check --workspace --all-targets`、`cargo clippy -p zhuye-desktop-host -p zhuye-gpui --all-targets`、`cargo test -p zhuye-desktop-host`（含 perf budget）、`cargo test -p zhuye-gpui --features test-support`（170 用例）、manifest / op / event 三方奇偶全绿。
+
+### 3.52 上游 crate 级能力覆盖审计（submodule `038b4e4`）
+
+前移 submodule 后按「上游 47 个 workspace crate 逐一可性」做加严审计:桌面根清单已镜像全部 47 个继承键(清单奇偶要求),其中 **33 个被 desktop crate 直接依赖**,余 14 个未直依赖 —— 逐个核实其能力在桌面是否可用:
+
+| crate | 判定 | 依据 |
+|---|---|---|
+| `zhuye-bm25` | ✅ 间接生效 | `zhuye-tools` 再导出 `bm25::{rank_lines, tokenize}`;桌面 `services/search.rs` 直接调用 + GPUI 搜索 BM25/Text 切换(§3.16 已登记) |
+| `zhuye-compact` | ✅ 间接生效 | `zhuye-core` / `zhuye-session` 内装配 `Compactor`;桌面经 `bootstrap_m4` 的 `toml_trigger_tokens` + `compact_prefix_slot` 接入,压缩全在引擎内跑(§3.42 已登记) |
+| `zhuye-recovery` | ✅ 间接生效 | `zhuye-session` 装配 `ActiveFileRecovery` + `SubagentRegistry::shared()`;桌面 `services/runtime_status.rs::recovery_state()` 读子代理注册表快照(§3.15 已登记) |
+| `zhuye-wasm` | ✅ 间接生效 | `zhuye-plugin` 的 `wasm` 默认 feature 开启 → WASM hook/tool 随插件加载;桌面 `zhuye-plugin` 未关 feature(§3.13 已登记) |
+| `zhuye-fs` | ✅ 引擎侧生效 + 桌面分叉 | 引擎侧经 `zhuye-config` / `zhuye-rollout` / `zhuye-tools` 传递生效;桌面自有状态文件走 `persistence.rs` 的 `write_atomic` / `SymlinkPolicy` 自实现(多出三态策略),属**有意的桌面加强**,非缺口 |
+| `zhuye-git` | ✅ 部分间接 + 桌面自有实现 | checkpoint/rewind 经 `zhuye-tools::checkpoint` 再导出间接生效(桌面 `Op::Rewind` 可用);分支/PR 探测与 assistant 指令解析桌面走 `services/git/` 自跑 `git` / `gh` CLI(12 个操作,含 worktree / PR / commit),功能面覆盖 |
+| `zhuye-git-tools` | ✅ 可安装即用 | 上游零 crate 依赖、以 `plugins/git-tools` 插件形态存在(需构建 `zhuye-git-tools-server` 二进制);桌面 `bootstrap_plugins_v2` 加载 `~/.zhuye/plugins` 磁盘插件表且有 `install_plugin` / `uninstall_plugin` 管理面 → 装上即生效,非缺口 |
+| `zhuye-computer-use` | ✅ 桌面自有实现 | 上游零消费的插件形态抽象(`real` feature 默认关);桌面 `domain/media.rs` + `media_backend.rs` 自实现(`xcap` / `enigo`)+ GPUI 媒体页 —— §1 能力总览表本轮补行 |
+| `zhuye-secrets` | ⛔ 上游尚未启用 | AES-256-GCM 加密密钥存储,但上游**仅** `zhuye-cli` 的 `secrets set/get/list/delete` 命令依赖,config schema 无 secret 引用机制(无 `$secret` / env 展开)→ 引擎无法消费加密存储,桌面亦无自动生效面。非桌面接线缺口(原 §3.27 那行「随引擎自动生效」登记失准,本轮修正) |
+| `zhuye-audit` | ⛔ 上游尚未启用 | 审计日志库(同事务提交 + 递归脱敏 + SHA-256 指纹),上游全仓零消费者;桌面零引用(桌面「audit」是 `security_scan::run_cargo_audit` 依赖漏洞扫描,同名不同物)。原登记失准,本轮修正 |
+| `zhuye-eval` | ⛔ 有意不接 | 独立 crate(断言库 + LLM judge + 批量 runner),上游仅自带 `bin/zhuye-eval-score` 自用;原登记写的是 `zhuye-core::eval`(另一 crate),本轮补正 |
+| `zhuye-cli` / `zhuye-py` | ⛔ 有意不接 | 顶层 CLI router / PyO3 绑定,无 GUI 类比(§2 已登记) |
+
+**结论**:上游 47 个 crate 中,桌面可直接使用的功能面已全覆盖;未直依赖的 14 个中 8 个经由桌面已依赖的核心 crate 间接生效或已有桌面等价实现,4 个属**上游尚未启用的独立能力库**(引擎侧无消费路径,接线无从谈起),2 个无 GUI 类比。**无新增真缺口**;本轮修正 3 处登记失准(secrets/audit 自动生效口径、`zhuye-eval` 登记对象、§1 缺 Media 行)。
+
+观察项(非缺口,留待上游):①桌面权限裁决(allow/ask/deny + 理由)无不可绕过的审计留痕 —— `zhuye-audit` 上游尚未接线,待上游启用后接入;②桌面凭据明文落 `~/.zhuye/config.toml` —— `zhuye-secrets` 的加密存储在 config 侧无引用机制,需上游先补「config → SecretStore」读取路径。
