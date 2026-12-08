@@ -99,12 +99,13 @@ impl ComposerView {
         }
         let nav = crate::ui::nav::NavController::entity(cx);
         let mut last_ws_rev = nav.read(cx).workspace_rev;
-        cx.observe(&nav, move |this, nav_ent, cx| {
+        cx.observe_in(&nav, window, move |this, nav_ent, window, cx| {
             let rev = nav_ent.read(cx).workspace_rev;
             if rev != last_ws_rev {
                 last_ws_rev = rev;
                 this.load_workspace_files(cx);
             }
+            this.sync_draft_on_session_change(window, cx);
             cx.notify();
         })
         .detach();
@@ -124,7 +125,9 @@ impl ComposerView {
                 InputEvent::Change => {
                     let val = ent.read(cx).value().to_string();
                     this.update_triggers(&val, cx);
-                    this.persist_draft(&val, cx);
+                    if this.edit_rewind_turn.is_none() {
+                        this.persist_draft(&val, cx);
+                    }
                     cx.notify();
                 }
                 InputEvent::PressEnter { secondary, shift } => {

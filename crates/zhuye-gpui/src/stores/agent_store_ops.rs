@@ -18,7 +18,7 @@ use crate::stores::policy::{
     clear_stale_prompt_selection, promote_new_session_prefs, read_approval_policy,
     read_permission_preference, read_prompt_selection,
 };
-use crate::stores::preferences::PreferencesStore;
+use crate::stores::preferences::{NEW_SESSION_DRAFT_KEY, PreferencesStore};
 use crate::stores::reducer::push_toast;
 use crate::stores::session_effects::read_submit_policy_snapshot;
 use crate::stores::turns::{append_item, mark_turn, user_attachments_from_items};
@@ -226,6 +226,7 @@ impl AgentStore {
             self.state.current.session_list_synced = false;
             if let Some(prefs) = cx.try_global::<PreferencesStore>() {
                 promote_new_session_prefs(prefs, &new_sid);
+                prefs.write_draft(NEW_SESSION_DRAFT_KEY, "");
             }
             Some(new_sid)
         } else {

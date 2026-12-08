@@ -12,6 +12,9 @@ use zhuye_protocol::{ApprovalPolicy, PromptSelection};
 use crate::i18n::{Locale, detect_locale};
 use crate::theme::{ThemePreference, UiPrefs};
 
+/// 未绑定正式会话（开屏首页新建态）的草稿键名（仅进程内暂存，不落盘，避免跨重启残留）。
+pub const NEW_SESSION_DRAFT_KEY: &str = "__new__";
+
 /// 通知偏好设置（对齐 `AgentNotifyOptions`）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -148,6 +151,8 @@ impl PreferencesStore {
             .and_then(|raw| serde_json::from_str::<GpuiPrefsData>(&raw).ok())
             .unwrap_or_default();
         data.ui_prefs = data.ui_prefs.normalized();
+        // 未建会话首页草稿仅保留在进程内存中，冷启动不从磁盘恢复，自动屏蔽历史遗留脏数据。
+        data.drafts.remove(NEW_SESSION_DRAFT_KEY);
         Self {
             inner: Arc::new(PreferencesInner {
                 path,
@@ -186,7 +191,7 @@ impl PreferencesStore {
         f(&mut guard)
     }
 
-    /// 读取当前草稿正文（未绑定会话用 `"__new__"`）。
+    /// 读取当前草稿正文（未绑定会话用 `NEW_SESSION_DRAFT_KEY`）。
     pub fn read_draft(&self, session_key: &str) -> String {
         self.inner
             .data
@@ -197,16 +202,21 @@ impl PreferencesStore {
             .unwrap_or_default()
     }
 
-    /// 保存或清理会话草稿（空白串自动移除）。
+    /// 保存或清理会话草稿（空白串自动移除；未建会话首页草稿仅存内存不落盘，避免重进桌面端残留上个任务文字）。
     pub fn write_draft(&self, session_key: &str, text: &str) {
-        self.update(|data| {
+        let apply = |data: &mut GpuiPrefsData| {
             if text.trim().is_empty() {
                 data.drafts.remove(session_key);
             } else {
                 data.drafts
                     .insert(session_key.to_string(), text.to_string());
             }
-        });
+        };
+        if session_key == NEW_SESSION_DRAFT_KEY {
+            self.update_in_memory(apply);
+        } else {
+            self.update(apply);
+        }
     }
 
     /// 切换指定会话的置顶状态并返回切换后的布尔结果。
@@ -278,7 +288,13 @@ fn persist_json(path: &Path, data: &GpuiPrefsData) -> anyhow::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let bytes = serde_json::to_vec_pretty(data)?;
+    let bytes = if data.drafts.contains_key(NEW_SESSION_DRAFT_KEY) {
+        let mut clean = data.clone();
+        clean.drafts.remove(NEW_SESSION_DRAFT_KEY);
+        serde_json::to_vec_pretty(&clean)?
+    } else {
+        serde_json::to_vec_pretty(data)?
+    };
     zhuye_desktop_host::write_atomic(path, &bytes)?;
     Ok(())
 }
@@ -306,5 +322,43 @@ mod tests {
         assert!(snap.shell_ui.semantic);
         // 越界 font_scale 应被归一钳制到 1.2
         assert!((snap.ui_prefs.font_scale - 1.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn new_session_draft_stays_in_memory_and_strips_legacy_disk_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gpui-prefs.json");
+        // 模拟旧版本遗留在磁盘上的 `"__new__"` 脏草稿
+        let legacy = serde_json::json!({
+            "drafts": {
+                "__new__": "上次任务残留的文字",
+                "sess-1": "已绑定会话未发送草稿"
+            }
+        });
+        std::fs::write(&path, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+
+        let store = PreferencesStore::load_from(Some(path.clone()));
+        assert!(
+            store.read_draft(NEW_SESSION_DRAFT_KEY).is_empty(),
+            "冷启动加载偏好时必须丢弃历史遗留的首页草稿"
+        );
+        assert_eq!(store.read_draft("sess-1"), "已绑定会话未发送草稿");
+
+        // 进程内写入首页草稿仅保留在内存，即便触发其他偏好落盘也不得写入磁盘
+        store.write_draft(NEW_SESSION_DRAFT_KEY, "当前进程首页临时文字");
+        assert_eq!(
+            store.read_draft(NEW_SESSION_DRAFT_KEY),
+            "当前进程首页临时文字"
+        );
+        store.update(|d| d.theme = ThemePreference::Light);
+
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !raw.contains(NEW_SESSION_DRAFT_KEY),
+            "首页临时草稿不得被持久化到 gpui-prefs.json: {raw}"
+        );
+        let reloaded = PreferencesStore::load_from(Some(path));
+        assert!(reloaded.read_draft(NEW_SESSION_DRAFT_KEY).is_empty());
+        assert_eq!(reloaded.read_draft("sess-1"), "已绑定会话未发送草稿");
     }
 }
