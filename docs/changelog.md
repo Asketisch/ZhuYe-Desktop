@@ -4,6 +4,10 @@
 
 ## 未发布
 
+(无)
+
+## 0.0.10 — 2026-12-08
+
 - **模型供应商浏览器网页登录授权、OAuth 令牌加密自动续期与多账号凭据池管理**：
   1. **上游引擎动态凭据与团队配额适配（`zhuye-agent` 子模块 `zhuye-secrets` / `zhuye-llm` / `zhuye-config`）**：`zhuye-secrets` 新增 `OAuthSecretPayload` / `OAuthSecretKind`（`OpenAIChatGpt` / `GitHubCopilot` / `MiniMaxCode` / `XiaomiMimo` / `Cursor`）与 `secret://` URI 加密存取与跨进程锁标识；`zhuye-llm` 引入 `CredentialAuthResolver` trait、`AuthRequestProfile`（含 `MiniMaxCode` Mavis 请求头与 `identity` SSE、`XiaomiMimoApp`、`CursorConnect`）、`send_with_auth_retry`（遇 `401` 至多 1 次强制续期并重放）、`OpenAIChatGptDirect` `/v1/responses` 请求体裁剪以及纯 Rust `CursorClient`（Connect + Protobuf `RunSSE` + `BidiAppend` 原生流式客户端），`ZhipuQuotaProvider` 支持 `Bigmodel-Organization`/`Bigmodel-Project` 团队配额请求头与 `CREDIT_LIMIT` 解析，`MinimaxQuotaProvider` 与 `StepfunQuotaProvider` 分别支持 MiniMax Code 与 Step Plan 套餐配额；`zhuye-config` 的 `CredentialConfig` 增 `auth_mode` / `extra_headers`，装配层挂载 `SecretKeyResolver` / `OpenAIOAuthResolver`（双检锁 + `fs2` 文件锁并发续期）/ `CopilotOAuthResolver` / `MiniMaxOAuthResolver` / `MimoOAuthResolver` / `CursorOAuthResolver`（`oauth_providers`），并支持 `endpoint = "cursor"` 建池。
   2. **桌面宿主浏览器授权服务（`crates/zhuye-desktop-host`）**：新增 `services::auth` 模块（`catalog` / `pkce` / `loopback` / `commit` / `flows::{zhipu, zhipu_api, stepfun, minimax, mimo, mimo_session, cursor, openai_oauth, copilot, openrouter}`），打通智谱 BigModel（国内，携带 64-hex `Authorization`、保留直连 HTTPS CLI 回调、对齐网关订阅探测并在无 Coding Plan 时不强改组内选定套餐端点）/ Z.ai（海外）、阶跃星辰 StepFun / StepCode（国内/国际）、MiniMax Code（国内/海外 OAuth Device Flow + PKCE 与跨区跳转校验）、小米 MiMo（长轮询扫码与 Token Plan 探测）、Cursor（网页 PKCE 与 Account/Plan 查询）、OpenAI ChatGPT OAuth、GitHub Copilot Device Flow 与 OpenRouter PKCE；`commit` 自动迁移遗留单值 `group.api_key`；新增 `services::models::{auth_probe, auth_probe_special}` 统一模型清单（含 MiniMax Mavis 携带 OAuth 与 401/403 匿名回退）/连通性/配额探测，新增 `cursor` 品牌家族与 `ApiFormat::CursorConnect`，并将多站区/多方案预设聚合为 18 组品牌家族。
