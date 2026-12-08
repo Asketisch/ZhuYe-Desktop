@@ -42,21 +42,7 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
 
     // 2. 注册内置工具到共享 registry(MCP/LSP 后续也注册进来)。
     let tools = agent.inner.tools.clone();
-    let max_questions = cfg_snapshot
-        .ask_user_question
-        .as_ref()
-        .and_then(|section| section.resolved())
-        .map(|resolved| u32::from(resolved.max_questions));
-    // 门控型 bundled 插件工具(web_search / notebook_edit)按插件状态决定
-    // 是否注册 —— 与 exec headless / lib facade 同一判定源
-    // (`zhuye_plugin::bundled_tool_gates`),关闭走 `[plugins].disabled_plugins`。
-    // web_search 额外按 API key 门控：没有 `[web_search].api_key`（且进程
-    // `BRAVE_API_KEY` 也缺）时不注册，避免模型看到不可用的工具。
-    let mut gates = zhuye_plugin::bundled_tool_gates(
-        &cfg_snapshot.plugins.enabled_plugins,
-        &cfg_snapshot.plugins.disabled_plugins,
-    );
-    gates.web_search = gates.web_search && super::web_search::key_configured(&cfg_snapshot);
+    let (max_questions, gates) = builtin_tool_registration_inputs(&cfg_snapshot);
     register_builtin_tools(&tools, max_questions, gates);
     // 2a. 任务工具 —— GUI 里有任务板,agent 也得能驱动它(此前只有 GUI 侧
     //     的 CRUD,agent 既看不到也改不了任务)。
@@ -218,6 +204,40 @@ fn register_builtin_tools(
         Arc::new(zhuye_ast::AstTool::new()),
         gates,
     );
+}
+
+/// 内置工具注册入参:线程构造期读取的 `[ask_user_question]` 上限与门控型
+/// bundled 插件工具门(web_search / notebook_edit 按插件状态决定是否注册
+/// —— 与 exec headless / lib facade 同一判定源
+/// `zhuye_plugin::bundled_tool_gates`,关闭走 `[plugins].disabled_plugins`;
+/// web_search 额外按 API key 门控：没有 `[web_search].api_key`（且进程
+/// `BRAVE_API_KEY` 也缺）时不注册，避免模型看到不可用的工具）。
+fn builtin_tool_registration_inputs(
+    cfg_snapshot: &zhuye_config::ZhuyeConfig,
+) -> (Option<u32>, zhuye_tools::BundledToolGates) {
+    let max_questions = cfg_snapshot
+        .ask_user_question
+        .as_ref()
+        .and_then(|section| section.resolved())
+        .map(|resolved| u32::from(resolved.max_questions));
+    let mut gates = zhuye_plugin::bundled_tool_gates(
+        &cfg_snapshot.plugins.enabled_plugins,
+        &cfg_snapshot.plugins.disabled_plugins,
+    );
+    gates.web_search = gates.web_search && super::web_search::key_configured(cfg_snapshot);
+    (max_questions, gates)
+}
+
+/// `[ask_user_question]` 段热重载:按最新配置重注册内置工具面。
+///
+/// `max_questions` 在注册期定型,此前只在 install 跑一次 —— 改配置要重启
+/// 才生效。内置工具无状态、运行时按名即时查找,整面重注册与 install
+/// 步骤 2 等价,不需要重绑运行中的会话。
+pub(crate) fn resync_builtin_tools_on_config_reload(agent: &MinimalAgent) {
+    let cfg_snapshot = agent.inner.cfg.read().clone();
+    let (max_questions, gates) = builtin_tool_registration_inputs(&cfg_snapshot);
+    register_builtin_tools(&agent.inner.tools.clone(), max_questions, gates);
+    tracing::info!("[zhuye-gui] builtin tools re-registered after [ask_user_question] reload");
 }
 
 #[cfg(test)]

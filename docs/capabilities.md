@@ -9,7 +9,9 @@
 > `crates/zhuye-desktop-host/src/**`（宿主机协调层）+ `crates/zhuye-gpui/src/**`（纯 Rust GPUI 原生前端）。
 > 历史各轮审计流水见文末「[历史审计记录](#历史审计记录)」。
 
-> 最近审计：submodule `e48db9a`（上一审计 `fda396d`）。本批为桌面端 `desktop-patches` 本地补丁（`fda396d0..e48db9a8`）：**协议面（`Op` 29 / `EventMsg` 63）与外部依赖零变化**。①`zhuye-llm` 收敛流式默认读空闲超时 `DEFAULT_STREAM_READ_TIMEOUT = 120s`（覆盖 `anthropic`/`openai`/`google`/`responses`，建连仍封顶 10s）；②`zhuye-core` `model_call` 将 `RETRY_TOTAL_BUDGET` 升至 `1200s` 以匹配 `10 × 120s` 重试预算，收敛就地重试与冷却切换逻辑到统一辅助函数，且对「单凭据 + 无 fallback」遇 `5xx`/`Overloaded` 改走指数退避就地重试直至跑满 `max_attempts = 10`（保持 `429`/`401`/配额耗尽即时冷却切换语义不变），同时在 `record_failed_model_call` 留存完整 `tried` 与诊断日志；③`zhuye-core` `submission_loop` / `turn_runner` 在 `final_state.deferred_error.take()` 前捕获 `error:{code}:{message} [tried: ...]` 写入 `RolloutRecord::InputDisposition.reason`，并在因凭据/重试/限流/鉴权耗尽终态失败后设置 `suppress_auto_bg_wake` 抑制已完结后台任务立刻自唤醒 0ms 幽灵续跑，待用户主动续行再恢复投递；闭环见 §3.50。
+> 最近审计：submodule `e790f44`（上一审计 `e48db9a`）。本批为上游 `main` 五笔（`e48db9a8..e790f44c`）：**协议面（`Op` 29 / `EventMsg` 63）、外部依赖与公开 API 零变化**。①`132487c3` 构建与 CI 批——上游 CI 加 rust-cache/nextest、`[profile.dev]` / `[profile.test]` 改行号表 `line-tables-only` + 外部依赖 `debug = 0`、`make gc` 适配 Cargo 1.100 v2 build-dir（桌面已同步镜像根 `Cargo.toml` profile 与 `scripts/gc.sh`，`sccache` 快速回填口径一致）；②`1c4a4a70` `zhuye-core` `model_call` RetrySame 回执码改 `map_or_else`（clippy 机械改写，行为等价）；③`51605fdc` / `6b452e18` / `e790f44c` 纯测试稳健性（goal 功能覆盖同步直连 goal 自动续跑语义、serial_turns 等待窗口 5s→30s、task_deadline 截止 500ms→5s 修 CI 随机挂）。装配面（`zhuye-session` 单源 / 宿主引导注册 / reload 配置段）零变化；借此升级完成的全量装配面审计发现 3 真 + 2 轻历史装配缺口（父子审批上下文 / 侧通道安全继承 / set_cancel 级联 / ask_user_question 热重载 / 插件子代理装配），桌面本轮全部闭合 —— 闭环见 §3.51。
+
+> 上一轮审计：submodule `e48db9a`（上一审计 `fda396d`）。本批为桌面端 `desktop-patches` 本地补丁（`fda396d0..e48db9a8`）：**协议面（`Op` 29 / `EventMsg` 63）与外部依赖零变化**。①`zhuye-llm` 收敛流式默认读空闲超时 `DEFAULT_STREAM_READ_TIMEOUT = 120s`（覆盖 `anthropic`/`openai`/`google`/`responses`，建连仍封顶 10s）；②`zhuye-core` `model_call` 将 `RETRY_TOTAL_BUDGET` 升至 `1200s` 以匹配 `10 × 120s` 重试预算，收敛就地重试与冷却切换逻辑到统一辅助函数，且对「单凭据 + 无 fallback」遇 `5xx`/`Overloaded` 改走指数退避就地重试直至跑满 `max_attempts = 10`（保持 `429`/`401`/配额耗尽即时冷却切换语义不变），同时在 `record_failed_model_call` 留存完整 `tried` 与诊断日志；③`zhuye-core` `submission_loop` / `turn_runner` 在 `final_state.deferred_error.take()` 前捕获 `error:{code}:{message} [tried: ...]` 写入 `RolloutRecord::InputDisposition.reason`，并在因凭据/重试/限流/鉴权耗尽终态失败后设置 `suppress_auto_bg_wake` 抑制已完结后台任务立刻自唤醒 0ms 幽灵续跑，待用户主动续行再恢复投递；闭环见 §3.50。
 
 > 上一轮审计：submodule `fda396d`（上一审计 `2ab9ff2`）。本批为桌面端 `desktop-patches` 本地补丁（`2ab9ff2d..fda396d0`）：**协议面（`Op` 29 / `EventMsg` 63）与外部依赖零变化**。①`zhuye-core` `turn_runner::handle_user_input` 在排空 `steering_queue` 时保留 `SteeringPriority::Attachment` 语义并用 `reminder::wrap_inline` 包裹文本，且 `goal-cont-*` 在 `steering_queue` 已含 `[goal continuation]` 时不叠放重复唤醒文案；②`input::build_goal_continuation_submission` 与 `zhuye-session::queue_driver` 对内部 `/goal` 自动续跑提示统一包裹 `<system-reminder>` 并对齐 `goal-cont-` / `__goal_auto_continue__` 标识；桌面端闭环见 §3.49。
 
@@ -94,7 +96,7 @@
 
 | 能力族 | 核心 crate | 关键 API | GUI 状态 |
 |---|---|---|---|
-| 协议 Op / EventMsg | `zhuye-protocol` | `Op`（29 变体）/ `EventMsg`（63 变体） | 🟡 26 个 Op 有桌面命令/服务接线，另 2 个是远程工具协议专用；63 个事件均由 GPUI reducer 穷尽匹配并与 `tests/contracts/events.json` 保持三方奇偶。接线不等于运行态已验证。**v1.12 三支柱**：`Event.seq` 缺口检测 + `interaction_resolved` 了结广播 + `context_composition` 六类分解已接线（§3.34）。**v1.x 可靠性批次**：`stream_recovery_started` toast + 保温/恢复审计事件类型层接线（§3.41）。**v1.x MCP 互操作**：`mcp_elicitation` 事件 + `Op::McpElicitationResponse` 回执通道已接线（§3.12）。**后台进程监听**：`EventMsg::BackgroundTaskUpdated` + `Op::KillBackgroundTask` 已全链路接线 |
+| 协议 Op / EventMsg | `zhuye-protocol` | `Op`（29 变体）/ `EventMsg`（63 变体） | 🟡 27 个 Op 有桌面命令/服务接线，另 2 个是远程工具协议专用；63 个事件均由 GPUI reducer 穷尽匹配并与 `tests/contracts/events.json` 保持三方奇偶。接线不等于运行态已验证。**v1.12 三支柱**：`Event.seq` 缺口检测 + `interaction_resolved` 了结广播 + `context_composition` 六类分解已接线（§3.34）。**v1.x 可靠性批次**：`stream_recovery_started` toast + 保温/恢复审计事件类型层接线（§3.41）。**v1.x MCP 互操作**：`mcp_elicitation` 事件 + `Op::McpElicitationResponse` 回执通道已接线（§3.12）。**后台进程监听**：`EventMsg::BackgroundTaskUpdated` + `Op::KillBackgroundTask` 已全链路接线 |
 | 线程运行时 | `zhuye-core` | `AgentThread` / `AgentConfig` / `TurnHandle` | 🟡 权限解析器已接线（§3.1）；运行态覆盖缺口见 `tests/RUNTIME_COVERAGE.md` |
 | LLM / Provider | `zhuye-llm` | `ModelRegistry` / `CredentialPool` / `RoutingPolicy` / `output_budget` / `reasoning_effort` / `models_dev` | 🟡 plans / quota、凭证池健康度、自适应输出预算、`max` / `ultra` 档位与按模型钳制已接线；**models.dev 四维能力（窗口/输出/视觉/思考）经目录补齐并展示**（§3.33）；配额窗口经 `quota-state.json` 跨重启恢复（§3.42）；冷却原因在核心内不公开 |
 | 计价 | `zhuye-llm::providers` | `pricing_table` / `pricing_for` / `RateCard` | ✅ 费率卡直接读核心公开费率表（develop 收编;桌面反解 shim 已删） |
@@ -702,3 +704,19 @@ toast（半成品输出被 `agent_message_reset` 清空后的显性反馈），�
 | 失败后后台自唤醒抑制 | `submission_loop::SessionShared` 新增 `suppress_auto_bg_wake` 开关：当回合以凭据/重试/限流/鉴权耗尽失败收尾时开启抑制，阻断空闲后台任务完成立即触发 `bg-wake-*`；待用户主动发起下一轮 `Op::UserInput` 或正常完结后再解除抑制并如常携带挂起后台输出 |
 
 回归用例：`zhuye-core` `isolated_server_retry_base_ms_matches_5xx_and_overloaded`、`single_cred_mixed_server_errors_burn_all_10_attempts_and_log_tried`、`single_cred_recovers_on_10th_attempt_after_9_timeouts`、`single_cred_rate_limited_still_cools_down_immediately`、`failed_turn_suppresses_auto_bg_wake_until_next_user_input`。
+
+### 3.51 装配面审计补全：父子审批共享、侧通道安全继承、插件子代理装配与 ask_user_question 热重载（submodule `e48db9a` → `e790f44`）
+
+submodule 前移到上游 `main` 五笔（`e48db9a8..e790f44c`，CI/profile/clippy/测试性变更，协议面零变化）之际的全量装配面审计（以上游 `headless.rs bootstrap_session` / `zhuye-session` 单源 / `zhuye/src/builder.rs` 为对照）发现 3 个真缺口 + 2 个轻缺口 —— 均为此前装配漂移残留，本轮全部闭合：
+
+| # | 缺口 | 桌面闭合 |
+|---|---|---|
+| 1 | 父子代理 `ApprovalContext` 未共享 —— 子代理的 ToolApproval / AskUserQuestion / AskUser / HookApproval 回执提交到主线程后按 request_id 查父线程等待表查不到即静默丢弃（「审批弹窗能显示、裁决到不了子代理」） | `state/thread_factory.rs` 在 `bootstrap_subagents` 后以 `factory.approval_context()` 覆盖主线程 `cfg.approval_context`（headless `approval_context: Some(factory.approval_context())` 同款），MCP elicitation 等待表仍指向 agent 生命周期唯一实例 |
+| 2 | 侧通道线程工厂自建缺上游 6 项继承 —— `approvals` 关（不装审批门）、`permission_resolver` / `yolo_classifier` / `yolo_threshold` 未继承（deny 规则失效）、sanitizer `None`（`[sanitize]` 脱敏不生效）、routing policy / telemetry / compact 主前缀槽未接，且共享主工具注册表（污染风险） | 侧通道装配抽到 `state/session_deps.rs::build_side_channel_driver` 单源，与上游 `zhuye_session::build_side_channel_factory` 同口径逐项继承；工具注册表改逐 spawn 独立复制（上游不变量「防止侧通道污染主工具集」）；桌面超集（sandbox 含 GUI 附加目录 / prompt_guard / InheritedPlanGate）保持 |
+| 3 | `SubAgentFactory::set_cancel` 未接 —— 工厂持独立取消令牌，`Op::Shutdown` / 停止不级联取消在飞子代理 | `state/thread_factory.rs` 以 `cfg.cancel` 覆盖工厂令牌（headless `factory.set_cancel(cancel.clone())` 同款），child_token 挂到会话令牌之下 |
+| 4 | `[ask_user_question].max_questions` 不在任何热重载词表（工具注册期定型，仅 install 跑一次）—— 改配置要重启才生效 | `state/reload.rs` 对 `ConfigSection::AskUserQuestion` 差异调用 `install.rs::resync_builtin_tools_on_config_reload` 重注册内置工具面（共享 registry 按名查找，无需重绑会话） |
+| 5 | 插件 agents 能力的工厂是最小件（只挂 registry + skills）—— 声明 agents 的插件 spawn 时无父配置（角色提示词退化 embedded 库）、无 coordinator、子会话无 rollout 血缘、不进运行注册表（`Op::Interrupt { child_id }` 取消不到）、模型调用不落 model-io | `state/plugins/mount.rs` 补全 `set_parent_config` / `set_rollout_base`（父会话有 recorder 时）/ `set_runtime_registry` / `set_telemetry` / `apply_coordinator_from_config`（上游 `configure_plugin_subagents` 同口径） |
+
+已知限制（待上游 API）：插件工厂的 `ApprovalContext` 仍是独立默认实例 —— 上游库门面与主会话共用同一工厂而桌面插件工厂是分立件，`SubAgentFactory` 无 `set_approval_context` setter；待上游补 setter 后把主线程审批表注入插件工厂（已在代码注释登记）。观察项：上游 `on_tools_synced → bump_cache_generation` 未镜像，正确性无损（引擎每轮按 `tools_fingerprint` 自动失效），仅多一次前缀重算。有意分叉保持：`McpServers` / `LspServers` 段外部改动不打扰会话（GUI 内编辑经 services 起停）。
+
+回归验证：`cargo check --workspace --all-targets`、`cargo clippy -p zhuye-desktop-host -p zhuye-gpui --all-targets`、`cargo test -p zhuye-desktop-host`（含 perf budget）、`cargo test -p zhuye-gpui --features test-support`（170 用例）、manifest / op / event 三方奇偶全绿。

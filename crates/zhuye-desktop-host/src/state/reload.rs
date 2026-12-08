@@ -162,6 +162,12 @@ pub(crate) async fn hot_reload_provider_stack(
     if diff.contains(ConfigSection::PromptGuard) {
         super::prompt_guard::sync(agent, new);
     }
+    // `[ask_user_question].max_questions` 在工具注册期定型:重注册内置工具
+    // 面即热生效(共享 registry 按名查找,无需重绑会话)。此前不在任何重载
+    // 词表里 —— 改该配置要重启应用才生效。
+    if diff.contains(ConfigSection::AskUserQuestion) {
+        super::install::resync_builtin_tools_on_config_reload(agent);
+    }
     // 线程构造期快照的段（沙箱、治理参数、门控标志等）变更后重绑才能生效。
     let thread_config_changed = thread_snapshot_changed(&diff, old, new);
     if thread_config_changed {
