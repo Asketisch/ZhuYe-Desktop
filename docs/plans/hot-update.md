@@ -4,53 +4,51 @@
   <b>中文</b> · <a href="hot-update.en.md">English</a>
 </p>
 
-> **状态**：v1 已落地（桌面提交 9acf91bc）：完整 OTA 回路 + 发布链签名/latest.json。
-> **待办**：minisign 密钥生成与 GitHub secrets 配置（`scripts/gen-update-keys.sh`，仓库外手工步骤）；Apple Developer ID 公证与 Windows 签名列为后续项。
-> **目标**：用户在应用内完成「检查 → 下载 → 签名校验 → 安装 → 重启」的完整自更新回路，无需手动下载安装包。
-> **关联**：[../gui/04-roadmap.md](../gui/04-roadmap.md) M3.x「多平台 auto-update」；[protocol-bridge.md](../protocol-bridge.md) 更新命令面。
+> **状态**：v1「更新检查回路」已落地（纯 Rust GPUI 形态）：菜单与设置页两条检查路径 + CI 发布链产出 `latest.json` / `SHA256SUMS.txt`。**应用内下载、签名校验、安装、重启尚未实现**。
+> **待办**：应用内消费 `latest.json` 的完整 OTA 环节（下载 → SHA-256 校验 → 安装 → 重启）；minisign 签名接入 CI 与应用校验（`scripts/gen-update-keys.sh` 已备好密钥生成，CI 无签名步骤）；Apple Developer ID 公证与 Windows 签名（当前 ad-hoc 签名）列为后续项。
+> **目标**：用户在应用内完成「检查 → 下载 → 校验 → 安装 → 重启」的自更新回路，无需手动下载安装包。
+> **关联**：[../gui/04-roadmap.md](../gui/04-roadmap.md) M3.x「多平台 auto-update」；[../scripts/AGENTS.md](../scripts/AGENTS.md)（`gen-latest-json.sh` / `gen-update-keys.sh` 契约）。
 
-## 1. 现状
+## 1. 已落地面（代码事实）
 
-- `zhuye_check_update`（`src-tauri/src/commands/update.rs`）：curl 探测 GitHub `releases/latest`，纯版本号比较，**只检查不下载不安装**；设置页 UpdatesSection 展示 + 外链浏览器打开 release 页。
-- 无 tauri-plugin-updater、无 minisign 签名、无 latest.json 产物；`release.yml` 三平台打包上传 Release 但不产更新元数据。
-- macOS `signingIdentity: "-"`（ad-hoc）；版本四处同步（package.json / 根 Cargo.toml / tauri.conf.json / Cargo.lock）已由 `create_tag.sh` + L1 门禁保证。
-- 断线：原生菜单 `menu-check-updates` 事件前端无消费者。
+### 1.1 应用内更新检查（只检查，不下载）
 
-## 2. 方案
+两条独立检查路径，均为「探测 GitHub Releases 最新版本 → 语义化版本比较 → 呈现结果」：
 
-**插件栈**：`tauri-plugin-updater v2`（下载 + minisign 签名校验 + 安装）+ `tauri-plugin-process v2`（重启）。更新流程在 Rust 侧命令封装，前端不经插件 JS API（遵循「Tauri 调用仅放 `src/utils/commands/`」约定）。
+| 路径 | 实现 | 消费面 |
+|---|---|---|
+| 原生菜单「检查更新」 | `crates/zhuye-gpui/src/os/updater.rs`（`check_for_updates`：curl 子进程探测，8s 超时，16 MiB 响应上限） | `crates/zhuye-gpui/src/app/mod.rs` `MenuCommand::CheckUpdates` → toast（有新版本 / 已是最新 / 失败原因） |
+| 设置页「检查更新」卡片 | `crates/zhuye-desktop-host/src/services/maintenance.rs`（`check_update`：reqwest，8s 超时，UA `ZhuYe-Desktop`） | `crates/zhuye-gpui/src/ui/settings/settings_ops.rs` `check_updates` → `crates/zhuye-gpui/src/ui/settings/sections.rs` 卡片展示（当前版本 / 检查按钮 / 新版本或错误详情） |
 
-**命令面**（全部走生产测试共用的 `configure()`）：
+- 版本来源：编译期 `env!("CARGO_PKG_VERSION")`（workspace 根版本）。
+- 端点默认 `https://api.github.com/repos/Asketisch/ZhuYe-Desktop/releases/latest`，环境变量 `ZHUYE_UPDATE_URL` 可覆盖（两条路径一致）。
+- 探测失败返回结构化错误（`UpdateInfo.error`）而非阻断 UI；无任何下载 / 安装 / 重启代码。
 
-| 命令 | 职责 |
-|---|---|
-| `zhuye_check_update` | 保留现状（兼容），作为轻量探测 |
-| `zhuye_download_install_update` | updater `check()` → `download_and_install()`，进度经 `zhuye_update_progress` 事件转发（started/progress/finished） |
-| `zhuye_relaunch_app` | 薄封装 process 插件 restart |
+### 1.2 发布链（CI 产物元数据）
 
-**配置**：`tauri.conf.json` 增 `plugins.updater`（endpoint 指 GitHub Releases `latest.json`，pubkey 占位待密钥生成后填入）；`capabilities/main.json` 补 `updater:default`、`process:allow-restart`。
+`.github/workflows/release.yml`（tag push 触发）：收集各平台构建产物 → `scripts/gen-latest-json.sh` 生成 `latest.json`（逐平台 SHA-256、字节数、下载 URL；强校验 `darwin-arm64` / `darwin-x86_64` / `linux-x86_64` / `windows-x86_64` 四架构齐备并写 `darwin-aarch64` 兼容别名；`--require-formats=dmg,deb,appimage,exe,msi` 缺格式即失败）→ 生成 `SHA256SUMS.txt` → 一并上传 GitHub Release。
 
-**发布链**：`scripts/gen-update-keys.sh` 生成 minisign 密钥对（私钥仅本地 + GitHub secret `TAURI_SIGNING_PRIVATE_KEY`，公钥入库 `tauri.conf.json`）；`release.yml` 注入签名 env，tauri build 产各平台更新包 + 签名，CI 汇总生成 `latest.json`（platform → { signature, url }）上传 Release。
+`scripts/gen-update-keys.sh` 可生成 OTA 专用 minisign 密钥对（默认 `~/.zhuye/zhuye-updater.key`，`ZHUYE_UPDATE_KEY_PATH` 可覆盖）。**当前 CI 无签名步骤、应用侧无 `latest.json` 消费方**——密钥脚本是后续下载校验环节的前置准备。
 
-**前端**：`UpdatesSection` 增「立即更新」按钮 → 进度条（监听 `zhuye_update_progress`）→ 完成后「重启应用」引导；自动检查开关（默认关）放同节。
+## 2. 剩余规划（应用内 OTA 回路）
 
-**顺手修复**：`menu-check-updates` 事件接前端监听（跳设置页并触发检查）。
+应用侧已具备版本探测；缺的是「拿到新版本后装进机器」的闭环。最小可行设计（以现状代码为基点）：
 
-## 3. 签名现实约束
+1. **消费 `latest.json`**：检查路径升级为拉取 Release 附件 `latest.json`（比 GitHub API 多拿 SHA-256 与分格式 packages），按当前平台与架构选主安装包。
+2. **下载 + 校验**：流式下载到临时目录，比对 `latest.json` 内 `sha256` 与 `SHA256SUMS.txt`；后续接入 minisign 时追加对清单/签名的验签（公钥经 `gen-update-keys.sh` 生成、`ZHUYE_UPDATE_PUBKEY` 或内置常量分发）。
+3. **安装与重启**：分平台落盘替换——macOS 覆盖 `.app`（沿用 `build.sh --sync-app` 的替换+重签思路）、Windows 替换 `.exe` / 调用 `.msi` 静默安装、Linux 覆盖二进制或调包管理器；替换完成后进程重启（托盘常驻语义下需先解除 close-to-tray 状态）。
+4. **前端**：设置卡与 toast 增加「下载中（进度）/ 待重启」状态；沿用现有 `UpdateInfo` DTO 扩展字段，不新增协议面（更新是宿主机服务，不走 `EventMsg`）。
 
-- tauri-plugin-updater 只要求 **minisign** 签名，与 Apple 代码签名/GNU 公证无关。
-- ad-hoc 签名应用经 updater 替换文件不触发 quarantine（updater 直接写文件而非浏览器下载），实践可行。
-- Apple Developer ID + 公证、Windows 签名（消除 SmartScreen 提示）列为后续项，不阻塞本功能。
+## 3. 风险
 
-## 4. 实施拆分
+- **签名缺位前的信任问题**：当前下载校验只能到 SHA-256（清单本身经 GitHub HTTPS 传输）。minisign 签名接入前，OTA 安装环节的信任根是 GitHub TLS + 私钥保管，建议签名步骤与安装环节同期落地。
+- **ad-hoc 签名替换**：macOS 无 Developer ID 时，updater 覆盖 `.app` 后需重签 ad-hoc 并清 quarantine（参考 `--sync-app` 现有实现）；否则重启后触发 Gatekeeper。
+- **断网/半程失败**：下载必须完整落盘并校验通过后才允许替换原包，替换动作本身原子化（临时目录 + rename）。
+- **平台差异**：Windows `.msi` 静默安装需提权，Linux 包管理器路径因发行版而异——v2 可先只做「替换二进制 / .app」的等价路径，安装包类后续项。
 
-1. 后端：Cargo.toml 两插件、lib.rs 注册、update.rs 扩展、capabilities、tauri.conf.json
-2. 发布链：gen-update-keys.sh + release.yml
-3. 前端：updates.ts 包装、UpdatesSection 升级、fakeBackend 同步
-4. 门禁与文档：L3 ipc 测试（错误路径/结构）、L2 组件测试、COVERAGE/RUNTIME_COVERAGE 补行、protocol-bridge.md、changelog.md
+## 4. 实施拆分（后续项开工时）
 
-## 5. 风险
-
-- minisign 密钥与 GitHub secrets 是**仓库外手工步骤**；缺密钥时 CI 签名失败（门禁可见，属预期）。
-- `latest.json` 必须与三平台产物同批生成，版本号与四处同步机制联动。
-- 更新中途断网：updater 原子性由插件保证（下载完成后才落盘替换）。
+1. 宿主服务：`crates/zhuye-desktop-host/src/services/maintenance.rs` 扩展 `download_update` / `apply_update` / `relaunch`（`latest.json` 解析 + 平台分派）。
+2. GPUI：`crates/zhuye-gpui/src/os/updater.rs` 与设置卡接入进度与重启状态（`ui/settings/sections.rs`）。
+3. 发布链：`release.yml` 增 minisign 签名步骤（依赖 GitHub secrets 注入私钥，仓库外手工步骤）；`scripts/AGENTS.md` 速览表登记新脚本行为。
+4. 门禁与文档：L3 宿主机测试（错误路径 / 校验失败路径 / 平台分派纯函数）、`tests/COVERAGE.md` 补行、本文件与 `changelog.md` 同步。
