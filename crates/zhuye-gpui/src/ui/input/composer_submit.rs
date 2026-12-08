@@ -9,9 +9,9 @@ use zhuye_protocol::{SteeringPriorityMirror, UserInputItem};
 
 use crate::app::HostRuntime;
 use crate::os::dialogs::pick_files;
+use crate::stores::AgentStoreHandle;
 use crate::stores::queue::select_is_turn_running;
 use crate::stores::types::ToastKind;
-use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::ui::input::composer::{ComposerView, SendMode, StagedAttachment};
 use crate::ui::input::popovers::{BangRunEntry, launch_bang_shell};
 use crate::ui::input::slash::{
@@ -69,7 +69,9 @@ impl ComposerView {
     ) {
         self.edit_rewind_turn = rewind_turn_id;
         self.update_triggers(&text, cx);
-        self.persist_draft(&text, cx);
+        if self.edit_rewind_turn.is_none() {
+            self.persist_draft(&text, cx);
+        }
         self.textarea.update(cx, |st, cx| {
             set_textarea_value_at_end(st, text, window, cx);
         });
@@ -144,40 +146,6 @@ impl ComposerView {
             }
         }
         self.mention_query = None;
-    }
-
-    pub(crate) fn persist_draft(&self, text: &str, cx: &App) {
-        let key = cx
-            .try_global::<AgentStoreHandle>()
-            .and_then(|h| h.0.read(cx).state().loaded_session_id().map(str::to_owned))
-            .unwrap_or_else(|| "__new__".to_string());
-        if let Some(prefs) = cx.try_global::<PreferencesStore>() {
-            prefs.write_draft(&key, text);
-        }
-    }
-
-    pub(crate) fn sync_draft_on_session_change(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let key = cx
-            .try_global::<AgentStoreHandle>()
-            .and_then(|h| h.0.read(cx).state().loaded_session_id().map(str::to_owned))
-            .unwrap_or_else(|| "__new__".to_string());
-        if key == self.loaded_draft_key {
-            return;
-        }
-        self.loaded_draft_key = key.clone();
-        if let Some(prefs) = cx.try_global::<PreferencesStore>() {
-            let saved = prefs.read_draft(&key);
-            let current = self.textarea.read(cx).value().to_string();
-            if current.is_empty() && !saved.is_empty() {
-                self.textarea.update(cx, |st, cx| {
-                    set_textarea_value_at_end(st, saved, window, cx)
-                });
-            }
-        }
     }
 
     pub(crate) fn stage_paths(
@@ -275,6 +243,7 @@ impl ComposerView {
             has_pending_plan,
         });
 
+        let submit_draft_key = self.current_draft_key(cx);
         match intent {
             SubmitIntent::Noop => {}
             SubmitIntent::BangShell { command } => {
@@ -287,8 +256,8 @@ impl ComposerView {
                 });
             }
             SubmitIntent::RunLocalSlash { raw } => {
+                self.clear_after_send_for(&submit_draft_key, window, cx);
                 let _ = execute_slash_command(&raw, cx);
-                self.clear_after_send(window, cx);
             }
             SubmitIntent::CreateWorktreeThenSubmit {
                 trimmed_text,
@@ -304,6 +273,7 @@ impl ComposerView {
                     enter_plan_mode,
                     goal_arg,
                     worktree_intent,
+                    submit_draft_key,
                     host,
                     store_h,
                     window,
@@ -321,6 +291,7 @@ impl ComposerView {
                 let items = self.prepare_direct_submit(&trimmed_text, enter_plan_mode, cx);
                 self.edit_rewind_turn = None;
                 let submit_ws = host.agent.active_workspace().is_none().then(String::new);
+                self.clear_after_send_for(&submit_draft_key, window, cx);
                 self.submit_edited_turn_after_rewind(
                     rewind_id,
                     was_running,
@@ -332,7 +303,6 @@ impl ComposerView {
                     goal_arg,
                     cx,
                 );
-                self.clear_after_send(window, cx);
             }
             SubmitIntent::Steer {
                 trimmed_text,
@@ -340,10 +310,10 @@ impl ComposerView {
             } => {
                 let items = self.prepare_direct_submit(&trimmed_text, enter_plan_mode, cx);
                 let _ = crate::ui::harness::plan_dock::revise_pending_plan_if_any(cx);
+                self.clear_after_send_for(&submit_draft_key, window, cx);
                 store_h.0.update(cx, |store, _| {
                     store.steer(items, Some(SteeringPriorityMirror::Now), host.agent.clone());
                 });
-                self.clear_after_send(window, cx);
             }
             SubmitIntent::SubmitTask {
                 trimmed_text,
@@ -354,6 +324,7 @@ impl ComposerView {
                 let items = self.prepare_direct_submit(&trimmed_text, enter_plan_mode, cx);
                 let _ = crate::ui::harness::plan_dock::revise_pending_plan_if_any(cx);
                 let submit_ws = host.agent.active_workspace().is_none().then(String::new);
+                self.clear_after_send_for(&submit_draft_key, window, cx);
                 store_h.0.update(cx, |store, cx| {
                     store.submit_configured(
                         trimmed_text,
@@ -366,7 +337,6 @@ impl ComposerView {
                         cx,
                     );
                 });
-                self.clear_after_send(window, cx);
             }
         }
     }
@@ -425,16 +395,6 @@ impl ComposerView {
         })
         .detach();
         self.clear_after_send(window, cx);
-    }
-
-    pub(crate) fn clear_after_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.slash_query = None;
-        self.mention_query = None;
-        self.plus_open = false;
-        self.textarea
-            .update(cx, |st, cx| st.set_value("", window, cx));
-        self.persist_draft("", cx);
-        cx.notify();
     }
 
     pub(super) fn apply_bang_update(&mut self, upd: BangRunEntry) {

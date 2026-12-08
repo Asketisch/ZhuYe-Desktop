@@ -27,6 +27,7 @@ impl ComposerView {
         enter_plan_mode: bool,
         goal_arg: Option<String>,
         worktree_intent: Option<WorktreeIntent>,
+        submit_draft_key: String,
         host: HostRuntime,
         store_h: AgentStoreHandle,
         window: &mut Window,
@@ -136,7 +137,7 @@ impl ComposerView {
                             this.worktree_creating = false;
                             this.attachments.clear();
                             this.edit_rewind_turn = None;
-                            this.clear_after_send(window, cx);
+                            this.clear_after_send_for(&submit_draft_key, window, cx);
                             this.pickers.update(cx, |p, cx| p.refresh_all(cx));
                         });
                         NavController::trigger_session_refresh(cx);

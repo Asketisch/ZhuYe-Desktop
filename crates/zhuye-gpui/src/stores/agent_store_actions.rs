@@ -6,7 +6,7 @@ use zhuye_protocol::PromptSelection;
 
 use crate::stores::agent_store::AgentStore;
 use crate::stores::policy::promote_new_session_prefs;
-use crate::stores::preferences::PreferencesStore;
+use crate::stores::preferences::{NEW_SESSION_DRAFT_KEY, PreferencesStore};
 use crate::stores::queue::remove_queued_message as queue_remove;
 use crate::stores::reducer::push_toast;
 use crate::stores::types::{PromptState, ToastKind, WorktreeIntent};
@@ -101,6 +101,7 @@ impl AgentStore {
             self.state.current.loaded_session_id = Some(sid.clone());
             if let Some(prefs) = cx.try_global::<PreferencesStore>() {
                 promote_new_session_prefs(prefs, &sid);
+                prefs.write_draft(NEW_SESSION_DRAFT_KEY, "");
             }
         }
         cx.notify();

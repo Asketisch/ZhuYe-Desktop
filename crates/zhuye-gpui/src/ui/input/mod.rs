@@ -2,6 +2,7 @@
 
 pub mod composer;
 pub mod composer_bar;
+pub mod composer_draft;
 pub mod composer_submit;
 pub mod composer_top_bar;
 pub mod context_pill;
@@ -18,6 +19,8 @@ pub mod slash_popup;
 pub mod submit_plan;
 pub mod worktree_submit;
 
+#[cfg(all(test, feature = "test-support"))]
+mod composer_draft_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod composer_paste_tests;
 #[cfg(all(test, feature = "test-support"))]

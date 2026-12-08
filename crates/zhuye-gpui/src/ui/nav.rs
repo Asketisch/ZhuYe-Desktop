@@ -115,6 +115,12 @@ impl NavController {
         NavState::ensure_global(cx)
     }
 
+    /// 只读查询当前导航选中的主会话 ID（避免切会话重绑过渡期误落回首页草稿键）。
+    pub fn try_active_session_id(cx: &App) -> Option<String> {
+        cx.try_global::<NavHandle>()
+            .and_then(|h| h.0.read(cx).active_session_id.clone())
+    }
+
     /// 回到首页英雄态（保留后端连接，不强制清除正在运行的会话，除非调用 `new_chat`）。
     pub fn go_home(cx: &mut App) {
         let entity = Self::entity(cx);
