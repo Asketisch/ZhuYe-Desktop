@@ -26,6 +26,7 @@ pub struct PluginMount {
     pub ready: tokio::sync::watch::Sender<bool>,
     pub activation: tokio::sync::watch::Receiver<bool>,
     pub m4: M4Deps,
+    pub memory_editor: Option<Arc<dyn zhuye_memory::storage::editor::MemoryEditor>>,
     pub model: String,
     pub registry: SharedModelRegistry,
     pub child_registry: Option<SharedModelRegistry>,
@@ -53,6 +54,7 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
         ready,
         mut activation,
         m4,
+        memory_editor,
         model,
         registry,
         child_registry,
@@ -141,7 +143,10 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
             status,
             owner: Arc::downgrade(&thread),
             bridge: bridge.clone(),
+            memory_editor: memory_editor.clone(),
         };
+        let (prompt_sections_sink, traffic_transforms_sink) =
+            zhuye_session::thread_plugin_sinks(&thread);
         let runtime = bootstrap_plugins_v2(
             context.tools.clone(),
             context.hooks.clone(),
@@ -160,8 +165,11 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
                     &cfg,
                     &model,
                     quota_tracker,
-                    Some(thread.background_watch_policy()),
+                    Some(&thread),
+                    memory_editor,
                 ),
+                prompt_sections_sink: Some(prompt_sections_sink),
+                traffic_transforms_sink: Some(traffic_transforms_sink),
             },
         )
         .await;

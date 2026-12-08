@@ -5,6 +5,7 @@ use serde::Deserialize;
 use crate::error::{HostError, HostResult};
 pub use crate::memory_store::MemoryEntry;
 use crate::state::MinimalAgent;
+pub use zhuye_memory::storage::editor::MemoryEntryStats;
 
 /// 前端传入的期望上下文，用于防止切换工作区/agent 过程中的过期写入。
 #[derive(Debug, Clone, Deserialize)]
@@ -86,4 +87,22 @@ pub async fn remove_memory(
     agent
         .remove_memory(scope, key, replace_document, expected_value)
         .map_err(HostError::from)
+}
+
+/// 列出当前工作区与用户作用域全部记忆条目的溯源（`source_session`/`source_turn`）与检索命中统计。
+pub fn list_memory_stats(agent: &MinimalAgent) -> HostResult<Vec<MemoryEntryStats>> {
+    let user_data_dir = zhuye_config::paths::data_path_or_relative(&[]);
+    let stack = zhuye_memory::bootstrap_stack(&agent.workspace(), &user_data_dir);
+    let editor = stack.editor();
+    let agent_name = agent.active_agent();
+    let mut out = Vec::new();
+    for scope in [
+        zhuye_memory::MemoryScope::Project,
+        zhuye_memory::MemoryScope::User,
+    ] {
+        if let Ok(stats) = editor.entry_stats(scope, &agent_name) {
+            out.extend(stats);
+        }
+    }
+    Ok(out)
 }

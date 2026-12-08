@@ -20,6 +20,7 @@ mod leaderboards_tests;
 pub mod lsp;
 pub mod maintenance;
 pub mod mcp;
+pub mod mcp_oauth;
 pub mod memory;
 pub mod models;
 pub mod notes;

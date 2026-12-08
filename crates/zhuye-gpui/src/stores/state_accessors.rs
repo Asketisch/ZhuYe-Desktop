@@ -1,6 +1,6 @@
 //! `AgentState` 只读访问器、轻量渲染投影与测试夹具注入接口。
 
-use zhuye_protocol::event_msg::{GuardStatsEvent, TriedCredential};
+use zhuye_protocol::event_msg::{GuardStatsEvent, TriedCredential, WorkspaceChangesEvent};
 
 use crate::stores::aux_types::{
     BackgroundTaskMirror, CollabSession, LoadedPluginInfo, LspServerEntry, McpInvocationEntry,
@@ -156,6 +156,28 @@ impl AgentState {
         self.current.last_stream_error.as_deref()
     }
 
+    /// 各回合工作区变更交付物清单（按收到顺序，同 `turn_id` 幂等覆盖）。
+    pub fn workspace_changes(&self) -> &[WorkspaceChangesEvent] {
+        &self.current.workspace_changes
+    }
+
+    /// 按回合标识（`turn.id` 或 `rollout_id`）查找对应工作区变更交付物。
+    pub fn workspace_changes_for_turn(
+        &self,
+        turn_id: &str,
+        rollout_id: Option<&str>,
+    ) -> Option<&WorkspaceChangesEvent> {
+        self.current.workspace_changes.iter().rev().find(|ev| {
+            let tid = ev.turn_id.to_string();
+            tid == turn_id || rollout_id.is_some_and(|rid| rid == tid)
+        })
+    }
+
+    /// 最近一次工作区变更交付物摘要。
+    pub fn latest_workspace_changes(&self) -> Option<&WorkspaceChangesEvent> {
+        self.current.workspace_changes.last()
+    }
+
     /// 跨会话排队待发送消息列表。
     pub fn queued_messages(&self) -> &[QueuedMessage] {
         &self.queued_messages
@@ -245,6 +267,7 @@ impl AgentState {
             background_tasks: self.current.background_tasks.clone(),
             last_routing: self.current.last_routing.clone(),
             last_stream_error: self.current.last_stream_error.clone(),
+            workspace_changes: self.current.workspace_changes.clone(),
         };
         if !include_turns {
             current.turns.shrink_to_fit();

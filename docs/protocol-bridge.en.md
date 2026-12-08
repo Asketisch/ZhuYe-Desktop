@@ -508,7 +508,7 @@ The `Op` variants are listed in `zhuye-agent/crates/protocol/zhuye-protocol/src/
 
 ### 6.2 Host services
 
-UI-agnostic host services live in `crates/zhuye-desktop-host/src/services/` (28 domain modules) and are called directly from the view layer:
+UI-agnostic host services live in `crates/zhuye-desktop-host/src/services/` (33 domain modules) and are called directly from the view layer:
 
 ```rust
 // crates/zhuye-gpui/src/ui/mod.rs — a view calls the host in-process
@@ -519,7 +519,7 @@ There is no command-name indirection in the production path: a view calls the ty
 
 ### 6.3 Reducer pattern
 
-`crates/zhuye-gpui/src/stores/reducer.rs::reduce_event` is the canonical reducer: it matches **all 63 `EventMsg` variants** exhaustively, with no `_ =>` wildcard (the compiler enforces parity with the protocol). The store ingests events through `AgentStore::ingest_foreground_batch` (8 ms / 120 Hz batched delivery) and `AgentStore::ingest_background_event` (non-foreground threads).
+`crates/zhuye-gpui/src/stores/reducer.rs::reduce_event` is the canonical reducer: it matches **all 64 `EventMsg` variants** exhaustively, with no `_ =>` wildcard (the compiler enforces parity with the protocol). The store ingests events through `AgentStore::ingest_foreground_batch` (8 ms / 120 Hz batched delivery) and `AgentStore::ingest_background_event` (non-foreground threads).
 
 Adding a protocol variant therefore requires three coordinated changes:
 
@@ -545,8 +545,8 @@ Adding a protocol variant therefore requires three coordinated changes:
 ## 8. References
 
 - Rust source of truth: `zhuye-agent/crates/protocol/zhuye-protocol/src/{event.rs,event_msg/mod.rs,op.rs,item.rs,submission.rs}`
-- Host service layer: `crates/zhuye-desktop-host/src/services/` (28 domain modules) + `crates/zhuye-desktop-host/src/domain/` (UI-agnostic domain services)
+- Host service layer: `crates/zhuye-desktop-host/src/services/` (33 domain modules) + `crates/zhuye-desktop-host/src/domain/` (UI-agnostic domain services)
 - Headless bridge (test-only): `crates/zhuye-desktop-host/examples/desktop_ipc_bridge/` — `core.rs` (agent / config / models / effort), `work.rs` (sessions / workspaces / files / git / shell / pty), `ext.rs` (memory / notes / KMS / permissions / hooks / plugins / skills / MCP / LSP / telemetry / media), `ops.rs` (agents / tasks / teams / squads), `ops_remote.rs` (remote / Tailscale), `ops_workflows.rs` (schedules / autopilot / discussions / pipelines / side channels)
-- Reducer: `crates/zhuye-gpui/src/stores/reducer.rs` (exhaustive over all 63 `EventMsg` variants)
+- Reducer: `crates/zhuye-gpui/src/stores/reducer.rs` (exhaustive over all 64 `EventMsg` variants)
 - Event delivery: `crates/zhuye-gpui/src/app/runtime.rs` (`HostRuntime` + `GpuiPlatformSink`) → `crates/zhuye-gpui/src/stores/agent_store.rs`
 - Contract samples: `tests/contracts/{events,ops,payloads}.json` (three-way parity gate)

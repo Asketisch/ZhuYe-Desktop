@@ -18,6 +18,10 @@ pub struct SandboxStatusInfo {
     pub backend: String,
     pub config_enabled: bool,
     pub allow_network: bool,
+    /// `[sandbox].network_allowlist` 出站域名白名单。
+    pub network_allowlist: Vec<String>,
+    /// `[sandbox].strict_network` 严格 fail-closed 开关。
+    pub strict_network: bool,
     /// `[sandbox].protect_git` 配置表态：`None` = 默认（仅 `FullAccess` 回合放开 `.git`），
     /// `Some(true)` = 始终只读保护 `.git`，`Some(false)` = 允许写入工作区 `.git`。
     pub protect_git: Option<bool>,
@@ -34,11 +38,20 @@ pub struct SandboxStatusInfo {
 
 /// 获取当前真实 OS 沙箱开关、网络权限、`.git` 保护策略与不可信来源闸门状态摘要。
 pub fn sandbox_status(agent: &MinimalAgent) -> SandboxStatusInfo {
-    let (config_enabled, writable_dirs, allow_network, protect_git) = agent.read_cfg(|guard| {
+    let (
+        config_enabled,
+        writable_dirs,
+        allow_network,
+        network_allowlist,
+        strict_network,
+        protect_git,
+    ) = agent.read_cfg(|guard| {
         (
             crate::domain::sandbox::normalize_os_level(guard.sandbox.os_level),
             guard.sandbox.writable_dirs.clone(),
             guard.sandbox.allow_network,
+            guard.sandbox.network_allowlist.clone(),
+            guard.sandbox.strict_network,
             guard.sandbox.protect_git,
         )
     });
@@ -46,6 +59,7 @@ pub fn sandbox_status(agent: &MinimalAgent) -> SandboxStatusInfo {
     let effective = crate::state::sandbox::effective_os_sandbox_enabled(config_enabled);
     let git_protected_by_default = protect_git != Some(false);
     let sandbox = OsSandbox::resolve(Some(config_enabled), writable_dirs, allow_network)
+        .with_network_allowlist(network_allowlist.clone(), strict_network)
         .with_allow_git_write(!git_protected_by_default);
     let status = sandbox.status();
     let gate = UntrustedGate::from_env();
@@ -69,6 +83,8 @@ pub fn sandbox_status(agent: &MinimalAgent) -> SandboxStatusInfo {
         backend: backend.to_string(),
         config_enabled,
         allow_network,
+        network_allowlist,
+        strict_network,
         protect_git,
         git_protected_by_default,
         untrusted_gate_enforced,
@@ -115,6 +131,36 @@ pub async fn set_sandbox_network(
                 return Ok(crate::state::config_tx::TxStep::Unchanged(()));
             }
             cfg.sandbox.allow_network = allow;
+            Ok(crate::state::config_tx::TxStep::Commit(()))
+        },
+    )
+    .await?;
+    Ok(sandbox_status(agent))
+}
+
+/// 更新 `[sandbox].network_allowlist` 出站域名白名单与 `strict_network` 开关，并热重绑当前会话线程。
+pub async fn set_sandbox_network_policy(
+    agent: &MinimalAgent,
+    network_allowlist: Vec<String>,
+    strict_network: bool,
+) -> HostResult<SandboxStatusInfo> {
+    let cleaned: Vec<String> = network_allowlist
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    crate::state::config_tx::mutate_config_checked(
+        agent,
+        crate::state::config_tx::ReloadMode::BestEffort,
+        crate::state::config_tx::CatalogSync::ReconcileFromConfig,
+        |cfg| {
+            if cfg.sandbox.network_allowlist == cleaned
+                && cfg.sandbox.strict_network == strict_network
+            {
+                return Ok(crate::state::config_tx::TxStep::Unchanged(()));
+            }
+            cfg.sandbox.network_allowlist = cleaned;
+            cfg.sandbox.strict_network = strict_network;
             Ok(crate::state::config_tx::TxStep::Commit(()))
         },
     )
@@ -226,6 +272,32 @@ mod tests {
         assert_eq!(
             agent.current_thread().unwrap().config().sandbox_protect_git,
             Some(true)
+        );
+    }
+
+    #[tokio::test]
+    async fn set_sandbox_network_policy_updates_allowlist_and_strict_flag() {
+        let agent = MinimalAgent::new_empty_isolated();
+        agent.install_agent_thread().await;
+        let sid = zhuye_protocol::ThreadId::new();
+        agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
+
+        let st = set_sandbox_network_policy(
+            &agent,
+            vec![" api.openai.com ".into(), "".into(), "*.github.com".into()],
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(st.network_allowlist, vec!["api.openai.com", "*.github.com"]);
+        assert!(st.strict_network);
+        assert_eq!(
+            agent
+                .current_thread()
+                .unwrap()
+                .config()
+                .sandbox_strict_network,
+            true
         );
     }
 }

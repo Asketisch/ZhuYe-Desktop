@@ -9,15 +9,19 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::{
     Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Styled as _, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
+use zhuye_desktop_host::services;
+use zhuye_desktop_host::services::models::CircuitBreakerInfo;
 use zhuye_desktop_host::services::models::editor::{
-    parsed_model_routing_cfg, set_bundled_plugin_flag,
+    parsed_model_routing_cfg, set_bundled_plugin_flag, set_routing_intent_routing,
+    set_routing_strategy,
 };
 use zhuye_desktop_host::services::plugins::bundled_plugin_enabled;
 
-use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
-use crate::ui::primitives::{badge_pill, tr};
+use crate::app::HostRuntime;
+use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
+use crate::ui::primitives::{badge_pill, pill_btn, tr};
 use crate::ui::settings::groups_section::GroupsSectionView;
 use crate::ui::settings::sections::{settings_card, settings_row};
 
@@ -41,6 +45,17 @@ pub fn render_routing_panel(
     );
     let mr = parsed_model_routing_cfg(&view.cfg);
     let available_specs = collect_configured_specs(&view.cfg, &view.catalog);
+    let strategy = view
+        .cfg
+        .routing
+        .as_ref()
+        .map(|r| r.strategy)
+        .unwrap_or_default();
+    let intent_routing = view.cfg.routing.as_ref().is_some_and(|r| r.intent_routing);
+    let circuit_breakers: Vec<CircuitBreakerInfo> = cx
+        .try_global::<HostRuntime>()
+        .map(|h| services::models::list_circuit_breakers(&h.agent))
+        .unwrap_or_default();
 
     div()
         .id("grp-routing-scroll")
@@ -100,6 +115,41 @@ pub fn render_routing_panel(
         )
         .child(
             settings_card(tr("settings.routing.tiersCard", cx), t)
+                .child(settings_row(
+                    tr("settings.routing.strategy", cx),
+                    div().flex().flex_wrap().gap(px(4.0)).children(
+                        [
+                            (zhuye_llm::RoutingStrategy::Sticky, "Sticky", "rt-st-sticky"),
+                            (zhuye_llm::RoutingStrategy::Rotate, "Rotate", "rt-st-rotate"),
+                            (zhuye_llm::RoutingStrategy::Usage, "Usage", "rt-st-usage"),
+                            (
+                                zhuye_llm::RoutingStrategy::ExpiryFirst,
+                                "ExpiryFirst",
+                                "rt-st-exp",
+                            ),
+                        ]
+                        .into_iter()
+                        .map(|(st, label, id)| {
+                            pill_btn(id, label, strategy == st, t).on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    set_routing_strategy(&mut this.cfg, st);
+                                    this.persist_all(false, cx);
+                                },
+                            ))
+                        }),
+                    ),
+                    t,
+                ))
+                .child(settings_row(
+                    tr("settings.routing.intentRouting", cx),
+                    Switch::new("rt-sw-intent")
+                        .checked(intent_routing)
+                        .on_change(cx.listener(move |this, next, _, cx| {
+                            set_routing_intent_routing(&mut this.cfg, *next);
+                            this.persist_all(false, cx);
+                        })),
+                    t,
+                ))
                 .child(settings_row(
                     tr("settings.routing.autoTier", cx),
                     Switch::new("rt-sw-autotier")
@@ -212,6 +262,84 @@ pub fn render_routing_panel(
                         ),
                     )
                 }),
+        )
+        .child(
+            settings_card(tr("settings.routing.circuitTitle", cx), t).child(
+                if circuit_breakers.is_empty() {
+                    div()
+                        .text_size(px(t.fs_xs))
+                        .text_color(t.fg_4)
+                        .child(tr("settings.routing.circuitEmpty", cx))
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .children(circuit_breakers.into_iter().enumerate().map(|(i, cb)| {
+                            let pname = cb.provider.clone();
+                            let (bg, fg) = match cb.state.as_str() {
+                                "open" => (t.danger_bg, t.danger),
+                                "half_open" => (t.warn_bg, t.warn),
+                                _ => (t.ok_bg, t.ok),
+                            };
+                            div()
+                                .px(px(10.0))
+                                .py(px(6.0))
+                                .rounded(px(RADIUS_SM))
+                                .bg(t.bg_2)
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(t.fs_xs))
+                                                .text_color(t.fg)
+                                                .child(cb.provider),
+                                        )
+                                        .child(badge_pill(&cb.state, bg, fg, t))
+                                        .when(cb.consecutive_failures > 0, |row| {
+                                            row.child(badge_pill(
+                                                format!("fail={}", cb.consecutive_failures),
+                                                t.surface_2,
+                                                t.fg_3,
+                                                t,
+                                            ))
+                                        }),
+                                )
+                                .when(cb.state != "closed", |row| {
+                                    row.child(
+                                        pill_btn(
+                                            format!("rt-cb-reset-{i}"),
+                                            tr("settings.routing.circuitReset", cx),
+                                            false,
+                                            t,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                if let Some(host) = cx.try_global::<HostRuntime>() {
+                                                    services::models::reset_circuit_breaker(
+                                                        &host.agent,
+                                                        &pname,
+                                                    );
+                                                    this.notice =
+                                                        Some(tr("settings.routing.savedToast", cx));
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        ),
+                                    )
+                                })
+                        }))
+                        .into_any_element()
+                },
+            ),
         )
         .child(
             div().flex().justify_end().child(

@@ -276,3 +276,19 @@ fn opencode_format_switch_syncs_official_url_and_preserves_custom_proxy() {
         Some("https://my-gateway.internal/v1")
     );
 }
+
+#[test]
+fn routing_strategy_intent_and_tos_avoid_helpers_mutate_config() {
+    let mut cfg = ZhuyeConfig::default();
+    set_routing_strategy(&mut cfg, zhuye_llm::RoutingStrategy::ExpiryFirst);
+    set_routing_intent_routing(&mut cfg, true);
+    set_model_discovery_tos_avoid(&mut cfg, true);
+
+    let routing = cfg.routing.as_ref().expect("routing section created");
+    assert_eq!(routing.strategy, zhuye_llm::RoutingStrategy::ExpiryFirst);
+    assert!(routing.intent_routing);
+    assert!(
+        cfg.model_discovery.as_ref().is_some_and(|md| md.tos_avoid),
+        "tos_avoid 应写入 [model_discovery].tos_avoid"
+    );
+}

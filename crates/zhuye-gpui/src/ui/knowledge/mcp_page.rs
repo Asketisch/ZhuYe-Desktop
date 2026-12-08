@@ -16,6 +16,7 @@ use crate::app::HostRuntime;
 use crate::i18n::I18nState;
 use crate::stores::AgentStoreHandle;
 use crate::stores::types::ToastKind;
+use crate::ui::knowledge::mcp_oauth_ui::{McpOAuthUiState, render_oauth_login_card};
 use crate::ui::knowledge::mcp_tabs::{
     render_add_mcp_form, render_mcp_catalog_tab, render_mcp_primitives_tab, render_mcp_servers_tab,
 };
@@ -42,9 +43,10 @@ pub struct McpPageView {
     in_name: Entity<InputState>,
     in_cmd_or_url: Entity<InputState>,
     in_args: Entity<InputState>,
-    busy: bool,
-    loaded: bool,
-    error: Option<String>,
+    pub(super) oauth: McpOAuthUiState,
+    pub(super) busy: bool,
+    pub(super) loaded: bool,
+    pub(super) error: Option<String>,
 }
 
 impl McpPageView {
@@ -80,6 +82,7 @@ impl McpPageView {
             in_name,
             in_cmd_or_url,
             in_args,
+            oauth: McpOAuthUiState::new(window, cx),
             busy: false,
             loaded: false,
             error: None,
@@ -215,7 +218,9 @@ impl Render for McpPageView {
             self.refresh(cx);
         }
         let t = theme(cx);
-        let (w_mode, w_save, w_del, w_inst) = (
+        let (w_mode, w_save, w_del, w_inst, w_oauth, w_revoke) = (
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
             cx.entity().downgrade(),
             cx.entity().downgrade(),
             cx.entity().downgrade(),
@@ -368,6 +373,9 @@ impl Render for McpPageView {
                             },
                         ))
                     })
+                    .when_some(self.oauth.active_server.clone(), |el, srv| {
+                        el.child(render_oauth_login_card(&srv, &self.oauth, &t, cx))
+                    })
                     .when(self.tab == McpTab::Servers, |el| {
                         el.child(render_mcp_servers_tab(
                             &self.servers,
@@ -375,6 +383,14 @@ impl Render for McpPageView {
                             cx,
                             move |name, _, cx| {
                                 let _ = w_del.update(cx, |this, cx| this.delete_server(name, cx));
+                            },
+                            move |name, w, cx| {
+                                let _ = w_oauth
+                                    .update(cx, |this, cx| this.open_oauth_panel(name, w, cx));
+                            },
+                            move |name, _, cx| {
+                                let _ = w_revoke
+                                    .update(cx, |this, cx| this.revoke_oauth_token(name, cx));
                             },
                         ))
                     })

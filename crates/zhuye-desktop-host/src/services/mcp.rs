@@ -6,6 +6,11 @@ use zhuye_config::{McpServerEntry, McpTransport};
 use crate::error::{HostError, HostResult};
 use crate::state::MinimalAgent;
 
+pub use super::mcp_oauth::{
+    McpOAuthStartParams, PendingMcpOAuthLogin, finish_mcp_oauth_login, has_mcp_oauth_token,
+    logout_mcp_oauth, start_mcp_oauth_login,
+};
+
 /// 已配置的 MCP server（或插件携带的命名空间 server）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,6 +21,7 @@ pub struct McpServerInfo {
     pub args: Vec<String>,
     pub url: Option<String>,
     pub running: bool,
+    pub has_oauth_token: bool,
 }
 
 /// 离线精选 MCP 目录条目。
@@ -71,6 +77,7 @@ pub async fn list_mcp_servers(agent: &MinimalAgent) -> HostResult<Vec<McpServerI
             args: entry.args.clone().unwrap_or_default(),
             url: entry.url.clone(),
             running: running.iter().any(|r| r == name),
+            has_oauth_token: entry.transport != McpTransport::Stdio && has_mcp_oauth_token(name),
         })
         .collect();
     for (_, caps) in super::plugins::plugin_capabilities(agent).await {
@@ -86,6 +93,9 @@ pub async fn list_mcp_servers(agent: &MinimalAgent) -> HostResult<Vec<McpServerI
                 args: srv.config.args.clone().unwrap_or_default(),
                 url: srv.config.url.clone(),
                 running: running.iter().any(|r| r == &srv.scoped_name),
+                has_oauth_token: srv.transport
+                    != zhuye_plugin::capabilities::mcp::McpTransportKind::Stdio
+                    && has_mcp_oauth_token(&srv.scoped_name),
             });
         }
     }

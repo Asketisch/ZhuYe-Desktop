@@ -199,6 +199,10 @@ impl InspectorView {
             cx,
         );
 
+        let spills = cx
+            .try_global::<HostRuntime>()
+            .map(|h| services::plugins::list_session_spills(&h.agent))
+            .unwrap_or_default();
         div()
             .id("insp-overview-scroll")
             .size_full()
@@ -217,6 +221,34 @@ impl InspectorView {
                             .child(render_usage_summary_card(t, cx)),
                     ),
             )
+            .when(!spills.is_empty(), |this| {
+                this.child(
+                    inspector_card(tr("inspector.spillsTitle", cx), t).child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .children(spills.into_iter().map(|s| {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .text_size(px(t.fs_xs))
+                                    .child(
+                                        div()
+                                            .text_color(t.fg_2)
+                                            .child(format!("{} ({})", s.artifact_id, s.tool_name)),
+                                    )
+                                    .child(badge_pill(
+                                        format!("{} B", s.total_bytes),
+                                        t.surface_2,
+                                        t.fg_3,
+                                        t,
+                                    ))
+                            })),
+                    ),
+                )
+            })
             .when(pending_total > 0, |this| {
                 this.child(
                     inspector_card(tr("inspector.pendingTitle", cx), t).child(

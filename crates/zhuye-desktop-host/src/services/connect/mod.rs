@@ -22,5 +22,5 @@ pub use remote::{
 };
 pub use sandbox::{
     SandboxStatusInfo, ensure_full_access_network, sandbox_status, set_sandbox_enabled,
-    set_sandbox_network, set_sandbox_protect_git,
+    set_sandbox_network, set_sandbox_network_policy, set_sandbox_protect_git,
 };

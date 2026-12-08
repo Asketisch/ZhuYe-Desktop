@@ -528,7 +528,7 @@ pub struct Submission {
 
 ### 6.2 宿主服务
 
-UI 无关宿主服务位于 `crates/zhuye-desktop-host/src/services/`（28 个领域模块），视图层直接调用：
+UI 无关宿主服务位于 `crates/zhuye-desktop-host/src/services/`（33 个领域模块），视图层直接调用：
 
 ```rust
 // crates/zhuye-gpui/src/ui/mod.rs —— 视图在进程内直调宿主
@@ -539,7 +539,7 @@ let status = services::config::agent_status(&host.agent).await;
 
 ### 6.3 Reducer 模式
 
-`crates/zhuye-gpui/src/stores/reducer.rs::reduce_event` 是规范 reducer：**穷举匹配全部 63 个 `EventMsg` 变体**，不含 `_ =>` 通配（由编译器强制与协议奇偶）。Store 经 `AgentStore::ingest_foreground_batch`（8ms/120Hz 批交付）与 `AgentStore::ingest_background_event`（非前台线程）摄取事件。
+`crates/zhuye-gpui/src/stores/reducer.rs::reduce_event` 是规范 reducer：**穷举匹配全部 64 个 `EventMsg` 变体**（含 `WorkspaceChanges`），不含 `_ =>` 通配（由编译器强制与协议奇偶）。Store 经 `AgentStore::ingest_foreground_batch`（8ms/120Hz 批交付）与 `AgentStore::ingest_background_event`（非前台线程）摄取事件。
 
 因此新增协议变体需要三处协同改动：
 
@@ -565,8 +565,8 @@ let status = services::config::agent_status(&host.agent).await;
 ## 8. 参考
 
 - Rust 真相源：`zhuye-agent/crates/protocol/zhuye-protocol/src/{event.rs,event_msg/mod.rs,op.rs,item.rs,submission.rs}`
-- 宿主服务层：`crates/zhuye-desktop-host/src/services/`（28 个领域模块）+ `crates/zhuye-desktop-host/src/domain/`（UI 无关领域服务）
+- 宿主服务层：`crates/zhuye-desktop-host/src/services/`（33 个领域模块）+ `crates/zhuye-desktop-host/src/domain/`（UI 无关领域服务）
 - 无头桥接器（仅测试）：`crates/zhuye-desktop-host/examples/desktop_ipc_bridge/` —— `core.rs`（agent / config / models / effort）、`work.rs`（sessions / workspaces / files / git / shell / pty）、`ext.rs`（memory / notes / KMS / permissions / hooks / plugins / skills / MCP / LSP / telemetry / media）、`ops.rs`（agents / tasks / teams / squads）、`ops_remote.rs`（remote / Tailscale）、`ops_workflows.rs`（schedules / autopilot / discussions / pipelines / side channels）
-- Reducer：`crates/zhuye-gpui/src/stores/reducer.rs`（穷举全部 63 个 `EventMsg` 变体）
+- Reducer：`crates/zhuye-gpui/src/stores/reducer.rs`（穷举全部 64 个 `EventMsg` 变体）
 - 事件交付：`crates/zhuye-gpui/src/app/runtime.rs`（`HostRuntime` + `GpuiPlatformSink`）→ `crates/zhuye-gpui/src/stores/agent_store.rs`
 - 契约样本：`tests/contracts/{events,ops,payloads}.json`（三方奇偶门禁）

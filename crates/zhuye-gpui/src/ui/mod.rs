@@ -83,7 +83,7 @@ pub struct HarnessAppShell {
     goals_page: Option<Entity<GoalsPageView>>,
     trace_page: Option<Entity<TracePageView>>,
     usage_page: Option<Entity<UsagePageView>>,
-    sandbox_page: Option<Entity<SandboxPageView>>,
+    pub(crate) sandbox_page: Option<Entity<SandboxPageView>>,
     pub(crate) settings_view: Option<Entity<SettingsView>>,
     plan_surfacing: PlanSurfacingTracker,
     toast_timers: std::collections::BTreeMap<String, gpui_kit::Task<()>>,
@@ -302,7 +302,7 @@ impl HarnessAppShell {
             NavRoute::Sandbox => {
                 let v = self
                     .sandbox_page
-                    .get_or_insert_with(|| cx.new(SandboxPageView::new))
+                    .get_or_insert_with(|| cx.new(|cx| SandboxPageView::new(window, cx)))
                     .clone();
                 v.into_any_element()
             }

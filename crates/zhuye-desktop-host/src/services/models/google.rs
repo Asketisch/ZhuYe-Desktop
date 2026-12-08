@@ -139,6 +139,7 @@ pub(super) fn parse_models(
             owned_by: Some("google".to_string()),
             supports_vision: None,
             max_output_tokens,
+            free_tier: None,
         };
         out.push(ProviderModelInfo {
             is_free: rules.classify(&catalog_entry),
@@ -149,6 +150,7 @@ pub(super) fn parse_models(
             max_output_tokens: catalog_entry.max_output_tokens,
             supports_reasoning: None,
             effort_levels: None,
+            tos_sensitive: None,
         });
     }
     Ok(out)

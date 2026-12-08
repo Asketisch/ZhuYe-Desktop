@@ -167,6 +167,14 @@ pub(super) fn render_fetched_models_picker(
                                         t.ok,
                                         t,
                                     ))
+                                })
+                                .when(info.tos_sensitive == Some(true), |row| {
+                                    row.child(dlg_badge(
+                                        tr("settings.models.tosSensitiveBadge", cx),
+                                        t.warn_bg,
+                                        t.warn,
+                                        t,
+                                    ))
                                 }),
                         )
                 })),

@@ -14,7 +14,9 @@ use crate::i18n::I18nState;
 use crate::stores::AgentStoreHandle;
 use crate::stores::types::{Turn, TurnRunStatus};
 use crate::theme::tokens::ZhuyeTheme;
-use crate::ui::conversation::activity::{GroupedTurnBlock, derive_turn_changes, group_turn_items};
+use crate::ui::conversation::activity::{
+    GroupedTurnBlock, derive_turn_changes_with_deliverables, group_turn_items,
+};
 use crate::ui::conversation::message_items::render_passive_turn_block;
 use crate::ui::conversation::message_rows::{
     ActivityGroupRenderOpts, ThinkingRenderOpts, TurnChangesCardCtx, render_aborted_turn_notice,
@@ -143,12 +145,13 @@ impl MessageListView {
     fn render_turn(
         &mut self,
         turn: &Turn,
+        deliverables: Option<&zhuye_protocol::event_msg::WorkspaceChangesEvent>,
         is_last: bool,
         t: &ZhuyeTheme,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let blocks = group_turn_items(turn);
-        let changes = derive_turn_changes(turn);
+        let changes = derive_turn_changes_with_deliverables(turn, deliverables);
         let is_streaming = turn.status == TurnRunStatus::Streaming;
         let is_aborted = turn.status == TurnRunStatus::Aborted;
         let mut rendered_blocks = Vec::new();
@@ -325,7 +328,7 @@ impl MessageListView {
 impl Render for MessageListView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let (active_sid, store_turns, queued) = cx
+        let (active_sid, store_turns, queued, workspace_changes) = cx
             .try_global::<AgentStoreHandle>()
             .map(|h| {
                 let st = h.0.read(cx).state();
@@ -334,7 +337,12 @@ impl Render for MessageListView {
                     .into_iter()
                     .cloned()
                     .collect();
-                (active, st.turns().to_vec(), q)
+                (
+                    active,
+                    st.turns().to_vec(),
+                    q,
+                    st.workspace_changes().to_vec(),
+                )
             })
             .unwrap_or_default();
 
@@ -361,7 +369,11 @@ impl Render for MessageListView {
         let total = turns.len();
         let mut turn_views = Vec::with_capacity(total);
         for (idx, turn) in turns.iter().enumerate() {
-            turn_views.push(self.render_turn(turn, idx + 1 == total, &t, cx));
+            let deliverables = workspace_changes.iter().rev().find(|ev| {
+                let tid = ev.turn_id.to_string();
+                tid == turn.id || turn.rollout_id.as_deref() == Some(tid.as_str())
+            });
+            turn_views.push(self.render_turn(turn, deliverables, idx + 1 == total, &t, cx));
         }
 
         let scroll_list = div()

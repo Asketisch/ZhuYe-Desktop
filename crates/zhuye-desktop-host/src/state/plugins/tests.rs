@@ -172,7 +172,15 @@ high = "anthropic/claude-opus-4"
             disabled_plugins: cfg.plugins.disabled_plugins.clone(),
             plugin_configs: cfg.plugins.config.clone(),
             event_tx: None,
-            runtime_plugins: build_runtime_plugins(&cfg, "anthropic/claude-sonnet-4", None, None),
+            runtime_plugins: build_runtime_plugins(
+                &cfg,
+                "anthropic/claude-sonnet-4",
+                None,
+                None,
+                None,
+            ),
+            prompt_sections_sink: None,
+            traffic_transforms_sink: None,
         },
     )
     .await;
@@ -314,6 +322,8 @@ async fn user_command_dirs_mounts_workspace_commands() {
             plugin_configs: std::collections::HashMap::new(),
             event_tx: None,
             runtime_plugins: Vec::new(),
+            prompt_sections_sink: None,
+            traffic_transforms_sink: None,
         },
     )
     .await;

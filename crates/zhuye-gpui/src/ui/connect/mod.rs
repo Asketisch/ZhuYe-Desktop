@@ -5,12 +5,15 @@
 //! - `KmsPanelView`（本地 Markdown KMS 知识库检索 / 编辑 / `/dream` 固化）
 //! - `SideChannelPanelView`（引擎原生旁路 agent 启动 / 状态 / 取消）
 
+pub mod arena_panel;
 pub mod hooks_page;
 pub mod kms_panel;
 mod remote_daemon;
 pub mod remote_page;
 mod remote_ssh;
 pub mod sandbox_page;
+#[cfg(all(test, feature = "test-support"))]
+mod sandbox_page_tests;
 pub mod side_channel_panel;
 
 pub use hooks_page::HooksPageView;

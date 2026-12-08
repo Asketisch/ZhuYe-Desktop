@@ -65,15 +65,19 @@ where
         .into_any_element()
 }
 
-/// 渲染已配置 MCP 服务实例列表与删除操作。
-pub(super) fn render_mcp_servers_tab<FDel>(
+/// 渲染已配置 MCP 服务实例列表、OAuth PKCE 操作与删除操作。
+pub(super) fn render_mcp_servers_tab<FDel, FOAuth, FRevoke>(
     servers: &[McpServerInfo],
     t: &ZhuyeTheme,
     cx: &App,
     on_delete: FDel,
+    on_oauth_login: FOAuth,
+    on_oauth_logout: FRevoke,
 ) -> AnyElement
 where
     FDel: Fn(String, &mut Window, &mut App) + Clone + 'static,
+    FOAuth: Fn(String, &mut Window, &mut App) + Clone + 'static,
+    FRevoke: Fn(String, &mut Window, &mut App) + Clone + 'static,
 {
     let del_label = tr("common.delete", cx);
     div()
@@ -82,8 +86,13 @@ where
         .gap(px(10.0))
         .children(servers.iter().enumerate().map(|(i, s)| {
             let is_plugin = s.name.starts_with("plugin:");
+            let is_http = s.transport == "http" || s.transport == "sse";
             let del_name = s.name.clone();
+            let oauth_name = s.name.clone();
+            let revoke_name = s.name.clone();
             let cb_del = on_delete.clone();
+            let cb_oauth = on_oauth_login.clone();
+            let cb_revoke = on_oauth_logout.clone();
             let detail = s.url.clone().unwrap_or_else(|| {
                 format!(
                     "{} {}",
@@ -123,7 +132,15 @@ where
                                     if s.running { t.ok_bg } else { t.surface_2 },
                                     if s.running { t.ok } else { t.fg_4 },
                                     t,
-                                )),
+                                ))
+                                .when(s.has_oauth_token, |row| {
+                                    row.child(badge_pill(
+                                        tr("mcp.oauthConnected", cx),
+                                        t.ok_bg,
+                                        t.ok,
+                                        t,
+                                    ))
+                                }),
                         )
                         .child(
                             div()
@@ -132,12 +149,42 @@ where
                                 .child(detail),
                         ),
                 )
-                .when(!is_plugin, |r| {
-                    r.child(
-                        danger_btn(format!("mcp-del-{i}"), del_label.clone(), t)
-                            .on_click(move |_, w, cx| cb_del(del_name.clone(), w, cx)),
-                    )
-                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .when(!is_plugin && is_http, |row| {
+                            row.child(
+                                pill_btn(
+                                    format!("mcp-oauth-btn-{i}"),
+                                    tr("mcp.oauthLogin", cx),
+                                    false,
+                                    t,
+                                )
+                                .on_click(move |_, w, cx| cb_oauth(oauth_name.clone(), w, cx)),
+                            )
+                            .when(s.has_oauth_token, |r| {
+                                r.child(
+                                    pill_btn(
+                                        format!("mcp-oauth-logout-{i}"),
+                                        tr("mcp.oauthLogout", cx),
+                                        false,
+                                        t,
+                                    )
+                                    .on_click(
+                                        move |_, w, cx| cb_revoke(revoke_name.clone(), w, cx),
+                                    ),
+                                )
+                            })
+                        })
+                        .when(!is_plugin, |r| {
+                            r.child(
+                                danger_btn(format!("mcp-del-{i}"), del_label.clone(), t)
+                                    .on_click(move |_, w, cx| cb_del(del_name.clone(), w, cx)),
+                            )
+                        }),
+                )
         }))
         .into_any_element()
 }

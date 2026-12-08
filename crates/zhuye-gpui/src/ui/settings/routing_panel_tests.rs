@@ -115,4 +115,31 @@ async fn routing_panel_renders_validates_and_commits_tier_and_complexity_policy(
         }
     });
     draw_and_settle(&mut vcx);
+
+    // 回到路由页并点击多凭据调度策略按钮 `rt-st-exp` + `intent_routing`，确认持久化
+    vcx.update(|_, cx| {
+        if let Some(h) = cx.try_global::<ShellUiHandle>().cloned() {
+            h.0.update(cx, |s, _| s.settings_tab = Some("groups".into()));
+        }
+    });
+    draw_and_settle(&mut vcx);
+    let exp_btn = vcx
+        .debug_bounds("rt-st-exp")
+        .expect("路由面板应渲染 ExpiryFirst 策略按钮 rt-st-exp");
+    vcx.simulate_click(exp_btn.center(), gpui_kit::Modifiers::default());
+    draw_and_settle(&mut vcx);
+    vcx.update(|_, cx| {
+        groups_ent.update(cx, |g, cx| {
+            assert_eq!(
+                g.cfg.routing.as_ref().map(|r| r.strategy),
+                Some(zhuye_llm::RoutingStrategy::ExpiryFirst)
+            );
+            zhuye_desktop_host::services::models::editor::set_routing_intent_routing(
+                &mut g.cfg, true,
+            );
+            g.persist_all(false, cx);
+            assert!(g.cfg.routing.as_ref().is_some_and(|r| r.intent_routing));
+        });
+    });
+    draw_and_settle(&mut vcx);
 }
