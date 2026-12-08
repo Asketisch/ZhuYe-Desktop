@@ -84,7 +84,6 @@ impl ChatView {
             } else {
                 self.loading = false;
                 self.error = None;
-                self.hero.update(cx, |h, cx| h.refresh_recent(cx));
             }
         }
 

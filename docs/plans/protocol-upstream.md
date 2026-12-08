@@ -75,6 +75,10 @@ reload / 换绑走引擎快照（跨进程兜底）。
 - **语义修正**:`max_tokens = 0` = 本地窗口不判耗尽（钱包凭据回退路径不误判）。
 - 桌面消费面见 `docs/changelog.md` 未发布条目（quota 镜像 / planFailover 跟随 / 余额 UI / 内置图标）。
 
+## 本地临时补丁（`desktop-patches`，待合回上游 `ZhuYe`）
+
+- **`0106fa4d`（`zhuye-prompt` 智能提示词聚合模型匹配）**：`catalog::auto_profile` 与 `library::provider_hint` 支持多级 `/` 路径叶段剥离与词边界厂商前缀剥离（如 `autoclaw-cn/zai_glm-5.3-flash` → `glm`、`openrouter/z-ai/glm-5.3-flash` → `glm`），同时保留精确型号优于宽泛前缀及短前缀防误判护栏。**协议面与公开 API 零变化**。
+
 ## Roadmap（按价值排序，实现走 SUBMODULE.md 上游流程）
 
 1. **跨进程 gate 应答**：`InteractionRequest` 已落盘，缺「进程重启后重开

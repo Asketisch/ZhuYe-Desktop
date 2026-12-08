@@ -116,6 +116,11 @@ pub(crate) fn find_variant_label<'a>(
     None
 }
 
+/// 统一格式化提示词方案的友好展示名（单变体叶项去重，避免 `GLM · GLM`）。
+pub(crate) fn format_prompt_profile_label(groups: &[PromptGroup], profile: &str) -> String {
+    services::prompts::format_profile_display_label(groups, profile)
+}
+
 pub(crate) fn group_id_for_profile<'a>(
     groups: &'a [PromptGroup],
     profile: &str,

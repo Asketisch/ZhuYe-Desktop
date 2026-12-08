@@ -8,6 +8,9 @@ pub mod groups_section;
 pub mod groups_sidebar;
 pub mod model_dialog;
 pub mod nav_sidebar;
+pub mod prompts_preview;
+mod prompts_preview_catalog;
+mod prompts_preview_detail;
 pub mod provider_icons;
 pub mod routing_panel;
 pub mod routing_state;
@@ -20,6 +23,8 @@ pub mod view;
 mod groups_picker_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod groups_tests;
+#[cfg(all(test, feature = "test-support"))]
+mod prompts_preview_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod routing_panel_tests;
 

@@ -60,20 +60,29 @@ impl SettingsView {
 
     pub(super) fn save_raw_toml(&mut self, host: HostRuntime, raw: String, cx: &mut Context<Self>) {
         self.error = None;
+        let saved_new_prompt = cx
+            .try_global::<crate::stores::PreferencesStore>()
+            .and_then(|prefs| crate::stores::policy::read_prompt_selection(prefs, None));
         cx.spawn(async move |weak, cx| {
             let res = host
-                .spawn_agent(
-                    |agent| async move { services::config::save_config(&agent, &raw).await },
-                )
+                .spawn_agent(|agent| async move {
+                    if let Some(sel) = saved_new_prompt.as_ref() {
+                        services::prompts::sync_unbound_prompt_selection(&agent, sel);
+                    }
+                    services::config::save_config(&agent, &raw).await
+                })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 if let Ok(Err(e)) = res {
                     this.error = Some(e.msg);
-                } else if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                    h.0.update(cx, |s, cx| {
-                        let msg = tr("common.saved", cx);
-                        s.push_toast(ToastKind::Success, msg, cx);
-                    });
+                } else {
+                    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                        h.0.update(cx, |s, cx| {
+                            let msg = tr("common.saved", cx);
+                            s.push_toast(ToastKind::Success, msg, cx);
+                        });
+                    }
+                    crate::ui::nav::NavController::notify_model_config_changed(cx);
                 }
                 cx.notify();
             });

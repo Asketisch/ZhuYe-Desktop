@@ -112,6 +112,7 @@ impl AgentStore {
                 decision.to_group,
                 decision.reason,
                 agent,
+                cx,
             );
         }
 
@@ -141,6 +142,7 @@ impl AgentStore {
         to_group: String,
         reason: String,
         agent: &MinimalAgent,
+        cx: &mut Context<Self>,
     ) {
         self.state.plan_failover = Some(crate::stores::types::PlanFailoverBanner {
             from: from_group,
@@ -148,6 +150,27 @@ impl AgentStore {
             reason,
             at: now_ms(),
         });
+        if let Some(host) = cx.try_global::<crate::app::HostRuntime>().cloned() {
+            cx.spawn(async move |_, cx| {
+                let ok = host
+                    .spawn_agent(|a| async move {
+                        match services::config::switch_active_group(&a, &to_group).await {
+                            Ok(()) => true,
+                            Err(err) => {
+                                tracing::warn!(error = %err, "持久化 failover 模型组失败");
+                                false
+                            }
+                        }
+                    })
+                    .await
+                    .unwrap_or(false);
+                if ok {
+                    cx.update(NavController::notify_model_config_changed);
+                }
+            })
+            .detach();
+            return;
+        }
         let a = agent.clone();
         agent.spawn_task(async move {
             if let Err(err) = services::config::switch_active_group(&a, &to_group).await {

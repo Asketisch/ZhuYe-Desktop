@@ -21,6 +21,7 @@ use crate::ui::orchestration::agents_tab::AgentsTabState;
 use crate::ui::primitives::{theme, tr};
 use crate::ui::settings::groups_section::GroupsSectionView;
 use crate::ui::settings::nav_sidebar::render_settings_nav;
+use crate::ui::settings::prompts_preview::PromptsPreviewView;
 use crate::ui::settings::sections::{
     SettingsSectionState, render_advanced_section, render_appearance_section,
     render_behavior_section, render_general_section, render_personalization_section,
@@ -34,6 +35,7 @@ pub struct SettingsView {
     search_input: Entity<InputState>,
     pub(crate) state: SettingsSectionState,
     pub(crate) groups: Entity<GroupsSectionView>,
+    pub(crate) prompts: Option<Entity<PromptsPreviewView>>,
     memory: Entity<MemoryPageView>,
     mcp: Entity<McpPageView>,
     plugins: Entity<MarketplacePageView>,
@@ -85,6 +87,7 @@ impl SettingsView {
                 permissions,
             },
             groups,
+            prompts: None,
             memory,
             mcp,
             plugins,
@@ -133,6 +136,13 @@ impl SettingsView {
                     });
                 },
             ),
+            "prompts" => {
+                let v = self
+                    .prompts
+                    .get_or_insert_with(|| cx.new(|cx| PromptsPreviewView::new(window, cx)))
+                    .clone();
+                div().size_full().min_h(px(0.0)).child(v).into_any_element()
+            }
             "behavior" => render_behavior_section(&self.state, &t, cx, move |next, w, cx| {
                 let _ = weak_beh.update(cx, |this, cx| this.commit_cfg(next, w, cx));
             }),
@@ -236,7 +246,8 @@ impl Render for SettingsView {
 
         let is_full_pane = matches!(
             self.active_section.as_str(),
-            "memory"
+            "prompts"
+                | "memory"
                 | "mcp"
                 | "plugins"
                 | "skills"

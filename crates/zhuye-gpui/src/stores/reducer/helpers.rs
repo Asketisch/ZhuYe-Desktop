@@ -5,7 +5,7 @@ use zhuye_protocol::event_msg::{
     ContextCompactedStrategy, InteractionResolvedEvent, LspServerFailedEvent,
     LspServerStartedEvent, McpServerFailedEvent, McpServerStartedEvent, PlanApprovedEvent,
     PlanDraftUpdatedEvent, PlanReadyEvent, PlanRejectedEvent, PlanRequestEvent, PlanStepEvent,
-    PromptSwitchedEvent, SubagentProgressEvent, SubagentProgressKind, TokenCountEvent, TokenUsage,
+    SubagentProgressEvent, SubagentProgressKind, TokenCountEvent, TokenUsage,
 };
 
 use super::todos::sync_plan_steps_from_markdown;
@@ -13,8 +13,8 @@ use crate::stores::turns::{append_item, ensure_turn_idx};
 use crate::stores::types::{
     AgentState, CollabMessageEntry, CollabSession, CollabSessionStatus, CompactionRecord,
     LspServerEntry, McpServerEntry, PendingPlan, PendingPlanKind, PlanDocState, PlanDocStatus,
-    PlanDraftState, PlanStepState, PromptState, ServerRuntimeStatus, TokenSnapshot, TokenState,
-    TurnItem, now_ms,
+    PlanDraftState, PlanStepState, ServerRuntimeStatus, TokenSnapshot, TokenState, TurnItem,
+    now_ms,
 };
 
 /// 更新 token 统计，并区分回合累计（`turn_total = true`）与单次模型调用。
@@ -466,24 +466,4 @@ pub(super) fn apply_plan_step(state: &mut AgentState, ev: &PlanStepEvent) {
         status: ev.status,
     });
     state.current.plan_steps.sort_by_key(|s| s.index);
-}
-
-/// 比较 `prompt_switched` 前后实际生效结果是否真的变化（避免切会话误弹 toast）。
-pub(super) fn should_toast_prompt_switched(
-    prev: Option<&PromptState>,
-    ev: &PromptSwitchedEvent,
-) -> bool {
-    let Some(prev) = prev else {
-        return true;
-    };
-    if prev.active_layers != ev.active_layers {
-        return true;
-    }
-    if prev.selection != ev.selection {
-        return true;
-    }
-    if prev.profile != ev.profile {
-        return true;
-    }
-    false
 }

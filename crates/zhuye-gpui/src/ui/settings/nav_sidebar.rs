@@ -53,6 +53,12 @@ const SECTIONS: &[SecDef] = &[
         icon: IconName::User,
     },
     SecDef {
+        id: "prompts",
+        label_key: "settingsPage.nav.prompts",
+        group_key: "settingsPage.group.agent",
+        icon: IconName::FileText,
+    },
+    SecDef {
         id: "behavior",
         label_key: "settingsPage.nav.behavior",
         group_key: "settingsPage.group.agent",

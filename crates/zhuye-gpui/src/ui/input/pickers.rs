@@ -57,6 +57,7 @@ pub struct ComposerPickersState {
     pub prompt_catalog: PromptCatalogSnapshot,
     pub plugin_cmds: Vec<PluginCommandInfo>,
     pub auto_prompt_preview: Option<String>,
+    pub auto_prompt_fallback: Option<String>,
     pub expanded_prompt_groups: BTreeSet<String>,
     pub active_prompt_group: Option<String>,
     last_workspace_rev: u64,
@@ -82,6 +83,7 @@ impl ComposerPickersState {
             prompt_catalog: PromptCatalogSnapshot::default(),
             plugin_cmds: Vec::new(),
             auto_prompt_preview: None,
+            auto_prompt_fallback: None,
             expanded_prompt_groups: BTreeSet::new(),
             active_prompt_group: None,
             last_workspace_rev: initial_ws_rev,
@@ -104,7 +106,42 @@ impl ComposerPickersState {
         })
         .detach();
         this.refresh_all(cx);
+        this.sync_persisted_home_prompt_selection(cx);
         this
+    }
+
+    /// 启动期若持久化偏好已选定新会话提示词策略（如智能模式），等待占位线程就绪后静默同步到宿主。
+    fn sync_persisted_home_prompt_selection(&self, cx: &mut Context<Self>) {
+        let saved = cx
+            .try_global::<PreferencesStore>()
+            .and_then(|prefs| crate::stores::policy::read_prompt_selection(prefs, None));
+        let Some(sel) = saved else {
+            return;
+        };
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        if !host.agent.model_registry_ready() && !host.agent.is_install_started() {
+            return;
+        }
+        cx.spawn(async move |weak, cx| {
+            let synced = host
+                .spawn_agent(|agent| async move {
+                    agent
+                        .wait_until_installed(std::time::Duration::from_secs(25))
+                        .await;
+                    services::prompts::sync_unbound_prompt_selection(&agent, &sel)
+                })
+                .await
+                .unwrap_or(false);
+            if synced {
+                let _ = weak.update(cx, |this, cx| {
+                    this.refresh_model_and_prompt_sync(cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// 打开指定选择器并拉取最新选项数据；提示词浮层打开时自动选中当前所在厂商组。
@@ -172,6 +209,24 @@ impl ComposerPickersState {
             services::prompts::preview_prompt_selection(&host.agent, &PromptSelection::Auto);
         self.prompt_catalog = prompt_catalog;
         self.auto_prompt_preview = auto_fallback.is_none().then_some(auto_profile);
+        self.auto_prompt_fallback = auto_fallback;
+        let active_sel = current_prompt_selection(self, cx);
+        if active_sel == PromptSelection::Auto
+            && self.prompt_catalog.selection != PromptSelection::Auto
+            && host.agent.model_registry_ready()
+        {
+            // 补偿路径：前端已处于智能模式但宿主机线程尚未同步（如冷启动竞态），补派一次选择以校验并通知。
+            let agent = host.agent.clone();
+            host.agent.spawn_task(async move {
+                let _ = services::prompts::prompt_command(
+                    &agent,
+                    zhuye_protocol::PromptAction::Select {
+                        selection: Some(PromptSelection::Auto),
+                    },
+                )
+                .await;
+            });
+        }
         let (cfg, catalog) = services::config::load_config_and_catalog(&host.agent);
         let targets = services::models::collect_chat_model_targets(&cfg, &catalog)
             .into_iter()

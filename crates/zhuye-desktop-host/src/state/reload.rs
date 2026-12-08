@@ -97,6 +97,18 @@ pub(crate) async fn hot_reload_provider_stack(
     // 调用方持有配置写锁；会话切换也遵循配置锁 → 会话锁的顺序。
     let _transition = agent.lock_session_transition().await;
     let mut reload_errors = Vec::new();
+    let old_model_spec = agent.model_spec();
+    let prev_prompt_snapshot = agent.current_thread().map(|thread| {
+        let override_sel = thread.config().prompt_selection.read().clone();
+        let effective_sel = thread.config().current_prompt_selection();
+        let resolved = thread.config().resolve_prompt(&old_model_spec);
+        (
+            override_sel,
+            effective_sel,
+            resolved.profile,
+            resolved.fallback_reason,
+        )
+    });
     let current_thread = agent.current_thread();
     if old.token_budget != new.token_budget
         && let Some(thread) = current_thread.as_ref()
@@ -232,8 +244,24 @@ pub(crate) async fn hot_reload_provider_stack(
     }
 
     // 4. 当前有绑定会话 → replay 历史 → 强制重绑(跳过同 id 短路)。
-    //    旧线程的会话级 PermissionMode 原样带过去,热重载不重置权限模式。
+    //    旧线程的会话级 PermissionMode 与 prompt_selection 原样带过去，热重载不重置用户选择。
+    let new_model_spec = agent.model_spec();
+    let model_changed = old_model_spec != new_model_spec;
     let Some(sid) = agent.bound_session_id() else {
+        // 首页未绑定真实会话时同步刷新占位线程的模型与默认提示词策略；
+        // 若处于智能提示词模式且切换模型导致目标方案变化，即时广播 PromptSwitched。
+        if let Some(thread) = agent.current_thread() {
+            *thread.config().prompt_default.write() = new.prompts.clone();
+            if model_changed {
+                thread.config().set_model(new_model_spec.clone());
+                maybe_switch_auto_prompt_after_model_change(
+                    agent,
+                    &thread,
+                    &new_model_spec,
+                    prev_prompt_snapshot.as_ref(),
+                );
+            }
+        }
         info!("[zhuye-gui] no bound session; updated configuration takes effect on next bind");
         return finish_reload(agent, reload_errors);
     };
@@ -252,7 +280,22 @@ pub(crate) async fn hot_reload_provider_stack(
         .sessions()
         .rebind_forced(agent, sid, preload, current_mode)
     {
-        Ok(()) => info!("[zhuye-gui] hot rebind for session {sid} completed or became stale"),
+        Ok(()) => {
+            if let Some(thread) = agent.current_thread() {
+                if let Some((Some(override_sel), _, _, _)) = &prev_prompt_snapshot {
+                    *thread.config().prompt_selection.write() = Some(override_sel.clone());
+                }
+                if model_changed {
+                    maybe_switch_auto_prompt_after_model_change(
+                        agent,
+                        &thread,
+                        &new_model_spec,
+                        prev_prompt_snapshot.as_ref(),
+                    );
+                }
+            }
+            info!("[zhuye-gui] hot rebind for session {sid} completed or became stale");
+        }
         Err(e) => {
             let message = format!("session rebind failed during configuration reload: {e:#}");
             warn!("[zhuye-gui] {message}; new stack applies on next bind");
@@ -261,6 +304,55 @@ pub(crate) async fn hot_reload_provider_stack(
         }
     }
     finish_reload(agent, reload_errors)
+}
+
+/// 切换模型后判断当前是否处于智能提示词模式；若实际命中的方案或回落态发生变化，则失效缓存并广播切换事件。
+fn maybe_switch_auto_prompt_after_model_change(
+    agent: &MinimalAgent,
+    thread: &std::sync::Arc<zhuye_core::AgentThread>,
+    new_model_spec: &str,
+    prev: Option<&(
+        Option<zhuye_protocol::PromptSelection>,
+        zhuye_protocol::PromptSelection,
+        String,
+        Option<String>,
+    )>,
+) {
+    if thread.config().current_prompt_selection() != zhuye_protocol::PromptSelection::Auto {
+        return;
+    }
+    let resolved = thread.config().resolve_prompt(new_model_spec);
+    let changed = match prev {
+        Some((_, prev_sel, prev_profile, prev_fallback))
+            if *prev_sel == zhuye_protocol::PromptSelection::Auto =>
+        {
+            *prev_profile != resolved.profile
+                || prev_fallback.is_some() != resolved.fallback_reason.is_some()
+        }
+        _ => true,
+    };
+    if !changed {
+        return;
+    }
+    thread.config().invalidate_prompt_cache();
+    info!(
+        model = %new_model_spec,
+        profile = %resolved.profile,
+        fallback = ?resolved.fallback_reason,
+        "[zhuye-gui] smart prompt switched after model change"
+    );
+    agent
+        .sessions()
+        .emit_session_event(zhuye_protocol::Event::new(
+            zhuye_protocol::EVENT_ID_NONE,
+            zhuye_protocol::EventMsg::PromptSwitched(zhuye_protocol::PromptSwitchedEvent {
+                action: "auto_model_switch".into(),
+                active_layers: resolved.set.layers,
+                selection: zhuye_protocol::PromptSelection::Auto,
+                profile: resolved.profile,
+                fallback_reason: resolved.fallback_reason,
+            }),
+        ));
 }
 
 /// 新线程成功绑定后仅移除对应的失败诊断，保留其他未解决的问题。
@@ -321,6 +413,8 @@ fn finish_reload(agent: &MinimalAgent, errors: Vec<String>) -> Option<String> {
     (!errors.is_empty()).then(|| errors.join("; "))
 }
 
+#[cfg(test)]
+mod prompt_switch_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -121,18 +121,176 @@ fn scan_prompt_library(agent: &MinimalAgent) -> zhuye_prompt::PromptLibrary {
     zhuye_prompt::PromptLibrary::scan_dirs(&dir_refs).with_legacy_overrides(legacy.as_deref())
 }
 
+/// 预览用提示词段落（标注是否由当前方案定制覆盖默认层）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BuiltinPromptSection {
+    /// section key（如 `system.main`、`system.plan-mode`、`tool.bash`）。
+    pub key: String,
+    /// 完整未截断正文（不含 `##` 标题）。
+    pub content: String,
+    /// 是否由当前方案定制覆盖（`default` 层恒为 `true`；其他方案与默认层有差异时为 `true`）。
+    pub is_override: bool,
+}
+
+/// 指定提示词方案的完整预览快照（供设置页「内置提示词」浏览）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BuiltinPromptPreview {
+    /// 方案标识（如 `default`、`glm`、`qwen3.8-max` 或自定义层名）。
+    pub profile: String,
+    /// 面向 UI 展示的友好名称（单变体叶项去重，如 `GLM`；多变体为 `厂商 · 变体`）。
+    pub label: String,
+    /// 所属厂商/工具分组名称（`default` 与自定义层为 `None`）。
+    pub group_label: Option<String>,
+    /// 生效叠加链（从底层到顶层，如 `["default", "qwen", "qwen3.8-max"]`）。
+    pub layer_chain: Vec<String>,
+    /// 是否属于内置提示词方案（`false` 表示仅来自用户 `.zhuye/prompts/*.md` 自定义层）。
+    pub is_builtin: bool,
+    /// 若目标方案不存在回落默认层，记录原因。
+    pub fallback_reason: Option<String>,
+    /// 排序后的全部段落（`system.main` 置顶 → 其他 `system.*` → `tool.*` → 自定义键）。
+    pub sections: Vec<BuiltinPromptSection>,
+}
+
+/// 格式化提示词方案的展示名称（单变体叶项 `group.label == variant.label` 时去重避免 `GLM · GLM`）。
+pub fn format_profile_display_label(
+    groups: &[zhuye_protocol::PromptGroup],
+    profile: &str,
+) -> String {
+    for group in groups {
+        if let Some(variant) = group.variants.iter().find(|v| v.id == profile) {
+            if variant.label == group.label {
+                return group.label.clone();
+            }
+            return format!("{} · {}", group.label, variant.label);
+        }
+    }
+    profile.to_string()
+}
+
+/// 按方案 id 解析展示名；若调用方尚无目录快照则零 I/O 回退查询引擎内置目录。
+pub fn resolve_profile_display_label(
+    groups: &[zhuye_protocol::PromptGroup],
+    profile: &str,
+) -> String {
+    if !groups.is_empty() {
+        let formatted = format_profile_display_label(groups, profile);
+        if formatted != profile {
+            return formatted;
+        }
+    }
+    format_profile_display_label(&zhuye_prompt::tool_catalog(), profile)
+}
+
+fn prompt_section_sort_key(key: &str) -> (u8, &str) {
+    if key == "system.main" {
+        (0, key)
+    } else if key.starts_with("system.") {
+        (1, key)
+    } else if key.starts_with("tool.") {
+        (2, key)
+    } else {
+        (3, key)
+    }
+}
+
+/// 预览任意内置或自定义提示词方案的完整正文与叠加层链路。
+pub fn preview_prompt_profile(agent: &MinimalAgent, profile: &str) -> BuiltinPromptPreview {
+    let groups = zhuye_prompt::tool_catalog();
+    let lib = agent
+        .current_thread()
+        .map(|t| t.config().prompt_library.read().clone())
+        .unwrap_or_else(|| std::sync::Arc::new(scan_prompt_library(agent)));
+    let embedded_layers = zhuye_prompt::PromptLibrary::embedded().available_layers();
+    let is_builtin = profile == "default" || embedded_layers.iter().any(|l| l == profile);
+
+    let baseline = lib.resolve_selection("", &zhuye_protocol::PromptSelection::Default);
+    let selection = if profile == "default" {
+        zhuye_protocol::PromptSelection::Default
+    } else {
+        zhuye_protocol::PromptSelection::Manual {
+            profile: profile.to_string(),
+        }
+    };
+    let resolved = lib.resolve_selection("", &selection);
+
+    let group_match = groups.iter().find_map(|g| {
+        g.variants
+            .iter()
+            .find(|v| v.id == profile)
+            .map(|_| (g.label.clone(), g.family_layer.clone()))
+    });
+    let (group_label, family_layer) = match group_match {
+        Some((gl, fl)) => (Some(gl), Some(fl)),
+        None => (None, None),
+    };
+
+    let mut layer_chain = vec!["default".to_string()];
+    if profile != "default" && resolved.fallback_reason.is_none() {
+        if let Some(fl) = family_layer
+            && fl != "default"
+            && fl != profile
+        {
+            layer_chain.push(fl);
+        }
+        if !layer_chain.iter().any(|l| l == profile) {
+            layer_chain.push(profile.to_string());
+        }
+    }
+    for user_layer in &resolved.set.layers {
+        let tagged = format!("{user_layer} (user)");
+        if !layer_chain.contains(&tagged) {
+            layer_chain.push(tagged);
+        }
+    }
+
+    let mut sections: Vec<BuiltinPromptSection> = resolved
+        .set
+        .sections()
+        .map(|(key, content)| {
+            let is_override = if profile == "default" {
+                true
+            } else {
+                baseline.set.get(key) != Some(content)
+            };
+            BuiltinPromptSection {
+                key: key.to_string(),
+                content: content.to_string(),
+                is_override,
+            }
+        })
+        .collect();
+    sections.sort_by(|a, b| prompt_section_sort_key(&a.key).cmp(&prompt_section_sort_key(&b.key)));
+
+    BuiltinPromptPreview {
+        profile: resolved.profile.clone(),
+        label: format_profile_display_label(&groups, &resolved.profile),
+        group_label,
+        layer_chain,
+        is_builtin,
+        fallback_reason: resolved.fallback_reason,
+        sections,
+    }
+}
+
 /// 同步查询当前提示词可选目录（支持在未启动对话线程前展示全部厂商/模型分组）。
 pub fn list_prompt_catalog(agent: &MinimalAgent) -> PromptCatalogSnapshot {
     let groups = zhuye_prompt::tool_catalog();
+    let spec = agent.model_spec();
     let thread = agent.current_thread();
     if let Some(thread) = thread {
-        let spec = thread.config().current_model();
+        let effective_spec = if agent.bound_session_id().is_some() {
+            thread.config().current_model()
+        } else {
+            spec
+        };
         let lib = thread.config().prompt_library.read().clone();
         let selection = thread.config().current_prompt_selection();
-        let resolved = thread.config().resolve_prompt(&spec);
+        let resolved = thread.config().resolve_prompt(&effective_spec);
         return PromptCatalogSnapshot {
             available: lib.available_layers(),
-            current_spec: spec,
+            current_spec: effective_spec,
             active_layers: resolved.set.layers,
             selection,
             profile: resolved.profile,
@@ -140,7 +298,6 @@ pub fn list_prompt_catalog(agent: &MinimalAgent) -> PromptCatalogSnapshot {
             groups,
         };
     }
-    let spec = agent.model_spec();
     let lib = scan_prompt_library(agent);
     let resolved = lib.resolve_selection(&spec, &zhuye_protocol::PromptSelection::Default);
     PromptCatalogSnapshot {
@@ -160,9 +317,10 @@ pub fn preview_prompt_selection(
     selection: &zhuye_protocol::PromptSelection,
 ) -> (String, Option<String>) {
     let thread = agent.current_thread();
-    let spec = thread
-        .as_ref()
-        .map_or_else(|| agent.model_spec(), |t| t.config().current_model());
+    let spec = match (&thread, agent.bound_session_id()) {
+        (Some(t), Some(_)) => t.config().current_model(),
+        _ => agent.model_spec(),
+    };
     let resolved = if let Some(thread) = thread {
         thread
             .config()
@@ -198,6 +356,27 @@ pub async fn prompt_command(agent: &MinimalAgent, action: PromptAction) -> HostR
         .submit_op(Op::PromptCommand { action })
         .await
         .map_err(HostError::from)
+}
+
+/// 在尚未绑定真实会话时，将桌面持久化的提示词策略静默同步到占位线程（不产生切换通知事件）。
+pub fn sync_unbound_prompt_selection(
+    agent: &MinimalAgent,
+    selection: &zhuye_protocol::PromptSelection,
+) -> bool {
+    if agent.bound_session_id().is_some() {
+        return false;
+    }
+    let Some(thread) = agent.current_thread() else {
+        return false;
+    };
+    if !is_prompt_selection_valid(agent, selection) {
+        return false;
+    }
+    if thread.config().current_prompt_selection() == *selection {
+        return false;
+    }
+    *thread.config().prompt_selection.write() = Some(selection.clone());
+    true
 }
 
 #[cfg(test)]
@@ -280,5 +459,37 @@ mod tests {
         );
         let (_profile, _fb) =
             preview_prompt_selection(&agent, &zhuye_protocol::PromptSelection::Auto);
+    }
+
+    #[test]
+    fn preview_prompt_profile_marks_overrides_dedups_labels_and_orders_system_main_first() {
+        let agent = MinimalAgent::new_empty_isolated();
+        let groups = zhuye_prompt::tool_catalog();
+        assert_eq!(format_profile_display_label(&groups, "glm"), "GLM");
+        assert_eq!(
+            format_profile_display_label(&groups, "qwen3.8-max"),
+            "Qwen · Qwen3.8-Max"
+        );
+
+        let def = preview_prompt_profile(&agent, "default");
+        assert_eq!(def.profile, "default");
+        assert!(def.is_builtin);
+        assert_eq!(def.sections[0].key, "system.main");
+        assert!(def.sections.iter().all(|s| s.is_override));
+
+        let glm = preview_prompt_profile(&agent, "glm");
+        assert_eq!(glm.profile, "glm");
+        assert_eq!(glm.label, "GLM");
+        assert!(glm.is_builtin);
+        assert_eq!(glm.layer_chain, vec!["default", "glm"]);
+        assert_eq!(glm.sections[0].key, "system.main");
+        assert!(glm.sections[0].is_override);
+        assert!(glm.sections[0].content.contains("交互式 CLI 编码工具"));
+        assert!(
+            glm.sections
+                .iter()
+                .any(|s| s.key.starts_with("tool.") && !s.is_override),
+            "工具说明未覆写时应标为继承默认层"
+        );
     }
 }

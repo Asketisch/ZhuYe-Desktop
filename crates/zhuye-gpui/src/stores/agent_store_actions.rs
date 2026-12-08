@@ -54,6 +54,7 @@ impl AgentStore {
             Some(mut prev) => {
                 prev.selection = selection;
                 prev.profile = profile;
+                prev.fallback_reason = None;
                 prev
             }
             None => fallback,

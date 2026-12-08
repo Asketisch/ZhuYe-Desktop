@@ -103,6 +103,9 @@ impl ModelsPageView {
         };
         self.switching = Some(group_id.clone());
         cx.notify();
+        let saved_new_prompt = cx
+            .try_global::<crate::stores::PreferencesStore>()
+            .and_then(|prefs| crate::stores::policy::read_prompt_selection(prefs, None));
         cx.spawn(async move |weak, cx| {
             let m = if model.trim().is_empty() {
                 "default".to_string()
@@ -111,6 +114,9 @@ impl ModelsPageView {
             };
             let res = host
                 .spawn_agent(|agent| async move {
+                    if let Some(sel) = saved_new_prompt.as_ref() {
+                        services::prompts::sync_unbound_prompt_selection(&agent, sel);
+                    }
                     services::config::set_model(&agent, group_id, m, None).await
                 })
                 .await;
