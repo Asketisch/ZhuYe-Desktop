@@ -113,8 +113,8 @@ async fn marketplace_plugins_tab_renders_bundled_and_user_config_and_i18n(cx: &m
         let mr_fields = mkt_view.update(cx, |v, cx| {
             assert_eq!(
                 v.bundled_plugins.len(),
-                9,
-                "Plugins 页应加载全部 9 个内置门控插件，actual={:?}",
+                20,
+                "Plugins 页应加载全部 20 个客户端内置门控与运行时插件，actual={:?}",
                 v.bundled_plugins
                     .iter()
                     .map(|b| b.name.as_str())
