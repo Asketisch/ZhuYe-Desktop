@@ -78,6 +78,7 @@ reload / 换绑走引擎快照（跨进程兜底）。
 ## 本地临时补丁（`desktop-patches`，待合回上游 `ZhuYe`）
 
 - **`0106fa4d`（`zhuye-prompt` 智能提示词聚合模型匹配）**：`catalog::auto_profile` 与 `library::provider_hint` 支持多级 `/` 路径叶段剥离与词边界厂商前缀剥离（如 `autoclaw-cn/zai_glm-5.3-flash` → `glm`、`openrouter/z-ai/glm-5.3-flash` → `glm`），同时保留精确型号优于宽泛前缀及短前缀防误判护栏。**协议面与公开 API 零变化**。
+- **`0106fa4d..f2ef87b8`（OAuth 密库引用、`CredentialAuthResolver` 与多供应商/Cursor 线协议）**：`zhuye-secrets` 增 `OAuthSecretPayload` / `secret://` URI 与跨进程刷新锁名；`zhuye-llm` 增 `CredentialAuthResolver`、`AuthRequestProfile`（6 种画像）、`send_with_auth_retry`（401 单次强刷重放）、纯 Rust `CursorClient`（Connect + Protobuf）与智谱团队/MiniMax/StepFun 配额查询；`zhuye-config` 增 `CredentialConfig::{auth_mode, extra_headers}`、`build_client_auth`（5 类 OAuth 解析器 + `fs2` 锁）与 `endpoint = "cursor"` 建池。**协议面（`Op` 29 / `EventMsg` 63）与外部依赖键零变化**。
 
 ## Roadmap（按价值排序，实现走 SUBMODULE.md 上游流程）
 
