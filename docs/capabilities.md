@@ -9,7 +9,9 @@
 > `crates/zhuye-desktop-host/src/**`（宿主机协调层）+ `crates/zhuye-gpui/src/**`（纯 Rust GPUI 原生前端）。
 > 历史各轮审计流水见文末「[历史审计记录](#历史审计记录)」。
 
-> 最近审计：submodule `0106fa4`（上一审计 `038b4e4`）。本批为桌面端 `desktop-patches` 本地补丁（`038b4e47..0106fa4d`）：**协议面（`Op` 29 / `EventMsg` 63）、外部依赖、公开 API 与装配面零变化** —— `zhuye-prompt` 的 `catalog::auto_profile` 与 `library::provider_hint` 新增多级路径叶段剥离与词边界后缀匹配（兼容 `autoclaw-cn/zai_glm-5.3-flash`、`openrouter/z-ai/glm-5.3-flash` 等聚合商/厂商前缀模型名，并对 2 字符超短前缀与非词边界加护栏防误判），桌面宿主同步接入切模型智能提示词自动重算与设置页内置提示词预览。
+> 最近审计：submodule `f2ef87b`（上一审计 `0106fa4`）。本批为桌面端 `desktop-patches` 本地补丁（`0106fa4d..f2ef87b8`，5 笔提交：`238eab94` / `313adbe3` / `2d29e5d4` / `9fb6d81f` / `f2ef87b8`）：**协议面（`Op` 29 / `EventMsg` 63）与外部依赖键零变化**（`zhuye-agent/Cargo.toml` 与根 `Cargo.toml` 同步对齐 `sha2 = "0.11"` / `aes-gcm = "0.11"` / `hkdf = "0.13"`，86 键清单奇偶全绿）。①`zhuye-secrets` 新增 `OAuthSecretPayload` / `OAuthSecretKind`（`OpenAIChatGpt` / `GitHubCopilot` / `MiniMaxCode` / `XiaomiMimo` / `Cursor` / `GenericOAuth`）、`secret://<key>` URI 解析与 `lock_filename_for` 跨进程刷新锁名；②`zhuye-llm` 新增 `CredentialAuthResolver` trait、`AuthRequestProfile`（6 种线协议画像）、`send_with_auth_retry`（遇 `401` 至多 1 次强刷并重放）、纯 Rust `CursorClient`（Connect + Protobuf `RunSSE` / `BidiAppend`）以及智谱团队席位 / MiniMax Code / Step Plan 套餐配额查询；③`zhuye-config` 的 `CredentialConfig` 增 `auth_mode` / `extra_headers`（`api_key` 支持 `secret://<key>` 引用），`build_client_auth` 与 5 类 OAuth 解析器（双检锁 + `fs2` 文件锁提前 600s 续期）及 `endpoint = "cursor"` 建池打通全链路。§3.52 所列 `zhuye-secrets` ⛔ 项与观察项 ②「config 侧无 secret 引用机制」均已闭合，详见 §3.53。
+
+> 上一轮审计：submodule `0106fa4`（上一审计 `038b4e4`）。本批为桌面端 `desktop-patches` 本地补丁（`038b4e47..0106fa4d`）：**协议面（`Op` 29 / `EventMsg` 63）、外部依赖、公开 API 与装配面零变化** —— `zhuye-prompt` 的 `catalog::auto_profile` 与 `library::provider_hint` 新增多级路径叶段剥离与词边界后缀匹配（兼容 `autoclaw-cn/zai_glm-5.3-flash`、`openrouter/z-ai/glm-5.3-flash` 等聚合商/厂商前缀模型名，并对 2 字符超短前缀与非词边界加护栏防误判），桌面宿主同步接入切模型智能提示词自动重算与设置页内置提示词预览。
 
 > 上一轮审计：submodule `038b4e4`（上一审计 `e790f44`）。本批为上游 `main` 一笔（`e790f44c..038b4e47`）：**协议面（`Op` 29 / `EventMsg` 63）、外部依赖、公开 API 与装配面零变化** —— `zhuye-tools` `builtins/exec/bash.rs` 的 `untrusted_force_sandbox_preserves_allow_git_write` 测试补 `SANDBOX_ENV_LOCK` 持锁串行化 env 保存/恢复（测试二进制并发跑时 env 改写与 `sandbox-exec` spawn 交错会打穿 Seatbelt 的元数据 deny，CI macOS runner 实证 flaky，单跑必过），纯测试层修复，桌面零适配。**同批加严做上游 47 crate 级能力覆盖审计**（33 个桌面直依赖 + 14 个未直依赖逐项核实）：功能面全覆盖、无新增真缺口；修正 3 处登记失准 —— 闭环见 §3.52。
 
@@ -449,7 +451,7 @@ worktree 是 GUI 用户操作面而非 agent 能力，不上游化（agent 侧 `
 
 ## 4. 剩余缺口与后续
 
-当前子模块的能力矩阵最近复审至 `611b20c`（见文首「最近审计」与 §3.42）；接线不等于全链路运行态验证。
+当前子模块的能力矩阵最近复审至 `f2ef87b`（见文首「最近审计」与 §3.53）；接线不等于全链路运行态验证。
 已确认的运行态覆盖与待验证项见 `tests/RUNTIME_COVERAGE.md`；
 以下记录此前已处理的项目与仍待决策的缺口。
 
@@ -749,4 +751,18 @@ submodule 前移到上游 `main` 五笔（`e48db9a8..e790f44c`，CI/profile/clip
 
 **结论**:上游 47 个 crate 中,桌面可直接使用的功能面已全覆盖;未直依赖的 14 个中 8 个经由桌面已依赖的核心 crate 间接生效或已有桌面等价实现,4 个属**上游尚未启用的独立能力库**(引擎侧无消费路径,接线无从谈起),2 个无 GUI 类比。**无新增真缺口**;本轮修正 3 处登记失准(secrets/audit 自动生效口径、`zhuye-eval` 登记对象、§1 缺 Media 行)。
 
-观察项(非缺口,留待上游):①桌面权限裁决(allow/ask/deny + 理由)无不可绕过的审计留痕 —— `zhuye-audit` 上游尚未接线,待上游启用后接入;②桌面凭据明文落 `~/.zhuye/config.toml` —— `zhuye-secrets` 的加密存储在 config 侧无引用机制,需上游先补「config → SecretStore」读取路径。
+观察项(非缺口,留待上游):①桌面权限裁决(allow/ask/deny + 理由)无不可绕过的审计留痕 —— `zhuye-audit` 上游尚未接线,待上游启用后接入;②桌面凭据明文落 `~/.zhuye/config.toml` —— `zhuye-secrets` 的加密存储在 config 侧无引用机制,需上游先补「config → SecretStore」读取路径（**观察项 ② 已在 §3.53 通过 `secret://<key>` + `build_client_auth` 闭合**）。
+
+### 3.53 网页登录授权、SecretStore 密库引用与多模型提供商聚合（submodule `0106fa4` → `f2ef87b`）
+
+针对模型提供商在配置与登录阶段存在的两大断层——（1）同一品牌（如智谱国内/海外、MiniMax、阶跃星辰、百度/火山/阿里等）此前拆成大量平铺卡片导致列表臃肿；（2）缺乏网页 OAuth / Device Flow 授权入口，`zhuye-secrets` 仅服务 CLI 命令而未打通 `[[model_group.credentials]]` 运行时消费链路（即 §3.52 `zhuye-secrets` ⛔ 项与观察项 ②）：
+
+| 维度 | 处理 |
+|---|---|
+| 密库、线协议与配置装配（`zhuye-agent`） | `zhuye-secrets` 新增 `OAuthSecretPayload` / `OAuthSecretKind`（ChatGPT / Copilot / MiniMax Code / Xiaomi MiMo / Cursor / GenericOAuth）、`secret://<key>` URI 与 `lock_filename_for`；`zhuye-llm` 引入 `CredentialAuthResolver` trait、`AuthRequestProfile`（6 种线协议适配）、`send_with_auth_retry`（遇 401 单次强刷重放）、纯 Rust `CursorClient`（Connect + Protobuf）与智谱团队 / MiniMax / StepFun 套餐配额查询；`zhuye-config` 的 `CredentialConfig` 增 `auth_mode` / `extra_headers` 并允许 `api_key` 写 `secret://<key>`，由 `build_client_auth` + 5 类 OAuth 解析器（双检锁 + `fs2` 并发续期）与 `endpoint = "cursor"` 建池接管运行期认证 |
+| 桌面宿主授权与探测（`crates/zhuye-desktop-host`） | `services::models` 将 presets 聚合为 18 个品牌家族（`presets_families_data` / `presets_resolve` 支持国内/海外站区与方案切换，新增 `Cursor` 与 `ApiFormat::CursorConnect`）；新增 `services::auth` 统一状态机（智谱 BigModel/Z.ai、StepFun、MiniMax Code、Xiaomi MiMo、Cursor、ChatGPT、GitHub Copilot、OpenRouter 浏览器与 Device Flow 授权，保留直连 HTTPS CLI 回调、单次 401/400 快败与 `secret://` 安全提交）；`auth_probe` / `auth_probe_special` 统一组凭据模型拉取（含 MiniMax Mavis `401/403` 匿名回退）、连通性测试与配额探测 |
+| GPUI 原生界面闭环（`crates/zhuye-gpui`） | 设置页「添加供应商」收敛为两栏 9 行品牌聚合卡；详情页提供国内/海外与方案分段切换、`网页登录授权` 弹窗（显示目标域名与无痕切号提示）、`多账号凭据池`（优先切换、团队/OAuth 徽章、独立配额查询、移除）及右侧详情统一垂直滚动容器 `grp-detail-scroll`；「添加模型」弹窗改经 `list_group_models` 按模型组凭据拉取模型清单 |
+
+结论：§3.52 登记的 `zhuye-secrets`「⛔ 上游尚未启用」与观察项 ②「config 侧无 secret 引用机制」已通过 `desktop-patches`（`0106fa4d..f2ef87b8`）在引擎与桌面双端正式闭合（待合回上游 `ZhuYe` 仓库）。
+
+回归核验：子模块 `cargo clippy --workspace --all-targets` 零告警；`INSTA_WORKSPACE_ROOT="$PWD" cargo test -p zhuye-secrets -p zhuye-llm -p zhuye-config` 全部通过（含 3 条 `snapshots` 与 doctests）；父仓 `cargo check` / `clippy` / `zhuye-desktop-host` / `frontend` / `static` 全绿。

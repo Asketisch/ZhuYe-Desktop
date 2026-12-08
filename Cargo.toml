@@ -172,10 +172,10 @@ sled               = "0.34"
 # submodule 成员经 workspace 继承链取用,本 root 必须保留声明。
 rusqlite           = { version = "0.41", features = ["bundled"] }
 # zhuye-secrets:HKDF-SHA256 每条目派生(per-entry salt),getrandom 由 aes-gcm
-# 默认 feature 提供(Nonce/Key 生成用 OsRng)。
-sha2               = "0.10"
-aes-gcm            = "0.10"
-hkdf               = "0.12"
+# 默认 feature 提供(Nonce/Key 生成用 OsRng)。版本与 zhuye-agent/Cargo.toml 对齐。
+sha2               = "0.11"
+aes-gcm            = "0.11"
+hkdf               = "0.13"
 # v1.x WASM 插件宿主(zhuye-wasm,组件模型):features 裁剪只留运行时 +
 # 组件模型 + Cranelift 编译器 + async(epoch 中断计时),控制二进制体积。
 # 版本锁定 36:与 guest 侧 wit-bindgen(产 wasi 0.2.x 组件)同代 ——
