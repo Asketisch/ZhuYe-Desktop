@@ -27,7 +27,7 @@ use zhuye_protocol::{PermissionMode, ThreadId};
 use super::MinimalAgent;
 use super::sandbox_writable::merged_sandbox_writable;
 use super::session_deps::{
-    apply_coordinator_mode, bootstrap_session_m4, bootstrap_side_channel_m4, build_telemetry_sink,
+    apply_coordinator_mode, bootstrap_session_m4, build_side_channel_driver, build_telemetry_sink,
 };
 
 /// 构造共享 `ModelRegistry`。逻辑原 `install.rs:47-70` 整体搬过来:
@@ -331,6 +331,20 @@ pub fn construct_thread(
         let subagent_runtime = Arc::new(zhuye_core::SubagentRuntimeRegistry::new());
         subagent_factory.set_runtime_registry(subagent_runtime.clone());
         cfg = cfg.with_subagent_runtime(subagent_runtime);
+        // 父子代理共享同一组审批/问答等待表(headless
+        // `approval_context: Some(factory.approval_context())` 同款):子代理
+        // 的 ToolApproval / AskUserQuestion / AskUser / HookApproval 回执提交
+        // 到主线程后按共享表唤醒等待中的子代理 gate —— 此前各持默认上下文,
+        // 回执按 request_id 查父线程表查不到即静默丢弃,表现为「审批弹窗能
+        // 显示、裁决到不了子代理」。MCP elicitation 等待表仍指向 agent 生命
+        // 周期唯一的实例(上方 L264 装的那份)。
+        let mut approval_ctx = subagent_factory.approval_context();
+        approval_ctx.mcp_elicitations = cfg.approval_context.mcp_elicitations.clone();
+        cfg.approval_context = approval_ctx;
+        // 主会话取消令牌覆盖进工厂(`set_cancel` 上游口径):spawn 派生的
+        // child_token 挂在会话令牌之下,`Op::Shutdown` / 停止能级联取消在飞
+        // 子代理 —— 此前工厂持独立令牌,主会话终止后子代理继续跑完。
+        subagent_factory.set_cancel(cfg.cancel.clone());
         apply_coordinator_mode(
             agent,
             &agent.workspace(),
@@ -349,79 +363,22 @@ pub fn construct_thread(
     }
 
     // v1.x side-channel driver:引擎原生旁路 agent(WP9,develop 收编)。
-    // 工厂与 facade `build_side_channel_driver` 同口径:按 agent 定义名
-    // `build_default_m4` 构独立 AgentThread,recorder = None(不写主
-    // 历史),取消令牌由 registry 生成 —— 主 agent 的 interrupt 不会误杀。
-    //
+    // 装配单源在 `session_deps::build_side_channel_driver`:与上游
+    // `zhuye_session::build_side_channel_factory` 同口径的安全/观测继承
+    // (approvals / 权限解析器 / YOLO / 路由策略 / sanitizer / telemetry)+
+    // 桌面 sandbox(含 GUI 附加目录)/ prompt_guard / InheritedPlanGate 超集。
     // **registry 是进程级的**(`MinimalAgentInner.side_channels`,Arc 共享
     // 状态):desktop 每次 rebind 重建 thread/driver,但 registry 状态
     // (在跑的通道 / 事件流)跨 rebind 存活 —— 查询与取消始终可达。
-    // 工厂闭包动态读 workspace / model_spec:rebind 换工作区或热重载换
-    // 模型后,新 side-channel 立即用当前值。
-    let side_driver = {
-        let inner_for_side = Arc::clone(&agent.inner);
-        // 与上方 L81 同一份进程级 registry(初始化只此一次,无需再走
-        // lock + expect 重取)。
-        let registry_for_side = Arc::clone(&registry);
-        let tools_for_side = Arc::clone(&agent.inner.tools);
-        // workspace-write:侧通道线程与主线程同源的可写目录与网络开关。
-        // 此前侧通道 AgentConfig 不带这两项 —— 空可写根 + 禁网,与主
-        // 线程不一致(bind 时快照,与主线程同生命周期)。
-        let sandbox_writable_for_side = merged_sandbox_writable(
-            cfg_snapshot.sandbox.writable_dirs.clone(),
-            agent.additional_dirs(),
-        );
-        let sandbox_network_for_side = cfg_snapshot.sandbox.allow_network;
-        let sandbox_protect_git_for_side = cfg_snapshot.sandbox.protect_git;
-        // 侧通道 M4 与主线程读同一份配置快照(rebind 时随工厂一起重建)。
-        let cfg_for_side = cfg_snapshot.clone();
-        // v1.x 修复:主会话的模式句柄 —— 侧通道线程此前以默认 Auto + 零
-        // hook 运行,主会话处于 Plan 模式时侧通道可写全量工具(边界穿透)。
-        // 与 CLI 侧通道工厂(builder.rs build_side_channel_factory)对齐:
-        // 模式经 inherited_approval_mode 共享翻转,InheritedPlanGate 直接读
-        // 父级模式判定只读边界(不依赖侧线程自身模式)。
-        let parent_mode = cfg.permission_mode.clone();
-        // 侧通道线程与主线程同源的工具级 env（web_search key 等）与提示注入守卫。
-        let tool_env_for_side = tool_env.clone();
-        let side_prompt_guard = prompt_guard.clone();
-        let side_guard_stats = guard_stats.clone();
-        let factory: zhuye_core::side_channel::SideThreadFactory = Arc::new(
-            move |agent_name: &str, cancel: tokio_util::sync::CancellationToken| {
-                let workspace = inner_for_side.host_workspace.workspace();
-                let model = inner_for_side.model_spec.read().clone();
-                // 不写主历史:侧通道 M4 不挂 rollout writer。
-                let m4 = bootstrap_side_channel_m4(
-                    &workspace,
-                    agent_name,
-                    &model,
-                    &registry_for_side,
-                    &cfg_for_side,
-                );
-                let mut side_cfg = AgentConfig::new(model, workspace)
-                    .with_m4(m4)
-                    .with_cancel(cancel)
-                    .with_sandbox_writable(sandbox_writable_for_side.clone())
-                    .with_sandbox_network(Some(sandbox_network_for_side))
-                    .with_sandbox_protect_git(sandbox_protect_git_for_side)
-                    .with_tool_env(tool_env_for_side.clone());
-                side_cfg.inherited_approval_mode = Some(parent_mode.clone());
-                side_cfg.prompt_guard = side_prompt_guard.clone();
-                side_cfg.guard_stats = side_guard_stats.clone();
-                let side_thread = AgentThread::new(
-                    side_cfg,
-                    Arc::clone(&registry_for_side),
-                    Arc::clone(&tools_for_side),
-                    None,
-                    None,
-                );
-                side_thread.register_hook(zhuye_core::side_channel::InheritedPlanGate::new(
-                    parent_mode.clone(),
-                ));
-                Ok(side_thread)
-            },
-        );
-        zhuye_core::side_channel::SideChannelDriver::new(agent.inner.side_channels.clone(), factory)
-    };
+    let side_driver = build_side_channel_driver(
+        agent,
+        &cfg,
+        &cfg_snapshot,
+        registry.clone(),
+        telemetry_sink.clone(),
+        (prompt_guard, guard_stats),
+        tool_env,
+    );
     cfg = cfg.with_side_channel_driver(side_driver);
 
     // 插件挂载材料快照:model spec 与线程配置一致；启用列表在异步

@@ -105,6 +105,27 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
         ));
         factory.set_subagent_registry(m4.subagent_registry.clone());
         factory.set_parent_skills(m4.skills.clone());
+        // 装配补全(上游 `zhuye_session::configure_plugin_subagents` 同口径):
+        // 此前只挂 registry + skills —— 声明 agents 的插件 spawn 时无父配置
+        // (角色提示词退化为 embedded 库)、无 coordinator、子会话无 rollout
+        // 血缘、不进运行注册表(`Op::Interrupt { child_id }` 定向取消不到)、
+        // 模型调用不落 model-io。
+        let parent_cfg = thread.config().clone();
+        factory.set_parent_config(parent_cfg.clone());
+        if m4.recorder.is_some() {
+            factory.set_rollout_base(zhuye_rollout::path::default_base());
+        }
+        if let Some(runtime) = parent_cfg.subagent_runtime.clone() {
+            factory.set_runtime_registry(runtime);
+        }
+        if let Some(telemetry) = parent_cfg.telemetry.clone() {
+            factory.set_telemetry(Some(telemetry));
+        }
+        zhuye_session::apply_coordinator_from_config(&cfg, &workspace, Some(&m4), &factory, &tools);
+        // 已知限制:插件工厂的 ApprovalContext 是独立默认实例(上游库门面与
+        // 主会话共用同一工厂,桌面插件工厂是分立件;上游 SubAgentFactory 无
+        // setter)。插件子代理的审批回执路由共享表待上游补
+        // `set_approval_context` 后接入。
 
         // 4. 装新并写回句柄（Plugin v2：磁盘插件 + ModelRoutingPlugin + 用户命令目录）。
         let context = PluginRuntimeContext {
