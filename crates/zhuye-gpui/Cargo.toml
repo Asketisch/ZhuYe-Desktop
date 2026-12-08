@@ -67,3 +67,5 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 zhuye-desktop-host = { workspace = true, features = ["test-support"] }
 # 偏好审批测试预置 pending 条目(与 preference 工具同一写入路径)。
 zhuye-memory = { workspace = true }
+# 授权池 UI 测试直接构造 OAuth 密库条目与 `secret://` 引用。
+zhuye-secrets = { workspace = true }

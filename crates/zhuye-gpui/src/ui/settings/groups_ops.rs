@@ -120,7 +120,7 @@ impl GroupsSectionView {
         self.suppress_sync = false;
     }
 
-    /// 点击预设卡片后创建新的供应商组并切回详情页编辑。
+    /// 点击具体变体预设后创建新供应商组并切回详情页编辑。
     pub fn create_from_preset(
         &mut self,
         preset_id: &str,
@@ -135,10 +135,115 @@ impl GroupsSectionView {
         else {
             return;
         };
+        self.finish_provider_creation(created, window, cx);
+    }
+
+    /// 点击聚合品牌卡片后创建新供应商组并切回详情页编辑。
+    pub fn create_from_family(
+        &mut self,
+        family_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_zh = cx
+            .try_global::<I18nState>()
+            .is_none_or(|st| st.locale == Locale::ZhCn);
+        let Some(created) =
+            editor::add_provider_from_family(&mut self.cfg, &mut self.catalog, family_id, is_zh)
+        else {
+            return;
+        };
+        self.finish_provider_creation(created, window, cx);
+    }
+
+    fn finish_provider_creation(
+        &mut self,
+        created: editor::CreatedProvider,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.adding_provider = false;
         self.advanced_open = created.is_custom;
         self.select_group(created.id, window, cx);
         self.persist_all(false, cx);
+    }
+
+    /// 在详情页切换站点区域（国内/海外）、节点或接入方案变体。
+    pub fn switch_preset_variant(
+        &mut self,
+        variant_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(gid) = self.selected_id.clone() else {
+            return;
+        };
+        self.sync_draft_fields_to_group(&gid, cx);
+        let is_zh = cx
+            .try_global::<I18nState>()
+            .is_none_or(|st| st.locale == Locale::ZhCn);
+        if !editor::apply_preset_variant(&mut self.cfg, &mut self.catalog, &gid, variant_id, is_zh)
+        {
+            return;
+        }
+        if let Some(group) = self.cfg.model_group.iter().find(|g| g.id == gid).cloned() {
+            self.populate_inputs_from_group(&group, window, cx);
+        }
+        self.error = None;
+        self.persist_all(false, cx);
+    }
+
+    /// 切换 `API 格式` 下拉框时联动官方变体端点（如 OpenCode 切换协议同步路径）。
+    pub fn on_api_format_changed(
+        &mut self,
+        fmt: ApiFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.api_format = fmt;
+        let Some(gid) = self.selected_id.clone() else {
+            return;
+        };
+        self.sync_draft_fields_to_group(&gid, cx);
+        let is_zh = cx
+            .try_global::<I18nState>()
+            .is_none_or(|st| st.locale == Locale::ZhCn);
+        if editor::sync_format_variant_if_official(
+            &mut self.cfg,
+            &mut self.catalog,
+            &gid,
+            fmt,
+            is_zh,
+        ) == Some(true)
+        {
+            if let Some(group) = self.cfg.model_group.iter().find(|g| g.id == gid).cloned() {
+                self.populate_inputs_from_group(&group, window, cx);
+            }
+            self.error = None;
+            self.persist_all(false, cx);
+            return;
+        }
+        self.commit_current_fields(cx);
+    }
+
+    fn sync_draft_fields_to_group(&mut self, gid: &str, cx: &Context<Self>) {
+        let opt = |ent: &Entity<InputState>| {
+            let v = ent.read(cx).value().trim().to_string();
+            (!v.is_empty()).then_some(v)
+        };
+        if let Some(group) = self.cfg.model_group.iter_mut().find(|g| g.id == gid) {
+            group.label = opt(&self.in_label);
+            group.base_url = opt(&self.in_base_url);
+            group.api_key = opt(&self.in_api_key);
+            group.auto_compact = self
+                .in_auto_compact
+                .read(cx)
+                .value()
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| *v > 0.0 && *v <= 1.0);
+        }
     }
 
     /// 点击顶部广告位后自动填入供应商 Base URL 与协议格式，并聚焦 API Key 输入框等待用户填写。

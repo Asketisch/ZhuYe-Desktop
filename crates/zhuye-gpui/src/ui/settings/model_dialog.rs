@@ -52,7 +52,8 @@ pub fn open_model_editor_dialog_with_provider(
         && editing.is_none()
         && provider.as_ref().is_some_and(|p| {
             (!p.base_url.trim().is_empty() || p.format == ApiFormat::Ollama)
-                && (!p.api_key.trim().is_empty()
+                && (p.group_id.is_some()
+                    || !p.api_key.trim().is_empty()
                     || matches!(
                         p.format,
                         ApiFormat::OpenAiChat | ApiFormat::OpenAiResponses | ApiFormat::Ollama

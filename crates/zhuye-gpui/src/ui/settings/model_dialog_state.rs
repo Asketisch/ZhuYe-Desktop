@@ -13,9 +13,10 @@ use crate::ui::primitives::tr;
 
 pub(super) const ALL_EFFORT_TIERS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
 
-/// 当前供应商接口上下文（用于添加/编辑模型弹窗内直连拉取远端模型清单）。
+/// 当前供应商接口上下文（用于添加/编辑模型弹窗内按模型组凭据或表单端直连拉取模型清单）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProviderEndpointCtx {
+    pub group_id: Option<String>,
     pub base_url: String,
     pub api_key: String,
     pub format: ApiFormat,
@@ -192,13 +193,24 @@ impl ModelDialogState {
         cx.spawn(async move |weak, cx| {
             let res = host
                 .spawn_agent(|agent| async move {
-                    services::models::list_provider_models_for_format(
-                        &agent,
-                        &ctx.base_url,
-                        &ctx.api_key,
-                        ctx.format,
-                    )
-                    .await
+                    if let Some(ref gid) = ctx.group_id {
+                        services::models::list_group_models(
+                            &agent,
+                            gid,
+                            &ctx.base_url,
+                            &ctx.api_key,
+                            ctx.format,
+                        )
+                        .await
+                    } else {
+                        services::models::list_provider_models_for_format(
+                            &agent,
+                            &ctx.base_url,
+                            &ctx.api_key,
+                            ctx.format,
+                        )
+                        .await
+                    }
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {

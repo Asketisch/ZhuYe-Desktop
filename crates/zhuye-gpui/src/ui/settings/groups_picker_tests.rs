@@ -185,6 +185,7 @@ async fn model_dialog_fetched_filter_and_pick_autofills_window_output_vision_and
             ModelDialogState::new_with_provider(
                 None,
                 Some(ProviderEndpointCtx {
+                    group_id: None,
                     base_url: "https://example.invalid/v1".into(),
                     api_key: "sk-test".into(),
                     format: ApiFormat::OpenAiChat,

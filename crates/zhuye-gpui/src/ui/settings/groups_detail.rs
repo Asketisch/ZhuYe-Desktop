@@ -3,6 +3,7 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::popover::Popover;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::Select;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{IconName, Sizable as _};
@@ -15,14 +16,16 @@ use zhuye_desktop_host::services::models::ConfiguredModelEntry;
 
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::primitives::{tr, tr_vars};
+use crate::ui::settings::groups_credentials::render_credentials_and_auth_section;
 use crate::ui::settings::groups_models_list::{
     render_models_list_card, render_promo_slots, status_pill,
 };
 use crate::ui::settings::groups_section::GroupsSectionView;
+use crate::ui::settings::groups_variants::render_provider_variant_selectors;
 use crate::ui::settings::model_dialog::open_model_editor_dialog_with_provider;
 use crate::ui::settings::provider_icons::render_provider_avatar;
 
-/// 渲染右侧供应商详情编辑视图（顶部广告位与表单固定不滚，仅下方模型列表独立滚动）。
+/// 渲染右侧供应商详情编辑视图（顶部广告位与供应商标题栏固定，下方配置表单、凭据池与模型列表统一可滚动）。
 pub(crate) fn render_provider_detail(
     this: &GroupsSectionView,
     t: &ZhuyeTheme,
@@ -53,16 +56,16 @@ pub(crate) fn render_provider_detail(
         .id("grp-detail-pane")
         .size_full()
         .overflow_hidden()
-        .px(px(24.0))
-        .py(px(20.0))
         .flex()
         .flex_col()
-        .gap(px(14.0))
-        // 顶部固定区域（不随下方模型列表滚动：预留广告位 + 供应商标题 + 表单 + 模型列表区头）
+        // 顶部固定区（仅固定广告位与供应商标题栏，避免高表单挤扁下方模型列表）
         .child(
             div()
                 .id("grp-detail-pinned-top")
                 .flex_shrink_0()
+                .px(px(24.0))
+                .pt(px(20.0))
+                .pb(px(12.0))
                 .flex()
                 .flex_col()
                 .gap(px(14.0))
@@ -124,107 +127,131 @@ pub(crate) fn render_provider_detail(
                                 )
                                 .child(render_overflow_menu(&gid_menu, cx)),
                         ),
-                )
-                .when_some(this.error.clone(), |el, err| {
-                    el.child(
-                        div()
-                            .px(px(12.0))
-                            .py(px(8.0))
-                            .rounded(px(RADIUS_SM))
-                            .bg(t.danger_bg)
-                            .text_size(px(t.fs_xs))
-                            .text_color(t.danger)
-                            .child(err),
-                    )
-                })
-                .when_some(this.notice.clone(), |el, msg| {
-                    el.child(
-                        div()
-                            .px(px(12.0))
-                            .py(px(8.0))
-                            .rounded(px(RADIUS_SM))
-                            .bg(t.ok_bg)
-                            .text_size(px(t.fs_xs))
-                            .text_color(t.ok)
-                            .child(msg),
-                    )
-                })
-                .child(
-                    div()
-                        .id("grp-base-url-box")
-                        .debug_selector(|| "grp-base-url-box".into())
-                        .child(form_field(
-                            tr("settings.models.baseUrl", cx),
-                            Input::new(&this.in_base_url),
-                            t,
-                        )),
-                )
-                .child(form_field(
-                    tr("settings.models.apiFormat", cx),
-                    Select::new(&this.format_select),
-                    t,
-                ))
-                .child(form_field(
-                    tr("settings.models.apiKey", cx),
-                    Input::new(&this.in_api_key).mask_toggle(),
-                    t,
-                ))
-                .when(this.advanced_open, |el| {
-                    el.child(render_advanced_identity_box(this, cred_count, t, cx))
-                })
-                .child(
-                    div()
-                        .id("grp-models-header")
-                        .debug_selector(|| "grp-models-header".into())
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .pt(px(2.0))
-                        .child(
-                            div()
-                                .text_size(px(t.fs_sm))
-                                .text_color(t.fg_3)
-                                .child(tr("settings.models.modelsList", cx)),
-                        )
-                        .child(
-                            Button::new("grp-add-model-btn")
-                                .outline()
-                                .small()
-                                .debug_selector(|| "grp-add-model-btn".into())
-                                .icon(IconName::Plus)
-                                .label(tr("settings.models.addModel", cx))
-                                .on_click(move |_, window, cx| {
-                                    open_model_editor_dialog_with_provider(
-                                        view_entity.clone(),
-                                        gid_add.clone(),
-                                        None,
-                                        Some(provider_ctx.clone()),
-                                        window,
-                                        cx,
-                                    );
-                                }),
-                        ),
                 ),
         )
-        // 下方仅模型列表区域占据剩余高度并独立滚动
+        // 下方主体区域（变体、表单、网页登录、多账号凭据池与模型列表）统一垂直滚动
         .child(
             div()
-                .id("grp-models-viewport")
-                .debug_selector(|| "grp-models-viewport".into())
+                .id("grp-detail-scroll")
+                .debug_selector(|| "grp-detail-scroll".into())
                 .flex_1()
                 .min_h(px(0.0))
                 .w_full()
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(render_models_list_card(
-                    this,
-                    &gid,
-                    &models,
-                    provider_enabled,
-                    t,
-                    cx,
-                )),
+                .overflow_y_scrollbar()
+                .child(
+                    div()
+                        .w_full()
+                        .px(px(24.0))
+                        .pt(px(2.0))
+                        .pb(px(20.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(14.0))
+                        .when_some(this.error.clone(), |el, err| {
+                            el.child(
+                                div()
+                                    .px(px(12.0))
+                                    .py(px(8.0))
+                                    .rounded(px(RADIUS_SM))
+                                    .bg(t.danger_bg)
+                                    .text_size(px(t.fs_xs))
+                                    .text_color(t.danger)
+                                    .child(err),
+                            )
+                        })
+                        .when_some(this.notice.clone(), |el, msg| {
+                            el.child(
+                                div()
+                                    .px(px(12.0))
+                                    .py(px(8.0))
+                                    .rounded(px(RADIUS_SM))
+                                    .bg(t.ok_bg)
+                                    .text_size(px(t.fs_xs))
+                                    .text_color(t.ok)
+                                    .child(msg),
+                            )
+                        })
+                        .when_some(
+                            render_provider_variant_selectors(this, group, t, cx),
+                            |el, bar| el.child(bar),
+                        )
+                        .child(
+                            div()
+                                .id("grp-base-url-box")
+                                .debug_selector(|| "grp-base-url-box".into())
+                                .child(form_field(
+                                    tr("settings.models.baseUrl", cx),
+                                    Input::new(&this.in_base_url),
+                                    t,
+                                )),
+                        )
+                        .child(form_field(
+                            tr("settings.models.apiFormat", cx),
+                            Select::new(&this.format_select),
+                            t,
+                        ))
+                        .child(form_field(
+                            tr("settings.models.apiKey", cx),
+                            Input::new(&this.in_api_key).mask_toggle(),
+                            t,
+                        ))
+                        .when_some(
+                            render_credentials_and_auth_section(this, group, t, cx),
+                            |el, sec| el.child(sec),
+                        )
+                        .when(this.advanced_open, |el| {
+                            el.child(render_advanced_identity_box(this, cred_count, t, cx))
+                        })
+                        .child(
+                            div()
+                                .id("grp-models-header")
+                                .debug_selector(|| "grp-models-header".into())
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .pt(px(2.0))
+                                .child(
+                                    div()
+                                        .text_size(px(t.fs_sm))
+                                        .text_color(t.fg_3)
+                                        .child(tr("settings.models.modelsList", cx)),
+                                )
+                                .child(
+                                    Button::new("grp-add-model-btn")
+                                        .outline()
+                                        .small()
+                                        .debug_selector(|| "grp-add-model-btn".into())
+                                        .icon(IconName::Plus)
+                                        .label(tr("settings.models.addModel", cx))
+                                        .on_click(move |_, window, cx| {
+                                            open_model_editor_dialog_with_provider(
+                                                view_entity.clone(),
+                                                gid_add.clone(),
+                                                None,
+                                                Some(provider_ctx.clone()),
+                                                window,
+                                                cx,
+                                            );
+                                        }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("grp-models-viewport")
+                                .debug_selector(|| "grp-models-viewport".into())
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .child(render_models_list_card(
+                                    this,
+                                    &gid,
+                                    &models,
+                                    provider_enabled,
+                                    t,
+                                    cx,
+                                )),
+                        ),
+                ),
         )
         .into_any_element()
 }

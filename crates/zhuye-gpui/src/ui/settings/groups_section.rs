@@ -19,6 +19,7 @@ use zhuye_desktop_host::services::runtime_status::CredentialPoolStatus;
 use crate::stores::preferences::PreferencesStore;
 use crate::theme::tokens::RADIUS_LG;
 use crate::ui::primitives::{theme, tr};
+use crate::ui::settings::groups_credentials::CredentialQuotaState;
 use crate::ui::settings::groups_detail::render_provider_detail;
 use crate::ui::settings::groups_presets::render_add_provider_presets;
 use crate::ui::settings::routing_panel::{RoutingPanelInputs, render_routing_panel};
@@ -68,6 +69,7 @@ pub struct GroupsSectionView {
     pub in_api_key: Entity<InputState>,
     pub in_auto_compact: Entity<InputState>,
     pub model_test_status: HashMap<(String, String), ModelTestStatus>,
+    pub cred_quotas: HashMap<(String, String), CredentialQuotaState>,
     pub suppress_sync: bool,
     pub busy: bool,
     pub error: Option<String>,
@@ -119,14 +121,14 @@ impl GroupsSectionView {
             .detach();
         }
 
-        cx.subscribe(
+        cx.subscribe_in(
             &format_select,
-            |this, _, ev: &SelectEvent<SearchableVec<ApiFormatOption>>, cx| {
+            window,
+            |this, _, ev: &SelectEvent<SearchableVec<ApiFormatOption>>, window, cx| {
                 if !this.suppress_sync
                     && let SelectEvent::Confirm(Some(fmt)) = ev
                 {
-                    this.api_format = *fmt;
-                    this.commit_current_fields(cx);
+                    this.on_api_format_changed(*fmt, window, cx);
                 }
             },
         )
@@ -151,6 +153,7 @@ impl GroupsSectionView {
             in_api_key,
             in_auto_compact,
             model_test_status: HashMap::new(),
+            cred_quotas: HashMap::new(),
             suppress_sync: false,
             busy: false,
             error: None,
@@ -179,6 +182,7 @@ impl GroupsSectionView {
                 self.api_format,
             );
         crate::ui::settings::model_dialog::state::ProviderEndpointCtx {
+            group_id: self.selected_id.clone(),
             base_url,
             api_key,
             format,
