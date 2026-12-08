@@ -1,113 +1,108 @@
 # 烛夜 ZhuYe —— 用户指南
 
-> **本文覆盖**：烛夜桌面端的安装、启动、日常使用与故障排查。
-> **面向**：终端用户；开发者相关内容见根 [AGENTS.md](../AGENTS.md) 与 [architecture.md](architecture.md)。
+> **本文覆盖**：烛夜桌面端的安装、启动、数据目录、日常使用与故障排查。
+> **面向**：终端用户；开发者相关内容见根 [AGENTS.md](../AGENTS.md)、[architecture.md](architecture.md) 与 [README.md](../README.md)。
 
-烛夜（ZhuYe）桌面端，适用于 macOS / Linux / Windows（Tauri 2 + React 19）。
+烛夜（ZhuYe）桌面端是**纯 Rust + GPUI 原生应用**（`gpui-kit` / `gpui-fast` GPU 渲染，零 WebView、零 JS 运行时），适用于 macOS / Linux / Windows。
 
-## 1. 安装
+## 1. 环境要求
 
-### 预构建（macOS arm64）
+- Rust 工具链（stable，版本以根目录 [`rust-toolchain.toml`](../rust-toolchain.toml) 为准）
+- Python 3.10+（仅运行无头网关门禁与部分发布检查时需要）
+- macOS：Xcode 命令行工具
+- Linux：X11 / Wayland / Vulkan / EGL / xkbcommon / fontconfig / PipeWire / ALSA / OpenSSL 开发库
+- Windows：MSVC 构建工具（Windows 10+，DirectX 原生支持）
 
-```bash
-bash scripts/install.sh
-# 安装到：
-#   /usr/local/bin/zhuye-desktop           （二进制文件）
-#   ~/Applications/ZhuYe.app                 （可启动包）
-```
+## 2. 安装
 
-### 从源码
+### 预构建包
+
+从 [GitHub Releases](https://github.com/Asketisch/ZhuYe-Desktop/releases) 下载对应平台的安装包（macOS `.dmg` / Linux `.deb`、`.AppImage` / Windows `.exe`、`.msi`），按平台常规方式安装。
+
+### 从源码构建并安装
 
 ```bash
 git clone --recursive https://github.com/Asketisch/ZhuYe-Desktop.git
 cd ZhuYe-Desktop
-pnpm install
-pnpm tauri build --bundles app
-bash scripts/install.sh
+git submodule update --init --recursive
+bash scripts/build.sh        # 自动检测操作系统，产出原生二进制与安装包
+bash scripts/install.sh      # macOS：安装二进制 + ZhuYe.app
 ```
 
-## 2. 启动
+`scripts/install.sh` 默认安装到：
 
-- 在 macOS 上点击 `~/Applications/ZhuYe.app`
-- 或：从任意终端运行 `zhuye-desktop`（PATH 安装）
-- 开发模式：`pnpm tauri dev`（HMR，开发工具）
+- `/usr/local/bin/zhuye-desktop`（命令行入口，`--prefix=` 可改）
+- `~/Applications/ZhuYe.app`（macOS 应用包，`--app-dir=` 可改）
 
-## 3. 功能总览
+构建参数（`--fast` 快速构建 / `--universal` macOS 通用二进制 / `--bundles=` 覆盖打包目标 / `--sync-app` 快速替换已装 .app）与产物路径表见 [README.md](../README.md)「从源码构建」一节；脚本契约详见 [scripts/AGENTS.md](../scripts/AGENTS.md)。
 
-GUI 采用 feature-sliced 布局，功能切片的完整清单与落点链见
-`src/features/AGENTS.md` 的切片速览表（不在此写死清单，避免漂移）。
+### 开发模式
 
-核心功能面：
+```bash
+cargo run -p zhuye-gpui --bin zhuye-desktop
+```
+
+## 3. 启动与系统集成
+
+- 双击 `ZhuYe.app`，或从终端运行 `zhuye-desktop`（PATH 已装时）。
+- macOS 关闭窗口默认**隐藏到系统托盘**（close-to-tray，托盘带彩色徽标）；点击 Dock 图标会唤回主窗口。
+- 原生菜单、托盘、全局热键、Dock 角标（未读/运行态）、文件对话框与系统通知均已内置。
+- 退出请在托盘菜单或应用菜单中选择退出；强制结束进程可能留下未落盘的会话尾部（会话恢复机制会合并处理，但仍建议正常退出）。
+
+## 4. 数据目录
+
+| 目录 | 路径 | 内容 |
+|---|---|---|
+| 用户级 | `$ZHUYE_HOME`（若设置，其下直接放 `config.toml`），否则 `~/.zhuye` | 配置、会话 rollout、记忆、权限规则、技能、浏览器隔离 profile 等 |
+| 工作区级 | `<workspace>/.zhuye/` | 项目级 memory / skills / 会话数据 |
+| 通用技能目录 | `~/.agents/skills`、`<workspace>/.agents/skills` | 业界通用 agent 技能目录约定（同名时工作区优先于用户级，`.zhuye` 优先于 `.agents`） |
+
+路径的唯一事实源在引擎 `zhuye_config::paths`；会话归档目录从 `zhuye_rollout` 派生。烛夜 CLI（[ZhuYe-CLI](https://github.com/Asketisch/ZhuYe-CLI)）与桌面端共享同一份数据目录与模型注册表，可来回切换而不丢状态。
+
+## 5. 功能总览
 
 | 功能区 | 说明 |
 |---|---|
-| 聊天 | 流式 / Markdown / 工具行渲染；斜杠命令、附件、提示词历史与选择预览 |
-| 会话 | 时间分桶列表（现在 / 今天 / 昨天 / 本周 / 更早）、回放水合、导出（JSON / Markdown） |
-| 工作台 | 记忆、技能、Hooks、提示词、模型（含免费模型发现）、插件与 MCP 管理、协作（讨论 / 流水线 / 安全扫描） |
-| 编排 | 子代理、任务板 / 团队、Squad、Autopilot、目标模式、流水线 |
-| 观测 | Inspector（token / 凭证池 / 计划 / todo / side-channel）、Traces（model-io + Span 树）、会话统计 |
-| 终端 | 常驻 shell 会话、Git 工作台（含 worktree 状态）、文件编辑与诊断（LSP Problems） |
-| 安全 | 权限规则、审批弹窗（含「始终允许」写进核心权限层）、OS 沙箱开关、提示注入防护 |
+| 会话 | 置顶 / 归档 / 按工作区折叠的侧栏 + 时间分桶列表；恢复、JSONL 全树回放、重命名、派生、删除；每线程独立持久化草稿；切走会话自动降级保存、切回合并恢复 |
+| 输入 | 原生多行编辑器（完整 CJK IME 支持）、`/` 斜杠命令、`@` 文件引用、`!` 命令面板、拖拽/粘贴图片附件、提示词选择、模型组与思考强度切换、权限模式切换 |
+| 聊天渲染 | 自研流式 Markdown + Mermaid / LaTeX SVG + 代码高亮 + 图片灯箱；工具连续调用分组卡片；120Hz 批交付渲染 |
+| 审批与问答 | 工具 / 钩子 / 计划审批弹窗与内联条（允许一次 / 始终允许 / 拒绝）；多问题多选问答面板；计划审阅与执行 |
+| 终端 | 原生 VTE + `portable-pty` GPU 栅格终端页签（CJK 宽字符、SGR 鼠标） |
+| 浏览器 | 底部停靠「浏览器」页签：受控浏览器的实时画面、地址栏导航与设备尺寸模拟，可用鼠标键盘直接操作（见 [plans/browser-control.md](plans/browser-control.md)） |
+| 编排 | 子代理、任务板 / 团队、目标模式、定时任务、流水线 |
+| 观测 | Inspector（token / 凭证池 / 计划 / todo / 侧通道）、Traces（model-io + Span 树）、会话统计与用量 |
+| 模型组与额度 | 模型组为唯一接入单元，组内多凭据自动轮转（401 / 429 / 5xx / 网络错误）；额度耗尽自动跨组切换（可关闭，60s 防抖）；zhipu / kimi / minimax / zenmux 官方用量 API 查询 |
 
-各能力的接线状态（✅ / 🟡 / ⛔）见 [capabilities.md](capabilities.md)。
+能力接线状态（✅ / 🟡 / ⛔）的权威清单是 [capabilities.md](capabilities.md)；完整功能列表与操作细节见 [README.md](../README.md)「功能特性」。
 
-## 4. 引擎与 IPC
+## 6. 应用内更新检查
 
-GUI 通过本地进程内 `zhuye-core::AgentThread` 消耗烛夜 agent 引擎（`zhuye-agent` submodule），由 `zhuye_*` Tauri 命令暴露。线协议为 `zhuye-protocol::Event` / `Submission`（通过 Tauri 的 JSON 序列化器零拷贝）。
-
-```text
-React 19 + Vite
-   |  （Tauri 命令 + 事件）
-   v
-src-tauri/        （Rust 适配层）
-   |  （进程内 Arc + mpsc）
-   v
-zhuye-core::AgentThread（MinimalAgent 宿主封装）
-```
-
-当 agent 发布额外钩子/工具/内置功能时，同步一次：
-
-```bash
-git submodule update --remote zhuye-agent
-```
-
-## 5. 包大小
-
-| 变体 | 大小 |
-|---|---|
-| `target/release/zhuye-desktop`（Mach-O） | ~7.5 MB |
-| `target/release/bundle/macos/ZhuYe.app` | ~7.3 MB |
-| 通过 `pnpm tauri build` 的跨平台目标 | .dmg / .msi / .deb / .AppImage |
-
-## 6. 从烛夜 CLI 切换
-
-上游 CLI（二进制 `zhuye`）和 `zhuye-desktop`（本仓库）共享相同的
-`~/.zhuye/` 数据目录（sessions / 配置 / 记忆 / 权限），相同的模型注册表
-和相同的 MCP 服务器。你可以来回切换而不丢失状态。
+- 菜单「检查更新」：探测 GitHub Releases 最新版本，结果以 toast 提示（有新版本 / 已是最新 / 失败原因）。
+- 设置页「检查更新」卡片：显示当前版本，可手动触发检查并查看结果。
+- 当前为**只检查**：应用不会自动下载或安装更新；新版本请到 [GitHub Releases](https://github.com/Asketisch/ZhuYe-Desktop/releases) 下载安装包覆盖安装。发布产物附带 `latest.json`（各平台 SHA-256 与下载地址）与 `SHA256SUMS.txt` 校验清单。
+- 检查端点可用环境变量 `ZHUYE_UPDATE_URL` 覆盖（默认 GitHub API `releases/latest`）。应用内下载安装（OTA）为规划中的后续项，见 [plans/hot-update.md](plans/hot-update.md)。
 
 ## 7. 跨平台状态
 
 | 平台 | 状态 |
 |---|---|
-| **macOS arm64** | ✅ 构建 + 冒烟测试 |
-| Linux x86_64 | ✅ 构建（e2e 真窗口走 tauri-driver） |
-| Windows x86_64 | ✅ 构建 |
-| Linux arm64 | 脚手架；后续 PR |
+| macOS arm64 / x86_64 | ✅ 构建 + 发布门禁 |
+| Linux x86_64 | ✅ 构建 + 发布门禁 |
+| Windows x86_64 | ✅ 构建 + 发布门禁 |
 
-发布产物的深度校验由门禁 L4 承担（.app / .deb / .AppImage / .msi 解包校验），见 `tests/AGENTS.md`。
+依据：L4 产物门禁对 `.app` / `.dmg` / `.deb` / `.AppImage` / `.exe` / `.msi` 做结构与版本校验；L5 原生窗口冒烟在 macOS（WindowServer 探针 + 截图 + 存活检查）、Linux（`xvfb-run`）、Windows（隔离 `USERPROFILE`）三平台真实启动应用。门禁分层见 [../AGENTS.md](../AGENTS.md)「发布门禁」。
 
 ## 8. 故障排查
 
-- **`binary not found: .../target/release/zhuye-desktop`** —— 先运行
-  `pnpm tauri build --bundles app`。
+- **macOS 打开 DMG 提示「已损坏，无法打开」** —— 发布包为 ad-hoc 签名（无 Apple 开发者证书、未公证），Gatekeeper 会对下载的包统一报「已损坏」，这是系统策略而非包损坏。执行：
 
-- **`Permission denied for ~/.zhuye/sessions/`** —— `chmod 700 ~/.zhuye`。
+  ```bash
+  xattr -cr /Applications/ZhuYe.app   # 或实际安装路径
+  ```
 
-- **Linux 上应用图标缺失** —— 安装 `libgtk-3-dev` + `libwebkit2gtk-4.1-dev`
-  或遵循 Tauri 的 Linux 前置条件。
+- **`binary not found: .../target/release/zhuye-desktop`**（运行 `install.sh` 时）—— 先构建：`bash scripts/build.sh --bundles=app`（或按平台默认目标）。
+- **构建报找不到 `zhuye-*` crate** —— submodule 未拉取：`git submodule update --init --recursive`。
+- **更新检查失败 / 离线环境误报** —— 检查是否可达 `api.github.com`；内网环境可用 `ZHUYE_UPDATE_URL` 指向自建端点，或忽略该提示（不影响其它功能）。
+- **浏览器页签空白** —— 本机需装有 Chrome / Edge / Chromium；被控端使用本机浏览器，不会自动下载。可用品与诊断见 [plans/browser-control.md](plans/browser-control.md)。
 
-## 9. 后续方向
-
-能力缺口的权威清单是 [capabilities.md](capabilities.md) §1（矩阵）与 §4
-（剩余缺口与后续）；运行态覆盖见 `tests/RUNTIME_COVERAGE.md`。
 版本历史见 [changelog.md](changelog.md)。

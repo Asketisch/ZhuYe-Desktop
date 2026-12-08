@@ -4,53 +4,51 @@
   <a href="hot-update.md">中文</a> · <b>English</b>
 </p>
 
-> **Status**: v1 shipped (desktop commit 9acf91bc): full OTA loop + release-chain signing/latest.json.
-> **TODO**: minisign key generation and GitHub secrets setup (`scripts/gen-update-keys.sh`, manual step outside the repo); Apple Developer ID notarization and Windows signing are follow-ups.
-> **Goal**: let the user complete the full self-update loop — check → download → signature verification → install → relaunch — inside the app, without manually downloading installers.
-> **Related**: [../gui/04-roadmap.md](../gui/04-roadmap.md) M3.x "multi-platform auto-update"; [protocol-bridge.md](../protocol-bridge.md) update command surface.
+> **Status**: v1 "update-check loop" shipped in the pure-Rust GPUI form: two in-app check paths (menu + Settings) plus a CI release chain that emits `latest.json` / `SHA256SUMS.txt`. **In-app download, signature verification, install and relaunch are not implemented yet.**
+> **TODO**: the full in-app OTA loop consuming `latest.json` (download → SHA-256 verification → install → relaunch); minisign signing wired into CI and verified by the app (`scripts/gen-update-keys.sh` already provides key generation, but CI has no signing step); Apple Developer ID notarization and Windows signing (currently ad-hoc) are follow-ups.
+> **Goal**: let the user complete the self-update loop — check → download → verify → install → relaunch — inside the app, without manually downloading installers.
+> **Related**: [../gui/04-roadmap.md](../gui/04-roadmap.md) M3.x "multi-platform auto-update"; [../scripts/AGENTS.md](../scripts/AGENTS.md) (`gen-latest-json.sh` / `gen-update-keys.sh` contracts).
 
-## 1. Current state
+## 1. Shipped surface (code facts)
 
-- `zhuye_check_update` (`src-tauri/src/commands/update.rs`): probes GitHub `releases/latest` via curl, compares version numbers only — **check-only, no download or install**; the UpdatesSection in Settings displays it with a link out to the release page.
-- No tauri-plugin-updater, no minisign signing, no latest.json artifact; `release.yml` builds and uploads per-platform bundles to Releases but produces no update metadata.
-- macOS `signingIdentity: "-"` (ad-hoc); four-way version sync (package.json / root Cargo.toml / tauri.conf.json / Cargo.lock) is already enforced by `create_tag.sh` + the L1 gate.
-- Broken wire: the native menu emits `menu-check-updates` but no frontend consumer exists.
+### 1.1 In-app update check (check-only, no download)
 
-## 2. Approach
+Two independent check paths, both "probe GitHub Releases latest tag → semver compare → present result":
 
-**Plugin stack**: `tauri-plugin-updater v2` (download + minisign verification + install) + `tauri-plugin-process v2` (relaunch). The update flow is wrapped in Rust-side commands; the frontend does not use the plugin JS API (per the "Tauri calls live only in `src/utils/commands/`" convention).
+| Path | Implementation | Consumer |
+|---|---|---|
+| Native menu "Check Updates" | `crates/zhuye-gpui/src/os/updater.rs` (`check_for_updates`: curl subprocess probe, 8s timeout, 16 MiB response cap) | `crates/zhuye-gpui/src/app/mod.rs` `MenuCommand::CheckUpdates` → toast (new version available / up to date / failure reason) |
+| Settings "Check Updates" card | `crates/zhuye-desktop-host/src/services/maintenance.rs` (`check_update`: reqwest, 8s timeout, UA `ZhuYe-Desktop`) | `crates/zhuye-gpui/src/ui/settings/settings_ops.rs` `check_updates` → card rendering in `crates/zhuye-gpui/src/ui/settings/sections.rs` (current version / check button / new release or error detail) |
 
-**Command surface** (all registered through the shared `configure()` used by production and tests):
+- Version source: compile-time `env!("CARGO_PKG_VERSION")` (workspace root version).
+- Endpoint defaults to `https://api.github.com/repos/Asketisch/ZhuYe-Desktop/releases/latest`; the `ZHUYE_UPDATE_URL` environment variable overrides it on both paths.
+- Probe failures return a structured error (`UpdateInfo.error`) instead of blocking the UI; there is no download / install / relaunch code anywhere.
 
-| Command | Responsibility |
-|---|---|
-| `zhuye_check_update` | kept as-is (compat), lightweight probe |
-| `zhuye_download_install_update` | updater `check()` → `download_and_install()`, progress forwarded via `zhuye_update_progress` events (started/progress/finished) |
-| `zhuye_relaunch_app` | thin wrapper over the process plugin restart |
+### 1.2 Release chain (CI artifact metadata)
 
-**Configuration**: `tauri.conf.json` gains `plugins.updater` (endpoint pointing at GitHub Releases `latest.json`, pubkey placeholder filled after key generation); `capabilities/main.json` gains `updater:default` and `process:allow-restart`.
+`.github/workflows/release.yml` (triggered on tag push): collects per-platform build artifacts → `scripts/gen-latest-json.sh` generates `latest.json` (per-platform SHA-256, byte size, download URL; strict validation that `darwin-arm64` / `darwin-x86_64` / `linux-x86_64` / `windows-x86_64` are all present with a `darwin-aarch64` alias; `--require-formats=dmg,deb,appimage,exe,msi` fails on missing formats) → generates `SHA256SUMS.txt` → uploads both to the GitHub Release.
 
-**Release chain**: `scripts/gen-update-keys.sh` generates a minisign keypair (private key stays local + GitHub secret `TAURI_SIGNING_PRIVATE_KEY`; public key committed into `tauri.conf.json`); `release.yml` injects signing env, tauri build produces per-platform update bundles + signatures, CI assembles `latest.json` (platform → { signature, url }) and uploads it to the Release.
+`scripts/gen-update-keys.sh` generates the OTA minisign keypair (default `~/.zhuye/zhuye-updater.key`, overridable via `ZHUYE_UPDATE_KEY_PATH`). **CI currently has no signing step and the app has no `latest.json` consumer** — the key script is groundwork for the future download-and-verify step.
 
-**Frontend**: UpdatesSection gains an "Update now" button → progress bar (listening to `zhuye_update_progress`) → "Relaunch" prompt on completion; an auto-check toggle (default off) lives in the same section.
+## 2. Remaining plan (the in-app OTA loop)
 
-**Drive-by fix**: wire the frontend listener for the `menu-check-updates` event (navigate to Settings and trigger a check).
+The app already has version probing; what is missing is the "get the new version onto the machine" loop. Minimal viable design, starting from the current code:
 
-## 3. Signing constraints in practice
+1. **Consume `latest.json`**: upgrade the check path to fetch the Release asset `latest.json` (it carries SHA-256 and per-format packages beyond the GitHub API), and pick the primary installer for the current platform/architecture.
+2. **Download + verify**: stream the download into a temp directory and compare against the `sha256` in `latest.json` and `SHA256SUMS.txt`; once minisign lands, additionally verify the manifest signature (public key generated by `gen-update-keys.sh`, distributed via `ZHUYE_UPDATE_PUBKEY` or a built-in constant).
+3. **Install & relaunch**: per-platform in-place replacement — macOS overwrites the `.app` (following the `build.sh --sync-app` replace-and-resign approach), Windows replaces the `.exe` or invokes the `.msi` silently, Linux overwrites the binary or calls the package manager; then restart the process (the close-to-tray state must be cleared first under the tray-resident lifecycle).
+4. **Frontend**: the Settings card and toasts gain "downloading (progress) / restart pending" states; extend the existing `UpdateInfo` DTO instead of adding protocol surface (updating is a host service, not an `EventMsg`).
 
-- tauri-plugin-updater requires only a **minisign** signature — independent of Apple codesigning/notarization.
-- An ad-hoc signed app updated in place by the updater does not gain a quarantine attribute (the updater writes files directly, not via a browser download); this works in practice.
-- Apple Developer ID + notarization and Windows signing (removing SmartScreen warnings) are follow-ups and do not block this feature.
+## 3. Risks
 
-## 4. Implementation breakdown
+- **Trust without signatures**: until minisign lands, download verification stops at SHA-256 (the manifest itself travels over GitHub HTTPS). Suggested to land the signing step together with the install step.
+- **Ad-hoc signed replacement**: without a Developer ID, the macOS updater must re-sign ad-hoc and clear quarantine after overwriting the `.app` (see the existing `--sync-app` implementation), or the relaunch trips Gatekeeper.
+- **Mid-flight failure**: the download must be fully written and verified before any replacement; the replacement itself must be atomic (temp dir + rename).
+- **Platform variance**: silent `.msi` installs need elevation and Linux package-manager paths differ per distro — v2 can ship only the "replace binary / .app" equivalents first, installers as follow-ups.
 
-1. Backend: the two plugins in Cargo.toml, lib.rs registration, update.rs extensions, capabilities, tauri.conf.json
-2. Release chain: gen-update-keys.sh + release.yml
-3. Frontend: updates.ts wrappers, UpdatesSection upgrade, fakeBackend sync
-4. Gates & docs: L3 ipc tests (error paths/structure), L2 component tests, COVERAGE/RUNTIME_COVERAGE rows, protocol-bridge.md, changelog.md
+## 4. Implementation breakdown (when the follow-up starts)
 
-## 5. Risks
-
-- The minisign keypair and GitHub secrets are **manual steps outside the repo**; CI signing fails visibly (expected) when keys are missing.
-- `latest.json` must be generated in the same batch as the three platform bundles, with versions tied into the four-way sync mechanism.
-- Mid-update network loss: atomicity is guaranteed by the plugin (files are replaced only after the download completes).
+1. Host service: extend `crates/zhuye-desktop-host/src/services/maintenance.rs` with `download_update` / `apply_update` / `relaunch` (`latest.json` parsing + platform dispatch).
+2. GPUI: wire progress and restart states into `crates/zhuye-gpui/src/os/updater.rs` and the Settings card (`ui/settings/sections.rs`).
+3. Release chain: add a minisign signing step to `release.yml` (private key via GitHub secrets, manual step outside the repo); register the script behavior in `scripts/AGENTS.md`.
+4. Gates & docs: L3 host tests (error paths / verification failures / platform dispatch pure functions), a `tests/COVERAGE.md` row, and syncs of this file plus `changelog.md`.

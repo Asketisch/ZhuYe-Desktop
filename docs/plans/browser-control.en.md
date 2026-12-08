@@ -4,57 +4,50 @@
   <a href="browser-control.md">中文</a> · <b>English</b>
 </p>
 
-> **Status**: v1 shipped (upstream feat/browser-plugin f064c1cd + desktop commit 583fd04e): zhuye-browser crate + plugins/browser plugin + /browser panel (screencast display channel).
-> **TODO**: on-device acceptance of live picture + agent control interplay; /browser route visual baselines via the CI workflow_dispatch (VISUAL_UPDATE=1); `require_token` proxy and panel input forwarding are follow-ups.
-> **Goal**: the agent can control a browser (navigate / click / type / screenshot / read page structure), while the desktop simultaneously shows the controlled page live in a browser panel.
-> **Related**: upstream `zhuye-computer-use/src/a11y.rs` (F39 foundation); `todo.md` D1 "full controlled browser"; [../capabilities.md](../capabilities.md).
+> **Status**: v1 shipped in the pure-Rust GPUI form: **two channels, one browser instance** — the agent control channel runs through the upstream `plugins/browser` plugin (v0.2 shim + agent-browser backend, 30+ MCP tools); the desktop display/interaction channel runs through the host `browser_backend` (CDP screencast frame stream + panel input injection), surfaced as a bottom-dock "Browser" tab.
+> **TODO**: on-device acceptance of the live picture and the agent-control interplay (the panel picture is an on-device acceptance item).
+> **Goal**: the agent can control a local browser (navigate / click / type / screenshot / read page structure), the desktop shows the controlled page live, and the user can operate the same page directly from the panel.
+> **Related**: [../capabilities.md](../capabilities.md) browser-control (F39) row; upstream `zhuye-agent/crates/integrations/zhuye-browser/` and `zhuye-agent/plugins/browser/`.
 
-## 1. Form-factor decision
+## 1. Form factor (shipped)
 
-**Controlled target = system Chrome/Edge/Chromium (new headless mode); control channel = CDP (loopback only).**
+**Controlled target = the local Chrome / Edge / Chromium; agent control and desktop display are two independent connections to the same browser instance.** Both share one discovery contract across repos: the `DevToolsActivePort` file under the isolated profile directory `$ZHUYE_HOME/browser-profile` (falls back to relative `.zhuye/browser-profile`, implemented in upstream `zhuye-browser::chrome::profile_dir`) — **whoever launches the browser first owns it, and the latecomer attaches to the same instance**; with no instance, the plugin shim launches a headless one (isolated profile). No browser is ever downloaded (upstream only errors on CDP connect failure, no fallback launch/download).
 
-- Tauri's own webview (WKWebView/WebKitGTK) does not support CDP and cannot be the controlled target — the embedded-webview option is excluded.
-- Headless + isolated profile: no separate OS window; the desktop panel renders screencast frames via CDP `Page.startScreencast`, creating the "built-in" experience; the user's main profile is never touched.
-- Agent control (plugin MCP server) and panel display (desktop browser_backend) = **two independent CDP connections to the same browser instance** (Chrome supports multiple ws sessions).
+## 2. Display / interaction channel (desktop panel)
 
-## 2. Existing foundation
+Implementation chain (desktop host + GPUI):
 
-- Upstream computer-use is the complete template: hand-written MCP stdio server (JSON-RPC 2.0 over stdio, no MCP SDK dependency), `real` feature gating for heavy deps, graceful `Unavailable` when off, `plugins/<name>/bin/` build convention.
-- `zhuye-computer-use/src/a11y.rs`: `BrowserSecurity` (`loopback_only` / `single_target` / `require_token` + implemented, tested `validate`), `A11ySnapshot` / `A11yElement` (`@eN` ref addressing), `UiAction` / `verify_action` / `diff_snapshots` — the addressing model and post-verification protocol for browser control are already in place.
-- Upstream has no ws client dependency (only reqwest HTTP); the CDP client must be built from scratch.
-- Desktop: static iframe preview (`HtmlPreviewView`) + LivePorts discovery; no second WebviewWindow precedent; CSP `img-src data:` already allows base64 frame rendering (no CSP relaxation needed).
+- **Backend**: `crates/zhuye-desktop-host/src/browser_backend.rs` — page-level CDP connection + `Page.startScreencast` (JPEG, per-frame ack); submodules `input` (event→CDC translation pure functions) / `nav` (navigation commands each open a short-lived connection, never contending with the screencast connection) / `page` (frame-stream + input + viewport session loop); the screencast loop tracks `Page.frameNavigated` as a fallback record of the latest URL.
+- **Frame stream**: frames are pushed through a single latest-slot overwrite (`HostRuntime::latest_browser_jpeg`); the GPUI side `crates/zhuye-gpui/src/widgets/browser/` (`BrowserCanvasView`) polls the `browser_frame_seq` atomic counter at 8ms and decodes the latest frame on a background thread pool (JPEG → BGRA `RenderImage`), automatically dropping stale backlog frames — no Base64 hop.
+- **Input**: the same page-level connection doubles as the input channel — panel mouse (down/move/up/wheel) and keyboard events are normalized to `[0,1]` coordinates, translated to CDP commands by `crates/zhuye-gpui/src/widgets/browser/input.rs`, and injected via `zhuye_desktop_host::services::browser::dispatch_input` (`Input.dispatchMouseEvent` / `Input.dispatchKeyEvent`); the backend scales coordinates to the page CSS viewport. The panel is therefore a **truly interactive** browser.
+- **Navigation & device emulation**: the address bar / back / forward / reload go through short-connection commands (`services::browser::{navigate,back,forward,reload}`); device-size presets (desktop 1280×800 / tablet 768×1024 / phone 390×844) must use the persistent page session (the override is lost when a temporary session disconnects; `services::browser::set_device`).
+- **UI mounting**: `crates/zhuye-gpui/src/ui/workbench/browser_panel.rs` (`BrowserPanelView`: URL bar + navigation buttons + device presets + local dev port scan via `services::preview::PortProbe`) wraps `BrowserCanvasView` and is mounted as a **bottom-dock tab** (`crates/zhuye-gpui/src/ui/harness/dock.rs` `DockTabKind::Browser`, with a dock quick button and a command-palette entry). It is not in the `NavRoute` table.
+- **Diagnostics**: `zhuye_desktop_host::services::browser::browser_env` exposes the `ZHUYE_BROWSER_EXECUTABLE` override state and the profile directory.
 
-## 3. Upstream changes (ZhuYe repository)
+## 3. Control channel (agent-side plugin)
 
-1. **New crate `crates/integrations/zhuye-browser/`** (modeled on zhuye-computer-use):
-   - `src/cdp.rs`: minimal CDP client — ws connection (`tokio-tungstenite`, added to the upstream root `[workspace.dependencies]`), JSON-RPC id matching, event subscription
-   - `src/chrome.rs`: browser discovery (common paths on three platforms + env override), launch (isolated user-data-dir under `$ZHUYE_HOME/browser-profile` via `zhuye_config::paths`, `--remote-debugging-port=0`), ws endpoint parsed from the `DevToolsActivePort` file, attach to a running instance
-   - `src/backend.rs`: `BrowserBackend` trait + CDP implementation (navigate / snapshot / click / type / key / scroll / screenshot / evaluate / close); reuses a11y types from `zhuye-computer-use`; `BrowserSecurity` enforced at connect (v1 enables loopback_only + single_target; require_token interface kept but off, rationale recorded in code)
-   - `src/bin/zhuye-browser-server.rs`: MCP stdio server with tools `browser_navigate / browser_snapshot / browser_click / browser_type / browser_press_key / browser_scroll / browser_screenshot / browser_close`
-   - `Cargo.toml`: `real` feature off by default (includes ws deps), unified `Unavailable` when off
-2. **`plugins/browser/`**: `plugin.toml` + `.mcp.json` (`${PLUGIN_ROOT}/bin/zhuye-browser-server`) + README; row added to `plugins/README.md`
-3. **`scripts/build_browser_plugin.sh`** + registration in the upstream scripts/AGENTS.md table
-4. **Upstream gates**: field-level cases in `tests/functional/` (graceful degradation when unavailable), `tests/COVERAGE.md` row, `crates/integrations/AGENTS.md` table + new crate page + root nav "external integrations" row
-5. MCP tools get the Prompt permission floor automatically (`FloorEnforcingTool`) — host approval, never silent
+Upstream `zhuye-agent/plugins/browser/` (v0.2, agent-browser backend):
 
-## 4. Desktop changes
+- The MCP stdio server `bin/zhuye-browser-server` is a **shim**: ① ensure a local browser instance per the `DevToolsActivePort` contract (attach a running instance or launch a headless one); ② locate agent-browser (`ZHUYE_AGENT_BROWSER` → bundled bin → PATH fallback); ③ spawn `agent-browser mcp` with `AGENT_BROWSER_CDP=<ws endpoint>` plus a fresh isolated session (`zhuye-p<pid>-t<secs>` prefix, never touching user-owned sessions) and proxy the upstream tool surface over stdio line-by-line.
+- The tool surface is defined upstream with 30+ tools; common ones: `agent_browser_open` / `agent_browser_snapshot` (accessibility snapshot with `[ref=eN]` element refs) / `agent_browser_click` / `agent_browser_fill` / `agent_browser_press` / `agent_browser_scroll` / `agent_browser_screenshot` / `agent_browser_close`. Host-side tool names are `mcp__plugin:browser:*` and naturally fall under the MCP permission floor and approval surface.
+- The source is pinned via the `third_party/agent-browser` submodule (Apache-2.0).
 
-1. `app-core/src/browser.rs`: browser session trait + config/status types (UI-agnostic, modeled on media.rs; real implementation in src-tauri, same precedent as media_backend.rs)
-2. `src-tauri/src/browser_backend.rs`: launch/attach share the `DevToolsActivePort` discovery contract (shared profile dir with the plugin, first launch wins, later parties attach); screencast frames throttled to ~10fps → base64 JPEG → `zhuye_browser_frame` events to the frontend
-3. `src-tauri/src/commands/browser.rs`: `zhuye_browser_status/start/stop`
-4. Frontend slice `browser/` (render/logic separation): `features/browser/BrowserView.tsx` (thin) → `logic/browser/useBrowserController.ts` → `render/browser/BrowserPanel.tsx` (URL bar + picture + start/stop + agent-acting badge); route `/browser` + ZRail entry + routeMatrix
-5. IPC: `src/utils/commands/browser.ts` + fakeBackend + payload samples (four-way consistency)
-6. Settings: config schema `[browser]` (executable override, default headless) → advanced section
+## 4. Security boundary
 
-## 5. Implementation breakdown & gates
+- CDP is loopback-only (the DevToolsActivePort endpoint is a local loopback address); isolated profile, the user's main profile is never touched.
+- The plugin shim is attach-only: no browser downloads, CDP connect failures only error; the agent-browser session is fresh every launch, guaranteeing consistency with the browser instance it just brought up.
+- When the panel and the plugin coexist they share the same instance (first launcher holds); both operating the same page simultaneously can interfere with each other — known behavior.
+- All agent-side tools pass the MCP permission floor (Prompt approval), never silently allowed.
 
-- 2a commits upstream first → `git submodule update --remote zhuye-agent` bumps the pointer in the same commit as desktop adaptation (SUBMODULE.md)
-- Upstream verification: `cargo fmt` + `clippy -D warnings` + `cargo test --workspace` + `run_all.sh functional`
-- Desktop verification: L3 `ipc_browser.rs` (unavailable paths / config roundtrip / event structure), L2 slice tests + visual baseline regeneration, COVERAGE/RUNTIME_COVERAGE rows
-- Docs: `docs/capabilities.md` capability row, `docs/protocol-bridge.md` new commands/events, `docs/changelog.md`
+## 5. Configuration & environment variables
 
-## 6. Risks
+| Variable | Purpose |
+|---|---|
+| `ZHUYE_BROWSER_EXECUTABLE` | Overrides browser executable discovery (shared `chrome.rs` discovery logic for both the desktop panel and the plugin shim) |
+| `ZHUYE_AGENT_BROWSER` | Points at the agent-browser executable (default: bundled bin → PATH) |
+| `$ZHUYE_HOME/browser-profile` | Isolated browser profile and the `DevToolsActivePort` discovery file |
 
-- No Chrome/Chromium on the machine: dual degradation (tool layer + panel layer; Unavailable + empty-state guidance).
-- Multiple concurrent CDP clients are supported by Chrome, but two controllers on the same target can interfere — the desktop screencast connection is read-only (frames, no input injection) to avoid conflicts.
-- Without `require_token`, any local process could connect to the CDP endpoint; loopback + isolated profile is the v1 boundary, a token proxy is a follow-up.
+## 6. Follow-ups
+
+- On-device acceptance: confirm "panel picture smoothness + panel input coexisting with agent operations" against a real local browser (the no-browser degradation paths are implemented on both layers: tool layer `Unavailable` + panel empty-state guidance).
+- Optional later: focus arbitration between panel and agent operations (avoid mutual interference); multi-target support (currently single-instance, single-page semantics).
