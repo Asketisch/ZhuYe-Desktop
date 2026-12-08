@@ -55,6 +55,8 @@ zhuye-discussion   = { workspace = true }
 zhuye-pipeline     = { workspace = true }
 zhuye-goal         = { workspace = true }
 zhuye-sanitize     = { workspace = true }
+zhuye-secrets      = { workspace = true }
+sha2               = { workspace = true }
 serde              = { workspace = true }
 serde_json         = { workspace = true }
 serde_yaml         = { workspace = true }

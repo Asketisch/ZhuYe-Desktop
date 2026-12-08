@@ -1,6 +1,8 @@
 //! Provider 模型清单拉取、连通性测试与目录能力查询服务。
 
 mod abilities;
+pub mod auth_probe;
+mod auth_probe_special;
 mod catalog;
 pub mod catalog_store;
 pub mod editor;
@@ -18,6 +20,7 @@ use futures::StreamExt;
 use serde::Serialize;
 
 pub use abilities::{ModelAbilitiesResult, lookup_model_abilities};
+pub use auth_probe::{list_group_models, query_group_credential_quota, test_group_connection};
 pub use catalog::{ProviderModelInfo, ProviderModelsResult};
 pub use catalog_store::{
     ChatModelTarget, ConfiguredModelEntry, ModelCapabilityFlags, ModelInputFlags,
@@ -25,21 +28,22 @@ pub use catalog_store::{
     normalize_context_window_key,
 };
 pub use presets::{
-    ApiFormat, PresetCategory, ProviderPreset, ProviderPromoSlot, SmartModelDefaults,
-    default_promo_slots, find_preset, infer_icon_key, is_zhipu_group, next_unique_group_id,
-    provider_presets, smart_model_defaults,
+    ApiFormat, PresetCategory, PresetRegion, ProviderPreset, ProviderPresetFamily,
+    ProviderPromoSlot, ResolvedPresetContext, SmartModelDefaults, default_promo_slots, find_preset,
+    find_preset_family, infer_icon_key, is_zhipu_group, next_unique_group_id,
+    provider_preset_families, provider_presets, resolve_preset_context, smart_model_defaults,
 };
 
 use crate::error::{HostError, HostResult};
 use crate::state::MinimalAgent;
 
-const MODELS_RESPONSE_MAX: u64 = 20 * 1024 * 1024;
-const CHAT_TEST_RESPONSE_MAX: u64 = 1024 * 1024;
+pub(super) const MODELS_RESPONSE_MAX: u64 = 20 * 1024 * 1024;
+pub(super) const CHAT_TEST_RESPONSE_MAX: u64 = 1024 * 1024;
 
 pub(crate) const TEST_PROMPT: &str = "你好";
 pub(crate) const TEST_MAX_TOKENS: u32 = 32;
 
-async fn read_bounded_body(resp: reqwest::Response, limit: u64) -> HostResult<Vec<u8>> {
+pub(super) async fn read_bounded_body(resp: reqwest::Response, limit: u64) -> HostResult<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
@@ -182,7 +186,7 @@ pub async fn test_provider_chat(
     Ok(ProviderChatTestResult { reply })
 }
 
-fn normalize_wire_target(base_url: &str, endpoint: &str) -> (String, &'static str) {
+pub(super) fn normalize_wire_target(base_url: &str, endpoint: &str) -> (String, &'static str) {
     let ep = endpoint.trim();
     if ep.eq_ignore_ascii_case("ollama") {
         let trimmed = base_url.trim().trim_end_matches('/');
@@ -198,6 +202,7 @@ fn normalize_wire_target(base_url: &str, endpoint: &str) -> (String, &'static st
     let normalized_ep = match ep.to_ascii_lowercase().as_str() {
         "anthropic" => "anthropic",
         "google" => "google",
+        "cursor" => "cursor",
         _ => "openai",
     };
     (base_url.to_string(), normalized_ep)
