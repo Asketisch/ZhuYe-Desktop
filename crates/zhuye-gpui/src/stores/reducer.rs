@@ -8,6 +8,7 @@ use zhuye_protocol::{EVENT_ID_NONE, Event};
 mod background;
 mod gates;
 mod helpers;
+mod prompts;
 mod todos;
 
 pub(in crate::stores) use self::helpers::clear_turn_pending_interactions;
@@ -15,8 +16,8 @@ pub(in crate::stores) use self::todos::{parse_todos_from_metadata, sync_plan_ste
 
 use self::gates::{
     apply_approval_request, apply_ask_user_input, apply_ask_user_question, apply_error_event,
-    apply_mcp_elicitation, apply_prompt_list, apply_prompt_switched, apply_routing_event,
-    apply_stream_error, apply_tool_call_begin, apply_tool_call_end,
+    apply_mcp_elicitation, apply_routing_event, apply_stream_error, apply_tool_call_begin,
+    apply_tool_call_end,
 };
 use self::helpers::{
     apply_collab_finished, apply_collab_message, apply_collab_started, apply_context_compacted,
@@ -25,6 +26,7 @@ use self::helpers::{
     apply_token_count, upsert_lsp_failed, upsert_lsp_started, upsert_mcp_failed,
     upsert_mcp_started,
 };
+use self::prompts::{apply_prompt_list, apply_prompt_switched};
 use crate::stores::turns::{
     abort_turn_or_latest_streaming, append_assistant_delta, append_item, append_thinking_delta,
     append_tool_args_delta, append_tool_output_delta, finalize_assistant_text, mark_turn,

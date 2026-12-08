@@ -133,7 +133,6 @@ async fn lifecycle_events_refresh_session_list_once_on_output_and_on_completion(
     drain_initial_sidebar_refresh(&mut vcx, &sidebar_ent);
 
     let agent = vcx.read(|cx| cx.global::<HostRuntime>().agent.clone());
-    let hero_ent = vcx.read(|cx| shell.read(cx).chat.read(cx).hero.clone());
     let nav = vcx.update(|_, cx| NavController::entity(cx));
 
     let base_seq = vcx.read(|cx| nav.read(cx).session_reload_seq);
@@ -189,7 +188,7 @@ async fn lifecycle_events_refresh_session_list_once_on_output_and_on_completion(
     });
     assert_eq!(vcx.read(|cx| nav.read(cx).session_reload_seq), base_seq + 1);
 
-    // 3. TurnComplete 再次触发一次刷新，更新消息数与派生标题；同时 HomeHero 同步跟进 reload_seq。
+    // 3. TurnComplete 再次触发一次刷新，更新消息数与派生标题。
     vcx.update(|_, cx| {
         let store_h = cx.global::<AgentStoreHandle>().0.clone();
         store_h.update(cx, |store, cx| {
@@ -263,10 +262,18 @@ async fn lifecycle_events_refresh_session_list_once_on_output_and_on_completion(
     });
     assert_eq!(vcx.read(|cx| nav.read(cx).session_reload_seq), base_seq + 4);
 
+    // 切回开屏主页后仅渲染纯英雄区，不挂载任何最近历史会话卡片。
+    vcx.update(|_, cx| {
+        let store_h = cx.global::<AgentStoreHandle>().0.clone();
+        store_h.update(cx, |store, cx| store.clear_to_home(cx));
+    });
     draw_and_settle(&mut vcx);
-    assert_eq!(
-        vcx.read(|cx| hero_ent.read(cx).last_session_reload_seq()),
-        base_seq + 4,
-        "首页 HomeHeroView 必须同步消费 session_reload_seq"
+    assert!(
+        vcx.debug_bounds("zhuye-home-hero").is_some(),
+        "开屏主页应渲染纯英雄区"
+    );
+    assert!(
+        vcx.debug_bounds("hero-rec-0").is_none(),
+        "开屏主页不应挂载最近历史会话卡片"
     );
 }

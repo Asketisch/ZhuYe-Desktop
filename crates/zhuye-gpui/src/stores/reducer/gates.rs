@@ -2,12 +2,11 @@
 
 use zhuye_protocol::event_msg::{
     ApprovalKind, ApprovalRequestEvent, AskUserInputEvent, AskUserQuestionEvent, ErrorEvent,
-    McpElicitationEvent, PromptListEvent, PromptSwitchedEvent, RoutingEvent, RoutingEventKind,
-    StreamErrorEvent, ToolCallBeginEvent, ToolCallEndEvent,
+    McpElicitationEvent, RoutingEvent, RoutingEventKind, StreamErrorEvent, ToolCallBeginEvent,
+    ToolCallEndEvent,
 };
 use zhuye_protocol::{ContentBlock, EVENT_ID_NONE, ToolOutput};
 
-use super::helpers::should_toast_prompt_switched;
 use super::todos::{apply_todos_from_tool_begin, apply_todos_from_tool_end};
 use super::{PendingToast, ReduceEffects};
 use crate::stores::turns::{append_item, complete_tool, summarize_args, summarize_tool_output};
@@ -16,7 +15,7 @@ use crate::stores::turns_question::{
 };
 use crate::stores::types::{
     AgentState, PendingApproval, PendingApprovalKind, PendingAskUser, PendingElicitation,
-    PendingQuestion, PromptState, RoutingSnapshot, ToastKind, ToolCallStatus, TurnItem, now_ms,
+    PendingQuestion, RoutingSnapshot, ToastKind, ToolCallStatus, TurnItem, now_ms,
 };
 
 pub(super) fn apply_approval_request(state: &mut AgentState, ev: &ApprovalRequestEvent) {
@@ -254,52 +253,6 @@ pub(super) fn apply_routing_event(
         RoutingEventKind::GroupDrained | RoutingEventKind::SpecFallback
     ) {
         effects.routing_failover = Some(ev.clone());
-    }
-}
-
-pub(super) fn apply_prompt_list(state: &mut AgentState, ev: &PromptListEvent) {
-    state.prompt = Some(PromptState {
-        available: ev.available.clone(),
-        current_spec: ev.current_spec.clone(),
-        active_layers: ev.active_layers.clone(),
-        selection: ev.selection.clone(),
-        profile: ev.profile.clone(),
-        fallback_reason: ev.fallback_reason.clone(),
-        groups: ev.groups.clone(),
-    });
-}
-
-pub(super) fn apply_prompt_switched(
-    state: &mut AgentState,
-    ev: &PromptSwitchedEvent,
-    effects: &mut ReduceEffects,
-) {
-    let toast_needed = should_toast_prompt_switched(state.prompt.as_ref(), ev);
-    let next = match state.prompt.take() {
-        Some(mut prev) => {
-            prev.active_layers = ev.active_layers.clone();
-            prev.selection = ev.selection.clone();
-            prev.profile = ev.profile.clone();
-            prev.fallback_reason = ev.fallback_reason.clone();
-            prev
-        }
-        None => PromptState {
-            available: Vec::new(),
-            current_spec: String::new(),
-            active_layers: ev.active_layers.clone(),
-            selection: ev.selection.clone(),
-            profile: ev.profile.clone(),
-            fallback_reason: ev.fallback_reason.clone(),
-            groups: Vec::new(),
-        },
-    };
-    state.prompt = Some(next);
-    if toast_needed {
-        effects.toasts.push(PendingToast::key(
-            ToastKind::Info,
-            "toast.promptRefreshed",
-            vec![],
-        ));
     }
 }
 

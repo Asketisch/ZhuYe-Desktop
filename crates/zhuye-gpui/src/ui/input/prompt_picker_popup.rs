@@ -13,7 +13,7 @@ use crate::theme::tokens::{RADIUS_MD, RADIUS_XS, ZhuyeTheme};
 use crate::ui::input::pickers::ComposerPickersState;
 use crate::ui::input::prompt_picker_state::{
     apply_prompt_pick, current_prompt_selection, effective_prompt_catalog, extra_prompt_layers,
-    find_variant_label,
+    format_prompt_profile_label,
 };
 use crate::ui::primitives::{tr, tr_vars};
 
@@ -116,12 +116,11 @@ fn build_prompt_level1_rows(
 ) -> Vec<AnyElement> {
     let st = pickers.read(cx);
     let extra = extra_prompt_layers(available, groups);
-    let auto_hint = match (&st.auto_prompt_preview, fallback_reason) {
-        (Some(matched), _) => Some(
-            find_variant_label(groups, matched)
-                .map(|(g, v)| format!("{g} · {v}"))
-                .unwrap_or_else(|| matched.clone()),
-        ),
+    let auto_hint = match (
+        &st.auto_prompt_preview,
+        st.auto_prompt_fallback.as_deref().or(fallback_reason),
+    ) {
+        (Some(matched), _) => Some(format_prompt_profile_label(groups, matched)),
         (None, Some(reason)) => Some(reason.to_string()),
         (None, None) => None,
     };
@@ -132,9 +131,7 @@ fn build_prompt_level1_rows(
             Some(h) => format!("{} ({h})", tr("composer.controls.prompt.auto", cx)),
             None => tr("composer.controls.prompt.auto", cx),
         },
-        PromptSelection::Manual { profile } => find_variant_label(groups, profile)
-            .map(|(g, v)| format!("{g} · {v}"))
-            .unwrap_or_else(|| profile.clone()),
+        PromptSelection::Manual { profile } => format_prompt_profile_label(groups, profile),
     };
 
     let sid_owned = sid.map(str::to_string);

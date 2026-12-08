@@ -89,10 +89,18 @@ async fn home_emblem_2_5x_status_bar_clean_and_all_home_i18n_localized(cx: &mut 
         }
     });
 
-    // 首页不再直接平铺 4 个快捷模板（已迁入 + 菜单）
+    // 首页不再直接平铺 4 个快捷模板（已迁入 + 菜单）也不再展示最近会话卡片
     assert!(
         vcx.debug_bounds("hero-starter-0").is_none(),
         "首页英雄区不应直接渲染起始模板芯片"
+    );
+    assert!(
+        vcx.debug_bounds("zhuye-home-hero").is_some(),
+        "首页应渲染简洁英雄区"
+    );
+    assert!(
+        vcx.debug_bounds("hero-rec-0").is_none(),
+        "开屏主页不应展示最近历史会话卡片"
     );
     // 左下角状态条不再显示权限模式与模型指示
     assert!(

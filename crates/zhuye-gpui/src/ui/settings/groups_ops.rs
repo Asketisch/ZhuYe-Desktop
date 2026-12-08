@@ -312,9 +312,15 @@ impl GroupsSectionView {
         self.busy = true;
         cx.notify();
 
+        let saved_new_prompt = cx
+            .try_global::<crate::stores::PreferencesStore>()
+            .and_then(|prefs| crate::stores::policy::read_prompt_selection(prefs, None));
         cx.spawn(async move |weak, cx| {
             let res = host
                 .spawn_agent(|agent| async move {
+                    if let Some(sel) = saved_new_prompt.as_ref() {
+                        services::prompts::sync_unbound_prompt_selection(&agent, sel);
+                    }
                     services::config::save_config_and_catalog(&agent, cfg_out, cat_out).await
                 })
                 .await;

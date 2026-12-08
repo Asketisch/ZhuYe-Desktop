@@ -8927,6 +8927,90 @@
     "en": "Global User Instructions (~/.zhuye/AGENTS.md)",
     "zh-CN": "全局用户指令 (~/.zhuye/AGENTS.md)"
   },
+  "settings.promptsPreview.activeBadge": {
+    "en": "Active",
+    "zh-CN": "当前生效"
+  },
+  "settings.promptsPreview.builtinBadge": {
+    "en": "Built-in",
+    "zh-CN": "内置"
+  },
+  "settings.promptsPreview.copyBtn": {
+    "en": "Copy",
+    "zh-CN": "复制"
+  },
+  "settings.promptsPreview.copied": {
+    "en": "Prompt copied to clipboard",
+    "zh-CN": "提示词已复制到剪贴板"
+  },
+  "settings.promptsPreview.currentModelBar": {
+    "en": "Active model: {model}",
+    "zh-CN": "当前模型：{model}"
+  },
+  "settings.promptsPreview.customBadge": {
+    "en": "Custom",
+    "zh-CN": "自定义"
+  },
+  "settings.promptsPreview.defaultLabel": {
+    "en": "ZhuYe Default",
+    "zh-CN": "烛夜默认提示词"
+  },
+  "settings.promptsPreview.emptyFilter": {
+    "en": "No matching prompt presets",
+    "zh-CN": "未找到匹配的提示词方案"
+  },
+  "settings.promptsPreview.includeTools": {
+    "en": "Include tool docs",
+    "zh-CN": "含工具说明"
+  },
+  "settings.promptsPreview.layerChain": {
+    "en": "Layer stack: {chain}",
+    "zh-CN": "叠加链：{chain}"
+  },
+  "settings.promptsPreview.modeMerged": {
+    "en": "Full merged",
+    "zh-CN": "全部合并"
+  },
+  "settings.promptsPreview.modeOverrides": {
+    "en": "Preset overrides",
+    "zh-CN": "仅本方案"
+  },
+  "settings.promptsPreview.noOverrides": {
+    "en": "This preset inherits all sections from the default layer; switch to \"Full merged\" to view the complete prompt.",
+    "zh-CN": "当前方案未额外覆写段落（沿用默认层），可切换「全部合并」查看完整内容。"
+  },
+  "settings.promptsPreview.searchPlaceholder": {
+    "en": "Filter presets or models…",
+    "zh-CN": "搜索厂商、模型或方案标识…"
+  },
+  "settings.promptsPreview.sectionCustom": {
+    "en": "Custom prompt layers",
+    "zh-CN": "自定义提示词层"
+  },
+  "settings.promptsPreview.sectionDefault": {
+    "en": "Base default",
+    "zh-CN": "基础默认"
+  },
+  "settings.promptsPreview.sectionVendors": {
+    "en": "Built-in vendor presets",
+    "zh-CN": "内置厂商与模型预设"
+  },
+  "settings.promptsPreview.stats": {
+    "en": "{sections} section(s) · {chars} chars",
+    "zh-CN": "{sections} 个段落 · {chars} 字符"
+  },
+  "settings.promptsPreview.tagInherited": {
+    "en": "Inherited",
+    "zh-CN": "继承自默认"
+  },
+  "settings.promptsPreview.tagOverride": {
+    "en": "Override",
+    "zh-CN": "本方案定制"
+  },
+  "settings.promptsPreview.title": {
+    "en": "Built-in prompts",
+    "zh-CN": "内置提示词"
+  },
   "settings.save": {
     "en": "Save to ~/.zhuye/config.toml",
     "zh-CN": "保存到 ~/.zhuye/config.toml"
@@ -9102,6 +9186,10 @@
   "settingsPage.nav.plugins": {
     "en": "Plugins",
     "zh-CN": "插件"
+  },
+  "settingsPage.nav.prompts": {
+    "en": "Built-in prompts",
+    "zh-CN": "内置提示词"
   },
   "settingsPage.nav.remote": {
     "en": "Remote devices",
@@ -11007,9 +11095,29 @@
     "en": "No sessions to clear.",
     "zh-CN": "没有可清空的会话。"
   },
+  "toast.promptAutoFallback": {
+    "en": "Smart prompt unmatched; fell back to default prompt",
+    "zh-CN": "智能提示词未命中专属方案，已回落默认提示词"
+  },
+  "toast.promptAutoMatched": {
+    "en": "Smart prompt matched: {label}",
+    "zh-CN": "智能提示词已匹配：{label}"
+  },
+  "toast.promptAutoModelSwitched": {
+    "en": "Smart prompt switched with model: {label}",
+    "zh-CN": "智能提示词已随模型切换：{label}"
+  },
   "toast.promptRefreshed": {
     "en": "Prompt updated",
     "zh-CN": "提示词已更新"
+  },
+  "toast.promptSelected": {
+    "en": "Prompt switched: {label}",
+    "zh-CN": "提示词已切换：{label}"
+  },
+  "toast.promptSelectedDefault": {
+    "en": "Prompt switched: Follow default",
+    "zh-CN": "提示词已切换：跟随默认"
   },
   "toast.rewound": {
     "en": "Rewound {count} message(s)",

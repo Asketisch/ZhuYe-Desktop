@@ -340,9 +340,18 @@ pub(crate) fn render_picker_popup_body(
                         let g = tgt.group.clone();
                         let m = tgt.model.clone();
                         let c = tgt.credential.clone();
+                        let saved_new_prompt =
+                            cx.try_global::<PreferencesStore>().and_then(|prefs| {
+                                crate::stores::policy::read_prompt_selection(prefs, None)
+                            });
                         cx.spawn(async move |cx| {
                             let res = host
                                 .spawn_agent(|agent| async move {
+                                    if let Some(sel) = saved_new_prompt.as_ref() {
+                                        services::prompts::sync_unbound_prompt_selection(
+                                            &agent, sel,
+                                        );
+                                    }
                                     services::config::set_model(&agent, g, m, c).await
                                 })
                                 .await;

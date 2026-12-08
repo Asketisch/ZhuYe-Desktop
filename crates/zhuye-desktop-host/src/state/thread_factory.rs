@@ -361,6 +361,8 @@ pub fn construct_thread(
     if let Some(mode) = initial_mode {
         cfg = cfg.with_initial_permission_mode(mode);
     }
+    // 统一按当前内存配置快照同步默认提示词策略（覆盖 `with_m4` 读默认路径及占位线程缺省值）。
+    *cfg.prompt_default.write() = cfg_snapshot.prompts.clone();
 
     // v1.x side-channel driver:引擎原生旁路 agent(WP9,develop 收编)。
     // 装配单源在 `session_deps::build_side_channel_driver`:与上游
