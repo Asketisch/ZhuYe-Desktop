@@ -52,11 +52,12 @@ ZhuYe's headless mode (`zhuye exec "..."`) and the SDKs share the same `zhuye_co
 
 - In-house streaming chunked Markdown + Mermaid / LaTeX SVG rasterization + code highlighting + image lightbox
 - 120 Hz batched delivery via `GpuiPlatformSink`, with 0 ms passthrough for control-flow events
-- Native GPU-rasterized terminal (VTE + `portable-pty`, CJK wide chars and SGR mouse), single-slot CDP browser canvas, virtualized Unified/Split code-diff review, and grouped cards for consecutive tool calls
+- Native GPU-rasterized terminal (VTE + `portable-pty`, CJK wide chars and SGR mouse), single-slot CDP browser canvas, virtualized Unified/Split code-diff review, grouped cards for consecutive tool calls, and settled-turn deliverable summaries (`WorkspaceChanges` / `presented` badges)
+- Side-channel, read-only `/btw` aside Q&A, and blind multi-model comparison (`Arena`) three-tab workbench
 
 ### Approvals & user questions
 
-- **Approval dialog / inline bar**: tools / hooks / plans — allow once / always allow / deny
+- **Approval dialog / inline bar**: tools / hooks / plans — allow once / always allow / inline JSON argument editing with re-authorization (`ApproveEdited`) / deny
 - **Question panel**: multiple questions, multiple choice, free-text answers
 - **Plan review & execution**: expand the review, submit changes, switch the proposal
 
@@ -69,17 +70,17 @@ ZhuYe's headless mode (`zhuye exec "..."`) and the SDKs share the same `zhuye_co
 ### Host & configuration
 
 - **In-process** pure-Rust host `crates/zhuye-desktop-host/` (no daemon, zero JSON-IPC serialization cost), sharing the same `zhuye_core::AgentThread` and `zhuye_protocol` model as the headless side
-- UI-agnostic host services split into 28 domain modules (`crates/zhuye-desktop-host/src/services/`)
-- `ZhuyeTheme`-based warm-graphite dark / light themes with a one-click Monochrome mode, plus 84 namespaces and 2,927 embedded bilingual i18n strings
+- UI-agnostic host services split into 33 domain modules (`crates/zhuye-desktop-host/src/services/`), integrating 20 default/gated bundled plugins, quarantined candidate-skill review (`Marketplace`), HTTP MCP OAuth 2.1 + PKCE login, and outbound domain allowlist / `strict_network` sandbox controls
+- `ZhuyeTheme`-based warm-graphite dark / light themes with a one-click Monochrome mode, plus 90 namespaces and 3,125 embedded bilingual i18n strings
 - Model groups (the single access layer: `[[model_group]]`, each group able to hold multiple credentials) and persisted settings forms
 
 ### Model groups & automatic quota failover
 
 - A model group is the only unit of access: each group can hold multiple `[[<group id>.credentials]]` entries (label / api_key / base_url / model / quota window declaration), managed in Settings → Model Groups or the Models page
 - One-click default group switch (`[active].group`): saving hot-rebuilds the credential pool and force-rebinds the current session — context preserved, no restart
-- Within a group pool, 401 / 429 / 5xx / network errors rotate credentials automatically; `routing` events surface each switch in the status bar
+- Within a group pool, 401 / 429 / 5xx / network errors rotate credentials automatically alongside `CircuitBreaker` adaptive circuit breaking and one-click reset; supports `Sticky` / `Rotate` / `Usage` / `ExpiryFirst` routing strategies and `intent_routing`, with `routing` events surfaced in the status bar
 - Cross-group failover on quota exhaustion: `quota_exhausted` and exhaustion-shaped errors trigger an automatic switch to the next group with an available credential, with a toast notification (toggleable in Settings, 60 s debounce)
-- Quota checks via official usage APIs: zhipu / kimi / minimax / zenmux; other endpoints fall back to local token accounting
+- Free-tier compliance filtering via `tos_avoid` / `tos_sensitive`; quota checks via official usage APIs: zhipu / kimi / minimax / zenmux; other endpoints fall back to local token accounting
 
 ---
 
@@ -164,7 +165,7 @@ bash tests/e2e_gateway/run.sh                           # Headless 36-scenario o
 ZhuYe-Desktop/
 ├── zhuye-agent/              # git submodule of the ZhuYe repo (zhuye-* core crates, read-only mirror)
 ├── crates/
-│   ├── zhuye-desktop-host/   # Pure-Rust desktop host & domain layer (MinimalAgent + domain/ + 28 domain services + examples/desktop_ipc_bridge)
+│   ├── zhuye-desktop-host/   # Pure-Rust desktop host & domain layer (MinimalAgent + domain/ + 33 domain services + examples/desktop_ipc_bridge)
 │   └── zhuye-gpui/           # Pure-Rust GPUI native frontend (theme / i18n / stores / widgets / ui / os)
 ├── assets/                   # App icons, macOS Entitlements.plist and Windows manifests
 ├── archive/tauri/            # Archived pre-refactor Tauri 2 + React 19 source (read-only)
@@ -177,10 +178,10 @@ ZhuYe-Desktop/
 
 ## In-Process Host ↔ GPUI Architecture
 
-The pure-Rust frontend `crates/zhuye-gpui` reaches `crates/zhuye-desktop-host/src/services/` (28 domain modules) and `MinimalAgent` directly from `HostRuntime` on its own Tokio runtime:
+The pure-Rust frontend `crates/zhuye-gpui` reaches `crates/zhuye-desktop-host/src/services/` (33 domain modules) and `MinimalAgent` directly from `HostRuntime` on its own Tokio runtime:
 
 - Control and submission actions: strongly-typed async functions in `zhuye_desktop_host::services::*` plus `Op` passed straight to `AgentThread`.
-- Event fan-out: `HostPlatformSink` → `GpuiPlatformSink` (120 Hz batched delivery, 0 ms passthrough for control flow) → `AgentStore::ingest_foreground_batch` (exhaustively covering all 62 `EventMsg` variants).
+- Event fan-out: `HostPlatformSink` → `GpuiPlatformSink` (120 Hz batched delivery, 0 ms passthrough for control flow) → `AgentStore::ingest_foreground_batch` (exhaustively covering all 64 `EventMsg` variants).
 
 Protocol envelope and headless channel spec: [`docs/protocol-bridge.en.md`](docs/protocol-bridge.en.md).
 
