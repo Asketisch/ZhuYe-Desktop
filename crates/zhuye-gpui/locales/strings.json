@@ -4063,9 +4063,21 @@
     "en": "Context, tokens and runtime",
     "zh-CN": "上下文、Token 与运行时"
   },
+  "harness.launcher.leaderboardsDesc": {
+    "en": "Model capability & cost rankings",
+    "zh-CN": "模型能力与调用成本榜"
+  },
+  "harness.launcher.noMatches": {
+    "en": "No matching panels or files",
+    "zh-CN": "没有匹配的面板或文件"
+  },
   "harness.launcher.open": {
     "en": "Open",
     "zh-CN": "打开"
+  },
+  "harness.launcher.openUrl": {
+    "en": "Open {url} in Browser",
+    "zh-CN": "在浏览器中打开 {url}"
   },
   "harness.launcher.planDesc": {
     "en": "Current plan and approval",
@@ -4074,6 +4086,14 @@
   "harness.launcher.reviewDesc": {
     "en": "Workspace git diff",
     "zh-CN": "工作区 Git 改动"
+  },
+  "harness.launcher.searchPlaceholder": {
+    "en": "Search files, tools, or enter URL…",
+    "zh-CN": "搜索文件、工具或输入 URL…"
+  },
+  "harness.launcher.terminalDesc": {
+    "en": "Open bottom terminal and view output",
+    "zh-CN": "展开底部命令行终端"
   },
   "harness.launcher.usageDesc": {
     "en": "Tokens, cost and tool stats",
@@ -4368,8 +4388,8 @@
     "zh-CN": "亮色主题"
   },
   "harness.title.inspect": {
-    "en": "Inspector dock",
-    "zh-CN": "检查器"
+    "en": "Toggle side panel",
+    "zh-CN": "切换右侧栏"
   },
   "harness.title.mono": {
     "en": "Toggle monochrome mode",

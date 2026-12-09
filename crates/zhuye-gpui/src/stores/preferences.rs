@@ -57,6 +57,22 @@ pub struct PersistedShellUi {
     pub inspector_tab: String,
     pub active_kind: String,
     pub open_kinds: Vec<String>,
+    /// 标记是否已完成右侧栏默认空页签迁移（旧版 JSON 缺省反序列化为 `false`）。
+    #[serde(default = "legacy_dock_tabs_v2")]
+    pub dock_tabs_v2: bool,
+}
+
+const fn legacy_dock_tabs_v2() -> bool {
+    false
+}
+
+/// 判定是否为旧版本未经过用户定制的出厂默认右侧栏列表。
+fn is_legacy_factory_dock_tabs(shell: &PersistedShellUi) -> bool {
+    !shell.dock_open
+        && shell.open_kinds.len() == 3
+        && shell.open_kinds[0] == "inspector"
+        && shell.open_kinds[1] == "browser"
+        && shell.open_kinds[2] == "leaderboards"
 }
 
 impl Default for PersistedShellUi {
@@ -71,12 +87,9 @@ impl Default for PersistedShellUi {
             semantic: false,
             capsule_open: false,
             inspector_tab: "overview".to_string(),
-            active_kind: "inspector".to_string(),
-            open_kinds: vec![
-                "inspector".to_string(),
-                "browser".to_string(),
-                "leaderboards".to_string(),
-            ],
+            active_kind: String::new(),
+            open_kinds: Vec::new(),
+            dock_tabs_v2: true,
         }
     }
 }
@@ -151,6 +164,14 @@ impl PreferencesStore {
             .and_then(|raw| serde_json::from_str::<GpuiPrefsData>(&raw).ok())
             .unwrap_or_default();
         data.ui_prefs = data.ui_prefs.normalized();
+        // 旧版未定制的出厂默认页签列表迁移为空，展开右侧栏时再由用户通过空白新标签页按需选择。
+        if !data.shell_ui.dock_tabs_v2 {
+            if is_legacy_factory_dock_tabs(&data.shell_ui) {
+                data.shell_ui.open_kinds.clear();
+                data.shell_ui.active_kind.clear();
+            }
+            data.shell_ui.dock_tabs_v2 = true;
+        }
         // 未建会话首页草稿仅保留在进程内存中，冷启动不从磁盘恢复，自动屏蔽历史遗留脏数据。
         data.drafts.remove(NEW_SESSION_DRAFT_KEY);
         Self {
@@ -360,5 +381,45 @@ mod tests {
         let reloaded = PreferencesStore::load_from(Some(path));
         assert!(reloaded.read_draft(NEW_SESSION_DRAFT_KEY).is_empty());
         assert_eq!(reloaded.read_draft("sess-1"), "已绑定会话未发送草稿");
+    }
+
+    #[test]
+    fn legacy_default_dock_tabs_migrate_to_empty_while_custom_tabs_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy_path = dir.path().join("legacy-default.json");
+        let legacy_default = serde_json::json!({
+            "shellUi": {
+                "dockOpen": false,
+                "activeKind": "inspector",
+                "openKinds": ["inspector", "browser", "leaderboards"]
+            }
+        });
+        std::fs::write(
+            &legacy_path,
+            serde_json::to_vec_pretty(&legacy_default).unwrap(),
+        )
+        .unwrap();
+        let migrated = PreferencesStore::load_from(Some(legacy_path)).snapshot();
+        assert!(migrated.shell_ui.dock_tabs_v2);
+        assert!(migrated.shell_ui.open_kinds.is_empty());
+        assert!(migrated.shell_ui.active_kind.is_empty());
+
+        let custom_path = dir.path().join("legacy-custom.json");
+        let legacy_custom = serde_json::json!({
+            "shellUi": {
+                "dockOpen": true,
+                "activeKind": "review",
+                "openKinds": ["inspector", "review"]
+            }
+        });
+        std::fs::write(
+            &custom_path,
+            serde_json::to_vec_pretty(&legacy_custom).unwrap(),
+        )
+        .unwrap();
+        let kept = PreferencesStore::load_from(Some(custom_path)).snapshot();
+        assert!(kept.shell_ui.dock_tabs_v2);
+        assert_eq!(kept.shell_ui.open_kinds, vec!["inspector", "review"]);
+        assert_eq!(kept.shell_ui.active_kind, "review");
     }
 }

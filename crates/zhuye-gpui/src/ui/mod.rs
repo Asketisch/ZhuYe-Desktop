@@ -64,7 +64,7 @@ pub struct HarnessAppShell {
     titlebar: Entity<TitleBarView>,
     pub(crate) sidebar: Entity<SidebarView>,
     pub chat: Entity<ChatView>,
-    dock: Entity<DockPanelView>,
+    pub dock: Entity<DockPanelView>,
     pub(crate) bottom_dock: Entity<BottomTerminalDock>,
     status_bar: Entity<StatusBarView>,
     palette: Entity<CommandPaletteView>,

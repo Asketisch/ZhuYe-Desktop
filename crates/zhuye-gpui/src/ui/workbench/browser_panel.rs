@@ -55,6 +55,16 @@ impl BrowserPanelView {
         }
     }
 
+    /// 外部快捷入口（如空白新标签页输入 URL）触发：同步地址栏并启动/导航至目标地址。
+    pub fn open_url(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.last_synced_url = url.clone();
+        let url_input_val = url.clone();
+        self.url_input
+            .update(cx, |s, cx| s.set_value(url_input_val, window, cx));
+        self.browser.update(cx, |b, cx| b.open_url(url, cx));
+        cx.notify();
+    }
+
     pub fn scan_local_ports(&mut self, cx: &mut Context<Self>) {
         if self.scanning_ports {
             return;
@@ -100,6 +110,7 @@ impl Render for BrowserPanelView {
         let open_ports = self.ports.clone();
         div()
             .id("zhuye-browser-panel")
+            .debug_selector(|| "zhuye-browser-panel".into())
             .size_full()
             .flex()
             .flex_col()

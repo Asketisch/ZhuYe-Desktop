@@ -41,10 +41,10 @@ impl ShellActions {
             let next_open = !s.dock_open;
             if next_open && s.open_tabs.is_empty() {
                 if let Some(p) = prefs {
-                    s.open_dock_tab(DockTabKind::Inspector, None, None, p, cx);
+                    s.open_dock_tab(DockTabKind::NewTab, None, None, p, cx);
                 } else {
                     let fallback = PreferencesStore::load_from(None);
-                    s.open_dock_tab(DockTabKind::Inspector, None, None, &fallback, cx);
+                    s.open_dock_tab(DockTabKind::NewTab, None, None, &fallback, cx);
                 }
                 return;
             }
@@ -64,6 +64,18 @@ impl ShellActions {
                 s.term_open = !s.term_open;
                 cx.notify();
             }
+        });
+    }
+
+    /// 展开底部终端面板并请求聚焦当前终端标签页（已展开时保持展开不误关闭）。
+    pub fn open_term(cx: &mut App) {
+        Self::update_with_prefs(cx, |s, prefs, cx| {
+            s.term_open = true;
+            s.focus_term_seq = s.focus_term_seq.saturating_add(1);
+            if let Some(p) = prefs {
+                p.update(|d| d.shell_ui.term_open = true);
+            }
+            cx.notify();
         });
     }
 
