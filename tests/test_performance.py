@@ -36,6 +36,14 @@ class PerformanceScriptTest(unittest.TestCase):
         self.assertEqual(perf._cargo_profile_args("release"), ["--release"])
         self.assertEqual(perf._cargo_profile_args("release-fast"), ["--profile", "release-fast"])
 
+    def test_cargo_target_args_mapping(self) -> None:
+        self.assertEqual(perf._cargo_target_args(None), [])
+        self.assertEqual(perf._cargo_target_args("i686-pc-windows-msvc"), ["--target", "i686-pc-windows-msvc"])
+        with mock.patch.dict(perf.os.environ, {"ZHUYE_PERF_CARGO_TARGET": "i686-pc-windows-msvc"}, clear=False):
+            self.assertEqual(perf._resolve_cargo_target(), "i686-pc-windows-msvc")
+        with mock.patch.dict(perf.os.environ, {"ZHUYE_PERF_CARGO_TARGET": "  "}, clear=False):
+            self.assertIsNone(perf._resolve_cargo_target())
+
     def test_run_returns_diagnostic_result_on_timeout(self) -> None:
         timeout_exc = subprocess.TimeoutExpired(
             cmd=["cargo", "test"],

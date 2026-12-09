@@ -8,7 +8,7 @@
 
 ## 模块布局
 
-- `build.rs`：Windows MSVC（`TARGET_ENV=msvc`）下为二进制链接目标嵌入 `assets/windows/app-manifest.xml`（`comctl32 v6` 与高分屏 PerMonitorV2 DPI 清单）
+- `build.rs`：Windows MSVC（`TARGET_ENV=msvc`）下为二进制链接目标嵌入 `assets/windows/app-manifest.xml`（`comctl32 v6` 与高分屏 PerMonitorV2 DPI 清单），并在 Windows 宿主机经 `[target.'cfg(target_os = "windows")'.build-dependencies]` 引入的 `embed-resource` 向 `zhuye-desktop` 主二进制编译链接 `assets/icons/icon.ico` 与 `VS_VERSION_INFO` 版本元数据（兼容 `x64`/`x86`/`arm64` 交叉编译）
 - `src/app/`：`HostRuntime` 调度桥（私有化内部 `tokio` 运行时与浏览器单槽 `latest_browser_jpeg` / `browser_frame_seq`，统一通过 `spawn` / `spawn_agent` / `tokio_handle` / `browser_frame_if_newer` 与测试专用 `block_on` 暴露 + `GpuiPlatformSink` + 会话/后台事件订阅 8ms/120Hz 节流合并与控制事件 0ms 直通 + `boot_for_test` 无头测试入口，harness 经 `MinimalAgent::new_empty_isolated` 与 `ensure_isolated_zhuye_home_for_test` 以空默认配置启动、不读写真实用户 `~/.zhuye`）
 - `src/theme/`：`ZhuyeTheme`（暖石墨暗色 `0x1a1a1a` / 亮色 `0xf2f1ee` 与经 `apply_monochrome_override` 收敛的单色梯度覆盖）、`ctx_palette`（上下文窗口 7 类目语义色板、3D 硅晶核心沙盘光学基板令牌与 `mix_srgb` / `brighten_hsla` / `darken_hsla`）、`UiPrefs` 与 `ThemeState` 全局（注入 `gpui_kit::component::Theme` 并监听系统外观切换）
 - `src/i18n/`：`Locale` 探测与回退、大括号 `{key}` 插值与 `pluralize`，内嵌全量 `locales/strings.json`（88 命名空间、3,125 条双语文案），全局广播驱动所有输入框占位符与视图重绘

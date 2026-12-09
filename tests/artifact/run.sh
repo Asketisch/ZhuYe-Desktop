@@ -2,7 +2,7 @@
 # tests/artifact/run.sh —— 发布产物审查层(发布门禁 L4)。
 #
 # 这一层不看源码,看**真正要发出去的东西**:
-#   - bundle 是否存在(按平台找 .app / .deb / .AppImage / .msi);
+#   - bundle 是否存在(按平台找 .app / .deb / .AppImage / -setup.exe / .msi);
 #   - macOS .app 的 Info.plist 键是否齐、版本是否与 Cargo.toml 一致;
 #   - 原生 GPUI 资源(.icns / 可执行文件)是否完备;
 #   - bundle 里有没有开发残留(.DS_Store / sourcemap / node_modules);
@@ -10,7 +10,7 @@
 #     后者才是真正发出去的形态);
 #   - Linux .deb 深度解包(usr/bin 可执行 / .desktop(Exec) / 图标 /
 #     control 版本)与 .AppImage 解包(AppRun / .desktop);
-#   - Windows .msi 管理映像解包(exe 存在 + ProductVersion);
+#   - Windows -setup.exe 安装向导校验（PE COFF 机器码 + Inno Setup + 可执行架构静默安装冒烟）与 .msi 深度校验（Template 架构 + 管理映像/COM 表 + exe 版本）;
 #   - 启动冒烟(二进制真的能起来,8-10s 内不崩)—— 默认关,
 #     CI 或 ARTIFACT_LAUNCH_SMOKE=1 时启用(本机跑会弹真窗口)。
 #
@@ -51,6 +51,7 @@ check_expected_artifacts() {
             Linux:deb) dir=deb; pattern='*.deb'; kind=f ;;
             Linux:appimage) dir=appimage; pattern='*.AppImage'; kind=f ;;
             MINGW*:msi|MSYS*:msi|CYGWIN*:msi) dir=msi; pattern='*.msi'; kind=f ;;
+            MINGW*:setup|MSYS*:setup|CYGWIN*:setup) dir=setup; pattern='*-setup.exe'; kind=f ;;
             MINGW*:exe|MSYS*:exe|CYGWIN*:exe) dir=exe; pattern='*.exe'; kind=f ;;
             *) echo "不支持的平台或产物类型:$PLATFORM/$item"; return 1 ;;
         esac
@@ -76,6 +77,7 @@ APP_BUNDLE=""
 DEB_FILE=""
 APPIMAGE_FILE=""
 MSI_FILE=""
+SETUP_FILE=""
 EXE_FILE=""
 case "$PLATFORM" in
     Darwin)
@@ -87,6 +89,7 @@ case "$PLATFORM" in
         ;;
     MINGW* | MSYS* | CYGWIN*)
         MSI_FILE=$(find "$DIST_DIR/msi" -maxdepth 1 -type f -name '*.msi' 2>/dev/null | head -1)
+        SETUP_FILE=$(find "$DIST_DIR/setup" -maxdepth 1 -type f -name '*-setup.exe' 2>/dev/null | head -1)
         EXE_FILE=$(find "$DIST_DIR/exe" -maxdepth 1 -type f -name '*.exe' 2>/dev/null | head -1)
         ;;
 esac
@@ -96,6 +99,7 @@ FOUND_ANY=""
 [ -n "$DEB_FILE" ] && FOUND_ANY=1
 [ -n "$APPIMAGE_FILE" ] && FOUND_ANY=1
 [ -n "$MSI_FILE" ] && FOUND_ANY=1
+[ -n "$SETUP_FILE" ] && FOUND_ANY=1
 [ -n "$EXE_FILE" ] && FOUND_ANY=1
 
 workspace_pkg_version() {
@@ -430,65 +434,133 @@ if [ -n "$APPIMAGE_FILE" ]; then
     fi
 fi
 
-# ── 4. Windows:.exe / .msi ──────────────────────────────────────────────
-if [ -n "$EXE_FILE" ]; then
-    check_windows_exe() {
-        [ -s "$EXE_FILE" ] && [ -x "$EXE_FILE" ] || { echo ".exe 缺失或不可执行:$EXE_FILE"; return 1; }
-        local pkg_version out
-        pkg_version=$(workspace_pkg_version)
-        out=$("$EXE_FILE" --version 2>/dev/null | tr -d '\r' || true)
-        if [ -n "$pkg_version" ] && [ -n "$out" ] && [[ "$out" != *"$pkg_version"* ]]; then
-            echo "zhuye-desktop.exe --version='$out' ≠ Cargo.toml=$pkg_version"
+# ── 4. Windows:-setup.exe / .exe / .msi ──────────────────────────────────
+verify_windows_bin_pe() {
+    local bin="$1" expected_arch="$2" expected_ver="${3:-}"
+    [ -s "$bin" ] || { echo "Windows 二进制缺失或为空:$bin"; return 1; }
+    local actual_mach expected_mach
+    actual_mach=$(pe_machine_hex "$bin" || true)
+    [ -n "$actual_mach" ] || { echo "无效 PE/COFF 可执行头:$bin"; return 1; }
+    if [ -n "$expected_arch" ]; then
+        expected_mach=$(win_arch_to_pe_machine "$expected_arch" || true)
+        if [ -n "$expected_mach" ] && [ "$actual_mach" != "$expected_mach" ]; then
+            echo "PE Machine=$actual_mach (${bin}) ≠ 预期 ${expected_arch} ($expected_mach)"
             return 1
         fi
-        echo "Windows .exe 校验通过($(basename "$EXE_FILE"), $(wc -c < "$EXE_FILE" | tr -d ' ') 字节)"
+    fi
+    if [ -n "$expected_ver" ] && command -v powershell >/dev/null 2>&1; then
+        local win_bin vi_ver
+        win_bin=$(cygpath -w "$bin" 2>/dev/null || echo "$bin")
+        vi_ver=$(powershell -NoProfile -Command "(Get-Item '$win_bin').VersionInfo.ProductVersion" 2>/dev/null | tr -d '\r' || true)
+        if [ -n "$vi_ver" ] && [ "$vi_ver" != "$expected_ver" ]; then
+            echo "PE VersionInfo.ProductVersion=$vi_ver ≠ Cargo.toml=$expected_ver ($bin)"
+            return 1
+        fi
+    fi
+    return 0
+}
+
+if [ -n "$SETUP_FILE" ]; then
+    check_windows_setup() {
+        [ -s "$SETUP_FILE" ] || { echo "setup 安装包缺失或为空:$SETUP_FILE"; return 1; }
+        local pkg_version win_arch release_exe
+        pkg_version=$(workspace_pkg_version)
+        win_arch=$(win_arch_from_name "$SETUP_FILE")
+        # 校验安装向导本身的 PE 头与 Inno Setup 标识
+        verify_windows_bin_pe "$SETUP_FILE" "" "$pkg_version" || return 1
+        if ! grep -a -q -F -- "Inno Setup" "$SETUP_FILE"; then
+            echo "setup 安装包缺少 Inno Setup 特征标识:$SETUP_FILE"
+            return 1
+        fi
+        # 校验打包源二进制的真实目标架构与版本资源
+        release_exe="${RELEASE_DIR}/zhuye-desktop.exe"
+        verify_windows_bin_pe "$release_exe" "$win_arch" "$pkg_version" || return 1
+
+        if command -v powershell >/dev/null 2>&1 && windows_host_can_exec "$win_arch"; then
+            local install_dir install_win uninst
+            install_dir=$(mktemp -d "${TMPDIR:-/tmp}/zhuye-setup-audit.XXXXXX")
+            install_win=$(cygpath -w "$install_dir" 2>/dev/null || echo "$install_dir")
+            if ! MSYS_NO_PATHCONV=1 run_with_timeout 120 "$SETUP_FILE" \
+                /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER \
+                /DIR="$install_win" /NOICONS; then
+                rm -rf "$install_dir"
+                echo "Inno Setup 静默安装冒烟失败:$SETUP_FILE"
+                return 1
+            fi
+            local installed_exe="${install_dir}/zhuye-desktop.exe"
+            if ! verify_windows_bin_pe "$installed_exe" "$win_arch" "$pkg_version"; then
+                rm -rf "$install_dir"
+                return 1
+            fi
+            local out
+            out=$("$installed_exe" --version 2>/dev/null | tr -d '\r' || true)
+            if [ -n "$pkg_version" ] && [ -n "$out" ] && [[ "$out" != *"$pkg_version"* ]]; then
+                rm -rf "$install_dir"
+                echo "已安装 zhuye-desktop.exe --version='$out' ≠ Cargo.toml=$pkg_version"
+                return 1
+            fi
+            uninst="${install_dir}/unins000.exe"
+            if [ -x "$uninst" ]; then
+                MSYS_NO_PATHCONV=1 run_with_timeout 60 "$uninst" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART >/dev/null 2>&1 || true
+            fi
+            rm -rf "$install_dir"
+            echo "Windows setup 校验通过($(basename "$SETUP_FILE"), arch=${win_arch:-unknown}, 静默安装+卸载冒烟通过)"
+        else
+            echo "Windows setup 静态校验通过($(basename "$SETUP_FILE"), arch=${win_arch:-unknown}, 非当前可执行宿主已跳过运行态静默安装)"
+        fi
+        return 0
     }
-    tcase "Windows .exe 可执行与版本校验" check_windows_exe
+    tcase "Windows setup 安装向导与载荷架构校验" check_windows_setup
+fi
+
+if [ -n "$EXE_FILE" ]; then
+    check_windows_exe() {
+        local pkg_version win_arch out
+        pkg_version=$(workspace_pkg_version)
+        win_arch=$(win_arch_from_name "$EXE_FILE")
+        verify_windows_bin_pe "$EXE_FILE" "$win_arch" "$pkg_version" || return 1
+        if command -v powershell >/dev/null 2>&1 && windows_host_can_exec "$win_arch"; then
+            [ -x "$EXE_FILE" ] || { echo ".exe 不可执行:$EXE_FILE"; return 1; }
+            out=$("$EXE_FILE" --version 2>/dev/null | tr -d '\r' || true)
+            if [ -n "$pkg_version" ] && [ -n "$out" ] && [[ "$out" != *"$pkg_version"* ]]; then
+                echo "zhuye-desktop.exe --version='$out' ≠ Cargo.toml=$pkg_version"
+                return 1
+            fi
+            echo "Windows .exe 校验通过($(basename "$EXE_FILE"), arch=${win_arch:-unknown}, $(wc -c < "$EXE_FILE" | tr -d ' ') 字节)"
+        else
+            echo "Windows .exe PE 校验通过($(basename "$EXE_FILE"), arch=${win_arch:-unknown}, 交叉目标跳过运行)"
+        fi
+    }
+    tcase "Windows .exe 架构与版本校验" check_windows_exe
 fi
 
 if [ -n "$MSI_FILE" ]; then
     if require_cmd msiexec powershell; then
     check_msi() {
-        local pkg_version
+        local pkg_version win_arch expected_tpl
         pkg_version=$(workspace_pkg_version)
         if [ -z "$pkg_version" ]; then
             echo "读不到 Cargo.toml 版本"; return 1
         fi
-        # 管理解包路径 A:msiexec /a(服务参与,CI 上偶发挂死 —— 必须
-        # 加看门狗,否则审查步骤无限等,烧光整个 job)。
-        local dir
-        dir=$(mktemp -d "${TMPDIR:-/tmp}/zhuye-msi-audit.XXXXXX")
-        # cygpath:git-bash 的 mktemp 路径要转成 Windows 路径给 msiexec。
-        local windir="$dir"
-        command -v cygpath >/dev/null 2>&1 && windir=$(cygpath -w "$dir")
+        win_arch=$(win_arch_from_name "$MSI_FILE")
+        expected_tpl=""
+        [ -n "$win_arch" ] && expected_tpl=$(win_arch_to_msi_template "$win_arch" || true)
+        if [ -f "${RELEASE_DIR}/zhuye-desktop.exe" ]; then
+            verify_windows_bin_pe "${RELEASE_DIR}/zhuye-desktop.exe" "$win_arch" "$pkg_version" || return 1
+        fi
+
         local msi_win
         msi_win=$(cygpath -w "$MSI_FILE" 2>/dev/null || echo "$MSI_FILE")
-        echo "msiexec 管理映像解包(看门狗 180s)..."
-        if run_with_timeout 180 msiexec /a "$msi_win" /qn TARGETDIR="$windir"; then
-            local exe
-            exe=$(find "$dir" -name 'zhuye-desktop*.exe' -o -name 'ZhuYe*.exe' 2>/dev/null | head -1)
-            [ -n "$exe" ] || { echo ".msi 解包后未找到主 exe"; rm -rf "$dir"; return 1; }
-            local ver
-            ver=$(powershell -NoProfile -Command "(Get-Item '$(cygpath -w "$exe" 2>/dev/null || echo "$exe")').VersionInfo.ProductVersion" 2>/dev/null | tr -d '\r')
-            rm -rf "$dir"
-            if [ -n "$ver" ] && [ "$ver" != "$pkg_version" ]; then
-                echo "exe ProductVersion=$ver ≠ Cargo.toml=$pkg_version"
-                return 1
-            fi
-            echo ".msi 深度校验通过(msiexec 解包,exe 版本 $pkg_version)"
-            return 0
-        fi
-        echo "msiexec 路径失败/超时 —— 改走 COM 只读表查询(不经 Windows Installer 服务)"
-        rm -rf "$dir"
-        # 管理解包路径 B:WindowsInstaller.Installer COM 打开数据库只读,
-        # 直接查 Property / File 表 —— 不执行安装序列,不碰服务,不会挂。
-        # exe 存在性经 File 表(负载文件清单)确认;FileName 可能是
-        # "短名|长名" 语法,匹配按包含 + .exe 结尾而非行首锚定。
-        local ps_script psout
+
+        # 始终优先以 COM SummaryInformation 读取 Template（x64/Intel/Arm64）核验 MSI 目标平台
+        local ps_script psout tpl_val ver exe_found
         ps_script=$(cat <<'PSEOF'
 $ErrorActionPreference = 'Stop'
 $i = New-Object -ComObject WindowsInstaller.Installer
 $db = $i.GetType().InvokeMember('OpenDatabase','InvokeMethod',$null,$i,@($env:MSI_WIN,0))
+$sum = $db.GetType().InvokeMember('SummaryInformation','GetProperty',$null,$db,@(0))
+$tpl = $sum.GetType().InvokeMember('Property','GetProperty',$null,$sum,@(7))
+Write-Output ("TEMPLATE=" + $tpl)
 $q = "SELECT Value FROM Property WHERE Property = 'ProductVersion'"
 $v = $db.GetType().InvokeMember('OpenView','InvokeMethod',$null,$db,@($q))
 $v.GetType().InvokeMember('Execute','InvokeMethod',$null,$v,$null)
@@ -509,7 +581,7 @@ PSEOF
 )
         psout=$(MSI_WIN="$msi_win" powershell -NoProfile -ExecutionPolicy Bypass -Command "$ps_script" 2>&1 | tr -d '\r')
         echo "$psout" | sed 's/^/         │ /'
-        local ver exe_found
+        tpl_val=$(echo "$psout" | sed -n 's/^TEMPLATE=//p' | head -1)
         ver=$(echo "$psout" | sed -n 's/^VERSION=//p' | head -1)
         exe_found=$(echo "$psout" | sed -n 's/^EXE_FOUND=//p' | head -1)
         if [ "$exe_found" != "1" ]; then
@@ -520,12 +592,43 @@ PSEOF
             echo "ProductVersion=$ver ≠ Cargo.toml=$pkg_version"
             return 1
         fi
-        echo ".msi 深度校验通过(COM 只读表查询,exe 存在,版本 $pkg_version)"
+        if [ -n "$expected_tpl" ] && [[ "$tpl_val" != "$expected_tpl"* ]]; then
+            echo ".msi Template='$tpl_val' ≠ 预期架构前缀 '${expected_tpl}'"
+            return 1
+        fi
+
+        if windows_host_can_exec "$win_arch"; then
+            # 管理解包路径 A:msiexec /a(服务参与,CI 上偶发挂死 —— 加看门狗,失败时依赖上方 COM 校验兜底)
+            local dir windir
+            dir=$(mktemp -d "${TMPDIR:-/tmp}/zhuye-msi-audit.XXXXXX")
+            windir=$(cygpath -w "$dir" 2>/dev/null || echo "$dir")
+            echo "msiexec 管理映像解包(看门狗 180s)..."
+            if MSYS_NO_PATHCONV=1 run_with_timeout 180 msiexec /a "$msi_win" /qn TARGETDIR="$windir"; then
+                local exe
+                exe=$(find "$dir" -name 'zhuye-desktop*.exe' -o -name 'ZhuYe*.exe' 2>/dev/null | head -1)
+                if [ -z "$exe" ]; then
+                    rm -rf "$dir"
+                    echo ".msi 解包后未找到主 exe"
+                    return 1
+                fi
+                if ! verify_windows_bin_pe "$exe" "$win_arch" "$pkg_version"; then
+                    rm -rf "$dir"
+                    return 1
+                fi
+                rm -rf "$dir"
+                echo ".msi 深度校验通过(msiexec 解包 + COM, arch=${win_arch:-unknown}, 版本 $pkg_version)"
+                return 0
+            fi
+            rm -rf "$dir"
+            echo ".msi 深度校验通过(msiexec 超时/拒访已由 COM 只读表+Template='${tpl_val}' 校验通过)"
+            return 0
+        fi
+        echo ".msi 静态深度校验通过(交叉架构 arch=${win_arch:-unknown}, Template='${tpl_val}', 版本 $pkg_version)"
         return 0
     }
-    tcase ".msi 深度校验(管理映像解包 + exe 版本)" check_msi
+    tcase ".msi 深度校验(Template 架构 + 解包/COM 表 + exe 版本)" check_msi
     else
-        tskip ".msi 深度校验(管理映像解包 + exe 版本)" "缺 msiexec 或 powershell"
+        tskip ".msi 深度校验(Template 架构 + 解包/COM 表 + exe 版本)" "缺 msiexec 或 powershell"
     fi
 fi
 

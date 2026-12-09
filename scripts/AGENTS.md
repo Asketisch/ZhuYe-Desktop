@@ -31,10 +31,10 @@
 ### `build.sh` —— 纯 Rust GPUI 原生打包契约
 
 打包前运行 `gen-icons.sh --check`，图标落后于 submodule 源图只打 WARN，不阻断；在调用 Cargo 编译前即校验 `--bundles` 合法性与冲突标志（`validate_bundles`）。按平台输出至 `target/<triple?>/<profile>/bundle/`：
-- macOS：`app,dmg`（装配 `ZhuYe.app`、`Info.plist` 读 `[workspace.package].version`、嵌入 `assets/macos/Entitlements.plist` 并执行 `codesign` 与 `--verify --deep --strict`，再经 `hdiutil` 生成 `.dmg`）
+- macOS：`app,dmg`（装配 `ZhuYe.app`、`Info.plist` 读 `[workspace.package].version`、嵌入 `assets/macos/Entitlements.plist` 并执行 `codesign` 与 `--verify --deep --strict`，再经 `hdiutil` 生成 `ZhuYe_<ver>_arm64.dmg` / `ZhuYe_<ver>_x86_64.dmg` —— 即便显式 `--target=aarch64-apple-darwin` 亦统一归一化输出 `arm64` 文件名，展示文案标注 `arm64 (aarch64)`）
 - Linux：`deb`（默认；或显式 `--bundles=deb,appimage`，需 `appimagetool`，打包阶段启用 `APPIMAGE_EXTRACT_AND_RUN=1` 以兼容无 FUSE 容器；装配 `/usr/bin/zhuye-desktop`、多分辨率图标、`.desktop` 与 `DEBIAN/control` 按目标架构计算）
-- Windows：`exe`（默认输出版本化便携 `ZhuYe_<ver>_<arch>.exe`，MSVC 构建通过 `crates/zhuye-gpui/build.rs` 内嵌 `assets/windows/app-manifest.xml`；或显式 `--bundles=exe,msi`，自动探测 WiX Toolset v3 `candle`/`light` 或 v4 `wix` CLI 生成 `ZhuYe_<ver>_<arch>_en-US.msi`）
-- `gen-latest-json.sh`：扫描 `.dmg` / `.AppImage` / `.deb` / `.msi` / `.exe`，输出含 SHA-256、字节大小与分格式 `packages` 的 `latest.json`（强校验 `darwin-arm64` / `darwin-x86_64` / `linux-x86_64` / `windows-x86_64` 与可选 `--require-formats=`，并写入 `darwin-aarch64` 兼容别名；门禁自测 `tests/static/gen-latest-json.test.sh`）
+- Windows：`setup`（默认通过 Inno Setup 6 `ISCC.exe` 生成支持用户级/提权切换与原生架构拦截的双语图形安装向导 `ZhuYe_<ver>_<arch>-setup.exe`）、`msi`（自动探测 WiX Toolset v3 `candle`/`light` 或 v4 `wix` CLI 生成 `ZhuYe_<ver>_<arch>_en-US.msi`，v3 下 `arm64` 显式设 `InstallerVersion="500"`）与可选便携单文件 `exe`；MSVC 构建通过 `crates/zhuye-gpui/build.rs` 内嵌 `assets/windows/app-manifest.xml`、`assets/icons/icon.ico` 与 `VS_VERSION_INFO`（`embed-resource`），目标架构由 `--target` 或 `rustc -vV` 推导（支持 `x64` / `x86` / `arm64`）
+- `gen-latest-json.sh`：扫描 `.dmg` / `.AppImage` / `.deb` / `-setup.exe` / `.msi` / `.exe`，输出含 SHA-256、字节大小与分格式 `packages` 的 `latest.json`（Windows 主格式优先 `setup` → `msi` → `exe`；强校验 `darwin-arm64` / `darwin-x86_64` / `linux-x86_64` / `windows-x86_64` / `windows-x86` / `windows-arm64` 六大主键与可选 `--require-formats=`，并写入 `darwin-aarch64` / `windows-i686` / `windows-aarch64` 兼容别名；门禁自测 `tests/static/gen-latest-json.test.sh`）
 - `--fast` 使用 `--profile release-fast`；`--offline` / `--locked` 透传 Cargo；`CARGO_BUILD_ARGS` 支持追加构建参数；`--universal`（仅 macOS）并行编译 arm64/x86_64 后 `lipo -create`；`--sync-app` 快速替换现有 `ZhuYe.app` 内的 `zhuye-desktop` 并重签；`--dry-run` 打印执行计划不写入。
 
 ### `create_tag.sh` —— 工作区版本同步契约

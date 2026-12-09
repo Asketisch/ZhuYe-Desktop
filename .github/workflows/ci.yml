@@ -3,9 +3,9 @@
 # 触发与分层覆盖：
 #   - runner-tests / static-audit / fmt：Python 调度器与可靠性选择器自测、L1 静态审查（含图标图像校验与 codesign 授权断言）、rustfmt
 #   - rust-linux：L2（frontend）+ L3（backend，含 cargo metadata、doctest、全量测试、ignored.awk、集成目标完整性）+ --locked 校验
-#   - rust-cross-os（Windows）/ rust-macos（macOS）：clippy --locked、doctest 与全目标测试
+#   - rust-cross-os（Windows x64/x86/arm64）/ rust-macos（macOS）：clippy --locked、doctest 与全目标测试（arm64 为交叉编译校验）
 #   - e2e-gateway：无头 desktop_ipc_bridge + ScriptedGateway 离线全链路（12 组 36 场景）
-#   - e2e-native / e2e-native-macos：三平台 L5 原生 GPUI 窗口冒烟 + 跨平台 harness 自测
+#   - e2e-native / e2e-native-macos：三平台 L5 原生 GPUI 窗口冒烟（含 Windows x64/x86）+ 跨平台 harness 自测
 #   - package-and-perf / package-and-perf-macos（main/develop push & 手动触发）：scripts/build.sh --fast + L4 发布产物审计 + tests/performance.py 性能门禁
 # macOS 容量策略：托管 macOS arm64 runner 排队超过获取窗口会硬失败
 # ("not acquired by Runner of type hosted")。job 级共享并发组实测反噬
@@ -148,11 +148,27 @@ jobs:
             .test-results/frontend-*.log
             .test-results/backend-*.log
 
-  # Windows 腿:与 macOS 分离,避免 job 级并发组连带排队非 macOS 平台。
+  # Windows 三架构腿（x64 / x86 / arm64）: 与 macOS 分离，避免 job 级并发组连带排队非 macOS 平台。
   rust-cross-os:
-    name: rust clippy & test (windows)
+    name: rust clippy & test (${{ matrix.label }})
     needs: fmt
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-x86_64
+            label: windows-x64
+            target: x86_64-pc-windows-msvc
+            run_tests: true
+          - os: windows-x86
+            label: windows-x86
+            target: i686-pc-windows-msvc
+            run_tests: true
+          - os: windows-arm64
+            label: windows-arm64
+            target: aarch64-pc-windows-msvc
+            run_tests: false
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -163,22 +179,37 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          targets: ${{ matrix.target }}
+
+      - name: Setup Windows target toolchain
+        uses: ./.github/actions/setup-windows-target
+        with:
+          target: ${{ matrix.target }}
 
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
+          key: ${{ matrix.target }}
 
       - name: cargo clippy --locked (own crates)
-        run: cargo clippy --locked -p zhuye-desktop-host -p zhuye-gpui --all-targets
+        run: cargo clippy --locked --target ${{ matrix.target }} -p zhuye-desktop-host -p zhuye-gpui --all-targets
 
       - name: cargo test --locked --doc (own crates)
-        run: cargo test --locked -p zhuye-desktop-host -p zhuye-gpui --doc
+        if: matrix.run_tests
+        run: cargo test --locked --target ${{ matrix.target }} -p zhuye-desktop-host -p zhuye-gpui --doc
 
       - name: cargo test --locked (own crates)
+        if: matrix.run_tests
         run: |
-          cargo test --locked -p zhuye-desktop-host --all-targets --no-fail-fast
-          cargo test --locked -p zhuye-gpui --features test-support --all-targets --no-fail-fast
+          cargo test --locked --target ${{ matrix.target }} -p zhuye-desktop-host --all-targets --no-fail-fast
+          cargo test --locked --target ${{ matrix.target }} -p zhuye-gpui --features test-support --all-targets --no-fail-fast
+
+      - name: cargo test --locked --no-run (cross target compile check)
+        if: ${{ !matrix.run_tests }}
+        run: |
+          cargo test --locked --no-run --target ${{ matrix.target }} -p zhuye-desktop-host --all-targets
+          cargo test --locked --no-run --target ${{ matrix.target }} -p zhuye-gpui --features test-support --all-targets
 
   # macOS 腿:与 Windows 腿分离,便于独立命名检查与后续 needs 串行。
   rust-macos:
@@ -263,8 +294,13 @@ jobs:
         include:
           - os: ubuntu
             runner: ubuntu-24.04
-          - os: windows
+            target: ''
+          - os: windows-x86_64
             runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: windows-x86
+            runner: windows-latest
+            target: i686-pc-windows-msvc
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -277,11 +313,19 @@ jobs:
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Setup Windows target toolchain
+        uses: ./.github/actions/setup-windows-target
+        with:
+          target: ${{ matrix.target }}
 
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
+          key: ${{ matrix.os }}
 
       - name: Setup Linux GPUI & Xvfb deps
         uses: ./.github/actions/setup-linux-gpui
@@ -306,10 +350,17 @@ jobs:
       # (main run 47190064915 实证)。
       - name: Pre-build debug binary (outside scenario timeout)
         shell: bash
+        env:
+          TARGET_TRIPLE: ${{ matrix.target }}
         run: |
-          cargo build -p zhuye-gpui --bin zhuye-desktop
-          bin="target/debug/zhuye-desktop"
-          [ "${RUNNER_OS:-}" != "Windows" ] || bin="target/debug/zhuye-desktop.exe"
+          if [ -n "$TARGET_TRIPLE" ]; then
+            cargo build --locked --target "$TARGET_TRIPLE" -p zhuye-gpui --bin zhuye-desktop
+            bin="target/${TARGET_TRIPLE}/debug/zhuye-desktop"
+          else
+            cargo build --locked -p zhuye-gpui --bin zhuye-desktop
+            bin="target/debug/zhuye-desktop"
+          fi
+          [ "${RUNNER_OS:-}" != "Windows" ] || bin="${bin}.exe"
           echo "E2E_APP_BIN=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")" >> "$GITHUB_ENV"
 
       - name: Run native GPUI e2e
@@ -405,11 +456,31 @@ jobs:
           - os: ubuntu
             runner: ubuntu-24.04
             bundles: deb,appimage
+            target: ''
             bin_path: target/release-fast/zhuye-desktop
-          - os: windows
+            dist_dir: target/release-fast/bundle
+            run_perf: true
+          - os: windows-x86_64
             runner: windows-latest
-            bundles: exe,msi
-            bin_path: target/release-fast/zhuye-desktop.exe
+            bundles: setup,msi
+            target: x86_64-pc-windows-msvc
+            bin_path: target/x86_64-pc-windows-msvc/release-fast/zhuye-desktop.exe
+            dist_dir: target/x86_64-pc-windows-msvc/release-fast/bundle
+            run_perf: true
+          - os: windows-x86
+            runner: windows-latest
+            bundles: setup,msi
+            target: i686-pc-windows-msvc
+            bin_path: target/i686-pc-windows-msvc/release-fast/zhuye-desktop.exe
+            dist_dir: target/i686-pc-windows-msvc/release-fast/bundle
+            run_perf: true
+          - os: windows-arm64
+            runner: windows-latest
+            bundles: setup,msi
+            target: aarch64-pc-windows-msvc
+            bin_path: target/aarch64-pc-windows-msvc/release-fast/zhuye-desktop.exe
+            dist_dir: target/aarch64-pc-windows-msvc/release-fast/bundle
+            run_perf: false
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -422,11 +493,20 @@ jobs:
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Setup Windows target toolchain & Inno Setup 6
+        uses: ./.github/actions/setup-windows-target
+        with:
+          target: ${{ matrix.target }}
+          innosetup: 'true'
 
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
+          key: ${{ matrix.os }}
 
       - name: Setup Linux GPUI, Xvfb & AppImage deps
         uses: ./.github/actions/setup-linux-gpui
@@ -436,7 +516,9 @@ jobs:
 
       - name: Build fast native bundles
         shell: bash
-        run: bash scripts/build.sh --fast --locked --bundles=${{ matrix.bundles }}
+        run: >-
+          bash scripts/build.sh --fast --locked --bundles=${{ matrix.bundles }}
+          ${{ matrix.target != '' && format('--target={0}', matrix.target) || '' }}
 
       - name: Audit L4 package artifacts
         shell: bash
@@ -444,15 +526,17 @@ jobs:
           ARTIFACT_REQUIRED: '1'
           ARTIFACT_EXPECTED: ${{ matrix.bundles }}
           GATE_STRICT: '1'
-          DIST_DIR: target/release-fast/bundle
+          DIST_DIR: ${{ matrix.dist_dir }}
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: bash tests/run_all.sh artifact
 
       - name: Run desktop performance budgets
+        if: matrix.run_perf
         shell: bash
         env:
           ZHUYE_PERF_BIN: ${{ matrix.bin_path }}
           ZHUYE_PERF_CARGO_PROFILE: release-fast
+          ZHUYE_PERF_CARGO_TARGET: ${{ matrix.target }}
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: python3 tests/performance.py
 

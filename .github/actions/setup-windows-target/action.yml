@@ -1,0 +1,140 @@
+name: 'Setup Windows Target Toolchain'
+description: 'Configure MSVC cross/native toolchain, NASM (x86), LLVM clang (arm64), and optional Inno Setup 6 for Windows builds'
+
+inputs:
+  target:
+    description: 'Rust target triple (empty or x86_64-pc-windows-msvc / i686-pc-windows-msvc / aarch64-pc-windows-msvc)'
+    required: false
+    default: ''
+  innosetup:
+    description: 'Whether to ensure Inno Setup 6 (ISCC.exe) is available on PATH (true/false)'
+    required: false
+    default: 'false'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Resolve MSVC dev command arch
+      id: resolve-arch
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        TARGET_TRIPLE: ${{ inputs.target }}
+      run: |
+        $msvcArch = switch ($env:TARGET_TRIPLE) {
+          'i686-pc-windows-msvc'    { 'amd64_x86' }
+          'aarch64-pc-windows-msvc' { 'amd64_arm64' }
+          default                   { 'x64' }
+        }
+        "msvc_arch=$msvcArch" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+        Write-Host "Resolved MSVC arch: $msvcArch (target=$env:TARGET_TRIPLE)"
+
+    - name: Activate MSVC developer environment
+      if: runner.os == 'Windows'
+      uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: ${{ steps.resolve-arch.outputs.msvc_arch }}
+
+    # x86 下 aws-lc-sys 缺少 prebuilt-nasm 产物，需要 nasm.exe 编译 Win32 汇编
+    - name: Ensure NASM for i686-pc-windows-msvc
+      if: runner.os == 'Windows' && inputs.target == 'i686-pc-windows-msvc'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        if (-not (Get-Command nasm.exe -ErrorAction SilentlyContinue)) {
+          $nasmCandidates = @(
+            'C:\Program Files\NASM',
+            'C:\Program Files (x86)\NASM'
+          )
+          $found = $nasmCandidates | Where-Object { Test-Path (Join-Path $_ 'nasm.exe') } | Select-Object -First 1
+          if (-not $found) {
+            choco install nasm -y --no-progress
+            $found = $nasmCandidates | Where-Object { Test-Path (Join-Path $_ 'nasm.exe') } | Select-Object -First 1
+          }
+          if (-not $found) {
+            throw 'NASM installation succeeded or skipped, but nasm.exe was not found.'
+          }
+          $found | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          $env:PATH = "$found;$env:PATH"
+        }
+        nasm -v
+
+    # arm64 下 ring 固定调用 clang、aws-lc-sys 优先调用 clang-cl，均需在 PATH 中可解析
+    - name: Ensure LLVM clang and clang-cl for aarch64-pc-windows-msvc
+      if: runner.os == 'Windows' && inputs.target == 'aarch64-pc-windows-msvc'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $hasClang = [bool](Get-Command clang.exe -ErrorAction SilentlyContinue)
+        $hasClangCl = [bool](Get-Command clang-cl.exe -ErrorAction SilentlyContinue)
+        if (-not ($hasClang -and $hasClangCl)) {
+          $llvmCandidates = @('C:\Program Files\LLVM\bin')
+          if ($env:VCToolsInstallDir) {
+            $llvmCandidates += (Join-Path $env:VCToolsInstallDir '..\..\..\..\Llvm\x64\bin')
+          }
+          $llvmCandidates += @(
+            'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\Llvm\x64\bin',
+            'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin'
+          )
+          $found = $llvmCandidates |
+            Where-Object {
+              (Test-Path (Join-Path $_ 'clang.exe')) -and
+              (Test-Path (Join-Path $_ 'clang-cl.exe'))
+            } |
+            Select-Object -First 1
+          if (-not $found) {
+            choco install llvm -y --no-progress
+            $found = 'C:\Program Files\LLVM\bin'
+          }
+          if (-not ((Test-Path (Join-Path $found 'clang.exe')) -and (Test-Path (Join-Path $found 'clang-cl.exe')))) {
+            throw "LLVM clang/clang-cl not found under $found"
+          }
+          $resolved = (Resolve-Path $found).Path
+          $resolved | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          $env:PATH = "$resolved;$env:PATH"
+        }
+        clang --version
+        clang-cl --version
+
+    # 图形安装包目标（--bundles=setup）依赖 Inno Setup 6（windows-2025 镜像默认不预装，缺省时按需安装）
+    - name: Ensure Inno Setup 6 (ISCC.exe)
+      if: runner.os == 'Windows' && inputs.innosetup == 'true'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
+          $innoCandidates = @(
+            'C:\Program Files (x86)\Inno Setup 6',
+            'C:\Program Files\Inno Setup 6'
+          )
+          $found = $innoCandidates | Where-Object { Test-Path (Join-Path $_ 'ISCC.exe') } | Select-Object -First 1
+          if (-not $found) {
+            choco install innosetup -y --no-progress
+            $found = $innoCandidates | Where-Object { Test-Path (Join-Path $_ 'ISCC.exe') } | Select-Object -First 1
+          }
+          if (-not $found) {
+            throw 'ISCC.exe not found after Inno Setup installation'
+          }
+          $found | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          $env:PATH = "$found;$env:PATH"
+        }
+        $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source
+        $ver = (Get-Item $iscc).VersionInfo.ProductVersion
+        Write-Host "ISCC.exe: $iscc (version=$ver)"
+
+    - name: Verify MSVC target toolchain
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        TARGET_TRIPLE: ${{ inputs.target }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
+        $link = (Get-Command link.exe -ErrorAction Stop).Source
+        Write-Host "VSCMD_ARG_TGT_ARCH=$env:VSCMD_ARG_TGT_ARCH cl=$cl link=$link"
+        if ($env:TARGET_TRIPLE -eq 'aarch64-pc-windows-msvc' -and $env:VSCMD_ARG_TGT_ARCH -ne 'arm64') {
+          throw "Expected VSCMD_ARG_TGT_ARCH=arm64, got '$env:VSCMD_ARG_TGT_ARCH'"
+        }
+        if ($env:TARGET_TRIPLE -eq 'i686-pc-windows-msvc' -and $env:VSCMD_ARG_TGT_ARCH -ne 'x86') {
+          throw "Expected VSCMD_ARG_TGT_ARCH=x86, got '$env:VSCMD_ARG_TGT_ARCH'"
+        }

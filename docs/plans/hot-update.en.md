@@ -26,7 +26,7 @@ Two independent check paths, both "probe GitHub Releases latest tag → semver c
 
 ### 1.2 Release chain (CI artifact metadata)
 
-`.github/workflows/release.yml` (triggered on tag push): collects per-platform build artifacts → `scripts/gen-latest-json.sh` generates `latest.json` (per-platform SHA-256, byte size, download URL; strict validation that `darwin-arm64` / `darwin-x86_64` / `linux-x86_64` / `windows-x86_64` are all present with a `darwin-aarch64` alias; `--require-formats=dmg,deb,appimage,exe,msi` fails on missing formats) → generates `SHA256SUMS.txt` → uploads both to the GitHub Release.
+`.github/workflows/release.yml` (triggered on tag push): collects per-platform build artifacts → `scripts/gen-latest-json.sh` generates `latest.json` (per-platform SHA-256, byte size, download URL; strict validation that `darwin-arm64` / `darwin-x86_64` / `linux-x86_64` / `windows-x86_64` / `windows-x86` / `windows-arm64` are all present, plus `darwin-aarch64` / `windows-i686` / `windows-aarch64` compatibility aliases; `--require-formats=dmg,deb,appimage,setup,msi` fails on missing formats) → generates `SHA256SUMS.txt` → uploads both to the GitHub Release.
 
 `scripts/gen-update-keys.sh` generates the OTA minisign keypair (default `~/.zhuye/zhuye-updater.key`, overridable via `ZHUYE_UPDATE_KEY_PATH`). **CI currently has no signing step and the app has no `latest.json` consumer** — the key script is groundwork for the future download-and-verify step.
 
