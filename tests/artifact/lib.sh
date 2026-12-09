@@ -78,6 +78,14 @@ pe_machine_hex() {
     printf '0x%02x%02x' "$((16#$2))" "$((16#$1))"
 }
 
+# pe_version_trim <text>:
+# 裁剪 PowerShell 读出的 PE 版本号首尾空白。Inno Setup 编译器为版本资源字段
+# 预留定长空间，短版本号会被填充尾随空格（setup 外壳 ProductVersion 实测
+# "0.0.10" + 45 空格），不裁掉会与 Cargo.toml 版本误判不等。
+pe_version_trim() {
+    printf '%s' "$1" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+}
+
 # win_arch_from_name <filename>:
 # 从产物文件名推导 Windows 目标架构（x64 / x86 / arm64），未知返回空。
 win_arch_from_name() {
