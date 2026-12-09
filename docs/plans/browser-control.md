@@ -1,53 +1,47 @@
-# 规划：内置浏览器控制（submodule 插件 + 桌面面板）
+# 规划：内置浏览器控制（Actuator 共控 + CEF Sidecar / 持久 CDP 双引擎）
 
 <p align="center">
   <b>中文</b> · <a href="browser-control.en.md">English</a>
 </p>
 
-> **状态**：v1 已落地（纯 Rust GPUI 形态）：**双通道一实例**——agent 控制通道走上游 `plugins/browser` 插件（v0.2 shim + agent-browser 后端，30+ MCP 工具）；桌面显示/交互通道走宿主 `browser_backend`（CDP screencast 帧流 + 面板输入注入），UI 为底部停靠「浏览器」页签。
-> **待办**：真机画面与 agent 控制联动的实机验收（面板画面为实机验收项）。
-> **目标**：agent 能控制一个本机浏览器（导航/点击/输入/截屏/读页面结构），桌面端同时实时展示被控页面，且用户可在面板中直接操作同一页面。
-> **关联**：[../capabilities.md](../capabilities.md) 浏览器控制（F39）行；上游 `zhuye-agent/crates/integrations/zhuye-browser/` 与 `zhuye-agent/plugins/browser/`。
+> **状态**：v2 全三阶段已在纯 Rust 宿主机与 GPUI 原生前端落地：**进程内同源共控**——Agent 原生工具 `browser_*`（`ToolRegistry::register_runtime_tool`）与桌面 GPUI `BrowserCanvasView` / Chat & Agents 实时预览卡共用同一套 `BrowserActuator` 与 `BrowserViewerTabDriver`，优先通过独立进程 Sidecar（`zhuye-browser-host`）走 CEF OSR 零拷贝渲染（macOS `IOSurface -> CVPixelBuffer -> gpui_kit::surface` / 跨平台 SHM三缓冲 BGRA8），无 CEF 运行时自动回退持久复用的 `ExternalCdpEngine`（本机 Chromium）。
+> **目标**：交互顺滑接近原生内嵌浏览器；Agent 与人类操作始终作用于同一会话/同一页面（支持 `USER_TAKEOVER` / `USER_STOP`、多标签页 `Parked` 保活与高危操作审批）。
+> **关联**：[../capabilities.md](../capabilities.md) §3.38 浏览器控制（F39）；协议与共享内存 crate `crates/zhuye-browser-ipc/` 与 Sidecar crate `crates/zhuye-browser-host/`。
 
-## 1. 形态（已落地）
+## 1. 双引擎架构与零拷贝帧流
 
-**被控端 = 本机 Chrome / Edge / Chromium；agent 控制与桌面显示是两条独立连接、同一浏览器实例。** 跨仓共享同一发现契约：隔离 profile 目录 `$ZHUYE_HOME/browser-profile`（回落相对 `.zhuye/browser-profile`，实现在上游 `zhuye-browser::chrome::profile_dir`）下的 `DevToolsActivePort` 文件——**谁先启动浏览器谁持有，后到方 attach 同一实例**；无实例时由插件 shim 启动 headless 新实例（隔离 profile）。不下载浏览器（上游对 CDP 连接失败只报错、不回退自启/下载）。
+```
+Agent (`browser_*` tools) / UI (`BrowserPanelView` · `BrowserLivePreviewCard`)
+        │
+        ▼
+BrowserActuator (`crates/zhuye-desktop-host/src/browser_backend/actuator.rs`)
+   ├── 标签页状态与停泊（Active / Parked / Closed）
+   ├── Session Lease / `USER_TAKEOVER` / `USER_STOP`（`CancellationToken` 即时中止）
+   ├── 安全策略（URL scheme/SSRF 拦截 · 敏感站点 Parked Op 人工确认 · 受控下载/上传）
+   └── BrowserEngine 抽象（运行时自动择优）
+         ├── 首选：`CefSidecarEngine` ──(TCP JSON IPC + IOSurface Mach Port / SHM 三缓冲 BGRA8)──► `zhuye-browser-host`
+         └── 回退：`ExternalCdpEngine` ──(本机 Chrome + 每标签持久复用 CDP WS)──► 隔离 profile Chromium
+```
 
-## 2. 显示 / 交互通道（桌面面板）
+- **事件驱动零轮询**：`HostPlatformSink::prefers_binary_browser_frames() -> true` 直推 `BrowserFramePayload` 与 `BrowserWorkbenchSnapshot` 到 `crates/zhuye-gpui/src/stores/browser_store.rs`（`BrowserStoreHandle`），彻底消除 8ms 定时器空转与 JPEG Base64 冗余编解码。
+- **macOS 零拷贝**：`crates/zhuye-gpui/src/widgets/browser/surface_mac.rs` 通过 `IOSurfaceRef::lookup_from_mach_port` -> `CVPixelBufferCreateWithIOSurface` 直接交 `gpui_kit::surface` Metal 合成。
 
-实现链路（桌面宿主 + GPUI）：
+## 2. 进程内原生 Agent 工具面与 `USER_TAKEOVER`
 
-- **后端**：`crates/zhuye-desktop-host/src/browser_backend.rs`——Page 级 CDP 连接 + `Page.startScreencast`（JPEG，逐帧确认）；子模块 `input`（事件→CDP 换算纯函数）/ `nav`（导航命令各开短连接，不与 screencast 抢连接）/ `page`（帧流 + 输入 + 视口量测会话循环）；screencast 循环跟踪 `Page.frameNavigated` 兜底记录最新 URL。
-- **帧流**：帧经单槽最新覆盖推送（`HostRuntime::latest_browser_jpeg`），GPUI 侧 `crates/zhuye-gpui/src/widgets/browser/`（`BrowserCanvasView`）按 `browser_frame_seq` 序列号以 8ms 轮询原子计数器，后台线程池解码最新帧（JPEG → BGRA `RenderImage`），积压旧帧自动丢弃——无 Base64 中转。
-- **输入**：同一条 page 级连接兼作输入通道——面板鼠标（按下/移动/抬起/滚轮）与键盘事件归一化到 `[0,1]` 坐标，经 `crates/zhuye-gpui/src/widgets/browser/input.rs` 换算 CDP 命令，由 `zhuye_desktop_host::services::browser::dispatch_input` 注入（`Input.dispatchMouseEvent` / `Input.dispatchKeyEvent`）；后端按页面 CSS 视口换算实际坐标。面板因此是**真可交互**的浏览器。
-- **导航与设备模拟**：地址栏导航 / 后退 / 前进 / 刷新走短连接命令（`services::browser::{navigate,back,forward,reload}`）；设备尺寸预设（桌面 1280×800 / 平板 768×1024 / 手机 390×844）必须走持续 page 会话（临时会话断开时覆盖失效，`services::browser::set_device`）。
-- **UI 挂载**：`crates/zhuye-gpui/src/ui/workbench/browser_panel.rs`（`BrowserPanelView`：地址栏 + 导航按钮 + 设备预设 + 本地开发端口扫描 `services::preview::PortProbe`）包装 `BrowserCanvasView`，作为**底部停靠（BottomDock）页签**挂载（`crates/zhuye-gpui/src/ui/harness/dock.rs` `DockTabKind::Browser`，含 dock 快捷按钮与命令面板入口）。不在 `NavRoute` 路由表中。
-- **诊断**：`zhuye_desktop_host::services::browser::browser_env` 暴露 `ZHUYE_BROWSER_EXECUTABLE` 覆盖状态与 profile 目录。
+`crates/zhuye-desktop-host/src/browser_backend/`（`agent_tools` / `agent_tools_interact` / `agent_tools_capture` / `agent_tools_debug` / `agent_tools_state` / `agent_tools_playwright`）在宿主安装期自动注册 **13 项原生工具**（可用 `ZHUYE_DISABLE_NATIVE_BROWSER=1` 禁用）：
 
-## 3. 控制通道（agent 侧插件）
+- **页面浏览与交互**：`browser_tabs`（`list` / `open` / `switch` / `park` / `close`）、`browser_navigate`（`goto` / `back` / `forward` / `reload` / `stop`）、`browser_snapshot`（含跨域 OOPIF 子帧索引与诊断摘要）、`browser_interact`（基于 `ref`/`selector`/`frame_id` 的 `click`/`double_click`/`right_click`/`fill`/`type`/`press`/`scroll`/`hover`/`drag`/`select_option`/`upload_file`，穿透 Shadow DOM）、`browser_screenshot`（常规/整页截图与 `export_pdf`）、`browser_eval`（`Page.createIsolatedWorld` 隔离世界 + `frame_id` 子帧透传，`PermissionMode::Prompt` + `RiskLevel::High`）。
+- **Playwright 对等调试与状态操控**：`browser_console`（结构化控制台日志/未捕获异常堆栈）、`browser_network`（请求状态筛选 + `Network.getResponseBody`）、`browser_wait`（`selector`/`text`/`url_contains`/`network_idle`/`js` Auto-Wait）、`browser_emulate`（响应式视口预设、`prefers-color-scheme` 暗亮主题、网络离线仿真）、`browser_storage`（Cookie、`localStorage`、`Page.addScriptToEvaluateOnNewDocument`）、`browser_route`（`Fetch.requestPaused` URL 规则 Mock 与阻断）、以及 **`browser_playwright`**（宿主机直控 `@playwright/cli`，覆盖 `tracing-start/stop`、`video-start/stop`、`recording-start/stop`、`run-code`、`Firefox/WebKit` 与 `attach_current_browser` 一键 `--cdp` 附着）。
 
-上游 `zhuye-agent/plugins/browser/`（v0.2，agent-browser 后端）：
+所有动作受 `BrowserActuator::run_agent_op` 租约与取消保护（若目标页处于 `Parked` 停泊态则操作期间自动短暂唤醒合成器并在结束后恢复）；用户在 Canvas 浮条、工具栏、Agents 标签或 Chat 活动预览卡点击 **接管（Take Over）** 或 **停止（Stop）** 时，立刻取消 `CancellationToken` 并返回结构化 `USER_TAKEOVER` / `USER_STOP`。
 
-- MCP stdio server `bin/zhuye-browser-server` 为**shim**：① 按 `DevToolsActivePort` 契约确保本机浏览器实例（attach 已运行实例或启动 headless 新实例）；② 定位 agent-browser（`ZHUYE_AGENT_BROWSER` → 随包捆绑 bin → PATH 兜底）；③ 以 `AGENT_BROWSER_CDP=<ws 端点>` + 全新独立 session（`zhuye-p<pid>-t<secs>` 前缀，不碰用户自用会话）spawn `agent-browser mcp`，stdio 行代理透传上游工具面。
-- 工具面由 agent-browser 定义，共 30+：常用 `agent_browser_open` / `agent_browser_snapshot`（可及性快照，元素带 `[ref=eN]` 引用）/ `agent_browser_click` / `agent_browser_fill` / `agent_browser_press` / `agent_browser_scroll` / `agent_browser_screenshot` / `agent_browser_close`。宿主侧工具名为 `mcp__plugin:browser:*`，天然落 MCP 权限 floor 与审批面。
-- 源码以 `third_party/agent-browser` submodule 钉住（Apache-2.0）。
+## 3. 原生前端交互与独立扩展分发
 
-## 4. 安全边界
+- **CJK 输入法与快捷键**：`BrowserCanvasView` 实现 `gpui_kit::EntityInputHandler`（Preedit `ImeSetComposition` / 上屏 `InsertText` / 候选框锚点）及 `Cmd/Ctrl+R`、`Cmd+[` / `]`、`Cmd+T`。
+- **同源实时预览卡**：`crates/zhuye-gpui/src/widgets/browser/live_preview.rs` 在 Chat 运行中 `browser_*` 活动组与右侧 Dock `Agents` 标签共享同一 GPU 帧显示与接管操作。
+- **独立扩展打包、多路国内加速与离线导入**：CEF 运行时与真实 `--features cef-osr` Sidecar 由 `.github/workflows/browser-runtime.yml`（`browser-runtime-v*`）通过 `scripts/package-browser-runtime.sh` 与 `scripts/gen-browser-runtime-manifest.sh` 跨平台打包为 `.tar.xz` 并生成 `browser-runtime-manifest.json`；宿主下载器（`cef_download.rs` + `cef_installer.rs` + `cef_archive.rs`）支持「自定义镜像 → `gh-proxy.com` → `ghfast.top` → GitHub 直连」自动故障切换、HTTP `Range` 206 断点续传、SHA-256 强制校验、zip-slip/软链逃逸防护及扩展中心/浏览器面板本地离线 `.tar.xz` 导入。
+- **面板与扩展中心入口**：扩展中心插件页提供 `browser_runtime_card.rs`（CEF OSR：自定义加速前缀、一键安装、离线 `.tar.xz` 导入与卸载）与紧邻的 `playwright_cli_card.rs`（`@playwright/cli` + 官方 `SKILL.md` 一键同步、Chromium/Firefox/WebKit 按需安装及 `--cdp` 附着态显示）；浏览器面板工具栏新增引擎切换（CEF OSR ↔ Chrome CDP）与 `DevTools` 一键调试启动。
 
-- CDP 仅回环（DevToolsActivePort 端点为本机回环地址）；隔离 profile，用户主 profile 永不触碰。
-- 插件 shim attach-only：不下载浏览器、CDP 连接失败只报错；agent-browser session 每次全新，保证与本次拉起的浏览器一致。
-- 面板与插件并存时共享同一实例（先启动者持有）；双方同时操作同一页面可能互相干扰，属已知行为。
-- agent 侧所有工具经 MCP 权限 floor（Prompt 审批），不静默放行。
+## 4. 旁路兼容
 
-## 5. 配置与环境变量
-
-| 变量 | 作用 |
-|---|---|
-| `ZHUYE_BROWSER_EXECUTABLE` | 覆盖浏览器可执行文件发现（桌面面板与插件 shim 共用 `chrome.rs` 发现逻辑） |
-| `ZHUYE_AGENT_BROWSER` | 指定 agent-browser 可执行文件（缺省捆绑 bin → PATH） |
-| `$ZHUYE_HOME/browser-profile` | 隔离浏览器 profile 与 `DevToolsActivePort` 发现文件所在 |
-
-## 6. 待办
-
-- 实机验收：真机浏览器下「面板画面流畅度 + 面板输入与 agent 操作并存」的联调确认（本仓无浏览器环境时双层降级路径已实现：工具层 Unavailable + 面板空态引导）。
-- 后续可选：面板与 agent 操作的焦点仲裁（避免双方同时操作互相干扰）；多 target 支持（当前单实例单页面语义）。
+继续维护 `$ZHUYE_HOME/browser-profile/DevToolsActivePort` 契约，现有 `zhuye-agent/plugins/browser`（`agent-browser`）与 `chrome-devtools-mcp` 可继续作为只读/DevTools 旁路互操作，互不破坏。
