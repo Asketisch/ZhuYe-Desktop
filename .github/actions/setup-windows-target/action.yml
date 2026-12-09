@@ -138,3 +138,90 @@ runs:
         if ($env:TARGET_TRIPLE -eq 'i686-pc-windows-msvc' -and $env:VSCMD_ARG_TGT_ARCH -ne 'x86') {
           throw "Expected VSCMD_ARG_TGT_ARCH=x86, got '$env:VSCMD_ARG_TGT_ARCH'"
         }
+
+    # Git Bash 启动时会把 /usr/bin 放到 PATH 最前，其中的 link.exe 是 coreutils
+    # 硬链接工具，不是 MSVC 链接器。rustc 在 bash 步骤里因此会：
+    #   - 短命令行直接调到 GNU link（native x64 e2e 一链接就失败）；
+    #   - 命令行超过约 6KB 时改走 UTF-16 响应文件，GNU link 读到 BOM 后失败
+    #     （i686 最终二进制实证）。
+    # pwsh 步骤不受影响（msvc-dev-cmd 已把 MSVC 放在 Windows PATH 前）。
+    # BASH_ENV 在 --noprofile --norc 下仍会加载，把目标架构与宿主架构的 MSVC 目录重新前置。
+    - name: Prefer MSVC link.exe over Git Bash link.exe
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        if (-not $env:VCToolsInstallDir) {
+          throw 'VCToolsInstallDir is not set; MSVC developer environment was not activated.'
+        }
+        function ConvertTo-MsysPath([string]$WinPath) {
+          $full = [System.IO.Path]::GetFullPath($WinPath)
+          $root = [System.IO.Path]::GetPathRoot($full)
+          if (-not $root -or $root.Length -lt 2) {
+            throw "Cannot convert path to MSYS form: $WinPath"
+          }
+          $drive = $root.Substring(0, 1).ToLower()
+          $rest = $full.Substring($root.Length).Replace('\', '/')
+          return "/$drive/$rest"
+        }
+        function Get-MsvcBin([string]$HostArch, [string]$TgtArch) {
+          $hostDir = switch ($HostArch) {
+            'x86' { 'HostX86' }
+            'arm64' { 'HostARM64' }
+            default { 'HostX64' }
+          }
+          $tgtDir = switch ($TgtArch) {
+            'x86' { 'x86' }
+            'arm64' { 'arm64' }
+            default { 'x64' }
+          }
+          Join-Path $env:VCToolsInstallDir "bin\$hostDir\$tgtDir"
+        }
+        $hostArch = if ($env:VSCMD_ARG_HOST_ARCH) { $env:VSCMD_ARG_HOST_ARCH } else { 'x64' }
+        $tgtArch = if ($env:VSCMD_ARG_TGT_ARCH) { $env:VSCMD_ARG_TGT_ARCH } else { 'x64' }
+        $dirs = @(Get-MsvcBin $hostArch $tgtArch)
+        if ($tgtArch -ne 'x64') {
+          $dirs += Get-MsvcBin $hostArch 'x64'
+        }
+        $unixDirs = @()
+        foreach ($dir in ($dirs | Select-Object -Unique)) {
+          $link = Join-Path $dir 'link.exe'
+          if (-not (Test-Path -LiteralPath $link)) {
+            throw "MSVC link.exe not found: $link"
+          }
+          $unixDirs += ConvertTo-MsysPath $dir
+        }
+        $script = Join-Path $env:ACTION_PATH 'msvc-bash-env.sh'
+        if (-not (Test-Path -LiteralPath $script)) {
+          throw "Missing bash env script: $script"
+        }
+        $bashEnv = ConvertTo-MsysPath $script
+        $joined = $unixDirs -join '|'
+        @(
+          "BASH_ENV=$bashEnv"
+          "ZHUYE_MSVC_LINK_DIRS=$joined"
+        ) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8NoBOM
+        Write-Host "BASH_ENV=$bashEnv"
+        Write-Host "MSVC link dirs: $joined"
+
+    - name: Verify bash resolves MSVC link.exe
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        resolved=$(type -P link.exe || true)
+        echo "bash link.exe=$resolved"
+        case "$resolved" in
+          /usr/bin/link.exe|*'/Git/usr/bin/link.exe'|*'/Git/usr/bin/link')
+            echo "Git link.exe 仍排在 MSVC 之前: $resolved"
+            exit 1
+            ;;
+        esac
+        case "$resolved" in
+          *[Mm][Ss][Vv][Cc]*|*[Vv]isual' 'Studio*) ;;
+          *)
+            echo "link.exe 不是 MSVC 链接器: ${resolved:-<missing>}"
+            exit 1
+            ;;
+        esac

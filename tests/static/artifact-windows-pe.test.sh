@@ -34,8 +34,10 @@ write_fake_pe() {
 [ "$(win_arch_from_name "ZhuYe_0.0.10_arm64-setup.exe")" = "arm64" ] || fail "arm64 文件名推导失败"
 
 # 2. 模拟 Windows x64 宿主环境，使用隔离 PATH（不含 powershell，避免在 Windows 宿主机直接执行 70B 伪造 PE）
+# echo 不是 shell 内建的外部副本：pe_machine_hex 的 xargs 默认命令就是 echo，
+# 隔离 PATH 里没有它时 GNU/BSD xargs 都会报 echo: No such file or directory。
 copy_posix_tools_bin "$TMP/bin" \
-    bash env mkdir rmdir rm cp mv cat grep sed awk wc tr head tail find od xargs basename dirname date touch chmod mktemp seq sleep ps kill || exit 1
+    bash env echo mkdir rmdir rm cp mv cat grep sed awk wc tr head tail find od xargs basename dirname date touch chmod mktemp seq sleep ps kill || exit 1
 cat > "$TMP/bin/uname" <<'SH'
 #!/usr/bin/env bash
 case "${1:-}" in
