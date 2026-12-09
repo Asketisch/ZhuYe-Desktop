@@ -4,10 +4,9 @@
   <a href="browser-control.md">中文</a> · <b>English</b>
 </p>
 
-> **Status**: v1 shipped in the pure-Rust GPUI form: **two channels, one browser instance** — the agent control channel runs through the upstream `plugins/browser` plugin (v0.2 shim + agent-browser backend, 30+ MCP tools); the desktop display/interaction channel runs through the host `browser_backend` (CDP screencast frame stream + panel input injection), surfaced as a bottom-dock "Browser" tab.
-> **TODO**: on-device acceptance of the live picture and the agent-control interplay (the panel picture is an on-device acceptance item).
-> **Goal**: the agent can control a local browser (navigate / click / type / screenshot / read page structure), the desktop shows the controlled page live, and the user can operate the same page directly from the panel.
-> **Related**: [../capabilities.md](../capabilities.md) browser-control (F39) row; upstream `zhuye-agent/crates/integrations/zhuye-browser/` and `zhuye-agent/plugins/browser/`.
+> **Status**: v2 shipped across `zhuye-desktop-host` and `zhuye-gpui`: **in-process co-control** — 13 native `browser_*` tools (`BrowserActuator` + `BrowserViewerTabDriver` + `browser_playwright`) share the same session/page with `BrowserCanvasView` and Chat/Agents live previews, backed by `CefSidecarEngine` (`zhuye-browser-host` `--features cef-osr`, zero-copy `IOSurface` / SHM triple-buffered BGRA8) with automatic fallback to `ExternalCdpEngine`, standalone `browser-runtime-v*` GitHub Releases packaging (China mirror proxy failover + Range resume + SHA-256 + offline `.tar.xz` import), `@playwright/cli` + official `SKILL.md` one-click sync (`npmmirror` failover + `--cdp` attach), and a `DevTools` launch button.
+> **Goal**: native-smooth browsing where agent and human operate the exact same page (`USER_TAKEOVER` / `USER_STOP`, `Parked` auto-wake, Playwright-parity debugging tools, and isolated profile/upload policy).
+> **Related**: [../capabilities.md](../capabilities.md) browser-control (F39) row, `crates/zhuye-browser-ipc/`, and `crates/zhuye-browser-host/`.
 
 ## 1. Form factor (shipped)
 
@@ -24,13 +23,10 @@ Implementation chain (desktop host + GPUI):
 - **UI mounting**: `crates/zhuye-gpui/src/ui/workbench/browser_panel.rs` (`BrowserPanelView`: URL bar + navigation buttons + device presets + local dev port scan via `services::preview::PortProbe`) wraps `BrowserCanvasView` and is mounted as a **bottom-dock tab** (`crates/zhuye-gpui/src/ui/harness/dock.rs` `DockTabKind::Browser`, with a dock quick button and a command-palette entry). It is not in the `NavRoute` table.
 - **Diagnostics**: `zhuye_desktop_host::services::browser::browser_env` exposes the `ZHUYE_BROWSER_EXECUTABLE` override state and the profile directory.
 
-## 3. Control channel (agent-side plugin)
+## 3. In-process Agent Tools & Standalone Extension Distribution
 
-Upstream `zhuye-agent/plugins/browser/` (v0.2, agent-browser backend):
-
-- The MCP stdio server `bin/zhuye-browser-server` is a **shim**: ① ensure a local browser instance per the `DevToolsActivePort` contract (attach a running instance or launch a headless one); ② locate agent-browser (`ZHUYE_AGENT_BROWSER` → bundled bin → PATH fallback); ③ spawn `agent-browser mcp` with `AGENT_BROWSER_CDP=<ws endpoint>` plus a fresh isolated session (`zhuye-p<pid>-t<secs>` prefix, never touching user-owned sessions) and proxy the upstream tool surface over stdio line-by-line.
-- The tool surface is defined upstream with 30+ tools; common ones: `agent_browser_open` / `agent_browser_snapshot` (accessibility snapshot with `[ref=eN]` element refs) / `agent_browser_click` / `agent_browser_fill` / `agent_browser_press` / `agent_browser_scroll` / `agent_browser_screenshot` / `agent_browser_close`. Host-side tool names are `mcp__plugin:browser:*` and naturally fall under the MCP permission floor and approval surface.
-- The source is pinned via the `third_party/agent-browser` submodule (Apache-2.0).
+- **13 native `browser_*` tools** (`crates/zhuye-desktop-host/src/browser_backend/agent_tools*.rs`): `browser_tabs`, `browser_navigate`, `browser_snapshot` (with OOPIF subframes), `browser_interact` (`click`, `double_click`, `right_click`, `fill`, `type`, `press`, `scroll`, `hover`, `drag`, `select_option`, `upload_file` with Shadow DOM pierce & `frame_id`), `browser_screenshot` (`full_page`, `export_pdf`), `browser_eval`, `browser_console`, `browser_network` (`Network.getResponseBody`), `browser_wait`, `browser_emulate`, `browser_storage`, `browser_route` (`Fetch.requestPaused`), and **`browser_playwright`** (in-process `@playwright/cli` bridge with URL policy/approval checks & automatic `--cdp` attach via `DevToolsActivePort` for `.trace` viewer recordings, 60fps video, test codegen, `run-code`, and Firefox/WebKit).
+- **Standalone CEF OSR & Playwright CLI management**: CEF built via `.github/workflows/browser-runtime.yml` (`browser-runtime-v*`), `scripts/package-browser-runtime.sh`, and `scripts/gen-browser-runtime-manifest.sh`. Extension Center (`browser_runtime_card.rs` & `playwright_cli_card.rs`) manages both CEF runtime (mirror failover + offline `.tar.xz`) and `@playwright/cli` (+ `$ZHUYE_HOME/skills/playwright-cli` & optional Chromium/Firefox/WebKit engines via `npmmirror`).
 
 ## 4. Security boundary
 

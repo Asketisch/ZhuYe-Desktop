@@ -140,7 +140,7 @@
 | 插件 | `zhuye-plugin` / `zhuye-wasm` | `PluginManager` / `PluginManifest` / Wasm Hook + Tool / `BUNDLED_PLUGIN_DEFAULTS` 门控 | ✅ 列表 / 启停 / 卸载 / 本地安装 + marketplace；**20 项默认内置插件门控已全接通**（含 `privacy-masking` / `deliverables` / `btw` / `arena` / `spill-locator` / `memory-curator` / `skill-curator` / `turn-meter` / `harness-profile` / `code-mode` / `workflow-dag`，经 `zhuye_session::default_runtime_plugins` 单源装配；支持 `[plugins.config]`/`user_config` 动态表单、`PluginUiHints` 插槽提示与候选技能审批晋升流 §3.54）；WASM hook/tool 随插件运行时加载，详情面到文件、启停与 UI 插槽 |
 | 沙箱 | `zhuye-sandbox` | `OsSandbox` / `detect_backend` | ✅ 有效状态在状态栏可见（§3.5）+ **开关真正生效**（§3.19，每轮协议策略） |
 | BM25 | `zhuye-bm25` | `rank_lines` / `tokenize` | ✅ GUI 搜索可选 **BM25 相关性**（§3.16，与 agent 的 grep 同款） |
-| 浏览器控制（F39） | `zhuye-browser`（收编上游 `zhuye-browser`） | `BrowserBackend` / `CdpBrowserBackend` / `BrowserSecurity` / `plugins/browser` MCP 工具 | 🟡 agent **控制通道**需安装 browser 插件（CDP 仅 loopback + 单 target + 隔离 profile，Prompt 审批）；桌面**显示通道**已接线 —— `/browser` 面板 + `zhuye_browser_start/stop/status/env` + `zhuye_browser_frame` 帧流；本机无浏览器时双层降级。面板画面为实机验收项 |
+| 浏览器控制（F39） | `zhuye-browser`（收编上游 `zhuye-browser`）+ `zhuye-browser-ipc` / `zhuye-browser-host` + `@playwright/cli` 协同 | `BrowserActuator` / `BrowserViewerTabDriver` / `CefSidecarEngine` + `ExternalCdpEngine` / 13 项进程内原生 `browser_*` 工具（含 `browser_playwright`） / `plugins/browser` | ✅ 桌面进程内原生 **13 大浏览器工具（`tabs/navigate/snapshot/interact/screenshot/eval/console/network/wait/emulate/storage/route/playwright`）与 UI 共控同一实例**：多标签 + `Parked` 保活与操作自动唤醒、OOPIF 子帧与 Shadow DOM 穿透、`Session Lease`、`USER_TAKEOVER`/`USER_STOP`、零 Base64 推流与 macOS `IOSurface` 零拷贝、`CefSidecarEngine`（`--features cef-osr`）+ 本机 Chrome CDP 自动回fallback、独立 Release 分发（多路国内镜像代理 + SHA-256 + 离线 `.tar.xz` 导入）、Playwright CLI 一键同步（`.trace` / 60fps 视频 / Codegen / Firefox & WebKit / `--cdp` 附着）与 URL/下载/上传安全策略；仍保留 `DevToolsActivePort` 供旁路 `plugins/browser` 与 `DevTools` 一键调试 |
 | AST | `zhuye-ast` | `LanguageGrid` / `list_languages` | ❌ 语言网格不可见 |
 | 配置分析 | `zhuye-config::analytics` | `status_line` / `Health` | 🟡 设置页显示配置路径与分析状态；watcher 健康度不可见 |
 
@@ -421,26 +421,11 @@ SDK 文档门禁进 CI、协议全集补齐；运行时新增 `[prompt_guard]`�
 | 桌面 UI | 设置页只留「模型组」页（组卡片 + 组内凭据编辑，默认组 = 点卡片写 `[active].group`）；「提供商」分区与「编码套餐」子面板整体删除（多 key / 配额下沉到组内凭据）；Composer 模型选择器只列模型组 |
 
 旧配置**自动迁移**（读入即转组，写回即新格式），用户无感。详见 `docs/protocol-bridge.md` §2 与上游 `docs/configuration.md`「模型组」段。
-### 3.38 受控浏览器显示通道（F39 桌面半边）
+### 3.38 受控浏览器协同架构（F39 桌面与 Agent 同源共控）
 
-上游 `zhuye-browser` crate + `plugins/browser` 落地后,桌面接线**显示通道**:
-`zhuye_browser_start/stop/status/env` 命令(`commands/browser.rs`)+
-`zhuye_browser_frame` 事件(base64 JPEG,`Page.startScreencast` 帧流,
-`everyNthFrame=1`，逐帧确认)。与 agent 控制通道共享 `$ZHUYE_HOME/browser-profile`
-的 `DevToolsActivePort` 发现契约(先启动者持有,后到 attach)。`status`
-无副作用(不拉起浏览器);`start` 的应用句柄检查先于一切浏览器探测 ——
-能力覆盖层不会误启真浏览器(L3 `ipc_browser.rs`)。**控制通道**(MCP 工具)
-需装 browser 插件与其 `agent-browser` 可执行文件（上游提供构建脚本、PATH 和 `ZHUYE_AGENT_BROWSER` 入口）；隔离 Chrome 测试覆盖帧流、导航与鼠标键盘输入，agent 联动仍为实机验收项。
-
-**面板输入注入**(桌面半边自足,不依赖 browser 插件):`zhuye_browser_input`
-命令把面板上的鼠标 / 滚轮 / 键盘转成 CDP Input 域命令
-(`Input.dispatchMouseEvent` / `Input.dispatchKeyEvent`)—— 右 dock 的浏览器
-是**真可交互**的(点击、双击、拖动、滚轮、页面内打字),此前只有只读画面。
-坐标由前端送**归一化值**(0..1,相对面板画面),后端按页面 CSS 视口
-(`Page.getLayoutMetrics` → `cssVisualViewport`)换算 —— 面板缩放不影响落点。
-输入与帧流**共用同一条 page 级连接**(每帧另开 websocket 会让拖动手感崩),
-页面会话任务(`browser_backend/page.rs::run_page_session`)同时跑帧流事件与输入
-指令;`Emulation.setFocusEmulationEnabled` 保证无头页面恒持焦点,按键能进页面。
+桌面宿主 `crates/zhuye-desktop-host/src/browser_backend/` 实现 `BrowserActuator` + `BrowserViewerTabDriver` + 双引擎后端（`CefSidecarEngine` via `zhuye-browser-host` / `zhuye-browser-ipc` + 持久 `ExternalCdpEngine`）：
+- **进程内原生工具**：经 `ToolRegistry::register_runtime_tool` 注册 **13 项原生工具** —— 基础操控 `browser_tabs` / `browser_navigate` / `browser_snapshot`（含 OOPIF 子帧索引）/ `browser_interact`（含 `drag`、`select_option`、`upload_file`、`double_click`/`right_click`、`selector` 与 `frame_id`）/ `browser_screenshot`（支持 `full_page` 与 `export_pdf`）/ `browser_eval`（隔离世界 + 子帧透传），Playwright 对等调试操控原语 `browser_console`、`browser_network`（含 `Network.getResponseBody` 正文读取）/ `browser_wait` / `browser_emulate` / `browser_storage` / `browser_route`（`Fetch.requestPaused` 本地拦截与 Mock），以及直控 `@playwright/cli` 协同工具 **`browser_playwright`**（支持 `tracing-start/stop`、`video-start/stop`、`recording-start/stop`、`run-code`、`Firefox/WebKit` 与一键 `--cdp` 附着当前浏览器）。
+- **共控与独立扩展分发**：多标签页与 `Parked`（停泊保活 + 工具操作自动短暂唤醒）+ `Session Lease` + 面板与预览卡一键 `USER_TAKEOVER`（立即 cancel 在途动作）/ `USER_STOP`；零 Base64 `BrowserFramePayload`（macOS `IOSurface -> CVPixelBuffer -> gpui_kit::surface`、SHM 三缓冲 `RawBgra` 与直解 `EncodedJpeg`）直推 GPUI `BrowserStore`；CEF 运行时与 `zhuye-browser-host` Sidecar 经 GitHub Releases 独立 tag `browser-runtime-v*` 打包发布，并在扩展中心（`browser_runtime_card.rs` + `playwright_cli_card.rs`）提供多路国内加速（自定义镜像 / `gh-proxy.com` / `ghfast.top` / `npmmirror`）、Range 断点续传、离线 `.tar.xz` 导入、Playwright CLI + 官方 `SKILL.md` 一键同步、`DevTools` 调试与多内核按需安装。
 
 ### 3.39 Git worktree 完整管理（桌面侧）
 

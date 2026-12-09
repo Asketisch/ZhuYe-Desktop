@@ -33,6 +33,7 @@ OFFLINE=false
 LOCKED=false
 UNIVERSAL=false
 SYNC_APP=false
+WITH_CEF=false
 BUNDLES_OVERRIDE=""
 TARGET_OVERRIDE=""
 SIGNING_IDENTITY="${SIGNING_IDENTITY:--}"
@@ -50,6 +51,7 @@ Options:
   --bundles=LIST       Override bundle list (macOS: app,dmg | Linux: deb,appimage | Windows: setup,msi,exe)
   --target=TRIPLE      Pass explicit rustc target triple to cargo build
   --sync-app           macOS only: rebuild binary into existing ZhuYe.app & re-sign
+  --with-cef           Also bundle zhuye-browser-host sidecar (and ZHUYE_CEF_DIR if set)
   --dry-run            Print commands without executing
   -h, --help           Show this help
 
@@ -72,6 +74,7 @@ while [ $# -gt 0 ]; do
     --locked)      LOCKED=true ;;
     --universal)   UNIVERSAL=true ;;
     --sync-app)    SYNC_APP=true ;;
+    --with-cef)    WITH_CEF=true ;;
     --dry-run)     DRY_RUN=true ;;
     --no-frontend) echo "NOTE: --no-frontend 已无需使用（纯 Rust GPUI 随 Cargo 编译）" >&2 ;;
     --bundles)     BUNDLES_OVERRIDE="${2:?--bundles requires a value}"; shift ;;
@@ -356,6 +359,7 @@ APP_VERSION="$(workspace_version)"
 BIN_SUFFIX=""
 [ "$PLATFORM" = "windows" ] && BIN_SUFFIX=".exe"
 BIN_PATH="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/zhuye-desktop${BIN_SUFFIX}"
+SIDECAR_BIN_PATH="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/zhuye-browser-host${BIN_SUFFIX}"
 BUNDLE_ROOT="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/bundle"
 
 echo "── ZhuYe build (Pure Rust GPUI) ───────────────────────────"
@@ -391,10 +395,28 @@ build_binary() {
     local x64_bin="$REPO_ROOT/target/x86_64-apple-darwin/${PROFILE_DIR}/zhuye-desktop"
     run_cmd mkdir -p "$(dirname "$BIN_PATH")"
     run_cmd lipo -create "$arm_bin" "$x64_bin" -output "$BIN_PATH"
+    if $WITH_CEF; then
+      for t in aarch64-apple-darwin x86_64-apple-darwin; do
+        run_cmd cargo build --manifest-path "$REPO_ROOT/Cargo.toml" -p zhuye-browser-host --bin zhuye-browser-host --target "$t" $([ "$FAST" = true ] && echo '--profile release-fast' || echo '--release') $($OFFLINE && echo '--offline') $($LOCKED && echo '--locked')
+      done
+      local arm_sc="$REPO_ROOT/target/aarch64-apple-darwin/${PROFILE_DIR}/zhuye-browser-host"
+      local x64_sc="$REPO_ROOT/target/x86_64-apple-darwin/${PROFILE_DIR}/zhuye-browser-host"
+      run_cmd lipo -create "$arm_sc" "$x64_sc" -output "$SIDECAR_BIN_PATH"
+    fi
   elif [ -n "$TARGET_OVERRIDE" ]; then
     run_cmd cargo "${CARGO_FLAGS[@]}" --target "$TARGET_OVERRIDE"
+    if $WITH_CEF; then
+      run_cmd cargo "${CARGO_FLAGS[@]/--bin zhuye-desktop/--bin zhuye-browser-host}" -p zhuye-browser-host --target "$TARGET_OVERRIDE"
+    fi
   else
     run_cmd cargo "${CARGO_FLAGS[@]}"
+    if $WITH_CEF; then
+      local sidecar_flags=(build --manifest-path "$REPO_ROOT/Cargo.toml" -p zhuye-browser-host --bin zhuye-browser-host)
+      if $FAST; then sidecar_flags+=(--profile release-fast); else sidecar_flags+=(--release); fi
+      $OFFLINE && sidecar_flags+=(--offline)
+      $LOCKED && sidecar_flags+=(--locked)
+      run_cmd cargo "${sidecar_flags[@]}"
+    fi
   fi
 }
 
@@ -436,6 +458,13 @@ assemble_macos_app() {
   run_cmd rm -rf "$app"
   run_cmd mkdir -p "${app}/Contents/MacOS" "${app}/Contents/Resources"
   run_cmd install -m 0755 "$BIN_PATH" "${app}/Contents/MacOS/zhuye-desktop"
+  if $WITH_CEF && [ -f "$SIDECAR_BIN_PATH" ]; then
+    run_cmd install -m 0755 "$SIDECAR_BIN_PATH" "${app}/Contents/MacOS/zhuye-browser-host"
+    if [ -n "${ZHUYE_CEF_DIR:-}" ] && [ -d "${ZHUYE_CEF_DIR}/Chromium Embedded Framework.framework" ]; then
+      run_cmd mkdir -p "${app}/Contents/Frameworks"
+      run_cmd cp -R "${ZHUYE_CEF_DIR}/Chromium Embedded Framework.framework" "${app}/Contents/Frameworks/"
+    fi
+  fi
   if [ -f "$REPO_ROOT/assets/icons/icon.icns" ]; then
     run_cmd install -m 0644 "$REPO_ROOT/assets/icons/icon.icns" "${app}/Contents/Resources/AppIcon.icns"
   else
