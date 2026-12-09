@@ -59,16 +59,6 @@ impl CdpConnection {
         self.roundtrip(None, method, params).await
     }
 
-    /// 发一条 flatten session 命令并等响应 `result`。
-    pub async fn command_on_target(
-        &mut self,
-        session_id: &str,
-        method: &str,
-        params: Value,
-    ) -> Result<Value, BrowserError> {
-        self.roundtrip(Some(session_id), method, params).await
-    }
-
     async fn roundtrip(
         &mut self,
         session_id: Option<&str>,

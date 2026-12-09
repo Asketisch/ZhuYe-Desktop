@@ -65,8 +65,14 @@ fn macos_fix_path() {
     let has_common = current
         .split(':')
         .any(|d| d == "/usr/local/bin" || d == "/opt/homebrew/bin");
+    let extra = runtime_bin_dirs();
+    let extra_refs: Vec<&str> = BOOTSTRAP_DIRS
+        .iter()
+        .copied()
+        .chain(extra.iter().map(String::as_str))
+        .collect();
     if !has_common {
-        let merged = merge_path(&current, BOOTSTRAP_DIRS);
+        let merged = merge_path(&current, &extra_refs);
         set_path(&merged);
         tracing::info!(
             before = %current,
@@ -82,8 +88,12 @@ fn macos_fix_path() {
                 Ok(snapshot_path) => {
                     let current = std::env::var("PATH").unwrap_or_default();
                     // 快照 PATH 为基(通常已含系统目录与 profile 追加),
-                    // 进程现有条目兜底追加,去重保序。
-                    let current_parts: Vec<&str> = current.split(':').collect();
+                    // 进程现有条目与托管运行时目录兜底追加,去重保序。
+                    let extra = runtime_bin_dirs();
+                    let current_parts: Vec<&str> = current
+                        .split(':')
+                        .chain(extra.iter().map(String::as_str))
+                        .collect();
                     let merged = merge_path(&snapshot_path, &current_parts);
                     set_path(&merged);
                     tracing::info!("[path-fix] login shell PATH applied");
@@ -97,6 +107,26 @@ fn macos_fix_path() {
             }
         })
         .ok();
+}
+
+#[cfg(target_os = "macos")]
+fn runtime_bin_dirs() -> Vec<String> {
+    let mut dirs = vec![
+        zhuye_config::paths::data_path_or_relative(&[
+            "runtimes",
+            "playwright-cli",
+            "node_modules",
+            ".bin",
+        ])
+        .to_string_lossy()
+        .into_owned(),
+    ];
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        let h = std::path::PathBuf::from(home);
+        dirs.push(h.join(".npm-global/bin").to_string_lossy().into_owned());
+        dirs.push(h.join(".local/bin").to_string_lossy().into_owned());
+    }
+    dirs
 }
 
 /// 写回进程 PATH(edition 2024 起 set_var 为 unsafe)。

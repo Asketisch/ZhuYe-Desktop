@@ -12,6 +12,7 @@
 |---|---|---|
 | `config_health.rs` | 配置健康问题代码与级别（模型组口径：没有活跃组 / 活跃组无凭据 → `no-provider`） | 供 `services::runtime_status` 返回 |
 | `codec.rs` | Base64 纯 Rust 编解码原语 | 供 `session_import`、`services::agent` 复用 |
+| `browser/` | 受控浏览器纯领域核心（`tab` 多标签与 Parked 生命周期 / `lease` 租约与 `USER_TAKEOVER`・`USER_STOP` / `policy` URL・下载・敏感目录上传拦截策略 / `snapshot` 可及性树与 `[ref=eN]` / `frame` 零 Base64 帧 / `runtime_manifest` 多路国内镜像代理与 `browser-runtime-manifest.json` 扩展清单 / `playwright_cli` `@playwright/cli` 运行时与内核探测及安全参数校验） | 再导出 `zhuye_browser_ipc`；供 `browser_backend` 与 `services::browser` 消费 |
 | `session_import/` | 外部 Agent 会话（`claude_code` / `"codex"` / 原生 JSONL）发现、解析（复用 `session_title::TitleScanState` 与 `collapse_and_truncate`，无用户文本时回退助手正文/思考/压缩摘要生成预览与标题）、IR 转换与脱敏原子落盘（`model` / `helpers` / `claude_code` / `codex` / `convert` / `writer` / `mod`） | 由 `services::sessions::import` 暴露；桌面原生重建（上游已下线） |
 | `session_title.rs`（+ `session_title_tests.rs`） | `RolloutRecord` 流式标题状态机 `TitleScanState`（支持首条有效 user 消息即提前终止扫描与唯一 turn 计数）、`<thinking>`/`<system-reminder>` 与历史 `/goal` 自动续跑文本剥离/`is_legacy_goal_continuation` 判定、及 `collapse_and_truncate` 文本折叠截断 | 统一 `services::sessions::titles`、`session_import::convert` 与前端 `replay` 过滤语义 |
 | `media.rs`（+ `media_tests.rs`） | Media Studio / Computer Use 的 trait + enum 抽象层 | 真实实现落 `crate::media_backend` |

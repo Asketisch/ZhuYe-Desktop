@@ -16,6 +16,7 @@
 #![deny(missing_docs)]
 
 pub mod activity;
+pub mod browser;
 pub mod codec;
 pub mod config_health;
 pub mod discussion;
