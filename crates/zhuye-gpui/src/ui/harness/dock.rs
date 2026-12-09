@@ -9,7 +9,9 @@ use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::files::DirEntry;
 
 use crate::app::HostRuntime;
-use crate::stores::{AgentStoreHandle, DockTabKind, ShellUiHandle, ShellUiStore};
+use crate::stores::{
+    AgentStoreHandle, BrowserStoreHandle, DockTabKind, ShellUiHandle, ShellUiStore,
+};
 use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::harness::dock_header::render_dock_header;
 use crate::ui::harness::dock_tabs::{render_agents_tab, render_dock_launcher, render_files_split};
@@ -44,6 +46,9 @@ impl DockPanelView {
     ) -> Self {
         if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
             cx.observe(&agent_store, |_, _, cx| cx.notify()).detach();
+        }
+        if let Some(browser_store) = cx.try_global::<BrowserStoreHandle>().map(|h| h.0.clone()) {
+            cx.observe(&browser_store, |_, _, cx| cx.notify()).detach();
         }
         let inspector = cx.new(InspectorView::new);
         let plan_dock = cx.new(|cx| PlanDockView::new(lightbox, cx));

@@ -10,6 +10,7 @@ use gpui_kit::{
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
+use zhuye_desktop_host::services::browser::{CefRuntimeStatus, PlaywrightCliStatus};
 use zhuye_desktop_host::services::plugins::{
     BundledPluginInfo, MarketplaceInfo, MarketplacePluginInfo, PluginInfo, PluginUiHintInfo,
     PluginUserConfigField,
@@ -17,8 +18,15 @@ use zhuye_desktop_host::services::plugins::{
 use zhuye_desktop_host::services::skills::{SkillCandidateInfo, SkillInfo, SkillMarketEntryInfo};
 
 use crate::i18n::I18nState;
+use crate::stores::{BrowserStoreHandle, browser_store};
+use crate::ui::knowledge::browser_runtime_card::{
+    BrowserRuntimeCardHandlers, render_browser_runtime_card,
+};
 use crate::ui::knowledge::marketplace_candidates::{
     render_plugin_ui_hints_card, render_skill_candidates_card,
+};
+use crate::ui::knowledge::playwright_cli_card::{
+    PlaywrightCliCardHandlers, render_playwright_cli_card,
 };
 use crate::ui::knowledge::plugins_tab::{PluginsTabHandlers, render_plugins_tab};
 use crate::ui::knowledge::skills_tab::{
@@ -54,6 +62,9 @@ pub struct MarketplacePageView {
     expanded_skills: HashSet<String>,
     query_input: Entity<InputState>,
     install_repo: Entity<InputState>,
+    pub(super) browser_mirror_input: Entity<InputState>,
+    pub(super) cef_runtime: CefRuntimeStatus,
+    pub(super) pw_status: PlaywrightCliStatus,
     pub(super) busy: bool,
     pub(super) loaded: bool,
     pub(super) error: Option<String>,
@@ -79,13 +90,21 @@ impl MarketplacePageView {
         .detach();
         let repo_ph = tr("marketplace.repoPh", cx);
         let install_repo = cx.new(|cx| InputState::new(window, cx).placeholder(repo_ph));
+        let mirror_ph = tr("marketplace.browserMirrorPh", cx);
+        let browser_mirror_input = cx.new(|cx| InputState::new(window, cx).placeholder(mirror_ph));
+        if let Some(store_handle) = cx.try_global::<BrowserStoreHandle>().map(|h| h.0.clone()) {
+            cx.observe(&store_handle, |_, _, cx| cx.notify()).detach();
+        }
         cx.observe_global_in::<I18nState>(window, |this, window, cx| {
             let q_ph = tr("marketplace.searchPh", cx);
             let r_ph = tr("marketplace.repoPh", cx);
+            let m_ph = tr("marketplace.browserMirrorPh", cx);
             this.query_input
                 .update(cx, |st, cx| st.set_placeholder(q_ph, window, cx));
             this.install_repo
                 .update(cx, |st, cx| st.set_placeholder(r_ph, window, cx));
+            this.browser_mirror_input
+                .update(cx, |st, cx| st.set_placeholder(m_ph, window, cx));
             cx.notify();
         })
         .detach();
@@ -109,6 +128,9 @@ impl MarketplacePageView {
             expanded_skills: HashSet::new(),
             query_input,
             install_repo,
+            browser_mirror_input,
+            cef_runtime: CefRuntimeStatus::default(),
+            pw_status: PlaywrightCliStatus::default(),
             busy: false,
             loaded: false,
             error: None,
@@ -301,7 +323,77 @@ impl Render for MarketplacePageView {
                             cx.entity().downgrade(),
                             cx.entity().downgrade(),
                         );
-                        el.child(render_plugins_tab(
+                        let (wb1, wb2, wb3) = (
+                            cx.entity().downgrade(),
+                            cx.entity().downgrade(),
+                            cx.entity().downgrade(),
+                        );
+                        let (wp1, wp2, wp3) = (
+                            cx.entity().downgrade(),
+                            cx.entity().downgrade(),
+                            cx.entity().downgrade(),
+                        );
+                        let cef_live = browser_store(cx)
+                            .map(|s| s.cef_runtime().clone())
+                            .filter(|c| {
+                                c.install_progress_pct.is_some()
+                                    || c.installed
+                                    || c.message.is_some()
+                            })
+                            .unwrap_or_else(|| self.cef_runtime.clone());
+                        let mut pw_live = browser_store(cx)
+                            .map(|s| s.workbench().playwright_cli.clone())
+                            .filter(|p| p.busy || p.cli_installed || p.message.is_some())
+                            .unwrap_or_else(|| self.pw_status.clone());
+                        if pw_live.node_version.is_none() {
+                            pw_live.node_version = self.pw_status.node_version.clone();
+                        }
+                        el.child(render_browser_runtime_card(
+                            &cef_live,
+                            &self.browser_mirror_input,
+                            &t,
+                            cx,
+                            BrowserRuntimeCardHandlers {
+                                on_install_online: Rc::new(move |_, cx| {
+                                    let _ = wb1.update(cx, |this, cx| {
+                                        this.install_browser_runtime(cx);
+                                    });
+                                }),
+                                on_import_offline: Rc::new(move |_, cx| {
+                                    let _ = wb2.update(cx, |this, cx| {
+                                        this.import_browser_runtime_archive(cx);
+                                    });
+                                }),
+                                on_uninstall: Rc::new(move |_, cx| {
+                                    let _ = wb3.update(cx, |this, cx| {
+                                        this.uninstall_browser_runtime(cx);
+                                    });
+                                }),
+                            },
+                        ))
+                        .child(render_playwright_cli_card(
+                            &pw_live,
+                            &t,
+                            cx,
+                            PlaywrightCliCardHandlers {
+                                on_install_cli: Rc::new(move |_, cx| {
+                                    let _ = wp1.update(cx, |this, cx| {
+                                        this.install_playwright_cli_ext(cx);
+                                    });
+                                }),
+                                on_install_browser: Rc::new(move |eng, _, cx| {
+                                    let _ = wp2.update(cx, |this, cx| {
+                                        this.install_playwright_browser_ext(eng, cx);
+                                    });
+                                }),
+                                on_uninstall: Rc::new(move |_, cx| {
+                                    let _ = wp3.update(cx, |this, cx| {
+                                        this.uninstall_playwright_cli_ext(cx);
+                                    });
+                                }),
+                            },
+                        ))
+                        .child(render_plugins_tab(
                             &self.bundled_plugins,
                             &self.plugins,
                             &self.disk_plugin_configs,

@@ -30,13 +30,17 @@ impl MarketplacePageView {
                     let uh = services::plugins::list_plugin_ui_hints(&agent).await;
                     let dc = services::plugins::list_disk_plugin_configs(&agent);
                     let mk = services::plugins::list_marketplaces(&agent);
-                    (sk, cd, bp, pl, uh, dc, mk)
+                    let cef = services::browser::cef_runtime_status();
+                    let pw = services::browser::playwright_cli_status(&agent).await;
+                    (sk, cd, bp, pl, uh, dc, mk, cef, pw)
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.busy = false;
                 this.loaded = true;
-                if let Ok((sk, cd, bp, pl, uh, dc, mk)) = res {
+                if let Ok((sk, cd, bp, pl, uh, dc, mk, cef, pw)) = res {
+                    this.cef_runtime = cef;
+                    this.pw_status = pw;
                     match sk {
                         Ok(list) => this.skills = list,
                         Err(e) => this.error = Some(e.msg),

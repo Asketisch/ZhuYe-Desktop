@@ -1,0 +1,355 @@
+//! 受控浏览器前端状态 Store：零轮询事件推送帧缓冲、多标签页状态与 CEF 安装状态。
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use gpui_kit::{App, Context, Entity, Global, RenderImage};
+use image::{Frame, ImageFormat, RgbaImage};
+use smallvec::SmallVec;
+use zhuye_desktop_host::services::browser::{
+    BrowserFramePayload, BrowserStatusDto, BrowserTabId, BrowserTabSnapshot,
+    BrowserWorkbenchSnapshot, CefRuntimeStatus, DownloadItem, LeaseStateDto, TabLifecycleState,
+};
+
+#[cfg(target_os = "macos")]
+use objc2_core_foundation::CFRetained;
+#[cfg(target_os = "macos")]
+use objc2_core_video::CVPixelBuffer;
+
+/// 前端已解码或零拷贝直通的 GPU 可合成浏览器帧。
+#[derive(Clone)]
+pub enum BrowserGpuFrame {
+    /// 软件光栅化或后台解码后的 BGRA `RenderImage`。
+    Image {
+        image: Arc<RenderImage>,
+        width: u32,
+        height: u32,
+    },
+    /// macOS 跨进程零拷贝 `CVPixelBuffer`（由 `gpui_kit::surface` 直接合成 Metal 纹理）。
+    #[cfg(target_os = "macos")]
+    MacSurface {
+        pixel_buffer: CFRetained<CVPixelBuffer>,
+        width: u32,
+        height: u32,
+    },
+}
+
+impl BrowserGpuFrame {
+    /// 返回画面像素宽度与高度。
+    pub fn dimensions(&self) -> (u32, u32) {
+        match self {
+            Self::Image { width, height, .. } => (*width, *height),
+            #[cfg(target_os = "macos")]
+            Self::MacSurface { width, height, .. } => (*width, *height),
+        }
+    }
+}
+
+/// 全局受控浏览器状态句柄（注入为 `gpui_kit::Global`）。
+#[derive(Clone)]
+pub struct BrowserStoreHandle(pub Entity<BrowserStore>);
+
+impl Global for BrowserStoreHandle {}
+
+/// 受控浏览器前端响应式 Store。
+pub struct BrowserStore {
+    workbench: BrowserWorkbenchSnapshot,
+    frames: HashMap<BrowserTabId, BrowserGpuFrame>,
+    latest_frame: Option<BrowserGpuFrame>,
+    pending_decode: HashMap<BrowserTabId, BrowserFramePayload>,
+    decoding_tabs: HashSet<BrowserTabId>,
+    frame_seq: u64,
+}
+
+impl BrowserStore {
+    /// 创建初始空状态浏览器 Store。
+    pub fn new() -> Self {
+        Self {
+            workbench: BrowserWorkbenchSnapshot::default(),
+            frames: HashMap::new(),
+            latest_frame: None,
+            pending_decode: HashMap::new(),
+            decoding_tabs: HashSet::new(),
+            frame_seq: 0,
+        }
+    }
+
+    /// 获取最新完整工作台快照。
+    pub fn workbench(&self) -> &BrowserWorkbenchSnapshot {
+        &self.workbench
+    }
+
+    /// 返回当前激活标签页快照（若无则回退首标签）。
+    pub fn active_tab(&self) -> Option<&BrowserTabSnapshot> {
+        self.workbench
+            .active_tab_id
+            .as_ref()
+            .and_then(|id| self.workbench.tabs.iter().find(|t| &t.tab_id == id))
+            .or_else(|| self.workbench.tabs.first())
+    }
+
+    /// 导出兼容旧工具栏读数的 [`BrowserStatusDto`]。
+    pub fn compat_status(&self) -> BrowserStatusDto {
+        let active = self.active_tab();
+        BrowserStatusDto {
+            running: self.workbench.running,
+            url: active.map(|t| t.url.clone()).filter(|u| !u.is_empty()),
+            title: active.map(|t| t.title.clone()).filter(|t| !t.is_empty()),
+            streaming: active.is_some_and(|t| t.lifecycle == TabLifecycleState::Active),
+            message: self.workbench.message.clone(),
+        }
+    }
+
+    /// 返回当前最可能处于 Agent 驱动中的租约（优先查激活页，否则查任意 `AgentRunning` 页）。
+    pub fn active_agent_lease(&self) -> Option<(&BrowserTabSnapshot, &LeaseStateDto)> {
+        if let Some(active) = self.active_tab()
+            && matches!(active.lease, LeaseStateDto::AgentActive { .. })
+        {
+            return Some((active, &active.lease));
+        }
+        self.workbench
+            .tabs
+            .iter()
+            .find(|t| matches!(t.lease, LeaseStateDto::AgentActive { .. }))
+            .map(|t| (t, &t.lease))
+    }
+
+    /// 返回 CEF 运行时安装与状态信息。
+    pub fn cef_runtime(&self) -> &CefRuntimeStatus {
+        &self.workbench.cef_runtime
+    }
+
+    /// 返回受控下载列表。
+    pub fn downloads(&self) -> &[DownloadItem] {
+        &self.workbench.downloads
+    }
+
+    /// 获取当前激活标签页（或回退最近一帧）的可渲染 GPU 帧。
+    pub fn frame_for_active(&self) -> Option<&BrowserGpuFrame> {
+        self.workbench
+            .active_tab_id
+            .as_ref()
+            .and_then(|id| self.frames.get(id))
+            .or(self.latest_frame.as_ref())
+    }
+
+    /// 获取指定标签页的帧，未指定则取当前激活帧。
+    pub fn frame_for_tab(&self, tab_id: Option<&BrowserTabId>) -> Option<&BrowserGpuFrame> {
+        tab_id
+            .and_then(|id| self.frames.get(id))
+            .or_else(|| self.frame_for_active())
+    }
+
+    /// 已累计收到的画面帧计数。
+    pub fn frame_seq(&self) -> u64 {
+        self.frame_seq
+    }
+
+    /// 接收工作台状态快照更新并通知视图重绘。
+    pub fn ingest_snapshot(&mut self, snapshot: BrowserWorkbenchSnapshot, cx: &mut Context<Self>) {
+        // 清理已关闭标签页的缓存帧以释放 GPU/内存引用。
+        let live: HashSet<&BrowserTabId> = snapshot.tabs.iter().map(|t| &t.tab_id).collect();
+        self.frames.retain(|id, _| live.contains(id));
+        self.pending_decode.retain(|id, _| live.contains(id));
+        if snapshot.tabs.is_empty() {
+            self.latest_frame = None;
+        }
+        self.workbench = snapshot;
+        cx.notify();
+    }
+
+    /// 接收一帧零 Base64 像素载荷（事件驱动，零 8ms 定时器轮询）。
+    pub fn ingest_frame(&mut self, payload: BrowserFramePayload, cx: &mut Context<Self>) {
+        self.frame_seq = self.frame_seq.saturating_add(1);
+        match payload {
+            #[cfg(target_os = "macos")]
+            BrowserFramePayload::MacIoSurface {
+                tab_id,
+                mach_port,
+                width,
+                height,
+                ..
+            } => {
+                if let Some(pb) =
+                    crate::widgets::browser::surface_mac::cv_pixel_buffer_from_mach_port(mach_port)
+                {
+                    let gpu = BrowserGpuFrame::MacSurface {
+                        pixel_buffer: pb,
+                        width,
+                        height,
+                    };
+                    self.frames.insert(tab_id, gpu.clone());
+                    self.latest_frame = Some(gpu);
+                    cx.notify();
+                }
+            }
+            other => {
+                let tid = match &other {
+                    BrowserFramePayload::EncodedJpeg { tab_id, .. }
+                    | BrowserFramePayload::RawBgra { tab_id, .. } => tab_id.clone(),
+                    #[cfg(target_os = "macos")]
+                    BrowserFramePayload::MacIoSurface { tab_id, .. } => tab_id.clone(),
+                };
+                self.pending_decode.insert(tid.clone(), other);
+                if !self.decoding_tabs.contains(&tid) {
+                    self.kick_decode(tid, cx);
+                }
+            }
+        }
+    }
+
+    fn kick_decode(&mut self, tab_id: BrowserTabId, cx: &mut Context<Self>) {
+        let Some(payload) = self.pending_decode.remove(&tab_id) else {
+            self.decoding_tabs.remove(&tab_id);
+            return;
+        };
+        self.decoding_tabs.insert(tab_id.clone());
+        cx.spawn(async move |weak, cx| {
+            let decoded = cx
+                .background_executor()
+                .spawn(async move { decode_payload_to_render_image(payload) })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.decoding_tabs.remove(&tab_id);
+                if let Some((image, width, height)) = decoded {
+                    let gpu = BrowserGpuFrame::Image {
+                        image,
+                        width,
+                        height,
+                    };
+                    this.frames.insert(tab_id.clone(), gpu.clone());
+                    this.latest_frame = Some(gpu);
+                    cx.notify();
+                }
+                if this.pending_decode.contains_key(&tab_id) {
+                    this.kick_decode(tab_id, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 测试或离线注入直接已解码图像。
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn inject_test_frame(
+        &mut self,
+        tab_id: BrowserTabId,
+        image: Arc<RenderImage>,
+        width: u32,
+        height: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let gpu = BrowserGpuFrame::Image {
+            image,
+            width,
+            height,
+        };
+        self.frames.insert(tab_id, gpu.clone());
+        self.latest_frame = Some(gpu);
+        self.frame_seq = self.frame_seq.saturating_add(1);
+        cx.notify();
+    }
+}
+
+impl Default for BrowserStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn decode_payload_to_render_image(
+    payload: BrowserFramePayload,
+) -> Option<(Arc<RenderImage>, u32, u32)> {
+    match payload {
+        BrowserFramePayload::EncodedJpeg { bytes, .. } => {
+            crate::widgets::decode_encoded_image_to_render_image(&bytes, ImageFormat::Jpeg).ok()
+        }
+        BrowserFramePayload::RawBgra {
+            width,
+            height,
+            bytes,
+            ..
+        } => {
+            let buf = RgbaImage::from_raw(width, height, bytes.to_vec())?;
+            let render = Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(buf), 1)));
+            Some((render, width, height))
+        }
+        #[cfg(target_os = "macos")]
+        BrowserFramePayload::MacIoSurface { .. } => None,
+    }
+}
+
+/// 便捷从全局上下文读取只读 [`BrowserStore`] 引用。
+pub fn browser_store(cx: &App) -> Option<&BrowserStore> {
+    cx.try_global::<BrowserStoreHandle>().map(|h| h.0.read(cx))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{AppContext as _, TestAppContext};
+    use zhuye_desktop_host::services::browser::BrowserEngineKind;
+    use zhuye_desktop_host::services::browser::BrowserTabSnapshot;
+
+    use super::*;
+
+    #[gpui_kit::test]
+    async fn browser_store_updates_snapshots_and_raw_bgra_frames(cx: &mut TestAppContext) {
+        let store = cx.new(|_| BrowserStore::new());
+        store.update(cx, |s, cx| {
+            s.ingest_snapshot(
+                BrowserWorkbenchSnapshot {
+                    engine_kind: BrowserEngineKind::CefOsr,
+                    running: true,
+                    active_tab_id: Some(BrowserTabId::new("tab-1")),
+                    tabs: vec![BrowserTabSnapshot {
+                        tab_id: BrowserTabId::new("tab-1"),
+                        session_id: Some("s1".into()),
+                        url: "https://example.test".into(),
+                        title: "Example".into(),
+                        lifecycle: TabLifecycleState::Active,
+                        lease: LeaseStateDto::AgentActive {
+                            owner_session: "s1".into(),
+                            action_label: "click e4".into(),
+                            cursor_norm: Some((0.4, 0.5)),
+                            acquired_at_ms: 10,
+                        },
+                        can_go_back: false,
+                        can_go_forward: false,
+                        loading: false,
+                        engine_kind: BrowserEngineKind::CefOsr,
+                        viewport: (1280, 800),
+                    }],
+                    downloads: Vec::new(),
+                    cef_runtime: CefRuntimeStatus::default(),
+                    playwright_cli: Default::default(),
+                    message: None,
+                },
+                cx,
+            );
+
+            let bgra = vec![255u8; 4 * 4 * 4];
+            s.ingest_frame(
+                BrowserFramePayload::RawBgra {
+                    tab_id: BrowserTabId::new("tab-1"),
+                    width: 4,
+                    height: 4,
+                    scale_factor: 1.0,
+                    bytes: Arc::from(bgra),
+                },
+                cx,
+            );
+        });
+
+        cx.run_until_parked();
+
+        store.read_with(cx, |s, _| {
+            assert!(s.compat_status().running);
+            assert!(s.active_agent_lease().is_some());
+            assert_eq!(s.frame_seq(), 1);
+            let frame = s
+                .frame_for_active()
+                .expect("RawBgra 应异步转换为 RenderImage");
+            assert_eq!(frame.dimensions(), (4, 4));
+        });
+    }
+}

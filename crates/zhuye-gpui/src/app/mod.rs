@@ -12,8 +12,8 @@ use crate::i18n::{I18nState, t_vars};
 use crate::os::actions::{MenuActionDispatcher, MenuCommand};
 use crate::os::{configure_main_window_lifecycle, install_os_integration, install_reopen_handler};
 use crate::stores::{
-    AgentStore, AgentStoreHandle, EditorStore, EditorStoreHandle, PreferencesStore, ShellUiHandle,
-    ShellUiStore,
+    AgentStore, AgentStoreHandle, BrowserStore, BrowserStoreHandle, EditorStore, EditorStoreHandle,
+    PreferencesStore, ShellUiHandle, ShellUiStore,
 };
 use crate::theme::ThemeState;
 
@@ -40,10 +40,12 @@ pub fn bootstrap_app_state(window: Option<&mut Window>, cx: &mut App) -> HostRun
     let shell_persisted = cx.global::<PreferencesStore>().snapshot().shell_ui;
     let shell_ui = cx.new(|_| ShellUiStore::from_persisted(&shell_persisted));
     let editor_store = cx.new(|_| EditorStore::new());
+    let browser_store = cx.new(|_| BrowserStore::new());
 
     cx.set_global(AgentStoreHandle(agent_store));
     cx.set_global(ShellUiHandle(shell_ui));
     cx.set_global(EditorStoreHandle(editor_store));
+    cx.set_global(BrowserStoreHandle(browser_store));
 
     let runtime = HostRuntime::boot(cx).expect("zhuye host runtime failed to start");
 

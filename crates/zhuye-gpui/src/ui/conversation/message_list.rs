@@ -11,8 +11,8 @@ use gpui_kit::{
 };
 
 use crate::i18n::I18nState;
-use crate::stores::AgentStoreHandle;
 use crate::stores::types::{Turn, TurnRunStatus};
+use crate::stores::{AgentStoreHandle, BrowserStoreHandle};
 use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::conversation::activity::{
     GroupedTurnBlock, derive_turn_changes_with_deliverables, group_turn_items,
@@ -67,6 +67,9 @@ impl MessageListView {
         cx.observe_global::<I18nState>(|_, cx| cx.notify()).detach();
         if let Some(store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
             cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        }
+        if let Some(br_store) = cx.try_global::<BrowserStoreHandle>().map(|h| h.0.clone()) {
+            cx.observe(&br_store, |_, _, cx| cx.notify()).detach();
         }
         Self {
             scroll_handle: ScrollHandle::new(),

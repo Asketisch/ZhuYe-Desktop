@@ -1,13 +1,15 @@
-//! 受控浏览器实时画布控件（零 Base64 直 decode JPEG -> BGRA `RenderImage`）。
+//! 受控浏览器实时画布控件（零 Base64 / macOS `IOSurface` 零拷贝直渲 + 归一化输入 & IME）。
 //!
-//! 帧流优化路径：
-//! - `HostRuntime::latest_browser_jpeg` 以单槽最新覆盖方式接收 `browser_backend` 推送；
-//! - `BrowserCanvasView` 仅比较 `browser_frame_seq` 序列号，通过后台线程池解码最新帧，
-//!   中间积压旧帧自动丢弃；
-//! - 鼠标按下/移动/抬起/滚轮与键盘事件经 `input.rs` 归一化到 `[0, 1]` 并直接派发至
-//!   `zhuye_desktop_host::services::browser::dispatch_input`。
+//! - 帧流事件驱动经 [`BrowserStore`] 异步推送（取消旧版 8ms 空转定时器）；
+//! - macOS Sidecar 帧经 [`surface_mac`] 走 `gpui_kit::surface` 直接 Metal 纹理合成；
+//! - 鼠标/滚轮/键盘/CJK IME 组合文本与缩放手势统一透传 [`browser::dispatch_input`]；
+//! - 支持动态 DPR 视口自适应、Agent 驱动光标覆盖层与一键「Take Over / Stop」。
 
+pub mod ime;
 pub mod input;
+pub mod live_preview;
+#[cfg(target_os = "macos")]
+pub mod surface_mac;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -15,24 +17,24 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
-    KeyUpEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _,
-    Render, RenderImage, ScrollEvent, Styled, StyledImage, Task, Window, canvas, div, img, px,
+    App, Context, ElementInputHandler, Entity, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, ObjectFit, ParentElement as _, Render, RenderImage, Styled, StyledImage, Window,
+    canvas, div, img, px,
 };
-use image::ImageFormat;
-use zhuye_desktop_host::services::browser::{self, BrowserInputEvent, BrowserStatusDto};
+use zhuye_desktop_host::services::browser::{
+    self, BrowserEngineKind, BrowserInputEvent, BrowserStatusDto, BrowserTabId, LeaseStateDto,
+};
 
 use crate::app::HostRuntime;
+use crate::os::dialogs::pick_files;
+use crate::stores::{BrowserStoreHandle, browser_store};
 use crate::theme::{RADIUS_MD, ThemeState};
-use input::{
-    ClickState, FrameRect, cdp_button_name, encode_cdp_modifiers, key_down_to_cdp, key_up_to_cdp,
-    normalized_gpui_point, track_click,
-};
+use crate::ui::primitives::{ToastDispatch, tr};
+use input::{ClickState, FrameRect, ImeBridgeState};
 
-/// 帧序列轮询间隔（8ms = 120Hz 检查原子计数器，无新帧仅读一次 atomic）。
-const FRAME_POLL_INTERVAL: Duration = Duration::from_millis(8);
+const RESIZE_MIN_INTERVAL: Duration = Duration::from_millis(180);
 
-/// 浏览器设备模拟预设档位（对齐 `useBrowserDockController.ts`）。
+/// 浏览器设备模拟预设档位。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BrowserDevicePreset {
     #[default]
@@ -42,7 +44,7 @@ pub enum BrowserDevicePreset {
 }
 
 impl BrowserDevicePreset {
-    /// 对应页面视口宽度/高度（0/0 为复位，但预设均按桌面/平板/手机映射）。
+    /// 对应页面视口宽度/高度。
     pub const fn viewport(self) -> (u32, u32) {
         match self {
             Self::Desktop => (1280, 800),
@@ -54,18 +56,17 @@ impl BrowserDevicePreset {
 
 /// 浏览器交互画布实体（可嵌入 `BrowserDock` 或全屏 `/browser` 视图）。
 pub struct BrowserCanvasView {
-    focus: FocusHandle,
-    started_at: Instant,
+    pub(super) focus: FocusHandle,
+    pub(super) started_at: Instant,
     status: Option<BrowserStatusDto>,
     last_error: Option<String>,
     device: BrowserDevicePreset,
-    current_frame: Option<(Arc<RenderImage>, u32, u32)>,
-    rendered_seq: u64,
-    decoding: bool,
-    click_state: Option<ClickState>,
-    frame_rect: Rc<Cell<FrameRect>>,
-    _poller: Option<Task<()>>,
-    _decode_task: Option<Task<()>>,
+    test_frame: Option<(Arc<RenderImage>, u32, u32)>,
+    pub(super) click_state: Option<ClickState>,
+    pub(super) frame_rect: Rc<Cell<FrameRect>>,
+    pub(super) ime: ImeBridgeState,
+    last_viewport_sent: Option<(u32, u32)>,
+    last_resize_at: Instant,
 }
 
 impl Focusable for BrowserCanvasView {
@@ -75,17 +76,18 @@ impl Focusable for BrowserCanvasView {
 }
 
 impl BrowserCanvasView {
-    /// 构建受控浏览器画布；若宿主机运行时已挂载则自动启动帧流检查泵。
+    /// 构建受控浏览器画布并订阅全局 [`BrowserStoreHandle`]。
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut this = Self {
+        if let Some(store_handle) = cx.try_global::<BrowserStoreHandle>().map(|h| h.0.clone()) {
+            cx.observe(&store_handle, |_, _, cx| cx.notify()).detach();
+        }
+        Self {
             focus: cx.focus_handle(),
             started_at: Instant::now(),
             status: None,
             last_error: None,
             device: BrowserDevicePreset::Desktop,
-            current_frame: None,
-            rendered_seq: 0,
-            decoding: false,
+            test_frame: None,
             click_state: None,
             frame_rect: Rc::new(Cell::new(FrameRect {
                 left: 0.0,
@@ -93,17 +95,25 @@ impl BrowserCanvasView {
                 width: 1280.0,
                 height: 800.0,
             })),
-            _poller: None,
-            _decode_task: None,
-        };
-        if cx.try_global::<HostRuntime>().is_some() {
-            this.start_frame_poller(cx);
+            ime: ImeBridgeState::default(),
+            last_viewport_sent: None,
+            last_resize_at: Instant::now(),
         }
-        this
     }
 
     pub fn status(&self) -> Option<&BrowserStatusDto> {
         self.status.as_ref()
+    }
+
+    /// 优先从全局 [`BrowserStore`] 推导当前最新状态快照。
+    pub fn status_snapshot(&self, cx: &App) -> Option<BrowserStatusDto> {
+        if let Some(store) = browser_store(cx) {
+            let compat = store.compat_status();
+            if compat.running || !store.workbench().tabs.is_empty() {
+                return Some(compat);
+            }
+        }
+        self.status.clone()
     }
 
     pub fn last_error(&self) -> Option<&str> {
@@ -115,7 +125,15 @@ impl BrowserCanvasView {
     }
 
     pub fn has_frame(&self) -> bool {
-        self.current_frame.is_some()
+        self.test_frame.is_some()
+    }
+
+    /// 检查全局 Store 或测试帧是否存在可显示画面。
+    pub fn has_any_frame(&self, cx: &App) -> bool {
+        self.test_frame.is_some()
+            || browser_store(cx)
+                .and_then(|s| s.frame_for_active())
+                .is_some()
     }
 
     /// 显式注入编码帧（供测试或离线快照验证直接解码路径）。
@@ -123,102 +141,115 @@ impl BrowserCanvasView {
         if let Ok((bytes, format)) = super::decode_image_data_url(data_or_jpeg_b64)
             && let Ok(decoded) = super::decode_encoded_image_to_render_image(&bytes, format)
         {
-            self.current_frame = Some(decoded);
+            self.test_frame = Some(decoded);
             cx.notify();
         }
     }
 
-    /// 启动浏览器实例与 CDP 帧流。
     pub fn start_browser(&mut self, cx: &mut Context<Self>) {
-        self.run_host_command(cx, |agent| {
-            Box::pin(async move { browser::start(&agent).await })
+        self.spawn_agent_cmd(cx, |a| {
+            Box::pin(async move { browser::start(&a).await.map(Some) })
         });
     }
 
-    /// 停止浏览器面板帧流并回收由应用拉起的实例。
     pub fn stop_browser(&mut self, cx: &mut Context<Self>) {
-        self.run_host_command(cx, |agent| {
-            Box::pin(async move { browser::stop(&agent).await })
+        self.spawn_agent_cmd(cx, |a| {
+            Box::pin(async move { browser::stop(&a).await.map(Some) })
         });
     }
 
-    /// 刷新当前浏览器页面状态。
     pub fn refresh_status(&mut self, cx: &mut Context<Self>) {
-        self.run_host_command(cx, |agent| {
-            Box::pin(async move { browser::status(&agent).await })
+        self.spawn_agent_cmd(cx, |a| {
+            Box::pin(async move { browser::status(&a).await.map(Some) })
         });
     }
 
-    /// 导航至目标 URL。
     pub fn navigate(&mut self, url: String, cx: &mut Context<Self>) {
-        self.run_host_command(cx, move |agent| {
-            Box::pin(async move { browser::navigate(&agent, &url).await })
+        self.spawn_agent_cmd(cx, move |a| {
+            Box::pin(async move { browser::navigate(&a, &url).await.map(Some) })
         });
     }
 
-    /// 后退一步。
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
-        self.run_host_command(cx, |agent| {
-            Box::pin(async move { browser::back(&agent).await })
+        self.spawn_agent_cmd(cx, |a| {
+            Box::pin(async move { browser::back(&a).await.map(Some) })
         });
     }
 
-    /// 前进一步。
     pub fn go_forward(&mut self, cx: &mut Context<Self>) {
-        self.run_host_command(cx, |agent| {
-            Box::pin(async move { browser::forward(&agent).await })
+        self.spawn_agent_cmd(cx, |a| {
+            Box::pin(async move { browser::forward(&a).await.map(Some) })
         });
     }
 
-    /// 重载当前页面。
     pub fn reload_page(&mut self, cx: &mut Context<Self>) {
-        self.run_host_command(cx, |agent| {
-            Box::pin(async move { browser::reload(&agent).await })
+        self.spawn_agent_cmd(cx, |a| {
+            Box::pin(async move { browser::reload(&a).await.map(Some) })
         });
     }
 
-    /// 切换设备模拟尺寸并在运行中立即应用到 CDP。
-    pub fn set_device(&mut self, preset: BrowserDevicePreset, cx: &mut Context<Self>) {
-        self.device = preset;
-        let (w, h) = preset.viewport();
-        self.run_host_command(cx, move |agent| {
-            Box::pin(async move { browser::set_device(&agent, w, h).await })
+    pub fn open_new_tab(&mut self, url: Option<String>, cx: &mut Context<Self>) {
+        self.spawn_agent_cmd(cx, move |a| {
+            Box::pin(async move { browser::open_tab(&a, url.as_deref()).await.map(|_| None) })
         });
     }
 
-    fn run_host_command<F>(&mut self, cx: &mut Context<Self>, op: F)
-    where
-        F: FnOnce(
-                zhuye_desktop_host::state::MinimalAgent,
-            ) -> std::pin::Pin<
-                Box<dyn std::future::Future<Output = Result<BrowserStatusDto, String>> + Send>,
-            > + Send
-            + 'static,
-    {
-        let Some(rt) = cx.try_global::<HostRuntime>() else {
+    pub fn activate_tab(&mut self, tab_id: BrowserTabId, cx: &mut Context<Self>) {
+        self.spawn_agent_cmd(cx, move |a| {
+            Box::pin(async move { browser::activate_tab(&a, &tab_id).await.map(|_| None) })
+        });
+    }
+
+    pub fn close_tab(&mut self, tab_id: BrowserTabId, cx: &mut Context<Self>) {
+        self.spawn_agent_cmd(cx, move |a| {
+            Box::pin(async move { browser::close_tab(&a, &tab_id).await.map(|_| None) })
+        });
+    }
+
+    pub fn take_over(&mut self, cx: &mut Context<Self>) {
+        live_preview::trigger_takeover(cx);
+    }
+
+    pub fn release_takeover(&mut self, cx: &mut Context<Self>) {
+        live_preview::trigger_release_takeover(cx);
+    }
+
+    pub fn stop_agent(&mut self, cx: &mut Context<Self>) {
+        live_preview::trigger_stop_agent(cx);
+    }
+
+    pub fn install_cef_runtime(&mut self, cx: &mut Context<Self>) {
+        self.spawn_agent_cmd(cx, move |a| {
+            Box::pin(async move { browser::install_cef_runtime(&a, None).await.map(|_| None) })
+        });
+    }
+
+    /// 弹出原生文件选择框导入本地离线 `.tar.xz`/`.tar.gz` CEF 扩展包。
+    pub fn import_cef_archive(&mut self, cx: &mut Context<Self>) {
+        let task = pick_files(false, tr("browser.selectOfflineArchive", cx), cx);
+        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
         let agent = rt.agent.clone();
         let tokio_handle = rt.tokio_handle();
         let weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
-            let result = tokio_handle.spawn(async move { op(agent).await }).await;
-            let mapped = match result {
-                Ok(res) => res,
-                Err(err) => Err(format!("浏览器命令任务异常: {err}")),
+            let files = task.await;
+            let Some(path) = files.into_iter().next() else {
+                return;
             };
+            let mapped = tokio_handle
+                .spawn(async move {
+                    browser::install_cef_runtime_from_archive(&agent, &path)
+                        .await
+                        .map(|_| ())
+                })
+                .await
+                .unwrap_or_else(|err| Err(format!("导入扩展异常: {err}")));
             cx.update(|cx| {
-                if let Some(entity) = weak.upgrade() {
-                    entity.update(cx, |view, cx| {
-                        match mapped {
-                            Ok(status) => {
-                                view.status = Some(status);
-                                view.last_error = None;
-                            }
-                            Err(err) => {
-                                view.last_error = Some(err);
-                            }
-                        }
+                if let Some(ent) = weak.upgrade() {
+                    ent.update(cx, |view, cx| {
+                        view.last_error = mapped.err();
                         cx.notify();
                     });
                 }
@@ -227,8 +258,111 @@ impl BrowserCanvasView {
         .detach();
     }
 
-    fn dispatch_input(&self, event: BrowserInputEvent, cx: &App) {
-        let Some(rt) = cx.try_global::<HostRuntime>() else {
+    /// 按指定底层引擎偏好重启浏览器实例（CEF OSR 零拷贝 ↔ Chrome CDP）。
+    pub fn switch_preferred_engine(
+        &mut self,
+        preferred: BrowserEngineKind,
+        cx: &mut Context<Self>,
+    ) {
+        self.spawn_agent_cmd(cx, move |a| {
+            Box::pin(async move {
+                browser::restart_with_preferred_engine(&a, preferred)
+                    .await
+                    .map(|_| None)
+            })
+        });
+    }
+
+    /// 在默认浏览器打开当前受控页的 Chrome DevTools 调试视图。
+    pub fn open_devtools(&mut self, cx: &mut Context<Self>) {
+        if let Some(url) = browser::devtools_inspect_url() {
+            cx.open_url(&url);
+        } else {
+            let msg = tr("browser.devtoolsUnavailable", cx);
+            ToastDispatch::warn(cx, msg);
+        }
+    }
+
+    pub fn set_device(&mut self, preset: BrowserDevicePreset, cx: &mut Context<Self>) {
+        self.device = preset;
+        let (w, h) = preset.viewport();
+        self.last_viewport_sent = Some((w, h));
+        self.spawn_agent_cmd(cx, move |a| {
+            Box::pin(async move { browser::set_device(&a, w, h).await.map(Some) })
+        });
+    }
+
+    fn maybe_sync_dynamic_viewport(&mut self, width_px: u32, height_px: u32, scale: f32, cx: &App) {
+        if self.device != BrowserDevicePreset::Desktop || width_px < 160 || height_px < 120 {
+            return;
+        }
+        let running = browser_store(cx).is_some_and(|s| s.workbench().running);
+        if !running || self.last_resize_at.elapsed() < RESIZE_MIN_INTERVAL {
+            return;
+        }
+        let need_update = self
+            .last_viewport_sent
+            .is_none_or(|(pw, ph)| pw.abs_diff(width_px) >= 16 || ph.abs_diff(height_px) >= 16);
+        if !need_update {
+            return;
+        }
+        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        self.last_viewport_sent = Some((width_px, height_px));
+        self.last_resize_at = Instant::now();
+        let agent = rt.agent.clone();
+        rt.spawn(async move {
+            let _ =
+                browser::set_viewport_with_scale(&agent, None, width_px, height_px, scale).await;
+        });
+    }
+
+    fn spawn_agent_cmd<F>(&mut self, cx: &mut Context<Self>, op: F)
+    where
+        F: FnOnce(
+                zhuye_desktop_host::state::MinimalAgent,
+            ) -> std::pin::Pin<
+                Box<
+                    dyn std::future::Future<Output = Result<Option<BrowserStatusDto>, String>>
+                        + Send,
+                >,
+            > + Send
+            + 'static,
+    {
+        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        let agent = rt.agent.clone();
+        let tokio_handle = rt.tokio_handle();
+        let weak = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let mapped = tokio_handle
+                .spawn(async move { op(agent).await })
+                .await
+                .unwrap_or_else(|err| Err(format!("浏览器任务异常: {err}")));
+            cx.update(|cx| {
+                if let Some(entity) = weak.upgrade() {
+                    entity.update(cx, |view, cx| match mapped {
+                        Ok(Some(status)) => {
+                            view.status = Some(status);
+                            view.last_error = None;
+                            cx.notify();
+                        }
+                        Ok(None) => view.last_error = None,
+                        Err(err) => {
+                            view.last_error = Some(err);
+                            cx.notify();
+                        }
+                    });
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn dispatch_input(&self, event: BrowserInputEvent, cx: &App) {
+        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
         let agent = rt.agent.clone();
@@ -236,165 +370,38 @@ impl BrowserCanvasView {
             let _ = browser::dispatch_input(&agent, event).await;
         });
     }
-
-    fn start_frame_poller(&mut self, cx: &mut Context<Self>) {
-        let weak = cx.weak_entity();
-        self._poller = Some(cx.spawn(async move |_, cx| {
-            loop {
-                cx.background_executor().timer(FRAME_POLL_INTERVAL).await;
-                let keep = cx.update(|cx| {
-                    let Some(rt) = cx.try_global::<HostRuntime>() else {
-                        return false;
-                    };
-                    let frame = weak.upgrade().and_then(|entity| {
-                        let view = entity.read(cx);
-                        (!view.decoding)
-                            .then(|| rt.browser_frame_if_newer(view.rendered_seq))
-                            .flatten()
-                    });
-                    if let (Some(entity), Some((seq, encoded))) = (weak.upgrade(), frame) {
-                        entity.update(cx, |view, cx| {
-                            view.schedule_frame_decode(seq, encoded, cx);
-                        });
-                    }
-                    weak.upgrade().is_some()
-                });
-                if !keep {
-                    break;
-                }
-            }
-        }));
-    }
-
-    fn schedule_frame_decode(&mut self, seq: u64, encoded: String, cx: &mut Context<Self>) {
-        self.decoding = true;
-        let weak = cx.weak_entity();
-        self._decode_task = Some(cx.spawn(async move |_, cx| {
-            let decoded = cx
-                .background_executor()
-                .spawn(async move {
-                    let (bytes, fmt) = super::decode_image_data_url(&encoded)
-                        .ok()
-                        .unwrap_or((Vec::new(), ImageFormat::Jpeg));
-                    if bytes.is_empty() {
-                        return None;
-                    }
-                    super::decode_encoded_image_to_render_image(&bytes, fmt).ok()
-                })
-                .await;
-            cx.update(|cx| {
-                if let Some(entity) = weak.upgrade() {
-                    entity.update(cx, |view, cx| {
-                        view.decoding = false;
-                        view.rendered_seq = view.rendered_seq.max(seq);
-                        if let Some(frame) = decoded {
-                            view.current_frame = Some(frame);
-                            cx.notify();
-                        }
-                    });
-                }
-            });
-        }));
-    }
-
-    fn handle_mouse_down(
-        &mut self,
-        event: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        window.focus(&self.focus, cx);
-        let rect = self.frame_rect.get();
-        let (x, y) = normalized_gpui_point(event.position, rect);
-        let now_ms = self.started_at.elapsed().as_millis() as u64;
-        let (count, next_state) = track_click(self.click_state, now_ms, x, y);
-        self.click_state = Some(next_state);
-        self.dispatch_input(
-            BrowserInputEvent::MouseDown {
-                x,
-                y,
-                button: cdp_button_name(event.button),
-                click_count: count,
-                modifiers: encode_cdp_modifiers(event.modifiers),
-            },
-            cx,
-        );
-    }
-
-    fn handle_mouse_move(
-        &mut self,
-        event: &MouseMoveEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (x, y) = normalized_gpui_point(event.position, self.frame_rect.get());
-        self.dispatch_input(
-            BrowserInputEvent::MouseMove {
-                x,
-                y,
-                modifiers: encode_cdp_modifiers(event.modifiers),
-            },
-            cx,
-        );
-    }
-
-    fn handle_mouse_up(
-        &mut self,
-        event: &MouseUpEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (x, y) = normalized_gpui_point(event.position, self.frame_rect.get());
-        let count = self.click_state.map_or(1, |s| s.count);
-        self.dispatch_input(
-            BrowserInputEvent::MouseUp {
-                x,
-                y,
-                button: cdp_button_name(event.button),
-                click_count: count,
-                modifiers: encode_cdp_modifiers(event.modifiers),
-            },
-            cx,
-        );
-    }
-
-    fn handle_wheel(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let (x, y) = normalized_gpui_point(event.position, self.frame_rect.get());
-        let delta = event.delta.pixel_delta(px(16.0));
-        self.dispatch_input(
-            BrowserInputEvent::MouseWheel {
-                x,
-                y,
-                delta_x: -f64::from(delta.x.as_f32()),
-                delta_y: -f64::from(delta.y.as_f32()),
-                modifiers: encode_cdp_modifiers(event.modifiers),
-            },
-            cx,
-        );
-    }
-
-    fn handle_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.dispatch_input(key_down_to_cdp(event), cx);
-    }
-
-    fn handle_key_up(&mut self, event: &KeyUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        self.dispatch_input(key_up_to_cdp(event), cx);
-    }
 }
 
 impl Render for BrowserCanvasView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeState::current(cx);
         let rect_cell = self.frame_rect.clone();
-        let dims = self
-            .current_frame
+        let store_frame = browser_store(cx).and_then(|s| s.frame_for_active().cloned());
+        let dims = store_frame
             .as_ref()
-            .map_or((1280u32, 800u32), |(_, w, h)| (*w, *h));
+            .map(|f| f.dimensions())
+            .or_else(|| self.test_frame.as_ref().map(|(_, w, h)| (*w, *h)))
+            .unwrap_or((1280, 800));
+
+        let active_lease = browser_store(cx)
+            .and_then(|s| s.active_tab())
+            .map(|t| t.lease.clone())
+            .unwrap_or(LeaseStateDto::Idle);
+        let is_agent = matches!(active_lease, LeaseStateDto::AgentActive { .. });
+        let is_takeover = matches!(active_lease, LeaseStateDto::UserTakeover { .. });
+
+        let border_col = if is_agent {
+            theme.accent_line
+        } else if is_takeover {
+            theme.warn
+        } else {
+            theme.line
+        };
+
+        let weak = cx.weak_entity();
+        let focus = self.focus.clone();
+        let canvas_ent: Entity<Self> = cx.entity();
+        let scale_factor = window.scale_factor();
 
         let mut root = div()
             .id("zhuye-browser-canvas")
@@ -405,7 +412,7 @@ impl Render for BrowserCanvasView {
             .rounded(px(RADIUS_MD))
             .bg(theme.bg_2)
             .border_1()
-            .border_color(theme.line)
+            .border_color(border_col)
             .on_mouse_down(
                 gpui_kit::MouseButton::Left,
                 cx.listener(Self::handle_mouse_down),
@@ -428,8 +435,22 @@ impl Render for BrowserCanvasView {
             .on_key_up(cx.listener(Self::handle_key_up))
             .child(
                 canvas(
-                    move |bounds, _, _| {
+                    move |bounds, window, cx| {
                         rect_cell.set(FrameRect::aspect_contain(bounds, dims.0, dims.1));
+                        let bw = bounds.size.width.as_f32().max(0.0).round() as u32;
+                        let bh = bounds.size.height.as_f32().max(0.0).round() as u32;
+                        if let Some(ent) = weak.upgrade() {
+                            ent.update(cx, |view, cx| {
+                                view.maybe_sync_dynamic_viewport(bw, bh, scale_factor, cx);
+                            });
+                        }
+                        if focus.is_focused(window) {
+                            window.handle_input(
+                                &focus,
+                                ElementInputHandler::new(bounds, canvas_ent),
+                                cx,
+                            );
+                        }
                     },
                     move |_, (), _, _| {},
                 )
@@ -437,13 +458,29 @@ impl Render for BrowserCanvasView {
                 .size_full(),
             );
 
-        if let Some((frame, _, _)) = self.current_frame.as_ref() {
+        if let Some(gpu_frame) = store_frame.as_ref() {
+            root = root.child(live_preview::render_browser_gpu_frame(gpu_frame));
+        } else if let Some((frame, _, _)) = self.test_frame.as_ref() {
             root = root.child(
                 img(frame.clone())
                     .size_full()
                     .object_fit(ObjectFit::Contain),
             );
         }
+
+        for layer in live_preview::render_canvas_lease_overlay(
+            &active_lease,
+            self.frame_rect.get(),
+            &theme,
+            cx,
+        ) {
+            root = root.child(layer);
+        }
+
         root
     }
 }
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;
