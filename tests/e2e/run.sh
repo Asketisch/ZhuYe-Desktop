@@ -171,18 +171,37 @@ fi
 
 prepare_window_model() {
     if [ "${E2E_LIVE_MODE:-0}" = 1 ]; then
-        python3 "$ROOT/tests/live/prepare_window_config.py" "$E2E_LIVE_CONFIG" "$HOME/.zhuye/config.toml"
+        local live_script="$ROOT/tests/live/prepare_window_config.py"
+        local live_cfg="$E2E_LIVE_CONFIG"
+        local live_out="$HOME/.zhuye/config.toml"
+        if [ "$WINDOWS_NATIVE" = 1 ]; then
+            live_script=$(cygpath -am "$live_script") || return 1
+            live_cfg=$(cygpath -am "$live_cfg") || return 1
+            live_out=$(cygpath -am "$live_out") || return 1
+        fi
+        python3 -u "$live_script" "$live_cfg" "$live_out"
         return $?
     fi
-    local port_file="$RESULT_DIR/e2e-mock-port" mock_port
+    local port_file="$RESULT_DIR/e2e-mock-port" mock_log="$RESULT_DIR/e2e-mock-provider.log" mock_port
+    local mock_script="$HERE/mock_provider.py" py_port_file="$port_file"
+    if [ "$WINDOWS_NATIVE" = 1 ]; then
+        mock_script=$(cygpath -am "$mock_script") || return 1
+        py_port_file=$(cygpath -am "$port_file") || return 1
+    fi
     rm -f "$port_file"
-    python3 "$HERE/mock_provider.py" "$port_file" > "$RESULT_DIR/e2e-mock-provider.log" 2>&1 &
+    # 与 macOS 冒烟对齐启用 -u 无缓冲，并预留 60s 轮询窗口覆盖 Windows 冷启动 Python 与 Defender 扫描耗时。
+    python3 -u "$mock_script" "$py_port_file" > "$mock_log" 2>&1 &
     MOCK_PID=$!
-    for _ in $(seq 1 60); do
+    for _ in $(seq 1 300); do
         [ ! -s "$port_file" ] || break
-        kill -0 "$MOCK_PID" 2>/dev/null || return 1
+        kill -0 "$MOCK_PID" 2>/dev/null || break
         sleep 0.2
     done
+    if [ ! -s "$port_file" ]; then
+        echo '本地模型替身未就绪' >&2
+        [ -s "$mock_log" ] && cat "$mock_log" >&2 || true
+        return 1
+    fi
     mock_port=$(cat "$port_file") || return 1
     [[ "$mock_port" =~ ^[1-9][0-9]*$ ]] || return 1
     cat > "$HOME/.zhuye/config.toml" <<EOF || return 1

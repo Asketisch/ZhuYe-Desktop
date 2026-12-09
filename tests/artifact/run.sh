@@ -493,8 +493,12 @@ if [ -n "$SETUP_FILE" ]; then
                 return 1
             fi
             local out
-            out=$("$installed_exe" --version 2>/dev/null | tr -d '\r' || true)
-            if [ -n "$pkg_version" ] && [ -n "$out" ] && [[ "$out" != *"$pkg_version"* ]]; then
+            if ! out=$("$installed_exe" --version 2>/dev/null | tr -d '\r') || [ -z "$out" ]; then
+                rm -rf "$install_dir"
+                echo "已安装 zhuye-desktop.exe --version 执行失败或输出为空"
+                return 1
+            fi
+            if [ -n "$pkg_version" ] && [[ "$out" != *"$pkg_version"* ]]; then
                 rm -rf "$install_dir"
                 echo "已安装 zhuye-desktop.exe --version='$out' ≠ Cargo.toml=$pkg_version"
                 return 1
@@ -521,8 +525,11 @@ if [ -n "$EXE_FILE" ]; then
         verify_windows_bin_pe "$EXE_FILE" "$win_arch" "$pkg_version" || return 1
         if command -v powershell >/dev/null 2>&1 && windows_host_can_exec "$win_arch"; then
             [ -x "$EXE_FILE" ] || { echo ".exe 不可执行:$EXE_FILE"; return 1; }
-            out=$("$EXE_FILE" --version 2>/dev/null | tr -d '\r' || true)
-            if [ -n "$pkg_version" ] && [ -n "$out" ] && [[ "$out" != *"$pkg_version"* ]]; then
+            if ! out=$("$EXE_FILE" --version 2>/dev/null | tr -d '\r') || [ -z "$out" ]; then
+                echo "zhuye-desktop.exe --version 执行失败或输出为空"
+                return 1
+            fi
+            if [ -n "$pkg_version" ] && [[ "$out" != *"$pkg_version"* ]]; then
                 echo "zhuye-desktop.exe --version='$out' ≠ Cargo.toml=$pkg_version"
                 return 1
             fi
