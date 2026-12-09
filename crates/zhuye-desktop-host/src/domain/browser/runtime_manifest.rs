@@ -163,6 +163,9 @@ pub fn current_platform_slug() -> Option<&'static str> {
         ("macos", "aarch64") => Some("macosarm64"),
         ("macos", "x86_64") => Some("macosx64"),
         ("windows", "x86_64") => Some("windows64"),
+        // Windows x86（i686）此前未映射，`current_platform_slug()` 返回 None
+        // 导致安装器测试在 windows-x86 腿崩溃（run 48369682283 实证）。
+        ("windows", "x86") => Some("windows32"),
         ("windows", "aarch64") => Some("windowsarm64"),
         ("linux", "x86_64") => Some("linux64"),
         ("linux", "aarch64") => Some("linuxarm64"),
@@ -314,11 +317,15 @@ pub fn write_installed_meta(dir: &Path, meta: &InstalledRuntimeMeta) -> Result<(
 /// 校验路径位于给定根目录内部（防 `runtime-meta.json` 被篡改指向外部路径）。
 fn resolve_safe_rel(base: &Path, rel: &str) -> Option<PathBuf> {
     let p = Path::new(rel.trim());
+    // Windows 上 `/abs/path` 无盘符前缀不算 `is_absolute`，必须显式拒绝
+    // `RootDir`，否则 runtime-meta.json 可用根相对绝对路径逃逸 base 目录。
     if p.is_absolute()
         || p.components().any(|c| {
             matches!(
                 c,
-                std::path::Component::ParentDir | std::path::Component::Prefix(_)
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
             )
         })
     {
