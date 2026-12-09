@@ -7,6 +7,7 @@ use gpui_kit::{
     Window, div, px,
 };
 
+#[cfg(not(test))]
 use crate::app::HostRuntime;
 use crate::stores::{ShellUiHandle, ShellUiStore};
 use crate::theme::tokens::{RADIUS_XS, ZhuyeTheme};
@@ -46,13 +47,24 @@ impl BottomTerminalDock {
 
     /// 新建一个绑定当前工作区的独立 PTY 终端标签页并切为激活态。
     pub fn spawn_terminal_tab(&mut self, cx: &mut Context<Self>) {
-        let ws = cx
-            .try_global::<HostRuntime>()
-            .map(|rt| rt.agent.workspace())
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| std::path::PathBuf::from("."));
-        let term = cx.new(|cx| TerminalView::new_pty(ws, cx));
-        self.push_tab(term, cx);
+        // 单测期走确定性无头终端：i686 Windows CI 上真实 ConPTY（portable-pty）
+        // 在测试进程内会确定性 STATUS_ACCESS_VIOLATION（run 48393940235 /
+        // 48416881929 实证），且单测本就不应拉起真实 shell 子进程。
+        #[cfg(test)]
+        {
+            let term = cx.new(|cx| TerminalView::new_headless(80, 24, cx));
+            self.push_tab(term, cx);
+        }
+        #[cfg(not(test))]
+        {
+            let ws = cx
+                .try_global::<HostRuntime>()
+                .map(|rt| rt.agent.workspace())
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| std::path::PathBuf::from("."));
+            let term = cx.new(|cx| TerminalView::new_pty(ws, cx));
+            self.push_tab(term, cx);
+        }
     }
 
     /// 测试期专用的无头终端标签页构造方法（不拉起真实 shell 子进程）。
