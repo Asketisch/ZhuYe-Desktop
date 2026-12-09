@@ -121,15 +121,20 @@ async fn marketplace_plugins_tab_renders_bundled_and_user_config_and_i18n(cx: &m
             v.refresh(cx);
         });
     });
-    for _ in 0..10 {
-        draw_and_settle(&mut vcx);
-        host.block_on(async {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        });
-        vcx.run_until_parked();
+    // 刷新链路含 skills 扫描与 `node -v` 子进程探测（playwright_cli_status
+    // 最长 5s 超时），慢速 Linux CI runner 上固定 10×10ms 预算不足
+    // （run 48363746501 实测 bundled_plugins 仍为空）；改用墙钟预算轮询，
+    // 就绪即提前退出，快路径不受影响。
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while std::time::Instant::now() < deadline {
         if vcx.read(|cx| !mkt_view.read(cx).bundled_plugins.is_empty()) {
             break;
         }
+        draw_and_settle(&mut vcx);
+        host.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        });
+        vcx.run_until_parked();
     }
 
     vcx.update(|window, cx| {
