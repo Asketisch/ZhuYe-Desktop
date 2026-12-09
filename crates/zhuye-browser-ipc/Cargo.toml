@@ -1,0 +1,19 @@
+[package]
+name = "zhuye-browser-ipc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "烛夜嵌入式浏览器宿主与 Sidecar 进程间轻量 IPC 协议与共享内存三缓冲环"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+memmap2 = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

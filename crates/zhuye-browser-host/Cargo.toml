@@ -1,0 +1,38 @@
+[package]
+name = "zhuye-browser-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "ZhuYe 独立浏览器渲染 Sidecar（支持 CEF OSR 零拷贝帧传输与 IPC 桥接）"
+
+[[bin]]
+name = "zhuye-browser-host"
+path = "src/main.rs"
+
+[[bin]]
+name = "zhuye-browser-helper"
+path = "src/bin/helper.rs"
+required-features = ["cef-osr"]
+
+[features]
+default = []
+cef-osr = ["dep:cef", "dep:objc2-io-surface", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
+
+[dependencies]
+zhuye-browser-ipc.workspace = true
+libloading.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+cef = { version = "158.1.0", default-features = false, optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3.2", optional = true }
+objc2-foundation = { version = "0.3.2", optional = true }
+objc2-io-surface = { version = "0.3.2", optional = true }
+
+[lints]
+workspace = true

@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/zhuye-browser-ipc",
+    "crates/zhuye-browser-host",
     "crates/zhuye-desktop-host",
     "crates/zhuye-gpui",
 ]
@@ -110,9 +112,12 @@ zhuye-py   = { path = "zhuye-agent/crates/runtime/zhuye-py" }
 zhuye = { path = "zhuye-agent/crates/runtime/zhuye" }
 
 # Desktop 自有宿主协调与领域层路径别名
+zhuye-browser-ipc  = { path = "crates/zhuye-browser-ipc" }
 zhuye-desktop-host = { path = "crates/zhuye-desktop-host" }
 fs2                = "0.4"
 tempfile           = "3"
+memmap2            = "0.9"
+libloading         = "0.8"
 
 # ── 通用外部依赖(需与核心 workspace 对齐版本,核心 crate 的 workspace=true 会解析到这里)──
 tokio              = { version = "1", features = ["full"] }

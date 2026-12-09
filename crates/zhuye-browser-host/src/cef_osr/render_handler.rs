@@ -1,0 +1,237 @@
+//! CEF OSR 离屏渲染回调：macOS `IOSurface` 零编解码拷贝 + 跨平台 SHM 三缓冲写环。
+
+use std::os::raw::c_int;
+use std::sync::{Arc, Mutex};
+
+use cef::{
+    AcceleratedPaintInfo, Browser, ColorType, ImplRenderHandler, PaintElementType, Range, Rect,
+    RenderHandler, ScreenInfo, wrap_render_handler,
+};
+use tokio::sync::mpsc::UnboundedSender;
+use zhuye_browser_ipc::shm::{DEFAULT_SLOT_CAPACITY, ShmTripleBufferWriter};
+use zhuye_browser_ipc::{BrowserTabId, FrameTransportHandle, SidecarToHost};
+
+/// 单个标签页共享的渲染视口尺寸与共享内存三缓冲写端。
+pub struct TabRenderShared {
+    /// 标签页 ID。
+    pub tab_id: BrowserTabId,
+    /// 发送至宿主 IPC 写泵。
+    pub ipc_tx: UnboundedSender<SidecarToHost>,
+    metrics: Mutex<(u32, u32, f32)>,
+    shm_path: Option<String>,
+    shm_writer: Mutex<Option<ShmTripleBufferWriter>>,
+    #[cfg(target_os = "macos")]
+    scratch_bgra: Mutex<Vec<u8>>,
+}
+
+impl TabRenderShared {
+    /// 构造标签页共享渲染状态并打开预先创建的 SHM 环。
+    pub fn new(
+        tab_id: BrowserTabId,
+        width: u32,
+        height: u32,
+        scale_factor: f32,
+        shm_path: Option<String>,
+        ipc_tx: UnboundedSender<SidecarToHost>,
+    ) -> Arc<Self> {
+        let writer = shm_path
+            .as_deref()
+            .and_then(|p| ShmTripleBufferWriter::open_or_create(p, DEFAULT_SLOT_CAPACITY).ok());
+        Arc::new(Self {
+            tab_id,
+            ipc_tx,
+            metrics: Mutex::new((width.max(1), height.max(1), scale_factor.max(1.0))),
+            shm_path,
+            shm_writer: Mutex::new(writer),
+            #[cfg(target_os = "macos")]
+            scratch_bgra: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// 更新逻辑像素尺寸与 DPR 缩放系数。
+    pub fn set_metrics(&self, width: u32, height: u32, scale_factor: f32) {
+        if let Ok(mut guard) = self.metrics.lock() {
+            *guard = (width.max(1), height.max(1), scale_factor.max(1.0));
+        }
+    }
+
+    /// 读取当前逻辑尺寸与 DPR。
+    pub fn metrics(&self) -> (u32, u32, f32) {
+        self.metrics.lock().map_or((1280, 800, 1.0), |g| *g)
+    }
+
+    /// 写入紧凑 BGRA8 帧至 SHM 三缓冲并通告宿主就绪。
+    pub fn push_bgra_frame(&self, width: u32, height: u32, bgra: &[u8]) {
+        let Some(shm_path) = self.shm_path.as_ref() else {
+            return;
+        };
+        let (_, _, scale_factor) = self.metrics();
+        let Ok(mut guard) = self.shm_writer.lock() else {
+            return;
+        };
+        let Some(writer) = guard.as_mut() else {
+            return;
+        };
+        if let Ok(seq) = writer.write_bgra(width, height, scale_factor, bgra) {
+            let _ = self.ipc_tx.send(SidecarToHost::FrameReady {
+                tab_id: self.tab_id.clone(),
+                width,
+                height,
+                scale_factor,
+                transport: FrameTransportHandle::ShmTripleBuffer {
+                    shm_path: shm_path.clone(),
+                    seq,
+                },
+            });
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn push_macos_iosurface(&self, info: &AcceleratedPaintInfo) {
+        use objc2_io_surface::{IOSurfaceLockOptions, IOSurfaceRef};
+
+        let ptr = info.shared_texture_io_surface;
+        if ptr.is_null() {
+            return;
+        }
+        // Safety: `on_accelerated_paint` 回调作用域内 Chromium 保证 `IOSurfaceRef` 句柄有效；
+        // 加只读锁后立即将像素压紧写入跨进程 SHM 环再解锁，避免跨进程异步复用竞争。
+        let surface = unsafe { &*(ptr.cast::<IOSurfaceRef>()) };
+        let rc = unsafe { surface.lock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut()) };
+        if rc != 0 {
+            return;
+        }
+        let width = surface.width();
+        let height = surface.height();
+        let stride = surface.bytes_per_row();
+        let base = surface.base_address().as_ptr().cast::<u8>();
+        let row_bytes = width.saturating_mul(4);
+        let need_swizzle = info.format == ColorType::RGBA_8888;
+
+        if width > 0 && height > 0 && stride >= row_bytes {
+            let src_len = stride.saturating_mul(height);
+            let src = unsafe { std::slice::from_raw_parts(base, src_len) };
+            if stride == row_bytes && !need_swizzle {
+                self.push_bgra_frame(width as u32, height as u32, &src[..row_bytes * height]);
+            } else if let Ok(mut scratch) = self.scratch_bgra.lock() {
+                let total = row_bytes * height;
+                scratch.resize(total, 0);
+                for y in 0..height {
+                    let s_row = &src[y * stride..y * stride + row_bytes];
+                    let d_row = &mut scratch[y * row_bytes..(y + 1) * row_bytes];
+                    if need_swizzle {
+                        for (s, d) in s_row.chunks_exact(4).zip(d_row.chunks_exact_mut(4)) {
+                            d[0] = s[2];
+                            d[1] = s[1];
+                            d[2] = s[0];
+                            d[3] = s[3];
+                        }
+                    } else {
+                        d_row.copy_from_slice(s_row);
+                    }
+                }
+                self.push_bgra_frame(width as u32, height as u32, &scratch[..total]);
+            }
+        }
+        let _ = unsafe { surface.unlock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut()) };
+    }
+}
+
+wrap_render_handler! {
+    /// CEF `RenderHandler` 实现：向共享内存写入零 JPEG 压缩的 BGRA8 帧并透传 IME 光标矩形。
+    pub struct ZhuyeRenderHandler {
+        shared: Arc<TabRenderShared>,
+    }
+
+    impl RenderHandler {
+        fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
+            if let Some(r) = rect {
+                let (w, h, _) = self.shared.metrics();
+                r.x = 0;
+                r.y = 0;
+                r.width = w as c_int;
+                r.height = h as c_int;
+            }
+        }
+
+        fn screen_info(
+            &self,
+            _browser: Option<&mut Browser>,
+            screen_info: Option<&mut ScreenInfo>,
+        ) -> c_int {
+            if let Some(info) = screen_info {
+                let (w, h, scale) = self.shared.metrics();
+                info.device_scale_factor = scale;
+                info.depth = 32;
+                info.depth_per_component = 8;
+                let r = Rect {
+                    x: 0,
+                    y: 0,
+                    width: w as c_int,
+                    height: h as c_int,
+                };
+                info.rect = r.clone();
+                info.available_rect = r;
+                return 1;
+            }
+            0
+        }
+
+        fn on_paint(
+            &self,
+            _browser: Option<&mut Browser>,
+            type_: PaintElementType,
+            _dirty_rects: Option<&[Rect]>,
+            buffer: *const u8,
+            width: c_int,
+            height: c_int,
+        ) {
+            if type_ != PaintElementType::VIEW || buffer.is_null() || width <= 0 || height <= 0 {
+                return;
+            }
+            let len = (width as usize).saturating_mul(height as usize).saturating_mul(4);
+            // Safety: `on_paint` 保证 `buffer` 指向至少 `width * height * 4` 字节的连续 BGRA8 缓冲。
+            let slice = unsafe { std::slice::from_raw_parts(buffer, len) };
+            self.shared.push_bgra_frame(width as u32, height as u32, slice);
+        }
+
+        fn on_accelerated_paint(
+            &self,
+            _browser: Option<&mut Browser>,
+            type_: PaintElementType,
+            _dirty_rects: Option<&[Rect]>,
+            info: Option<&AcceleratedPaintInfo>,
+        ) {
+            #[cfg(target_os = "macos")]
+            if type_ == PaintElementType::VIEW
+                && let Some(paint_info) = info
+            {
+                self.shared.push_macos_iosurface(paint_info);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (type_, info);
+        }
+
+        fn on_ime_composition_range_changed(
+            &self,
+            _browser: Option<&mut Browser>,
+            _selected_range: Option<&Range>,
+            character_bounds: Option<&[Rect]>,
+        ) {
+            if let Some(bounds) = character_bounds.and_then(|arr| arr.last()) {
+                let _ = self.shared.ipc_tx.send(SidecarToHost::ImeBoundsChanged {
+                    tab_id: self.shared.tab_id.clone(),
+                    x: bounds.x as f32,
+                    y: bounds.y as f32,
+                    width: bounds.width.max(1) as f32,
+                    height: bounds.height.max(12) as f32,
+                });
+            }
+        }
+    }
+}
+
+/// 构造标签页的 `RenderHandler`。
+pub fn build_render_handler(shared: Arc<TabRenderShared>) -> RenderHandler {
+    ZhuyeRenderHandler::new(shared)
+}
