@@ -1,7 +1,11 @@
 //! Harness 桌面壳层 UI 状态管理（对齐 `src/stores/shellUi.ts`）。
 
 use gpui_kit::{Context, Global};
-use serde::{Deserialize, Serialize};
+
+#[path = "dock_types.rs"]
+mod dock_types;
+
+pub use dock_types::{DockGroup, DockTab, DockTabKind, DropHintKind, InspectorTab};
 
 use crate::stores::preferences::{PersistedShellUi, PreferencesStore};
 
@@ -9,134 +13,6 @@ pub const DOCK_WIDTH_MIN: u32 = 280;
 pub const DOCK_WIDTH_MAX: u32 = 960;
 pub const TERM_HEIGHT_MIN: u32 = 120;
 pub const TERM_HEIGHT_MAX: u32 = 520;
-
-/// 右侧 Dock 可容纳的面板类型（仅 `Files` 允许多标签实例）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum DockTabKind {
-    Inspector,
-    Review,
-    Files,
-    Browser,
-    Agents,
-    Usage,
-    Plan,
-    Leaderboards,
-    NewTab,
-}
-
-impl DockTabKind {
-    pub fn from_wire(raw: &str) -> Self {
-        match raw {
-            "review" => Self::Review,
-            "files" => Self::Files,
-            "browser" => Self::Browser,
-            "agents" => Self::Agents,
-            "usage" => Self::Usage,
-            "plan" => Self::Plan,
-            "leaderboards" => Self::Leaderboards,
-            "new-tab" => Self::NewTab,
-            _ => Self::Inspector,
-        }
-    }
-
-    pub const fn as_wire(self) -> &'static str {
-        match self {
-            Self::Inspector => "inspector",
-            Self::Review => "review",
-            Self::Files => "files",
-            Self::Browser => "browser",
-            Self::Agents => "agents",
-            Self::Usage => "usage",
-            Self::Plan => "plan",
-            Self::Leaderboards => "leaderboards",
-            Self::NewTab => "new-tab",
-        }
-    }
-
-    pub const fn default_group(self) -> DockGroup {
-        match self {
-            Self::Inspector => DockGroup::Overview,
-            Self::Review | Self::Files => DockGroup::Workspace,
-            Self::Browser => DockGroup::Browser,
-            Self::Agents => DockGroup::Agents,
-            Self::Usage => DockGroup::Usage,
-            Self::Plan => DockGroup::Plan,
-            Self::Leaderboards => DockGroup::Leaderboards,
-            Self::NewTab => DockGroup::NewTab,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum DockGroup {
-    Overview,
-    Workspace,
-    Browser,
-    Agents,
-    Usage,
-    Plan,
-    Leaderboards,
-    NewTab,
-}
-
-/// 单个 Dock 页签描述符。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DockTab {
-    pub id: String,
-    pub kind: DockTabKind,
-    pub group: DockGroup,
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub meta: Option<String>,
-}
-
-/// 检查器子标签页。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum InspectorTab {
-    Overview,
-    Changes,
-    Diff,
-    Plan,
-    Browser,
-    Sessions,
-}
-
-impl InspectorTab {
-    pub fn from_wire(raw: &str) -> Self {
-        match raw {
-            "changes" => Self::Changes,
-            "diff" => Self::Diff,
-            "plan" => Self::Plan,
-            "browser" => Self::Browser,
-            "sessions" => Self::Sessions,
-            _ => Self::Overview,
-        }
-    }
-
-    pub const fn as_wire(self) -> &'static str {
-        match self {
-            Self::Overview => "overview",
-            Self::Changes => "changes",
-            Self::Diff => "diff",
-            Self::Plan => "plan",
-            Self::Browser => "browser",
-            Self::Sessions => "sessions",
-        }
-    }
-}
-
-/// 全局拖拽放置浮层提示分类。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DropHintKind {
-    File,
-    Workspace,
-    Text,
-}
 
 /// Harness 壳层状态容器（驱动侧栏、右 Dock、底部终端、弹窗与徽标）。
 #[derive(Debug, Clone)]
@@ -165,6 +41,8 @@ pub struct ShellUiStore {
     pub drop_hint: Option<DropHintKind>,
     pub auto_rail_collapsed: bool,
     pub auto_dock_collapsed: bool,
+    /// 请求底部终端自动聚焦的递增信号（仅内存，不落盘）。
+    pub focus_term_seq: u64,
 }
 
 impl ShellUiStore {
@@ -175,36 +53,37 @@ impl ShellUiStore {
 
     /// 直接从持久化布局快照结构构造（避免持锁或跨借用）。
     pub fn from_persisted(p: &PersistedShellUi) -> Self {
-        let mut open_tabs: Vec<DockTab> = if p.open_kinds.is_empty() {
-            vec![
-                default_tab(DockTabKind::Inspector),
-                default_tab(DockTabKind::Browser),
-                default_tab(DockTabKind::Leaderboards),
-            ]
-        } else {
-            p.open_kinds
-                .iter()
-                .map(|raw| {
-                    let kind = match DockTabKind::from_wire(raw) {
-                        DockTabKind::Usage => DockTabKind::Inspector,
-                        other => other,
-                    };
-                    default_tab(kind)
-                })
-                .collect()
-        };
+        let mut open_tabs: Vec<DockTab> = p
+            .open_kinds
+            .iter()
+            .map(|raw| {
+                let kind = match DockTabKind::from_wire(raw) {
+                    DockTabKind::Usage => DockTabKind::Inspector,
+                    other => other,
+                };
+                default_tab(kind)
+            })
+            .collect();
         let mut seen = std::collections::HashSet::new();
         open_tabs.retain(|t| t.path.is_some() || seen.insert(t.kind));
-        let active_kind = match DockTabKind::from_wire(&p.active_kind) {
-            DockTabKind::Usage => DockTabKind::Inspector,
-            other => other,
+        // 仅当右侧栏处于展开态且没有任何已开页签时，补入空白「新标签页」。
+        if p.dock_open && open_tabs.is_empty() {
+            open_tabs.push(default_tab(DockTabKind::NewTab));
+        }
+        let active_tab_id = if p.active_kind.trim().is_empty() {
+            open_tabs.first().map(|t| t.id.clone()).unwrap_or_default()
+        } else {
+            let active_kind = match DockTabKind::from_wire(&p.active_kind) {
+                DockTabKind::Usage => DockTabKind::Inspector,
+                other => other,
+            };
+            open_tabs
+                .iter()
+                .find(|t| t.kind == active_kind)
+                .or_else(|| open_tabs.first())
+                .map(|t| t.id.clone())
+                .unwrap_or_default()
         };
-        let active_tab_id = open_tabs
-            .iter()
-            .find(|t| t.kind == active_kind)
-            .or_else(|| open_tabs.first())
-            .map(|t| t.id.clone())
-            .unwrap_or_else(|| "tab-inspector".to_string());
 
         Self {
             rail_open: p.rail_open,
@@ -230,6 +109,7 @@ impl ShellUiStore {
             drop_hint: None,
             auto_rail_collapsed: false,
             auto_dock_collapsed: false,
+            focus_term_seq: 0,
         }
     }
 
@@ -238,7 +118,7 @@ impl ShellUiStore {
             .open_tabs
             .iter()
             .find(|t| t.id == self.active_tab_id)
-            .map_or("inspector", |t| t.kind.as_wire())
+            .map_or("", |t| t.kind.as_wire())
             .to_string();
         let open_kinds = self
             .open_tabs
@@ -258,13 +138,15 @@ impl ShellUiStore {
             inspector_tab: self.inspector_tab.as_wire().to_string(),
             active_kind,
             open_kinds,
+            dock_tabs_v2: true,
         };
         prefs.update(|d| {
             d.shell_ui = next;
         });
     }
 
-    /// 打开或聚焦指定 Dock 标签页并展开右侧 Dock（文件类型按 `path` 去重）。
+    /// 打开或聚焦指定 Dock 标签页并展开右侧 Dock（文件类型按 `path` 去重；
+    /// 从激活态「新标签页」选择具体面板时按浏览器习惯原位替换该空白页）。
     pub fn open_dock_tab(
         &mut self,
         kind: DockTabKind,
@@ -288,9 +170,22 @@ impl ShellUiStore {
         } else {
             self.open_tabs.iter().position(|t| t.kind == kind)
         };
+        let active_new_tab_idx = if kind != DockTabKind::NewTab {
+            self.open_tabs
+                .iter()
+                .position(|t| t.id == self.active_tab_id && t.kind == DockTabKind::NewTab)
+        } else {
+            None
+        };
 
         if let Some(idx) = existing_idx {
-            self.active_tab_id = self.open_tabs[idx].id.clone();
+            let target_id = self.open_tabs[idx].id.clone();
+            if let Some(new_idx) = active_new_tab_idx
+                && new_idx != idx
+            {
+                self.open_tabs.remove(new_idx);
+            }
+            self.active_tab_id = target_id;
         } else {
             let tab = DockTab {
                 id: if kind == DockTabKind::Files {
@@ -305,22 +200,28 @@ impl ShellUiStore {
                 meta: None,
             };
             self.active_tab_id = tab.id.clone();
-            self.open_tabs.push(tab);
+            if let Some(new_idx) = active_new_tab_idx {
+                self.open_tabs[new_idx] = tab;
+            } else {
+                self.open_tabs.push(tab);
+            }
         }
         self.dock_open = true;
         self.persist(prefs);
         cx.notify();
     }
 
-    /// 关闭指定 Dock 标签页（保留最近关闭历史以便恢复；全部关闭时自动收起 Dock）。
+    /// 关闭指定 Dock 标签页（保留最近关闭历史以便恢复；空白新标签页不进历史；全部关闭时自动收起 Dock）。
     pub fn close_dock_tab(&mut self, id: &str, prefs: &PreferencesStore, cx: &mut Context<Self>) {
         let Some(pos) = self.open_tabs.iter().position(|t| t.id == id) else {
             return;
         };
         let removed = self.open_tabs.remove(pos);
-        self.closed_tabs.push(removed);
-        if self.closed_tabs.len() > 20 {
-            self.closed_tabs.remove(0);
+        if removed.kind != DockTabKind::NewTab {
+            self.closed_tabs.push(removed);
+            if self.closed_tabs.len() > 20 {
+                self.closed_tabs.remove(0);
+            }
         }
         if self.full_view_tab_id.as_deref() == Some(id) {
             self.full_view_tab_id = None;

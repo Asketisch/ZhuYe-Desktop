@@ -2,9 +2,9 @@
 
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled, Window, div,
-    px,
+    AppContext as _, Context, ElementId, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled,
+    Window, div, px,
 };
 
 use crate::app::HostRuntime;
@@ -25,6 +25,7 @@ pub struct BottomTerminalDock {
     tabs: Vec<TerminalTab>,
     active_tab_id: Option<String>,
     next_seq: usize,
+    last_focus_seq: u64,
 }
 
 impl BottomTerminalDock {
@@ -33,6 +34,7 @@ impl BottomTerminalDock {
             tabs: Vec::new(),
             active_tab_id: None,
             next_seq: 1,
+            last_focus_seq: 0,
         }
     }
 
@@ -110,7 +112,7 @@ impl BottomTerminalDock {
 }
 
 impl Render for BottomTerminalDock {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let shell = cx
             .try_global::<ShellUiHandle>()
@@ -129,6 +131,12 @@ impl Render for BottomTerminalDock {
             .as_deref()
             .and_then(|aid| self.tabs.iter().find(|tab| tab.id == aid))
             .map(|tab| tab.entity.clone());
+        if shell.focus_term_seq != self.last_focus_seq {
+            self.last_focus_seq = shell.focus_term_seq;
+            if let Some(term) = active_entity.as_ref() {
+                term.read(cx).focus_handle(cx).focus(window, cx);
+            }
+        }
 
         let base_label = tr("bottom.terminal", cx);
         let close_tip = tr("harness.dock.closeTab", cx);
