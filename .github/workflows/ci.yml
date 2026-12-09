@@ -165,6 +165,10 @@ jobs:
             label: windows-x86
             target: i686-pc-windows-msvc
             run_tests: true
+            # 32 位进程仅 ~2GB 用户地址空间，190 个 GPUI 视觉测试并行执行
+            # 时出现 STATUS_ACCESS_VIOLATION（run 48393940235 两次重跑同点
+            # 崩溃实证）；串行执行既锁定崩溃测试名，又消除地址空间压力。
+            rust_test_threads: '1'
           - os: windows-arm64
             label: windows-arm64
             target: aarch64-pc-windows-msvc
@@ -201,6 +205,8 @@ jobs:
 
       - name: cargo test --locked (own crates)
         if: matrix.run_tests
+        env:
+          RUST_TEST_THREADS: ${{ matrix.rust_test_threads || '4' }}
         run: |
           cargo test --locked --target ${{ matrix.target }} -p zhuye-desktop-host --all-targets --no-fail-fast
           cargo test --locked --target ${{ matrix.target }} -p zhuye-gpui --features test-support --all-targets --no-fail-fast
