@@ -17,8 +17,15 @@ use crate::ui::primitives::{
 };
 use crate::widgets::code_diff::CodeViewerView;
 
-/// 渲染「子代理」标签页内容。
+/// 渲染「子代理」标签页内容（顶部置顶嵌入式浏览器实时预览卡）。
 pub(crate) fn render_agents_tab(t: &ZhuyeTheme, cx: &App) -> AnyElement {
+    let live_browser = crate::widgets::browser::live_preview::render_browser_live_preview_card(
+        "dock-agents",
+        164.0,
+        t,
+        cx,
+    );
+    let has_live = live_browser.is_some();
     let (last_status, feed) = cx
         .try_global::<AgentStoreHandle>()
         .map(|h| {
@@ -38,17 +45,21 @@ pub(crate) fn render_agents_tab(t: &ZhuyeTheme, cx: &App) -> AnyElement {
         .flex_col()
         .gap(px(10.0))
         .p(px(12.0))
-        .when(last_status.is_empty() && feed.is_empty(), |this| {
-            this.child(
-                div()
-                    .py(px(24.0))
-                    .flex()
-                    .justify_center()
-                    .text_size(px(t.fs_sm))
-                    .text_color(t.fg_4)
-                    .child(tr("common.none", cx)),
-            )
-        })
+        .when_some(live_browser, |this, card| this.child(card))
+        .when(
+            !has_live && last_status.is_empty() && feed.is_empty(),
+            |this| {
+                this.child(
+                    div()
+                        .py(px(24.0))
+                        .flex()
+                        .justify_center()
+                        .text_size(px(t.fs_sm))
+                        .text_color(t.fg_4)
+                        .child(tr("common.none", cx)),
+                )
+            },
+        )
         .children(last_status.into_iter().map(|child| {
             let is_running = matches!(
                 child.state,

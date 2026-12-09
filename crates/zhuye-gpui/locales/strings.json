@@ -667,9 +667,21 @@
     "en": "Back",
     "zh-CN": "后退"
   },
+  "browser.cefInstalling": {
+    "en": "Downloading embedded CEF runtime ({pct}%)…",
+    "zh-CN": "正在安装内嵌 CEF 运行时 ({pct}%)…"
+  },
+  "browser.cefOptionalHint": {
+    "en": "Using Chrome CDP fallback. Install embedded CEF runtime for native zero-copy smoothness.",
+    "zh-CN": "当前回落使用本机 Chrome CDP；可按需安装内嵌 CEF 运行时以开启零拷贝流畅渲染。"
+  },
   "browser.desk": {
     "en": "Desk",
     "zh-CN": "桌面"
+  },
+  "browser.downloads": {
+    "en": "Downloads:",
+    "zh-CN": "受控下载："
   },
   "browser.emptyHint": {
     "en": "No live picture yet",
@@ -679,9 +691,21 @@
     "en": "Start to launch the controlled browser, or let the agent drive it via the browser plugin.",
     "zh-CN": "启动受控浏览器,或让 agent 经 browser 插件驱动页面。"
   },
+  "browser.engineCdp": {
+    "en": "Chrome CDP",
+    "zh-CN": "Chrome CDP"
+  },
+  "browser.engineCef": {
+    "en": "CEF Zero-Copy",
+    "zh-CN": "CEF 零拷贝"
+  },
   "browser.forward": {
     "en": "Forward",
     "zh-CN": "前进"
+  },
+  "browser.installCef": {
+    "en": "Install CEF",
+    "zh-CN": "安装 CEF"
   },
   "browser.live": {
     "en": "Live:",
@@ -691,6 +715,18 @@
     "en": "Mob",
     "zh-CN": "手机"
   },
+  "browser.newTab": {
+    "en": "New Tab",
+    "zh-CN": "新建标签页"
+  },
+  "browser.openDetail": {
+    "en": "Open View",
+    "zh-CN": "打开面板"
+  },
+  "browser.parkedTag": {
+    "en": "Parked",
+    "zh-CN": "停泊"
+  },
   "browser.ports": {
     "en": "Ports",
     "zh-CN": "端口"
@@ -699,9 +735,17 @@
     "en": "Ports…",
     "zh-CN": "扫描中…"
   },
+  "browser.previewWaiting": {
+    "en": "Waiting for live frame…",
+    "zh-CN": "等待实时画面同步…"
+  },
   "browser.refresh": {
     "en": "Refresh",
     "zh-CN": "刷新"
+  },
+  "browser.releaseControl": {
+    "en": "Return to Agent",
+    "zh-CN": "交还控制权"
   },
   "browser.running": {
     "en": "running",
@@ -715,13 +759,25 @@
     "en": "Stop",
     "zh-CN": "停止"
   },
+  "browser.stopAgent": {
+    "en": "Stop Agent",
+    "zh-CN": "停止操作"
+  },
   "browser.tab": {
     "en": "Tab",
     "zh-CN": "平板"
   },
+  "browser.takeOver": {
+    "en": "Take Over",
+    "zh-CN": "接管页面"
+  },
   "browser.title": {
     "en": "Browser",
     "zh-CN": "浏览器"
+  },
+  "browser.userTakeoverActive": {
+    "en": "Manual takeover active — Agent paused",
+    "zh-CN": "你正在手动接管此页面 · Agent 已暂停"
   },
   "chat.activityGroup.mixed": {
     "en": "Ran {tools} commands, thought {thinking} times",
@@ -12502,5 +12558,161 @@
   "traces.pluginHintsTab": {
     "en": "Plugin Telemetry",
     "zh-CN": "插件遥测扩展"
+  },
+  "browser.cefInstallingDetail": {
+    "en": "Downloading extension from {mirror} ({pct}% · {speed} KB/s)…",
+    "zh-CN": "正在从 {mirror} 下载扩展 ({pct}% · {speed} KB/s)…"
+  },
+  "browser.retryInstall": {
+    "en": "Retry",
+    "zh-CN": "重试安装"
+  },
+  "browser.importOffline": {
+    "en": "Import Archive",
+    "zh-CN": "离线导入"
+  },
+  "browser.selectOfflineArchive": {
+    "en": "Select Offline Browser Extension (.tar.xz / .tar.gz)",
+    "zh-CN": "选择离线浏览器扩展包 (.tar.xz / .tar.gz)"
+  },
+  "browser.dismissBanner": {
+    "en": "Dismiss",
+    "zh-CN": "收起"
+  },
+  "browser.devtools": {
+    "en": "DevTools",
+    "zh-CN": "DevTools"
+  },
+  "browser.devtoolsUnavailable": {
+    "en": "DevTools port is not active yet",
+    "zh-CN": "当前浏览器运行时尚未开启 DevTools 调试端口"
+  },
+  "browser.switchEngine": {
+    "en": "Switch Engine",
+    "zh-CN": "切换引擎"
+  },
+  "marketplace.browserExtSection": {
+    "en": "Embedded Browser Engine Extension",
+    "zh-CN": "内嵌浏览器引擎扩展"
+  },
+  "marketplace.browserExtTitle": {
+    "en": "CEF OSR Native Embedded Browser (zhuye-browser-host)",
+    "zh-CN": "CEF OSR 原生嵌入式浏览器 (zhuye-browser-host)"
+  },
+  "marketplace.browserExtDesc": {
+    "en": "Download the standalone CEF runtime extension on demand (auto mirror failover + SHA-256) for 60 FPS zero-copy rendering and Playwright-parity web debugging.",
+    "zh-CN": "通过 GitHub Releases（自动切换 gh-proxy / ghfast 多路加速 + SHA-256 校验）按需安装独立 CEF 运行时，启用 60 FPS 零拷贝渲染与全能力网页调试。"
+  },
+  "marketplace.browserStatusReadyOsr": {
+    "en": "Ready (CEF OSR)",
+    "zh-CN": "已就绪 (CEF OSR)"
+  },
+  "marketplace.browserStatusFallback": {
+    "en": "Installed (Standard)",
+    "zh-CN": "已安装 (标准帧)"
+  },
+  "marketplace.browserStatusNotInstalled": {
+    "en": "Not Installed",
+    "zh-CN": "未安装"
+  },
+  "marketplace.browserInstallOnline": {
+    "en": "Install Online",
+    "zh-CN": "一键加速安装"
+  },
+  "marketplace.browserImportArchive": {
+    "en": "Import .tar.xz",
+    "zh-CN": "离线导入 .tar.xz"
+  },
+  "marketplace.browserUninstall": {
+    "en": "Uninstall",
+    "zh-CN": "卸载运行时"
+  },
+  "marketplace.browserMirrorPh": {
+    "en": "Optional: Custom mirror or GitHub proxy prefix",
+    "zh-CN": "可选：自定义加速镜像或代理前缀（如 https://gh-proxy.com）"
+  },
+  "marketplace.browserInstalledToast": {
+    "en": "Browser runtime extension installed",
+    "zh-CN": "内嵌浏览器扩展安装完成"
+  },
+  "marketplace.browserUninstalledToast": {
+    "en": "Browser runtime extension uninstalled",
+    "zh-CN": "已卸载内嵌浏览器扩展"
+  },
+  "marketplace.pwTitle": {
+    "en": "Playwright CLI Extension (playwright-cli)",
+    "zh-CN": "Playwright CLI 全能扩展 (playwright-cli)"
+  },
+  "marketplace.pwDesc": {
+    "en": "Sync @playwright/cli + official SKILL.md for trace viewer recordings, 60fps videos, test codegen, run-code, Firefox/WebKit engines, and --cdp attach to the active ZhuYe browser.",
+    "zh-CN": "同步安装 @playwright/cli 与官方 SKILL.md，开启 .trace 时间旅行调试、60fps 视频录制、测试脚本生成、run-code 与 Firefox/WebKit 多内核，并支持 --cdp 附着当前内置浏览器。"
+  },
+  "marketplace.pwInstalledBadge": {
+    "en": "CLI v{ver}",
+    "zh-CN": "CLI v{ver}"
+  },
+  "marketplace.pwInstalled": {
+    "en": "CLI Ready",
+    "zh-CN": "CLI 已就绪"
+  },
+  "marketplace.pwNotInstalled": {
+    "en": "CLI Not Installed",
+    "zh-CN": "未安装 CLI"
+  },
+  "marketplace.pwSkillReady": {
+    "en": "Skill Synced",
+    "zh-CN": "Skill 已同步"
+  },
+  "marketplace.pwSkillMissing": {
+    "en": "Skill Missing",
+    "zh-CN": "未同步 Skill"
+  },
+  "marketplace.pwNodeReady": {
+    "en": "Node {ver}",
+    "zh-CN": "Node {ver}"
+  },
+  "marketplace.pwNodeMissing": {
+    "en": "Needs Node >= 20",
+    "zh-CN": "需 Node >= 20"
+  },
+  "marketplace.pwCdpReady": {
+    "en": "--cdp attach ready ({url})",
+    "zh-CN": "支持 --cdp 秒连当前浏览器 ({url})"
+  },
+  "marketplace.pwInstallBtn": {
+    "en": "Install Playwright CLI (+ Skill)",
+    "zh-CN": "同步安装 Playwright CLI（+ 技能）"
+  },
+  "marketplace.pwReinstallBtn": {
+    "en": "Sync / Update CLI",
+    "zh-CN": "更新 / 同步 CLI"
+  },
+  "marketplace.pwUninstallBtn": {
+    "en": "Uninstall CLI",
+    "zh-CN": "卸载 CLI"
+  },
+  "marketplace.pwInstallBrowser": {
+    "en": "+ {name}",
+    "zh-CN": "+ 安装 {name}"
+  },
+  "marketplace.pwInstalledBrowser": {
+    "en": "✓ {name}",
+    "zh-CN": "✓ {name}"
+  },
+  "marketplace.pwInstalledToast": {
+    "en": "Playwright CLI and Skill installed",
+    "zh-CN": "Playwright CLI 与官方 Skill 已同步就绪"
+  },
+  "marketplace.pwBrowserInstalledToast": {
+    "en": "Playwright browser engine installed",
+    "zh-CN": "Playwright 独立浏览器内核已就绪"
+  },
+  "marketplace.pwUninstalledToast": {
+    "en": "Managed Playwright CLI uninstalled",
+    "zh-CN": "已卸载托管 Playwright CLI"
+  },
+  "marketplace.pwInstallingDetail": {
+    "en": "Installing or updating Playwright CLI…",
+    "zh-CN": "正在同步安装或更新 Playwright CLI…"
   }
 }

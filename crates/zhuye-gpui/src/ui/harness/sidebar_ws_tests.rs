@@ -317,8 +317,7 @@ async fn sidebar_workspace_controls_menu_and_five_session_fold(cx: &mut gpui_kit
         .expect("Worktrees 项");
     vcx.simulate_click(wt_btn.center(), Modifiers::default());
     vcx.read(|cx| {
-        let _ = cx
-            .global::<HostRuntime>()
+        cx.global::<HostRuntime>()
             .block_on(async { tokio::task::yield_now().await });
     });
     draw_and_settle(&mut vcx);

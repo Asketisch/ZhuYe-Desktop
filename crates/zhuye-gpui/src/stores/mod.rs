@@ -7,6 +7,7 @@ mod agent_store_ops;
 mod agent_store_reads;
 pub mod aux_types;
 mod background_sessions;
+pub mod browser_store;
 pub mod diff_hunks;
 pub mod editor_store;
 mod event_gap;
@@ -33,6 +34,7 @@ pub mod types;
 
 pub use agent_store::{AgentStore, AgentStoreHandle};
 pub use background_sessions::BackgroundSessionsStore;
+pub use browser_store::{BrowserGpuFrame, BrowserStore, BrowserStoreHandle, browser_store};
 pub use editor_store::{EditorStore, EditorStoreHandle};
 pub use preferences::{NotifyOptions, PreferencesStore};
 pub use shell_ui::{DockTabKind, InspectorTab, ShellUiHandle, ShellUiStore};

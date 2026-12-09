@@ -1,5 +1,7 @@
 //! 受控浏览器画布输入归一与双击状态机（1:1 映射 `src/logic/workbench/browser/browserInput.ts`）。
 
+use std::ops::Range;
+
 use gpui_kit::{Bounds, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, Pixels, Point};
 use zhuye_desktop_host::services::browser::{BrowserInputEvent, virtual_key_code};
 
@@ -196,5 +198,69 @@ pub fn key_up_to_cdp(event: &KeyUpEvent) -> BrowserInputEvent {
         text: None,
         virtual_key_code: Some(vkey),
         modifiers: encode_cdp_modifiers(event.keystroke.modifiers),
+    }
+}
+
+/// 浏览器画布的本地 IME 组合态缓冲（跟踪系统输入法 Preedit 选区与锚点位置）。
+#[derive(Debug, Clone, Default)]
+pub struct ImeBridgeState {
+    pub marked_text: String,
+    pub selected_utf16: Range<usize>,
+    pub last_cursor_norm: (f64, f64),
+}
+
+impl ImeBridgeState {
+    pub fn marked_range_utf16(&self) -> Option<Range<usize>> {
+        let len: usize = self.marked_text.encode_utf16().count();
+        (len > 0).then_some(0..len)
+    }
+
+    pub fn set_marked(&mut self, text: &str, selected: Option<Range<usize>>) {
+        self.marked_text = text.to_string();
+        let len = self.marked_text.encode_utf16().count();
+        self.selected_utf16 = selected
+            .map(|r| r.start.min(len)..r.end.min(len))
+            .unwrap_or(len..len);
+    }
+
+    pub fn clear(&mut self) {
+        self.marked_text.clear();
+        self.selected_utf16 = 0..0;
+    }
+}
+
+/// 浏览器顶层快捷键识别（Mac `Cmd+[` / `]` / `R`，Linux/Win `Alt`/`Ctrl`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrowserShortcut {
+    Back,
+    Forward,
+    Reload,
+    NewTab,
+}
+
+/// 根据 GPUI 按键判断是否为浏览器外壳快捷键（触发后不额外当作普通网页按键吞掉或误输入）。
+pub fn match_browser_shortcut(event: &KeyDownEvent) -> Option<BrowserShortcut> {
+    let mods = event.keystroke.modifiers;
+    let primary = if cfg!(target_os = "macos") {
+        mods.platform
+    } else {
+        mods.control
+    };
+    if !primary || mods.shift {
+        if mods.alt && !mods.control && !mods.platform {
+            return match event.keystroke.key.as_str() {
+                "left" => Some(BrowserShortcut::Back),
+                "right" => Some(BrowserShortcut::Forward),
+                _ => None,
+            };
+        }
+        return None;
+    }
+    match event.keystroke.key.as_str() {
+        "[" => Some(BrowserShortcut::Back),
+        "]" => Some(BrowserShortcut::Forward),
+        "r" => Some(BrowserShortcut::Reload),
+        "t" => Some(BrowserShortcut::NewTab),
+        _ => None,
     }
 }

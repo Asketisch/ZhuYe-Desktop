@@ -1,4 +1,4 @@
-//! 受控浏览器全功能面板：地址栏、前进/后退/重载、设备尺寸 presets 与本地开发端口扫描。
+//! 受控浏览器全功能面板：多标签页、地址栏、接管仲裁、设备预设、CEF 按需升级、下载栏与端口扫描。
 
 use gpui_kit::component::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -6,20 +6,24 @@ use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
+use zhuye_desktop_host::services::browser::{BrowserEngineKind, LeaseStateDto};
 use zhuye_desktop_host::services::preview::{self, PortProbe};
 
+use super::browser_panel_bars::{render_cef_banner, render_downloads_bar, render_tab_strip};
 use crate::app::HostRuntime;
+use crate::stores::{BrowserStoreHandle, browser_store};
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS};
-use crate::ui::primitives::{icon_btn_tip, pill_btn, theme, tr};
+use crate::ui::primitives::{danger_btn, icon_btn_tip, pill_btn, theme, tr};
 use crate::widgets::browser::{BrowserCanvasView, BrowserDevicePreset};
 
-/// 浏览器工具条 + 本地服务端口扫描 + `BrowserCanvasView` 包装实体。
+/// 浏览器工具条 + 多标签页 + 本地服务端口扫描 + `BrowserCanvasView` 包装实体。
 pub struct BrowserPanelView {
     browser: Entity<BrowserCanvasView>,
     url_input: Entity<InputState>,
     ports: Vec<PortProbe>,
     scanning_ports: bool,
     last_synced_url: String,
+    show_cef_banner: bool,
 }
 
 impl BrowserPanelView {
@@ -28,6 +32,9 @@ impl BrowserPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        if let Some(store_handle) = cx.try_global::<BrowserStoreHandle>().map(|h| h.0.clone()) {
+            cx.observe(&store_handle, |_, _, cx| cx.notify()).detach();
+        }
         let url_input = cx.new(|cx| InputState::new(window, cx).placeholder("https://…"));
         let br_nav = browser.clone();
         cx.subscribe_in(
@@ -52,6 +59,7 @@ impl BrowserPanelView {
             ports: Vec::new(),
             scanning_ports: false,
             last_synced_url: String::new(),
+            show_cef_banner: true,
         }
     }
 
@@ -83,7 +91,10 @@ impl BrowserPanelView {
 impl Render for BrowserPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let status = self.browser.read(cx).status().cloned();
+        let status = self.browser.read(cx).status_snapshot(cx);
+        let wb = browser_store(cx)
+            .map(|s| s.workbench().clone())
+            .unwrap_or_default();
         let device = self.browser.read(cx).device();
         let running = status.as_ref().is_some_and(|s| s.running);
         let cur_url = status
@@ -97,13 +108,25 @@ impl Render for BrowserPanelView {
                 .update(cx, |s, cx| s.set_value(u, window, cx));
         }
 
+        let active_lease = wb
+            .active_tab_id
+            .as_ref()
+            .and_then(|id| wb.tabs.iter().find(|tab| &tab.tab_id == id))
+            .map(|tab| tab.lease.clone())
+            .unwrap_or(LeaseStateDto::Idle);
+        let is_agent = matches!(active_lease, LeaseStateDto::AgentActive { .. });
+        let is_takeover = matches!(active_lease, LeaseStateDto::UserTakeover { .. });
         let open_ports = self.ports.clone();
+
         div()
             .id("zhuye-browser-panel")
             .size_full()
             .flex()
             .flex_col()
             .bg(t.bg)
+            .when(!wb.tabs.is_empty(), |el| {
+                el.child(render_tab_strip(self.browser.clone(), &wb, &t, cx))
+            })
             .child(
                 div()
                     .px(px(8.0))
@@ -151,6 +174,30 @@ impl Render for BrowserPanelView {
                         })),
                     )
                     .child(div().flex_1().child(Input::new(&self.url_input)))
+                    .when(is_agent, |row| {
+                        row.child(
+                            pill_btn("br-takeover", tr("browser.takeOver", cx), true, &t).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.browser.update(cx, |b, cx| b.take_over(cx));
+                                }),
+                            ),
+                        )
+                        .child(
+                            danger_btn("br-stop-agent", tr("browser.stopAgent", cx), &t).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.browser.update(cx, |b, cx| b.stop_agent(cx));
+                                }),
+                            ),
+                        )
+                    })
+                    .when(is_takeover, |row| {
+                        row.child(
+                            pill_btn("br-release", tr("browser.releaseControl", cx), true, &t)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.browser.update(cx, |b, cx| b.release_takeover(cx));
+                                })),
+                        )
+                    })
                     .child(
                         pill_btn(
                             "br-start-stop",
@@ -159,7 +206,7 @@ impl Render for BrowserPanelView {
                             } else {
                                 tr("browser.start", cx)
                             },
-                            running,
+                            running && !is_agent && !is_takeover,
                             &t,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -220,8 +267,56 @@ impl Render for BrowserPanelView {
                             &t,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.scan_local_ports(cx))),
-                    ),
+                    )
+                    .when(wb.cef_runtime.installed, |row| {
+                        let next_eng = if wb.engine_kind == BrowserEngineKind::CefOsr {
+                            BrowserEngineKind::ExternalCdp
+                        } else {
+                            BrowserEngineKind::CefOsr
+                        };
+                        row.child(
+                            pill_btn(
+                                "br-switch-engine",
+                                tr("browser.switchEngine", cx),
+                                false,
+                                &t,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.browser.update(cx, |b, cx| {
+                                        b.switch_preferred_engine(next_eng, cx)
+                                    });
+                                },
+                            )),
+                        )
+                    })
+                    .when(running, |row| {
+                        row.child(
+                            pill_btn("br-devtools", tr("browser.devtools", cx), false, &t)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.browser.update(cx, |b, cx| b.open_devtools(cx));
+                                })),
+                        )
+                    }),
             )
+            .when(self.show_cef_banner, |el| {
+                let weak_panel = cx.entity().downgrade();
+                el.when_some(
+                    render_cef_banner(
+                        self.browser.clone(),
+                        &wb,
+                        move |_, cx| {
+                            let _ = weak_panel.update(cx, |p, cx| {
+                                p.show_cef_banner = false;
+                                cx.notify();
+                            });
+                        },
+                        &t,
+                        cx,
+                    ),
+                    |container, banner| container.child(banner),
+                )
+            })
             .when(!open_ports.is_empty(), |el| {
                 el.child(
                     div()
@@ -270,5 +365,8 @@ impl Render for BrowserPanelView {
                     .overflow_hidden()
                     .child(self.browser.clone()),
             )
+            .when_some(render_downloads_bar(&wb, &t, cx), |el, shelf| {
+                el.child(shelf)
+            })
     }
 }

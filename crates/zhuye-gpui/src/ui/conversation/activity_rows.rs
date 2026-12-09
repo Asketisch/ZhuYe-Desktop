@@ -46,6 +46,22 @@ where
         t.ok
     };
     let hover = t.fill;
+    let has_running_browser = running
+        && entries.iter().any(|e| {
+            matches!(
+                e,
+                ActivityEntry::Tool(step)
+                    if step.status == ToolCallStatus::Running
+                        && (step.tool_name.starts_with("browser_") || step.tool_name.contains("browser"))
+            )
+        });
+    let chat_browser_preview = has_running_browser
+        .then(|| {
+            crate::widgets::browser::live_preview::render_browser_live_preview_card(
+                "chat-act", 148.0, t, cx,
+            )
+        })
+        .flatten();
     let outer_id = format!("act-{group_key}");
     let outer_dbg = outer_id.clone();
     let toggle_outer = on_toggle_key.clone();
@@ -194,6 +210,9 @@ where
                     .gap(px(4.0))
                     .children(inner_rows),
             )
+        })
+        .when_some(chat_browser_preview, |this, card| {
+            this.child(div().px(px(10.0)).pb(px(8.0)).child(card))
         })
         .into_any_element()
 }
