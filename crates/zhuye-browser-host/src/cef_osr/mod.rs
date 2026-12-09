@@ -1,0 +1,342 @@
+//! 真实 CEF 离屏渲染（OSR）引擎入口、主消息泵与标签页控制调度（需启用 `cef-osr` 特性）。
+
+pub mod devtools_bridge;
+pub mod handlers;
+pub mod input_bridge;
+pub mod render_handler;
+pub mod runtime_env;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, mpsc as std_mpsc};
+use std::time::Duration;
+
+use cef::{
+    App, BrowserProcessHandler, BrowserSettings, CefString, CommandLine, ImplApp, ImplBrowser,
+    ImplBrowserHost, ImplCommandLine, State, WindowInfo, browser_host_create_browser_sync,
+    do_message_loop_work, execute_process, initialize, shutdown, wrap_app,
+    wrap_browser_process_handler,
+};
+use serde_json::json;
+use tokio::sync::mpsc as tokio_mpsc;
+use zhuye_browser_ipc::{BrowserTabId, HostToSidecar, IPC_PROTOCOL_VERSION, SidecarToHost};
+
+use self::devtools_bridge::{TabClientState, attach_devtools_observer, build_tab_client};
+use self::input_bridge::dispatch_input_to_cef;
+use self::render_handler::TabRenderShared;
+use self::runtime_env::{
+    allocate_loopback_port, build_cef_settings, ensure_devtools_active_port, load_and_verify_abi,
+    resolve_cef_dir, spawn_ipc_thread,
+};
+use crate::cef_loader::probe_cef_library;
+use crate::server::SidecarConfig;
+
+struct ActiveCefTab {
+    state: Arc<TabClientState>,
+    render: Arc<TabRenderShared>,
+}
+
+wrap_browser_process_handler! {
+    struct ZhuyeBrowserProcessHandler;
+    impl BrowserProcessHandler {}
+}
+
+wrap_app! {
+    struct ZhuyeCefApp {
+        browser_handler: BrowserProcessHandler,
+    }
+
+    impl App {
+        fn on_before_command_line_processing(
+            &self,
+            _process_type: Option<&CefString>,
+            command_line: Option<&mut CommandLine>,
+        ) {
+            let Some(cmd) = command_line else { return };
+            for switch in [
+                "disable-background-timer-throttling",
+                "disable-renderer-backgrounding",
+                "enable-webgl",
+                "ignore-gpu-blocklist",
+            ] {
+                cmd.append_switch(Some(&CefString::from(switch)));
+            }
+            if cfg!(target_os = "macos") {
+                cmd.append_switch(Some(&CefString::from("use-mock-keychain")));
+            }
+        }
+
+        fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
+            Some(self.browser_handler.clone())
+        }
+    }
+}
+
+/// 若当前进程由 Chromium 作为 `--type=*` 子进程拉起，执行 CEF 子进程入口并返回其退出码。
+pub fn maybe_run_subprocess() -> Option<i32> {
+    if !std::env::args().any(|a| a.starts_with("--type=")) {
+        return None;
+    }
+    let _ = load_and_verify_abi(None);
+    let args = cef::args::Args::new();
+    let mut app = ZhuyeCefApp::new(ZhuyeBrowserProcessHandler::new());
+    let code = execute_process(
+        Some(args.as_main_args()),
+        Some(&mut app),
+        std::ptr::null_mut(),
+    );
+    Some(code.max(0))
+}
+
+/// 校验 CEF 动态库可加载且 `cef_api_hash` 与当前二进制编译期完全一致（CI `--self-check` 专用）。
+pub fn self_check_cef_runtime(cef_dir: Option<&Path>) -> Result<String, String> {
+    let dir = resolve_cef_dir(cef_dir)?;
+    let probe = probe_cef_library(&dir)?;
+    load_and_verify_abi(Some(&dir))?;
+    Ok(format!(
+        "cef-osr ready: lib={} major={:?} init_sym={}",
+        probe.library_path.display(),
+        probe.major_version,
+        probe.initialize_symbol_present
+    ))
+}
+
+/// 在 OS 主线程运行真实 CEF OSR 消息泵，并在独立 Tokio 线程收发宿主 IPC 帧。
+pub fn run_cef_sidecar(cfg: SidecarConfig) -> Result<(), String> {
+    let cef_dir = resolve_cef_dir(cfg.cef_dir.as_deref())?;
+    let probe = probe_cef_library(&cef_dir)?;
+    load_and_verify_abi(Some(&cef_dir))?;
+
+    #[cfg(target_os = "macos")]
+    runtime_env::ensure_macos_app_protocol();
+
+    let (cmd_tx, cmd_rx) = std_mpsc::channel::<HostToSidecar>();
+    let (ipc_tx, ipc_rx) = tokio_mpsc::unbounded_channel::<SidecarToHost>();
+    spawn_ipc_thread(cfg.connect_addr.clone(), cmd_tx, ipc_rx)?;
+
+    let cdp_port = allocate_loopback_port();
+    let profile_dir = cfg
+        .profile_dir
+        .clone()
+        .unwrap_or_else(|| std::env::temp_dir().join("zhuye-cef-profile"));
+    let _ = std::fs::create_dir_all(&profile_dir);
+
+    let settings = build_cef_settings(&cef_dir, &profile_dir, cdp_port);
+    let args = cef::args::Args::new();
+    let mut app = ZhuyeCefApp::new(ZhuyeBrowserProcessHandler::new());
+    if initialize(
+        Some(args.as_main_args()),
+        Some(&settings),
+        Some(&mut app),
+        std::ptr::null_mut(),
+    ) == 0
+    {
+        let _ = ipc_tx.send(SidecarToHost::Error {
+            tab_id: None,
+            message: "cef::initialize 返回 0，CEF 主进程初始化失败".to_string(),
+        });
+        return Err("cef::initialize 返回失败".to_string());
+    }
+
+    ensure_devtools_active_port(&profile_dir, cdp_port);
+    let engine_version = probe
+        .major_version
+        .map(|v| format!("cef-osr-{v}"))
+        .or_else(|| Some("cef-osr".to_string()));
+    let _ = ipc_tx.send(SidecarToHost::Ready {
+        protocol_version: IPC_PROTOCOL_VERSION,
+        cef_active: true,
+        cdp_port: Some(cdp_port),
+        cdp_ws_path: Some("/devtools/browser".to_string()),
+        engine_version,
+    });
+
+    let mut tabs: HashMap<BrowserTabId, ActiveCefTab> = HashMap::new();
+    let download_dir = Arc::new(Mutex::new(std::env::temp_dir().join("zhuye-downloads")));
+    let mut running = true;
+
+    while running {
+        while let Ok(cmd) = cmd_rx.try_recv() {
+            if !handle_cef_command(cmd, &mut tabs, &download_dir, &ipc_tx) {
+                running = false;
+                break;
+            }
+        }
+        do_message_loop_work();
+        std::thread::sleep(Duration::from_millis(4));
+    }
+
+    for (_, tab) in tabs.drain() {
+        if let Ok(g) = tab.state.browser.lock()
+            && let Some(b) = g.as_ref()
+            && let Some(host) = b.host()
+        {
+            host.close_browser(1);
+        }
+    }
+    for _ in 0..8 {
+        do_message_loop_work();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    shutdown();
+    Ok(())
+}
+
+fn handle_cef_command(
+    cmd: HostToSidecar,
+    tabs: &mut HashMap<BrowserTabId, ActiveCefTab>,
+    download_dir: &Arc<Mutex<PathBuf>>,
+    ipc_tx: &tokio_mpsc::UnboundedSender<SidecarToHost>,
+) -> bool {
+    match cmd {
+        HostToSidecar::CreateTab {
+            tab_id,
+            initial_url,
+            width,
+            height,
+            scale_factor,
+            shm_path,
+        } => {
+            let url = initial_url.unwrap_or_else(|| "about:blank".to_string());
+            let render = TabRenderShared::new(
+                tab_id.clone(),
+                width,
+                height,
+                scale_factor,
+                shm_path,
+                ipc_tx.clone(),
+            );
+            let state = TabClientState::new(
+                tab_id.clone(),
+                url.clone(),
+                ipc_tx.clone(),
+                Arc::clone(download_dir),
+                Arc::clone(&render),
+            );
+            let mut client = build_tab_client(Arc::clone(&state));
+            let mut win = WindowInfo::default().set_as_windowless(std::ptr::null_mut());
+            if cfg!(target_os = "macos") {
+                win.shared_texture_enabled = 1;
+            }
+            let b_settings = BrowserSettings {
+                windowless_frame_rate: 60,
+                webgl: State::ENABLED,
+                local_storage: State::ENABLED,
+                ..Default::default()
+            };
+            let cef_url = CefString::from(url.as_str());
+            if let Some(browser) = browser_host_create_browser_sync(
+                Some(&win),
+                Some(&mut client),
+                Some(&cef_url),
+                Some(&b_settings),
+                None,
+                None,
+            ) {
+                if let Ok(mut g) = state.browser.lock()
+                    && g.is_none()
+                {
+                    *g = Some(browser.clone());
+                }
+                if state.dev_tools_reg.lock().map_or(true, |g| g.is_none())
+                    && let Some(host) = browser.host()
+                {
+                    attach_devtools_observer(&state, &host);
+                }
+            }
+            tabs.insert(tab_id, ActiveCefTab { state, render });
+        }
+        HostToSidecar::CloseTab { tab_id } => {
+            if let Some(tab) = tabs.remove(&tab_id)
+                && let Ok(g) = tab.state.browser.lock()
+                && let Some(b) = g.as_ref()
+                && let Some(host) = b.host()
+            {
+                host.close_browser(1);
+            }
+        }
+        HostToSidecar::SetVisible { tab_id, visible } => {
+            if let Some(tab) = tabs.get(&tab_id)
+                && let Ok(g) = tab.state.browser.lock()
+                && let Some(b) = g.as_ref()
+                && let Some(host) = b.host()
+            {
+                host.was_hidden(if visible { 0 } else { 1 });
+            }
+        }
+        HostToSidecar::Resize {
+            tab_id,
+            width,
+            height,
+            scale_factor,
+        } => {
+            if let Some(tab) = tabs.get(&tab_id) {
+                tab.render.set_metrics(width, height, scale_factor);
+                if let Ok(g) = tab.state.browser.lock()
+                    && let Some(b) = g.as_ref()
+                    && let Some(host) = b.host()
+                {
+                    host.notify_screen_info_changed();
+                    host.was_resized();
+                }
+            }
+        }
+        HostToSidecar::Input { tab_id, payload } => {
+            if let Some(tab) = tabs.get(&tab_id)
+                && let Ok(g) = tab.state.browser.lock()
+                && let Some(b) = g.as_ref()
+                && let Some(host) = b.host()
+            {
+                let (w, h, _) = tab.render.metrics();
+                dispatch_input_to_cef(&host, &payload, w, h);
+            }
+        }
+        HostToSidecar::CdpRequest {
+            tab_id,
+            session_id,
+            request_id,
+            method,
+            params,
+        } => {
+            if let Some(tab) = tabs.get(&tab_id)
+                && let Ok(g) = tab.state.browser.lock()
+                && let Some(b) = g.as_ref()
+                && let Some(host) = b.host()
+            {
+                let mut pkt = json!({
+                    "id": request_id,
+                    "method": method,
+                    "params": params,
+                });
+                if let Some(sid) = session_id {
+                    pkt["sessionId"] = json!(sid);
+                }
+                if host.send_dev_tools_message(Some(pkt.to_string().as_bytes())) == 0 {
+                    let _ = ipc_tx.send(SidecarToHost::CdpResponse {
+                        tab_id,
+                        request_id,
+                        result: None,
+                        error: Some("CEF send_dev_tools_message 投递失败".to_string()),
+                    });
+                }
+            } else {
+                let _ = ipc_tx.send(SidecarToHost::CdpResponse {
+                    tab_id,
+                    request_id,
+                    result: None,
+                    error: Some("目标 CEF 标签页尚未就绪".to_string()),
+                });
+            }
+        }
+        HostToSidecar::SetDownloadDir { dir } => {
+            if let Ok(mut g) = download_dir.lock() {
+                *g = PathBuf::from(dir);
+            }
+        }
+        HostToSidecar::Ping { seq } => {
+            let _ = ipc_tx.send(SidecarToHost::Pong { seq });
+        }
+        HostToSidecar::Shutdown => return false,
+    }
+    true
+}
