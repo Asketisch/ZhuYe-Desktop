@@ -12,11 +12,12 @@ use crate::app::HostRuntime;
 use crate::stores::{AgentStoreHandle, DockTabKind, ShellUiHandle, ShellUiStore};
 use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::harness::dock_header::render_dock_header;
-use crate::ui::harness::dock_tabs::{render_agents_tab, render_dock_launcher, render_files_split};
+use crate::ui::harness::dock_launcher::DockLauncherView;
+use crate::ui::harness::dock_tabs::{render_agents_tab, render_files_split};
 use crate::ui::harness::inspector::InspectorView;
 use crate::ui::harness::leaderboards::LeaderboardsView;
 use crate::ui::harness::plan_dock::PlanDockView;
-use crate::ui::nav::ShellActions;
+use crate::ui::nav::{NavController, ShellActions};
 use crate::ui::primitives::{pill_btn, theme, tr, tr_vars, with_tooltip};
 use crate::ui::workbench::BrowserPanelView;
 use crate::widgets::code_diff::{CodeViewerView, DiffViewerView};
@@ -28,11 +29,14 @@ pub struct DockPanelView {
     plan_dock: Entity<PlanDockView>,
     browser: Entity<BrowserPanelView>,
     pub(crate) leaderboards: Entity<LeaderboardsView>,
+    pub(crate) launcher: Entity<DockLauncherView>,
     review_diff: Option<Entity<DiffViewerView>>,
+    pub(crate) files_root: String,
     pub(crate) files_entries: Vec<DirEntry>,
     files_loading: bool,
     preview_path: Option<String>,
     code_preview: Option<Entity<CodeViewerView>>,
+    last_workspace_rev: u64,
 }
 
 impl DockPanelView {
@@ -45,19 +49,36 @@ impl DockPanelView {
         if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
             cx.observe(&agent_store, |_, _, cx| cx.notify()).detach();
         }
+        let nav = NavController::entity(cx);
+        let initial_ws_rev = nav.read(cx).workspace_rev;
+        cx.observe(&nav, |this, nav, cx| {
+            let rev = nav.read(cx).workspace_rev;
+            if rev != this.last_workspace_rev {
+                this.last_workspace_rev = rev;
+                this.refresh_files(cx);
+                this.refresh_review_diff(cx);
+            }
+        })
+        .detach();
         let inspector = cx.new(InspectorView::new);
         let plan_dock = cx.new(|cx| PlanDockView::new(lightbox, cx));
         let leaderboards = cx.new(|cx| LeaderboardsView::new(window, cx));
+        let weak_self = cx.entity().downgrade();
+        let launcher_browser = browser.clone();
+        let launcher = cx.new(|cx| DockLauncherView::new(weak_self, launcher_browser, window, cx));
         let mut this = Self {
             inspector,
             plan_dock,
             browser,
             leaderboards,
+            launcher,
             review_diff: None,
+            files_root: String::new(),
             files_entries: Vec::new(),
             files_loading: false,
             preview_path: None,
             code_preview: None,
+            last_workspace_rev: initial_ws_rev,
         };
         this.refresh_files(cx);
         this.refresh_review_diff(cx);
@@ -100,15 +121,20 @@ impl DockPanelView {
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let listing = host
-                .spawn_agent(|agent| async move {
-                    services::files::list_dir(&agent, None, Some(2)).map(|l| l.entries)
-                })
+                .spawn_agent(
+                    |agent| async move { services::files::list_dir(&agent, None, Some(4)) },
+                )
                 .await
                 .ok()
-                .and_then(|r| r.ok())
-                .unwrap_or_default();
+                .and_then(|r| r.ok());
             let _ = weak.update(cx, |this, cx| {
-                this.files_entries = listing;
+                if let Some(l) = listing {
+                    this.files_root = l.root;
+                    this.files_entries = l.entries;
+                } else {
+                    this.files_root.clear();
+                    this.files_entries.clear();
+                }
                 this.files_loading = false;
                 cx.notify();
             });
@@ -116,7 +142,12 @@ impl DockPanelView {
         .detach();
     }
 
-    fn open_file_preview(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_file_preview(
+        &mut self,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -165,7 +196,7 @@ impl DockPanelView {
             DockTabKind::Usage => tr("inspector.title", cx),
             DockTabKind::Plan => tr("plan.title", cx),
             DockTabKind::Leaderboards => tr("leaderboards.tabTitle", cx),
-            DockTabKind::NewTab => "+".to_string(),
+            DockTabKind::NewTab => tr("harness.dock.newTab", cx),
         }
     }
 
@@ -245,7 +276,7 @@ impl Render for DockPanelView {
         let active_kind = active_tab
             .as_ref()
             .map(|tab| tab.kind)
-            .unwrap_or(DockTabKind::Inspector);
+            .unwrap_or(DockTabKind::NewTab);
         let active_id = active_tab
             .as_ref()
             .map(|tab| tab.id.clone())
@@ -274,7 +305,7 @@ impl Render for DockPanelView {
                     .child(tr("common.loading", cx))
                     .into_any_element(),
             },
-            DockTabKind::NewTab => render_dock_launcher(&t, cx),
+            DockTabKind::NewTab => self.launcher.clone().into_any_element(),
         };
 
         let is_resizing = shell.dock_resizing.is_some();

@@ -420,11 +420,19 @@ async fn shell_chrome_brand_settings_bar_browser_dock_and_multi_tab_terminal(
     }
     vcx.update(|_, cx| ShellActions::toggle_dock(cx));
     draw_and_settle(&mut vcx);
-    let br_tab_b = vcx
-        .debug_bounds("dock-tab-kind-browser")
-        .expect("右侧 Dock 应展示浏览器标签页");
-    vcx.simulate_click(br_tab_b.center(), Modifiers::default());
+    assert!(
+        vcx.debug_bounds("dock-tab-kind-new-tab").is_some(),
+        "首次展开右侧 Dock 应默认显示空白新标签页"
+    );
+    let br_card_b = vcx
+        .debug_bounds("launcher-browser")
+        .expect("空白新标签页 Grid 应展示浏览器入口");
+    vcx.simulate_click(br_card_b.center(), Modifiers::default());
     draw_and_settle(&mut vcx);
+    assert!(
+        vcx.debug_bounds("dock-tab-kind-browser").is_some(),
+        "点击浏览器卡片后右侧 Dock 应原位切为浏览器标签页"
+    );
 
     // 3. 底部工作区仅保留多标签终端（移除浏览器与预览，支持创建/切换/关闭多终端 tab）
     let bottom_dock = vcx.read(|cx| shell.read(cx).bottom_dock.clone());

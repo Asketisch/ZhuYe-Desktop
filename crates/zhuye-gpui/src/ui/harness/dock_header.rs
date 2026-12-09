@@ -44,6 +44,7 @@ pub(super) fn render_dock_header(
                     let tid = tab.id.clone();
                     let close_id = tab.id.clone();
                     let title = DockPanelView::tab_title(tab.kind, &tab.title, cx);
+                    let tab_icon = tab_kind_icon(tab.kind);
                     div()
                         .id(SharedString::from(format!("dock-tab-{}", tab.id)))
                         .debug_selector({
@@ -53,7 +54,7 @@ pub(super) fn render_dock_header(
                         .flex_shrink_0()
                         .flex()
                         .items_center()
-                        .gap(px(4.0))
+                        .gap(px(5.0))
                         .px(px(7.0))
                         .py(px(3.0))
                         .rounded(px(RADIUS_SM))
@@ -67,6 +68,11 @@ pub(super) fn render_dock_header(
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
                         .on_click(move |_, _, cx| ShellActions::activate_dock_tab(&tid, cx))
+                        .child(Icon::new(tab_icon).size(px(11.0)).text_color(if is_active {
+                            t.fg_2
+                        } else {
+                            t.fg_4
+                        }))
                         .child(
                             div()
                                 .text_size(px(t.fs_xs))
@@ -175,4 +181,17 @@ pub(super) fn render_dock_header(
                     }),
                 ),
         )
+}
+
+fn tab_kind_icon(kind: DockTabKind) -> IconName {
+    match kind {
+        DockTabKind::Inspector | DockTabKind::Usage => IconName::Inspector,
+        DockTabKind::Review => IconName::FileText,
+        DockTabKind::Files => IconName::Folder,
+        DockTabKind::Browser => IconName::Globe,
+        DockTabKind::Agents => IconName::Bot,
+        DockTabKind::Plan => IconName::BookOpen,
+        DockTabKind::Leaderboards => IconName::ChartPie,
+        DockTabKind::NewTab => IconName::File,
+    }
 }

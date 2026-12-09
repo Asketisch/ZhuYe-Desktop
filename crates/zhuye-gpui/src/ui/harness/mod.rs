@@ -5,6 +5,10 @@ pub mod bottom_dock;
 mod context_ring_tests;
 pub mod dock;
 mod dock_header;
+pub mod dock_launcher;
+pub mod dock_launcher_items;
+#[cfg(all(test, feature = "test-support"))]
+mod dock_launcher_tests;
 pub mod dock_tabs;
 #[cfg(all(test, feature = "test-support"))]
 mod dock_ux_tests;
