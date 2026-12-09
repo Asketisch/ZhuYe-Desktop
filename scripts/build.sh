@@ -5,14 +5,14 @@
 # 并按平台输出可分发原生产物：
 #   macOS   → ZhuYe.app + codesign(Entitlements) + .dmg
 #   Linux   → .deb（以及可选 .AppImage，需 appimagetool）
-#   Windows → 版本化便携 .exe（Manifest 已内嵌于 MSVC 构建）与可选 .msi 安装包（需 WiX Toolset）
+#   Windows → 图形安装向导（setup，Inno Setup 6）、.msi 安装包（WiX Toolset）与可选便携 .exe
 #
 # 用法：
 #   bash scripts/build.sh                                # 当前系统默认打包
 #   bash scripts/build.sh --fast                         # release-fast（无 LTO）
 #   bash scripts/build.sh --offline --locked             # 离线锁定构建
 #   bash scripts/build.sh --universal                    # macOS arm64 + x86_64
-#   bash scripts/build.sh --bundles=app,dmg              # 覆盖打包目标清单（Windows 支持 exe,msi）
+#   bash scripts/build.sh --bundles=app,dmg              # 覆盖打包目标清单（Windows 支持 setup,msi,exe）
 #   bash scripts/build.sh --target=x86_64-apple-darwin   # 指定 rustc 目标三元组
 #   bash scripts/build.sh --sync-app                     # macOS 快速替换 .app 二进制并重签
 #   bash scripts/build.sh --dry-run                      # 仅打印命令不执行
@@ -47,7 +47,7 @@ Options:
   --offline            Pass --offline to cargo build
   --locked             Pass --locked to cargo build
   --universal          macOS only: build universal arm64+x86_64 binary
-  --bundles=LIST       Override bundle list (macOS: app,dmg | Linux: deb,appimage | Windows: exe,msi)
+  --bundles=LIST       Override bundle list (macOS: app,dmg | Linux: deb,appimage | Windows: setup,msi,exe)
   --target=TRIPLE      Pass explicit rustc target triple to cargo build
   --sync-app           macOS only: rebuild binary into existing ZhuYe.app & re-sign
   --dry-run            Print commands without executing
@@ -60,7 +60,7 @@ Env:
 Per-OS defaults:
   macOS   → app,dmg
   Linux   → deb       (optional: deb,appimage)
-  Windows → exe       (optional: exe,msi)
+  Windows → setup     (optional: setup,msi,exe)
 EOF
 }
 
@@ -158,7 +158,7 @@ case "$OS_NAME" in
     ;;
   MINGW*|MSYS*|CYGWIN*)
     PLATFORM="windows"
-    DEFAULT_BUNDLES="exe"
+    DEFAULT_BUNDLES="setup"
     ;;
   *)
     echo "unsupported OS: ${OS_NAME}" >&2
@@ -185,13 +185,41 @@ fi
 BUNDLES="${BUNDLES_OVERRIDE:-$DEFAULT_BUNDLES}"
 
 windows_target_arch() {
-  local raw="${TARGET_OVERRIDE:-$HOST_ARCH}"
+  local raw="$TARGET_OVERRIDE"
+  if [ -z "$raw" ] && command -v rustc >/dev/null 2>&1; then
+    raw="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p' | head -n1)"
+  fi
+  if [ -z "$raw" ]; then
+    raw="${PROCESSOR_ARCHITECTURE:-$HOST_ARCH}"
+  fi
   raw="${raw%%-*}"
+  raw="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')"
   case "$raw" in
     aarch64|arm64) echo "arm64" ;;
-    i686|x86)      echo "x86" ;;
+    i686|i586|x86) echo "x86" ;;
     *)             echo "x64" ;;
   esac
+}
+
+INNO_CC_BIN=""
+# 解析 Inno Setup 6 编译器 ISCC.exe：优先 PATH，其次 Windows 默认安装目录。
+resolve_inno_compiler() {
+  INNO_CC_BIN=""
+  local cmd
+  for cmd in ISCC.exe iscc.exe iscc; do
+    if command -v "$cmd" >/dev/null 2>&1; then
+      INNO_CC_BIN="$(command -v "$cmd")"
+      return 0
+    fi
+  done
+  local pf_dir
+  for pf_dir in "/c/Program Files (x86)" "/c/Program Files"; do
+    if [ -x "${pf_dir}/Inno Setup 6/ISCC.exe" ]; then
+      INNO_CC_BIN="${pf_dir}/Inno Setup 6/ISCC.exe"
+      return 0
+    fi
+  done
+  return 1
 }
 
 to_win_path() {
@@ -268,6 +296,12 @@ validate_bundles() {
       linux:deb) ;;
       linux:appimage)
         $DRY_RUN || need_cmd appimagetool
+        ;;
+      windows:setup)
+        if ! $DRY_RUN && ! resolve_inno_compiler; then
+          echo "ERROR: 生成 Windows 安装包（setup）需要 Inno Setup 6（ISCC.exe），未检测到安装路径" >&2
+          exit 1
+        fi
         ;;
       windows:exe) ;;
       windows:msi)
@@ -445,6 +479,9 @@ assemble_macos_dmg() {
   elif [ -n "$TARGET_OVERRIDE" ]; then
     arch_tag="${TARGET_OVERRIDE%%-*}"
   fi
+  case "$arch_tag" in
+    aarch64|arm64) arch_tag="arm64" ;;
+  esac
   local dmg_dir="${BUNDLE_ROOT}/dmg"
   local dmg="${dmg_dir}/ZhuYe_${APP_VERSION}_${arch_tag}.dmg"
   run_cmd mkdir -p "$dmg_dir"
@@ -569,6 +606,120 @@ assemble_windows_exe() {
   run_cmd cp "$BIN_PATH" "$exe_out"
 }
 
+assemble_windows_setup() {
+  if ! $DRY_RUN && [ -z "$INNO_CC_BIN" ]; then
+    resolve_inno_compiler || {
+      echo "ERROR: 生成 Windows 安装包（setup）需要 Inno Setup 6（ISCC.exe）" >&2
+      exit 1
+    }
+  fi
+  local setup_dir="${BUNDLE_ROOT}/setup"
+  local win_arch
+  win_arch="$(windows_target_arch)"
+  local setup_base="ZhuYe_${APP_VERSION}_${win_arch}-setup"
+  local setup_out="${setup_dir}/${setup_base}.exe"
+  run_cmd mkdir -p "$setup_dir"
+  if $DRY_RUN; then
+    echo "+ iscc -arch ${win_arch} -> ${setup_out}"
+    return 0
+  fi
+
+  local stage iss_path bin_win setup_dir_win iss_win
+  stage="$(make_stage_dir)"
+  iss_path="${stage}/Product.iss"
+  bin_win="$(to_win_path "$BIN_PATH")"
+  setup_dir_win="$(to_win_path "$setup_dir")"
+  iss_win="$(to_win_path "$iss_path")"
+
+  local arch_allowed="" arch_64_mode=""
+  case "$win_arch" in
+    arm64)
+      arch_allowed="ArchitecturesAllowed=arm64"
+      arch_64_mode="ArchitecturesInstallIn64BitMode=arm64"
+      ;;
+    x86)
+      arch_allowed="ArchitecturesAllowed=x86compatible"
+      arch_64_mode=""
+      ;;
+    *)
+      arch_allowed="ArchitecturesAllowed=x64compatible"
+      arch_64_mode="ArchitecturesInstallIn64BitMode=x64compatible"
+      ;;
+  esac
+
+  local icon_line=""
+  local icon_src="${REPO_ROOT}/assets/icons/icon.ico"
+  if [ -f "$icon_src" ]; then
+    icon_line="SetupIconFile=$(to_win_path "$icon_src")"
+  fi
+
+  local numeric_ver="${APP_VERSION%%-*}"
+  local major="${numeric_ver%%.*}"
+  local rest="${numeric_ver#*.}"
+  local minor="${rest%%.*}"
+  local patch="${rest#*.}"
+  patch="${patch%%.*}"
+  local inno_vi_ver="${major:-0}.${minor:-0}.${patch:-0}.0"
+
+  local inno_dir langs_block
+  inno_dir="$(dirname "$INNO_CC_BIN")"
+  langs_block='Name: "english"; MessagesFile: "compiler:Default.isl"'
+  if [ -f "${inno_dir}/Languages/ChineseSimplified.isl" ]; then
+    langs_block="${langs_block}
+Name: \"chinesesimplified\"; MessagesFile: \"compiler:Languages\\ChineseSimplified.isl\""
+  fi
+
+  # 写入 UTF-8 BOM，确保 Inno Setup 6 在含非 ASCII 路径环境下也能正确读取脚本
+  printf '\xef\xbb\xbf' > "$iss_path"
+  cat >> "$iss_path" <<ISS
+[Setup]
+AppId={{7B9E4A10-3C52-4F8B-A6D1-9E204B7C8D3B}
+AppName=ZhuYe
+AppVersion=${APP_VERSION}
+AppVerName=ZhuYe ${APP_VERSION}
+AppPublisher=ZhuYe Contributors
+AppPublisherURL=https://github.com/Asketisch/ZhuYe-Desktop
+DefaultDirName={autopf}\\ZhuYe
+DefaultGroupName=ZhuYe
+AllowNoIcons=yes
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+OutputDir=${setup_dir_win}
+OutputBaseFilename=${setup_base}
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=yes
+RestartApplications=no
+VersionInfoVersion=${inno_vi_ver}
+VersionInfoProductName=ZhuYe
+VersionInfoProductVersion=${APP_VERSION}
+UninstallDisplayIcon={app}\\zhuye-desktop.exe
+${arch_allowed}
+${arch_64_mode}
+${icon_line}
+
+[Languages]
+${langs_block}
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[Files]
+Source: "${bin_win}"; DestDir: "{app}"; DestName: "zhuye-desktop.exe"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\\ZhuYe"; Filename: "{app}\\zhuye-desktop.exe"
+Name: "{autodesktop}\\ZhuYe"; Filename: "{app}\\zhuye-desktop.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\\zhuye-desktop.exe"; Description: "{cm:LaunchProgram,ZhuYe}"; Flags: nowait postinstall skipifsilent
+ISS
+
+  rm -f "$setup_out"
+  MSYS_NO_PATHCONV=1 "$INNO_CC_BIN" /Q "$iss_win"
+}
+
 assemble_windows_msi() {
   local wix_mode
   if $DRY_RUN; then
@@ -613,11 +764,13 @@ assemble_windows_msi() {
   fi
 
   if [ "$wix_mode" = "v3" ]; then
+    local installer_ver="200"
+    [ "$win_arch" = "arm64" ] && installer_ver="500"
     cat > "$wxs_path" <<WXS
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="ZhuYe" Language="1033" Version="${msi_version}" Manufacturer="ZhuYe Contributors" UpgradeCode="7B9E4A10-3C52-4F8B-A6D1-9E204B7C8D3A">
-    <Package InstallerVersion="200" Compressed="yes" InstallScope="perMachine" />
+    <Package InstallerVersion="${installer_ver}" Compressed="yes" InstallScope="perMachine" />
     <MajorUpgrade DowngradeErrorMessage="A newer version of ZhuYe is already installed." />
     <MediaTemplate EmbedCab="yes" />
 ${icon_block}
@@ -722,6 +875,10 @@ case "$PLATFORM" in
     fi
     ;;
   windows)
+    if has_bundle setup; then
+      assemble_windows_setup
+      BUNDLE_DIRS+=("${BUNDLE_ROOT}/setup")
+    fi
     if has_bundle exe; then
       assemble_windows_exe
       BUNDLE_DIRS+=("${BUNDLE_ROOT}/exe")

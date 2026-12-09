@@ -96,7 +96,7 @@
 
 ## 快速开始
 
-### 安装预编译版本（macOS arm64）
+### 安装预编译版本（macOS `arm64 (aarch64)` / Intel、Linux、Windows `x64 / x86 / arm64`）
 
 ```bash
 bash scripts/install.sh
@@ -129,9 +129,9 @@ bash scripts/install.sh      # macOS: 安装 .app + 二进制
 
 | 操作系统   | 默认安装包      | 输出路径                                |
 |----------|-------------|---------------------------------------|
-| macOS    | `app,dmg`   | `target/release/bundle/{macos,dmg}/`  |
+| macOS    | `app,dmg`   | `target/release/bundle/{macos,dmg}/`（`arm64 (aarch64)` 输出 `_arm64.dmg`） |
 | Linux    | `deb`       | `target/release/bundle/deb/`          |
-| Windows  | `exe`       | `target/release/bundle/exe/`          |
+| Windows  | `setup`     | `target/release/bundle/setup/`（Inno Setup 6 向导，可选 `--bundles=setup,msi,exe`） |
 
 常用参数：
 ```bash

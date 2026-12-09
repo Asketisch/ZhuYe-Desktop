@@ -2,12 +2,12 @@
 # gen-latest-json.sh —— 为纯 Rust GPUI 多平台发布产物生成 latest.json 更新清单。
 #
 # 用法：
-#   bash scripts/gen-latest-json.sh [--require-formats=dmg,deb,appimage,exe,msi] <assets_dir> <version> <repo_slug> [out_json]
+#   bash scripts/gen-latest-json.sh [--require-formats=dmg,deb,appimage,setup,msi] <assets_dir> <version> <repo_slug> [out_json]
 #
 # 说明：
-#   - 遍历 <assets_dir> 下各平台原生包（macOS arm64/x86_64 .dmg、Linux .AppImage/.deb、Windows .msi/.exe）
+#   - 遍历 <assets_dir> 下各平台原生包（macOS arm64/x86_64 .dmg、Linux .AppImage/.deb、Windows x64/x86/arm64 -setup.exe/.msi/.exe）
 #   - 计算每个安装包的 SHA-256 与字节大小，输出各平台主安装包与分格式 packages 映射
-#   - 对四个目标架构（darwin-arm64 / darwin-x86_64 / linux-x86_64 / windows-x86_64）强校验：任一缺失即失败退出，同时写入 darwin-aarch64 兼容别名
+#   - 对六个目标架构（darwin-arm64 / darwin-x86_64 / linux-x86_64 / windows-x86_64 / windows-x86 / windows-arm64）强校验：任一缺失即失败退出，同时写入 darwin-aarch64 / windows-i686 / windows-aarch64 兼容别名
 
 set -euo pipefail
 
@@ -18,7 +18,7 @@ usage() {
 Usage: bash scripts/gen-latest-json.sh [options] <assets_dir> <version> <repo_slug> [out_json]
 
 Options:
-  --require-formats=LIST   Comma-separated required formats (e.g. dmg,deb,appimage,exe,msi)
+  --require-formats=LIST   Comma-separated required formats (e.g. dmg,deb,appimage,setup,msi)
   -h, --help               Show this help
 EOF
 }
@@ -165,6 +165,50 @@ def make_platform_entry(ordered_pkgs: list[tuple[str, pathlib.Path | None]]) -> 
     }
 
 
+def has_win_arch_token(filename: str, arch: str) -> bool:
+    low = filename.lower()
+    is_x64 = any(t in low for t in ("_x64-", "_x64.", "_x64_", "_x86_64-", "_x86_64.", "_x86_64_"))
+    is_x86 = (not is_x64) and any(
+        t in low for t in ("_x86-", "_x86.", "_x86_", "_i686-", "_i686.", "_i686_")
+    )
+    is_arm64 = any(
+        t in low for t in ("_arm64-", "_arm64.", "_arm64_", "_aarch64-", "_aarch64.", "_aarch64_")
+    )
+    if arch == "x64":
+        return is_x64
+    if arch == "x86":
+        return is_x86
+    if arch == "arm64":
+        return is_arm64
+    return False
+
+
+def pick_windows_assets(arch: str, exact_base_tokens: tuple[str, ...]) -> tuple[
+    pathlib.Path | None, pathlib.Path | None, pathlib.Path | None
+]:
+    setup_names = [f"ZhuYe_{version}_{tok}-setup.exe" for tok in exact_base_tokens]
+    msi_names = []
+    for tok in exact_base_tokens:
+        msi_names.extend([f"ZhuYe_{version}_{tok}_en-US.msi", f"ZhuYe_{version}_{tok}.msi"])
+    exe_names = [f"ZhuYe_{version}_{tok}.exe" for tok in exact_base_tokens]
+    if arch == "x64":
+        exe_names.append("zhuye-desktop.exe")
+
+    setup_pkg = pick_match(
+        setup_names,
+        lambda n: n.endswith("-setup.exe") and has_win_arch_token(n, arch),
+    )
+    msi_pkg = pick_match(
+        msi_names,
+        lambda n: n.endswith(".msi") and has_win_arch_token(n, arch),
+    )
+    exe_pkg = pick_match(
+        exe_names,
+        lambda n: n.endswith(".exe") and not n.endswith("-setup.exe") and has_win_arch_token(n, arch),
+    )
+    return setup_pkg, msi_pkg, exe_pkg
+
+
 darwin_arm64_dmg = pick_match(
     [f"ZhuYe_{version}_arm64.dmg", f"ZhuYe_{version}_aarch64.dmg", f"ZhuYe_{version}_universal.dmg"],
     lambda n: n.endswith(".dmg") and any(k in n.lower() for k in ("_arm64", "_aarch64", "_universal")),
@@ -181,31 +225,40 @@ linux_deb = pick_match(
     [f"zhuye-desktop_{version}_amd64.deb", f"zhuye-desktop_{version}_x86_64.deb"],
     lambda n: n.endswith(".deb") and not any(k in n.lower() for k in ("arm64", "aarch64")),
 )
-win_msi = pick_match(
-    [f"ZhuYe_{version}_x64_en-US.msi", f"ZhuYe_{version}_x64.msi", f"ZhuYe_{version}_x86_64.msi"],
-    lambda n: n.endswith(".msi") and not any(k in n.lower() for k in ("arm64", "aarch64", "_x86.")),
-)
-win_exe = pick_match(
-    [f"ZhuYe_{version}_x64.exe", "zhuye-desktop.exe"],
-    lambda n: n.endswith(".exe") and not any(k in n.lower() for k in ("arm64", "aarch64", "_x86.")),
-)
+win_x64_setup, win_x64_msi, win_x64_exe = pick_windows_assets("x64", ("x64", "x86_64"))
+win_x86_setup, win_x86_msi, win_x86_exe = pick_windows_assets("x86", ("x86", "i686"))
+win_arm64_setup, win_arm64_msi, win_arm64_exe = pick_windows_assets("arm64", ("arm64", "aarch64"))
 
 platforms = {}
 for plat_key, candidates in (
     ("darwin-arm64", [("dmg", darwin_arm64_dmg)]),
     ("darwin-x86_64", [("dmg", darwin_x64_dmg)]),
     ("linux-x86_64", [("appimage", linux_appimage), ("deb", linux_deb)]),
-    ("windows-x86_64", [("msi", win_msi), ("exe", win_exe)]),
+    ("windows-x86_64", [("setup", win_x64_setup), ("msi", win_x64_msi), ("exe", win_x64_exe)]),
+    ("windows-x86", [("setup", win_x86_setup), ("msi", win_x86_msi), ("exe", win_x86_exe)]),
+    ("windows-arm64", [("setup", win_arm64_setup), ("msi", win_arm64_msi), ("exe", win_arm64_exe)]),
 ):
     entry = make_platform_entry(candidates)
     if entry is not None:
         platforms[plat_key] = entry
 
-# 兼容 darwin-aarch64 架构命名约定，与 darwin-arm64 指向同一产物。
-if "darwin-arm64" in platforms:
-    platforms["darwin-aarch64"] = dict(platforms["darwin-arm64"])
+# 兼容别名：macOS 写入 darwin-aarch64，Windows 写入 windows-i686 与 windows-aarch64，指向同一产物。
+for primary_key, alias_key in (
+    ("darwin-arm64", "darwin-aarch64"),
+    ("windows-x86", "windows-i686"),
+    ("windows-arm64", "windows-aarch64"),
+):
+    if primary_key in platforms:
+        platforms[alias_key] = dict(platforms[primary_key])
 
-required_platforms = ("darwin-arm64", "darwin-x86_64", "linux-x86_64", "windows-x86_64")
+required_platforms = (
+    "darwin-arm64",
+    "darwin-x86_64",
+    "linux-x86_64",
+    "windows-x86_64",
+    "windows-x86",
+    "windows-arm64",
+)
 missing_platforms = [p for p in required_platforms if p not in platforms]
 if missing_platforms:
     found = [p.name for p in all_files]
@@ -219,8 +272,21 @@ format_expectations = {
     "dmg": [("darwin-arm64", "dmg"), ("darwin-x86_64", "dmg")],
     "deb": [("linux-x86_64", "deb")],
     "appimage": [("linux-x86_64", "appimage")],
-    "exe": [("windows-x86_64", "exe")],
-    "msi": [("windows-x86_64", "msi")],
+    "setup": [
+        ("windows-x86_64", "setup"),
+        ("windows-x86", "setup"),
+        ("windows-arm64", "setup"),
+    ],
+    "msi": [
+        ("windows-x86_64", "msi"),
+        ("windows-x86", "msi"),
+        ("windows-arm64", "msi"),
+    ],
+    "exe": [
+        ("windows-x86_64", "exe"),
+        ("windows-x86", "exe"),
+        ("windows-arm64", "exe"),
+    ],
 }
 missing_formats = []
 for fmt in require_formats:

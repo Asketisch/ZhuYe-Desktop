@@ -27,6 +27,7 @@ for type in "${types[@]}"; do
         deb)      dir=deb; pattern='*.deb'; updir=deb;     upattern='' ;;
         appimage) dir=appimage; pattern='*.AppImage'; updir=appimage; upattern='*.AppImage.tar.gz*' ;;
         msi)      dir=msi; pattern='*.msi'; updir=msi;     upattern='*.msi.zip*' ;;
+        setup)    dir=setup; pattern='*-setup.exe'; updir=setup; upattern='' ;;
         exe)      dir=exe; pattern='*.exe'; updir=exe;     upattern='' ;;
         *) echo "未知产物类型:$type" >&2; exit 1 ;;
     esac

@@ -56,3 +56,74 @@ installer_upgrade_ok() {
     rm -rf "$tmp"
     echo "安装与覆盖升级往返通过"
 }
+
+# pe_machine_hex <pe_file>:
+# 读取 Windows PE/COFF 头中的 Machine 机器码（输出 lowercase 0x8664 / 0x014c / 0xaa64）。
+pe_machine_hex() {
+    local file="$1"
+    [ -s "$file" ] || return 1
+    local mz lfanew_bytes lfanew pe_sig mach_bytes
+    mz=$(od -An -v -tx1 -j 0 -N 2 "$file" 2>/dev/null | tr '\r\n\t' '   ' | xargs)
+    [ "$mz" = "4d 5a" ] || return 1
+    lfanew_bytes=$(od -An -v -tx1 -j 60 -N 4 "$file" 2>/dev/null | tr '\r\n\t' '   ' | xargs)
+    set -- $lfanew_bytes
+    [ "$#" -eq 4 ] || return 1
+    lfanew=$(( 16#$1 + (16#$2 << 8) + (16#$3 << 16) + (16#$4 << 24) ))
+    [ "$lfanew" -ge 64 ] || return 1
+    pe_sig=$(od -An -v -tx1 -j "$lfanew" -N 4 "$file" 2>/dev/null | tr '\r\n\t' '   ' | xargs)
+    [ "$pe_sig" = "50 45 00 00" ] || return 1
+    mach_bytes=$(od -An -v -tx1 -j "$((lfanew + 4))" -N 2 "$file" 2>/dev/null | tr '\r\n\t' '   ' | xargs)
+    set -- $mach_bytes
+    [ "$#" -eq 2 ] || return 1
+    printf '0x%02x%02x' "$((16#$2))" "$((16#$1))"
+}
+
+# win_arch_from_name <filename>:
+# 从产物文件名推导 Windows 目标架构（x64 / x86 / arm64），未知返回空。
+win_arch_from_name() {
+    local low
+    low=$(printf '%s' "$(basename "$1")" | tr '[:upper:]' '[:lower:]')
+    case "$low" in
+        *_x64[-._]*|*_x86_64[-._]*)     echo "x64" ;;
+        *_x86[-._]*|*_i686[-._]*)       echo "x86" ;;
+        *_arm64[-._]*|*_aarch64[-._]*)  echo "arm64" ;;
+        *)                              echo "" ;;
+    esac
+}
+
+win_arch_to_pe_machine() {
+    case "$1" in
+        x64)   echo "0x8664" ;;
+        x86)   echo "0x014c" ;;
+        arm64) echo "0xaa64" ;;
+        *)     return 1 ;;
+    esac
+}
+
+win_arch_to_msi_template() {
+    case "$1" in
+        x64)   echo "x64" ;;
+        x86)   echo "Intel" ;;
+        arm64) echo "Arm64" ;;
+        *)     return 1 ;;
+    esac
+}
+
+# windows_host_can_exec <target_arch>:
+# 结合 WOW64 / ARM64 宿主能力判断当前 Windows 宿主机能否直接执行目标架构二进制。
+windows_host_can_exec() {
+    local target="$1"
+    local raw host_arch
+    raw=$(printf '%s' "${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-$(uname -m)}}" | tr '[:upper:]' '[:lower:]')
+    case "$raw" in
+        arm64|aarch64)  host_arch="arm64" ;;
+        x86|i686|i586)  host_arch="x86" ;;
+        *)              host_arch="x64" ;;
+    esac
+    case "$target" in
+        x86)   return 0 ;;
+        x64)   [ "$host_arch" = "x64" ] || [ "$host_arch" = "arm64" ] ;;
+        arm64) [ "$host_arch" = "arm64" ] ;;
+        *)     return 0 ;;
+    esac
+}

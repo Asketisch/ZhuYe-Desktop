@@ -95,7 +95,7 @@ ZhuYe's headless mode (`zhuye exec "..."`) and the SDKs share the same `zhuye_co
 
 ## Quick Start
 
-### Install a prebuilt build (macOS arm64)
+### Install a prebuilt build (macOS `arm64 (aarch64)` / Intel, Linux, Windows `x64 / x86 / arm64`)
 
 ```bash
 bash scripts/install.sh
@@ -129,11 +129,11 @@ bash scripts/install.sh      # macOS: installs .app + binary
 
 | OS       | Default bundles | Output path                             |
 |----------|-----------------|-----------------------------------------|
-| macOS    | `app,dmg`       | `target/release/bundle/{macos,dmg}/`     |
+| macOS    | `app,dmg`       | `target/release/bundle/{macos,dmg}/` (`arm64 (aarch64)` emits `_arm64.dmg`) |
 | Linux    | `deb`           | `target/release/bundle/deb/`             |
-| Windows  | `exe`           | `target/release/bundle/exe/`             |
+| Windows  | `setup`         | `target/release/bundle/setup/`           |
 
-Linux can additionally emit `appimage` (needs `appimagetool`), and Windows can emit `msi` (needs the WiX Toolset) — pass them via `--bundles`.
+Linux can additionally emit `appimage` (needs `appimagetool`), and Windows defaults to `setup` (Inno Setup 6 graphical wizard, optional `--bundles=setup,msi,exe` for WiX `.msi` or portable `.exe`) — pass them via `--bundles`.
 
 Common flags:
 

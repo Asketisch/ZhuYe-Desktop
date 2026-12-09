@@ -104,7 +104,7 @@ jobs:
         run: bash tests/run_all.sh e2e-gateway
 
   build:
-    name: build (${{ matrix.os }} / ${{ matrix.bundles }})
+    name: build (${{ matrix.label }} / ${{ matrix.bundles }})
     needs: [gate, e2e-gateway]
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -112,21 +112,35 @@ jobs:
       matrix:
         include:
           - os: macos-arm64
+            label: macos-arm64 (aarch64)
             runner: macos-latest
             bundles: app,dmg
             target: ''
           - os: macos-x86_64
+            label: macos-x86_64
             runner: macos-latest
             bundles: app,dmg
             target: x86_64-apple-darwin
           - os: linux
+            label: linux-x86_64
             runner: ubuntu-24.04
             bundles: deb,appimage
             target: ''
-          - os: windows
+          - os: windows-x86_64
+            label: windows-x64
             runner: windows-latest
-            bundles: exe,msi
-            target: ''
+            bundles: setup,msi
+            target: x86_64-pc-windows-msvc
+          - os: windows-x86
+            label: windows-x86
+            runner: windows-latest
+            bundles: setup,msi
+            target: i686-pc-windows-msvc
+          - os: windows-arm64
+            label: windows-arm64
+            runner: windows-latest
+            bundles: setup,msi
+            target: aarch64-pc-windows-msvc
 
     steps:
       - name: Checkout
@@ -144,10 +158,17 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      - name: Setup Windows target toolchain & Inno Setup 6
+        uses: ./.github/actions/setup-windows-target
+        with:
+          target: ${{ matrix.target }}
+          innosetup: 'true'
+
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
+          key: ${{ matrix.os }}
 
       - name: Setup Linux GPUI, Xvfb & AppImage deps
         uses: ./.github/actions/setup-linux-gpui
@@ -220,7 +241,7 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/gen-latest-json.sh \
-            --require-formats=dmg,deb,appimage,exe,msi \
+            --require-formats=dmg,deb,appimage,setup,msi \
             release-assets "${UPDATE_VERSION#v}" \
             "${{ github.repository }}" release-assets/latest.json
           (
@@ -234,6 +255,18 @@ jobs:
       - name: Attach to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          body: |
+            ## 安装包下载指引 / Downloads
+
+            | 平台 / 架构 | 安装包（推荐） | 备选格式 |
+            |---|---|---|
+            | **macOS `arm64 (aarch64)`** (Apple Silicon) | `ZhuYe_*_arm64.dmg` | — |
+            | **macOS `x86_64`** (Intel) | `ZhuYe_*_x86_64.dmg` | — |
+            | **Windows `x64`** | `ZhuYe_*_x64-setup.exe` | `ZhuYe_*_x64_en-US.msi` |
+            | **Windows `x86`** (32-bit) | `ZhuYe_*_x86-setup.exe` | `ZhuYe_*_x86_en-US.msi` |
+            | **Windows `arm64`** | `ZhuYe_*_arm64-setup.exe` | `ZhuYe_*_arm64_en-US.msi` |
+            | **Linux `x86_64`** | `ZhuYe_*_x86_64.AppImage` | `zhuye-desktop_*_amd64.deb` |
+
           files: |
             release-assets/*
             release-review/release-review.md

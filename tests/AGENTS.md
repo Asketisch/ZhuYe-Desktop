@@ -11,16 +11,16 @@
 | 分区 | 内容 |
 |---|---|
 | `lib.sh` 公共助手 | `run_all.sh` + `lib.sh`（断言 / HOME 隔离 / MSYS2 隔离 PATH / 便携超时 / 结果落盘 `.test-results/release-review.md`） |
-| `static/` | L1 静态审查：`analyze.mjs`（宿主机 `services` 全接线、`NavRoute` 路由视图存在性、`<= 500` 行预算棘轮、i18n JSON 校验、事件/操作契约样本有效性、`ZhuyeTheme` 令牌纪律、无硬编码密钥、遗留栈退场校验） + `event-parity.mjs` / `op-parity.mjs` / `manifest-parity.mjs` + 自测（`*.test.sh`，含 `gen-latest-json.test.sh` 多平台更新清单契约） |
+| `static/` | L1 静态审查：`analyze.mjs`（宿主机 `services` 全接线、`NavRoute` 路由视图存在性、`<= 500` 行预算棘轮、i18n JSON 校验、事件/操作契约样本有效性、`ZhuyeTheme` 令牌纪律、无硬编码密钥、遗留栈退场校验） + `event-parity.mjs` / `op-parity.mjs` / `manifest-parity.mjs` + 自测（`*.test.sh`，含 `gen-latest-json.test.sh` 六平台更新清单契约与 `artifact-windows-pe.test.sh` PE 机器码检验） |
 | `frontend/` | L2 纯 Rust GPUI 前端行为：`cargo check -p zhuye-gpui --all-targets` + `cargo test -p zhuye-gpui --features test-support --all-targets`（覆盖组件无头行为、状态归约 64 变体回放、6 路由切换矩阵、i18n 3,125 条文案与帧预算基准 `perf_tests`） |
 | `backend/` | L3 纯 Rust 宿主机与核心服务：`cargo metadata` + `cargo fmt --check` + `cargo clippy --workspace --all-targets` + `cargo test --workspace --doc` + `cargo test --workspace --all-targets`（含 `crates/zhuye-desktop-host/tests/perf_budgets.rs` + `ignored.awk` 忽略审计 + 可选 `cargo llvm-cov` 行覆盖报告） |
-| `artifact/` | L4 发布产物：`.app` / `.dmg` / `.deb` / `.AppImage` / `.exe` / `.msi` 内容与签名授权深度校验 + `stage.sh` + `codesign-entitlements.test.sh` |
+| `artifact/` | L4 发布产物：`.app` / `.dmg` / `.deb` / `.AppImage` / `-setup.exe` / `.msi` / `.exe` 内容、PE COFF 机器码（`x64`/`x86`/`arm64`）、Inno Setup 静默安装冒烟（可执行宿主）、WiX `Template` 与签名授权深度校验 + `lib.sh` + `stage.sh` + `codesign-entitlements.test.sh` |
 | `e2e/` | L5 原生 GPUI 真窗口冒烟：`macos_window_smoke.sh`（macOS WindowServer 探针 + 截图 + 3s 存活）与 Linux `xvfb-run` / Windows 隔离 `USERPROFILE` 原生启动验证，使用纯 Python 本地 mock SSE 替身 `mock_provider.py`（跳过 `getfqdn` 防 macOS VM DNS 阻塞） |
 | `e2e_gateway/` | 桌面无头全链路离线门禁（`bash tests/e2e_gateway/run.sh` / `bash tests/run_all.sh e2e-gateway`）：置 `ZHUYE_E2E_GATEWAY=1` 转调 `live/desktop_e2e.sh` 驱动 `crates/zhuye-desktop-host/examples/desktop_ipc_bridge` 跑全部 12 组 36 场景（零 token、零 GUI 窗口、可进 CI） |
 | `live/` | L6 实模型演练（默认跳过）：`run.sh` 在 `ZHUYE_LIVE=1` 时转调 `desktop_e2e.sh` 连接真实模型端点验证全链路协议形状；真机窗口实模型入口仍在 `window_e2e.sh` |
 | `fixtures/` | `lsp` / `mcp` stdio 模拟服务器 |
 | `contracts/` | `ops.json` / `events.json` / `payloads.json` / `roundtrips.json` 跨运行时线格式契约 JSON |
-| `runner.py` 等 | 统一调度器（`runner.py` / `test_registry.py` / `test_runner.py` / `performance.py` / `test_performance.py` 支持 `ZHUYE_PERF_BIN`、`ZHUYE_PERF_CARGO_PROFILE`、`ZHUYE_PERF_TIMEOUT` 与 Linux 无头 `xvfb-run`） |
+| `runner.py` 等 | 统一调度器（`runner.py` / `test_registry.py` / `test_runner.py` / `performance.py` / `test_performance.py` 支持 `ZHUYE_PERF_BIN`、`ZHUYE_PERF_CARGO_PROFILE`、`ZHUYE_PERF_CARGO_TARGET`、`ZHUYE_PERF_TIMEOUT` 与 Linux 无头 `xvfb-run`） |
 | `guest/` | UTM / Tart 来宾的一键依赖安装与离线 L5 入口 |
 | `verification/` | diff 触发的可靠性增量选择器（`reliability.json` 规则对齐纯 Rust/GPUI 路径 + `select_reliability.py` + `test_select_reliability.py`） |
 | 文档 | `README.md` / `COVERAGE.md` / `RUNTIME_COVERAGE.md` / `PLAN.md` |
