@@ -36,9 +36,8 @@ pub(crate) struct MinimalAgentInner {
     pub pending_plugin_reload_error: ParkingMutex<Option<String>>,
     pub pending_model_discovery_error: ParkingMutex<Option<String>>,
     pub shell_sessions: crate::shell_sessions::ShellSessions,
-    /// 受控浏览器管理器(启动/attach + screencast 帧流;browser_backend.rs)。
-    /// 用 tokio Mutex:命令体在 await 期间持锁(帧流启动/状态查询跨 IO)。
-    pub browser: tokio::sync::Mutex<crate::browser_backend::BrowserManager>,
+    /// 受控浏览器管理器（内部通过异步锁驱动 `BrowserActuator`）。
+    pub browser: crate::browser_backend::BrowserManager,
     /// SSH 远程会话管理器(state/remote.rs):活跃 serve 子进程表。
     pub remote_manager: tokio::sync::Mutex<super::remote::RemoteManager>,
     pub memory_store: crate::memory_store::MemoryStore,
@@ -229,7 +228,7 @@ fn build_empty_inner_with_config(
         pending_plugin_reload_error: ParkingMutex::new(None),
         pending_model_discovery_error: ParkingMutex::new(None),
         shell_sessions: crate::shell_sessions::ShellSessions::default(),
-        browser: tokio::sync::Mutex::new(crate::browser_backend::BrowserManager::new()),
+        browser: crate::browser_backend::BrowserManager::new(),
         remote_manager: tokio::sync::Mutex::new(super::remote::RemoteManager::new()),
         memory_store: crate::memory_store::MemoryStore,
         hook_store: crate::hook_store::HookStore::default(),
@@ -361,6 +360,11 @@ impl MinimalAgent {
             return;
         }
         let _ = tokio::time::timeout(timeout, rx.wait_for(|done| *done)).await;
+    }
+
+    /// 返回受控浏览器执行与接管仲裁器句柄。
+    pub fn browser_actuator(&self) -> crate::browser_backend::BrowserActuator {
+        self.inner.browser.actuator().clone()
     }
 }
 

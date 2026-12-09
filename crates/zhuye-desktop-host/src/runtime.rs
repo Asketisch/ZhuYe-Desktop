@@ -21,9 +21,20 @@ pub trait HostPlatformSink: Send + Sync + 'static {
 
     /// 向前端推送受控浏览器 CDP screencast 帧（base64 编码的 JPEG 数据）。
     ///
-    /// GPUI 运行时在收到后于后台线程解码为 RGBA 并直传 GPU 纹理；
-    /// 过渡期 Tauri 适配器则直接经 `zhuye_browser_frame` 事件转推 WebView。
+    /// GPUI 运行时优先通过 [`Self::emit_browser_frame_v2`] 接收零 Base64 载荷；
+    /// 无头桥接器继续通过本方法转推 `zhuye_browser_frame` 事件。
     fn emit_browser_frame(&self, base64_jpeg: &str);
+
+    /// 是否优先接收零 Base64 的二进制 / GPU 句柄帧流（为 `true` 时跳过冗余 Base64 编码）。
+    fn prefers_binary_browser_frames(&self) -> bool {
+        false
+    }
+
+    /// 向前端推送零 Base64 受控浏览器像素帧（支持 `IOSurface` / 原始 BGRA / 二进制 JPEG）。
+    fn emit_browser_frame_v2(&self, _frame: crate::domain::browser::frame::BrowserFramePayload) {}
+
+    /// 向前端广播受控浏览器多标签页与租约/接管状态快照。
+    fn emit_browser_state(&self, _snapshot: crate::domain::browser::BrowserWorkbenchSnapshot) {}
 
     /// 在宿主异步运行时中派发后台任务。
     fn spawn_task(&self, fut: BoxFuture);

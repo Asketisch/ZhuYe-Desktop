@@ -19,6 +19,7 @@ default = []
 test-support = []
 
 [dependencies]
+zhuye-browser-ipc  = { workspace = true }
 zhuye-protocol     = { workspace = true }
 zhuye-core         = { workspace = true }
 zhuye-session      = { workspace = true }
@@ -81,6 +82,7 @@ xcap               = { workspace = true }
 enigo              = { workspace = true }
 portable-pty       = { workspace = true }
 tokio-tungstenite  = { workspace = true }
+memmap2            = { workspace = true }
 
 [dev-dependencies]
 tokio-util         = { workspace = true }

@@ -1,0 +1,304 @@
+//! `BrowserActuator`、模拟引擎多标签页生命周期、租约抢占、`USER_TAKEOVER` 中止与原生工具风险策略单测。
+
+use std::any::Any;
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex as StdMutex};
+
+use async_trait::async_trait;
+use serde_json::{Value, json};
+use zhuye_browser_ipc::{BrowserEngineKind, BrowserTabId, LeaseStateDto, TabLifecycleState};
+use zhuye_protocol::{PermissionMode, RiskLevel};
+
+use crate::browser_backend::actuator::{ActuatorInner, BrowserActuator, TabRuntime};
+use crate::browser_backend::agent_tools::register_native_browser_tools;
+use crate::browser_backend::engine::BrowserEngine;
+use crate::browser_backend::input::BrowserInputEvent;
+use crate::domain::browser::BrowserWorkbenchSnapshot;
+use crate::domain::browser::frame::BrowserFramePayload;
+use crate::domain::browser::tab::{DEFAULT_VIEWPORT, TabRecord};
+use crate::runtime::{BoxFuture, HostPlatformSink};
+use crate::state::MinimalAgent;
+
+#[derive(Default)]
+struct RecordingSink {
+    states: StdMutex<Vec<BrowserWorkbenchSnapshot>>,
+    frames_v2: StdMutex<Vec<BrowserTabId>>,
+}
+
+impl HostPlatformSink for RecordingSink {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn emit_agent_event(&self, _event: zhuye_protocol::Event) {}
+
+    fn emit_browser_frame(&self, _base64_jpeg: &str) {}
+
+    fn prefers_binary_browser_frames(&self) -> bool {
+        true
+    }
+
+    fn emit_browser_frame_v2(&self, frame: BrowserFramePayload) {
+        let tid = match frame {
+            BrowserFramePayload::EncodedJpeg { tab_id, .. }
+            | BrowserFramePayload::RawBgra { tab_id, .. } => tab_id,
+            #[cfg(target_os = "macos")]
+            BrowserFramePayload::MacIoSurface { tab_id, .. } => tab_id,
+        };
+        self.frames_v2.lock().unwrap().push(tid);
+    }
+
+    fn emit_browser_state(&self, snapshot: BrowserWorkbenchSnapshot) {
+        self.states.lock().unwrap().push(snapshot);
+    }
+
+    fn spawn_task(&self, fut: BoxFuture) {
+        tokio::spawn(fut);
+    }
+}
+
+struct MockEngine {
+    visible_log: StdMutex<Vec<(BrowserTabId, bool)>>,
+    eval_delay_ms: u64,
+}
+
+#[async_trait]
+impl BrowserEngine for MockEngine {
+    fn kind(&self) -> BrowserEngineKind {
+        BrowserEngineKind::CefOsr
+    }
+
+    async fn create_tab(
+        &self,
+        _tab_id: &BrowserTabId,
+        _initial_url: Option<&str>,
+        _viewport: (u32, u32),
+        _scale_factor: f32,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn close_tab(&self, _tab_id: &BrowserTabId) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn set_tab_visible(&self, tab_id: &BrowserTabId, visible: bool) -> Result<(), String> {
+        self.visible_log
+            .lock()
+            .unwrap()
+            .push((tab_id.clone(), visible));
+        Ok(())
+    }
+
+    async fn resize_tab(
+        &self,
+        _tab_id: &BrowserTabId,
+        _width: u32,
+        _height: u32,
+        _scale_factor: f32,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn dispatch_input(
+        &self,
+        _tab_id: &BrowserTabId,
+        _event: BrowserInputEvent,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn send_cdp(
+        &self,
+        _tab_id: &BrowserTabId,
+        method: &str,
+        _params: Value,
+    ) -> Result<Value, String> {
+        if self.eval_delay_ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(self.eval_delay_ms)).await;
+        }
+        if method == "Runtime.evaluate" {
+            return Ok(json!({"result": {"value": "ok"}}));
+        }
+        Ok(json!({}))
+    }
+
+    async fn set_download_dir(&self, _dir: &Path) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn shutdown(&self) {}
+}
+
+fn seed_actuator_with_engine(
+    agent: &MinimalAgent,
+    sink: Arc<RecordingSink>,
+    eval_delay_ms: u64,
+) -> (BrowserActuator, Arc<MockEngine>, BrowserTabId) {
+    agent.set_platform_sink(sink);
+    let actuator = BrowserActuator::new();
+    let engine = Arc::new(MockEngine {
+        visible_log: StdMutex::new(Vec::new()),
+        eval_delay_ms,
+    });
+    let tid = BrowserTabId::new("tab-1");
+    let rec = TabRecord::new(
+        tid.clone(),
+        Some("sess-a".into()),
+        "https://seed.test".into(),
+        DEFAULT_VIEWPORT,
+        BrowserEngineKind::CefOsr,
+    );
+    let mut tabs = HashMap::new();
+    tabs.insert(tid.clone(), TabRuntime::new(rec));
+    let rt = ActuatorInner {
+        engine: Some(engine.clone()),
+        tabs,
+        tab_order: vec![tid.clone()],
+        active_tab: Some(tid.clone()),
+        next_tab_seq: 2,
+        ..ActuatorInner::default()
+    };
+    *actuator.inner.blocking_lock() = rt;
+    (actuator, engine, tid)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tabs_park_activate_and_close_roundtrip() {
+    let agent = MinimalAgent::new_empty();
+    let sink = Arc::new(RecordingSink::default());
+    let agent_c = agent.clone();
+    let sink_c = sink.clone();
+    let (actuator, engine, tab1) =
+        tokio::task::spawn_blocking(move || seed_actuator_with_engine(&agent_c, sink_c, 0))
+            .await
+            .unwrap();
+
+    let tab2 = actuator
+        .open_tab(&agent, Some("sess-b".into()), Some("https://two.test"))
+        .await
+        .unwrap();
+    assert_eq!(tab2.lifecycle, TabLifecycleState::Active);
+
+    let snap = actuator.snapshot().await;
+    assert_eq!(snap.tabs.len(), 2);
+    assert_eq!(snap.tabs[0].lifecycle, TabLifecycleState::Parked);
+    assert_eq!(snap.active_tab_id, Some(tab2.tab_id.clone()));
+
+    let snap = actuator.activate_tab(&agent, &tab1).await.unwrap();
+    assert_eq!(snap.active_tab_id, Some(tab1.clone()));
+    assert_eq!(snap.tabs[0].lifecycle, TabLifecycleState::Active);
+    assert_eq!(snap.tabs[1].lifecycle, TabLifecycleState::Parked);
+
+    let snap = actuator.park_tab(&agent, Some(&tab1)).await.unwrap();
+    assert!(
+        snap.tabs
+            .iter()
+            .all(|t| t.lifecycle == TabLifecycleState::Parked)
+    );
+
+    let snap = actuator.close_tab(&agent, &tab1).await.unwrap();
+    assert_eq!(snap.tabs.len(), 1);
+    assert_eq!(snap.active_tab_id, Some(tab2.tab_id));
+    assert!(!engine.visible_log.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn user_takeover_aborts_inflight_agent_op_and_blocks_until_released() {
+    let agent = MinimalAgent::new_empty();
+    let sink = Arc::new(RecordingSink::default());
+    let agent_c = agent.clone();
+    let sink_c = sink.clone();
+    let (actuator, _engine, tab1) =
+        tokio::task::spawn_blocking(move || seed_actuator_with_engine(&agent_c, sink_c, 2_000))
+            .await
+            .unwrap();
+
+    let act_op = actuator.clone();
+    let agent_op = agent.clone();
+    let tid_op = tab1.clone();
+    let handle = tokio::spawn(async move {
+        act_op
+            .run_agent_op(
+                &agent_op,
+                &tid_op,
+                "sess-a",
+                "慢速脚本",
+                None,
+                |eng| async move {
+                    eng.send_cdp(&BrowserTabId::new("tab-1"), "Runtime.evaluate", json!({}))
+                        .await
+                },
+            )
+            .await
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    let snap = actuator
+        .take_over_tab(&agent, Some(&tab1), Some("用户手动登录".into()))
+        .await
+        .unwrap();
+    assert!(matches!(
+        snap.tabs[0].lease,
+        LeaseStateDto::UserTakeover { .. }
+    ));
+
+    let err = handle.await.unwrap().unwrap_err();
+    assert!(err.contains("USER_TAKEOVER"));
+
+    // 接管未解除前禁止后续 Agent 操作。
+    let err2 = actuator
+        .run_agent_op(&agent, &tab1, "sess-a", "click", None, |_| async { Ok(()) })
+        .await
+        .unwrap_err();
+    assert!(err2.contains("USER_TAKEOVER"));
+
+    // 交还控制权后恢复可执行。
+    let snap = actuator
+        .release_takeover(&agent, Some(&tab1))
+        .await
+        .unwrap();
+    assert_eq!(snap.tabs[0].lease, LeaseStateDto::Idle);
+    let ok = actuator
+        .run_agent_op(&agent, &tab1, "sess-a", "click", None, |_| async { Ok(42) })
+        .await
+        .unwrap();
+    assert_eq!(ok, 42);
+}
+
+#[test]
+fn native_browser_tools_register_and_enforce_high_risk_eval() {
+    let agent = MinimalAgent::new_empty();
+    let tools = Arc::new(zhuye_tools::ToolRegistry::new());
+    register_native_browser_tools(&tools, &agent);
+    let names = tools.external_tool_names();
+    for expected in [
+        "browser_tabs",
+        "browser_navigate",
+        "browser_snapshot",
+        "browser_interact",
+        "browser_screenshot",
+        "browser_eval",
+    ] {
+        assert!(
+            names.iter().any(|n| n == expected),
+            "缺少原生工具: {expected}"
+        );
+    }
+
+    let eval_tool = tools.get("browser_eval").expect("browser_eval 应已注册");
+    assert_eq!(eval_tool.required_permission(), PermissionMode::Prompt);
+    assert_eq!(
+        eval_tool.risk_level(&json!({"expression": "1+1"})),
+        RiskLevel::High
+    );
+
+    let nav = tools
+        .get("browser_navigate")
+        .expect("browser_navigate 应已注册");
+    assert_eq!(
+        nav.risk_level(&json!({"url": "https://github.com/login"})),
+        RiskLevel::High
+    );
+}

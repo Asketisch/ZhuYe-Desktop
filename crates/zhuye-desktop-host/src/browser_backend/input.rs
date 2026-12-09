@@ -26,9 +26,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
-
-use super::PageCommand;
+use zhuye_browser_ipc::BrowserInputPayload;
 
 /// 桌面面板的一次输入事件（前端 → 后端）。
 ///
@@ -83,6 +81,14 @@ pub enum BrowserInputEvent {
         virtual_key_code: Option<u32>,
         modifiers: u32,
     },
+    /// 直接插入完整文本（非 ASCII / IME 上屏文本）。
+    InsertText { text: String },
+    /// IME 输入法组合态预览串。
+    ImeSetComposition { text: String, cursor: usize },
+    /// 取消当前 IME 组合态。
+    ImeCancel,
+    /// 双指捏合缩放手势。
+    Pinch { x: f64, y: f64, scale: f64 },
 }
 
 /// Alt=1 / Ctrl=2 / Meta=4 / Shift=8 的位掩码。
@@ -302,6 +308,116 @@ pub fn to_cdp_command(event: &BrowserInputEvent, viewport: (f64, f64)) -> (Strin
                 ),
             )
         }
+        BrowserInputEvent::InsertText { text } => {
+            ("Input.insertText".to_string(), json!({ "text": text }))
+        }
+        BrowserInputEvent::ImeSetComposition { text, cursor } => (
+            "Input.imeSetComposition".to_string(),
+            json!({
+                "text": text,
+                "selectionStart": cursor,
+                "selectionEnd": cursor,
+            }),
+        ),
+        BrowserInputEvent::ImeCancel => (
+            "Input.imeSetComposition".to_string(),
+            json!({
+                "text": "",
+                "selectionStart": 0,
+                "selectionEnd": 0,
+            }),
+        ),
+        BrowserInputEvent::Pinch { x, y, scale } => {
+            let (px, py) = map_point(*x, *y, viewport);
+            (
+                "Input.synthesizePinchGesture".to_string(),
+                json!({
+                    "x": px,
+                    "y": py,
+                    "scaleFactor": scale,
+                }),
+            )
+        }
+    }
+}
+
+/// 将宿主输入事件转换为共享 IPC 传输载荷（供 CEF Sidecar 直投）。
+pub fn to_ipc_payload(event: &BrowserInputEvent) -> BrowserInputPayload {
+    match event {
+        BrowserInputEvent::MouseMove { x, y, modifiers } => BrowserInputPayload::MouseMove {
+            x: *x,
+            y: *y,
+            modifiers: sanitize_modifiers(*modifiers),
+        },
+        BrowserInputEvent::MouseDown {
+            x,
+            y,
+            button,
+            click_count,
+            modifiers,
+        } => BrowserInputPayload::MouseDown {
+            x: *x,
+            y: *y,
+            button: button.clone(),
+            click_count: *click_count,
+            modifiers: sanitize_modifiers(*modifiers),
+        },
+        BrowserInputEvent::MouseUp {
+            x,
+            y,
+            button,
+            click_count,
+            modifiers,
+        } => BrowserInputPayload::MouseUp {
+            x: *x,
+            y: *y,
+            button: button.clone(),
+            click_count: *click_count,
+            modifiers: sanitize_modifiers(*modifiers),
+        },
+        BrowserInputEvent::MouseWheel {
+            x,
+            y,
+            delta_x,
+            delta_y,
+            modifiers,
+        } => BrowserInputPayload::MouseWheel {
+            x: *x,
+            y: *y,
+            delta_x: *delta_x,
+            delta_y: *delta_y,
+            modifiers: sanitize_modifiers(*modifiers),
+        },
+        BrowserInputEvent::Key {
+            action,
+            key,
+            code,
+            text,
+            virtual_key_code,
+            modifiers,
+        } => BrowserInputPayload::Key {
+            action: action.clone(),
+            key: key.clone(),
+            code: code.clone(),
+            text: text.clone(),
+            virtual_key_code: Some(virtual_key_code.unwrap_or_else(|| virtual_key_code_for(key))),
+            modifiers: sanitize_modifiers(*modifiers),
+        },
+        BrowserInputEvent::InsertText { text } => {
+            BrowserInputPayload::InsertText { text: text.clone() }
+        }
+        BrowserInputEvent::ImeSetComposition { text, cursor } => {
+            BrowserInputPayload::ImeSetComposition {
+                text: text.clone(),
+                cursor: *cursor,
+            }
+        }
+        BrowserInputEvent::ImeCancel => BrowserInputPayload::ImeCancel,
+        BrowserInputEvent::Pinch { x, y, scale } => BrowserInputPayload::Pinch {
+            x: *x,
+            y: *y,
+            scale: *scale,
+        },
     }
 }
 
@@ -310,159 +426,6 @@ fn virtual_key_code_for(key: &str) -> u32 {
     virtual_key_code(key)
 }
 
-/// 把一次输入事件投递给页面会话（等待其回执）。
-///
-/// 浏览器未启动 / 会话已结束 → 结构化错误。
-pub async fn dispatch(
-    agent: &crate::state::MinimalAgent,
-    event: BrowserInputEvent,
-) -> Result<(), String> {
-    // 取 sender 后立刻释放锁：不能在持锁状态下 await（会与 status() 互锁）。
-    let tx = {
-        let manager = agent.inner.browser.lock().await;
-        manager.input_tx.clone()
-    };
-    let tx = tx.ok_or_else(|| "浏览器面板未启动(先在面板里启动浏览器)".to_string())?;
-    let (reply_tx, reply_rx) = oneshot::channel();
-    tx.send(PageCommand::Input {
-        event,
-        reply: reply_tx,
-    })
-    .await
-    .map_err(|_| "浏览器会话已结束,请重新启动浏览器".to_string())?;
-    reply_rx
-        .await
-        .map_err(|_| "浏览器会话已结束,请重新启动浏览器".to_string())?
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn input_events_accept_frontend_camel_case_fields() {
-        let mouse: BrowserInputEvent = serde_json::from_value(json!({"type":"mouseDown", "x":0.5, "y":0.5, "button":"left", "clickCount":2, "modifiers":0})).unwrap();
-        assert!(matches!(
-            mouse,
-            BrowserInputEvent::MouseDown { click_count: 2, .. }
-        ));
-        let wheel: BrowserInputEvent = serde_json::from_value(
-            json!({"type":"mouseWheel", "x":0.5, "y":0.5, "deltaX":1, "deltaY":-10, "modifiers":0}),
-        )
-        .unwrap();
-        assert!(matches!(
-            wheel,
-            BrowserInputEvent::MouseWheel {
-                delta_x: 1.0,
-                delta_y: -10.0,
-                ..
-            }
-        ));
-        let key: BrowserInputEvent = serde_json::from_value(json!({"type":"key", "action":"down", "key":"a", "code":"KeyA", "virtualKeyCode":65, "modifiers":0})).unwrap();
-        assert!(matches!(
-            key,
-            BrowserInputEvent::Key {
-                virtual_key_code: Some(65),
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn sanitize_modifiers_keeps_only_known_bits() {
-        assert_eq!(sanitize_modifiers(0), 0);
-        assert_eq!(sanitize_modifiers(1 | 2 | 4 | 8), 15);
-        // 未知位被丢弃
-        assert_eq!(sanitize_modifiers(16), 0);
-        assert_eq!(sanitize_modifiers(1 | 64), 1);
-    }
-
-    #[test]
-    fn map_point_scales_by_viewport() {
-        assert_eq!(map_point(0.5, 0.25, (1280.0, 800.0)), (640.0, 200.0));
-        assert_eq!(map_point(0.0, 0.0, (1280.0, 800.0)), (0.0, 0.0));
-        assert_eq!(map_point(1.0, 1.0, (1280.0, 800.0)), (1280.0, 800.0));
-    }
-
-    #[test]
-    fn virtual_key_code_covers_special_and_printable_keys() {
-        assert_eq!(virtual_key_code("Enter"), 13);
-        assert_eq!(virtual_key_code("Tab"), 9);
-        assert_eq!(virtual_key_code("Backspace"), 8);
-        assert_eq!(virtual_key_code("Delete"), 46);
-        assert_eq!(virtual_key_code("Escape"), 27);
-        assert_eq!(virtual_key_code("ArrowLeft"), 37);
-        assert_eq!(virtual_key_code("ArrowDown"), 40);
-        assert_eq!(virtual_key_code("a"), 'a' as u32);
-        assert_eq!(virtual_key_code("Z"), 'Z' as u32);
-        // 多字符键名没有对应虚拟键码
-        assert_eq!(virtual_key_code("Shift"), 16);
-    }
-
-    #[test]
-    fn key_down_carries_text_but_key_up_does_not() {
-        let down = key_event_params("down", "a", "KeyA", Some("a"), 65, 0);
-        assert_eq!(down["type"], "keyDown");
-        assert_eq!(down["text"], "a");
-        assert_eq!(down["windowsVirtualKeyCode"], 65);
-
-        let up = key_event_params("up", "a", "KeyA", Some("a"), 65, 0);
-        assert_eq!(up["type"], "keyUp");
-        assert!(up.get("text").is_none());
-    }
-
-    #[test]
-    fn key_event_without_text_omits_text_field() {
-        let params = key_event_params("down", "Enter", "Enter", None, 13, 0);
-        assert!(params.get("text").is_none());
-        assert_eq!(params["type"], "keyDown");
-    }
-
-    #[test]
-    fn mouse_down_uses_pressed_type_and_click_count() {
-        let event = BrowserInputEvent::MouseDown {
-            x: 0.5,
-            y: 0.5,
-            button: "left".to_string(),
-            click_count: 2,
-            modifiers: 0,
-        };
-        let (method, params) = to_cdp_command(&event, (1000.0, 500.0));
-        assert_eq!(method, "Input.dispatchMouseEvent");
-        assert_eq!(params["type"], "mousePressed");
-        assert_eq!(params["clickCount"], 2);
-        assert_eq!(params["x"], 500.0);
-        assert_eq!(params["y"], 250.0);
-    }
-
-    #[test]
-    fn mouse_wheel_carries_deltas() {
-        let event = BrowserInputEvent::MouseWheel {
-            x: 0.25,
-            y: 0.75,
-            delta_x: 0.0,
-            delta_y: -120.0,
-            modifiers: 0,
-        };
-        let (_, params) = to_cdp_command(&event, (800.0, 600.0));
-        assert_eq!(params["type"], "mouseWheel");
-        assert_eq!(params["deltaY"], -120.0);
-        assert_eq!(params["x"], 200.0);
-        assert_eq!(params["y"], 450.0);
-    }
-
-    #[test]
-    fn key_command_falls_back_to_derived_virtual_key_code() {
-        let event = BrowserInputEvent::Key {
-            action: "down".to_string(),
-            key: "Enter".to_string(),
-            code: "Enter".to_string(),
-            text: None,
-            virtual_key_code: None,
-            modifiers: 0,
-        };
-        let (method, params) = to_cdp_command(&event, (800.0, 600.0));
-        assert_eq!(method, "Input.dispatchKeyEvent");
-        assert_eq!(params["windowsVirtualKeyCode"], 13);
-    }
-}
+#[path = "input_tests.rs"]
+mod tests;

@@ -174,6 +174,9 @@ pub(crate) async fn hot_reload_provider_stack(
     if diff.contains(ConfigSection::PromptGuard) {
         super::prompt_guard::sync(agent, new);
     }
+    if diff.contains(ConfigSection::Sandbox) {
+        agent.browser_actuator().sync_policy(new).await;
+    }
     // `[ask_user_question].max_questions` 在工具注册期定型:重注册内置工具
     // 面即热生效(共享 registry 按名查找,无需重绑会话)。此前不在任何重载
     // 词表里 —— 改该配置要重启应用才生效。
