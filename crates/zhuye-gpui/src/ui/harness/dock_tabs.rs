@@ -9,9 +9,9 @@ use gpui_kit::{
 use zhuye_desktop_host::services::files::DirEntry;
 
 use crate::app::HostRuntime;
-use crate::stores::{AgentStoreHandle, DockTabKind};
+use crate::stores::AgentStoreHandle;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
-use crate::ui::nav::{NavController, ShellActions};
+use crate::ui::nav::NavController;
 use crate::ui::primitives::{
     format_compact_tokens, icon_btn_tip, pill_btn, subagent_state_badge, tr, tr_vars,
 };
@@ -442,37 +442,6 @@ where
                         .text_color(if is_sel { t.fg } else { t.fg_2 })
                         .child(entry.name.clone()),
                 )
-        }))
-        .into_any_element()
-}
-
-/// 渲染 `+ 新建标签页` 启动器网格。
-pub(crate) fn render_dock_launcher(t: &ZhuyeTheme, cx: &App) -> AnyElement {
-    let items = [
-        (DockTabKind::Inspector, tr("inspector.title", cx)),
-        (DockTabKind::Review, tr("inspector.tab.diff", cx)),
-        (DockTabKind::Files, tr("nav.files", cx)),
-        (DockTabKind::Browser, tr("bottom.browser", cx)),
-        (
-            DockTabKind::Agents,
-            tr("harness.corner.subagents.title", cx),
-        ),
-        (DockTabKind::Plan, tr("plan.title", cx)),
-        (DockTabKind::Leaderboards, tr("leaderboards.tabTitle", cx)),
-    ];
-    div()
-        .p(px(16.0))
-        .flex()
-        .flex_wrap()
-        .gap(px(8.0))
-        .children(items.into_iter().map(|(kind, label)| {
-            pill_btn(
-                gpui_kit::SharedString::from(format!("launcher-{}", kind.as_wire())),
-                label,
-                false,
-                t,
-            )
-            .on_click(move |_, _, cx| ShellActions::open_dock_tab(kind, cx))
         }))
         .into_any_element()
 }

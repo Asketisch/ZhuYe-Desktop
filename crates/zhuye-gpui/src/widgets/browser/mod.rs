@@ -170,6 +170,15 @@ impl BrowserCanvasView {
         });
     }
 
+    /// 启动浏览器（若尚未运行）并立即导航至目标 URL。
+    pub fn open_url(&mut self, url: String, cx: &mut Context<Self>) {
+        self.spawn_agent_cmd(cx, move |a| {
+            Box::pin(async move {
+                let _ = browser::start(&a).await?;
+                browser::navigate(&a, &url).await.map(Some)
+            })
+        });
+    }
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
         self.spawn_agent_cmd(cx, |a| {
             Box::pin(async move { browser::back(&a).await.map(Some) })

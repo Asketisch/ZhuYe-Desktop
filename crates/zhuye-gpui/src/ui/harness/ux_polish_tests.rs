@@ -26,7 +26,7 @@ fn settle(vcx: &mut VisualTestContext) {
 }
 
 #[gpui_kit::test]
-async fn inspector_can_close_and_closing_last_tab_closes_dock_and_toggle_reopens_inspector(
+async fn inspector_can_close_and_closing_last_tab_closes_dock_and_toggle_opens_new_tab(
     cx: &mut TestAppContext,
 ) {
     let _shell = boot_ui_harness(cx);
@@ -47,7 +47,7 @@ async fn inspector_can_close_and_closing_last_tab_closes_dock_and_toggle_reopens
         "检查器页签必须渲染关闭按钮"
     );
 
-    // 关闭除检查器外的其他默认页签，直到仅剩检查器为最后一个右侧栏页签
+    // 关闭除检查器外的其他已开页签，直到仅剩检查器为最后一个右侧栏页签
     let extra_ids: Vec<String> = vcx.read(|cx| {
         cx.global::<ShellUiHandle>()
             .0
@@ -84,7 +84,7 @@ async fn inspector_can_close_and_closing_last_tab_closes_dock_and_toggle_reopens
         assert!(shell_ui.open_tabs.is_empty());
     });
 
-    // 通过顶栏 Dock 开关重新打开时，应自动恢复默认检查器页签而非空白栏
+    // 通过顶栏 Dock 开关重新打开时，应打开空白「新标签页」而非强行打开检查器
     let dock_toggle = vcx
         .debug_bounds("titlebar-dock")
         .expect("顶栏 Dock 开关应存在");
@@ -96,8 +96,25 @@ async fn inspector_can_close_and_closing_last_tab_closes_dock_and_toggle_reopens
         "再次打开 Dock 后右侧栏应展开"
     );
     assert!(
-        vcx.debug_bounds("dock-tab-kind-inspector").is_some(),
-        "空页签状态重新打开右侧栏时应自动恢复检查器页签"
+        vcx.debug_bounds("dock-tab-kind-new-tab").is_some(),
+        "空页签状态重新打开右侧栏时应默认显示「新标签页」"
+    );
+    assert!(
+        vcx.debug_bounds("dock-tab-kind-inspector").is_none(),
+        "空页签状态重新打开右侧栏时不应自动打开检查器"
+    );
+    assert!(vcx.debug_bounds("dock-launcher").is_some());
+
+    // 在「新标签页」点击检查器卡片后应原位替换为检查器页签
+    let insp_card = vcx
+        .debug_bounds("launcher-inspector")
+        .expect("新标签页应展示检查器卡片");
+    vcx.simulate_click(insp_card.center(), Modifiers::default());
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("dock-tab-kind-inspector").is_some());
+    assert!(
+        vcx.debug_bounds("dock-tab-kind-new-tab").is_none(),
+        "选择面板后应原位替换当前空白新标签页"
     );
 }
 
