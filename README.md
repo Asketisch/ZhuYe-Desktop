@@ -53,11 +53,12 @@
 
 - 自研流式分块 Markdown + Mermaid / LaTeX SVG 光栅化 + 代码高亮 + 图片灯箱
 - 通过 `GpuiPlatformSink` 120Hz 批交付与控制流 0ms 直通
-- 原生 VTE + `portable-pty` GPU 栅格终端（CJK 宽字符与 SGR 鼠标）、单槽 CDP 内置浏览器画布、虚拟化 Unified/Split 代码差异审阅与工具连续调用分组卡片
+- 原生 VTE + `portable-pty` GPU 栅格终端（CJK 宽字符与 SGR 鼠标）、单槽 CDP 内置浏览器画布、虚拟化 Unified/Split 代码差异审阅、工具连续调用分组卡片与回合交付物摘要（`WorkspaceChanges` / `presented` 徽章）
+- 并发侧通道、`/btw` 只读旁白问答与多模型匿名盲测对比（`Arena`）三标签工作台
 
 ### 批准与用户问答交互
 
-- **批准弹窗/内联条**：工具 / 钩子 / 计划 — 允许一次 / 始终允许 / 拒绝
+- **批准弹窗/内联条**：工具 / 钩子 / 计划 — 允许一次 / 始终允许 / JSON 参数内联编辑再授权（`ApproveEdited`） / 拒绝
 - **问答面板**：多问题、多选、自定义文本答复
 - **计划审阅与执行**：展开审阅、提交修改、切出方案
 
@@ -70,17 +71,17 @@
 ### 宿主机与配置
 
 - **进程内**纯 Rust 宿主机 `crates/zhuye-desktop-host/`（无守护进程、零 JSON-IPC 序列损耗），与无头端共用同一 `zhuye_core::AgentThread` 与 `zhuye_protocol` 协议模型
-- UI 无关宿主服务拆分为 28 个领域模块（`crates/zhuye-desktop-host/src/services/`）
-- 基于 `ZhuyeTheme` 的暖石墨暗色 / 亮色 / 一键 Monochrome 模式及 84 命名空间、2,927 条内嵌双语 i18n 文案
+- UI 无关宿主服务拆分为 33 个领域模块（`crates/zhuye-desktop-host/src/services/`），集成 20 项默认/门控扩展插件、候选技能隔离审批流（`Marketplace`）、HTTP MCP OAuth 2.1 + PKCE 登录与出站域名白名单 / `strict_network` 沙箱控制
+- 基于 `ZhuyeTheme` 的暖石墨暗色 / 亮色 / 一键 Monochrome 模式及 90 命名空间、3,125 条内嵌双语 i18n 文案
 - 模型组（唯一接入层：`[[model_group]]`，组内可挂多条凭据）与设置持久化表单
 
 ### 模型组与额度自动切换
 
 - 模型组是唯一接入单元：每个模型组可挂多条 `[[<组id>.credentials]]` 凭据（label / api_key / base_url / model / 配额窗口声明），在 设置 → 模型组 或 Models 页增删改
 - 默认模型组一键切换（`[active].group`）：保存后热重建凭证池并强制重绑当前会话，上下文保留、无需重启
-- 同组池内 401 / 429 / 5xx / 网络错误由凭证池自动轮转，`routing` 事件在状态栏可见切换过程
+- 同组池内 401 / 429 / 5xx / 网络错误由凭证池自动轮转并配合 `CircuitBreaker` 自适应熔断与一键复位；支持 `Sticky` / `Rotate` / `Usage` / `ExpiryFirst` 四档调度策略与 `intent_routing` 意图分流，`routing` 事件在状态栏可见切换过程
 - 额度耗尽自动跨模型组切换：监听 `quota_exhausted` 与耗尽特征错误 → 自动切到下一个有可用凭据的模型组并 toast 告知（设置中可关闭，60s 防抖）
-- 配额查询支持官方用量 API：zhipu / kimi / minimax / zenmux；其余端点退化为本地 token 统计
+- 支持免费模型清单 `tos_avoid` / `tos_sensitive` 合规过滤，配额查询支持官方用量 API：zhipu / kimi / minimax / zenmux；其余端点退化为本地 token 统计
 
 ---
 
@@ -161,7 +162,7 @@ bash tests/e2e_gateway/run.sh                           # 无头 36 场景离线
 ZhuYe-Desktop/
 ├── zhuye-agent/              # ZhuYe 仓库的 git submodule（zhuye-* 核心 crate，只读镜像）
 ├── crates/
-│   ├── zhuye-desktop-host/   # 纯 Rust 桌面宿主与领域层（MinimalAgent + domain/ + 28 域 services + examples/desktop_ipc_bridge）
+│   ├── zhuye-desktop-host/   # 纯 Rust 桌面宿主与领域层（MinimalAgent + domain/ + 33 域 services + examples/desktop_ipc_bridge）
 │   └── zhuye-gpui/           # 纯 Rust GPUI 原生前端（theme / i18n / stores / widgets / ui / os）
 ├── assets/                   # 应用图标、macOS Entitlements.plist 与 Windows 清单
 ├── archive/tauri/            # 原 Tauri 2 + React 19 历史代码归档（只读）
@@ -174,10 +175,10 @@ ZhuYe-Desktop/
 
 ## 宿主机与 GPUI 直连架构
 
-纯 Rust 前端 `crates/zhuye-gpui` 经 `HostRuntime` 在独立 Tokio 运行时直连 `crates/zhuye-desktop-host/src/services/`（28 个领域模块）及 `MinimalAgent`：
+纯 Rust 前端 `crates/zhuye-gpui` 经 `HostRuntime` 在独立 Tokio 运行时直连 `crates/zhuye-desktop-host/src/services/`（33 个领域模块）及 `MinimalAgent`：
 
 - 控制与提交动作：`zhuye_desktop_host::services::*` 强类型异步函数 + `Op` 直传 `AgentThread`。
-- 事件扇出：`HostPlatformSink` → `GpuiPlatformSink` 120Hz 批交付与控制流 0ms 直通 → `AgentStore::ingest_foreground_batch`（详尽覆盖 62 个 `EventMsg` 变体）。
+- 事件扇出：`HostPlatformSink` → `GpuiPlatformSink` 120Hz 批交付与控制流 0ms 直通 → `AgentStore::ingest_foreground_batch`（详尽覆盖 64 个 `EventMsg` 变体）。
 
 协议信封与无头通道规范：[`docs/protocol-bridge.md`](docs/protocol-bridge.md)。
 

@@ -32,18 +32,20 @@
 | 新增或修改宿主服务接口 | `crates/zhuye-desktop-host/src/services/<domain>.rs`（及其子模块） |
 | 在 UI 中新增/修改 `EventMsg` 处理 | `crates/zhuye-gpui/src/stores/reducer.rs`、`crates/zhuye-gpui/src/stores/contract_tests/`、`tests/contracts/events.json` |
 | 修改输入框（Composer）与 `/`/`@`/`!` 弹层 | `crates/zhuye-gpui/src/ui/input/` |
-| 修改聊天渲染 / 思考 / 工具分组 / Diff | `crates/zhuye-gpui/src/ui/conversation/`、`crates/zhuye-gpui/src/widgets/markdown/` |
-| 更改工作台壳层（标题栏 / 侧栏 / BottomDock / Inspector） | `crates/zhuye-gpui/src/ui/harness/` |
-| 更改审批 / 问题 / 计划审批条 | `crates/zhuye-gpui/src/ui/input/`（计划审批条）、`crates/zhuye-gpui/src/ui/harness/`（交互门卡/模态） |
+| 修改聊天渲染 / 思考 / 工具分组 / Diff / 交付物摘要 | `crates/zhuye-gpui/src/ui/conversation/`（含 `turn_changes.rs`）、`crates/zhuye-gpui/src/widgets/markdown/` |
+| 更改工作台壳层（标题栏 / 侧栏 / BottomDock / Inspector） | `crates/zhuye-gpui/src/ui/harness/`（含 `inspector.rs` 溢出工件读取） |
+| 更改审批 / 问题 / 参数修订再授权 / 计划审批条 | `crates/zhuye-gpui/src/ui/input/`（计划审批条）、`crates/zhuye-gpui/src/ui/conversation/takeovers.rs`（含 `ApproveEdited` 参数编辑）、`crates/zhuye-gpui/src/ui/harness/` |
 | 更改会话列表（侧栏 / 置顶 / 归档） | `crates/zhuye-gpui/src/ui/conversation/sidebar/`、`crates/zhuye-desktop-host/src/services/sessions/` |
-| 更改设置持久化与模型组配置 | `crates/zhuye-gpui/src/ui/settings/`、`crates/zhuye-gpui/src/stores/preferences/`、`crates/zhuye-desktop-host/src/services/config/` |
+| 更改设置持久化、模型组配置与路由策略 / 熔断控制 | `crates/zhuye-gpui/src/ui/settings/`（含 `routing_panel.rs`）、`crates/zhuye-gpui/src/stores/preferences/`、`crates/zhuye-desktop-host/src/services/{config,models}/` |
 | 更改 coding plan / 额度 failover | `crates/zhuye-desktop-host/src/state/quota/`、`crates/zhuye-desktop-host/src/state/reload.rs`、`crates/zhuye-gpui/src/ui/knowledge/models.rs` |
 | 更改会话级装配（M4 / 脱敏 / coordinator）或配置热重载口径 | `crates/zhuye-desktop-host/src/state/{session_deps,thread_factory,reload}.rs`（装配逻辑单源在 `zhuye-agent/crates/runtime/zhuye-session/`） |
-| 更改 MCP / LSP 接入、elicitation 交互或外部工具注册 | `crates/zhuye-desktop-host/src/{mcp,mcp_tools,lsp_runtime}.rs`（宿主侧引导以 `zhuye-agent/crates/runtime/zhuye-exec/src/bootstrap.rs` 为对照）、`crates/zhuye-gpui/src/ui/conversation/takeover_elicitation.rs` |
+| 更改 MCP / LSP 接入、PKCE OAuth、elicitation 或外部工具注册 | `crates/zhuye-desktop-host/src/{mcp,mcp_tools,lsp_runtime}.rs`、`crates/zhuye-desktop-host/src/services/mcp_oauth.rs`、`crates/zhuye-gpui/src/ui/knowledge/mcp_oauth_ui.rs`、`crates/zhuye-gpui/src/ui/conversation/takeover_elicitation.rs` |
+| 更改 20 项默认内置插件、`PluginUiHints` 与候选技能审核 | `crates/zhuye-desktop-host/src/services/plugins/{bundled_catalog,ui_hints}.rs`、`crates/zhuye-gpui/src/ui/knowledge/{marketplace_candidates,marketplace_ops}.rs`、`crates/zhuye-gpui/src/ui/telemetry/trace_page.rs` |
+| 更改 `/btw` 旁白侧通道与 `Arena` 多模型盲测对比 | `crates/zhuye-gpui/src/ui/connect/arena_panel.rs`、`crates/zhuye-desktop-host/src/services/plugins/` |
 | 更改后台记忆整理 | `crates/zhuye-desktop-host/src/state/memory_consolidation.rs` |
-| 更改 exec 专属工具接线（memory / preference / cron / queue / goal） | `crates/zhuye-desktop-host/src/state/exec_tools.rs`（工具逻辑在 `zhuye-agent/crates/runtime/zhuye-exec/src/tools/`，不复制）、`crates/zhuye-gpui/src/ui/knowledge/memory_preferences.rs` |
+| 更改运行时内置扩展工具接线（memory / preference / cron / queue / goal） | `crates/zhuye-desktop-host/src/state/exec_tools.rs`（工具逻辑在 `zhuye-agent/crates/runtime/zhuye-session/` 的 `extensions.rs` 与 `bundled_plugins/`，不复制）、`crates/zhuye-gpui/src/ui/knowledge/memory_preferences.rs` |
 | 更改偏好审批（接受 / 拒绝 / 忘记） | `crates/zhuye-desktop-host/src/services/preference.rs`、`crates/zhuye-gpui/src/ui/knowledge/{memory_preferences,memory_page}.rs` |
-| 更改 OS 沙箱开关生效口径 | `crates/zhuye-desktop-host/src/domain/sandbox.rs`、`crates/zhuye-desktop-host/src/state/{sandbox,sandbox_writable,submit}.rs`、`crates/zhuye-gpui/src/ui/connect/` |
+| 更改 OS 沙箱开关、出站域名白名单与 `.git` 写保护 | `crates/zhuye-desktop-host/src/domain/sandbox.rs`、`crates/zhuye-desktop-host/src/state/{sandbox,sandbox_writable,submit}.rs`、`crates/zhuye-gpui/src/ui/connect/sandbox_page.rs` |
 | 增删命令面板条目 | `crates/zhuye-gpui/src/ui/harness/palette/` |
 | 改动任务板 / Subagents / Automation / Pipeline | `crates/zhuye-gpui/src/ui/orchestration/`、`crates/zhuye-desktop-host/src/services/orchestration/` |
 | 更改主题 / 设计令牌 | `crates/zhuye-gpui/src/theme/{tokens,state}.rs`、`crates/zhuye-gpui/src/ui/primitives/` |
