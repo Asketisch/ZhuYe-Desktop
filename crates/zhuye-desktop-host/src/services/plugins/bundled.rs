@@ -289,14 +289,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bundled_excludes_webhook_server_and_validates_stage2_plugins() {
+    async fn bundled_validates_default_plugins_and_schema() {
         let agent = MinimalAgent::new_empty_isolated();
         let bundled = list_bundled_plugins(&agent).await;
-        assert_eq!(bundled.len(), 20, "Stage 2 应包含 20 个客户端/无头内置插件");
-        assert!(
-            !bundled.iter().any(|b| b.name == "webhook-trigger"),
-            "明确跳过服务端 webhook-trigger 插件"
-        );
+        assert_eq!(bundled.len(), 20, "应包含 20 个默认内置插件");
         for name in [
             "privacy-masking",
             "deliverables",

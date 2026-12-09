@@ -12332,7 +12332,7 @@
     "zh-CN": "输入临时旁白问题（不写入主对话上下文与归档）…"
   },
   "btw.modelPh": {
-    "en": "Optional model spec (e.g. openai/gpt-4o-mini)",
+    "en": "Optional model spec (format: provider/model)",
     "zh-CN": "可选指定模型 spec（留空走侧通道默认）"
   },
   "btw.askBtn": {
@@ -12452,8 +12452,8 @@
     "zh-CN": "出站域名白名单 (逗号分隔)"
   },
   "sandbox.allowlistPh": {
-    "en": "api.github.com, *.openai.com",
-    "zh-CN": "api.github.com, crates.io"
+    "en": "api.example.com, *.example.org",
+    "zh-CN": "api.example.com, *.example.org"
   },
   "sandbox.strictNetworkLabel": {
     "en": "Fail-closed strict network mode ([sandbox].strict_network)",

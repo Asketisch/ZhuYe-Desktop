@@ -1,4 +1,4 @@
-//! 内置 20 项门控与 Stage 2 运行时插件的说明目录、参数表单架构与保存前校验。
+//! 默认内置插件的说明目录、参数表单架构与保存前校验（覆盖 20 项门控与运行时插件）。
 
 use std::collections::HashMap;
 
@@ -10,7 +10,7 @@ use crate::error::{HostError, HostResult};
 /// 内置插件中文描述清单（覆盖全部 20 项内置门控/运行时插件）。
 pub(super) fn bundled_description(name: &str) -> &'static str {
     match name {
-        "web-search" => "注册 web_search 联网检索工具（需配置 Brave API Key）",
+        "web-search" => "注册 web_search 联网检索工具（需配置搜索引擎 API Key）",
         "notebook" => "注册 notebook_edit Jupyter Notebook 编辑工具",
         "verify-hooks" => "开启 verification / test_runner 回合停机自校验钩子",
         "lsp" => "启用语言服务器协议工具 lsp（按工作区按需启动）",

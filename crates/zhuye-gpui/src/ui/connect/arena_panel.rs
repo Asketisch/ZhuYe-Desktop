@@ -1,4 +1,4 @@
-//! `/btw` 无历史旁白侧通道问答与 `Arena` 多模型并发盲测对比面板（从 `side_channel_panel.rs` 拆出，守 500 行预算）。
+//! `/btw` 无历史旁白侧通道问答与 `Arena` 多模型并发盲测对比面板。
 
 use std::collections::BTreeMap;
 
