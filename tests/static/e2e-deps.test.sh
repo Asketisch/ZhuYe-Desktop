@@ -54,4 +54,64 @@ tcase "预构建窗口二进制支持带空格的绝对路径" check_prebuilt "$
 tcase "预构建窗口二进制拒绝相对路径" check_prebuilt tests/e2e/run.sh invalid
 tcase "预构建窗口二进制拒绝目录" check_prebuilt "$TMP" invalid
 tcase "预构建窗口二进制拒绝缺失文件" check_prebuilt "$TMP/missing" invalid
+
+check_windows_mock_startup() {
+    local mode="$1"
+    local wbin="$TMP/win-bin-$mode"
+    local result="$TMP/win-result-$mode"
+    copy_posix_tools_bin "$wbin" \
+        bash env mkdir rmdir rm cp mv cat grep sed awk wc tr head tail find sleep mktemp ps kill dirname basename date git chmod sort cut touch seq || return 1
+    cat > "$wbin/uname" <<'SH'
+#!/usr/bin/env bash
+printf 'MINGW64_NT-10.0\n'
+SH
+    cat > "$wbin/cygpath" <<'SH'
+#!/usr/bin/env bash
+if [ "$1" = '-am' ]; then
+    printf 'W:%s\n' "$2"
+    exit 0
+fi
+exit 1
+SH
+    cat > "$wbin/taskkill.exe" <<'SH'
+#!/usr/bin/env bash
+exit 1
+SH
+    cat > "$wbin/python3" <<SH
+#!/usr/bin/env bash
+if [ "\$1" != '-u' ]; then
+    echo "missing -u flag" >&2
+    exit 2
+fi
+case "\$2:\$3" in
+    W:*:W:*) ;;
+    *) echo "missing cygpath -am conversion: \$2 \$3" >&2; exit 3 ;;
+esac
+port_path="\${3#W:}"
+if [ "$mode" = fail ]; then
+    echo "mock startup boom" >&2
+    exit 1
+fi
+sleep 0.4
+printf '45678\n' > "\$port_path"
+sleep 10
+SH
+    cat > "$TMP/fake-win-app.exe" <<'SH'
+#!/usr/bin/env bash
+sleep 10
+SH
+    printf '# mock\n' > "$TMP/tests/e2e/mock_provider.py"
+    chmod +x "$wbin/uname" "$wbin/cygpath" "$wbin/taskkill.exe" "$wbin/python3" "$TMP/fake-win-app.exe"
+
+    local rc=0
+    PATH="$wbin" RESULT_DIR="$result" E2E_SCENARIO=window-launch E2E_APP_BIN="$TMP/fake-win-app.exe" E2E_REQUIRED=1 \
+        bash "$TMP/tests/e2e/run.sh" > "$TMP/win-$mode.log" 2>&1 || rc=$?
+    if [ "$mode" = ok ]; then
+        [ "$rc" -eq 0 ] && grep -qx $'PASS\t窗口场景: window-launch' "$result/e2e-window-cases.raw"
+    else
+        [ "$rc" -ne 0 ] && grep -q 'mock startup boom' "$TMP/win-$mode.log"
+    fi
+}
+tcase "Windows mock 替身使用无缓冲与 cygpath 转换并等待就绪" check_windows_mock_startup ok
+tcase "Windows mock 替身异常退出时回显诊断日志" check_windows_mock_startup fail
 tfinish
