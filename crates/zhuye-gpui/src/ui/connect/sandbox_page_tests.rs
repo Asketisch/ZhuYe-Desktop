@@ -1,4 +1,4 @@
-//! OS 沙箱页出站网络、`.git` 保护及域名白名单与严格模式测试（从 `sandbox_page.rs` 拆出，守 500 行预算）。
+//! OS 沙箱页出站网络、`.git` 保护及域名白名单与严格模式测试。
 
 use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
 
@@ -102,7 +102,7 @@ async fn sandbox_page_saves_network_allowlist_and_strict_flag(cx: &mut TestAppCo
             .clone();
         sbx_ent.update(cx, |view, cx| {
             view.in_allowlist.update(cx, |st, cx| {
-                st.set_value("api.openai.com, *.github.com", window, cx)
+                st.set_value("api.example.com, *.example.org", window, cx)
             });
             view.strict_network = true;
             cx.notify();
@@ -125,7 +125,7 @@ async fn sandbox_page_saves_network_allowlist_and_strict_flag(cx: &mut TestAppCo
         cx.global::<HostRuntime>().agent.read_cfg(|cfg| {
             assert_eq!(
                 cfg.sandbox.network_allowlist,
-                vec!["api.openai.com".to_string(), "*.github.com".to_string()]
+                vec!["api.example.com".to_string(), "*.example.org".to_string()]
             );
             assert!(cfg.sandbox.strict_network);
         });

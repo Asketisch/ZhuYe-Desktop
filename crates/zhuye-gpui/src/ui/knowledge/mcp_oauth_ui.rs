@@ -1,4 +1,4 @@
-//! HTTP MCP Server PKCE OAuth 登录面板状态与操作（从 `mcp_page.rs` 拆出，守 500 行预算）。
+//! HTTP MCP Server PKCE OAuth 登录面板状态与操作辅助。
 
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{

@@ -284,12 +284,19 @@ mod tests {
 
         let st = set_sandbox_network_policy(
             &agent,
-            vec![" api.openai.com ".into(), "".into(), "*.github.com".into()],
+            vec![
+                " api.example.com ".into(),
+                "".into(),
+                "*.example.org".into(),
+            ],
             true,
         )
         .await
         .unwrap();
-        assert_eq!(st.network_allowlist, vec!["api.openai.com", "*.github.com"]);
+        assert_eq!(
+            st.network_allowlist,
+            vec!["api.example.com", "*.example.org"]
+        );
         assert!(st.strict_network);
         assert!(
             agent

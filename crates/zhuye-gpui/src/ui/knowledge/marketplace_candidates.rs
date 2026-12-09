@@ -1,4 +1,4 @@
-//! 扩展中心候选技能隔离审批队列与 `PluginUiHints` 动态插槽卡片（守 500 行预算拆出）。
+//! 扩展中心候选技能隔离审批队列与 `PluginUiHints` 动态插槽卡片。
 
 use gpui_kit::{
     App, Context, FontWeight, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
