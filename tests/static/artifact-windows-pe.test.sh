@@ -77,6 +77,12 @@ run_arch_fixture x64 '\x64' '\x86' '0x8664'
 run_arch_fixture x86 '\x4c' '\x01' '0x014c'
 run_arch_fixture arm64 '\x64' '\xaa' '0xaa64'
 
+# 2b. Inno Setup 会把版本资源字段填充尾随空格（定长占位），版本比较前必须裁剪
+[ "$(pe_version_trim $'0.0.10\r\n                                             ')" = "0.0.10" ] \
+    || fail "PE 版本尾随空白裁剪失败"
+[ "$(pe_version_trim '  0.0.10 ')" = "0.0.10" ] || fail "PE 版本首尾空白裁剪失败"
+[ "$(pe_version_trim '')" = "" ] || fail "空版本裁剪异常"
+
 # 3. 架构错配必须被硬拦截（例如 _arm64-setup.exe 配了 x86 二进制）
 MISMATCH_DIR="$TMP/rel-mismatch"
 write_fake_pe "$MISMATCH_DIR/zhuye-desktop.exe" '\x4c' '\x01'

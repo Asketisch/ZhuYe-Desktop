@@ -451,7 +451,7 @@ verify_windows_bin_pe() {
     if [ -n "$expected_ver" ] && command -v powershell >/dev/null 2>&1; then
         local win_bin vi_ver
         win_bin=$(cygpath -w "$bin" 2>/dev/null || echo "$bin")
-        vi_ver=$(powershell -NoProfile -Command "(Get-Item '$win_bin').VersionInfo.ProductVersion" 2>/dev/null | tr -d '\r' || true)
+        vi_ver=$(powershell -NoProfile -Command "(Get-Item '$win_bin').VersionInfo.ProductVersion" 2>/dev/null | pe_version_trim || true)
         if [ -n "$vi_ver" ] && [ "$vi_ver" != "$expected_ver" ]; then
             echo "PE VersionInfo.ProductVersion=$vi_ver ≠ Cargo.toml=$expected_ver ($bin)"
             return 1
