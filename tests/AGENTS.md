@@ -11,7 +11,7 @@
 | 分区 | 内容 |
 |---|---|
 | `lib.sh` 公共助手 | `run_all.sh` + `lib.sh`（断言 / HOME 隔离 / MSYS2 隔离 PATH / 便携超时 / 结果落盘 `.test-results/release-review.md`） |
-| `static/` | L1 静态审查：`analyze.mjs`（宿主机 `services` 全接线、`NavRoute` 路由视图存在性、`<= 500` 行预算棘轮、i18n JSON 校验、事件/操作契约样本有效性、`ZhuyeTheme` 令牌纪律、无硬编码密钥、遗留栈退场校验） + `event-parity.mjs` / `op-parity.mjs` / `manifest-parity.mjs` + 自测（`*.test.sh`，含 `gen-latest-json.test.sh` 六平台更新清单契约、`gen-browser-runtime-manifest.test.sh` 扩展包打包与清单契约、`artifact-windows-pe.test.sh` PE 机器码检验） |
+| `static/` | L1 静态审查：`analyze.mjs`（宿主机 `services` 全接线、`NavRoute` 路由视图存在性、`<= 500` 行预算棘轮、i18n JSON 校验、事件/操作契约样本有效性、`ZhuyeTheme` 令牌纪律、无硬编码密钥、遗留栈退场校验） + `event-parity.mjs` / `op-parity.mjs` / `manifest-parity.mjs` + 自测（`*.test.sh`，含 `gen-latest-json.test.sh` 六平台更新清单契约、`gen-browser-runtime-manifest.test.sh` 扩展包打包与清单契约、`release-workflows.test.sh` 发布下载矩阵 Fail-Closed 与 `make_latest` 隔离契约、`artifact-windows-pe.test.sh` PE 机器码检验） |
 | `frontend/` | L2 纯 Rust GPUI 前端行为：`cargo check -p zhuye-gpui --all-targets` + `cargo test -p zhuye-gpui --features test-support --all-targets`（覆盖组件无头行为、状态归约 64 变体回放、6 路由切换矩阵、i18n 3,125 条文案与帧预算基准 `perf_tests`） |
 | `backend/` | L3 纯 Rust 宿主机与核心服务：`cargo metadata` + `cargo fmt --check` + `cargo clippy --workspace --all-targets` + `cargo test --workspace --doc` + `cargo test --workspace --all-targets`（覆盖 `zhuye-browser-ipc` / `zhuye-browser-host` / `zhuye-desktop-host` / `zhuye-gpui`，含 `perf_budgets.rs` + `ipc_shm.rs` + `ignored.awk` 忽略审计 + 可选 `cargo llvm-cov` 行覆盖报告） |
 | `artifact/` | L4 发布产物：`.app` / `.dmg` / `.deb` / `.AppImage` / `-setup.exe` / `.msi` / `.exe` 内容、PE COFF 机器码（`x64`/`x86`/`arm64`）、Inno Setup 静默安装冒烟（可执行宿主）、WiX `Template` 与签名授权深度校验 + `lib.sh` + `stage.sh` + `codesign-entitlements.test.sh` |

@@ -219,6 +219,10 @@ jobs:
       - name: Checkout (scripts only)
         uses: actions/checkout@v7
 
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
       - name: Download all artifacts
         uses: actions/download-artifact@v8
         with:
@@ -252,23 +256,22 @@ jobs:
           )
           cat release-assets/SHA256SUMS.txt
 
+      - name: Generate structured desktop Release download matrix
+        run: |
+          python3 scripts/gen-desktop-release-notes.py \
+            --mode desktop \
+            --tag "${{ github.ref_name }}" \
+            --repo "${{ github.repository }}" \
+            --assets-dir release-assets \
+            --out desktop-release-body.md
+
       - name: Attach to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
-          body: |
-            ## 安装包下载指引 / Downloads
-
-            | 平台 / 架构 | 安装包（推荐） | 备选格式 |
-            |---|---|---|
-            | **macOS `arm64 (aarch64)`** (Apple Silicon) | `ZhuYe_*_arm64.dmg` | — |
-            | **macOS `x86_64`** (Intel) | `ZhuYe_*_x86_64.dmg` | — |
-            | **Windows `x64`** | `ZhuYe_*_x64-setup.exe` | `ZhuYe_*_x64_en-US.msi` |
-            | **Windows `x86`** (32-bit) | `ZhuYe_*_x86-setup.exe` | `ZhuYe_*_x86_en-US.msi` |
-            | **Windows `arm64`** | `ZhuYe_*_arm64-setup.exe` | `ZhuYe_*_arm64_en-US.msi` |
-            | **Linux `x86_64`** | `ZhuYe_*_x86_64.AppImage` | `zhuye-desktop_*_amd64.deb` |
-
+          body_path: desktop-release-body.md
           files: |
             release-assets/*
             release-review/release-review.md
           generate_release_notes: true
+          make_latest: 'true'
           fail_on_unmatched_files: true

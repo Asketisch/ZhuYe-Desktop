@@ -76,10 +76,13 @@ pub async fn download_and_install_release_plugin(
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .or(env_tag)
-        .unwrap_or_else(|| "latest".to_string());
+        .unwrap_or_else(|| spec.release_tag.clone());
 
     let target_triple = current_plugin_target_triple();
-    if !req.use_universal && !is_prebuilt_target_supported(target_triple) {
+    let target_allowed = target_triple.is_some_and(|t| {
+        is_prebuilt_target_supported(Some(t)) && spec.targets.iter().any(|allowed| allowed == t)
+    });
+    if !req.use_universal && !target_allowed {
         return Err(HostError {
             msg: format!(
                 "当前平台 ({}) 暂无独立单平台预编插件，可勾选「通用多架构包 (-universal)」或从源码构建",
@@ -93,7 +96,7 @@ pub async fn download_and_install_release_plugin(
             .version
             .as_deref()
             .filter(|s| !s.is_empty())
-            .unwrap_or(spec.fallback_version);
+            .unwrap_or(spec.fallback_version.as_str());
         if req.use_universal {
             format!("zhuye-plugin-{}-{ver}-universal.tar.gz", spec.name)
         } else {
@@ -151,21 +154,42 @@ async fn resolve_asset_sha256(
     asset_name: &str,
     accel: &DownloadAccelerationOptions,
 ) -> HostResult<String> {
-    let gh_url = if tag == "latest" {
+    let sums_url = if tag == "latest" {
         github_latest_asset_url(repo, SHA256SUMS_FILENAME)
     } else {
         github_release_asset_url(repo, tag, SHA256SUMS_FILENAME)
     };
-    let cands = resolve_github_candidates_with_mode(&gh_url, SHA256SUMS_FILENAME, None, accel);
-    let (text, _) = fetch_text_with_failover(client, &cands, SHA256SUMS_MAX_BYTES)
-        .await
-        .map_err(|e| HostError {
-            msg: format!("拉取插件校验清单 {SHA256SUMS_FILENAME} 失败（已拒绝无校验安装）: {e}"),
-        })?;
-    let sums = parse_sha256sums(&text);
-    sums.get(asset_name).cloned().ok_or_else(|| HostError {
-        msg: format!("{SHA256SUMS_FILENAME} 中未找到资产 {asset_name} 的 SHA-256 校验和"),
-    })
+    let cands = resolve_github_candidates_with_mode(&sums_url, SHA256SUMS_FILENAME, None, accel);
+    if let Ok((text, _)) = fetch_text_with_failover(client, &cands, SHA256SUMS_MAX_BYTES).await
+        && let Some(hex) = parse_sha256sums(&text).get(asset_name).cloned()
+    {
+        return Ok(hex);
+    }
+
+    // 单插件独立热修发布（`plugin-<name>-v*`）附加 `<asset>.sha256` 单文件而非 `SHA256SUMS.txt`
+    let sidecar_name = format!("{asset_name}.sha256");
+    let sidecar_url = if tag == "latest" {
+        github_latest_asset_url(repo, &sidecar_name)
+    } else {
+        github_release_asset_url(repo, tag, &sidecar_name)
+    };
+    let sidecar_cands =
+        resolve_github_candidates_with_mode(&sidecar_url, &sidecar_name, None, accel);
+    match fetch_text_with_failover(client, &sidecar_cands, SHA256SUMS_MAX_BYTES).await {
+        Ok((text, _)) => parse_sha256sums(&text)
+            .get(asset_name)
+            .cloned()
+            .ok_or_else(|| HostError {
+                msg: format!(
+                    "{sidecar_name} 与 {SHA256SUMS_FILENAME} 均未包含 {asset_name} 校验和"
+                ),
+            }),
+        Err(e) => Err(HostError {
+            msg: format!(
+                "拉取插件校验清单 {SHA256SUMS_FILENAME} / {sidecar_name} 失败（已拒绝无校验安装）: {e}"
+            ),
+        }),
+    }
 }
 
 pub(crate) fn build_release_asset_candidates(
@@ -279,6 +303,63 @@ mod tests {
         let _ = crate::services::plugins::uninstall_plugin(
             &agent,
             "kms@inline",
+            zhuye_plugin::PluginScope::User,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn resolves_single_plugin_sha256_sidecar_when_sha256sums_absent() {
+        let agent = MinimalAgent::new_empty_isolated();
+        let work = tempfile::tempdir().unwrap();
+        let (bytes, sha) = make_valid_plugin_tar_gz(work.path(), "shell");
+        let asset = "zhuye-plugin-shell-0.1.0-universal.tar.gz".to_string();
+        let sidecar = format!("{asset}.sha256");
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/{SHA256SUMS_FILENAME}")))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/{sidecar}")))
+            .respond_with(ResponseTemplate::new(200).set_body_string(format!("{sha}  {asset}\n")))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/{asset}")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+            .mount(&server)
+            .await;
+
+        let outcome = download_and_install_release_plugin(
+            &agent,
+            PluginInstallRequest {
+                plugin_name: "shell".into(),
+                version: Some("0.1.0".into()),
+                release_tag: Some("plugin-shell-v0.1.0".into()),
+                asset_name: Some(asset.clone()),
+                expected_sha256: None,
+                use_universal: true,
+                auto_enable: false,
+                accel: DownloadAccelerationOptions {
+                    mode: crate::domain::download_mirrors::MirrorMode::CustomOnly,
+                    custom_mirror: Some(server.uri()),
+                },
+            },
+            None,
+        )
+        .await
+        .expect("single-plugin .sha256 sidecar install should pass");
+
+        assert_eq!(outcome.plugin_id, "shell@inline");
+        assert_eq!(outcome.sha256, sha);
+        assert!(!outcome.enabled);
+
+        let _ = crate::services::plugins::uninstall_plugin(
+            &agent,
+            "shell@inline",
             zhuye_plugin::PluginScope::User,
         )
         .await;

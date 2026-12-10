@@ -164,6 +164,10 @@ jobs:
       - name: Checkout (manifest scripts only)
         uses: actions/checkout@v7
 
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
       - name: Download runtime artifacts
         uses: actions/download-artifact@v8
         with:
@@ -188,15 +192,23 @@ jobs:
           )
           cat runtime-assets/SHA256SUMS.txt
 
-      - name: Publish to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          body: |
-            ## 烛夜内置浏览器运行时扩展 (`zhuye-browser-host` + CEF OSR)
+      - name: Generate structured browser runtime Release body
+        shell: bash
+        run: |
+          python3 scripts/gen-desktop-release-notes.py \
+            --mode browser-runtime \
+            --tag "${{ github.ref_name }}" \
+            --repo "${{ github.repository }}" \
+            --assets-dir runtime-assets \
+            --out runtime-release-body.md
 
-            - 面向中国大陆用户自动走 `gh-proxy.com` / `ghfast.top` / 自定义镜像断点续传 + SHA-256 强制校验。
-            - 亦支持在 **扩展中心** 或 **浏览器面板** 离线导入下列对应平台的 `.tar.xz` 安装包。
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          body_path: runtime-release-body.md
           files: |
             runtime-assets/*
           generate_release_notes: true
+          # 固定 false：防止 browser-runtime-v* 扩展发布抢占主客户端的 /releases/latest
+          make_latest: 'false'
           fail_on_unmatched_files: true

@@ -5,22 +5,16 @@ use std::collections::HashMap;
 use serde_json::{Map, Value};
 
 use super::PluginUserConfigField;
+use super::upstream_catalog::upstream_catalog;
 use crate::error::{HostError, HostResult};
 
-/// 内置插件中文描述清单（覆盖全部 20 项内置门控/运行时插件）。
-pub(super) fn bundled_description(name: &str) -> &'static str {
+/// 内置插件中文描述清单（优先复用上游 `catalog.toml` SSOT，补充其余纯进程内默认插件）。
+pub(super) fn bundled_description(name: &str) -> String {
+    if let Some(desc) = upstream_catalog().descriptions.get(name) {
+        return desc.clone();
+    }
     match name {
-        "web-search" => "注册 web_search 联网检索工具（需配置搜索引擎 API Key）",
-        "notebook" => "注册 notebook_edit Jupyter Notebook 编辑工具",
-        "verify-hooks" => "开启 verification / test_runner 回合停机自校验钩子",
-        "lsp" => "启用语言服务器协议工具 lsp（按工作区按需启动）",
-        "goal-queue" => "启用 Goal 长程自校验与队列调度语义",
         "tool-defer" => "启用 deferred_call 与 MCP 工具目录延迟加载，显著压缩工具 Schema Token",
-        "model-routing" => "启用 TierRouter 自动分级、effort/意图路由、熔断降级与配额冷却钩子",
-        "smart-switch" => "启用编码套餐/钱包余额后台轮询、提前冷却与整组耗尽自动切组信号",
-        "background-watch" => {
-            "启用后台进程阻塞等待工具（background_wait / background_kill）、提示词钩子与空闲期自动唤醒"
-        }
         "privacy-masking" => {
             "出站请求自动替换密钥与 PII 为稳定占位符，并在响应回传后还原，阻断明文泄露"
         }
@@ -38,6 +32,7 @@ pub(super) fn bundled_description(name: &str) -> &'static str {
         "workflow-dag" => "支持声明式条件工作流 DAG 编排、增量追加节点与并发恢复运行",
         _ => "内置门控插件",
     }
+    .to_string()
 }
 
 pub(super) fn lookup_plugin_config_value(

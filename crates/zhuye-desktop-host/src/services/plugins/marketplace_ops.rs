@@ -93,6 +93,7 @@ async fn install_path_blocking(
 ) -> HostResult<String> {
     let _config_write = agent.inner.config_write_lock.lock().await;
     let _mount = agent.inner.plugin_mount_lock.lock().await;
+    let _disk = super::plugin_disk_lock().await;
     let mut manager = load_plugin_manager()?;
     let (pid, _) = manager
         .install_local(local_path, mkt, scope)
