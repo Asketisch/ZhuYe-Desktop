@@ -181,9 +181,11 @@ if $SYNC_APP && [ "$PLATFORM" != "macos" ]; then
   echo "ERROR: --sync-app 仅支持 macOS" >&2
   exit 1
 fi
-if [ "$PLATFORM" = "windows" ]; then
-  windows_target_arch >/dev/null
+if $SYNC_APP && [ -n "$BUNDLES_OVERRIDE" ]; then
+  echo "WARN: --sync-app 直接更新已有 ZhuYe.app；忽略 --bundles=${BUNDLES_OVERRIDE}" >&2
 fi
+
+BUNDLES="${BUNDLES_OVERRIDE:-$DEFAULT_BUNDLES}"
 
 windows_target_arch() {
   local raw="$TARGET_OVERRIDE"
@@ -210,6 +212,11 @@ windows_target_arch() {
     *)             echo "x64" ;;
   esac
 }
+
+# Windows 提前校验目标架构（fail-fast，拒绝 32 位）；bash 函数须先定义后调用，故置于定义之后
+if [ "$PLATFORM" = "windows" ]; then
+  windows_target_arch >/dev/null
+fi
 
 INNO_CC_BIN=""
 # 解析 Inno Setup 6 编译器 ISCC.exe：优先 PATH，其次 Windows 默认安装目录。
