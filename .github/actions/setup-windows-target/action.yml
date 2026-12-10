@@ -10,6 +10,10 @@ inputs:
     description: 'Whether to ensure Inno Setup 6 (ISCC.exe) is available on PATH (true/false)'
     required: false
     default: 'false'
+  wix:
+    description: 'Whether to ensure WiX Toolset (v3 candle/light or v4+ wix CLI) is available for .msi bundles (true/false)'
+    required: false
+    default: 'false'
 
 runs:
   using: 'composite'
@@ -116,6 +120,40 @@ runs:
         $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source
         $ver = (Get-Item $iscc).VersionInfo.ProductVersion
         Write-Host "ISCC.exe: $iscc (version=$ver)"
+
+    # .msi 目标依赖 WiX：x64 镜像预装 WiX v3（candle/light），windows-11-arm 镜像未预装，
+    # 缺省时经 dotnet tool 安装固定版本 WiX v5 CLI（scripts/build.sh 按 v4+ `wix build` 路径打包）。
+    - name: Ensure WiX Toolset (candle/light or wix CLI)
+      if: runner.os == 'Windows' && inputs.wix == 'true'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $hasV3 = (Get-Command candle.exe -ErrorAction SilentlyContinue) -and (Get-Command light.exe -ErrorAction SilentlyContinue)
+        if (-not $hasV3) {
+          $v3Dir = @('C:\Program Files (x86)', 'C:\Program Files') |
+            Where-Object { Test-Path $_ } |
+            ForEach-Object { Get-ChildItem -Path $_ -Directory -Filter 'WiX Toolset*' -ErrorAction SilentlyContinue } |
+            ForEach-Object { Join-Path $_.FullName 'bin' } |
+            Where-Object { (Test-Path (Join-Path $_ 'candle.exe')) -and (Test-Path (Join-Path $_ 'light.exe')) } |
+            Select-Object -First 1
+          $hasV3 = [bool]$v3Dir
+        }
+        if ($hasV3) {
+          Write-Host 'WiX v3 (candle/light) available'
+        } else {
+          # 镜像仅预装较新 .NET 运行时，允许 dotnet tool 向上滚动到主版本
+          'DOTNET_ROLL_FORWARD=Major' | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $env:DOTNET_ROLL_FORWARD = 'Major'
+          if (-not (Get-Command wix.exe -ErrorAction SilentlyContinue)) {
+            dotnet tool install --global wix --version 5.0.2
+            if ($LASTEXITCODE -ne 0) { throw 'dotnet tool install wix failed' }
+            $toolsDir = Join-Path $env:USERPROFILE '.dotnet\tools'
+            $toolsDir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+            $env:PATH = "$toolsDir;$env:PATH"
+          }
+          wix --version
+          if ($LASTEXITCODE -ne 0) { throw 'wix CLI not runnable after installation' }
+        }
 
     - name: Verify MSVC target toolchain
       if: runner.os == 'Windows'

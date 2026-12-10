@@ -153,11 +153,12 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Setup Windows target toolchain & Inno Setup 6
+      - name: Setup Windows target toolchain, Inno Setup 6 & WiX
         uses: ./.github/actions/setup-windows-target
         with:
           target: ${{ matrix.target }}
           innosetup: 'true'
+          wix: 'true'
 
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@v2
