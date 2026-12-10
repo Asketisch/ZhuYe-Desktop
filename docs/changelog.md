@@ -4,6 +4,10 @@
 
 ## 未发布
 
+- **升级 `zhuye-agent` 至 `b8b12892`（新增 `zhuye-code-search` 插件全链路接入）并修复 Windows CI 阻断项**：
+  1. **代码索引检索插件全链路（`zhuye-agent` · `crates/zhuye-desktop-host` · `crates/zhuye-gpui`）**：引入上游 `zhuye-code-search` crate 与 `plugins/code-search/`（`kind = "binary-local"`）清单；新增 `services::plugins::{code_search, code_search_shim}` 与 `--mcp-code-search` 内置 stdio CLI 回退入口，支持无 Cargo 发布安装包一键安装启用、`coidx` 工具链目录绑定、`[plugins.config.code-search]` (`mode` / `base_url` / `bin_dir`) 校验、磁盘配置保留与 Remote HTTP / Local / Degraded 模式实时诊断；扩展中心新增 `code_search_card` 卡片与双语词条（`marketplace.cs*`）。
+  2. **Windows CI Clippy 与 MSYS2 隔离路径修复（`crates/zhuye-desktop-host` · `tests/`）**：将 `services::download::tests` 中的 `extract_tar_archive_safely` 导入收拢至 `#[cfg(unix)]` 测试内部，消除 Windows 目标 `-D unused-imports` 失败；加固 `tests/lib.sh` `copy_posix_tools_bin` 在 MSYS2/Cygwin 下优先从 `/usr/bin`/`/bin` 复制完整 `.exe` 及运行库 DLL（规避 `Git/bin/bash.exe` 包装器缺失 `libwinpthread-1.dll`），并在 `tests/static/e2e-deps.test.sh` 清空 `BASH_ENV` 完成 9/9 用例修复。
+
 - **升级 `zhuye-agent` 至 Release `v0.1.23`（`e10ad34e`）并打通浏览器 CEF 扩展随主版本同步发布与动态追踪**：
   1. **随主发布 `v*` 自动构建与合并分发（`.github/workflows/` · `scripts/`）**：`browser-runtime.yml` 暴露 `workflow_call` 接口，`release.yml` 在推主版 tag `v*` 时并发构建全 5 平台 `zhuye-browser-host`（`--features cef-osr`）并合并附着于同版 `v*` GitHub Release（`gen-desktop-release-notes.py --mode desktop --browser-assets-dir` 联合 Fail-Closed 下载矩阵），同步刷新轻量滚动清单 `browser-runtime-latest`（固定 `make_latest: 'false'`，保留 `browser-runtime-v*` 与 `workflow_dispatch` 作应急热修）。
   2. **动态追踪最新兼容扩展包**：移除 `browser-runtime-v0.1.0` 硬编码，新增 `domain::browser::runtime_release` 与 `cef_download::resolve_latest_manifest_with_discovery`，按 `browser-runtime-latest` → 同版 `v<CARGO_PKG_VERSION>` → `releases.atom`/API/`/releases`（统一解析主版 `v*` 与 `browser-runtime-v*`）选择兼容 `IPC_PROTOCOL_VERSION` 的最新扩展（兼容 `gh-proxy.com`、`ghfast.top` 及自定义镜像）。

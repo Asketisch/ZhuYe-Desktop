@@ -137,6 +137,29 @@ async fn marketplace_plugins_tab_renders_bundled_and_user_config_and_i18n(cx: &m
         "marketplace.preparingDownload",
         "marketplace.downloadingDetail",
         "marketplace.downloadingPct",
+        "marketplace.csTitle",
+        "marketplace.csDesc",
+        "marketplace.csInstalledEnabled",
+        "marketplace.csInstalledDisabled",
+        "marketplace.csNotInstalled",
+        "marketplace.csModeRemote",
+        "marketplace.csModeLocal",
+        "marketplace.csModeDegraded",
+        "marketplace.csShimBinary",
+        "marketplace.csShimDesktopCli",
+        "marketplace.csShimSourceBuild",
+        "marketplace.csShimMissing",
+        "marketplace.csInstallBtn",
+        "marketplace.csReinstallBtn",
+        "marketplace.csInstallingBtn",
+        "marketplace.csBindCoidxBtn",
+        "marketplace.csConfigBtn",
+        "marketplace.csPickCoidxPrompt",
+        "marketplace.csRemoteTarget",
+        "marketplace.csLocalTarget",
+        "marketplace.csIndexDirLabel",
+        "marketplace.csInstalledToast",
+        "marketplace.csBoundToast",
     ];
     for locale in [Locale::En, Locale::ZhCn] {
         vcx.update(|_, cx| {
@@ -378,6 +401,69 @@ async fn prefill_composer_and_thinking_kind_variant_render(cx: &mut TestAppConte
                 cx,
                 |_, _| {},
             );
+        }
+    });
+    draw_and_settle(&mut vcx);
+}
+
+#[gpui_kit::test]
+async fn code_search_card_renders_all_modes_cleanly(cx: &mut TestAppContext) {
+    use super::code_search_card::{CodeSearchCardHandlers, render_code_search_card};
+    use std::rc::Rc;
+    use zhuye_desktop_host::services::plugins::CodeSearchStatusSnapshot;
+
+    let _shell = boot_ui_harness(cx);
+    let win = cx.windows()[0];
+    let mut vcx = VisualTestContext::from_window(win, cx);
+
+    let snapshots = [
+        CodeSearchStatusSnapshot {
+            version: "0.1.0".into(),
+            index_dir: "/tmp/idx".into(),
+            shim_mode: Some("desktop-cli".into()),
+            shim_ready: true,
+            effective_mode: "degraded".into(),
+            status_message: "coidx missing".into(),
+            ..Default::default()
+        },
+        CodeSearchStatusSnapshot {
+            version: "0.1.0".into(),
+            installed_id: Some("code-search@inline".into()),
+            installed_version: Some("0.1.0".into()),
+            enabled: true,
+            shim_mode: Some("binary".into()),
+            shim_path: Some("/tmp/zhuye-code-search-server".into()),
+            shim_ready: true,
+            effective_mode: "local".into(),
+            index_dir: "/tmp/idx".into(),
+            coidx_mcp_path: Some("/usr/local/bin/coidx-mcp-server".into()),
+            status_message: "Local coidx ready".into(),
+            ..Default::default()
+        },
+        CodeSearchStatusSnapshot {
+            version: "0.1.0".into(),
+            installed_id: Some("code-search@inline".into()),
+            installed_version: Some("0.1.0".into()),
+            enabled: true,
+            shim_mode: Some("desktop-cli".into()),
+            shim_ready: true,
+            effective_mode: "remote".into(),
+            remote_url: Some("https://coidx.example.com".into()),
+            status_message: "Remote HTTP ready".into(),
+            ..Default::default()
+        },
+    ];
+
+    vcx.update(|_, cx| {
+        let t = theme(cx);
+        let handlers = CodeSearchCardHandlers {
+            on_install: Rc::new(|_, _| {}),
+            on_bind_coidx: Rc::new(|_, _| {}),
+            on_configure: Rc::new(|_, _| {}),
+            on_open_chat: Rc::new(|_, _| {}),
+        };
+        for (idx, snap) in snapshots.iter().enumerate() {
+            let _el = render_code_search_card(snap, idx == 2, &t, cx, handlers.clone());
         }
     });
     draw_and_settle(&mut vcx);

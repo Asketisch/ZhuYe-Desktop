@@ -212,19 +212,24 @@ fn validate_plugin_config(key: &str, values: serde_json::Value) -> HostResult<se
     if let Some(res) = validate_bundled_plugin_config(bare, &values) {
         return res;
     }
+    let checked = if bare == "code-search" {
+        super::code_search::validate_code_search_user_config(&values)?
+    } else {
+        values
+    };
     if let Ok(manager) = load_plugin_manager()
         && let Ok(pid) = zhuye_plugin::PluginId::parse_user_input(key)
         && let Some(entry) = manager.lookup_entry(&pid)
         && let Some(manifest_path) = PluginManifest::find_in_dir(&entry.install_path)
         && let Ok(manifest) = PluginManifest::from_path(&manifest_path)
     {
-        return zhuye_plugin::resolve_plugin_config(&manifest, Some(&values)).map_err(|e| {
+        return zhuye_plugin::resolve_plugin_config(&manifest, Some(&checked)).map_err(|e| {
             HostError {
                 msg: format!("invalid user_config for {key}: {e}"),
             }
         });
     }
-    Ok(values)
+    Ok(checked)
 }
 
 #[cfg(test)]
