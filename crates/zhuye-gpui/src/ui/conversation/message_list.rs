@@ -188,6 +188,7 @@ impl MessageListView {
                 GroupedTurnBlock::Thinking {
                     index,
                     text,
+                    variant,
                     started_at,
                     ended_at,
                 } => {
@@ -201,6 +202,7 @@ impl MessageListView {
                         ThinkingRenderOpts {
                             expanded,
                             streaming: is_streaming && ended_at.is_none(),
+                            variant,
                             started_at,
                             ended_at,
                             theme: t,

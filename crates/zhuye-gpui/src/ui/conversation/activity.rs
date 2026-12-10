@@ -27,6 +27,7 @@ pub struct ActivityStep {
 pub struct ActivityThinking {
     pub index: usize,
     pub text: String,
+    pub variant: zhuye_protocol::ThinkingDeltaKind,
     pub started_at: Option<u64>,
     pub ended_at: Option<u64>,
 }
@@ -50,6 +51,7 @@ pub enum GroupedTurnBlock {
     Thinking {
         index: usize,
         text: String,
+        variant: zhuye_protocol::ThinkingDeltaKind,
         started_at: Option<u64>,
         ended_at: Option<u64>,
     },
@@ -140,6 +142,7 @@ pub fn group_turn_items(turn: &Turn) -> Vec<GroupedTurnBlock> {
                 out.push(GroupedTurnBlock::Thinking {
                     index: th.index,
                     text: th.text,
+                    variant: th.variant,
                     started_at: th.started_at,
                     ended_at: th.ended_at,
                 });
@@ -166,6 +169,7 @@ pub fn group_turn_items(turn: &Turn) -> Vec<GroupedTurnBlock> {
             }
             TurnItem::Thinking {
                 text,
+                variant,
                 started_at,
                 ended_at,
                 ..
@@ -174,6 +178,7 @@ pub fn group_turn_items(turn: &Turn) -> Vec<GroupedTurnBlock> {
                 pending_entries.push(ActivityEntry::Thinking(ActivityThinking {
                     index: idx,
                     text: text.clone(),
+                    variant: *variant,
                     started_at: *started_at,
                     ended_at: *ended_at,
                 }));

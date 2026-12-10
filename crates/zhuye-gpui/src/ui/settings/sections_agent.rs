@@ -215,6 +215,7 @@ where
                 )),
         )
         .child(render_runtime_gates_card(cfg, t, cx, cb_rt))
+        .child(super::sections_ast::render_ast_languages_card(t, cx))
         .child(div().h(px(360.0)).child(st.permissions.clone()))
         .into_any_element()
 }

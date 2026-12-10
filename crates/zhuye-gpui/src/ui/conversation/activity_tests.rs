@@ -225,6 +225,7 @@ async fn running_activity_shows_current_work_and_session_lights_breathe(cx: &mut
         let think_running = vec![ActivityEntry::Thinking(ActivityThinking {
             index: 0,
             text: String::new(),
+            variant: zhuye_protocol::ThinkingDeltaKind::Raw,
             started_at: Some(10),
             ended_at: None,
         })];

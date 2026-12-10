@@ -180,6 +180,7 @@ where
                         ThinkingRenderOpts {
                             expanded: inner_expanded,
                             streaming: opts.turn_streaming && th.ended_at.is_none(),
+                            variant: th.variant,
                             started_at: th.started_at,
                             ended_at: th.ended_at,
                             theme: t,

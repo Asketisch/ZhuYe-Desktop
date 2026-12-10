@@ -25,6 +25,8 @@ pub struct PermissionsPageView {
     rules: Vec<PermissionRuleInfo>,
     in_tool: Entity<InputState>,
     in_pattern: Entity<InputState>,
+    in_tool_glob: Entity<InputState>,
+    in_resource_glob: Entity<InputState>,
     action: &'static str,
     scan_result: Option<SecurityScanResult>,
     scanning: bool,
@@ -36,15 +38,25 @@ impl PermissionsPageView {
     pub fn new(embedded: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ph_tool = tr("permissions.phTool", cx);
         let ph_pattern = tr("permissions.phPattern", cx);
+        let ph_tglob = tr("permissions.phToolGlob", cx);
+        let ph_rglob = tr("permissions.phResourceGlob", cx);
         let in_tool = cx.new(|cx| InputState::new(window, cx).placeholder(ph_tool));
         let in_pattern = cx.new(|cx| InputState::new(window, cx).placeholder(ph_pattern));
+        let in_tool_glob = cx.new(|cx| InputState::new(window, cx).placeholder(ph_tglob));
+        let in_resource_glob = cx.new(|cx| InputState::new(window, cx).placeholder(ph_rglob));
         cx.observe_global_in::<I18nState>(window, |this, window, cx| {
             let ph_tool = tr("permissions.phTool", cx);
             let ph_pattern = tr("permissions.phPattern", cx);
+            let ph_tglob = tr("permissions.phToolGlob", cx);
+            let ph_rglob = tr("permissions.phResourceGlob", cx);
             this.in_tool
                 .update(cx, |st, cx| st.set_placeholder(ph_tool, window, cx));
             this.in_pattern
                 .update(cx, |st, cx| st.set_placeholder(ph_pattern, window, cx));
+            this.in_tool_glob
+                .update(cx, |st, cx| st.set_placeholder(ph_tglob, window, cx));
+            this.in_resource_glob
+                .update(cx, |st, cx| st.set_placeholder(ph_rglob, window, cx));
             cx.notify();
         })
         .detach();
@@ -53,6 +65,8 @@ impl PermissionsPageView {
             rules: Vec::new(),
             in_tool,
             in_pattern,
+            in_tool_glob,
+            in_resource_glob,
             action: "allow",
             scan_result: None,
             scanning: false,
@@ -92,18 +106,24 @@ impl PermissionsPageView {
             return;
         }
         let pat = self.in_pattern.read(cx).value().trim().to_string();
+        let tglob = self.in_tool_glob.read(cx).value().trim().to_string();
+        let rglob = self.in_resource_glob.read(cx).value().trim().to_string();
         let input = PermissionRuleInput {
             tool,
             action: self.action.to_string(),
-            tool_glob: None,
+            tool_glob: (!tglob.is_empty()).then_some(tglob),
             shell_pattern: (!pat.is_empty()).then_some(pat),
-            resource_glob: None,
+            resource_glob: (!rglob.is_empty()).then_some(rglob),
         };
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
         self.in_tool.update(cx, |i, cx| i.set_value("", window, cx));
         self.in_pattern
+            .update(cx, |i, cx| i.set_value("", window, cx));
+        self.in_tool_glob
+            .update(cx, |i, cx| i.set_value("", window, cx));
+        self.in_resource_glob
             .update(cx, |i, cx| i.set_value("", window, cx));
         cx.spawn(async move |weak, cx| {
             let res = host
@@ -269,6 +289,8 @@ impl Render for PermissionsPageView {
                                     .items_center()
                                     .gap(px(6.0))
                                     .child(div().flex_1().child(Input::new(&self.in_pattern)))
+                                    .child(div().flex_1().child(Input::new(&self.in_tool_glob)))
+                                    .child(div().flex_1().child(Input::new(&self.in_resource_glob)))
                                     .child(
                                         pill_btn(
                                             "perm-add-btn",
@@ -319,10 +341,25 @@ impl Render for PermissionsPageView {
                                     ),
                             )
                             .when_some(
-                                r.shell_pattern.clone().or_else(|| r.tool_glob.clone()),
+                                r.shell_pattern
+                                    .clone()
+                                    .or_else(|| r.tool_glob.clone())
+                                    .or_else(|| r.resource_glob.clone()),
                                 |row, pat| {
+                                    let detail = if let Some(rg) = &r.resource_glob {
+                                        if pat != *rg {
+                                            format!("{pat} · res:{rg}")
+                                        } else {
+                                            format!("res:{rg}")
+                                        }
+                                    } else {
+                                        pat
+                                    };
                                     row.child(
-                                        div().text_size(px(t.fs_xs)).text_color(t.fg_4).child(pat),
+                                        div()
+                                            .text_size(px(t.fs_xs))
+                                            .text_color(t.fg_4)
+                                            .child(detail),
                                     )
                                 },
                             )

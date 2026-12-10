@@ -10,28 +10,18 @@ use gpui_kit::{
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
+use zhuye_desktop_host::domain::download_mirrors::MirrorMode;
 use zhuye_desktop_host::services::browser::{CefRuntimeStatus, PlaywrightCliStatus};
 use zhuye_desktop_host::services::plugins::{
-    BundledPluginInfo, MarketplaceInfo, MarketplacePluginInfo, PluginInfo, PluginUiHintInfo,
-    PluginUserConfigField,
+    AddMarketplaceKind, BundledPluginInfo, DiscoveredMarketplaceInfo, MarketplaceInfo,
+    MarketplacePluginInfo, PluginInfo, PluginUiHintInfo, PluginUserConfigField,
 };
 use zhuye_desktop_host::services::skills::{SkillCandidateInfo, SkillInfo, SkillMarketEntryInfo};
 
 use crate::i18n::I18nState;
-use crate::stores::{BrowserStoreHandle, browser_store};
-use crate::ui::knowledge::browser_runtime_card::{
-    BrowserRuntimeCardHandlers, render_browser_runtime_card,
-};
-use crate::ui::knowledge::marketplace_candidates::{
-    render_plugin_ui_hints_card, render_skill_candidates_card,
-};
-use crate::ui::knowledge::playwright_cli_card::{
-    PlaywrightCliCardHandlers, render_playwright_cli_card,
-};
-use crate::ui::knowledge::plugins_tab::{PluginsTabHandlers, render_plugins_tab};
-use crate::ui::knowledge::skills_tab::{
-    SkillsTabHandlers, SkillsTabState, render_marketplace_tab, render_skills_tab,
-};
+use crate::ui::knowledge::marketplace_candidates::render_skill_candidates_card;
+use crate::ui::knowledge::release_plugins_card::ReleasePluginsUiState;
+use crate::ui::knowledge::skills_tab::{SkillsTabHandlers, SkillsTabState, render_skills_tab};
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{pill_btn, theme, tr, tr_vars};
 
@@ -57,12 +47,18 @@ pub struct MarketplacePageView {
     pub(super) plugin_bool_drafts: HashMap<(String, String), bool>,
     pub(super) plugin_cfg_inputs: HashMap<(String, String), Entity<InputState>>,
     pub(super) marketplaces: Vec<MarketplaceInfo>,
+    pub(super) discovered_mkts: Vec<DiscoveredMarketplaceInfo>,
     pub(super) active_mkt: Option<String>,
     pub(super) mkt_plugins: Vec<MarketplacePluginInfo>,
+    pub(super) mkt_add_kind: AddMarketplaceKind,
+    pub(super) mkt_add_name: Entity<InputState>,
+    pub(super) mkt_add_target: Entity<InputState>,
     expanded_skills: HashSet<String>,
     query_input: Entity<InputState>,
     install_repo: Entity<InputState>,
     pub(super) browser_mirror_input: Entity<InputState>,
+    pub(super) mirror_mode: MirrorMode,
+    pub(super) release_state: ReleasePluginsUiState,
     pub(super) cef_runtime: CefRuntimeStatus,
     pub(super) pw_status: PlaywrightCliStatus,
     pub(super) busy: bool,
@@ -92,19 +88,32 @@ impl MarketplacePageView {
         let install_repo = cx.new(|cx| InputState::new(window, cx).placeholder(repo_ph));
         let mirror_ph = tr("marketplace.browserMirrorPh", cx);
         let browser_mirror_input = cx.new(|cx| InputState::new(window, cx).placeholder(mirror_ph));
-        if let Some(store_handle) = cx.try_global::<BrowserStoreHandle>().map(|h| h.0.clone()) {
+        let mkt_name_ph = tr("marketplace.mktNamePh", cx);
+        let mkt_target_ph = tr("marketplace.mktTargetPh", cx);
+        let mkt_add_name = cx.new(|cx| InputState::new(window, cx).placeholder(mkt_name_ph));
+        let mkt_add_target = cx.new(|cx| InputState::new(window, cx).placeholder(mkt_target_ph));
+        if let Some(store_handle) = cx
+            .try_global::<crate::stores::BrowserStoreHandle>()
+            .map(|h| h.0.clone())
+        {
             cx.observe(&store_handle, |_, _, cx| cx.notify()).detach();
         }
         cx.observe_global_in::<I18nState>(window, |this, window, cx| {
             let q_ph = tr("marketplace.searchPh", cx);
             let r_ph = tr("marketplace.repoPh", cx);
             let m_ph = tr("marketplace.browserMirrorPh", cx);
+            let mn_ph = tr("marketplace.mktNamePh", cx);
+            let mt_ph = tr("marketplace.mktTargetPh", cx);
             this.query_input
                 .update(cx, |st, cx| st.set_placeholder(q_ph, window, cx));
             this.install_repo
                 .update(cx, |st, cx| st.set_placeholder(r_ph, window, cx));
             this.browser_mirror_input
                 .update(cx, |st, cx| st.set_placeholder(m_ph, window, cx));
+            this.mkt_add_name
+                .update(cx, |st, cx| st.set_placeholder(mn_ph, window, cx));
+            this.mkt_add_target
+                .update(cx, |st, cx| st.set_placeholder(mt_ph, window, cx));
             cx.notify();
         })
         .detach();
@@ -123,12 +132,18 @@ impl MarketplacePageView {
             plugin_bool_drafts: HashMap::new(),
             plugin_cfg_inputs: HashMap::new(),
             marketplaces: Vec::new(),
+            discovered_mkts: Vec::new(),
             active_mkt: None,
             mkt_plugins: Vec::new(),
+            mkt_add_kind: AddMarketplaceKind::Github,
+            mkt_add_name,
+            mkt_add_target,
             expanded_skills: HashSet::new(),
             query_input,
             install_repo,
             browser_mirror_input,
+            mirror_mode: MirrorMode::AutoFailover,
+            release_state: ReleasePluginsUiState::default(),
             cef_runtime: CefRuntimeStatus::default(),
             pw_status: PlaywrightCliStatus::default(),
             busy: false,
@@ -315,145 +330,10 @@ impl Render for MarketplacePageView {
                         ))
                     })
                     .when(self.tab == MarketplaceTab::Plugins, |el| {
-                        let (w1, w2, w3, w4, w5, w6) = (
-                            cx.entity().downgrade(),
-                            cx.entity().downgrade(),
-                            cx.entity().downgrade(),
-                            cx.entity().downgrade(),
-                            cx.entity().downgrade(),
-                            cx.entity().downgrade(),
-                        );
-                        let (wb1, wb2, wb3) = (
-                            cx.entity().downgrade(),
-                            cx.entity().downgrade(),
-                            cx.entity().downgrade(),
-                        );
-                        let (wp1, wp2, wp3) = (
-                            cx.entity().downgrade(),
-                            cx.entity().downgrade(),
-                            cx.entity().downgrade(),
-                        );
-                        let cef_live = browser_store(cx)
-                            .map(|s| s.cef_runtime().clone())
-                            .filter(|c| {
-                                c.install_progress_pct.is_some()
-                                    || c.installed
-                                    || c.message.is_some()
-                            })
-                            .unwrap_or_else(|| self.cef_runtime.clone());
-                        let mut pw_live = browser_store(cx)
-                            .map(|s| s.workbench().playwright_cli.clone())
-                            .filter(|p| p.busy || p.cli_installed || p.message.is_some())
-                            .unwrap_or_else(|| self.pw_status.clone());
-                        if pw_live.node_version.is_none() {
-                            pw_live.node_version = self.pw_status.node_version.clone();
-                        }
-                        el.child(render_browser_runtime_card(
-                            &cef_live,
-                            &self.browser_mirror_input,
-                            &t,
-                            cx,
-                            BrowserRuntimeCardHandlers {
-                                on_install_online: Rc::new(move |_, cx| {
-                                    let _ = wb1.update(cx, |this, cx| {
-                                        this.install_browser_runtime(cx);
-                                    });
-                                }),
-                                on_import_offline: Rc::new(move |_, cx| {
-                                    let _ = wb2.update(cx, |this, cx| {
-                                        this.import_browser_runtime_archive(cx);
-                                    });
-                                }),
-                                on_uninstall: Rc::new(move |_, cx| {
-                                    let _ = wb3.update(cx, |this, cx| {
-                                        this.uninstall_browser_runtime(cx);
-                                    });
-                                }),
-                            },
-                        ))
-                        .child(render_playwright_cli_card(
-                            &pw_live,
-                            &t,
-                            cx,
-                            PlaywrightCliCardHandlers {
-                                on_install_cli: Rc::new(move |_, cx| {
-                                    let _ = wp1.update(cx, |this, cx| {
-                                        this.install_playwright_cli_ext(cx);
-                                    });
-                                }),
-                                on_install_browser: Rc::new(move |eng, _, cx| {
-                                    let _ = wp2.update(cx, |this, cx| {
-                                        this.install_playwright_browser_ext(eng, cx);
-                                    });
-                                }),
-                                on_uninstall: Rc::new(move |_, cx| {
-                                    let _ = wp3.update(cx, |this, cx| {
-                                        this.uninstall_playwright_cli_ext(cx);
-                                    });
-                                }),
-                            },
-                        ))
-                        .child(render_plugins_tab(
-                            &self.bundled_plugins,
-                            &self.plugins,
-                            &self.disk_plugin_configs,
-                            &self.expanded_plugin_cfg,
-                            &self.plugin_bool_drafts,
-                            &self.plugin_cfg_inputs,
-                            &t,
-                            cx,
-                            PluginsTabHandlers {
-                                on_install_local: Rc::new(move |_, cx| {
-                                    let _ = w1.update(cx, |this, cx| this.install_local_plugin(cx));
-                                }),
-                                on_toggle: Rc::new(move |id, next, _, cx| {
-                                    let _ =
-                                        w2.update(cx, |this, cx| this.toggle_plugin(id, next, cx));
-                                }),
-                                on_uninstall: Rc::new(move |id, sc, _, cx| {
-                                    let _ =
-                                        w3.update(cx, |this, cx| this.uninstall_plugin(id, sc, cx));
-                                }),
-                                on_toggle_cfg: Rc::new(move |id, fields, w, cx| {
-                                    let _ = w4.update(cx, |this, cx| {
-                                        this.toggle_plugin_cfg_panel(id, fields, w, cx);
-                                    });
-                                }),
-                                on_toggle_bool_field: Rc::new(move |id, key, val, _, cx| {
-                                    let _ = w5.update(cx, |this, cx| {
-                                        this.set_plugin_bool_field(id, key, val, cx);
-                                    });
-                                }),
-                                on_save_cfg: Rc::new(move |id, fields, _, cx| {
-                                    let _ = w6.update(cx, |this, cx| {
-                                        this.save_plugin_cfg(id, fields, cx);
-                                    });
-                                }),
-                            },
-                        ))
-                        .when(!self.ui_hints.is_empty(), |box_el| {
-                            box_el.child(render_plugin_ui_hints_card(&self.ui_hints, &t, cx))
-                        })
+                        el.child(self.render_plugins_section_tab(&t, cx))
                     })
                     .when(self.tab == MarketplaceTab::Marketplaces, |el| {
-                        let mkt_name = self.active_mkt.clone().unwrap_or_default();
-                        let w_br = cx.entity().downgrade();
-                        let w_in = cx.entity().downgrade();
-                        el.child(render_marketplace_tab(
-                            &self.marketplaces,
-                            &self.mkt_plugins,
-                            &mkt_name,
-                            &t,
-                            cx,
-                            move |mn, _, cx| {
-                                let _ = w_br.update(cx, |this, cx| this.browse_mkt(mn, cx));
-                            },
-                            move |mn_c, pn_c, _, cx| {
-                                let _ = w_in.update(cx, |this, cx| {
-                                    this.install_from_mkt(mn_c, pn_c, cx);
-                                });
-                            },
-                        ))
+                        el.child(self.render_marketplaces_section_tab(&t, cx))
                     }),
             )
     }
