@@ -214,7 +214,11 @@ fn handle_cef_command(
                 Arc::clone(&render),
             );
             let mut client = build_tab_client(Arc::clone(&state));
-            let mut win = WindowInfo::default().set_as_windowless(std::ptr::null_mut());
+            #[cfg(target_os = "linux")]
+            let window_parent = 0;
+            #[cfg(not(target_os = "linux"))]
+            let window_parent = std::ptr::null_mut();
+            let mut win = WindowInfo::default().set_as_windowless(window_parent);
             if cfg!(target_os = "macos") {
                 win.shared_texture_enabled = 1;
             }
@@ -238,9 +242,11 @@ fn handle_cef_command(
                 {
                     *g = Some(browser.clone());
                 }
-                if state.dev_tools_reg.lock().map_or(true, |g| g.is_none())
-                    && let Some(host) = browser.host()
-                {
+                let needs_attach = match state.dev_tools_reg.lock() {
+                    Ok(guard) => guard.is_none(),
+                    Err(poisoned) => poisoned.into_inner().is_none(),
+                };
+                if needs_attach && let Some(host) = browser.host() {
                     attach_devtools_observer(&state, &host);
                 }
             }

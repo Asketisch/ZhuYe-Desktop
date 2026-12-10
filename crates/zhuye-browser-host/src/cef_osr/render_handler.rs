@@ -138,8 +138,8 @@ impl TabRenderShared {
 }
 
 wrap_render_handler! {
-    /// CEF `RenderHandler` 实现：向共享内存写入零 JPEG 压缩的 BGRA8 帧并透传 IME 光标矩形。
-    pub struct ZhuyeRenderHandler {
+    // CEF `RenderHandler` 实现：向共享内存写入零 JPEG 压缩的 BGRA8 帧并透传 IME 光标矩形。
+    struct ZhuyeRenderHandler {
         shared: Arc<TabRenderShared>,
     }
 
