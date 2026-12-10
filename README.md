@@ -6,13 +6,19 @@
   <b>中文</b> · <a href="README.en.md">English</a>
 </p>
 
-
-[![CI](https://github.com/Asketisch/ZhuYe-Desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/Asketisch/ZhuYe-Desktop/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/Asketisch/ZhuYe-Desktop)](https://github.com/Asketisch/ZhuYe-Desktop/releases)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Pure Rust GPUI](https://img.shields.io/badge/GPUI-gpui--fast-orange)]()
-[![Rust](https://img.shields.io/badge/Rust-100%25-dea584)]()
-[![English](https://img.shields.io/badge/README-English-blue.svg)](README.en.md)
+<p align="center">
+  <a href="https://github.com/Asketisch/ZhuYe-Desktop/actions/workflows/ci.yml"><img src="https://github.com/Asketisch/ZhuYe-Desktop/actions/workflows/ci.yml/badge.svg" alt="CI 状态"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="许可证：Apache-2.0"></a>
+  <a href="https://github.com/Asketisch/ZhuYe-Desktop/releases/latest"><img src="https://img.shields.io/github/v/release/Asketisch/ZhuYe-Desktop?style=flat-square" alt="最新发布版本"></a>
+  <a href="#快速开始"><img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-2ea44f?style=flat-square" alt="支持平台"></a>
+  <a href="#快速开始"><img src="https://img.shields.io/badge/arch-x86_64%20%7C%20arm64-2ea44f?style=flat-square" alt="支持架构"></a>
+  <img src="https://img.shields.io/badge/MSRV-1.85%2B-orange?style=flat-square" alt="最低支持 Rust 1.85+">
+  <img src="https://img.shields.io/badge/Python-%E2%89%A5%203.10-blue?style=flat-square" alt="Python ≥ 3.10">
+  <img src="https://img.shields.io/badge/GPUI-gpui--fast-orange?style=flat-square" alt="gpui-fast 原生 GPU 渲染">
+  <img src="https://img.shields.io/badge/Rust-100%25-dea584?style=flat-square" alt="纯 Rust 实现">
+  <a href="https://github.com/Asketisch/ZhuYe-Desktop/releases/latest"><img src="https://img.shields.io/github/downloads/Asketisch/ZhuYe-Desktop/total?style=flat-square&label=release%20downloads" alt="Release 总下载量"></a>
+  <a href="https://github.com/Asketisch/ZhuYe-Desktop/stargazers"><img src="https://img.shields.io/github/stars/Asketisch/ZhuYe-Desktop?style=flat-square&label=stars" alt="GitHub Stars"></a>
+</p>
 
 > 烛夜（ZhuYe）独立桌面应用：**纯 Rust + GPUI 原生界面**（`longbridge/gpui-kit` + `gpui-fast`），通过纯 Rust 宿主机（`zhuye-desktop-host`）直连烛夜 agent 核心，零 WebView 与零 JS 运行时开销。
 
