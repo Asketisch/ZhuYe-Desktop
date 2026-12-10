@@ -13,9 +13,9 @@ use std::time::Duration;
 
 use cef::{
     App, BrowserProcessHandler, BrowserSettings, CefString, CommandLine, ImplApp, ImplBrowser,
-    ImplBrowserHost, ImplCommandLine, State, WindowInfo, browser_host_create_browser_sync,
-    do_message_loop_work, execute_process, initialize, shutdown, wrap_app,
-    wrap_browser_process_handler,
+    ImplBrowserHost, ImplBrowserProcessHandler, ImplCommandLine, State, WindowInfo, WrapApp,
+    WrapBrowserProcessHandler, browser_host_create_browser_sync, do_message_loop_work,
+    execute_process, initialize, shutdown, wrap_app, wrap_browser_process_handler,
 };
 use serde_json::json;
 use tokio::sync::mpsc as tokio_mpsc;

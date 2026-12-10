@@ -4,8 +4,8 @@ use std::os::raw::c_int;
 use std::sync::{Arc, Mutex};
 
 use cef::{
-    AcceleratedPaintInfo, Browser, ColorType, ImplRenderHandler, PaintElementType, Range, Rect,
-    RenderHandler, ScreenInfo, wrap_render_handler,
+    AcceleratedPaintInfo, Browser, ImplRenderHandler, PaintElementType, Range, Rect, RenderHandler,
+    ScreenInfo, WrapRenderHandler, wrap_render_handler,
 };
 use tokio::sync::mpsc::UnboundedSender;
 use zhuye_browser_ipc::shm::{DEFAULT_SLOT_CAPACITY, ShmTripleBufferWriter};
@@ -88,6 +88,7 @@ impl TabRenderShared {
 
     #[cfg(target_os = "macos")]
     fn push_macos_iosurface(&self, info: &AcceleratedPaintInfo) {
+        use cef::ColorType;
         use objc2_io_surface::{IOSurfaceLockOptions, IOSurfaceRef};
 
         let ptr = info.shared_texture_io_surface;

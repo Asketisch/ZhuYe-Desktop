@@ -8,9 +8,11 @@ use cef::{
     BeforeDownloadCallback, Browser, BrowserHost, BrowserSettings, CefString, CefStringList,
     Client, DialogHandler, DictionaryValue, DownloadHandler, DownloadItem, DownloadItemCallback,
     FileDialogCallback, FileDialogMode, Frame, ImplBeforeDownloadCallback, ImplBrowser,
-    ImplDownloadItem, ImplFileDialogCallback, ImplJsdialogCallback, JsdialogCallback,
+    ImplDialogHandler, ImplDownloadHandler, ImplDownloadItem, ImplFileDialogCallback,
+    ImplJsdialogCallback, ImplJsdialogHandler, ImplLifeSpanHandler, JsdialogCallback,
     JsdialogHandler, JsdialogType, LifeSpanHandler, PopupFeatures, WindowInfo,
-    WindowOpenDisposition, wrap_dialog_handler, wrap_download_handler, wrap_jsdialog_handler,
+    WindowOpenDisposition, WrapDialogHandler, WrapDownloadHandler, WrapJsdialogHandler,
+    WrapLifeSpanHandler, wrap_dialog_handler, wrap_download_handler, wrap_jsdialog_handler,
     wrap_life_span_handler,
 };
 use serde_json::json;
