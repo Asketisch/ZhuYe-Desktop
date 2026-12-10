@@ -4,6 +4,10 @@
 
 ## 未发布
 
+(无)
+
+## 0.1.0 — 2026-12-11
+
 - **升级 `zhuye-agent` 至 `b8b12892`（新增 `zhuye-code-search` 插件全链路接入）并修复 Windows CI 阻断项**：
   1. **代码索引检索插件全链路（`zhuye-agent` · `crates/zhuye-desktop-host` · `crates/zhuye-gpui`）**：引入上游 `zhuye-code-search` crate 与 `plugins/code-search/`（`kind = "binary-local"`）清单；新增 `services::plugins::{code_search, code_search_shim}` 与 `--mcp-code-search` 内置 stdio CLI 回退入口，支持无 Cargo 发布安装包一键安装启用、`coidx` 工具链目录绑定、`[plugins.config.code-search]` (`mode` / `base_url` / `bin_dir`) 校验、磁盘配置保留与 Remote HTTP / Local / Degraded 模式实时诊断；扩展中心新增 `code_search_card` 卡片与双语词条（`marketplace.cs*`）。
   2. **Windows CI Clippy 与 MSYS2 隔离路径修复（`crates/zhuye-desktop-host` · `tests/`）**：将 `services::download::tests` 中的 `extract_tar_archive_safely` 导入收拢至 `#[cfg(unix)]` 测试内部，消除 Windows 目标 `-D unused-imports` 失败；加固 `tests/lib.sh` `copy_posix_tools_bin` 在 MSYS2/Cygwin 下优先从 `/usr/bin`/`/bin` 复制完整 `.exe` 及运行库 DLL（规避 `Git/bin/bash.exe` 包装器缺失 `libwinpthread-1.dll`），并在 `tests/static/e2e-deps.test.sh` 清空 `BASH_ENV` 完成 9/9 用例修复。
