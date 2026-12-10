@@ -237,3 +237,103 @@ fn offline_archive_install_succeeds() {
     assert!(current.exists());
     assert!(discover_cef_runtime_dir_in(&root, None).is_some());
 }
+
+#[tokio::test]
+async fn candidate_tags_pick_latest_compatible_and_follow_release_tag_redirect() {
+    let server = MockServer::start().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let (archive, sha, size_bytes) = make_bundle_tarball(&work, "latest-bundle.tar.gz");
+    let archive_bytes = std::fs::read(&archive).unwrap();
+    let platform = current_platform_slug().unwrap();
+
+    #[cfg(target_os = "macos")]
+    let (sidecar_rel, cef_rel) = (
+        "ZhuyeBrowserHost.app/Contents/MacOS/zhuye-browser-host",
+        "ZhuyeBrowserHost.app/Contents/Frameworks",
+    );
+    #[cfg(target_os = "windows")]
+    let (sidecar_rel, cef_rel) = ("zhuye-browser-host.exe", ".");
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let (sidecar_rel, cef_rel) = ("zhuye-browser-host", ".");
+
+    let incompatible = serde_json::json!({
+        "schemaVersion": 1,
+        "releaseVersion": "9.0.0",
+        "releaseTag": "browser-runtime-v9.0.0",
+        "cefVersion": PINNED_CEF_VERSION,
+        "ipcProtocolVersion": IPC_PROTOCOL_VERSION + 10,
+        "platforms": {}
+    });
+    let latest_redirect = serde_json::json!({
+        "schemaVersion": 1,
+        "releaseVersion": "0.1.3",
+        "releaseTag": "browser-runtime-v0.1.3",
+        "cefVersion": PINNED_CEF_VERSION,
+        "ipcProtocolVersion": IPC_PROTOCOL_VERSION,
+        "platforms": {
+            platform: {
+                "filename": "latest-bundle.tar.gz",
+                "sha256": sha,
+                "sizeBytes": size_bytes,
+                "sidecarRelPath": sidecar_rel,
+                "cefRelPath": cef_rel,
+                "cefOsr": true
+            }
+        }
+    });
+
+    Mock::given(method("GET"))
+        .and(path(
+            "/browser-runtime-v9.0.0/browser-runtime-manifest.json",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(incompatible))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/browser-runtime-latest/browser-runtime-manifest.json",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(latest_redirect))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/browser-runtime-v0.1.3/latest-bundle.tar.gz"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(archive_bytes))
+        .mount(&server)
+        .await;
+
+    let uri = server.uri();
+    let client = build_download_client().unwrap();
+    let root = tmp.path().join("runtimes");
+    let tags = vec![
+        "browser-runtime-v9.0.0".to_string(),
+        "browser-runtime-latest".to_string(),
+    ];
+    let (_cur, ver, mirror) = install_from_candidate_tags_in_root(
+        &root,
+        &client,
+        "Asketisch/ZhuYe-Desktop",
+        &tags,
+        |tag| {
+            vec![MirrorCandidate {
+                label: "模拟源".into(),
+                url: format!("{uri}/{tag}/browser-runtime-manifest.json"),
+            }]
+        },
+        |asset_tag, file| {
+            vec![MirrorCandidate {
+                label: "模拟源".into(),
+                url: format!("{uri}/{asset_tag}/{file}"),
+            }]
+        },
+        None,
+    )
+    .await
+    .expect("should skip incompatible v9 and follow releaseTag redirect");
+
+    assert_eq!(ver, "0.1.3");
+    assert_eq!(mirror, "模拟源");
+    assert!(discover_cef_runtime_dir_in(&root, None).is_some());
+}

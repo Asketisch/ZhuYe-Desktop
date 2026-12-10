@@ -10,15 +10,15 @@ pub(crate) use super::cef_archive::{extract_archive_safely, switch_current_link}
 #[cfg(test)]
 pub(crate) use super::cef_archive::{has_unsafe_path_component, is_safe_symlink_target};
 use super::cef_download::{
-    DownloadProgress, build_download_client, download_verified_archive,
-    fetch_manifest_with_failover,
+    DownloadProgress, build_download_client, discover_runtime_tags, download_verified_archive,
+    fetch_manifest_with_failover, resolve_manifest_for_tags,
 };
 use crate::domain::browser::runtime_manifest::{
-    CEF_MIRROR_ENV, InstalledRuntimeMeta, MirrorCandidate, PINNED_CEF_VERSION,
-    RUNTIME_MANIFEST_FILENAME, cef_runtimes_root, current_platform_slug,
-    discover_cef_runtime_dir_in, discover_sidecar_executable_in, effective_runtime_repo_and_tag,
-    github_release_asset_url, has_cef_binary, read_installed_meta, resolve_candidate_urls,
-    write_installed_meta,
+    BrowserRuntimeManifest, CEF_MIRROR_ENV, InstalledRuntimeMeta, LATEST_BROWSER_RUNTIME_TAG,
+    MirrorCandidate, PINNED_CEF_VERSION, RUNTIME_MANIFEST_FILENAME, cef_runtimes_root,
+    current_platform_slug, discover_cef_runtime_dir_in, discover_sidecar_executable_in,
+    effective_runtime_repo_and_tag, github_release_asset_url, has_cef_binary,
+    is_direct_manifest_mirror, read_installed_meta, resolve_candidate_urls, write_installed_meta,
 };
 
 /// 下载并安装与当前 IPC 协议版本匹配的独立浏览器运行时扩展（GitHub Releases + 国内多路代理）。
@@ -38,11 +38,7 @@ pub async fn install_cef_runtime(
                 .filter(|s| !s.is_empty())
         });
 
-    let (repo, tag) = effective_runtime_repo_and_tag();
-    let gh_manifest = github_release_asset_url(&repo, &tag, RUNTIME_MANIFEST_FILENAME);
-    let manifest_cands =
-        resolve_candidate_urls(&gh_manifest, RUNTIME_MANIFEST_FILENAME, effective_mirror);
-    let manifest_cands_clone = manifest_cands.clone();
+    let (repo, explicit_tag) = effective_runtime_repo_and_tag();
 
     let (tx, mut rx) = mpsc::unbounded_channel::<DownloadProgress>();
     let agent_prog = agent.clone();
@@ -75,18 +71,16 @@ pub async fn install_cef_runtime(
             Some(1),
             None,
             None,
-            Some("正在获取浏览器运行时清单…".to_string()),
+            Some("正在获取最新浏览器运行时清单…".to_string()),
         )
         .await;
 
     let root = cef_runtimes_root();
-    let res = install_from_remote_in_root(
+    let res = install_latest_in_root(
         &root,
-        &manifest_cands_clone,
-        |file_name| {
-            let gh_asset = github_release_asset_url(&repo, &tag, file_name);
-            resolve_candidate_urls(&gh_asset, file_name, effective_mirror)
-        },
+        &repo,
+        explicit_tag.as_deref(),
+        effective_mirror,
         Some(&tx),
     )
     .await;
@@ -179,7 +173,84 @@ pub async fn uninstall_cef_runtime(
     Ok(())
 }
 
-/// 在指定根目录执行清单解析、故障转移下载、校验并落盘（供真实逻辑与 `wiremock` 集成测试共用）。
+/// 自动发现最新兼容 `browser-runtime-v*` Release（或尊重显式 tag/自定义源），完成下载校验并安装。
+async fn install_latest_in_root(
+    root: &Path,
+    repo: &str,
+    explicit_tag: Option<&str>,
+    mirror_override: Option<&str>,
+    progress_tx: Option<&mpsc::UnboundedSender<DownloadProgress>>,
+) -> Result<(PathBuf, String, String), String> {
+    let client = build_download_client()?;
+    let candidate_tags = if let Some(tag) = explicit_tag {
+        vec![tag.trim().to_string()]
+    } else if is_direct_manifest_mirror(mirror_override) {
+        let mut tags = vec![LATEST_BROWSER_RUNTIME_TAG.to_string()];
+        for t in discover_runtime_tags(&client, repo, None).await {
+            if !tags.contains(&t) {
+                tags.push(t);
+            }
+        }
+        tags
+    } else {
+        discover_runtime_tags(&client, repo, mirror_override).await
+    };
+
+    install_from_candidate_tags_in_root(
+        root,
+        &client,
+        repo,
+        &candidate_tags,
+        |tag| {
+            let gh = github_release_asset_url(repo, tag, RUNTIME_MANIFEST_FILENAME);
+            resolve_candidate_urls(&gh, RUNTIME_MANIFEST_FILENAME, mirror_override)
+        },
+        |asset_tag, file_name| {
+            let gh = github_release_asset_url(repo, asset_tag, file_name);
+            resolve_candidate_urls(&gh, file_name, mirror_override)
+        },
+        progress_tx,
+    )
+    .await
+}
+
+/// 从给定有序候选 tag 列表选择最新兼容清单并下载安装（供真实逻辑与 `wiremock` 集成测试共用）。
+pub(crate) async fn install_from_candidate_tags_in_root<FM, FA>(
+    root: &Path,
+    client: &reqwest::Client,
+    repo: &str,
+    candidate_tags: &[String],
+    manifest_candidates_fn: FM,
+    asset_candidates_fn: FA,
+    progress_tx: Option<&mpsc::UnboundedSender<DownloadProgress>>,
+) -> Result<(PathBuf, String, String), String>
+where
+    FM: Fn(&str) -> Vec<MirrorCandidate>,
+    FA: Fn(&str, &str) -> Vec<MirrorCandidate>,
+{
+    let platform = current_platform_slug()
+        .ok_or_else(|| "当前操作系统或 CPU 架构暂不支持 CEF 扩展".to_string())?;
+    let (manifest, asset_tag, _) = resolve_manifest_for_tags(
+        client,
+        repo,
+        candidate_tags,
+        IPC_PROTOCOL_VERSION,
+        manifest_candidates_fn,
+    )
+    .await?;
+    finish_remote_install_in_root(
+        root,
+        client,
+        platform,
+        manifest,
+        |file_name| asset_candidates_fn(&asset_tag, file_name),
+        progress_tx,
+    )
+    .await
+}
+
+/// 在指定根目录执行清单解析、故障转移下载、校验并落盘（供显式候选清单单测使用）。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn install_from_remote_in_root<F>(
     root: &Path,
     manifest_candidates: &[MirrorCandidate],
@@ -201,6 +272,28 @@ where
         ));
     }
 
+    finish_remote_install_in_root(
+        root,
+        &client,
+        platform,
+        manifest,
+        asset_candidates_fn,
+        progress_tx,
+    )
+    .await
+}
+
+async fn finish_remote_install_in_root<F>(
+    root: &Path,
+    client: &reqwest::Client,
+    platform: &str,
+    manifest: BrowserRuntimeManifest,
+    asset_candidates_fn: F,
+    progress_tx: Option<&mpsc::UnboundedSender<DownloadProgress>>,
+) -> Result<(PathBuf, String, String), String>
+where
+    F: Fn(&str) -> Vec<MirrorCandidate>,
+{
     let asset = manifest.platforms.get(platform).ok_or_else(|| {
         format!(
             "远端清单 {} 未包含当前平台 {platform} 的构建产物",

@@ -129,3 +129,101 @@ fn rejects_path_traversal_in_installed_meta() {
         .is_some()
     );
 }
+
+#[test]
+fn parses_and_sorts_latest_runtime_tags_from_atom_json_and_html() {
+    use super::super::runtime_release::{
+        parse_runtime_tags_from_atom, parse_runtime_tags_from_html,
+        parse_runtime_tags_from_releases_json, sort_runtime_tags_desc, with_latest_alias_fallback,
+    };
+
+    let atom = r#"
+    <feed>
+      <entry>
+        <link rel="alternate" href="https://github.com/Asketisch/ZhuYe-Desktop/releases/tag/v0.0.10"/>
+        <title>v0.0.10</title>
+      </entry>
+      <entry>
+        <link rel="alternate" href="https://github.com/Asketisch/ZhuYe-Desktop/releases/tag/browser-runtime-v0.1.0"/>
+        <title>browser-runtime-v0.1.0</title>
+      </entry>
+      <entry>
+        <link rel="alternate" href="https://github.com/Asketisch/ZhuYe-Desktop/releases/tag/browser-runtime-v0.1.10"/>
+        <title>browser-runtime-v0.1.10</title>
+      </entry>
+    </feed>"#;
+    assert_eq!(
+        parse_runtime_tags_from_atom(atom),
+        vec![
+            "browser-runtime-v0.1.10".to_string(),
+            "browser-runtime-v0.1.0".to_string()
+        ]
+    );
+
+    let json = serde_json::json!([
+        { "tag_name": "v0.0.10", "draft": false, "prerelease": false },
+        { "tag_name": "browser-runtime-v0.2.0-rc1", "draft": false, "prerelease": true },
+        { "tag_name": "browser-runtime-v0.1.2", "draft": false, "prerelease": false },
+        { "tag_name": "browser-runtime-v0.1.11", "draft": false, "prerelease": false },
+        { "tag_name": "browser-runtime-v0.9.9", "draft": true, "prerelease": false }
+    ])
+    .to_string();
+    assert_eq!(
+        parse_runtime_tags_from_releases_json(json.as_bytes()).unwrap(),
+        vec![
+            "browser-runtime-v0.1.11".to_string(),
+            "browser-runtime-v0.1.2".to_string()
+        ]
+    );
+
+    let html = r#"<a href="/Asketisch/ZhuYe-Desktop/releases/tag/browser-runtime-v0.1.3">v0.1.3</a>
+                  <a href="/Asketisch/ZhuYe-Desktop/releases/tag/browser-runtime-v0.1.0">v0.1.0</a>"#;
+    assert_eq!(
+        parse_runtime_tags_from_html(html),
+        vec![
+            "browser-runtime-v0.1.3".to_string(),
+            "browser-runtime-v0.1.0".to_string()
+        ]
+    );
+
+    let sorted = sort_runtime_tags_desc(vec![
+        "browser-runtime-v0.1.0".into(),
+        "browser-runtime-v0.1.2".into(),
+        "browser-runtime-v0.1.10".into(),
+        "browser-runtime-v0.1.2".into(),
+        "bad/../tag".into(),
+    ]);
+    assert_eq!(
+        sorted,
+        vec![
+            "browser-runtime-v0.1.10",
+            "browser-runtime-v0.1.2",
+            "browser-runtime-v0.1.0"
+        ]
+    );
+    assert_eq!(
+        with_latest_alias_fallback(sorted)
+            .last()
+            .map(String::as_str),
+        Some(LATEST_BROWSER_RUNTIME_TAG)
+    );
+}
+
+#[test]
+fn effective_runtime_repo_and_tag_defaults_to_dynamic_latest() {
+    assert!(!is_direct_manifest_mirror(None));
+    assert!(!is_direct_manifest_mirror(Some("https://gh-proxy.com/")));
+    assert!(is_direct_manifest_mirror(Some(
+        "https://cdn.example.com/zhuye-cef/"
+    )));
+    assert!(is_direct_manifest_mirror(Some(
+        "https://mirror.example.com/browser-runtime-manifest.json"
+    )));
+    let (repo, tag) = effective_runtime_repo_and_tag();
+    if std::env::var_os(RUNTIME_REPO_ENV).is_none() {
+        assert_eq!(repo, DEFAULT_RUNTIME_REPO);
+    }
+    if std::env::var_os(RUNTIME_TAG_ENV).is_none() {
+        assert_eq!(tag, None);
+    }
+}

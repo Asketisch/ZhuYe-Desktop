@@ -7,6 +7,7 @@
 //! - [`snapshot`]：可及性树裁剪与 `[ref=eN]` 元素绑定表；
 //! - [`frame`]：零 Base64 像素帧载体（macOS `IOSurface` / 原始 BGRA / 兼容 JPEG）；
 //! - [`runtime_manifest`]：CEF 运行时平台清单与按需安装发现逻辑；
+//! - [`runtime_release`]：GitHub `browser-runtime-v*` 最新发布版本探测与协议协商；
 //! - [`playwright_cli`]：Playwright CLI 扩展运行时发现、内核清单与安全策略判定；
 //! - [`ipc`]：宿主与 Sidecar 进程间共享控制协议与三缓冲环（重导出 `zhuye_browser_ipc`）。
 
@@ -17,6 +18,7 @@ pub mod lease;
 pub mod playwright_cli;
 pub mod policy;
 pub mod runtime_manifest;
+pub mod runtime_release;
 pub mod snapshot;
 pub mod tab;
 

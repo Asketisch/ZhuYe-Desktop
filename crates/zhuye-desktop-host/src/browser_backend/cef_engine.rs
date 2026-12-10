@@ -66,8 +66,8 @@ impl CefSidecarEngine {
         let profile = zhuye_browser::chrome::profile_dir();
         let _ = std::fs::create_dir_all(&profile);
 
-        let mut child = Command::new(&sidecar_bin)
-            .arg("--connect")
+        let mut cmd = Command::new(&sidecar_bin);
+        cmd.arg("--connect")
             .arg(format!("127.0.0.1:{port}"))
             .arg("--cef-dir")
             .arg(&cef_runtime_dir)
@@ -76,7 +76,17 @@ impl CefSidecarEngine {
             .env("ZHUYE_SIDECAR_TOKEN", &auth_token)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(target_os = "linux")]
+        {
+            let prev = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
+            let mut paths = vec![cef_runtime_dir.clone()];
+            paths.extend(std::env::split_paths(&prev));
+            if let Ok(joined) = std::env::join_paths(paths) {
+                cmd.env("LD_LIBRARY_PATH", joined);
+            }
+        }
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("启动 zhuye-browser-host 失败: {e}"))?;
 

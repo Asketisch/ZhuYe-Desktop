@@ -111,6 +111,14 @@ jobs:
           if (-not (Get-Command cmake.exe -ErrorAction SilentlyContinue)) {
             choco install cmake --installargs 'ADD_CMAKE_TO_PATH=System' -y --no-progress
           }
+          foreach ($dir in @('C:\ProgramData\chocolatey\bin', 'C:\Program Files\CMake\bin', 'C:\Program Files (x86)\CMake\bin')) {
+            if (Test-Path $dir) {
+              $dir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+              $env:PATH = "$dir;$env:PATH"
+            }
+          }
+          cmake --version
+          ninja --version
 
       - name: Cache Cargo registry & target
         uses: Swatinem/rust-cache@v2
@@ -182,6 +190,7 @@ jobs:
           ver="${GITHUB_REF_NAME#browser-runtime-v}"
           bash scripts/gen-browser-runtime-manifest.sh \
             --release-version="$ver" \
+            --release-tag="${{ github.ref_name }}" \
             --require-platforms=macosarm64,macosx64,windows64,windowsarm64,linux64 \
             runtime-assets runtime-assets/browser-runtime-manifest.json
           (
@@ -210,5 +219,29 @@ jobs:
             runtime-assets/*
           generate_release_notes: true
           # 固定 false：防止 browser-runtime-v* 扩展发布抢占主客户端的 /releases/latest
+          make_latest: 'false'
+          fail_on_unmatched_files: true
+
+      - name: Refresh rolling browser-runtime-latest manifest pointer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f browser-runtime-latest "${{ github.sha }}"
+          git push -f origin refs/tags/browser-runtime-latest
+
+      - name: Update browser-runtime-latest Release manifest
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: browser-runtime-latest
+          name: browser-runtime-latest
+          body: |
+            自动指向最新浏览器运行时扩展清单（当前版本：[`${{ github.ref_name }}`](https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }})）。
+          files: |
+            runtime-assets/browser-runtime-manifest.json
+            runtime-assets/SHA256SUMS.txt
           make_latest: 'false'
           fail_on_unmatched_files: true
