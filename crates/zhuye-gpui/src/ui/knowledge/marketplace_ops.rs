@@ -18,6 +18,7 @@ impl MarketplacePageView {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
+        let accel = self.current_accel_options(cx);
         self.busy = true;
         cx.notify();
         cx.spawn(async move |weak, cx| {
@@ -32,15 +33,19 @@ impl MarketplacePageView {
                     let mk = services::plugins::list_marketplaces(&agent);
                     let cef = services::browser::cef_runtime_status();
                     let pw = services::browser::playwright_cli_status(&agent).await;
-                    (sk, cd, bp, pl, uh, dc, mk, cef, pw)
+                    let presets = services::plugins::list_lfm_model_presets();
+                    let local_models = services::plugins::probe_local_models();
+                    (sk, cd, bp, pl, uh, dc, mk, cef, pw, presets, local_models)
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.busy = false;
                 this.loaded = true;
-                if let Ok((sk, cd, bp, pl, uh, dc, mk, cef, pw)) = res {
+                if let Ok((sk, cd, bp, pl, uh, dc, mk, cef, pw, presets, local_models)) = res {
                     this.cef_runtime = cef;
                     this.pw_status = pw;
+                    this.release_state.lfm_presets = presets;
+                    this.release_state.local_models = local_models;
                     match sk {
                         Ok(list) => this.skills = list,
                         Err(e) => this.error = Some(e.msg),
@@ -61,9 +66,13 @@ impl MarketplacePageView {
                             .collect();
                     }
                     this.marketplaces = mk;
+                    if this.release_state.catalog.is_none() {
+                        this.refresh_official_plugins(cx);
+                    }
                 }
                 cx.notify();
             });
+            let _ = accel;
         })
         .detach();
     }
@@ -100,7 +109,7 @@ impl MarketplacePageView {
         .detach();
     }
 
-    /// 从 GitHub 仓库或 skills.sh 市场安装技能并刷新目录。
+    /// 从 GitHub 仓库或 skills.sh 市场加速安装技能并刷新目录。
     pub(super) fn install_skill(
         &mut self,
         source: String,
@@ -113,14 +122,18 @@ impl MarketplacePageView {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
+        let accel = self.current_accel_options(cx);
         self.busy = true;
         cx.spawn(async move |weak, cx| {
             let res = host
                 .spawn_agent(|agent| async move {
                     if from_market {
-                        services::skills::install_skill_from_market(&agent, &source).await
+                        services::skills::install_skill_from_market_with_accel(
+                            &agent, &source, &accel,
+                        )
+                        .await
                     } else {
-                        services::skills::install_skill(&agent, &source).await
+                        services::skills::install_skill_with_accel(&agent, &source, &accel).await
                     }
                 })
                 .await;

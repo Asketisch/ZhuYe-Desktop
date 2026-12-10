@@ -13,6 +13,7 @@ use crate::stores::AgentStoreHandle;
 use crate::stores::types::ToastKind;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
 use crate::ui::knowledge::marketplace_page::MarketplacePageView;
+use crate::ui::nav::NavController;
 use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, tr};
 
 impl MarketplacePageView {
@@ -260,7 +261,14 @@ pub(super) fn render_plugin_ui_hints_card(
                         ),
                 )
                 .when_some(h.command.clone(), |row, cmd| {
-                    row.child(badge_pill(cmd, t.surface_2, t.fg_3, t))
+                    let cmd_jump = cmd.clone();
+                    row.child(
+                        pill_btn(format!("uh-cmd-{}-{}", h.plugin, h.id), cmd, false, t).on_click(
+                            move |_, _, cx| {
+                                NavController::open_chat_with_prefill(format!("{cmd_jump} "), cx);
+                            },
+                        ),
+                    )
                 })
         }))
 }

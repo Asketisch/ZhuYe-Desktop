@@ -19,6 +19,7 @@ pub mod routing_panel;
 pub mod routing_state;
 pub mod sections;
 pub mod sections_agent;
+pub mod sections_ast;
 pub mod settings_ops;
 pub mod view;
 

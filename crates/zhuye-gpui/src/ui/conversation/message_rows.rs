@@ -179,6 +179,7 @@ fn render_image_attachment_tile(
 pub(crate) struct ThinkingRenderOpts<'a> {
     pub expanded: bool,
     pub streaming: bool,
+    pub variant: zhuye_protocol::ThinkingDeltaKind,
     pub started_at: Option<u64>,
     pub ended_at: Option<u64>,
     pub theme: &'a ZhuyeTheme,
@@ -254,6 +255,18 @@ where
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .text_color(if streaming { t.accent } else { t.fg_3 })
                         .child(header),
+                )
+                .when_some(
+                    match opts.variant {
+                        zhuye_protocol::ThinkingDeltaKind::Summary => {
+                            Some(tr("chat.thinkingKindSummary", cx))
+                        }
+                        zhuye_protocol::ThinkingDeltaKind::Raw => {
+                            Some(tr("chat.thinkingKindRaw", cx))
+                        }
+                        zhuye_protocol::ThinkingDeltaKind::Unknown => None,
+                    },
+                    |row, label| row.child(badge_pill(label, t.surface_2, t.fg_4, t)),
                 ),
         )
         .when(expanded, |this| {

@@ -3,14 +3,15 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::{
     AnyElement, App, Entity, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
     Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services::plugins::{BundledPluginInfo, PluginInfo, PluginUserConfigField};
 
-use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
+use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
+use crate::ui::knowledge::plugin_config_form::{PickConfigPathCb, render_user_config_panel};
 use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, tr};
 
 pub(crate) type UnitPluginCb = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -23,10 +24,13 @@ pub(crate) type ToggleBoolFieldCb = Rc<dyn Fn(String, String, bool, &mut Window,
 /// 插件 Tab 交互回调表。
 pub(crate) struct PluginsTabHandlers {
     pub on_install_local: UnitPluginCb,
+    pub on_install_archive: UnitPluginCb,
+    pub on_rescan: UnitPluginCb,
     pub on_toggle: TogglePluginCb,
     pub on_uninstall: UninstallPluginCb,
     pub on_toggle_cfg: PluginFieldsCb,
     pub on_toggle_bool_field: ToggleBoolFieldCb,
+    pub on_pick_config_path: PickConfigPathCb,
     pub on_save_cfg: PluginFieldsCb,
 }
 
@@ -57,11 +61,37 @@ pub(crate) fn render_plugins_tab(
                     t,
                 ))
                 .child(
-                    pill_btn("pl-inst-local", tr("marketplace.installLocal", cx), true, t)
-                        .on_click({
-                            let cb = h.on_install_local.clone();
-                            move |_, w, cx| cb(w, cx)
-                        }),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            pill_btn("pl-rescan", tr("marketplace.rescan", cx), false, t).on_click(
+                                {
+                                    let cb = h.on_rescan.clone();
+                                    move |_, w, cx| cb(w, cx)
+                                },
+                            ),
+                        )
+                        .child(
+                            pill_btn(
+                                "pl-inst-arch",
+                                tr("marketplace.installArchive", cx),
+                                false,
+                                t,
+                            )
+                            .on_click({
+                                let cb = h.on_install_archive.clone();
+                                move |_, w, cx| cb(w, cx)
+                            }),
+                        )
+                        .child(
+                            pill_btn("pl-inst-local", tr("marketplace.installLocal", cx), true, t)
+                                .on_click({
+                                    let cb = h.on_install_local.clone();
+                                    move |_, w, cx| cb(w, cx)
+                                }),
+                        ),
                 ),
         )
         .children(bundled.iter().enumerate().map(|(i, b)| {
@@ -373,105 +403,5 @@ fn render_installed_row(
                 h,
             ))
         })
-        .into_any_element()
-}
-
-fn render_user_config_panel(
-    plugin_id: &str,
-    fields: &[PluginUserConfigField],
-    bool_drafts: &HashMap<(String, String), bool>,
-    cfg_inputs: &HashMap<(String, String), Entity<InputState>>,
-    t: &ZhuyeTheme,
-    cx: &App,
-    h: &PluginsTabHandlers,
-) -> AnyElement {
-    let pid_save = plugin_id.to_string();
-    let fields_save = fields.to_vec();
-    let on_save = h.on_save_cfg.clone();
-
-    div()
-        .pt(px(8.0))
-        .border_t_1()
-        .border_color(t.line)
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .children(fields.iter().enumerate().map(|(fi, f)| {
-            let pid_f = plugin_id.to_string();
-            let key_f = f.key.clone();
-            let ctl: AnyElement = if f.field_type == "boolean" {
-                let checked = bool_drafts
-                    .get(&(plugin_id.to_string(), f.key.clone()))
-                    .copied()
-                    .or_else(|| f.value.as_bool())
-                    .unwrap_or(false);
-                let cb = h.on_toggle_bool_field.clone();
-                pill_btn(
-                    format!("pl-cfgtog-{plugin_id}-{fi}"),
-                    if checked {
-                        tr("common.on", cx)
-                    } else {
-                        tr("common.off", cx)
-                    },
-                    checked,
-                    t,
-                )
-                .on_click(move |_, w, cx| cb(pid_f.clone(), key_f.clone(), !checked, w, cx))
-                .into_any_element()
-            } else if let Some(ent) = cfg_inputs.get(&(plugin_id.to_string(), f.key.clone())) {
-                div().w(px(220.0)).child(Input::new(ent)).into_any_element()
-            } else {
-                div()
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .rounded(px(RADIUS_SM))
-                    .bg(t.surface_2)
-                    .text_size(px(t.fs_xs))
-                    .text_color(t.fg_2)
-                    .child(f.value.to_string())
-                    .into_any_element()
-            };
-
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .text_size(px(t.fs_xs))
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                .text_color(t.fg)
-                                .child(f.title.clone()),
-                        )
-                        .when_some(f.description.as_ref(), |col, desc| {
-                            col.child(
-                                div()
-                                    .text_size(px(t.fs_xs))
-                                    .text_color(t.fg_4)
-                                    .child(desc.clone()),
-                            )
-                        }),
-                )
-                .child(ctl)
-        }))
-        .child(
-            div().flex().justify_end().child(
-                pill_btn(
-                    format!("pl-cfgsave-{plugin_id}"),
-                    tr("marketplace.saveConfig", cx),
-                    true,
-                    t,
-                )
-                .on_click(move |_, w, cx| on_save(pid_save.clone(), fields_save.clone(), w, cx)),
-            ),
-        )
         .into_any_element()
 }

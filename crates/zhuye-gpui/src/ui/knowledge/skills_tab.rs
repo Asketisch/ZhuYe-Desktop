@@ -5,9 +5,8 @@ use std::collections::HashSet;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
     AnyElement, App, Entity, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
-    Styled, Window, div, prelude::FluentBuilder as _, px,
+    Styled, div, prelude::FluentBuilder as _, px,
 };
-use zhuye_desktop_host::services::plugins::{MarketplaceInfo, MarketplacePluginInfo};
 use zhuye_desktop_host::services::skills::{SkillInfo, SkillMarketEntryInfo};
 
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
@@ -189,106 +188,6 @@ pub(crate) fn render_skills_tab(
                             .child(sk.body.chars().take(600).collect::<String>()),
                     )
                 })
-        }))
-        .into_any_element()
-}
-
-/// 渲染插件 Marketplace 清单浏览与一键安装视图（从 `marketplace_page.rs` 拆出，守 500 行预算）。
-pub(crate) fn render_marketplace_tab<FBrowse, FInstall>(
-    marketplaces: &[MarketplaceInfo],
-    mkt_plugins: &[MarketplacePluginInfo],
-    active_mkt: &str,
-    t: &ZhuyeTheme,
-    cx: &App,
-    on_browse: FBrowse,
-    on_install: FInstall,
-) -> AnyElement
-where
-    FBrowse: Fn(String, &mut Window, &mut App) + Clone + 'static,
-    FInstall: Fn(String, String, &mut Window, &mut App) + Clone + 'static,
-{
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .children(marketplaces.iter().enumerate().map(|(i, m)| {
-            let mn = m.name.clone();
-            let cb = on_browse.clone();
-            div()
-                .p(px(12.0))
-                .rounded(px(RADIUS_MD))
-                .bg(t.surface)
-                .border_1()
-                .border_color(t.line)
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .text_size(px(t.fs_sm))
-                                .text_color(t.fg)
-                                .child(m.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(t.fs_xs))
-                                .text_color(t.fg_4)
-                                .child(format!("{} · {}", m.source, m.install_location)),
-                        ),
-                )
-                .child(
-                    pill_btn(
-                        format!("mkt-br-{i}"),
-                        tr("collaboration.pluginBrowse", cx),
-                        false,
-                        t,
-                    )
-                    .on_click(move |_, w, cx| cb(mn.clone(), w, cx)),
-                )
-        }))
-        .children(mkt_plugins.iter().enumerate().map(|(i, mp)| {
-            let pn = mp.name.clone();
-            let mn = active_mkt.to_string();
-            let cb = on_install.clone();
-            div()
-                .p(px(10.0))
-                .rounded(px(RADIUS_SM))
-                .bg(t.surface_2)
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .text_size(px(t.fs_sm))
-                                .text_color(t.fg)
-                                .child(mp.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(t.fs_xs))
-                                .text_color(t.fg_3)
-                                .child(mp.description.clone()),
-                        ),
-                )
-                .child(
-                    pill_btn(
-                        format!("mkt-inst-{i}"),
-                        tr("skills.market.install", cx),
-                        true,
-                        t,
-                    )
-                    .on_click(move |_, w, cx| cb(mn.clone(), pn.clone(), w, cx)),
-                )
         }))
         .into_any_element()
 }

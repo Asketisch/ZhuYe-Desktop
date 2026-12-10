@@ -12734,5 +12734,157 @@
   "marketplace.pwInstallingDetail": {
     "en": "Installing or updating Playwright CLI…",
     "zh-CN": "正在同步安装或更新 Playwright CLI…"
+  },
+  "common.browse": {
+    "en": "Browse",
+    "zh-CN": "选择"
+  },
+  "chat.thinkingKindSummary": {
+    "en": "Summary",
+    "zh-CN": "摘要"
+  },
+  "chat.thinkingKindRaw": {
+    "en": "Raw",
+    "zh-CN": "原始思维链"
+  },
+  "permissions.phToolGlob": {
+    "en": "Tool pattern (e.g. Bash* or mcp__git__*)",
+    "zh-CN": "工具匹配模式（如 Bash* 或 mcp__git__*）"
+  },
+  "permissions.phResourceGlob": {
+    "en": "Optional resource glob (e.g. **/secrets/* or /etc/**)",
+    "zh-CN": "可选资源路径模式（如 **/secrets/* 或 /etc/**）"
+  },
+  "settings.behavior.astCard": {
+    "en": "Tree-sitter AST Structural Analysis ({count} Languages)",
+    "zh-CN": "Tree-sitter AST 结构分析（{count} 种语言）"
+  },
+  "settings.behavior.astDesc": {
+    "en": "Built-in multi-language AST parsing enabled via zhuye-ast (lang-all) for structural code intelligence and symbol outlines.",
+    "zh-CN": "已启用 zhuye-ast（lang-all 全语言）内置多语言语法树解析，为结构化代码分析与符号定位提供底层支持。"
+  },
+  "marketplace.installArchive": {
+    "en": "Import Archive",
+    "zh-CN": "导入压缩包"
+  },
+  "marketplace.selectPluginArchive": {
+    "en": "Select Plugin Archive (.tar.gz / .tgz / .zip)",
+    "zh-CN": "选择离线插件压缩包 (.tar.gz / .tgz / .zip)"
+  },
+  "marketplace.mktNamePh": {
+    "en": "Marketplace alias (e.g. community-plugins)",
+    "zh-CN": "市场别名（如 community-plugins）"
+  },
+  "marketplace.mktTargetPh": {
+    "en": "GitHub owner/repo, Git URL, or local directory",
+    "zh-CN": "GitHub owner/repo、Git 地址或本地目录"
+  },
+  "marketplace.addMktTitle": {
+    "en": "Add & Sync Plugin Marketplaces",
+    "zh-CN": "添加与同步插件市场"
+  },
+  "marketplace.refreshAllMkt": {
+    "en": "Refresh Marketplaces",
+    "zh-CN": "刷新市场缓存"
+  },
+  "marketplace.discoverGithub": {
+    "en": "Discover GitHub",
+    "zh-CN": "GitHub 自动发现"
+  },
+  "marketplace.addMktBtn": {
+    "en": "Add Marketplace",
+    "zh-CN": "添加市场"
+  },
+  "marketplace.discoveredTitle": {
+    "en": "Discovered GitHub Plugin Marketplaces",
+    "zh-CN": "从 GitHub 发现的插件市场"
+  },
+  "marketplace.connectMktBtn": {
+    "en": "Connect",
+    "zh-CN": "接入"
+  },
+  "marketplace.officialPluginsTitle": {
+    "en": "Official Binary Plugins (GitHub Releases)",
+    "zh-CN": "官方独立二进制插件（GitHub Releases）"
+  },
+  "marketplace.universalArchive": {
+    "en": "Universal",
+    "zh-CN": "通用跨架构包"
+  },
+  "marketplace.officialPluginsDesc": {
+    "en": "Download SHA-256 verified native plugins on demand with automatic mirror failover and HTTP Range resume, then auto-enable in [plugins].",
+    "zh-CN": "按需下载经过 SHA-256 校验的官方原生插件，支持多路镜像自动故障转移与断点续传，安装后自动启用。"
+  },
+  "marketplace.officialFallbackWarn": {
+    "en": "Remote release feed unreachable ({error}); showing built-in official catalog.",
+    "zh-CN": "暂无法直连远程 Release 列表（{error}），已展示内置官方清单。"
+  },
+  "marketplace.updateReady": {
+    "en": "Update {cur} → {next}",
+    "zh-CN": "可升级 {cur} → {next}"
+  },
+  "marketplace.installedLabel": {
+    "en": "Installed",
+    "zh-CN": "已安装"
+  },
+  "marketplace.unsupportedArch": {
+    "en": "No Prebuilt",
+    "zh-CN": "暂无预编译包"
+  },
+  "marketplace.downloadingShort": {
+    "en": "Downloading…",
+    "zh-CN": "下载中…"
+  },
+  "marketplace.updateBtn": {
+    "en": "Update",
+    "zh-CN": "更新"
+  },
+  "marketplace.reinstallBtn": {
+    "en": "Reinstall",
+    "zh-CN": "重装"
+  },
+  "marketplace.downloadInstallBtn": {
+    "en": "Download & Install",
+    "zh-CN": "加速下载并安装"
+  },
+  "marketplace.officialInstalledToast": {
+    "en": "Installed {id} via {mirror} (auto-enabled)",
+    "zh-CN": "已通过 {mirror} 安装并启用插件 {id}"
+  },
+  "marketplace.mirrorAuto": {
+    "en": "Auto Failover",
+    "zh-CN": "自动镜像故障转移"
+  },
+  "marketplace.mirrorDirect": {
+    "en": "Direct First",
+    "zh-CN": "直连优先"
+  },
+  "marketplace.mirrorCustom": {
+    "en": "Custom Mirror",
+    "zh-CN": "仅自定义镜像"
+  },
+  "marketplace.distillModelTitle": {
+    "en": "Local GGUF Model for memory-distill (LFM2.5-350M)",
+    "zh-CN": "memory-distill 配套端侧模型（LFM2.5-350M GGUF）"
+  },
+  "marketplace.downloadAndBindModel": {
+    "en": "Download & Bind Model",
+    "zh-CN": "下载并自动绑定模型"
+  },
+  "marketplace.modelBoundDone": {
+    "en": "Model {file} downloaded via {mirror} and bound to memory-distill.",
+    "zh-CN": "模型 {file} 已通过 {mirror} 下载并自动绑定至 memory-distill。"
+  },
+  "marketplace.preparingDownload": {
+    "en": "Preparing mirror failover download…",
+    "zh-CN": "正在准备多路加速下载…"
+  },
+  "marketplace.downloadingDetail": {
+    "en": "Downloading from {mirror} ({pct}% · {speed} KB/s)…",
+    "zh-CN": "正在从 {mirror} 下载（{pct}% · {speed} KB/s）…"
+  },
+  "marketplace.downloadingPct": {
+    "en": "Downloading ({pct}%)…",
+    "zh-CN": "正在下载（{pct}%）…"
   }
 }

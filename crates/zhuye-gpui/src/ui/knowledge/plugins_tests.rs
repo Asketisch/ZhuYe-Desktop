@@ -1,13 +1,18 @@
 //! 扩展中心「插件」页签（Bundled + `user_config` 表单）与斜杠命令整合无头 UI 测试。
 
 use gpui_kit::{TestAppContext, VisualTestContext};
-use zhuye_desktop_host::services::plugins::PluginCommandInfo;
+use zhuye_desktop_host::domain::download_mirrors::MirrorMode;
+use zhuye_desktop_host::services::plugins::{
+    LfmModelPreset, OfficialPluginCatalogSnapshot, OfficialPluginEntry, PluginCommandInfo,
+};
+use zhuye_protocol::ThinkingDeltaKind;
 
 use crate::i18n::{I18nState, Locale};
+use crate::ui::conversation::message_rows::{ThinkingRenderOpts, render_thinking_block};
 use crate::ui::input::slash_popup::filter_slash_suggestions;
 use crate::ui::knowledge::MarketplaceTab;
 use crate::ui::nav::{NavController, NavRoute};
-use crate::ui::primitives::tr;
+use crate::ui::primitives::{theme, tr};
 use crate::ui::tests::boot_ui_harness;
 
 fn draw_and_settle(vcx: &mut VisualTestContext) {
@@ -90,6 +95,44 @@ async fn marketplace_plugins_tab_renders_bundled_and_user_config_and_i18n(cx: &m
         "marketplace.pwInstallBtn",
         "marketplace.pwReinstallBtn",
         "marketplace.pwUninstallBtn",
+        "common.browse",
+        "chat.thinkingKindSummary",
+        "chat.thinkingKindRaw",
+        "permissions.phToolGlob",
+        "permissions.phResourceGlob",
+        "settings.behavior.astCard",
+        "settings.behavior.astDesc",
+        "marketplace.installArchive",
+        "marketplace.selectPluginArchive",
+        "marketplace.mktNamePh",
+        "marketplace.mktTargetPh",
+        "marketplace.addMktTitle",
+        "marketplace.refreshAllMkt",
+        "marketplace.discoverGithub",
+        "marketplace.addMktBtn",
+        "marketplace.discoveredTitle",
+        "marketplace.connectMktBtn",
+        "marketplace.officialPluginsTitle",
+        "marketplace.universalArchive",
+        "marketplace.officialPluginsDesc",
+        "marketplace.officialFallbackWarn",
+        "marketplace.updateReady",
+        "marketplace.installedLabel",
+        "marketplace.unsupportedArch",
+        "marketplace.downloadingShort",
+        "marketplace.updateBtn",
+        "marketplace.reinstallBtn",
+        "marketplace.downloadInstallBtn",
+        "marketplace.officialInstalledToast",
+        "marketplace.mirrorAuto",
+        "marketplace.mirrorDirect",
+        "marketplace.mirrorCustom",
+        "marketplace.distillModelTitle",
+        "marketplace.downloadAndBindModel",
+        "marketplace.modelBoundDone",
+        "marketplace.preparingDownload",
+        "marketplace.downloadingDetail",
+        "marketplace.downloadingPct",
     ];
     for locale in [Locale::En, Locale::ZhCn] {
         vcx.update(|_, cx| {
@@ -175,6 +218,103 @@ async fn marketplace_plugins_tab_renders_bundled_and_user_config_and_i18n(cx: &m
             fields
         });
         assert!(!mr_fields.is_empty());
+    });
+    draw_and_settle(&mut vcx);
+
+    // 验证官方二进制插件清单卡 + GGUF 预设切换 + Marketplaces 页签渲染零恐慌。
+    vcx.update(|_, cx| {
+        mkt_view.update(cx, |v, cx| {
+            v.mirror_mode = MirrorMode::DirectFirst;
+            v.release_state.use_universal = true;
+            v.release_state.selected_lfm_quant = "Q5_K_M".into();
+            v.release_state.lfm_presets = vec![LfmModelPreset {
+                quant: "Q4_0".into(),
+                filename: "LFM2.5-350M-Q4_0.gguf".into(),
+                approx_size_mib: 220,
+                description: "Recommended balanced quantization".into(),
+            }];
+            v.release_state.catalog = Some(OfficialPluginCatalogSnapshot {
+                repo: "Asketisch/ZhuYe".into(),
+                release_tag: "v0.1.21".into(),
+                resolved_mirror: Some("direct".into()),
+                target_triple: Some("aarch64-apple-darwin".into()),
+                remote_reachable: false,
+                remote_error: Some("offline fixture".into()),
+                items: vec![OfficialPluginEntry {
+                    name: "memory-distill".into(),
+                    description: "Local GGUF distillation".into(),
+                    capabilities: "MCP + TurnSettled".into(),
+                    latest_version: "0.1.21".into(),
+                    release_tag: "v0.1.21".into(),
+                    installed_id: None,
+                    installed_version: None,
+                    installed_enabled: false,
+                    update_available: false,
+                    target_triple: Some("aarch64-apple-darwin".into()),
+                    platform_supported: true,
+                    selected_asset: Some(
+                        "zhuye-plugin-memory-distill-aarch64-apple-darwin.tar.gz".into(),
+                    ),
+                    universal_asset: Some("zhuye-plugin-memory-distill-universal.tar.gz".into()),
+                    sha256: Some("deadbeef".into()),
+                    universal_sha256: Some("cafebabe".into()),
+                    requires_model: true,
+                }],
+            });
+            v.tab = MarketplaceTab::Plugins;
+            cx.notify();
+        });
+    });
+    draw_and_settle(&mut vcx);
+
+    vcx.update(|_, cx| {
+        mkt_view.update(cx, |v, cx| {
+            v.tab = MarketplaceTab::Marketplaces;
+            cx.notify();
+        });
+    });
+    draw_and_settle(&mut vcx);
+}
+
+#[gpui_kit::test]
+async fn prefill_composer_and_thinking_kind_variant_render(cx: &mut TestAppContext) {
+    let _shell = boot_ui_harness(cx);
+    let win = cx.windows()[0];
+    let mut vcx = VisualTestContext::from_window(win, cx);
+
+    vcx.update(|_, cx| {
+        NavController::open_chat_with_prefill("Explain plugin wiring", cx);
+        let first = NavController::take_pending_composer_prefill(cx);
+        let second = NavController::take_pending_composer_prefill(cx);
+        assert_eq!(first.as_deref(), Some("Explain plugin wiring"));
+        assert_eq!(second, None);
+    });
+
+    vcx.update(|_, cx| {
+        let t = theme(cx);
+        for (idx, kind) in [
+            ThinkingDeltaKind::Summary,
+            ThinkingDeltaKind::Raw,
+            ThinkingDeltaKind::Unknown,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let _el = render_thinking_block(
+                format!("tk-{idx}"),
+                "Reasoning step...",
+                ThinkingRenderOpts {
+                    expanded: true,
+                    streaming: false,
+                    variant: kind,
+                    started_at: Some(100),
+                    ended_at: Some(450),
+                    theme: &t,
+                },
+                cx,
+                |_, _| {},
+            );
+        }
     });
     draw_and_settle(&mut vcx);
 }

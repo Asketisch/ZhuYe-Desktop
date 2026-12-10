@@ -185,7 +185,14 @@ impl ComposerView {
 }
 
 impl Render for ComposerView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(prefill) = crate::ui::nav::NavController::take_pending_composer_prefill(cx) {
+            self.persist_draft(&prefill, cx);
+            self.textarea.update(cx, |st, cx| {
+                set_textarea_value_at_end(st, prefill, window, cx);
+                st.focus_handle(cx).focus(window, cx);
+            });
+        }
         let t = theme(cx);
         let is_running = cx
             .try_global::<AgentStoreHandle>()

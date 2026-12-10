@@ -84,6 +84,8 @@ pub struct NavState {
     pub pending_file_open: Option<String>,
     /// 从侧栏工作区菜单触发直达 Git Worktrees 标签页。
     pub pending_git_worktrees: bool,
+    /// 从扩展中心 UIHints 等入口跳转 Chat 并预填斜杠命令。
+    pub pending_composer_prefill: Option<String>,
     /// 导入会话后待由侧栏展开揭示的工作区列表。
     pending_import_reveal_workspaces: Vec<String>,
     /// 导入会话后待由侧栏展开揭示的会话 ID 列表。
@@ -345,6 +347,31 @@ impl NavController {
             s.pending_git_worktrees = false;
         });
         true
+    }
+
+    /// 跳转到 Chat 主界面并预填指定文本/斜杠命令（同时收起设置浮层）。
+    pub fn open_chat_with_prefill(text: impl Into<String>, cx: &mut App) {
+        let cmd = text.into();
+        let entity = Self::entity(cx);
+        entity.update(cx, |s, cx| {
+            s.pending_composer_prefill = Some(cmd);
+            s.route = NavRoute::Chat;
+            cx.notify();
+        });
+        if let Some(handle) = cx.try_global::<ShellUiHandle>().cloned() {
+            handle.0.update(cx, |s, cx| s.close_settings(cx));
+        }
+    }
+
+    /// 消费挂起的聊天输入框预填命令。
+    pub fn take_pending_composer_prefill(cx: &mut App) -> Option<String> {
+        let entity = Self::entity(cx);
+        entity.read(cx).pending_composer_prefill.as_ref()?;
+        let mut out = None;
+        entity.update(cx, |s, _| {
+            out = s.pending_composer_prefill.take();
+        });
+        out
     }
 }
 
