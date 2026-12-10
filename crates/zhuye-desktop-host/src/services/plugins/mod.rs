@@ -2,6 +2,10 @@
 
 pub mod bundled;
 mod bundled_catalog;
+pub mod code_search;
+mod code_search_shim;
+#[cfg(test)]
+mod code_search_tests;
 pub mod marketplace_ops;
 pub mod model_downloader;
 pub mod release_catalog;
@@ -13,6 +17,10 @@ pub use bundled::{
     BundledPluginInfo, DiskPluginConfigEntry, ModelRoutingConfig, PluginUserConfigField,
     TierBindingsConfig, bundled_plugin_default_on, bundled_plugin_enabled, list_bundled_plugins,
     list_disk_plugin_configs, save_plugin_config,
+};
+pub use code_search::{
+    CodeSearchStatusSnapshot, bind_coidx_bin_dir, code_search_status, install_code_search_plugin,
+    run_code_search_stdio_shim,
 };
 pub use marketplace_ops::{
     AddMarketplaceKind, DiscoveredMarketplaceInfo, add_marketplace, discover_plugin_marketplaces,

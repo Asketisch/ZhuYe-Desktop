@@ -30,18 +30,32 @@ impl MarketplacePageView {
                     let pl = services::plugins::list_plugins(&agent).await;
                     let uh = services::plugins::list_plugin_ui_hints(&agent).await;
                     let dc = services::plugins::list_disk_plugin_configs(&agent);
+                    let cs = services::plugins::code_search_status(&agent).await;
                     let mk = services::plugins::list_marketplaces(&agent);
                     let cef = services::browser::cef_runtime_status();
                     let pw = services::browser::playwright_cli_status(&agent).await;
                     let presets = services::plugins::list_lfm_model_presets();
                     let local_models = services::plugins::probe_local_models();
-                    (sk, cd, bp, pl, uh, dc, mk, cef, pw, presets, local_models)
+                    (
+                        sk,
+                        cd,
+                        bp,
+                        pl,
+                        uh,
+                        dc,
+                        cs,
+                        mk,
+                        cef,
+                        pw,
+                        presets,
+                        local_models,
+                    )
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.busy = false;
                 this.loaded = true;
-                if let Ok((sk, cd, bp, pl, uh, dc, mk, cef, pw, presets, local_models)) = res {
+                if let Ok((sk, cd, bp, pl, uh, dc, cs, mk, cef, pw, presets, local_models)) = res {
                     this.cef_runtime = cef;
                     this.pw_status = pw;
                     this.release_state.lfm_presets = presets;
@@ -60,11 +74,16 @@ impl MarketplacePageView {
                     }
                     this.ui_hints = uh;
                     if let Ok(entries) = dc {
-                        this.disk_plugin_configs = entries
-                            .into_iter()
-                            .map(|e| (e.plugin_id, e.fields))
-                            .collect();
+                        let mut fields_map = std::collections::HashMap::new();
+                        let mut cur_map = std::collections::HashMap::new();
+                        for e in entries {
+                            fields_map.insert(e.plugin_id.clone(), e.fields);
+                            cur_map.insert(e.plugin_id, e.current_config);
+                        }
+                        this.disk_plugin_configs = fields_map;
+                        this.disk_plugin_current_configs = cur_map;
                     }
+                    this.code_search = cs;
                     this.marketplaces = mk;
                     if this.release_state.catalog.is_none() {
                         this.refresh_official_plugins(cx);
@@ -351,6 +370,11 @@ impl MarketplacePageView {
             .iter()
             .find(|b| b.name == id)
             .and_then(|b| b.current_config.as_object().cloned())
+            .or_else(|| {
+                self.disk_plugin_current_configs
+                    .get(&id)
+                    .and_then(|v| v.as_object().cloned())
+            })
             .unwrap_or_default();
         for f in &fields {
             let key = (id.clone(), f.key.clone());

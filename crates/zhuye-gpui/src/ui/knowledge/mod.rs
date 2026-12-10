@@ -1,6 +1,7 @@
 //! Knowledge 知识与能力扩展视图族（记忆/笔记、模型能力与切换、提示词、MCP、技能与插件市场、权限安全）。
 
 pub mod browser_runtime_card;
+pub mod code_search_card;
 pub mod distill_model_box;
 pub mod marketplace_candidates;
 pub mod marketplace_ops;

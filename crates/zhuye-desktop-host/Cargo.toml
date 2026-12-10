@@ -50,6 +50,7 @@ zhuye-plugin       = { workspace = true }
 zhuye-model-routing = { workspace = true }
 zhuye-subagent     = { workspace = true }
 zhuye-browser      = { workspace = true }
+zhuye-code-search  = { workspace = true }
 zhuye-integration  = { workspace = true }
 rmcp               = { workspace = true }
 zhuye-discussion   = { workspace = true }

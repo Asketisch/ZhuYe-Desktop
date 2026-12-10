@@ -12902,5 +12902,97 @@
   "marketplace.downloadingPct": {
     "en": "Downloading ({pct}%)…",
     "zh-CN": "正在下载（{pct}%）…"
+  },
+  "marketplace.csTitle": {
+    "en": "Code Index Search (code-search)",
+    "zh-CN": "持久化代码索引检索 (code-search)"
+  },
+  "marketplace.csDesc": {
+    "en": "Tree-sitter/AST code symbol indexing and cross-file retrieval compatible with coidx HTTP Remote or Local stdio MCP.",
+    "zh-CN": "基于 AST / Tree-sitter 的持久化代码符号索引与跨文件检索插件，统一适配 coidx Remote HTTP 与本机 stdio MCP。"
+  },
+  "marketplace.csInstalledEnabled": {
+    "en": "Installed v{ver} · Enabled",
+    "zh-CN": "已安装 v{ver} · 已启用"
+  },
+  "marketplace.csInstalledDisabled": {
+    "en": "Installed v{ver} · Disabled",
+    "zh-CN": "已安装 v{ver} · 未启用"
+  },
+  "marketplace.csNotInstalled": {
+    "en": "Not Installed",
+    "zh-CN": "未安装"
+  },
+  "marketplace.csModeRemote": {
+    "en": "Remote HTTP Ready",
+    "zh-CN": "Remote HTTP 就绪"
+  },
+  "marketplace.csModeLocal": {
+    "en": "Local coidx Ready",
+    "zh-CN": "本机 coidx 就绪"
+  },
+  "marketplace.csModeDegraded": {
+    "en": "Degraded (Setup Needed)",
+    "zh-CN": "降级模式（待配置/定位 coidx）"
+  },
+  "marketplace.csShimBinary": {
+    "en": "Standalone Binary",
+    "zh-CN": "独立 MCP 二进制"
+  },
+  "marketplace.csShimDesktopCli": {
+    "en": "Built-in CLI (--mcp-code-search)",
+    "zh-CN": "内置 CLI (--mcp-code-search)"
+  },
+  "marketplace.csShimSourceBuild": {
+    "en": "Submodule Source Ready",
+    "zh-CN": "可从子模块源码编译"
+  },
+  "marketplace.csShimMissing": {
+    "en": "No Shim Entry",
+    "zh-CN": "缺少 MCP 入口"
+  },
+  "marketplace.csInstallBtn": {
+    "en": "Install & Enable",
+    "zh-CN": "一键安装并启用"
+  },
+  "marketplace.csReinstallBtn": {
+    "en": "Reinstall / Sync",
+    "zh-CN": "重新安装 / 同步"
+  },
+  "marketplace.csInstallingBtn": {
+    "en": "Installing…",
+    "zh-CN": "正在安装…"
+  },
+  "marketplace.csBindCoidxBtn": {
+    "en": "Bind coidx Dir",
+    "zh-CN": "绑定 coidx 目录"
+  },
+  "marketplace.csConfigBtn": {
+    "en": "Configure",
+    "zh-CN": "插件配置"
+  },
+  "marketplace.csPickCoidxPrompt": {
+    "en": "Select directory containing coidx-mcp-server binary",
+    "zh-CN": "选择包含 coidx-mcp-server 的目录"
+  },
+  "marketplace.csRemoteTarget": {
+    "en": "Remote Endpoint: {url}",
+    "zh-CN": "远端检索服务: {url}"
+  },
+  "marketplace.csLocalTarget": {
+    "en": "Local Binary: {bin} · Index: {idx}",
+    "zh-CN": "本机二进制: {bin} · 索引目录: {idx}"
+  },
+  "marketplace.csIndexDirLabel": {
+    "en": "Default Index Dir: {dir}",
+    "zh-CN": "默认索引目录: {dir}"
+  },
+  "marketplace.csInstalledToast": {
+    "en": "code-search plugin installed and enabled",
+    "zh-CN": "code-search 插件已安装并启用"
+  },
+  "marketplace.csBoundToast": {
+    "en": "coidx directory bound and runtime reloaded",
+    "zh-CN": "coidx 目录已绑定并热重载运行时"
   }
 }

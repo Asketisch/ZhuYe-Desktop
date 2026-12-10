@@ -10,6 +10,7 @@ use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::knowledge::browser_runtime_card::{
     BrowserRuntimeCardHandlers, render_browser_runtime_card,
 };
+use crate::ui::knowledge::code_search_card::{CodeSearchCardHandlers, render_code_search_card};
 use crate::ui::knowledge::marketplace_candidates::render_plugin_ui_hints_card;
 use crate::ui::knowledge::marketplace_page::MarketplacePageView;
 use crate::ui::knowledge::marketplace_tab::{
@@ -47,6 +48,12 @@ impl MarketplacePageView {
             cx.entity().downgrade(),
         );
         let (wp1, wp2, wp3) = (
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+        );
+        let (wc1, wc2, wc3, wc4) = (
+            cx.entity().downgrade(),
             cx.entity().downgrade(),
             cx.entity().downgrade(),
             cx.entity().downgrade(),
@@ -141,6 +148,26 @@ impl MarketplacePageView {
                     }),
                     on_uninstall: Rc::new(move |_, cx| {
                         let _ = wp3.update(cx, |this, cx| this.uninstall_playwright_cli_ext(cx));
+                    }),
+                },
+            ))
+            .child(render_code_search_card(
+                &self.code_search,
+                self.installing_code_search,
+                t,
+                cx,
+                CodeSearchCardHandlers {
+                    on_install: Rc::new(move |_, cx| {
+                        let _ = wc1.update(cx, |this, cx| this.install_code_search_ext(cx));
+                    }),
+                    on_bind_coidx: Rc::new(move |_, cx| {
+                        let _ = wc2.update(cx, |this, cx| this.bind_code_search_coidx_dir(cx));
+                    }),
+                    on_configure: Rc::new(move |_, cx| {
+                        let _ = wc3.update(cx, |this, cx| this.open_code_search_config(cx));
+                    }),
+                    on_open_chat: Rc::new(move |_, cx| {
+                        let _ = wc4.update(cx, |this, cx| this.open_code_search_chat(cx));
                     }),
                 },
             ))

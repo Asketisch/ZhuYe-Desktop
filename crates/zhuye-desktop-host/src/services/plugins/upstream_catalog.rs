@@ -36,6 +36,12 @@ const EMBEDDED_RELEASE_MANIFESTS: &[(&str, &str)] = &[
     ),
 ];
 
+/// 编译期嵌入本地集成插件的 `plugin.toml`。
+const EMBEDDED_LOCAL_MANIFESTS: &[(&str, &str)] = &[(
+    "code-search",
+    include_str!("../../../../../zhuye-agent/plugins/code-search/plugin.toml"),
+)];
+
 #[derive(Debug, Deserialize)]
 struct RawCatalog {
     #[serde(default)]
@@ -54,6 +60,10 @@ struct RawRepo {
 struct RawCatalogEntry {
     dir: String,
     kind: String,
+    #[serde(default)]
+    source_crate: Option<String>,
+    #[serde(default)]
+    build_script: Option<String>,
     #[serde(default)]
     release_tag: Option<String>,
     #[serde(default)]
@@ -86,11 +96,23 @@ pub(crate) struct UpstreamReleasePlugin {
     pub requires_model: bool,
 }
 
+/// 来自上游 `catalog.toml` + `plugin.toml` 的本地集成插件规格（`kind = "binary-local"`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UpstreamLocalPlugin {
+    pub name: String,
+    pub version: String,
+    pub summary: String,
+    pub capabilities: String,
+    pub source_crate: String,
+    pub build_script: String,
+}
+
 /// 解析后的上游插件目录快照。
 #[derive(Debug, Clone)]
 pub(crate) struct UpstreamCatalogSnapshot {
     pub repo: String,
     pub binary_release: Vec<UpstreamReleasePlugin>,
+    pub binary_local: Vec<UpstreamLocalPlugin>,
     pub descriptions: HashMap<String, String>,
 }
 
@@ -101,6 +123,7 @@ fn capabilities_summary(dir: &str) -> String {
         "git-tools" => "MCP + Hook + /git".to_string(),
         "computer-use" => "MCP + /computer-use".to_string(),
         "memory-distill" => "MCP + TurnSettled + /memory-review".to_string(),
+        "code-search" => "MCP + Skill + /code-search".to_string(),
         other => format!("MCP + /{other}"),
     }
 }
@@ -109,15 +132,24 @@ fn clean_catalog_summary(raw: &str) -> String {
     raw.replace("**", "").trim().to_string()
 }
 
+#[cfg(test)]
 pub(crate) fn parse_upstream_catalog(
     catalog_toml: &str,
     manifests: &[(&str, &str)],
+) -> Result<UpstreamCatalogSnapshot, String> {
+    parse_upstream_catalog_with_local(catalog_toml, manifests, &[])
+}
+
+pub(crate) fn parse_upstream_catalog_with_local(
+    catalog_toml: &str,
+    manifests: &[(&str, &str)],
+    local_manifests: &[(&str, &str)],
 ) -> Result<UpstreamCatalogSnapshot, String> {
     let parsed: RawCatalog =
         toml::from_str(catalog_toml).map_err(|e| format!("解析 catalog.toml 失败: {e}"))?;
 
     let mut manifest_meta: HashMap<&str, (String, String)> = HashMap::new();
-    for (dir, content) in manifests {
+    for (dir, content) in manifests.iter().chain(local_manifests.iter()) {
         let m: RawPluginManifest = toml::from_str(content)
             .map_err(|e| format!("解析 plugins/{dir}/plugin.toml 失败: {e}"))?;
         let ver = m
@@ -129,6 +161,7 @@ pub(crate) fn parse_upstream_catalog(
     }
 
     let mut binary_release = Vec::new();
+    let mut binary_local = Vec::new();
     let mut descriptions = HashMap::new();
 
     for entry in parsed.plugins {
@@ -167,6 +200,22 @@ pub(crate) fn parse_upstream_catalog(
                 has_zip,
                 requires_model,
             });
+        } else if entry.kind == "binary-local" {
+            if !clean_summary.is_empty() {
+                descriptions.insert(dir.clone(), clean_summary.clone());
+            }
+            if let Some((manifest_name, ver)) = manifest_meta.get(dir.as_str()).cloned() {
+                let capabilities = capabilities_summary(&dir);
+                descriptions.insert(manifest_name.clone(), clean_summary.clone());
+                binary_local.push(UpstreamLocalPlugin {
+                    name: manifest_name,
+                    version: ver,
+                    summary: clean_summary,
+                    capabilities,
+                    source_crate: entry.source_crate.unwrap_or_default(),
+                    build_script: entry.build_script.unwrap_or_default(),
+                });
+            }
         } else if !clean_summary.is_empty() {
             descriptions.insert(dir, clean_summary);
         }
@@ -180,6 +229,7 @@ pub(crate) fn parse_upstream_catalog(
             repo
         },
         binary_release,
+        binary_local,
         descriptions,
     })
 }
@@ -188,8 +238,12 @@ pub(crate) fn parse_upstream_catalog(
 pub(crate) fn upstream_catalog() -> &'static UpstreamCatalogSnapshot {
     static SNAPSHOT: OnceLock<UpstreamCatalogSnapshot> = OnceLock::new();
     SNAPSHOT.get_or_init(|| {
-        parse_upstream_catalog(RAW_CATALOG_TOML, EMBEDDED_RELEASE_MANIFESTS)
-            .expect("嵌入的上游 zhuye-agent/plugins/catalog.toml 必须合法")
+        parse_upstream_catalog_with_local(
+            RAW_CATALOG_TOML,
+            EMBEDDED_RELEASE_MANIFESTS,
+            EMBEDDED_LOCAL_MANIFESTS,
+        )
+        .expect("嵌入的上游 zhuye-agent/plugins/catalog.toml 必须合法")
     })
 }
 
@@ -276,6 +330,16 @@ mod tests {
                 entry.dir
             );
         }
+
+        let cs = snap
+            .binary_local
+            .iter()
+            .find(|p| p.name == "code-search")
+            .expect("binary_local 应包含 code-search");
+        assert_eq!(cs.version, "0.1.0");
+        assert_eq!(cs.capabilities, "MCP + Skill + /code-search");
+        assert_eq!(cs.source_crate, "crates/integrations/zhuye-code-search");
+        assert_eq!(cs.build_script, "scripts/build_code_search_plugin.sh");
     }
 
     #[test]
