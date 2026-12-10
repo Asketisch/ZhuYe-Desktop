@@ -1,0 +1,59 @@
+# 常驻轻量文档与仓库状态门禁：不受任何 paths-ignore 影响,在每次 push/PR 上运行。
+# 背景:L1 静态审查(static-audit job)原先挂在 ci.yml,而 ci.yml / audit.yml 对
+# docs-only 变更(仅 **.md 与 docs/**)现已加 paths-ignore 不再触发 —— 若不拆出,
+# 能力矩阵与 submodule 版本一致、文档新鲜度、契约三方奇偶、发布必备文档齐备这些
+# 「文档漂移即红」的门禁就会在 docs-only 推送上漏检。全部为纯 Node/Python/bash
+# 脚本检查,单 job 分钟级,重型编译矩阵不为其空转。
+name: docs-gate
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs-gate:
+    name: static audit (L1 & self-tests)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Setup Node (static parity scripts)
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Pillow (enable real icon image self-tests)
+        run: python -m pip install --disable-pip-version-check pillow
+
+      - name: Run static audit layer
+        env:
+          GATE_STRICT: '1'
+        run: bash tests/run_all.sh static
+
+      - name: Upload static audit diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: static-audit-diagnostics
+          include-hidden-files: true
+          if-no-files-found: ignore
+          path: |
+            .test-results/release-review.md
+            .test-results/static-*.log

@@ -1,7 +1,7 @@
 # 烛夜 ZhuYe 持续集成（纯 Rust 宿主机 + GPUI 原生前端）。
 #
 # 触发与分层覆盖：
-#   - runner-tests / static-audit / fmt：Python 调度器与可靠性选择器自测、L1 静态审查（含图标图像校验与 codesign 授权断言）、rustfmt
+#   - runner-tests / fmt：Python 调度器与可靠性选择器自测、rustfmt（L1 静态审查已拆分至常驻 docs-gate.yml,不受 paths-ignore 影响）
 #   - rust-linux：L2（frontend）+ L3（backend，含 cargo metadata、doctest、全量测试、ignored.awk、集成目标完整性）+ --locked 校验
 #   - rust-cross-os（Windows x64/x86/arm64）/ rust-macos（macOS）：clippy --locked、doctest 与全目标测试（arm64 为交叉编译校验）
 #   - e2e-gateway：无头 desktop_ipc_bridge + ScriptedGateway 离线全链路（12 组 36 场景）
@@ -18,9 +18,17 @@ name: ci
 
 on:
   push:
+    # docs-only 变更(仅 **.md 与 docs/**)不触发本 workflow:L1 静态审查已拆分到
+    # docs-gate.yml 常驻运行,这里的重型编译矩阵不为文档改动空转。
     branches: [main, develop]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   pull_request:
     branches: [main, develop]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
@@ -49,43 +57,6 @@ jobs:
           printf 'crates/zhuye-gpui/src/stores/reducer.rs\n' | python tests/verification/select_reliability.py --from-file - >/dev/null
       - name: Run artifact codesign entitlements self-test
         run: bash tests/artifact/codesign-entitlements.test.sh
-
-  static-audit:
-    name: static audit (L1 & self-tests)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout (with submodules)
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Setup Node (static parity scripts)
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-
-      - name: Install Pillow (enable real icon image self-tests)
-        run: python -m pip install --disable-pip-version-check pillow
-
-      - name: Run static audit layer
-        env:
-          GATE_STRICT: '1'
-        run: bash tests/run_all.sh static
-
-      - name: Upload static audit diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: static-audit-diagnostics
-          include-hidden-files: true
-          if-no-files-found: ignore
-          path: |
-            .test-results/release-review.md
-            .test-results/static-*.log
 
   fmt:
     name: rust fmt
@@ -446,7 +417,7 @@ jobs:
 
   package-and-perf:
     name: package audit & perf (${{ matrix.os }})
-    needs: [static-audit, rust-linux, rust-cross-os, rust-macos, e2e-native-macos]
+    needs: [rust-linux, rust-cross-os, rust-macos, e2e-native-macos]
     if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -550,7 +521,7 @@ jobs:
   # push 触发,PR 上不运行)。
   package-and-perf-macos:
     name: package audit & perf (macos)
-    needs: [static-audit, rust-linux, rust-macos, e2e-native-macos]
+    needs: [rust-linux, rust-macos, e2e-native-macos]
     if: github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
