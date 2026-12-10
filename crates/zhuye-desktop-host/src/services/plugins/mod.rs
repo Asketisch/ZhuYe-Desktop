@@ -2,11 +2,29 @@
 
 pub mod bundled;
 mod bundled_catalog;
+pub mod marketplace_ops;
+pub mod model_downloader;
+pub mod release_catalog;
+pub mod release_installer;
 pub mod ui_hints;
 pub use bundled::{
     BundledPluginInfo, DiskPluginConfigEntry, ModelRoutingConfig, PluginUserConfigField,
     TierBindingsConfig, bundled_plugin_default_on, bundled_plugin_enabled, list_bundled_plugins,
     list_disk_plugin_configs, save_plugin_config,
+};
+pub use marketplace_ops::{
+    AddMarketplaceKind, DiscoveredMarketplaceInfo, add_marketplace, discover_plugin_marketplaces,
+    install_plugin_archive, refresh_marketplace, remove_marketplace,
+};
+pub use model_downloader::{
+    LFM_LICENSE_NOTICE, LfmDownloadOutcome, LfmModelPreset, LocalModelFileInfo,
+    download_lfm_model_and_bind, list_lfm_model_presets, probe_local_models,
+};
+pub use release_catalog::{
+    OfficialPluginCatalogSnapshot, OfficialPluginEntry, fetch_official_plugin_catalog,
+};
+pub use release_installer::{
+    PluginInstallOutcome, PluginInstallRequest, download_and_install_release_plugin,
 };
 pub use ui_hints::{
     PluginUiHintInfo, SpillArtifactInfo, ask_btw_side_question, list_plugin_ui_hints,
@@ -159,31 +177,54 @@ pub async fn list_plugins(agent: &MinimalAgent) -> HostResult<Vec<PluginInfo>> {
         .collect())
 }
 
-/// 列出配置文件登记的插件市场源。
+/// 列出已注册（`known_marketplaces.json` 与配置文件 `[plugins.marketplaces]` 合并）的插件市场源。
 pub fn list_marketplaces(agent: &MinimalAgent) -> Vec<MarketplaceInfo> {
+    let mut by_name: std::collections::BTreeMap<String, MarketplaceInfo> =
+        std::collections::BTreeMap::new();
     let cfg = agent.inner.cfg.read().clone();
-    let mut out: Vec<MarketplaceInfo> = cfg
-        .plugins
-        .marketplaces
-        .iter()
-        .map(|(name, m)| {
-            let install_location = m
-                .path
-                .as_ref()
-                .map(|p| p.display().to_string())
-                .or_else(|| m.url.clone())
-                .or_else(|| m.repo.clone())
-                .unwrap_or_default();
+    for (name, m) in &cfg.plugins.marketplaces {
+        let install_location = m
+            .path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .or_else(|| m.url.clone())
+            .or_else(|| m.repo.clone())
+            .unwrap_or_default();
+        by_name.insert(
+            name.clone(),
             MarketplaceInfo {
                 name: name.clone(),
                 source: marketplace_kind_str(m.kind).to_string(),
                 install_location,
                 auto_update: m.auto_update,
-            }
-        })
-        .collect();
-    out.sort_by(|a, b| a.name.cmp(&b.name));
-    out
+            },
+        );
+    }
+    if let Ok(known) = load_known_marketplaces() {
+        for (mkt, entry) in known.marketplaces {
+            let (source, detail) = match &entry.source {
+                zhuye_plugin::MarketplaceSource::Github { repo, .. } => ("github", repo.clone()),
+                zhuye_plugin::MarketplaceSource::Git { url, .. } => ("git", url.clone()),
+                zhuye_plugin::MarketplaceSource::Url { url, .. } => ("url", url.clone()),
+                zhuye_plugin::MarketplaceSource::File { path } => {
+                    ("file", path.display().to_string())
+                }
+                zhuye_plugin::MarketplaceSource::Directory { path } => {
+                    ("directory", path.display().to_string())
+                }
+            };
+            by_name.insert(
+                mkt.as_str().to_string(),
+                MarketplaceInfo {
+                    name: mkt.as_str().to_string(),
+                    source: source.to_string(),
+                    install_location: detail,
+                    auto_update: entry.auto_update,
+                },
+            );
+        }
+    }
+    by_name.into_values().collect()
 }
 
 /// 启用或停用指定插件（含内置门控插件与磁盘插件）并触发实时重载。
@@ -244,7 +285,7 @@ pub async fn uninstall_plugin(
     id: &str,
     scope: PluginScope,
 ) -> HostResult<()> {
-    let plugin_id = PluginId::parse(id).map_err(|e| HostError {
+    let plugin_id = PluginId::parse_user_input(id).map_err(|e| HostError {
         msg: format!("invalid plugin id: {e}"),
     })?;
     let _config_write = agent.inner.config_write_lock.lock().await;
@@ -266,33 +307,16 @@ pub async fn uninstall_plugin(
     Ok(())
 }
 
-/// 从本地目录安装插件并刷新运行时。
+/// 从本地目录或归档包（`.tar.gz`/`.tgz`/`.zip`）安装插件并刷新运行时。
 pub async fn install_plugin(
     agent: &MinimalAgent,
     path: &str,
     marketplace: &str,
     scope: PluginScope,
 ) -> HostResult<()> {
-    let mkt = MarketplaceName::parse(marketplace).map_err(|e| HostError {
-        msg: format!("invalid marketplace name: {e}"),
-    })?;
-    let _config_write = agent.inner.config_write_lock.lock().await;
-    let _mount = agent.inner.plugin_mount_lock.lock().await;
-    let mut manager = load_plugin_manager()?;
-    manager
-        .install_local(path, &mkt, scope)
-        .map_err(|e| HostError {
-            msg: format!("install plugin failed: {e}"),
-        })?;
-    manager.save().map_err(|e| HostError {
-        msg: format!("save plugin state failed: {e}"),
-    })?;
-    crate::state::plugins::refresh_installed_plugins(agent)
+    install_plugin_archive(agent, std::path::Path::new(path), marketplace, scope, false)
         .await
-        .map_err(|e| HostError {
-            msg: format!("plugin installed, but runtime refresh failed: {e:#}"),
-        })?;
-    Ok(())
+        .map(|_| ())
 }
 
 /// 浏览指定本地/已缓存 marketplace 的插件清单。
@@ -387,15 +411,7 @@ fn load_known_marketplaces() -> HostResult<zhuye_plugin::KnownMarketplacesFile> 
     let path = zhuye_plugin::default_marketplaces_path().ok_or_else(|| HostError {
         msg: "no HOME dir for marketplaces.json".into(),
     })?;
-    if !path.exists() {
-        return Ok(zhuye_plugin::KnownMarketplacesFile::new());
-    }
-    let text = std::fs::read_to_string(&path).map_err(|e| HostError {
-        msg: format!("read marketplaces.json failed: {e}"),
-    })?;
-    serde_json::from_str(&text).map_err(|e| HostError {
-        msg: format!("parse marketplaces.json failed: {e}"),
-    })
+    marketplace_ops::load_known_marketplaces_file(&path)
 }
 
 fn marketplace_kind_str(k: zhuye_config::schema::PluginMarketplaceKind) -> &'static str {
