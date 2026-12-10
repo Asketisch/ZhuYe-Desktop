@@ -6,9 +6,10 @@ use std::sync::{Arc, Mutex};
 
 use cef::{
     Browser, BrowserHost, CefString, Client, DevToolsMessageObserver, DialogHandler,
-    DisplayHandler, DownloadHandler, Errorcode, Frame, ImplBrowser, ImplBrowserHost,
+    DisplayHandler, DownloadHandler, Errorcode, Frame, ImplBrowser, ImplBrowserHost, ImplClient,
     ImplDevToolsMessageObserver, ImplDisplayHandler, ImplFrame, ImplLoadHandler, JsdialogHandler,
-    LifeSpanHandler, LoadHandler, LogSeverity, Registration, RenderHandler, wrap_client,
+    LifeSpanHandler, LoadHandler, LogSeverity, Registration, RenderHandler, WrapClient,
+    WrapDevToolsMessageObserver, WrapDisplayHandler, WrapLoadHandler, wrap_client,
     wrap_dev_tools_message_observer, wrap_display_handler, wrap_load_handler,
 };
 use serde_json::{Value, json};
