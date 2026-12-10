@@ -58,14 +58,25 @@ pub struct McpPromptInfo {
     pub arguments: Vec<String>,
 }
 
-/// 列出配置表及插件能力中的全部 MCP server 与当前运行态。
+/// 列出配置表及插件能力中的全部 MCP server 与当前运行态（合并用户态与插件态连接管理器）。
 pub async fn list_mcp_servers(agent: &MinimalAgent) -> HostResult<Vec<McpServerInfo>> {
     let cfg = agent.inner.cfg.read().clone();
-    let mgr = agent.inner.mcp_manager.lock().clone();
-    let running: Vec<String> = match mgr {
+    let user_mgr = { agent.inner.mcp_manager.lock().clone() };
+    let user_running: Vec<String> = match user_mgr {
         Some(m) => m.server_names().await,
         None => Vec::new(),
     };
+    let plugin_mgr = agent
+        .inner
+        .plugin_runtime_context
+        .lock()
+        .as_ref()
+        .map(|ctx| ctx.mcp.clone());
+    let plugin_running: Vec<String> = match plugin_mgr {
+        Some(m) => m.server_names().await,
+        None => Vec::new(),
+    };
+
     let mut out: Vec<McpServerInfo> = cfg
         .mcp_servers
         .servers
@@ -76,7 +87,7 @@ pub async fn list_mcp_servers(agent: &MinimalAgent) -> HostResult<Vec<McpServerI
             command: entry.command.clone(),
             args: entry.args.clone().unwrap_or_default(),
             url: entry.url.clone(),
-            running: running.iter().any(|r| r == name),
+            running: user_running.iter().any(|r| r == name),
             has_oauth_token: entry.transport != McpTransport::Stdio && has_mcp_oauth_token(name),
         })
         .collect();
@@ -92,7 +103,8 @@ pub async fn list_mcp_servers(agent: &MinimalAgent) -> HostResult<Vec<McpServerI
                 command: srv.config.command.clone(),
                 args: srv.config.args.clone().unwrap_or_default(),
                 url: srv.config.url.clone(),
-                running: running.iter().any(|r| r == &srv.scoped_name),
+                running: plugin_running.iter().any(|r| r == &srv.scoped_name)
+                    || user_running.iter().any(|r| r == &srv.scoped_name),
                 has_oauth_token: srv.transport
                     != zhuye_plugin::capabilities::mcp::McpTransportKind::Stdio
                     && has_mcp_oauth_token(&srv.scoped_name),
@@ -189,22 +201,34 @@ pub async fn delete_mcp_server(agent: &MinimalAgent, name: &str) -> HostResult<(
     Ok(())
 }
 
-/// 查询当前已连接 MCP server 暴露的全部资源。
+fn collect_all_mcp_managers(
+    agent: &MinimalAgent,
+) -> Vec<std::sync::Arc<zhuye_mcp::McpConnectionManager>> {
+    let mut managers = Vec::new();
+    if let Some(m) = agent.inner.mcp_manager.lock().clone() {
+        managers.push(m);
+    }
+    if let Some(ctx) = agent.inner.plugin_runtime_context.lock().as_ref() {
+        managers.push(ctx.mcp.clone());
+    }
+    managers
+}
+
+/// 查询当前已连接 MCP server（含用户配置与插件自带）暴露的全部资源。
 pub async fn list_mcp_resources(agent: &MinimalAgent) -> Vec<McpResourceInfo> {
-    let Some(mgr) = agent.inner.mcp_manager.lock().clone() else {
-        return Vec::new();
-    };
     let mut out = Vec::new();
-    for (server, peer) in mgr.server_peers().await {
-        if let Ok(resources) = peer.list_all_resources().await {
-            for r in resources {
-                out.push(McpResourceInfo {
-                    server: server.clone(),
-                    name: r.name.clone(),
-                    uri: r.uri.clone(),
-                    description: r.description.clone(),
-                    mime_type: r.mime_type.clone(),
-                });
+    for mgr in collect_all_mcp_managers(agent) {
+        for (server, peer) in mgr.server_peers().await {
+            if let Ok(resources) = peer.list_all_resources().await {
+                for r in resources {
+                    out.push(McpResourceInfo {
+                        server: server.clone(),
+                        name: r.name.clone(),
+                        uri: r.uri.clone(),
+                        description: r.description.clone(),
+                        mime_type: r.mime_type.clone(),
+                    });
+                }
             }
         }
     }
@@ -212,25 +236,24 @@ pub async fn list_mcp_resources(agent: &MinimalAgent) -> Vec<McpResourceInfo> {
     out
 }
 
-/// 查询当前已连接 MCP server 暴露的全部 Prompt 模板。
+/// 查询当前已连接 MCP server（含用户配置与插件自带）暴露的全部 Prompt 模板。
 pub async fn list_mcp_prompts(agent: &MinimalAgent) -> Vec<McpPromptInfo> {
-    let Some(mgr) = agent.inner.mcp_manager.lock().clone() else {
-        return Vec::new();
-    };
     let mut out = Vec::new();
-    for (server, peer) in mgr.server_peers().await {
-        if let Ok(prompts) = peer.list_all_prompts().await {
-            for p in prompts {
-                out.push(McpPromptInfo {
-                    server: server.clone(),
-                    name: p.name.clone(),
-                    description: p.description.clone(),
-                    arguments: p
-                        .arguments
-                        .as_ref()
-                        .map(|args| args.iter().map(|a| a.name.clone()).collect())
-                        .unwrap_or_default(),
-                });
+    for mgr in collect_all_mcp_managers(agent) {
+        for (server, peer) in mgr.server_peers().await {
+            if let Ok(prompts) = peer.list_all_prompts().await {
+                for p in prompts {
+                    out.push(McpPromptInfo {
+                        server: server.clone(),
+                        name: p.name.clone(),
+                        description: p.description.clone(),
+                        arguments: p
+                            .arguments
+                            .as_ref()
+                            .map(|args| args.iter().map(|a| a.name.clone()).collect())
+                            .unwrap_or_default(),
+                    });
+                }
             }
         }
     }
@@ -274,5 +297,18 @@ mod tests {
         );
         assert!(validate_name("fs-tools").is_ok());
         assert!(validate_name("../bad").is_err());
+    }
+
+    #[tokio::test]
+    async fn plugin_mcp_manager_uses_runtime_sync_and_exposes_running_state() {
+        let agent = MinimalAgent::new_empty_isolated();
+        let mgr = crate::mcp::new_plugin_mcp_manager(
+            agent.tools(),
+            agent.inner.mcp_elicitations.lock().clone(),
+            agent.session_tx(),
+        );
+        assert!(mgr.has_runtime_sync());
+        let servers = list_mcp_servers(&agent).await.unwrap();
+        assert!(servers.is_empty());
     }
 }

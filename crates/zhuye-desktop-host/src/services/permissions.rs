@@ -32,6 +32,9 @@ pub struct PermissionRuleInfo {
     pub tool_glob: Option<String>,
     /// Bash 命令 glob（仅 Bash 工具 + 有命令上下文时生效）。
     pub shell_pattern: Option<String>,
+    /// 资源 glob（如 `/etc/*` 或 URL 模式）。
+    #[serde(default)]
+    pub resource_glob: Option<String>,
     /// 规则来源作用域。
     pub scope: RuleScope,
 }
@@ -80,6 +83,7 @@ pub async fn list_permission_rules(agent: &MinimalAgent) -> HostResult<Vec<Permi
                 action: action_str(r.action),
                 tool_glob: r.tool_glob,
                 shell_pattern: r.shell_pattern,
+                resource_glob: r.resource_glob,
                 scope: RuleScope::Config,
             });
         }
@@ -94,6 +98,7 @@ pub async fn list_permission_rules(agent: &MinimalAgent) -> HostResult<Vec<Permi
             action: action_str(r.action),
             tool_glob: r.tool_glob,
             shell_pattern: r.shell_pattern,
+            resource_glob: r.resource_glob,
             scope: RuleScope::Project,
         });
     }
@@ -107,6 +112,7 @@ pub async fn list_permission_rules(agent: &MinimalAgent) -> HostResult<Vec<Permi
             action: action_str(r.action),
             tool_glob: r.tool_glob,
             shell_pattern: r.shell_pattern,
+            resource_glob: r.resource_glob,
             scope: RuleScope::User,
         });
     }
@@ -318,6 +324,17 @@ mod tests {
         assert_eq!(
             evaluate_with_context(&plain_rules, "Bash", Some("echo status")),
             RuleMatch::Allow
+        );
+    }
+
+    #[test]
+    fn preserves_resource_glob_in_built_rule() {
+        let mut req = input("WebFetch", "deny");
+        req.resource_glob = Some("https://secret.internal/*".into());
+        let rule = build_permission_rule(req).unwrap();
+        assert_eq!(
+            rule.resource_glob.as_deref(),
+            Some("https://secret.internal/*")
         );
     }
 }

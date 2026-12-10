@@ -36,7 +36,7 @@ zhuye-kms          = { workspace = true }
 zhuye-shell        = { workspace = true }
 zhuye-permissions  = { workspace = true }
 zhuye-tools        = { workspace = true }
-zhuye-ast          = { workspace = true }
+zhuye-ast          = { workspace = true, features = ["lang-all"] }
 zhuye-llm          = { workspace = true }
 zhuye-hooks        = { workspace = true }
 zhuye-mcp          = { workspace = true }

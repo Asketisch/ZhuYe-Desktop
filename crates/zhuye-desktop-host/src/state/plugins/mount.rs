@@ -6,7 +6,6 @@ use zhuye_core::AgentThread;
 use zhuye_core::config::M4Deps;
 use zhuye_hooks::HookEngine;
 use zhuye_llm::{SharedModelRegistry, SharedQuotaTracker};
-use zhuye_mcp::McpConnectionManager;
 use zhuye_plugin::{PluginBootstrapOptions, bootstrap_plugins_v2, reload_plugins_v2};
 use zhuye_protocol::ThreadId;
 use zhuye_subagent::SubAgentFactory;
@@ -85,14 +84,11 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
         let old = Arc::clone(&inner.plugin_runtime);
         reload_plugins_v2(&old, empty_reload_options()).await;
 
-        // 2. 插件专用 MCP manager（生命周期随本次挂载）。
-        let (lifecycle_tx, lifecycle_rx) =
-            tokio::sync::mpsc::channel::<zhuye_mcp::McpLifecycleEvent>(16);
-        let mcp = Arc::new(McpConnectionManager::new(lifecycle_tx));
-        crate::mcp::spawn_mcp_lifecycle_forwarder(
-            lifecycle_rx,
+        // 2. 插件专用 MCP manager（生命周期随本次挂载，启用 runtime_sync 完成工具对账/遥测/Elicitation）。
+        let mcp = crate::mcp::new_plugin_mcp_manager(
+            tools.clone(),
+            inner.mcp_elicitations.lock().clone(),
             session_tx,
-            crate::mcp::McpLifecycleDeps::new(inner.mcp_elicitations.lock().clone(), None),
         );
 
         // 3. 最小 SubAgentFactory：只作插件 agents 能力挂载点。
