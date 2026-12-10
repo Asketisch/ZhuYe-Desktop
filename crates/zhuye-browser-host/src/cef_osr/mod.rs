@@ -217,7 +217,9 @@ fn handle_cef_command(
             let mut client = build_tab_client(Arc::clone(&state));
             #[cfg(target_os = "linux")]
             let window_parent = 0;
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "windows")]
+            let window_parent = cef::sys::HWND(std::ptr::null_mut());
+            #[cfg(target_os = "macos")]
             let window_parent = std::ptr::null_mut();
             let mut win = WindowInfo::default().set_as_windowless(window_parent);
             if cfg!(target_os = "macos") {
