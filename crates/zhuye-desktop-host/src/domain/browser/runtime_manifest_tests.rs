@@ -134,7 +134,8 @@ fn rejects_path_traversal_in_installed_meta() {
 fn parses_and_sorts_latest_runtime_tags_from_atom_json_and_html() {
     use super::super::runtime_release::{
         parse_runtime_tags_from_atom, parse_runtime_tags_from_html,
-        parse_runtime_tags_from_releases_json, sort_runtime_tags_desc, with_latest_alias_fallback,
+        parse_runtime_tags_from_releases_json, priority_runtime_tags, sort_runtime_tags_desc,
+        with_latest_alias_fallback,
     };
 
     let atom = r#"
@@ -142,6 +143,10 @@ fn parses_and_sorts_latest_runtime_tags_from_atom_json_and_html() {
       <entry>
         <link rel="alternate" href="https://github.com/Asketisch/ZhuYe-Desktop/releases/tag/v0.0.10"/>
         <title>v0.0.10</title>
+      </entry>
+      <entry>
+        <link rel="alternate" href="https://github.com/Asketisch/ZhuYe-Desktop/releases/tag/v0.1.1"/>
+        <title>ZhuYe v0.1.1</title>
       </entry>
       <entry>
         <link rel="alternate" href="https://github.com/Asketisch/ZhuYe-Desktop/releases/tag/browser-runtime-v0.1.0"/>
@@ -156,12 +161,15 @@ fn parses_and_sorts_latest_runtime_tags_from_atom_json_and_html() {
         parse_runtime_tags_from_atom(atom),
         vec![
             "browser-runtime-v0.1.10".to_string(),
-            "browser-runtime-v0.1.0".to_string()
+            "v0.1.1".to_string(),
+            "browser-runtime-v0.1.0".to_string(),
+            "v0.0.10".to_string(),
         ]
     );
 
     let json = serde_json::json!([
         { "tag_name": "v0.0.10", "draft": false, "prerelease": false },
+        { "tag_name": "v0.1.3", "draft": false, "prerelease": false },
         { "tag_name": "browser-runtime-v0.2.0-rc1", "draft": false, "prerelease": true },
         { "tag_name": "browser-runtime-v0.1.2", "draft": false, "prerelease": false },
         { "tag_name": "browser-runtime-v0.1.11", "draft": false, "prerelease": false },
@@ -172,15 +180,19 @@ fn parses_and_sorts_latest_runtime_tags_from_atom_json_and_html() {
         parse_runtime_tags_from_releases_json(json.as_bytes()).unwrap(),
         vec![
             "browser-runtime-v0.1.11".to_string(),
-            "browser-runtime-v0.1.2".to_string()
+            "v0.1.3".to_string(),
+            "browser-runtime-v0.1.2".to_string(),
+            "v0.0.10".to_string(),
         ]
     );
 
-    let html = r#"<a href="/Asketisch/ZhuYe-Desktop/releases/tag/browser-runtime-v0.1.3">v0.1.3</a>
+    let html = r#"<a href="/Asketisch/ZhuYe-Desktop/releases/tag/v0.1.4">v0.1.4</a>
+                  <a href="/Asketisch/ZhuYe-Desktop/releases/tag/browser-runtime-v0.1.3">v0.1.3</a>
                   <a href="/Asketisch/ZhuYe-Desktop/releases/tag/browser-runtime-v0.1.0">v0.1.0</a>"#;
     assert_eq!(
         parse_runtime_tags_from_html(html),
         vec![
+            "v0.1.4".to_string(),
             "browser-runtime-v0.1.3".to_string(),
             "browser-runtime-v0.1.0".to_string()
         ]
@@ -188,17 +200,19 @@ fn parses_and_sorts_latest_runtime_tags_from_atom_json_and_html() {
 
     let sorted = sort_runtime_tags_desc(vec![
         "browser-runtime-v0.1.0".into(),
+        "v0.1.0".into(),
         "browser-runtime-v0.1.2".into(),
-        "browser-runtime-v0.1.10".into(),
+        "v0.1.10".into(),
         "browser-runtime-v0.1.2".into(),
         "bad/../tag".into(),
     ]);
     assert_eq!(
         sorted,
         vec![
-            "browser-runtime-v0.1.10",
+            "v0.1.10",
             "browser-runtime-v0.1.2",
-            "browser-runtime-v0.1.0"
+            "browser-runtime-v0.1.0",
+            "v0.1.0",
         ]
     );
     assert_eq!(
@@ -206,6 +220,13 @@ fn parses_and_sorts_latest_runtime_tags_from_atom_json_and_html() {
             .last()
             .map(String::as_str),
         Some(LATEST_BROWSER_RUNTIME_TAG)
+    );
+    assert_eq!(
+        priority_runtime_tags(&current_app_release_tag()),
+        vec![
+            LATEST_BROWSER_RUNTIME_TAG.to_string(),
+            current_app_release_tag()
+        ]
     );
 }
 

@@ -1,7 +1,8 @@
-# 烛夜 ZhuYe 浏览器扩展（CEF OSR + zhuye-browser-host Sidecar）独立发布流水线。
+# 烛夜 ZhuYe 浏览器扩展（CEF OSR + zhuye-browser-host Sidecar）构建与发布流水线。
 #
-# 由 `git push --tags browser-runtime-v*` 或 Actions 手动 dispatch 触发，
-# 为全平台产出一组独立 `.tar.xz` 扩展包及 `browser-runtime-manifest.json`，
+# 日常随主发布工作流（`.github/workflows/release.yml` `v*`）经 `workflow_call` 同步构建并合并进同版 Release；
+# 亦保留 `browser-runtime-v*` 与 `workflow_dispatch` 供 CEF 运行时独立热修/调试使用。
+# 全平台产出一组独立 `.tar.xz` 扩展包及 `browser-runtime-manifest.json`，
 # 避免 100+ MB Chromium/CEF 运行时膨胀主安装包并支持国内多路镜像加速下载。
 
 name: browser-runtime
@@ -16,6 +17,18 @@ on:
         description: '扩展包版本号（不含 v，如 0.1.0）'
         required: false
         default: '0.1.0'
+  workflow_call:
+    inputs:
+      release_version:
+        description: '扩展包版本号（可带或不带 v；留空时自动读取工作区 Cargo.toml）'
+        required: false
+        default: ''
+        type: string
+      artifact_prefix:
+        description: '产物上传名称前缀'
+        required: false
+        default: 'zhuye-browser-runtime'
+        type: string
 
 permissions:
   contents: write
@@ -63,11 +76,16 @@ jobs:
         id: meta
         shell: bash
         env:
-          INPUT_REL_VER: ${{ github.event.inputs.release_version }}
+          INPUT_REL_VER: ${{ inputs.release_version }}
         run: |
-          raw="$INPUT_REL_VER"
+          raw="${INPUT_REL_VER#v}"
           if [ -z "$raw" ] && [[ "${GITHUB_REF}" == refs/tags/browser-runtime-v* ]]; then
             raw="${GITHUB_REF_NAME#browser-runtime-v}"
+          elif [ -z "$raw" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            raw="${GITHUB_REF_NAME#v}"
+          fi
+          if [ -z "$raw" ] && [ -f Cargo.toml ]; then
+            raw="$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0} f && /^version = /{print; exit}' Cargo.toml | cut -d'"' -f2)"
           fi
           echo "version=${raw:-0.1.0}" >> "$GITHUB_OUTPUT"
 
@@ -158,7 +176,7 @@ jobs:
       - name: Upload browser runtime archive
         uses: actions/upload-artifact@v7
         with:
-          name: zhuye-browser-runtime-${{ matrix.platform }}
+          name: ${{ inputs.artifact_prefix || 'zhuye-browser-runtime' }}-${{ matrix.platform }}
           path: dist/browser-runtime/zhuye-browser-cef-*
           if-no-files-found: error
           retention-days: 30

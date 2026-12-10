@@ -59,7 +59,7 @@ ZhuYe-Desktop/
 ### 插件 SSOT 与多 Release 分发隔离约定
 
 - **插件元数据唯一事实源（SSOT）**：官方独立预编译插件与门控描述由 `zhuye-desktop-host::services::plugins::upstream_catalog` 编译期嵌入解析 `zhuye-agent/plugins/catalog.toml` 与对应 `plugin.toml`，兼容单插件热修 `release_tag` 覆写与单包 `<asset>.sha256` 边车校验（仍坚持缺校验拒绝安装 Fail-Closed）。后续新增纯数据包或端侧模型插件只需在上游 `catalog.toml` 登记即可自动同步。
-- **主版本与独立扩展 Release 隔离**：仅主客户端（`.github/workflows/release.yml`）设置 `make_latest: 'true'`，确保 GitHub `/releases/latest` 始终指向主安装包与 `latest.json`；独立扩展与插件 Release（如 `.github/workflows/browser-runtime.yml` 及上游 `release-plugin*.yml`）固定 `make_latest: 'false'`。两套流水线均由 `scripts/gen-desktop-release-notes.py` 生成结构化可点击下载矩阵与 SHA256SUMS，缺包时 Fail-Closed 阻断发布。
+- **主版本同步分发与 `/releases/latest` 隔离**：仅主客户端（`.github/workflows/release.yml` `v*`）设置 `make_latest: 'true'`，并通过 `workflow_call` 复用 [`.github/workflows/browser-runtime.yml`](../.github/workflows/browser-runtime.yml) 同步编译全 5 平台 CEF OSR 运行时归档、合并附着到同版 `v*` Release（同时更新滚动清单 `browser-runtime-latest` 并固定 `make_latest: 'false'`，确保 GitHub `/releases/latest` 始终指向主桌面端 Release 与 `latest.json`）；`browser-runtime.yml` 仍保留 `browser-runtime-v*` 与 `workflow_dispatch` 供 CEF 独立热修应急使用。两套流水线均由 `scripts/gen-desktop-release-notes.py` 生成结构化可点击下载矩阵与 SHA256SUMS，缺包时 Fail-Closed 阻断发布。
 
 ## 4. 状态流转
 

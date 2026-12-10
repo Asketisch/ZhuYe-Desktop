@@ -17,10 +17,16 @@ command -v python3 >/dev/null 2>&1 || {
 
 python3 -m py_compile "$GEN_NOTES"
 
-# ── 用例 1：工作流 make_latest、原生 windows-11-arm 与去 32 位契约断言 ──
+# ── 用例 1：工作流 make_latest、主发布同步复用、原生 windows-11-arm 与去 32 位契约断言 ──
 grep -Fq "make_latest: 'true'" "$WF_MAIN"
+grep -Fq "uses: ./.github/workflows/browser-runtime.yml" "$WF_MAIN"
+grep -Fq "gen-browser-runtime-manifest.sh" "$WF_MAIN"
+grep -Fq -- "--browser-assets-dir" "$WF_MAIN"
+grep -Fq "browser-runtime-latest" "$WF_MAIN"
+grep -Fq "make_latest: 'false'" "$WF_MAIN"
 grep -Fq "gen-desktop-release-notes.py" "$WF_MAIN"
 grep -Fq -- "--mode desktop" "$WF_MAIN"
+grep -Fq "workflow_call:" "$WF_BROWSER"
 grep -Fq "make_latest: 'false'" "$WF_BROWSER"
 grep -Fq "browser-runtime-latest" "$WF_BROWSER"
 grep -Fq "gen-desktop-release-notes.py" "$WF_BROWSER"
@@ -101,4 +107,36 @@ if python3 "$GEN_NOTES" --mode browser-runtime --tag browser-runtime-v0.1.0 --as
   exit 1
 fi
 
-echo "PASS: release workflow make_latest & fail-closed matrix tests verified (3/3 cases)"
+# ── 用例 4：主版本 v* 同步携带浏览器扩展包 (--mode desktop --browser-assets-dir) 与缺包阻断 ──
+BR_SYNC="${TMP}/browser-sync"
+mkdir -p "$BR_SYNC"
+for plat in macosarm64 macosx64 windows64 windowsarm64 linux64; do
+  printf 'cef-sync-%s' "$plat" > "${BR_SYNC}/zhuye-browser-cef-0.1.21-${plat}.tar.xz"
+done
+printf 'deadbeef  ZhuYe_0.1.21_arm64.dmg\n' > "${DESK}/SHA256SUMS.txt"
+bash "$GEN_BROWSER" --release-version=0.1.21 --release-tag=v0.1.21 \
+  --require-platforms=macosarm64,macosx64,windows64,windowsarm64,linux64 \
+  "$BR_SYNC" "${BR_SYNC}/browser-runtime-manifest.json" >/dev/null
+
+# 还原上面被删掉的 dmg 占位包以验证完整联合发布笔记
+printf 'stub-dmg' > "${DESK}/ZhuYe_0.1.21_arm64.dmg"
+python3 "$GEN_NOTES" \
+  --mode desktop \
+  --tag v0.1.21 \
+  --repo Asketisch/ZhuYe-Desktop \
+  --assets-dir "$DESK" \
+  --browser-assets-dir "$BR_SYNC" \
+  --out "${TMP}/unified-desktop-body.md"
+
+grep -Fq "https://github.com/Asketisch/ZhuYe-Desktop/releases/download/v0.1.21/ZhuYe_0.1.21_arm64.dmg" "${TMP}/unified-desktop-body.md"
+grep -Fq "https://github.com/Asketisch/ZhuYe-Desktop/releases/download/v0.1.21/zhuye-browser-cef-0.1.21-macosarm64.tar.xz" "${TMP}/unified-desktop-body.md"
+grep -Fq "https://github.com/Asketisch/ZhuYe-Desktop/releases/download/v0.1.21/browser-runtime-manifest.json" "${TMP}/unified-desktop-body.md"
+grep -Fq "<summary>SHA256SUMS.txt</summary>" "${TMP}/unified-desktop-body.md"
+
+rm -f "${BR_SYNC}/zhuye-browser-cef-0.1.21-linux64.tar.xz"
+if python3 "$GEN_NOTES" --mode desktop --tag v0.1.21 --assets-dir "$DESK" --browser-assets-dir "$BR_SYNC" --out "${TMP}/fail-unified.md" >/dev/null 2>&1; then
+  echo "FAIL: expected fail-closed error when synced browser runtime archive is missing in desktop mode" >&2
+  exit 1
+fi
+
+echo "PASS: release workflow make_latest, unified sync & fail-closed matrix tests verified (4/4 cases)"
