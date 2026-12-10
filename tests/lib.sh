@@ -436,9 +436,11 @@ require_cargo() {
     require_cmd cargo
 }
 
-# 为受限 PATH 测试组装最小基础命令集（跳过 shell 内建命令；Windows 优先 MSYS /usr/bin 并复制实文件与 DLL）。
+# 为受限 PATH 测试组装最小基础命令集（跳过 shell 内建命令；Windows 优先 MSYS /usr/bin 并生成转发脚本）。
+# Windows 不复制 MSYS 可执行文件：新版 MSYS2 运行时（Cygwin 3.6）按 exe 所在目录推导根目录，
+# 复制到临时目录的 bash.exe 等会静默启动失败；改为以绝对路径 exec 原程序的转发脚本。
 copy_posix_tools_bin() {
-    local dest="$1" tool p dir src_exe dll
+    local dest="$1" tool p dir
     local is_win=0
     shift
     mkdir -p "$dest" || return 1
@@ -463,26 +465,11 @@ copy_posix_tools_bin() {
         fi
         [ -n "$p" ] && [ -e "$p" ] || continue
         if [ "$is_win" = 1 ]; then
-            src_exe="$p"
-            if [ "${p##*.}" != "exe" ] && [ -f "${p}.exe" ]; then
-                src_exe="${p}.exe"
-            fi
-            if [ "${src_exe##*.}" = "exe" ]; then
-                cp -f "$src_exe" "$dest/${tool}.exe" 2>/dev/null || ln -sf "$src_exe" "$dest/${tool}.exe" || true
-            else
-                cp -f "$src_exe" "$dest/$tool" 2>/dev/null || ln -sf "$src_exe" "$dest/$tool" || true
-            fi
+            # 转发脚本的 shebang 用绝对路径，不依赖受限 PATH 解析解释器
+            printf '#!/usr/bin/bash\nexec "%s" "$@"\n' "$p" > "$dest/$tool" || return 1
+            chmod +x "$dest/$tool" || return 1
         else
             ln -sf "$p" "$dest/$tool" || true
         fi
     done
-    if [ "$is_win" = 1 ]; then
-        local bash_dir=""
-        for dir in /usr/bin /bin "${BASH%/*}"; do
-            [ -n "$dir" ] && [ -d "$dir" ] || continue
-            for dll in "$dir"/*.dll; do
-                [ -f "$dll" ] && cp -f "$dll" "$dest/" || true
-            done
-        done
-    fi
 }

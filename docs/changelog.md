@@ -4,7 +4,9 @@
 
 ## 未发布
 
-(无)
+- **Windows 发布与 e2e harness 适配新版 runner 镜像（`.github/` · `tests/`）**：
+  1. **`windows-11-arm` 镜像缺 WiX**：`setup-windows-target` 新增 `wix` 输入，未检测到 WiX v3（`candle`/`light`）时经 `dotnet tool` 安装固定版本 WiX v5 CLI（`DOTNET_ROLL_FORWARD=Major`），`release.yml` 与 `ci.yml` 打包矩阵启用，修复 `windows-arm64` `.msi` 打包失败。
+  2. **Git for Windows 2.56.1.windows.2（MSYS2 运行时 Cygwin 3.6）下隔离 PATH 失效**：`tests/lib.sh` `copy_posix_tools_bin` 在 Windows 改为生成以绝对路径 `exec` 原程序的转发脚本，不再复制 MSYS `.exe` 与 DLL 到临时目录，修复 `e2e-deps` 9/9 用例在新镜像上全部失败。
 
 ## 0.1.0 — 2026-12-11
 
