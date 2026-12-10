@@ -19,8 +19,8 @@ use zhuye_browser_ipc::{DownloadItem as IpcDownloadItem, SidecarToHost};
 use super::devtools_bridge::{TabClientState, attach_devtools_observer};
 
 wrap_download_handler! {
-    /// 强制下载落盘至宿主受控下载目录并实时上报进度。
-    pub struct ZhuyeDownloadHandler {
+    // 强制下载落盘至宿主受控下载目录并实时上报进度。
+    struct ZhuyeDownloadHandler {
         state: Arc<TabClientState>,
     }
 
@@ -83,8 +83,8 @@ wrap_download_handler! {
 }
 
 wrap_dialog_handler! {
-    /// 拦截原生 OS 文件选择器弹窗，转为受控 IPC 请求通知宿主。
-    pub struct ZhuyeDialogHandler {
+    // 拦截原生 OS 文件选择器弹窗，转为受控 IPC 请求通知宿主。
+    struct ZhuyeDialogHandler {
         state: Arc<TabClientState>,
     }
 
@@ -118,8 +118,8 @@ wrap_dialog_handler! {
 }
 
 wrap_jsdialog_handler! {
-    /// 接管 `alert`/`confirm`/`prompt`/`beforeunload` 防止离屏 OSR 线程死锁。
-    pub struct ZhuyeJsdialogHandler {
+    // 接管 `alert`/`confirm`/`prompt`/`beforeunload` 防止离屏 OSR 线程死锁。
+    struct ZhuyeJsdialogHandler {
         state: Arc<TabClientState>,
     }
 
@@ -186,8 +186,8 @@ wrap_jsdialog_handler! {
 }
 
 wrap_life_span_handler! {
-    /// 拦截未受控原生弹窗并附着 DevTools 观察者。
-    pub struct ZhuyeLifeSpanHandler {
+    // 拦截未受控原生弹窗并附着 DevTools 观察者。
+    struct ZhuyeLifeSpanHandler {
         state: Arc<TabClientState>,
     }
 
