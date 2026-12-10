@@ -97,7 +97,7 @@
 
 ## 快速开始
 
-### 安装预编译版本（macOS `arm64 (aarch64)` / Intel、Linux、Windows `x64 / x86 / arm64`）
+### 安装预编译版本（macOS `arm64 (aarch64)` / Intel、Linux、Windows `x64 / arm64`）
 
 ```bash
 bash scripts/install.sh

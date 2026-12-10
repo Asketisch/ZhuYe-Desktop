@@ -102,7 +102,6 @@ known_platforms = (
     "macosx64",
     "windows64",
     "windowsarm64",
-    "windows86",
     "linux64",
     "linuxarm64",
 )

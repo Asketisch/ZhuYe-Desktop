@@ -6,6 +6,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 GEN_NOTES="${ROOT}/scripts/gen-desktop-release-notes.py"
 GEN_LATEST="${ROOT}/scripts/gen-latest-json.sh"
 GEN_BROWSER="${ROOT}/scripts/gen-browser-runtime-manifest.sh"
+WF_CI="${ROOT}/.github/workflows/ci.yml"
 WF_MAIN="${ROOT}/.github/workflows/release.yml"
 WF_BROWSER="${ROOT}/.github/workflows/browser-runtime.yml"
 
@@ -16,13 +17,20 @@ command -v python3 >/dev/null 2>&1 || {
 
 python3 -m py_compile "$GEN_NOTES"
 
-# ── 用例 1：工作流 make_latest 防劫持与矩阵生成接线断言 ──
+# ── 用例 1：工作流 make_latest、原生 windows-11-arm 与去 32 位契约断言 ──
 grep -Fq "make_latest: 'true'" "$WF_MAIN"
 grep -Fq "gen-desktop-release-notes.py" "$WF_MAIN"
 grep -Fq -- "--mode desktop" "$WF_MAIN"
 grep -Fq "make_latest: 'false'" "$WF_BROWSER"
 grep -Fq "gen-desktop-release-notes.py" "$WF_BROWSER"
 grep -Fq -- "--mode browser-runtime" "$WF_BROWSER"
+grep -Fq "windows-11-arm" "$WF_CI"
+grep -Fq "windows-11-arm" "$WF_MAIN"
+grep -Fq "windows-11-arm" "$WF_BROWSER"
+if grep -Eq "windows-x86([^_]|$)|i686-pc-windows-msvc" "$WF_CI" "$WF_MAIN"; then
+  echo "FAIL: ci.yml / release.yml 不应再保留 32 位 Windows 构建腿" >&2
+  exit 1
+fi
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -35,8 +43,6 @@ for name in \
   "ZhuYe_0.1.21_x86_64.dmg" \
   "ZhuYe_0.1.21_x64-setup.exe" \
   "ZhuYe_0.1.21_x64_en-US.msi" \
-  "ZhuYe_0.1.21_x86-setup.exe" \
-  "ZhuYe_0.1.21_x86_en-US.msi" \
   "ZhuYe_0.1.21_arm64-setup.exe" \
   "ZhuYe_0.1.21_arm64_en-US.msi" \
   "ZhuYe_0.1.21_x86_64.AppImage" \

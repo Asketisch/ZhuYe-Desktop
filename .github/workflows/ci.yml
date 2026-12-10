@@ -148,31 +148,25 @@ jobs:
             .test-results/frontend-*.log
             .test-results/backend-*.log
 
-  # Windows 三架构腿（x64 / x86 / arm64）: 与 macOS 分离，避免 job 级并发组连带排队非 macOS 平台。
+  # Windows 双架构原生腿（x64 / arm64）: 与 macOS 分离，避免 job 级并发组连带排队非 macOS 平台。
   rust-cross-os:
     name: rust clippy & test (${{ matrix.label }})
     needs: fmt
-    runs-on: windows-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-x86_64
             label: windows-x64
+            runner: windows-latest
             target: x86_64-pc-windows-msvc
             run_tests: true
-          - os: windows-x86
-            label: windows-x86
-            target: i686-pc-windows-msvc
-            run_tests: true
-            # 32 位进程仅 ~2GB 用户地址空间，190 个 GPUI 视觉测试并行执行
-            # 时出现 STATUS_ACCESS_VIOLATION（run 48393940235 两次重跑同点
-            # 崩溃实证）；串行执行既锁定崩溃测试名，又消除地址空间压力。
-            rust_test_threads: '1'
           - os: windows-arm64
             label: windows-arm64
+            runner: windows-11-arm
             target: aarch64-pc-windows-msvc
-            run_tests: false
+            run_tests: true
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -304,9 +298,9 @@ jobs:
           - os: windows-x86_64
             runner: windows-latest
             target: x86_64-pc-windows-msvc
-          - os: windows-x86
-            runner: windows-latest
-            target: i686-pc-windows-msvc
+          - os: windows-arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -473,20 +467,13 @@ jobs:
             bin_path: target/x86_64-pc-windows-msvc/release-fast/zhuye-desktop.exe
             dist_dir: target/x86_64-pc-windows-msvc/release-fast/bundle
             run_perf: true
-          - os: windows-x86
-            runner: windows-latest
-            bundles: setup,msi
-            target: i686-pc-windows-msvc
-            bin_path: target/i686-pc-windows-msvc/release-fast/zhuye-desktop.exe
-            dist_dir: target/i686-pc-windows-msvc/release-fast/bundle
-            run_perf: true
           - os: windows-arm64
-            runner: windows-latest
+            runner: windows-11-arm
             bundles: setup,msi
             target: aarch64-pc-windows-msvc
             bin_path: target/aarch64-pc-windows-msvc/release-fast/zhuye-desktop.exe
             dist_dir: target/aarch64-pc-windows-msvc/release-fast/bundle
-            run_perf: false
+            run_perf: true
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7

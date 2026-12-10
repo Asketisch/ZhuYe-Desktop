@@ -4,6 +4,10 @@
 
 ## 未发布
 
+- **对齐上游 `zhuye-agent` (`2531a2b`) —— 原生 Windows on ARM64、插件平台化多架构分发并下线 32 位 `windows-x86`**：
+  1. **原生 Windows ARM64 全链路（`.github/` · `scripts/` · `tests/`）**：将 `ci.yml`、`release.yml` 与 `browser-runtime.yml` 的 `windows-arm64` / `windowsarm64` 迁至原生 `windows-11-arm` runner，开启原生单测、L5 `e2e-native`、性能基线与 CEF `--self-check`；修复 `.github/actions/setup-windows-target`、`package-browser-runtime.sh`、`scripts/build.sh` 与 `tests/artifact/lib.sh` 在 ARM64 宿主下的 MSVC/LLVM 与 x64 模拟 Git Bash 识别问题；从工作流、`latest.json` 校验与发布矩阵中移除 32 位 `windows-x86`（`i686-pc-windows-msvc`），全面收敛至 5 大发布平台（`darwin-arm64` / `darwin-x86_64` / `linux-x86_64` / `windows-x86_64` / `windows-arm64`）。
+  2. **插件多架构与多系统分发对齐（`crates/zhuye-desktop-host` & `crates/zhuye-gpui`）**：补入 `aarch64-pc-windows-msvc` 官方预编插件支持，移除已废弃的 `-universal` 包开关与旧版 `v0.1.21` 硬编码兜底，默认追踪上游 `latest` Release 并以远端 `SHA256SUMS.txt` 实态判定资产可用性；Windows 优先下载 `.zip` 并在解包链路支持 `System32\tar.exe` 回退；`PluginInfo` 新增 `bin/<triple>/` 多架构目录布局与宿主兼容性探测；GPUI 扩展中心插件卡片展示当前目标 triple、各插件多平台矩阵与已装架构徽标。
+
 - **升级 `zhuye-agent` 至 Release `v0.1.21`（`fa8a6b9`）、官方二进制插件/GGUF 多路加速下载及全量接线补齐**：
   1. **共享镜像加速与断点续传底座**：抽离 GitHub Proxy / HuggingFace 镜像故障转移与模式控制（`AutoFailover` / `DirectFirst` / `CustomOnly`）至 `domain::download_mirrors`，并将 HTTP Range `.part` 断点续传、SHA-256 强制校验与防 Zip-Slip 安全解包收拢至 `services::download`，供 CEF 运行时、官方插件、端侧 GGUF、`Marketplace` 与 `skills.sh` 共用。
   2. **官方 Release 插件与端侧模型下载器（`crates/zhuye-desktop-host` & `crates/zhuye-gpui`）**：扩展中心新增官方 5 款独立二进制插件（`kms` / `shell` / `git-tools` / `computer-use` / `memory-distill`）在线加速下载、SHA-256 校验及 `@inline` 自动启用重载；集成 `memory-distill` 配套 `LiquidAI/LFM2.5-350M-GGUF` 预设下载与配置自动绑定；支持 `.tar.gz`/`.tgz`/`.zip`/目录插件导入及 Marketplace 增删、刷新与 GitHub Topic 发现；修复 `uninstall_plugin` 无法解析 `@inline` 插件 ID 的缺陷，并扩展 `skills_accel` 多路加速下载安装。

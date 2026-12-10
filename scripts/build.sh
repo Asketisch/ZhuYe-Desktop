@@ -181,25 +181,32 @@ if $SYNC_APP && [ "$PLATFORM" != "macos" ]; then
   echo "ERROR: --sync-app 仅支持 macOS" >&2
   exit 1
 fi
-if $SYNC_APP && [ -n "$BUNDLES_OVERRIDE" ]; then
-  echo "WARN: --sync-app 直接更新已有 ZhuYe.app；忽略 --bundles=${BUNDLES_OVERRIDE}" >&2
+if [ "$PLATFORM" = "windows" ]; then
+  windows_target_arch >/dev/null
 fi
-
-BUNDLES="${BUNDLES_OVERRIDE:-$DEFAULT_BUNDLES}"
 
 windows_target_arch() {
   local raw="$TARGET_OVERRIDE"
   if [ -z "$raw" ] && command -v rustc >/dev/null 2>&1; then
     raw="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p' | head -n1)"
   fi
+  if [ -z "$raw" ] && [ -n "${RUNNER_ARCH:-}" ]; then
+    raw="${RUNNER_ARCH}"
+  fi
+  if [ -z "$raw" ] && command -v powershell.exe >/dev/null 2>&1; then
+    raw="$(powershell.exe -NoProfile -NonInteractive -Command '[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture' 2>/dev/null | tr -d '\r' || true)"
+  fi
   if [ -z "$raw" ]; then
-    raw="${PROCESSOR_ARCHITECTURE:-$HOST_ARCH}"
+    raw="${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-$HOST_ARCH}}"
   fi
   raw="${raw%%-*}"
   raw="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')"
   case "$raw" in
     aarch64|arm64) echo "arm64" ;;
-    i686|i586|x86) echo "x86" ;;
+    i686|i586|x86)
+      echo "ERROR: 已停止支持 32 位 Windows（${raw}），请改用 x86_64-pc-windows-msvc 或 aarch64-pc-windows-msvc" >&2
+      return 1
+      ;;
     *)             echo "x64" ;;
   esac
 }

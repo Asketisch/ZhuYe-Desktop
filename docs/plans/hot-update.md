@@ -26,7 +26,7 @@
 
 ### 1.2 发布链（CI 产物元数据）
 
-`.github/workflows/release.yml`（tag push 触发）：收集各平台构建产物 → `scripts/gen-latest-json.sh` 生成 `latest.json`（逐平台 SHA-256、字节数、下载 URL；强校验 `darwin-arm64` / `darwin-x86_64` / `linux-x86_64` / `windows-x86_64` / `windows-x86` / `windows-arm64` 六架构齐备，并写 `darwin-aarch64` / `windows-i686` / `windows-aarch64` 兼容别名；`--require-formats=dmg,deb,appimage,setup,msi` 缺格式即失败）→ 生成 `SHA256SUMS.txt` → 一并上传 GitHub Release。
+`.github/workflows/release.yml`（tag push 触发）：收集各平台构建产物 → `scripts/gen-latest-json.sh` 生成 `latest.json`（逐平台 SHA-256、字节数、下载 URL；强校验 `darwin-arm64` / `darwin-x86_64` / `linux-x86_64` / `windows-x86_64` / `windows-arm64` 五架构齐备，并写 `darwin-aarch64` / `windows-aarch64` 兼容别名；`--require-formats=dmg,deb,appimage,setup,msi` 缺格式即失败）→ 生成 `SHA256SUMS.txt` → 一并上传 GitHub Release。
 
 `scripts/gen-update-keys.sh` 可生成 OTA 专用 minisign 密钥对（默认 `~/.zhuye/zhuye-updater.key`，`ZHUYE_UPDATE_KEY_PATH` 可覆盖）。**当前 CI 无签名步骤、应用侧无 `latest.json` 消费方**——密钥脚本是后续下载校验环节的前置准备。
 

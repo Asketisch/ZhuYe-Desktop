@@ -154,9 +154,6 @@ pub fn current_platform_slug() -> Option<&'static str> {
         ("macos", "aarch64") => Some("macosarm64"),
         ("macos", "x86_64") => Some("macosx64"),
         ("windows", "x86_64") => Some("windows64"),
-        // Windows x86（i686）此前未映射，`current_platform_slug()` 返回 None
-        // 导致安装器测试在 windows-x86 腿崩溃（run 48369682283 实证）。
-        ("windows", "x86") => Some("windows32"),
         ("windows", "aarch64") => Some("windowsarm64"),
         ("linux", "x86_64") => Some("linux64"),
         ("linux", "aarch64") => Some("linuxarm64"),

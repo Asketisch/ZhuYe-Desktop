@@ -74,8 +74,12 @@ run_arch_fixture() {
 }
 
 run_arch_fixture x64 '\x64' '\x86' '0x8664'
-run_arch_fixture x86 '\x4c' '\x01' '0x014c'
 run_arch_fixture arm64 '\x64' '\xaa' '0xaa64'
+
+# 2a. 模拟 Windows ARM64 原生 runner 上 Git Bash 跑在 x64 模拟层（uname -m=x86_64, PROCESSOR_ARCHITECTURE=AMD64, RUNNER_ARCH=ARM64）
+RUNNER_ARCH=ARM64 windows_host_can_exec arm64 || fail "RUNNER_ARCH=ARM64 时应识别为 arm64 宿主可执行 arm64"
+RUNNER_ARCH=ARM64 windows_host_can_exec x64 || fail "RUNNER_ARCH=ARM64 时应兼容执行 x64"
+(! RUNNER_ARCH='' windows_host_can_exec arm64) || fail "x64 宿主不应判定可执行 arm64"
 
 # 2b. Inno Setup 会把版本资源字段填充尾随空格（定长占位），版本比较前必须裁剪
 [ "$(pe_version_trim $'0.0.10\r\n                                             ')" = "0.0.10" ] \

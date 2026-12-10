@@ -45,9 +45,9 @@ jobs:
             target: x86_64-pc-windows-msvc
             self_check: true
           - platform: windowsarm64
-            runner: windows-latest
+            runner: windows-11-arm
             target: aarch64-pc-windows-msvc
-            self_check: false
+            self_check: true
           - platform: linux64
             runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
