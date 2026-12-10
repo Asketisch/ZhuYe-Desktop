@@ -4,6 +4,11 @@
 
 ## 未发布
 
+- **升级 `zhuye-agent` 至 Release `v0.1.21`（`fa8a6b9`）、官方二进制插件/GGUF 多路加速下载及全量接线补齐**：
+  1. **共享镜像加速与断点续传底座**：抽离 GitHub Proxy / HuggingFace 镜像故障转移与模式控制（`AutoFailover` / `DirectFirst` / `CustomOnly`）至 `domain::download_mirrors`，并将 HTTP Range `.part` 断点续传、SHA-256 强制校验与防 Zip-Slip 安全解包收拢至 `services::download`，供 CEF 运行时、官方插件、端侧 GGUF、`Marketplace` 与 `skills.sh` 共用。
+  2. **官方 Release 插件与端侧模型下载器（`crates/zhuye-desktop-host` & `crates/zhuye-gpui`）**：扩展中心新增官方 5 款独立二进制插件（`kms` / `shell` / `git-tools` / `computer-use` / `memory-distill`）在线加速下载、SHA-256 校验及 `@inline` 自动启用重载；集成 `memory-distill` 配套 `LiquidAI/LFM2.5-350M-GGUF` 预设下载与配置自动绑定；支持 `.tar.gz`/`.tgz`/`.zip`/目录插件导入及 Marketplace 增删、刷新与 GitHub Topic 发现；修复 `uninstall_plugin` 无法解析 `@inline` 插件 ID 的缺陷，并扩展 `skills_accel` 多路加速下载安装。
+  3. **子模块全量接线补齐**：启用 `zhuye-ast/lang-all` 24 语言网格并于设置「行为」页展示；打通插件自带 MCP 服务器的 `McpConnectionManager::with_runtime_sync` 生命周期与 `services::mcp` 统一展示；`Permissions` 规则表与表单暴露 `resource_glob`；对话推理块渲染 `ThinkingDeltaKind::{Summary, Raw}` 徽章；贯通 `NavController::open_chat_with_prefill` 与输入框预填消费。
+
 - **上游提醒注入与脱敏标记修复（`zhuye-agent` 子模块 `c5f2d86`）**：插件动态提醒改为请求级尾部 `<system-reminder>`（不再写入持久历史），前缀缓存锚点跳过临时提醒尾注；`privacy-masking` 按精确字面量 / `scheme://marker` / `[marker:type]` 识别 `[sanitize].marker`，短标记不再被子串误放行。协议面（`Op` 29 / `EventMsg` 64）与桌面装配零变化，经 `zhuye-session::default_runtime_plugins` 自动生效。
 - **Windows CI 链接器**：Git Bash 会把 `/usr/bin/link.exe` 排到 MSVC `link.exe` 之前，原生 e2e 与打包在 bash 步骤里链接失败（短命令直接走错链接器，超长命令行的 UTF-16 响应文件也会被 coreutils `link` 拒绝）。`setup-windows-target` 在后续 bash 步骤把对应架构的 MSVC `link.exe` 目录前置。
 
