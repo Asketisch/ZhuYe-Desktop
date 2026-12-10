@@ -302,3 +302,56 @@ fn native_browser_tools_register_and_enforce_high_risk_eval() {
         RiskLevel::High
     );
 }
+
+struct ActiveProfileResetGuard(std::path::PathBuf);
+
+impl Drop for ActiveProfileResetGuard {
+    fn drop(&mut self) {
+        crate::browser_backend::clear_active_profile_if(&self.0);
+    }
+}
+
+#[test]
+fn cef_profile_is_isolated_from_chrome_and_devtools_routes_by_active_engine() {
+    let cef_default = crate::browser_backend::cef_profile_dir();
+    let chrome_default = zhuye_browser::chrome::profile_dir();
+    assert_ne!(cef_default, chrome_default);
+    assert_eq!(
+        cef_default.file_name().and_then(|n| n.to_str()),
+        Some("cef-profile")
+    );
+    assert_eq!(
+        chrome_default.file_name().and_then(|n| n.to_str()),
+        Some("browser-profile")
+    );
+
+    let cef_tmp = tempfile::tempdir().unwrap();
+    let chrome_tmp = tempfile::tempdir().unwrap();
+
+    // 写入旧端口后验证 write_devtools_active_port 会覆盖陈旧端口，避免沿用失效端口。
+    crate::browser_backend::write_devtools_active_port(cef_tmp.path(), 11111, None);
+    crate::browser_backend::write_devtools_active_port(
+        cef_tmp.path(),
+        62472,
+        Some("/devtools/browser"),
+    );
+    crate::browser_backend::write_devtools_active_port(chrome_tmp.path(), 62442, None);
+
+    let _reset = ActiveProfileResetGuard(cef_tmp.path().to_path_buf());
+    crate::browser_backend::set_active_profile_dir(Some(cef_tmp.path().to_path_buf()));
+    assert_eq!(
+        crate::browser_backend::devtools_inspect_url().as_deref(),
+        Some("http://127.0.0.1:62472")
+    );
+    assert_eq!(
+        crate::browser_backend::profile_dir(),
+        cef_tmp.path().to_path_buf()
+    );
+
+    // 清理非匹配路径不会误清正在运行的 CEF 活动状态。
+    crate::browser_backend::clear_active_profile_if(chrome_tmp.path());
+    assert_eq!(
+        crate::browser_backend::devtools_inspect_url().as_deref(),
+        Some("http://127.0.0.1:62472")
+    );
+}

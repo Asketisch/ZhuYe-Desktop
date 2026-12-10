@@ -44,4 +44,4 @@ BrowserActuator (`crates/zhuye-desktop-host/src/browser_backend/actuator.rs`)
 
 ## 4. 旁路兼容
 
-继续维护 `$ZHUYE_HOME/browser-profile/DevToolsActivePort` 契约，现有 `zhuye-agent/plugins/browser`（`agent-browser`）与 `chrome-devtools-mcp` 可继续作为只读/DevTools 旁路互操作，互不破坏。
+按引擎隔离 Profile 目录，避免并发或多版本切换时出现文件锁与 Keychain 冲突：本机 Chrome CDP 沿用 `$ZHUYE_HOME/browser-profile`（`DevToolsActivePort`），内嵌 CEF OSR 使用 `$ZHUYE_HOME/cef-profile`（`DevToolsActivePort`）。`devtools_inspect_url` 与 `browser_playwright`（`attach_current_browser: true`）按当前运行引擎路由端口，现有 `zhuye-agent/plugins/browser`（`agent-browser`）与 `chrome-devtools-mcp` 可继续作为只读/DevTools 旁路互操作。

@@ -382,10 +382,10 @@ pub(crate) fn sync_skill_from_managed(
     let refs = dest_skill_dir.join("references");
     let _ = std::fs::create_dir_all(&refs);
     let addendum = "# 附着到 ZhuYe Desktop 正在运行的内置浏览器\n\n\
-当 ZhuYe 内置浏览器（CEF OSR 或本机 Chrome）已启动时，会在 `$ZHUYE_HOME/browser-profile/DevToolsActivePort` 写入调试端口。\n\
+当 ZhuYe 内置浏览器已启动时，会在对应 Profile 写入调试端口（CEF OSR 为 `$ZHUYE_HOME/cef-profile/DevToolsActivePort`，本机 Chrome 为 `$ZHUYE_HOME/browser-profile/DevToolsActivePort`）。\n\
 若希望直接在当前可见页面录制 Playwright Trace、60fps 视频或执行 `run-code`，可直接调用原生工具：\n\
-- `browser_playwright` 传入 `attach_current_browser: true`，宿主机将自动读取回环 CDP 地址完成 `attach --cdp=...`；\n\
-- 或在终端阅读 `$ZHUYE_HOME/browser-profile/DevToolsActivePort` 首行端口后执行 `playwright-cli attach --cdp=http://127.0.0.1:<PORT>`。\n";
+- `browser_playwright` 传入 `attach_current_browser: true`，宿主机将自动读取当前引擎的回环 CDP 地址完成 `attach --cdp=...`；\n\
+- 或在终端阅读上述 `DevToolsActivePort` 首行端口后执行 `playwright-cli attach --cdp=http://127.0.0.1:<PORT>`。\n";
     let _ = std::fs::write(refs.join("zhuye-cdp-attach.md"), addendum);
     Ok(())
 }

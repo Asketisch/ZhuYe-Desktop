@@ -34,6 +34,18 @@ struct SidecarInner {
     child: Option<Child>,
     shm_readers: HashMap<BrowserTabId, (ShmTripleBufferReader, u64, PathBuf)>,
     shm_dir: tempfile::TempDir,
+    profile_dir: PathBuf,
+}
+
+impl Drop for SidecarInner {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        super::clear_active_profile_if(&self.profile_dir);
+        let _ = std::fs::remove_file(self.profile_dir.join("DevToolsActivePort"));
+    }
 }
 
 /// 独立 CEF Sidecar 子进程客户端引擎。
@@ -63,8 +75,10 @@ impl CefSidecarEngine {
             .port();
         let auth_token = uuid::Uuid::new_v4().to_string();
 
-        let profile = zhuye_browser::chrome::profile_dir();
+        let profile = super::cef_profile_dir();
         let _ = std::fs::create_dir_all(&profile);
+        // 启动前清理旧端口文件，确保即使搭配已发布的 v0.1.0 Sidecar 也会写入本次新端口。
+        let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
 
         let mut cmd = Command::new(&sidecar_bin);
         cmd.arg("--connect")
@@ -109,14 +123,21 @@ impl CefSidecarEngine {
             SidecarToHost::Ready {
                 protocol_version,
                 cef_active: true,
+                cdp_port,
+                cdp_ws_path,
                 ..
             } => {
                 if protocol_version != IPC_PROTOCOL_VERSION {
                     let _ = child.kill();
+                    let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
                     return Err(format!(
                         "Sidecar IPC 协议版本不匹配（宿主 v{IPC_PROTOCOL_VERSION} != Sidecar v{protocol_version}），请升级内置浏览器扩展"
                     ));
                 }
+                if let Some(cdp) = cdp_port {
+                    super::write_devtools_active_port(&profile, cdp, cdp_ws_path.as_deref());
+                }
+                super::set_active_profile_dir(Some(profile.clone()));
             }
             SidecarToHost::Ready {
                 cef_active: false, ..
@@ -138,6 +159,7 @@ impl CefSidecarEngine {
             child: Some(child),
             shm_readers: HashMap::new(),
             shm_dir,
+            profile_dir: profile,
         }));
 
         // 写泵。
@@ -464,5 +486,7 @@ impl BrowserEngine for CefSidecarEngine {
             let _ = child.kill();
             let _ = child.wait();
         }
+        super::clear_active_profile_if(&guard.profile_dir);
+        let _ = std::fs::remove_file(guard.profile_dir.join("DevToolsActivePort"));
     }
 }
