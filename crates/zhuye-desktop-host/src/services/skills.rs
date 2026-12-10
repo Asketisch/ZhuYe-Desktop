@@ -133,13 +133,24 @@ pub async fn query_guard_stats(agent: &MinimalAgent) -> HostResult<String> {
     Ok(agent.submit_op(Op::QueryGuardStats).await?)
 }
 
-/// 从 GitHub `owner/repo` 或 URL 安装技能并触发重扫。
+/// 从 GitHub `owner/repo` 或 URL 安装技能并触发重扫（默认直连/标准入口）。
 pub async fn install_skill(agent: &MinimalAgent, repo: &str) -> HostResult<String> {
-    zhuye_skills::normalize_repo(repo).map_err(|e| crate::HostError { msg: e.to_string() })?;
+    install_skill_with_accel(
+        agent,
+        repo,
+        &crate::domain::download_mirrors::DownloadAccelerationOptions::default(),
+    )
+    .await
+}
+
+/// 从 GitHub `owner/repo` 或 URL 加速安装技能并触发重扫。
+pub async fn install_skill_with_accel(
+    agent: &MinimalAgent,
+    repo: &str,
+    accel: &crate::domain::download_mirrors::DownloadAccelerationOptions,
+) -> HostResult<String> {
     let out_dir = zhuye_config::paths::data_path_or_relative(&["skills"]);
-    zhuye_skills::install_from_github(repo, &out_dir)
-        .await
-        .map_err(|e| crate::HostError { msg: e.to_string() })?;
+    crate::services::skills_accel::install_github_skill_accel(repo, &out_dir, accel).await?;
     rescan_extensions(agent, Some(true), Some(false)).await
 }
 
@@ -169,12 +180,22 @@ pub async fn search_skill_market(
 
 /// 从 skills.sh 安装技能目录到用户级 `~/.zhuye/skills/` 并触发重扫。
 pub async fn install_skill_from_market(agent: &MinimalAgent, source: &str) -> HostResult<String> {
-    zhuye_skills::normalize_market_source(source)
-        .map_err(|e| crate::HostError { msg: e.to_string() })?;
+    install_skill_from_market_with_accel(
+        agent,
+        source,
+        &crate::domain::download_mirrors::DownloadAccelerationOptions::default(),
+    )
+    .await
+}
+
+/// 从 skills.sh 加速拉取技能目录到用户级 `~/.zhuye/skills/` 并触发重扫。
+pub async fn install_skill_from_market_with_accel(
+    agent: &MinimalAgent,
+    source: &str,
+    accel: &crate::domain::download_mirrors::DownloadAccelerationOptions,
+) -> HostResult<String> {
     let out_dir = zhuye_config::paths::data_path_or_relative(&["skills"]);
-    zhuye_skills::install_skill_from_market(source, &out_dir)
-        .await
-        .map_err(|e| crate::HostError { msg: e.to_string() })?;
+    crate::services::skills_accel::install_market_skill_accel(source, &out_dir, accel).await?;
     rescan_extensions(agent, Some(true), Some(false)).await
 }
 

@@ -1,0 +1,286 @@
+//! 官方 GitHub Release 插件加速下载、SHA-256 核验与安装激活服务。
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc;
+
+use crate::domain::download_mirrors::{
+    DownloadAccelerationOptions, MirrorCandidate, current_plugin_target_triple,
+    github_latest_asset_url, github_release_asset_url, resolve_github_candidates_with_mode,
+};
+use crate::error::{HostError, HostResult};
+use crate::services::download::{
+    DownloadProgress, build_download_client, download_verified_file, fetch_text_with_failover,
+};
+use crate::state::MinimalAgent;
+
+use super::marketplace_ops::install_plugin_archive;
+use super::release_catalog::{
+    PINNED_PLUGIN_RELEASE_TAG, SHA256SUMS_FILENAME, effective_plugin_repo_and_tag, find_spec,
+    is_prebuilt_target_supported, parse_sha256sums,
+};
+
+const SHA256SUMS_MAX_BYTES: usize = 512 * 1024;
+
+/// 下载并安装官方 Release 插件的请求参数。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginInstallRequest {
+    pub plugin_name: String,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub release_tag: Option<String>,
+    #[serde(default)]
+    pub asset_name: Option<String>,
+    #[serde(default)]
+    pub expected_sha256: Option<String>,
+    #[serde(default)]
+    pub use_universal: bool,
+    #[serde(default = "default_true")]
+    pub auto_enable: bool,
+    #[serde(default)]
+    pub accel: DownloadAccelerationOptions,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// 官方插件下载安装完成回执。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginInstallOutcome {
+    pub plugin_id: String,
+    pub asset_name: String,
+    pub used_mirror: String,
+    pub sha256: String,
+    pub enabled: bool,
+}
+
+/// 从 GitHub Releases（自动走镜像故障转移链）下载、校验并安装指定官方插件。
+pub async fn download_and_install_release_plugin(
+    agent: &MinimalAgent,
+    req: PluginInstallRequest,
+    progress_tx: Option<&mpsc::UnboundedSender<DownloadProgress>>,
+) -> HostResult<PluginInstallOutcome> {
+    let spec = find_spec(req.plugin_name.trim()).ok_or_else(|| HostError {
+        msg: format!("未知官方发布插件: {}", req.plugin_name),
+    })?;
+    let (repo, env_tag) = effective_plugin_repo_and_tag();
+    let tag = req
+        .release_tag
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or(env_tag)
+        .unwrap_or_else(|| "latest".to_string());
+
+    let target_triple = current_plugin_target_triple();
+    if !req.use_universal && !is_prebuilt_target_supported(target_triple) {
+        return Err(HostError {
+            msg: format!(
+                "当前平台 ({}) 暂无独立单平台预编插件，可勾选「通用多架构包 (-universal)」或从源码构建",
+                target_triple.unwrap_or("unknown")
+            ),
+        });
+    }
+
+    let asset_name = req.asset_name.clone().unwrap_or_else(|| {
+        let ver = req
+            .version
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(spec.fallback_version);
+        if req.use_universal {
+            format!("zhuye-plugin-{}-{ver}-universal.tar.gz", spec.name)
+        } else {
+            let triple = target_triple.unwrap_or("x86_64-unknown-linux-gnu");
+            format!("zhuye-plugin-{}-{ver}-{triple}.tar.gz", spec.name)
+        }
+    });
+
+    let client = build_download_client().map_err(|msg| HostError { msg })?;
+    let expected_sha = match req.expected_sha256.filter(|s| s.len() == 64) {
+        Some(s) => s,
+        None => resolve_asset_sha256(&client, &repo, &tag, &asset_name, &req.accel).await?,
+    };
+
+    let cands = build_release_asset_candidates(&repo, &tag, &asset_name, &req.accel);
+    let download_dir = zhuye_config::paths::data_path_or_relative(&["cache", "plugin-downloads"]);
+    let dest_archive = download_dir.join(&asset_name);
+
+    let (used_mirror, actual_sha) = download_verified_file(
+        &client,
+        &cands,
+        &dest_archive,
+        Some(&expected_sha),
+        None,
+        90,
+        progress_tx,
+    )
+    .await
+    .map_err(|msg| HostError { msg })?;
+
+    let install_res = install_plugin_archive(
+        agent,
+        &dest_archive,
+        "inline",
+        zhuye_plugin::PluginScope::User,
+        req.auto_enable,
+    )
+    .await;
+    let _ = std::fs::remove_file(&dest_archive);
+    let plugin_id = install_res?;
+
+    Ok(PluginInstallOutcome {
+        plugin_id,
+        asset_name,
+        used_mirror,
+        sha256: actual_sha,
+        enabled: req.auto_enable,
+    })
+}
+
+async fn resolve_asset_sha256(
+    client: &reqwest::Client,
+    repo: &str,
+    tag: &str,
+    asset_name: &str,
+    accel: &DownloadAccelerationOptions,
+) -> HostResult<String> {
+    let gh_url = if tag == "latest" {
+        github_latest_asset_url(repo, SHA256SUMS_FILENAME)
+    } else {
+        github_release_asset_url(repo, tag, SHA256SUMS_FILENAME)
+    };
+    let cands = resolve_github_candidates_with_mode(&gh_url, SHA256SUMS_FILENAME, None, accel);
+    let (text, _) = fetch_text_with_failover(client, &cands, SHA256SUMS_MAX_BYTES)
+        .await
+        .map_err(|e| HostError {
+            msg: format!("拉取插件校验清单 {SHA256SUMS_FILENAME} 失败（已拒绝无校验安装）: {e}"),
+        })?;
+    let sums = parse_sha256sums(&text);
+    sums.get(asset_name).cloned().ok_or_else(|| HostError {
+        msg: format!("{SHA256SUMS_FILENAME} 中未找到资产 {asset_name} 的 SHA-256 校验和"),
+    })
+}
+
+pub(crate) fn build_release_asset_candidates(
+    repo: &str,
+    tag: &str,
+    asset_name: &str,
+    accel: &DownloadAccelerationOptions,
+) -> Vec<MirrorCandidate> {
+    let gh_url = if tag == "latest" {
+        github_latest_asset_url(repo, asset_name)
+    } else {
+        github_release_asset_url(repo, tag, asset_name)
+    };
+    let mut cands = resolve_github_candidates_with_mode(&gh_url, asset_name, None, accel);
+    if tag == "latest" {
+        let pinned_url = github_release_asset_url(repo, PINNED_PLUGIN_RELEASE_TAG, asset_name);
+        for c in resolve_github_candidates_with_mode(&pinned_url, asset_name, None, accel) {
+            if !cands.iter().any(|existing| existing.url == c.url) {
+                cands.push(MirrorCandidate {
+                    label: format!("{} (pinned)", c.label),
+                    url: c.url,
+                });
+            }
+        }
+    }
+    cands
+}
+
+/// 计算缓存下载路径（供 UI 显示或清理参考）。
+pub fn plugin_download_cache_dir() -> PathBuf {
+    zhuye_config::paths::data_path_or_relative(&["cache", "plugin-downloads"])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn make_valid_plugin_tar_gz(dir: &std::path::Path, name: &str) -> (Vec<u8>, String) {
+        let src = dir.join(name);
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join("plugin.toml"),
+            format!("name = \"{name}\"\nversion = \"0.1.0\"\n"),
+        )
+        .unwrap();
+        let archive = dir.join(format!("{name}.tar.gz"));
+        let status = std::process::Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(dir)
+            .arg(name)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let bytes = std::fs::read(&archive).unwrap();
+        let sha: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        (bytes, sha)
+    }
+
+    #[tokio::test]
+    async fn download_and_install_release_plugin_verifies_sha256_and_enables() {
+        let agent = MinimalAgent::new_empty_isolated();
+        let work = tempfile::tempdir().unwrap();
+        let (bytes, sha) = make_valid_plugin_tar_gz(work.path(), "kms");
+        let asset = "zhuye-plugin-kms-0.1.0-aarch64-apple-darwin.tar.gz".to_string();
+        let sums = format!("{sha}  {asset}\n");
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/{SHA256SUMS_FILENAME}")))
+            .respond_with(ResponseTemplate::new(200).set_body_string(sums))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/{asset}")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+            .mount(&server)
+            .await;
+
+        let outcome = download_and_install_release_plugin(
+            &agent,
+            PluginInstallRequest {
+                plugin_name: "kms".into(),
+                version: Some("0.1.0".into()),
+                release_tag: Some("v0.1.21".into()),
+                asset_name: Some(asset.clone()),
+                expected_sha256: None,
+                use_universal: false,
+                auto_enable: true,
+                accel: DownloadAccelerationOptions {
+                    mode: crate::domain::download_mirrors::MirrorMode::CustomOnly,
+                    custom_mirror: Some(server.uri()),
+                },
+            },
+            None,
+        )
+        .await
+        .expect("release install should pass");
+
+        assert_eq!(outcome.plugin_id, "kms@inline");
+        assert_eq!(outcome.sha256, sha);
+        assert!(outcome.enabled);
+
+        let _ = crate::services::plugins::uninstall_plugin(
+            &agent,
+            "kms@inline",
+            zhuye_plugin::PluginScope::User,
+        )
+        .await;
+    }
+}

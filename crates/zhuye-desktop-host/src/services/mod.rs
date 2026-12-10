@@ -37,5 +37,6 @@ pub mod search;
 pub mod sessions;
 pub mod shell;
 pub mod skills;
+pub mod skills_accel;
 pub mod telemetry;
 pub mod workspaces;
