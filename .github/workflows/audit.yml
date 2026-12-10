@@ -5,9 +5,17 @@
 
 on:
   push:
+    # docs-only 变更(仅 **.md 与 docs/**)不可能变更 Cargo.lock,依赖漏洞扫描
+    # 不为其空转;周一 cron 与手动 dispatch 的全量扫描不受过滤影响。
     branches: [main, develop]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   pull_request:
     branches: [main, develop]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   schedule:
     # 每周一 UTC 06:00(避开周末,便于维护者及时处理)
     - cron: "0 6 * * 1"

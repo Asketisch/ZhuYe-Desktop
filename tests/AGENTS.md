@@ -4,7 +4,7 @@
 
 ## 目录职责
 
-本目录承载纯 Rust 宿主机与 GPUI 原生前端的六层分层发布门禁（`run_all.sh`）、无头全链路离线网关套件（`e2e-gateway`）及统一任务调度器（`runner.py`）。
+本目录承载纯 Rust 宿主机与 GPUI 原生前端的六层分层发布门禁（`run_all.sh`）、无头全链路离线网关套件（`e2e-gateway`）及统一任务调度器（`runner.py`）。L1 静态审查经 `.github/workflows/docs-gate.yml` 常驻运行（每次 push/PR，不受 paths 过滤）；`ci.yml` / `audit.yml` 对 docs-only 变更（仅 `**.md` 与 `docs/**`）有 `paths-ignore` 不触发，重型编译矩阵不为文档改动空转。
 
 ## 分区速览（以文件系统为准）
 
