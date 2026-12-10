@@ -169,15 +169,13 @@ pub fn allocate_loopback_port() -> u16 {
         .map_or(0, |a| a.port())
 }
 
-/// 确保 `--profile-dir/DevToolsActivePort` 就绪以供旁路 `chrome-devtools-mcp` / `agent-browser` 发现。
+/// 写入或覆盖 `--profile-dir/DevToolsActivePort` 以供旁路 `chrome-devtools-mcp` / `playwright-cli` 发现。
 pub fn ensure_devtools_active_port(profile_dir: &Path, port: u16) {
     if port == 0 {
         return;
     }
     let path = profile_dir.join("DevToolsActivePort");
-    if !path.exists() {
-        let _ = std::fs::write(path, format!("{port}\n/devtools/browser\n"));
-    }
+    let _ = std::fs::write(path, format!("{port}\n/devtools/browser\n"));
 }
 
 /// macOS 必须注册实现 `CefAppProtocol` 的 `NSApplication` 子类。
@@ -221,4 +219,33 @@ pub fn ensure_macos_app_protocol() {
 
     let cls = ZhuyeCefApplication::class();
     let _app: Retained<NSApplication> = unsafe { msg_send![cls, sharedApplication] };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ensure_devtools_active_port;
+
+    #[test]
+    fn ensure_devtools_active_port_overwrites_stale_port() {
+        let dir = std::env::temp_dir().join(format!("zhuye-cef-port-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("DevToolsActivePort");
+        std::fs::write(&file, "11111\n/devtools/browser\n").unwrap();
+
+        ensure_devtools_active_port(&dir, 62472);
+        let content = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(content, "62472\n/devtools/browser\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_devtools_active_port_skips_zero_port() {
+        let dir = std::env::temp_dir().join(format!("zhuye-cef-port-zero-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        ensure_devtools_active_port(&dir, 0);
+        assert!(!dir.join("DevToolsActivePort").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

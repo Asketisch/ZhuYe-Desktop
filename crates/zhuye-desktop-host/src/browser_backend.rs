@@ -1,11 +1,12 @@
 //! 受控浏览器后端中枢：多标签页 `BrowserActuator`、CEF Sidecar + 外部 Chromium CDP 双引擎与原生 Agent 工具。
 //!
-//! 跨仓发现契约保持不变：隔离 profile（`$ZHUYE_HOME/browser-profile`）下的
-//! `DevToolsActivePort` 文件供旁路工具（`agent-browser` / `chrome-devtools-mcp`）复用；
+//! 跨仓发现契约：本机 Chrome CDP 使用 `$ZHUYE_HOME/browser-profile/DevToolsActivePort`，
+//! CEF Sidecar 使用 `$ZHUYE_HOME/cef-profile/DevToolsActivePort` 避免 Profile 锁冲突，
+//! 旁路工具（`playwright-cli` / `chrome-devtools-mcp`）经 `devtools_inspect_url` 自动适配当前引擎；
 //! 桌面 UI 与进程内 Agent 工具共用同一套 [`BrowserActuator`] 与 [`BrowserViewerTabDriver`]，
 //! 支持多标签页停泊（Parked）、Session Lease、`USER_TAKEOVER`/`USER_STOP` 与零 Base64 实时帧流。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -394,17 +395,73 @@ pub async fn uninstall_playwright_cli(
     playwright_cli_installer::uninstall_playwright_cli(agent, &actuator).await
 }
 
-/// profile 目录暴露给诊断。
+static ACTIVE_BROWSER_PROFILE: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+
+/// CEF Sidecar 专属用户数据目录（与本机 Chrome `$ZHUYE_HOME/browser-profile` 隔离，避免 Profile 文件锁/Keychain 冲突）。
+pub fn cef_profile_dir() -> PathBuf {
+    zhuye_config::paths::data_path_or_relative(&["cef-profile"])
+}
+
+/// 记录当前活动浏览器引擎对应的 Profile 目录，供 `devtools_inspect_url` / `profile_dir` 精准路由。
+pub(super) fn set_active_profile_dir(profile: Option<PathBuf>) {
+    if let Ok(mut guard) = ACTIVE_BROWSER_PROFILE.write() {
+        *guard = profile;
+    }
+}
+
+/// 仅当当前活动 Profile 与指定目录一致时清理标记，避免旧引擎退出时覆盖新引擎状态。
+pub(super) fn clear_active_profile_if(profile: &Path) {
+    if let Ok(mut guard) = ACTIVE_BROWSER_PROFILE.write()
+        && guard.as_deref() == Some(profile)
+    {
+        *guard = None;
+    }
+}
+
+/// 写入或覆盖 `<profile>/DevToolsActivePort`，供旁路调试与 Playwright `--cdp` 发现。
+pub(super) fn write_devtools_active_port(profile: &Path, port: u16, ws_path: Option<&str>) {
+    if port == 0 {
+        return;
+    }
+    let path = ws_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("/devtools/browser");
+    let _ = std::fs::write(
+        profile.join("DevToolsActivePort"),
+        format!("{port}\n{path}\n"),
+    );
+}
+
+fn devtools_inspect_url_in(profile: &Path) -> Option<String> {
+    let content = std::fs::read_to_string(profile.join("DevToolsActivePort")).ok()?;
+    let (port, _) = chrome::parse_devtools_active_port(&content)?;
+    Some(format!("http://127.0.0.1:{port}"))
+}
+
+/// 返回当前生效的浏览器 Profile 目录（优先运行中引擎，否则在已安装 CEF 时指向 `cef-profile`）。
 pub fn profile_dir() -> PathBuf {
-    chrome::profile_dir()
+    if let Ok(guard) = ACTIVE_BROWSER_PROFILE.read()
+        && let Some(dir) = guard.as_ref()
+    {
+        return dir.clone();
+    }
+    if cef_runtime_status().installed {
+        cef_profile_dir()
+    } else {
+        chrome::profile_dir()
+    }
 }
 
 /// 返回当前运行时 Chrome DevTools 调试前端 HTTP URL（用于面板一键打开 DevTools）。
 pub fn devtools_inspect_url() -> Option<String> {
-    let file = chrome::profile_dir().join("DevToolsActivePort");
-    let content = std::fs::read_to_string(file).ok()?;
-    let (port, _) = chrome::parse_devtools_active_port(&content)?;
-    Some(format!("http://127.0.0.1:{port}"))
+    if let Ok(guard) = ACTIVE_BROWSER_PROFILE.read()
+        && let Some(dir) = guard.as_ref()
+    {
+        return devtools_inspect_url_in(dir);
+    }
+    devtools_inspect_url_in(&chrome::profile_dir())
+        .or_else(|| devtools_inspect_url_in(&cef_profile_dir()))
 }
 
 #[cfg(test)]

@@ -2,7 +2,8 @@
 //!
 //! 补齐跨浏览器内核（Chromium / Firefox / WebKit）、`.trace` 时间旅行调试录制、
 //! 60fps 带光标视频录制、`recording-start` 脚本生成、`run-code` 多步编排与 `storageState`；
-//! 并支持通过 `attach_current_browser = true` 读取 `$ZHUYE_HOME/browser-profile/DevToolsActivePort`
+//! 并支持通过 `attach_current_browser = true` 读取当前运行引擎的 `DevToolsActivePort`
+//!（CEF 为 `$ZHUYE_HOME/cef-profile/DevToolsActivePort`，本机 Chrome 为 `$ZHUYE_HOME/browser-profile/DevToolsActivePort`）
 //! 无缝附着到正在运行的 ZhuYe 内置浏览器，同时受 `[sandbox]` URL 策略与审批门约束。
 
 use std::path::{Path, PathBuf};

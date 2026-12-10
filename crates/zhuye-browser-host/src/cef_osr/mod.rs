@@ -59,6 +59,10 @@ wrap_app! {
                 "disable-renderer-backgrounding",
                 "enable-webgl",
                 "ignore-gpu-blocklist",
+                // 无头 OSR Sidecar 禁止弹出 Chromium Profile/首次运行原生警告框阻塞界面。
+                "noerrdialogs",
+                "no-first-run",
+                "no-default-browser-check",
             ] {
                 cmd.append_switch(Some(&CefString::from(switch)));
             }

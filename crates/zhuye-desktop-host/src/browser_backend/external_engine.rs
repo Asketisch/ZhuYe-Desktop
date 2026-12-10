@@ -49,6 +49,7 @@ impl ExternalCdpEngine {
         events_tx: mpsc::UnboundedSender<EngineEvent>,
     ) -> Result<Self, String> {
         let (browser_ws, process) = ensure_external_browser().await?;
+        super::set_active_profile_dir(Some(chrome::profile_dir()));
         Ok(Self {
             sink,
             events_tx,
@@ -324,5 +325,6 @@ impl BrowserEngine for ExternalCdpEngine {
             sess.cancel.cancel();
         }
         guard.process.take();
+        super::clear_active_profile_if(&chrome::profile_dir());
     }
 }

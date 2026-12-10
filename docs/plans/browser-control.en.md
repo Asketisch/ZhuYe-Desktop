@@ -41,7 +41,8 @@ Implementation chain (desktop host + GPUI):
 |---|---|
 | `ZHUYE_BROWSER_EXECUTABLE` | Overrides browser executable discovery (shared `chrome.rs` discovery logic for both the desktop panel and the plugin shim) |
 | `ZHUYE_AGENT_BROWSER` | Points at the agent-browser executable (default: bundled bin → PATH) |
-| `$ZHUYE_HOME/browser-profile` | Isolated browser profile and the `DevToolsActivePort` discovery file |
+| `$ZHUYE_HOME/browser-profile` | Isolated Chrome CDP profile and its `DevToolsActivePort` discovery file |
+| `$ZHUYE_HOME/cef-profile` | Isolated embedded CEF OSR profile and its `DevToolsActivePort` discovery file (avoids Chromium DB/Keychain locks against Chrome) |
 
 ## 6. Follow-ups
 
