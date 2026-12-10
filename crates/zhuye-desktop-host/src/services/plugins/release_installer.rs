@@ -17,7 +17,7 @@ use crate::state::MinimalAgent;
 
 use super::marketplace_ops::install_plugin_archive;
 use super::release_catalog::{
-    PINNED_PLUGIN_RELEASE_TAG, SHA256SUMS_FILENAME, effective_plugin_repo_and_tag, find_spec,
+    SHA256SUMS_FILENAME, default_release_asset_name, effective_plugin_repo_and_tag, find_spec,
     is_prebuilt_target_supported, parse_sha256sums,
 };
 
@@ -36,8 +36,6 @@ pub struct PluginInstallRequest {
     pub asset_name: Option<String>,
     #[serde(default)]
     pub expected_sha256: Option<String>,
-    #[serde(default)]
-    pub use_universal: bool,
     #[serde(default = "default_true")]
     pub auto_enable: bool,
     #[serde(default)]
@@ -78,15 +76,22 @@ pub async fn download_and_install_release_plugin(
         .or(env_tag)
         .unwrap_or_else(|| spec.release_tag.clone());
 
-    let target_triple = current_plugin_target_triple();
-    let target_allowed = target_triple.is_some_and(|t| {
-        is_prebuilt_target_supported(Some(t)) && spec.targets.iter().any(|allowed| allowed == t)
-    });
-    if !req.use_universal && !target_allowed {
+    let target_triple = current_plugin_target_triple().ok_or_else(|| HostError {
+        msg: format!(
+            "当前系统架构 ({}/{}) 暂不提供官方预编插件（支持：{}），请从源码构建",
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            spec.targets.join(", ")
+        ),
+    })?;
+    let target_allowed = is_prebuilt_target_supported(Some(target_triple))
+        && spec.targets.iter().any(|allowed| allowed == target_triple);
+    if !target_allowed {
         return Err(HostError {
             msg: format!(
-                "当前平台 ({}) 暂无独立单平台预编插件，可勾选「通用多架构包 (-universal)」或从源码构建",
-                target_triple.unwrap_or("unknown")
+                "当前平台 ({target_triple}) 暂不支持 {} 预编插件（支持：{}），请按文档从源码构建",
+                spec.name,
+                spec.targets.join(", ")
             ),
         });
     }
@@ -97,12 +102,7 @@ pub async fn download_and_install_release_plugin(
             .as_deref()
             .filter(|s| !s.is_empty())
             .unwrap_or(spec.fallback_version.as_str());
-        if req.use_universal {
-            format!("zhuye-plugin-{}-{ver}-universal.tar.gz", spec.name)
-        } else {
-            let triple = target_triple.unwrap_or("x86_64-unknown-linux-gnu");
-            format!("zhuye-plugin-{}-{ver}-{triple}.tar.gz", spec.name)
-        }
+        default_release_asset_name(spec, ver, target_triple)
     });
 
     let client = build_download_client().map_err(|msg| HostError { msg })?;
@@ -203,19 +203,7 @@ pub(crate) fn build_release_asset_candidates(
     } else {
         github_release_asset_url(repo, tag, asset_name)
     };
-    let mut cands = resolve_github_candidates_with_mode(&gh_url, asset_name, None, accel);
-    if tag == "latest" {
-        let pinned_url = github_release_asset_url(repo, PINNED_PLUGIN_RELEASE_TAG, asset_name);
-        for c in resolve_github_candidates_with_mode(&pinned_url, asset_name, None, accel) {
-            if !cands.iter().any(|existing| existing.url == c.url) {
-                cands.push(MirrorCandidate {
-                    label: format!("{} (pinned)", c.label),
-                    url: c.url,
-                });
-            }
-        }
-    }
-    cands
+    resolve_github_candidates_with_mode(&gh_url, asset_name, None, accel)
 }
 
 /// 计算缓存下载路径（供 UI 显示或清理参考）。
@@ -284,7 +272,6 @@ mod tests {
                 release_tag: Some("v0.1.21".into()),
                 asset_name: Some(asset.clone()),
                 expected_sha256: None,
-                use_universal: false,
                 auto_enable: true,
                 accel: DownloadAccelerationOptions {
                     mode: crate::domain::download_mirrors::MirrorMode::CustomOnly,
@@ -310,10 +297,13 @@ mod tests {
 
     #[tokio::test]
     async fn resolves_single_plugin_sha256_sidecar_when_sha256sums_absent() {
+        let Some(host_triple) = current_plugin_target_triple() else {
+            return;
+        };
         let agent = MinimalAgent::new_empty_isolated();
         let work = tempfile::tempdir().unwrap();
         let (bytes, sha) = make_valid_plugin_tar_gz(work.path(), "shell");
-        let asset = "zhuye-plugin-shell-0.1.0-universal.tar.gz".to_string();
+        let asset = format!("zhuye-plugin-shell-0.1.0-{host_triple}.tar.gz");
         let sidecar = format!("{asset}.sha256");
 
         let server = MockServer::start().await;
@@ -341,7 +331,6 @@ mod tests {
                 release_tag: Some("plugin-shell-v0.1.0".into()),
                 asset_name: Some(asset.clone()),
                 expected_sha256: None,
-                use_universal: true,
                 auto_enable: false,
                 accel: DownloadAccelerationOptions {
                     mode: crate::domain::download_mirrors::MirrorMode::CustomOnly,
@@ -363,5 +352,22 @@ mod tests {
             zhuye_plugin::PluginScope::User,
         )
         .await;
+    }
+
+    #[test]
+    fn build_release_asset_candidates_uses_latest_without_stale_pin() {
+        let cands = build_release_asset_candidates(
+            "Asketisch/ZhuYe",
+            "latest",
+            "zhuye-plugin-kms-0.1.0-aarch64-pc-windows-msvc.zip",
+            &DownloadAccelerationOptions::default(),
+        );
+        assert!(!cands.is_empty());
+        assert!(
+            cands
+                .iter()
+                .all(|c| !c.label.contains("(pinned)") && !c.url.contains("v0.1.21")),
+            "latest 通道不应回退已淘汰的固定 tag: {cands:?}"
+        );
     }
 }

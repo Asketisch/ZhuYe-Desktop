@@ -51,8 +51,7 @@ impl MarketplacePageView {
             cx.entity().downgrade(),
             cx.entity().downgrade(),
         );
-        let (wr1, wr2, wr3, wr4, wr5, wr6) = (
-            cx.entity().downgrade(),
+        let (wr1, wr2, wr4, wr5, wr6) = (
             cx.entity().downgrade(),
             cx.entity().downgrade(),
             cx.entity().downgrade(),
@@ -89,12 +88,6 @@ impl MarketplacePageView {
                     on_set_mirror_mode: Rc::new(move |mode, _, cx| {
                         let _ = wr2.update(cx, |this, cx| {
                             this.mirror_mode = mode;
-                            cx.notify();
-                        });
-                    }),
-                    on_toggle_universal: Rc::new(move |_, cx| {
-                        let _ = wr3.update(cx, |this, cx| {
-                            this.release_state.use_universal = !this.release_state.use_universal;
                             cx.notify();
                         });
                     }),

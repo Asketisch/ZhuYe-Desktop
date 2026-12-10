@@ -12807,13 +12807,9 @@
     "en": "Official Binary Plugins (GitHub Releases)",
     "zh-CN": "官方独立二进制插件（GitHub Releases）"
   },
-  "marketplace.universalArchive": {
-    "en": "Universal",
-    "zh-CN": "通用跨架构包"
-  },
   "marketplace.officialPluginsDesc": {
-    "en": "Download SHA-256 verified native plugins on demand with automatic mirror failover and HTTP Range resume, then auto-enable in [plugins].",
-    "zh-CN": "按需下载经过 SHA-256 校验的官方原生插件，支持多路镜像自动故障转移与断点续传，安装后自动启用。"
+    "en": "Download SHA-256 verified platform-specific plugins (.tar.gz / .zip) on demand with automatic mirror failover and HTTP Range resume, then auto-enable in [plugins].",
+    "zh-CN": "按当前系统与 CPU 架构按需下载经 SHA-256 校验的官方独立包（.tar.gz / .zip），支持多路镜像自动故障转移与断点续传，安装后自动启用。"
   },
   "marketplace.officialFallbackWarn": {
     "en": "Remote release feed unreachable ({error}); showing built-in official catalog.",
@@ -12829,7 +12825,27 @@
   },
   "marketplace.unsupportedArch": {
     "en": "No Prebuilt",
-    "zh-CN": "暂无预编译包"
+    "zh-CN": "当前架构不支持预编"
+  },
+  "marketplace.missingInRelease": {
+    "en": "Missing in Release",
+    "zh-CN": "当前版本暂缺"
+  },
+  "marketplace.missingInReleaseHint": {
+    "en": "Supported upstream ({triple}), but this asset is not yet published in tag {tag}; wait for release or build from source.",
+    "zh-CN": "上游已声明支持 {triple}，但当前发布标签 {tag} 暂未包含该架构资产，可等待发版或从源码构建。"
+  },
+  "marketplace.unsupportedArchHint": {
+    "en": "Prebuilt package is not available for {triple}; supported targets listed above or build locally via package_plugin.sh.",
+    "zh-CN": "当前目标 {triple} 暂未提供预编包，可参考上方支持矩阵或使用 package_plugin.sh 从源码构建。"
+  },
+  "marketplace.flatBinLayout": {
+    "en": "Flat bin/",
+    "zh-CN": "单架构 bin/"
+  },
+  "marketplace.hostBinMismatch": {
+    "en": "Host Arch Missing",
+    "zh-CN": "缺当前架构二进制"
   },
   "marketplace.downloadingShort": {
     "en": "Downloading…",

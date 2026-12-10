@@ -78,7 +78,6 @@ impl MarketplacePageView {
             return;
         };
         let accel = self.current_accel_options(cx);
-        let use_universal = self.release_state.use_universal;
         self.release_state.downloading_plugin = Some(plugin_name.clone());
         self.release_state.plugin_progress = None;
         self.error = None;
@@ -108,7 +107,6 @@ impl MarketplacePageView {
                 release_tag,
                 asset_name,
                 expected_sha256,
-                use_universal,
                 auto_enable: true,
                 accel,
             };

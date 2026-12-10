@@ -8,6 +8,10 @@ use gpui_kit::{
     AnyElement, App, Entity, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
     Styled, Window, div, prelude::FluentBuilder as _, px,
 };
+use zhuye_desktop_host::domain::download_mirrors::{
+    current_plugin_platform_slug, current_plugin_target_triple, plugin_target_matches_host,
+    plugin_target_short_label,
+};
 use zhuye_desktop_host::services::plugins::{BundledPluginInfo, PluginInfo, PluginUserConfigField};
 
 use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
@@ -331,7 +335,36 @@ fn render_installed_row(
                                         .child(p.id.clone()),
                                 )
                                 .child(badge_pill(&p.version, t.surface_2, t.fg_2, t))
-                                .child(badge_pill(&p.scope, t.surface_2, t.fg_3, t)),
+                                .child(badge_pill(&p.scope, t.surface_2, t.fg_3, t))
+                                .children(p.bin_targets.iter().map(|bt| {
+                                    if bt == "flat" {
+                                        return badge_pill(
+                                            tr("marketplace.flatBinLayout", cx),
+                                            t.surface_2,
+                                            t.fg_4,
+                                            t,
+                                        );
+                                    }
+                                    let matches = plugin_target_matches_host(
+                                        bt,
+                                        current_plugin_target_triple(),
+                                        current_plugin_platform_slug(),
+                                    );
+                                    badge_pill(
+                                        plugin_target_short_label(bt),
+                                        if matches { t.accent_soft } else { t.surface_2 },
+                                        if matches { t.accent } else { t.fg_4 },
+                                        t,
+                                    )
+                                }))
+                                .when(!p.host_bin_compatible, |row| {
+                                    row.child(badge_pill(
+                                        tr("marketplace.hostBinMismatch", cx),
+                                        t.warn_bg,
+                                        t.warn,
+                                        t,
+                                    ))
+                                }),
                         )
                         .child(
                             div()

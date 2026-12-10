@@ -5,6 +5,7 @@ mod bundled_catalog;
 pub mod marketplace_ops;
 pub mod model_downloader;
 pub mod release_catalog;
+mod release_checksums;
 pub mod release_installer;
 pub mod ui_hints;
 mod upstream_catalog;
@@ -58,6 +59,16 @@ pub struct PluginInfo {
     pub enabled: bool,
     pub runtime: Option<zhuye_protocol::PluginLoadedEvent>,
     pub git_commit_sha: Option<String>,
+    /// 插件 `bin/` 目录下探测到的多架构子目录（或 `"flat"`），纯脚本/提示词插件为空。
+    #[serde(default)]
+    pub bin_targets: Vec<String>,
+    /// `bin/` 布局是否匹配当前宿主系统与 CPU 架构（纯脚本/提示词插件恒为 `true`）。
+    #[serde(default = "default_host_bin_compatible")]
+    pub host_bin_compatible: bool,
+}
+
+fn default_host_bin_compatible() -> bool {
+    true
 }
 
 /// 已配置 marketplace 条目。
@@ -170,18 +181,24 @@ pub async fn list_plugins(agent: &MinimalAgent) -> HostResult<Vec<PluginInfo>> {
     Ok(manager
         .list_with_enabled(&enabled)
         .into_iter()
-        .map(|(id, entry, is_enabled)| PluginInfo {
-            id: id.as_str().to_string(),
-            version: entry.version,
-            scope: scope_str(entry.scope).to_string(),
-            install_path: entry.install_path.display().to_string(),
-            installed_at: entry.installed_at.to_rfc3339(),
-            enabled: is_enabled,
-            runtime: loaded
-                .get(id.as_str())
-                .filter(|info| info.scope == scope_str(entry.scope))
-                .cloned(),
-            git_commit_sha: entry.git_commit_sha,
+        .map(|(id, entry, is_enabled)| {
+            let (bin_targets, host_bin_compatible) =
+                upstream_catalog::inspect_installed_bin_layout(&entry.install_path);
+            PluginInfo {
+                id: id.as_str().to_string(),
+                version: entry.version,
+                scope: scope_str(entry.scope).to_string(),
+                install_path: entry.install_path.display().to_string(),
+                installed_at: entry.installed_at.to_rfc3339(),
+                enabled: is_enabled,
+                runtime: loaded
+                    .get(id.as_str())
+                    .filter(|info| info.scope == scope_str(entry.scope))
+                    .cloned(),
+                git_commit_sha: entry.git_commit_sha,
+                bin_targets,
+                host_bin_compatible,
+            }
         })
         .collect())
 }

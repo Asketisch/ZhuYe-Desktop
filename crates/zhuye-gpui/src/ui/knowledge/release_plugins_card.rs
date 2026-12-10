@@ -7,7 +7,7 @@ use gpui_kit::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
-use zhuye_desktop_host::domain::download_mirrors::MirrorMode;
+use zhuye_desktop_host::domain::download_mirrors::{MirrorMode, plugin_target_short_label};
 use zhuye_desktop_host::services::download::DownloadProgress;
 use zhuye_desktop_host::services::plugins::{
     LfmDownloadOutcome, LfmModelPreset, LocalModelFileInfo, OfficialPluginCatalogSnapshot,
@@ -26,7 +26,6 @@ pub struct ReleasePluginsUiState {
     pub loading_catalog: bool,
     pub downloading_plugin: Option<String>,
     pub plugin_progress: Option<DownloadProgress>,
-    pub use_universal: bool,
     pub lfm_presets: Vec<LfmModelPreset>,
     pub local_models: Vec<LocalModelFileInfo>,
     pub selected_lfm_quant: String,
@@ -42,7 +41,6 @@ impl Default for ReleasePluginsUiState {
             loading_catalog: false,
             downloading_plugin: None,
             plugin_progress: None,
-            use_universal: false,
             lfm_presets: Vec::new(),
             local_models: Vec::new(),
             selected_lfm_quant: "QAD-Q4_0".to_string(),
@@ -63,7 +61,6 @@ pub(crate) type UnitCb = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) struct ReleasePluginsHandlers {
     pub on_refresh: UnitCb,
     pub on_set_mirror_mode: SelectMirrorModeCb,
-    pub on_toggle_universal: UnitCb,
     pub on_install: DownloadPluginCb,
     pub on_select_quant: SelectQuantCb,
     pub on_download_model: UnitCb,
@@ -83,6 +80,14 @@ pub(crate) fn render_release_plugins_card(
         .as_ref()
         .and_then(|c| c.target_triple.clone())
         .unwrap_or_else(|| "unknown".to_string());
+    let triple_badge = if triple_label == "unknown" {
+        "unknown".to_string()
+    } else {
+        format!(
+            "{} · {triple_label}",
+            plugin_target_short_label(&triple_label)
+        )
+    };
     let mirror_tag = st
         .catalog
         .as_ref()
@@ -96,7 +101,7 @@ pub(crate) fn render_release_plugins_card(
         .unwrap_or_else(|| {
             st.catalog
                 .as_ref()
-                .map_or("v0.1.21".to_string(), |c| c.release_tag.clone())
+                .map_or("latest".to_string(), |c| c.release_tag.clone())
         });
 
     div()
@@ -127,42 +132,26 @@ pub(crate) fn render_release_plugins_card(
                                 .text_color(t.fg)
                                 .child(tr("marketplace.officialPluginsTitle", cx)),
                         )
-                        .child(badge_pill(&triple_label, t.surface_2, t.fg_3, t))
+                        .child(badge_pill(&triple_badge, t.surface_2, t.fg_3, t))
                         .child(badge_pill(&mirror_tag, t.accent_soft, t.accent, t)),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            pill_btn(
-                                "rel-univ-tog",
-                                tr("marketplace.universalArchive", cx),
-                                st.use_universal,
-                                t,
-                            )
-                            .on_click({
-                                let cb = h.on_toggle_universal.clone();
-                                move |_, w, cx| cb(w, cx)
-                            }),
+                    div().flex().items_center().gap(px(6.0)).child(
+                        pill_btn(
+                            "rel-refresh",
+                            if st.loading_catalog {
+                                tr("common.loading", cx)
+                            } else {
+                                tr("common.refresh", cx)
+                            },
+                            false,
+                            t,
                         )
-                        .child(
-                            pill_btn(
-                                "rel-refresh",
-                                if st.loading_catalog {
-                                    tr("common.loading", cx)
-                                } else {
-                                    tr("common.refresh", cx)
-                                },
-                                false,
-                                t,
-                            )
-                            .on_click({
-                                let cb = h.on_refresh.clone();
-                                move |_, w, cx| cb(w, cx)
-                            }),
-                        ),
+                        .on_click({
+                            let cb = h.on_refresh.clone();
+                            move |_, w, cx| cb(w, cx)
+                        }),
+                    ),
                 ),
         )
         .child(
@@ -204,12 +193,9 @@ pub(crate) fn render_release_plugins_card(
         .when_some(st.catalog.as_ref(), |el, cat| {
             el.children(cat.items.iter().enumerate().map(|(i, item)| {
                 let busy_this = st.downloading_plugin.as_deref() == Some(item.name.as_str());
-                let (asset, sha) = if st.use_universal {
-                    (item.universal_asset.clone(), item.universal_sha256.clone())
-                } else {
-                    (item.selected_asset.clone(), item.sha256.clone())
-                };
-                let can_install = asset.is_some() && (st.use_universal || item.platform_supported);
+                let (asset, sha) = (item.selected_asset.clone(), item.sha256.clone());
+                let can_install =
+                    item.platform_supported && !item.missing_in_release && asset.is_some();
                 let name_c = item.name.clone();
                 let asset_c = asset.clone();
                 let sha_c = sha.clone();
@@ -243,10 +229,41 @@ pub(crate) fn render_release_plugins_card(
                             t,
                         )
                     }
-                } else if !can_install {
+                } else if !item.platform_supported {
                     badge_pill(tr("marketplace.unsupportedArch", cx), t.warn_bg, t.warn, t)
+                } else if item.missing_in_release {
+                    badge_pill(tr("marketplace.missingInRelease", cx), t.warn_bg, t.warn, t)
                 } else {
                     badge_pill(format!("v{}", item.latest_version), t.surface_2, t.fg_3, t)
+                };
+
+                let unavailable_hint = if !item.platform_supported {
+                    Some(tr_vars(
+                        "marketplace.unsupportedArchHint",
+                        &[(
+                            "triple",
+                            item.target_triple
+                                .clone()
+                                .unwrap_or_else(|| "unknown".into()),
+                        )],
+                        cx,
+                    ))
+                } else if item.missing_in_release {
+                    Some(tr_vars(
+                        "marketplace.missingInReleaseHint",
+                        &[
+                            (
+                                "triple",
+                                item.target_triple
+                                    .clone()
+                                    .unwrap_or_else(|| "unknown".into()),
+                            ),
+                            ("tag", item.release_tag.clone()),
+                        ],
+                        cx,
+                    ))
+                } else {
+                    None
                 };
 
                 let btn_label = if busy_this {
@@ -301,6 +318,14 @@ pub(crate) fn render_release_plugins_card(
                                                 t.fg_3,
                                                 t,
                                             ))
+                                            .when_some(item.archive_format.as_ref(), |row, fmt| {
+                                                row.child(badge_pill(
+                                                    format!(".{fmt}"),
+                                                    t.surface_2,
+                                                    t.fg_4,
+                                                    t,
+                                                ))
+                                            })
                                             .child(status_badge),
                                     )
                                     .child(
@@ -309,6 +334,22 @@ pub(crate) fn render_release_plugins_card(
                                             .text_color(t.fg_3)
                                             .child(item.description.clone()),
                                     )
+                                    .when(!item.targets.is_empty(), |col| {
+                                        col.child(render_targets_matrix(
+                                            &item.targets,
+                                            &item.available_targets,
+                                            item.target_triple.as_deref(),
+                                            t,
+                                        ))
+                                    })
+                                    .when_some(unavailable_hint, |col, hint| {
+                                        col.child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(t.warn)
+                                                .child(hint),
+                                        )
+                                    })
                                     .when_some(asset.as_ref(), |col, file| {
                                         let sha_hint = sha
                                             .as_deref()
@@ -402,4 +443,29 @@ fn render_acceleration_bar(
                 .min_w(px(180.0))
                 .child(Input::new(mirror_input)),
         )
+}
+
+fn render_targets_matrix(
+    declared: &[String],
+    available: &[String],
+    host_triple: Option<&str>,
+    t: &ZhuyeTheme,
+) -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(4.0))
+        .children(declared.iter().map(|target| {
+            let is_host = host_triple.is_some_and(|h| h == target);
+            let missing_remotely = !available.is_empty() && !available.iter().any(|a| a == target);
+            let (bg, fg) = if is_host && !missing_remotely {
+                (t.accent_soft, t.accent)
+            } else if missing_remotely {
+                (t.warn_bg, t.warn)
+            } else {
+                (t.surface_2, t.fg_4)
+            };
+            badge_pill(plugin_target_short_label(target), bg, fg, t)
+        }))
 }

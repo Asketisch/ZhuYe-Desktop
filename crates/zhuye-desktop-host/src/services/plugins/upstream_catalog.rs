@@ -61,8 +61,6 @@ struct RawCatalogEntry {
     #[serde(default)]
     has_zip: Option<bool>,
     #[serde(default)]
-    has_universal: Option<bool>,
-    #[serde(default)]
     short_zh: Option<String>,
     #[serde(default)]
     summary_zh: Option<String>,
@@ -85,7 +83,6 @@ pub(crate) struct UpstreamReleasePlugin {
     pub capabilities: String,
     pub targets: Vec<String>,
     pub has_zip: bool,
-    pub has_universal: bool,
     pub requires_model: bool,
 }
 
@@ -157,7 +154,6 @@ pub(crate) fn parse_upstream_catalog(
                 .unwrap_or("latest")
                 .to_string();
             let requires_model = dir == "memory-distill";
-            let has_universal = entry.has_universal.unwrap_or(true);
             let has_zip = entry.has_zip.unwrap_or(true);
             let capabilities = capabilities_summary(&dir);
             descriptions.insert(manifest_name.clone(), clean_summary.clone());
@@ -169,7 +165,6 @@ pub(crate) fn parse_upstream_catalog(
                 capabilities,
                 targets: entry.targets,
                 has_zip,
-                has_universal,
                 requires_model,
             });
         } else if !clean_summary.is_empty() {
@@ -196,6 +191,47 @@ pub(crate) fn upstream_catalog() -> &'static UpstreamCatalogSnapshot {
         parse_upstream_catalog(RAW_CATALOG_TOML, EMBEDDED_RELEASE_MANIFESTS)
             .expect("嵌入的上游 zhuye-agent/plugins/catalog.toml 必须合法")
     })
+}
+
+/// 探测已安装插件目录 `bin/` 下的多架构目标子目录与当前宿主兼容性。
+///
+/// 返回 `(detected_targets, host_compatible)`：
+/// - 含 `bin/<triple>/` 或 `bin/<slug>/` 子目录时收集有序列表，并检查是否命中当前宿主；
+/// - 仅含扁平二进制（`bin/<exe>`）时标记 `"flat"` 并认为兼容；
+/// - 无 `bin/` 目录或为空的纯脚本/提示词插件返回 `(vec![], true)`。
+pub(crate) fn inspect_installed_bin_layout(install_path: &std::path::Path) -> (Vec<String>, bool) {
+    let bin_dir = install_path.join("bin");
+    let Ok(entries) = std::fs::read_dir(&bin_dir) else {
+        return (Vec::new(), true);
+    };
+    let mut subdirs = Vec::new();
+    let mut has_flat_files = false;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            subdirs.push(name);
+        } else if path.is_file() {
+            has_flat_files = true;
+        }
+    }
+    subdirs.sort();
+    let host_triple = crate::domain::download_mirrors::current_plugin_target_triple();
+    let host_slug = crate::domain::download_mirrors::current_plugin_platform_slug();
+    if subdirs.is_empty() {
+        if has_flat_files {
+            return (vec!["flat".to_string()], true);
+        }
+        return (Vec::new(), true);
+    }
+    let matches_host = has_flat_files
+        || subdirs.iter().any(|dir| {
+            crate::domain::download_mirrors::plugin_target_matches_host(dir, host_triple, host_slug)
+        });
+    (subdirs, matches_host)
 }
 
 #[cfg(test)]
@@ -262,5 +298,35 @@ short_zh = "知识库热修包"
         assert_eq!(snap.binary_release[0].fallback_version, "0.1.2");
         assert_eq!(snap.binary_release[0].release_tag, "plugin-kms-v0.1.2");
         assert_eq!(snap.binary_release[0].summary, "知识库热修包");
+    }
+
+    #[test]
+    fn inspects_multi_arch_and_flat_bin_layouts() {
+        let dir = tempfile::tempdir().unwrap();
+        // 无 bin/ 目录的纯提示词/脚本插件默认兼容当前宿主。
+        let (targets, compat) = inspect_installed_bin_layout(dir.path());
+        assert!(targets.is_empty());
+        assert!(compat);
+
+        // 仅含非宿主架构子目录时报告具体架构并标记不兼容。
+        let other = tempfile::tempdir().unwrap();
+        let alien_triple = if cfg!(target_os = "windows") {
+            "aarch64-unknown-linux-gnu"
+        } else {
+            "aarch64-pc-windows-msvc"
+        };
+        std::fs::create_dir_all(other.path().join("bin").join(alien_triple)).unwrap();
+        let (targets, compat) = inspect_installed_bin_layout(other.path());
+        assert_eq!(targets, vec![alien_triple.to_string()]);
+        assert!(!compat);
+
+        // 同时含当前宿主目标子目录时标记兼容并有序列出全部架构。
+        if let Some(host) = crate::domain::download_mirrors::current_plugin_target_triple() {
+            std::fs::create_dir_all(other.path().join("bin").join(host)).unwrap();
+            let (targets, compat) = inspect_installed_bin_layout(other.path());
+            assert!(compat);
+            assert!(targets.contains(&host.to_string()));
+            assert!(targets.contains(&alien_triple.to_string()));
+        }
     }
 }

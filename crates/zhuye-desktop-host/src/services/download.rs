@@ -313,7 +313,11 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
 
 /// 严格校验归档成员路径与软链接目标后再由 `tar` 解压（支持 `.tar.*` 及 `bsdtar` 兼容格式），防范 zip-slip 与符号链接越界逃逸。
 pub fn extract_tar_archive_safely(archive: &Path, dest: &Path) -> Result<(), String> {
-    let list = std::process::Command::new("tar")
+    extract_tar_archive_with_bin(Path::new("tar"), archive, dest)
+}
+
+fn extract_tar_archive_with_bin(tar_bin: &Path, archive: &Path, dest: &Path) -> Result<(), String> {
+    let list = std::process::Command::new(tar_bin)
         .arg("-tvf")
         .arg(archive)
         .output()
@@ -325,7 +329,7 @@ pub fn extract_tar_archive_safely(archive: &Path, dest: &Path) -> Result<(), Str
         ));
     }
 
-    let names = std::process::Command::new("tar")
+    let names = std::process::Command::new(tar_bin)
         .arg("-tf")
         .arg(archive)
         .output()
@@ -349,7 +353,7 @@ pub fn extract_tar_archive_safely(archive: &Path, dest: &Path) -> Result<(), Str
         }
     }
 
-    let status = std::process::Command::new("tar")
+    let status = std::process::Command::new(tar_bin)
         .arg("-xf")
         .arg(archive)
         .arg("-C")
@@ -362,10 +366,23 @@ pub fn extract_tar_archive_safely(archive: &Path, dest: &Path) -> Result<(), Str
     Ok(())
 }
 
-/// 校验并安全解压 `.zip` 归档到目标目录（优先走 `tar`，若系统 `tar` 不支持 zip 则回退 `unzip` 前先校验路径条目与软链接）。
+/// 校验并安全解压 `.zip` 归档到目标目录（优先走系统 `bsdtar`，Windows Git Bash 下回退 `%SystemRoot%\System32\tar.exe`，最后回退 `unzip`）。
 pub fn extract_zip_archive_safely(archive: &Path, dest: &Path) -> Result<(), String> {
     if extract_tar_archive_safely(archive, dest).is_ok() {
         return Ok(());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(sys_root) = std::env::var_os("SystemRoot") {
+            let win_bsdtar = std::path::PathBuf::from(sys_root)
+                .join("System32")
+                .join("tar.exe");
+            if win_bsdtar.is_file()
+                && extract_tar_archive_with_bin(&win_bsdtar, archive, dest).is_ok()
+            {
+                return Ok(());
+            }
+        }
     }
     let verbose = std::process::Command::new("unzip")
         .arg("-Z")
