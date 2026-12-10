@@ -234,6 +234,41 @@ pub fn current_plugin_target_triple() -> Option<&'static str> {
     }
 }
 
+/// 返回当前宿主 OS + CPU 架构对应的短平台标识（与上游 `zhuye-plugin` 多架构 `bin/<slug>/` 口径一致）。
+pub fn current_plugin_platform_slug() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Some("darwin-arm64"),
+        ("macos", "x86_64") => Some("darwin-x64"),
+        ("linux", "x86_64") => Some("linux-x64"),
+        ("linux", "aarch64") => Some("linux-arm64"),
+        ("windows", "x86_64") => Some("win32-x64"),
+        ("windows", "aarch64") => Some("win32-arm64"),
+        _ => None,
+    }
+}
+
+/// 将上游 target triple 或平台 slug 映射为简洁可读的跨平台徽标文案。
+pub fn plugin_target_short_label(target: &str) -> &str {
+    match target {
+        "aarch64-apple-darwin" | "darwin-arm64" => "macOS arm64",
+        "x86_64-apple-darwin" | "darwin-x64" => "macOS x64",
+        "x86_64-unknown-linux-gnu" | "linux-x64" => "Linux x64",
+        "aarch64-unknown-linux-gnu" | "linux-arm64" => "Linux arm64",
+        "x86_64-pc-windows-msvc" | "win32-x64" => "Win x64",
+        "aarch64-pc-windows-msvc" | "win32-arm64" => "Win arm64",
+        other => other,
+    }
+}
+
+/// 判断插件 `bin/` 子目录名（triple 或 slug）是否命中当前宿主平台。
+pub fn plugin_target_matches_host(
+    entry: &str,
+    host_triple: Option<&str>,
+    host_slug: Option<&str>,
+) -> bool {
+    host_triple.is_some_and(|t| t == entry) || host_slug.is_some_and(|s| s == entry)
+}
+
 fn push_unique(out: &mut Vec<MirrorCandidate>, label: String, url: String) {
     if !url.is_empty() && !out.iter().any(|c| c.url == url) {
         out.push(MirrorCandidate { label, url });
