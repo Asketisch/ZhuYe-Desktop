@@ -2,7 +2,7 @@
 """为 ZhuYe-Desktop 生成结构化 GitHub Release 下载矩阵正文（Fail-Closed）。
 
 参照上游 `zhuye-agent/scripts/gen_release_notes.py` 的结构化矩阵与缺包阻断理念：
-- `--mode desktop`：消费 `latest.json` 与 `release-assets/` 真实安装包，校验 6 大桌面目标产物齐备后生成多平台下载表；
+- `--mode desktop`：消费 `latest.json` 与 `release-assets/` 真实安装包，校验 5 大桌面目标产物齐备后生成多平台下载表；
 - `--mode browser-runtime`：消费 `browser-runtime-manifest.json` 与 `runtime-assets/`，校验 5 大 CEF OSR 扩展包齐备后生成下载表。
 若任何预期归档缺失或文件名不匹配，立即以非零退出码阻断发布，避免发出带 404 链接的 Release。
 """
@@ -19,7 +19,6 @@ DESKTOP_PLATFORM_SPECS: list[tuple[str, str, str, tuple[str, ...]]] = [
     ("darwin-arm64", "macOS (`arm64` / Apple Silicon)", "dmg", ()),
     ("darwin-x86_64", "macOS (`x86_64` / Intel)", "dmg", ()),
     ("windows-x86_64", "Windows (`x64`)", "setup", ("msi", "exe")),
-    ("windows-x86", "Windows (`x86`)", "setup", ("msi", "exe")),
     ("windows-arm64", "Windows (`arm64`)", "setup", ("msi", "exe")),
     ("linux-x86_64", "Linux (`x86_64`)", "appimage", ("deb",)),
 ]
@@ -57,7 +56,7 @@ def render_desktop_notes(
     latest_json_path: pathlib.Path,
     sha256sums_path: pathlib.Path | None,
 ) -> str:
-    """基于 `latest.json` 生成桌面客户端六平台下载矩阵，缺失预期资产时 fail-closed。"""
+    """基于 `latest.json` 生成桌面客户端五平台下载矩阵，缺失预期资产时 fail-closed。"""
     if not latest_json_path.is_file():
         raise RuntimeError(f"缺少桌面更新清单: {latest_json_path}")
 

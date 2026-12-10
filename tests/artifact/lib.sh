@@ -117,17 +117,44 @@ win_arch_to_msi_template() {
     esac
 }
 
-# windows_host_can_exec <target_arch>:
-# 结合 WOW64 / ARM64 宿主能力判断当前 Windows 宿主机能否直接执行目标架构二进制。
-windows_host_can_exec() {
-    local target="$1"
-    local raw host_arch
+# detect_windows_host_arch:
+# 结合 RUNNER_ARCH / rustc -vV / PowerShell OSArchitecture / WOW64 环境变量识别真实 Windows 宿主架构，
+# 避免 Windows ARM64 下运行于 x64 模拟层的 Git Bash（uname -m=x86_64）误判为 x64。
+detect_windows_host_arch() {
+    local runner_arch rust_host ps_arch raw
+    runner_arch=$(printf '%s' "${RUNNER_ARCH:-}" | tr '[:upper:]' '[:lower:]')
+    if [ "$runner_arch" = "arm64" ]; then
+        echo "arm64"
+        return 0
+    fi
+    if command -v rustc >/dev/null 2>&1; then
+        rust_host=$(rustc -vV 2>/dev/null | sed -n 's/^host: //p' | head -n1 || true)
+        case "$rust_host" in
+            aarch64-pc-windows-*) echo "arm64"; return 0 ;;
+            x86_64-pc-windows-*)  echo "x64"; return 0 ;;
+        esac
+    fi
+    if command -v powershell.exe >/dev/null 2>&1; then
+        ps_arch=$(powershell.exe -NoProfile -NonInteractive -Command '[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture' 2>/dev/null | tr -d '\r' | tr '[:upper:]' '[:lower:]' || true)
+        case "$ps_arch" in
+            arm64) echo "arm64"; return 0 ;;
+            x64)   echo "x64"; return 0 ;;
+        esac
+    fi
     raw=$(printf '%s' "${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-$(uname -m)}}" | tr '[:upper:]' '[:lower:]')
     case "$raw" in
-        arm64|aarch64)  host_arch="arm64" ;;
-        x86|i686|i586)  host_arch="x86" ;;
-        *)              host_arch="x64" ;;
+        arm64|aarch64)  echo "arm64" ;;
+        x86|i686|i586)  echo "x86" ;;
+        *)              echo "x64" ;;
     esac
+}
+
+# windows_host_can_exec <target_arch>:
+# 结合真实宿主能力判断当前 Windows 宿主机能否直接执行目标架构二进制（arm64 可跑 arm64 与 x64 模拟）。
+windows_host_can_exec() {
+    local target="$1"
+    local host_arch
+    host_arch="$(detect_windows_host_arch)"
     case "$target" in
         x86)   return 0 ;;
         x64)   [ "$host_arch" = "x64" ] || [ "$host_arch" = "arm64" ] ;;

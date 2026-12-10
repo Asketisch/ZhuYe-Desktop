@@ -5,9 +5,9 @@
 #   bash scripts/gen-latest-json.sh [--require-formats=dmg,deb,appimage,setup,msi] <assets_dir> <version> <repo_slug> [out_json]
 #
 # 说明：
-#   - 遍历 <assets_dir> 下各平台原生包（macOS arm64/x86_64 .dmg、Linux .AppImage/.deb、Windows x64/x86/arm64 -setup.exe/.msi/.exe）
+#   - 遍历 <assets_dir> 下各平台原生包（macOS arm64/x86_64 .dmg、Linux .AppImage/.deb、Windows x64/arm64 -setup.exe/.msi/.exe）
 #   - 计算每个安装包的 SHA-256 与字节大小，输出各平台主安装包与分格式 packages 映射
-#   - 对六个目标架构（darwin-arm64 / darwin-x86_64 / linux-x86_64 / windows-x86_64 / windows-x86 / windows-arm64）强校验：任一缺失即失败退出，同时写入 darwin-aarch64 / windows-i686 / windows-aarch64 兼容别名
+#   - 对五个目标架构（darwin-arm64 / darwin-x86_64 / linux-x86_64 / windows-x86_64 / windows-arm64）强校验：任一缺失即失败退出，同时写入 darwin-aarch64 / windows-aarch64 兼容别名
 
 set -euo pipefail
 
@@ -226,7 +226,6 @@ linux_deb = pick_match(
     lambda n: n.endswith(".deb") and not any(k in n.lower() for k in ("arm64", "aarch64")),
 )
 win_x64_setup, win_x64_msi, win_x64_exe = pick_windows_assets("x64", ("x64", "x86_64"))
-win_x86_setup, win_x86_msi, win_x86_exe = pick_windows_assets("x86", ("x86", "i686"))
 win_arm64_setup, win_arm64_msi, win_arm64_exe = pick_windows_assets("arm64", ("arm64", "aarch64"))
 
 platforms = {}
@@ -235,17 +234,15 @@ for plat_key, candidates in (
     ("darwin-x86_64", [("dmg", darwin_x64_dmg)]),
     ("linux-x86_64", [("appimage", linux_appimage), ("deb", linux_deb)]),
     ("windows-x86_64", [("setup", win_x64_setup), ("msi", win_x64_msi), ("exe", win_x64_exe)]),
-    ("windows-x86", [("setup", win_x86_setup), ("msi", win_x86_msi), ("exe", win_x86_exe)]),
     ("windows-arm64", [("setup", win_arm64_setup), ("msi", win_arm64_msi), ("exe", win_arm64_exe)]),
 ):
     entry = make_platform_entry(candidates)
     if entry is not None:
         platforms[plat_key] = entry
 
-# 兼容别名：macOS 写入 darwin-aarch64，Windows 写入 windows-i686 与 windows-aarch64，指向同一产物。
+# 兼容别名：macOS 写入 darwin-aarch64，Windows 写入 windows-aarch64，指向同一产物。
 for primary_key, alias_key in (
     ("darwin-arm64", "darwin-aarch64"),
-    ("windows-x86", "windows-i686"),
     ("windows-arm64", "windows-aarch64"),
 ):
     if primary_key in platforms:
@@ -256,7 +253,6 @@ required_platforms = (
     "darwin-x86_64",
     "linux-x86_64",
     "windows-x86_64",
-    "windows-x86",
     "windows-arm64",
 )
 missing_platforms = [p for p in required_platforms if p not in platforms]
@@ -274,17 +270,14 @@ format_expectations = {
     "appimage": [("linux-x86_64", "appimage")],
     "setup": [
         ("windows-x86_64", "setup"),
-        ("windows-x86", "setup"),
         ("windows-arm64", "setup"),
     ],
     "msi": [
         ("windows-x86_64", "msi"),
-        ("windows-x86", "msi"),
         ("windows-arm64", "msi"),
     ],
     "exe": [
         ("windows-x86_64", "exe"),
-        ("windows-x86", "exe"),
         ("windows-arm64", "exe"),
     ],
 }

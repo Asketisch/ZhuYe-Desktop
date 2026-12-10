@@ -38,9 +38,9 @@ class PerformanceScriptTest(unittest.TestCase):
 
     def test_cargo_target_args_mapping(self) -> None:
         self.assertEqual(perf._cargo_target_args(None), [])
-        self.assertEqual(perf._cargo_target_args("i686-pc-windows-msvc"), ["--target", "i686-pc-windows-msvc"])
-        with mock.patch.dict(perf.os.environ, {"ZHUYE_PERF_CARGO_TARGET": "i686-pc-windows-msvc"}, clear=False):
-            self.assertEqual(perf._resolve_cargo_target(), "i686-pc-windows-msvc")
+        self.assertEqual(perf._cargo_target_args("aarch64-pc-windows-msvc"), ["--target", "aarch64-pc-windows-msvc"])
+        with mock.patch.dict(perf.os.environ, {"ZHUYE_PERF_CARGO_TARGET": "aarch64-pc-windows-msvc"}, clear=False):
+            self.assertEqual(perf._resolve_cargo_target(), "aarch64-pc-windows-msvc")
         with mock.patch.dict(perf.os.environ, {"ZHUYE_PERF_CARGO_TARGET": "  "}, clear=False):
             self.assertIsNone(perf._resolve_cargo_target())
 

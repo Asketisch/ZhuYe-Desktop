@@ -1,9 +1,9 @@
 name: 'Setup Windows Target Toolchain'
-description: 'Configure MSVC cross/native toolchain, NASM (x86), LLVM clang (arm64), and optional Inno Setup 6 for Windows builds'
+description: 'Configure MSVC cross/native toolchain, LLVM clang (arm64), and optional Inno Setup 6 for Windows builds'
 
 inputs:
   target:
-    description: 'Rust target triple (empty or x86_64-pc-windows-msvc / i686-pc-windows-msvc / aarch64-pc-windows-msvc)'
+    description: 'Rust target triple (empty or x86_64-pc-windows-msvc / aarch64-pc-windows-msvc)'
     required: false
     default: ''
   innosetup:
@@ -21,13 +21,15 @@ runs:
       env:
         TARGET_TRIPLE: ${{ inputs.target }}
       run: |
+        $osArch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+        $isArmHost = ($osArch -eq 'arm64')
         $msvcArch = switch ($env:TARGET_TRIPLE) {
-          'i686-pc-windows-msvc'    { 'amd64_x86' }
-          'aarch64-pc-windows-msvc' { 'amd64_arm64' }
-          default                   { 'x64' }
+          'aarch64-pc-windows-msvc' { if ($isArmHost) { 'arm64' } else { 'amd64_arm64' } }
+          'x86_64-pc-windows-msvc'  { if ($isArmHost) { 'arm64_amd64' } else { 'x64' } }
+          default                   { if ($isArmHost) { 'arm64' } else { 'x64' } }
         }
         "msvc_arch=$msvcArch" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-        Write-Host "Resolved MSVC arch: $msvcArch (target=$env:TARGET_TRIPLE)"
+        Write-Host "Resolved MSVC arch: $msvcArch (os=$osArch target=$env:TARGET_TRIPLE)"
 
     - name: Activate MSVC developer environment
       if: runner.os == 'Windows'
@@ -35,42 +37,32 @@ runs:
       with:
         arch: ${{ steps.resolve-arch.outputs.msvc_arch }}
 
-    # x86 下 aws-lc-sys 缺少 prebuilt-nasm 产物，需要 nasm.exe 编译 Win32 汇编
-    - name: Ensure NASM for i686-pc-windows-msvc
-      if: runner.os == 'Windows' && inputs.target == 'i686-pc-windows-msvc'
-      shell: pwsh
-      run: |
-        $ErrorActionPreference = 'Stop'
-        if (-not (Get-Command nasm.exe -ErrorAction SilentlyContinue)) {
-          $nasmCandidates = @(
-            'C:\Program Files\NASM',
-            'C:\Program Files (x86)\NASM'
-          )
-          $found = $nasmCandidates | Where-Object { Test-Path (Join-Path $_ 'nasm.exe') } | Select-Object -First 1
-          if (-not $found) {
-            choco install nasm -y --no-progress
-            $found = $nasmCandidates | Where-Object { Test-Path (Join-Path $_ 'nasm.exe') } | Select-Object -First 1
-          }
-          if (-not $found) {
-            throw 'NASM installation succeeded or skipped, but nasm.exe was not found.'
-          }
-          $found | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-          $env:PATH = "$found;$env:PATH"
-        }
-        nasm -v
-
     # arm64 下 ring 固定调用 clang、aws-lc-sys 优先调用 clang-cl，均需在 PATH 中可解析
     - name: Ensure LLVM clang and clang-cl for aarch64-pc-windows-msvc
-      if: runner.os == 'Windows' && inputs.target == 'aarch64-pc-windows-msvc'
+      if: runner.os == 'Windows' && (inputs.target == 'aarch64-pc-windows-msvc' || (inputs.target == '' && runner.arch == 'ARM64'))
       shell: pwsh
       run: |
         $ErrorActionPreference = 'Stop'
+        $osArch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
         $hasClang = [bool](Get-Command clang.exe -ErrorAction SilentlyContinue)
         $hasClangCl = [bool](Get-Command clang-cl.exe -ErrorAction SilentlyContinue)
         if (-not ($hasClang -and $hasClangCl)) {
-          $llvmCandidates = @('C:\Program Files\LLVM\bin')
+          $llvmCandidates = @()
           if ($env:VCToolsInstallDir) {
+            if ($osArch -eq 'arm64') {
+              $llvmCandidates += (Join-Path $env:VCToolsInstallDir '..\..\Llvm\ARM64\bin')
+            }
             $llvmCandidates += (Join-Path $env:VCToolsInstallDir '..\..\Llvm\x64\bin')
+          }
+          if ($osArch -eq 'arm64') {
+            $llvmCandidates += @(
+              'C:\Program Files\LLVM\bin',
+              'C:\Program Files (Arm)\LLVM\bin',
+              'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\Llvm\ARM64\bin',
+              'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\ARM64\bin'
+            )
+          } else {
+            $llvmCandidates += 'C:\Program Files\LLVM\bin'
           }
           $llvmCandidates += @(
             'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\Llvm\x64\bin',
@@ -92,6 +84,9 @@ runs:
           $resolved = (Resolve-Path $found).Path
           $resolved | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           $env:PATH = "$resolved;$env:PATH"
+          if ((-not $env:LIBCLANG_PATH) -and (Test-Path (Join-Path $resolved 'libclang.dll'))) {
+            "LIBCLANG_PATH=$resolved" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
         }
         clang --version
         clang-cl --version
@@ -132,20 +127,16 @@ runs:
         $cl = (Get-Command cl.exe -ErrorAction Stop).Source
         $link = (Get-Command link.exe -ErrorAction Stop).Source
         Write-Host "VSCMD_ARG_TGT_ARCH=$env:VSCMD_ARG_TGT_ARCH cl=$cl link=$link"
-        if ($env:TARGET_TRIPLE -eq 'aarch64-pc-windows-msvc' -and $env:VSCMD_ARG_TGT_ARCH -ne 'arm64') {
+        if (($env:TARGET_TRIPLE -eq 'aarch64-pc-windows-msvc' -or (-not $env:TARGET_TRIPLE -and $env:RUNNER_ARCH -eq 'ARM64')) -and $env:VSCMD_ARG_TGT_ARCH -ne 'arm64') {
           throw "Expected VSCMD_ARG_TGT_ARCH=arm64, got '$env:VSCMD_ARG_TGT_ARCH'"
         }
-        if ($env:TARGET_TRIPLE -eq 'i686-pc-windows-msvc' -and $env:VSCMD_ARG_TGT_ARCH -ne 'x86') {
-          throw "Expected VSCMD_ARG_TGT_ARCH=x86, got '$env:VSCMD_ARG_TGT_ARCH'"
+        if ($env:TARGET_TRIPLE -eq 'x86_64-pc-windows-msvc' -and $env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
+          throw "Expected VSCMD_ARG_TGT_ARCH=x64, got '$env:VSCMD_ARG_TGT_ARCH'"
         }
 
     # Git Bash 启动时会把 /usr/bin 放到 PATH 最前，其中的 link.exe 是 coreutils
-    # 硬链接工具，不是 MSVC 链接器。rustc 在 bash 步骤里因此会：
-    #   - 短命令行直接调到 GNU link（native x64 e2e 一链接就失败）；
-    #   - 命令行超过约 6KB 时改走 UTF-16 响应文件，GNU link 读到 BOM 后失败
-    #     （i686 最终二进制实证）。
-    # pwsh 步骤不受影响（msvc-dev-cmd 已把 MSVC 放在 Windows PATH 前）。
-    # BASH_ENV 在 --noprofile --norc 下仍会加载，把目标架构与宿主架构的 MSVC 目录重新前置。
+    # 硬链接工具，不是 MSVC 链接器；BASH_ENV 在 --noprofile --norc 下仍会加载，
+    # 把目标架构与宿主架构（交叉编译构建脚本所需）的 MSVC 目录重新前置。
     - name: Prefer MSVC link.exe over Git Bash link.exe
       if: runner.os == 'Windows'
       shell: pwsh
@@ -179,11 +170,12 @@ runs:
           }
           Join-Path $env:VCToolsInstallDir "bin\$hostDir\$tgtDir"
         }
-        $hostArch = if ($env:VSCMD_ARG_HOST_ARCH) { $env:VSCMD_ARG_HOST_ARCH } else { 'x64' }
-        $tgtArch = if ($env:VSCMD_ARG_TGT_ARCH) { $env:VSCMD_ARG_TGT_ARCH } else { 'x64' }
+        $osArchFallback = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant() -eq 'arm64') { 'arm64' } else { 'x64' }
+        $hostArch = if ($env:VSCMD_ARG_HOST_ARCH) { $env:VSCMD_ARG_HOST_ARCH } else { $osArchFallback }
+        $tgtArch = if ($env:VSCMD_ARG_TGT_ARCH) { $env:VSCMD_ARG_TGT_ARCH } else { $osArchFallback }
         $dirs = @(Get-MsvcBin $hostArch $tgtArch)
-        if ($tgtArch -ne 'x64') {
-          $dirs += Get-MsvcBin $hostArch 'x64'
+        if ($tgtArch -ne $hostArch) {
+          $dirs += Get-MsvcBin $hostArch $hostArch
         }
         $unixDirs = @()
         foreach ($dir in ($dirs | Select-Object -Unique)) {

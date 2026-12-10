@@ -96,7 +96,7 @@ ZhuYe's headless mode (`zhuye exec "..."`) and the SDKs share the same `zhuye_co
 
 ## Quick Start
 
-### Install a prebuilt build (macOS `arm64 (aarch64)` / Intel, Linux, Windows `x64 / x86 / arm64`)
+### Install a prebuilt build (macOS `arm64 (aarch64)` / Intel, Linux, Windows `x64 / arm64`)
 
 ```bash
 bash scripts/install.sh

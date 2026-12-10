@@ -17,7 +17,7 @@
 
 ### 预构建包
 
-从 [GitHub Releases](https://github.com/Asketisch/ZhuYe-Desktop/releases) 下载对应平台的安装包（macOS `arm64 (aarch64)` `_arm64.dmg` 与 Intel `_x86_64.dmg` / Linux `.deb`、`.AppImage` / Windows `x64`・`x86`・`arm64` `-setup.exe` 安装向导与 `.msi`），按平台常规方式安装。
+从 [GitHub Releases](https://github.com/Asketisch/ZhuYe-Desktop/releases) 下载对应平台的安装包（macOS `arm64 (aarch64)` `_arm64.dmg` 与 Intel `_x86_64.dmg` / Linux `.deb`、`.AppImage` / Windows `x64`・`arm64` `-setup.exe` 安装向导与 `.msi`），按平台常规方式安装。
 
 ### 从源码构建并安装
 
@@ -89,10 +89,9 @@ cargo run -p zhuye-gpui --bin zhuye-desktop
 |---|---|
 | macOS `arm64 (aarch64)` / `x86_64` | ✅ 构建 + 发布门禁 |
 | Linux `x86_64` | ✅ 构建 + 发布门禁 |
-| Windows `x64` / `x86` | ✅ 构建 + L5 原生窗口 + 发布门禁 |
-| Windows `arm64` | ✅ 交叉构建 + L4 静态产物门禁（无原生 ARM64 Runner 运行态） |
+| Windows `x64` / `arm64` | ✅ 构建 + L5 原生窗口（`windows-11-arm`）+ 发布门禁 |
 
-依据：L4 产物门禁对 `.app` / `.dmg` / `.deb` / `.AppImage` / `-setup.exe` / `.msi` / `.exe` 做结构、PE 机器码、Inno Setup 静默安装（可执行宿主）与版本校验；L5 原生窗口冒烟在 macOS（WindowServer 探针 + 截图 + 存活检查）、Linux（`xvfb-run`）、Windows `x64` / `x86`（隔离 `USERPROFILE`）真实启动应用。门禁分层见 [../AGENTS.md](../AGENTS.md)「发布门禁」。
+依据：L4 产物门禁对 `.app` / `.dmg` / `.deb` / `.AppImage` / `-setup.exe` / `.msi` / `.exe` 做结构、PE 机器码、Inno Setup 静默安装（可执行宿主）与版本校验；L5 原生窗口冒烟在 macOS（WindowServer 探针 + 截图 + 存活检查）、Linux（`xvfb-run`）、Windows `x64` / `arm64`（隔离 `USERPROFILE`）真实启动应用。门禁分层见 [../AGENTS.md](../AGENTS.md)「发布门禁」。
 
 ## 8. 故障排查
 

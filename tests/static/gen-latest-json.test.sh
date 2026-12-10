@@ -13,7 +13,7 @@ command -v python3 >/dev/null 2>&1 || {
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-# ── 用例 1：全平台完整产物（macOS 双架构 dmg、Linux deb+AppImage、Windows x64/x86/arm64 setup+msi+exe）──
+# ── 用例 1：全平台完整产物（macOS 双架构 dmg、Linux deb+AppImage、Windows x64/arm64 setup+msi+exe）──
 FULL_DIR="${TMP}/full"
 mkdir -p "$FULL_DIR"
 printf 'arm64-dmg-payload'    > "${FULL_DIR}/ZhuYe_0.0.8_arm64.dmg"
@@ -23,9 +23,6 @@ printf 'linux-appimg-payload' > "${FULL_DIR}/ZhuYe_0.0.8_x86_64.AppImage"
 printf 'win-x64-setup'        > "${FULL_DIR}/ZhuYe_0.0.8_x64-setup.exe"
 printf 'win-x64-msi'          > "${FULL_DIR}/ZhuYe_0.0.8_x64_en-US.msi"
 printf 'win-x64-exe'          > "${FULL_DIR}/ZhuYe_0.0.8_x64.exe"
-printf 'win-x86-setup'        > "${FULL_DIR}/ZhuYe_0.0.8_x86-setup.exe"
-printf 'win-x86-msi'          > "${FULL_DIR}/ZhuYe_0.0.8_x86_en-US.msi"
-printf 'win-x86-exe'          > "${FULL_DIR}/ZhuYe_0.0.8_x86.exe"
 printf 'win-arm64-setup'      > "${FULL_DIR}/ZhuYe_0.0.8_arm64-setup.exe"
 printf 'win-arm64-msi'        > "${FULL_DIR}/ZhuYe_0.0.8_arm64_en-US.msi"
 printf 'win-arm64-exe'        > "${FULL_DIR}/ZhuYe_0.0.8_arm64.exe"
@@ -47,15 +44,14 @@ expected_keys = {
     "darwin-x86_64",
     "linux-x86_64",
     "windows-x86_64",
-    "windows-x86",
-    "windows-i686",
     "windows-arm64",
     "windows-aarch64",
 }
 assert expected_keys.issubset(data["platforms"]), data["platforms"]
+assert "windows-x86" not in data["platforms"]
+assert "windows-i686" not in data["platforms"]
 
 assert data["platforms"]["darwin-arm64"] == data["platforms"]["darwin-aarch64"]
-assert data["platforms"]["windows-x86"] == data["platforms"]["windows-i686"]
 assert data["platforms"]["windows-arm64"] == data["platforms"]["windows-aarch64"]
 
 assert data["platforms"]["linux-x86_64"]["format"] == "appimage"
@@ -63,7 +59,6 @@ assert set(data["platforms"]["linux-x86_64"]["packages"]) == {"appimage", "deb"}
 
 for win_plat, token in (
     ("windows-x86_64", "x64"),
-    ("windows-x86", "x86"),
     ("windows-arm64", "arm64"),
 ):
     entry = data["platforms"][win_plat]
@@ -83,7 +78,7 @@ for plat, entry in data["platforms"].items():
         assert pkg["url"] == f"https://github.com/ZhuYe-Family/ZhuYe-Desktop/releases/download/v0.0.8/{pkg['filename']}"
 PY
 
-# ── 用例 2：发布契约（Windows 仅 setup+msi、无裸便携 .exe）与 x86_64/x86 非误匹配 ──
+# ── 用例 2：发布契约（Windows 仅 setup+msi、无裸便携 .exe）与 x86_64 非误匹配 ──
 REL_DIR="${TMP}/release"
 mkdir -p "$REL_DIR"
 printf 'arm64-dmg'   > "${REL_DIR}/ZhuYe_0.0.8_arm64.dmg"
@@ -92,8 +87,6 @@ printf 'deb'         > "${REL_DIR}/zhuye-desktop_0.0.8_amd64.deb"
 printf 'appimg'      > "${REL_DIR}/ZhuYe_0.0.8_x86_64.AppImage"
 printf 'x64-setup'   > "${REL_DIR}/ZhuYe_0.0.8_x86_64-setup.exe"
 printf 'x64-msi'     > "${REL_DIR}/ZhuYe_0.0.8_x86_64_en-US.msi"
-printf 'x86-setup'   > "${REL_DIR}/ZhuYe_0.0.8_x86-setup.exe"
-printf 'x86-msi'     > "${REL_DIR}/ZhuYe_0.0.8_x86_en-US.msi"
 printf 'arm64-setup' > "${REL_DIR}/ZhuYe_0.0.8_arm64-setup.exe"
 printf 'arm64-msi'   > "${REL_DIR}/ZhuYe_0.0.8_arm64_en-US.msi"
 
@@ -103,7 +96,7 @@ python3 - "$REL_OUT" <<'PY'
 import json, pathlib, sys
 data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 assert data["platforms"]["windows-x86_64"]["packages"]["setup"]["filename"] == "ZhuYe_0.0.8_x86_64-setup.exe"
-assert data["platforms"]["windows-x86"]["packages"]["setup"]["filename"] == "ZhuYe_0.0.8_x86-setup.exe"
+assert data["platforms"]["windows-arm64"]["packages"]["setup"]["filename"] == "ZhuYe_0.0.8_arm64-setup.exe"
 assert "exe" not in data["platforms"]["windows-x86_64"]["packages"]
 PY
 
@@ -119,7 +112,6 @@ printf 'arm64'     > "${FALLBACK_DIR}/ZhuYe_0.0.8_arm64.dmg"
 printf 'x64'       > "${FALLBACK_DIR}/ZhuYe_0.0.8_x86_64.dmg"
 printf 'deb'       > "${FALLBACK_DIR}/zhuye-desktop_0.0.8_amd64.deb"
 printf 'win-x64'   > "${FALLBACK_DIR}/ZhuYe_0.0.8_x64.exe"
-printf 'win-x86'   > "${FALLBACK_DIR}/ZhuYe_0.0.8_x86-setup.exe"
 printf 'win-arm64' > "${FALLBACK_DIR}/ZhuYe_0.0.8_arm64_en-US.msi"
 
 FALLBACK_OUT="${FALLBACK_DIR}/latest.json"
@@ -131,7 +123,6 @@ import json, pathlib, sys
 data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 assert data["platforms"]["linux-x86_64"]["format"] == "deb"
 assert data["platforms"]["windows-x86_64"]["format"] == "exe"
-assert data["platforms"]["windows-x86"]["format"] == "setup"
 assert data["platforms"]["windows-arm64"]["format"] == "msi"
 PY
 
@@ -148,7 +139,6 @@ printf 'arm64'   > "${MISSING_DIR}/ZhuYe_0.0.8_arm64.dmg"
 printf 'x64'     > "${MISSING_DIR}/ZhuYe_0.0.8_x86_64.dmg"
 printf 'deb'     > "${MISSING_DIR}/zhuye-desktop_0.0.8_amd64.deb"
 printf 'x64-msi' > "${MISSING_DIR}/ZhuYe_0.0.8_x64_en-US.msi"
-printf 'x86-msi' > "${MISSING_DIR}/ZhuYe_0.0.8_x86_en-US.msi"
 
 if bash "$GEN" "$MISSING_DIR" "0.0.8" "ZhuYe-Family/ZhuYe-Desktop" "${MISSING_DIR}/latest.json" >/dev/null 2>&1; then
   echo "FAIL: expected non-zero when windows-arm64 asset is missing" >&2

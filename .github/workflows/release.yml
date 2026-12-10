@@ -131,14 +131,9 @@ jobs:
             runner: windows-latest
             bundles: setup,msi
             target: x86_64-pc-windows-msvc
-          - os: windows-x86
-            label: windows-x86
-            runner: windows-latest
-            bundles: setup,msi
-            target: i686-pc-windows-msvc
           - os: windows-arm64
             label: windows-arm64
-            runner: windows-latest
+            runner: windows-11-arm
             bundles: setup,msi
             target: aarch64-pc-windows-msvc
 

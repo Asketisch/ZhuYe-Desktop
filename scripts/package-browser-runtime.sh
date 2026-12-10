@@ -67,7 +67,7 @@ for arg in "$@"; do
 done
 
 detect_host_platform() {
-  local os arch
+  local os arch rust_host ps_arch
   os="$(uname -s)"
   arch="$(uname -m)"
   case "${os}:${arch}" in
@@ -75,8 +75,32 @@ detect_host_platform() {
     Darwin:x86_64)                echo "macosx64" ;;
     Linux:x86_64|Linux:amd64)     echo "linux64" ;;
     Linux:aarch64|Linux:arm64)    echo "linuxarm64" ;;
-    MINGW*:x86_64|MSYS*:x86_64|CYGWIN*:x86_64) echo "windows64" ;;
-    MINGW*:arm64|MINGW*:aarch64|MSYS*:arm64|MSYS*:aarch64) echo "windowsarm64" ;;
+    MINGW*:arm64|MINGW*:aarch64|MSYS*:arm64|MSYS*:aarch64|CYGWIN*:arm64|CYGWIN*:aarch64)
+      echo "windowsarm64"
+      ;;
+    MINGW*:x86_64|MSYS*:x86_64|CYGWIN*:x86_64)
+      # Windows ARM64 上的 Git Bash 常在 x64 模拟层运行（uname -m = x86_64），需依次核对真实宿主架构
+      case "${TARGET_TRIPLE:-}" in
+        aarch64-pc-windows-*) echo "windowsarm64"; return 0 ;;
+        x86_64-pc-windows-*)  echo "windows64"; return 0 ;;
+      esac
+      if [ "$(printf '%s' "${RUNNER_ARCH:-}" | tr '[:upper:]' '[:lower:]')" = "arm64" ]; then
+        echo "windowsarm64"; return 0
+      fi
+      if command -v rustc >/dev/null 2>&1; then
+        rust_host="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p' | head -n1 || true)"
+        case "$rust_host" in
+          aarch64-pc-windows-*) echo "windowsarm64"; return 0 ;;
+        esac
+      fi
+      if command -v powershell.exe >/dev/null 2>&1; then
+        ps_arch="$(powershell.exe -NoProfile -NonInteractive -Command '[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture' 2>/dev/null | tr -d '\r' | tr '[:upper:]' '[:lower:]' || true)"
+        if [ "$ps_arch" = "arm64" ]; then
+          echo "windowsarm64"; return 0
+        fi
+      fi
+      echo "windows64"
+      ;;
     *)
       echo "ERROR: 无法识别宿主平台 ${os}:${arch}，请显式传入 --platform=..." >&2
       exit 1
