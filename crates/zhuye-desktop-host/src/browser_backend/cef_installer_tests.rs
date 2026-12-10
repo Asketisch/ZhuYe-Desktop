@@ -337,3 +337,62 @@ async fn candidate_tags_pick_latest_compatible_and_follow_release_tag_redirect()
     assert_eq!(mirror, "模拟源");
     assert!(discover_cef_runtime_dir_in(&root, None).is_some());
 }
+
+#[tokio::test]
+async fn priority_tags_fall_back_from_incompatible_latest_to_synced_app_tag() {
+    use super::super::cef_download::resolve_latest_manifest_with_discovery;
+
+    let server = MockServer::start().await;
+    let incompatible = serde_json::json!({
+        "schemaVersion": 1,
+        "releaseVersion": "0.2.0",
+        "releaseTag": "v0.2.0",
+        "cefVersion": PINNED_CEF_VERSION,
+        "ipcProtocolVersion": IPC_PROTOCOL_VERSION + 10,
+        "platforms": {}
+    });
+    let app_synced = serde_json::json!({
+        "schemaVersion": 1,
+        "releaseVersion": "0.0.11",
+        "releaseTag": "v0.0.11",
+        "cefVersion": PINNED_CEF_VERSION,
+        "ipcProtocolVersion": IPC_PROTOCOL_VERSION,
+        "platforms": {}
+    });
+
+    Mock::given(method("GET"))
+        .and(path(
+            "/browser-runtime-latest/browser-runtime-manifest.json",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(incompatible))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v0.0.11/browser-runtime-manifest.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(app_synced))
+        .mount(&server)
+        .await;
+
+    let uri = server.uri();
+    let client = build_download_client().unwrap();
+    let (manifest, asset_tag, used) = resolve_latest_manifest_with_discovery(
+        &client,
+        "Asketisch/ZhuYe-Desktop",
+        None,
+        None,
+        "v0.0.11",
+        IPC_PROTOCOL_VERSION,
+        |tag| {
+            vec![MirrorCandidate {
+                label: "模拟直连".into(),
+                url: format!("{uri}/{tag}/browser-runtime-manifest.json"),
+            }]
+        },
+    )
+    .await
+    .expect("should fall back from incompatible latest to synced v0.0.11");
+
+    assert_eq!(manifest.release_version, "0.0.11");
+    assert_eq!(asset_tag, "v0.0.11");
+    assert_eq!(used, "模拟直连");
+}

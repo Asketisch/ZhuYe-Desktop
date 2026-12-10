@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::domain::browser::runtime_manifest::{BrowserRuntimeManifest, MirrorCandidate};
 use crate::domain::browser::runtime_release::{
     github_releases_api_url, is_safe_release_tag, parse_runtime_tags_from_atom,
-    parse_runtime_tags_from_html, parse_runtime_tags_from_releases_json,
+    parse_runtime_tags_from_html, parse_runtime_tags_from_releases_json, priority_runtime_tags,
     resolve_atom_discovery_urls, resolve_releases_html_urls, sort_runtime_tags_desc,
     with_latest_alias_fallback,
 };
@@ -131,6 +131,67 @@ where
         "获取浏览器运行时清单失败（{repo}）：{}",
         errors.join("；")
     ))
+}
+
+/// 优先探测 `browser-runtime-latest` 与同版本 `v<CARGO_PKG_VERSION>`，未命中或协议不兼容时回退全量列表发现。
+pub async fn resolve_latest_manifest_with_discovery<F>(
+    client: &reqwest::Client,
+    repo: &str,
+    mirror_override: Option<&str>,
+    explicit_tag: Option<&str>,
+    app_tag: &str,
+    expected_ipc_version: u32,
+    manifest_candidates_fn: F,
+) -> Result<(BrowserRuntimeManifest, String, String), String>
+where
+    F: Fn(&str) -> Vec<MirrorCandidate>,
+{
+    if let Some(tag) = explicit_tag.map(str::trim).filter(|s| !s.is_empty()) {
+        return resolve_manifest_for_tags(
+            client,
+            repo,
+            &[tag.to_string()],
+            expected_ipc_version,
+            manifest_candidates_fn,
+        )
+        .await;
+    }
+
+    let fast_tags = priority_runtime_tags(app_tag);
+    let first_err = match resolve_manifest_for_tags(
+        client,
+        repo,
+        &fast_tags,
+        expected_ipc_version,
+        &manifest_candidates_fn,
+    )
+    .await
+    {
+        Ok(found) => return Ok(found),
+        Err(err) => err,
+    };
+
+    let discovered: Vec<String> = discover_runtime_tags(client, repo, mirror_override)
+        .await
+        .into_iter()
+        .filter(|t| !fast_tags.contains(t))
+        .collect();
+    if discovered.is_empty() {
+        return Err(first_err);
+    }
+
+    match resolve_manifest_for_tags(
+        client,
+        repo,
+        &discovered,
+        expected_ipc_version,
+        &manifest_candidates_fn,
+    )
+    .await
+    {
+        Ok(found) => Ok(found),
+        Err(second_err) => Err(format!("{first_err}；{second_err}")),
+    }
 }
 
 async fn fetch_one_manifest(

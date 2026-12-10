@@ -27,10 +27,17 @@ pub const RUNTIME_TAG_ENV: &str = "ZHUYE_BROWSER_RUNTIME_TAG";
 
 /// 默认托管 Release 的 GitHub 仓库。
 pub const DEFAULT_RUNTIME_REPO: &str = "Asketisch/ZhuYe-Desktop";
-/// 版本化浏览器运行时扩展 Release tag 前缀（默认动态匹配最新兼容版本）。
+/// 主项目同步发布 Release tag 前缀（如 `v0.1.0` / `v0.0.11`）。
+pub const DESKTOP_RELEASE_TAG_PREFIX: &str = "v";
+/// 独立热修浏览器运行时扩展 Release tag 前缀（应急独立发布通道）。
 pub const BROWSER_RUNTIME_TAG_PREFIX: &str = "browser-runtime-v";
 /// 滚动更新的浏览器运行时清单别名 Release tag（不抢占主端 `/releases/latest`）。
 pub const LATEST_BROWSER_RUNTIME_TAG: &str = "browser-runtime-latest";
+
+/// 返回当前桌面端二进制对应的同版本 Release tag（如 `"v0.0.10"`）。
+pub fn current_app_release_tag() -> String {
+    format!("{DESKTOP_RELEASE_TAG_PREFIX}{}", env!("CARGO_PKG_VERSION"))
+}
 /// Release 清单文件名。
 pub const RUNTIME_MANIFEST_FILENAME: &str = "browser-runtime-manifest.json";
 /// 已安装运行时元数据文件名（写入 `current/` 根目录）。

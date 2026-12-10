@@ -6,7 +6,8 @@ use std::collections::HashSet;
 use serde::Deserialize;
 
 use super::runtime_manifest::{
-    BROWSER_RUNTIME_TAG_PREFIX, LATEST_BROWSER_RUNTIME_TAG, MirrorCandidate,
+    BROWSER_RUNTIME_TAG_PREFIX, DESKTOP_RELEASE_TAG_PREFIX, LATEST_BROWSER_RUNTIME_TAG,
+    MirrorCandidate,
 };
 use crate::domain::download_mirrors::{
     DownloadAccelerationOptions, MirrorMode, resolve_github_candidates_with_mode,
@@ -21,9 +22,12 @@ struct GitHubReleaseSummary {
     prerelease: bool,
 }
 
-/// 校验提取到的 tag 是否为合法的 `browser-runtime-v*` 版本标识（拒绝路径穿越与非法字符）。
+/// 校验提取到的 tag 是否为合法的 `browser-runtime-v*` 或主版本同步 `v*` Release tag。
 pub fn is_valid_runtime_version_tag(tag: &str) -> bool {
-    let Some(ver) = tag.strip_prefix(BROWSER_RUNTIME_TAG_PREFIX) else {
+    let ver = tag
+        .strip_prefix(BROWSER_RUNTIME_TAG_PREFIX)
+        .or_else(|| tag.strip_prefix(DESKTOP_RELEASE_TAG_PREFIX));
+    let Some(ver) = ver else {
         return false;
     };
     !ver.is_empty()
@@ -68,10 +72,10 @@ pub fn parse_runtime_tags_from_html(html: &str) -> Vec<String> {
 
 fn parse_runtime_tags_from_links(text: &str) -> Vec<String> {
     let mut tags = Vec::new();
-    let needle = format!("releases/tag/{BROWSER_RUNTIME_TAG_PREFIX}");
+    let needle = "releases/tag/";
     let mut rest = text;
-    while let Some(idx) = rest.find(&needle) {
-        let tag_start = &rest[idx + "releases/tag/".len()..];
+    while let Some(idx) = rest.find(needle) {
+        let tag_start = &rest[idx + needle.len()..];
         let end = tag_start
             .find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '.' | '-' | '_'))
             .unwrap_or(tag_start.len());
@@ -108,23 +112,42 @@ pub fn sort_runtime_tags_desc(tags: Vec<String>) -> Vec<String> {
 }
 
 fn compare_runtime_tags(a: &str, b: &str) -> Ordering {
-    let (nums_a, pre_a) = parse_tag_version_key(a);
-    let (nums_b, pre_b) = parse_tag_version_key(b);
+    let (nums_a, pre_a, hotfix_a) = parse_tag_version_key(a);
+    let (nums_b, pre_b, hotfix_b) = parse_tag_version_key(b);
     nums_a
         .cmp(&nums_b)
         .then_with(|| pre_a.is_empty().cmp(&pre_b.is_empty()))
         .then_with(|| pre_a.cmp(pre_b))
+        // 同语义版本下独立热修 tag 略优先于主版同步 tag，最终按字典序稳定比较
+        .then_with(|| hotfix_a.cmp(&hotfix_b))
         .then_with(|| a.cmp(b))
 }
 
-fn parse_tag_version_key(tag: &str) -> (Vec<u64>, &str) {
-    let raw = tag.strip_prefix(BROWSER_RUNTIME_TAG_PREFIX).unwrap_or(tag);
+fn parse_tag_version_key(tag: &str) -> (Vec<u64>, &str, bool) {
+    let (raw, is_hotfix) = if let Some(rest) = tag.strip_prefix(BROWSER_RUNTIME_TAG_PREFIX) {
+        (rest, true)
+    } else if let Some(rest) = tag.strip_prefix(DESKTOP_RELEASE_TAG_PREFIX) {
+        (rest, false)
+    } else {
+        (tag, false)
+    };
     let (core, pre) = raw.split_once('-').unwrap_or((raw, ""));
     let nums = core
         .split('.')
         .map(|part| part.parse::<u64>().unwrap_or(0))
         .collect();
-    (nums, pre)
+    (nums, pre, is_hotfix)
+}
+
+/// 生成直连优先探针序列：`browser-runtime-latest`（兼容仅放行 `/releases/download/` 的国内代理）
+/// 后接当前应用同版本 tag `v<CARGO_PKG_VERSION>`（当新版本升级 `IPC_PROTOCOL_VERSION` 时平滑回退同版产物）。
+pub fn priority_runtime_tags(app_tag: &str) -> Vec<String> {
+    let mut tags = vec![LATEST_BROWSER_RUNTIME_TAG.to_string()];
+    let trimmed = app_tag.trim();
+    if is_valid_runtime_version_tag(trimmed) && !tags.iter().any(|t| t == trimmed) {
+        tags.push(trimmed.to_string());
+    }
+    tags
 }
 
 /// 将已发现的候选版本 tag 列表末尾补上 `browser-runtime-latest` 滚动别名兜底（若未包含）。
@@ -153,13 +176,13 @@ pub fn resolve_atom_discovery_urls(
     )
 }
 
-/// 生成过滤检索页 `/releases?q=browser-runtime-v` 的多路候选 URL。
+/// 生成 `/releases` 发布列表页的多路候选 URL（覆盖随主版本 `v*` 与独立 `browser-runtime-v*`）。
 pub fn resolve_releases_html_urls(
     repo: &str,
     mirror_override: Option<&str>,
 ) -> Vec<MirrorCandidate> {
     let clean_repo = repo.trim().trim_matches('/');
-    let github_url = format!("https://github.com/{clean_repo}/releases?q=browser-runtime-v");
+    let github_url = format!("https://github.com/{clean_repo}/releases");
     resolve_github_candidates_with_mode(
         &github_url,
         "releases.html",

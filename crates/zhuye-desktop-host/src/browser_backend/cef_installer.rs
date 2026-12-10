@@ -10,15 +10,16 @@ pub(crate) use super::cef_archive::{extract_archive_safely, switch_current_link}
 #[cfg(test)]
 pub(crate) use super::cef_archive::{has_unsafe_path_component, is_safe_symlink_target};
 use super::cef_download::{
-    DownloadProgress, build_download_client, discover_runtime_tags, download_verified_archive,
-    fetch_manifest_with_failover, resolve_manifest_for_tags,
+    DownloadProgress, build_download_client, download_verified_archive,
+    fetch_manifest_with_failover, resolve_latest_manifest_with_discovery,
+    resolve_manifest_for_tags,
 };
 use crate::domain::browser::runtime_manifest::{
-    BrowserRuntimeManifest, CEF_MIRROR_ENV, InstalledRuntimeMeta, LATEST_BROWSER_RUNTIME_TAG,
-    MirrorCandidate, PINNED_CEF_VERSION, RUNTIME_MANIFEST_FILENAME, cef_runtimes_root,
+    BrowserRuntimeManifest, CEF_MIRROR_ENV, InstalledRuntimeMeta, MirrorCandidate,
+    PINNED_CEF_VERSION, RUNTIME_MANIFEST_FILENAME, cef_runtimes_root, current_app_release_tag,
     current_platform_slug, discover_cef_runtime_dir_in, discover_sidecar_executable_in,
-    effective_runtime_repo_and_tag, github_release_asset_url, has_cef_binary,
-    is_direct_manifest_mirror, read_installed_meta, resolve_candidate_urls, write_installed_meta,
+    effective_runtime_repo_and_tag, github_release_asset_url, has_cef_binary, read_installed_meta,
+    resolve_candidate_urls, write_installed_meta,
 };
 
 /// 下载并安装与当前 IPC 协议版本匹配的独立浏览器运行时扩展（GitHub Releases + 国内多路代理）。
@@ -173,7 +174,7 @@ pub async fn uninstall_cef_runtime(
     Ok(())
 }
 
-/// 自动发现最新兼容 `browser-runtime-v*` Release（或尊重显式 tag/自定义源），完成下载校验并安装。
+/// 自动发现最新兼容 `v*` 同步或 `browser-runtime-v*` 扩展 Release，完成下载校验并安装。
 async fn install_latest_in_root(
     root: &Path,
     repo: &str,
@@ -181,32 +182,30 @@ async fn install_latest_in_root(
     mirror_override: Option<&str>,
     progress_tx: Option<&mpsc::UnboundedSender<DownloadProgress>>,
 ) -> Result<(PathBuf, String, String), String> {
+    let platform = current_platform_slug()
+        .ok_or_else(|| "当前操作系统或 CPU 架构暂不支持 CEF 扩展".to_string())?;
     let client = build_download_client()?;
-    let candidate_tags = if let Some(tag) = explicit_tag {
-        vec![tag.trim().to_string()]
-    } else if is_direct_manifest_mirror(mirror_override) {
-        let mut tags = vec![LATEST_BROWSER_RUNTIME_TAG.to_string()];
-        for t in discover_runtime_tags(&client, repo, None).await {
-            if !tags.contains(&t) {
-                tags.push(t);
-            }
-        }
-        tags
-    } else {
-        discover_runtime_tags(&client, repo, mirror_override).await
-    };
-
-    install_from_candidate_tags_in_root(
-        root,
+    let app_tag = current_app_release_tag();
+    let (manifest, asset_tag, _) = resolve_latest_manifest_with_discovery(
         &client,
         repo,
-        &candidate_tags,
+        mirror_override,
+        explicit_tag,
+        &app_tag,
+        IPC_PROTOCOL_VERSION,
         |tag| {
             let gh = github_release_asset_url(repo, tag, RUNTIME_MANIFEST_FILENAME);
             resolve_candidate_urls(&gh, RUNTIME_MANIFEST_FILENAME, mirror_override)
         },
-        |asset_tag, file_name| {
-            let gh = github_release_asset_url(repo, asset_tag, file_name);
+    )
+    .await?;
+    finish_remote_install_in_root(
+        root,
+        &client,
+        platform,
+        manifest,
+        |file_name| {
+            let gh = github_release_asset_url(repo, &asset_tag, file_name);
             resolve_candidate_urls(&gh, file_name, mirror_override)
         },
         progress_tx,
@@ -215,6 +214,7 @@ async fn install_latest_in_root(
 }
 
 /// 从给定有序候选 tag 列表选择最新兼容清单并下载安装（供真实逻辑与 `wiremock` 集成测试共用）。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn install_from_candidate_tags_in_root<FM, FA>(
     root: &Path,
     client: &reqwest::Client,
