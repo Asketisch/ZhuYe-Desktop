@@ -104,6 +104,27 @@ pub async fn bootstrap_mcp(
     (manager, invoked_tx)
 }
 
+/// 构造供插件挂载运行时使用的 MCP 连接管理器（启用 `with_runtime_sync`：串行注册表对账、
+/// `ToolsChanged` 热刷新、`Elicitation` 宿主弹窗及 `McpToolInvoked` 遥测转发）。
+pub fn new_plugin_mcp_manager(
+    tools: Arc<ToolRegistry>,
+    elicitations: McpElicitationWaiters,
+    session_tx: broadcast::Sender<Event>,
+) -> Arc<McpConnectionManager> {
+    let (host_event_tx, mut host_event_rx) = tokio::sync::mpsc::channel::<Event>(64);
+    tokio::spawn(async move {
+        while let Some(ev) = host_event_rx.recv().await {
+            let _ = session_tx.send(ev);
+        }
+    });
+    McpConnectionManager::with_runtime_sync(zhuye_mcp::McpRuntimeSyncOptions {
+        tools,
+        elicitation_waiters: Some(elicitations),
+        host_event_tx: Some(host_event_tx),
+        on_tools_synced: None,
+    })
+}
+
 /// 运行时启动**单个** MCP server。
 ///
 /// 与 `bootstrap_mcp` 的逐 server 启动路径同款:只负责启动,工具注册由

@@ -179,8 +179,31 @@ pub fn config_info(agent: &MinimalAgent) -> ConfigInfo {
     }
 }
 
+/// 查询当前构建启用的 `zhuye-ast` 语言 ID 列表。
+pub fn list_ast_languages() -> Vec<String> {
+    let grid = zhuye_ast::LanguageGrid::with_defaults();
+    grid.list().into_iter().map(str::to_string).collect()
+}
+
 /// 供测试与内部辅助使用的 `ThreadId` 构造器。
 #[allow(dead_code)]
 fn test_thread_id() -> ThreadId {
     ThreadId::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_ast_languages_includes_all_enabled_grammars() {
+        let langs = list_ast_languages();
+        assert!(
+            langs.len() >= 20,
+            "lang-all 应启用 >= 20 种树状语法，实际: {langs:?}"
+        );
+        for expected in ["rust", "typescript", "python", "go", "java", "swift", "php"] {
+            assert!(langs.iter().any(|l| l == expected), "缺少 {expected}");
+        }
+    }
 }
