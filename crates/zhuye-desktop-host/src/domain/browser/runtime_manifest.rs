@@ -36,11 +36,6 @@ pub const RUNTIME_META_FILENAME: &str = "runtime-meta.json";
 /// 钉定的 CEF 发行版本号。
 pub const PINNED_CEF_VERSION: &str = "158.0.7+g8900448+chromium-158.0.8127.108";
 
-const BUILTIN_GITHUB_PROXIES: &[(&str, &str)] = &[
-    ("gh-proxy.com", "https://gh-proxy.com/"),
-    ("ghfast.top", "https://ghfast.top/"),
-];
-
 /// CEF 运行时扩展按需下载与就绪状态（对外透传至扩展中心与浏览器面板）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -135,14 +130,10 @@ pub struct InstalledRuntimeMeta {
     pub cef_osr: bool,
 }
 
-/// 单个带名称标识的下载候选地址。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MirrorCandidate {
-    /// 源显示名（如 `"gh-proxy.com"` / `"GitHub 直连"`）。
-    pub label: String,
-    /// 完整 HTTPS 请求地址。
-    pub url: String,
-}
+use crate::domain::download_mirrors::{
+    DownloadAccelerationOptions, MirrorMode, resolve_github_candidates_with_mode,
+};
+pub use crate::domain::download_mirrors::{MirrorCandidate, github_release_asset_url};
 
 /// 兼容结构：描述单个平台架构的原始 CEF 二进制制品名。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,62 +192,21 @@ pub fn effective_runtime_repo_and_tag() -> (String, String) {
     (repo, tag)
 }
 
-/// 构造 GitHub Releases 标准资产原始直链。
-pub fn github_release_asset_url(repo: &str, tag: &str, file_name: &str) -> String {
-    let repo = repo.trim().trim_matches('/');
-    let tag = tag.trim().trim_matches('/');
-    let file = file_name.trim().trim_start_matches('/');
-    format!("https://github.com/{repo}/releases/download/{tag}/{file}")
-}
-
 /// 生成按优先级排序的多路加速候选地址表（自定义镜像 → 内置代理链 → GitHub 直连）。
 pub fn resolve_candidate_urls(
     github_url: &str,
     file_name: &str,
     mirror_override: Option<&str>,
 ) -> Vec<MirrorCandidate> {
-    let mut out = Vec::new();
-    let mut push_unique = |label: String, url: String| {
-        if !url.is_empty() && !out.iter().any(|c: &MirrorCandidate| c.url == url) {
-            out.push(MirrorCandidate { label, url });
-        }
-    };
-
-    if let Some(custom_raw) = mirror_override.map(str::trim).filter(|s| !s.is_empty()) {
-        let trimmed = custom_raw.trim_end_matches('/');
-        if trimmed.ends_with(".json") {
-            let url = if file_name == RUNTIME_MANIFEST_FILENAME {
-                trimmed.to_string()
-            } else {
-                let parent = trimmed.rsplit_once('/').map_or(trimmed, |(p, _)| p);
-                format!("{parent}/{file_name}")
-            };
-            push_unique("自定义源".to_string(), url);
-        } else if looks_like_github_proxy(trimmed) {
-            push_unique(
-                "自定义加速代理".to_string(),
-                format!("{trimmed}/{github_url}"),
-            );
-        } else {
-            push_unique("自定义镜像".to_string(), format!("{trimmed}/{file_name}"));
-            push_unique("自定义代理".to_string(), format!("{trimmed}/{github_url}"));
-        }
-    }
-
-    for (label, prefix) in BUILTIN_GITHUB_PROXIES {
-        let base = prefix.trim_end_matches('/');
-        push_unique((*label).to_string(), format!("{base}/{github_url}"));
-    }
-    push_unique("GitHub 直连".to_string(), github_url.to_string());
-    out
-}
-
-fn looks_like_github_proxy(base: &str) -> bool {
-    let lower = base.to_ascii_lowercase();
-    lower.contains("gh-proxy")
-        || lower.contains("ghproxy")
-        || lower.contains("ghfast")
-        || lower.ends_with("https:")
+    resolve_github_candidates_with_mode(
+        github_url,
+        file_name,
+        Some(RUNTIME_MANIFEST_FILENAME),
+        &DownloadAccelerationOptions {
+            mode: MirrorMode::AutoFailover,
+            custom_mirror: mirror_override.map(str::to_string),
+        },
+    )
 }
 
 /// 兼容旧签名的单源下载地址解析。

@@ -1,0 +1,293 @@
+//! 通用 GitHub / HuggingFace 下载加速镜像链与平台架构解析。
+//!
+//! 统一服务浏览器 CEF 运行时扩展、官方 GitHub Release 插件包、
+//! `memory-distill` 本地 GGUF 模型与 Skills / Marketplace 拉取，避免各模块重复实现代理表。
+
+use serde::{Deserialize, Serialize};
+
+/// 内置 GitHub Releases / Raw 加速代理列表（默认故障转移链）。
+pub const BUILTIN_GITHUB_PROXIES: &[(&str, &str)] = &[
+    ("gh-proxy.com", "https://gh-proxy.com/"),
+    ("ghfast.top", "https://ghfast.top/"),
+];
+
+/// 内置 HuggingFace 模型加速镜像站。
+pub const BUILTIN_HF_MIRRORS: &[(&str, &str)] = &[("hf-mirror.com", "https://hf-mirror.com")];
+
+/// 下载加速路由策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MirrorMode {
+    /// 自动加速（默认）：自定义镜像 → 内置加速镜像 → 源站直连。
+    #[default]
+    AutoFailover,
+    /// 源站直连优先，失败后再尝试自定义与内置镜像。
+    DirectFirst,
+    /// 仅使用用户自定义镜像地址。
+    CustomOnly,
+}
+
+/// 下载加速配置参数。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadAccelerationOptions {
+    /// 镜像路由策略。
+    #[serde(default)]
+    pub mode: MirrorMode,
+    /// 可选自定义镜像基址或代理前缀（例如 `https://gh-proxy.com/`）。
+    #[serde(default)]
+    pub custom_mirror: Option<String>,
+}
+
+/// 单个带名称标识的下载候选地址。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MirrorCandidate {
+    /// 源显示名（如 `"gh-proxy.com"` / `"GitHub 直连"` / `"hf-mirror.com"`）。
+    pub label: String,
+    /// 完整 HTTPS 请求地址。
+    pub url: String,
+}
+
+/// 构造 GitHub Releases 指定 tag 的资产直链。
+pub fn github_release_asset_url(repo: &str, tag: &str, file_name: &str) -> String {
+    let repo = repo.trim().trim_matches('/');
+    let tag = tag.trim().trim_matches('/');
+    let file = file_name.trim().trim_start_matches('/');
+    format!("https://github.com/{repo}/releases/download/{tag}/{file}")
+}
+
+/// 构造 GitHub Releases 最新版本的资产直链（`releases/latest/download`）。
+pub fn github_latest_asset_url(repo: &str, file_name: &str) -> String {
+    let repo = repo.trim().trim_matches('/');
+    let file = file_name.trim().trim_start_matches('/');
+    format!("https://github.com/{repo}/releases/latest/download/{file}")
+}
+
+/// 构造 HuggingFace 模型文件直链（`resolve/<revision>/<file_name>`）。
+pub fn hf_model_resolve_url(repo: &str, revision: &str, file_name: &str) -> String {
+    let repo = repo.trim().trim_matches('/');
+    let rev = revision.trim().trim_matches('/');
+    let file = file_name.trim().trim_start_matches('/');
+    format!("https://huggingface.co/{repo}/resolve/{rev}/{file}")
+}
+
+/// 生成按策略排序的 GitHub 资源候选下载地址列表。
+pub fn resolve_github_candidates_with_mode(
+    github_url: &str,
+    file_name: &str,
+    direct_json_file: Option<&str>,
+    opts: &DownloadAccelerationOptions,
+) -> Vec<MirrorCandidate> {
+    let mut out = Vec::new();
+    let custom_raw = opts
+        .custom_mirror
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let push_custom = |list: &mut Vec<MirrorCandidate>| {
+        let Some(raw) = custom_raw else {
+            return;
+        };
+        let trimmed = raw.trim_end_matches('/');
+        if trimmed.ends_with(".json") {
+            let url = if direct_json_file == Some(file_name) {
+                trimmed.to_string()
+            } else {
+                let parent = trimmed.rsplit_once('/').map_or(trimmed, |(p, _)| p);
+                format!("{parent}/{file_name}")
+            };
+            push_unique(list, "自定义源".to_string(), url);
+        } else if looks_like_github_proxy(trimmed) {
+            push_unique(
+                list,
+                "自定义加速代理".to_string(),
+                format!("{trimmed}/{github_url}"),
+            );
+        } else {
+            push_unique(
+                list,
+                "自定义镜像".to_string(),
+                format!("{trimmed}/{file_name}"),
+            );
+            push_unique(
+                list,
+                "自定义代理".to_string(),
+                format!("{trimmed}/{github_url}"),
+            );
+        }
+    };
+
+    let push_builtin = |list: &mut Vec<MirrorCandidate>| {
+        for (label, prefix) in BUILTIN_GITHUB_PROXIES {
+            let base = prefix.trim_end_matches('/');
+            push_unique(list, (*label).to_string(), format!("{base}/{github_url}"));
+        }
+    };
+
+    let push_direct = |list: &mut Vec<MirrorCandidate>| {
+        push_unique(list, "GitHub 直连".to_string(), github_url.to_string());
+    };
+
+    match opts.mode {
+        MirrorMode::AutoFailover => {
+            push_custom(&mut out);
+            push_builtin(&mut out);
+            push_direct(&mut out);
+        }
+        MirrorMode::DirectFirst => {
+            push_direct(&mut out);
+            push_custom(&mut out);
+            push_builtin(&mut out);
+        }
+        MirrorMode::CustomOnly => {
+            push_custom(&mut out);
+            if out.is_empty() {
+                push_direct(&mut out);
+            }
+        }
+    }
+    out
+}
+
+/// 生成按策略排序的 HuggingFace 模型下载候选地址列表（`hf-mirror.com` ↔ 官方直连）。
+pub fn resolve_hf_candidates(
+    repo: &str,
+    revision: &str,
+    file_name: &str,
+    opts: &DownloadAccelerationOptions,
+) -> Vec<MirrorCandidate> {
+    let repo = repo.trim().trim_matches('/');
+    let rev = revision.trim().trim_matches('/');
+    let file = file_name.trim().trim_start_matches('/');
+    let direct_url = hf_model_resolve_url(repo, rev, file);
+
+    let env_endpoint = std::env::var("HF_ENDPOINT").ok();
+    let custom_raw = opts
+        .custom_mirror
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            env_endpoint
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+
+    let mut out = Vec::new();
+    let push_custom = |list: &mut Vec<MirrorCandidate>| {
+        if let Some(raw) = custom_raw {
+            let base = raw.trim_end_matches('/');
+            push_unique(
+                list,
+                "自定义 HF 镜像".to_string(),
+                format!("{base}/{repo}/resolve/{rev}/{file}"),
+            );
+        }
+    };
+    let push_builtin = |list: &mut Vec<MirrorCandidate>| {
+        for (label, base) in BUILTIN_HF_MIRRORS {
+            let base = base.trim_end_matches('/');
+            push_unique(
+                list,
+                (*label).to_string(),
+                format!("{base}/{repo}/resolve/{rev}/{file}"),
+            );
+        }
+    };
+    let push_direct = |list: &mut Vec<MirrorCandidate>| {
+        push_unique(list, "HuggingFace 直连".to_string(), direct_url.clone());
+    };
+
+    match opts.mode {
+        MirrorMode::AutoFailover => {
+            push_custom(&mut out);
+            push_builtin(&mut out);
+            push_direct(&mut out);
+        }
+        MirrorMode::DirectFirst => {
+            push_direct(&mut out);
+            push_custom(&mut out);
+            push_builtin(&mut out);
+        }
+        MirrorMode::CustomOnly => {
+            push_custom(&mut out);
+            if out.is_empty() {
+                push_direct(&mut out);
+            }
+        }
+    }
+    out
+}
+
+/// 返回当前宿主 OS + CPU 架构对应的上游插件发布目标 triple（如 `aarch64-apple-darwin`）。
+pub fn current_plugin_target_triple() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Some("aarch64-apple-darwin"),
+        ("macos", "x86_64") => Some("x86_64-apple-darwin"),
+        ("linux", "x86_64") => Some("x86_64-unknown-linux-gnu"),
+        ("linux", "aarch64") => Some("aarch64-unknown-linux-gnu"),
+        ("windows", "x86_64") => Some("x86_64-pc-windows-msvc"),
+        ("windows", "aarch64") => Some("aarch64-pc-windows-msvc"),
+        _ => None,
+    }
+}
+
+fn push_unique(out: &mut Vec<MirrorCandidate>, label: String, url: String) {
+    if !url.is_empty() && !out.iter().any(|c| c.url == url) {
+        out.push(MirrorCandidate { label, url });
+    }
+}
+
+fn looks_like_github_proxy(base: &str) -> bool {
+    let lower = base.to_ascii_lowercase();
+    lower.contains("gh-proxy")
+        || lower.contains("ghproxy")
+        || lower.contains("ghfast")
+        || lower.ends_with("https:")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_failover_puts_custom_then_proxies_then_direct() {
+        let gh = github_latest_asset_url("Asketisch/ZhuYe", "SHA256SUMS.txt");
+        let opts = DownloadAccelerationOptions {
+            mode: MirrorMode::AutoFailover,
+            custom_mirror: Some("https://my-ghproxy.example.com/".into()),
+        };
+        let cands = resolve_github_candidates_with_mode(&gh, "SHA256SUMS.txt", None, &opts);
+        assert_eq!(cands[0].label, "自定义加速代理");
+        assert!(cands.iter().any(|c| c.label == "gh-proxy.com"));
+        assert_eq!(cands.last().unwrap().label, "GitHub 直连");
+    }
+
+    #[test]
+    fn direct_first_puts_github_direct_first() {
+        let gh = github_latest_asset_url("Asketisch/ZhuYe", "SHA256SUMS.txt");
+        let opts = DownloadAccelerationOptions {
+            mode: MirrorMode::DirectFirst,
+            custom_mirror: None,
+        };
+        let cands = resolve_github_candidates_with_mode(&gh, "SHA256SUMS.txt", None, &opts);
+        assert_eq!(cands[0].label, "GitHub 直连");
+        assert_eq!(cands[1].label, "gh-proxy.com");
+    }
+
+    #[test]
+    fn hf_candidates_include_hf_mirror_before_direct() {
+        let opts = DownloadAccelerationOptions::default();
+        let cands = resolve_hf_candidates(
+            "LiquidAI/LFM2.5-350M-GGUF",
+            "main",
+            "LFM2.5-350M-QAD-Q4_0.gguf",
+            &opts,
+        );
+        assert_eq!(cands[0].label, "hf-mirror.com");
+        assert!(cands[0].url.starts_with("https://hf-mirror.com/"));
+        assert_eq!(cands.last().unwrap().label, "HuggingFace 直连");
+    }
+}
