@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::archive::parse_symlink_from_tar_verbose;
-use super::{extract_tar_archive_safely, is_safe_symlink_target};
+use super::is_safe_symlink_target;
 
 #[test]
 fn parses_symlink_member_containing_spaces_without_truncation() {
@@ -34,6 +34,7 @@ fn rejects_escaping_symlink_with_spaces_in_path() {
 #[cfg(unix)]
 #[test]
 fn extracts_tar_with_spaces_and_internal_framework_symlinks() {
+    use super::extract_tar_archive_safely;
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("src");
     let fw = src.join("Chromium Embedded Framework.framework");

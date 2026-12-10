@@ -21,7 +21,7 @@ copy_posix_tools_bin "$TMP/bin" \
 check_gate_status() {
     local strict="$1" required="$2" outcome="$3" expected_rc="$4"
     local result="$TMP/result-$strict-$required" rc=0
-    PATH="$TMP/bin" RESULT_DIR="$result" GATE_STRICT="$strict" E2E_REQUIRED="$required" \
+    BASH_ENV="" PATH="$TMP/bin" RESULT_DIR="$result" GATE_STRICT="$strict" E2E_REQUIRED="$required" \
         bash "$TMP/tests/run_all.sh" e2e > "$TMP/stdout.log" 2>&1 || rc=$?
     if [ "$rc" != "$expected_rc" ] ||
        ! grep -Fxq "status=$outcome" "$result/e2e.status" ||
@@ -41,7 +41,7 @@ tcase "L5 缺依赖时强制依赖模式记录失败" check_gate_status 0 1 fail
 
 check_prebuilt() {
     local path="$1" expected="$2" rc=0 result="$TMP/prebuilt"
-    PATH="$TMP/bin" RESULT_DIR="$result" E2E_SCENARIO=window-launch E2E_APP_BIN="$path" E2E_REQUIRED=0 \
+    BASH_ENV="" PATH="$TMP/bin" RESULT_DIR="$result" E2E_SCENARIO=window-launch E2E_APP_BIN="$path" E2E_REQUIRED=0 \
         bash "$TMP/tests/e2e/run.sh" > "$TMP/prebuilt.log" 2>&1 || rc=$?
     if [ "$expected" = valid ]; then
         [ "$rc" -eq 0 ] && grep -q $'^SKIP\t窗口场景: window-launch\t缺少 ' "$result/e2e.cases"
@@ -104,7 +104,7 @@ SH
     chmod +x "$wbin/uname" "$wbin/cygpath" "$wbin/taskkill.exe" "$wbin/python3" "$TMP/fake-win-app.exe"
 
     local rc=0
-    PATH="$wbin" RESULT_DIR="$result" E2E_SCENARIO=window-launch E2E_APP_BIN="$TMP/fake-win-app.exe" E2E_REQUIRED=1 \
+    BASH_ENV="" PATH="$wbin" RESULT_DIR="$result" E2E_SCENARIO=window-launch E2E_APP_BIN="$TMP/fake-win-app.exe" E2E_REQUIRED=1 \
         bash "$TMP/tests/e2e/run.sh" > "$TMP/win-$mode.log" 2>&1 || rc=$?
     if [ "$mode" = ok ]; then
         [ "$rc" -eq 0 ] && grep -qx $'PASS\t窗口场景: window-launch' "$result/e2e-window-cases.raw"

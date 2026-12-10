@@ -436,24 +436,53 @@ require_cargo() {
     require_cmd cargo
 }
 
-# 为受限 PATH 测试组装最小基础命令集（跳过 shell 内建命令；Windows 复制 MSYS 运行库 DLL）。
+# 为受限 PATH 测试组装最小基础命令集（跳过 shell 内建命令；Windows 优先 MSYS /usr/bin 并复制实文件与 DLL）。
 copy_posix_tools_bin() {
-    local dest="$1" tool p bash_path bash_dir dll
+    local dest="$1" tool p dir src_exe dll
+    local is_win=0
     shift
     mkdir -p "$dest" || return 1
-    for tool in "$@"; do
-        p=$(type -P "$tool" 2>/dev/null || true)
-        [ -n "$p" ] && [ -e "$p" ] && ln -sf "$p" "$dest/$tool" || true
-    done
     case "$(uname -s)" in
-        MINGW*|MSYS*|CYGWIN*)
-            bash_path=$(type -P bash 2>/dev/null || true)
-            bash_dir="${bash_path%/*}"
-            if [ -n "$bash_dir" ] && [ -d "$bash_dir" ]; then
-                for dll in "$bash_dir"/*.dll; do
-                    [ -f "$dll" ] && cp -f "$dll" "$dest/" || true
-                done
-            fi
-            ;;
+        MINGW*|MSYS*|CYGWIN*) is_win=1 ;;
     esac
+    for tool in "$@"; do
+        p=""
+        if [ "$is_win" = 1 ]; then
+            for dir in /usr/bin /bin; do
+                if [ -f "${dir}/${tool}.exe" ]; then
+                    p="${dir}/${tool}.exe"
+                    break
+                elif [ -e "${dir}/${tool}" ]; then
+                    p="${dir}/${tool}"
+                    break
+                fi
+            done
+        fi
+        if [ -z "$p" ]; then
+            p=$(type -P "$tool" 2>/dev/null || true)
+        fi
+        [ -n "$p" ] && [ -e "$p" ] || continue
+        if [ "$is_win" = 1 ]; then
+            src_exe="$p"
+            if [ "${p##*.}" != "exe" ] && [ -f "${p}.exe" ]; then
+                src_exe="${p}.exe"
+            fi
+            if [ "${src_exe##*.}" = "exe" ]; then
+                cp -f "$src_exe" "$dest/${tool}.exe" 2>/dev/null || ln -sf "$src_exe" "$dest/${tool}.exe" || true
+            else
+                cp -f "$src_exe" "$dest/$tool" 2>/dev/null || ln -sf "$src_exe" "$dest/$tool" || true
+            fi
+        else
+            ln -sf "$p" "$dest/$tool" || true
+        fi
+    done
+    if [ "$is_win" = 1 ]; then
+        local bash_dir=""
+        for dir in /usr/bin /bin "${BASH%/*}"; do
+            [ -n "$dir" ] && [ -d "$dir" ] || continue
+            for dll in "$dir"/*.dll; do
+                [ -f "$dll" ] && cp -f "$dll" "$dest/" || true
+            done
+        done
+    fi
 }
