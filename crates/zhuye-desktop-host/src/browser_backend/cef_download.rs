@@ -7,11 +7,18 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::domain::browser::runtime_manifest::{BrowserRuntimeManifest, MirrorCandidate};
+use crate::domain::browser::runtime_release::{
+    github_releases_api_url, is_safe_release_tag, parse_runtime_tags_from_atom,
+    parse_runtime_tags_from_html, parse_runtime_tags_from_releases_json,
+    resolve_atom_discovery_urls, resolve_releases_html_urls, sort_runtime_tags_desc,
+    with_latest_alias_fallback,
+};
 pub use crate::services::download::{
-    DownloadProgress, build_download_client, download_verified_file,
+    DownloadProgress, build_download_client, download_verified_file, fetch_text_with_failover,
 };
 
 const MANIFEST_TIMEOUT: Duration = Duration::from_secs(15);
+const DISCOVERY_MAX_BYTES: usize = 4 * 1024 * 1024;
 
 /// 沿候选源顺序拉取并解析 `browser-runtime-manifest.json`。
 pub async fn fetch_manifest_with_failover(
@@ -19,7 +26,7 @@ pub async fn fetch_manifest_with_failover(
     candidates: &[MirrorCandidate],
 ) -> Result<(BrowserRuntimeManifest, String), String> {
     if candidates.is_empty() {
-        return Err("没有配置任何可用扩展清单候选地址".to_string());
+        return Err("获取浏览器运行时清单失败：没有配置任何可用候选地址".to_string());
     }
     let mut errors = Vec::new();
     for cand in candidates {
@@ -29,7 +36,99 @@ pub async fn fetch_manifest_with_failover(
         }
     }
     Err(format!(
-        "所有浏览器运行时清单源均不可达：{}",
+        "获取浏览器运行时清单失败（全部源不可达）：{}",
+        errors.join("；")
+    ))
+}
+
+/// 从 GitHub `releases.atom` / Releases API / HTML 发现并按版本降序返回候选扩展 Release tag，
+/// 并在末尾附加 `browser-runtime-latest` 滚动别名以兼容仅放行 `/releases/download/` 的国内代理。
+pub async fn discover_runtime_tags(
+    client: &reqwest::Client,
+    repo: &str,
+    mirror_override: Option<&str>,
+) -> Vec<String> {
+    let mut found = Vec::new();
+    let atom_cands = resolve_atom_discovery_urls(repo, mirror_override);
+    if let Ok((xml, _)) = fetch_text_with_failover(client, &atom_cands, DISCOVERY_MAX_BYTES).await {
+        found.extend(parse_runtime_tags_from_atom(&xml));
+    }
+
+    if found.is_empty() {
+        let api_url = github_releases_api_url(repo);
+        if let Ok(resp) = tokio::time::timeout(
+            MANIFEST_TIMEOUT,
+            client
+                .get(&api_url)
+                .header("Accept", "application/vnd.github+json")
+                .send(),
+        )
+        .await
+            && let Ok(r) = resp
+            && r.status().is_success()
+            && let Ok(bytes) = tokio::time::timeout(MANIFEST_TIMEOUT, r.bytes()).await
+            && let Ok(body) = bytes
+            && body.len() <= DISCOVERY_MAX_BYTES
+            && let Ok(api_tags) = parse_runtime_tags_from_releases_json(&body)
+        {
+            found.extend(api_tags);
+        }
+    }
+
+    if found.is_empty() {
+        let html_cands = resolve_releases_html_urls(repo, mirror_override);
+        if let Ok((html, _)) =
+            fetch_text_with_failover(client, &html_cands, DISCOVERY_MAX_BYTES).await
+        {
+            found.extend(parse_runtime_tags_from_html(&html));
+        }
+    }
+
+    with_latest_alias_fallback(sort_runtime_tags_desc(found))
+}
+
+/// 依次探测候选 Release tag，返回首个与当前 `IPC_PROTOCOL_VERSION` 兼容的清单及真实资产 tag。
+pub async fn resolve_manifest_for_tags<F>(
+    client: &reqwest::Client,
+    repo: &str,
+    tags: &[String],
+    expected_ipc_version: u32,
+    manifest_candidates_fn: F,
+) -> Result<(BrowserRuntimeManifest, String, String), String>
+where
+    F: Fn(&str) -> Vec<MirrorCandidate>,
+{
+    if tags.is_empty() {
+        return Err(format!(
+            "获取浏览器运行时清单失败（{repo}）：未找到任何候选 Release tag"
+        ));
+    }
+    let mut errors = Vec::new();
+    for tag in tags {
+        let cands = manifest_candidates_fn(tag);
+        match fetch_manifest_with_failover(client, &cands).await {
+            Ok((manifest, used_mirror)) => {
+                if manifest.ipc_protocol_version != expected_ipc_version {
+                    errors.push(format!(
+                        "{tag} -> IPC 协议版本不兼容（要求 v{expected_ipc_version}，远端为 v{}）",
+                        manifest.ipc_protocol_version
+                    ));
+                    continue;
+                }
+                let asset_tag = manifest
+                    .release_tag
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| is_safe_release_tag(s))
+                    .unwrap_or(tag.as_str())
+                    .to_string();
+                return Ok((manifest, asset_tag, used_mirror));
+            }
+            Err(err) => errors.push(format!("{tag} -> {err}")),
+        }
+    }
+    Err(format!(
+        "获取浏览器运行时清单失败（{repo}）：{}",
         errors.join("；")
     ))
 }

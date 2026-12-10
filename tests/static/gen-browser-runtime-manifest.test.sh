@@ -40,6 +40,7 @@ root = pathlib.Path(sys.argv[2])
 
 assert doc["schemaVersion"] == 1, doc
 assert doc["releaseVersion"] == "0.1.0", doc
+assert doc["releaseTag"] == "browser-runtime-v0.1.0", doc
 assert doc["ipcProtocolVersion"] >= 1, doc
 assert set(doc["platforms"]) == {"macosarm64", "macosx64", "windows64", "windowsarm64", "linux64"}, doc["platforms"]
 

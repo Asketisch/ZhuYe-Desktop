@@ -4,6 +4,10 @@
 
 ## 未发布
 
+- **升级 `zhuye-agent` 至 Release `v0.1.23`（`e10ad34e`）并修复浏览器 CEF 扩展自动追踪最新 Release 与打包加载**：
+  1. **动态追踪最新兼容扩展包**：移除 `runtime_manifest::PINNED_BROWSER_RUNTIME_TAG = "browser-runtime-v0.1.0"` 硬编码，新增 `domain::browser::runtime_release` 与 `cef_download::{discover_runtime_tags, resolve_manifest_for_tags}`，自动经 `releases.atom`（兼容 `gh-proxy.com`）/ GitHub Releases API / `browser-runtime-latest` 滚动清单选择兼容 `IPC_PROTOCOL_VERSION` 的最新 `browser-runtime-v*` 扩展（仍保持 `make_latest: 'false'` 不抢占主包 `/releases/latest`）。
+  2. **Sidecar 运行时加载、tar 含空格软链校验与错误态 UI**：新增 `crates/zhuye-browser-host/build.rs` 为 Linux 注入 `$ORIGIN` rpath 并于 `CefSidecarEngine::connect` 与 `package-browser-runtime.sh --self-check` 注入 `LD_LIBRARY_PATH`；修复 `services::download::parse_symlink_from_tar_verbose` 遇到含空格路径（如 `Chromium Embedded Framework.framework`）时截断成员名的问题；补齐 Windows CI CMake/Ninja `GITHUB_PATH` 传播及 GPUI 错误状态识别（`is_cef_status_error`）。
+
 - **对齐上游 `zhuye-agent` (`2531a2b`) —— 原生 Windows on ARM64、插件平台化多架构分发并下线 32 位 `windows-x86`**：
   1. **原生 Windows ARM64 全链路（`.github/` · `scripts/` · `tests/`）**：将 `ci.yml`、`release.yml` 与 `browser-runtime.yml` 的 `windows-arm64` / `windowsarm64` 迁至原生 `windows-11-arm` runner，开启原生单测、L5 `e2e-native`、性能基线与 CEF `--self-check`；修复 `.github/actions/setup-windows-target`、`package-browser-runtime.sh`、`scripts/build.sh` 与 `tests/artifact/lib.sh` 在 ARM64 宿主下的 MSVC/LLVM 与 x64 模拟 Git Bash 识别问题；从工作流、`latest.json` 校验与发布矩阵中移除 32 位 `windows-x86`（`i686-pc-windows-msvc`），全面收敛至 5 大发布平台（`darwin-arm64` / `darwin-x86_64` / `linux-x86_64` / `windows-x86_64` / `windows-arm64`）。
   2. **插件多架构与多系统分发对齐（`crates/zhuye-desktop-host` & `crates/zhuye-gpui`）**：补入 `aarch64-pc-windows-msvc` 官方预编插件支持，移除已废弃的 `-universal` 包开关与旧版 `v0.1.21` 硬编码兜底，默认追踪上游 `latest` Release 并以远端 `SHA256SUMS.txt` 实态判定资产可用性；Windows 优先下载 `.zip` 并在解包链路支持 `System32\tar.exe` 回退；`PluginInfo` 新增 `bin/<triple>/` 多架构目录布局与宿主兼容性探测；GPUI 扩展中心插件卡片展示当前目标 triple、各插件多平台矩阵与已装架构徽标。

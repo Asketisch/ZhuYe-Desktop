@@ -275,7 +275,7 @@ fn push_unique(out: &mut Vec<MirrorCandidate>, label: String, url: String) {
     }
 }
 
-fn looks_like_github_proxy(base: &str) -> bool {
+pub(crate) fn looks_like_github_proxy(base: &str) -> bool {
     let lower = base.to_ascii_lowercase();
     lower.contains("gh-proxy")
         || lower.contains("ghproxy")

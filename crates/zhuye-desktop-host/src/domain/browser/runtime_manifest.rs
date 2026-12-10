@@ -27,8 +27,10 @@ pub const RUNTIME_TAG_ENV: &str = "ZHUYE_BROWSER_RUNTIME_TAG";
 
 /// 默认托管 Release 的 GitHub 仓库。
 pub const DEFAULT_RUNTIME_REPO: &str = "Asketisch/ZhuYe-Desktop";
-/// 默认钉定的浏览器运行时扩展 Release tag。
-pub const PINNED_BROWSER_RUNTIME_TAG: &str = "browser-runtime-v0.1.0";
+/// 版本化浏览器运行时扩展 Release tag 前缀（默认动态匹配最新兼容版本）。
+pub const BROWSER_RUNTIME_TAG_PREFIX: &str = "browser-runtime-v";
+/// 滚动更新的浏览器运行时清单别名 Release tag（不抢占主端 `/releases/latest`）。
+pub const LATEST_BROWSER_RUNTIME_TAG: &str = "browser-runtime-latest";
 /// Release 清单文件名。
 pub const RUNTIME_MANIFEST_FILENAME: &str = "browser-runtime-manifest.json";
 /// 已安装运行时元数据文件名（写入 `current/` 根目录）。
@@ -96,6 +98,9 @@ pub struct BrowserRuntimeManifest {
     pub schema_version: u32,
     /// 扩展包发行版本（如 `"0.1.0"`）。
     pub release_version: String,
+    /// 清单对应的真实资产 Release tag（如 `"browser-runtime-v0.1.0"`，供滚动清单重定向）。
+    #[serde(default)]
+    pub release_tag: Option<String>,
     /// 打包内嵌的 CEF 版本号。
     pub cef_version: String,
     /// 要求的 `zhuye-browser-ipc` 协议版本号。
@@ -131,7 +136,8 @@ pub struct InstalledRuntimeMeta {
 }
 
 use crate::domain::download_mirrors::{
-    DownloadAccelerationOptions, MirrorMode, resolve_github_candidates_with_mode,
+    DownloadAccelerationOptions, MirrorMode, looks_like_github_proxy,
+    resolve_github_candidates_with_mode,
 };
 pub use crate::domain::download_mirrors::{MirrorCandidate, github_release_asset_url};
 
@@ -174,8 +180,8 @@ pub fn current_platform_artifact(version: &str) -> Option<CefPlatformArtifact> {
     })
 }
 
-/// 返回当前生效的扩展 GitHub Release 仓库与 tag。
-pub fn effective_runtime_repo_and_tag() -> (String, String) {
+/// 返回当前生效的扩展 GitHub Release 仓库与可选显式钉定 tag（未显式设置时返回 `None`，自动追踪最新兼容 Release）。
+pub fn effective_runtime_repo_and_tag() -> (String, Option<String>) {
     let repo = std::env::var(RUNTIME_REPO_ENV)
         .ok()
         .map(|s| s.trim().to_string())
@@ -184,9 +190,17 @@ pub fn effective_runtime_repo_and_tag() -> (String, String) {
     let tag = std::env::var(RUNTIME_TAG_ENV)
         .ok()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| PINNED_BROWSER_RUNTIME_TAG.to_string());
+        .filter(|s| !s.is_empty());
     (repo, tag)
+}
+
+/// 判断用户提供的自定义镜像是否为直接托管清单/静态 CDN 地址（而非 GitHub 代理前缀）。
+pub fn is_direct_manifest_mirror(mirror_override: Option<&str>) -> bool {
+    let Some(raw) = mirror_override.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let trimmed = raw.trim_end_matches('/');
+    trimmed.ends_with(".json") || !looks_like_github_proxy(trimmed)
 }
 
 /// 生成按优先级排序的多路加速候选地址表（自定义镜像 → 内置代理链 → GitHub 直连）。

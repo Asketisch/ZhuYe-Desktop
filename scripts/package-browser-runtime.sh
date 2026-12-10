@@ -284,8 +284,9 @@ elif [[ "$PLATFORM" == windows* ]]; then
   MAIN_BIN="${BINARY_DIR}/zhuye-browser-host.exe"
   [ -f "$MAIN_BIN" ] || { echo "ERROR: 缺少 Sidecar 二进制: ${MAIN_BIN}" >&2; exit 1; }
   install -m 0755 "$MAIN_BIN" "${BUNDLE_ROOT}/zhuye-browser-host.exe"
-  for item in libcef.dll chrome_elf.dll d3dcompiler_47.dll libEGL.dll libGLESv2.dll vk_swiftshader.dll \
-      vk_swiftshader_icd.json vulkan-1.dll icudtl.dat snapshot_blob.bin v8_context_snapshot.bin \
+  for item in libcef.dll chrome_elf.dll d3dcompiler_47.dll dxcompiler.dll dxil.dll \
+      libEGL.dll libGLESv2.dll vk_swiftshader.dll vk_swiftshader_icd.json vulkan-1.dll \
+      icudtl.dat snapshot_blob.bin v8_context_snapshot.bin \
       resources.pak chrome_100_percent.pak chrome_200_percent.pak; do
     [ -e "${CEF_SRC_DIR}/${item}" ] && cp -a "${CEF_SRC_DIR}/${item}" "${BUNDLE_ROOT}/"
   done
@@ -332,7 +333,12 @@ PY
 
 if $RUN_SELF_CHECK; then
   echo "▶ 执行打包自检 (--self-check)..."
-  "${BUNDLE_ROOT}/${SIDECAR_REL}" --cef-dir "${BUNDLE_ROOT}/${CEF_REL}" --self-check
+  if [[ "$PLATFORM" == linux* ]]; then
+    LD_LIBRARY_PATH="${BUNDLE_ROOT}/${CEF_REL}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+      "${BUNDLE_ROOT}/${SIDECAR_REL}" --cef-dir "${BUNDLE_ROOT}/${CEF_REL}" --self-check
+  else
+    "${BUNDLE_ROOT}/${SIDECAR_REL}" --cef-dir "${BUNDLE_ROOT}/${CEF_REL}" --self-check
+  fi
 fi
 
 ARCHIVE_NAME="zhuye-browser-cef-${RELEASE_VERSION}-${PLATFORM}.tar.xz"

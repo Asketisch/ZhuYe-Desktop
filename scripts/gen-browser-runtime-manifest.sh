@@ -16,6 +16,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 REQUIRE_PLATFORMS=""
 RELEASE_VERSION="0.1.0"
+RELEASE_TAG=""
 CEF_VERSION="158.0.7+g8900448+chromium-158.0.8127.108"
 IPC_PROTOCOL_VERSION=""
 
@@ -25,6 +26,7 @@ Usage: bash scripts/gen-browser-runtime-manifest.sh [options] <assets_dir> [out_
 
 Options:
   --release-version=VER        Default release version (default: 0.1.0)
+  --release-tag=TAG            GitHub Release tag owning these assets (default: browser-runtime-v<VER>)
   --cef-version=VER            Default CEF version
   --ipc-version=NUM            Expected zhuye-browser-ipc version (auto-read if omitted)
   --require-platforms=LIST     Comma-separated required platform slugs
@@ -37,6 +39,7 @@ while [ $# -gt 0 ]; do
   arg="$1"
   case "$arg" in
     --release-version=*) RELEASE_VERSION="${arg#--release-version=}" ;;
+    --release-tag=*)     RELEASE_TAG="${arg#--release-tag=}" ;;
     --cef-version=*)     CEF_VERSION="${arg#--cef-version=}" ;;
     --ipc-version=*)     IPC_PROTOCOL_VERSION="${arg#--ipc-version=}" ;;
     --require-platforms=*) REQUIRE_PLATFORMS="${arg#--require-platforms=}" ;;
@@ -81,7 +84,7 @@ PY
 )"
 fi
 
-python3 - "$ASSETS_DIR" "$OUT_JSON" "$RELEASE_VERSION" "$CEF_VERSION" "$IPC_PROTOCOL_VERSION" "$REQUIRE_PLATFORMS" <<'PY'
+python3 - "$ASSETS_DIR" "$OUT_JSON" "$RELEASE_VERSION" "$RELEASE_TAG" "$CEF_VERSION" "$IPC_PROTOCOL_VERSION" "$REQUIRE_PLATFORMS" <<'PY'
 import datetime
 import hashlib
 import json
@@ -93,9 +96,10 @@ import sys
 assets_dir = pathlib.Path(sys.argv[1])
 out_json = pathlib.Path(sys.argv[2])
 default_release = sys.argv[3].strip().lstrip("v")
-default_cef = sys.argv[4].strip()
-default_ipc = int(sys.argv[5].strip())
-require_platforms = [p.strip() for p in sys.argv[6].split(",") if p.strip()]
+explicit_tag = sys.argv[4].strip()
+default_cef = sys.argv[5].strip()
+default_ipc = int(sys.argv[6].strip())
+require_platforms = [p.strip() for p in sys.argv[7].split(",") if p.strip()]
 
 known_platforms = (
     "macosarm64",
@@ -173,9 +177,11 @@ if not platforms:
     print("ERROR: 未收集到任何有效平台条目", file=sys.stderr)
     sys.exit(1)
 
+release_tag = explicit_tag or f"browser-runtime-v{release_ver}"
 manifest = {
     "schemaVersion": 1,
     "releaseVersion": release_ver,
+    "releaseTag": release_tag,
     "cefVersion": cef_ver,
     "ipcProtocolVersion": ipc_ver,
     "generatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

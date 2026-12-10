@@ -131,6 +131,20 @@ pub(crate) fn render_tab_strip(
         .into_any_element()
 }
 
+/// 判断 CEF 安装/运行状态消息是否表示失败或异常（用于驱动错误横幅与「重试安装」按钮）。
+pub(crate) fn is_cef_status_error(msg: Option<&str>) -> bool {
+    msg.is_some_and(|raw| {
+        let lower = raw.to_ascii_lowercase();
+        raw.contains("失败")
+            || raw.contains("不可达")
+            || raw.contains("错误")
+            || raw.contains("不兼容")
+            || lower.contains("fail")
+            || lower.contains("error")
+            || lower.contains("404")
+    })
+}
+
 /// 当未安装 CEF 运行时且侧边引擎未就绪时渲染按需安装/进度提示条（支持多路镜像速率、重试、离线导入与收起）。
 pub(crate) fn render_cef_banner(
     browser: Entity<BrowserCanvasView>,
@@ -143,12 +157,7 @@ pub(crate) fn render_cef_banner(
         return None;
     }
     let installing = wb.cef_runtime.install_progress_pct;
-    let is_error = installing.is_none()
-        && wb
-            .cef_runtime
-            .message
-            .as_deref()
-            .is_some_and(|m| m.contains("失败") || m.to_ascii_lowercase().contains("fail"));
+    let is_error = installing.is_none() && is_cef_status_error(wb.cef_runtime.message.as_deref());
 
     let status_text = match (
         installing,

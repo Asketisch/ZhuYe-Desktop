@@ -184,6 +184,33 @@ async fn live_preview_and_canvas_reflect_store_lease_and_ime(cx: &mut TestAppCon
         );
         assert!(banner.is_some(), "未安装且下载中应渲染带镜像速率的进度条");
 
+        assert!(
+            crate::ui::workbench::browser_panel_bars::is_cef_status_error(Some(
+                "获取浏览器运行时清单失败（Asketisch/ZhuYe-Desktop）：HTTP 404 Not Found"
+            ))
+        );
+        assert!(
+            crate::ui::workbench::browser_panel_bars::is_cef_status_error(Some(
+                "所有浏览器运行时清单源均不可达：gh-proxy.com -> HTTP 404 Not Found"
+            ))
+        );
+        assert!(
+            !crate::ui::workbench::browser_panel_bars::is_cef_status_error(Some(
+                "正在获取最新浏览器运行时清单…"
+            ))
+        );
+
+        wb_dl.cef_runtime.install_progress_pct = None;
+        wb_dl.cef_runtime.message = Some("获取浏览器运行时清单失败：HTTP 404 Not Found".into());
+        let err_banner = crate::ui::workbench::browser_panel_bars::render_cef_banner(
+            canvas.clone(),
+            &wb_dl,
+            |_, _| {},
+            &t,
+            cx,
+        );
+        assert!(err_banner.is_some(), "失败态应渲染带重试按钮的错误横幅");
+
         wb_dl.cef_runtime.installed = true;
         wb_dl.cef_runtime.install_progress_pct = None;
         let hidden = crate::ui::workbench::browser_panel_bars::render_cef_banner(
