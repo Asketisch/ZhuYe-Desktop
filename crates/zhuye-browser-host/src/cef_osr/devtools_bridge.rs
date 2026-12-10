@@ -4,6 +4,7 @@ use std::os::raw::c_int;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use cef::rc::Rc as _;
 use cef::{
     Browser, BrowserHost, CefString, Client, DevToolsMessageObserver, DialogHandler,
     DisplayHandler, DownloadHandler, Errorcode, Frame, ImplBrowser, ImplBrowserHost, ImplClient,

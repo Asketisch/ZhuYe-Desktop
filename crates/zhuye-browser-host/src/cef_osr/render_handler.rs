@@ -3,6 +3,7 @@
 use std::os::raw::c_int;
 use std::sync::{Arc, Mutex};
 
+use cef::rc::Rc as _;
 use cef::{
     AcceleratedPaintInfo, Browser, ImplRenderHandler, PaintElementType, Range, Rect, RenderHandler,
     ScreenInfo, WrapRenderHandler, wrap_render_handler,

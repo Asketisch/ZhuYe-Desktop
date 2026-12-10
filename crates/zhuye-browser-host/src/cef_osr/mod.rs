@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc as std_mpsc};
 use std::time::Duration;
 
+use cef::rc::Rc as _;
 use cef::{
     App, BrowserProcessHandler, BrowserSettings, CefString, CommandLine, ImplApp, ImplBrowser,
     ImplBrowserHost, ImplBrowserProcessHandler, ImplCommandLine, State, WindowInfo, WrapApp,

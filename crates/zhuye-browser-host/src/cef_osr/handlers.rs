@@ -4,6 +4,7 @@ use std::os::raw::c_int;
 use std::path::{Component, Path};
 use std::sync::Arc;
 
+use cef::rc::Rc as _;
 use cef::{
     BeforeDownloadCallback, Browser, BrowserHost, BrowserSettings, CefString, CefStringList,
     Client, DialogHandler, DictionaryValue, DownloadHandler, DownloadItem, DownloadItemCallback,
