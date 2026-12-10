@@ -7,6 +7,7 @@ pub mod model_downloader;
 pub mod release_catalog;
 pub mod release_installer;
 pub mod ui_hints;
+mod upstream_catalog;
 pub use bundled::{
     BundledPluginInfo, DiskPluginConfigEntry, ModelRoutingConfig, PluginUserConfigField,
     TierBindingsConfig, bundled_plugin_default_on, bundled_plugin_enabled, list_bundled_plugins,
@@ -128,11 +129,19 @@ pub async fn list_plugin_commands(agent: &MinimalAgent) -> Vec<PluginCommandInfo
         .collect()
 }
 
+pub(super) async fn plugin_disk_lock() -> tokio::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await
+}
+
 /// 列出已安装插件及启用状态。
 pub async fn list_plugins(agent: &MinimalAgent) -> HostResult<Vec<PluginInfo>> {
     let _config = agent.inner.config_write_lock.lock().await;
     let _transition = agent.lock_session_transition().await;
     let _mount = agent.inner.plugin_mount_lock.lock().await;
+    let _disk = plugin_disk_lock().await;
     let context = agent.inner.plugin_runtime_context.lock().clone();
     let current = agent.current_thread();
     let loaded = if let Some(context) = context.filter(|context| {
@@ -290,6 +299,7 @@ pub async fn uninstall_plugin(
     })?;
     let _config_write = agent.inner.config_write_lock.lock().await;
     let _mount = agent.inner.plugin_mount_lock.lock().await;
+    let _disk = plugin_disk_lock().await;
     let mut manager = load_plugin_manager()?;
     manager
         .uninstall(&plugin_id, scope)
@@ -371,6 +381,7 @@ pub async fn install_from_marketplace(
     let cache_root = entry.install_location.clone();
     let _config_write = agent.inner.config_write_lock.lock().await;
     let _mount = agent.inner.plugin_mount_lock.lock().await;
+    let _disk = plugin_disk_lock().await;
     let mut manager = load_plugin_manager()?;
     let report = manager
         .install_from_marketplace(&known, &cache_root, &mkt, plugin, PluginScope::User)

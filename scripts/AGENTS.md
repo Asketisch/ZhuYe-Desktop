@@ -15,6 +15,7 @@
 | `gc.sh` | 磁盘治理：清 `incremental` / `llvm-cov-target` / `examples` 与 Cargo 1.100 过期构建单元 | `bash scripts/gc.sh` / `gc-deep` |
 | `gen-update-keys.sh` | 生成 OTA 自更新的 minisign 密钥对（私钥不入库） | 直接运行（依赖 `minisign -G`） |
 | `gen-latest-json.sh` | 汇总各平台原生安装包生成更新清单 `latest.json`（release CI 专用） | `[--require-formats=] <目录> <版本> <owner/repo> [输出]` |
+| `gen-desktop-release-notes.py` | 扫描 `latest.json` / `browser-runtime-manifest.json` 生成结构化 Fail-Closed Release 下载矩阵正文 | `--mode desktop\|browser-runtime --tag --assets-dir --out` |
 | `package-browser-runtime.sh` | 独立编译打包 `zhuye-browser-host`（`--features cef-osr`）+ CEF 为 `.tar.xz` 扩展 | `--platform=` / `--target=` / `--cef-dir=` / `--self-check` / `--skip-build` |
 | `gen-browser-runtime-manifest.sh` | 汇总多平台 CEF 扩展 `.tar.xz` 生成 `browser-runtime-manifest.json` | `[--require-platforms=] <目录> [输出]` |
 | `gen-icons.sh` | `zhuye-agent/res/logo.png` → `assets/icons/` 全套应用图标；`res/clear-logo.png` → 彩色托盘图标 `icon32.png` + `brand-mark.png` | `--check` / `--dry-run` / `--local` / `--tray-keep` |
@@ -38,6 +39,7 @@
 - Windows：`setup`（默认通过 Inno Setup 6 `ISCC.exe` 生成支持用户级/提权切换与原生架构拦截的双语图形安装向导 `ZhuYe_<ver>_<arch>-setup.exe`）、`msi`（自动探测 WiX Toolset v3 `candle`/`light` 或 v4 `wix` CLI 生成 `ZhuYe_<ver>_<arch>_en-US.msi`，v3 下 `arm64` 显式设 `InstallerVersion="500"`）与可选便携单文件 `exe`；MSVC 构建通过 `crates/zhuye-gpui/build.rs` 内嵌 `assets/windows/app-manifest.xml`、`assets/icons/icon.ico` 与 `VS_VERSION_INFO`（`embed-resource`），目标架构由 `--target` 或 `rustc -vV` 推导（支持 `x64` / `x86` / `arm64`）
 - `gen-latest-json.sh`：扫描 `.dmg` / `.AppImage` / `.deb` / `-setup.exe` / `.msi` / `.exe`，输出含 SHA-256、字节大小与分格式 `packages` 的 `latest.json`（Windows 主格式优先 `setup` → `msi` → `exe`；强校验 `darwin-arm64` / `darwin-x86_64` / `linux-x86_64` / `windows-x86_64` / `windows-x86` / `windows-arm64` 六大主键与可选 `--require-formats=`，并写入 `darwin-aarch64` / `windows-i686` / `windows-aarch64` 兼容别名；门禁自测 `tests/static/gen-latest-json.test.sh`）
 - `package-browser-runtime.sh` + `gen-browser-runtime-manifest.sh`：配合 `.github/workflows/browser-runtime.yml`（`browser-runtime-v*`）编译打包全平台 `zhuye-browser-cef-<ver>-<platform>.tar.xz`（macOS 装配 `ZhuyeBrowserHost.app` + 5 个 `Helper*.app` 并签名）与 `browser-runtime-manifest.json`；门禁自测 `tests/static/gen-browser-runtime-manifest.test.sh`
+- `gen-desktop-release-notes.py`：配合 `.github/workflows/release.yml`（`make_latest: 'true'`）与 `browser-runtime.yml`（`make_latest: 'false'` 防劫持 `/releases/latest`）产出结构化可点击下载矩阵与折叠 SHA256SUMS，缺包时 Fail-Closed 报错阻断发布；门禁自测 `tests/static/release-workflows.test.sh`
 - `--fast` 使用 `--profile release-fast`；`--offline` / `--locked` 透传 Cargo；`CARGO_BUILD_ARGS` 支持追加构建参数；`--universal`（仅 macOS）并行编译 arm64/x86_64 后 `lipo -create`；`--sync-app` 快速替换现有 `ZhuYe.app` 内的 `zhuye-desktop` 并重签；`--dry-run` 打印执行计划不写入。
 
 ### `create_tag.sh` —— 工作区版本同步契约
