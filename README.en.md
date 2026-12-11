@@ -19,7 +19,7 @@
   <a href="README.md">中文</a> · <b>English</b>
 </p>
 
-> ZhuYe is a standalone desktop app for the ZhuYe agent: a **pure Rust + GPUI native UI** (`longbridge/gpui-kit` + `gpui-fast`) that talks to the ZhuYe agent core through a pure-Rust host (`zhuye-desktop-host`) — no WebView, no JS runtime overhead.
+> ZhuYe is a standalone desktop app for the ZhuYe agent: a **pure Rust + GPUI native UI** (`longbridge/gpui-kit` + `gpui-fast`) that talks to the ZhuYe agent core through a pure-Rust host (`desktop-host`) — no WebView, no JS runtime overhead.
 
 ---
 
@@ -27,7 +27,7 @@
 
 ## Overview
 
-ZhuYe's headless mode (`zhuye exec "..."`) and the SDKs share the same `zhuye_core::AgentThread`. The desktop GUI drives that very thread inside a native window at a 120 Hz frame rate, connecting in-process through the pure-Rust host (`crates/zhuye-desktop-host/`) and the native interface (`crates/zhuye-gpui/`), and consumes the agent core solely through the `zhuye-agent/` git submodule.
+ZhuYe's headless mode (`zhuye exec "..."`) and the SDKs share the same `zhuye_core::AgentThread`. The desktop GUI drives that very thread inside a native window at a 120 Hz frame rate, connecting in-process through the pure-Rust host (`crates/desktop-host/`) and the native interface (`crates/gpui/`), and consumes the agent core solely through the `zhuye-agent/` git submodule.
 
 ---
 
@@ -75,8 +75,8 @@ ZhuYe's headless mode (`zhuye exec "..."`) and the SDKs share the same `zhuye_co
 
 ### Host & configuration
 
-- **In-process** pure-Rust host `crates/zhuye-desktop-host/` (no daemon, zero JSON-IPC serialization cost), sharing the same `zhuye_core::AgentThread` and `zhuye_protocol` model as the headless side
-- UI-agnostic host services split into 33 domain modules (`crates/zhuye-desktop-host/src/services/`), integrating 20 default/gated bundled plugins, quarantined candidate-skill review (`Marketplace`), HTTP MCP OAuth 2.1 + PKCE login, and outbound domain allowlist / `strict_network` sandbox controls
+- **In-process** pure-Rust host `crates/desktop-host/` (no daemon, zero JSON-IPC serialization cost), sharing the same `zhuye_core::AgentThread` and `zhuye_protocol` model as the headless side
+- UI-agnostic host services split into 33 domain modules (`crates/desktop-host/src/services/`), integrating 20 default/gated bundled plugins, quarantined candidate-skill review (`Marketplace`), HTTP MCP OAuth 2.1 + PKCE login, and outbound domain allowlist / `strict_network` sandbox controls
 - `ZhuyeTheme`-based warm-graphite dark / light themes with a one-click Monochrome mode, plus 90 namespaces and 3,125 embedded bilingual i18n strings
 - Model groups (the single access layer: `[[model_group]]`, each group able to hold multiple credentials) and persisted settings forms
 
@@ -155,10 +155,10 @@ bash scripts/build.sh --help
 ### Development mode & verification suite
 
 ```bash
-cargo run -p zhuye-gpui --bin zhuye-desktop            # Launch the pure-Rust GPUI desktop app
-cargo check --workspace --all-targets                   # Whole-workspace type and borrow checks
-cargo test -p zhuye-desktop-host                         # Domain layer + host tests
-cargo test -p zhuye-gpui --features test-support        # Headless GPUI frontend behaviour + frame-budget tests
+cargo run -p gpui --bin zhuye-desktop                 # Launch the pure-Rust GPUI desktop app
+cargo check --workspace --all-targets                  # Whole-workspace type and borrow checks
+cargo test -p desktop-host                             # Domain layer + host tests
+cargo test -p gpui --features test-support             # Headless GPUI frontend behaviour + frame-budget tests
 bash tests/run_all.sh static frontend backend           # Release gates (L1–L3)
 bash tests/e2e_gateway/run.sh                           # Headless 36-scenario offline end-to-end gate
 ```
@@ -171,11 +171,11 @@ bash tests/e2e_gateway/run.sh                           # Headless 36-scenario o
 ZhuYe-Desktop/
 ├── zhuye-agent/              # git submodule of the ZhuYe repo (zhuye-* core crates, read-only mirror)
 ├── crates/
-│   ├── zhuye-desktop-host/   # Pure-Rust desktop host & domain layer (MinimalAgent + domain/ + 33 domain services + examples/desktop_ipc_bridge)
-│   └── zhuye-gpui/           # Pure-Rust GPUI native frontend (theme / i18n / stores / widgets / ui / os)
+│   ├── desktop-host/         # Pure-Rust desktop host & domain layer (MinimalAgent + domain/ + 33 domain services + examples/desktop_ipc_bridge)
+│   └── gpui/                 # Pure-Rust GPUI native frontend (theme / i18n / stores / widgets / ui / os)
 ├── assets/                   # App icons, macOS Entitlements.plist and Windows manifests
 ├── archive/tauri/            # Archived pre-refactor Tauri 2 + React 19 source (read-only)
-├── Cargo.toml                # Workspace root (zhuye-desktop-host + zhuye-gpui)
+├── Cargo.toml                # Workspace root (desktop-host + gpui + browser-host + browser-ipc)
 ├── docs/                     # Architecture · protocol bridge · codebase map · capability matrix · changelog
 └── scripts/                  # build.sh · install.sh · gen-icons.sh · gen-latest-json.sh · gen-update-keys.sh · create_tag.sh · gc.sh
 ```
@@ -184,7 +184,7 @@ ZhuYe-Desktop/
 
 ## In-Process Host ↔ GPUI Architecture
 
-The pure-Rust frontend `crates/zhuye-gpui` reaches `crates/zhuye-desktop-host/src/services/` (33 domain modules) and `MinimalAgent` directly from `HostRuntime` on its own Tokio runtime:
+The pure-Rust frontend `crates/gpui` reaches `crates/desktop-host/src/services/` (33 domain modules) and `MinimalAgent` directly from `HostRuntime` on its own Tokio runtime:
 
 - Control and submission actions: strongly-typed async functions in `zhuye_desktop_host::services::*` plus `Op` passed straight to `AgentThread`.
 - Event fan-out: `HostPlatformSink` → `GpuiPlatformSink` (120 Hz batched delivery, 0 ms passthrough for control flow) → `AgentStore::ingest_foreground_batch` (exhaustively covering all 64 `EventMsg` variants).

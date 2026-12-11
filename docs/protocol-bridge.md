@@ -5,7 +5,7 @@
 </p>
 
 > **线格式 = `zhuye_protocol::Event` / `Submission`（与 CLI / headless `desktop_ipc_bridge` 共享）。**
-> 纯 Rust GPUI GUI（`crates/zhuye-gpui`）在进程内直接传递同构强类型 `Op` / `Event`（零 WebView JSON 编解码往返），无头端到端门禁 `desktop_ipc_bridge` 仍消费同形 JSONL 信封。
+> 纯 Rust GPUI GUI（`crates/gpui`）在进程内直接传递同构强类型 `Op` / `Event`（零 WebView JSON 编解码往返），无头端到端门禁 `desktop_ipc_bridge` 仍消费同形 JSONL 信封。
 >
 > 阅读顺序：§1 信封 → §2 提交（UI → 宿主机）→ §3 事件（宿主机 → UI）→ §4 ID 配对 → §5 版本兼容性。
 
@@ -165,8 +165,8 @@ Fork 期间持有父会话文件操作闸门；删除或归档会等待 fork 完
 | `zhuye_list_squads` / `zhuye_create_squad` / `zhuye_get_squad` / `zhuye_delete_squad` / `zhuye_delegate_next` / `zhuye_assign_squad_task` | `null` / `{ spec }` / `{ name }` / `{ name }` / `{ name, leaderActorId }` / `{ name, taskId, assignee? }` | `SquadSpec[]` / `null` / `SquadSpec` / `null` / `Task?` / `Task` | `services::orchestration::tasks`  (Phase 3 item 11) / `commands/squad.ts` |
 | `zhuye_list_media` / `zhuye_image_process` / `zhuye_screenshot` / `zhuye_computer_use` / `zhuye_media_capabilities` | `{ dir }` / `{ spec }` / `null` / `{ action }` / `null` | `MediaAsset[]` / `ImageProcessResult` / `string` (base64 PNG) / `null` / `MediaCapabilities` | `services::telemetry`  (Phase 3 item 13) / `commands/media.ts` |
 | `zhuye_list_traces` / `zhuye_get_trace` | `{ limit? }` / `{ id }` | `TraceSessionSummary[]`（camelCase） / `TraceCall[]`（camelCase） | `services::telemetry`。CLI `zhuye traces ls / show` 的 GUI 对应：只读查询 `~/.zhuye/traces/model-io/` 的脱敏 JSONL（`zhuye-telemetry`）。列表按最近降序带 rollout 标题 fallback；`id` 支持完整 UUID 或唯一前 8 字符前缀。Traces 视图（`/traces`）消费 |
-| `zhuye_list_discussions` / `zhuye_run_discussion` / `zhuye_cancel_discussions` | `{ discussionId? }` / `{ configPath }` / `null` | `DiscussionSessionInfo[]`（camelCase） / `DiscussionRunOutcome`（camelCase） / `number` | `services::orchestration::workflows`。CLI `zhuye discussion ls / run` 的 GUI 对应：逻辑在 `crates/zhuye-desktop-host/src/domain/discussion.rs`（重组 `zhuye-discussion` 的 LLM 组装，provider 不可用降级 `run_noop`）。运行期间 Collab* 事件经 `event_sink` 桥进 MinimalAgent session broadcast（信封 `id = EVENT_ID_NONE`），前端 collab_* reducer 实时渲染；取消命令触发运行中参与者的级联取消并产生 `collab_finished { outcome: "cancelled" }`；`ls` 扫 rollout JSONL 的 `DiscussionTranscript` 记录。Collaboration 视图消费 |
-| `zhuye_run_team_pipeline` / `zhuye_run_pipeline` | `{ teamName, topic }` / `{ configPath, topic, failurePolicy?, inputs? }` | `PipelineReport`（snake_case 直传 submodule 类型） | `services::orchestration::workflows`。CLI `zhuye pipeline team / run -c` 的 GUI 对应：逻辑在 `crates/zhuye-desktop-host/src/domain/pipeline.rs`（registry 从配置引导、`ZHUYE_MODEL=mock` 可离线跑通）。team 预设 = plan → prd → exec → verify 四阶段；TOML 路径跑任意 DAG。共享 `~/.zhuye/tasks\|teams/` 存储（与 Squad 视图同源）。Collaboration 视图消费 |
+| `zhuye_list_discussions` / `zhuye_run_discussion` / `zhuye_cancel_discussions` | `{ discussionId? }` / `{ configPath }` / `null` | `DiscussionSessionInfo[]`（camelCase） / `DiscussionRunOutcome`（camelCase） / `number` | `services::orchestration::workflows`。CLI `zhuye discussion ls / run` 的 GUI 对应：逻辑在 `crates/desktop-host/src/domain/discussion.rs`（重组 `zhuye-discussion` 的 LLM 组装，provider 不可用降级 `run_noop`）。运行期间 Collab* 事件经 `event_sink` 桥进 MinimalAgent session broadcast（信封 `id = EVENT_ID_NONE`），前端 collab_* reducer 实时渲染；取消命令触发运行中参与者的级联取消并产生 `collab_finished { outcome: "cancelled" }`；`ls` 扫 rollout JSONL 的 `DiscussionTranscript` 记录。Collaboration 视图消费 |
+| `zhuye_run_team_pipeline` / `zhuye_run_pipeline` | `{ teamName, topic }` / `{ configPath, topic, failurePolicy?, inputs? }` | `PipelineReport`（snake_case 直传 submodule 类型） | `services::orchestration::workflows`。CLI `zhuye pipeline team / run -c` 的 GUI 对应：逻辑在 `crates/desktop-host/src/domain/pipeline.rs`（registry 从配置引导、`ZHUYE_MODEL=mock` 可离线跑通）。team 预设 = plan → prd → exec → verify 四阶段；TOML 路径跑任意 DAG。共享 `~/.zhuye/tasks\|teams/` 存储（与 Squad 视图同源）。Collaboration 视图消费 |
 | `zhuye_validate_pipeline` / `zhuye_list_pipeline_configs` / `zhuye_save_pipeline_config` | `{ tomlSrc }` / `null` / `{ name, tomlSrc }` | `PipelineConfigSummary`（camelCase：`name` / `failurePolicy` / `nodes` / `nodeCount` / `missingTeams` / `valid` / `error?`）/ `PipelineConfigFile[]` / `PipelineConfigFile` | `services::orchestration::workflows`。**Pipeline 配置编辑** —— 此前 GUI 只能跑一个已有的 TOML 文件（还得手写）。`validate` 走核心的 `Pipeline::from_toml`（与**实际运行同一条校验路径**，配置级 + wiring 级错误都如实返回），结构摘要只读顶层 `nodes` 表（不复刻核心 schema）；`save` 落盘 `~/.zhuye/pipelines/<name>.toml`，**写前先校验，非法不落盘**。Collaboration 视图 Pipeline 编辑器消费 |
 | `zhuye_run_security_scan` | `null` | `SecurityScanResult`（camelCase：`ran` / `exitCode?` / `output` / `summary`） | `services::maintenance`。在当前工作区跑一次 `cargo audit` —— 核心 `zhuye_integration::security_scan::run_cargo_audit` 的**真实实现**（30s 超时、管道排空、IO 错误落结构化报告而非 panic）。阻塞调用放 `spawn_blocking`（可能跑 30s，不占住 async worker）。Settings → Advanced「安全扫描」卡片消费 |
 | `zhuye_pick_file` | `{ extensions? }` | `string?`（原生文件选择框，取消 → `null`；`os::dialogs`，可选扩展名白名单过滤） | `services::workspaces`。discussion / pipeline 的 TOML 配置入口 |
@@ -532,23 +532,23 @@ pub struct Submission {
 
 ### 6.2 宿主服务
 
-UI 无关宿主服务位于 `crates/zhuye-desktop-host/src/services/`（33 个领域模块），视图层直接调用：
+UI 无关宿主服务位于 `crates/desktop-host/src/services/`（33 个领域模块），视图层直接调用：
 
 ```rust
-// crates/zhuye-gpui/src/ui/mod.rs —— 视图在进程内直调宿主
+// crates/gpui/src/ui/mod.rs —— 视图在进程内直调宿主
 let status = services::config::agent_status(&host.agent).await;
 ```
 
-生产路径里没有命令名间接层：视图按需调用强类型 Rust 函数。`zhuye_*` 命令名只保留在**无头桥接器**（`crates/zhuye-desktop-host/examples/desktop_ipc_bridge/`）中——它把同一套服务面以 JSONL 暴露给 `tests/e2e_gateway/` 与 `tests/live/`，让无 GUI 窗口时也能驱动宿主。该桥接器是测试专用 example，不进入生产二进制 `zhuye-desktop`。
+生产路径里没有命令名间接层：视图按需调用强类型 Rust 函数。`zhuye_*` 命令名只保留在**无头桥接器**（`crates/desktop-host/examples/desktop_ipc_bridge/`）中——它把同一套服务面以 JSONL 暴露给 `tests/e2e_gateway/` 与 `tests/live/`，让无 GUI 窗口时也能驱动宿主。该桥接器是测试专用 example，不进入生产二进制 `zhuye-desktop`。
 
 ### 6.3 Reducer 模式
 
-`crates/zhuye-gpui/src/stores/reducer.rs::reduce_event` 是规范 reducer：**穷举匹配全部 66 个 `EventMsg` 变体**（含 `WorkspaceChanges`、`PluginsConfigured`、`PluginState`），不含 `_ =>` 通配（由编译器强制与协议奇偶）。Store 经 `AgentStore::ingest_foreground_batch`（8ms/120Hz 批交付）与 `AgentStore::ingest_background_event`（非前台线程）摄取事件。
+`crates/gpui/src/stores/reducer.rs::reduce_event` 是规范 reducer：**穷举匹配全部 66 个 `EventMsg` 变体**（含 `WorkspaceChanges`、`PluginsConfigured`、`PluginState`），不含 `_ =>` 通配（由编译器强制与协议奇偶）。Store 经 `AgentStore::ingest_foreground_batch`（8ms/120Hz 批交付）与 `AgentStore::ingest_background_event`（非前台线程）摄取事件。
 
 因此新增协议变体需要三处协同改动：
 
-1. `crates/zhuye-gpui/src/stores/reducer.rs` —— 补 `EventMsg::…` 分支（缺了编译器直接不过）。
-2. `crates/zhuye-gpui/src/stores/agent_state.rs` —— 变体携带新数据时扩展投影状态。
+1. `crates/gpui/src/stores/reducer.rs` —— 补 `EventMsg::…` 分支（缺了编译器直接不过）。
+2. `crates/gpui/src/stores/agent_state.rs` —— 变体携带新数据时扩展投影状态。
 3. `tests/contracts/events.json` —— 契约样本补该变体（三方奇偶门禁校验 `EventMsg` ↔ reducer ↔ `events.json`）。
 
 ---
@@ -557,8 +557,8 @@ let status = services::config::agent_status(&host.agent).await;
 
 | 症状 | 原因 | 修复 |
 |---|---|---|
-| 协议升版后 reducer 编译不过 | 新 `EventMsg` 变体缺分支 | 在 `crates/zhuye-gpui/src/stores/reducer.rs` 补分支（穷举匹配，不留通配） |
-| 提交被静默丢弃 | 后端反序列化错误 | 检查 `crates/zhuye-desktop-host/src/state/` 中的 `tracing` 日志 |
+| 协议升版后 reducer 编译不过 | 新 `EventMsg` 变体缺分支 | 在 `crates/gpui/src/stores/reducer.rs` 补分支（穷举匹配，不留通配） |
+| 提交被静默丢弃 | 后端反序列化错误 | 检查 `crates/desktop-host/src/state/` 中的 `tracing` 日志 |
 | 事件携带过时 id | 提交 id 被覆盖 | 仅使用 `crypto.randomUUID()` 风格的唯一 id |
 | 审批弹窗不关闭 | 回执 Op 未派发 | 检查发送 `tool_approval` / `hook_approval` / `plan_approval` 的 `onSubmit` 处理 |
 | `EVENT_ID_NONE` 配对为提交 | 生命周期事件按 id 匹配 | 配对前过滤 `event.id == ""` |
@@ -569,8 +569,8 @@ let status = services::config::agent_status(&host.agent).await;
 ## 8. 参考
 
 - Rust 真相源：`zhuye-agent/crates/protocol/protocol/src/{event.rs,event_msg/mod.rs,op.rs,item.rs,submission.rs}`
-- 宿主服务层：`crates/zhuye-desktop-host/src/services/`（33 个领域模块）+ `crates/zhuye-desktop-host/src/domain/`（UI 无关领域服务）
-- 无头桥接器（仅测试）：`crates/zhuye-desktop-host/examples/desktop_ipc_bridge/` —— `core.rs`（agent / config / models / effort）、`work.rs`（sessions / workspaces / files / git / shell / pty）、`ext.rs`（memory / notes / KMS / permissions / hooks / plugins / skills / MCP / LSP / telemetry / media）、`ops.rs`（agents / tasks / teams / squads）、`ops_remote.rs`（remote / Tailscale）、`ops_workflows.rs`（schedules / autopilot / discussions / pipelines / side channels）
-- Reducer：`crates/zhuye-gpui/src/stores/reducer.rs`（穷举全部 66 个 `EventMsg` 变体）
-- 事件交付：`crates/zhuye-gpui/src/app/runtime.rs`（`HostRuntime` + `GpuiPlatformSink`）→ `crates/zhuye-gpui/src/stores/agent_store.rs`
+- 宿主服务层：`crates/desktop-host/src/services/`（33 个领域模块）+ `crates/desktop-host/src/domain/`（UI 无关领域服务）
+- 无头桥接器（仅测试）：`crates/desktop-host/examples/desktop_ipc_bridge/` —— `core.rs`（agent / config / models / effort）、`work.rs`（sessions / workspaces / files / git / shell / pty）、`ext.rs`（memory / notes / KMS / permissions / hooks / plugins / skills / MCP / LSP / telemetry / media）、`ops.rs`（agents / tasks / teams / squads）、`ops_remote.rs`（remote / Tailscale）、`ops_workflows.rs`（schedules / autopilot / discussions / pipelines / side channels）
+- Reducer：`crates/gpui/src/stores/reducer.rs`（穷举全部 66 个 `EventMsg` 变体）
+- 事件交付：`crates/gpui/src/app/runtime.rs`（`HostRuntime` + `GpuiPlatformSink`）→ `crates/gpui/src/stores/agent_store.rs`
 - 契约样本：`tests/contracts/{events,ops,payloads}.json`（三方奇偶门禁）

@@ -19,7 +19,7 @@
   <b>中文</b> · <a href="README.en.md">English</a>
 </p>
 
-> 烛夜（ZhuYe）独立桌面应用：**纯 Rust + GPUI 原生界面**（`longbridge/gpui-kit` + `gpui-fast`），通过纯 Rust 宿主机（`zhuye-desktop-host`）直连烛夜 agent 核心，零 WebView 与零 JS 运行时开销。
+> 烛夜（ZhuYe）独立桌面应用：**纯 Rust + GPUI 原生界面**（`longbridge/gpui-kit` + `gpui-fast`），通过纯 Rust 宿主机（`desktop-host`）直连烛夜 agent 核心，零 WebView 与零 JS 运行时开销。
 
 ---
 
@@ -27,7 +27,7 @@
 
 ## 项目说明
 
-烛夜的无头执行模式 (`zhuye exec "..."`) 与 SDK 共用同一个 `zhuye_core::AgentThread`。桌面 GUI 需要在原生窗口中以 120Hz 高帧率驱动相同的线程，并通过纯 Rust 宿主机 `crates/zhuye-desktop-host/` 与原生界面 `crates/zhuye-gpui/` 实现进程内直连，仅通过 `zhuye-agent/` git submodule 消费代理核心。
+烛夜的无头执行模式 (`zhuye exec "..."`) 与 SDK 共用同一个 `zhuye_core::AgentThread`。桌面 GUI 需要在原生窗口中以 120Hz 高帧率驱动相同的线程，并通过纯 Rust 宿主机 `crates/desktop-host/` 与原生界面 `crates/gpui/` 实现进程内直连，仅通过 `zhuye-agent/` git submodule 消费代理核心。
 
 ---
 
@@ -75,8 +75,8 @@
 
 ### 宿主机与配置
 
-- **进程内**纯 Rust 宿主机 `crates/zhuye-desktop-host/`（无守护进程、零 JSON-IPC 序列损耗），与无头端共用同一 `zhuye_core::AgentThread` 与 `zhuye_protocol` 协议模型
-- UI 无关宿主服务拆分为 33 个领域模块（`crates/zhuye-desktop-host/src/services/`），集成 20 项默认/门控扩展插件、候选技能隔离审批流（`Marketplace`）、HTTP MCP OAuth 2.1 + PKCE 登录与出站域名白名单 / `strict_network` 沙箱控制
+- **进程内**纯 Rust 宿主机 `crates/desktop-host/`（无守护进程、零 JSON-IPC 序列损耗），与无头端共用同一 `zhuye_core::AgentThread` 与 `zhuye_protocol` 协议模型
+- UI 无关宿主服务拆分为 33 个领域模块（`crates/desktop-host/src/services/`），集成 20 项默认/门控扩展插件、候选技能隔离审批流（`Marketplace`）、HTTP MCP OAuth 2.1 + PKCE 登录与出站域名白名单 / `strict_network` 沙箱控制
 - 基于 `ZhuyeTheme` 的暖石墨暗色 / 亮色 / 一键 Monochrome 模式及 90 命名空间、3,125 条内嵌双语 i18n 文案
 - 模型组（唯一接入层：`[[model_group]]`，组内可挂多条凭据）与设置持久化表单
 
@@ -151,10 +151,10 @@ bash scripts/build.sh --help
 ### 开发模式与验证套件
 
 ```bash
-cargo run -p zhuye-gpui --bin zhuye-desktop            # 启动纯 Rust GPUI 桌面应用
+cargo run -p gpui --bin zhuye-desktop            # 启动纯 Rust GPUI 桌面应用
 cargo check --workspace --all-targets                   # 全工作区类型与借用检查
-cargo test -p zhuye-desktop-host                         # 领域层 + 宿主机测试
-cargo test -p zhuye-gpui --features test-support        # GPUI 前端无头行为 + 帧预算测试
+cargo test -p desktop-host                              # 领域层 + 宿主机测试
+cargo test -p gpui --features test-support             # GPUI 前端无头行为 + 帧预算测试
 bash tests/run_all.sh static frontend backend           # 发布门禁（L1–L3）
 bash tests/e2e_gateway/run.sh                           # 无头 36 场景离线全链路门禁
 ```
@@ -167,11 +167,11 @@ bash tests/e2e_gateway/run.sh                           # 无头 36 场景离线
 ZhuYe-Desktop/
 ├── zhuye-agent/              # ZhuYe 仓库的 git submodule（zhuye-* 核心 crate，只读镜像）
 ├── crates/
-│   ├── zhuye-desktop-host/   # 纯 Rust 桌面宿主与领域层（MinimalAgent + domain/ + 33 域 services + examples/desktop_ipc_bridge）
-│   └── zhuye-gpui/           # 纯 Rust GPUI 原生前端（theme / i18n / stores / widgets / ui / os）
+│   ├── desktop-host/         # 纯 Rust 桌面宿主与领域层（MinimalAgent + domain/ + 33 域 services + examples/desktop_ipc_bridge）
+│   └── gpui/                 # 纯 Rust GPUI 原生前端（theme / i18n / stores / widgets / ui / os）
 ├── assets/                   # 应用图标、macOS Entitlements.plist 与 Windows 清单
 ├── archive/tauri/            # 原 Tauri 2 + React 19 历史代码归档（只读）
-├── Cargo.toml                # workspace 根（zhuye-desktop-host + zhuye-gpui）
+├── Cargo.toml                # workspace 根（desktop-host + gpui + browser-host + browser-ipc）
 ├── docs/                     # 架构 · 协议桥 · 代码地图 · 能力矩阵 · 更新日志
 └── scripts/                  # build.sh · install.sh · gen-icons.sh · create_tag.sh · gc.sh
 ```
@@ -180,7 +180,7 @@ ZhuYe-Desktop/
 
 ## 宿主机与 GPUI 直连架构
 
-纯 Rust 前端 `crates/zhuye-gpui` 经 `HostRuntime` 在独立 Tokio 运行时直连 `crates/zhuye-desktop-host/src/services/`（33 个领域模块）及 `MinimalAgent`：
+纯 Rust 前端 `crates/gpui` 经 `HostRuntime` 在独立 Tokio 运行时直连 `crates/desktop-host/src/services/`（33 个领域模块）及 `MinimalAgent`：
 
 - 控制与提交动作：`zhuye_desktop_host::services::*` 强类型异步函数 + `Op` 直传 `AgentThread`。
 - 事件扇出：`HostPlatformSink` → `GpuiPlatformSink` 120Hz 批交付与控制流 0ms 直通 → `AgentStore::ingest_foreground_batch`（详尽覆盖 64 个 `EventMsg` 变体）。

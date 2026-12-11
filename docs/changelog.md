@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **工作区 Crate 目录与包名去品牌化（`crates/zhuye-*` → 功能名）**：将 `crates/zhuye-{browser-ipc,browser-host,desktop-host,gpui}` 目录及其 Cargo `[package].name` 统一调整为 `crates/{browser-ipc,browser-host,desktop-host,gpui}`（包名 `browser-ipc` / `browser-host` / `desktop-host` / `gpui`），同时显式固定 `[lib].name = "zhuye_*"`、二进制文件名（`zhuye-desktop`、`zhuye-browser-host`、`zhuye-browser-helper`）与 `zhuye-agent/` 子模块路径不变，并全量同步 CI、打包/发版脚本、门禁测试与文档索引。
+
 - **对齐 `zhuye-agent` 上游 `main`（`2b723bc`，含 `v0.1.24` 插件化与内核目录重构）**：
   - **Manifest 与目录对齐**：同步根 `Cargo.toml` 全量 49 个上游 crate 的双键依赖映射（目录与 `[package].name` 去除 `zhuye-` 前缀，保留 `zhuye_*` lib 别名；移除已废弃 `.gitmodules` / `third_party/agent-browser`）；更新静态奇偶与目录引用脚本（`tests/static/{manifest-parity.test.sh,event-parity.mjs,op-parity*.mjs}`）及 `code_search` 源码探针路径。
   - **协议契约升级（`Op` 29→30，`EventMsg` 64→66）**：契约清单 `tests/contracts/{ops,events}.json` 与 GPUI 穷尽归约器 `stores::reducer` 接入 `Op::QueryPlugins` 与 `EventMsg::{PluginsConfigured, PluginState}`（写入 `AgentState::plugin_capabilities` 并在切换会话/重置时同步）；全工作区 `GoalState` / `GoalStatus` / `GoalVerdict` 收敛至 `zhuye_protocol`，移除 `crates/zhuye-gpui/Cargo.toml` 的 `zhuye-goal` 直依。

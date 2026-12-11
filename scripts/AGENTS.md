@@ -16,7 +16,7 @@
 | `gen-update-keys.sh` | 生成 OTA 自更新的 minisign 密钥对（私钥不入库） | 直接运行（依赖 `minisign -G`） |
 | `gen-latest-json.sh` | 汇总各平台原生安装包生成更新清单 `latest.json`（release CI 专用） | `[--require-formats=] <目录> <版本> <owner/repo> [输出]` |
 | `gen-desktop-release-notes.py` | 扫描 `latest.json` / `browser-runtime-manifest.json` 生成结构化 Fail-Closed Release 下载矩阵正文 | `--mode desktop\|browser-runtime --tag --assets-dir --out` |
-| `package-browser-runtime.sh` | 独立编译打包 `zhuye-browser-host`（`--features cef-osr`）+ CEF 为 `.tar.xz` 扩展 | `--platform=` / `--target=` / `--cef-dir=` / `--self-check` / `--skip-build` |
+| `package-browser-runtime.sh` | 独立编译打包 `browser-host`（`--features cef-osr`，可执行名 `zhuye-browser-host`）+ CEF 为 `.tar.xz` 扩展 | `--platform=` / `--target=` / `--cef-dir=` / `--self-check` / `--skip-build` |
 | `gen-browser-runtime-manifest.sh` | 汇总多平台 CEF 扩展 `.tar.xz` 生成 `browser-runtime-manifest.json` | `[--require-platforms=] <目录> [输出]` |
 | `gen-icons.sh` | `zhuye-agent/res/logo.png` → `assets/icons/` 全套应用图标；`res/clear-logo.png` → 彩色托盘图标 `icon32.png` + `brand-mark.png` | `--check` / `--dry-run` / `--local` / `--tray-keep` |
 | `install.sh` | 装 `zhuye-desktop` 二进制与 `ZhuYe.app` 到本机 | `--prefix=` / `--app-dir=` / `--dry-run` |
@@ -26,7 +26,7 @@
 ### `gen-icons.sh` —— 图标双源图契约（源图在 submodule）
 
 - `zhuye-agent/res/logo.png`（submodule 资源，只读）是**应用图标**源图（与调用目录无关）；产物 = `assets/icons/` 全套 PNG / `.icns` / `.ico` + `brand-mark.png`。submodule 未初始化时脚本以「源图不存在」显式失败并提示 `git submodule update --init`。
-- `zhuye-agent/res/clear-logo.png`（submodule 资源，只读）是**托盘图标**独立源图（透明底彩色徽章）；`assets/icons/icon32.png` 从它以 `alpha > 16` 紧贴裁去外围透明/杂边并满幅等比缩放到 32×32（保留原色与原 alpha 通道直出）；macOS 原生前端 `crates/zhuye-gpui/src/os/tray.rs` 直接编译期 `include_bytes!` 嵌入 `clear-logo.png` 做高分紧贴裁剪并设 21pt 展示高度。
+- `zhuye-agent/res/clear-logo.png`（submodule 资源，只读）是**托盘图标**独立源图（透明底彩色徽章）；`assets/icons/icon32.png` 从它以 `alpha > 16` 紧贴裁去外围透明/杂边并满幅等比缩放到 32×32（保留原色与原 alpha 通道直出）；macOS 原生前端 `crates/gpui/src/os/tray.rs` 直接编译期 `include_bytes!` 嵌入 `clear-logo.png` 做高分紧贴裁剪并设 21pt 展示高度。
 - `--check` 只校验不写入：齐全、尺寸、托盘透明底、源文件时间戳与产物一致。
 - 生成链路：纯 `python3 + Pillow`（macOS `.icns` 配合 `iconutil`），零 Node/CLI 依赖。
 - 环境变量钩子：`ZHUYE_ICON_SOURCE` / `ZHUYE_TRAY_SOURCE` / `ZHUYE_ICONS_DIR` / `ZHUYE_BRAND_MARK`，门禁自测 `tests/static/gen-icons.test.sh` 靠它们在临时目录独立运行。
@@ -36,7 +36,7 @@
 打包前运行 `gen-icons.sh --check`，图标落后于 submodule 源图只打 WARN，不阻断；在调用 Cargo 编译前即校验 `--bundles` 合法性与冲突标志（`validate_bundles`）。按平台输出至 `target/<triple?>/<profile>/bundle/`：
 - macOS：`app,dmg`（装配 `ZhuYe.app`、`Info.plist` 读 `[workspace.package].version`、嵌入 `assets/macos/Entitlements.plist` 并执行 `codesign` 与 `--verify --deep --strict`，再经 `hdiutil` 生成 `ZhuYe_<ver>_arm64.dmg` / `ZhuYe_<ver>_x86_64.dmg` —— 即便显式 `--target=aarch64-apple-darwin` 亦统一归一化输出 `arm64` 文件名，展示文案标注 `arm64 (aarch64)`）
 - Linux：`deb`（默认；或显式 `--bundles=deb,appimage`，需 `appimagetool`，打包阶段启用 `APPIMAGE_EXTRACT_AND_RUN=1` 以兼容无 FUSE 容器；装配 `/usr/bin/zhuye-desktop`、多分辨率图标、`.desktop` 与 `DEBIAN/control` 按目标架构计算）
-- Windows：`setup`（默认通过 Inno Setup 6 `ISCC.exe` 生成支持用户级/提权切换与原生架构拦截的双语图形安装向导 `ZhuYe_<ver>_<arch>-setup.exe`）、`msi`（自动探测 WiX Toolset v3 `candle`/`light` 或 v4 `wix` CLI 生成 `ZhuYe_<ver>_<arch>_en-US.msi`，v3 下 `arm64` 显式设 `InstallerVersion="500"`）与可选便携单文件 `exe`；MSVC 构建通过 `crates/zhuye-gpui/build.rs` 内嵌 `assets/windows/app-manifest.xml`、`assets/icons/icon.ico` 与 `VS_VERSION_INFO`（`embed-resource`），目标架构由 `--target` 或 `rustc -vV` 推导（支持 `x64` / `arm64`，已停止 32 位 `x86` 支持）
+- Windows：`setup`（默认通过 Inno Setup 6 `ISCC.exe` 生成支持用户级/提权切换与原生架构拦截的双语图形安装向导 `ZhuYe_<ver>_<arch>-setup.exe`）、`msi`（自动探测 WiX Toolset v3 `candle`/`light` 或 v4 `wix` CLI 生成 `ZhuYe_<ver>_<arch>_en-US.msi`，v3 下 `arm64` 显式设 `InstallerVersion="500"`）与可选便携单文件 `exe`；MSVC 构建通过 `crates/gpui/build.rs` 内嵌 `assets/windows/app-manifest.xml`、`assets/icons/icon.ico` 与 `VS_VERSION_INFO`（`embed-resource`），目标架构由 `--target` 或 `rustc -vV` 推导（支持 `x64` / `arm64`，已停止 32 位 `x86` 支持）
 - `gen-latest-json.sh`：扫描 `.dmg` / `.AppImage` / `.deb` / `-setup.exe` / `.msi` / `.exe`，输出含 SHA-256、字节大小与分格式 `packages` 的 `latest.json`（Windows 主格式优先 `setup` → `msi` → `exe`；强校验 `darwin-arm64` / `darwin-x86_64` / `linux-x86_64` / `windows-x86_64` / `windows-arm64` 五大主键与可选 `--require-formats=`，并写入 `darwin-aarch64` / `windows-aarch64` 兼容别名；门禁自测 `tests/static/gen-latest-json.test.sh`）
 - `gen-desktop-release-notes.py`：配合 `.github/workflows/release.yml`（`make_latest: 'true'`）与 `browser-runtime.yml`（`make_latest: 'false'` 防劫持 `/releases/latest`）产出结构化可点击下载矩阵与折叠 SHA256SUMS，缺包时 Fail-Closed 报错阻断发布；主发布 `--mode desktop` 支持通过 `--browser-assets-dir` 附带展示同版 `browser-runtime` 扩展矩阵；门禁自测 `tests/static/release-workflows.test.sh`
 - `package-browser-runtime.sh` + `gen-browser-runtime-manifest.sh`：由 `release.yml` 在推主版 tag `v*` 时通过 `browser-runtime.yml`（`workflow_call`）同步触发编译并合并附着于同版 `v*` Release（同时更新轻量滚动清单 `browser-runtime-latest` 保持 `make_latest: 'false'`；保留 `browser-runtime-v*` 供独立热修）；产出全平台 `zhuye-browser-cef-<ver>-<platform>.tar.xz`（macOS 装配 `ZhuyeBrowserHost.app` + 5 个 `Helper*.app` 并签名）与含 `releaseTag` 字段的 `browser-runtime-manifest.json`；门禁自测 `tests/static/gen-browser-runtime-manifest.test.sh`
@@ -44,7 +44,7 @@
 
 ### `create_tag.sh` —— 工作区版本同步契约
 
-- 版本号唯一权威：`Cargo.toml` 的 `[workspace.package].version`（成员 `crates/zhuye-desktop-host`、`crates/zhuye-gpui` 均以 `version.workspace = true` 继承；`Cargo.lock` 由 `cargo check` 刷新）。
+- 版本号唯一权威：`Cargo.toml` 的 `[workspace.package].version`（成员 `crates/desktop-host`、`crates/gpui` 均以 `version.workspace = true` 继承；`Cargo.lock` 由 `cargo check` 刷新）。
 - 流程：前置校验（`main` 分支 + 工作区干净 + 不落后远端 + submodule 指针已推上远端）→ bump `[workspace.package].version` → CHANGELOG「未发布」段转正 → 跑 `bash tests/run_all.sh static` → 提交 + annotated tag + 推送。
 
 ### `gc.sh` —— 磁盘治理契约

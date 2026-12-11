@@ -17,8 +17,8 @@
 
 | 路径 | 实现 | 消费面 |
 |---|---|---|
-| 原生菜单「检查更新」 | `crates/zhuye-gpui/src/os/updater.rs`（`check_for_updates`：curl 子进程探测，8s 超时，16 MiB 响应上限） | `crates/zhuye-gpui/src/app/mod.rs` `MenuCommand::CheckUpdates` → toast（有新版本 / 已是最新 / 失败原因） |
-| 设置页「检查更新」卡片 | `crates/zhuye-desktop-host/src/services/maintenance.rs`（`check_update`：reqwest，8s 超时，UA `ZhuYe-Desktop`） | `crates/zhuye-gpui/src/ui/settings/settings_ops.rs` `check_updates` → `crates/zhuye-gpui/src/ui/settings/sections.rs` 卡片展示（当前版本 / 检查按钮 / 新版本或错误详情） |
+| 原生菜单「检查更新」 | `crates/gpui/src/os/updater.rs`（`check_for_updates`：curl 子进程探测，8s 超时，16 MiB 响应上限） | `crates/gpui/src/app/mod.rs` `MenuCommand::CheckUpdates` → toast（有新版本 / 已是最新 / 失败原因） |
+| 设置页「检查更新」卡片 | `crates/desktop-host/src/services/maintenance.rs`（`check_update`：reqwest，8s 超时，UA `ZhuYe-Desktop`） | `crates/gpui/src/ui/settings/settings_ops.rs` `check_updates` → `crates/gpui/src/ui/settings/sections.rs` 卡片展示（当前版本 / 检查按钮 / 新版本或错误详情） |
 
 - 版本来源：编译期 `env!("CARGO_PKG_VERSION")`（workspace 根版本）。
 - 端点默认 `https://api.github.com/repos/Asketisch/ZhuYe-Desktop/releases/latest`，环境变量 `ZHUYE_UPDATE_URL` 可覆盖（两条路径一致）。
@@ -48,7 +48,7 @@
 
 ## 4. 实施拆分（后续项开工时）
 
-1. 宿主服务：`crates/zhuye-desktop-host/src/services/maintenance.rs` 扩展 `download_update` / `apply_update` / `relaunch`（`latest.json` 解析 + 平台分派）。
-2. GPUI：`crates/zhuye-gpui/src/os/updater.rs` 与设置卡接入进度与重启状态（`ui/settings/sections.rs`）。
+1. 宿主服务：`crates/desktop-host/src/services/maintenance.rs` 扩展 `download_update` / `apply_update` / `relaunch`（`latest.json` 解析 + 平台分派）。
+2. GPUI：`crates/gpui/src/os/updater.rs` 与设置卡接入进度与重启状态（`ui/settings/sections.rs`）。
 3. 发布链：`release.yml` 增 minisign 签名步骤（依赖 GitHub secrets 注入私钥，仓库外手工步骤）；`scripts/AGENTS.md` 速览表登记新脚本行为。
 4. 门禁与文档：L3 宿主机测试（错误路径 / 校验失败路径 / 平台分派纯函数）、`tests/COVERAGE.md` 补行、本文件与 `changelog.md` 同步。

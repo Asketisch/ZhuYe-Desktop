@@ -39,7 +39,7 @@ bash scripts/install.sh      # macOS：安装二进制 + ZhuYe.app
 ### 开发模式
 
 ```bash
-cargo run -p zhuye-gpui --bin zhuye-desktop
+cargo run -p gpui --bin zhuye-desktop
 ```
 
 ## 3. 启动与系统集成
