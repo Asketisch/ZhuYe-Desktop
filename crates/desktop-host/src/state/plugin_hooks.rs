@@ -136,6 +136,27 @@ impl PluginHookBridge {
     }
 }
 
+/// 转发器订阅的事件集合（单源;测试据此回归）。
+const PLUGIN_FORWARDED_EVENTS: &[HookEventKind] = &[
+    HookEventKind::PreToolUse,
+    HookEventKind::PostToolUse,
+    HookEventKind::PostToolUseFailure,
+    HookEventKind::Stop,
+    HookEventKind::SessionStart,
+    HookEventKind::UserPromptSubmit,
+    HookEventKind::PreCompact,
+    HookEventKind::PostCompact,
+    HookEventKind::SessionEnd,
+    HookEventKind::TaskCreated,
+    HookEventKind::TaskCompleted,
+    HookEventKind::TaskUpdated,
+    HookEventKind::BeforeModelCall,
+    HookEventKind::OnModelPoolExhausted,
+    HookEventKind::AfterModelCall,
+    // 回合收敛结算:goal-mode / deliverables / plan-mode 插件依赖该事件做目标校验与交付物聚合。
+    HookEventKind::TurnSettled,
+];
+
 pub struct PluginHookForwarder(pub Arc<PluginHookBridge>);
 
 #[async_trait]
@@ -145,23 +166,7 @@ impl Hook for PluginHookForwarder {
     }
 
     fn events(&self) -> &[HookEventKind] {
-        &[
-            HookEventKind::PreToolUse,
-            HookEventKind::PostToolUse,
-            HookEventKind::PostToolUseFailure,
-            HookEventKind::Stop,
-            HookEventKind::SessionStart,
-            HookEventKind::UserPromptSubmit,
-            HookEventKind::PreCompact,
-            HookEventKind::PostCompact,
-            HookEventKind::SessionEnd,
-            HookEventKind::TaskCreated,
-            HookEventKind::TaskCompleted,
-            HookEventKind::TaskUpdated,
-            HookEventKind::BeforeModelCall,
-            HookEventKind::OnModelPoolExhausted,
-            HookEventKind::AfterModelCall,
-        ]
+        PLUGIN_FORWARDED_EVENTS
     }
 
     async fn handle(&self, event: &HookEvent) -> Result<HookDecision, HookError> {
@@ -386,5 +391,11 @@ mod tests {
         drop(gate);
         startup.await.unwrap();
         assert_eq!(starts.load(Ordering::SeqCst), 0);
+    }
+
+    /// 回归：转发器必须订阅 `TurnSettled`，否则 goal-mode / deliverables 等插件钩子永远收不到回合结算。
+    #[test]
+    fn forwarder_subscribes_turn_settled() {
+        assert!(PLUGIN_FORWARDED_EVENTS.contains(&HookEventKind::TurnSettled));
     }
 }
