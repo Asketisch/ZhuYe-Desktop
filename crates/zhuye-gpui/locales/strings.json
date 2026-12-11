@@ -12994,5 +12994,29 @@
   "marketplace.csBoundToast": {
     "en": "coidx directory bound and runtime reloaded",
     "zh-CN": "coidx 目录已绑定并热重载运行时"
+  },
+  "marketplace.pluginProfileTitle": {
+    "en": "Plugin Profile Preset",
+    "zh-CN": "插件装配预设"
+  },
+  "marketplace.pluginProfileDesc": {
+    "en": "Switch between Standard (23 bundled defaults active) and Pure (minimal base, allowlist only).",
+    "zh-CN": "在标准模式（默认开启内置扩展套件）与纯净基座（仅放行显式白名单）间切换。"
+  },
+  "marketplace.profileStandard": {
+    "en": "Standard",
+    "zh-CN": "标准模式"
+  },
+  "marketplace.profilePure": {
+    "en": "Pure Base",
+    "zh-CN": "纯净基座"
+  },
+  "marketplace.profileSummary": {
+    "en": "{active} active · {disabled} disabled",
+    "zh-CN": "{active} 项生效 · {disabled} 项停用"
+  },
+  "marketplace.profileSavedToast": {
+    "en": "Plugin profile updated",
+    "zh-CN": "插件装配预设已更新并热重载"
   }
 }

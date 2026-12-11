@@ -324,7 +324,7 @@ pub async fn exit_goal_mode(agent: &MinimalAgent) -> HostResult<String> {
 }
 
 /// 直读当前目标模式状态快照。
-pub fn goal_snapshot(agent: &MinimalAgent) -> Option<zhuye_goal::GoalState> {
+pub fn goal_snapshot(agent: &MinimalAgent) -> Option<zhuye_protocol::GoalState> {
     let thread = agent.current_thread();
     thread.as_ref().and_then(|t| t.goal_snapshot())
 }

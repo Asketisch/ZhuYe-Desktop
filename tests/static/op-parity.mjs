@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
-const rustFile = process.argv[2] ?? join(root, 'zhuye-agent/crates/protocol/zhuye-protocol/src/op.rs');
+const rustFile = process.argv[2] ?? join(root, 'zhuye-agent/crates/protocol/protocol/src/op.rs');
 const samplesFile = process.argv[3] ?? join(root, 'tests/contracts/ops.json');
 const rust = readFileSync(rustFile, 'utf8');
 

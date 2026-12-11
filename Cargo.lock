@@ -234,6 +234,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-def"
+version = "0.1.0"
+dependencies = [
+ "memory",
+ "protocol",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+ "thiserror 1.0.69",
+ "toml 0.8.23",
+ "tracing",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -510,6 +525,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "ast"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "ignore",
+ "protocol",
+ "regex",
+ "serde",
+ "serde_json",
+ "similar",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-util",
+ "tools",
+ "tracing",
+ "tree-sitter",
+ "tree-sitter-bash 0.25.1",
+ "tree-sitter-c",
+ "tree-sitter-c-sharp",
+ "tree-sitter-cpp",
+ "tree-sitter-css 0.25.0",
+ "tree-sitter-elixir",
+ "tree-sitter-go 0.25.0",
+ "tree-sitter-haskell",
+ "tree-sitter-html",
+ "tree-sitter-java",
+ "tree-sitter-javascript 0.25.0",
+ "tree-sitter-json",
+ "tree-sitter-kotlin-sg",
+ "tree-sitter-md",
+ "tree-sitter-php 0.25.1",
+ "tree-sitter-python 0.25.0",
+ "tree-sitter-ruby",
+ "tree-sitter-rust",
+ "tree-sitter-scala 0.26.0",
+ "tree-sitter-swift",
+ "tree-sitter-toml-ng",
+ "tree-sitter-typescript",
+ "tree-sitter-yaml",
+]
+
+[[package]]
 name = "async-broadcast"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -743,6 +801,21 @@ dependencies = [
  "atspi-common",
  "serde",
  "zbus",
+]
+
+[[package]]
+name = "audit"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "fs2",
+ "parking_lot",
+ "sanitize",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -1060,6 +1133,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bm25"
+version = "0.1.0"
+dependencies = [
+ "rankfns",
+]
+
+[[package]]
 name = "borsh"
 version = "1.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1081,6 +1161,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "browser"
+version = "0.1.0"
+dependencies = [
+ "config",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -1551,6 +1642,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "code-search"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "fs",
+ "protocol",
+ "regex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "url",
+ "wiremock",
+]
+
+[[package]]
 name = "codespan-reporting"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1584,6 +1693,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "compact"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "futures",
+ "llm",
+ "memory",
+ "parking_lot",
+ "prompt",
+ "proptest",
+ "protocol",
+ "serde",
+ "serde_json",
+ "telemetry",
+ "thiserror 1.0.69",
+ "tiktoken-rs",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "compression-codecs"
 version = "0.4.42"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1607,6 +1739,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ca0197aee26d1ae37445ee532fefce43251d24cc7c166799f4d46817f1d3973"
 dependencies = [
  "crossbeam-utils",
+]
+
+[[package]]
+name = "config"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "dirs 5.0.1",
+ "fs",
+ "fs2",
+ "llm",
+ "notify 6.1.1",
+ "opentelemetry",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
+ "parking_lot",
+ "permissions",
+ "protocol",
+ "reqwest 0.12.28",
+ "secrets",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-util",
+ "toml 0.8.23",
+ "toml_edit 0.22.27",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+ "url",
+ "wiremock",
 ]
 
 [[package]]
@@ -1707,6 +1873,47 @@ dependencies = [
  "serde_json",
  "time",
  "url",
+]
+
+[[package]]
+name = "core"
+version = "0.1.0"
+dependencies = [
+ "agent-def",
+ "anyhow",
+ "async-stream",
+ "async-trait",
+ "audit",
+ "chrono",
+ "compact",
+ "config",
+ "fs",
+ "futures",
+ "hooks",
+ "llm",
+ "memory",
+ "model-routing",
+ "notes",
+ "parking_lot",
+ "permissions",
+ "prompt",
+ "protocol",
+ "recovery",
+ "sandbox",
+ "sanitize",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "skills",
+ "subagent",
+ "telemetry",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-util",
+ "tools",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -2334,6 +2541,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "discussion"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "config",
+ "core",
+ "futures",
+ "llm",
+ "parking_lot",
+ "prompt",
+ "protocol",
+ "serde",
+ "serde_json",
+ "subagent",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-util",
+ "toml 0.8.23",
+ "tools",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "dispatch"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2713,6 +2946,56 @@ dependencies = [
 ]
 
 [[package]]
+name = "exec"
+version = "0.1.0"
+dependencies = [
+ "agent-def",
+ "anyhow",
+ "ast",
+ "async-trait",
+ "chrono",
+ "clap",
+ "compact",
+ "config",
+ "core",
+ "futures",
+ "git",
+ "hooks",
+ "llm",
+ "lsp",
+ "mcp",
+ "memory",
+ "model-routing",
+ "notes",
+ "opentelemetry",
+ "opentelemetry_sdk",
+ "parking_lot",
+ "permissions",
+ "plugin",
+ "prompt",
+ "protocol",
+ "recovery",
+ "rollout",
+ "sandbox",
+ "sanitize",
+ "serde_json",
+ "session",
+ "skills",
+ "stream",
+ "subagent",
+ "task",
+ "telemetry",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tools",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "exr"
 version = "1.74.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2990,6 +3273,15 @@ dependencies = [
  "cc",
  "libc",
  "pkg-config",
+]
+
+[[package]]
+name = "fs"
+version = "0.1.0"
+dependencies = [
+ "dirs 5.0.1",
+ "rustix 1.1.6",
+ "tempfile",
 ]
 
 [[package]]
@@ -3292,6 +3584,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
 
 [[package]]
+name = "git"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "pretty_assertions",
+ "pulldown-cmark",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "gl"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3377,6 +3685,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2c4ee00b289aba7a9e5306d57c2d05499b2e5dc427f84ac708bd2c090212cf3e"
 dependencies = [
  "gl_generator",
+]
+
+[[package]]
+name = "goal"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "futures",
+ "llm",
+ "parking_lot",
+ "prompt",
+ "protocol",
+ "serde",
+ "serde_json",
+ "telemetry",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
@@ -4622,6 +4950,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "hooks"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "config",
+ "filetime",
+ "once_cell",
+ "parking_lot",
+ "permissions",
+ "protocol",
+ "regex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-util",
+ "toml 0.8.23",
+ "tracing",
+]
+
+[[package]]
 name = "htmd"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5161,6 +5512,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "integration"
+version = "0.1.0"
+dependencies = [
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "interpolate_name"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5422,6 +5785,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
+name = "kms"
+version = "0.1.0"
+dependencies = [
+ "config",
+ "parking_lot",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "kqueue"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5636,6 +6014,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
+name = "llm"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "async-trait",
+ "base64 0.23.1",
+ "chrono",
+ "eventsource-stream",
+ "flate2",
+ "fs",
+ "futures",
+ "insta",
+ "parking_lot",
+ "protocol",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "wiremock",
+]
+
+[[package]]
 name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5667,6 +6073,27 @@ name = "lru-slab"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "112b39cec0b298b6c1999fee3e31427f74f676e4cb9879ed1a121b43661a4154"
+
+[[package]]
+name = "lsp"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "config",
+ "globset",
+ "lsp-types",
+ "parking_lot",
+ "protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-util",
+ "tools",
+ "tracing",
+ "url",
+]
 
 [[package]]
 name = "lsp-types"
@@ -5837,6 +6264,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcp"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "config",
+ "futures",
+ "parking_lot",
+ "protocol",
+ "reqwest 0.13.4",
+ "rmcp",
+ "secrets",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-util",
+ "tools",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "md-5"
 version = "0.10.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5883,6 +6335,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "memory"
+version = "0.1.0"
+dependencies = [
+ "bm25",
+ "chrono",
+ "fs",
+ "fs2",
+ "parking_lot",
+ "protocol",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 1.0.69",
+ "toml 0.8.23",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -5967,6 +6440,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "536bfad37a309d62069485248eeaba1e8d9853aaf951caaeaed0585a95346f08"
 dependencies = [
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "model-routing"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "config",
+ "hooks",
+ "llm",
+ "mcp",
+ "parking_lot",
+ "plugin",
+ "protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml 0.8.23",
+ "tools",
+ "tracing",
 ]
 
 [[package]]
@@ -6161,6 +6657,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b11ce00d2594068e8a27c9146fdc5cf9f3ac38eb42c7cd34d05fea618873ac9f"
 dependencies = [
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "notes"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bm25",
+ "chrono",
+ "config",
+ "parking_lot",
+ "protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tools",
+ "tracing",
 ]
 
 [[package]]
@@ -7179,6 +7694,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "permissions"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fs",
+ "fs2",
+ "globset",
+ "once_cell",
+ "parking_lot",
+ "protocol",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "toml 0.8.23",
+ "tracing",
+]
+
+[[package]]
 name = "phf"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7345,6 +7881,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
+name = "pipeline"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "llm",
+ "parking_lot",
+ "protocol",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "subagent",
+ "task",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-util",
+ "toml 0.8.23",
+ "tools",
+ "tracing",
+]
+
+[[package]]
 name = "piper"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7412,6 +7971,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "51bae2ac328883f7acdfea3d66a7c35751187f870bc81f94563733a154d7a670"
 dependencies = [
  "plotters-backend",
+]
+
+[[package]]
+name = "plugin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "flate2",
+ "fs",
+ "hooks",
+ "llm",
+ "mcp",
+ "parking_lot",
+ "prompt",
+ "protocol",
+ "regex",
+ "reqwest 0.12.28",
+ "sanitize",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "skills",
+ "subagent",
+ "tar",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-util",
+ "toml 0.8.23",
+ "tools",
+ "tracing",
+ "wasm",
+ "wiremock",
 ]
 
 [[package]]
@@ -7636,6 +8229,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "prompt"
+version = "0.1.0"
+dependencies = [
+ "config",
+ "llm",
+ "minijinja",
+ "protocol",
+ "serde",
+ "serde_json",
+ "sha1 0.10.6",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
 name = "proptest"
 version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7689,6 +8298,21 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.118",
+]
+
+[[package]]
+name = "protocol"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "proptest",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -8079,6 +8703,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "recovery"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "llm",
+ "parking_lot",
+ "protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tools",
+ "tracing",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8349,6 +8989,28 @@ dependencies = [
  "quote",
  "serde_json",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "rollout"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "chrono",
+ "filetime",
+ "fs",
+ "parking_lot",
+ "protocol",
+ "rustix 1.1.6",
+ "sanitize",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -8678,6 +9340,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "sandbox"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "sanitize"
+version = "0.1.0"
+dependencies = [
+ "once_cell",
+ "proptest",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "schannel"
 version = "0.1.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8777,6 +9467,21 @@ name = "seahash"
 version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
+
+[[package]]
+name = "secrets"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "chrono",
+ "hkdf 0.13.0",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 1.0.69",
+ "typenum",
+]
 
 [[package]]
 name = "security-framework"
@@ -8966,6 +9671,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "session"
+version = "0.1.0"
+dependencies = [
+ "agent-def",
+ "ast",
+ "async-trait",
+ "audit",
+ "chrono",
+ "compact",
+ "config",
+ "core",
+ "futures",
+ "git",
+ "goal",
+ "hooks",
+ "llm",
+ "mcp",
+ "memory",
+ "model-routing",
+ "notes",
+ "parking_lot",
+ "permissions",
+ "pipeline",
+ "plugin",
+ "prompt",
+ "protocol",
+ "recovery",
+ "rollout",
+ "sandbox",
+ "sanitize",
+ "secrets",
+ "serde",
+ "serde_json",
+ "skills",
+ "stream",
+ "subagent",
+ "task",
+ "telemetry",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tools",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "sha1"
 version = "0.10.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9032,6 +9784,24 @@ checksum = "5a9e7e0f2bfae24d8a5b5a66c5b257a83c7412304311512a0c054cd5e619da11"
 dependencies = [
  "lazy_static",
  "libc",
+]
+
+[[package]]
+name = "shell"
+version = "0.1.0"
+dependencies = [
+ "config",
+ "libc",
+ "parking_lot",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9133,6 +9903,31 @@ name = "siphasher"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ee5873ec9cce0195efcb7a4e9507a04cd49aec9c83d0389df45b1ef7ba2e649"
+
+[[package]]
+name = "skills"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "flate2",
+ "fs",
+ "globset",
+ "llm",
+ "parking_lot",
+ "protocol",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.11.1",
+ "tar",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tools",
+ "tracing",
+]
 
 [[package]]
 name = "skrifa"
@@ -9293,6 +10088,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d08889ec5408683408db66ad89e0e1f93dff55c73a4ccc71c427d5b277ee47e6"
 
 [[package]]
+name = "stream"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "chrono",
+ "config",
+ "fs",
+ "fs2",
+ "parking_lot",
+ "protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "streaming-iterator"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9382,6 +10198,36 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.118",
+]
+
+[[package]]
+name = "subagent"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "config",
+ "core",
+ "futures",
+ "hooks",
+ "llm",
+ "parking_lot",
+ "prompt",
+ "protocol",
+ "recovery",
+ "rollout",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "skills",
+ "telemetry",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-util",
+ "tools",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -9601,6 +10447,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 
 [[package]]
+name = "task"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "config",
+ "fs2",
+ "hooks",
+ "llm",
+ "parking_lot",
+ "prompt",
+ "protocol",
+ "serde",
+ "serde_json",
+ "subagent",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-util",
+ "tools",
+ "tracing",
+]
+
+[[package]]
 name = "tauri-winrt-notification"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9609,6 +10478,26 @@ dependencies = [
  "thiserror 2.0.21",
  "windows 0.62.2",
  "windows-version",
+]
+
+[[package]]
+name = "telemetry"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "config",
+ "fs2",
+ "parking_lot",
+ "protocol",
+ "reqwest 0.12.28",
+ "sanitize",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -10049,6 +10938,48 @@ dependencies = [
  "tower-layer",
  "tower-service",
  "tracing",
+]
+
+[[package]]
+name = "tools"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "audit",
+ "bm25",
+ "chrono",
+ "filetime",
+ "fs",
+ "futures",
+ "git",
+ "globset",
+ "hooks",
+ "htmd",
+ "ignore",
+ "once_cell",
+ "parking_lot",
+ "permissions",
+ "prompt",
+ "proptest",
+ "protocol",
+ "regex",
+ "reqwest 0.12.28",
+ "rollout",
+ "rustix 1.1.6",
+ "sandbox",
+ "sanitize",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "similar",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -11058,6 +11989,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487"
 dependencies = [
  "wit-bindgen",
+]
+
+[[package]]
+name = "wasm"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "hooks",
+ "protocol",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tools",
+ "tracing",
+ "wasmtime",
+ "wasmtime-wasi",
 ]
 
 [[package]]
@@ -13029,96 +13976,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "zhuye-agent-def"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "serde_yaml",
- "tempfile",
- "thiserror 1.0.69",
- "toml 0.8.23",
- "tracing",
- "zhuye-memory",
- "zhuye-protocol",
-]
-
-[[package]]
-name = "zhuye-ast"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "ignore",
- "regex",
- "serde",
- "serde_json",
- "similar",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tokio-util",
- "tracing",
- "tree-sitter",
- "tree-sitter-bash 0.25.1",
- "tree-sitter-c",
- "tree-sitter-c-sharp",
- "tree-sitter-cpp",
- "tree-sitter-css 0.25.0",
- "tree-sitter-elixir",
- "tree-sitter-go 0.25.0",
- "tree-sitter-haskell",
- "tree-sitter-html",
- "tree-sitter-java",
- "tree-sitter-javascript 0.25.0",
- "tree-sitter-json",
- "tree-sitter-kotlin-sg",
- "tree-sitter-md",
- "tree-sitter-php 0.25.1",
- "tree-sitter-python 0.25.0",
- "tree-sitter-ruby",
- "tree-sitter-rust",
- "tree-sitter-scala 0.26.0",
- "tree-sitter-swift",
- "tree-sitter-toml-ng",
- "tree-sitter-typescript",
- "tree-sitter-yaml",
- "zhuye-protocol",
- "zhuye-tools",
-]
-
-[[package]]
-name = "zhuye-audit"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "fs2",
- "parking_lot",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tempfile",
- "thiserror 1.0.69",
- "zhuye-sanitize",
-]
-
-[[package]]
-name = "zhuye-bm25"
-version = "0.1.0"
-dependencies = [
- "rankfns",
-]
-
-[[package]]
-name = "zhuye-browser"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "zhuye-config",
-]
-
-[[package]]
 name = "zhuye-browser-host"
 version = "0.1.0"
 dependencies = [
@@ -13146,316 +14003,77 @@ dependencies = [
 ]
 
 [[package]]
-name = "zhuye-code-search"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "regex",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "url",
- "wiremock",
- "zhuye-fs",
- "zhuye-protocol",
-]
-
-[[package]]
-name = "zhuye-compact"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "futures",
- "parking_lot",
- "proptest",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
- "tiktoken-rs",
- "tokio",
- "tokio-util",
- "tracing",
- "zhuye-llm",
- "zhuye-memory",
- "zhuye-prompt",
- "zhuye-protocol",
- "zhuye-telemetry",
-]
-
-[[package]]
-name = "zhuye-config"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "dirs 5.0.1",
- "fs2",
- "notify 6.1.1",
- "opentelemetry",
- "opentelemetry-otlp",
- "opentelemetry_sdk",
- "parking_lot",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tokio-util",
- "toml 0.8.23",
- "toml_edit 0.22.27",
- "tracing",
- "tracing-opentelemetry",
- "tracing-subscriber",
- "url",
- "wiremock",
- "zhuye-fs",
- "zhuye-llm",
- "zhuye-permissions",
- "zhuye-protocol",
- "zhuye-secrets",
-]
-
-[[package]]
-name = "zhuye-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-stream",
- "async-trait",
- "chrono",
- "futures",
- "parking_lot",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tokio-util",
- "tracing",
- "uuid",
- "zhuye-agent-def",
- "zhuye-audit",
- "zhuye-compact",
- "zhuye-config",
- "zhuye-fs",
- "zhuye-goal",
- "zhuye-hooks",
- "zhuye-llm",
- "zhuye-memory",
- "zhuye-model-routing",
- "zhuye-notes",
- "zhuye-permissions",
- "zhuye-prompt",
- "zhuye-protocol",
- "zhuye-recovery",
- "zhuye-sandbox",
- "zhuye-sanitize",
- "zhuye-skills",
- "zhuye-subagent",
- "zhuye-telemetry",
- "zhuye-tools",
-]
-
-[[package]]
 name = "zhuye-desktop-host"
 version = "0.1.0"
 dependencies = [
+ "agent-def",
  "anyhow",
+ "ast",
  "async-trait",
+ "browser",
  "chrono",
+ "code-search",
+ "config",
+ "core",
  "dirs 5.0.1",
+ "discussion",
  "enigo",
+ "exec",
  "fs2",
  "futures",
  "futures-util",
+ "goal",
+ "hooks",
  "image",
+ "integration",
+ "kms",
+ "llm",
+ "lsp",
  "lsp-types",
+ "mcp",
  "memmap2",
+ "memory",
+ "model-routing",
+ "notes",
  "once_cell",
  "parking_lot",
+ "permissions",
+ "pipeline",
+ "plugin",
  "portable-pty",
+ "prompt",
  "proptest",
+ "protocol",
  "reqwest 0.12.28",
  "rmcp",
+ "rollout",
+ "sandbox",
+ "sanitize",
+ "secrets",
  "serde",
  "serde_json",
  "serde_yaml",
+ "session",
  "sha2 0.11.1",
+ "shell",
+ "skills",
+ "stream",
+ "subagent",
+ "task",
+ "telemetry",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
  "tokio-util",
  "toml 0.8.23",
+ "tools",
  "tracing",
  "tracing-subscriber",
  "url",
  "uuid",
  "wiremock",
  "xcap",
- "zhuye-agent-def",
- "zhuye-ast",
- "zhuye-browser",
  "zhuye-browser-ipc",
- "zhuye-code-search",
- "zhuye-config",
- "zhuye-core",
- "zhuye-discussion",
- "zhuye-exec",
- "zhuye-goal",
- "zhuye-hooks",
- "zhuye-integration",
- "zhuye-kms",
- "zhuye-llm",
- "zhuye-lsp",
- "zhuye-mcp",
- "zhuye-memory",
- "zhuye-model-routing",
- "zhuye-notes",
- "zhuye-permissions",
- "zhuye-pipeline",
- "zhuye-plugin",
- "zhuye-prompt",
- "zhuye-protocol",
- "zhuye-rollout",
- "zhuye-sandbox",
- "zhuye-sanitize",
- "zhuye-secrets",
- "zhuye-session",
- "zhuye-shell",
- "zhuye-skills",
- "zhuye-stream",
- "zhuye-subagent",
- "zhuye-task",
- "zhuye-telemetry",
- "zhuye-tools",
-]
-
-[[package]]
-name = "zhuye-discussion"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "futures",
- "parking_lot",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tokio-util",
- "toml 0.8.23",
- "tracing",
- "uuid",
- "zhuye-config",
- "zhuye-core",
- "zhuye-llm",
- "zhuye-prompt",
- "zhuye-protocol",
- "zhuye-subagent",
- "zhuye-tools",
-]
-
-[[package]]
-name = "zhuye-exec"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "chrono",
- "clap",
- "futures",
- "opentelemetry",
- "opentelemetry_sdk",
- "parking_lot",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-opentelemetry",
- "tracing-subscriber",
- "uuid",
- "zhuye-agent-def",
- "zhuye-ast",
- "zhuye-compact",
- "zhuye-config",
- "zhuye-core",
- "zhuye-git",
- "zhuye-goal",
- "zhuye-hooks",
- "zhuye-llm",
- "zhuye-lsp",
- "zhuye-mcp",
- "zhuye-memory",
- "zhuye-model-routing",
- "zhuye-notes",
- "zhuye-permissions",
- "zhuye-plugin",
- "zhuye-prompt",
- "zhuye-protocol",
- "zhuye-recovery",
- "zhuye-rollout",
- "zhuye-sandbox",
- "zhuye-sanitize",
- "zhuye-session",
- "zhuye-skills",
- "zhuye-stream",
- "zhuye-subagent",
- "zhuye-task",
- "zhuye-telemetry",
- "zhuye-tools",
-]
-
-[[package]]
-name = "zhuye-fs"
-version = "0.1.0"
-dependencies = [
- "dirs 5.0.1",
- "rustix 1.1.6",
- "tempfile",
-]
-
-[[package]]
-name = "zhuye-git"
-version = "0.1.0"
-dependencies = [
- "libc",
- "pretty_assertions",
- "pulldown-cmark",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "zhuye-goal"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "futures",
- "parking_lot",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
- "tokio",
- "tokio-util",
- "tracing",
- "zhuye-llm",
- "zhuye-prompt",
- "zhuye-protocol",
- "zhuye-telemetry",
 ]
 
 [[package]]
@@ -13466,11 +14084,14 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "chrono",
+ "config",
  "embed-resource",
  "futures",
  "global-hotkey",
  "gpui-kit",
  "image",
+ "llm",
+ "memory",
  "objc2 0.5.2",
  "objc2-app-kit 0.2.2",
  "objc2-core-foundation",
@@ -13479,10 +14100,13 @@ dependencies = [
  "objc2-io-surface",
  "once_cell",
  "parking_lot",
+ "permissions",
  "portable-pty",
+ "protocol",
  "pulldown-cmark",
  "regex",
  "resvg",
+ "secrets",
  "serde",
  "serde_json",
  "similar",
@@ -13496,631 +14120,7 @@ dependencies = [
  "unicode-width",
  "url",
  "uuid",
- "zhuye-config",
  "zhuye-desktop-host",
- "zhuye-goal",
- "zhuye-llm",
- "zhuye-memory",
- "zhuye-permissions",
- "zhuye-protocol",
- "zhuye-secrets",
-]
-
-[[package]]
-name = "zhuye-hooks"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "filetime",
- "once_cell",
- "parking_lot",
- "regex",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tokio-util",
- "toml 0.8.23",
- "tracing",
- "zhuye-config",
- "zhuye-permissions",
- "zhuye-protocol",
-]
-
-[[package]]
-name = "zhuye-integration"
-version = "0.1.0"
-dependencies = [
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "zhuye-kms"
-version = "0.1.0"
-dependencies = [
- "parking_lot",
- "rustix 1.1.6",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tracing",
- "uuid",
- "zhuye-config",
-]
-
-[[package]]
-name = "zhuye-llm"
-version = "0.1.0"
-dependencies = [
- "async-stream",
- "async-trait",
- "base64 0.23.1",
- "chrono",
- "eventsource-stream",
- "flate2",
- "futures",
- "insta",
- "parking_lot",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tokio-util",
- "tracing",
- "uuid",
- "wiremock",
- "zhuye-fs",
- "zhuye-protocol",
-]
-
-[[package]]
-name = "zhuye-lsp"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "globset",
- "lsp-types",
- "parking_lot",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tokio-util",
- "tracing",
- "url",
- "zhuye-config",
- "zhuye-protocol",
- "zhuye-tools",
-]
-
-[[package]]
-name = "zhuye-mcp"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base64 0.23.1",
- "futures",
- "parking_lot",
- "reqwest 0.13.4",
- "rmcp",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tokio-util",
- "tracing",
- "uuid",
- "zhuye-config",
- "zhuye-protocol",
- "zhuye-secrets",
- "zhuye-tools",
-]
-
-[[package]]
-name = "zhuye-memory"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "fs2",
- "parking_lot",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tempfile",
- "thiserror 1.0.69",
- "toml 0.8.23",
- "tracing",
- "uuid",
- "zhuye-bm25",
- "zhuye-fs",
- "zhuye-protocol",
-]
-
-[[package]]
-name = "zhuye-model-routing"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "parking_lot",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "toml 0.8.23",
- "tracing",
- "zhuye-config",
- "zhuye-hooks",
- "zhuye-llm",
- "zhuye-mcp",
- "zhuye-plugin",
- "zhuye-protocol",
- "zhuye-tools",
-]
-
-[[package]]
-name = "zhuye-notes"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "parking_lot",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "zhuye-bm25",
- "zhuye-config",
- "zhuye-protocol",
- "zhuye-tools",
-]
-
-[[package]]
-name = "zhuye-permissions"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "fs2",
- "globset",
- "once_cell",
- "parking_lot",
- "regex",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "toml 0.8.23",
- "tracing",
- "zhuye-fs",
- "zhuye-protocol",
-]
-
-[[package]]
-name = "zhuye-pipeline"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "futures",
- "parking_lot",
- "serde",
- "serde_json",
- "serde_yaml",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tokio-util",
- "toml 0.8.23",
- "tracing",
- "zhuye-llm",
- "zhuye-protocol",
- "zhuye-subagent",
- "zhuye-task",
- "zhuye-tools",
-]
-
-[[package]]
-name = "zhuye-plugin"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "flate2",
- "parking_lot",
- "regex",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "serde_yaml",
- "tar",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tokio-util",
- "toml 0.8.23",
- "tracing",
- "wiremock",
- "zhuye-fs",
- "zhuye-hooks",
- "zhuye-llm",
- "zhuye-mcp",
- "zhuye-prompt",
- "zhuye-protocol",
- "zhuye-sanitize",
- "zhuye-skills",
- "zhuye-subagent",
- "zhuye-tools",
- "zhuye-wasm",
-]
-
-[[package]]
-name = "zhuye-prompt"
-version = "0.1.0"
-dependencies = [
- "minijinja",
- "serde",
- "serde_json",
- "sha1 0.10.6",
- "tempfile",
- "thiserror 1.0.69",
- "tracing",
- "zhuye-config",
- "zhuye-llm",
- "zhuye-protocol",
-]
-
-[[package]]
-name = "zhuye-protocol"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "proptest",
- "schemars 0.8.22",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "zhuye-recovery"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "parking_lot",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
- "zhuye-llm",
- "zhuye-protocol",
- "zhuye-tools",
-]
-
-[[package]]
-name = "zhuye-rollout"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "chrono",
- "filetime",
- "parking_lot",
- "rustix 1.1.6",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "uuid",
- "zhuye-fs",
- "zhuye-protocol",
- "zhuye-sanitize",
-]
-
-[[package]]
-name = "zhuye-sandbox"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "libc",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "zhuye-sanitize"
-version = "0.1.0"
-dependencies = [
- "once_cell",
- "proptest",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 1.0.69",
-]
-
-[[package]]
-name = "zhuye-secrets"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "chrono",
- "hkdf 0.13.0",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tempfile",
- "thiserror 1.0.69",
- "typenum",
-]
-
-[[package]]
-name = "zhuye-session"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "parking_lot",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "uuid",
- "zhuye-agent-def",
- "zhuye-ast",
- "zhuye-audit",
- "zhuye-compact",
- "zhuye-config",
- "zhuye-core",
- "zhuye-git",
- "zhuye-goal",
- "zhuye-hooks",
- "zhuye-llm",
- "zhuye-memory",
- "zhuye-model-routing",
- "zhuye-notes",
- "zhuye-permissions",
- "zhuye-pipeline",
- "zhuye-plugin",
- "zhuye-prompt",
- "zhuye-protocol",
- "zhuye-recovery",
- "zhuye-rollout",
- "zhuye-sandbox",
- "zhuye-sanitize",
- "zhuye-secrets",
- "zhuye-skills",
- "zhuye-stream",
- "zhuye-subagent",
- "zhuye-task",
- "zhuye-telemetry",
- "zhuye-tools",
-]
-
-[[package]]
-name = "zhuye-shell"
-version = "0.1.0"
-dependencies = [
- "libc",
- "parking_lot",
- "regex",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "uuid",
- "windows-sys 0.61.2",
- "zhuye-config",
-]
-
-[[package]]
-name = "zhuye-skills"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "flate2",
- "globset",
- "parking_lot",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2 0.11.1",
- "tar",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "zhuye-fs",
- "zhuye-llm",
- "zhuye-protocol",
- "zhuye-tools",
-]
-
-[[package]]
-name = "zhuye-stream"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "chrono",
- "fs2",
- "parking_lot",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "uuid",
- "zhuye-config",
- "zhuye-fs",
- "zhuye-protocol",
-]
-
-[[package]]
-name = "zhuye-subagent"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "futures",
- "parking_lot",
- "serde",
- "serde_json",
- "serde_yaml",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tokio-util",
- "tracing",
- "uuid",
- "zhuye-config",
- "zhuye-core",
- "zhuye-hooks",
- "zhuye-llm",
- "zhuye-prompt",
- "zhuye-protocol",
- "zhuye-recovery",
- "zhuye-rollout",
- "zhuye-skills",
- "zhuye-telemetry",
- "zhuye-tools",
-]
-
-[[package]]
-name = "zhuye-task"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "fs2",
- "parking_lot",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tokio-util",
- "tracing",
- "zhuye-config",
- "zhuye-hooks",
- "zhuye-llm",
- "zhuye-prompt",
- "zhuye-protocol",
- "zhuye-subagent",
- "zhuye-tools",
-]
-
-[[package]]
-name = "zhuye-telemetry"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "fs2",
- "parking_lot",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "uuid",
- "zhuye-config",
- "zhuye-protocol",
- "zhuye-sanitize",
-]
-
-[[package]]
-name = "zhuye-tools"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "filetime",
- "futures",
- "globset",
- "htmd",
- "ignore",
- "once_cell",
- "parking_lot",
- "proptest",
- "regex",
- "reqwest 0.12.28",
- "rustix 1.1.6",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "similar",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tokio-util",
- "tracing",
- "url",
- "uuid",
- "windows-sys 0.61.2",
- "zhuye-audit",
- "zhuye-bm25",
- "zhuye-fs",
- "zhuye-git",
- "zhuye-hooks",
- "zhuye-permissions",
- "zhuye-prompt",
- "zhuye-protocol",
- "zhuye-rollout",
- "zhuye-sandbox",
- "zhuye-sanitize",
-]
-
-[[package]]
-name = "zhuye-wasm"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "serde_json",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "wasmtime",
- "wasmtime-wasi",
- "zhuye-hooks",
- "zhuye-protocol",
- "zhuye-tools",
 ]
 
 [[package]]

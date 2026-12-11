@@ -1,6 +1,6 @@
 //! MCP 运行时接入(阶段 3d)。
 //!
-//! 参照 `ZhuYe/crates/runtime/zhuye-exec/src/bootstrap.rs` 的 `bootstrap_m6`,
+//! 参照 `ZhuYe/crates/runtime/exec/src/bootstrap.rs` 的 `bootstrap_m6`,
 //! 但把 lifecycle event 推到 MinimalAgent 的 session broadcast(单一事件通道,
 //! 前端 dispatcher 按 msg.type 分发)。LSP 同期接入在 `lsp_runtime.rs`
 //! (为守 500 行文件预算拆出),工具注册所有权在 `mcp_tools.rs`。

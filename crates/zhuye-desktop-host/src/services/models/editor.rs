@@ -328,8 +328,9 @@ pub fn set_bundled_plugin_flag(cfg: &mut ZhuyeConfig, name: &str, enable: bool) 
     let matches_name = |v: &String| v.split('@').next() == Some(name);
     if enable {
         cfg.plugins.disabled_plugins.retain(|v| !matches_name(v));
-        if !bundled_plugin_default_on(name) && !cfg.plugins.enabled_plugins.iter().any(matches_name)
-        {
+        let requires_explicit = !bundled_plugin_default_on(name)
+            || cfg.plugins.profile == zhuye_protocol::PluginProfile::Pure;
+        if requires_explicit && !cfg.plugins.enabled_plugins.iter().any(matches_name) {
             cfg.plugins.enabled_plugins.push(name.to_string());
         }
     } else {

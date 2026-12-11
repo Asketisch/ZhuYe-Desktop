@@ -6,7 +6,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, WeakEntity, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
-use zhuye_goal::{GoalState, GoalStatus};
+use zhuye_protocol::{GoalState, GoalStatus};
 
 use super::sections::{
     CapsuleSection, render_collapsible_section, set_capsule_open_with_prefs,

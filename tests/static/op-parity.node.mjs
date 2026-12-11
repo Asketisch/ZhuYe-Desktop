@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '../..');
-const rust = readFileSync(join(root, 'zhuye-agent/crates/protocol/zhuye-protocol/src/op.rs'), 'utf8');
+const rust = readFileSync(join(root, 'zhuye-agent/crates/protocol/protocol/src/op.rs'), 'utf8');
 const samples = JSON.parse(readFileSync(join(root, 'tests/contracts/ops.json'), 'utf8'));
 
 function run(rustText, sampleDoc = samples) {

@@ -17,7 +17,7 @@ use zhuye_desktop_host::services::models::editor::{
     parsed_model_routing_cfg, set_bundled_plugin_flag, set_routing_intent_routing,
     set_routing_strategy,
 };
-use zhuye_desktop_host::services::plugins::bundled_plugin_enabled;
+use zhuye_desktop_host::services::plugins::bundled_plugin_enabled_with_profile;
 
 use crate::app::HostRuntime;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
@@ -33,13 +33,15 @@ pub fn render_routing_panel(
     t: &ZhuyeTheme,
     cx: &mut Context<GroupsSectionView>,
 ) -> impl IntoElement {
-    let mr_enabled = bundled_plugin_enabled(
+    let mr_enabled = bundled_plugin_enabled_with_profile(
         "model-routing",
+        view.cfg.plugins.profile,
         &view.cfg.plugins.enabled_plugins,
         &view.cfg.plugins.disabled_plugins,
     );
-    let ss_enabled = bundled_plugin_enabled(
+    let ss_enabled = bundled_plugin_enabled_with_profile(
         "smart-switch",
+        view.cfg.plugins.profile,
         &view.cfg.plugins.enabled_plugins,
         &view.cfg.plugins.disabled_plugins,
     );

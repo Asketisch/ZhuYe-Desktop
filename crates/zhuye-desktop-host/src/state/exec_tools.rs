@@ -54,8 +54,9 @@ pub fn register_cron_tool(tools: &Arc<ToolRegistry>, scheduler: Arc<zhuye_stream
 /// bundled 插件 `goal-queue` 是否启用(与 exec `goal_queue_plugin_enabled`
 /// 同一判定源)。
 fn goal_queue_enabled(cfg: &zhuye_config::ZhuyeConfig) -> bool {
-    zhuye_plugin::bundled_plugin_enabled(
+    zhuye_plugin::bundled_plugin_enabled_with_profile(
         "goal-queue",
+        cfg.plugins.profile,
         &cfg.plugins.enabled_plugins,
         &cfg.plugins.disabled_plugins,
     )
@@ -83,17 +84,12 @@ fn install_goal_queue(agent: &MinimalAgent, thread: &Arc<AgentThread>, sid: Thre
     let scheduler = queue_scheduler(thread, sid);
     let tools = agent.tools();
     tools.register(Arc::new(zhuye_exec::QueueTool::new(scheduler.clone())));
-    tools.register(Arc::new(zhuye_exec::GoalTool::new(
-        thread.submission_sender(),
-        thread.config().goal.clone(),
-    )));
-    // 事件驱动队列 + 目标多轮 driver(runtime 层单源):TurnComplete 到达即读
-    // `AgentConfig.goal` 槽内已回合内结清的控制器状态,无跨层探针、无 150ms 轮询。
-    // 句柄存进 agent,换会话或停用插件时收尾。
+    // 事件驱动队列 + 目标多轮 driver(runtime 层单源):TurnComplete 到达即通过
+    // 扩展快照 SPI (`goal-mode:driver`) 读取控制器状态,无跨层探针、无 150ms 轮询;
+    // `goal` 工具与控制面本身由 `goal-mode` 内嵌插件接管。
     let driver = zhuye_session::start_queue_driver(
         scheduler,
         Arc::clone(thread),
-        thread.config().goal.clone(),
         2,
         thread.cancel_token().clone(),
     );
@@ -117,7 +113,6 @@ pub fn wire_goal_queue(
     }
     let tools = agent.tools();
     tools.unregister("queue");
-    tools.unregister("goal");
     if let Some(mut previous) = agent.inner.goal_queue.lock().take() {
         previous.driver.stop();
     }
@@ -255,11 +250,11 @@ mod tests {
         let second = ThreadId::new();
 
         wire_goal_queue(&agent, &thread, first, &goal_queue_cfg(false));
-        assert!(agent.tools().get("queue").is_none() && agent.tools().get("goal").is_none());
+        assert!(agent.tools().get("queue").is_none());
         assert!(agent.inner.goal_queue.lock().is_none());
 
         wire_goal_queue(&agent, &thread, first, &goal_queue_cfg(true));
-        assert!(agent.tools().get("queue").is_some() && agent.tools().get("goal").is_some());
+        assert!(agent.tools().get("queue").is_some());
         assert_eq!(
             agent.inner.goal_queue.lock().as_ref().map(|w| w.thread_id),
             Some(first)
@@ -280,7 +275,7 @@ mod tests {
         );
 
         wire_goal_queue(&agent, &thread, second, &goal_queue_cfg(false));
-        assert!(agent.tools().get("queue").is_none() && agent.tools().get("goal").is_none());
+        assert!(agent.tools().get("queue").is_none());
         assert!(agent.inner.goal_queue.lock().is_none());
     }
 }

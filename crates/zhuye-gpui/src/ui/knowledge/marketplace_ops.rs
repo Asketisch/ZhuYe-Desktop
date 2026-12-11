@@ -3,7 +3,7 @@
 use gpui_kit::component::input::InputState;
 use gpui_kit::{AppContext as _, Context, Window};
 use zhuye_desktop_host::services;
-use zhuye_desktop_host::services::plugins::{PluginScope, PluginUserConfigField};
+use zhuye_desktop_host::services::plugins::{PluginProfile, PluginScope, PluginUserConfigField};
 
 use crate::app::HostRuntime;
 use crate::os::dialogs::pick_directory;
@@ -27,6 +27,8 @@ impl MarketplacePageView {
                     let sk = services::skills::list_skills(&agent).await;
                     let cd = services::skills::list_skill_candidates(&agent);
                     let bp = services::plugins::list_bundled_plugins(&agent).await;
+                    let pp = services::plugins::get_plugin_profile(&agent);
+                    let pc = services::plugins::plugin_capabilities_snapshot(&agent);
                     let pl = services::plugins::list_plugins(&agent).await;
                     let uh = services::plugins::list_plugin_ui_hints(&agent).await;
                     let dc = services::plugins::list_disk_plugin_configs(&agent);
@@ -37,29 +39,23 @@ impl MarketplacePageView {
                     let presets = services::plugins::list_lfm_model_presets();
                     let local_models = services::plugins::probe_local_models();
                     (
-                        sk,
-                        cd,
-                        bp,
-                        pl,
-                        uh,
-                        dc,
-                        cs,
-                        mk,
-                        cef,
-                        pw,
-                        presets,
-                        local_models,
+                        (sk, cd, mk),
+                        (bp, pp, pc),
+                        (pl, uh, dc, cs),
+                        (cef, pw, presets, local_models),
                     )
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.busy = false;
                 this.loaded = true;
-                if let Ok((sk, cd, bp, pl, uh, dc, cs, mk, cef, pw, presets, local_models)) = res {
+                if let Ok(bundle) = res {
+                    let ((sk, cd, mk), (bp, pp, pc), (pl, uh, dc, cs), (cef, pw, presets, lm)) =
+                        bundle;
                     this.cef_runtime = cef;
                     this.pw_status = pw;
                     this.release_state.lfm_presets = presets;
-                    this.release_state.local_models = local_models;
+                    this.release_state.local_models = lm;
                     match sk {
                         Ok(list) => this.skills = list,
                         Err(e) => this.error = Some(e.msg),
@@ -68,6 +64,8 @@ impl MarketplacePageView {
                         this.candidates = cand;
                     }
                     this.bundled_plugins = bp;
+                    this.plugin_profile = pp;
+                    this.plugin_caps = Some(pc);
                     match pl {
                         Ok(list) => this.plugins = list,
                         Err(e) => this.error = Some(e.msg),
@@ -207,6 +205,48 @@ impl MarketplacePageView {
                     .await;
                 let _ = weak.update(cx, |this, cx| this.refresh(cx));
             }
+        })
+        .detach();
+    }
+
+    /// 切换 `[plugins].profile` 装配预设（`Standard` / `Pure`）并热重载插件运行时。
+    pub(super) fn set_plugin_profile(&mut self, profile: PluginProfile, cx: &mut Context<Self>) {
+        if self.plugin_profile == profile {
+            return;
+        }
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        self.busy = true;
+        cx.spawn(async move |weak, cx| {
+            let res = host
+                .spawn_agent(|agent| async move {
+                    services::plugins::set_plugin_profile(&agent, profile).await?;
+                    if agent.bound_session_id().is_some() {
+                        let _ = services::plugins::query_plugins(&agent).await;
+                    }
+                    Ok::<(), zhuye_desktop_host::error::HostError>(())
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.busy = false;
+                if let Ok(Err(e)) = res {
+                    this.error = Some(e.msg);
+                } else {
+                    this.plugin_profile = profile;
+                    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                        h.0.update(cx, |s, cx| {
+                            s.push_toast(
+                                ToastKind::Success,
+                                tr("marketplace.profileSavedToast", cx),
+                                cx,
+                            );
+                        });
+                    }
+                    this.refresh(cx);
+                }
+                cx.notify();
+            });
         })
         .detach();
     }

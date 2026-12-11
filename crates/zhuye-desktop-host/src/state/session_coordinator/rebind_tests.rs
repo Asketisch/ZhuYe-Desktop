@@ -308,22 +308,7 @@ async fn forced_rebind_clears_background_threads() {
 }
 
 #[tokio::test]
-async fn installed_thread_registers_plan_mode_gate() {
-    let agent = MinimalAgent::new_empty_isolated();
-    agent.install_agent_thread().await;
-    let thread = agent
-        .sessions()
-        .current_thread()
-        .expect("install 后 thread 必须非空");
-    let names = thread.hook_engine().hook_names();
-    assert!(
-        names.iter().any(|n| n == "plan_mode_gate"),
-        "GUI 主线程必须注册 plan_mode_gate,实得 {names:?}"
-    );
-}
-
-#[tokio::test]
-async fn rebound_thread_registers_plan_mode_gate() {
+async fn installed_placeholder_wires_plugin_forwarder_while_bound_session_mounts_plan_mode_gate() {
     let agent = MinimalAgent::new_empty_isolated();
     agent.install_agent_thread().await;
     let sid = ThreadId::new();
@@ -337,8 +322,49 @@ async fn rebound_thread_registers_plan_mode_gate() {
             .hook_engine()
             .hook_names()
             .iter()
-            .any(|n| n == "plan_mode_gate"),
-        "rebind 构造的线程也必须注册 plan_mode_gate"
+            .any(|n| n == crate::state::plugin_hooks::FORWARDER_NAME),
+        "会话线程必须挂载插件 hook 转发桥"
+    );
+    agent
+        .wait_for_plugins(&thread)
+        .await
+        .expect("等待内置插件挂载不应失败");
+    let hook_names: Vec<String> = agent
+        .list_hooks()
+        .expect("list_hooks 应可用")
+        .into_iter()
+        .map(|h| h.name)
+        .collect();
+    assert!(
+        hook_names.iter().any(|n| n == "plan_mode_gate"),
+        "绑定会话等待PlanModePlugin挂载后必须注册 plan_mode_gate,实得 {hook_names:?}"
+    );
+}
+
+#[tokio::test]
+async fn rebound_thread_registers_plan_mode_gate_unless_pure_profile() {
+    let agent = MinimalAgent::new_empty_isolated();
+    agent.inner.cfg.write().plugins.profile = zhuye_protocol::PluginProfile::Pure;
+    agent.install_agent_thread().await;
+    let sid = ThreadId::new();
+    rebind_session(agent.sessions(), &agent, sid, vec![], None).expect("rebind 不应失败");
+    let thread = agent
+        .sessions()
+        .current_thread()
+        .expect("rebind 后 thread 必须非空");
+    agent
+        .wait_for_plugins(&thread)
+        .await
+        .expect("Pure 预设下插件挂载不应失败");
+    let hook_names: Vec<String> = agent
+        .list_hooks()
+        .expect("list_hooks 应可用")
+        .into_iter()
+        .map(|h| h.name)
+        .collect();
+    assert!(
+        !hook_names.iter().any(|n| n == "plan_mode_gate"),
+        "Pure 预设且未显式启用 plan-mode 时不应注册 plan_mode_gate,实得 {hook_names:?}"
     );
 }
 

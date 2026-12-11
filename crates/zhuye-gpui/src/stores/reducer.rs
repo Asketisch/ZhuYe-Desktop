@@ -1,4 +1,4 @@
-//! 协议事件全覆盖状态归约器（穷举匹配 `zhuye_protocol::EventMsg` 全部 63 个变体）。
+//! 协议事件全覆盖状态归约器（穷举匹配 `zhuye_protocol::EventMsg` 全部 66 个变体）。
 
 use zhuye_protocol::event_msg::{
     AbortReason, EventMsg, QuotaExhaustedEvent, RoutingEvent, TurnStatus,
@@ -434,8 +434,10 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
                 }
             }
         }
+        EventMsg::PluginsConfigured(ev) | EventMsg::PluginState(ev) => {
+            state.current.plugin_capabilities = Some(ev.clone());
+        }
     }
-
     effects
 }
 

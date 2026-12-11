@@ -139,21 +139,30 @@ async fn hot_reload_detects_sanitize_section_change() {
     );
 }
 
-/// `[goal].max_turns` 就地更新 `AgentConfig::goal_max_turns`，不重建接入栈也不重绑会话。
+/// `[goal].max_turns` 就地通过 `GoalModePlugin` 热重挂生效，不重建接入栈也不重绑会话。
 #[tokio::test]
 async fn hot_reload_updates_goal_max_turns_in_place_without_rebind() {
-    let agent = MinimalAgent::new_empty();
+    let agent = MinimalAgent::new_empty_isolated();
+    let init = with_group("");
+    *agent.inner.cfg.write() = init.clone();
     agent.install_agent_thread().await;
     let sid = zhuye_protocol::ThreadId::new();
     agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
     let thread_before = agent.current_thread().unwrap();
+    agent.wait_for_plugins(&thread_before).await.unwrap();
     let registry_before = agent.inner.model_registry.lock().clone().unwrap();
-    assert_eq!(thread_before.config().current_goal_max_turns(), None);
+    let gen_before = {
+        let rt = agent.plugin_runtime();
+        let guard = rt.lock().await;
+        guard
+            .as_ref()
+            .expect("插件运行时已挂载")
+            .current_generation()
+    };
 
-    let old = with_group("");
     let new = with_group("\n[goal]\nmax_turns = 28\n");
     *agent.inner.cfg.write() = new.clone();
-    let _ = hot_reload_provider_stack(&agent, &old, &new).await;
+    let _ = hot_reload_provider_stack(&agent, &init, &new).await;
 
     let thread_after = agent.current_thread().unwrap();
     assert!(
@@ -167,7 +176,18 @@ async fn hot_reload_updates_goal_max_turns_in_place_without_rebind() {
         ),
         "[goal] 变更不应重建 registry"
     );
-    assert_eq!(thread_after.config().current_goal_max_turns(), Some(28));
+    let gen_after = {
+        let rt = agent.plugin_runtime();
+        let guard = rt.lock().await;
+        guard
+            .as_ref()
+            .expect("插件运行时已挂载")
+            .current_generation()
+    };
+    assert!(
+        gen_after > gen_before,
+        "[goal].max_turns 变更应触发 GoalModePlugin 指纹热重挂 (before={gen_before}, after={gen_after})"
+    );
 }
 
 /// 强制热重载重建 `AgentThread` 时，之前为会话固定的 `ApprovalPolicy` 必须由 `thread_factory` 自动带入新线程。

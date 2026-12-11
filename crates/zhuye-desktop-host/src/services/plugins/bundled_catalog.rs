@@ -1,4 +1,4 @@
-//! 默认内置插件的说明目录、参数表单架构与保存前校验（覆盖 20 项门控与运行时插件）。
+//! 默认内置插件的说明目录、参数表单架构与保存前校验（覆盖 23 项门控与运行时插件）。
 
 use std::collections::HashMap;
 
@@ -30,6 +30,15 @@ pub(super) fn bundled_description(name: &str) -> String {
         "harness-profile" => "提供 balanced / minimal / strict 三档运行时护栏档位切换与提示注入",
         "code-mode" => "在受控沙箱脚本 VM 中执行多步编排与只读状态查询（execute_script）",
         "workflow-dag" => "支持声明式条件工作流 DAG 编排、增量追加节点与并发恢复运行",
+        "plan-mode" => {
+            "启用 Plan 只读规划模式：提供 EnterPlanMode/ExitPlanMode/PlanWrite 工具、PlanModeGate 拦截与审批协调"
+        }
+        "goal-mode" => {
+            "启用 Goal 目标自驱模式：提供 goal 工具、Op::EnterGoalMode/ExitGoalMode 控制面、TurnSettled 验真与自动续跑"
+        }
+        "smart-prompt" => {
+            "启用按模型自适应提示词库（11 厂商层 + 31 变体 + 工具描述覆写）与 /prompt 控制面"
+        }
         _ => "内置门控插件",
     }
     .to_string()
@@ -55,6 +64,7 @@ pub(super) fn bundled_user_config_fields(
         "deliverables" => deliverables_fields(obj),
         "turn-meter" => turn_meter_fields(obj),
         "harness-profile" => harness_profile_fields(obj),
+        "goal-mode" => goal_mode_fields(obj),
         _ => Vec::new(),
     }
 }
@@ -69,6 +79,7 @@ pub(super) fn validate_bundled_plugin_config(
         "harness-profile" => Some(validate_harness_profile(values)),
         "turn-meter" => Some(validate_turn_meter(values)),
         "deliverables" => Some(validate_deliverables(values)),
+        "goal-mode" => Some(validate_goal_mode(values)),
         _ => None,
     }
 }
@@ -378,4 +389,28 @@ fn harness_profile_fields(obj: Option<&Map<String, Value>>) -> Vec<PluginUserCon
         "切换系统提示与自检护栏强度；可选 balanced、minimal 或 strict",
         "balanced",
     )]
+}
+
+fn goal_mode_fields(obj: Option<&Map<String, Value>>) -> Vec<PluginUserConfigField> {
+    vec![number_field(
+        obj,
+        "max_turns",
+        "默认最大自动续跑轮次 (max_turns)",
+        "直连 /goal 进入目标模式且未显式覆盖时的最大续跑回合上限（1 - 256）",
+        1.0,
+        256.0,
+        serde_json::json!(16),
+    )]
+}
+
+fn validate_goal_mode(values: &Value) -> HostResult<Value> {
+    if let Some(v) = values.get("max_turns") {
+        let valid = v.as_u64().is_some_and(|n| (1..=256).contains(&n));
+        if !valid {
+            return Err(HostError {
+                msg: "goal-mode.max_turns must be an integer between 1 and 256".into(),
+            });
+        }
+    }
+    Ok(values.clone())
 }

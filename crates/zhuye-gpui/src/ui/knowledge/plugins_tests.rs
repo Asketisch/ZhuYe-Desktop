@@ -160,6 +160,12 @@ async fn marketplace_plugins_tab_renders_bundled_and_user_config_and_i18n(cx: &m
         "marketplace.csIndexDirLabel",
         "marketplace.csInstalledToast",
         "marketplace.csBoundToast",
+        "marketplace.pluginProfileTitle",
+        "marketplace.pluginProfileDesc",
+        "marketplace.profileStandard",
+        "marketplace.profilePure",
+        "marketplace.pluginCapSummary",
+        "marketplace.pluginProfileSaved",
     ];
     for locale in [Locale::En, Locale::ZhCn] {
         vcx.update(|_, cx| {
@@ -210,14 +216,32 @@ async fn marketplace_plugins_tab_renders_bundled_and_user_config_and_i18n(cx: &m
     vcx.update(|window, cx| {
         let mr_fields = mkt_view.update(cx, |v, cx| {
             assert_eq!(
+                v.plugin_profile,
+                zhuye_desktop_host::services::plugins::PluginProfile::Standard
+            );
+            assert!(
+                v.plugin_caps
+                    .as_ref()
+                    .is_some_and(|c| c.profile == "standard" && !c.active_plugins.is_empty()),
+                "Plugins 页应同步加载 Standard 预设实时能力快照"
+            );
+            assert_eq!(
                 v.bundled_plugins.len(),
-                20,
-                "Plugins 页应加载全部 20 个客户端内置门控与运行时插件，actual={:?}",
+                23,
+                "Plugins 页应加载全部 23 个客户端内置门控与运行时插件，actual={:?}",
                 v.bundled_plugins
                     .iter()
                     .map(|b| b.name.as_str())
                     .collect::<Vec<_>>()
             );
+            for expected in ["plan-mode", "goal-mode", "smart-prompt"] {
+                assert!(
+                    v.bundled_plugins
+                        .iter()
+                        .any(|b| b.name == expected && b.enabled),
+                    "新增默认内嵌插件 {expected} 应出现在内置列表且默认启用"
+                );
+            }
             let bw = v
                 .bundled_plugins
                 .iter()

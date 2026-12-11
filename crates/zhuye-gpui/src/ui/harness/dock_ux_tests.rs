@@ -444,7 +444,7 @@ async fn top_right_capsule_shows_plan_and_goal_status_and_opens_at_top_right(
             st.clear_todos_for_test();
             st.set_goal_active_for_test(true);
             let mut gs =
-                zhuye_goal::GoalState::new("完成静态站构建".to_string(), None, Some(50_000));
+                zhuye_protocol::GoalState::new("完成静态站构建".to_string(), None, Some(50_000));
             gs.turn_count = 2;
             gs.tokens_used = 1500;
             s.set_goal_snapshot_for_test(Some(gs));

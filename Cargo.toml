@@ -62,55 +62,108 @@ manual_div_ceil    = { level = "allow", priority = 10 }
 # (含内部 zhuye-* 与外部 crate),否则跨 workspace 解析会失败。
 [workspace.dependencies]
 # protocol 层
-zhuye-protocol = { path = "zhuye-agent/crates/protocol/zhuye-protocol" }
-zhuye-llm = { path = "zhuye-agent/crates/abilities/zhuye-llm" }
-zhuye-tools = { path = "zhuye-agent/crates/abilities/zhuye-tools" }
-zhuye-bm25 = { path = "zhuye-agent/crates/abilities/zhuye-bm25" }
-zhuye-eval = { path = "zhuye-agent/crates/abilities/zhuye-eval" }
-zhuye-hooks = { path = "zhuye-agent/crates/abilities/zhuye-hooks" }
-zhuye-skills = { path = "zhuye-agent/crates/abilities/zhuye-skills" }
-zhuye-memory = { path = "zhuye-agent/crates/abilities/zhuye-memory" }
-zhuye-agent-def = { path = "zhuye-agent/crates/abilities/zhuye-agent-def" }
-zhuye-prompt = { path = "zhuye-agent/crates/abilities/zhuye-prompt" }
-zhuye-compact = { path = "zhuye-agent/crates/abilities/zhuye-compact" }
-zhuye-recovery = { path = "zhuye-agent/crates/abilities/zhuye-recovery" }
-zhuye-notes = { path = "zhuye-agent/crates/abilities/zhuye-notes" }
-zhuye-sanitize = { path = "zhuye-agent/crates/abilities/zhuye-sanitize" }
+zhuye-protocol = { package = "protocol", path = "zhuye-agent/crates/protocol/protocol" }
+protocol       = { path = "zhuye-agent/crates/protocol/protocol" }
+# abilities 层
+zhuye-llm       = { package = "llm", path = "zhuye-agent/crates/abilities/llm" }
+llm             = { path = "zhuye-agent/crates/abilities/llm" }
+zhuye-tools     = { package = "tools", path = "zhuye-agent/crates/abilities/tools" }
+tools           = { path = "zhuye-agent/crates/abilities/tools" }
+zhuye-bm25      = { package = "bm25", path = "zhuye-agent/crates/abilities/bm25" }
+bm25            = { path = "zhuye-agent/crates/abilities/bm25" }
+zhuye-eval      = { package = "eval", path = "zhuye-agent/crates/abilities/eval" }
+eval            = { path = "zhuye-agent/crates/abilities/eval" }
+zhuye-hooks     = { package = "hooks", path = "zhuye-agent/crates/abilities/hooks" }
+hooks           = { path = "zhuye-agent/crates/abilities/hooks" }
+zhuye-skills    = { package = "skills", path = "zhuye-agent/crates/abilities/skills" }
+skills          = { path = "zhuye-agent/crates/abilities/skills" }
+zhuye-memory    = { package = "memory", path = "zhuye-agent/crates/abilities/memory" }
+memory          = { path = "zhuye-agent/crates/abilities/memory" }
+zhuye-agent-def = { package = "agent-def", path = "zhuye-agent/crates/abilities/agent-def" }
+agent-def       = { path = "zhuye-agent/crates/abilities/agent-def" }
+zhuye-prompt    = { package = "prompt", path = "zhuye-agent/crates/abilities/prompt" }
+prompt          = { path = "zhuye-agent/crates/abilities/prompt" }
+zhuye-compact   = { package = "compact", path = "zhuye-agent/crates/abilities/compact" }
+compact         = { path = "zhuye-agent/crates/abilities/compact" }
+zhuye-recovery  = { package = "recovery", path = "zhuye-agent/crates/abilities/recovery" }
+recovery        = { path = "zhuye-agent/crates/abilities/recovery" }
+zhuye-notes     = { package = "notes", path = "zhuye-agent/crates/abilities/notes" }
+notes           = { path = "zhuye-agent/crates/abilities/notes" }
+zhuye-sanitize  = { package = "sanitize", path = "zhuye-agent/crates/abilities/sanitize" }
+sanitize        = { path = "zhuye-agent/crates/abilities/sanitize" }
 # kms 已归位到 integrations(plugins/kms 能力本体,与 computer-use/shell 同款)
-zhuye-kms = { path = "zhuye-agent/crates/integrations/zhuye-kms" }
-zhuye-config = { path = "zhuye-agent/crates/resources/zhuye-config" }
-zhuye-permissions = { path = "zhuye-agent/crates/resources/zhuye-permissions" }
-zhuye-plugin = { path = "zhuye-agent/crates/resources/zhuye-plugin" }
-zhuye-rollout = { path = "zhuye-agent/crates/resources/zhuye-rollout" }
-zhuye-telemetry = { path = "zhuye-agent/crates/resources/zhuye-telemetry" }
-zhuye-sandbox = { path = "zhuye-agent/crates/resources/zhuye-sandbox" }
-zhuye-audit = { path = "zhuye-agent/crates/resources/zhuye-audit" }
-zhuye-secrets = { path = "zhuye-agent/crates/resources/zhuye-secrets" }
-zhuye-ast = { path = "zhuye-agent/crates/resources/zhuye-ast" }
-zhuye-fs = { path = "zhuye-agent/crates/resources/zhuye-fs" }
-zhuye-git = { path = "zhuye-agent/crates/resources/zhuye-git" }
-zhuye-wasm = { path = "zhuye-agent/crates/resources/zhuye-wasm" }
-zhuye-subagent = { path = "zhuye-agent/crates/orchestration/zhuye-subagent" }
-zhuye-discussion = { path = "zhuye-agent/crates/orchestration/zhuye-discussion" }
-zhuye-task = { path = "zhuye-agent/crates/orchestration/zhuye-task" }
-zhuye-pipeline = { path = "zhuye-agent/crates/orchestration/zhuye-pipeline" }
-zhuye-goal = { path = "zhuye-agent/crates/orchestration/zhuye-goal" }
-zhuye-mcp = { path = "zhuye-agent/crates/integrations/zhuye-mcp" }
-zhuye-lsp = { path = "zhuye-agent/crates/integrations/zhuye-lsp" }
-zhuye-integration = { path = "zhuye-agent/crates/integrations/zhuye-integration" }
-zhuye-stream = { path = "zhuye-agent/crates/integrations/zhuye-stream" }
-zhuye-model-routing = { path = "zhuye-agent/crates/integrations/zhuye-model-routing" }
-zhuye-computer-use = { path = "zhuye-agent/crates/integrations/zhuye-computer-use" }
-zhuye-shell = { path = "zhuye-agent/crates/integrations/zhuye-shell" }
-zhuye-git-tools = { path = "zhuye-agent/crates/integrations/zhuye-git-tools" }
-zhuye-browser = { path = "zhuye-agent/crates/integrations/zhuye-browser" }
-zhuye-code-search = { path = "zhuye-agent/crates/integrations/zhuye-code-search" }
-zhuye-core    = { path = "zhuye-agent/crates/runtime/zhuye-core" }
-zhuye-session = { path = "zhuye-agent/crates/runtime/zhuye-session" }
-zhuye-exec    = { path = "zhuye-agent/crates/runtime/zhuye-exec" }
-zhuye-cli  = { path = "zhuye-agent/crates/runtime/zhuye-cli" }
-zhuye-py   = { path = "zhuye-agent/crates/runtime/zhuye-py" }
-zhuye = { path = "zhuye-agent/crates/runtime/zhuye" }
+zhuye-kms = { package = "kms", path = "zhuye-agent/crates/integrations/kms" }
+kms       = { path = "zhuye-agent/crates/integrations/kms" }
+# resources 层
+zhuye-config      = { package = "config", path = "zhuye-agent/crates/resources/config" }
+config            = { path = "zhuye-agent/crates/resources/config" }
+zhuye-permissions = { package = "permissions", path = "zhuye-agent/crates/resources/permissions" }
+permissions       = { path = "zhuye-agent/crates/resources/permissions" }
+zhuye-plugin      = { package = "plugin", path = "zhuye-agent/crates/resources/plugin" }
+plugin            = { path = "zhuye-agent/crates/resources/plugin" }
+zhuye-rollout     = { package = "rollout", path = "zhuye-agent/crates/resources/rollout" }
+rollout           = { path = "zhuye-agent/crates/resources/rollout" }
+zhuye-telemetry   = { package = "telemetry", path = "zhuye-agent/crates/resources/telemetry" }
+telemetry         = { path = "zhuye-agent/crates/resources/telemetry" }
+zhuye-sandbox     = { package = "sandbox", path = "zhuye-agent/crates/resources/sandbox" }
+sandbox           = { path = "zhuye-agent/crates/resources/sandbox" }
+zhuye-audit       = { package = "audit", path = "zhuye-agent/crates/resources/audit" }
+audit             = { path = "zhuye-agent/crates/resources/audit" }
+zhuye-secrets     = { package = "secrets", path = "zhuye-agent/crates/resources/secrets" }
+secrets           = { path = "zhuye-agent/crates/resources/secrets" }
+zhuye-ast         = { package = "ast", path = "zhuye-agent/crates/resources/ast" }
+ast               = { path = "zhuye-agent/crates/resources/ast" }
+zhuye-fs          = { package = "fs", path = "zhuye-agent/crates/resources/fs" }
+fs                = { path = "zhuye-agent/crates/resources/fs" }
+zhuye-git         = { package = "git", path = "zhuye-agent/crates/resources/git" }
+git               = { path = "zhuye-agent/crates/resources/git" }
+zhuye-wasm        = { package = "wasm", path = "zhuye-agent/crates/resources/wasm" }
+wasm              = { path = "zhuye-agent/crates/resources/wasm" }
+# orchestration 层
+zhuye-subagent   = { package = "subagent", path = "zhuye-agent/crates/orchestration/subagent" }
+subagent         = { path = "zhuye-agent/crates/orchestration/subagent" }
+zhuye-discussion = { package = "discussion", path = "zhuye-agent/crates/orchestration/discussion" }
+discussion       = { path = "zhuye-agent/crates/orchestration/discussion" }
+zhuye-task       = { package = "task", path = "zhuye-agent/crates/orchestration/task" }
+task             = { path = "zhuye-agent/crates/orchestration/task" }
+zhuye-pipeline   = { package = "pipeline", path = "zhuye-agent/crates/orchestration/pipeline" }
+pipeline         = { path = "zhuye-agent/crates/orchestration/pipeline" }
+zhuye-goal       = { package = "goal", path = "zhuye-agent/crates/orchestration/goal" }
+goal             = { path = "zhuye-agent/crates/orchestration/goal" }
+# integrations 层
+zhuye-mcp           = { package = "mcp", path = "zhuye-agent/crates/integrations/mcp" }
+mcp                 = { path = "zhuye-agent/crates/integrations/mcp" }
+zhuye-lsp           = { package = "lsp", path = "zhuye-agent/crates/integrations/lsp" }
+lsp                 = { path = "zhuye-agent/crates/integrations/lsp" }
+zhuye-integration   = { package = "integration", path = "zhuye-agent/crates/integrations/integration" }
+integration         = { path = "zhuye-agent/crates/integrations/integration" }
+zhuye-stream        = { package = "stream", path = "zhuye-agent/crates/integrations/stream" }
+stream              = { path = "zhuye-agent/crates/integrations/stream" }
+zhuye-model-routing = { package = "model-routing", path = "zhuye-agent/crates/integrations/model-routing" }
+model-routing       = { path = "zhuye-agent/crates/integrations/model-routing" }
+zhuye-computer-use  = { package = "computer-use", path = "zhuye-agent/crates/integrations/computer-use" }
+computer-use        = { path = "zhuye-agent/crates/integrations/computer-use" }
+zhuye-shell         = { package = "shell", path = "zhuye-agent/crates/integrations/shell" }
+shell               = { path = "zhuye-agent/crates/integrations/shell" }
+zhuye-git-tools     = { package = "git-tools", path = "zhuye-agent/crates/integrations/git-tools" }
+git-tools           = { path = "zhuye-agent/crates/integrations/git-tools" }
+zhuye-browser       = { package = "browser", path = "zhuye-agent/crates/integrations/browser" }
+browser             = { path = "zhuye-agent/crates/integrations/browser" }
+zhuye-code-search   = { package = "code-search", path = "zhuye-agent/crates/integrations/code-search" }
+code-search         = { path = "zhuye-agent/crates/integrations/code-search" }
+# runtime 层
+zhuye-core    = { package = "core", path = "zhuye-agent/crates/runtime/core" }
+core          = { path = "zhuye-agent/crates/runtime/core" }
+zhuye-session = { package = "session", path = "zhuye-agent/crates/runtime/session" }
+session       = { path = "zhuye-agent/crates/runtime/session" }
+zhuye-exec    = { package = "exec", path = "zhuye-agent/crates/runtime/exec" }
+exec          = { path = "zhuye-agent/crates/runtime/exec" }
+zhuye-cli     = { package = "cli", path = "zhuye-agent/crates/runtime/cli" }
+cli           = { path = "zhuye-agent/crates/runtime/cli" }
+zhuye-py      = { package = "py", path = "zhuye-agent/crates/runtime/py" }
+py            = { path = "zhuye-agent/crates/runtime/py" }
+zhuye         = { package = "facade", path = "zhuye-agent/crates/runtime/facade" }
+facade        = { path = "zhuye-agent/crates/runtime/facade" }
 
 # Desktop 自有宿主协调与领域层路径别名
 zhuye-browser-ipc  = { path = "crates/zhuye-browser-ipc" }

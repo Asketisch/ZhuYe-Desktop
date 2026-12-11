@@ -181,6 +181,7 @@ mod tests {
                 elapsed_ms: 0,
             },
             elapsed_ms: 0,
+            args: None,
         };
         assert!(matches!(
             engine.dispatch(&event).await,

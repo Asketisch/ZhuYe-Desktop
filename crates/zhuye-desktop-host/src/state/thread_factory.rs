@@ -70,6 +70,17 @@ pub fn construct_thread(
     preload: Vec<ChatMessage>,
     initial_mode: Option<PermissionMode>,
 ) -> anyhow::Result<Arc<AgentThread>> {
+    construct_thread_with_prompt(agent, sid, preload, initial_mode, None)
+}
+
+/// 构造 `AgentThread` 并允许显式传入 `SmartPromptPlugin` 的初始提示词选择策略。
+pub fn construct_thread_with_prompt(
+    agent: &MinimalAgent,
+    sid: Option<ThreadId>,
+    preload: Vec<ChatMessage>,
+    initial_mode: Option<PermissionMode>,
+    initial_prompt_selection: Option<zhuye_protocol::PromptSelection>,
+) -> anyhow::Result<Arc<AgentThread>> {
     let cfg_snapshot = agent.inner.cfg.read().clone();
     // model spec 用 **已解析** 的值(安装 / 热重载时写入 `inner.model_spec`)。
     //
@@ -110,11 +121,12 @@ pub fn construct_thread(
     }
     // verify-hooks 门控插件(默认关):插件启用 = 显式启用 verification /
     // test_runner 两个内置 hook,与 exec headless / lib facade 同一判定源
-    // (`zhuye_plugin::bundled_plugin_enabled`;config [hooks] 显式列出是
+    // (`zhuye_plugin::bundled_plugin_enabled_with_profile`;config [hooks] 显式列出是
     // 另一条路径,两者并存)。注入在 explicit-only 收紧之后,语义同上游。
     // hook engine 随线程构造 —— 改插件启用状态后下次会话切换生效。
-    if zhuye_plugin::bundled_plugin_enabled(
+    if zhuye_plugin::bundled_plugin_enabled_with_profile(
         "verify-hooks",
+        cfg_snapshot.plugins.profile,
         &cfg_snapshot.plugins.enabled_plugins,
         &cfg_snapshot.plugins.disabled_plugins,
     ) {
@@ -128,14 +140,7 @@ pub fn construct_thread(
     );
     hook_engine.register(rbe_hook);
     agent.inner.hook_store.apply_disabled(&hook_engine)?;
-    // v1.x 修复:无条件注册 PlanModeGate(GUI 的 Plan 只读边界)。
-    // 此前 GUI 从不注册该 gate,Plan 模式只读性只靠 pre_loop 的 write/edit
-    // 裁剪 + 审批层 —— bash 写命令 / ast replace / MCP 写类工具可被审批
-    // 策略(auto_approve / full_access / yolo)或用户一键放行,queue 的
-    // plan_safe_bash 免审批短路还建立在「gate 已分级」的错误前提上。
-    // 与 CLI headless(无条件注册)对齐;gate 按当前 mode 判定,非 Plan
-    // 会话零副作用。rebind 恢复 Plan 模式的会话由此同样受保护。
-    hook_engine.register(zhuye_hooks::builtins::PlanModeGate::default_mode());
+    // PlanModeGate 已收敛至上游 `plan-mode` 内嵌插件（挂载期注入），此处不再硬编码注册。
 
     // v1.x:首轮上下文注入(环境块 + AGENTS.md)—— 修复此前「headless CLI
     // 注册而 GUI 从不注册」的半接线(exec 侧 builtin_hooks.rs 头注释声称
@@ -173,7 +178,6 @@ pub fn construct_thread(
         .with_max_iterations(zhuye_core::config::max_iterations_from_env(
             cfg_snapshot.active.max_iterations,
         ))
-        .with_goal_max_turns(cfg_snapshot.goal.as_ref().and_then(|g| g.max_turns))
         .with_sandbox_default(Some(super::sandbox::effective_os_sandbox_enabled(
             cfg_snapshot.sandbox.os_level.unwrap_or(true),
         )))
@@ -235,7 +239,8 @@ pub fn construct_thread(
         .and_then(|s| s.mode.as_deref())
         .and_then(zhuye_tools::sanitize::provenance::ProvenanceMode::parse)
         .unwrap_or_default();
-    cfg.tool_defer_enabled = zhuye_plugin::bundled_tool_gates(
+    cfg.tool_defer_enabled = zhuye_plugin::bundled_tool_gates_with_profile(
+        cfg_snapshot.plugins.profile,
         &cfg_snapshot.plugins.enabled_plugins,
         &cfg_snapshot.plugins.disabled_plugins,
     )
@@ -378,8 +383,6 @@ pub fn construct_thread(
     if let Some(mode) = initial_mode {
         cfg = cfg.with_initial_permission_mode(mode);
     }
-    // 统一按当前内存配置快照同步默认提示词策略（覆盖 `with_m4` 读默认路径及占位线程缺省值）。
-    *cfg.prompt_default.write() = cfg_snapshot.prompts.clone();
 
     // v1.x side-channel driver:引擎原生旁路 agent(WP9,develop 收编)。
     // 装配单源在 `session_deps::build_side_channel_driver`:与上游
@@ -448,6 +451,7 @@ pub fn construct_thread(
                     registry: registry_for_mount,
                     child_registry: cfg_snapshot.to_child_registry().map(Arc::new),
                     quota_tracker: agent.inner.quota_tracker.lock().clone(),
+                    initial_prompt_selection: initial_prompt_selection.clone(),
                 }
             });
 

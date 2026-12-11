@@ -109,6 +109,8 @@ pub(crate) struct MinimalAgentInner {
     >,
     /// 尚未绑定正式 `ThreadId` 前（首页新建会话前）用户选定的审批策略占位。
     pub pending_unbound_approval_policy: ParkingMutex<Option<zhuye_protocol::ApprovalPolicy>>,
+    /// 尚未绑定正式 `ThreadId` 前（首页新建会话前）用户选定的提示词选择占位。
+    pub pending_unbound_prompt_selection: ParkingMutex<Option<zhuye_protocol::PromptSelection>>,
 }
 
 /// agent 诊断快照 —— 给前端显示状态徽标(ready / 是否有 API key / 模型 / 工作区)。
@@ -269,6 +271,7 @@ fn build_empty_inner_with_config(
         goal_queue: ParkingMutex::new(None),
         pinned_approval_policies: ParkingMutex::new(std::collections::HashMap::new()),
         pending_unbound_approval_policy: ParkingMutex::new(None),
+        pending_unbound_prompt_selection: ParkingMutex::new(None),
         install_ready,
     }
 }

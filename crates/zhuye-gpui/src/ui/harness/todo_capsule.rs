@@ -15,7 +15,7 @@ use gpui_kit::{
     AnyElement, App, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     StatefulInteractiveElement as _, Styled, WeakEntity, div, prelude::FluentBuilder as _, px,
 };
-use zhuye_goal::GoalState;
+use zhuye_protocol::GoalState;
 use zhuye_protocol::event_msg::PlanStepStatus;
 
 use self::bg::render_background_popover_section;

@@ -64,6 +64,23 @@ pub(super) fn start_forwarder(
         tracing::info!("[zhuye-gui] session forward task started");
         while let Some(event) = session_rx.recv().await {
             track_running(&inner.sessions, sid, &event);
+            // 对带 submission id 的同步应答（SideChannel / PluginState / Error /
+            // PromptList / PromptSwitched），`state::submit` 已从 per-turn 通道转发；
+            // 与上游 `exec/src/serve.rs` 同口径跳过广播副本，避免前端/测试收到双份事件。
+            if event.id != zhuye_protocol::EVENT_ID_NONE
+                && matches!(
+                    event.msg,
+                    EventMsg::SideChannelStarted(_)
+                        | EventMsg::SideChannelFinished(_)
+                        | EventMsg::SideChannelStatus(_)
+                        | EventMsg::PluginState(_)
+                        | EventMsg::Error(_)
+                        | EventMsg::PromptList(_)
+                        | EventMsg::PromptSwitched(_)
+                )
+            {
+                continue;
+            }
             route_event(&inner.sessions, &thread, sid, event);
         }
         tracing::warn!("[zhuye-gui] session forward task exited (AgentThread closed)");

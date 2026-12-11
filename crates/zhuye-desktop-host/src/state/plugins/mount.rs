@@ -30,6 +30,8 @@ pub struct PluginMount {
     pub registry: SharedModelRegistry,
     pub child_registry: Option<SharedModelRegistry>,
     pub quota_tracker: Option<SharedQuotaTracker>,
+    /// 启动/恢复期显式注入给 `SmartPromptPlugin` 的初始提示词选择策略。
+    pub initial_prompt_selection: Option<zhuye_protocol::PromptSelection>,
 }
 
 /// 异步挂载插件运行时，在线程发布后结束旧会话、卸旧并装新。
@@ -58,6 +60,7 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
         registry,
         child_registry,
         quota_tracker,
+        initial_prompt_selection,
     } = mount;
 
     agent.spawn_task(async move {
@@ -143,6 +146,11 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
         };
         let (prompt_sections_sink, traffic_transforms_sink) =
             zhuye_session::thread_plugin_sinks(&thread);
+        let extra = zhuye_session::thread_runtime_plugin_extras_with_selection(
+            &thread,
+            &cfg,
+            initial_prompt_selection.clone(),
+        );
         let runtime = bootstrap_plugins_v2(
             context.tools.clone(),
             context.hooks.clone(),
@@ -163,9 +171,11 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
                     quota_tracker,
                     Some(&thread),
                     memory_editor,
+                    initial_prompt_selection,
                 ),
                 prompt_sections_sink: Some(prompt_sections_sink),
                 traffic_transforms_sink: Some(traffic_transforms_sink),
+                extra,
             },
         )
         .await;

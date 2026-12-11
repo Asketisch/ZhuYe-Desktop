@@ -10,7 +10,7 @@ use zhuye_protocol::{PermissionMode, ThreadId};
 use super::SessionCoordinator;
 use super::background::{clear_background, demote_background, start_forwarder, take_background};
 use crate::state::MinimalAgent;
-use crate::state::thread_factory::construct_thread;
+use crate::state::thread_factory::{construct_thread, construct_thread_with_prompt};
 
 /// 把 `agent` 的当前线程换绑到指定 `sid`（带历史 preload 与可选权限模式）。
 pub(super) fn rebind_session(
@@ -33,6 +33,7 @@ pub(super) fn rebind_session_with_recovery(
     hydrated: zhuye_core::HydratedSession,
     initial_mode: Option<PermissionMode>,
 ) -> anyhow::Result<()> {
+    let initial_prompt = hydrated.prompt_selection.clone().flatten();
     rebind_session_with(
         coord,
         agent,
@@ -40,7 +41,7 @@ pub(super) fn rebind_session_with_recovery(
         hydrated.initial_messages.clone(),
         initial_mode,
         false,
-        construct_thread,
+        |a, s, p, m| construct_thread_with_prompt(a, s, p, m, initial_prompt),
         Some(hydrated),
     )
 }
@@ -54,6 +55,27 @@ pub(super) fn rebind_session_forced(
     initial_mode: Option<PermissionMode>,
 ) -> anyhow::Result<()> {
     rebind_session_inner(coord, agent, sid, preload, initial_mode, true)
+}
+
+/// 强制重绑当前会话并沿用旧线程上的显式提示词选择策略。
+pub(super) fn rebind_session_forced_with_prompt(
+    coord: &SessionCoordinator,
+    agent: &MinimalAgent,
+    sid: ThreadId,
+    preload: Vec<ChatMessage>,
+    initial_mode: Option<PermissionMode>,
+    initial_prompt: Option<zhuye_protocol::PromptSelection>,
+) -> anyhow::Result<()> {
+    rebind_session_with(
+        coord,
+        agent,
+        sid,
+        preload,
+        initial_mode,
+        true,
+        |a, s, p, m| construct_thread_with_prompt(a, s, p, m, initial_prompt),
+        None,
+    )
 }
 
 fn rebind_session_inner(

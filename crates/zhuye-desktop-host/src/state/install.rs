@@ -223,7 +223,8 @@ fn builtin_tool_registration_inputs(
         .as_ref()
         .and_then(|section| section.resolved())
         .map(|resolved| u32::from(resolved.max_questions));
-    let mut gates = zhuye_plugin::bundled_tool_gates(
+    let mut gates = zhuye_plugin::bundled_tool_gates_with_profile(
+        cfg_snapshot.plugins.profile,
         &cfg_snapshot.plugins.enabled_plugins,
         &cfg_snapshot.plugins.disabled_plugins,
     );
@@ -277,8 +278,6 @@ mod tests {
             "grep",
             "glob",
             "notebook_edit",
-            "EnterPlanMode",
-            "ExitPlanMode",
             "EnterWorktree",
             "ExitWorktree",
             "web_fetch",
@@ -288,12 +287,17 @@ mod tests {
             "ask_user",
             "request_human_input",
             "background_status",
-            "PlanWrite",
             "ast",
         ] {
             assert!(
                 names.contains(&expected.to_string()),
                 "missing tool: {expected}"
+            );
+        }
+        for plugin_owned in ["EnterPlanMode", "ExitPlanMode", "PlanWrite"] {
+            assert!(
+                !names.contains(&plugin_owned.to_string()),
+                "plan-mode 工具不应再走核心 builtin 静态注册: {plugin_owned}"
             );
         }
     }

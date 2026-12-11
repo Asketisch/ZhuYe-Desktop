@@ -8,7 +8,7 @@ use gpui_kit::{
     Render, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
-use zhuye_goal::GoalVerdict;
+use zhuye_protocol::GoalVerdict;
 
 use crate::app::HostRuntime;
 use crate::i18n::I18nState;

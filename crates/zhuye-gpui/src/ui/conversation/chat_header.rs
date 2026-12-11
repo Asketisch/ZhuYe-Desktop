@@ -5,7 +5,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
-use zhuye_goal::GoalState;
+use zhuye_protocol::GoalState;
 
 use crate::stores::PreferencesStore;
 use crate::stores::aux_types::is_background_task_active;

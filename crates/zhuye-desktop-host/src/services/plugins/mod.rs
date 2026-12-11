@@ -14,9 +14,11 @@ pub mod release_installer;
 pub mod ui_hints;
 mod upstream_catalog;
 pub use bundled::{
-    BundledPluginInfo, DiskPluginConfigEntry, ModelRoutingConfig, PluginUserConfigField,
-    TierBindingsConfig, bundled_plugin_default_on, bundled_plugin_enabled, list_bundled_plugins,
-    list_disk_plugin_configs, save_plugin_config,
+    BundledPluginInfo, DiskPluginConfigEntry, ModelRoutingConfig, PluginProfile,
+    PluginUserConfigField, PluginsConfiguredEvent, TierBindingsConfig, bundled_plugin_default_on,
+    bundled_plugin_enabled, bundled_plugin_enabled_with_profile, get_plugin_profile,
+    list_bundled_plugins, list_disk_plugin_configs, plugin_capabilities_snapshot, query_plugins,
+    save_plugin_config, set_plugin_profile,
 };
 pub use code_search::{
     CodeSearchStatusSnapshot, bind_coidx_bin_dir, code_search_status, install_code_search_plugin,

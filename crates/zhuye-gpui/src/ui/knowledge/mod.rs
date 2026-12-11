@@ -20,6 +20,7 @@ pub mod models_page;
 pub mod permissions_page;
 pub mod playwright_cli_card;
 pub mod plugin_config_form;
+pub mod plugin_profile_card;
 pub mod plugins_tab;
 pub mod prompts_page;
 pub mod release_plugins_card;

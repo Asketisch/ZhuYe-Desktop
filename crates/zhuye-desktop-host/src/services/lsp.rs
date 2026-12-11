@@ -80,6 +80,14 @@ pub async fn lsp_set_enabled(agent: &MinimalAgent, enabled: bool) -> HostResult<
                 msg: "lsp plugin is disabled via [plugins].disabled_plugins; remove 'lsp' from that list to enable LSP".into(),
             });
         }
+        if agent.read_cfg(|cfg| {
+            cfg.plugins.profile == zhuye_protocol::PluginProfile::Pure
+                && !cfg.plugins.is_enabled("lsp")
+        }) {
+            return Err(HostError {
+                msg: "lsp plugin is disabled under [plugins].profile = \"pure\"; add 'lsp' to enabled_plugins or switch to 'standard' profile".into(),
+            });
+        }
         if agent.inner.lsp_manager.lock().is_none() {
             let cfg = agent.cfg_snapshot();
             crate::lsp_runtime::bootstrap_lsp(agent, &cfg)

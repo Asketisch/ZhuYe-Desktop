@@ -209,6 +209,25 @@ impl SessionCoordinator {
         rebind::rebind_session_forced(self, agent, sid, preload, initial_mode)
     }
 
+    /// 强制重绑当前会话，同时把旧线程上的显式提示词选择注入新挂载的 `SmartPromptPlugin`。
+    pub(crate) fn rebind_forced_with_prompt(
+        &self,
+        agent: &MinimalAgent,
+        sid: ThreadId,
+        preload: Vec<ChatMessage>,
+        initial_mode: Option<PermissionMode>,
+        initial_prompt: Option<zhuye_protocol::PromptSelection>,
+    ) -> anyhow::Result<()> {
+        rebind::rebind_session_forced_with_prompt(
+            self,
+            agent,
+            sid,
+            preload,
+            initial_mode,
+            initial_prompt,
+        )
+    }
+
     /// 为当前槽内线程启动唯一事件转发任务。
     pub(crate) fn start_forwarder(&self, agent: &MinimalAgent, sid: Option<ThreadId>) {
         background::start_forwarder(self, agent, sid);

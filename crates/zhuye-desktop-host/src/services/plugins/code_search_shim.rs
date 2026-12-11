@@ -69,7 +69,7 @@ pub(super) fn find_submodule_manifest(agent: &MinimalAgent) -> Option<PathBuf> {
     candidates.into_iter().find(|manifest| {
         manifest.is_file()
             && manifest.parent().is_some_and(|root| {
-                root.join("crates/integrations/zhuye-code-search/Cargo.toml")
+                root.join("crates/integrations/code-search/Cargo.toml")
                     .is_file()
             })
     })
