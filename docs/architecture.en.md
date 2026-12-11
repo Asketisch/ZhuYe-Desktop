@@ -12,13 +12,13 @@
 
 ```
 ZhuYe-Desktop/
-├── zhuye-agent/                  # git submodule: ZhuYe agent engine (zhuye-* crates, read-only mirror; see SUBMODULE.md)
+├── zhuye-agent/                  # git submodule: ZhuYe agent engine (package dirs drop zhuye- prefix; lib names & Cargo aliases stay zhuye-*; see SUBMODULE.md)
 ├── crates/
 │   ├── zhuye-desktop-host/       # Pure-Rust desktop host runtime, services/ and domain/ layer (MinimalAgent + examples/desktop_ipc_bridge)
 │   └── zhuye-gpui/               # Pure-Rust GPUI native frontend (gpui-kit + gpui-fast)
 │       └── src/
 │           ├── main.rs / app/    # Binary entry point, Tokio HostRuntime, GpuiPlatformSink
-│           ├── stores/           # AgentStore + 64-variant exhaustive reduce_event + background projections
+│           ├── stores/           # AgentStore + 66-variant exhaustive reduce_event + background projections
 │           ├── theme/ / i18n/    # ZhuyeTheme warm-graphite system + embedded locales/strings.json
 │           ├── widgets/          # Markdown / VTE PTY / Browser / Code+Diff / emblem controls
 │           ├── os/               # Native menu, tray, hotkeys, Dock badge, file pickers, notifications
@@ -67,7 +67,7 @@ The wire format still follows `zhuye-protocol::Event` / `Submission` exactly (se
 │   ↑ cx.observe(&agent_store) / cx.notify()                              │
 │   │                                                                      │
 │ stores/agent.rs (AgentStore) — the single source of foreground truth     │
-│   ├─ reducer.rs (exhaustively matches all 64 EventMsg variants)         │
+│   ├─ reducer.rs (exhaustively matches all 66 EventMsg variants)         │
 │   ├─ background_sessions.rs / replay.rs / pending_gates.rs               │
 │   └─ receives the 8ms/120Hz batched delivery and 0ms passthrough signals │
 └─────────────────────────┬──────────────────────────▲─────────────────────┘
@@ -86,7 +86,7 @@ The wire format still follows `zhuye-protocol::Event` / `Submission` exactly (se
 
 ## 5. Core submodule
 
-`zhuye-agent/` is a **read-only** git submodule mirror of the ZhuYe agent engine's `zhuye-*` crates (referenced on the desktop side via the `zhuye-*` dependency aliases). The submodule model lets the GUI keep its own release cadence, independent of the engine repo's CI, while still receiving bug fixes from zhuye-protocol / zhuye-core and the rest.
+`zhuye-agent/` is a **read-only** git submodule mirror of the ZhuYe agent engine crates (package dirs omit the `zhuye-` prefix while keeping `zhuye_*` `[lib].name` and `zhuye-*` Cargo aliases). The submodule model lets the GUI keep its own release cadence, independent of the engine repo's CI, while still receiving bug fixes from zhuye-protocol / zhuye-core and the rest.
 
 Upgrading:
 
@@ -105,7 +105,7 @@ The submodule intentionally excludes the parts the GUI does not depend on (such 
 **Protocol invariants**:
 
 - `Event` / `Submission` protocol invariants are jointly locked by `zhuye-protocol` and `tests/contracts/{events,ops}.json`.
-- `crates/zhuye-gpui/src/stores/reducer.rs` forbids a `_ =>` wildcard swallowing unknown events; all 64 `EventMsg` variants are matched explicitly.
+- `crates/zhuye-gpui/src/stores/reducer.rs` forbids a `_ =>` wildcard swallowing unknown events; all 66 `EventMsg` variants are matched explicitly.
 - `Submission.id` ↔ `Event.id` pairing drives stream correlation; `EVENT_ID_NONE = ""` marks lifecycle events.
 
 **AgentThread host-state invariants**:

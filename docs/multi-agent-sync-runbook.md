@@ -28,7 +28,7 @@ git submodule update --remote zhuye-agent
 
 # 2. 审查差异
 git diff --submodule zhuye-agent
-git diff zhuye-agent/crates/protocol/zhuye-protocol/src/
+git diff zhuye-agent/crates/protocol/protocol/src/
 
 # 3. 如果 zhuye-protocol 有变更，重新生成前端类型
 bash scripts/dump-ts-types.sh

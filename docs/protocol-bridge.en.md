@@ -14,7 +14,7 @@
 ## 1. Envelope
 
 ```rust
-// zhuye-agent/crates/protocol/zhuye-protocol/src/event.rs
+// zhuye-agent/crates/protocol/protocol/src/event.rs
 pub struct Event {
     pub id: String,     // matches Submission.id; EVENT_ID_NONE = "" for lifecycle
     pub msg: EventMsg,  // serde-tagged enum (snake_case)
@@ -42,7 +42,7 @@ Channels:
 
 ## 2. Submissions (UI → host)
 
-`Op` variants are listed in `zhuye-agent/crates/protocol/zhuye-protocol/src/op.rs`. The GUI builds them and submits them through the host services; the headless bridge maps each one to a `zhuye_*` command name. The full set is in the §2.0 table below; the canonical Op→command mapping is the single source of truth and should be regenerated when `zhuye-protocol/src/op.rs` changes.
+`Op` variants are listed in `zhuye-agent/crates/protocol/protocol/src/op.rs`. The GUI builds them and submits them through the host services; the headless bridge maps each one to a `zhuye_*` command name. The full set is in the §2.0 table below; the canonical Op→command mapping is the single source of truth and should be regenerated when `zhuye-protocol/src/op.rs` changes.
 
 > **Note**: except for `UserInput`, which `zhuye_submit` accepts as a full `Submission`, every other Op command
 > constructs the `Op` internally inside its host service and delivers it via `MinimalAgent::submit_op`.
@@ -84,7 +84,7 @@ These commands do not correspond to `Op` variants; they coexist with Op-derived 
 | `zhuye_set_model` | `{ group, model, label? }` | `string` (**resolved** full spec; empty string when no explicit model) | `services::config`. Runtime model switching / pinning a credential inside a model group (no `SetModel` `Op`): writes `[active].group` + `[active].credential` (when `label` is non-empty, pins that credential entry) → reuses the same write path as `zhuye_save_config` + `hot_reload_provider_stack` (rebuild registry + force rebind), effective from the next turn. **Model groups are the only access layer**: `group` is a model group id (`[[model_group]]`), and the group id *is* the access target (it is no longer a provider name; legacy `[anthropic]` / `[openai]` / `[ollama]` sections are migrated by the engine into groups of the same id on read). `model` is written to the group-level default (spec = `<groupid>/<model>`); when `label` matches a `[[model_group.credentials]]` entry, model is written to that entry itself (entry model takes precedence over group level), while a missing / `''` label uses the group-level `model`; an explicit `label` with no matching entry errors. Upstream `resolve_model` resolves honestly (env > pinned entry model > group level) and **fabricates no built-in default** when nothing is configured → returns an empty string and the UI shows "no model configured". **Dynamic values**: when model is `"free"` (runtime picks a free model from the provider catalog), the return value is the **resolved real id** (e.g. `openai/union-alpha`), not the placeholder `openai/free`; resolution failure (catalog unreachable / no free model / `[model_discovery] enabled = false`) → the command errors and the reason is reported honestly. Consumed by the Composer inline model picker and the Models page group cards|
 | `zhuye_query_plan_quota` | `{ baseUrl, apiKey, checkVia }` | `PlanQuotaSnapshot` (`{ success, error, utilization, remaining_tokens, max_tokens, resets_at }`) | `services::config`. Manual quota usage query for a credential inside a model group (the "query usage" button in the model-group page credential editor; only for credentials with `quota.check_via` configured): `checkVia` (`kimi \| zhipu \| minimax \| zenmux`) instantiates `zhuye_llm::QuotaProvider` through `state/quota/mod.rs::make_provider` (a delegate to the upstream `QuotaSource::build_provider`), querying the vendor usage API (endpoints match cc-switch), sharing the implementation with the runtime failover check. Takes explicit `baseUrl`/`apiKey` (not provider+label), so unsaved in-editing forms can also test-query. `volcengine` / `anthropic_usage` / `open_a_i_usage` not yet implemented → the command errors; transient network failures collapse into `success=false` (same shape as deterministic failures, uniform UI handling)|
 | `zhuye_get_effort` | `null` | `string` (`low \| medium \| high \| max \| ultra`; new tiers from upstream v1.x) | `services::effort`. Reads `AgentConfig::current_effort()` from the thread directly (no effort readback event in the protocol); falls back to `low` when the thread is not installed. Used to initialize the Composer inline thinking-depth control and the Models page segmented control|
-| `zhuye_goal_snapshot` | `null` | `GoalSnapshotPayload \| null` (snake_case, mirrors Rust `zhuye_goal::GoalState`) | `services::agent`. **Goal mode state snapshot** (v1.7): reads `AgentThread::goal_snapshot()` directly; goal mode has no protocol event, so this read port is the single authoritative source for "active or not / which round / LM verdict / accumulated tokens". Returns `null` when goal mode is not active (same when rebind lost the controller). The store's goal sync pulls after session hydrate and at goal turn completion, calibrating the `goalActive` projection and feeding the Composer goal badge tooltip with round / token / status|
+| `zhuye_goal_snapshot` | `null` | `GoalSnapshotPayload \| null` (snake_case, mirrors Rust `zhuye_protocol::GoalState`) | `services::agent`. **Goal mode state snapshot** (v1.7; carried by `zhuye_protocol::GoalState` and `GoalModePlugin` since v0.1.24): reads `AgentThread::goal_snapshot()` directly; goal mode has no protocol event, so this read port is the single authoritative source for "active or not / which round / LM verdict / accumulated tokens". Returns `null` when goal mode is not active (same when rebind lost the controller). The store's goal sync pulls after session hydrate and at goal turn completion, calibrating the `goalActive` projection and feeding the Composer goal badge tooltip with round / token / status|
 | `zhuye_list_tools` | `null` | `Vec<{ name, description }>` | `services::config`|
 | `zhuye_list_plugin_commands` | `null` | `Vec<PluginCommandInfo>` (`{ name, description? }`) | `services::plugins`. Read-only snapshot of slash commands from mounted plugins (candidate source for the composer popup): takes the plugin runtime's `CommandRegistry.list()`; returns an empty list when not mounted (placeholder thread / no enabled plugins / missing HOME). `name` is the full command name (`plugin:ns:name`); the GUI submits `/name args`, expansion is still done uniformly by the backend submit boundary `expand_submission` — this command performs no file IO|
 | `zhuye_credential_pool_status` / `zhuye_recovery_state` / `zhuye_config_info` | `null` | `CredentialPoolStatus[]` / `SubagentCallRecord[]` / `ConfigInfo` (all camelCase) | `services::runtime_status`. Credential pool health, completed subagent calls, config location and analytics health.|
@@ -237,13 +237,14 @@ Each protocol `Op` variant has a matching host command that constructs the `Op` 
 | `zhuye_enter_goal_mode` | `{ goal, verifyCommand?, tokenBudget? }` | `Op::EnterGoalMode` | `services::agent`|
 | `zhuye_exit_goal_mode` | `null` | `Op::ExitGoalMode` | `services::agent`|
 | `zhuye_kill_background_task` | `{ taskId }` | `Op::KillBackgroundTask` | `services::agent`|
+| `zhuye_query_plugins` | `null` | `Op::QueryPlugins` | `services::plugins`|
 | `zhuye_set_effort` | `{ level }` | `Op::SetEffort` | `services::effort`|
 | `zhuye_effort_capability` | `null` | (read port, not an `Op`) | `services::effort`|
 | `zhuye_add_permission_rule` | `{ rule }` | (not an `Op`) | `services::permissions`|
 | `zhuye_list_bundled_plugins` | `null` | (read port, not an `Op`) | `services::plugins`|
 | `zhuye_save_plugin_config` | `{ id, config }` | (not an `Op`) | `services::plugins`|
 
-### 2.1 `UserInputItem` (`zhuye-agent/crates/protocol/zhuye-protocol/src/item.rs`)
+### 2.1 `UserInputItem` (`zhuye-agent/crates/protocol/protocol/src/item.rs`)
 
 | Variant | Fields | Frontend source|
 |---|---|---|
@@ -287,7 +288,7 @@ otherwise `Some(false)`) → read by both the foreground `BashTool` and the back
 
 ## 3. Events (backend → UI)
 
-`EventMsg` uses `#[serde(tag = "type", rename_all = "snake_case")]` (variant list in `zhuye-agent/crates/protocol/zhuye-protocol/src/event_msg/mod.rs`).
+`EventMsg` uses `#[serde(tag = "type", rename_all = "snake_case")]` (variant list in `zhuye-agent/crates/protocol/protocol/src/event_msg/mod.rs`).
 
 > **Naming**: the Rust `enum` uses **PascalCase struct variants** (e.g. `TurnStarted(TurnStartedEvent)`), but serde emits **snake_case** discriminators (`turn_started`) for the consumer. The GUI matches on the snake_case forms.
 
@@ -417,11 +418,13 @@ Prompts auto-matched per model are externalized to `.zhuye/prompts/*.md` (the `.
 | `prompt_switched` | `PromptSwitchedEvent`: `action: String` (`"reload"`; reserved for future focused layer switching), `active_layers: Vec<String>` (the effective user layers of the current spec after rescan) | Toast "prompts refreshed" showing the newly matched layers; the reducer updates `store.prompt.activeLayers` + records `switchedAt`. The "rescan" button initiates the `switch` action (making edits to `.zhuye/prompts/*.md` take effect immediately)|
 | `extensions_rescanned` | `ExtensionsRescannedEvent`: `skills: usize` (total entries after rescan, file-based + plugin-based; 0 when not requested), `commands: bool` (whether the commands rescan was processed, currently always `false`) | The reply to `zhuye_rescan_extensions` (§2); the reducer toasts "skills refreshed" with the total count. GUI trigger button pending (capability matrix 🟡)|
 
-### 3.12 Plugin / Quota / Cache warming (3)
+### 3.12 Plugin / Quota / Cache warming (5)
 
 | Variant | Fields | UI|
 |---|---|---|
 | `plugin_loaded` | `PluginLoadedEvent`: `plugin: String`, `scope: String`, `version: String`, `skill_count: usize`, `command_count: usize` | Emitted when a plugin loads successfully. The GUI event store keeps the most recent load record; the current runtime state is queried via the `runtime` snapshot of `zhuye_list_plugins`.|
+| `plugins_configured` | `PluginsConfiguredEvent`: `profile: String` (`"standard"` / `"pure"`), `active_plugins: Vec<String>`, `disabled_plugins: Vec<String>`, `bundled_plugins: Vec<BundledPluginStatus>` | Broadcast during handshake to report the active plugin profile and effective plugins. GPUI reducer updates `AgentState::plugin_capabilities`, consumed by Marketplace -> `Plugins` profile card.|
+| `plugin_state` | `PluginsConfiguredEvent` (same as above) | On-demand reply to `Op::QueryPlugins`. GPUI reducer updates `AgentState::plugin_capabilities`.|
 | `cache_warming` | `CacheWarmingEvent`: `action` (`scheduled` / `executed` / `skipped` / `cancelled`), `phase` (`turn` / `idle`), `reason?`, `prompt_tokens?` / `warm_cached_tokens?` / `warm_cost_usd?` / `expected_savings_usd?`, `model?`, `at` (Unix seconds) | Prompt cache warming status (config `[cache_warming]`, off by default). The desktop has no dedicated consumer yet; the reducer is a no-op for exhaustiveness (capability matrix 🟡); the benefit is verified by comparing `token_count.cached_tokens` |
 | `quota_exhausted` | `QuotaExhaustedEvent`: `provider: String`, `label: String`, `used_tokens: u64`, `max_tokens: u64`, `window_ends_secs: u64` | Warning toast "quota exhausted" + coding plan auto-failover (consumed by the GUI quota-failover controller)|
 
@@ -465,6 +468,7 @@ When a streamed turn is interrupted mid-flight, the engine attempts to re-anchor
 | `ask_user_input` | `ask_user_input_response` | `id = request_id` ||
 | `plan_request` | `plan_approval` | `id = plan_id` | Initiated by `enter_plan_mode`; entering uses `manual_approve`, deferring uses `revise`|
 | `plan_ready` | `plan_approval` | `id = plan_id` ||
+| `plugin_state` | `query_plugins` | `id = submission.id` | Reply to `Op::QueryPlugins` carrying `PluginsConfiguredEvent`|
 | `*_delta` / `*_complete` | (any user action) | `id = submission.id` | Streaming chunks share the submission id|
 
 ---
@@ -478,7 +482,7 @@ When a streamed turn is interrupted mid-flight, the engine attempts to re-anchor
 
   ```bash
   # In the ZhuYe (engine) repository:
-  cargo run -p zhuye-protocol --example dump_schema > /tmp/zhuye-schema.json
+  cargo run -p protocol --example dump_schema > /tmp/zhuye-schema.json
   # In the ZhuYe Desktop repository: nothing to regenerate — the Rust types
   # are consumed directly by the host and the GUI.
   ```
@@ -494,7 +498,7 @@ The pure-Rust GUI consumes the host directly — there is no TypeScript mirror a
 ### 6.1 Submission side (UI → host)
 
 ```rust
-// zhuye-agent/crates/protocol/zhuye-protocol/src/submission.rs
+// zhuye-agent/crates/protocol/protocol/src/submission.rs
 pub struct Submission {
     pub id: String,       // pairing id; echoed back on the resulting Event
     pub op: Op,           // the operation to run
@@ -504,7 +508,7 @@ pub struct Submission {
 }
 ```
 
-The `Op` variants are listed in `zhuye-agent/crates/protocol/zhuye-protocol/src/op.rs`; the GUI builds them and hands them to `MinimalAgent` via `services::agent::submit_json` / `submit_op`.
+The `Op` variants are listed in `zhuye-agent/crates/protocol/protocol/src/op.rs`; the GUI builds them and hands them to `MinimalAgent` via `services::agent::submit_json` / `submit_op`.
 
 ### 6.2 Host services
 
@@ -519,7 +523,7 @@ There is no command-name indirection in the production path: a view calls the ty
 
 ### 6.3 Reducer pattern
 
-`crates/zhuye-gpui/src/stores/reducer.rs::reduce_event` is the canonical reducer: it matches **all 64 `EventMsg` variants** exhaustively, with no `_ =>` wildcard (the compiler enforces parity with the protocol). The store ingests events through `AgentStore::ingest_foreground_batch` (8 ms / 120 Hz batched delivery) and `AgentStore::ingest_background_event` (non-foreground threads).
+`crates/zhuye-gpui/src/stores/reducer.rs::reduce_event` is the canonical reducer: it matches **all 66 `EventMsg` variants** exhaustively, with no `_ =>` wildcard (the compiler enforces parity with the protocol). The store ingests events through `AgentStore::ingest_foreground_batch` (8 ms / 120 Hz batched delivery) and `AgentStore::ingest_background_event` (non-foreground threads).
 
 Adding a protocol variant therefore requires three coordinated changes:
 
@@ -544,9 +548,9 @@ Adding a protocol variant therefore requires three coordinated changes:
 
 ## 8. References
 
-- Rust source of truth: `zhuye-agent/crates/protocol/zhuye-protocol/src/{event.rs,event_msg/mod.rs,op.rs,item.rs,submission.rs}`
+- Rust source of truth: `zhuye-agent/crates/protocol/protocol/src/{event.rs,event_msg/mod.rs,op.rs,item.rs,submission.rs}`
 - Host service layer: `crates/zhuye-desktop-host/src/services/` (33 domain modules) + `crates/zhuye-desktop-host/src/domain/` (UI-agnostic domain services)
 - Headless bridge (test-only): `crates/zhuye-desktop-host/examples/desktop_ipc_bridge/` — `core.rs` (agent / config / models / effort), `work.rs` (sessions / workspaces / files / git / shell / pty), `ext.rs` (memory / notes / KMS / permissions / hooks / plugins / skills / MCP / LSP / telemetry / media), `ops.rs` (agents / tasks / teams / squads), `ops_remote.rs` (remote / Tailscale), `ops_workflows.rs` (schedules / autopilot / discussions / pipelines / side channels)
-- Reducer: `crates/zhuye-gpui/src/stores/reducer.rs` (exhaustive over all 64 `EventMsg` variants)
+- Reducer: `crates/zhuye-gpui/src/stores/reducer.rs` (exhaustive over all 66 `EventMsg` variants)
 - Event delivery: `crates/zhuye-gpui/src/app/runtime.rs` (`HostRuntime` + `GpuiPlatformSink`) → `crates/zhuye-gpui/src/stores/agent_store.rs`
 - Contract samples: `tests/contracts/{events,ops,payloads}.json` (three-way parity gate)

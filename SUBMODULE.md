@@ -11,12 +11,12 @@ ZhuYe Desktop (本仓库,workspace 消费端)
   ├─ crates/zhuye-desktop-host/ (纯 Rust 宿主与领域层,嵌入 zhuye_core::AgentThread)
   ├─ crates/zhuye-gpui/         (纯 Rust GPUI 原生前端)
   └─ zhuye-agent/               (submodule → ZhuYe 仓库)
-       └─ crates/{protocol,abilities,resources,orchestration,integrations,runtime}/zhuye-*
+       └─ crates/{protocol,abilities,resources,orchestration,integrations,runtime}/*
 ```
 
-**关键约束**:Cargo 不支持嵌套 workspace。本仓库**不**把核心 crate 列入 `workspace.members`,而是用 `path` 依赖引用(`zhuye-core = { path = "zhuye-agent/crates/runtime/zhuye-core" }`)。
+**关键约束**:Cargo 不支持嵌套 workspace。本仓库**不**把核心 crate 列入 `workspace.members`,而是用 `path` 依赖引用（`zhuye-core = { package = "core", path = "zhuye-agent/crates/runtime/core" }`，并镜像 `core = ...` 供内部 crate 继承）。
 
-⚠️ 核心 crate 用 `workspace = true` 继承依赖,会解析到**本仓库**根 `workspace.dependencies`。因此 `[workspace.dependencies]` 必须完整声明核心 crate 引用的全部 zhuye-* 与外部依赖。
+⚠️ 核心 crate 用 `workspace = true` 继承依赖,会解析到**本仓库**根 `workspace.dependencies`。因此 `[workspace.dependencies]` 必须完整声明核心 crate 引用的全部上游 crate 与外部依赖。
 
 桌面端以 `zhuye_*` 直接导入上游 crate；**数据目录以 submodule 为准**：用户级 `$ZHUYE_HOME` > `$HOME/.zhuye`，工作区级 `<workspace>/.zhuye/`。没有兼容 feature，也不改环境变量。
 
