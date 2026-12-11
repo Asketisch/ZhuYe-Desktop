@@ -137,8 +137,8 @@ fi
 if [ -z "$APP_BIN" ]; then
     APP_BIN="$ROOT/target/debug/zhuye-desktop"
     [ "$WINDOWS_NATIVE" != 1 ] || APP_BIN="$APP_BIN.exe"
-    if ! tcase_log "构建 GPUI 调试二进制(cargo build -p zhuye-gpui)" "$RESULT_DIR/e2e-window-build.log" \
-        cargo build --manifest-path "$ROOT/Cargo.toml" -p zhuye-gpui --bin zhuye-desktop; then
+    if ! tcase_log "构建 GPUI 调试二进制(cargo build -p gpui)" "$RESULT_DIR/e2e-window-build.log" \
+        cargo build --manifest-path "$ROOT/Cargo.toml" -p gpui --bin zhuye-desktop; then
         tfinish
         exit 1
     fi

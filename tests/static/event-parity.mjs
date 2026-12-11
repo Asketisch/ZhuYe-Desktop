@@ -4,7 +4,7 @@
  *
  * 协议 `EventMsg` 的变体名单存在于三处,Rust 协议定义是唯一真源:
  *   1. Rust enum(`zhuye-agent/.../event_msg/mod.rs`)—— serde wire 名;
- *   2. 纯 Rust GPUI reducer(`crates/zhuye-gpui/src/stores/reducer.rs` 的 `match &event.msg`) —— 无通配符穷举消费;
+ *   2. 纯 Rust GPUI reducer(`crates/gpui/src/stores/reducer.rs` 的 `match &event.msg`) —— 无通配符穷举消费;
  *   3. 跨运行时契约样本(`tests/contracts/events.json`)。
  */
 import { readFileSync } from 'node:fs';
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const RUST_ENUM = join(ROOT, 'zhuye-agent/crates/protocol/protocol/src/event_msg/mod.rs');
-const GPUI_REDUCER = join(ROOT, 'crates/zhuye-gpui/src/stores/reducer.rs');
+const GPUI_REDUCER = join(ROOT, 'crates/gpui/src/stores/reducer.rs');
 const CONTRACT = join(ROOT, 'tests/contracts/events.json');
 
 /** serde snake_case 转换(与 `#[serde(rename_all = "snake_case")]` 一致)。 */

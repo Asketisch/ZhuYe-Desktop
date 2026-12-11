@@ -8,7 +8,7 @@
  *   3. GPUI 视图目录主题令牌纪律（不出现直接十六进制硬编码颜色）；
  *   4. 生产 Rust 文件行数预算棘轮（<= 800 行，存量见 baseline.json）；
  *   5. 生产源码无 `dbg!` / `todo!` / `unimplemented!` 调试残留；
- *   6. 多语言字典 `crates/zhuye-gpui/locales/strings.json` 结构与双语完备；
+ *   6. 多语言字典 `crates/gpui/locales/strings.json` 结构与双语完备；
  *   7. 跨运行时契约样本 `tests/contracts/*.json` 解析有效且无退化；
  *   8. 生产源码无硬编码密钥；
  *   9. 遗留 Tauri / React / Node 工具链文件已彻底退场。
@@ -48,16 +48,16 @@ const isRustTestFile = (p) =>
   p.endsWith('tests.rs') || p.includes('/tests/') || p.endsWith('_tests.rs');
 
 const prodRustFiles = [
-  ...walk('crates/zhuye-desktop-host/src', (p) => p.endsWith('.rs')),
-  ...walk('crates/zhuye-gpui/src', (p) => p.endsWith('.rs')),
+  ...walk('crates/desktop-host/src', (p) => p.endsWith('.rs')),
+  ...walk('crates/gpui/src', (p) => p.endsWith('.rs')),
 ].filter((p) => !isRustTestFile(p));
 
 // ── 1. 宿主服务模块声明 ↔ 文件存在性 ────────────────────────────────────────
-const servicesMod = read('crates/zhuye-desktop-host/src/services/mod.rs');
+const servicesMod = read('crates/desktop-host/src/services/mod.rs');
 const serviceMods = [...servicesMod.matchAll(/^pub mod (\w+);/gm)].map((m) => m[1]);
 const missingServiceMods = serviceMods.filter((m) => {
-  const fileA = join(ROOT, `crates/zhuye-desktop-host/src/services/${m}.rs`);
-  const fileB = join(ROOT, `crates/zhuye-desktop-host/src/services/${m}/mod.rs`);
+  const fileA = join(ROOT, `crates/desktop-host/src/services/${m}.rs`);
+  const fileB = join(ROOT, `crates/desktop-host/src/services/${m}/mod.rs`);
   return !existsSync(fileA) && !existsSync(fileB);
 });
 if (serviceMods.length < 20) {
@@ -69,9 +69,9 @@ if (serviceMods.length < 20) {
 }
 
 // ── 2. GPUI NavRoute ↔ 视图渲染器全接线（零占位存根）─────────────────────────
-const navSrc = read('crates/zhuye-gpui/src/ui/nav.rs');
+const navSrc = read('crates/gpui/src/ui/nav.rs');
 const enumMatch = navSrc.match(/pub enum NavRoute \{([\s\S]*?)\n\}/);
-const uiRootSrc = read('crates/zhuye-gpui/src/ui/mod.rs');
+const uiRootSrc = read('crates/gpui/src/ui/mod.rs');
 const wave3StubLeftover = uiRootSrc.includes('Scheduled for Wave 3') || uiRootSrc.includes('wave3_notice_card');
 if (!enumMatch) {
   fail('nav-route-view-exists', 'nav.rs 中解析不到 pub enum NavRoute');
@@ -94,8 +94,8 @@ const MAX_LINES = 800;
 const baseline = existsSync(BASELINE_PATH) ? JSON.parse(read('tests/static/baseline.json')) : {};
 const knownOversized = new Set(baseline['file-size-budget'] ?? []);
 const allOwnRs = [
-  ...walk('crates/zhuye-desktop-host/src', (p) => p.endsWith('.rs')),
-  ...walk('crates/zhuye-gpui/src', (p) => p.endsWith('.rs')),
+  ...walk('crates/desktop-host/src', (p) => p.endsWith('.rs')),
+  ...walk('crates/gpui/src', (p) => p.endsWith('.rs')),
 ];
 const oversized = [];
 for (const f of allOwnRs) {
@@ -131,7 +131,7 @@ if (debugHits.length === 0) {
 
 // ── 5. 多语言字典结构完整性 ───────────────────────────────────────────────
 try {
-  const dict = JSON.parse(read('crates/zhuye-gpui/locales/strings.json'));
+  const dict = JSON.parse(read('crates/gpui/locales/strings.json'));
   const entries = Object.entries(dict);
   const bad = entries.filter(
     ([, v]) =>
@@ -187,7 +187,7 @@ if (secretHits.length === 0) {
 }
 
 // ── 8. GPUI UI 目录主题令牌纪律 ──────────────────────────────────────────
-const uiViewFiles = walk('crates/zhuye-gpui/src/ui', (p) => p.endsWith('.rs') && !isRustTestFile(p));
+const uiViewFiles = walk('crates/gpui/src/ui', (p) => p.endsWith('.rs') && !isRustTestFile(p));
 const colorLeaks = [];
 for (const f of uiViewFiles) {
   const src = read(f);

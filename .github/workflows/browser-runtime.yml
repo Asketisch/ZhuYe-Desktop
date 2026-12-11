@@ -1,4 +1,4 @@
-# 烛夜 ZhuYe 浏览器扩展（CEF OSR + zhuye-browser-host Sidecar）构建与发布流水线。
+# 烛夜 ZhuYe 浏览器扩展（CEF OSR + browser-host Sidecar）构建与发布流水线。
 #
 # 日常随主发布工作流（`.github/workflows/release.yml` `v*`）经 `workflow_call` 同步构建并合并进同版 Release；
 # 亦保留 `browser-runtime-v*` 与 `workflow_dispatch` 供 CEF 运行时独立热修/调试使用。

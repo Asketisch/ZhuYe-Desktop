@@ -54,7 +54,7 @@ jobs:
         run: |
           python -m unittest -v tests.test_runner tests.test_performance tests.verification.test_select_reliability
           python tests/runner.py list >/dev/null
-          printf 'crates/zhuye-gpui/src/stores/reducer.rs\n' | python tests/verification/select_reliability.py --from-file - >/dev/null
+          printf 'crates/gpui/src/stores/reducer.rs\n' | python tests/verification/select_reliability.py --from-file - >/dev/null
       - name: Run artifact codesign entitlements self-test
         run: bash tests/artifact/codesign-entitlements.test.sh
 
@@ -73,7 +73,7 @@ jobs:
           components: rustfmt
 
       - name: cargo fmt --check (own crates)
-        run: cargo fmt -p zhuye-desktop-host -p zhuye-gpui -- --check
+        run: cargo fmt -p desktop-host -p gpui -- --check
 
   rust-linux:
     name: rust L2+L3 gates (ubuntu)
@@ -162,25 +162,25 @@ jobs:
           key: ${{ matrix.target }}
 
       - name: cargo clippy --locked (own crates)
-        run: cargo clippy --locked --target ${{ matrix.target }} -p zhuye-desktop-host -p zhuye-gpui --all-targets
+        run: cargo clippy --locked --target ${{ matrix.target }} -p desktop-host -p gpui --all-targets
 
       - name: cargo test --locked --doc (own crates)
         if: matrix.run_tests
-        run: cargo test --locked --target ${{ matrix.target }} -p zhuye-desktop-host -p zhuye-gpui --doc
+        run: cargo test --locked --target ${{ matrix.target }} -p desktop-host -p gpui --doc
 
       - name: cargo test --locked (own crates)
         if: matrix.run_tests
         env:
           RUST_TEST_THREADS: ${{ matrix.rust_test_threads || '4' }}
         run: |
-          cargo test --locked --target ${{ matrix.target }} -p zhuye-desktop-host --all-targets --no-fail-fast
-          cargo test --locked --target ${{ matrix.target }} -p zhuye-gpui --features test-support --all-targets --no-fail-fast
+          cargo test --locked --target ${{ matrix.target }} -p desktop-host --all-targets --no-fail-fast
+          cargo test --locked --target ${{ matrix.target }} -p gpui --features test-support --all-targets --no-fail-fast
 
       - name: cargo test --locked --no-run (cross target compile check)
         if: ${{ !matrix.run_tests }}
         run: |
-          cargo test --locked --no-run --target ${{ matrix.target }} -p zhuye-desktop-host --all-targets
-          cargo test --locked --no-run --target ${{ matrix.target }} -p zhuye-gpui --features test-support --all-targets
+          cargo test --locked --no-run --target ${{ matrix.target }} -p desktop-host --all-targets
+          cargo test --locked --no-run --target ${{ matrix.target }} -p gpui --features test-support --all-targets
 
   # macOS 腿:与 Windows 腿分离,便于独立命名检查与后续 needs 串行。
   rust-macos:
@@ -204,15 +204,15 @@ jobs:
           workspaces: '. -> target'
 
       - name: cargo clippy --locked (own crates)
-        run: cargo clippy --locked -p zhuye-desktop-host -p zhuye-gpui --all-targets
+        run: cargo clippy --locked -p desktop-host -p gpui --all-targets
 
       - name: cargo test --locked --doc (own crates)
-        run: cargo test --locked -p zhuye-desktop-host -p zhuye-gpui --doc
+        run: cargo test --locked -p desktop-host -p gpui --doc
 
       - name: cargo test --locked (own crates)
         run: |
-          cargo test --locked -p zhuye-desktop-host --all-targets --no-fail-fast
-          cargo test --locked -p zhuye-gpui --features test-support --all-targets --no-fail-fast
+          cargo test --locked -p desktop-host --all-targets --no-fail-fast
+          cargo test --locked -p gpui --features test-support --all-targets --no-fail-fast
 
   e2e-gateway:
     name: headless e2e gateway (ubuntu)
@@ -325,10 +325,10 @@ jobs:
           TARGET_TRIPLE: ${{ matrix.target }}
         run: |
           if [ -n "$TARGET_TRIPLE" ]; then
-            cargo build --locked --target "$TARGET_TRIPLE" -p zhuye-gpui --bin zhuye-desktop
+            cargo build --locked --target "$TARGET_TRIPLE" -p gpui --bin zhuye-desktop
             bin="target/${TARGET_TRIPLE}/debug/zhuye-desktop"
           else
-            cargo build --locked -p zhuye-gpui --bin zhuye-desktop
+            cargo build --locked -p gpui --bin zhuye-desktop
             bin="target/debug/zhuye-desktop"
           fi
           [ "${RUNNER_OS:-}" != "Windows" ] || bin="${bin}.exe"
@@ -392,7 +392,7 @@ jobs:
       - name: Pre-build debug binary (outside scenario timeout)
         shell: bash
         run: |
-          cargo build -p zhuye-gpui --bin zhuye-desktop
+          cargo build -p gpui --bin zhuye-desktop
           echo "E2E_APP_BIN=$(cd target/debug && pwd)/zhuye-desktop" >> "$GITHUB_ENV"
 
       - name: Run native GPUI e2e

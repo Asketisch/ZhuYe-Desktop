@@ -10,8 +10,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 export GATE_STRICT=0
 export E2E_REQUIRED=0
 FIXTURE="$TMP/repo"
-mkdir -p "$FIXTURE/tests" "$FIXTURE/crates/zhuye-desktop-host/tests" "$TMP/bin"
-cp "$ROOT/crates/zhuye-desktop-host/tests/perf_budgets.rs" "$FIXTURE/crates/zhuye-desktop-host/tests/"
+mkdir -p "$FIXTURE/tests" "$FIXTURE/crates/desktop-host/tests" "$TMP/bin"
+cp "$ROOT/crates/desktop-host/tests/perf_budgets.rs" "$FIXTURE/crates/desktop-host/tests/"
 cp "$ROOT/tests/run_all.sh" "$ROOT/tests/lib.sh" "$FIXTURE/tests/"
 cp -R "$ROOT/tests/backend" "$ROOT/tests/e2e" "$ROOT/tests/live" "$FIXTURE/tests/"
 

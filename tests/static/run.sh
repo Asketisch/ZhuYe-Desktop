@@ -44,18 +44,18 @@ check_versions() {
     cargo_root="$(workspace_version)"
     [ -n "$cargo_root" ] || { echo "根 Cargo.toml [workspace.package] 缺少 version"; return 1; }
     for manifest in \
-        "$ROOT/crates/zhuye-desktop-host/Cargo.toml" \
-        "$ROOT/crates/zhuye-gpui/Cargo.toml"
+        "$ROOT/crates/desktop-host/Cargo.toml" \
+        "$ROOT/crates/gpui/Cargo.toml"
     do
         if ! grep -q '^version.workspace = true' "$manifest"; then
             echo "$manifest 未通过 version.workspace = true 继承根版本号 $cargo_root"
             return 1
         fi
     done
-    echo "工作区成员版本一致:$cargo_root (Cargo.toml / zhuye-desktop-host / zhuye-gpui)"
+    echo "工作区成员版本一致:$cargo_root (Cargo.toml / desktop-host / gpui)"
     return 0
 }
-tcase "工作区版本号一致(Cargo.toml / zhuye-desktop-host / zhuye-gpui)" check_versions
+tcase "工作区版本号一致(Cargo.toml / desktop-host / gpui)" check_versions
 
 # ── 3. CHANGELOG 覆盖当前版本 ────────────────────────────────────────────
 check_changelog() {
@@ -148,7 +148,7 @@ check_brand_names() {
     for f in $hits; do
         [ -f "$f" ] || continue
         local leaked
-        if [ "$f" = "$ROOT/crates/zhuye-gpui/locales/strings.json" ]; then
+        if [ "$f" = "$ROOT/crates/gpui/locales/strings.json" ]; then
             leaked=$(node -e '
                 const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
                 const re = /codex|magpie|claude[ _-]?code|codexmonitor|cursor review|cursor 式/i;
@@ -159,7 +159,7 @@ check_brand_names() {
                     if (re.test(txt) && !allow.test(txt)) console.log(`${k}: ${txt}`);
                 }
             ' "$f" 2>/dev/null || true)
-        elif [[ "$f" == "$ROOT/crates/zhuye-desktop-host/src/domain/session_import/"* || "$f" == "$ROOT/crates/zhuye-gpui/src/ui/harness/import_dialog"* ]]; then
+        elif [[ "$f" == "$ROOT/crates/desktop-host/src/domain/session_import/"* || "$f" == "$ROOT/crates/gpui/src/ui/harness/import_dialog"* ]]; then
             # 外部会话导入适配器/弹窗需精准识别与展示外部来源格式（依然拦截无关产品名如 magpie/cursor）。
             leaked=$(grep -niE 'codex|magpie|claude[ _-]?code|codexmonitor|cursor review|cursor 式' "$f" \
                 | grep -viE 'claude_code|"codex"|HarnessKind|claude-[a-z0-9]|anthropic|claude-plugin|ImportSourceKind|ClaudeCode|Codex|codex::|mod codex|\.codex|codex_internal_context|codex_parses' || true)

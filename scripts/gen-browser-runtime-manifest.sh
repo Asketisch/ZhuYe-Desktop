@@ -6,7 +6,7 @@
 #
 # 说明：
 #   - 扫描 <assets_dir> 下 zhuye-browser-cef-*-<platform>.tar.* 归档及其可选 .meta.json 边车信息
-#   - 输出符合 crates/zhuye-desktop-host BrowserRuntimeManifest 结构的 camelCase 清单
+#   - 输出符合 crates/desktop-host BrowserRuntimeManifest 结构的 camelCase 清单
 #   - 支持 --require-platforms=macosarm64,macosx64,windows64,windowsarm64,linux64 强校验
 
 set -euo pipefail
@@ -28,7 +28,7 @@ Options:
   --release-version=VER        Default release version (default: 0.1.0)
   --release-tag=TAG            GitHub Release tag owning these assets (default: browser-runtime-v<VER>)
   --cef-version=VER            Default CEF version
-  --ipc-version=NUM            Expected zhuye-browser-ipc version (auto-read if omitted)
+  --ipc-version=NUM            Expected browser-ipc version (auto-read if omitted)
   --require-platforms=LIST     Comma-separated required platform slugs
   -h, --help                   Show this help
 EOF
@@ -75,7 +75,7 @@ command -v python3 >/dev/null 2>&1 || {
 }
 
 if [ -z "$IPC_PROTOCOL_VERSION" ]; then
-  IPC_PROTOCOL_VERSION="$(python3 - "$REPO_ROOT/crates/zhuye-browser-ipc/src/lib.rs" <<'PY'
+  IPC_PROTOCOL_VERSION="$(python3 - "$REPO_ROOT/crates/browser-ipc/src/lib.rs" <<'PY'
 import pathlib, re, sys
 text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 m = re.search(r"pub\s+const\s+IPC_PROTOCOL_VERSION\s*:\s*u32\s*=\s*(\d+)\s*;", text)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # build.sh —— 烛夜（ZhuYe）纯 Rust GPUI 跨平台原生构建入口。
 #
-# 检测当前操作系统，调用 Cargo 构建 `zhuye-gpui`（可执行名 `zhuye-desktop`），
+# 检测当前操作系统，调用 Cargo 构建 `gpui`（可执行名 `zhuye-desktop`），
 # 并按平台输出可分发原生产物：
 #   macOS   → ZhuYe.app + codesign(Entitlements) + .dmg
 #   Linux   → .deb（以及可选 .AppImage，需 appimagetool）
@@ -341,7 +341,7 @@ PROFILE_DIR="release"
 CARGO_FLAGS=(
   build
   --manifest-path "$REPO_ROOT/Cargo.toml"
-  -p zhuye-gpui
+  -p gpui
   --bin zhuye-desktop
 )
 if $FAST; then
@@ -411,7 +411,7 @@ build_binary() {
     run_cmd lipo -create "$arm_bin" "$x64_bin" -output "$BIN_PATH"
     if $WITH_CEF; then
       for t in aarch64-apple-darwin x86_64-apple-darwin; do
-        run_cmd cargo build --manifest-path "$REPO_ROOT/Cargo.toml" -p zhuye-browser-host --bin zhuye-browser-host --target "$t" $([ "$FAST" = true ] && echo '--profile release-fast' || echo '--release') $($OFFLINE && echo '--offline') $($LOCKED && echo '--locked')
+        run_cmd cargo build --manifest-path "$REPO_ROOT/Cargo.toml" -p browser-host --bin zhuye-browser-host --target "$t" $([ "$FAST" = true ] && echo '--profile release-fast' || echo '--release') $($OFFLINE && echo '--offline') $($LOCKED && echo '--locked')
       done
       local arm_sc="$REPO_ROOT/target/aarch64-apple-darwin/${PROFILE_DIR}/zhuye-browser-host"
       local x64_sc="$REPO_ROOT/target/x86_64-apple-darwin/${PROFILE_DIR}/zhuye-browser-host"
@@ -420,12 +420,12 @@ build_binary() {
   elif [ -n "$TARGET_OVERRIDE" ]; then
     run_cmd cargo "${CARGO_FLAGS[@]}" --target "$TARGET_OVERRIDE"
     if $WITH_CEF; then
-      run_cmd cargo "${CARGO_FLAGS[@]/--bin zhuye-desktop/--bin zhuye-browser-host}" -p zhuye-browser-host --target "$TARGET_OVERRIDE"
+      run_cmd cargo "${CARGO_FLAGS[@]/--bin zhuye-desktop/--bin zhuye-browser-host}" -p browser-host --target "$TARGET_OVERRIDE"
     fi
   else
     run_cmd cargo "${CARGO_FLAGS[@]}"
     if $WITH_CEF; then
-      local sidecar_flags=(build --manifest-path "$REPO_ROOT/Cargo.toml" -p zhuye-browser-host --bin zhuye-browser-host)
+      local sidecar_flags=(build --manifest-path "$REPO_ROOT/Cargo.toml" -p browser-host --bin zhuye-browser-host)
       if $FAST; then sidecar_flags+=(--profile release-fast); else sidecar_flags+=(--release); fi
       $OFFLINE && sidecar_flags+=(--offline)
       $LOCKED && sidecar_flags+=(--locked)
