@@ -1,7 +1,7 @@
 //! 纯 Rust 宿主服务层。
 //!
 //! 承载与 GUI 框架解耦的桌面宿主服务与协调逻辑，
-//! 供 `zhuye-gpui`（直连调用）与 `examples/desktop_ipc_bridge`（无头桥接）共同消费。
+//! 供 `gpui`（直连调用）与 `examples/desktop_ipc_bridge`（无头桥接）共同消费。
 
 pub mod agent;
 pub mod agents;

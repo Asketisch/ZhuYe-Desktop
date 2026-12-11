@@ -1,6 +1,6 @@
 //! 纯 Rust 宿主服务层统一错误类型。
 //!
-//! 供 `zhuye-desktop-host::services`、纯 Rust GPUI 前端与 Tauri 适配命令层共同使用，
+//! 供 `desktop-host`（`zhuye_desktop_host::services`）、纯 Rust GPUI 前端与 Tauri 适配命令层共同使用，
 //! 通过 `HostResult<T>` 统一返回可读错误消息，并在启用序列化时透传给兼容适配层。
 
 use serde::Serialize;

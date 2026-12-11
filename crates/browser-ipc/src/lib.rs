@@ -1,4 +1,4 @@
-//! 烛夜嵌入式浏览器宿主（`zhuye-desktop-host`）与 CEF Sidecar（`zhuye-browser-host`）
+//! 烛夜嵌入式浏览器宿主（`desktop-host`）与 CEF Sidecar（`zhuye-browser-host`）
 //! 之间的共享轻量化 IPC 协议与共享内存三缓冲帧环。
 
 #![deny(missing_docs)]

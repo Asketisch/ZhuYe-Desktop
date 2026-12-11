@@ -110,7 +110,7 @@ pub struct BrowserRuntimeManifest {
     pub release_tag: Option<String>,
     /// 打包内嵌的 CEF 版本号。
     pub cef_version: String,
-    /// 要求的 `zhuye-browser-ipc` 协议版本号。
+    /// 要求的 `browser-ipc`（`zhuye_browser_ipc`）协议版本号。
     pub ipc_protocol_version: u32,
     /// 清单生成时间戳（RFC3339，可选）。
     #[serde(default)]

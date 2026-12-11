@@ -1,10 +1,10 @@
-# crates/zhuye-gpui/ —— 纯 Rust GPUI 原生前端
+# crates/gpui/ —— 纯 Rust GPUI 原生前端
 
 > **何时读我**：修改纯 Rust GPUI 原生桌面界面（窗口运行loop、主题 token、i18n、事件归约、原生控件或业务视图）前读我。
 
 ## 层定位
 
-本 crate（`zhuye-gpui`）是基于 `longbridge/gpui-kit`（`gpui-fast` Metal/Vulkan/DX12 后端，禁止同时启用 `gpui-pre`）构建的纯 Rust 原生桌面前端，直接通过 Rust 方法调用消费 `crates/zhuye-desktop-host`，零 WebView 与零 JSON-IPC 往返开销。
+本 crate（`gpui`，lib `zhuye_gpui`）是基于 `longbridge/gpui-kit`（`gpui-fast` Metal/Vulkan/DX12 后端，禁止同时启用 `gpui-pre`）构建的纯 Rust 原生桌面前端，直接通过 Rust 方法调用消费 `crates/desktop-host`，零 WebView 与零 JSON-IPC 往返开销。
 
 ## 模块布局
 
@@ -27,5 +27,5 @@
 
 ## 深入阅读
 
-- [../zhuye-desktop-host/AGENTS.md](../zhuye-desktop-host/AGENTS.md) — 纯 Rust 宿主服务与 `MinimalAgent`
+- [../desktop-host/AGENTS.md](../desktop-host/AGENTS.md) — 纯 Rust 宿主服务与 `MinimalAgent`
 - [../../AGENTS.md](../../AGENTS.md) — 根导航与设计系统 / 验证规范

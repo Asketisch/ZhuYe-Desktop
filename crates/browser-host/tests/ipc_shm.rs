@@ -1,4 +1,4 @@
-//! `zhuye-browser-host` Sidecar 集成测试：验证 TCP IPC 建连、`ShmTripleBuffer` 像素传输与 CDP 路由。
+//! `browser-host` Sidecar 集成测试：验证 TCP IPC 建连、`ShmTripleBuffer` 像素传输与 CDP 路由。
 
 use std::time::Duration;
 

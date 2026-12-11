@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/zhuye-browser-ipc",
-    "crates/zhuye-browser-host",
-    "crates/zhuye-desktop-host",
-    "crates/zhuye-gpui",
+    "crates/browser-ipc",
+    "crates/browser-host",
+    "crates/desktop-host",
+    "crates/gpui",
 ]
 exclude = [
     "archive/tauri",
@@ -166,8 +166,8 @@ zhuye         = { package = "facade", path = "zhuye-agent/crates/runtime/facade"
 facade        = { path = "zhuye-agent/crates/runtime/facade" }
 
 # Desktop 自有宿主协调与领域层路径别名
-zhuye-browser-ipc  = { path = "crates/zhuye-browser-ipc" }
-zhuye-desktop-host = { path = "crates/zhuye-desktop-host" }
+zhuye-browser-ipc  = { package = "browser-ipc", path = "crates/browser-ipc" }
+zhuye-desktop-host = { package = "desktop-host", path = "crates/desktop-host" }
 fs2                = "0.4"
 tempfile           = "3"
 memmap2            = "0.9"
@@ -203,7 +203,7 @@ insta              = { version = "1", features = ["yaml"] }
 # 探索,补手写用例盲区(桌面侧已在 src-tauri dev-dependencies 使用)。
 proptest           = "1"
 
-# Tauri 已退役：桌面端纯 Rust 宿主机与 GPUI 原生界面见 crates/zhuye-desktop-host 与 crates/zhuye-gpui。
+# Tauri 已退役：桌面端纯 Rust 宿主机与 GPUI 原生界面见 crates/desktop-host 与 crates/gpui。
 
 # LLM/Tools(核心 crate 依赖,需在此声明供 workspace=true 解析)
 reqwest            = { version = "0.12", features = ["json", "stream", "gzip", "rustls-tls"] }
