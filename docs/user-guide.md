@@ -69,7 +69,7 @@ cargo run -p zhuye-gpui --bin zhuye-desktop
 | 审批与问答 | 工具 / 钩子 / 计划审批弹窗与内联条（允许一次 / 始终允许 / 内联编辑 JSON 参数再授权 `ApproveEdited` / 拒绝）；多问题多选问答面板；计划审阅与执行 |
 | 终端 | 原生 VTE + `portable-pty` GPU 栅格终端页签（CJK 宽字符、SGR 鼠标） |
 | 浏览器 | 底部停靠「浏览器」页签：受控浏览器的实时画面、地址栏导航与设备尺寸模拟，可用鼠标键盘直接操作（见 [plans/browser-control.md](plans/browser-control.md)） |
-| 编排与扩展 | 子代理、任务板 / 团队、目标模式、定时任务、流水线；侧通道 + `/btw` 旁白问答 + 多模型匿名盲测对比（`Arena`）；20 项默认/门控插件、候选技能隔离审批队列（`Marketplace`）、HTTP MCP OAuth PKCE 登录/撤销与受控 `PluginUiHints` 插槽 |
+| 编排与扩展 | 子代理、任务板 / 团队、目标模式、定时任务、流水线；侧通道 + `/btw` 旁白问答 + 多模型匿名盲测对比（`Arena`）；23 项默认/门控插件（含 `Standard` / `Pure` 预设切换）、候选技能隔离审批队列（`Marketplace`）、HTTP MCP OAuth PKCE 登录/撤销与受控 `PluginUiHints` 插槽 |
 | 安全与沙箱 | 工具权限规则、16 事件 Hooks 守卫、OS 沙箱（Seatbelt / Landlock）+ 出站域名白名单（`network_allowlist`）与 `strict_network` 严格开关、`.git` 写保护三态开关、`zhuye-audit` 审计日志与 `privacy-masking` 出站/流式可逆脱敏 |
 | 观测 | Inspector（token / 凭证池 / 计划 / todo / 侧通道 / `spill-locator` 溢出工件读取）、Traces（model-io + Span 树 + `Plugins` 插槽页签）、会话统计与记忆溯源热度 |
 | 模型组与额度 | 模型组为唯一接入单元，组内多凭据自动轮转与 `CircuitBreaker` 熔断监控/手动复位；支持 `Sticky` / `Rotate` / `Usage` / `ExpiryFirst` 调度策略、`intent_routing` 意图分流与免费模型池 `tos_avoid` 避险过滤；额度耗尽自动跨组切换（可关闭，60s 防抖）；zhipu / kimi / minimax / zenmux 官方用量 API 查询 |

@@ -16,7 +16,7 @@
 
 对于桌面端端到端能力开发，按以下顺序遵循路径：
 
-1. 上游引擎 / 协议类型：`zhuye-agent/crates/protocol/zhuye-protocol/src/{event.rs,event_msg/mod.rs,op.rs,item.rs}` 或 `zhuye-*` 核心 crate（改 ZhuYe 仓库后升级 submodule）
+1. 上游引擎 / 协议类型：`zhuye-agent/crates/protocol/protocol/src/{event.rs,event_msg/mod.rs,op.rs,item.rs}` 或 `zhuye-*` 核心 crate（改 ZhuYe 仓库后升级 submodule）
 2. 跨运行时 UI 无关领域逻辑与宿主机服务：`crates/zhuye-desktop-host/src/domain/<domain>.rs` → `crates/zhuye-desktop-host/src/services/<domain>`（+ `crates/zhuye-desktop-host/src/state/`）
 3. 无头桥接测试面（如为 CLI/网关全链路暴露）：`crates/zhuye-desktop-host/examples/desktop_ipc_bridge/`
 4. 纯 Rust GPUI 状态与事件归约：`crates/zhuye-gpui/src/stores/{agent,reducer,background_sessions}.rs` + `crates/zhuye-gpui/src/app/runtime.rs`
@@ -38,13 +38,13 @@
 | 更改会话列表（侧栏 / 置顶 / 归档） | `crates/zhuye-gpui/src/ui/conversation/sidebar/`、`crates/zhuye-desktop-host/src/services/sessions/` |
 | 更改设置持久化、模型组配置与路由策略 / 熔断控制 | `crates/zhuye-gpui/src/ui/settings/`（含 `routing_panel.rs`）、`crates/zhuye-gpui/src/stores/preferences/`、`crates/zhuye-desktop-host/src/services/{config,models}/` |
 | 更改 coding plan / 额度 failover | `crates/zhuye-desktop-host/src/state/quota/`、`crates/zhuye-desktop-host/src/state/reload.rs`、`crates/zhuye-gpui/src/ui/knowledge/models.rs` |
-| 更改会话级装配（M4 / 脱敏 / coordinator）或配置热重载口径 | `crates/zhuye-desktop-host/src/state/{session_deps,thread_factory,reload}.rs`（装配逻辑单源在 `zhuye-agent/crates/runtime/zhuye-session/`） |
-| 更改 20 项默认内置插件、`PluginUiHints` 与候选技能审核 | `crates/zhuye-desktop-host/src/services/plugins/{bundled_catalog,ui_hints}.rs`、`crates/zhuye-gpui/src/ui/knowledge/{marketplace_candidates,marketplace_ops}.rs`、`crates/zhuye-gpui/src/ui/telemetry/trace_page.rs` |
+| 更改会话级装配（M4 / 脱敏 / coordinator）或配置热重载口径 | `crates/zhuye-desktop-host/src/state/{session_deps,thread_factory,reload}.rs`（装配逻辑单源在 `zhuye-agent/crates/runtime/session/`） |
+| 更改 23 项默认内置插件、`PluginProfile` 预设、`PluginUiHints` 与候选技能审核 | `crates/zhuye-desktop-host/src/services/plugins/{bundled,bundled_catalog,ui_hints}.rs`、`crates/zhuye-gpui/src/ui/knowledge/{plugin_profile_card,marketplace_candidates,marketplace_ops}.rs`、`crates/zhuye-gpui/src/ui/telemetry/trace_page.rs` |
 | 官方二进制插件 Release 下载、端侧 GGUF 模型与 Marketplace/镜像加速 | `crates/zhuye-desktop-host/src/domain/download_mirrors.rs`、`crates/zhuye-desktop-host/src/services/{download,skills_accel}.rs`、`crates/zhuye-desktop-host/src/services/plugins/{release_catalog,release_installer,model_downloader,marketplace_ops}.rs`、`crates/zhuye-gpui/src/ui/knowledge/{release_plugins_card,distill_model_box,marketplace_tab,marketplace_release_ops,plugin_config_form}.rs` |
 | 更改 MCP / LSP 接入、插件 MCP 运行时、PKCE OAuth 或外部工具注册 | `crates/zhuye-desktop-host/src/{mcp,mcp_tools,lsp_runtime}.rs`、`crates/zhuye-desktop-host/src/state/plugins/mount.rs`、`crates/zhuye-desktop-host/src/services/{mcp,mcp_oauth}.rs`、`crates/zhuye-gpui/src/ui/knowledge/{mcp_page,mcp_oauth_ui}.rs`、`crates/zhuye-gpui/src/ui/conversation/takeover_elicitation.rs` |
 | 更改 `/btw` 旁白侧通道与 `Arena` 多模型盲测对比 | `crates/zhuye-gpui/src/ui/connect/arena_panel.rs`、`crates/zhuye-desktop-host/src/services/plugins/` |
 | 更改后台记忆整理 | `crates/zhuye-desktop-host/src/state/memory_consolidation.rs` |
-| 更改运行时内置扩展工具接线（memory / preference / cron / queue / goal） | `crates/zhuye-desktop-host/src/state/exec_tools.rs`（工具逻辑在 `zhuye-agent/crates/runtime/zhuye-session/` 的 `extensions.rs` 与 `bundled_plugins/`，不复制）、`crates/zhuye-gpui/src/ui/knowledge/memory_preferences.rs` |
+| 更改运行时内置扩展工具接线（memory / preference / cron / queue；goal 已迁入 `GoalModePlugin`） | `crates/zhuye-desktop-host/src/state/exec_tools.rs`（工具逻辑在 `zhuye-agent/crates/runtime/session/` 的 `extensions.rs` 与 `bundled_plugins/`，不复制）、`crates/zhuye-gpui/src/ui/knowledge/memory_preferences.rs` |
 | 更改偏好审批（接受 / 拒绝 / 忘记） | `crates/zhuye-desktop-host/src/services/preference.rs`、`crates/zhuye-gpui/src/ui/knowledge/{memory_preferences,memory_page}.rs` |
 | 更改 OS 沙箱开关、出站域名白名单与 `.git` 写保护 | `crates/zhuye-desktop-host/src/domain/sandbox.rs`、`crates/zhuye-desktop-host/src/state/{sandbox,sandbox_writable,submit}.rs`、`crates/zhuye-gpui/src/ui/connect/sandbox_page.rs` |
 | 增删命令面板条目 | `crates/zhuye-gpui/src/ui/harness/palette/` |

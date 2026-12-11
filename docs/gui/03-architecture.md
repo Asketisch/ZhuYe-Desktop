@@ -601,7 +601,7 @@ export async function onZhuyeEvent(handler: (event: Event) => void) {
 
 ```bash
 # 在 zhuye-protocol 加 example
-cargo run -p zhuye-protocol --example dump_schema > /tmp/zhuye-schema.json
+cargo run -p protocol --example dump_schema > /tmp/zhuye-schema.json
 
 # 前端用 json2ts 转 TS
 npx json2ts /tmp/zhuye-schema.json -o src/types/protocol.ts

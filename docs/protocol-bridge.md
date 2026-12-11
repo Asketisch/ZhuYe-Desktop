@@ -14,7 +14,7 @@
 ## 1. 信封
 
 ```rust
-// zhuye-agent/crates/protocol/zhuye-protocol/src/event.rs
+// zhuye-agent/crates/protocol/protocol/src/event.rs
 pub struct Event {
     pub id: String,     // matches Submission.id; EVENT_ID_NONE = "" for lifecycle
     pub msg: EventMsg,  // serde-tagged enum (snake_case)
@@ -40,7 +40,7 @@ pub struct Event {
 
 ## 2. 提交（UI → 后端）
 
-`Op` 变体列在 `zhuye-agent/crates/protocol/zhuye-protocol/src/op.rs` 中。GUI 构造后经宿主服务提交；无头桥接器把每个 Op 映射为一个 `zhuye_*` 命令名。完整集合见下方 §2.0 表格；规范的 Op→命令映射是唯一真相源，应在 `zhuye-protocol/src/op.rs` 变更时重新生成。
+`Op` 变体列在 `zhuye-agent/crates/protocol/protocol/src/op.rs` 中。GUI 构造后经宿主服务提交；无头桥接器把每个 Op 映射为一个 `zhuye_*` 命令名。完整集合见下方 §2.0 表格；规范的 Op→命令映射是唯一真相源，应在 `zhuye-protocol/src/op.rs` 变更时重新生成。
 
 > **注**:除 `UserInput` 经 `zhuye_submit` 接受完整 `Submission` 外,其余 Op 命令
 > 在各自宿主服务内部构造 `Op` 并经 `MinimalAgent::submit_op` 投递。
@@ -80,7 +80,7 @@ pub struct Event {
 | `zhuye_set_model` | `{ group, model, label? }` | `string`（**已解析**的完整 spec；无任何显式 model 时空串） | `services::config`。运行中切换模型 / 钉住模型组内的 coding plan（协议 `Op` 无 SetModel）：写 `[active].group` + `[active].credential`（`label` 非空时钉住该组内凭据条目）→ 复用 `zhuye_save_config` 同款写盘 + `hot_reload_provider_stack`（重建 registry + 强制重绑），下一个 turn 生效。`group` **必须是已声明的模型组 id**（`[[model_group]]` 的 `id`，组 id 即 registry 池名与模型 spec 前缀）—— 未知组 id 报错并列出当前可用组 id；未钉住时 model 写组级 `model` 字段，spec = `<组id>/<model>`；`label` 命中 `[[<组id>.credentials]]` 条目时 model 写入条目自身（条目 model 优先于组级）；`label` 缺省 → 清掉 `[active].credential` 且 model 走组级 `model`；`label` = `'default'`（组级 `api_key` 隐式条目）同样走组级；显式 `label` 找不到条目报错。上游 `resolve_model` 诚实解析（env > 钉住条目 model > 组级），未显式配置**不编造内置默认** → 返回空串，UI 显示「未配置模型」。**动态值**：model 写成 `"free"`（运行时从模型组清单里挑免费模型）时，返回值是**解析后的真实 id**（如 `openai/union-alpha`），不是占位串 `openai/free`；解析失败（清单不可达 / 没有免费模型 / `[model_discovery] enabled = false`）→ 命令报 `Err`，原因如实回传。Composer 内联模型选择器与模型组页消费 |
 | `zhuye_query_plan_quota` | `{ baseUrl, apiKey, checkVia }` | `PlanQuotaSnapshot`（`{ success, error, utilization, remaining_tokens, max_tokens, resets_at, balance, currency }` —— v1.12 加钱包余额与币种,套餐窗口类为 null） | `services::config`。手动查询模型组内凭据的配额用量（模型组页凭据编辑器的「查询用量」按钮，仅对配置了 `quota.check_via` 的凭据开放）：配额声明挂在**模型组内的凭据条目**上（`[[<组id>.credentials]]` 的 `[quota]` 子表），运行时按「组 id → 组内凭据 → quota 配置」收集（见 `state/quota/mod.rs::install_quota_tracker`，tracker 构建在上游 `ZhuyeConfig::build_quota_tracker`，池名 = 组 id）；`checkVia`（全量 QuotaSource 13 家:v1.12 起 `kimi \| zhipu \| minimax \| zenmux` 套餐窗口类 + `deepseek \| moonshot \| siliconflow \| stepfun \| openrouter \| novita \| zhipu_balance \| aihubmix \| newapi` 钱包余额类,端点对齐 QuotaHub;钱包类判定走 `balance <= 0`,`max_tokens = 0` = 本地窗口不判耗尽）经 `state/quota/mod.rs::make_provider` 同一份映射实例化 `zhuye_llm::QuotaProvider`，对着厂商用量 API 查询（端点与 cc-switch 一致），与运行时 failover 判定共用实现。传显式 `baseUrl`/`apiKey`（非组 id + label），编辑中未保存的表单也能试查。`volcengine` / `anthropic_usage` / `open_a_i_usage` 暂未实现 → 命令报错；网络瞬时失败折叠为 `success=false`（与确定性失败同形，UI 处理一致） |
 | `zhuye_get_effort` | `null` | `string`（`low \| medium \| high \| xhigh \| max \| ultra`；上游 v1.x 起 max/ultra、`fix/effort-xhigh-ladder` 起 xhigh） | `services::effort`。直读线程内 `AgentConfig::current_effort()`（协议无 effort 回读事件）；线程未安装时回落 `low`。Composer 内联思考深度与 Models 页分段控件初始化用 |
-| `zhuye_goal_snapshot` | `null` | `GoalSnapshotPayload \| null`（snake_case,镜像 Rust `zhuye_goal::GoalState`） | `services::agent`。**目标模式状态快照**(v1.7):直读 `AgentThread::goal_snapshot()`;目标模式无协议事件,本读口是「是否活跃 / 第几轮 / LM 判定 / 累计 token」的唯一权威来源。未进入目标模式(rebind 丢控制器同)返回 `null`。前端 store 的 `syncGoalSnapshot` 在会话 hydrate 后与 goal turn 收尾拉取,校准 `goalActive` 投影并供 Composer goal 徽标 tooltip 展示轮次 / token / 状态 |
+| `zhuye_goal_snapshot` | `null` | `GoalSnapshotPayload \| null`（snake_case,镜像 Rust `zhuye_protocol::GoalState`） | `services::agent`。**目标模式状态快照**(v1.7 / v0.1.24 起由 `zhuye_protocol::GoalState` 与 `GoalModePlugin` 承载):直读 `AgentThread::goal_snapshot()`;目标模式无协议事件,本读口是「是否活跃 / 第几轮 / LM 判定 / 累计 token」的唯一权威来源。未进入目标模式(rebind 丢控制器同)返回 `null`。前端 store 的 `syncGoalSnapshot` 在会话 hydrate 后与 goal turn 收尾拉取,校准 `goalActive` 投影并供 Composer goal 徽标 tooltip 展示轮次 / token / 状态 |
 | `zhuye_list_tools` | `null` | `Vec<{ name, description }>` | `services::config`|
 | `zhuye_list_plugin_commands` | `null` | `Vec<PluginCommandInfo>`（`{ name, description? }`） | `services::plugins`。已挂载插件的 slash 命令只读快照（composer 弹层候选数据源）：取插件运行时的 `CommandRegistry.list()`；未挂载（占位线程 / 无 enabled 插件 / HOME 缺失）返回空列表。`name` 为命令全名（`plugin:ns:name` 形式），前端以 `/name args` 提交，展开仍由后端 submit 边界 `expand_submission` 统一做 —— 此命令无文件 IO |
 | `zhuye_credential_pool_status` / `zhuye_recovery_state` / `zhuye_config_info` | `null` | `CredentialPoolStatus[]` / `SubagentCallRecord[]` / `ConfigInfo`（均 camelCase） | `services::runtime_status`。凭证池健康度、已完成的子代理调用、配置位置与分析健康度。`CredentialPoolStatus` = `{ group, endpoint, total, healthy, healthyLabels }`：**按模型组逐组一条**（组 id = registry 池名，endpoint = 组的接入端点 `openai` / `anthropic` / `ollama`），`total` = 组内凭据总数（含组级 `api_key` 的隐式条目），`healthy` / `healthyLabels` = 当前未处于冷却的凭据；组内无凭据的组不出现。`ConfigInfo.issues` 返回配置问题的 `key` 和 `level`，由 `domain::config_health` 基于当前配置生成。 |
@@ -245,13 +245,14 @@ pub struct Submission {
 | `zhuye_enter_goal_mode` | `{ goal, verifyCommand?, tokenBudget? }` | `Op::EnterGoalMode` | `services::agent` |
 | `zhuye_exit_goal_mode` | `null` | `Op::ExitGoalMode` | `services::agent` |
 | `zhuye_kill_background_task` | `{ taskId }` | `Op::KillBackgroundTask` | `services::agent` |
+| `zhuye_query_plugins` | `null` | `Op::QueryPlugins` | `services::plugins` |
 | `zhuye_set_effort` | `{ level }` | `Op::SetEffort` | `services::effort` |
 | `zhuye_effort_capability` | `null` | （读口，非 `Op`） | `services::effort` |
 | `zhuye_add_permission_rule` | `{ rule }` | （非 `Op`） | `services::permissions` |
 | `zhuye_list_bundled_plugins` | `null` | （读口，非 `Op`） | `services::plugins` |
 | `zhuye_save_plugin_config` | `{ id, config }` | （非 `Op`） | `services::plugins` |
 
-### 2.1 `UserInputItem`（`zhuye-agent/crates/protocol/zhuye-protocol/src/item.rs`）
+### 2.1 `UserInputItem`（`zhuye-agent/crates/protocol/protocol/src/item.rs`）
 
 | 变体 | 字段 | 前端来源 |
 |---|---|---|
@@ -295,7 +296,7 @@ pub struct Submission {
 
 ## 3. 事件（后端 → UI）
 
-`EventMsg` 使用 `#[serde(tag = "type", rename_all = "snake_case")]`（变体列表位于 `zhuye-agent/crates/protocol/zhuye-protocol/src/event_msg/mod.rs`）。
+`EventMsg` 使用 `#[serde(tag = "type", rename_all = "snake_case")]`（变体列表位于 `zhuye-agent/crates/protocol/protocol/src/event_msg/mod.rs`）。
 
 > **命名**：Rust `enum` 使用 **PascalCase 结构变体**（如 `TurnStarted(TurnStartedEvent)`），但 serde 发出 **snake_case** 鉴别器（`turn_started`）供前端使用。前端 TypeScript 使用 snake_case 形式。
 
@@ -433,11 +434,13 @@ v1.7（submodule develop）起提示词预设升级为**两级目录**：`source
 | `prompt_switched` | `PromptSwitchedEvent`：`action: String`（`"reload"`；预留未来聚焦切换的层名）、`active_layers: Vec<String>`（重扫后当前 spec 的生效用户层） | toast 提示「提示词已刷新」并展示新命中层；reducer 更新 `store.prompt.activeLayers` + 记 `switchedAt`。「重新扫描」按钮发起 `switch` 动作（用户改了 `.zhuye/prompts/*.md` 后让改动即时生效） |
 | `extensions_rescanned` | `ExtensionsRescannedEvent`：`skills: usize`（重扫后条目总数，文件型 + 插件型；未请求为 0）、`commands: bool`（commands 重扫是否被处理，当前恒 `false`） | `zhuye_rescan_extensions`（§2）的应答；reducer toast 提示「skills 已刷新」并展示条目总数。GUI 触发按钮待接（能力矩阵 🟡） |
 
-### 3.12 Plugin / Quota (2)
+### 3.12 Plugin / Quota (4)
 
 | 变体 | 字段 | UI |
 |---|---|---|
 | `plugin_loaded` | `PluginLoadedEvent`：`plugin: String`、`scope: String`、`version: String`、`skill_count: usize`、`command_count: usize` | 插件加载成功时发送。前端事件存储保留最近一次加载记录；当前运行状态通过 `zhuye_list_plugins` 的 `runtime` 快照查询。 |
+| `plugins_configured` | `PluginsConfiguredEvent`：`profile: String`（`"standard"`/`"pure"`）、`active_plugins: Vec<String>`、`disabled_plugins: Vec<String>`、`bundled_plugins: Vec<BundledPluginStatus>` | 握手期广播本会话实际启用的插件与预设配置。GPUI reducer 写入 `AgentState::plugin_capabilities`，供 Marketplace `Plugins` 页「插件装配预设」卡片实时展示活跃/禁用状态与能力摘要。 |
+| `plugin_state` | `PluginsConfiguredEvent`（同上） | 响应 `Op::QueryPlugins` 时返回实时插件状态快照；GPUI reducer 同构更新 `AgentState::plugin_capabilities`。 |
 | `quota_exhausted` | `QuotaExhaustedEvent`：`provider: String`、`label: String`、`used_tokens: u64`、`max_tokens: u64`、`window_ends_secs: u64`。v1.12 起三个来源:quota_tracker 窗口耗尽、**错误体耗尽分类**（402 / `insufficient_quota` / `RESOURCE_EXHAUSTED` 等按 `QuotaExhausted` 长冷却而非 GiveUp）、smart-switch 编排器主动轮询预判 | toast warn「配额耗尽」+ 自动 failover（`stores/agent/policy/planFailover.ts` 消费;主路径已升级为 routing 信号跟随） |
 
 ### 3.13 Side-channel agent (3) — v1.x WP9
@@ -485,6 +488,7 @@ v1.x 可靠性与治理批次新增的诊断事件族,均为引擎主动推送�
 | `mcp_elicitation` | `mcp_elicitation_response` | `id = request_id` | MCP server 的人机交互请求（form 收集字段 / link 引导打开 url）。`action` 直透服务端协议值 `accept` / `decline` / `cancel`；form 的 `content` = `{字段名: 值}`（字段名不得改写）。宿主先登记 waiter 再发事件（顺序关键，回执早于登记会被引擎当「无对应 waiter」丢弃）；无人应答引擎按 TTL 以 `cancel` 了结（fail-closed） |
 | `plan_request` | `plan_approval` | `id = plan_id` | `enter_plan_mode` 发起；进入使用 `manual_approve`，暂不进入使用 `revise`。桌面端：决策受理即登记 `resolved_plan_gates`，bind 快照不再重发该 gate（引擎上游不清挂起注册表的僵尸条目，见 `zhuye_bind_session` 行）；工作模式已为 Plan 时选 `/plan` 提示词预设可跳过本 gate（引擎 tool_exec 对 Plan 模式下的 EnterPlanMode 调用不再派发审批） |
 | `plan_ready` | `plan_approval` | `id = plan_id` | |
+| `plugin_state` | `query_plugins` | `id = submission.id` | 响应 `Op::QueryPlugins` 返回当前 `PluginsConfiguredEvent` 状态快照 |
 | `*_delta` / `*_complete` | （任何用户操作） | `id = submission.id` | 流式块共享提交 id |
 
 ---
@@ -498,7 +502,7 @@ v1.x 可靠性与治理批次新增的诊断事件族,均为引擎主动推送�
 
   ```bash
   # 在 ZhuYe 仓库中：
-  cargo run -p zhuye-protocol --example dump_schema > /tmp/zhuye-schema.json
+  cargo run -p protocol --example dump_schema > /tmp/zhuye-schema.json
   # 在烛夜 ZhuYe 桌面端仓库中：
   cargo check --workspace --all-targets
   ```
@@ -514,7 +518,7 @@ v1.x 可靠性与治理批次新增的诊断事件族,均为引擎主动推送�
 ### 6.1 提交侧（UI → 宿主机）
 
 ```rust
-// zhuye-agent/crates/protocol/zhuye-protocol/src/submission.rs
+// zhuye-agent/crates/protocol/protocol/src/submission.rs
 pub struct Submission {
     pub id: String,       // 配对 id；在产出 Event 时原样回传
     pub op: Op,           // 待执行的操作
@@ -524,7 +528,7 @@ pub struct Submission {
 }
 ```
 
-`Op` 变体列于 `zhuye-agent/crates/protocol/zhuye-protocol/src/op.rs`；GUI 构造后经 `services::agent::submit_json` / `submit_op` 交给 `MinimalAgent`。
+`Op` 变体列于 `zhuye-agent/crates/protocol/protocol/src/op.rs`；GUI 构造后经 `services::agent::submit_json` / `submit_op` 交给 `MinimalAgent`。
 
 ### 6.2 宿主服务
 
@@ -539,7 +543,7 @@ let status = services::config::agent_status(&host.agent).await;
 
 ### 6.3 Reducer 模式
 
-`crates/zhuye-gpui/src/stores/reducer.rs::reduce_event` 是规范 reducer：**穷举匹配全部 64 个 `EventMsg` 变体**（含 `WorkspaceChanges`），不含 `_ =>` 通配（由编译器强制与协议奇偶）。Store 经 `AgentStore::ingest_foreground_batch`（8ms/120Hz 批交付）与 `AgentStore::ingest_background_event`（非前台线程）摄取事件。
+`crates/zhuye-gpui/src/stores/reducer.rs::reduce_event` 是规范 reducer：**穷举匹配全部 66 个 `EventMsg` 变体**（含 `WorkspaceChanges`、`PluginsConfigured`、`PluginState`），不含 `_ =>` 通配（由编译器强制与协议奇偶）。Store 经 `AgentStore::ingest_foreground_batch`（8ms/120Hz 批交付）与 `AgentStore::ingest_background_event`（非前台线程）摄取事件。
 
 因此新增协议变体需要三处协同改动：
 
@@ -564,9 +568,9 @@ let status = services::config::agent_status(&host.agent).await;
 
 ## 8. 参考
 
-- Rust 真相源：`zhuye-agent/crates/protocol/zhuye-protocol/src/{event.rs,event_msg/mod.rs,op.rs,item.rs,submission.rs}`
+- Rust 真相源：`zhuye-agent/crates/protocol/protocol/src/{event.rs,event_msg/mod.rs,op.rs,item.rs,submission.rs}`
 - 宿主服务层：`crates/zhuye-desktop-host/src/services/`（33 个领域模块）+ `crates/zhuye-desktop-host/src/domain/`（UI 无关领域服务）
 - 无头桥接器（仅测试）：`crates/zhuye-desktop-host/examples/desktop_ipc_bridge/` —— `core.rs`（agent / config / models / effort）、`work.rs`（sessions / workspaces / files / git / shell / pty）、`ext.rs`（memory / notes / KMS / permissions / hooks / plugins / skills / MCP / LSP / telemetry / media）、`ops.rs`（agents / tasks / teams / squads）、`ops_remote.rs`（remote / Tailscale）、`ops_workflows.rs`（schedules / autopilot / discussions / pipelines / side channels）
-- Reducer：`crates/zhuye-gpui/src/stores/reducer.rs`（穷举全部 64 个 `EventMsg` 变体）
+- Reducer：`crates/zhuye-gpui/src/stores/reducer.rs`（穷举全部 66 个 `EventMsg` 变体）
 - 事件交付：`crates/zhuye-gpui/src/app/runtime.rs`（`HostRuntime` + `GpuiPlatformSink`）→ `crates/zhuye-gpui/src/stores/agent_store.rs`
 - 契约样本：`tests/contracts/{events,ops,payloads}.json`（三方奇偶门禁）

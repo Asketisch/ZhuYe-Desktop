@@ -4,6 +4,12 @@
 
 ## 未发布
 
+- **对齐 `zhuye-agent` 上游 `main`（`2b723bc`，含 `v0.1.24` 插件化与内核目录重构）**：
+  - **Manifest 与目录对齐**：同步根 `Cargo.toml` 全量 49 个上游 crate 的双键依赖映射（目录与 `[package].name` 去除 `zhuye-` 前缀，保留 `zhuye_*` lib 别名；移除已废弃 `.gitmodules` / `third_party/agent-browser`）；更新静态奇偶与目录引用脚本（`tests/static/{manifest-parity.test.sh,event-parity.mjs,op-parity*.mjs}`）及 `code_search` 源码探针路径。
+  - **协议契约升级（`Op` 29→30，`EventMsg` 64→66）**：契约清单 `tests/contracts/{ops,events}.json` 与 GPUI 穷尽归约器 `stores::reducer` 接入 `Op::QueryPlugins` 与 `EventMsg::{PluginsConfigured, PluginState}`（写入 `AgentState::plugin_capabilities` 并在切换会话/重置时同步）；全工作区 `GoalState` / `GoalStatus` / `GoalVerdict` 收敛至 `zhuye_protocol`，移除 `crates/zhuye-gpui/Cargo.toml` 的 `zhuye-goal` 直依。
+  - **核心行为内置插件化（20→23 项）与 `PluginProfile`**：接入 `plan-mode`（`PlanModePlugin`，核心内置工具表同步调整为 25 项）、`goal-mode`（`GoalModePlugin` 承载 `goal` 工具与控制器并支持 `[goal].max_turns` 指纹热重挂，`exec_tools` 仅保留 `goal-queue` `queue` 工具）、`smart-prompt`（`SmartPromptPlugin` 托管激活策略快照，`prompts` 服务经 `active_prompt_policy` 对齐并在未绑定态使用 `pending_unbound_prompt_selection`，重绑经 `construct_thread_with_prompt` 保留提示词选择）；全量开关/工具门切至 `*_with_profile`（`Standard` / `Pure`，`lsp` 服务尊重 `Pure` 白名单）。
+  - **原生 UI**：Marketplace `Plugins` 页新增 `PluginProfileCard`（`Standard` / `Pure` 预设切换与实时 `PluginsConfigured` 活跃/禁用能力摘要），`bundled_catalog` 与设置页同步展示 23 项内置插件（含 `goal-mode.max_turns`）。
+
 - **Windows 发布与 e2e harness 适配新版 runner 镜像（`.github/` · `tests/`）**：
   1. **`windows-11-arm` 镜像缺 WiX**：`setup-windows-target` 新增 `wix` 输入，未检测到 WiX v3（`candle`/`light`）时经 `dotnet tool` 安装固定版本 WiX v5 CLI（`DOTNET_ROLL_FORWARD=Major`），`release.yml` 与 `ci.yml` 打包矩阵启用，修复 `windows-arm64` `.msi` 打包失败。
   2. **Git for Windows 2.56.1.windows.2（MSYS2 运行时 Cygwin 3.6）下隔离 PATH 失效**：`tests/lib.sh` `copy_posix_tools_bin` 在 Windows 改为生成以绝对路径 `exec` 原程序的转发脚本，不再复制 MSYS `.exe` 与 DLL 到临时目录，修复 `e2e-deps` 9/9 用例在新镜像上全部失败。
@@ -423,7 +429,7 @@
   （F24）已实现但**未接入 bash spawn 路径**（`tools/builtins/bash.rs` 只对
   Seatbelt / Landlock 包裹命令），Windows 上命令透传执行、写权并未被撤销，
   此时报「已强制只读」是对宿主撒谎。上游 ZhuYe 的跨平台 CI 只跑
-  `-p zhuye-tools -p zhuye-config -p zhuye-core -p zhuye-rollout --lib`
+  `-p tools -p config -p core -p rollout --lib`
   （不含本 crate），该用例从未在 Windows 上跑过；桌面端 CI 跑全量
   `cargo test --workspace --all-targets` 才第一次暴露。修法（submodule 内）：
   ①用例按 `sandbox.status()` 分平台断言（Seatbelt/Landlock →
@@ -5048,7 +5054,7 @@ ZhuYe-Desktop 实例提供建设基础。
 
 ### 验证
 
-- `cargo check -p zhuye-protocol` ✓(76 单元测试通过)
+- `cargo check -p protocol` ✓(76 单元测试通过)
 - `cargo check src-tauri` ✓
 - `cargo test -p zhuye-desktop` ✓(5/5)
 - `pnpm typecheck` ✓(0 errors)
