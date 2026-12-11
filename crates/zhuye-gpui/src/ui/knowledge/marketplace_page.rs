@@ -14,7 +14,8 @@ use zhuye_desktop_host::domain::download_mirrors::MirrorMode;
 use zhuye_desktop_host::services::browser::{CefRuntimeStatus, PlaywrightCliStatus};
 use zhuye_desktop_host::services::plugins::{
     AddMarketplaceKind, BundledPluginInfo, DiscoveredMarketplaceInfo, MarketplaceInfo,
-    MarketplacePluginInfo, PluginInfo, PluginUiHintInfo, PluginUserConfigField,
+    MarketplacePluginInfo, PluginInfo, PluginProfile, PluginUiHintInfo, PluginUserConfigField,
+    PluginsConfiguredEvent,
 };
 use zhuye_desktop_host::services::skills::{SkillCandidateInfo, SkillInfo, SkillMarketEntryInfo};
 
@@ -41,6 +42,8 @@ pub struct MarketplacePageView {
     pub(super) ui_hints: Vec<PluginUiHintInfo>,
     pub(super) market_hits: Vec<SkillMarketEntryInfo>,
     pub(super) bundled_plugins: Vec<BundledPluginInfo>,
+    pub(super) plugin_profile: PluginProfile,
+    pub(super) plugin_caps: Option<PluginsConfiguredEvent>,
     pub(super) plugins: Vec<PluginInfo>,
     pub(super) disk_plugin_configs: HashMap<String, Vec<PluginUserConfigField>>,
     pub(super) disk_plugin_current_configs: HashMap<String, serde_json::Value>,
@@ -129,6 +132,8 @@ impl MarketplacePageView {
             ui_hints: Vec::new(),
             market_hits: Vec::new(),
             bundled_plugins: Vec::new(),
+            plugin_profile: PluginProfile::Standard,
+            plugin_caps: None,
             plugins: Vec::new(),
             disk_plugin_configs: HashMap::new(),
             disk_plugin_current_configs: HashMap::new(),

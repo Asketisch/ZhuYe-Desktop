@@ -542,6 +542,34 @@
       "total_added": 12,
       "total_deleted": 3,
       "presented_files": ["src/main.rs"]
+    },
+    "plugins_configured": {
+      "type": "plugins_configured",
+      "profile": "standard",
+      "active_plugins": ["plan-mode", "goal-mode", "smart-prompt"],
+      "disabled_plugins": [],
+      "bundled_plugins": [
+        {
+          "name": "plan-mode",
+          "default_enabled": true,
+          "enabled": true,
+          "disabled_explicitly": false
+        }
+      ]
+    },
+    "plugin_state": {
+      "type": "plugin_state",
+      "profile": "pure",
+      "active_plugins": [],
+      "disabled_plugins": ["smart-prompt"],
+      "bundled_plugins": [
+        {
+          "name": "smart-prompt",
+          "default_enabled": true,
+          "enabled": false,
+          "disabled_explicitly": true
+        }
+      ]
     }
   }
 }

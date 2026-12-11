@@ -1,7 +1,10 @@
 //! 会话提示词选择、重扫与正文预览服务。
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
-use zhuye_protocol::{Op, PromptAction};
+use zhuye_prompt::PromptLibrary;
+use zhuye_protocol::{Op, PromptAction, PromptSelection};
 
 use crate::error::{HostError, HostResult};
 use crate::state::MinimalAgent;
@@ -28,18 +31,45 @@ pub struct EffectivePrompt {
     pub sections: Vec<PromptSection>,
 }
 
+/// 解析当前生效的提示词库与选择策略（优先读取已绑定线程挂载的 `smart-prompt` 插件快照，否则回落配置与未绑定占位）。
+fn active_prompt_policy(agent: &MinimalAgent) -> (Arc<PromptLibrary>, PromptSelection) {
+    let smart_on = agent.read_cfg(|c| {
+        zhuye_plugin::bundled_plugin_enabled_with_profile(
+            "smart-prompt",
+            c.plugins.profile,
+            &c.plugins.enabled_plugins,
+            &c.plugins.disabled_plugins,
+        )
+    });
+    if agent.bound_session_id().is_some()
+        && smart_on
+        && let Some(thread) = agent.current_thread()
+        && let Some(snap) = crate::state::reload::read_smart_prompt_snapshot(&thread)
+    {
+        return (snap.library, snap.selection);
+    }
+    let lib = Arc::new(scan_prompt_library(agent));
+    let selection = if !smart_on {
+        PromptSelection::Default
+    } else if agent.bound_session_id().is_none() {
+        agent
+            .inner
+            .pending_unbound_prompt_selection
+            .lock()
+            .clone()
+            .unwrap_or_else(|| agent.read_cfg(|c| c.prompts.clone()))
+    } else {
+        agent.read_cfg(|c| c.prompts.clone())
+    };
+    (lib, selection)
+}
+
 /// 查询当前模型实际生效的提示词内容。
 pub fn get_effective_prompt(agent: &MinimalAgent) -> EffectivePrompt {
     let model = agent.model_spec();
     let thread = agent.current_thread();
-    let set = thread
-        .as_ref()
-        .map(|thread| thread.config().resolve_prompt(&model).set)
-        .unwrap_or_else(|| {
-            zhuye_prompt::PromptLibrary::embedded()
-                .resolve_selection(&model, &zhuye_protocol::PromptSelection::Default)
-                .set
-        });
+    let (lib, selection) = active_prompt_policy(agent);
+    let set = lib.resolve_selection(&model, &selection).set;
     let mut sections: Vec<_> = set
         .sections()
         .filter(|(key, _)| key.starts_with("system."))
@@ -108,7 +138,7 @@ pub struct PromptCatalogSnapshot {
     pub groups: Vec<zhuye_protocol::PromptGroup>,
 }
 
-fn scan_prompt_library(agent: &MinimalAgent) -> zhuye_prompt::PromptLibrary {
+pub(crate) fn scan_prompt_library(agent: &MinimalAgent) -> zhuye_prompt::PromptLibrary {
     let mut dirs: Vec<std::path::PathBuf> = Vec::new();
     if let Some(home_dir) = zhuye_config::paths::data_path(&["prompts"]) {
         dirs.push(home_dir);
@@ -198,10 +228,7 @@ fn prompt_section_sort_key(key: &str) -> (u8, &str) {
 /// 预览任意内置或自定义提示词方案的完整正文与叠加层链路。
 pub fn preview_prompt_profile(agent: &MinimalAgent, profile: &str) -> BuiltinPromptPreview {
     let groups = zhuye_prompt::tool_catalog();
-    let lib = agent
-        .current_thread()
-        .map(|t| t.config().prompt_library.read().clone())
-        .unwrap_or_else(|| std::sync::Arc::new(scan_prompt_library(agent)));
+    let (lib, _) = active_prompt_policy(agent);
     let embedded_layers = zhuye_prompt::PromptLibrary::embedded().available_layers();
     let is_builtin = profile == "default" || embedded_layers.iter().any(|l| l == profile);
 
@@ -221,10 +248,9 @@ pub fn preview_prompt_profile(agent: &MinimalAgent, profile: &str) -> BuiltinPro
             .find(|v| v.id == profile)
             .map(|_| (g.label.clone(), g.family_layer.clone()))
     });
-    let (group_label, family_layer) = match group_match {
-        Some((gl, fl)) => (Some(gl), Some(fl)),
-        None => (None, None),
-    };
+    let (group_label, family_layer) = group_match
+        .map(|(gl, fl)| (Some(gl), Some(fl)))
+        .unwrap_or((None, None));
 
     let mut layer_chain = vec!["default".to_string()];
     if profile != "default" && resolved.fallback_reason.is_none() {
@@ -279,32 +305,20 @@ pub fn list_prompt_catalog(agent: &MinimalAgent) -> PromptCatalogSnapshot {
     let groups = zhuye_prompt::tool_catalog();
     let spec = agent.model_spec();
     let thread = agent.current_thread();
-    if let Some(thread) = thread {
-        let effective_spec = if agent.bound_session_id().is_some() {
-            thread.config().current_model()
-        } else {
-            spec
-        };
-        let lib = thread.config().prompt_library.read().clone();
-        let selection = thread.config().current_prompt_selection();
-        let resolved = thread.config().resolve_prompt(&effective_spec);
-        return PromptCatalogSnapshot {
-            available: lib.available_layers(),
-            current_spec: effective_spec,
-            active_layers: resolved.set.layers,
-            selection,
-            profile: resolved.profile,
-            fallback_reason: resolved.fallback_reason,
-            groups,
-        };
-    }
-    let lib = scan_prompt_library(agent);
-    let resolved = lib.resolve_selection(&spec, &zhuye_protocol::PromptSelection::Default);
+    let effective_spec = if agent.bound_session_id().is_some()
+        && let Some(t) = thread.as_ref()
+    {
+        t.config().current_model()
+    } else {
+        spec
+    };
+    let (lib, selection) = active_prompt_policy(agent);
+    let resolved = lib.resolve_selection(&effective_spec, &selection);
     PromptCatalogSnapshot {
         available: lib.available_layers(),
-        current_spec: spec,
+        current_spec: effective_spec,
         active_layers: resolved.set.layers,
-        selection: zhuye_protocol::PromptSelection::Default,
+        selection,
         profile: resolved.profile,
         fallback_reason: resolved.fallback_reason,
         groups,
@@ -321,15 +335,8 @@ pub fn preview_prompt_selection(
         (Some(t), Some(_)) => t.config().current_model(),
         _ => agent.model_spec(),
     };
-    let resolved = if let Some(thread) = thread {
-        thread
-            .config()
-            .prompt_library
-            .read()
-            .resolve_selection(&spec, selection)
-    } else {
-        scan_prompt_library(agent).resolve_selection(&spec, selection)
-    };
+    let (lib, _) = active_prompt_policy(agent);
+    let resolved = lib.resolve_selection(&spec, selection);
     (resolved.profile, resolved.fallback_reason)
 }
 
@@ -363,19 +370,17 @@ pub fn sync_unbound_prompt_selection(
     agent: &MinimalAgent,
     selection: &zhuye_protocol::PromptSelection,
 ) -> bool {
-    if agent.bound_session_id().is_some() {
+    if agent.bound_session_id().is_some()
+        || agent.current_thread().is_none()
+        || !is_prompt_selection_valid(agent, selection)
+    {
         return false;
     }
-    let Some(thread) = agent.current_thread() else {
-        return false;
-    };
-    if !is_prompt_selection_valid(agent, selection) {
+    let mut slot = agent.inner.pending_unbound_prompt_selection.lock();
+    if slot.as_ref() == Some(selection) {
         return false;
     }
-    if thread.config().current_prompt_selection() == *selection {
-        return false;
-    }
-    *thread.config().prompt_selection.write() = Some(selection.clone());
+    *slot = Some(selection.clone());
     true
 }
 

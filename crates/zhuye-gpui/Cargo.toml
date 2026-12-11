@@ -52,7 +52,6 @@ zhuye-protocol     = { workspace = true }
 zhuye-config       = { workspace = true }
 zhuye-permissions  = { workspace = true }
 zhuye-llm          = { workspace = true }
-zhuye-goal         = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tray-icon             = { version = "0.24", default-features = false }

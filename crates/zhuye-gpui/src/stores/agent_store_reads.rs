@@ -86,7 +86,7 @@ impl AgentStore {
     }
 
     /// 只读获取当前目标模式（Goal）运行快照。
-    pub fn goal_snapshot(&self) -> Option<&zhuye_goal::GoalState> {
+    pub fn goal_snapshot(&self) -> Option<&zhuye_protocol::GoalState> {
         self.goal_snapshot.as_ref()
     }
 
@@ -142,7 +142,10 @@ impl AgentStore {
 
     /// 仅限测试注入 Goal 运行快照，避免对外暴露可变字段。
     #[cfg(all(test, feature = "test-support"))]
-    pub(crate) fn set_goal_snapshot_for_test(&mut self, snapshot: Option<zhuye_goal::GoalState>) {
+    pub(crate) fn set_goal_snapshot_for_test(
+        &mut self,
+        snapshot: Option<zhuye_protocol::GoalState>,
+    ) {
         self.goal_snapshot = snapshot;
     }
 }

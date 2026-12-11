@@ -12,7 +12,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const RUST_ENUM = join(ROOT, 'zhuye-agent/crates/protocol/zhuye-protocol/src/event_msg/mod.rs');
+const RUST_ENUM = join(ROOT, 'zhuye-agent/crates/protocol/protocol/src/event_msg/mod.rs');
 const GPUI_REDUCER = join(ROOT, 'crates/zhuye-gpui/src/stores/reducer.rs');
 const CONTRACT = join(ROOT, 'tests/contracts/events.json');
 

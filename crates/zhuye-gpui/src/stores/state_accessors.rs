@@ -1,6 +1,8 @@
 //! `AgentState` 只读访问器、轻量渲染投影与测试夹具注入接口。
 
-use zhuye_protocol::event_msg::{GuardStatsEvent, TriedCredential, WorkspaceChangesEvent};
+use zhuye_protocol::event_msg::{
+    GuardStatsEvent, PluginsConfiguredEvent, TriedCredential, WorkspaceChangesEvent,
+};
 
 use crate::stores::aux_types::{
     BackgroundTaskMirror, CollabSession, LoadedPluginInfo, LspServerEntry, McpInvocationEntry,
@@ -178,6 +180,11 @@ impl AgentState {
         self.current.workspace_changes.last()
     }
 
+    /// 当前会话生效的插件能力与装配档位快照（`PluginsConfigured` / `PluginState`）。
+    pub fn plugin_capabilities(&self) -> Option<&PluginsConfiguredEvent> {
+        self.current.plugin_capabilities.as_ref()
+    }
+
     /// 跨会话排队待发送消息列表。
     pub fn queued_messages(&self) -> &[QueuedMessage] {
         &self.queued_messages
@@ -268,6 +275,7 @@ impl AgentState {
             last_routing: self.current.last_routing.clone(),
             last_stream_error: self.current.last_stream_error.clone(),
             workspace_changes: self.current.workspace_changes.clone(),
+            plugin_capabilities: self.current.plugin_capabilities.clone(),
         };
         if !include_turns {
             current.turns.shrink_to_fit();
@@ -397,5 +405,9 @@ impl AgentState {
 
     pub(crate) fn turns_mut_for_test(&mut self) -> &mut Vec<Turn> {
         &mut self.current.turns
+    }
+
+    pub(crate) fn reset_for_test(&mut self, permission_mode: &str) {
+        self.current.reset(permission_mode);
     }
 }

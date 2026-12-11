@@ -216,7 +216,7 @@ impl MinimalAgent {
     /// 目标模式**没有协议事件** —— GUI 此前只能靠前端投影(`goalActive`)
     /// 猜「是否活跃」,投影在会话切换 / 后端 rebind 后就会与真实状态脱节。
     /// 上游把 `GoalController` 放进会话级共享槽后,这里能读到真值。
-    pub fn goal_snapshot(&self) -> Option<zhuye_goal::GoalState> {
+    pub fn goal_snapshot(&self) -> Option<zhuye_protocol::GoalState> {
         self.current_thread().and_then(|t| t.goal_snapshot())
     }
 

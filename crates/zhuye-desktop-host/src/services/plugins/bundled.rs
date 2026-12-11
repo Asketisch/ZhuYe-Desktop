@@ -3,7 +3,10 @@
 use serde::{Deserialize, Serialize};
 pub use zhuye_model_routing::{ModelRoutingConfig, TierBindingsConfig};
 use zhuye_plugin::manifest::{PluginManifest, UserConfigType};
-pub use zhuye_plugin::{bundled_plugin_default_on, bundled_plugin_enabled};
+pub use zhuye_plugin::{
+    bundled_plugin_default_on, bundled_plugin_enabled, bundled_plugin_enabled_with_profile,
+};
+pub use zhuye_protocol::{Op, PluginProfile, PluginsConfiguredEvent};
 
 use crate::error::{HostError, HostResult};
 use crate::state::MinimalAgent;
@@ -110,8 +113,9 @@ pub async fn list_bundled_plugins(agent: &MinimalAgent) -> Vec<BundledPluginInfo
     zhuye_plugin::BUNDLED_PLUGIN_DEFAULTS
         .iter()
         .map(|(name, default_on)| {
-            let enabled = zhuye_plugin::bundled_plugin_enabled(
+            let enabled = zhuye_plugin::bundled_plugin_enabled_with_profile(
                 name,
+                cfg.plugins.profile,
                 &cfg.plugins.enabled_plugins,
                 &cfg.plugins.disabled_plugins,
             );
@@ -121,9 +125,8 @@ pub async fn list_bundled_plugins(agent: &MinimalAgent) -> Vec<BundledPluginInfo
                 "smart-switch" => enabled && smart_switch_active,
                 "model-routing" | "background-watch" | "privacy-masking" | "deliverables"
                 | "btw" | "arena" | "spill-locator" | "memory-curator" | "skill-curator"
-                | "turn-meter" | "harness-profile" | "code-mode" | "workflow-dag" => {
-                    mounted_names.contains(*name)
-                }
+                | "turn-meter" | "harness-profile" | "code-mode" | "workflow-dag" | "plan-mode"
+                | "goal-mode" | "smart-prompt" => mounted_names.contains(*name),
                 "tool-defer" => enabled && agent.tools().get("deferred_call").is_some(),
                 "web-search" => enabled && agent.tools().get("web_search").is_some(),
                 "notebook" => enabled && agent.tools().get("notebook_edit").is_some(),
@@ -232,6 +235,57 @@ fn validate_plugin_config(key: &str, values: serde_json::Value) -> HostResult<se
     Ok(checked)
 }
 
+/// 读取当前配置声明的插件装配预设档位（`Standard` / `Pure`）。
+pub fn get_plugin_profile(agent: &MinimalAgent) -> PluginProfile {
+    agent.read_cfg(|cfg| cfg.plugins.profile)
+}
+
+/// 更新 `[plugins].profile` 预设档位并触发实时配置事务重载。
+pub async fn set_plugin_profile(agent: &MinimalAgent, profile: PluginProfile) -> HostResult<()> {
+    crate::state::config_tx::mutate_config_checked(
+        agent,
+        crate::state::config_tx::ReloadMode::Strict,
+        crate::state::config_tx::CatalogSync::ReconcileFromConfig,
+        |cfg| {
+            if cfg.plugins.profile == profile {
+                return Ok(crate::state::config_tx::TxStep::Unchanged(()));
+            }
+            cfg.plugins.profile = profile;
+            Ok(crate::state::config_tx::TxStep::Commit(()))
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// 获取当前插件能力快照（优先读绑定线程的实时挂载结果，否则按配置计算基准快照）。
+pub fn plugin_capabilities_snapshot(agent: &MinimalAgent) -> PluginsConfiguredEvent {
+    if agent.bound_session_id().is_some()
+        && let Some(thread) = agent.current_thread()
+    {
+        let cap = thread.plugin_capabilities();
+        if !cap.bundled_plugins.is_empty() {
+            return cap;
+        }
+    }
+    agent.read_cfg(|cfg| {
+        zhuye_plugin::compute_plugin_capabilities_snapshot(
+            cfg.plugins.profile,
+            &cfg.plugins.enabled_plugins,
+            &cfg.plugins.disabled_plugins,
+            std::iter::empty(),
+        )
+    })
+}
+
+/// 向当前会话提交 `Op::QueryPlugins` 请求即时广播 `EventMsg::PluginState`。
+pub async fn query_plugins(agent: &MinimalAgent) -> HostResult<String> {
+    agent
+        .submit_op(Op::QueryPlugins)
+        .await
+        .map_err(HostError::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,8 +351,11 @@ mod tests {
     async fn bundled_validates_default_plugins_and_schema() {
         let agent = MinimalAgent::new_empty_isolated();
         let bundled = list_bundled_plugins(&agent).await;
-        assert_eq!(bundled.len(), 20, "应包含 20 个默认内置插件");
+        assert_eq!(bundled.len(), 23, "应包含 23 个默认内置插件");
         for name in [
+            "plan-mode",
+            "goal-mode",
+            "smart-prompt",
             "privacy-masking",
             "deliverables",
             "turn-meter",
@@ -316,6 +373,20 @@ mod tests {
                 "应暴露 {name} 内置插件条目"
             );
         }
+
+        set_plugin_profile(&agent, PluginProfile::Pure)
+            .await
+            .expect("切换 Pure 预设应成功");
+        assert_eq!(get_plugin_profile(&agent), PluginProfile::Pure);
+        let caps = plugin_capabilities_snapshot(&agent);
+        assert_eq!(caps.profile, "pure");
+        assert!(
+            caps.bundled_plugins.iter().all(|b| !b.enabled),
+            "Pure 预设且无显式白名单时应关闭全部默认内置插件"
+        );
+        set_plugin_profile(&agent, PluginProfile::Standard)
+            .await
+            .expect("切回 Standard 预设应成功");
 
         assert!(
             validate_plugin_config("harness-profile", serde_json::json!({"profile": "strict"}))

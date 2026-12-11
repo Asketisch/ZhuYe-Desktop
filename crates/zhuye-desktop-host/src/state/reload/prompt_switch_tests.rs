@@ -1,9 +1,21 @@
 //! 模型热切换与智能提示词自动重算/通知回归测试。
 
-use zhuye_protocol::{EventMsg, PromptSelection, ThreadId};
+use zhuye_protocol::{EventMsg, PromptAction, PromptSelection, ThreadId};
 
-use super::hot_reload_provider_stack;
+use super::{hot_reload_provider_stack, read_smart_prompt_snapshot};
 use crate::state::MinimalAgent;
+
+fn drain_prompt_switched(
+    rx: &mut tokio::sync::broadcast::Receiver<zhuye_protocol::Event>,
+) -> Vec<zhuye_protocol::PromptSwitchedEvent> {
+    let mut out = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        if let EventMsg::PromptSwitched(ps) = ev.msg {
+            out.push(ps);
+        }
+    }
+    out
+}
 
 fn cfg_with_group_model(group: &str, model: &str) -> zhuye_config::ZhuyeConfig {
     zhuye_config::load_from_str(&format!(
@@ -23,7 +35,7 @@ async fn unbound_placeholder_updates_model_and_switches_smart_prompt_only_when_p
 
     // 开启智能提示词模式。
     let thread = agent.current_thread().expect("placeholder thread");
-    *thread.config().prompt_selection.write() = Some(PromptSelection::Auto);
+    crate::services::prompts::sync_unbound_prompt_selection(&agent, &PromptSelection::Auto);
     assert_eq!(thread.config().current_model(), "qwen/qwen3.8-max");
 
     let mut rx = agent.subscribe_session();
@@ -96,14 +108,23 @@ async fn bound_session_forced_rebind_preserves_auto_selection_and_manual_mode_st
 
     let sid = ThreadId::new();
     agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
-    *agent
-        .current_thread()
-        .unwrap()
-        .config()
-        .prompt_selection
-        .write() = Some(PromptSelection::Auto);
+    let initial = agent.current_thread().unwrap();
+    agent.wait_for_plugins(&initial).await.unwrap();
 
     let mut rx = agent.subscribe_session();
+    crate::services::prompts::prompt_command(
+        &agent,
+        PromptAction::Select {
+            selection: Some(PromptSelection::Auto),
+        },
+    )
+    .await
+    .unwrap();
+    let ev_sel = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+        .await
+        .expect("Select 应在超时前发出 PromptSwitched")
+        .expect("broadcast 正常");
+    assert!(matches!(ev_sel.msg, EventMsg::PromptSwitched(_)));
 
     // 活跃会话切模型触发 rebind_forced：新线程必须保留 Auto 并切换到 glm。
     let glm_cfg = cfg_with_group_model("autoclaw-cn", "zai_glm-5.3-flash");
@@ -115,20 +136,37 @@ async fn bound_session_forced_rebind_preserves_auto_selection_and_manual_mode_st
     );
     let rebound = agent.current_thread().unwrap();
     assert_eq!(
-        rebound.config().current_prompt_selection(),
+        read_smart_prompt_snapshot(&rebound)
+            .expect("smart-prompt 应已挂载")
+            .selection,
         PromptSelection::Auto,
         "强制重绑必须保留会话级智能提示词模式"
     );
-    let ev = rx.try_recv().expect("活跃会话智能模式切模型应广播切换事件");
-    assert!(matches!(
-        ev.msg,
-        EventMsg::PromptSwitched(ps) if ps.profile == "glm" && ps.selection == PromptSelection::Auto
-    ));
+    let switched = drain_prompt_switched(&mut rx);
+    assert!(
+        switched
+            .iter()
+            .any(|ps| ps.profile == "glm" && ps.selection == PromptSelection::Auto),
+        "活跃会话智能模式切模型应广播 PromptSwitched(glm, Auto),实得: {switched:?}"
+    );
 
     // 手动固定提示词模式下切模型：保持手动方案且不发出智能切换事件。
-    *rebound.config().prompt_selection.write() = Some(PromptSelection::Manual {
-        profile: "qwen3.8-max".into(),
-    });
+    crate::services::prompts::prompt_command(
+        &agent,
+        PromptAction::Select {
+            selection: Some(PromptSelection::Manual {
+                profile: "qwen3.8-max".into(),
+            }),
+        },
+    )
+    .await
+    .unwrap();
+    let ev_manual = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+        .await
+        .expect("手动切换应在超时前发出 PromptSwitched")
+        .expect("broadcast 正常");
+    assert!(matches!(ev_manual.msg, EventMsg::PromptSwitched(_)));
+
     let ds_cfg = cfg_with_group_model("deepseek", "deepseek-v4-flash");
     *agent.inner.cfg.write() = ds_cfg.clone();
     assert!(
@@ -136,18 +174,18 @@ async fn bound_session_forced_rebind_preserves_auto_selection_and_manual_mode_st
             .await
             .is_none()
     );
+    let after_manual = agent.current_thread().unwrap();
     assert_eq!(
-        agent
-            .current_thread()
-            .unwrap()
-            .config()
-            .current_prompt_selection(),
+        read_smart_prompt_snapshot(&after_manual)
+            .expect("smart-prompt 应已挂载")
+            .selection,
         PromptSelection::Manual {
             profile: "qwen3.8-max".into(),
         }
     );
+    let manual_switched = drain_prompt_switched(&mut rx);
     assert!(
-        rx.try_recv().is_err(),
-        "非智能提示词模式切模型不得发出自动切换事件"
+        manual_switched.is_empty(),
+        "非智能提示词模式切模型不得发出自动切换事件,实得: {manual_switched:?}"
     );
 }

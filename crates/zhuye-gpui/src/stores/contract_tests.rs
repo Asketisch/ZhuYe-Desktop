@@ -15,7 +15,7 @@ fn contract_events_json_all_variants_reduce_cleanly() {
     let raw = include_str!("../../../../tests/contracts/events.json");
     let root: Value = serde_json::from_str(raw).expect("events.json must parse");
     let events = root["events"].as_object().expect("events map");
-    assert!(events.len() >= 55, "unexpectedly small event contract set");
+    assert!(events.len() >= 66, "unexpectedly small event contract set");
 
     let mut state = AgentState::new();
     for (name, payload) in events {
@@ -448,4 +448,41 @@ fn token_count_repairs_unfolded_cache_segments() {
     assert_eq!(tk.last_call_cache_write, Some(500));
     assert_eq!(tk.session_total, 10_600);
     assert_eq!(tk.current_cache_metrics(), (9_000, 10_500, true));
+}
+
+#[test]
+fn plugins_configured_and_plugin_state_update_capabilities_and_reset() {
+    let mut state = AgentState::new();
+    let sample = |profile: &str, active: &[&str]| zhuye_protocol::PluginsConfiguredEvent {
+        profile: profile.into(),
+        active_plugins: active.iter().map(|s| (*s).to_string()).collect(),
+        disabled_plugins: vec![],
+        bundled_plugins: vec![zhuye_protocol::BundledPluginStatus {
+            name: "plan-mode".into(),
+            default_enabled: true,
+            enabled: profile == "standard",
+            disabled_explicitly: false,
+        }],
+    };
+    reduce_event(
+        &mut state,
+        &Event::new(
+            "",
+            EventMsg::PluginsConfigured(sample("standard", &["plan-mode"])),
+        ),
+    );
+    assert_eq!(
+        state.plugin_capabilities().map(|p| p.profile.as_str()),
+        Some("standard")
+    );
+    reduce_event(
+        &mut state,
+        &Event::new("q-1", EventMsg::PluginState(sample("pure", &[]))),
+    );
+    assert_eq!(
+        state.plugin_capabilities().map(|p| p.profile.as_str()),
+        Some("pure")
+    );
+    state.reset_for_test("auto");
+    assert!(state.plugin_capabilities().is_none());
 }

@@ -19,6 +19,7 @@ use crate::ui::knowledge::marketplace_tab::{
 use crate::ui::knowledge::playwright_cli_card::{
     PlaywrightCliCardHandlers, render_playwright_cli_card,
 };
+use crate::ui::knowledge::plugin_profile_card::render_plugin_profile_card;
 use crate::ui::knowledge::plugins_tab::{PluginsTabHandlers, render_plugins_tab};
 use crate::ui::knowledge::release_plugins_card::{
     ReleasePluginsHandlers, render_release_plugins_card,
@@ -58,6 +59,7 @@ impl MarketplacePageView {
             cx.entity().downgrade(),
             cx.entity().downgrade(),
         );
+        let wp_prof = cx.entity().downgrade();
         let (wr1, wr2, wr4, wr5, wr6) = (
             cx.entity().downgrade(),
             cx.entity().downgrade(),
@@ -170,6 +172,17 @@ impl MarketplacePageView {
                         let _ = wc4.update(cx, |this, cx| this.open_code_search_chat(cx));
                     }),
                 },
+            ))
+            .child(render_plugin_profile_card(
+                self.plugin_profile,
+                self.plugin_caps.as_ref(),
+                &self.bundled_plugins,
+                t,
+                cx,
+                Rc::new(move |next_profile, _, cx| {
+                    let _ =
+                        wp_prof.update(cx, |this, cx| this.set_plugin_profile(next_profile, cx));
+                }),
             ))
             .child(render_plugins_tab(
                 &self.bundled_plugins,

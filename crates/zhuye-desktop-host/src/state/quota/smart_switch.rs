@@ -1,7 +1,7 @@
 //! `smart-switch` 主动配额轮询调度器（与 CLI `zhuye-exec::serve` 对齐）。
 //!
 //! 启用条件：
-//! 1. `zhuye_plugin::bundled_plugin_enabled("smart-switch", ...)` 为 true（默认开）；
+//! 1. `zhuye_plugin::bundled_plugin_enabled_with_profile("smart-switch", ...)` 为 true（默认开）；
 //! 2. `[model_group]` 至少声明了一个带 `[model_group.credentials.quota]` 的凭据
 //!    （即 `quota_tracker` 为 `Some`）且 `model_registry` 已构建。
 //!
@@ -45,8 +45,9 @@ pub fn sync_smart_switch_with_cfg(agent: &MinimalAgent, cfg: &zhuye_config::Zhuy
     if let Some(mut prev) = agent.inner.smart_switch.lock().take() {
         prev.stop();
     }
-    if !zhuye_plugin::bundled_plugin_enabled(
+    if !zhuye_plugin::bundled_plugin_enabled_with_profile(
         "smart-switch",
+        cfg.plugins.profile,
         &cfg.plugins.enabled_plugins,
         &cfg.plugins.disabled_plugins,
     ) {

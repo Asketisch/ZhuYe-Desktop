@@ -172,9 +172,10 @@ high = "anthropic/claude-opus-4"
             disabled_plugins: cfg.plugins.disabled_plugins.clone(),
             plugin_configs: cfg.plugins.config.clone(),
             event_tx: None,
-            runtime_plugins: build_runtime_plugins(&cfg, "mock/test-model", None, None, None),
+            runtime_plugins: build_runtime_plugins(&cfg, "mock/test-model", None, None, None, None),
             prompt_sections_sink: None,
             traffic_transforms_sink: None,
+            extra: Default::default(),
         },
     )
     .await;
@@ -195,6 +196,9 @@ high = "anthropic/claude-opus-4"
             last_user_text: "deep review".into(),
             needs_tools: true,
             recent_failures: 0,
+            visible_tools: Vec::new(),
+            max_iterations: 0,
+            force_final_answer: false,
             ctx: HookContext {
                 session_id: sid,
                 turn_id: TurnId::new(),
@@ -318,6 +322,7 @@ async fn user_command_dirs_mounts_workspace_commands() {
             runtime_plugins: Vec::new(),
             prompt_sections_sink: None,
             traffic_transforms_sink: None,
+            extra: Default::default(),
         },
     )
     .await;

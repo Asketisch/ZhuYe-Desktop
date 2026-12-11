@@ -22,6 +22,8 @@ use tracing::{info, warn};
 use zhuye_config::{ConfigDiff, ConfigSection, ZhuyeConfig};
 
 use super::MinimalAgent;
+pub(crate) use smart_prompt::read_smart_prompt_snapshot;
+use smart_prompt::{capture_prompt_reload_snapshot, maybe_switch_auto_prompt_after_model_change};
 
 /// 模型接入栈是否变化(决定是否重建 `ModelRegistry` 并打断当前线程)。
 ///
@@ -66,14 +68,16 @@ fn thread_snapshot_changed(diff: &ConfigDiff, old: &ZhuyeConfig, new: &ZhuyeConf
         return true;
     }
     let gates = |cfg: &ZhuyeConfig| {
-        zhuye_plugin::bundled_tool_gates(
+        zhuye_plugin::bundled_tool_gates_with_profile(
+            cfg.plugins.profile,
             &cfg.plugins.enabled_plugins,
             &cfg.plugins.disabled_plugins,
         )
     };
     let verify_hooks = |cfg: &ZhuyeConfig| {
-        zhuye_plugin::bundled_plugin_enabled(
+        zhuye_plugin::bundled_plugin_enabled_with_profile(
             "verify-hooks",
+            cfg.plugins.profile,
             &cfg.plugins.enabled_plugins,
             &cfg.plugins.disabled_plugins,
         )
@@ -98,17 +102,10 @@ pub(crate) async fn hot_reload_provider_stack(
     let _transition = agent.lock_session_transition().await;
     let mut reload_errors = Vec::new();
     let old_model_spec = agent.model_spec();
-    let prev_prompt_snapshot = agent.current_thread().map(|thread| {
-        let override_sel = thread.config().prompt_selection.read().clone();
-        let effective_sel = thread.config().current_prompt_selection();
-        let resolved = thread.config().resolve_prompt(&old_model_spec);
-        (
-            override_sel,
-            effective_sel,
-            resolved.profile,
-            resolved.fallback_reason,
-        )
-    });
+    if let Some(thread) = agent.current_thread() {
+        let _ = agent.wait_for_plugins(&thread).await;
+    }
+    let prev_prompt_snapshot = capture_prompt_reload_snapshot(agent, old, &old_model_spec);
     let current_thread = agent.current_thread();
     if old.token_budget != new.token_budget
         && let Some(thread) = current_thread.as_ref()
@@ -120,13 +117,6 @@ pub(crate) async fn hot_reload_provider_stack(
                     .as_ref()
                     .and_then(|section| section.session_total_tokens),
             ));
-    }
-    if old.goal != new.goal
-        && let Some(thread) = current_thread.as_ref()
-    {
-        thread
-            .config()
-            .set_goal_max_turns(new.goal.as_ref().and_then(|g| g.max_turns));
     }
     if old.cache_warming != new.cache_warming
         && let Some(thread) = current_thread.as_ref()
@@ -143,18 +133,38 @@ pub(crate) async fn hot_reload_provider_stack(
         thread.config().bump_cache_generation();
     }
     let diff = old.diff(new);
-    // 0. 插件/路由段变更：不打断会话直接 diff 同步 Plugin v2（磁盘插件 +
-    //    disabled_plugins + [plugins.config] + ModelRoutingPlugin）。
-    let plugins_changed = diff.any(&[ConfigSection::Plugins, ConfigSection::Routing])
-        || agent.inner.pending_plugin_reload_error.lock().is_some();
+    // 0. 插件/路由/提示词/目标段变更：不打断会话直接 diff 同步 Plugin v2（磁盘插件 +
+    //    disabled_plugins + profile + [plugins.config] + ModelRoutingPlugin /
+    //    SmartPromptPlugin / GoalModePlugin）。
+    let routing_changed = diff.contains(ConfigSection::Routing);
+    let prompts_changed = diff.contains(ConfigSection::Prompts);
+    let goal_changed = diff.contains(ConfigSection::Goal);
+    let plugins_changed = diff.any(&[
+        ConfigSection::Plugins,
+        ConfigSection::Routing,
+        ConfigSection::Prompts,
+        ConfigSection::Goal,
+    ]) || agent.inner.pending_plugin_reload_error.lock().is_some();
     if plugins_changed {
         info!(
-            "[zhuye-gui] plugins/routing section changed; syncing Plugin v2 runtime: {:?}",
+            "[zhuye-gui] plugins/routing/prompts/goal section changed; syncing Plugin v2 runtime: {:?}",
             new.plugins.enabled_plugins
         );
         crate::state::plugins::apply_bundled_tool_gates_with_cfg(agent, new);
         let _mount = agent.inner.plugin_mount_lock.lock().await;
-        match Box::pin(super::plugins::reload_plugins_v2_for_config(agent, new)).await {
+        let preserved = prev_prompt_snapshot
+            .as_ref()
+            .and_then(|s| s.override_sel.clone());
+        match Box::pin(super::plugins::reload_plugins_v2_with_scope(
+            agent,
+            new,
+            routing_changed,
+            prompts_changed,
+            goal_changed,
+            preserved,
+        ))
+        .await
+        {
             Ok(()) => clear_pending_plugin_reload(agent),
             Err(error) => {
                 let message = format!("plugin runtime reload failed: {error:#}");
@@ -251,19 +261,19 @@ pub(crate) async fn hot_reload_provider_stack(
     let new_model_spec = agent.model_spec();
     let model_changed = old_model_spec != new_model_spec;
     let Some(sid) = agent.bound_session_id() else {
-        // 首页未绑定真实会话时同步刷新占位线程的模型与默认提示词策略；
+        // 首页未绑定真实会话时同步刷新占位线程的模型；
         // 若处于智能提示词模式且切换模型导致目标方案变化，即时广播 PromptSwitched。
-        if let Some(thread) = agent.current_thread() {
-            *thread.config().prompt_default.write() = new.prompts.clone();
-            if model_changed {
-                thread.config().set_model(new_model_spec.clone());
-                maybe_switch_auto_prompt_after_model_change(
-                    agent,
-                    &thread,
-                    &new_model_spec,
-                    prev_prompt_snapshot.as_ref(),
-                );
-            }
+        if let Some(thread) = agent.current_thread()
+            && model_changed
+        {
+            thread.config().set_model(new_model_spec.clone());
+            maybe_switch_auto_prompt_after_model_change(
+                agent,
+                &thread,
+                new,
+                &new_model_spec,
+                prev_prompt_snapshot.as_ref(),
+            );
         }
         info!("[zhuye-gui] no bound session; updated configuration takes effect on next bind");
         return finish_reload(agent, reload_errors);
@@ -279,19 +289,24 @@ pub(crate) async fn hot_reload_provider_stack(
             return finish_reload(agent, reload_errors);
         }
     };
-    match agent
-        .sessions()
-        .rebind_forced(agent, sid, preload, current_mode)
-    {
+    let override_prompt = prev_prompt_snapshot
+        .as_ref()
+        .and_then(|snap| snap.override_sel.clone());
+    match agent.sessions().rebind_forced_with_prompt(
+        agent,
+        sid,
+        preload,
+        current_mode,
+        override_prompt,
+    ) {
         Ok(()) => {
             if let Some(thread) = agent.current_thread() {
-                if let Some((Some(override_sel), _, _, _)) = &prev_prompt_snapshot {
-                    *thread.config().prompt_selection.write() = Some(override_sel.clone());
-                }
+                let _ = agent.wait_for_plugins(&thread).await;
                 if model_changed {
                     maybe_switch_auto_prompt_after_model_change(
                         agent,
                         &thread,
+                        new,
                         &new_model_spec,
                         prev_prompt_snapshot.as_ref(),
                     );
@@ -307,55 +322,6 @@ pub(crate) async fn hot_reload_provider_stack(
         }
     }
     finish_reload(agent, reload_errors)
-}
-
-/// 切换模型后判断当前是否处于智能提示词模式；若实际命中的方案或回落态发生变化，则失效缓存并广播切换事件。
-fn maybe_switch_auto_prompt_after_model_change(
-    agent: &MinimalAgent,
-    thread: &std::sync::Arc<zhuye_core::AgentThread>,
-    new_model_spec: &str,
-    prev: Option<&(
-        Option<zhuye_protocol::PromptSelection>,
-        zhuye_protocol::PromptSelection,
-        String,
-        Option<String>,
-    )>,
-) {
-    if thread.config().current_prompt_selection() != zhuye_protocol::PromptSelection::Auto {
-        return;
-    }
-    let resolved = thread.config().resolve_prompt(new_model_spec);
-    let changed = match prev {
-        Some((_, prev_sel, prev_profile, prev_fallback))
-            if *prev_sel == zhuye_protocol::PromptSelection::Auto =>
-        {
-            *prev_profile != resolved.profile
-                || prev_fallback.is_some() != resolved.fallback_reason.is_some()
-        }
-        _ => true,
-    };
-    if !changed {
-        return;
-    }
-    thread.config().invalidate_prompt_cache();
-    info!(
-        model = %new_model_spec,
-        profile = %resolved.profile,
-        fallback = ?resolved.fallback_reason,
-        "[zhuye-gui] smart prompt switched after model change"
-    );
-    agent
-        .sessions()
-        .emit_session_event(zhuye_protocol::Event::new(
-            zhuye_protocol::EVENT_ID_NONE,
-            zhuye_protocol::EventMsg::PromptSwitched(zhuye_protocol::PromptSwitchedEvent {
-                action: "auto_model_switch".into(),
-                active_layers: resolved.set.layers,
-                selection: zhuye_protocol::PromptSelection::Auto,
-                profile: resolved.profile,
-                fallback_reason: resolved.fallback_reason,
-            }),
-        ));
 }
 
 /// 新线程成功绑定后仅移除对应的失败诊断，保留其他未解决的问题。
@@ -418,6 +384,7 @@ fn finish_reload(agent: &MinimalAgent, errors: Vec<String>) -> Option<String> {
 
 #[cfg(test)]
 mod prompt_switch_tests;
+mod smart_prompt;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

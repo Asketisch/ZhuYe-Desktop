@@ -36,7 +36,7 @@ impl Global for AgentStoreHandle {}
 pub struct AgentStore {
     pub(in crate::stores) state: AgentState,
     pub(in crate::stores) background: BackgroundSessionsStore,
-    pub(in crate::stores) goal_snapshot: Option<zhuye_goal::GoalState>,
+    pub(in crate::stores) goal_snapshot: Option<zhuye_protocol::GoalState>,
     seq_tracker: SessionSeqTracker,
     pub(crate) auto_compact: AutoCompactController,
     pub(crate) failover: PlanFailoverController,

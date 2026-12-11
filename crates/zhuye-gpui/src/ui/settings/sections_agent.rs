@@ -6,7 +6,9 @@ use gpui_kit::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_config::ZhuyeConfig;
-use zhuye_desktop_host::services::plugins::{bundled_plugin_default_on, bundled_plugin_enabled};
+use zhuye_desktop_host::services::plugins::{
+    PluginProfile, bundled_plugin_default_on, bundled_plugin_enabled_with_profile,
+};
 
 use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};
 use crate::ui::primitives::{badge_pill, pill_btn, tr, tr_vars};
@@ -254,8 +256,9 @@ fn toggle_bundled_plugin(cfg: &mut ZhuyeConfig, name: &str, enable: bool) {
     let matches_name = |v: &String| v.split('@').next() == Some(name);
     if enable {
         cfg.plugins.disabled_plugins.retain(|v| !matches_name(v));
-        if !bundled_plugin_default_on(name) && !cfg.plugins.enabled_plugins.iter().any(matches_name)
-        {
+        let requires_explicit =
+            !bundled_plugin_default_on(name) || cfg.plugins.profile == PluginProfile::Pure;
+        if requires_explicit && !cfg.plugins.enabled_plugins.iter().any(matches_name) {
             cfg.plugins.enabled_plugins.push(name.to_string());
         }
     } else {
@@ -275,8 +278,9 @@ fn render_runtime_gates_card<FToggleCfg>(
 where
     FToggleCfg: Fn(ZhuyeConfig, &mut Window, &mut App) + Clone + 'static,
 {
-    let tool_defer = bundled_plugin_enabled(
+    let tool_defer = bundled_plugin_enabled_with_profile(
         "tool-defer",
+        cfg.plugins.profile,
         &cfg.plugins.enabled_plugins,
         &cfg.plugins.disabled_plugins,
     );

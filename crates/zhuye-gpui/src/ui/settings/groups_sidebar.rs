@@ -225,8 +225,9 @@ impl GroupsSectionView {
 
     fn render_routing_nav_row(&self, t: &ZhuyeTheme, cx: &mut Context<Self>) -> impl IntoElement {
         let active = !self.adding_provider && self.routing_selected;
-        let routing_on = zhuye_desktop_host::services::plugins::bundled_plugin_enabled(
+        let routing_on = zhuye_desktop_host::services::plugins::bundled_plugin_enabled_with_profile(
             "model-routing",
+            self.cfg.plugins.profile,
             &self.cfg.plugins.enabled_plugins,
             &self.cfg.plugins.disabled_plugins,
         );

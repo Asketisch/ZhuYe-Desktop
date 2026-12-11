@@ -41,7 +41,7 @@ pub fn canonical_enabled(enabled: &[String]) -> Vec<String> {
 }
 
 /// 把门控型 bundled 插件工具门（`web_search` / `notebook_edit` / `deferred_call` / `goal-queue` 的
-/// `queue`·`goal`）同步到共享 `ToolRegistry` —— 按**当前配置**即时 register/unregister。
+/// `queue`）同步到共享 `ToolRegistry` —— 按**当前配置**即时 register/unregister。
 #[cfg(test)]
 pub(crate) fn apply_bundled_tool_gates(agent: &MinimalAgent) {
     let cfg = agent.inner.cfg.read().clone();
@@ -50,7 +50,8 @@ pub(crate) fn apply_bundled_tool_gates(agent: &MinimalAgent) {
 
 /// 使用指定配置快照同步门控型 bundled 插件工具门。
 pub fn apply_bundled_tool_gates_with_cfg(agent: &MinimalAgent, cfg: &zhuye_config::ZhuyeConfig) {
-    let mut gates = zhuye_plugin::bundled_tool_gates(
+    let mut gates = zhuye_plugin::bundled_tool_gates_with_profile(
+        cfg.plugins.profile,
         &cfg.plugins.enabled_plugins,
         &cfg.plugins.disabled_plugins,
     );
@@ -99,6 +100,7 @@ pub fn build_runtime_plugins(
     quota_tracker: Option<SharedQuotaTracker>,
     thread: Option<&AgentThread>,
     memory_editor: Option<Arc<dyn zhuye_memory::storage::editor::MemoryEditor>>,
+    initial_prompt_selection: Option<zhuye_protocol::PromptSelection>,
 ) -> Vec<Arc<dyn RuntimePlugin>> {
     zhuye_session::default_runtime_plugins(zhuye_session::DefaultRuntimePluginContext {
         cfg,
@@ -112,6 +114,7 @@ pub fn build_runtime_plugins(
         spill_registry: thread.map(AgentThread::spill_registry),
         nested_executor: thread.map(AgentThread::nested_tool_executor),
         memory_editor,
+        initial_prompt_selection,
     })
 }
 
@@ -156,19 +159,20 @@ pub struct PluginRuntimeContext {
 
 pub(crate) fn empty_reload_options() -> PluginReloadOptions {
     PluginReloadOptions {
-        enabled_plugins: Vec::new(),
-        disabled_plugins: Vec::new(),
-        plugin_configs: std::collections::HashMap::new(),
-        updated_runtime_plugins: Vec::new(),
         reload_mode: zhuye_plugin::PluginReloadMode::Immediate,
+        ..Default::default()
     }
 }
 
-/// 按给定配置全量同步磁盘插件、`disabled_plugins`、`[plugins.config]` 与 `ModelRoutingPlugin`。
+/// 按受影响配置段增量同步 Plugin v2 运行时，按需保留会话级提示词选择并刷新 `GoalModePlugin`。
 /// 调用方持有 `plugin_mount_lock`。
-pub async fn reload_plugins_v2_for_config(
+pub async fn reload_plugins_v2_with_scope(
     agent: &MinimalAgent,
     cfg: &zhuye_config::ZhuyeConfig,
+    routing_changed: bool,
+    prompts_changed: bool,
+    goal_changed: bool,
+    preserved_prompt_selection: Option<zhuye_protocol::PromptSelection>,
 ) -> anyhow::Result<()> {
     let enabled = canonical_enabled(&cfg.plugins.enabled_plugins);
     let context = agent.inner.plugin_runtime_context.lock().clone();
@@ -188,14 +192,35 @@ pub async fn reload_plugins_v2_for_config(
     }
     let model = agent.model_spec();
     let quota_tracker = agent.inner.quota_tracker.lock().clone();
-    let updated_runtime_plugins =
-        zhuye_session::reload_runtime_plugins(cfg, Some(&model), quota_tracker, &enabled, true);
+    let preserve_session_prompt = prompts_changed && preserved_prompt_selection.is_some();
+    let mut updated_runtime_plugins = zhuye_session::reload_runtime_plugins(
+        cfg,
+        Some(&model),
+        quota_tracker,
+        &enabled,
+        routing_changed,
+        prompts_changed && !preserve_session_prompt,
+    );
+    if preserve_session_prompt {
+        updated_runtime_plugins.push(Arc::new(
+            zhuye_session::bundled_plugins::SmartPromptPlugin::new()
+                .with_default_selection(cfg.prompts.clone())
+                .with_initial_selection(preserved_prompt_selection),
+        ));
+    }
+    if goal_changed {
+        updated_runtime_plugins.push(Arc::new(
+            zhuye_session::bundled_plugins::GoalModePlugin::new()
+                .with_default_max_turns(cfg.goal.as_ref().and_then(|g| g.max_turns)),
+        ));
+    }
     reload_plugins_v2(
         &shared,
         PluginReloadOptions {
             enabled_plugins: enabled,
             disabled_plugins: cfg.plugins.disabled_plugins.clone(),
             plugin_configs: cfg.plugins.config.clone(),
+            profile: Some(cfg.plugins.profile),
             updated_runtime_plugins,
             ..Default::default()
         },
@@ -228,9 +253,23 @@ pub async fn refresh_installed_plugins(agent: &MinimalAgent) -> anyhow::Result<(
     let model = agent.model_spec();
     let quota_tracker = agent.inner.quota_tracker.lock().clone();
     let owner_thread = context.owner.upgrade().or_else(|| agent.current_thread());
+    let preserved_prompt = owner_thread
+        .as_deref()
+        .and_then(crate::state::reload::read_smart_prompt_snapshot)
+        .map(|snap| snap.selection);
     let sinks = owner_thread
         .as_deref()
         .map(zhuye_session::thread_plugin_sinks);
+    let extra = owner_thread
+        .as_deref()
+        .map(|thread| {
+            zhuye_session::thread_runtime_plugin_extras_with_selection(
+                thread,
+                &cfg,
+                preserved_prompt.clone(),
+            )
+        })
+        .unwrap_or_default();
     let runtime = bootstrap_plugins_v2(
         context.tools.clone(),
         context.hooks.clone(),
@@ -251,9 +290,11 @@ pub async fn refresh_installed_plugins(agent: &MinimalAgent) -> anyhow::Result<(
                 quota_tracker,
                 owner_thread.as_deref(),
                 context.memory_editor.clone(),
+                preserved_prompt,
             ),
             prompt_sections_sink: sinks.as_ref().map(|s| s.0.clone()),
             traffic_transforms_sink: sinks.as_ref().map(|s| s.1.clone()),
+            extra,
         },
     )
     .await;
