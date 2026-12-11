@@ -54,7 +54,7 @@ zhuye-permissions  = { workspace = true }
 zhuye-llm          = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-tray-icon             = { version = "0.24", default-features = false }
+tray-icon             = { version = "0.28", default-features = false }
 global-hotkey         = "0.8"
 objc2                 = "0.5"
 objc2-app-kit         = { version = "0.2", features = ["NSApplication", "NSDockTile"] }
