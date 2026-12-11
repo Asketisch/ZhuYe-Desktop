@@ -82,24 +82,24 @@ tcase_log "cargo metadata(submodule 跨 workspace 解析)" \
 # zhuye-agent/ submodule 的格式由上游 ZhuYe 仓库的 CI 负责。
 tcase_log "cargo fmt --check(自有 crate)" \
     "$RESULT_DIR/backend-fmt.log" \
-    cargo fmt -p zhuye-browser-ipc -p zhuye-browser-host -p zhuye-desktop-host -p zhuye-gpui -- --check
+    cargo fmt -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check
 
 # ── 2. clippy ────────────────────────────────────────────────────────────
 tcase_log "cargo clippy(自有 crate --all-targets)" \
     "$RESULT_DIR/backend-clippy.log" \
-    cargo clippy -p zhuye-browser-ipc -p zhuye-browser-host -p zhuye-desktop-host -p zhuye-gpui --all-targets
+    cargo clippy -p browser-ipc -p browser-host -p desktop-host -p gpui --all-targets
 
 # ── 3. 文档测试(rust-testing 技能:Testing Commands)─────────────────────
 # `--all-targets` 不含 doctest(cargo 行为)—— 单独验证自有 crate 的 `///` 示例。
 tcase_log "cargo doc-test(/// 示例可编译可运行)" \
     "$RESULT_DIR/backend-doctest.log" \
-    run_isolated_cargo test --manifest-path "$ROOT/Cargo.toml" -p zhuye-browser-ipc -p zhuye-browser-host -p zhuye-desktop-host -p zhuye-gpui --doc
+    run_isolated_cargo test --manifest-path "$ROOT/Cargo.toml" -p browser-ipc -p browser-host -p desktop-host -p gpui --doc
 
 # ── 4. 测试(单元 + 能力覆盖层)────────────────────────────────────────────
 # 仅跑本仓库自有 crate，上游 zhuye-agent submodule 的 crate 由上游 CI 独立测试；--no-fail-fast 保留全貌。
 tcase_log "cargo test(自有 crate 单元 + 集成测试)" \
     "$RESULT_DIR/backend-test.log" \
-    run_isolated_cargo test --manifest-path "$ROOT/Cargo.toml" -p zhuye-browser-ipc -p zhuye-browser-host -p zhuye-desktop-host -p zhuye-gpui --features zhuye-gpui/test-support --all-targets --no-fail-fast
+    run_isolated_cargo test --manifest-path "$ROOT/Cargo.toml" -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --no-fail-fast
 
 # cargo 在部分 CI 环境下强制带色输出(CARGO_TERM_COLOR / TTY 探测),下游
 # 纯文本解析器都会被 ANSI 序列打断:ignored.awk 的 `/^Running /` 行首锚定
@@ -167,7 +167,7 @@ if [ "${BACKEND_COVERAGE:-1}" = 0 ]; then
 elif command -v cargo-llvm-cov >/dev/null 2>&1; then
     tcase_log "cargo llvm-cov 行覆盖报告(报告型,无门槛)" \
         "$RESULT_DIR/backend-coverage.log" \
-        run_isolated_cargo llvm-cov --manifest-path "$ROOT/Cargo.toml" -p zhuye-browser-ipc -p zhuye-browser-host -p zhuye-desktop-host -p zhuye-gpui --features zhuye-gpui/test-support --all-targets --summary-only
+        run_isolated_cargo llvm-cov --manifest-path "$ROOT/Cargo.toml" -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --summary-only
 else
     # 可选报告不是发布检查项，不计入门禁跳过；严格模式只针对实际要求的检查。
     echo "  [INFO] 未安装 cargo-llvm-cov，未生成可选覆盖率报告"

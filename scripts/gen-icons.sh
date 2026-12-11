@@ -26,7 +26,7 @@
 #   ZHUYE_PUBLIC_ICON   可选 favicon 路径（默认空；传入时同步生成）
 #   ZHUYE_BRAND_MARK    可选品牌图路径（默认空；传入时同步生成并校验）
 #
-# icon32.png 特殊处理：crates/zhuye-gpui/src/os/tray.rs 用 include_bytes! 把它编进托盘，彩色直出
+# icon32.png 特殊处理：crates/gpui/src/os/tray.rs 用 include_bytes! 把它编进托盘，彩色直出
 #   （非 template，不走系统着色），所以它不能是整张方图标（否则菜单栏里是一个实心方块），
 #   且必须自带透明底。托盘源图（clear-logo.png）自带透明底时裁 bbox 保色缩放；回落
 #   logo.png 时按亮度阈值推导剪影 alpha、RGB 保留原图亮部颜色。

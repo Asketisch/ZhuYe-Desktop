@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# package-browser-runtime.sh —— 独立编译并打包 `zhuye-browser-host`（`--features cef-osr`）+ 精简 CEF 运行时为 `.tar.xz`。
+# package-browser-runtime.sh —— 独立编译并打包 `browser-host`（`--features cef-osr`）+ 精简 CEF 运行时为 `.tar.xz`。
 #
 # 用法：
 #   bash scripts/package-browser-runtime.sh [options]
@@ -113,7 +113,7 @@ if [ -z "$PLATFORM" ]; then
 fi
 
 read_ipc_protocol_version() {
-  python3 - "$REPO_ROOT/crates/zhuye-browser-ipc/src/lib.rs" <<'PY'
+  python3 - "$REPO_ROOT/crates/browser-ipc/src/lib.rs" <<'PY'
 import pathlib, re, sys
 text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 m = re.search(r"pub\s+const\s+IPC_PROTOCOL_VERSION\s*:\s*u32\s*=\s*(\d+)\s*;", text)
@@ -136,7 +136,7 @@ fi
 if ! $SKIP_BUILD; then
   cargo_args=(
     build --manifest-path "${REPO_ROOT}/Cargo.toml"
-    -p zhuye-browser-host
+    -p browser-host
     --release --locked
     --bin zhuye-browser-host
   )

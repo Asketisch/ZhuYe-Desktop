@@ -79,7 +79,7 @@ if [ ! -x "$BRIDGE_BIN" ]; then
         echo "  未找到 ${BRIDGE_BIN}，执行 cargo build --example desktop_ipc_bridge …"
         mkdir -p "$RESULT_DIR"
         BUILD_LOG="$RESULT_DIR/desktop-ipc-bridge-build.log"
-        if ! cargo build --manifest-path "$ROOT/crates/zhuye-desktop-host/Cargo.toml" --example desktop_ipc_bridge > "$BUILD_LOG" 2>&1; then
+        if ! cargo build --manifest-path "$ROOT/crates/desktop-host/Cargo.toml" --example desktop_ipc_bridge > "$BUILD_LOG" 2>&1; then
             tail -30 "$BUILD_LOG" | sed 's/^/         │ /'
             tcase "构建无头 IPC 桥接器 desktop_ipc_bridge" false
             tfinish

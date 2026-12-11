@@ -48,13 +48,13 @@ class PerformanceScriptTest(unittest.TestCase):
         timeout_exc = subprocess.TimeoutExpired(
             cmd=["cargo", "test"],
             timeout=1500,
-            output=b"Compiling zhuye-gpui\n",
+            output=b"Compiling gpui\n",
             stderr=b"progress line\n",
         )
         with mock.patch.object(perf.subprocess, "run", side_effect=timeout_exc):
             res = perf.run(["cargo", "test"])
         self.assertEqual(res.returncode, 124)
-        self.assertIn("Compiling zhuye-gpui", res.stdout)
+        self.assertIn("Compiling gpui", res.stdout)
         self.assertIn("progress line", res.stderr)
         self.assertIn("命令超时", res.stderr)
 

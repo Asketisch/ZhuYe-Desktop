@@ -145,7 +145,7 @@ def main() -> int:
     profile_args = _cargo_profile_args(_resolve_cargo_profile())
     target_args = _cargo_target_args(_resolve_cargo_target())
 
-    frontend = run(["cargo", "test", "--locked", *profile_args, *target_args, "-p", "zhuye-gpui", "--lib", "--features", "test-support", "perf_tests", "--", "--nocapture"])
+    frontend = run(["cargo", "test", "--locked", *profile_args, *target_args, "-p", "gpui", "--lib", "--features", "test-support", "perf_tests", "--", "--nocapture"])
     report["frontend_perf"] = {
         "returncode": frontend.returncode,
         "stdout_tail": frontend.stdout[-2000:],
@@ -154,7 +154,7 @@ def main() -> int:
         print(frontend.stdout + frontend.stderr, file=sys.stderr)
         return 1
 
-    backend = run(["cargo", "test", "--locked", *profile_args, *target_args, "-p", "zhuye-desktop-host", "--test", "perf_budgets", "--", "--nocapture"])
+    backend = run(["cargo", "test", "--locked", *profile_args, *target_args, "-p", "desktop-host", "--test", "perf_budgets", "--", "--nocapture"])
     report["backend_perf"] = {
         "returncode": backend.returncode,
         "stdout_tail": backend.stdout[-2000:],

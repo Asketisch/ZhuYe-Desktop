@@ -4,7 +4,7 @@
   "rules": [
     {
       "id": "REL-DT-001",
-      "trigger_paths": ["crates/zhuye-desktop-host/src/services/**", "crates/zhuye-desktop-host/src/lib.rs"],
+      "trigger_paths": ["crates/desktop-host/src/services/**", "crates/desktop-host/src/lib.rs"],
       "task_ids": ["desktop.contract.ipc", "desktop.static"],
       "reason": "宿主服务层变更必须过真宿主集成验证与全接线静态审查",
       "source": "Desktop AGENTS.md 宿主服务契约",
@@ -13,7 +13,7 @@
     },
     {
       "id": "REL-DT-002",
-      "trigger_paths": ["crates/zhuye-gpui/src/stores/**", "crates/zhuye-gpui/src/app/**"],
+      "trigger_paths": ["crates/gpui/src/stores/**", "crates/gpui/src/app/**"],
       "task_ids": ["desktop.contract.replay", "desktop.component.frontend"],
       "reason": "GPUI 事件归约/状态机/调度桥变更:协议回放与 L2 前端行为是第一道哨兵",
       "source": "工作区验证增强计划 P2",
@@ -40,7 +40,7 @@
     },
     {
       "id": "REL-DT-005",
-      "trigger_paths": ["crates/zhuye-gpui/src/ui/**", "crates/zhuye-gpui/src/theme/**", "crates/zhuye-gpui/src/widgets/**"],
+      "trigger_paths": ["crates/gpui/src/ui/**", "crates/gpui/src/theme/**", "crates/gpui/src/widgets/**"],
       "task_ids": ["desktop.component.frontend", "desktop.e2e.native"],
       "reason": "GPUI 视图/主题/控件变更触发 L2 无头渲染预算测试与 L5 原生窗口验证",
       "source": "Desktop AGENTS.md L2/L5",

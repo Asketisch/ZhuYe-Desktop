@@ -32,9 +32,9 @@ class ReliabilitySelectorTest(unittest.TestCase):
         picked = selector.selected_tasks(
             rules,
             [
-                "crates/zhuye-desktop-host/src/services/config.rs",
-                "crates/zhuye-gpui/src/stores/reducer.rs",
-                "crates/zhuye-gpui/src/ui/harness/sidebar.rs",
+                "crates/desktop-host/src/services/config.rs",
+                "crates/gpui/src/stores/reducer.rs",
+                "crates/gpui/src/ui/harness/sidebar.rs",
             ],
         )
         self.assertEqual(
