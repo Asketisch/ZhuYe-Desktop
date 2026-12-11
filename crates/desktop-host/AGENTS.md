@@ -1,10 +1,10 @@
-# crates/zhuye-desktop-host/ —— 纯 Rust 桌面宿主运行时与服务层
+# crates/desktop-host/ —— 纯 Rust 桌面宿主运行时与服务层
 
 > **何时读我**：改动桌面宿主状态（`MinimalAgent` / 重绑 / 热重载 / 浏览器会话）或 UI 无关宿主服务（`services/`）前读我；状态内部约定细则见 [src/state/AGENTS.md](src/state/AGENTS.md)。
 
 ## 层定位
 
-本 crate（`zhuye-desktop-host`）承载烛夜桌面端与 GUI 框架完全解耦的宿主协调层与纯 Rust 领域服务，直接为纯 Rust 原生前端 [`zhuye-gpui`](../zhuye-gpui/AGENTS.md) 与无头全链路桥接器 `examples/desktop_ipc_bridge/` 提供服务，遵循「领域下沉 `domain/` / `zhuye-*`、宿主适配不依赖 GUI 框架」红线。
+本 crate（`desktop-host`，lib `zhuye_desktop_host`）承载烛夜桌面端与 GUI 框架完全解耦的宿主协调层与纯 Rust 领域服务，直接为纯 Rust 原生前端 [`gpui`](../gpui/AGENTS.md) 与无头全链路桥接器 `examples/desktop_ipc_bridge/` 提供服务，遵循「领域下沉 `domain/` / `zhuye-*`、宿主适配不依赖 GUI 框架」红线。
 
 ## 子区速览
 
@@ -30,10 +30,10 @@
 - MCP 工具注册只发生在 lifecycle 转发器的串行循环（`mcp.rs::McpToolsSync::reconcile`，`Started` / `ToolsChanged` 均按 manager 最新快照对账且先于事件发出）；启动任务（`start_one_server`）只负责启动。
 - MCP 引导以 exec `bootstrap_m6` 为对照：elicitation 请求带 TTL 兜底（`McpLifecycleDeps::elicitation_ttl`），等待表与线程 `approval_context.mcp_elicitations` 必须是同一张（`src/mcp/elicitation_tests.rs` 锁定经真实线程提交环路的回执路由）。
 - 所有自有生产文件与测试子模块严格控制在 ≤ 500 行内（如 `services/sessions/` 按 `bind` / `list` / `crud` / `titles` / `search` / `name` / `sidecar` / `title_commit` 拆模块）。
-- 与 `zhuye-gpui` 直连约定：`zhuye-gpui::app::HostRuntime` 持有 `MinimalAgent` 并将其内部的 `tokio` 运行时、`latest_browser_jpeg` 与 `browser_frame_seq` 封装为私有字段（只通过 `spawn` / `spawn_agent` / `tokio_handle` / `browser_frame_if_newer` 与测试用 `block_on` 暴露）；`MinimalAgent.inner`、`MinimalAgentInner` 以及 `state::*` 全部内部子模块严格保持 `pub(crate)`，UI 与无头桥接通过 `MinimalAgent` 公开 facade（含 `spawn_side_channel_forwarder`、`test-support` 特性 `ensure_isolated_zhuye_home_for_test`）及 `services/*` 交互。
+- 与 `gpui` 直连约定：`zhuye_gpui::app::HostRuntime` 持有 `MinimalAgent` 并将其内部的 `tokio` 运行时、`latest_browser_jpeg` 与 `browser_frame_seq` 封装为私有字段（只通过 `spawn` / `spawn_agent` / `tokio_handle` / `browser_frame_if_newer` 与测试用 `block_on` 暴露）；`MinimalAgent.inner`、`MinimalAgentInner` 以及 `state::*` 全部内部子模块严格保持 `pub(crate)`，UI 与无头桥接通过 `MinimalAgent` 公开 facade（含 `spawn_side_channel_forwarder`、`test-support` 特性 `ensure_isolated_zhuye_home_for_test`）及 `services/*` 交互。
 
 ## 深入阅读
 
 - [src/state/AGENTS.md](src/state/AGENTS.md) — `MinimalAgent` 与线程生命周期不变量
-- [../zhuye-gpui/AGENTS.md](../zhuye-gpui/AGENTS.md) — 纯 Rust GPUI 原生前端
+- [../gpui/AGENTS.md](../gpui/AGENTS.md) — 纯 Rust GPUI 原生前端
 - [../../AGENTS.md](../../AGENTS.md) — 根导航与开发流程检查表

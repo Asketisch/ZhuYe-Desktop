@@ -148,7 +148,7 @@ impl MinimalAgent {
         self.inner.sessions.session_tx()
     }
 
-    /// 统一会话生命周期协调器（仅供 `crates/zhuye-desktop-host` 内部子模块与服务调用）。
+    /// 统一会话生命周期协调器（仅供 `crates/desktop-host` 内部子模块与服务调用）。
     pub(crate) fn sessions(&self) -> &session_coordinator::SessionCoordinator {
         &self.inner.sessions
     }

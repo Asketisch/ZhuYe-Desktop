@@ -1,10 +1,14 @@
 [package]
-name = "zhuye-browser-host"
+name = "browser-host"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 description = "ZhuYe 独立浏览器渲染 Sidecar（支持 CEF OSR 零拷贝帧传输与 IPC 桥接）"
+
+[lib]
+name = "zhuye_browser_host"
+path = "src/lib.rs"
 
 [[bin]]
 name = "zhuye-browser-host"

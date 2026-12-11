@@ -1,5 +1,5 @@
 [package]
-name = "zhuye-browser-ipc"
+name = "browser-ipc"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,10 @@ description = "烛夜嵌入式浏览器宿主与 Sidecar 进程间轻量 IPC 协
 
 [lints]
 workspace = true
+
+[lib]
+name = "zhuye_browser_ipc"
+path = "src/lib.rs"
 
 [dependencies]
 serde = { workspace = true }

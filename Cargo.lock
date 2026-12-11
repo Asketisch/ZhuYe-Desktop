@@ -1175,6 +1175,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "browser-host"
+version = "0.1.0"
+dependencies = [
+ "browser-ipc",
+ "cef",
+ "libloading 0.8.9",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "objc2-io-surface",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "browser-ipc"
+version = "0.1.0"
+dependencies = [
+ "memmap2",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "bstr"
 version = "1.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2470,6 +2497,80 @@ dependencies = [
 ]
 
 [[package]]
+name = "desktop-host"
+version = "0.1.0"
+dependencies = [
+ "agent-def",
+ "anyhow",
+ "ast",
+ "async-trait",
+ "browser",
+ "browser-ipc",
+ "chrono",
+ "code-search",
+ "config",
+ "core",
+ "dirs 5.0.1",
+ "discussion",
+ "enigo",
+ "exec",
+ "fs2",
+ "futures",
+ "futures-util",
+ "goal",
+ "hooks",
+ "image",
+ "integration",
+ "kms",
+ "llm",
+ "lsp",
+ "lsp-types",
+ "mcp",
+ "memmap2",
+ "memory",
+ "model-routing",
+ "notes",
+ "once_cell",
+ "parking_lot",
+ "permissions",
+ "pipeline",
+ "plugin",
+ "portable-pty",
+ "prompt",
+ "proptest",
+ "protocol",
+ "reqwest 0.12.28",
+ "rmcp",
+ "rollout",
+ "sandbox",
+ "sanitize",
+ "secrets",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "session",
+ "sha2 0.11.1",
+ "shell",
+ "skills",
+ "stream",
+ "subagent",
+ "task",
+ "telemetry",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "toml 0.8.23",
+ "tools",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+ "wiremock",
+ "xcap",
+]
+
+[[package]]
 name = "diff"
 version = "0.1.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3719,6 +3820,53 @@ dependencies = [
  "presser",
  "thiserror 2.0.21",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "gpui"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "config",
+ "desktop-host",
+ "embed-resource",
+ "futures",
+ "global-hotkey",
+ "gpui-kit",
+ "image",
+ "llm",
+ "memory",
+ "objc2 0.5.2",
+ "objc2-app-kit 0.2.2",
+ "objc2-core-foundation",
+ "objc2-core-video",
+ "objc2-foundation 0.2.2",
+ "objc2-io-surface",
+ "once_cell",
+ "parking_lot",
+ "permissions",
+ "portable-pty",
+ "protocol",
+ "pulldown-cmark",
+ "regex",
+ "resvg",
+ "secrets",
+ "serde",
+ "serde_json",
+ "similar",
+ "smallvec",
+ "tempfile",
+ "tokio",
+ "toml 0.8.23",
+ "tracing",
+ "tracing-subscriber",
+ "tray-icon",
+ "unicode-width",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -13973,154 +14121,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "zhuye-browser-host"
-version = "0.1.0"
-dependencies = [
- "cef",
- "libloading 0.8.9",
- "objc2 0.6.4",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "objc2-io-surface",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "zhuye-browser-ipc",
-]
-
-[[package]]
-name = "zhuye-browser-ipc"
-version = "0.1.0"
-dependencies = [
- "memmap2",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "zhuye-desktop-host"
-version = "0.1.0"
-dependencies = [
- "agent-def",
- "anyhow",
- "ast",
- "async-trait",
- "browser",
- "chrono",
- "code-search",
- "config",
- "core",
- "dirs 5.0.1",
- "discussion",
- "enigo",
- "exec",
- "fs2",
- "futures",
- "futures-util",
- "goal",
- "hooks",
- "image",
- "integration",
- "kms",
- "llm",
- "lsp",
- "lsp-types",
- "mcp",
- "memmap2",
- "memory",
- "model-routing",
- "notes",
- "once_cell",
- "parking_lot",
- "permissions",
- "pipeline",
- "plugin",
- "portable-pty",
- "prompt",
- "proptest",
- "protocol",
- "reqwest 0.12.28",
- "rmcp",
- "rollout",
- "sandbox",
- "sanitize",
- "secrets",
- "serde",
- "serde_json",
- "serde_yaml",
- "session",
- "sha2 0.11.1",
- "shell",
- "skills",
- "stream",
- "subagent",
- "task",
- "telemetry",
- "tempfile",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
- "toml 0.8.23",
- "tools",
- "tracing",
- "tracing-subscriber",
- "url",
- "uuid",
- "wiremock",
- "xcap",
- "zhuye-browser-ipc",
-]
-
-[[package]]
-name = "zhuye-gpui"
-version = "0.1.0"
-dependencies = [
- "alacritty_terminal",
- "anyhow",
- "base64 0.22.1",
- "chrono",
- "config",
- "embed-resource",
- "futures",
- "global-hotkey",
- "gpui-kit",
- "image",
- "llm",
- "memory",
- "objc2 0.5.2",
- "objc2-app-kit 0.2.2",
- "objc2-core-foundation",
- "objc2-core-video",
- "objc2-foundation 0.2.2",
- "objc2-io-surface",
- "once_cell",
- "parking_lot",
- "permissions",
- "portable-pty",
- "protocol",
- "pulldown-cmark",
- "regex",
- "resvg",
- "secrets",
- "serde",
- "serde_json",
- "similar",
- "smallvec",
- "tempfile",
- "tokio",
- "toml 0.8.23",
- "tracing",
- "tracing-subscriber",
- "tray-icon",
- "unicode-width",
- "url",
- "uuid",
- "zhuye-desktop-host",
 ]
 
 [[package]]
