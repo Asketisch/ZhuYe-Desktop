@@ -14,8 +14,10 @@
 ZhuYe-Desktop/
 ├── zhuye-agent/                  # git submodule：烛夜 agent 引擎（zhuye-* crate，只读镜像；见 SUBMODULE.md）
 ├── crates/
-│   ├── zhuye-desktop-host/       # 纯 Rust 桌面宿主运行时、services/ 与 domain/ 领域层（MinimalAgent + examples/desktop_ipc_bridge）
-│   └── zhuye-gpui/               # 纯 Rust GPUI 原生前端（gpui-kit + gpui-fast）
+│   ├── desktop-host/           # 纯 Rust 桌面宿主运行时、services/ 与 domain/ 领域层（MinimalAgent + examples/desktop_ipc_bridge）
+│   ├── gpui/                   # 纯 Rust GPUI 原生前端（gpui-kit + gpui-fast）
+│   ├── browser-ipc/            # 宿主 ↔ Sidecar IPC 协议与共享内存三缓冲环
+│   └── browser-host/           # 独立 CEF OSR / SHM 浏览器渲染 Sidecar
 │       └── src/
 │           ├── main.rs / app/    # 二进制入口、Tokio HostRuntime、GpuiPlatformSink
 │           ├── stores/           # AgentStore + 66 变体详尽 reduce_event + 后台投影
@@ -28,7 +30,7 @@ ZhuYe-Desktop/
 ├── docs/                         # 架构 / 协议 / 能力矩阵 / 用户指南 / 更新日志
 ├── tests/                        # 分层发布门禁 L1–L6 + 无头 e2e-gateway + 统一调度器（tests/AGENTS.md）
 ├── scripts/                      # 原生构建 / 发版 / 图标 / 安装 / target 治理脚本（scripts/AGENTS.md）
-├── Cargo.toml                    # workspace 根（crates/zhuye-desktop-host + crates/zhuye-gpui）
+├── Cargo.toml                    # workspace 根（crates/desktop-host + crates/gpui + crates/browser-host + crates/browser-ipc）
 └── Cargo.lock
 ```
 
@@ -36,7 +38,7 @@ ZhuYe-Desktop/
 
 底层线格式仍完全遵循 `zhuye-protocol::Event` / `Submission`（见 [protocol-bridge.md](protocol-bridge.md)），并与无头 CLI / `examples/desktop_ipc_bridge` 共用同一份协议模型：
 
-- **UI → 宿主机**：`crates/zhuye-gpui` 经 `HostRuntime` 在独立多线程 Tokio 运行时直接调用 `zhuye_desktop_host::services::*` 函数或向 `MinimalAgent` 提交 `zhuye_protocol::Submission { id, op }`（零 WebView JSON-IPC 序列化开销）。
+- **UI → 宿主机**：`crates/gpui` 经 `HostRuntime` 在独立多线程 Tokio 运行时直接调用 `zhuye_desktop_host::services::*` 函数或向 `MinimalAgent` 提交 `zhuye_protocol::Submission { id, op }`（零 WebView JSON-IPC 序列化开销）。
 - **宿主机 → UI**：`MinimalAgent` 与后台线程表向抽象 trait `HostPlatformSink` 推送 `zhuye_protocol::Event`、后台会话事件、`HostEventGap`、终端输出分块与浏览器 CDP 帧；`GpuiPlatformSink` 将高频输出在 8ms（120Hz）窗口合批交付 `AgentStore`，控制指令与交互门（审批/提问/计划）0ms 直通。
 
 ## 3. 构建流水线
@@ -45,7 +47,7 @@ ZhuYe-Desktop/
            bash scripts/build.sh
                      │
                      ▼
-   cargo build --release -p zhuye-gpui --bin zhuye-desktop
+   cargo build --release -p gpui --bin zhuye-desktop
                      │
                      ▼
         target/release/...
@@ -58,13 +60,13 @@ ZhuYe-Desktop/
 
 ### 插件 SSOT 与多 Release 分发隔离约定
 
-- **插件元数据唯一事实源（SSOT）**：官方独立预编译插件与门控描述由 `zhuye-desktop-host::services::plugins::upstream_catalog` 编译期嵌入解析 `zhuye-agent/plugins/catalog.toml` 与对应 `plugin.toml`，兼容单插件热修 `release_tag` 覆写与单包 `<asset>.sha256` 边车校验（仍坚持缺校验拒绝安装 Fail-Closed）。后续新增纯数据包或端侧模型插件只需在上游 `catalog.toml` 登记即可自动同步。
+- **插件元数据唯一事实源（SSOT）**：官方独立预编译插件与门控描述由 `desktop-host`（`zhuye_desktop_host::services::plugins::upstream_catalog`）编译期嵌入解析 `zhuye-agent/plugins/catalog.toml` 与对应 `plugin.toml`，兼容单插件热修 `release_tag` 覆写与单包 `<asset>.sha256` 边车校验（仍坚持缺校验拒绝安装 Fail-Closed）。后续新增纯数据包或端侧模型插件只需在上游 `catalog.toml` 登记即可自动同步。
 - **主版本同步分发与 `/releases/latest` 隔离**：仅主客户端（`.github/workflows/release.yml` `v*`）设置 `make_latest: 'true'`，并通过 `workflow_call` 复用 [`.github/workflows/browser-runtime.yml`](../.github/workflows/browser-runtime.yml) 同步编译全 5 平台 CEF OSR 运行时归档、合并附着到同版 `v*` Release（同时更新滚动清单 `browser-runtime-latest` 并固定 `make_latest: 'false'`，确保 GitHub `/releases/latest` 始终指向主桌面端 Release 与 `latest.json`）；`browser-runtime.yml` 仍保留 `browser-runtime-v*` 与 `workflow_dispatch` 供 CEF 独立热修应急使用。两套流水线均由 `scripts/gen-desktop-release-notes.py` 生成结构化可点击下载矩阵与 SHA256SUMS，缺包时 Fail-Closed 阻断发布。
 
 ## 4. 状态流转
 
 ```text
-┌─────────────────── 纯 Rust GPUI（crates/zhuye-gpui）───────────────────┐
+┌─────────────────── 纯 Rust GPUI（crates/gpui）────────────────────────┐
 │ ui/harness/HarnessAppShell（TitleBar / ActivityBar / Sidebar / Main /  │
 │   BottomDock / Inspector / CommandPalette / SettingsView / StatusBar） │
 │   ↑ cx.observe(&agent_store) / cx.notify()                             │
@@ -76,7 +78,7 @@ ZhuYe-Desktop/
 └─────────────────────────┬──────────────────────────▲───────────────────┘
                           │ Tokio spawn + Arc        │ GpuiPlatformSink
                           ▼                          │
-┌─────────────────── 纯 Rust 宿主机（zhuye-desktop-host）────────────────┐
+┌─────────────────── 纯 Rust 宿主机（crates/desktop-host）────────────────┐
 │ services/*（33 域直连函数） + state::MinimalAgent                        │
 │   ├─ mpsc Sender<Submission> + broadcast Receiver<Event> 扇出          │
 │   ├─ shell_sessions / hook_store / memory_store / workspace_state      │
@@ -105,7 +107,7 @@ git add zhuye-agent && git commit -m "chore: bump zhuye-agent submodule"
 **协议不变量**：
 
 - `Event` / `Submission` 协议不变量由 `zhuye-protocol` 与 `tests/contracts/{events,ops}.json` 联合锁定。
-- `crates/zhuye-gpui/src/stores/reducer.rs` 禁止 `_ =>` 通配符吞并未知事件，全部 66 个 `EventMsg` 变体显式匹配。
+- `crates/gpui/src/stores/reducer.rs` 禁止 `_ =>` 通配符吞并未知事件，全部 66 个 `EventMsg` 变体显式匹配。
 - `Submission.id` ↔ `Event.id` 配对用于流关联；`EVENT_ID_NONE = ""` 用于生命周期事件。
 
 **AgentThread 宿主状态不变量**：

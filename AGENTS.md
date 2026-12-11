@@ -6,9 +6,9 @@
 
 烛夜（ZhuYe）是烛夜 agent 引擎的**纯 Rust 原生桌面 GUI 应用**，基于 `longbridge/gpui-kit`（`gpui-fast` Metal / Vulkan / DX12 原生 GPU 渲染后端）与纯 Rust 宿主机运行时构建。
 
-- 原生 UI 与状态层：`crates/zhuye-gpui/`（GPUI 组件、主题系统 `ZhuyeTheme`、3,139 条双语 `i18n`、66 变体详尽 `EventMsg` 归约器、高性能终端/Markdown/Browser/CodeDiff 控件、`os` 原生集成）
-- 桌面宿主机与领域层：`crates/zhuye-desktop-host/`（UI 无关宿主服务 `services/*`、领域子域 `domain/*`、`MinimalAgent`、`HostPlatformSink`、无头桥接器 `examples/desktop_ipc_bridge/`）
-- 嵌入式浏览器 IPC 与 Sidecar：`crates/zhuye-browser-ipc/`（宿主 ↔ Sidecar 长度前缀 JSON 协议与共享内存三缓冲环）与 `crates/zhuye-browser-host/`（独立 CEF OSR / SHM 浏览器渲染 Sidecar）
+- 原生 UI 与状态层：`crates/gpui/`（GPUI 组件、主题系统 `ZhuyeTheme`、3,139 条双语 `i18n`、66 变体详尽 `EventMsg` 归约器、高性能终端/Markdown/Browser/CodeDiff 控件、`os` 原生集成）
+- 桌面宿主机与领域层：`crates/desktop-host/`（UI 无关宿主服务 `services/*`、领域子域 `domain/*`、`MinimalAgent`、`HostPlatformSink`、无头桥接器 `examples/desktop_ipc_bridge/`）
+- 嵌入式浏览器 IPC 与 Sidecar：`crates/browser-ipc/`（宿主 ↔ Sidecar 长度前缀 JSON 协议与共享内存三缓冲环）与 `crates/browser-host/`（独立 CEF OSR / SHM 浏览器渲染 Sidecar）
 - 引擎子模块：`zhuye-*` 核心 crate 通过 git submodule 复用（见 `zhuye-agent/`），升级流程见 [`SUBMODULE.md`](SUBMODULE.md)
 - 历史归档：`archive/tauri/` 保留纯 Rust 重构前的原 Tauri 2 + React 19 只读源码快照（已通过 `Cargo.toml` `[workspace].exclude` 与门禁隔离）
 
@@ -19,10 +19,10 @@
 
 | 想了解什么 | 读哪个 AGENTS.md |
 |---|---|
-| 纯 Rust GPUI 原生前端（主题 / i18n / stores / widgets / 68+ 视图 / OS 集成） | [crates/zhuye-gpui/AGENTS.md](crates/zhuye-gpui/AGENTS.md) |
-| 纯 Rust 桌面宿主与 UI 无关服务（services / runtime / session_replay） | [crates/zhuye-desktop-host/AGENTS.md](crates/zhuye-desktop-host/AGENTS.md) |
-| AgentThread 宿主状态（MinimalAgent / state 子模块） | [crates/zhuye-desktop-host/src/state/AGENTS.md](crates/zhuye-desktop-host/src/state/AGENTS.md) |
-| UI 无关领域服务（domain 子模块 / 上游收敛判定） | [crates/zhuye-desktop-host/src/domain/AGENTS.md](crates/zhuye-desktop-host/src/domain/AGENTS.md) |
+| 纯 Rust GPUI 原生前端（主题 / i18n / stores / widgets / 68+ 视图 / OS 集成） | [crates/gpui/AGENTS.md](crates/gpui/AGENTS.md) |
+| 纯 Rust 桌面宿主与 UI 无关服务（services / runtime / session_replay） | [crates/desktop-host/AGENTS.md](crates/desktop-host/AGENTS.md) |
+| AgentThread 宿主状态（MinimalAgent / state 子模块） | [crates/desktop-host/src/state/AGENTS.md](crates/desktop-host/src/state/AGENTS.md) |
+| UI 无关领域服务（domain 子模块 / 上游收敛判定） | [crates/desktop-host/src/domain/AGENTS.md](crates/desktop-host/src/domain/AGENTS.md) |
 | 构建发版 / 图标 / 版本同步脚本 | [scripts/AGENTS.md](scripts/AGENTS.md) |
 | 发布门禁分层与应用级测试 | [tests/AGENTS.md](tests/AGENTS.md) |
 | 上游核心 crate（submodule，只读镜像，不在本仓库建篇） | 下方「上游 submodule 体系索引」 · [SUBMODULE.md](SUBMODULE.md) |
@@ -48,13 +48,13 @@
 
 ```bash
 # 开发与验证（日常）
-cargo run -p zhuye-gpui --bin zhuye-desktop
+cargo run -p gpui --bin zhuye-desktop
 cargo check --workspace --all-targets
-cargo test -p zhuye-desktop-host
-cargo test -p zhuye-gpui --features test-support
+cargo test -p desktop-host
+cargo test -p gpui --features test-support
 
 # 定向测试（迭代时用定向测试，而不是全量）
-cargo test -p zhuye-gpui --features test-support perf_tests -- --nocapture
+cargo test -p gpui --features test-support perf_tests -- --nocapture
 
 # 发布构建与门禁
 bash scripts/build.sh --fast
@@ -69,17 +69,17 @@ bash tests/run_all.sh static frontend backend
 
 | 层 | 位置 | 职责 |
 |---|---|---|
-| 原生 UI | `crates/zhuye-gpui/` | 基于 `gpui-kit`（`gpui-fast`）的原生 GPUI 桌面应用：`app/`（Tokio 宿主桥 `HostRuntime` + `GpuiPlatformSink`）、`stores/`（状态与 66 变体穷尽 `reduce_event`）、`theme/`、`i18n/`、`os/`、`widgets/`、`ui/`（7 域视图与弹层） |
-| 宿主运行时与领域层 | `crates/zhuye-desktop-host/` | UI 无关桌面宿主协调与领域核心：`MinimalAgent`、`state/` 子模块、`services/`（33 个领域模块）、`domain/`（无 UI 领域服务与上游胶水）、`HostPlatformSink`、`examples/desktop_ipc_bridge/` 无头桥 |
-| 浏览器 Sidecar 与 IPC | `crates/zhuye-browser-ipc/` · `crates/zhuye-browser-host/` | 独立浏览渲染 Sidecar（`CefSidecarEngine` 零拷贝 `IOSurface` / SHM 三缓冲帧传输、CDP 命令透传与 CEF 动态加载探针） |
+| 原生 UI | `crates/gpui/` | 基于 `gpui-kit`（`gpui-fast`）的原生 GPUI 桌面应用：`app/`（Tokio 宿主桥 `HostRuntime` + `GpuiPlatformSink`）、`stores/`（状态与 66 变体穷尽 `reduce_event`）、`theme/`、`i18n/`、`os/`、`widgets/`、`ui/`（7 域视图与弹层） |
+| 宿主运行时与领域层 | `crates/desktop-host/` | UI 无关桌面宿主协调与领域核心：`MinimalAgent`、`state/` 子模块、`services/`（33 个领域模块）、`domain/`（无 UI 领域服务与上游胶水）、`HostPlatformSink`、`examples/desktop_ipc_bridge/` 无头桥 |
+| 浏览器 Sidecar 与 IPC | `crates/browser-ipc/` · `crates/browser-host/` | 独立浏览渲染 Sidecar（`CefSidecarEngine` 零拷贝 `IOSurface` / SHM 三缓冲帧传输、CDP 命令透传与 CEF 动态加载探针） |
 | 引擎 | `zhuye-agent/` | submodule 只读镜像：烛夜 agent 引擎 `zhuye-*` crate（协议 / 能力 / 资源 / 编排 / 集成 / 运行时） |
 
-与 submodule 重叠的实现已收敛到上游：actor / squad → `zhuye-task`，autopilot → `zhuye-stream`，kms → `zhuye-kms`，pricing → `zhuye-llm`，activity 实体 → `zhuye-telemetry`，side-channel → `zhuye-core`，paths → `zhuye-config::paths`，会话级装配（`M4Deps` / 脱敏器 / coordinator）→ `zhuye-session`，配额 tracker 构建与配置热重载差异判定 → `zhuye-config`（`ZhuyeConfig::build_quota_tracker` / `ZhuyeConfig::diff`）（收敛判定见 [crates/zhuye-desktop-host/src/domain/AGENTS.md](crates/zhuye-desktop-host/src/domain/AGENTS.md)）。
+与 submodule 重叠的实现已收敛到上游：actor / squad → `zhuye-task`，autopilot → `zhuye-stream`，kms → `zhuye-kms`，pricing → `zhuye-llm`，activity 实体 → `zhuye-telemetry`，side-channel → `zhuye-core`，paths → `zhuye-config::paths`，会话级装配（`M4Deps` / 脱敏器 / coordinator）→ `zhuye-session`，配额 tracker 构建与配置热重载差异判定 → `zhuye-config`（`ZhuyeConfig::build_quota_tracker` / `ZhuyeConfig::diff`）（收敛判定见 [crates/desktop-host/src/domain/AGENTS.md](crates/desktop-host/src/domain/AGENTS.md)）。
 
 ### 核心数据流
 
 - `AgentThread`（submodule）消费 `Submission`，经 `MinimalAgent` 广播到 `HostPlatformSink`（GPUI `GpuiPlatformSink` 8ms/120Hz 节流批量交付与控制流 0ms 直通）。
-- `crates/zhuye-gpui/src/stores/` 中的 `AgentStore::ingest_foreground_batch` 驱动 `reduce_event` 更新窗口实体并触发 `cx.notify()` 重绘。
+- `crates/gpui/src/stores/` 中的 `AgentStore::ingest_foreground_batch` 驱动 `reduce_event` 更新窗口实体并触发 `cx.notify()` 重绘。
 - 发送与控制动作经 `HostRuntime` 提交到 `zhuye_desktop_host::services::*`，不经过任何 WebView / JSON-IPC 序列化桥。
 - 文件/会话路径一律以 `zhuye_config::paths` 与 `zhuye_rollout::path::default_base()` 为唯一事实源。
 
@@ -87,11 +87,11 @@ bash tests/run_all.sh static frontend backend
 
 **架构红线（不可妥协）**：
 
-1. 将共享/领域后端逻辑优先放在 `crates/zhuye-desktop-host/`（`domain/`、`services/`、`state/`）与 `zhuye-agent/crates/**` 中。
-2. 禁止在 `crates/zhuye-desktop-host/` 中引入任何 GUI 框架（`gpui` / `gpui-kit`）依赖；UI 推送一律经过 `HostPlatformSink`。
+1. 将共享/领域后端逻辑优先放在 `crates/desktop-host/`（`domain/`、`services/`、`state/`）与 `zhuye-agent/crates/**` 中。
+2. 禁止在 `crates/desktop-host/` 中引入任何 GUI 框架（`gpui` / `gpui-kit`）依赖；UI 推送一律经过 `HostPlatformSink`。
 3. TUI 和 GUI 之间不重复引擎逻辑；两者消费同一份 `zhuye-protocol` 协议信封与 `Op` / `EventMsg` 契约。
 4. 禁止同时启用 `gpui-kit` 的 `gpui-fast` 与 `gpui-pre`；`tray-icon` 保持 `default-features = false`。
-5. `crates/zhuye-gpui/src/stores/reducer.rs` 对全部 66 个 `EventMsg` 变体保持穷尽匹配（无 `_ =>` 通配），与 `tests/contracts/events.json` 保持三方奇偶一致。
+5. `crates/gpui/src/stores/reducer.rs` 对全部 66 个 `EventMsg` 变体保持穷尽匹配（无 `_ =>` 通配），与 `tests/contracts/events.json` 保持三方奇偶一致。
 6. 数据目录以 submodule 为准（用户级 `$ZHUYE_HOME` > `$HOME/.zhuye`，工作区级 `<workspace>/.zhuye/`），路径只经 `zhuye_config::paths` 取，归档目录从 `zhuye_rollout::path::default_base()` 派生。
 
 **协议 / 宿主状态 / 会话层级不变量**：见 [docs/architecture.md](docs/architecture.md) §6「运行时与会话不变量」。
@@ -104,22 +104,22 @@ bash tests/run_all.sh static frontend backend
 
    | 代码改动 | 同步更新 |
    |---|---|
-   | GPUI 视图 / 控件 / Store / 主题 / i18n / OS 集成 | `crates/zhuye-gpui/AGENTS.md` |
-   | 宿主服务 `services/` / 无头桥接器变更 | `crates/zhuye-desktop-host/AGENTS.md` |
-   | 宿主状态 / `state/` 子模块增删 | `crates/zhuye-desktop-host/src/state/AGENTS.md` |
-   | UI 无关领域子域 `domain/` 模块增删 | `crates/zhuye-desktop-host/src/domain/AGENTS.md` |
+   | GPUI 视图 / 控件 / Store / 主题 / i18n / OS 集成 | `crates/gpui/AGENTS.md` |
+   | 宿主服务 `services/` / 无头桥接器变更 | `crates/desktop-host/AGENTS.md` |
+   | 宿主状态 / `state/` 子模块增删 | `crates/desktop-host/src/state/AGENTS.md` |
+   | UI 无关领域子域 `domain/` 模块增删 | `crates/desktop-host/src/domain/AGENTS.md` |
    | 脚本新增/移除/行为变更 | `scripts/AGENTS.md` 速览表 |
    | 门禁分层 / 覆盖矩阵结构变更 | `tests/AGENTS.md`（+ `tests/COVERAGE.md`） |
    | 升级 `zhuye-agent` submodule | 校验「上游 submodule 体系索引」各链接仍存在 |
    | 新增/移除目录或篇目 | 根导航表 + 本映射表 |
 
 2. **后端与宿主机行为变更** —— 遵循以下顺序：
-   1. 核心 crate（`zhuye-agent/crates/**` 或 `crates/zhuye-desktop-host/src/domain/`）。
-   2. 桌面宿主协调服务（`crates/zhuye-desktop-host/src/services/<domain>`）。
-   3. 原生 UI 消费层（`crates/zhuye-gpui/src/{stores,ui}/`）。
+   1. 核心 crate（`zhuye-agent/crates/**` 或 `crates/desktop-host/src/domain/`）。
+   2. 桌面宿主协调服务（`crates/desktop-host/src/services/<domain>`）。
+   3. 原生 UI 消费层（`crates/gpui/src/{stores,ui}/`）。
    4. 若新增或修改协议契约，同步更新 `tests/contracts/{events,ops}.json`、`docs/protocol-bridge.md`、`docs/capabilities.md` 与 `docs/changelog.md`。
 
-3. **设计系统规则** —— 所有 `crates/zhuye-gpui/src/ui/` 视图必须消费 `theme::tokens::ZhuyeTheme` 与 `ui/primitives` 原语，禁止硬编码 `rgb(0x...)` / `rgba(0x...)`。
+3. **设计系统规则** —— 所有 `crates/gpui/src/ui/` 视图必须消费 `theme::tokens::ZhuyeTheme` 与 `ui/primitives` 原语，禁止硬编码 `rgb(0x...)` / `rgba(0x...)`。
 
 4. **验证** —— 按下方「验证矩阵」跑对应命令，全绿再提交。
 
@@ -129,9 +129,9 @@ bash tests/run_all.sh static frontend backend
 
 | 改动范围 | 必跑命令 |
 |---|---|
-| 任何 Rust 代码改动 | `cargo check --workspace --all-targets` + `cargo clippy -p zhuye-desktop-host -p zhuye-gpui --all-targets` |
-| GPUI 前端 UI / Store / Widgets | `cargo test -p zhuye-gpui --features test-support` |
-| 宿主机服务 / 领域核心 | `cargo test -p zhuye-desktop-host` |
+| 任何 Rust 代码改动 | `cargo check --workspace --all-targets` + `cargo clippy -p desktop-host -p gpui --all-targets` |
+| GPUI 前端 UI / Store / Widgets | `cargo test -p gpui --features test-support` |
+| 宿主机服务 / 领域核心 | `cargo test -p desktop-host` |
 | 文档 / 注释 | `bash tests/run_all.sh static` |
 | 发布前 | `bash tests/run_all.sh`（分层门禁） |
 
@@ -142,8 +142,8 @@ bash tests/run_all.sh static frontend backend
 | 层 | 命令 | 测什么 | 真实性 |
 |---|---|---|---|
 | L1 静态审查 | `bash tests/run_all.sh static` | `services` 全接线、`NavRoute` ↔ 视图、版本一致、文档新鲜度、仓库卫生、事件/操作契约三方奇偶、文件 ≤ 500 行棘轮、遗留栈退场 | 静态 |
-| L2 前端行为 | `bash tests/run_all.sh frontend` | `cargo check -p zhuye-gpui --all-targets` + `cargo test -p zhuye-gpui --features test-support`（UI 行为 / 66 变体回放 / 帧预算 `perf_tests`） | 纯 Rust 无头 GPUI |
-| L3 真后端能力覆盖 | `bash tests/run_all.sh backend` | `cargo fmt` / `clippy` / `cargo test --workspace --all-targets`（含 `zhuye-desktop-host/tests/perf_budgets.rs`） | 真 Rust 宿主机 |
+| L2 前端行为 | `bash tests/run_all.sh frontend` | `cargo check -p gpui --all-targets` + `cargo test -p gpui --features test-support`（UI 行为 / 66 变体回放 / 帧预算 `perf_tests`） | 纯 Rust 无头 GPUI |
+| L3 真后端能力覆盖 | `bash tests/run_all.sh backend` | `cargo fmt` / `clippy` / `cargo test --workspace --all-targets`（含 `desktop-host/tests/perf_budgets.rs`） | 真 Rust 宿主机 |
 | L4 发布产物 | `bash tests/run_all.sh artifact` | `.app` / `.dmg` / `.deb` / `.AppImage` / `.exe` / `.msi` 结构、版本、授权密封、无开发残留、启动冒烟 | 真产物 |
 | L5 原生窗口 e2e | `bash tests/run_all.sh e2e` | macOS `CGWindow` 探针+截图 / Linux `xvfb-run` / Windows 隔离 `USERPROFILE` 原生窗口启动稳定性 | 真 GPUI 窗口 |
 | L6 实模型演练 | `ZHUYE_LIVE=1 bash tests/run_all.sh live` | 无头 `desktop_ipc_bridge` + 真外部/免费模型 + 真 SSE 全链路 | 真模型（默认跳过） |

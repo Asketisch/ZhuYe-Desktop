@@ -14,8 +14,10 @@
 ZhuYe-Desktop/
 ├── zhuye-agent/                  # git submodule: ZhuYe agent engine (package dirs drop zhuye- prefix; lib names & Cargo aliases stay zhuye-*; see SUBMODULE.md)
 ├── crates/
-│   ├── zhuye-desktop-host/       # Pure-Rust desktop host runtime, services/ and domain/ layer (MinimalAgent + examples/desktop_ipc_bridge)
-│   └── zhuye-gpui/               # Pure-Rust GPUI native frontend (gpui-kit + gpui-fast)
+│   ├── desktop-host/           # Pure-Rust desktop host runtime, services/ and domain/ layer (MinimalAgent + examples/desktop_ipc_bridge)
+│   ├── gpui/                   # Pure-Rust GPUI native frontend (gpui-kit + gpui-fast)
+│   ├── browser-ipc/            # Host ↔ Sidecar IPC protocol & shared-memory triple buffer ring
+│   └── browser-host/           # Standalone CEF OSR / SHM browser rendering Sidecar
 │       └── src/
 │           ├── main.rs / app/    # Binary entry point, Tokio HostRuntime, GpuiPlatformSink
 │           ├── stores/           # AgentStore + 66-variant exhaustive reduce_event + background projections
@@ -28,17 +30,17 @@ ZhuYe-Desktop/
 ├── docs/                         # Architecture / protocol / capability matrix / user guide / changelog
 ├── tests/                        # Layered release gate L1–L6 + headless e2e-gateway + unified runner (tests/AGENTS.md)
 ├── scripts/                      # Native build / release / icon / install / target-governance scripts (scripts/AGENTS.md)
-├── Cargo.toml                    # Workspace root (crates/zhuye-desktop-host + crates/zhuye-gpui)
+├── Cargo.toml                    # Workspace root (crates/desktop-host + crates/gpui + crates/browser-host + crates/browser-ipc)
 └── Cargo.lock
 ```
 
-The full map of views and files is deliberately not maintained here (hard-coding a mutable set guarantees drift): the module layout lives in the `crates/zhuye-gpui/AGENTS.md` overview, and the file-level path mapping lives in [codebase-map.md](codebase-map.md).
+The full map of views and files is deliberately not maintained here (hard-coding a mutable set guarantees drift): the module layout lives in the `crates/gpui/AGENTS.md` overview, and the file-level path mapping lives in [codebase-map.md](codebase-map.md).
 
 ## 2. Host & protocol contract
 
 The wire format still follows `zhuye-protocol::Event` / `Submission` exactly (see [protocol-bridge.md](protocol-bridge.md)), sharing one protocol model with the headless CLI and `examples/desktop_ipc_bridge`:
 
-- **UI → host**: `crates/zhuye-gpui` calls `zhuye_desktop_host::services::*` functions directly, or submits `zhuye_protocol::Submission { id, op }` to `MinimalAgent`, from `HostRuntime` on its own multi-threaded Tokio runtime (zero WebView JSON-IPC serialization cost).
+- **UI → host**: `crates/gpui` calls `zhuye_desktop_host::services::*` functions directly, or submits `zhuye_protocol::Submission { id, op }` to `MinimalAgent`, from `HostRuntime` on its own multi-threaded Tokio runtime (zero WebView JSON-IPC serialization cost).
 - **Host → UI**: `MinimalAgent` and the background-thread table push `zhuye_protocol::Event`, background session events, `HostEventGap`, terminal output chunks and browser CDP frames to the abstract trait `HostPlatformSink`; `GpuiPlatformSink` batches high-frequency output into an 8 ms (120 Hz) window for `AgentStore`, while control commands and interaction gates (approval / question / plan) pass through with 0 ms delay.
 
 ## 3. Build pipeline
@@ -47,7 +49,7 @@ The wire format still follows `zhuye-protocol::Event` / `Submission` exactly (se
            bash scripts/build.sh
                      │
                      ▼
-   cargo build --release -p zhuye-gpui --bin zhuye-desktop
+   cargo build --release -p gpui --bin zhuye-desktop
                      │
                      ▼
         target/release/...
@@ -61,7 +63,7 @@ The wire format still follows `zhuye-protocol::Event` / `Submission` exactly (se
 ## 4. State flow
 
 ```text
-┌─────────────────── Pure-Rust GPUI (crates/zhuye-gpui)──────────────────┐
+┌─────────────────── Pure-Rust GPUI (crates/gpui)────────────────────────┐
 │ ui/harness/HarnessAppShell (TitleBar / ActivityBar / Sidebar / Main /  │
 │   BottomDock / Inspector / CommandPalette / SettingsView / StatusBar)  │
 │   ↑ cx.observe(&agent_store) / cx.notify()                              │
@@ -73,7 +75,7 @@ The wire format still follows `zhuye-protocol::Event` / `Submission` exactly (se
 └─────────────────────────┬──────────────────────────▲─────────────────────┘
                           │ Tokio spawn + Arc        │ GpuiPlatformSink
                           ▼                          │
-┌─────────────────── Pure-Rust host (zhuye-desktop-host)────────────────┐
+┌─────────────────── Pure-Rust host (crates/desktop-host)────────────────┐
 │ services/* (33 domain modules) + state::MinimalAgent                     │
 │   ├─ mpsc Sender<Submission> + broadcast Receiver<Event> fan-out        │
 │   ├─ shell_sessions / hook_store / memory_store / workspace_state        │
@@ -105,7 +107,7 @@ The submodule intentionally excludes the parts the GUI does not depend on (such 
 **Protocol invariants**:
 
 - `Event` / `Submission` protocol invariants are jointly locked by `zhuye-protocol` and `tests/contracts/{events,ops}.json`.
-- `crates/zhuye-gpui/src/stores/reducer.rs` forbids a `_ =>` wildcard swallowing unknown events; all 66 `EventMsg` variants are matched explicitly.
+- `crates/gpui/src/stores/reducer.rs` forbids a `_ =>` wildcard swallowing unknown events; all 66 `EventMsg` variants are matched explicitly.
 - `Submission.id` ↔ `Event.id` pairing drives stream correlation; `EVENT_ID_NONE = ""` marks lifecycle events.
 
 **AgentThread host-state invariants**:
