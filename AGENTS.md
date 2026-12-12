@@ -6,11 +6,10 @@
 
 烛夜（ZhuYe）是烛夜 agent 引擎的**纯 Rust 原生桌面 GUI 应用**，基于 `longbridge/gpui-kit`（`gpui-fast` Metal / Vulkan / DX12 原生 GPU 渲染后端）与纯 Rust 宿主机运行时构建。
 
-- 原生 UI 与状态层：`crates/gpui/`（GPUI 组件、主题系统 `ZhuyeTheme`、3,139 条双语 `i18n`、66 变体详尽 `EventMsg` 归约器、高性能终端/Markdown/Browser/CodeDiff 控件、`os` 原生集成）
+- 原生 UI 与状态层：`crates/gpui/`（GPUI 组件、主题系统 `ZhuyeTheme`、90 命名空间 3,254 条双语 `i18n`、66 变体详尽 `EventMsg` 归约器、高性能终端/Markdown/Browser/CodeDiff 控件、`os` 原生集成）
 - 桌面宿主机与领域层：`crates/desktop-host/`（UI 无关宿主服务 `services/*`、领域子域 `domain/*`、`MinimalAgent`、`HostPlatformSink`、无头桥接器 `examples/desktop_ipc_bridge/`）
 - 嵌入式浏览器 IPC 与 Sidecar：`crates/browser-ipc/`（宿主 ↔ Sidecar 长度前缀 JSON 协议与共享内存三缓冲环）与 `crates/browser-host/`（独立 CEF OSR / SHM 浏览器渲染 Sidecar）
 - 引擎子模块：`zhuye-*` 核心 crate 通过 git submodule 复用（见 `zhuye-agent/`），升级流程见 [`SUBMODULE.md`](SUBMODULE.md)
-- 历史归档：`archive/tauri/` 保留纯 Rust 重构前的原 Tauri 2 + React 19 只读源码快照（已通过 `Cargo.toml` `[workspace].exclude` 与门禁隔离）
 
 ## AGENTS.md 体系导航
 
@@ -26,8 +25,9 @@
 | 构建发版 / 图标 / 版本同步脚本 | [scripts/AGENTS.md](scripts/AGENTS.md) |
 | 发布门禁分层与应用级测试 | [tests/AGENTS.md](tests/AGENTS.md) |
 | 上游核心 crate（submodule，只读镜像，不在本仓库建篇） | 下方「上游 submodule 体系索引」 · [SUBMODULE.md](SUBMODULE.md) |
-| 架构与系统文档（不建篇） | [docs/architecture.md](docs/architecture.md) · [docs/codebase-map.md](docs/codebase-map.md) · [docs/capabilities.md](docs/capabilities.md) · [docs/protocol-bridge.md](docs/protocol-bridge.md) · [docs/changelog.md](docs/changelog.md) · [docs/user-guide.md](docs/user-guide.md) |
-| 三大功能规划 | [docs/plans/hot-update.md](docs/plans/hot-update.md) · [docs/plans/browser-control.md](docs/plans/browser-control.md) · [docs/plans/ssh-remote.md](docs/plans/ssh-remote.md) |
+| 正式文档总目录（体系分类与双语导航） | [docs/AGENTS.md](docs/AGENTS.md) |
+| 架构与系统文档 | [architecture.md](docs/architecture/architecture.md) · [codebase-map.md](docs/architecture/codebase-map.md) · [capabilities.md](docs/architecture/capabilities.md) · [protocol-bridge.md](docs/architecture/protocol-bridge.md) · [user-guide.md](docs/guides/user-guide.md) · [submodule-sync.md](docs/development/submodule-sync.md) · [changelog.md](docs/development/changelog.md) |
+| 功能规划 | [hot-update.md](docs/plans/hot-update.md) · [browser-control.md](docs/plans/browser-control.md) · [ssh-remote.md](docs/plans/ssh-remote.md) · [remote-daemon.md](docs/plans/remote-daemon.md) |
 | 协议上游升级（引擎三支柱落地记录 + roadmap） | [docs/plans/protocol-upstream.md](docs/plans/protocol-upstream.md) |
 
 ### 上游 submodule 体系索引（`zhuye-agent/`，只读）
@@ -61,7 +61,7 @@ bash scripts/build.sh --fast
 bash tests/run_all.sh static frontend backend
 ```
 
-发布构建 / 图标再生成 / submodule 升级 / 磁盘治理等场景命令见 [docs/architecture.md](docs/architecture.md) §7；脚本契约见 [scripts/AGENTS.md](scripts/AGENTS.md)。
+发布构建 / 图标再生成 / submodule 升级 / 磁盘治理等场景命令见 [docs/architecture/architecture.md](docs/architecture/architecture.md) §7；脚本契约见 [scripts/AGENTS.md](scripts/AGENTS.md)。
 
 ## 架构
 
@@ -70,7 +70,7 @@ bash tests/run_all.sh static frontend backend
 | 层 | 位置 | 职责 |
 |---|---|---|
 | 原生 UI | `crates/gpui/` | 基于 `gpui-kit`（`gpui-fast`）的原生 GPUI 桌面应用：`app/`（Tokio 宿主桥 `HostRuntime` + `GpuiPlatformSink`）、`stores/`（状态与 66 变体穷尽 `reduce_event`）、`theme/`、`i18n/`、`os/`、`widgets/`、`ui/`（7 域视图与弹层） |
-| 宿主运行时与领域层 | `crates/desktop-host/` | UI 无关桌面宿主协调与领域核心：`MinimalAgent`、`state/` 子模块、`services/`（33 个领域模块）、`domain/`（无 UI 领域服务与上游胶水）、`HostPlatformSink`、`examples/desktop_ipc_bridge/` 无头桥 |
+| 宿主运行时与领域层 | `crates/desktop-host/` | UI 无关桌面宿主协调与领域核心：`MinimalAgent`、`state/` 子模块、`services/`（35 个领域模块）、`domain/`（无 UI 领域服务与上游胶水）、`HostPlatformSink`、`examples/desktop_ipc_bridge/` 无头桥 |
 | 浏览器 Sidecar 与 IPC | `crates/browser-ipc/` · `crates/browser-host/` | 独立浏览渲染 Sidecar（`CefSidecarEngine` 零拷贝 `IOSurface` / SHM 三缓冲帧传输、CDP 命令透传与 CEF 动态加载探针） |
 | 引擎 | `zhuye-agent/` | submodule 只读镜像：烛夜 agent 引擎 `zhuye-*` crate（协议 / 能力 / 资源 / 编排 / 集成 / 运行时） |
 
@@ -94,7 +94,7 @@ bash tests/run_all.sh static frontend backend
 5. `crates/gpui/src/stores/reducer.rs` 对全部 66 个 `EventMsg` 变体保持穷尽匹配（无 `_ =>` 通配），与 `tests/contracts/events.json` 保持三方奇偶一致。
 6. 数据目录以 submodule 为准（用户级 `$ZHUYE_HOME` > `$HOME/.zhuye`，工作区级 `<workspace>/.zhuye/`），路径只经 `zhuye_config::paths` 取，归档目录从 `zhuye_rollout::path::default_base()` 派生。
 
-**协议 / 宿主状态 / 会话层级不变量**：见 [docs/architecture.md](docs/architecture.md) §6「运行时与会话不变量」。
+**协议 / 宿主状态 / 会话层级不变量**：见 [docs/architecture/architecture.md](docs/architecture/architecture.md) §6「运行时与会话不变量」。
 
 ## 开发流程检查表（改任何代码前必读）
 
@@ -117,7 +117,7 @@ bash tests/run_all.sh static frontend backend
    1. 核心 crate（`zhuye-agent/crates/**` 或 `crates/desktop-host/src/domain/`）。
    2. 桌面宿主协调服务（`crates/desktop-host/src/services/<domain>`）。
    3. 原生 UI 消费层（`crates/gpui/src/{stores,ui}/`）。
-   4. 若新增或修改协议契约，同步更新 `tests/contracts/{events,ops}.json`、`docs/protocol-bridge.md`、`docs/capabilities.md` 与 `docs/changelog.md`。
+   4. 若新增或修改协议契约，同步更新 `tests/contracts/{events,ops}.json`、`docs/architecture/protocol-bridge.md`、`docs/architecture/capabilities.md` 与 `docs/development/changelog.md`（并同步各自 `.en.md`）。
 
 3. **设计系统规则** —— 所有 `crates/gpui/src/ui/` 视图必须消费 `theme::tokens::ZhuyeTheme` 与 `ui/primitives` 原语，禁止硬编码 `rgb(0x...)` / `rgba(0x...)`。
 
@@ -141,7 +141,7 @@ bash tests/run_all.sh static frontend backend
 
 | 层 | 命令 | 测什么 | 真实性 |
 |---|---|---|---|
-| L1 静态审查 | `bash tests/run_all.sh static` | `services` 全接线、`NavRoute` ↔ 视图、版本一致、文档新鲜度、仓库卫生、事件/操作契约三方奇偶、文件 ≤ 500 行棘轮、遗留栈退场 | 静态 |
+| L1 静态审查 | `bash tests/run_all.sh static` | `services` 全接线、`NavRoute` ↔ 视图、版本一致、文档新鲜度与链接/过期措辞卫生、仓库卫生、事件/操作契约三方奇偶、文件 ≤ 500 行棘轮、遗留栈退场 | 静态 |
 | L2 前端行为 | `bash tests/run_all.sh frontend` | `cargo check -p gpui --all-targets` + `cargo test -p gpui --features test-support`（UI 行为 / 66 变体回放 / 帧预算 `perf_tests`） | 纯 Rust 无头 GPUI |
 | L3 真后端能力覆盖 | `bash tests/run_all.sh backend` | `cargo fmt` / `clippy` / `cargo test --workspace --all-targets`（含 `desktop-host/tests/perf_budgets.rs`） | 真 Rust 宿主机 |
 | L4 发布产物 | `bash tests/run_all.sh artifact` | `.app` / `.dmg` / `.deb` / `.AppImage` / `.exe` / `.msi` 结构、版本、授权密封、无开发残留、启动冒烟 | 真产物 |

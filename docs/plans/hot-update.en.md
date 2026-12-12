@@ -7,7 +7,7 @@
 > **Status**: v1 "update-check loop" shipped in the pure-Rust GPUI form: two in-app check paths (menu + Settings) plus a CI release chain that emits `latest.json` / `SHA256SUMS.txt`. **In-app download, signature verification, install and relaunch are not implemented yet.**
 > **TODO**: the full in-app OTA loop consuming `latest.json` (download → SHA-256 verification → install → relaunch); minisign signing wired into CI and verified by the app (`scripts/gen-update-keys.sh` already provides key generation, but CI has no signing step); Apple Developer ID notarization and Windows signing (currently ad-hoc) are follow-ups.
 > **Goal**: let the user complete the self-update loop — check → download → verify → install → relaunch — inside the app, without manually downloading installers.
-> **Related**: [../gui/04-roadmap.md](../gui/04-roadmap.md) M3.x "multi-platform auto-update"; [../scripts/AGENTS.md](../scripts/AGENTS.md) (`gen-latest-json.sh` / `gen-update-keys.sh` contracts).
+> **Related**: [../architecture/architecture.en.md](../architecture/architecture.en.md) section 3 (build & release pipeline); [../../scripts/AGENTS.md](../../scripts/AGENTS.md) (`gen-latest-json.sh` / `gen-update-keys.sh` contracts).
 
 ## 1. Shipped surface (code facts)
 
@@ -51,4 +51,4 @@ The app already has version probing; what is missing is the "get the new version
 1. Host service: extend `crates/desktop-host/src/services/maintenance.rs` with `download_update` / `apply_update` / `relaunch` (`latest.json` parsing + platform dispatch).
 2. GPUI: wire progress and restart states into `crates/gpui/src/os/updater.rs` and the Settings card (`ui/settings/sections.rs`).
 3. Release chain: add a minisign signing step to `release.yml` (private key via GitHub secrets, manual step outside the repo); register the script behavior in `scripts/AGENTS.md`.
-4. Gates & docs: L3 host tests (error paths / verification failures / platform dispatch pure functions), a `tests/COVERAGE.md` row, and syncs of this file plus `changelog.md`.
+4. Gates & docs: L3 host tests (error paths / verification failures / platform dispatch pure functions), a [../../tests/COVERAGE.md](../../tests/COVERAGE.md) row, and syncs of this file plus [../development/changelog.md](../development/changelog.md).

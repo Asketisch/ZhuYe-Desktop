@@ -42,4 +42,4 @@
 
 - [../../AGENTS.md](../../AGENTS.md) — `desktop-host` 层契约
 - [../../../../SUBMODULE.md](../../../../SUBMODULE.md) — submodule 升级流程
-- [../../../../docs/codebase-map.md](../../../../docs/codebase-map.md) — 面向任务的代码地图
+- [../../../../docs/architecture/codebase-map.md](../../../../docs/architecture/codebase-map.md) — 面向任务的代码地图

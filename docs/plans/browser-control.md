@@ -6,7 +6,7 @@
 
 > **状态**：v2 全三阶段已在纯 Rust 宿主机与 GPUI 原生前端落地：**进程内同源共控**——Agent 原生工具 `browser_*`（`ToolRegistry::register_runtime_tool`）与桌面 GPUI `BrowserCanvasView` / Chat & Agents 实时预览卡共用同一套 `BrowserActuator` 与 `BrowserViewerTabDriver`，优先通过独立进程 Sidecar（`browser-host` / 二进制 `zhuye-browser-host`）走 CEF OSR 零拷贝渲染（macOS `IOSurface -> CVPixelBuffer -> gpui_kit::surface` / 跨平台 SHM三缓冲 BGRA8），无 CEF 运行时自动回退持久复用的 `ExternalCdpEngine`（本机 Chromium）。
 > **目标**：交互顺滑接近原生内嵌浏览器；Agent 与人类操作始终作用于同一会话/同一页面（支持 `USER_TAKEOVER` / `USER_STOP`、多标签页 `Parked` 保活与高危操作审批）。
-> **关联**：[../capabilities.md](../capabilities.md) §3.38 浏览器控制（F39）；协议与共享内存 crate `crates/browser-ipc/` 与 Sidecar crate `crates/browser-host/`。
+> **关联**：[../architecture/capabilities.md](../architecture/capabilities.md)（受控浏览器 F39 与闭合台账）；协议与共享内存 crate `crates/browser-ipc/` 与 Sidecar crate `crates/browser-host/`。
 
 ## 1. 双引擎架构与零拷贝帧流
 
@@ -40,7 +40,7 @@ BrowserActuator (`crates/desktop-host/src/browser_backend/actuator.rs`)
 - **CJK 输入法与快捷键**：`BrowserCanvasView` 实现 `gpui_kit::EntityInputHandler`（Preedit `ImeSetComposition` / 上屏 `InsertText` / 候选框锚点）及 `Cmd/Ctrl+R`、`Cmd+[` / `]`、`Cmd+T`。
 - **同源实时预览卡**：`crates/gpui/src/widgets/browser/live_preview.rs` 在 Chat 运行中 `browser_*` 活动组与右侧 Dock `Agents` 标签共享同一 GPU 帧显示与接管操作。
 - **随主发布同步构建、多路国内加速与离线导入**：CEF 运行时与真实 `--features cef-osr` Sidecar 由 `.github/workflows/release.yml` 在主版 `v*` 发版时经 `workflow_call` 调用 `.github/workflows/browser-runtime.yml` 同步跨平台构建（亦保留 `browser-runtime-v*` 与 `workflow_dispatch` 供独立热修），通过 `scripts/package-browser-runtime.sh` 与 `scripts/gen-browser-runtime-manifest.sh` 打包为 `.tar.xz` 并生成 `browser-runtime-manifest.json` 附着在同版 `v*` Release（同时更新 `browser-runtime-latest` 滚动别名）；宿主下载器（`cef_download.rs` + `cef_installer.rs` + `cef_archive.rs`）按「`browser-runtime-latest` → 同版本 `v*` → Atom/API 兼容版本发现」叠加「自定义镜像 → `gh-proxy.com` → `ghfast.top` → GitHub 直连」自动故障切换、HTTP `Range` 206 断点续传、SHA-256 强制校验、zip-slip/软链逃逸防护及扩展中心/浏览器面板本地离线 `.tar.xz` 导入。
-- **面板与扩展中心入口**：扩展中心插件页提供 `browser_runtime_card.rs`（CEF OSR：自定义加速前缀、一键安装、离线 `.tar.xz` 导入与卸载）与紧邻的 `playwright_cli_card.rs`（`@playwright/cli` + 官方 `SKILL.md` 一键同步、Chromium/Firefox/WebKit 按需安装及 `--cdp` 附着态显示）；浏览器面板工具栏新增引擎切换（CEF OSR ↔ Chrome CDP）与 `DevTools` 一键调试启动。
+- **面板与扩展中心入口**：扩展中心插件页提供 `crates/gpui/src/ui/knowledge/browser_runtime_card.rs`（CEF OSR：自定义加速前缀、一键安装、离线 `.tar.xz` 导入与卸载）与紧邻的 `crates/gpui/src/ui/knowledge/playwright_cli_card.rs`（`@playwright/cli` + 官方 `SKILL.md` 一键同步、Chromium/Firefox/WebKit 按需安装及 `--cdp` 附着态显示）；浏览器面板工具栏新增引擎切换（CEF OSR ↔ Chrome CDP）与 `DevTools` 一键调试启动。
 
 ## 4. 旁路兼容
 

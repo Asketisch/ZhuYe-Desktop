@@ -58,7 +58,7 @@
 
 - 自研流式分块 Markdown + Mermaid / LaTeX SVG 光栅化 + 代码高亮 + 图片灯箱
 - 通过 `GpuiPlatformSink` 120Hz 批交付与控制流 0ms 直通
-- 原生 VTE + `portable-pty` GPU 栅格终端（CJK 宽字符与 SGR 鼠标）、单槽 CDP 内置浏览器画布、虚拟化 Unified/Split 代码差异审阅、工具连续调用分组卡片与回合交付物摘要（`WorkspaceChanges` / `presented` 徽章）
+- 原生 VTE + `portable-pty` GPU 栅格终端（CJK 宽字符与 SGR 鼠标）、多标签 CEF OSR 零拷贝 / Chrome CDP 双引擎受控内置浏览器、虚拟化 Unified/Split 代码差异审阅、工具连续调用分组卡片与回合交付物摘要（`WorkspaceChanges` / `presented` 徽章）
 - 并发侧通道、`/btw` 只读旁白问答与多模型匿名盲测对比（`Arena`）三标签工作台
 
 ### 批准与用户问答交互
@@ -76,8 +76,8 @@
 ### 宿主机与配置
 
 - **进程内**纯 Rust 宿主机 `crates/desktop-host/`（无守护进程、零 JSON-IPC 序列损耗），与无头端共用同一 `zhuye_core::AgentThread` 与 `zhuye_protocol` 协议模型
-- UI 无关宿主服务拆分为 33 个领域模块（`crates/desktop-host/src/services/`），集成 20 项默认/门控扩展插件、候选技能隔离审批流（`Marketplace`）、HTTP MCP OAuth 2.1 + PKCE 登录与出站域名白名单 / `strict_network` 沙箱控制
-- 基于 `ZhuyeTheme` 的暖石墨暗色 / 亮色 / 一键 Monochrome 模式及 90 命名空间、3,125 条内嵌双语 i18n 文案
+- UI 无关宿主服务拆分为 35 个领域模块（`crates/desktop-host/src/services/`），集成 23 项默认/门控扩展插件、候选技能隔离审批流（`Marketplace`）、HTTP MCP OAuth 2.1 + PKCE 登录与出站域名白名单 / `strict_network` 沙箱控制
+- 基于 `ZhuyeTheme` 的暖石墨暗色 / 亮色 / 一键 Monochrome 模式及 90 命名空间、3,254 条内嵌双语 i18n 文案
 - 模型组（唯一接入层：`[[model_group]]`，组内可挂多条凭据）与设置持久化表单
 
 ### 模型组与额度自动切换
@@ -167,12 +167,14 @@ bash tests/e2e_gateway/run.sh                           # 无头 36 场景离线
 ZhuYe-Desktop/
 ├── zhuye-agent/              # ZhuYe 仓库的 git submodule（zhuye-* 核心 crate，只读镜像）
 ├── crates/
-│   ├── desktop-host/         # 纯 Rust 桌面宿主与领域层（MinimalAgent + domain/ + 33 域 services + examples/desktop_ipc_bridge）
+├── crates/
+│   ├── browser-ipc/          # 宿主 ↔ Sidecar 长度前缀 JSON 协议与共享内存三缓冲环
+│   ├── browser-host/         # 独立 CEF OSR / SHM 浏览器渲染 Sidecar
+│   ├── desktop-host/         # 纯 Rust 桌面宿主与领域层（MinimalAgent + domain/ + 35 域 services + examples/desktop_ipc_bridge）
 │   └── gpui/                 # 纯 Rust GPUI 原生前端（theme / i18n / stores / widgets / ui / os）
 ├── assets/                   # 应用图标、macOS Entitlements.plist 与 Windows 清单
-├── archive/tauri/            # 原 Tauri 2 + React 19 历史代码归档（只读）
 ├── Cargo.toml                # workspace 根（desktop-host + gpui + browser-host + browser-ipc）
-├── docs/                     # 架构 · 协议桥 · 代码地图 · 能力矩阵 · 更新日志
+├── docs/                     # 正式文档（AGENTS.md · architecture/ · guides/ · development/ · plans/）
 └── scripts/                  # build.sh · install.sh · gen-icons.sh · create_tag.sh · gc.sh
 ```
 
@@ -180,12 +182,12 @@ ZhuYe-Desktop/
 
 ## 宿主机与 GPUI 直连架构
 
-纯 Rust 前端 `crates/gpui` 经 `HostRuntime` 在独立 Tokio 运行时直连 `crates/desktop-host/src/services/`（33 个领域模块）及 `MinimalAgent`：
+纯 Rust 前端 `crates/gpui` 经 `HostRuntime` 在独立 Tokio 运行时直连 `crates/desktop-host/src/services/`（35 个领域模块）及 `MinimalAgent`：
 
 - 控制与提交动作：`zhuye_desktop_host::services::*` 强类型异步函数 + `Op` 直传 `AgentThread`。
-- 事件扇出：`HostPlatformSink` → `GpuiPlatformSink` 120Hz 批交付与控制流 0ms 直通 → `AgentStore::ingest_foreground_batch`（详尽覆盖 64 个 `EventMsg` 变体）。
+- 事件扇出：`HostPlatformSink` → `GpuiPlatformSink` 120Hz 批交付与控制流 0ms 直通 → `AgentStore::ingest_foreground_batch`（详尽覆盖 66 个 `EventMsg` 变体）。
 
-协议信封与无头通道规范：[`docs/protocol-bridge.md`](docs/protocol-bridge.md)。
+协议信封与无头通道规范：[`docs/architecture/protocol-bridge.md`](docs/architecture/protocol-bridge.md)。
 
 ---
 
@@ -193,13 +195,11 @@ ZhuYe-Desktop/
 
 | 阶段 | 功能切片 | 状态 |
 |---|---|---|
-| **M1.x** | 骨架 + 协议桥 + 三窗格布局 + 编辑器 + 弹窗 + 状态栏 | ✅ 完成（commit `2c73335` … `76d7717`） |
-| **M2.x** | 真实 AgentThread 后端 + 4 项产品联动（托盘/菜单/快捷键/Dock）+ macOS 关闭到托盘 | ✅ 完成（commit `65bff4b`） |
-| **M3.x** | 22 个内置工具 + Streamdown + 上下文环 + 多会话 LRU + 配方 + 定时任务 + 深度链接 | 🔧 进行中 |
-| **C1..C4** | 托盘完善、全局热键、Dock + 徽标、双二进制安装 | ✅ 部分完成 |
-| **D1..D3** | 远程守护进程 + iOS 应用 + IM 桥 + 工作流画布 | 📅 已规划 |
+| **M1..M3** | 纯 Rust 三窗格工作台 + 流式 Markdown/Mermaid/LaTeX + 3D 硅片上下文可视化 + VTE 终端 + 23 项内置插件 | ✅ 已完成 |
+| **C1..C4** | 原生菜单、系统托盘、Dock 徽标、CEF OSR / Chrome CDP 受控浏览器双引擎、5 架构同步发版 | ✅ 已落地 |
+| **D1..D3** | SSH 远程开发真机验收 + 常驻守护进程（`remote-daemon`）+ OTA 自更新闭环 | 📅 进行中 / 已规划 |
 
-完整历史：[`docs/changelog.md`](docs/changelog.md)。
+完整历史：[`docs/development/changelog.md`](docs/development/changelog.md)。
 
 ---
 
@@ -215,7 +215,7 @@ git add zhuye-agent && git commit -m "chore: bump zhuye-agent submodule"
 
 `zhuye-agent/` 是只读镜像，不要直接编辑；改动请提交到烛夜上游仓库（ZhuYe）后升级 submodule（完整流程见 [`SUBMODULE.md`](SUBMODULE.md)）。
 
-完整运行手册：[`docs/multi-agent-sync-runbook.md`](docs/multi-agent-sync-runbook.md)。
+完整运行手册：[`docs/development/submodule-sync.md`](docs/development/submodule-sync.md)。
 
 ---
 
@@ -223,17 +223,21 @@ git add zhuye-agent && git commit -m "chore: bump zhuye-agent submodule"
 
 | 文档 | 用途 |
 |---|---|
-| [`docs/codebase-map.md`](docs/codebase-map.md) | 面向任务的"需要改 X，编辑 Y"映射 |
-| [`docs/protocol-bridge.md`](docs/protocol-bridge.md) | 宿主机 ↔ zhuye-protocol 协议信封规范 |
-| [`docs/architecture.md`](docs/architecture.md) | 顶层布局 + 状态流转 |
-| [`docs/user-guide.md`](docs/user-guide.md) | 终端用户手册 |
-| [`docs/changelog.md`](docs/changelog.md) | 版本更新日志 |
-| [`docs/gui/`](docs/gui/) | 历史设计文档（M1 快照） |
-| [`docs/multi-agent-sync-runbook.md`](docs/multi-agent-sync-runbook.md) | 核心子模块升级检查表 |
-| [`docs/mobile-ios-tailscale-blueprint.md`](docs/mobile-ios-tailscale-blueprint.md) | iOS + Tailscale 设置（已规划） |
-| [`docs/headless-daemon.md`](docs/headless-daemon.md) | 守护进程生命周期 CLI（已规划） |
+| [`docs/AGENTS.md`](docs/AGENTS.md) | 正式文档总目录（按分组与双语对照） |
+| [`docs/architecture/architecture.md`](docs/architecture/architecture.md) | 顶层布局 + 状态流转 |
+| [`docs/architecture/protocol-bridge.md`](docs/architecture/protocol-bridge.md) | 宿主机 ↔ `zhuye-protocol` 协议信封与 35 域调用面规范 |
+| [`docs/architecture/capabilities.md`](docs/architecture/capabilities.md) | 49 个上游 crate 能力 → 桌面覆盖矩阵 |
+| [`docs/architecture/codebase-map.md`](docs/architecture/codebase-map.md) | 面向任务的「需要改 X，编辑 Y」代码地图 |
+| [`docs/guides/user-guide.md`](docs/guides/user-guide.md) | 终端用户手册 |
+| [`docs/guides/free-model-practice.md`](docs/guides/free-model-practice.md) | 免费与本地模型实践测试指南 |
+| [`docs/development/submodule-sync.md`](docs/development/submodule-sync.md) | 核心子模块升级手册 |
+| [`docs/development/changelog.md`](docs/development/changelog.md) | 版本更新日志（单语 SSOT） |
+| [`docs/plans/browser-control.md`](docs/plans/browser-control.md) | 内置浏览器双引擎控制规划与落地状态 |
+| [`docs/plans/hot-update.md`](docs/plans/hot-update.md) | 应用自更新（OTA）规划 |
+| [`docs/plans/ssh-remote.md`](docs/plans/ssh-remote.md) | SSH 远程开发规划与已落地回路 |
+| [`docs/plans/remote-daemon.md`](docs/plans/remote-daemon.md) | 远程守护进程、Tailscale 与移动端蓝图 |
+| [`docs/plans/protocol-upstream.md`](docs/plans/protocol-upstream.md) | 协议上游三支柱落地记录与 Roadmap |
 | [`AGENTS.md`](AGENTS.md) | 仓库 Agent 契约 |
-| [`docs/index.html`](docs/index.html) | 渲染后的文档站点（浏览器打开） |
 
 ---
 

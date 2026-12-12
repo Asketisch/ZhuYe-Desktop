@@ -12,7 +12,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CARGO_TOML="$ROOT/Cargo.toml"
-CHANGELOG="$ROOT/docs/changelog.md"
+CHANGELOG="$ROOT/docs/development/changelog.md"
 SUBMODULE="$ROOT/zhuye-agent"
 
 die() { echo "FAIL: $*" >&2; exit 1; }

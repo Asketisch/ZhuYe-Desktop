@@ -11,7 +11,7 @@
 #   bash scripts/gen-icons.sh --no-web              不更新 public/tauri-icon.png（favicon）
 #                                                   与 public/brand-mark.png（侧栏品牌位）
 #
-# 约定（与 docs/changelog.md「采用 logo.png 作为跨平台统一应用 logo」一致）：
+# 约定（与 docs/development/changelog.md「采用 logo.png 作为跨平台统一应用 logo」一致）：
 #   应用图标源图 = zhuye-agent/res/logo.png（submodule 资源，ZhuYe-Desktop 根目录不另存副本）
 #   —— 不带参数时始终用它，与当前工作目录无关；产物 = assets/icons/，文件名白名单见 EXPECTED。
 #   托盘图标源图 = zhuye-agent/res/clear-logo.png（透明底彩色徽章，独立于应用图标；缺失时回落

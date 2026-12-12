@@ -1,0 +1,103 @@
+# 核心能力 → 桌面端覆盖矩阵
+
+<p align="center">
+  <b>中文</b> · <a href="capabilities.en.md">English</a>
+</p>
+
+> 本文档是烛夜 ZhuYe 桌面端与烛夜 agent 引擎（`zhuye-agent/` submodule）之间的**能力对照矩阵**，回答两个问题：
+> 1. 引擎提供了哪些能力，桌面端是否已接入、在 UI 中可用？
+> 2. 哪些能力未接入或有意不接，原因与当前落点是什么？
+>
+> 审计范围：`zhuye-agent/crates/**`（49 个只读上游 crate）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
+
+> 最近审计：submodule `b135f56`（上一审计 `2b723bc`）。上游仅两笔文档与迁移脚本清理（`2b723bc2..b135f56b`），**协议面（`Op` 30 / `EventMsg` 66）、workspace crate 清单（49 键）与 `zhuye-session` 装配面零变化**；桌面端已完成自有 crate 去前缀重构（`crates/{desktop-host,gpui,browser-ipc,browser-host}`）与协议奇偶、PluginProfile（23 项内置插件 / `Standard` vs `Pure`）全链路接线。
+
+## 阅读约定
+
+| 记号 | 含义 |
+|---|---|
+| ✅ | 已接线：宿主机服务 / 引擎装配存在，且 GPUI 前端有完整消费面 |
+| 🟡 | 部分接线：宿主机与状态层已接入或自动生效，缺专属交互配置面或实机验收待补 |
+| ❌ | 未接线：基座有能力，桌面端未接 |
+| ⛔ | 有意不接：本质为 CLI / SDK / 服务端专用能力，或受控隐藏待验收 |
+
+---
+
+## 1. 能力总览（49 上游 Crate 全覆盖对照）
+
+| 能力族 | 核心 crate | 关键 API / 机制 | 桌面端状态 |
+|---|---|---|---|
+| 协议 `Op` / `EventMsg` | `protocol`（`zhuye-protocol`） | `Op`（30 变体含 `QueryPlugins`）/ `EventMsg`（66 变体含 `PluginsConfigured` / `PluginState` / `WorkspaceChanges`）/ `ReviewDecision::ApproveEdited` | 🟡 28 个 `Op` 已接入宿主机与 UI，2 个远程工具协议专用；66 个 `EventMsg` 由 `crates/gpui/src/stores/reducer.rs` 穷尽匹配并与 `tests/contracts/events.json` 保持三方奇偶；审批支持 JSON 参数修订提交（`TakeoversView`） |
+| 线程运行时 | `core`（`zhuye-core`） | `AgentThread` / `AgentConfig` / `StateGraph` / `SessionLedger` / `PromptPrefixCache` | ✅ `MinimalAgent` 二段构造 + `HostRuntime` 120Hz 批交付与控制流 0ms 直通；切走保活进 `BackgroundSessions`、切回 `promote` 复用或 `SessionLedger` 单源水合；固定每会话 `ApprovalPolicy` 与 `/goal`、后台唤醒继承一致 |
+| 会话级装配 | `session`（`zhuye-session`） | `bootstrap_m4` / `apply_zhuye_config` / `default_runtime_plugins` / `start_queue_driver` | ✅ 桌面 `state/{session_deps,thread_factory,exec_tools}.rs` 直连单源装配（`memory`/`preference`/`cron`/`queue` 接线与 `GoalModePlugin`/`PlanModePlugin`/`SmartPromptPlugin` 托管） |
+| LLM / Provider | `llm`（`zhuye-llm`） | `ModelRegistry` / `CredentialAuthResolver` / `ProviderCircuitRegistry` / `models_dev` / `pricing_table` / `CursorClient` | ✅ 模型组 `[[model_group]]` 18 品牌家族预设与 OAuth/PKCE/Device Flow；4 维能力（窗口/输出/视觉/思考）目录补缺与发送前视觉门；`RateCard` 直读公开费率表；熔断诊断与手动复位；`quota-state.json` 跨重启恢复 |
+| 计价与费率 | `llm::providers` | `pricing_table` / `rate_cards` | ✅ `services::telemetry::model_rate_cards` 直读核心公开费率表，驱动 Usage 费率卡与费用归因 |
+| 可靠性与治理（v1.x） | `core` / `llm` / `tools` | 流锚点恢复 / `InputDisposition` / `cache_warming` / `ResultBudget`（`emit_locator`）/ `LoopGuard` / `rapid-refill` 熔断 / `TaskBudget` | 🟡 引擎内部治理机制全部生效；`stream_recovery_started` 触发显著 Toast，`spill-locator`（`list_session_spills`）进入 Inspector 工件卡片；`cache_warming` / 其余流恢复诊断事件类型已接并显式归约，无独立设置开关面板 |
+| Autopilot / Cron | `stream`（`zhuye-stream`） | `CronScheduler` / `Autopilot` / `QueueScheduler` | ✅ 桌面维护 agent 级单例调度器（跨会话重绑保留 jobs）与后台到期执行驱动；`AutomationPageView` 提供 Tasks/Teams、Squad、Schedule、Autopilot、Discussion、Pipeline 全管理面 |
+| 侧通道（`/btw` / 并发旁路） | `core::side_channel` | `SideChannelDriver` / `SideChannelRegistry` / `Op::{Start,Cancel,Query}SideChannels` | ✅ 原生引擎执行（`state/session_deps.rs::build_side_channel_driver` 继承 approvals/sanitizer/telemetry）+ `side_channel_forwarder.rs` 终态补发 + `SideChannelPanelView` 三标签页（侧通道 / `/btw` / `Arena`） |
+| 媒体 / Computer Use | 桌面自有实现（`xcap` / `enigo`） | `domain::media` / `media_backend` / `services::telemetry` | ✅ 截屏、图像处理与键鼠动作执行接入 `Telemetry` → `MediaTab`（上游 `computer-use` 为独立插件包抽象，桌面按 GUI 需求原生直连并提供官方插件下载） |
+| 权限 | `permissions`（`zhuye-permissions`） | 三层权限 store（`config > project > user`）/ `HeuristicYoloClassifier` / `resource_glob` | ✅ `state/permissions.rs` 按 CLI 同构挂载（规则集不完整 fail-closed）；`PermissionsPageView` 支持 `tool_glob` + `resource_glob` 增删与「始终允许」写入 `permissions.toml` |
+| 配置与热重载 | `config`（`zhuye-config`） | `ZhuyeConfig` / `ConfigWatcher` / `ConfigDiff` / `paths` / `[context_windows]` / `[sanitize]` | 🟡 结构化表单与原始 TOML 编辑器覆盖核心配置段、`ConfigInfo` 健康检查与 `zhuye_config::paths` 单源路径；热重载差异走上游 `ZhuyeConfig::diff`（构造期快照段变更触发线程重绑，`[goal].max_turns` 就地重挂）；部分冷门/预留扩展段保留在原始 TOML 中编辑 |
+| 思考强度 | `llm::reasoning_effort` | `low \| medium \| high \| xhigh \| max \| ultra` 按模型族钳制 + `models.dev` 投票 | ✅ Composer 内联分段与 `ModelsPageView` 共用 `services::effort::effort_capability`，只展示可用档位并实时生效 |
+| 模型清单发现 | `config::model_discovery` / `llm::model_catalog` | `model = "free"` / `FreeModelRules` / `[model_discovery].tos_avoid` | ✅ 动态解析真实模型 ID，模型选择器标注 `免费` / `tos_sensitive` 合规标识，设置页提供 `tos_avoid` 开关；`endpoint = "openai"` 支持免 Key 拉取清单 |
+| MCP 与 PKCE OAuth | `mcp`（`zhuye-mcp`） | `McpConnectionManager` / `McpRegistry` / `ToolSource::Mcp` / RFC 9728・8414 PKCE S256 | ✅ `McpPageView` 支持增删、精选目录、资源与 Prompt 浏览、插件自带 MCP 串行对账（`new_plugin_mcp_manager`）、OAuth 2.1 + PKCE 浏览器授权（`services::mcp_oauth`），以及 `takeover_elicitation.rs` 全 schema 表单/URL 面板（300s TTL 兜底） |
+| LSP | `lsp`（`zhuye-lsp`） | `LspConnectionManager` / `DiagnosticRegistry` | ✅ `FilesPageView` 集成启停（受 `PluginProfile::Pure` 白名单约束）、预热与 Problems 诊断面板；`lsp` 工具走 `register_runtime_tool` 权限下限 |
+| 工具注册表与核心工具 | `tools`（`zhuye-tools`） | 25 核心内置工具（22 无条件 + 3 门控）/ `FloorEnforcingTool` / `WorktreeCoordinator` / `checkpoint` | ✅ 与上游共用核心注册清单；外部工具（MCP / LSP / 笔记 / 子代理）统一走权限 floor 与定义扫描；`RiskLevel::High` 强制人工审批；`PlanModePlugin`（`EnterPlanMode`/`ExitPlanMode`/`PlanWrite`）受插件开关控制 |
+| 注入防护与脱敏 | `sanitize`（`zhuye-sanitize`）+ `secrets`（`zhuye-secrets`） | `PromptGuard` / `GuardStats` / `Sanitizer` / `privacy-masking` / `secret://<key>` URI | ✅ `PromptGuard` 默认开启并在工具行展示 🛡 审查徽标；`Sanitizer` 与 `privacy-masking` 双向脱敏读 `[sanitize]` / `[plugins.config.privacy-masking]`；`zhuye-secrets` AES-256-GCM 密库承载全部 OAuth 令牌与 `secret://` 凭据解析 |
+| 审计日志 | `audit`（`zhuye-audit`） | `open_session_audit_log` + 权限/审批/沙箱不可绕过记录 | ✅ 经 `zhuye_session` 装配接入会话级审计流，并联动 `zhuye_telemetry::activity` |
+| Hooks | `hooks`（`zhuye-hooks`） | `HookEngine`（16 类事件 / 13 变体决策含 `TurnSettled`） | ✅ `HooksPageView` 展示注册钩子、启停与事件决策说明；`PluginHookForwarder` 转发模型生命周期与 `TurnSettled` 钩子 |
+| Skills 与市场 | `skills`（`zhuye-skills`）+ `skill-curator` | `default_skill_dirs` / `skills.sh` sitemap 搜索 / GitHub tarball 整目录安装 / 候选隔离区 | ✅ `MarketplacePageView` 的 Skills 页签与候选审批队列（`.zhuye/skills-candidates/`），支持多路镜像加速与供应链扫描；`Op::RescanExtensions` 热重扫技能 |
+| 记忆与偏好 | `memory`（`zhuye-memory`）+ `notes`（`zhuye-notes`） | `MemoryStore` / `Consolidator` / `memory`・`preference` 工具 / `FileBackedNoteStore` | ✅ `MemoryPageView` 支持记忆 CRUD、段落预算查看、记忆溯源热度（`source_session`/`read_count`）、只读会话笔记，以及「偏好」页签（accept / reject / forget，与 CLI 共享 `preferences.json`）；后台每 300s 定期巩固记忆 |
+| 恢复 | `recovery`（`zhuye-recovery`） | `SubagentRegistry` / `ActiveFileRecovery` | ✅ `services::runtime_status::recovery_state` 暴露已完成子代理调用快照；活跃文件在压缩后由引擎自动读回 |
+| 提示词库 | `prompt`（`zhuye-prompt`）+ `smart-prompt` | 11 厂商层 + 工具×模型两级目录（36 变体）/ `PromptSelection` / `SmartPromptOpHandler` | ✅ Composer 底部双栏级联 `PromptPicker`、设置页全高「内置提示词」两栏预览（含 `tool.*` 工具说明切换）、切换会话按 rollout 恢复且自动跟随模型切模重算 |
+| 压缩 | `compact`（`zhuye-compact`） | 逐级 escalation / `compact_main_prefix_slot` | ✅ Inspector 上下文检查器（3D 硅晶核心沙盘 + 400 格华夫矩阵 + 逐次压缩明细），摘要调用复用主对话 prompt cache |
+| Rollout 与会话 | `rollout`（`zhuye-rollout`） | JSONL 持久化 / `replay` / `fork_with_history` / `session_stats` / `to_markdown` | ✅ 全树时间序回放、O(1) 标题扫描、跨切片回退对账、AI 标题生成、归档搬移、Markdown/JSONL 导出、跨会话全文检索与外部会话导入（`domain::session_import`） |
+| Telemetry | `telemetry`（`zhuye-telemetry`） | `model-io` / `span` 日志 / `activity` / `PluginUiHints` | ✅ `TracePageView` 展示 `model-io`、Span 父子树与 `Plugins` 提示页签；`UsagePageView` 展示 KPI、趋势图、环形占比、热力图与费率卡；`ActivityTab` 展示审计事件 |
+| 子代理与编排 | `subagent` / `agent-def` / `task` / `discussion` / `pipeline` / `goal` | 异步派发 / 续派 / `ApprovalContext` 共享 / `GoalModePlugin` / DAG / 讨论 | ✅ 全部五大编排原语接线完成：工作区胶囊与底栏子代理计数、父子共享审批与来源徽章、同步 900s/异步挂起激活、`ActiveAgent` 切换、`TodoWrite` 清单、`AutomationPageView` 全流程与 `GoalsPageView` |
+| 插件生态与 WASM | `plugin` / `wasm` / `catalog.toml` | 23 项内置插件 / `PluginProfile::{Standard, Pure}` / 官方 5 款预编译插件 / `code-search` / WASM | ✅ Marketplace 提供 `Standard`/`Pure` 预设切换卡与实时能力摘要、官方 5 款插件（`kms`/`shell`/`git-tools`/`computer-use`/`memory-distill`）6 目标下载、端侧 `LFM2.5-350M-GGUF` 模型下载绑定、`code-search`（Remote/Local `coidx`/`--mcp-code-search`）、本地归档/目录导入、GitHub Topic 市场发现与动态 `[plugins.config]` 表单 |
+| 沙箱 | `sandbox`（`zhuye-sandbox`） | Seatbelt / Landlock + seccomp / `network_allowlist` / `strict_network` / `protect_git` | ✅ `SandboxPageView` 与设置行为页完整控制：`os_level` 每轮盖章、出站域名白名单与严格模式、`.git` 写保护三态开关、`UntrustedGate` 门控状态如实展示及可操作 Toast 引导 |
+| BM25 | `bm25`（`zhuye-bm25`） | `rank_lines` / `tokenize` | ✅ `services::search`（`rank=bm25`）与工作区检索界面使用与引擎 `grep` 同口径的相关性排序 |
+| AST | `ast`（`zhuye-ast`，`lang-all`） | Tree-sitter 24 种语言网格 | ✅ 开启 `lang-all`，`services::runtime_status::list_ast_languages` 暴露并在设置「行为」页展示；AST 符号搜索/重构工具当前由引擎内置 `ast` 工具承载 |
+| 受控浏览器（F39） | `browser`（`zhuye-browser`）+ `browser-{ipc,host}` | `BrowserActuator` / `CefSidecarEngine` + `ExternalCdpEngine` / 13 原生 `browser_*` 工具 + `browser_playwright` | ✅ 底栏「浏览器」多标签面板与 Chat/Agents 实时预览卡同源共控：`IOSurface`/SHM 零拷贝帧流、`USER_TAKEOVER`/`USER_STOP`、`Parked` 保活、Extension Center 一键镜像安装/离线导入 CEF OSR 与 `@playwright/cli` |
+| KMS 知识库 | `kms`（`zhuye-kms`） | 多 wiki / 页面读写 / grep 检索 / `dream` 洞见固化 | ✅ `KmsPanelView` 提供完整 Wiki 创建/编辑/搜索与 Dream 洞见生成（同时提供官方预编译 `kms` 插件包供其他宿主使用） |
+| 文件原语 | `fs` / `git`（`zhuye-fs` / `zhuye-git`） | 原子写 / worktree / checkpoint | ✅ 引擎内自动生效；桌面自有文件使用 `persistence.rs` 统一 `SymlinkPolicy` 原子写，Git 面板与 Worktree 管理覆盖分支/暂存/提交/PR/Worktree 全流程 |
+
+---
+
+## 2. 有意不接线与受控隐藏（⛔）
+
+| 能力 | 原因 |
+|---|---|
+| `exec::serve` stdin JSONL 循环 | 服务端模式；桌面端是宿主运行时而非无头协议客户端 |
+| `Op::RegisterTools` / `Op::ToolExecutionResponse` / `EventMsg::ToolExecutionRequest` | 远程工具反向协议仅用于 Python/TS SDK 或 `zhuye serve` 外部客户端 |
+| `cli` / `py`（PyO3 绑定） | 独立命令行入口与 Python 扩展模块，无桌面 GUI 类比 |
+| `stream::{postgres_session, sse_redis}` | 多租户远端服务端会话存储，非单机桌面定位 |
+| `eval`（`zhuye-eval`） / `core::eval` | 离线质量评测套件与测试 harness，非桌面交互能力 |
+| `integration::WebhookNotifier` | 上游占位扩展，无桌面配置界面 |
+| `services::shell::list_shell_sessions` 独立 UI | 终端多标签页签视图自身持有活动 PTY 会话列表，无需另行轮询后端注册表 |
+| `RemotePageView`（SSH 远程开发与远端守护入口） | **受控隐藏**：`services::connect::remote`、`state/remote.rs`、`NavRoute::Remote` 与 `RemotePageView` 均已编译接线并通过 L3 stub 链路测试，当前在导航栏与设置入口隐藏，待真机 SSH 全链路验收后开放（见 [../plans/ssh-remote.md](../plans/ssh-remote.md)） |
+
+---
+
+## 3. 演进与关键架构闭合台账
+
+历史各轮详细代码提交流水见 [../development/changelog.md](../development/changelog.md)。下表汇总对桌面端架构影响最深的里程碑式闭合：
+
+| 里程碑 / 子模块范围 | 核心闭合项 | 关键落点 |
+|---|---|---|
+| **纯 Rust GPUI 重构与自研 Crate 去前缀**（`fa0b26c1`） | 用基于 `gpui-kit`（`gpui-fast`）的原生界面彻底取代历史 Tauri + React 栈，并去除 `crates/` 目录与包名 `zhuye-` 前缀 | `crates/{desktop-host,gpui,browser-ipc,browser-host}/` |
+| **浏览器共控 v2 与同步发版**（`e10ad34`） | `BrowserActuator` + `CefSidecarEngine`（`IOSurface`/SHM 零拷贝）+ 13 原生 `browser_*` 工具 + `@playwright/cli` 协同；主发布 `v*` 同步附着 5 平台 CEF 扩展 | `crates/desktop-host/src/browser_backend/`、`crates/browser-{ipc,host}/`、`.github/workflows/{release,browser-runtime}.yml` |
+| **原生 Windows ARM64 与插件 SSOT**（`14b77ac`..`2531a2b`） | 接入 `zhuye-agent/plugins/catalog.toml` SSOT、全平台多架构 `bin/<triple>/` 探测、原生 `windows-11-arm` 流水线与 5 大发布目标矩阵；新增 `docs-gate.yml` 常驻静态门禁 | `services/plugins/upstream_catalog.rs`、`.github/workflows/docs-gate.yml` |
+| **`v0.1.24` 核心插件化与 `PluginProfile`**（`2b723bc`） | 接入 `Op::QueryPlugins`（30）与 `EventMsg::{PluginsConfigured, PluginState}`（66）、23 项内置插件、`Standard`/`Pure` 预设切换及作用域热重载 | `stores/reducer.rs`、`services/plugins/bundled*.rs`、`ui/knowledge/plugin_profile_card.rs` |
+| **`code-search` 全链路与内嵌 stdio 代理**（`b8b1289`） | 接入 `zhuye-code-search`、发布包免 Cargo `--mcp-code-search` 内置入口与 `Marketplace` 卡片 | `services/plugins/{code_search,code_search_shim}.rs`、`ui/knowledge/code_search_card.rs` |
+| **安全护栏、PKCE OAuth 与 20+ 内置插件**（`ef1cf7e`） | 接入 `ApproveEdited`、`[sandbox].network_allowlist`/`strict_network`、`protect_git` 三态、HTTP MCP OAuth PKCE、`zhuye-audit`、`Arena` + `/btw`、候选技能审批流 | `services/{mcp_oauth,connect/sandbox}.rs`、`ui/connect/{arena_panel,sandbox_page}.rs` |
+| **网页登录授权、密库引用与多模型族**（`f2ef87b`） | 18 品牌家族聚合、`secret://<key>` AES-256-GCM 密库引用、`CredentialAuthResolver` 与 13 家配额/余额查询 | `services/auth/`、`services/models/`、`ui/settings/groups_*.rs` |
+| **`zhuye-session` 单源装配与会话可靠性**（`611b20c`..`2ab9ff2`） | `SessionLedger` 单源水合、`zhuye_session` 会话装配单源、`BackgroundSessions` 后台持续运行、固定每会话 `ApprovalPolicy`、Goal 有效用量与无进度熔断 | `state/{session_deps,thread_factory,exec_tools,session_coordinator}.rs` |
+
+---
+
+## 4. 维护约定
+
+1. 升级 `zhuye-agent` submodule 后，须按 [../development/submodule-sync.md](../development/submodule-sync.md) 与 [../../SUBMODULE.md](../../SUBMODULE.md) 核对新增 `Op` / `EventMsg`、crate 清单、`zhuye-session` 装配项与热重载配置段，并更新本文件顶部的 `> 最近审计：submodule \`<sha>\`` 锚行（由 [../../tests/static/run.sh](../../tests/static/run.sh) 强校验）。
+2. 表中状态判定严格要求「宿主机实现」与「GPUI 界面消费」同时闭环方可标为 ✅；仅有底层能力而无前端配置或展示面时诚实标为 🟡。
+3. 协议面奇偶变更须同步更新 [protocol-bridge.md](protocol-bridge.md)、`tests/contracts/{events,ops}.json` 与 `crates/gpui/src/stores/reducer.rs`。

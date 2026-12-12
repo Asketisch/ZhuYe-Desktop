@@ -43,7 +43,7 @@
 
 ## 禁止事项
 
-- 不要在异步运行时就绪前调用 `install_agent_thread` —— `new_empty()` 同步初始化、`install_agent_thread()` 在 `HostRuntime::boot` 的异步上下文里安装（见 [../../../../docs/architecture.md](../../../../docs/architecture.md) §6）。
+- 不要在异步运行时就绪前调用 `install_agent_thread` —— `new_empty()` 同步初始化、`install_agent_thread()` 在 `HostRuntime::boot` 的异步上下文里安装（见 [../../../../docs/architecture/architecture.md](../../../../docs/architecture/architecture.md) §6）。
 - 不要绕过 `MinimalAgent` 顶壳把 `MinimalAgentInner` 内部字段直接暴露给 `gpui`。
 - 新增子模块必须同步更新本篇导航表与 `state.rs` 的 `mod` 布线，两处缺一即导航失真。
 - 不要在本目录复制 `crate::domain` 或上游 crate 已有的领域实现——先过 `domain` 篇的收敛判定。
@@ -58,4 +58,4 @@
 - 根 [AGENTS.md](../../../../AGENTS.md) — 架构「关键不变量」
 - [../../AGENTS.md](../../AGENTS.md) — `desktop-host` 层篇
 - [../domain/AGENTS.md](../domain/AGENTS.md) — 领域服务子域与收敛判定
-- [../../../../docs/architecture.md](../../../../docs/architecture.md) — 系统架构
+- [../../../../docs/architecture/architecture.md](../../../../docs/architecture/architecture.md) — 系统架构

@@ -50,7 +50,7 @@ class ReliabilitySelectorTest(unittest.TestCase):
 
     def test_unrelated_paths_select_nothing(self) -> None:
         rules = selector.load_rules()
-        self.assertEqual(selector.selected_tasks(rules, ["README.md", "docs/user-guide.md"]), [])
+        self.assertEqual(selector.selected_tasks(rules, ["README.md", "docs/guides/user-guide.md"]), [])
 
 
 if __name__ == "__main__":

@@ -83,8 +83,8 @@ git submodule update --remote zhuye-agent
    `crates/desktop-host/src/{mcp,mcp_tools,lsp_runtime}.rs` 与
    `state/{install,subagents}.rs` 的注册入口(外部工具须走带权限 floor 的
    入口、MCP 工具来源为 `ToolSource::Mcp`)、兜底 TTL 与后台任务。对照结论记入
-   `docs/capabilities.md`。
-6. **能力矩阵锚行**:`docs/capabilities.md` 文首「最近审计」必须更新到新 sha
+   `docs/architecture/capabilities.md`。
+6. **能力矩阵锚行**:`docs/architecture/capabilities.md` 文首「最近审计」必须更新到新 sha
    (`tests/static/run.sh` 比对 submodule 指针),并复核根 `AGENTS.md`
    「上游 submodule 体系索引」各链接仍存在。
 

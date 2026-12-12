@@ -7,7 +7,7 @@
 > **状态**：v1「更新检查回路」已落地（纯 Rust GPUI 形态）：菜单与设置页两条检查路径 + CI 发布链产出 `latest.json` / `SHA256SUMS.txt`。**应用内下载、签名校验、安装、重启尚未实现**。
 > **待办**：应用内消费 `latest.json` 的完整 OTA 环节（下载 → SHA-256 校验 → 安装 → 重启）；minisign 签名接入 CI 与应用校验（`scripts/gen-update-keys.sh` 已备好密钥生成，CI 无签名步骤）；Apple Developer ID 公证与 Windows 签名（当前 ad-hoc 签名）列为后续项。
 > **目标**：用户在应用内完成「检查 → 下载 → 校验 → 安装 → 重启」的自更新回路，无需手动下载安装包。
-> **关联**：[../gui/04-roadmap.md](../gui/04-roadmap.md) M3.x「多平台 auto-update」；[../scripts/AGENTS.md](../scripts/AGENTS.md)（`gen-latest-json.sh` / `gen-update-keys.sh` 契约）。
+> **关联**：[../architecture/architecture.md](../architecture/architecture.md) 第 3 节（构建与发布流水线）；[../../scripts/AGENTS.md](../../scripts/AGENTS.md)（`gen-latest-json.sh` / `gen-update-keys.sh` 契约）。
 
 ## 1. 已落地面（代码事实）
 
@@ -51,4 +51,4 @@
 1. 宿主服务：`crates/desktop-host/src/services/maintenance.rs` 扩展 `download_update` / `apply_update` / `relaunch`（`latest.json` 解析 + 平台分派）。
 2. GPUI：`crates/gpui/src/os/updater.rs` 与设置卡接入进度与重启状态（`ui/settings/sections.rs`）。
 3. 发布链：`release.yml` 增 minisign 签名步骤（依赖 GitHub secrets 注入私钥，仓库外手工步骤）；`scripts/AGENTS.md` 速览表登记新脚本行为。
-4. 门禁与文档：L3 宿主机测试（错误路径 / 校验失败路径 / 平台分派纯函数）、`tests/COVERAGE.md` 补行、本文件与 `changelog.md` 同步。
+4. 门禁与文档：L3 宿主机测试（错误路径 / 校验失败路径 / 平台分派纯函数）、[../../tests/COVERAGE.md](../../tests/COVERAGE.md) 补行、本文件与 [../development/changelog.md](../development/changelog.md) 同步。

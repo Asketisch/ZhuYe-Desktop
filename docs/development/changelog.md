@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **正式文档体系重组与文档卫生静态门禁（`docs/` · `tests/static/`）**：参考上游 [zhuye-agent/docs/AGENTS.md](../../zhuye-agent/docs/AGENTS.md) 将 `docs/` 重组为 `architecture/`、`guides/`、`development/` 与 `plans/` 四组共 13 主题（全部除单语 `changelog.md` 外均保持 `.md` / `.en.md` 双语同步），删除已退役 Tauri/React/竞品对比/`docs/gui/`/静态站点等历史过期文件，全面重写现状、协议、能力与规划文档，并同步更新根 `AGENTS.md`、`README(.en).md`、`SUBMODULE.md`、`crates/**/AGENTS.md`、`scripts/` 与 `tests/` 引用；新增 `tests/static/doc-hygiene.mjs` 与 `doc-hygiene.test.sh` 接入 L1 静态门禁，常驻校验相对链接、`docs/AGENTS.md` 目录覆盖、英文版互链规范与过期措辞。
+
 - **工作区 Crate 目录与包名去品牌化（`crates/zhuye-*` → 功能名）**：将 `crates/zhuye-{browser-ipc,browser-host,desktop-host,gpui}` 目录及其 Cargo `[package].name` 统一调整为 `crates/{browser-ipc,browser-host,desktop-host,gpui}`（包名 `browser-ipc` / `browser-host` / `desktop-host` / `gpui`），同时显式固定 `[lib].name = "zhuye_*"`、二进制文件名（`zhuye-desktop`、`zhuye-browser-host`、`zhuye-browser-helper`）与 `zhuye-agent/` 子模块路径不变，并全量同步 CI、打包/发版脚本、门禁测试与文档索引。
 
 - **对齐 `zhuye-agent` 上游 `main`（`2b723bc`，含 `v0.1.24` 插件化与内核目录重构）**：
@@ -2405,7 +2407,7 @@ submodule」，桌面端**不直接改** submodule。
 
 **跑完整矩阵建议用本地模型**：匿名免费池的额度是**全局共享**的，跑满若干
 轮就会 `429 PROMOTION_MODEL_LIMIT_REACHED`；本地模型零成本、无限次、离线
-可重复 —— 详见 [`docs/free-model-practice.md`](free-model-practice.md)。
+可重复 —— 详见 [`docs/guides/free-model-practice.md`](../guides/free-model-practice.md)。
 
 ### 新增 — L6 实模型演练层：用**免费模型池**跑桌面端的全链路实践测试
 

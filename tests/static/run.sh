@@ -62,11 +62,11 @@ check_changelog() {
     local version
     version="$(workspace_version)"
     [ -n "$version" ] || return 1
-    if grep -qE "^## +v?${version}\b" docs/changelog.md; then
+    if grep -qE "^## +v?${version}\b" docs/development/changelog.md; then
         echo "CHANGELOG 含 $version 条目"
         return 0
     fi
-    echo "changelog.md 缺少版本 $version 的条目(发布前需补 ## v$version)"
+    echo "docs/development/changelog.md 缺少版本 $version 的条目(发布前需补 ## v$version)"
     return 1
 }
 tcase "CHANGELOG 覆盖当前版本" check_changelog
@@ -90,11 +90,11 @@ check_capabilities_fresh() {
         return 1
     fi
     sha=${full_sha:0:7}
-    if grep -Fq "> 最近审计：submodule \`$sha\`" docs/capabilities.md; then
-        echo "docs/capabilities.md 最近审计版本为 $sha"
+    if grep -Fq "> 最近审计：submodule \`$sha\`" docs/architecture/capabilities.md; then
+        echo "docs/architecture/capabilities.md 最近审计版本为 $sha"
         return 0
     fi
-    echo "docs/capabilities.md 的最近审计版本不是 $sha —— 能力矩阵尚未完整复审"
+    echo "docs/architecture/capabilities.md 的最近审计版本不是 $sha —— 能力矩阵尚未完整复审"
     return 1
 }
 tcase "能力矩阵与 submodule 版本一致" check_capabilities_fresh
@@ -138,7 +138,7 @@ tcase "无垃圾文件入库(node_modules / .DS_Store / dist / target)" check_no
 check_brand_names() {
     local hits
     hits=$(git -C "$ROOT" ls-files \
-        | grep -vE '^zhuye-agent/|^archive/|^tests/static/run\.sh|^docs/changelog\.md|^crates/|^scripts/|^tests/' \
+        | grep -vE '^zhuye-agent/|^archive/|^tests/static/run\.sh|^docs/development/changelog\.md|^crates/|^scripts/|^tests/' \
         | xargs grep -lniE 'codex|magpie|claude[ _-]?code|codexmonitor|cursor review|cursor 式' 2>/dev/null || true)
     local crates_hits
     crates_hits=$(grep -rlniE 'codex|magpie|claude[ _-]?code|codexmonitor|cursor review|cursor 式' \
@@ -181,17 +181,23 @@ tcase "品牌名卫生(codex / magpie / claude code)" check_brand_names
 # ── 7. 架构与契约核心文档齐备 ───────────────────────────────────────────
 check_docs_exist() {
     local missing=""
-    for f in docs/protocol-bridge.md docs/capabilities.md docs/codebase-map.md docs/changelog.md; do
+    for f in \
+        docs/AGENTS.md \
+        docs/architecture/protocol-bridge.md \
+        docs/architecture/capabilities.md \
+        docs/architecture/codebase-map.md \
+        docs/development/changelog.md; do
         [ -s "$ROOT/$f" ] || missing="$missing $f"
     done
     if [ -z "$missing" ]; then
-        echo "协议 / 能力 / 地图 / 变更日志四份文档齐备"
+        echo "总索引 / 协议 / 能力 / 地图 / 变更日志核心文档齐备"
         return 0
     fi
     echo "缺失或为空:$missing"
     return 1
 }
 tcase "发布必备文档齐备" check_docs_exist
+tcase "正式文档目录、双语链接与过期措辞卫生" node "$HERE/doc-hygiene.mjs"
 
 # ── 8. 工具链与锁定文件 ──────────────────────────────────────────────────
 check_toolchain() {
