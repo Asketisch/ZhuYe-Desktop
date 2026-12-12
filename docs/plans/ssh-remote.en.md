@@ -1,78 +1,59 @@
-# Plan: SSH Remote Development (desktop agent driving a remote project)
+# Plan: SSH Remote Development (Desktop Agent Driving a Remote Project)
 
 <p align="center">
   <a href="ssh-remote.md">中文</a> · <b>English</b>
 </p>
 
-> **Status**: v1 core loop shipped (desktop commit 2ba023d9; bootstrap increment see changelog): host registry + SSH transport (login shell) + handshake + foreground-slot submit routing + event pump + disconnect cleanup + **one-click remote zhuye CLI install**; L3 covered end-to-end with a stub ssh.
-> **TODO**: on-device acceptance (one Windows→Linux and one macOS→Linux box); 3b follow-ups (reverse RemoteTool registration, remote file/git panels, sidebar "Remote" group, serve-resume on switch-back, known_hosts first-connect guidance).
-> **Goal**: the desktop connects over SSH to a machine and the agent session runs remotely (remote cwd, remote tool execution, remote rollout persistence), while the desktop UI consumes the event stream unchanged.
-> **Related**: [../headless-daemon.md](../headless-daemon.md) (isomorphic shape, TCP variant as follow-up); [../capabilities.md](../capabilities.md) §2 "intentionally unwired" serve/remote-tool protocol; [../protocol-bridge.md](../protocol-bridge.md).
+> **Status**: v1 core loop is implemented in pure Rust `desktop-host` and `gpui` (host registry + SSH login-shell transport + handshake + foreground-slot submit routing + event pump + disconnect cleanup + one-click remote `zhuye` CLI bootstrap), with L3 end-to-end tests using stub `ssh` (`ZHUYE_REMOTE_SSH_BIN`). Currently **controlled-hidden** in nav and Settings UI pending real-device SSH acceptance.
+> **TODO**: on-device acceptance (`macOS -> Linux` and `Windows -> Linux`); follow-up increments (reverse `RemoteTool` registration, remote files/git panels, sidebar "Remote" group, `serve --resume` on switch-back, first-connect `known_hosts` guidance).
+> **Goal**: desktop connects over SSH to a remote host where the agent session executes natively (remote `cwd`, remote tool execution, remote rollout persistence) while GPUI consumes the unified event stream unchanged.
+> **Related**: [remote-daemon.en.md](remote-daemon.en.md) (isomorphic long-lived daemon / TCP+Tailscale blueprint); [../architecture/capabilities.en.md](../architecture/capabilities.en.md) §2 ("Intentionally Unwired or Controlled-Hidden"); [../architecture/protocol-bridge.en.md](../architecture/protocol-bridge.en.md).
 
-## 1. Seam decision
+## 1. Seam Decision
 
-**Session-layer seam**: the remote runs `zhuye serve` (long-lived stdio JSONL service, one process per AgentThread); the desktop becomes a protocol client over an SSH child process.
+**Session-layer seam**: the remote host runs `zhuye serve` (a long-lived stdio JSONL service, one process per `AgentThread`), and the desktop acts as a protocol client over OpenSSH child-process `stdin/stdout`.
 
-The other two seams, not chosen:
+Why other seams were rejected:
 
-- Tool layer (BashTool/file tools tunnel through SSH): all 27 builtin tools are local fs/process operations; the sandbox is kernel-level (Seatbelt/Landlock) and cannot be applied across machines; virtualizing the whole ToolContext is the largest change surface with no prior abstraction.
-- Host layer (workspace as an `ssh://` URL): `WorkspaceState` / `AgentConfig.workspace` / `ToolContext.workspace` are all a `PathBuf` type chain — major upstream surgery.
+- **Tool layer**: built-in filesystem and shell tools target local processes and paths, and OS sandboxes (Seatbelt / Landlock) enforce kernel boundaries locally; tunneling tools across SSH would require virtualizing the entire `ToolContext`.
+- **Host path URLization**: `WorkspaceState` / `AgentConfig.workspace` / `ToolContext.workspace` are typed around `PathBuf` end to end; retrofitting `ssh://` URLs would require major upstream engine surgery.
 
-Session-layer advantages: the protocol envelope is shared by four runtimes (transport-agnostic), serve IO is already parameterized, **upstream needs zero engine changes in v1** (serve is already a stdio protocol surface), and sandbox/permissions/rollout/memory all close the loop locally on the remote — semantics identical to local runs.
+Session-layer advantages: `zhuye-protocol` envelopes are transport-agnostic, `zhuye serve` stdio framing already exists, **v1 needs zero upstream engine changes**, and sandboxing, approvals, rollouts, and memory all execute locally on the remote host with identical semantics.
 
-## 1a. Platform matrix & remote install (cross-platform scope)
+## 2. Platform Matrix & Remote Bootstrap
 
-| Desktop → remote | Status | Notes |
+| Desktop → Remote | Status | Notes |
 |---|---|---|
-| macOS → Linux | ✅ primary design target | macOS ships OpenSSH; key auth + remote zhuye (one-click bootstrap available) |
-| Windows → Linux | 🟡 usable, more prerequisites | Windows OpenSSH client is an optional feature (missing binary → actionable error, or `ZHUYE_REMOTE_SSH_BIN` pointing at Git's ssh); passphrase-protected keys require the ssh-agent service |
-| macOS/Windows → macOS remote | 🟡 plausible, not verified on device | upstream publishes darwin artifacts; bootstrap applies |
-| Any → Windows remote | ⛔ not a target scenario | zhuye serve would theoretically run but is unverified |
+| macOS → Linux | ✅ Primary target | System OpenSSH; key auth + remote `zhuye` (one-click bootstrap available) |
+| Windows → Linux | 🟡 Usable with extra prerequisites | Windows OpenSSH client is optional (override with `ZHUYE_REMOTE_SSH_BIN`, e.g., Git's `ssh`); passphrase keys require `ssh-agent` |
+| macOS/Windows → macOS remote | 🟡 Plausible, unverified on device | Upstream publishes Darwin binaries; bootstrap workflow also applies |
+| Any → Windows remote | ⛔ Non-goal | Unsupported and unverified |
 
-**Common prerequisites** (all platforms): BatchMode key auth (no interactive passwords); **known_hosts must already contain the host** before the first connect (BatchMode fails the host-key prompt — guide users to ssh manually once); the remote zhuye CLI can be installed via the one-click bootstrap.
+- **Shared prerequisites**: always uses `ssh -o BatchMode=yes -o ConnectTimeout=10` key authentication (interactive passwords are unsupported); **`known_hosts` must already contain the target host** before the first connection so BatchMode does not fail on host-key prompts.
+- **No-sudo remote bootstrap**: `crates/desktop-host/src/state/remote/bootstrap.rs` streams a POSIX sh installer over `ssh` (all probes/launches execute via login shell `sh -lc` so `~/.local/bin` is on `PATH`), resolves OS/arch, installs the upstream release binary under `~/.local/bin`, and verifies its version.
 
-**Remote install (bootstrap, implemented)**: `zhuye_remote_bootstrap` pipes a POSIX sh script over ssh — detect OS/arch → resolve the upstream latest tag → download `zhuye-<version>-<triple>.tar.gz` (curl or wget) → install to `~/.local/bin` (no sudo) → self-verify. Transport pairing: serve/probe run through `sh -lc` (login shell) so the install location is on PATH (non-interactive ssh commands do not include `~/.local/bin` by default).
+## 3. Implemented Code Surface
 
-## 2. Existing foundation
+1. **Host state & transport** (`crates/desktop-host/src/state/remote.rs`, `crates/desktop-host/src/state/remote/`):
+   - `RemoteManager` tracks active `RemoteSessionHandle` instances (child process, `stdin`, async event pump, `CancellationToken`).
+   - Host registry persists in `$ZHUYE_HOME/remote-hosts.json` via `zhuye_config::paths::data_path(&["remote-hosts.json"])`, keeping upstream `ZhuyeConfig` schema untouched.
+   - When `foreground_remote` is set, `submit` / `submit_op` serialize `Submission` frames to remote `zhuye serve` `stdin`; remote `stdout` lines decode into `zhuye_protocol::Event` and feed `session_tx` (foreground) or `background_tx` (background).
+   - `ZHUYE_REMOTE_SSH_BIN` overrides the OpenSSH executable in automated tests.
+2. **Host services** (`crates/desktop-host/src/services/connect/remote.rs`):
+   - `list_remote_hosts` / `save_remote_host` / `remove_remote_host` / `test_remote_host` / `bootstrap_remote_host`
+   - `remote_connect` / `remote_bind` / `remote_disconnect` / `list_remote_sessions`
+3. **GPUI view** (`crates/gpui/src/ui/connect/{remote_page,remote_ssh}.rs`):
+   - `NavRoute::Remote` maps to `RemotePageView` (host CRUD, SSH connectivity probes, CLI bootstrap, and active remote session bind/disconnect). Controlled-hidden in the navigation chrome and Settings UI until real-device acceptance completes.
 
-- Upstream: `zhuye serve` reads `Submission` from stdin, writes `Event` to stdout, and emits the `session_configured` handshake; the reverse tool channel is already reserved — `Op::RegisterTools` / `ToolExecutionResponse` + `EventMsg::ToolExecutionRequest` (`ToolSource::Remote` / `RemoteBridge`); desktop `docs/capabilities.md` §2 explicitly records these 2 Ops as "intentionally unwired", which this feature lights up.
-- Desktop: the `sshHost` parameter of `zhuye_run_shell` (`ssh -o BatchMode=yes -o ConnectTimeout=10` argv pattern) is reusable as the transport shape; `RemoteConfig` is an in-memory placeholder, the `/remote` route exists (Tailscale probe + status server); `app-core/tailscale.rs` produces `suggested_remote_host`.
-- Event routing: the foreground `session_tx` (single `zhuye_event` channel) already handles foreground/background sources keyed by sid; remote session events injected into the same bus are consumed by the reducer unchanged.
-- Remote prerequisite: the `zhuye` CLI is installed (version probe at connect; failure surfaces install guidance).
+## 4. Follow-ups & Honest Boundaries
 
-## 3. Backend changes (src-tauri/)
+- **Workspace panel boundaries**: remote workspaces do not yet drive the local file tree, code editor, or Git panel; UI surfaces must show an explicit unsupported empty state rather than mixing local workspace files.
+- **Reverse remote tools**: wire `Op::RegisterTools` / `Op::ToolExecutionResponse` / `EventMsg::ToolExecutionRequest` noted in [../architecture/capabilities.en.md](../architecture/capabilities.en.md) §2 so remote agents can invoke desktop-local capabilities explicitly.
+- **Switch-back resume & sidebar grouping**: wire `zhuye serve --resume` reconnects and add a dedicated "Remote" group in the session sidebar.
+- **Persistent TCP/TLS daemon evolution**: see [remote-daemon.en.md](remote-daemon.en.md).
 
-1. **New `src/state/remote.rs`**: `RemoteSessionManager`
-   - host registry persisted in `~/.zhuye/config.toml` `[remote_hosts]` (name/host/port/user)
-   - transport: `ssh -o BatchMode=yes -o ConnectTimeout=10 <host> -- zhuye serve --cwd <path>` child process stdin/stdout duplex (no new SSH library, key-based auth)
-   - `session_configured` handshake confirmation, stderr captured as diagnostic logs, liveness monitoring (process exit → session marked disconnected)
-   - events injected into the existing `session_tx` (keyed by sid)
-2. **Command surface** (`src/commands/remote.rs` extension, replacing not-implemented placeholders):
-   - `zhuye_remote_hosts` (CRUD + connectivity test), `zhuye_remote_connect/disconnect`
-   - `state/submit.rs` routes by workspace type: local AgentThread / remote `RemoteAgentClient` (implements the same submit/interrupt command face as local); `ensure_workspace_matches` extended with the remote identity `ssh://host/path`; the protocol's `SessionMeta.workspace` is a String, so the v0 freeze is unaffected
-3. **Session lifecycle**: switching away disconnects the serve child process (remote rollout is already persisted, matching "switching away always degrades"); switching back restores via the serve resume path; remote sessions appear in a dedicated "Remote" group in the sidebar
+## 5. Risks
 
-## 4. Frontend changes
-
-- `src/features/remote/` + `src/logic/remote/useRemoteController.ts` extension: host CRUD cards, connection status, bootstrap guidance when the remote zhuye is missing
-- Workspace switcher gains a "Remote workspace" entry; sidebar gains the "Remote" group
-- Intentional v1 degradation (honest boundary): file browser / editor / git panels show a "remote workspace not yet supported" empty state for remote workspaces
-
-## 5. Follow-ups (not in v1)
-
-- Reverse RemoteTool registration (`Op::RegisterTools`): remote agent drives desktop terminal/file preview — lighting up the remote-tool protocol consumption surface recorded in capabilities.md
-- Remote file panel / editor / git panel remote-ization
-- TCP/TLS daemon (`headless-daemon.md` shape) replacing the SSH child transport
-
-## 6. Gates & docs
-
-- L3 `ipc_remote.rs`: stub serve process covering handshake / framing / error paths (sandboxed HOME/cwd, same fixture as existing suites)
-- L2 `useRemoteController` extension tests; `tests/contracts/` sync (if the protocol surface changes)
-- `tests/COVERAGE.md` + `tests/RUNTIME_COVERAGE.md` rows
-- `docs/protocol-bridge.md` (remote session routing), `docs/changelog.md`, `docs/capabilities.md` (serve wiring status update)
-
-## 7. Risks
-
-- SSH key auth is a hard prerequisite (BatchMode forbids interactive passwords); auth failures must guide key setup.
-- One serve child process per remote session, isomorphic to the "background threads" model but with the process boundary on the remote — network-loss semantics (session marked disconnected + resumable) must be explicit in the UI.
-- Remote zhuye version and desktop engine version need compatibility (probe at connect; warn on major mismatch).
+- Strict BatchMode SSH fails immediately when keys or `known_hosts` are missing; error surfaces must direct users to key setup and an initial manual `ssh` handshake.
+- Each remote session owns an external process boundary; dropped connections must mark the session disconnected in UI and expose rollout-backed recovery.
+- Version skew between the remote `zhuye` CLI and desktop's bundled engine requires probe-time warnings when major compatibility diverges.

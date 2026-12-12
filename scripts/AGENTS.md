@@ -69,4 +69,4 @@
 - [../AGENTS.md](../AGENTS.md) —— 根契约：常用命令、验证矩阵、门禁分层
 - [../tests/AGENTS.md](../tests/AGENTS.md) —— 发布门禁测试规范
 - [../SUBMODULE.md](../SUBMODULE.md) —— `zhuye-agent` 子模块升级流程
-- [../docs/changelog.md](../docs/changelog.md) —— 版本更新日志与「未发布」段约定
+- [../docs/development/changelog.md](../docs/development/changelog.md) —— 版本更新日志与「未发布」段约定

@@ -187,7 +187,7 @@ ZHUYE_LIVE_MODELS=qwen2.5:7b \
 bash tests/run_all.sh live
 ```
 
-各车道与环境变量见 [`docs/free-model-practice.md`](../docs/free-model-practice.md)。
+各车道与环境变量见 [`docs/guides/free-model-practice.md`](../docs/guides/free-model-practice.md)。
 
 L3 的后端是真的，但**模型是假的**（wiremock / 本地 mock LLM）。假模型永远
 测不到：真实 HTTP 往返、真实 SSE 帧形状、真实模型的思考过程、真实限流
@@ -213,7 +213,7 @@ zhuye_submit → AgentThread → HTTP → SSE 解析 → zhuye_event 通道
 - 默认**不发任何网络请求**：测试带 `#[ignore]`，运行期还要 `ZHUYE_LIVE=1`
   才放行（双保险）。
 
-可用车道见 [`docs/free-model-practice.md`](../docs/free-model-practice.md)
+可用车道见 [`docs/guides/free-model-practice.md`](../docs/guides/free-model-practice.md)
 （Kilo 免费池免 Key 直连 / dsh 本地网关转 OpenCode 车道）。
 
 ### 为什么 L2、L3 与 L6 都要有
@@ -516,7 +516,7 @@ fakeBackend（ScriptedAgent 按脚本 emit 事件）
 
 - 不修改任何 `src/` 生产代码来迁就测试；`src/test/setup.tsx` 的 Tauri mock 被
   fakeBackend 完整接管（`resetMockInvoke` 后重新注册）。
-- 线协议以 `docs/protocol-bridge.md` 为契约，契约测试对文档覆盖率设下限，
+- 线协议以 `docs/architecture/protocol-bridge.md` 为契约，契约测试对文档覆盖率设下限，
   新增后端命令时若文档未更新会失败。
 
 ## 统一测试调度器(PLAN.md §1.4 接口)

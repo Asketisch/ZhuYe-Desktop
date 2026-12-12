@@ -58,7 +58,7 @@ ZhuYe's headless mode (`zhuye exec "..."`) and the SDKs share the same `zhuye_co
 
 - In-house streaming chunked Markdown + Mermaid / LaTeX SVG rasterization + code highlighting + image lightbox
 - 120 Hz batched delivery via `GpuiPlatformSink`, with 0 ms passthrough for control-flow events
-- Native GPU-rasterized terminal (VTE + `portable-pty`, CJK wide chars and SGR mouse), single-slot CDP browser canvas, virtualized Unified/Split code-diff review, grouped cards for consecutive tool calls, and settled-turn deliverable summaries (`WorkspaceChanges` / `presented` badges)
+- Native GPU-rasterized terminal (VTE + `portable-pty`, CJK wide chars and SGR mouse), multi-tab dual-engine controlled browser (zero-copy CEF OSR Sidecar + persistent Chrome CDP), virtualized Unified/Split code-diff review, grouped cards for consecutive tool calls, and settled-turn deliverable summaries (`WorkspaceChanges` / `presented` badges)
 - Side-channel, read-only `/btw` aside Q&A, and blind multi-model comparison (`Arena`) three-tab workbench
 
 ### Approvals & user questions
@@ -76,8 +76,8 @@ ZhuYe's headless mode (`zhuye exec "..."`) and the SDKs share the same `zhuye_co
 ### Host & configuration
 
 - **In-process** pure-Rust host `crates/desktop-host/` (no daemon, zero JSON-IPC serialization cost), sharing the same `zhuye_core::AgentThread` and `zhuye_protocol` model as the headless side
-- UI-agnostic host services split into 33 domain modules (`crates/desktop-host/src/services/`), integrating 20 default/gated bundled plugins, quarantined candidate-skill review (`Marketplace`), HTTP MCP OAuth 2.1 + PKCE login, and outbound domain allowlist / `strict_network` sandbox controls
-- `ZhuyeTheme`-based warm-graphite dark / light themes with a one-click Monochrome mode, plus 90 namespaces and 3,125 embedded bilingual i18n strings
+- UI-agnostic host services split into 35 domain modules (`crates/desktop-host/src/services/`), integrating 23 default/gated bundled plugins, quarantined candidate-skill review (`Marketplace`), HTTP MCP OAuth 2.1 + PKCE login, and outbound domain allowlist / `strict_network` sandbox controls
+- `ZhuyeTheme`-based warm-graphite dark / light themes with a one-click Monochrome mode, plus 90 namespaces and 3,254 embedded bilingual i18n strings
 - Model groups (the single access layer: `[[model_group]]`, each group able to hold multiple credentials) and persisted settings forms
 
 ### Model groups & automatic quota failover
@@ -171,12 +171,13 @@ bash tests/e2e_gateway/run.sh                           # Headless 36-scenario o
 ZhuYe-Desktop/
 ├── zhuye-agent/              # git submodule of the ZhuYe repo (zhuye-* core crates, read-only mirror)
 ├── crates/
-│   ├── desktop-host/         # Pure-Rust desktop host & domain layer (MinimalAgent + domain/ + 33 domain services + examples/desktop_ipc_bridge)
+│   ├── browser-ipc/          # Host ↔ Sidecar length-prefixed JSON protocol & SHM triple-buffer ring
+│   ├── browser-host/         # Standalone CEF OSR / SHM browser rendering Sidecar
+│   ├── desktop-host/         # Pure-Rust desktop host & domain layer (MinimalAgent + domain/ + 35 domain services + examples/desktop_ipc_bridge)
 │   └── gpui/                 # Pure-Rust GPUI native frontend (theme / i18n / stores / widgets / ui / os)
 ├── assets/                   # App icons, macOS Entitlements.plist and Windows manifests
-├── archive/tauri/            # Archived pre-refactor Tauri 2 + React 19 source (read-only)
 ├── Cargo.toml                # Workspace root (desktop-host + gpui + browser-host + browser-ipc)
-├── docs/                     # Architecture · protocol bridge · codebase map · capability matrix · changelog
+├── docs/                     # Official docs (AGENTS.md · architecture/ · guides/ · development/ · plans/)
 └── scripts/                  # build.sh · install.sh · gen-icons.sh · gen-latest-json.sh · gen-update-keys.sh · create_tag.sh · gc.sh
 ```
 
@@ -184,26 +185,24 @@ ZhuYe-Desktop/
 
 ## In-Process Host ↔ GPUI Architecture
 
-The pure-Rust frontend `crates/gpui` reaches `crates/desktop-host/src/services/` (33 domain modules) and `MinimalAgent` directly from `HostRuntime` on its own Tokio runtime:
+The pure-Rust frontend `crates/gpui` reaches `crates/desktop-host/src/services/` (35 domain modules) and `MinimalAgent` directly from `HostRuntime` on its own Tokio runtime:
 
 - Control and submission actions: strongly-typed async functions in `zhuye_desktop_host::services::*` plus `Op` passed straight to `AgentThread`.
-- Event fan-out: `HostPlatformSink` → `GpuiPlatformSink` (120 Hz batched delivery, 0 ms passthrough for control flow) → `AgentStore::ingest_foreground_batch` (exhaustively covering all 64 `EventMsg` variants).
+- Event fan-out: `HostPlatformSink` → `GpuiPlatformSink` (120 Hz batched delivery, 0 ms passthrough for control flow) → `AgentStore::ingest_foreground_batch` (exhaustively covering all 66 `EventMsg` variants).
 
-Protocol envelope and headless channel spec: [`docs/protocol-bridge.en.md`](docs/protocol-bridge.en.md).
+Protocol envelope and headless channel spec: [`docs/architecture/protocol-bridge.en.md`](docs/architecture/protocol-bridge.en.md).
 
 ---
 
 ## Roadmap
 
-| Phase  | Feature slice                                                                                                                                 | Status |
-|--------|-----------------------------------------------------------------------------------------------------------------------------------------------|--------|
-| **M1.x** | Skeleton + protocol bridge + three-pane layout + editor + modals + status bar                                                                | ✅ Done (commits `2c73335` … `76d7717`) |
-| **M2.x** | Real AgentThread backend + 4 product integrations (tray/menu/shortcut/Dock) + macOS close-to-tray                                            | ✅ Done (commit `65bff4b`) |
-| **M3.x** | 22 built-in tools + Streamdown + context ring + multi-session LRU + recipes + scheduled tasks + deep links                                   | 🔧 In progress |
-| **C1..C4** | Tray polish, global hotkeys, Dock + badge, dual-binary install                                                                              | ✅ Partially done |
-| **D1..D3** | Remote daemon + iOS app + IM bridge + workflow canvas                                                                                       | 📅 Planned |
+| Phase | Feature slice | Status |
+|---|---|---|
+| **M1..M3** | Pure-Rust three-pane workbench + streaming Markdown/Mermaid/LaTeX + 3D Silicon Die context visualizer + VTE terminal + 23 bundled plugins | ✅ Done |
+| **C1..C4** | Native menus, system tray, Dock badge, dual-engine CEF OSR / Chrome CDP browser control, synchronized 5-arch releases | ✅ Shipped |
+| **D1..D3** | On-device SSH remote acceptance + persistent daemon (`remote-daemon`) + OTA self-update loop | 📅 In progress / planned |
 
-Full history: [`docs/changelog.md`](docs/changelog.md).
+Full history: [`docs/development/changelog.md`](docs/development/changelog.md).
 
 ---
 
@@ -219,7 +218,7 @@ git add zhuye-agent && git commit -m "chore: bump zhuye-agent submodule"
 
 `zhuye-agent/` is a read-only mirror — never edit it in place; submit changes to the upstream ZhuYe repo first, then bump the submodule (full flow in [`SUBMODULE.md`](SUBMODULE.md)).
 
-Complete runbook: [`docs/multi-agent-sync-runbook.md`](docs/multi-agent-sync-runbook.md).
+Complete runbook: [`docs/development/submodule-sync.en.md`](docs/development/submodule-sync.en.md).
 
 ---
 
@@ -227,17 +226,21 @@ Complete runbook: [`docs/multi-agent-sync-runbook.md`](docs/multi-agent-sync-run
 
 | Document | Purpose |
 |---|---|
-| [`docs/codebase-map.md`](docs/codebase-map.md) | Task-oriented "to change X, edit Y" map |
-| [`docs/protocol-bridge.en.md`](docs/protocol-bridge.en.md) | Host ↔ zhuye-protocol envelope spec |
-| [`docs/architecture.en.md`](docs/architecture.en.md) | Top-level layout + state flow |
-| [`docs/user-guide.md`](docs/user-guide.md) | End-user manual |
-| [`docs/changelog.md`](docs/changelog.md) | Version changelog |
-| [`docs/gui/`](docs/gui/) | Historical design docs (M1 snapshot) |
-| [`docs/multi-agent-sync-runbook.md`](docs/multi-agent-sync-runbook.md) | Core submodule upgrade checklist |
-| [`docs/mobile-ios-tailscale-blueprint.md`](docs/mobile-ios-tailscale-blueprint.md) | iOS + Tailscale setup (planned) |
-| [`docs/headless-daemon.md`](docs/headless-daemon.md) | Daemon lifecycle CLI (planned) |
+| [`docs/AGENTS.md`](docs/AGENTS.md) | Documentation directory index (categories & bilingual parity) |
+| [`docs/architecture/architecture.en.md`](docs/architecture/architecture.en.md) | Top-level layout + state flow |
+| [`docs/architecture/protocol-bridge.en.md`](docs/architecture/protocol-bridge.en.md) | Host ↔ `zhuye-protocol` envelope & 35-domain surface spec |
+| [`docs/architecture/capabilities.en.md`](docs/architecture/capabilities.en.md) | 49 upstream crates → desktop coverage matrix |
+| [`docs/architecture/codebase-map.en.md`](docs/architecture/codebase-map.en.md) | Task-oriented "to change X, edit Y" map |
+| [`docs/guides/user-guide.en.md`](docs/guides/user-guide.en.md) | End-user manual |
+| [`docs/guides/free-model-practice.en.md`](docs/guides/free-model-practice.en.md) | Free & local model testing guide |
+| [`docs/development/submodule-sync.en.md`](docs/development/submodule-sync.en.md) | Core submodule upgrade guide |
+| [`docs/development/changelog.md`](docs/development/changelog.md) | Version changelog (single-language SSOT) |
+| [`docs/plans/browser-control.en.md`](docs/plans/browser-control.en.md) | Built-in dual-engine browser control plan & status |
+| [`docs/plans/hot-update.en.md`](docs/plans/hot-update.en.md) | In-app OTA self-update plan |
+| [`docs/plans/ssh-remote.en.md`](docs/plans/ssh-remote.en.md) | SSH remote development plan & v1 surface |
+| [`docs/plans/remote-daemon.en.md`](docs/plans/remote-daemon.en.md) | Remote daemon, Tailscale & mobile blueprint |
+| [`docs/plans/protocol-upstream.en.md`](docs/plans/protocol-upstream.en.md) | Upstream protocol pillars ledger & roadmap |
 | [`AGENTS.md`](AGENTS.md) | Repo agent contract |
-| [`docs/index.html`](docs/index.html) | Rendered docs site (open in a browser) |
 
 ---
 
