@@ -210,6 +210,9 @@ pub(super) fn apply_error_event(
     if ev.code == "PROMPT_PROFILE_NOT_FOUND" {
         effects.clear_stale_prompt_selection = true;
     }
+    if ev.code == "remote_ssh_disconnected" {
+        state.current.remote_status_rev = state.current.remote_status_rev.wrapping_add(1);
+    }
     if !event_id.is_empty() && event_id != EVENT_ID_NONE {
         append_item(
             &mut state.current.turns,

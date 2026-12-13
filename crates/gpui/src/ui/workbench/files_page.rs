@@ -12,10 +12,11 @@ use zhuye_desktop_host::services::files::DirEntry;
 use zhuye_desktop_host::services::lsp::{LspDiagnostic, LspStatus};
 use zhuye_desktop_host::services::search::FileSearchHit;
 
+use crate::app::HostRuntime;
 use crate::i18n::I18nState;
 use crate::stores::EditorStoreHandle;
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{pill_btn, theme, tr};
+use crate::ui::primitives::{badge_pill, pill_btn, theme, tr};
 use crate::ui::workbench::files_tree::{
     FilesSidebarCallbacks, FilesSidebarMode, FilesSidebarState, render_diagnostics_panel,
     render_files_sidebar,
@@ -41,10 +42,26 @@ pub struct FilesPageView {
     pub(super) diagnostics: Vec<LspDiagnostic>,
     pub(super) error: Option<String>,
     pub(super) loaded_once: bool,
+    pub(super) remote_mode: bool,
+    pub(super) open_seq: u64,
+    last_workspace_rev: u64,
 }
 
 impl FilesPageView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let nav = NavController::entity(cx);
+        let initial_ws_rev = nav.read(cx).workspace_rev;
+        cx.observe(&nav, |this, nav, cx| {
+            let rev = nav.read(cx).workspace_rev;
+            if rev != this.last_workspace_rev {
+                this.last_workspace_rev = rev;
+                this.selected_path = None;
+                this.editor = None;
+                this.search_hits.clear();
+                this.refresh(cx);
+            }
+        })
+        .detach();
         let ph = tr("files.filterPh", cx);
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
         cx.subscribe_in(
@@ -88,6 +105,11 @@ impl FilesPageView {
             diagnostics: Vec::new(),
             error: None,
             loaded_once: false,
+            remote_mode: cx
+                .try_global::<HostRuntime>()
+                .is_some_and(|h| h.agent.is_foreground_remote()),
+            open_seq: 0,
+            last_workspace_rev: initial_ws_rev,
         }
     }
 }
@@ -192,6 +214,14 @@ impl Render for FilesPageView {
                                         )
                                         .on_click(|_, _, cx| NavController::go_chat(cx)),
                                     )
+                                    .when(self.remote_mode, |row| {
+                                        row.child(badge_pill(
+                                            tr("files.remoteRootBadge", cx),
+                                            t.accent_soft,
+                                            t.accent,
+                                            &t,
+                                        ))
+                                    })
                                     .child(
                                         div().text_size(px(t.fs_sm)).text_color(t.fg_2).child(
                                             self.selected_path
@@ -205,7 +235,14 @@ impl Render for FilesPageView {
                                     .flex()
                                     .items_center()
                                     .gap(px(6.0))
-                                    .child(
+                                    .child(if self.remote_mode {
+                                        badge_pill(
+                                            tr("files.remoteLspUnsupported", cx),
+                                            t.surface_2,
+                                            t.fg_3,
+                                            &t,
+                                        )
+                                    } else {
                                         pill_btn(
                                             "files-lsp-toggle",
                                             if self.lsp_busy {
@@ -218,10 +255,9 @@ impl Render for FilesPageView {
                                             lsp_enabled,
                                             &t,
                                         )
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.toggle_lsp(cx)),
-                                        ),
-                                    )
+                                        .on_click(cx.listener(|this, _, _, cx| this.toggle_lsp(cx)))
+                                        .into_any_element()
+                                    })
                                     .when(self.selected_path.is_some() && !self.read_only, |el| {
                                         el.child(
                                             pill_btn(

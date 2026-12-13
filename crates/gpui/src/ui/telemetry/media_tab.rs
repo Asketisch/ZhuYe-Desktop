@@ -19,10 +19,10 @@ use crate::ui::primitives::{ToastDispatch, badge_pill, pill_btn, theme, tr, tr_v
 /// Media Studio & Computer Use 控制子页。
 pub struct MediaTabState {
     caps: MediaCapabilities,
-    assets: Vec<MediaAsset>,
-    dir_in: Entity<InputState>,
-    out_in: Entity<InputState>,
-    selected_asset: Option<PathBuf>,
+    pub(crate) assets: Vec<MediaAsset>,
+    pub(crate) dir_in: Entity<InputState>,
+    pub(crate) out_in: Entity<InputState>,
+    pub(crate) selected_asset: Option<PathBuf>,
     last_capture_b64_len: Option<usize>,
 }
 

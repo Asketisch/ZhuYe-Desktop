@@ -16,8 +16,8 @@
     "zh-CN": "技术栈"
   },
   "about.builtWithDesc": {
-    "en": "Tauri 2 · React 19 · TanStack Router/Query · Zustand · Vite. The ZhuYe core provides the protocol and tool runtime.",
-    "zh-CN": "Tauri 2 · React 19 · TanStack Router/Query · Zustand · Vite。烛夜核心（ZhuYe core）提供协议与工具运行时。"
+    "en": "Rust · gpui-kit (gpui-fast) · ZhuYe Desktop Host. The ZhuYe core provides the protocol and tool runtime.",
+    "zh-CN": "Rust · gpui-kit (gpui-fast) · ZhuYe Desktop Host。烛夜核心（ZhuYe core）提供协议与工具运行时。"
   },
   "about.commit": {
     "en": "Commit",
@@ -1082,6 +1082,22 @@
   "chat.sessionBadgeRunning": {
     "en": "Running",
     "zh-CN": "运行中"
+  },
+  "chat.remoteConnected": {
+    "en": "SSH · {host} · {cwd}",
+    "zh-CN": "SSH · {host} · {cwd}"
+  },
+  "chat.remoteDisconnectedDesc": {
+    "en": "Submission is paused so messages will not fall back locally: {reason}",
+    "zh-CN": "已阻止提交回落本地目录，请重连恢复原会话：{reason}"
+  },
+  "chat.remoteDisconnectedTitle": {
+    "en": "SSH connection lost ({host})",
+    "zh-CN": "SSH 远程连接已断开（{host}）"
+  },
+  "chat.remoteReconnectBtn": {
+    "en": "Reconnect & Resume (--resume)",
+    "zh-CN": "重新连接并恢复（--resume）"
   },
   "chat.sessionTitle": {
     "en": "Session {id}",
@@ -3119,6 +3135,14 @@
     "en": "Loading {name}…",
     "zh-CN": "正在加载 {name}…"
   },
+  "files.remoteLspUnsupported": {
+    "en": "Remote mode: local LSP diagnostics disabled",
+    "zh-CN": "远程会话模式：暂不启用本地 LSP 诊断"
+  },
+  "files.remoteRootBadge": {
+    "en": "SSH: {host} · {cwd}",
+    "zh-CN": "SSH 远程：{host} · {cwd}"
+  },
   "files.lspOff": {
     "en": "LSP off",
     "zh-CN": "LSP 未开启"
@@ -3319,6 +3343,10 @@
     "en": "The current workspace is not a git repository. Run git init or open a folder that contains a .git directory.",
     "zh-CN": "当前工作区不是 git 仓库。运行 git init 或打开一个包含 .git 目录的文件夹。"
   },
+  "git.remoteSwitchedCwd": {
+    "en": "Switched remote working directory to {cwd}",
+    "zh-CN": "已将远程工作目录切换至 {cwd}"
+  },
   "git.pull": {
     "en": "Pull",
     "zh-CN": "拉取"
@@ -3478,6 +3506,10 @@
   "goals.descRequired": {
     "en": "Goal description is required",
     "zh-CN": "目标描述不能为空"
+  },
+  "goals.enteredToast": {
+    "en": "Entered Goal mode",
+    "zh-CN": "已进入 Goal 模式"
   },
   "goals.formTitle": {
     "en": "Start / Update Autonomous Goal",
@@ -5971,6 +6003,10 @@
     "en": "Prompts",
     "zh-CN": "提示词"
   },
+  "nav.remote": {
+    "en": "Remote",
+    "zh-CN": "远程开发"
+  },
   "nav.sandbox": {
     "en": "Sandbox",
     "zh-CN": "沙箱"
@@ -7039,6 +7075,26 @@
     "en": "not configured",
     "zh-CN": "未配置"
   },
+  "remote.kh.cancel": {
+    "en": "Cancel",
+    "zh-CN": "取消"
+  },
+  "remote.kh.desc": {
+    "en": "First SSH connection to {entry}. Verify the fingerprint below before writing to {path}:",
+    "zh-CN": "首次连接 {entry}，请核对以下公钥指纹后写入 {path}："
+  },
+  "remote.kh.mismatchWarn": {
+    "en": "Host key mismatch detected; inspect known_hosts manually before reconnecting.",
+    "zh-CN": "检测到主机公钥指纹与本地记录冲突，请先手工核查并清理旧记录！"
+  },
+  "remote.kh.title": {
+    "en": "Verify SSH Host Key",
+    "zh-CN": "核验远端 SSH 主机指纹"
+  },
+  "remote.kh.trust": {
+    "en": "Trust Fingerprint & Continue",
+    "zh-CN": "信任指纹并继续"
+  },
   "remote.notInstalled": {
     "en": "not installed",
     "zh-CN": "未安装"
@@ -7052,8 +7108,8 @@
     "zh-CN": "主机别名"
   },
   "remote.phCwd": {
-    "en": "Remote working directory (cwd)",
-    "zh-CN": "远端工作目录 cwd"
+    "en": "Remote dir (leave empty for remote $HOME)",
+    "zh-CN": "远端工作目录（留空则自动使用远端 $HOME）"
   },
   "remote.phHost": {
     "en": "remote host (e.g. node.tailnet.ts.net)",
@@ -7127,9 +7183,17 @@
     "en": "remote workspace path (/home/me/proj)",
     "zh-CN": "远端工作目录(/home/me/proj)"
   },
+  "remote.ssh.defaultCwdLabel": {
+    "en": "Default dir",
+    "zh-CN": "默认目录"
+  },
   "remote.ssh.disconnect": {
     "en": "Stop",
     "zh-CN": "断开"
+  },
+  "remote.ssh.disconnectedBadge": {
+    "en": "Disconnected",
+    "zh-CN": "已断开"
   },
   "remote.ssh.fieldCwd": {
     "en": "Remote workspace",
@@ -7164,8 +7228,12 @@
     "zh-CN": "连接参数"
   },
   "remote.ssh.hint": {
-    "en": "Run the agent on a remote machine via `zhuye serve` over SSH. Requires key-based auth (BatchMode) and the zhuye CLI on the remote host.",
-    "zh-CN": "agent 在远程机器上跑(SSH 传输 zhuye serve)。前置:密钥免密认证(BatchMode)+ 远端已装 zhuye CLI。"
+    "en": "Configure SSH hosts, known_hosts verification, local model sync, and active or resumable remote sessions.",
+    "zh-CN": "管理 SSH 主机、首次主机指纹核验、本地模型组同步及活跃/历史可恢复会话。"
+  },
+  "remote.ssh.historyTitle": {
+    "en": "Remote Session History",
+    "zh-CN": "远端历史会话"
   },
   "remote.ssh.hostPlaceholder": {
     "en": "host or user@host (Tailscale name works)",
@@ -7175,21 +7243,57 @@
     "en": "Saved hosts",
     "zh-CN": "已保存主机"
   },
+  "remote.ssh.keyTrusted": {
+    "en": "Trusted host key saved to {path}",
+    "zh-CN": "已信任并写入主机公钥: {path}"
+  },
+  "remote.ssh.loadHistory": {
+    "en": "Load History",
+    "zh-CN": "拉取远端历史"
+  },
   "remote.ssh.namePlaceholder": {
     "en": "Name (e.g. build-box)",
     "zh-CN": "名称(如 build-box)"
+  },
+  "remote.ssh.noHistory": {
+    "en": "Select a host to load resumable remote sessions.",
+    "zh-CN": "点击任意主机「拉取远端历史」查看可恢复会话。"
+  },
+  "remote.ssh.openChat": {
+    "en": "Open Chat",
+    "zh-CN": "进入对话"
+  },
+  "remote.ssh.passSaved": {
+    "en": "Password saved",
+    "zh-CN": "已存密码"
+  },
+  "remote.ssh.phPassword": {
+    "en": "Password (optional)",
+    "zh-CN": "密码（可选，留空走密钥）"
+  },
+  "remote.ssh.phSshBin": {
+    "en": "Custom ssh path (optional)",
+    "zh-CN": "自定义 ssh 路径（可选）"
   },
   "remote.ssh.portPlaceholder": {
     "en": "22",
     "zh-CN": "22"
   },
   "remote.ssh.prereq": {
-    "en": "Connect spawns `zhuye serve --cwd <path>` over SSH; submissions, events, approvals and rollouts all live on the remote. File panels intentionally degrade for remote workspaces.",
-    "zh-CN": "连接即经 SSH 拉起 `zhuye serve --cwd <路径>`;提交 / 事件 / 审批 / rollout 全部在远端闭环。文件面板对远程工作区有意降级(暂不支持)。"
+    "en": "Supports key/password SSH auth, automatic local model-group sync, remote file tree & Git panels, and `zhuye serve --resume` reconnect.",
+    "zh-CN": "支持密钥/密码认证、全量本地模型组自动同步、远端文件树/Git 面板与 `zhuye serve --resume` 断线重连恢复。"
   },
   "remote.ssh.probeOk": {
     "en": "Probe ok: {val}",
     "zh-CN": "探测成功: {val}"
+  },
+  "remote.ssh.resumeBtn": {
+    "en": "Resume (--resume)",
+    "zh-CN": "重连恢复 (--resume)"
+  },
+  "remote.ssh.resumedSid": {
+    "en": "Resumed remote session: {sid}",
+    "zh-CN": "已恢复远程会话: {sid}"
   },
   "remote.ssh.saveHost": {
     "en": "Save host",
@@ -7210,6 +7314,10 @@
   "remote.ssh.setForeground": {
     "en": "Set Primary",
     "zh-CN": "设为主控"
+  },
+  "remote.ssh.syncModels": {
+    "en": "Sync local models",
+    "zh-CN": "同步本地模型组"
   },
   "remote.ssh.test": {
     "en": "Test host",
@@ -9182,6 +9290,10 @@
   "settings.updates.installing": {
     "en": "Installing…",
     "zh-CN": "安装中…"
+  },
+  "settings.updates.mirrorLabel": {
+    "en": "Download & update mirror (gh-proxy.com)",
+    "zh-CN": "下载与更新源（gh-proxy.com 全球加速）"
   },
   "settings.updates.openRelease": {
     "en": "Open release page",
@@ -13018,5 +13130,29 @@
   "marketplace.profileSavedToast": {
     "en": "Plugin profile updated",
     "zh-CN": "插件装配预设已更新并热重载"
+  },
+  "menu.modelCycled": {
+    "en": "Switched active model group: {group}",
+    "zh-CN": "已切换默认模型组：{group}"
+  },
+  "menu.noModelGroups": {
+    "en": "No model groups configured",
+    "zh-CN": "尚未配置模型组"
+  },
+  "menu.reasoningCycled": {
+    "en": "Reasoning effort: {level}",
+    "zh-CN": "推理强度已切换为：{level}"
+  },
+  "menu.reasoningUnsupported": {
+    "en": "Current model does not expose switchable reasoning levels",
+    "zh-CN": "当前模型不支持多档推理强度切换"
+  },
+  "stream.recoveryStarted": {
+    "en": "Stream interrupted ({reason}); recovering from safe anchor (attempt #{attempt})…",
+    "zh-CN": "流输出中断（{reason}），正在从安全锚点第 {attempt} 次恢复…"
+  },
+  "stream.toolUncertain": {
+    "en": "Tool execution outcome uncertain after recovery: {tool} ({call_id})",
+    "zh-CN": "流恢复后工具执行结果待确认：{tool}（{call_id}）"
   }
 }

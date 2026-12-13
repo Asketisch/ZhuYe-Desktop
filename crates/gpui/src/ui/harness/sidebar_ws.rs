@@ -178,7 +178,7 @@ impl SidebarView {
                             .py(px(3.0))
                             .text_size(px(t.fs_xs))
                             .text_color(t.fg_4)
-                            .child(tr("composer.top.noWorkspaces", cx)),
+                            .child(tr("composer.top.noWorkspace", cx)),
                     )
                 },
             )

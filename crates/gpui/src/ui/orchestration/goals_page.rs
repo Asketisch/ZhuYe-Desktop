@@ -19,9 +19,9 @@ use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, theme
 
 /// Goals 控制与轮次校验记录页。
 pub struct GoalsPageView {
-    goal_in: Entity<InputState>,
-    verify_in: Entity<InputState>,
-    budget_in: Entity<InputState>,
+    pub(crate) goal_in: Entity<InputState>,
+    pub(crate) verify_in: Entity<InputState>,
+    pub(crate) budget_in: Entity<InputState>,
 }
 
 impl GoalsPageView {
@@ -74,19 +74,17 @@ impl GoalsPageView {
                     services::agent::enter_goal_mode(&agent, goal, verify, budget).await
                 })
                 .await;
-            cx.update(|cx| {
-                if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                    h.0.update(cx, |s, cx| {
-                        if res.as_ref().is_ok_and(|inner| inner.is_ok()) {
+            cx.update(|cx| match res {
+                Ok(Ok(_)) => {
+                    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                        h.0.update(cx, |s, cx| {
                             s.set_goal_active(true, false, cx);
-                        }
-                    });
+                        });
+                    }
+                    ToastDispatch::info(cx, tr("goals.enteredToast", cx));
                 }
-                if let Ok(Err(e)) = res {
-                    ToastDispatch::error(cx, e.msg);
-                } else {
-                    ToastDispatch::info(cx, "已进入 Goal 模式");
-                }
+                Ok(Err(e)) => ToastDispatch::error(cx, e.msg),
+                Err(e) => ToastDispatch::error(cx, e.to_string()),
             });
         })
         .detach();

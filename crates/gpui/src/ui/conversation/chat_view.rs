@@ -1,9 +1,12 @@
 //! 主聊天区域控制器与视图（WorkHead、ViewRing、ContextBanner、Hero <-> Chat 过渡及分屏 Diff）。
 
+use zhuye_desktop_host::services::connect::RemoteSessionInfo;
+
 use crate::app::HostRuntime;
 use crate::stores::queue::{select_has_blocking_form_takeover, select_is_turn_running};
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::RADIUS_MD;
+use crate::ui::connect::known_hosts_dialog::KnownHostsPrompt;
 use crate::ui::conversation::chat_header::{
     ChatHeaderOpts, render_chat_header, render_split_diff_panel, render_subagent_view,
 };
@@ -26,7 +29,7 @@ use gpui_kit::{
 };
 use zhuye_desktop_host::services;
 
-type ChatChromeKey = (
+pub(crate) type ChatChromeKey = (
     Option<String>,
     bool,
     usize,
@@ -36,6 +39,7 @@ type ChatChromeKey = (
     usize,
     Option<usize>,
     Option<u32>,
+    u64,
 );
 
 /// 主对话容器（统一管理首页英雄态、活动对话流、子代理只读查看、轨迹模式及 Diff 分屏）。
@@ -59,6 +63,9 @@ pub struct ChatView {
     pub(crate) todo_pop_open: bool,
     pub(crate) capsule_sections: CapsulePanelState,
     pub(crate) focus_handle: FocusHandle,
+    pub(crate) remote_session: Option<RemoteSessionInfo>,
+    pub(crate) remote_kh_prompt: Option<KnownHostsPrompt>,
+    pub(crate) remote_reconnecting: bool,
     pub(crate) last_chrome_key: ChatChromeKey,
 }
 
@@ -100,7 +107,10 @@ impl ChatView {
             todo_pop_open: capsule_open,
             capsule_sections: CapsulePanelState::default(),
             focus_handle: cx.focus_handle(),
-            last_chrome_key: (None, true, 0, false, false, false, 0, None, None),
+            remote_session: None,
+            remote_kh_prompt: None,
+            remote_reconnecting: false,
+            last_chrome_key: (None, true, 0, false, false, false, 0, None, None, 0),
         };
         this.install_observers(cx);
         this.sync_session_binding(cx);
@@ -214,6 +224,9 @@ impl Render for ChatView {
                             })
                             .when_some(ctx_warn_pct, |col, pct| {
                                 col.child(render_context_warn_banner(pct, &t, cx))
+                            })
+                            .when_some(self.render_remote_disconnect_banner(&t, cx), |col, b| {
+                                col.child(b)
                             })
                             .child(if is_hero {
                                 div()
@@ -332,6 +345,9 @@ impl Render for ChatView {
                 &t,
                 cx,
             ))
+            .when_some(self.render_remote_kh_overlay(&t, cx), |root, modal| {
+                root.child(modal)
+            })
             .child(self.lightbox.clone())
     }
 }

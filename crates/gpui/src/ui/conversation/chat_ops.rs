@@ -15,9 +15,10 @@ use crate::stores::types::TurnItem;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::conversation::activity::{edit_rewind_target_for, rollout_or_turn_id};
+use crate::ui::conversation::chat_remote::compute_chat_chrome_key;
 use crate::ui::conversation::chat_view::ChatView;
 use crate::ui::conversation::message_list::TurnActionHandlers;
-use crate::ui::harness::todo_capsule::collect_workspace_git_meta;
+use crate::ui::harness::todo_capsule::collect_workspace_git_meta_async;
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{badge_pill, pill_btn, tr, tr_vars};
 use crate::widgets::code_diff::DiffViewerView;
@@ -60,34 +61,16 @@ impl ChatView {
         if let Some(store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
             let nav_for_init = nav.clone();
             let nav_for_obs = nav.clone();
-            let compute_key = |view: &Self,
-                               nav_ent: &gpui_kit::Entity<crate::ui::nav::NavState>,
-                               s: &crate::stores::AgentStore,
-                               app: &gpui_kit::App| {
-                let st = s.state();
-                let include_traj = view.todo_pop_open
-                    || nav_ent.read(app).view_mode == crate::ui::nav::ChatViewMode::Trajectory;
-                let extra = include_traj
-                    .then(|| st.turns().last().map(|t| t.items.len()))
-                    .flatten();
-                let used = st.tokens().map(|tk| tk.current_context_input());
-                (
-                    st.loaded_session_id().map(str::to_owned),
-                    st.turns().is_empty(),
-                    st.turns().len(),
-                    crate::stores::queue::select_is_turn_running(st),
-                    crate::stores::queue::select_has_blocking_form_takeover(st),
-                    st.goal_active(),
-                    st.todos().len(),
-                    extra,
-                    used,
-                )
-            };
-            self.last_chrome_key = compute_key(self, &nav_for_init, store.read(cx), cx);
+            self.last_chrome_key =
+                compute_chat_chrome_key(self, nav_for_init.read(cx), store.read(cx));
             cx.observe(&store, move |this, store, cx| {
-                let next = compute_key(this, &nav_for_obs, store.read(cx), &*cx);
+                let next = compute_chat_chrome_key(this, nav_for_obs.read(cx), store.read(cx));
+                let remote_changed = next.9 != this.last_chrome_key.9;
                 if next != this.last_chrome_key {
                     this.last_chrome_key = next;
+                    if remote_changed {
+                        this.refresh_remote_status(cx);
+                    }
                     cx.notify();
                 }
             })
@@ -107,6 +90,7 @@ impl ChatView {
             if already_loaded {
                 self.loading = false;
                 self.error = None;
+                self.refresh_remote_status(cx);
                 return;
             }
             if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
@@ -118,6 +102,9 @@ impl ChatView {
                 self.loading = false;
                 self.error = None;
             }
+            self.refresh_remote_status(cx);
+        } else {
+            self.refresh_remote_status(cx);
         }
 
         let sub_target = nav.active_sub_session.as_ref().map(|(_, c)| c.clone());
@@ -154,8 +141,10 @@ impl ChatView {
                     let (out, records) =
                         services::sessions::bind_session_with_records(&host_clone.agent, tid)
                             .await?;
-                    let git_meta = if host_clone.agent.active_workspace().is_some() {
-                        collect_workspace_git_meta(&host_clone.agent)
+                    let git_meta = if host_clone.agent.active_workspace().is_some()
+                        || host_clone.agent.is_foreground_remote()
+                    {
+                        collect_workspace_git_meta_async(&host_clone.agent).await
                     } else {
                         (None, None)
                     };
@@ -362,7 +351,9 @@ impl ChatView {
         cx.spawn(async move |weak, cx| {
             let patch = host
                 .spawn_agent(|agent| async move {
-                    services::git::git_diff(&agent, Some(false)).unwrap_or_default()
+                    services::git::git_diff_async(&agent, Some(false))
+                        .await
+                        .unwrap_or_default()
                 })
                 .await
                 .unwrap_or_default();

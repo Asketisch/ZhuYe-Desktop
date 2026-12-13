@@ -7,30 +7,53 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
-use zhuye_desktop_host::services::connect::{RemoteHost, RemoteSessionInfo};
+use zhuye_desktop_host::services::connect::RemoteHost;
 
+use super::known_hosts_dialog::PendingRemoteAction;
 use super::remote_page::RemotePageView;
 use crate::app::HostRuntime;
+use crate::stores::ShellUiHandle;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
-use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, tr, tr_vars};
+use crate::ui::nav::NavController;
+use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, tr};
 
 impl RemotePageView {
+    fn current_password_opt(&self, cx: &gpui_kit::App) -> Option<String> {
+        let pw = self
+            .ssh_pass_in
+            .read(cx)
+            .value()
+            .trim_end_matches(['\r', '\n'])
+            .to_string();
+        (!pw.is_empty()).then_some(pw)
+    }
+
     fn add_ssh_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.ssh_name_in.read(cx).value().trim().to_string();
         let host = self.ssh_host_in.read(cx).value().trim().to_string();
         let port = self.ssh_port_in.read(cx).value().trim().parse::<u16>().ok();
         let user = self.ssh_user_in.read(cx).value().trim().to_string();
-        match services::connect::save_remote_host(
+        let ssh_bin = self.ssh_bin_in.read(cx).value().trim().to_string();
+        let password = self.current_password_opt(cx);
+        match services::connect::save_remote_host_options(
             name,
             host,
             port,
             (!user.is_empty()).then_some(user),
+            password,
+            self.sync_local_models,
+            None,
+            (!ssh_bin.is_empty()).then_some(ssh_bin),
         ) {
             Ok(list) => {
                 self.hosts = list;
                 self.ssh_name_in
                     .update(cx, |s, cx| s.set_value("", window, cx));
                 self.ssh_host_in
+                    .update(cx, |s, cx| s.set_value("", window, cx));
+                self.ssh_pass_in
+                    .update(cx, |s, cx| s.set_value("", window, cx));
+                self.ssh_bin_in
                     .update(cx, |s, cx| s.set_value("", window, cx));
                 cx.notify();
             }
@@ -39,74 +62,61 @@ impl RemotePageView {
     }
 
     fn test_ssh_host(&self, host: RemoteHost, cx: &mut Context<Self>) {
-        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
+        let action = PendingRemoteAction::Test {
+            host_name: Some(host.name),
+            host: host.host,
+            port: host.port,
+            user: host.user,
+            password: self.current_password_opt(cx),
         };
-        cx.spawn(async move |weak, cx| {
-            let res = rt
-                .spawn(async move {
-                    services::connect::test_remote_host(host.host, Some(host.port), host.user).await
-                })
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                this.probe_msg = Some(match res {
-                    Ok(Ok(v)) => tr_vars("remote.ssh.probeOk", &[("val", v)], cx),
-                    Ok(Err(e)) => e.msg,
-                    Err(e) => e.to_string(),
-                });
-                cx.notify();
-            });
-        })
-        .detach();
+        self.dispatch_pending_action(action, true, cx);
     }
 
     fn bootstrap_ssh_host(&self, name: String, cx: &mut Context<Self>) {
-        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
+        let action = PendingRemoteAction::Bootstrap {
+            host_name: name,
+            password: self.current_password_opt(cx),
         };
-        cx.spawn(async move |weak, cx| {
-            let res = rt
-                .spawn_agent(|agent| async move {
-                    services::connect::bootstrap_remote_host(&agent, &name).await
-                })
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                this.probe_msg = Some(match res {
-                    Ok(Ok(v)) => tr_vars("remote.ssh.bootOk", &[("val", v)], cx),
-                    Ok(Err(e)) => e.msg,
-                    Err(e) => e.to_string(),
-                });
-                cx.notify();
-            });
-        })
-        .detach();
+        self.dispatch_pending_action(action, true, cx);
     }
 
     fn connect_ssh_host(&self, name: String, cx: &mut Context<Self>) {
-        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
-        };
         let cwd = self.ssh_cwd_in.read(cx).value().trim().to_string();
-        cx.spawn(async move |weak, cx| {
-            let res = rt
-                .spawn_agent(|agent| async move {
-                    services::connect::remote_connect(&agent, &name, &cwd).await
-                })
-                .await;
-            let _ = weak.update(cx, |this, cx| match res {
-                Ok(Ok(sid)) => {
-                    let msg = tr_vars("remote.ssh.connectedSid", &[("sid", sid)], cx);
-                    ToastDispatch::info(cx, msg);
-                    this.refresh(cx);
-                }
-                Ok(Err(e)) => ToastDispatch::error(cx, e.msg),
-                Err(e) => ToastDispatch::error(cx, e.to_string()),
-            });
-        })
-        .detach();
+        let action = PendingRemoteAction::Connect {
+            host_name: name,
+            cwd,
+            password: self.current_password_opt(cx),
+        };
+        self.dispatch_pending_action(action, true, cx);
     }
 
-    fn bind_remote_session(&self, sid: String, cx: &mut Context<Self>) {
+    pub(super) fn resume_ssh_session(
+        &self,
+        host_name: String,
+        sid: String,
+        cwd: Option<String>,
+        open_chat: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let action = PendingRemoteAction::Resume {
+            host_name,
+            sid,
+            cwd,
+            password: self.current_password_opt(cx),
+            open_chat,
+        };
+        self.dispatch_pending_action(action, true, cx);
+    }
+
+    fn load_ssh_history(&self, host_name: String, cx: &mut Context<Self>) {
+        let action = PendingRemoteAction::History {
+            host_name,
+            password: self.current_password_opt(cx),
+        };
+        self.dispatch_pending_action(action, true, cx);
+    }
+
+    pub(super) fn bind_remote_session(&self, sid: String, cx: &mut Context<Self>) {
         let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -121,7 +131,32 @@ impl RemotePageView {
         .detach();
     }
 
-    fn disconnect_remote_session(&self, sid: String, cx: &mut Context<Self>) {
+    pub(super) fn open_remote_chat(&self, sid: String, cx: &mut Context<Self>) {
+        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        cx.spawn(async move |weak, cx| {
+            let sid_for_bind = sid.clone();
+            let res = rt
+                .spawn_agent(|agent| async move {
+                    services::connect::remote_bind(&agent, &sid_for_bind).await
+                })
+                .await;
+            let _ = weak.update(cx, |_this, cx| match res {
+                Ok(Ok(())) => {
+                    if let Some(shell) = cx.try_global::<ShellUiHandle>().cloned() {
+                        shell.0.update(cx, |s, cx| s.close_settings(cx));
+                    }
+                    NavController::open_session(sid, cx);
+                }
+                Ok(Err(e)) => ToastDispatch::error(cx, e.msg),
+                Err(e) => ToastDispatch::error(cx, e.to_string()),
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn disconnect_remote_session(&self, sid: String, cx: &mut Context<Self>) {
         let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -163,6 +198,7 @@ impl RemotePageView {
                     .child(div().flex_1().child(Input::new(&self.ssh_host_in)))
                     .child(div().w(px(70.0)).child(Input::new(&self.ssh_port_in)))
                     .child(div().w(px(110.0)).child(Input::new(&self.ssh_user_in)))
+                    .child(div().w(px(140.0)).child(Input::new(&self.ssh_pass_in)))
                     .child(
                         pill_btn("ssh-add", tr("remote.ssh.addHost", cx), true, t).on_click(
                             cx.listener(|this, _, window, cx| this.add_ssh_host(window, cx)),
@@ -181,7 +217,20 @@ impl RemotePageView {
                             .text_color(t.fg_3)
                             .child(tr("remote.ssh.cwdLabel", cx)),
                     )
-                    .child(div().flex_1().child(Input::new(&self.ssh_cwd_in))),
+                    .child(div().flex_1().child(Input::new(&self.ssh_cwd_in)))
+                    .child(div().w(px(190.0)).child(Input::new(&self.ssh_bin_in)))
+                    .child(
+                        pill_btn(
+                            "ssh-sync-models",
+                            tr("remote.ssh.syncModels", cx),
+                            self.sync_local_models,
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.sync_local_models = !this.sync_local_models;
+                            cx.notify();
+                        })),
+                    ),
             )
             .when_some(self.probe_msg.clone(), |d, msg| {
                 d.child(
@@ -204,6 +253,7 @@ impl RemotePageView {
                     .iter()
                     .map(|s| self.render_remote_session_row(s, t, cx)),
             )
+            .child(self.render_remote_history_section(t, cx))
     }
 
     fn render_ssh_host_row(
@@ -214,6 +264,7 @@ impl RemotePageView {
     ) -> gpui_kit::Div {
         let h_test = h.clone();
         let h_boot = h.name.clone();
+        let h_hist = h.name.clone();
         let h_conn = h.name.clone();
         let h_del = h.name.clone();
         div()
@@ -226,15 +277,37 @@ impl RemotePageView {
             .gap(px(6.0))
             .child(
                 div()
-                    .text_size(px(t.fs_xs))
-                    .text_color(t.fg_2)
-                    .child(format!(
-                        "{} — {}@{}:{}",
-                        h.name,
-                        h.user.as_deref().unwrap_or("default"),
-                        h.host,
-                        h.port
-                    )),
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(t.fs_xs))
+                            .text_color(t.fg_2)
+                            .child(format!(
+                                "{} — {}@{}:{}",
+                                h.name,
+                                h.user.as_deref().unwrap_or("default"),
+                                h.host,
+                                h.port
+                            )),
+                    )
+                    .when(h.has_password, |r| {
+                        r.child(badge_pill(
+                            tr("remote.ssh.passSaved", cx),
+                            t.surface_2,
+                            t.fg_3,
+                            t,
+                        ))
+                    })
+                    .when(h.sync_local_models, |r| {
+                        r.child(badge_pill(
+                            tr("remote.ssh.syncModels", cx),
+                            t.accent_soft,
+                            t.accent,
+                            t,
+                        ))
+                    }),
             )
             .child(
                 div()
@@ -243,7 +316,7 @@ impl RemotePageView {
                     .child(
                         pill_btn(
                             gpui_kit::SharedString::from(format!("ssh-tst-{}", h.name)),
-                            "探测",
+                            tr("remote.ssh.test", cx),
                             false,
                             t,
                         )
@@ -256,7 +329,7 @@ impl RemotePageView {
                     .child(
                         pill_btn(
                             gpui_kit::SharedString::from(format!("ssh-boot-{}", h.name)),
-                            "引导安装",
+                            tr("remote.ssh.bootstrap", cx),
                             false,
                             t,
                         )
@@ -266,8 +339,19 @@ impl RemotePageView {
                     )
                     .child(
                         pill_btn(
+                            gpui_kit::SharedString::from(format!("ssh-hist-{}", h.name)),
+                            tr("remote.ssh.loadHistory", cx),
+                            false,
+                            t,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.load_ssh_history(h_hist.clone(), cx)
+                        })),
+                    )
+                    .child(
+                        pill_btn(
                             gpui_kit::SharedString::from(format!("ssh-con-{}", h.name)),
-                            "连接",
+                            tr("remote.ssh.connect", cx),
                             true,
                             t,
                         )
@@ -287,64 +371,6 @@ impl RemotePageView {
                                 this.hosts = list;
                                 cx.notify();
                             }
-                        })),
-                    ),
-            )
-    }
-
-    fn render_remote_session_row(
-        &self,
-        s: &RemoteSessionInfo,
-        t: &ZhuyeTheme,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::Div {
-        let sid_b = s.sid.clone();
-        let sid_d = s.sid.clone();
-        div()
-            .p(px(8.0))
-            .rounded(px(RADIUS_SM))
-            .bg(t.surface_2)
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_size(px(t.fs_xs))
-                    .text_color(t.fg_2)
-                    .child(format!("{} ({}) · {}", s.host, s.sid, s.cwd)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(4.0))
-                    .when(s.is_foreground, |r| {
-                        r.child(badge_pill(
-                            tr("remote.ssh.foreground", cx),
-                            t.accent_soft,
-                            t.accent,
-                            t,
-                        ))
-                    })
-                    .child(
-                        pill_btn(
-                            gpui_kit::SharedString::from(format!("rs-bind-{}", s.sid)),
-                            tr("remote.ssh.setForeground", cx),
-                            !s.is_foreground,
-                            t,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.bind_remote_session(sid_b.clone(), cx)
-                        })),
-                    )
-                    .child(
-                        pill_btn(
-                            gpui_kit::SharedString::from(format!("rs-disc-{}", s.sid)),
-                            tr("remote.ssh.disconnect", cx),
-                            false,
-                            t,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.disconnect_remote_session(sid_d.clone(), cx)
                         })),
                     ),
             )

@@ -113,10 +113,28 @@ const SECTIONS: &[SecDef] = &[
         icon: IconName::Globe,
     },
     SecDef {
+        id: "sandbox",
+        label_key: "nav.sandbox",
+        group_key: "settingsPage.group.agent",
+        icon: IconName::CircleCheck,
+    },
+    SecDef {
+        id: "remote",
+        label_key: "nav.remote",
+        group_key: "settingsPage.group.agent",
+        icon: IconName::Globe,
+    },
+    SecDef {
         id: "usage",
         label_key: "settingsPage.nav.usage",
         group_key: "settingsPage.group.data",
         icon: IconName::ChartPie,
+    },
+    SecDef {
+        id: "trace",
+        label_key: "traces.title",
+        group_key: "settingsPage.group.data",
+        icon: IconName::Cpu,
     },
     SecDef {
         id: "advanced",

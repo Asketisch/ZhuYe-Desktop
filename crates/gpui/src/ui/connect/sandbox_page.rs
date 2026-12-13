@@ -19,6 +19,7 @@ use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, theme
 
 /// OS 沙箱诊断与控制页。
 pub struct SandboxPageView {
+    embedded: bool,
     status: Option<SandboxStatusInfo>,
     pub(crate) in_allowlist: Entity<InputState>,
     pub(crate) strict_network: bool,
@@ -26,7 +27,7 @@ pub struct SandboxPageView {
 }
 
 impl SandboxPageView {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(embedded: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ph = tr("sandbox.allowlistPh", cx);
         let in_allowlist = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
         cx.observe_global_in::<I18nState>(window, |this, window, cx| {
@@ -37,6 +38,7 @@ impl SandboxPageView {
         })
         .detach();
         let mut this = Self {
+            embedded,
             status: None,
             in_allowlist,
             strict_network: false,
@@ -164,7 +166,7 @@ impl Render for SandboxPageView {
             .bg(t.bg)
             .child(
                 div()
-                    .px(px(20.0))
+                    .px(px(if self.embedded { 12.0 } else { 20.0 }))
                     .py(px(14.0))
                     .border_b_1()
                     .border_color(t.line)
@@ -176,10 +178,12 @@ impl Render for SandboxPageView {
                             .flex()
                             .items_center()
                             .gap(px(8.0))
-                            .child(
-                                icon_btn("sbx-back", IconName::ArrowLeft, false, &t)
-                                    .on_click(|_, _, cx| NavController::go_chat(cx)),
-                            )
+                            .when(!self.embedded, |row| {
+                                row.child(
+                                    icon_btn("sbx-back", IconName::ArrowLeft, false, &t)
+                                        .on_click(|_, _, cx| NavController::go_chat(cx)),
+                                )
+                            })
                             .child(
                                 Icon::new(IconName::CircleCheck)
                                     .size(px(16.0))

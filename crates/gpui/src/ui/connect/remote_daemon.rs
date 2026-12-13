@@ -34,15 +34,17 @@ impl RemotePageView {
             auto_connect: false,
         };
         self.config = Some(services::connect::set_remote_config(&host_rt.agent, cfg));
-        ToastDispatch::info(cx, "Remote daemon 配置已更新");
+        let msg = tr("remote.daemonUpdated", cx);
+        ToastDispatch::info(cx, msg);
         cx.notify();
     }
 
     fn toggle_status_server(&self, cx: &mut Context<Self>) {
+        let running =
+            self.status_port.is_some() || services::connect::status_server_state().is_some();
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
-        let running = self.status_port.is_some();
         let port = self.config.as_ref().map(|c| c.port);
         cx.spawn(async move |weak, cx| {
             let next_port = host

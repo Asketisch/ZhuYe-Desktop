@@ -22,7 +22,7 @@ use crate::ui::harness::inspector_git::{
     inspector_card, render_inspector_git_panel, server_row, tab_chip,
 };
 use crate::ui::harness::todo_capsule::render_todo_items_list;
-use crate::ui::nav::ShellActions;
+use crate::ui::nav::{NavController, ShellActions};
 use crate::ui::primitives::{badge_pill, pill_btn, theme, tr, tr_vars};
 
 /// 检查器标签页视图（概览 + Git 独有摘要）。
@@ -40,6 +40,7 @@ pub struct InspectorView {
     last_ctx_sync: Option<std::time::Instant>,
     last_ctx_sig: Option<CtxSyncSig>,
     ctx_flush_scheduled: bool,
+    last_workspace_rev: u64,
 }
 
 fn is_inspector_visible(cx: &gpui_kit::App) -> bool {
@@ -112,6 +113,20 @@ impl InspectorView {
             })
             .detach();
         }
+        let nav = NavController::entity(cx);
+        let initial_ws_rev = nav.read(cx).workspace_rev;
+        cx.observe(&nav, |this, nav, cx| {
+            let rev = nav.read(cx).workspace_rev;
+            if rev == this.last_workspace_rev {
+                return;
+            }
+            this.last_workspace_rev = rev;
+            this.git_loaded = is_inspector_visible(cx);
+            if this.git_loaded {
+                this.refresh_git(cx);
+            }
+        })
+        .detach();
         let visible_now = is_inspector_visible(cx);
         let initial_sig = cx
             .try_global::<AgentStoreHandle>()
@@ -130,6 +145,7 @@ impl InspectorView {
             last_ctx_sync: None,
             last_ctx_sig: initial_sig,
             ctx_flush_scheduled: false,
+            last_workspace_rev: initial_ws_rev,
         };
         if visible_now {
             this.last_ctx_sync = Some(std::time::Instant::now());
@@ -200,9 +216,11 @@ impl InspectorView {
             let agent = host.agent.clone();
             let res = host
                 .spawn(async move {
-                    let status = services::git::git_status(&agent)?;
+                    let status = services::git::git_status_async(&agent).await?;
                     let log = if status.is_repo {
-                        services::git::git_log(&agent, Some(10)).unwrap_or_default()
+                        services::git::git_log_async(&agent, Some(10))
+                            .await
+                            .unwrap_or_default()
                     } else {
                         Vec::new()
                     };
@@ -475,7 +493,7 @@ impl Render for InspectorView {
                         let _ = weak.update(cx, |this, cx| this.refresh_git(cx));
                     },
                 ),
-                _ => self.render_overview(&t, cx).into_any_element(),
+                InspectorTab::Overview => self.render_overview(&t, cx).into_any_element(),
             }))
     }
 }

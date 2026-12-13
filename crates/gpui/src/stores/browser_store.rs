@@ -357,6 +357,7 @@ mod tests {
                     cef_runtime: CefRuntimeStatus::default(),
                     playwright_cli: Default::default(),
                     message: None,
+                    ime_bounds: None,
                 },
                 cx,
             );

@@ -3,7 +3,9 @@
 use std::ops::Range;
 
 use gpui_kit::{Bounds, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, Pixels, Point};
-use zhuye_desktop_host::services::browser::{BrowserInputEvent, virtual_key_code};
+use zhuye_desktop_host::services::browser::{
+    BrowserInputEvent, virtual_key_code, web_keyboard_code,
+};
 
 /// 连击时间窗（毫秒，对齐 DOUBLE_CLICK_MS）。
 const DOUBLE_CLICK_MS: u64 = 500;
@@ -177,9 +179,10 @@ pub fn key_down_to_cdp(event: &KeyDownEvent) -> BrowserInputEvent {
     let web_key = normalize_web_key(&event.keystroke.key, event.keystroke.key_char.as_deref());
     let text = printable_text(&web_key);
     let vkey = virtual_key_code(&web_key);
+    let code = web_keyboard_code(&event.keystroke.key, &web_key);
     BrowserInputEvent::Key {
         action: "down".to_string(),
-        code: event.keystroke.key.clone(),
+        code,
         key: web_key,
         text,
         virtual_key_code: Some(vkey),
@@ -191,9 +194,10 @@ pub fn key_down_to_cdp(event: &KeyDownEvent) -> BrowserInputEvent {
 pub fn key_up_to_cdp(event: &KeyUpEvent) -> BrowserInputEvent {
     let web_key = normalize_web_key(&event.keystroke.key, event.keystroke.key_char.as_deref());
     let vkey = virtual_key_code(&web_key);
+    let code = web_keyboard_code(&event.keystroke.key, &web_key);
     BrowserInputEvent::Key {
         action: "up".to_string(),
-        code: event.keystroke.key.clone(),
+        code,
         key: web_key,
         text: None,
         virtual_key_code: Some(vkey),

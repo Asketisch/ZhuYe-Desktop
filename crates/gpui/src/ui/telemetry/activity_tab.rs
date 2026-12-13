@@ -17,9 +17,9 @@ use crate::ui::primitives::{ToastDispatch, badge_pill, pill_btn, theme, tr, tr_v
 
 /// Activity / Inbox 子页实体。
 pub struct ActivityTabState {
-    events: Vec<ActivityEvent>,
+    pub(crate) events: Vec<ActivityEvent>,
     level_filter: Option<ActivityLevel>,
-    search_in: Entity<InputState>,
+    pub(crate) search_in: Entity<InputState>,
 }
 
 impl ActivityTabState {

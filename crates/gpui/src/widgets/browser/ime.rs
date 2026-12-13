@@ -283,9 +283,35 @@ impl EntityInputHandler for BrowserCanvasView {
         _range_utf16: Range<usize>,
         _element_bounds: Bounds<Pixels>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let rect = self.frame_rect.get();
+        if let Some(wb_bounds) = cx
+            .try_global::<crate::stores::BrowserStoreHandle>()
+            .and_then(|h| {
+                let store = h.0.read(cx);
+                let wb = store.workbench();
+                let [bx, by, bw, bh] = wb.ime_bounds?;
+                let (vw, vh) = wb
+                    .tabs
+                    .iter()
+                    .find(|t| Some(&t.tab_id) == wb.active_tab_id.as_ref())
+                    .map(|t| t.viewport)
+                    .unwrap_or_else(|| self.last_viewport_sent.unwrap_or((1280, 800)));
+                let sx = rect.width / f64::from(vw.max(1));
+                let sy = rect.height / f64::from(vh.max(1));
+                let px_x = (rect.left + f64::from(bx) * sx) as f32;
+                let px_y = (rect.top + f64::from(by) * sy) as f32;
+                let px_w = (f64::from(bw.max(2.0)) * sx) as f32;
+                let px_h = (f64::from(bh.max(12.0)) * sy) as f32;
+                Some(Bounds::new(
+                    point(px(px_x), px(px_y)),
+                    size(px(px_w), px(px_h)),
+                ))
+            })
+        {
+            return Some(wb_bounds);
+        }
         let (nx, ny) = self.ime.last_cursor_norm;
         let x = (rect.left + rect.width * nx.clamp(0.0, 1.0)) as f32;
         let y = (rect.top + rect.height * ny.clamp(0.0, 1.0)) as f32;

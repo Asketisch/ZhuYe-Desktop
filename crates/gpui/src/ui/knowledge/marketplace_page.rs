@@ -20,6 +20,7 @@ use zhuye_desktop_host::services::plugins::{
 use zhuye_desktop_host::services::skills::{SkillCandidateInfo, SkillInfo, SkillMarketEntryInfo};
 
 use crate::i18n::I18nState;
+use crate::stores::PreferencesStore;
 use crate::ui::knowledge::marketplace_candidates::render_skill_candidates_card;
 use crate::ui::knowledge::release_plugins_card::ReleasePluginsUiState;
 use crate::ui::knowledge::skills_tab::{SkillsTabHandlers, SkillsTabState, render_skills_tab};
@@ -92,8 +93,29 @@ impl MarketplacePageView {
         .detach();
         let repo_ph = tr("marketplace.repoPh", cx);
         let install_repo = cx.new(|cx| InputState::new(window, cx).placeholder(repo_ph));
+        let initial_accel = cx
+            .try_global::<PreferencesStore>()
+            .map(|p| p.read(|d| d.download_accel.clone()))
+            .unwrap_or_default();
         let mirror_ph = tr("marketplace.browserMirrorPh", cx);
-        let browser_mirror_input = cx.new(|cx| InputState::new(window, cx).placeholder(mirror_ph));
+        let initial_custom_mirror = initial_accel.custom_mirror.clone();
+        let browser_mirror_input = cx.new(|cx| {
+            let st = InputState::new(window, cx).placeholder(mirror_ph);
+            match initial_custom_mirror.as_deref().filter(|s| !s.is_empty()) {
+                Some(v) => st.default_value(v),
+                None => st,
+            }
+        });
+        cx.subscribe_in(
+            &browser_mirror_input,
+            window,
+            |this, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    this.persist_download_accel(cx);
+                }
+            },
+        )
+        .detach();
         let mkt_name_ph = tr("marketplace.mktNamePh", cx);
         let mkt_target_ph = tr("marketplace.mktTargetPh", cx);
         let mkt_add_name = cx.new(|cx| InputState::new(window, cx).placeholder(mkt_name_ph));
@@ -151,7 +173,7 @@ impl MarketplacePageView {
             query_input,
             install_repo,
             browser_mirror_input,
-            mirror_mode: MirrorMode::AutoFailover,
+            mirror_mode: initial_accel.mode,
             release_state: ReleasePluginsUiState::default(),
             cef_runtime: CefRuntimeStatus::default(),
             pw_status: PlaywrightCliStatus::default(),

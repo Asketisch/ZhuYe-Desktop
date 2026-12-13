@@ -27,7 +27,7 @@ use self::modes::{
     render_goal_popover_section, render_plan_popover_section,
 };
 pub(crate) use self::sections::{
-    CapsuleEnvMeta, CapsulePanelState, apply_capsule_open, collect_workspace_git_meta,
+    CapsuleEnvMeta, CapsulePanelState, apply_capsule_open, collect_workspace_git_meta_async,
     render_capsule_toggle_btn, set_capsule_open_with_prefs, spawn_git_meta_refresh,
     toggle_capsule_from_trigger,
 };

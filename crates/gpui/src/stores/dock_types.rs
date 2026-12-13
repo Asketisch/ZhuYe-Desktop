@@ -91,27 +91,19 @@ pub struct DockTab {
     pub meta: Option<String>,
 }
 
-/// 检查器子标签页。
+/// 检查器子标签页（持久化保留旧变体线格式向下兼容映射）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum InspectorTab {
     Overview,
     Changes,
-    Diff,
-    Plan,
-    Browser,
-    Sessions,
 }
 
 impl InspectorTab {
-    /// 从持久化字符串还原检查器子标签。
+    /// 从持久化字符串还原检查器子标签（历史旧键收敛映射到当前有效标签）。
     pub fn from_wire(raw: &str) -> Self {
         match raw {
-            "changes" => Self::Changes,
-            "diff" => Self::Diff,
-            "plan" => Self::Plan,
-            "browser" => Self::Browser,
-            "sessions" => Self::Sessions,
+            "changes" | "diff" => Self::Changes,
             _ => Self::Overview,
         }
     }
@@ -121,10 +113,6 @@ impl InspectorTab {
         match self {
             Self::Overview => "overview",
             Self::Changes => "changes",
-            Self::Diff => "diff",
-            Self::Plan => "plan",
-            Self::Browser => "browser",
-            Self::Sessions => "sessions",
         }
     }
 }

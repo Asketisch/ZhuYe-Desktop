@@ -75,6 +75,9 @@ pub(crate) fn render_chat_header(
                         .text_color(t.fg)
                         .child(title),
                 )
+                .when_some(chat.render_remote_header_badge(t, cx), |row, b| {
+                    row.child(b)
+                })
                 .when_some(chat.git_summary, |row, (a, d)| {
                     row.child(
                         div()

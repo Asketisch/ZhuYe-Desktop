@@ -6,16 +6,17 @@ use gpui_kit::{
     App, AppContext, TitlebarOptions, Window, WindowBounds, WindowOptions, bounds, point, px, size,
 };
 use zhuye_desktop_host::services;
-use zhuye_protocol::ReasoningEffortMirror;
 
-use crate::i18n::{I18nState, t_vars};
+use crate::i18n::{I18nState, t, t_vars};
 use crate::os::actions::{MenuActionDispatcher, MenuCommand};
 use crate::os::{configure_main_window_lifecycle, install_os_integration, install_reopen_handler};
+use crate::stores::types::ToastKind;
 use crate::stores::{
     AgentStore, AgentStoreHandle, BrowserStore, BrowserStoreHandle, EditorStore, EditorStoreHandle,
     PreferencesStore, ShellUiHandle, ShellUiStore,
 };
 use crate::theme::ThemeState;
+use crate::ui::nav::NavController;
 
 pub use runtime::HostRuntime;
 
@@ -25,6 +26,7 @@ pub fn bootstrap_app_state(window: Option<&mut Window>, cx: &mut App) -> HostRun
 
     PreferencesStore::ensure_global(cx);
     let prefs_snap = cx.global::<PreferencesStore>().snapshot();
+    services::download::set_global_accel_options(prefs_snap.download_accel.clone());
     let locale = cx.global::<PreferencesStore>().effective_locale();
     cx.set_global(I18nState { locale });
 
@@ -54,7 +56,7 @@ pub fn bootstrap_app_state(window: Option<&mut Window>, cx: &mut App) -> HostRun
     runtime
 }
 
-fn wire_menu_commands(cx: &mut App) {
+pub(crate) fn wire_menu_commands(cx: &mut App) {
     MenuActionDispatcher::on_command(cx, |cmd, cx| {
         let Some(shell) = cx.try_global::<ShellUiHandle>().cloned() else {
             return;
@@ -111,28 +113,129 @@ fn wire_menu_commands(cx: &mut App) {
             | MenuCommand::NewAgent
             | MenuCommand::Interrupt => {}
             MenuCommand::CycleModel => {
-                tracing::debug!("[zhuye-gpui] cycle model action dispatched");
+                let (ids, current) = host.agent.read_cfg(|cfg| {
+                    let ids = cfg
+                        .model_group
+                        .iter()
+                        .map(|g| g.id.trim().to_string())
+                        .filter(|id| !id.is_empty())
+                        .collect::<Vec<_>>();
+                    let cur = cfg
+                        .active
+                        .group
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    (ids, cur)
+                });
+                if ids.is_empty() {
+                    let locale = I18nState::current_locale(cx);
+                    agent_store.0.update(cx, |s, cx| {
+                        s.push_toast(ToastKind::Warn, t("menu.noModelGroups", locale), cx);
+                    });
+                    return;
+                }
+                let next_id = match current
+                    .as_deref()
+                    .and_then(|cur| ids.iter().position(|id| id == cur))
+                {
+                    Some(idx) => ids[(idx + 1) % ids.len()].clone(),
+                    None => ids[0].clone(),
+                };
+                if current.as_deref() == Some(next_id.as_str()) {
+                    return;
+                }
+                cx.spawn(async move |cx| {
+                    let next_label = next_id.clone();
+                    let res = host
+                        .spawn_agent(|agent| async move {
+                            services::config::switch_active_group(&agent, &next_id).await
+                        })
+                        .await;
+                    cx.update(|cx| match res {
+                        Ok(Ok(())) => {
+                            NavController::notify_model_config_changed(cx);
+                            let locale = I18nState::current_locale(cx);
+                            let msg = t_vars("menu.modelCycled", locale, &[("group", &next_label)]);
+                            agent_store
+                                .0
+                                .update(cx, |s, cx| s.push_toast(ToastKind::Info, msg, cx));
+                        }
+                        Ok(Err(e)) => {
+                            agent_store
+                                .0
+                                .update(cx, |s, cx| s.push_toast(ToastKind::Error, e.msg, cx));
+                        }
+                        Err(e) => {
+                            let err_s = e.to_string();
+                            agent_store
+                                .0
+                                .update(cx, |s, cx| s.push_toast(ToastKind::Error, err_s, cx));
+                        }
+                    });
+                })
+                .detach();
             }
             MenuCommand::CycleReasoning => {
-                let agent = host.agent.clone();
+                let cap = services::effort::effort_capability(&host.agent);
+                if cap.supported.is_empty() {
+                    let locale = I18nState::current_locale(cx);
+                    agent_store.0.update(cx, |s, cx| {
+                        s.push_toast(ToastKind::Warn, t("menu.reasoningUnsupported", locale), cx);
+                    });
+                    return;
+                }
                 let current = agent_store
                     .0
                     .read(cx)
                     .state()
                     .session()
                     .and_then(|s| s.effort)
-                    .unwrap_or(ReasoningEffortMirror::Low);
-                let next = match current {
-                    ReasoningEffortMirror::Low => ReasoningEffortMirror::Medium,
-                    ReasoningEffortMirror::Medium => ReasoningEffortMirror::High,
-                    ReasoningEffortMirror::High => ReasoningEffortMirror::XHigh,
-                    ReasoningEffortMirror::XHigh => ReasoningEffortMirror::Max,
-                    ReasoningEffortMirror::Max => ReasoningEffortMirror::Ultra,
-                    ReasoningEffortMirror::Ultra => ReasoningEffortMirror::Low,
+                    .map(|e| services::effort::effort_name(e).to_string())
+                    .unwrap_or_else(|| services::effort::get_effort(&host.agent));
+                let next_str = match cap
+                    .supported
+                    .iter()
+                    .position(|lv| lv.eq_ignore_ascii_case(&current))
+                {
+                    Some(idx) => cap.supported[(idx + 1) % cap.supported.len()].clone(),
+                    None => cap.supported[0].clone(),
                 };
-                agent.clone().spawn_task(async move {
-                    let _ = services::effort::set_effort_typed(&agent, next).await;
-                });
+                let Ok(next) = services::effort::parse_effort(&next_str) else {
+                    return;
+                };
+                cx.spawn(async move |cx| {
+                    let level_label = next_str.clone();
+                    let res = host
+                        .spawn_agent(|agent| async move {
+                            services::effort::set_effort_typed(&agent, next).await
+                        })
+                        .await;
+                    cx.update(|cx| match res {
+                        Ok(Ok(_)) => {
+                            let locale = I18nState::current_locale(cx);
+                            let msg =
+                                t_vars("menu.reasoningCycled", locale, &[("level", &level_label)]);
+                            agent_store.0.update(cx, |s, cx| {
+                                s.sync_session_effort(next, cx);
+                                s.push_toast(ToastKind::Info, msg, cx);
+                            });
+                        }
+                        Ok(Err(e)) => {
+                            agent_store
+                                .0
+                                .update(cx, |s, cx| s.push_toast(ToastKind::Error, e.msg, cx));
+                        }
+                        Err(e) => {
+                            let err_s = e.to_string();
+                            agent_store
+                                .0
+                                .update(cx, |s, cx| s.push_toast(ToastKind::Error, err_s, cx));
+                        }
+                    });
+                })
+                .detach();
             }
         }
     });

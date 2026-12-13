@@ -258,7 +258,8 @@ impl ComposerPickersState {
         };
         self.refresh_model_and_prompt_sync(cx);
 
-        let has_ws = host.agent.active_workspace().is_some();
+        let is_remote = host.agent.is_foreground_remote();
+        let has_ws = host.agent.active_workspace().is_some() || is_remote;
         cx.spawn(async move |weak, cx| {
             let agent = host.agent.clone();
             let (ws, st, br, wt, cmds) = host
@@ -267,6 +268,20 @@ impl ComposerPickersState {
                     let ws = services::workspaces::list_workspaces(&agent).unwrap_or_default();
                     if !has_ws {
                         return (ws, None, Vec::new(), Vec::new(), cmds);
+                    }
+                    if is_remote {
+                        let (st_r, br_r, wt_r) = tokio::join!(
+                            services::git::git_status_async(&agent),
+                            services::git::git_branches_async(&agent),
+                            services::git::list_worktrees_async(&agent),
+                        );
+                        return (
+                            ws,
+                            st_r.ok(),
+                            br_r.unwrap_or_default(),
+                            wt_r.unwrap_or_default(),
+                            cmds,
+                        );
                     }
                     let st = services::git::git_status(&agent).ok();
                     let br = services::git::git_branches(&agent).unwrap_or_default();

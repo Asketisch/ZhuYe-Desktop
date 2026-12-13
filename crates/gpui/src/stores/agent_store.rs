@@ -24,7 +24,7 @@ use crate::stores::reducer::reduce_event;
 use crate::stores::replay::{
     plan_from_rollout, todos_from_rollout, tokens_from_rollout, turns_from_rollout,
 };
-use crate::stores::types::{AgentState, CompactionStats, SubagentsState, Turn};
+use crate::stores::types::{AgentState, CompactionStats, Turn};
 
 /// 挂载在 GPUI `App` 上的 [`AgentStore`] 实体句柄。
 #[derive(Clone)]
@@ -101,6 +101,7 @@ impl AgentStore {
             let is_turn_complete = matches!(&event.msg, zhuye_protocol::EventMsg::TurnComplete(_));
             let effects = reduce_event(&mut self.state, event);
             self.materialize_toasts(&effects.toasts, locale);
+            self.materialize_system_notes(&effects.system_notes, locale);
             combined_effects.push((is_turn_complete, effects));
         }
 
@@ -285,7 +286,6 @@ impl AgentStore {
         if self.goal_snapshot.is_some() {
             cur.goal_active = true;
         }
-        cur.subagents = SubagentsState::default();
         cur.plan_steps.clear();
         cur.todos = todos;
         if cur.todos.is_empty()
@@ -293,9 +293,9 @@ impl AgentStore {
         {
             crate::stores::reducer::sync_plan_steps_from_markdown(&mut cur.plan_steps, &p.markdown);
         }
-        cur.tokens = tokens;
-        cur.context_window_size = None;
-        cur.context_composition = None;
+        if changed || tokens.is_some() {
+            cur.tokens = tokens;
+        }
 
         if let Some(bg) = bg_opt {
             cur.promote_background(bg);

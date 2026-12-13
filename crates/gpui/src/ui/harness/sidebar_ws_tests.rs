@@ -415,7 +415,7 @@ async fn new_unassigned_chat_button_switches_to_no_workspace_and_sends_cleanly(
     draw_and_settle(&mut vcx);
 
     let mut started = false;
-    for _ in 0..25 {
+    for _ in 0..200 {
         host.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         });

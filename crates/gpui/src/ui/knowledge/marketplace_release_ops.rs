@@ -11,13 +11,13 @@ use zhuye_desktop_host::services::plugins::{
 
 use crate::app::HostRuntime;
 use crate::os::dialogs::{pick_directory, pick_files};
-use crate::stores::AgentStoreHandle;
 use crate::stores::types::ToastKind;
+use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::ui::knowledge::marketplace_page::MarketplacePageView;
 use crate::ui::primitives::{tr, tr_vars};
 
 impl MarketplacePageView {
-    /// 读取扩展中心当前加速策略与可选自定义镜像前缀。
+    /// 读取扩展中心当前加速策略与可选自定义镜像前缀，并同步写入全局偏好。
     pub(super) fn current_accel_options(&self, cx: &App) -> DownloadAccelerationOptions {
         let raw = self
             .browser_mirror_input
@@ -25,10 +25,21 @@ impl MarketplacePageView {
             .value()
             .trim()
             .to_string();
-        DownloadAccelerationOptions {
+        let opts = DownloadAccelerationOptions {
             mode: self.mirror_mode,
             custom_mirror: (!raw.is_empty()).then_some(raw),
+        };
+        if let Some(prefs) = cx.try_global::<PreferencesStore>() {
+            let same = prefs.read(|d| d.download_accel == opts);
+            if !same {
+                prefs.set_download_accel(opts.clone());
+            }
         }
+        opts
+    }
+
+    pub(super) fn persist_download_accel(&self, cx: &App) {
+        let _ = self.current_accel_options(cx);
     }
 
     /// 刷新官方 Release 插件清单与本地 GGUF 模型扫描结果。
@@ -362,6 +373,7 @@ impl MarketplacePageView {
     }
 
     pub(super) fn discover_mkts(&mut self, cx: &mut Context<Self>) {
+        self.persist_download_accel(cx);
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };

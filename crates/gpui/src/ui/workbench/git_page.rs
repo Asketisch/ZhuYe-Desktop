@@ -42,10 +42,22 @@ pub struct GitPageView {
     pub(super) mutating: bool,
     pub(super) error: Option<String>,
     pub(super) loaded_once: bool,
+    last_workspace_rev: u64,
 }
 
 impl GitPageView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let nav = NavController::entity(cx);
+        let initial_ws_rev = nav.read(cx).workspace_rev;
+        cx.observe(&nav, |this, nav, cx| {
+            let rev = nav.read(cx).workspace_rev;
+            if rev != this.last_workspace_rev {
+                this.last_workspace_rev = rev;
+                this.selected.clear();
+                this.refresh(cx);
+            }
+        })
+        .detach();
         let ph = tr("git.commitPlaceholder", cx);
         let commit_input = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
         cx.observe_global_in::<I18nState>(window, |this, window, cx| {
@@ -82,6 +94,7 @@ impl GitPageView {
             mutating: false,
             error: None,
             loaded_once: false,
+            last_workspace_rev: initial_ws_rev,
         }
     }
 }

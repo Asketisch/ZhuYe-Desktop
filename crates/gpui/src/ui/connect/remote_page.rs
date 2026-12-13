@@ -15,8 +15,10 @@ use gpui_kit::{
 };
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::connect::{
-    RemoteConfigSnapshot, RemoteHost, RemoteSessionInfo, TailscaleStatus,
+    RemoteConfigSnapshot, RemoteHistorySession, RemoteHost, RemoteSessionInfo, TailscaleStatus,
 };
+
+use super::known_hosts_dialog::{KnownHostsPrompt, render_known_hosts_modal};
 
 use crate::app::HostRuntime;
 use crate::i18n::I18nState;
@@ -31,8 +33,11 @@ pub struct RemotePageView {
     pub(super) daemon_cmd: String,
     pub(super) hosts: Vec<RemoteHost>,
     pub(super) sessions: Vec<RemoteSessionInfo>,
+    pub(super) history: Vec<RemoteHistorySession>,
     pub(super) status_port: Option<u16>,
     pub(super) probe_msg: Option<String>,
+    pub(super) kh_prompt: Option<KnownHostsPrompt>,
+    pub(super) sync_local_models: bool,
     pub(super) host_in: Entity<InputState>,
     pub(super) port_in: Entity<InputState>,
     pub(super) token_in: Entity<InputState>,
@@ -40,7 +45,9 @@ pub struct RemotePageView {
     pub(super) ssh_host_in: Entity<InputState>,
     pub(super) ssh_port_in: Entity<InputState>,
     pub(super) ssh_user_in: Entity<InputState>,
+    pub(super) ssh_pass_in: Entity<InputState>,
     pub(super) ssh_cwd_in: Entity<InputState>,
+    pub(super) ssh_bin_in: Entity<InputState>,
 }
 
 impl RemotePageView {
@@ -50,7 +57,9 @@ impl RemotePageView {
         let ph_alias = tr("remote.phAlias", cx);
         let ph_ip = tr("remote.phIp", cx);
         let ph_user = tr("remote.phUser", cx);
+        let ph_pass = tr("remote.ssh.phPassword", cx);
         let ph_cwd = tr("remote.phCwd", cx);
+        let ph_ssh_bin = tr("remote.ssh.phSshBin", cx);
         let mut this = Self {
             embedded,
             config: None,
@@ -58,8 +67,11 @@ impl RemotePageView {
             daemon_cmd: String::new(),
             hosts: Vec::new(),
             sessions: Vec::new(),
+            history: Vec::new(),
             status_port: None,
             probe_msg: None,
+            kh_prompt: None,
+            sync_local_models: true,
             host_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_host)),
             port_in: cx.new(|cx| {
                 InputState::new(window, cx)
@@ -75,11 +87,13 @@ impl RemotePageView {
                     .placeholder("22")
             }),
             ssh_user_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_user)),
-            ssh_cwd_in: cx.new(|cx| {
+            ssh_pass_in: cx.new(|cx| {
                 InputState::new(window, cx)
-                    .default_value("/tmp")
-                    .placeholder(ph_cwd)
+                    .masked(true)
+                    .placeholder(ph_pass)
             }),
+            ssh_cwd_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_cwd)),
+            ssh_bin_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_ssh_bin)),
         };
         cx.observe_global_in::<I18nState>(window, |this, window, cx| {
             let ph_host = tr("remote.phHost", cx);
@@ -87,7 +101,9 @@ impl RemotePageView {
             let ph_alias = tr("remote.phAlias", cx);
             let ph_ip = tr("remote.phIp", cx);
             let ph_user = tr("remote.phUser", cx);
+            let ph_pass = tr("remote.ssh.phPassword", cx);
             let ph_cwd = tr("remote.phCwd", cx);
+            let ph_ssh_bin = tr("remote.ssh.phSshBin", cx);
             this.host_in
                 .update(cx, |st, cx| st.set_placeholder(ph_host, window, cx));
             this.token_in
@@ -98,8 +114,12 @@ impl RemotePageView {
                 .update(cx, |st, cx| st.set_placeholder(ph_ip, window, cx));
             this.ssh_user_in
                 .update(cx, |st, cx| st.set_placeholder(ph_user, window, cx));
+            this.ssh_pass_in
+                .update(cx, |st, cx| st.set_placeholder(ph_pass, window, cx));
             this.ssh_cwd_in
                 .update(cx, |st, cx| st.set_placeholder(ph_cwd, window, cx));
+            this.ssh_bin_in
+                .update(cx, |st, cx| st.set_placeholder(ph_ssh_bin, window, cx));
             cx.notify();
         })
         .detach();
@@ -114,6 +134,7 @@ impl RemotePageView {
         self.config = Some(services::connect::get_remote_config(&host.agent));
         self.hosts = services::connect::list_remote_hosts();
         self.status_port = services::connect::status_server_state();
+        cx.notify();
         cx.spawn(async move |weak, cx| {
             let res = host
                 .spawn_agent(|agent| async move {
@@ -140,8 +161,11 @@ impl Render for RemotePageView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let pad = if self.embedded { 12.0 } else { 20.0 };
+        let entity_cancel = cx.entity().downgrade();
+        let entity_trust = cx.entity().downgrade();
         div()
             .id("remote-page-root")
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -196,5 +220,25 @@ impl Render for RemotePageView {
                     .child(self.render_ios_and_tailscale(&t, cx))
                     .child(self.render_ssh(&t, cx)),
             )
+            .when_some(self.kh_prompt.clone(), move |root, prompt| {
+                let ec = entity_cancel.clone();
+                let et = entity_trust.clone();
+                root.child(render_known_hosts_modal(
+                    &prompt,
+                    &t,
+                    cx,
+                    move |app| {
+                        let _ = ec.update(app, |this, cx| {
+                            this.kh_prompt = None;
+                            cx.notify();
+                        });
+                    },
+                    move |app| {
+                        let _ = et.update(app, |this, cx| {
+                            this.confirm_trust_host_key(cx);
+                        });
+                    },
+                ))
+            })
     }
 }
