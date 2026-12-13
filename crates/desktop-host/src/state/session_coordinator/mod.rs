@@ -251,6 +251,27 @@ impl SessionCoordinator {
     pub(crate) fn live_background_session_ids(&self) -> HashSet<ThreadId> {
         background::live_background_session_ids(self)
     }
+
+    /// 清理持有旧配置快照的空闲后台暖线程。
+    pub(crate) fn prune_idle_background(&self) {
+        background::prune_idle_background(self);
+    }
+
+    /// 同步运行期调优参数到后台保活线程。
+    pub(crate) fn sync_background_runtime_tuning(
+        &self,
+        token_budget: Option<Option<u64>>,
+        cache_warming: Option<zhuye_llm::CacheWarmingSettings>,
+    ) {
+        background::sync_background_runtime_tuning(self, token_budget, cache_warming);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn demote_to_background_for_test(&self, sid: ThreadId, thread: Arc<AgentThread>) {
+        *self.bound_session_id.lock() = None;
+        *self.thread.lock() = None;
+        background::demote_background(self, sid, thread);
+    }
 }
 
 impl MinimalAgent {

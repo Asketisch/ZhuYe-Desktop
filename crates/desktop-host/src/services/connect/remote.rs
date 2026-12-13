@@ -32,7 +32,7 @@ impl From<&RemoteConfig> for RemoteConfigSnapshot {
     }
 }
 
-/// 活跃 SSH 远程会话信息。
+/// 活跃或断线可恢复 SSH 远程会话信息。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteSessionInfo {
@@ -40,6 +40,9 @@ pub struct RemoteSessionInfo {
     pub host: String,
     pub cwd: String,
     pub is_foreground: bool,
+    pub connected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disconnect_reason: Option<String>,
 }
 
 /// 读取当前远程配置快照。
@@ -68,12 +71,23 @@ pub fn list_remote_hosts() -> Vec<RemoteHost> {
     crate::state::remote::load_hosts()
 }
 
-/// 新增或按名称覆盖保存一台远程主机。
+/// 新增或按名称覆盖保存一台远程主机（仅密钥模式）。
 pub fn save_remote_host(
     name: String,
     host: String,
     port: Option<u16>,
     user: Option<String>,
+) -> HostResult<Vec<RemoteHost>> {
+    save_remote_host_with_password(name, host, port, user, None)
+}
+
+/// 新增或更新远程主机；传入非空密码时加密保存至 `zhuye-secrets`（`None` 时保留既有密钥标志或无密码）。
+pub fn save_remote_host_with_password(
+    name: String,
+    host: String,
+    port: Option<u16>,
+    user: Option<String>,
+    password: Option<String>,
 ) -> HostResult<Vec<RemoteHost>> {
     let name = name.trim().to_string();
     let host = crate::state::remote::validate_ssh_target(&host)
@@ -93,11 +107,27 @@ pub fn save_remote_host(
         None => None,
     };
     let mut hosts = crate::state::remote::load_hosts();
+    let existing = hosts.iter().find(|h| h.name == name).cloned();
+    let existing_has_pw = existing.as_ref().is_some_and(|h| h.has_password);
+    let clean_pw = password
+        .as_deref()
+        .map(|s| s.trim_end_matches(['\r', '\n']))
+        .filter(|s| !s.is_empty());
+    let has_password = if let Some(pw) = clean_pw {
+        crate::state::remote::askpass::store_ssh_password(&name, pw).map_err(HostError::from)?;
+        true
+    } else {
+        existing_has_pw
+    };
     let entry = RemoteHost {
         name,
         host,
         port: port.unwrap_or(22),
         user: clean_user,
+        has_password,
+        sync_local_models: existing.as_ref().is_none_or(|h| h.sync_local_models),
+        default_cwd: existing.as_ref().and_then(|h| h.default_cwd.clone()),
+        ssh_bin: existing.as_ref().and_then(|h| h.ssh_bin.clone()),
     };
     match hosts.iter_mut().find(|h| h.name == entry.name) {
         Some(slot) => *slot = entry,
@@ -112,6 +142,7 @@ pub fn remove_remote_host(name: &str) -> HostResult<Vec<RemoteHost>> {
     let mut hosts = crate::state::remote::load_hosts();
     hosts.retain(|h| h.name != name);
     crate::state::remote::save_hosts(&hosts).map_err(HostError::from)?;
+    crate::state::remote::askpass::delete_ssh_password(name);
     Ok(hosts)
 }
 
@@ -120,6 +151,31 @@ pub async fn test_remote_host(
     host: String,
     port: Option<u16>,
     user: Option<String>,
+) -> HostResult<String> {
+    test_remote_host_with_password(None, host, port, user, None).await
+}
+
+fn resolve_effective_password(
+    host_name: Option<&str>,
+    has_password: bool,
+    explicit: Option<String>,
+) -> Option<String> {
+    if let Some(pw) = explicit.filter(|s| !s.trim_end_matches(['\r', '\n']).is_empty()) {
+        return Some(pw);
+    }
+    if has_password && let Some(name) = host_name {
+        return crate::state::remote::askpass::load_ssh_password(name);
+    }
+    None
+}
+
+/// 同 [`test_remote_host`]，支持显式或从加密密库读取已保存 SSH 密码。
+pub async fn test_remote_host_with_password(
+    host_name: Option<String>,
+    host: String,
+    port: Option<u16>,
+    user: Option<String>,
+    password: Option<String>,
 ) -> HostResult<String> {
     let valid_host = crate::state::remote::validate_ssh_target(&host)
         .map_err(|msg| HostError { msg })?
@@ -132,62 +188,71 @@ pub async fn test_remote_host(
         ),
         None => None,
     };
+    let saved_entry = host_name.as_deref().and_then(|n| {
+        crate::state::remote::load_hosts()
+            .into_iter()
+            .find(|h| h.name == n)
+    });
+    let saved_has_pw = saved_entry.as_ref().is_some_and(|h| h.has_password);
+    let effective_pw = resolve_effective_password(host_name.as_deref(), saved_has_pw, password);
     let entry = RemoteHost {
-        name: "probe".into(),
+        name: host_name.unwrap_or_else(|| "probe".into()),
         host: valid_host,
         port: port.unwrap_or(22),
         user: valid_user,
+        has_password: effective_pw.is_some(),
+        sync_local_models: saved_entry.as_ref().is_none_or(|h| h.sync_local_models),
+        default_cwd: saved_entry.as_ref().and_then(|h| h.default_cwd.clone()),
+        ssh_bin: saved_entry.as_ref().and_then(|h| h.ssh_bin.clone()),
     };
-    let mut argv = crate::state::remote::ssh_argv_for_probe(&entry);
-    let bin = argv.remove(0);
-    let out = tokio::process::Command::new(&bin)
-        .args(&argv)
-        .output()
+    crate::state::remote::probe_host_with_password(&entry, effective_pw.as_deref())
         .await
-        .map_err(|e| HostError {
-            msg: crate::state::remote::spawn_error_message(&bin, e),
-        })?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(HostError {
-            msg: format!(
-                "远端不可达或 zhuye 未安装(退出码 {:?}): {}; 确认已配密钥且远端已装 zhuye CLI",
-                out.status.code(),
-                stderr.trim()
-            ),
-        });
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .map_err(HostError::from)
 }
 
 /// 在远端主机免 sudo 安装/引导 `zhuye` CLI。
 pub async fn bootstrap_remote_host(agent: &MinimalAgent, host: &str) -> HostResult<String> {
+    bootstrap_remote_host_with_password(agent, host, None).await
+}
+
+/// 同 [`bootstrap_remote_host`]，支持可选显式或已保存 SSH 密码。
+pub async fn bootstrap_remote_host_with_password(
+    agent: &MinimalAgent,
+    host: &str,
+    password: Option<String>,
+) -> HostResult<String> {
     let entry = crate::state::remote::load_hosts()
         .into_iter()
         .find(|h| h.name == host)
         .ok_or_else(|| HostError {
             msg: format!("远程主机不存在: {host}"),
         })?;
-    crate::state::remote::bootstrap::run(agent, &entry)
+    let effective_pw = resolve_effective_password(Some(&entry.name), entry.has_password, password);
+    crate::state::remote::bootstrap::run_with_password(agent, &entry, effective_pw.as_deref())
         .await
         .map_err(HostError::from)
 }
 
 /// 通过 SSH 连接远端 `zhuye serve`，返回会话 id。
 pub async fn remote_connect(agent: &MinimalAgent, host: &str, cwd: &str) -> HostResult<String> {
+    remote_connect_with_password(agent, host, cwd, None).await
+}
+
+/// 同 [`remote_connect`]，支持可选显式或已保存 SSH 密码（空目录自动解析远端 `$HOME`）。
+pub async fn remote_connect_with_password(
+    agent: &MinimalAgent,
+    host: &str,
+    cwd: &str,
+    password: Option<String>,
+) -> HostResult<String> {
     let entry = crate::state::remote::load_hosts()
         .into_iter()
         .find(|h| h.name == host)
         .ok_or_else(|| HostError {
             msg: format!("远程主机不存在: {host}"),
         })?;
-    let cwd = cwd.trim();
-    if cwd.is_empty() {
-        return Err(HostError {
-            msg: "远端工作目录不能为空".into(),
-        });
-    }
-    crate::state::remote::connect(agent, &entry, cwd)
+    let effective_pw = resolve_effective_password(Some(&entry.name), entry.has_password, password);
+    crate::state::remote::connect_with_password(agent, &entry, cwd.trim(), effective_pw.as_deref())
         .await
         .map_err(HostError::from)
 }
@@ -196,31 +261,38 @@ pub async fn remote_connect(agent: &MinimalAgent, host: &str, cwd: &str) -> Host
 pub async fn remote_bind(agent: &MinimalAgent, sid: &str) -> HostResult<()> {
     if !crate::state::remote::is_remote_session(agent, sid).await {
         return Err(HostError {
-            msg: format!("远程会话不存在或已断开: {sid}"),
+            msg: format!("远程会话不存在或已销毁: {sid}"),
         });
     }
     crate::state::remote::set_foreground_remote(agent, Some(sid.to_string()));
     Ok(())
 }
 
-/// 断开远程会话。
+/// 清除当前远程前台绑定（返回首页或新建本地会话时调用）。
+pub fn clear_foreground_remote(agent: &MinimalAgent) {
+    crate::state::remote::set_foreground_remote(agent, None);
+}
+
+/// 断开并移除远程会话。
 pub async fn remote_disconnect(agent: &MinimalAgent, sid: &str) -> HostResult<()> {
     crate::state::remote::disconnect(agent, sid)
         .await
         .map_err(HostError::from)
 }
 
-/// 列出全部活跃远程会话。
+/// 列出全部已知远程会话（含活跃与断线可恢复会话）。
 pub async fn list_remote_sessions(agent: &MinimalAgent) -> Vec<RemoteSessionInfo> {
     let foreground = crate::state::remote::foreground_remote(agent);
     crate::state::remote::active_sessions(agent)
         .await
         .into_iter()
-        .map(|(sid, host, cwd)| RemoteSessionInfo {
-            is_foreground: foreground.as_deref() == Some(sid.as_str()),
-            sid,
-            host,
-            cwd,
+        .map(|rec| RemoteSessionInfo {
+            is_foreground: foreground.as_deref() == Some(rec.sid.as_str()),
+            sid: rec.sid,
+            host: rec.host,
+            cwd: rec.cwd,
+            connected: rec.connected,
+            disconnect_reason: rec.disconnect_reason,
         })
         .collect()
 }
@@ -243,11 +315,6 @@ pub async fn status_server_stop() {
 /// 查询只读状态服务器当前绑定端口。
 pub fn status_server_state() -> Option<u16> {
     crate::status_server::running_port()
-}
-
-/// 获取状态服务器访问 URL 提示文案。
-pub fn status_server_hint() -> String {
-    crate::status_server::status_server_hint()
 }
 
 #[cfg(test)]

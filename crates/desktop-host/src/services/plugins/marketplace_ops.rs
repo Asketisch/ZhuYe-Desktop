@@ -30,17 +30,6 @@ pub enum AddMarketplaceKind {
     Directory,
 }
 
-/// GitHub Topic 发现的市场候选条目。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DiscoveredMarketplaceInfo {
-    pub full_name: String,
-    pub html_url: String,
-    pub description: Option<String>,
-    pub stars: u64,
-    pub topics: Vec<String>,
-}
-
 /// 从本地路径安装插件（自动识别目录、`.tar.gz`/`.tgz` 或 `.zip` 压缩包），可选自动启用并重载。
 pub async fn install_plugin_archive(
     agent: &MinimalAgent,
@@ -332,32 +321,6 @@ pub async fn refresh_marketplace(
         }
     }
     Ok(refreshed)
-}
-
-/// 发现 GitHub 上标注指定 topic（默认 `zhuye-plugin`）的插件市场仓库。
-pub async fn discover_plugin_marketplaces(
-    topic: Option<&str>,
-    limit: Option<usize>,
-) -> HostResult<Vec<DiscoveredMarketplaceInfo>> {
-    let t = topic
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(zhuye_plugin::marketplace::DEFAULT_PLUGIN_TOPIC);
-    let items = zhuye_plugin::marketplace::discover_by_topic(t, limit.unwrap_or(20))
-        .await
-        .map_err(|e| HostError {
-            msg: format!("搜索 GitHub topic '{t}' 失败: {e}"),
-        })?;
-    Ok(items
-        .into_iter()
-        .map(|d| DiscoveredMarketplaceInfo {
-            full_name: d.full_name,
-            html_url: d.html_url,
-            description: d.description,
-            stars: d.stars,
-            topics: d.topics,
-        })
-        .collect())
 }
 
 async fn fetch_marketplace_with_accel(

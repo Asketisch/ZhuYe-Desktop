@@ -153,6 +153,11 @@ impl MinimalAgent {
         &self.inner.sessions
     }
 
+    /// 当前前台是否处于远程 SSH 会话模式（含断线可恢复状态）。
+    pub fn is_foreground_remote(&self) -> bool {
+        self.inner.sessions.foreground_remote().is_some()
+    }
+
     /// 获取会话过渡串行锁（创建、绑定、删除、归档、工作区切换、插件重载共享）。
     pub(crate) async fn lock_session_transition(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.inner.sessions.lock_transition().await

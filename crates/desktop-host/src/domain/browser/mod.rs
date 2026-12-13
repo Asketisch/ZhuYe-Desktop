@@ -49,4 +49,7 @@ pub struct BrowserWorkbenchSnapshot {
     pub playwright_cli: PlaywrightCliStatus,
     /// 附加说明或降级提示。
     pub message: Option<String>,
+    /// 当前激活标签页的页面级 IME 光标矩形 `[x, y, width, height]`（逻辑像素，供系统输入法候选窗定位）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ime_bounds: Option<[f32; 4]>,
 }

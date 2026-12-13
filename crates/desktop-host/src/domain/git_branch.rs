@@ -48,7 +48,7 @@ fn run_git(repo: &Path, args: &[&str]) -> Result<String> {
 /// 分支名校验 —— 防止选项注入（`-` 开头会被 git 解析为 flag）与
 /// 非法引用名。git 自身对引用字符集另有限制，这里只挡命令行层面的
 /// 危险输入，其余交给 git 报错。
-fn validate_branch_name(branch: &str) -> Result<()> {
+pub(crate) fn validate_branch_name(branch: &str) -> Result<()> {
     if branch.is_empty() {
         bail!("分支名不能为空");
     }
@@ -64,6 +64,24 @@ fn validate_branch_name(branch: &str) -> Result<()> {
     Ok(())
 }
 
+/// 解析 `git for-each-ref refs/heads --format=%(refname:short)%00%(HEAD)` 输出。
+pub(crate) fn parse_branch_list_raw(out: &str) -> Vec<BranchInfo> {
+    let mut branches = Vec::new();
+    for line in out.lines() {
+        let Some((name, marker)) = line.split_once('\0') else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
+        }
+        branches.push(BranchInfo {
+            name: name.to_string(),
+            current: marker == "*",
+        });
+    }
+    branches
+}
+
 /// 列出仓库的本地分支（`git for-each-ref refs/heads`），按字母序。
 ///
 /// 从仓库内任意子目录调用均有效（for-each-ref 相对当前目录解析）。
@@ -77,21 +95,7 @@ pub fn branch_list(repo: &Path) -> Result<Vec<BranchInfo>> {
             "--format=%(refname:short)%00%(HEAD)",
         ],
     )?;
-    let mut branches = Vec::new();
-    for line in out.lines() {
-        // NUL 分隔的 NULL-terminated 行：%00 结尾保证 marker 与名字切分无歧义。
-        let Some((name, marker)) = line.split_once('\0') else {
-            continue;
-        };
-        if name.is_empty() {
-            continue;
-        }
-        branches.push(BranchInfo {
-            name: name.to_string(),
-            current: marker == "*",
-        });
-    }
-    Ok(branches)
+    Ok(parse_branch_list_raw(&out))
 }
 
 /// 切换当前检出的分支（`git checkout -q <branch>`）。

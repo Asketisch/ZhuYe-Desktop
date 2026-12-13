@@ -193,7 +193,7 @@ mod tests {
     fn daily_activity_returns_91_days_and_activity_log_works() {
         let buckets = daily_activity_buckets();
         assert_eq!(buckets.len(), 91);
-        let agent = MinimalAgent::new_empty();
+        let agent = MinimalAgent::new_empty_isolated();
         assert_eq!(activity_count(&agent), 0);
         assert!(list_activity(&agent, ActivityQueryFilter::default()).is_empty());
         let caps = media_capabilities();

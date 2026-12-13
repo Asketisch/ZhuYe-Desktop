@@ -1,6 +1,7 @@
 //! 工作区文件树浏览、安全文本读写与附件处理服务。
 
 pub mod image;
+pub(crate) mod remote;
 pub mod upload;
 
 #[cfg(test)]
@@ -70,6 +71,24 @@ pub fn list_dir(
         entries,
         truncated,
     })
+}
+
+/// 异步双模列出工作区目录（前景为远程 SSH 会话时透明代理至远端工作目录）。
+pub async fn list_dir_async(
+    agent: &MinimalAgent,
+    path: Option<&str>,
+    max_depth: Option<usize>,
+) -> HostResult<DirListing> {
+    if let Some((host, pw, cwd)) = crate::state::remote::foreground_remote_target(agent).await {
+        return remote::remote_list_dir(&host, pw.as_deref(), &cwd, path, max_depth).await;
+    }
+    let agent_c = agent.clone();
+    let path_owned = path.map(ToOwned::to_owned);
+    tokio::task::spawn_blocking(move || list_dir(&agent_c, path_owned.as_deref(), max_depth))
+        .await
+        .map_err(|e| HostError {
+            msg: format!("list_dir task aborted: {e}"),
+        })?
 }
 
 pub(super) fn walk_dir(
@@ -179,6 +198,20 @@ pub fn read_file(agent: &MinimalAgent, path: &str) -> HostResult<FileReadResult>
     })
 }
 
+/// 异步双模读取工作区文件（前景远程时自动经 SSH 读取并校验路径边界）。
+pub async fn read_file_async(agent: &MinimalAgent, path: &str) -> HostResult<FileReadResult> {
+    if let Some((host, pw, cwd)) = crate::state::remote::foreground_remote_target(agent).await {
+        return remote::remote_read_file(&host, pw.as_deref(), &cwd, path).await;
+    }
+    let agent_c = agent.clone();
+    let path_owned = path.to_string();
+    tokio::task::spawn_blocking(move || read_file(&agent_c, &path_owned))
+        .await
+        .map_err(|e| HostError {
+            msg: format!("read_file task aborted: {e}"),
+        })?
+}
+
 pub(super) fn read_file_preview(
     reader: &mut impl Read,
     initial_size: u64,
@@ -191,7 +224,7 @@ pub(super) fn read_file_preview(
     Ok((bytes, truncated, initial_size.max(observed_size)))
 }
 
-pub(super) fn decode_file_content(bytes: &[u8], truncated: bool) -> (String, bool) {
+pub(crate) fn decode_file_content(bytes: &[u8], truncated: bool) -> (String, bool) {
     if bytes.contains(&0) {
         return (String::new(), true);
     }
@@ -214,6 +247,25 @@ pub fn write_file(agent: &MinimalAgent, path: &str, content: &str) -> HostResult
     atomic_write(&resolved, content.as_bytes()).map_err(HostError::from)?;
     tracing::info!(path = %resolved.display(), bytes = content.len(), "file written");
     Ok(resolved.display().to_string())
+}
+
+/// 异步双模原子写回工作区文本文件（前景远程时通过 stdin Base64 安全写回）。
+pub async fn write_file_async(
+    agent: &MinimalAgent,
+    path: &str,
+    content: &str,
+) -> HostResult<String> {
+    if let Some((host, pw, cwd)) = crate::state::remote::foreground_remote_target(agent).await {
+        return remote::remote_write_file(&host, pw.as_deref(), &cwd, path, content).await;
+    }
+    let agent_c = agent.clone();
+    let path_owned = path.to_string();
+    let body_owned = content.to_string();
+    tokio::task::spawn_blocking(move || write_file(&agent_c, &path_owned, &body_owned))
+        .await
+        .map_err(|e| HostError {
+            msg: format!("write_file task aborted: {e}"),
+        })?
 }
 
 pub(super) fn atomic_write(path: &Path, content: &[u8]) -> std::io::Result<()> {

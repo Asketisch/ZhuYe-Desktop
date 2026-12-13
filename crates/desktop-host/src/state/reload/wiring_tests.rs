@@ -217,3 +217,87 @@ async fn hot_reload_forced_rebind_preserves_pinned_approval_policy() {
         "强制重绑重建线程后必须保持固定的 FullAccess 审批策略"
     );
 }
+
+/// 未绑定前台会话时触发快照/接入栈热重载，必须清理持有旧配置快照的空闲后台暖线程。
+#[tokio::test]
+async fn hot_reload_with_unbound_foreground_prunes_idle_background_threads() {
+    let agent = MinimalAgent::new_empty();
+    agent.install_agent_thread().await;
+    let sid = zhuye_protocol::ThreadId::new();
+    agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
+    let old_thread = agent.current_thread().unwrap();
+
+    // 通过内部降级槽把该会话放到后台保活，并将前台回到未绑定状态。
+    agent
+        .sessions()
+        .demote_to_background_for_test(sid, old_thread.clone());
+
+    let old = with_group("");
+    let new = with_group("\n[sanitize]\nenabled = false\n");
+    *agent.inner.cfg.write() = new.clone();
+    let _ = hot_reload_provider_stack(&agent, &old, &new).await;
+
+    assert!(
+        old_thread.cancel_token().is_cancelled(),
+        "未绑定会话热重载后空闲后台旧线程必须被清理并取消"
+    );
+    // 切回原 sid 时应重建新线程，而非复用持有旧配置快照的后台线程。
+    agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
+    let rebound = agent.current_thread().unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&old_thread, &rebound));
+}
+
+/// `[token_budget]` 与 `[cache_warming]` 热重载同步到前台与后台保活线程。
+#[tokio::test]
+async fn hot_reload_syncs_token_budget_and_cache_warming_to_background_threads() {
+    let agent = MinimalAgent::new_empty();
+    agent.install_agent_thread().await;
+    let bg_sid = zhuye_protocol::ThreadId::new();
+    agent
+        .sessions()
+        .rebind(&agent, bg_sid, vec![], None)
+        .unwrap();
+    let bg_thread = agent.current_thread().unwrap();
+    let fg_sid = zhuye_protocol::ThreadId::new();
+    agent
+        .sessions()
+        .rebind(&agent, fg_sid, vec![], None)
+        .unwrap();
+    let fg_thread = agent.current_thread().unwrap();
+
+    let old = with_group("");
+    let new = with_group(
+        "\n[token_budget]\nsession_total_tokens = 12345\n[cache_warming]\nenabled = true\n",
+    );
+    *agent.inner.cfg.write() = new.clone();
+    let _ = hot_reload_provider_stack(&agent, &old, &new).await;
+
+    assert_eq!(fg_thread.config().current_token_budget(), Some(12345));
+    assert_eq!(bg_thread.config().current_token_budget(), Some(12345));
+    assert!(fg_thread.config().cache_warming.settings().enabled);
+    assert!(bg_thread.config().cache_warming.settings().enabled);
+}
+
+/// `[mcp_servers]` 热重载：配置校验失败时不丢错，返回诊断；无 manager 时的空变更安全幂等。
+#[tokio::test]
+async fn hot_reload_surfaces_invalid_mcp_config_error() {
+    let agent = MinimalAgent::new_empty();
+    agent.install_agent_thread().await;
+    let old = with_group("");
+    // Stdio 类型缺失 command 触发 `mcp_server_configs()` 校验失败。
+    let mut bad = with_group("");
+    bad.mcp_servers.servers.insert(
+        "broken".to_string(),
+        zhuye_config::McpServerEntry {
+            transport: zhuye_config::McpTransport::Stdio,
+            ..Default::default()
+        },
+    );
+    *agent.inner.cfg.write() = bad.clone();
+    let err = hot_reload_provider_stack(&agent, &old, &bad).await;
+    assert!(
+        err.as_deref()
+            .is_some_and(|m| m.contains("MCP config invalid")),
+        "无效 MCP server 配置热重载必须暴露错误诊断: {err:?}"
+    );
+}

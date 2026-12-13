@@ -171,6 +171,61 @@ pub(super) fn clear_background(coord: &SessionCoordinator) {
     }
 }
 
+/// 热重载未绑定会话时清理空闲后台暖线程，防止陈旧配置快照随切回复活；仍在运行的后台会话保留。
+pub(super) fn prune_idle_background(coord: &SessionCoordinator) {
+    let pruned: Vec<(ThreadId, Arc<AgentThread>)> = {
+        let mut state = coord.bg_state.lock();
+        let mut keep = Vec::with_capacity(state.threads.len());
+        let mut drop_list = Vec::new();
+        for (sid, thread) in std::mem::take(&mut state.threads) {
+            let active = !thread.cancel_token().is_cancelled()
+                && (state.running.contains(&sid)
+                    || state.active_turns.contains(&sid)
+                    || has_live_background_tasks(&thread));
+            if active {
+                keep.push((sid, thread));
+            } else {
+                state.running.remove(&sid);
+                state.active_turns.remove(&sid);
+                drop_list.push((sid, thread));
+            }
+        }
+        state.threads = keep;
+        drop_list
+    };
+    for (sid, thread) in pruned {
+        tracing::info!("hot_reload: 清理持有旧配置快照的空闲后台会话 {sid}");
+        if !thread.cancel_token().is_cancelled() {
+            thread.cancel_token().cancel();
+        }
+        coord.emit_background_event(sid, Event::new("", EventMsg::ShutdownComplete));
+    }
+}
+
+/// 将热更新的 token_budget / cache_warming 运行期参数同步到保留在后台的线程。
+pub(super) fn sync_background_runtime_tuning(
+    coord: &SessionCoordinator,
+    token_budget: Option<Option<u64>>,
+    cache_warming: Option<zhuye_llm::CacheWarmingSettings>,
+) {
+    let threads: Vec<Arc<AgentThread>> = {
+        let state = coord.bg_state.lock();
+        state
+            .threads
+            .iter()
+            .map(|(_, thread)| Arc::clone(thread))
+            .collect()
+    };
+    for thread in threads {
+        if let Some(budget) = token_budget {
+            thread.config().set_token_budget(budget);
+        }
+        if let Some(settings) = cache_warming.clone() {
+            thread.config().enable_cache_warming(settings);
+        }
+    }
+}
+
 /// 删除或归档会话时清理仍在后台运行的同会话线程，杜绝僵尸运行或 promote 复活。
 pub(super) fn remove_background_for_deactivate(coord: &SessionCoordinator, sid: ThreadId) {
     let removed = {

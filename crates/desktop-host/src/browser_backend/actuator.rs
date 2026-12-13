@@ -71,10 +71,13 @@ pub(super) struct ActuatorInner {
     pub(super) preferred_engine: Option<zhuye_browser_ipc::BrowserEngineKind>,
     pub(super) cef_install_progress: Option<u8>,
     pub(super) cef_install_message: Option<String>,
+    pub(super) cef_install_error: bool,
     pub(super) cef_install_mirror: Option<String>,
     pub(super) cef_install_speed_kbps: Option<u64>,
     pub(super) pw_install_busy: bool,
     pub(super) pw_install_message: Option<String>,
+    pub(super) pw_install_error: bool,
+    pub(super) ime_bounds: Option<(BrowserTabId, [f32; 4])>,
     pub(super) events_task_cancel: Option<CancellationToken>,
 }
 
@@ -91,10 +94,13 @@ impl Default for ActuatorInner {
             preferred_engine: None,
             cef_install_progress: None,
             cef_install_message: None,
+            cef_install_error: false,
             cef_install_mirror: None,
             cef_install_speed_kbps: None,
             pw_install_busy: false,
             pw_install_message: None,
+            pw_install_error: false,
+            ime_bounds: None,
             events_task_cancel: None,
         }
     }
@@ -173,8 +179,12 @@ impl BrowserActuator {
             &zhuye_config::paths::data_path_or_relative(&[]),
             agent.bound_session_id().map(|s| s.to_string()).as_deref(),
         );
-        let _ = std::fs::create_dir_all(&dl_dir);
-        let _ = engine.set_download_dir(&dl_dir).await;
+        if let Err(error) = std::fs::create_dir_all(&dl_dir) {
+            tracing::warn!(dir = %dl_dir.display(), %error, "创建浏览器下载目录失败");
+        }
+        if let Err(error) = engine.set_download_dir(&dl_dir).await {
+            tracing::warn!(dir = %dl_dir.display(), %error, "同步浏览器下载目录失败");
+        }
 
         let ev_cancel = CancellationToken::new();
         self.spawn_event_loop(events_rx, sink.clone(), ev_cancel.clone());

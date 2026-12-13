@@ -63,9 +63,17 @@ fn virtual_key_code_covers_special_and_printable_keys() {
     assert_eq!(virtual_key_code("Escape"), 27);
     assert_eq!(virtual_key_code("ArrowLeft"), 37);
     assert_eq!(virtual_key_code("ArrowDown"), 40);
-    assert_eq!(virtual_key_code("a"), 'a' as u32);
-    assert_eq!(virtual_key_code("Z"), 'Z' as u32);
+    assert_eq!(virtual_key_code("a"), 65);
+    assert_eq!(virtual_key_code("Z"), 90);
+    assert_eq!(virtual_key_code("."), 190);
+    assert_eq!(virtual_key_code("-"), 189);
+    assert_eq!(virtual_key_code("/"), 191);
+    assert_eq!(virtual_key_code("!"), 49);
     assert_eq!(virtual_key_code("Shift"), 16);
+    assert_eq!(web_keyboard_code("a", "a"), "KeyA");
+    assert_eq!(web_keyboard_code("5", "5"), "Digit5");
+    assert_eq!(web_keyboard_code(".", "."), "Period");
+    assert_eq!(web_keyboard_code("enter", "Enter"), "Enter");
 }
 
 #[test]

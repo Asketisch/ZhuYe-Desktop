@@ -61,20 +61,28 @@ pub(super) async fn dispatch_sidecar_msg(
                 #[cfg(not(target_os = "macos"))]
                 let _ = (tab_id, mach_port, width, height, scale_factor, sink);
             }
-            FrameTransportHandle::ShmTripleBuffer { seq, .. } => {
+            FrameTransportHandle::ShmTripleBuffer { shm_path, seq } => {
                 let mut guard = inner.lock().await;
-                if let Some((reader, last_seq, _)) = guard.shm_readers.get_mut(&tab_id)
-                    && let Some(frame) =
+                if let Some((reader, last_seq, current_path)) = guard.shm_readers.get_mut(&tab_id) {
+                    if current_path.as_os_str() != std::ffi::OsStr::new(&shm_path)
+                        && let Ok(new_reader) = ShmTripleBufferReader::open(&shm_path)
+                    {
+                        *reader = new_reader;
+                        *current_path = PathBuf::from(&shm_path);
+                        *last_seq = 0;
+                    }
+                    if let Some(frame) =
                         reader.read_if_newer((*last_seq).min(seq.saturating_sub(1)))
-                {
-                    *last_seq = frame.seq;
-                    sink.emit_browser_frame_v2(BrowserFramePayload::RawBgra {
-                        tab_id,
-                        width: frame.width,
-                        height: frame.height,
-                        scale_factor: frame.scale_factor,
-                        bytes: Arc::new(frame.bgra),
-                    });
+                    {
+                        *last_seq = frame.seq;
+                        sink.emit_browser_frame_v2(BrowserFramePayload::RawBgra {
+                            tab_id,
+                            width: frame.width,
+                            height: frame.height,
+                            scale_factor: frame.scale_factor,
+                            bytes: Arc::new(frame.bgra),
+                        });
+                    }
                 }
             }
         },
@@ -130,7 +138,24 @@ pub(super) async fn dispatch_sidecar_msg(
                 let _ = events_tx.send(ev);
             }
         }
-        _ => {}
+        SidecarToHost::ImeBoundsChanged {
+            tab_id,
+            x,
+            y,
+            width,
+            height,
+        } => {
+            let _ = events_tx.send(EngineEvent::ImeBoundsChanged {
+                tab_id,
+                x,
+                y,
+                width,
+                height,
+            });
+        }
+        SidecarToHost::Ready { .. }
+        | SidecarToHost::FileChooserRequested { .. }
+        | SidecarToHost::Pong { .. } => {}
     }
 }
 
@@ -152,4 +177,114 @@ pub(super) async fn read_async_frame<R: AsyncReadExt + Unpin>(
         .await
         .map_err(|e| format!("读取 Sidecar 帧体失败: {e}"))?;
     Ok(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::any::Any;
+    use std::sync::Mutex as StdMutex;
+
+    use zhuye_browser_ipc::shm::ShmTripleBufferWriter;
+
+    use super::*;
+    use crate::runtime::BoxFuture;
+
+    #[derive(Default)]
+    struct FrameSink {
+        frames: StdMutex<Vec<(BrowserTabId, u32, u32)>>,
+    }
+
+    impl HostPlatformSink for FrameSink {
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+        fn emit_agent_event(&self, _event: zhuye_protocol::Event) {}
+        fn emit_browser_frame(&self, _base64_jpeg: &str) {}
+        fn prefers_binary_browser_frames(&self) -> bool {
+            true
+        }
+        fn emit_browser_frame_v2(&self, frame: BrowserFramePayload) {
+            if let BrowserFramePayload::RawBgra {
+                tab_id,
+                width,
+                height,
+                ..
+            } = frame
+            {
+                self.frames.lock().unwrap().push((tab_id, width, height));
+            }
+        }
+        fn emit_browser_state(&self, _snapshot: crate::domain::browser::BrowserWorkbenchSnapshot) {}
+        fn spawn_task(&self, fut: BoxFuture) {
+            tokio::spawn(fut);
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatch_sidecar_reopens_grown_shm_and_forwards_ime_bounds() {
+        let dir = tempfile::tempdir().unwrap();
+        let initial_path = dir.path().join("tab-1.shm");
+        let mut writer = ShmTripleBufferWriter::create(&initial_path, 4096).unwrap();
+        let reader = ShmTripleBufferReader::open(&initial_path).unwrap();
+
+        let mut shm_readers = HashMap::new();
+        let tid = BrowserTabId::new("tab-1");
+        shm_readers.insert(tid.clone(), (reader, 0u64, initial_path));
+
+        let inner = Arc::new(Mutex::new(SidecarInner {
+            child: None,
+            shm_readers,
+            shm_dir: dir,
+            profile_dir: std::env::temp_dir().join("zhuye-cef-ipc-test"),
+        }));
+        let frame_sink = Arc::new(FrameSink::default());
+        let sink: Arc<dyn HostPlatformSink> = frame_sink.clone();
+        let (events_tx, mut events_rx) = mpsc::unbounded_channel();
+        let pending_cdp: PendingCdpMap = Arc::new(Mutex::new(HashMap::new()));
+
+        let hi_res = vec![0x22u8; 64 * 64 * 4];
+        let seq = writer.grow_and_write_bgra(64, 64, 2.0, &hi_res).unwrap();
+        let new_path = writer.path().to_string_lossy().into_owned();
+        dispatch_sidecar_msg(
+            SidecarToHost::FrameReady {
+                tab_id: tid.clone(),
+                width: 64,
+                height: 64,
+                scale_factor: 2.0,
+                transport: FrameTransportHandle::ShmTripleBuffer {
+                    shm_path: new_path,
+                    seq,
+                },
+            },
+            &sink,
+            &events_tx,
+            &pending_cdp,
+            &inner,
+        )
+        .await;
+        assert_eq!(
+            *frame_sink.frames.lock().unwrap(),
+            vec![(tid.clone(), 64, 64)]
+        );
+
+        dispatch_sidecar_msg(
+            SidecarToHost::ImeBoundsChanged {
+                tab_id: tid.clone(),
+                x: 120.0,
+                y: 240.0,
+                width: 14.0,
+                height: 18.0,
+            },
+            &sink,
+            &events_tx,
+            &pending_cdp,
+            &inner,
+        )
+        .await;
+        assert!(matches!(
+            events_rx.recv().await,
+            Some(EngineEvent::ImeBoundsChanged { tab_id, x, y, width, height })
+                if tab_id == tid && (x - 120.0).abs() < 0.01 && (y - 240.0).abs() < 0.01 && (width - 14.0).abs() < 0.01 && (height - 18.0).abs() < 0.01
+        ));
+    }
 }

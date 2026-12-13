@@ -37,6 +37,7 @@ pub mod driver_emulation;
 pub mod engine;
 pub mod external_engine;
 pub mod input;
+mod keycodes;
 pub mod nav;
 mod page;
 pub mod page_events;
@@ -331,7 +332,7 @@ pub async fn stop_agent_action(
 /// 查询 CEF 运行时状态。
 pub fn cef_runtime_status() -> CefRuntimeStatus {
     let exe = std::env::current_exe().ok();
-    detect_cef_runtime_status(exe.as_deref(), None, None, None, None)
+    detect_cef_runtime_status(exe.as_deref(), None, None, None, None, false)
 }
 
 /// 按需下载安装内嵌 CEF 运行时。

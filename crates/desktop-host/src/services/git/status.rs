@@ -2,7 +2,7 @@
 
 use super::GitStatusEntry;
 
-pub(super) fn parse_status_z(
+pub(crate) fn parse_status_z(
     output: &[u8],
 ) -> (
     Option<String>,

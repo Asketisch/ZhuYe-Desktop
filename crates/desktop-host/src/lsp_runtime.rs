@@ -82,60 +82,14 @@ pub async fn bootstrap_lsp(
     tools.register_runtime_tool(tool);
 
     for cfg_shape in &configs {
-        let mut lsp_cfg: LspServerConfig = match cfg_shape.clone().try_into() {
+        let lsp_cfg: LspServerConfig = match cfg_shape.clone().try_into() {
             Ok(c) => c,
             Err(e) => {
                 tracing::warn!(error = %e, "LSP config shape→strong-type conversion failed");
                 continue;
             }
         };
-        crate::shell_env::inject_effective_path(&mut lsp_cfg.env);
-        let mgr = manager.clone();
-        let inner = Arc::downgrade(&agent.inner);
-        tokio::spawn(async move {
-            let name = lsp_cfg.name.clone();
-            let result = mgr.start_server(lsp_cfg).await;
-            let still_current = inner.upgrade().is_some_and(|inner| {
-                inner
-                    .lsp_manager
-                    .lock()
-                    .as_ref()
-                    .is_some_and(|m| Arc::ptr_eq(m, &mgr))
-            });
-            if !still_current {
-                // 握手期间已关闭或重开：成功启动的旧子进程必须关闭。
-                if result.is_ok() {
-                    mgr.stop_server(&name).await;
-                }
-            } else {
-                match result {
-                    Err(e) => tracing::warn!(error = %e, "LSP server failed to start"),
-                    Ok(handle) => {
-                        handle.client.peer.cancel.cancelled().await;
-                        // A normal shutdown removes the handle before cancelling the peer.
-                        // Only an unexpected disconnect leaves it in the manager.
-                        if mgr.server_names().await.contains(&name) {
-                            mgr.stop_server(&name).await;
-                            if let Some(inner) = inner.upgrade() {
-                                let current = inner.lsp_manager.lock();
-                                if current.as_ref().is_some_and(|m| Arc::ptr_eq(m, &mgr)) {
-                                    inner.sessions.emit_session_event(Event::new(
-                                        EVENT_ID_NONE,
-                                        EventMsg::LspServerFailed(
-                                            zhuye_protocol::LspServerFailedEvent {
-                                                server: name,
-                                                error: "LSP server disconnected".into(),
-                                                will_retry: false,
-                                            },
-                                        ),
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        });
+        spawn_lsp_start_task(agent, &manager, lsp_cfg);
     }
 
     tracing::info!(
@@ -143,6 +97,108 @@ pub async fn bootstrap_lsp(
         "LSP bootstrap: spawning start tasks"
     );
     Ok(Some(manager))
+}
+
+/// `[lsp_servers]` 配置段热重载：停掉移除或变更的 server，再异步拉起新增或变更的 server。
+pub(crate) async fn reload_lsp(
+    agent: &crate::state::MinimalAgent,
+    old_cfg: &ZhuyeConfig,
+    new_cfg: &ZhuyeConfig,
+) {
+    let Some(mgr) = agent.inner.lsp_manager.lock().clone() else {
+        if !new_cfg.lsp_servers.servers.is_empty()
+            && let Err(e) = bootstrap_lsp(agent, new_cfg).await
+        {
+            tracing::warn!(error = %e, "LSP reload bootstrap failed");
+        }
+        return;
+    };
+    let shapes = match new_cfg.lsp_server_configs() {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(error = %e, "LSP config invalid on reload; existing servers kept running");
+            return;
+        }
+    };
+    let active_names: std::collections::HashSet<String> =
+        mgr.server_names().await.into_iter().collect();
+    let mut new_by_name = std::collections::HashMap::with_capacity(shapes.len());
+    for shape in shapes {
+        match LspServerConfig::try_from(shape) {
+            Ok(c) => {
+                new_by_name.insert(c.name.clone(), c);
+            }
+            Err(e) => tracing::warn!(error = %e, "LSP config shape→strong-type conversion failed"),
+        }
+    }
+    for name in &active_names {
+        let changed = new_by_name.contains_key(name)
+            && old_cfg.lsp_servers.servers.get(name) != new_cfg.lsp_servers.servers.get(name);
+        if !new_by_name.contains_key(name) || changed {
+            mgr.stop_server(name).await;
+        }
+    }
+    for (name, lsp_cfg) in new_by_name {
+        let changed = active_names.contains(&name)
+            && old_cfg.lsp_servers.servers.get(&name) != new_cfg.lsp_servers.servers.get(&name);
+        if !active_names.contains(&name) || changed {
+            spawn_lsp_start_task(agent, &mgr, lsp_cfg);
+        }
+    }
+}
+
+fn spawn_lsp_start_task(
+    agent: &crate::state::MinimalAgent,
+    manager: &Arc<LspConnectionManager>,
+    mut lsp_cfg: LspServerConfig,
+) {
+    crate::shell_env::inject_effective_path(&mut lsp_cfg.env);
+    let mgr = manager.clone();
+    let inner = Arc::downgrade(&agent.inner);
+    tokio::spawn(async move {
+        let name = lsp_cfg.name.clone();
+        let result = mgr.start_server(lsp_cfg).await;
+        let still_current = inner.upgrade().is_some_and(|inner| {
+            inner
+                .lsp_manager
+                .lock()
+                .as_ref()
+                .is_some_and(|m| Arc::ptr_eq(m, &mgr))
+        });
+        if !still_current {
+            // 握手期间已关闭或重开：成功启动的旧子进程必须关闭。
+            if result.is_ok() {
+                mgr.stop_server(&name).await;
+            }
+        } else {
+            match result {
+                Err(e) => tracing::warn!(error = %e, "LSP server failed to start"),
+                Ok(handle) => {
+                    handle.client.peer.cancel.cancelled().await;
+                    // A normal shutdown removes the handle before cancelling the peer.
+                    // Only an unexpected disconnect leaves it in the manager.
+                    if mgr.server_names().await.contains(&name) {
+                        mgr.stop_server(&name).await;
+                        if let Some(inner) = inner.upgrade() {
+                            let current = inner.lsp_manager.lock();
+                            if current.as_ref().is_some_and(|m| Arc::ptr_eq(m, &mgr)) {
+                                inner.sessions.emit_session_event(Event::new(
+                                    EVENT_ID_NONE,
+                                    EventMsg::LspServerFailed(
+                                        zhuye_protocol::LspServerFailedEvent {
+                                            server: name,
+                                            error: "LSP server disconnected".into(),
+                                            will_retry: false,
+                                        },
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
 }
 
 #[cfg(test)]

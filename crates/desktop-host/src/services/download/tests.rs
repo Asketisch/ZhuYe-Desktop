@@ -76,3 +76,44 @@ fn extracts_tar_with_spaces_and_internal_framework_symlinks() {
             .exists()
     );
 }
+
+#[tokio::test]
+async fn download_verified_file_skips_html_proxy_error_and_fails_over() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/bad-proxy/skill.tar.gz"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/html; charset=utf-8")
+                .set_body_string("<html><body>rate limited</body></html>"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/direct/skill.tar.gz"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"\x1f\x8b\x08\x00ok".to_vec()))
+        .mount(&server)
+        .await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("skill.tar.gz");
+    let client = super::build_download_client().unwrap();
+    let cands = vec![
+        crate::domain::download_mirrors::MirrorCandidate {
+            label: "gh-proxy.com".into(),
+            url: format!("{}/bad-proxy/skill.tar.gz", server.uri()),
+        },
+        crate::domain::download_mirrors::MirrorCandidate {
+            label: "GitHub 直连".into(),
+            url: format!("{}/direct/skill.tar.gz", server.uri()),
+        },
+    ];
+    let (used, _) = super::download_verified_file(&client, &cands, &dest, None, None, 100, None)
+        .await
+        .expect("遇到 HTTP 200 HTML 响应页时应自动故障转移至下一源");
+    assert_eq!(used, "GitHub 直连");
+    assert_eq!(std::fs::read(&dest).unwrap(), b"\x1f\x8b\x08\x00ok");
+}

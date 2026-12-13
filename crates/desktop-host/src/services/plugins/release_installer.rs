@@ -1,7 +1,5 @@
 //! 官方 GitHub Release 插件加速下载、SHA-256 核验与安装激活服务。
 
-use std::path::PathBuf;
-
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
@@ -213,11 +211,6 @@ pub(crate) fn build_release_asset_candidates(
         github_release_asset_url(repo, tag, asset_name)
     };
     resolve_github_candidates_with_mode(&gh_url, asset_name, None, accel)
-}
-
-/// 计算缓存下载路径（供 UI 显示或清理参考）。
-pub fn plugin_download_cache_dir() -> PathBuf {
-    zhuye_config::paths::data_path_or_relative(&["cache", "plugin-downloads"])
 }
 
 #[cfg(test)]

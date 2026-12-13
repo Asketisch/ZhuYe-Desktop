@@ -52,6 +52,9 @@ pub struct PlaywrightCliStatus {
     pub busy: bool,
     /// 最近状态说明或错误信息。
     pub message: Option<String>,
+    /// 最近状态消息是否为错误（供 UI 着色，避免中文子串启发式匹配）。
+    #[serde(default)]
+    pub has_error: bool,
 }
 
 /// Playwright CLI 同步安装选项。
@@ -76,16 +79,35 @@ pub fn playwright_cli_skill_dir() -> PathBuf {
     zhuye_config::paths::data_path_or_relative(&["skills", "playwright-cli"])
 }
 
+fn user_home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+}
+
 /// 返回托管与用户常见 CLI bin 搜索目录集合（供 PATH 注入与可执行探测复用）。
 pub fn candidate_cli_bin_dirs(managed_root: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![
         managed_root.join("node_modules").join(".bin"),
         managed_root.join("bin"),
     ];
-    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-        let h = PathBuf::from(home);
+    if let Some(h) = user_home_dir() {
         dirs.push(h.join(".npm-global").join("bin"));
         dirs.push(h.join(".local").join("bin"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+            dirs.push(PathBuf::from(appdata).join("npm"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            dirs.push(PathBuf::from(local).join("Programs").join("nodejs"));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        dirs.push(PathBuf::from("/home/linuxbrew/.linuxbrew/bin"));
     }
     if let Ok(path_var) = std::env::var("PATH") {
         dirs.extend(std::env::split_paths(&path_var));
@@ -146,6 +168,23 @@ pub fn discover_tool_executable(name: &str, extra_dirs: &[PathBuf]) -> Option<Pa
     {
         dirs.push(PathBuf::from("/usr/local/bin"));
         dirs.push(PathBuf::from("/opt/homebrew/bin"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        dirs.push(PathBuf::from("/usr/local/bin"));
+        dirs.push(PathBuf::from("/home/linuxbrew/.linuxbrew/bin"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+            dirs.push(PathBuf::from(appdata).join("npm"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            dirs.push(PathBuf::from(local).join("Programs").join("nodejs"));
+        }
+        if let Some(pf) = std::env::var_os("ProgramFiles").filter(|v| !v.is_empty()) {
+            dirs.push(PathBuf::from(pf).join("nodejs"));
+        }
     }
     for d in dirs {
         for cand in bin_candidates(&d, name) {
@@ -212,21 +251,21 @@ pub fn playwright_browsers_cache_dir() -> Option<PathBuf> {
             return Some(PathBuf::from(trimmed));
         }
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = user_home_dir();
     #[cfg(target_os = "macos")]
     {
         home.map(|h| h.join("Library/Caches/ms-playwright"))
     }
     #[cfg(target_os = "windows")]
     {
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
             return Some(PathBuf::from(local).join("ms-playwright"));
         }
         home.map(|h| h.join("AppData/Local/ms-playwright"))
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME") {
+        if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
             return Some(PathBuf::from(xdg).join("ms-playwright"));
         }
         home.map(|h| h.join(".cache/ms-playwright"))
@@ -267,6 +306,7 @@ pub fn installed_playwright_browsers_in(cache_dir: Option<&Path>) -> Vec<String>
 pub fn detect_playwright_cli_status(
     cdp_attach_url: Option<String>,
     busy: bool,
+    has_error: bool,
     message: Option<String>,
     cached_node_version: Option<String>,
 ) -> PlaywrightCliStatus {
@@ -289,6 +329,7 @@ pub fn detect_playwright_cli_status(
         cdp_attach_url,
         busy,
         message,
+        has_error,
     }
 }
 

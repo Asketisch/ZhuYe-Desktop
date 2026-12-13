@@ -10,14 +10,18 @@ pub use archive::{
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
+use parking_lot::RwLock;
 use reqwest::StatusCode;
-use reqwest::header::RANGE;
+use reqwest::header::{CONTENT_TYPE, RANGE};
 use sha2::{Digest, Sha256};
 
-use crate::domain::download_mirrors::MirrorCandidate;
+use crate::domain::download_mirrors::{
+    DownloadAccelerationOptions, GITHUB_PROXY_ENV, MirrorCandidate,
+};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const METADATA_TIMEOUT: Duration = Duration::from_secs(20);
@@ -41,6 +45,33 @@ pub struct DownloadProgress {
 /// 构建带连接超时的下载客户端。
 pub fn build_download_client() -> Result<reqwest::Client, String> {
     Ok(crate::http_client::download().clone())
+}
+
+fn global_accel_slot() -> &'static RwLock<DownloadAccelerationOptions> {
+    static SLOT: OnceLock<RwLock<DownloadAccelerationOptions>> = OnceLock::new();
+    SLOT.get_or_init(|| RwLock::new(DownloadAccelerationOptions::default()))
+}
+
+/// 读取当前进程级下载加速配置（默认 `AutoFailover`：`gh-proxy.com` 优先 + 直连回退；未显式设自定义镜像时尊重 `ZHUYE_GITHUB_PROXY`）。
+pub fn global_accel_options() -> DownloadAccelerationOptions {
+    let mut opts = global_accel_slot().read().clone();
+    if opts
+        .custom_mirror
+        .as_deref()
+        .is_none_or(|s| s.trim().is_empty())
+        && let Ok(env_proxy) = std::env::var(GITHUB_PROXY_ENV)
+    {
+        let trimmed = env_proxy.trim();
+        if !trimmed.is_empty() {
+            opts.custom_mirror = Some(trimmed.to_string());
+        }
+    }
+    opts
+}
+
+/// 更新进程级全局下载加速配置（由 GPUI 偏好加载与 UI 策略切换同步写入）。
+pub fn set_global_accel_options(opts: DownloadAccelerationOptions) {
+    *global_accel_slot().write() = opts;
 }
 
 /// 沿候选源顺序拉取小体积文本/清单（带尺寸上限保护），返回 `(正文, 命中的源名)`。
@@ -195,6 +226,19 @@ async fn try_download_from_candidate(
     if !status.is_success() {
         return Err(format!("HTTP {status}"));
     }
+    let expect_binary = expected_sha256.is_none() && expects_binary_archive(part_path);
+    if expect_binary
+        && resp
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|ct| {
+                let lower = ct.to_ascii_lowercase();
+                lower.contains("text/html") || lower.contains("application/xhtml+xml")
+            })
+    {
+        return Err("镜像返回 HTML 页面而非二进制归档".to_string());
+    }
 
     let (file, mut downloaded, total_size, is_fresh) =
         if status == StatusCode::PARTIAL_CONTENT && resume_offset > 0 {
@@ -228,6 +272,7 @@ async fn try_download_from_candidate(
     let mut win_bytes = 0u64;
     let mut last_speed_kbps = 0u64;
     let mut stream = resp.bytes_stream();
+    let mut first_chunk_checked = !is_fresh || !expect_binary;
 
     loop {
         let next_chunk = tokio::time::timeout(CHUNK_READ_TIMEOUT, stream.next())
@@ -235,6 +280,14 @@ async fn try_download_from_candidate(
             .map_err(|_| "读取字节流超时（已停滞超过 30 秒）".to_string())?;
         let Some(chunk) = next_chunk else { break };
         let bytes = chunk.map_err(|e| format!("下载流中断: {e}"))?;
+        if !first_chunk_checked && !bytes.is_empty() {
+            first_chunk_checked = true;
+            if looks_like_html_payload(&bytes) {
+                drop(writer);
+                let _ = std::fs::remove_file(part_path);
+                return Err("镜像返回 HTML 网页而非预期载荷".to_string());
+            }
+        }
         writer
             .write_all(&bytes)
             .map_err(|e| format!("写入临时文件失败: {e}"))?;
@@ -299,6 +352,25 @@ fn existing_part_offset(part_path: &Path, expected_size_bytes: Option<u64>) -> u
         return 0;
     }
     len
+}
+
+fn expects_binary_archive(part_path: &Path) -> bool {
+    let lower = part_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let name = lower.strip_suffix(".part").unwrap_or(&lower);
+    [".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".zip", ".gguf"]
+        .iter()
+        .any(|ext| name.ends_with(ext))
+}
+
+fn looks_like_html_payload(bytes: &[u8]) -> bool {
+    let probe_len = bytes.len().min(64);
+    let prefix = String::from_utf8_lossy(&bytes[..probe_len]);
+    let trimmed = prefix.trim_start().to_ascii_lowercase();
+    trimmed.starts_with("<!doctype") || trimmed.starts_with("<html")
 }
 
 pub(crate) fn part_file_path(dest: &Path) -> PathBuf {

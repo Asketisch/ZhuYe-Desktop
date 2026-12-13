@@ -76,6 +76,9 @@ pub struct CefRuntimeStatus {
     /// 当前实时下载速率（KiB/s，下载中可见）。
     #[serde(default)]
     pub speed_kbps: Option<u64>,
+    /// 最近状态消息是否为错误（供 UI 着色与提示，避免字符串关键词猜测）。
+    #[serde(default)]
+    pub has_error: bool,
 }
 
 /// 单个平台在 Release 清单中的归档描述。
@@ -210,18 +213,33 @@ pub fn is_direct_manifest_mirror(mirror_override: Option<&str>) -> bool {
     trimmed.ends_with(".json") || !looks_like_github_proxy(trimmed)
 }
 
-/// 生成按优先级排序的多路加速候选地址表（自定义镜像 → 内置代理链 → GitHub 直连）。
+/// 生成按优先级排序的多路加速候选地址表（默认 `AutoFailover`：自定义镜像 → `gh-proxy.com` → `ghfast.top` → GitHub 直连）。
 pub fn resolve_candidate_urls(
     github_url: &str,
     file_name: &str,
     mirror_override: Option<&str>,
+) -> Vec<MirrorCandidate> {
+    resolve_candidate_urls_with_mode(
+        github_url,
+        file_name,
+        mirror_override,
+        MirrorMode::AutoFailover,
+    )
+}
+
+/// 生成指定路由策略的多路加速候选地址表。
+pub fn resolve_candidate_urls_with_mode(
+    github_url: &str,
+    file_name: &str,
+    mirror_override: Option<&str>,
+    mode: MirrorMode,
 ) -> Vec<MirrorCandidate> {
     resolve_github_candidates_with_mode(
         github_url,
         file_name,
         Some(RUNTIME_MANIFEST_FILENAME),
         &DownloadAccelerationOptions {
-            mode: MirrorMode::AutoFailover,
+            mode,
             custom_mirror: mirror_override.map(str::to_string),
         },
     )
@@ -417,6 +435,7 @@ pub fn detect_cef_runtime_status(
     message: Option<String>,
     active_mirror: Option<String>,
     speed_kbps: Option<u64>,
+    has_error: bool,
 ) -> CefRuntimeStatus {
     let runtime_dir = discover_cef_runtime_dir(exe_path);
     let sidecar_path = discover_sidecar_executable(exe_path);
@@ -438,6 +457,7 @@ pub fn detect_cef_runtime_status(
             .is_some_and(|m| m.cef_osr && m.ipc_protocol_version == IPC_PROTOCOL_VERSION),
         active_mirror,
         speed_kbps,
+        has_error,
     }
 }
 

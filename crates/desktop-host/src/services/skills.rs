@@ -133,14 +133,10 @@ pub async fn query_guard_stats(agent: &MinimalAgent) -> HostResult<String> {
     Ok(agent.submit_op(Op::QueryGuardStats).await?)
 }
 
-/// 从 GitHub `owner/repo` 或 URL 安装技能并触发重扫（默认直连/标准入口）。
+/// 从 GitHub `owner/repo` 或 URL 安装技能并触发重扫（默认消费全局 `gh-proxy.com` 加速策略）。
 pub async fn install_skill(agent: &MinimalAgent, repo: &str) -> HostResult<String> {
-    install_skill_with_accel(
-        agent,
-        repo,
-        &crate::domain::download_mirrors::DownloadAccelerationOptions::default(),
-    )
-    .await
+    let accel = crate::services::download::global_accel_options();
+    install_skill_with_accel(agent, repo, &accel).await
 }
 
 /// 从 GitHub `owner/repo` 或 URL 加速安装技能并触发重扫。
@@ -178,14 +174,10 @@ pub async fn search_skill_market(
         .collect())
 }
 
-/// 从 skills.sh 安装技能目录到用户级 `~/.zhuye/skills/` 并触发重扫。
+/// 从 skills.sh 安装技能目录到用户级 `~/.zhuye/skills/` 并触发重扫（默认消费全局 `gh-proxy.com` 加速策略）。
 pub async fn install_skill_from_market(agent: &MinimalAgent, source: &str) -> HostResult<String> {
-    install_skill_from_market_with_accel(
-        agent,
-        source,
-        &crate::domain::download_mirrors::DownloadAccelerationOptions::default(),
-    )
-    .await
+    let accel = crate::services::download::global_accel_options();
+    install_skill_from_market_with_accel(agent, source, &accel).await
 }
 
 /// 从 skills.sh 加速拉取技能目录到用户级 `~/.zhuye/skills/` 并触发重扫。
@@ -255,7 +247,9 @@ pub async fn promote_skill_candidate(agent: &MinimalAgent, name: &str) -> HostRe
     let installed_dir =
         zhuye_skills::candidates::promote_candidate(&cand_dir, &active_dir, name, Some(&lock_path))
             .map_err(|e| crate::HostError { msg: e.to_string() })?;
-    let _ = rescan_extensions(agent, Some(true), Some(false)).await;
+    if let Err(error) = rescan_extensions(agent, Some(true), Some(false)).await {
+        tracing::warn!(skill = %name, %error, "提升候选技能后重扫扩展失败");
+    }
     Ok(installed_dir.display().to_string())
 }
 

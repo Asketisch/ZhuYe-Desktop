@@ -75,7 +75,7 @@ pub async fn prepare_and_submit_turn(
     // 必须在会话绑定与进入 Goal 模式之前放行 `[sandbox].allow_network`，
     // 否则先写进线程内存的 `GoalController` / 权限态会被 `FullAccess` 引发的热重绑冲掉。
     if submission_requires_full_access_network(&spec.submission) {
-        let _ = services::connect::ensure_full_access_network(agent).await;
+        services::connect::ensure_full_access_network(agent).await?;
     }
 
     if agent.model_registry_ready() {
@@ -97,19 +97,22 @@ pub async fn prepare_and_submit_turn(
             );
         }
         if need_sync {
-            if let Some(mode) = spec.permission_mode.as_deref() {
-                let _ = services::agent::set_permission_mode(agent, mode).await;
+            if let Some(mode) = spec.permission_mode.as_deref()
+                && let Err(error) = services::agent::set_permission_mode(agent, mode).await
+            {
+                tracing::warn!(%mode, %error, "提交回合前同步权限模式失败");
             }
             if let Some(sel) = spec.prompt_selection
                 && services::prompts::is_prompt_selection_valid(agent, &sel)
-            {
-                let _ = services::prompts::prompt_command(
+                && let Err(error) = services::prompts::prompt_command(
                     agent,
                     PromptAction::Select {
                         selection: Some(sel),
                     },
                 )
-                .await;
+                .await
+            {
+                tracing::warn!(%error, "提交回合前同步提示词选择失败");
             }
         }
         if let Some(goal) = spec.pre_submit_goal {

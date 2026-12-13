@@ -86,17 +86,16 @@ pub async fn daemon_command_preview() -> String {
 async fn run_probe() -> std::result::Result<TailscaleStatus, String> {
     // 1. 尝试 `tailscale version`（开销低且无需网络）。
     // 同样套超时:CLI 挂起(损坏的安装/网络盘上的二进制)时不能拖死探测。
-    let version_output = tokio::time::timeout(
-        PROBE_TIMEOUT,
-        Command::new("tailscale")
-            .arg("version")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output(),
-    )
-    .await
-    .map_err(|_| "tailscale version timed out".to_string())?
-    .map_err(|e| format!("tailscale CLI not found: {e}"))?;
+    let mut ver_cmd = Command::new("tailscale");
+    ver_cmd
+        .arg("version")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    crate::state::remote::transport::apply_windows_no_window_tokio(&mut ver_cmd);
+    let version_output = tokio::time::timeout(PROBE_TIMEOUT, ver_cmd.output())
+        .await
+        .map_err(|_| "tailscale version timed out".to_string())?
+        .map_err(|e| format!("tailscale CLI not found: {e}"))?;
     if !version_output.status.success() {
         return Err("tailscale CLI failed (not running?)".into());
     }
@@ -106,17 +105,16 @@ async fn run_probe() -> std::result::Result<TailscaleStatus, String> {
         .map(|s| s.trim_start_matches('v').to_string());
 
     // 2. 尝试 `tailscale status --json=true`。
-    let status_output = tokio::time::timeout(
-        PROBE_TIMEOUT,
-        Command::new("tailscale")
-            .args(["status", "--json=true"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output(),
-    )
-    .await
-    .map_err(|_| "tailscale status timed out".to_string())?
-    .map_err(|e| format!("tailscale status failed: {e}"))?;
+    let mut st_cmd = Command::new("tailscale");
+    st_cmd
+        .args(["status", "--json=true"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    crate::state::remote::transport::apply_windows_no_window_tokio(&mut st_cmd);
+    let status_output = tokio::time::timeout(PROBE_TIMEOUT, st_cmd.output())
+        .await
+        .map_err(|_| "tailscale status timed out".to_string())?
+        .map_err(|e| format!("tailscale status failed: {e}"))?;
 
     if !status_output.status.success() {
         return Err("tailscale status exited non-zero".into());

@@ -19,7 +19,7 @@ use crate::domain::browser::runtime_manifest::{
     PINNED_CEF_VERSION, RUNTIME_MANIFEST_FILENAME, cef_runtimes_root, current_app_release_tag,
     current_platform_slug, discover_cef_runtime_dir_in, discover_sidecar_executable_in,
     effective_runtime_repo_and_tag, github_release_asset_url, has_cef_binary, read_installed_meta,
-    resolve_candidate_urls, write_installed_meta,
+    resolve_candidate_urls_with_mode, write_installed_meta,
 };
 
 /// 下载并安装与当前 IPC 协议版本匹配的独立浏览器运行时扩展（GitHub Releases + 国内多路代理）。
@@ -105,9 +105,7 @@ pub async fn install_cef_runtime(
             Ok(current)
         }
         Err(err) => {
-            actuator
-                .set_cef_install_status(agent, None, None, None, Some(err.clone()))
-                .await;
+            actuator.set_cef_install_error(agent, err.clone()).await;
             Err(err)
         }
     }
@@ -145,9 +143,7 @@ pub async fn install_cef_runtime_from_local_archive(
             Ok(current)
         }
         Err(err) => {
-            actuator
-                .set_cef_install_status(agent, None, None, None, Some(err.clone()))
-                .await;
+            actuator.set_cef_install_error(agent, err.clone()).await;
             Err(err)
         }
     }
@@ -186,6 +182,7 @@ async fn install_latest_in_root(
         .ok_or_else(|| "当前操作系统或 CPU 架构暂不支持 CEF 扩展".to_string())?;
     let client = build_download_client()?;
     let app_tag = current_app_release_tag();
+    let mode = crate::services::download::global_accel_options().mode;
     let (manifest, asset_tag, _) = resolve_latest_manifest_with_discovery(
         &client,
         repo,
@@ -195,7 +192,7 @@ async fn install_latest_in_root(
         IPC_PROTOCOL_VERSION,
         |tag| {
             let gh = github_release_asset_url(repo, tag, RUNTIME_MANIFEST_FILENAME);
-            resolve_candidate_urls(&gh, RUNTIME_MANIFEST_FILENAME, mirror_override)
+            resolve_candidate_urls_with_mode(&gh, RUNTIME_MANIFEST_FILENAME, mirror_override, mode)
         },
     )
     .await?;
@@ -206,7 +203,7 @@ async fn install_latest_in_root(
         manifest,
         |file_name| {
             let gh = github_release_asset_url(repo, &asset_tag, file_name);
-            resolve_candidate_urls(&gh, file_name, mirror_override)
+            resolve_candidate_urls_with_mode(&gh, file_name, mirror_override, mode)
         },
         progress_tx,
     )

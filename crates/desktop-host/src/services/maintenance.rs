@@ -5,11 +5,18 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use zhuye_integration::security_scan::SecurityScanReport;
 
+use crate::domain::download_mirrors::{
+    DownloadAccelerationOptions, resolve_github_api_candidates_with_mode,
+    resolve_github_candidates_with_mode,
+};
 use crate::error::{HostError, HostResult};
 use crate::state::MinimalAgent;
 
 const DEFAULT_UPDATE_URL: &str =
     "https://api.github.com/repos/Asketisch/ZhuYe-Desktop/releases/latest";
+const DEFAULT_LATEST_JSON_URL: &str =
+    "https://github.com/Asketisch/ZhuYe-Desktop/releases/latest/download/latest.json";
+const DEFAULT_RELEASE_PAGE_BASE: &str = "https://github.com/Asketisch/ZhuYe-Desktop/releases/tag";
 const UPDATE_RESPONSE_MAX: usize = 16 * 1024 * 1024;
 
 /// 应用版本更新探测结果（camelCase 出线）。
@@ -59,15 +66,63 @@ pub async fn run_security_scan(agent: &MinimalAgent) -> HostResult<SecurityScanR
     Ok(report.into())
 }
 
-/// 探测远程发布清单以检查新版本（失败时返回带 `error` 的非阻断结果）。
+/// 探测远程发布清单以检查新版本（优先经 `gh-proxy.com` 加速并自动回退 GitHub 直连与无配额限制的 `latest.json`）。
 pub async fn check_update(current_version: &str) -> UpdateInfo {
+    if let Ok(explicit) = std::env::var("ZHUYE_UPDATE_URL")
+        && !explicit.trim().is_empty()
+    {
+        return build_update_info_from_probe(current_version, probe_release(explicit.trim()).await);
+    }
+    let accel = crate::services::download::global_accel_options();
+    check_update_with_endpoints(
+        current_version,
+        DEFAULT_UPDATE_URL,
+        DEFAULT_LATEST_JSON_URL,
+        &accel,
+    )
+    .await
+}
+
+async fn check_update_with_endpoints(
+    current_version: &str,
+    api_url: &str,
+    latest_json_url: &str,
+    accel: &DownloadAccelerationOptions,
+) -> UpdateInfo {
+    let api_cands = resolve_github_api_candidates_with_mode(api_url, accel);
+    let mut last_err: Option<anyhow::Error> = None;
+    for cand in api_cands {
+        match probe_release(&cand.url).await {
+            Ok(rel) => return build_update_info_from_probe(current_version, Ok(rel)),
+            Err(e) => last_err = Some(e),
+        }
+    }
+
+    // 共享代理访问 GitHub REST API 触发匿名限流(403/429)或不可达时，回退拉取无 API 配额限制的 latest.json。
+    let json_cands =
+        resolve_github_candidates_with_mode(latest_json_url, "latest.json", None, accel);
+    for cand in json_cands {
+        match probe_latest_json(&cand.url).await {
+            Ok(rel) => return build_update_info_from_probe(current_version, Ok(rel)),
+            Err(e) => last_err = Some(e),
+        }
+    }
+
+    let err =
+        last_err.unwrap_or_else(|| anyhow::anyhow!("no update endpoint candidates available"));
+    build_update_info_from_probe(current_version, Err(err))
+}
+
+fn build_update_info_from_probe(
+    current_version: &str,
+    res: anyhow::Result<(String, Option<String>, Option<String>)>,
+) -> UpdateInfo {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    let url = std::env::var("ZHUYE_UPDATE_URL").unwrap_or_else(|_| DEFAULT_UPDATE_URL.to_string());
-    match probe_release(&url).await {
+    match res {
         Ok((tag, html_url, notes)) => {
-            let latest = tag.trim_start_matches('v').to_string();
+            let latest = tag.trim_start_matches(['v', 'V']).to_string();
             let update_available = compare_versions(&latest, current_version);
             UpdateInfo {
                 current_version: current_version.to_string(),
@@ -91,19 +146,16 @@ pub async fn check_update(current_version: &str) -> UpdateInfo {
     }
 }
 
-async fn probe_release(url: &str) -> anyhow::Result<(String, Option<String>, Option<String>)> {
-    #[derive(Deserialize)]
-    struct Release {
-        tag_name: String,
-        html_url: Option<String>,
-        body: Option<String>,
+async fn fetch_validated_bytes(url: &str, accept: &str) -> anyhow::Result<Vec<u8>> {
+    let parsed = reqwest::Url::parse(url)?;
+    let is_loopback = parsed
+        .host_str()
+        .is_some_and(|h| h == "127.0.0.1" || h == "::1" || h.eq_ignore_ascii_case("localhost"));
+    if parsed.scheme() != "https" && !(parsed.scheme() == "http" && is_loopback) {
+        anyhow::bail!("update URL must use HTTPS (or loopback HTTP for testing)");
     }
     let client = crate::http_client::quick_8s();
-    let resp = client
-        .get(url)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await?;
+    let resp = client.get(parsed).header("Accept", accept).send().await?;
     if !resp.status().is_success() {
         return Err(anyhow::anyhow!("HTTP {}", resp.status()));
     }
@@ -113,24 +165,163 @@ async fn probe_release(url: &str) -> anyhow::Result<(String, Option<String>, Opt
             "release manifest exceeds {UPDATE_RESPONSE_MAX} byte limit"
         ));
     }
+    Ok(bytes.to_vec())
+}
+
+async fn probe_release(url: &str) -> anyhow::Result<(String, Option<String>, Option<String>)> {
+    #[derive(Deserialize)]
+    struct Release {
+        tag_name: String,
+        html_url: Option<String>,
+        body: Option<String>,
+    }
+    let bytes = fetch_validated_bytes(url, "application/vnd.github+json").await?;
     let rel: Release = serde_json::from_slice(&bytes)?;
     Ok((rel.tag_name, rel.html_url, rel.body))
 }
 
-/// 语义化点分版本号比较。
+async fn probe_latest_json(url: &str) -> anyhow::Result<(String, Option<String>, Option<String>)> {
+    #[derive(Deserialize)]
+    struct LatestManifest {
+        version: String,
+        notes: Option<String>,
+    }
+    let bytes = fetch_validated_bytes(url, "application/json").await?;
+    let man: LatestManifest = serde_json::from_slice(&bytes)?;
+    let ver = man.version.trim().trim_start_matches(['v', 'V']);
+    if ver.is_empty() {
+        anyhow::bail!("latest.json version field is empty");
+    }
+    Ok((
+        format!("v{ver}"),
+        Some(format!("{DEFAULT_RELEASE_PAGE_BASE}/v{ver}")),
+        man.notes,
+    ))
+}
+
+#[derive(Debug, Eq, PartialEq)]
+enum PreIdent<'a> {
+    Num(u64),
+    Str(&'a str),
+}
+
+impl Ord for PreIdent<'_> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        match (self, other) {
+            (Self::Num(a), Self::Num(b)) => a.cmp(b),
+            (Self::Num(_), Self::Str(_)) => Ordering::Less,
+            (Self::Str(_), Self::Num(_)) => Ordering::Greater,
+            (Self::Str(a), Self::Str(b)) => a.cmp(b),
+        }
+    }
+}
+
+impl PartialOrd for PreIdent<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn parse_semver(s: &str) -> ((u64, u64, u64), Option<Vec<PreIdent<'_>>>) {
+    let stripped = s.trim().trim_start_matches(['v', 'V']);
+    let no_build = stripped.split('+').next().unwrap_or(stripped);
+    let (core, pre) = match no_build.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (no_build, None),
+    };
+    let mut parts = core.split('.');
+    let major = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let minor = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let patch = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let pre_idents = pre.filter(|p| !p.is_empty()).map(|p| {
+        p.split('.')
+            .map(|id| match id.parse::<u64>() {
+                Ok(n) => PreIdent::Num(n),
+                Err(_) => PreIdent::Str(id),
+            })
+            .collect()
+    });
+    ((major, minor, patch), pre_idents)
+}
+
+/// 语义化版本号比较（遵循 SemVer 2.0.0 预发布排序并忽略 `+build` 元数据）。
 pub fn compare_versions(latest: &str, current: &str) -> bool {
-    let parse = |s: &str| -> Vec<u32> { s.split('.').filter_map(|p| p.parse().ok()).collect() };
-    parse(latest) > parse(current)
+    let (l_core, l_pre) = parse_semver(latest);
+    let (c_core, c_pre) = parse_semver(current);
+    match l_core.cmp(&c_core) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Equal => match (l_pre, c_pre) {
+            (None, Some(_)) => true,  // 正式版 > 同版本预发布
+            (Some(_), None) => false, // 预发布 < 同版本正式版
+            (None, None) => false,
+            (Some(lp), Some(cp)) => lp > cp,
+        },
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::compare_versions;
+    use super::{compare_versions, probe_release};
 
     #[test]
     fn compare_versions_orders_semver_tuples() {
         assert!(compare_versions("0.2.0", "0.1.9"));
+        assert!(compare_versions("v1.0.0", "1.0.0-rc.1"));
+        assert!(!compare_versions("1.0.0-rc.1", "1.0.0"));
+        assert!(compare_versions("1.0.0-alpha.2", "1.0.0-alpha.1"));
+        assert!(compare_versions("1.0.0-10", "1.0.0-2"));
+        assert!(compare_versions("1.0.0-alpha.beta", "1.0.0-alpha.1"));
+        assert!(!compare_versions("1.0.0+build.2", "1.0.0+build.1"));
         assert!(!compare_versions("0.0.8", "0.0.8"));
         assert!(!compare_versions("0.0.7", "0.0.8"));
+    }
+
+    #[tokio::test]
+    async fn probe_release_rejects_non_https_non_loopback_urls() {
+        let err = probe_release("http://example.com/releases/latest")
+            .await
+            .expect_err("明文非回环 HTTP 更新源必须被拒绝");
+        assert!(err.to_string().contains("HTTPS"));
+    }
+
+    #[tokio::test]
+    async fn check_update_falls_back_from_rate_limited_api_to_latest_json() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/releases/latest"))
+            .respond_with(ResponseTemplate::new(403).set_body_string("rate limit exceeded"))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/latest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "version": "9.9.9",
+                "notes": "Accelerated release notes"
+            })))
+            .mount(&server)
+            .await;
+
+        let info = super::check_update_with_endpoints(
+            "0.1.0",
+            &format!("{}/api/releases/latest", server.uri()),
+            &format!("{}/latest.json", server.uri()),
+            &super::DownloadAccelerationOptions {
+                mode: crate::domain::download_mirrors::MirrorMode::CustomOnly,
+                custom_mirror: Some(format!("{}/", server.uri())),
+            },
+        )
+        .await;
+        assert!(info.error.is_none(), "unexpected error: {:?}", info.error);
+        assert!(info.update_available);
+        assert_eq!(info.latest_version.as_deref(), Some("9.9.9"));
+        assert_eq!(
+            info.release_url.as_deref(),
+            Some("https://github.com/Asketisch/ZhuYe-Desktop/releases/tag/v9.9.9")
+        );
     }
 }

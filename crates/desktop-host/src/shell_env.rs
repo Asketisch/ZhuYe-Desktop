@@ -20,8 +20,7 @@
 //! 快照里的其他键（NODE_OPTIONS 等）没有消费方，也不该引入 runtime。
 //! `ZHUYE_NO_PATH_FIX=1` 为逃生开关。
 
-/// darwin bootstrap PATH 目录（ZCode 同款顺序）：探测 shell 自身也需要
-/// PATH 才能找到 profile 里的工具。
+/// unix bootstrap PATH 目录（桌面 GUI 从 launchd / .desktop 启动时补充常见工具目录）。
 #[cfg(target_os = "macos")]
 const BOOTSTRAP_DIRS: &[&str] = &[
     "/usr/local/bin",
@@ -31,19 +30,25 @@ const BOOTSTRAP_DIRS: &[&str] = &[
     "/usr/sbin",
     "/sbin",
 ];
+#[cfg(target_os = "linux")]
+const BOOTSTRAP_DIRS: &[&str] = &[
+    "/usr/local/bin",
+    "/home/linuxbrew/.linuxbrew/bin",
+    "/usr/bin",
+    "/bin",
+];
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+const BOOTSTRAP_DIRS: &[&str] = &[];
+
+#[cfg(windows)]
+const PATH_SEPARATOR: char = ';';
+#[cfg(not(windows))]
+const PATH_SEPARATOR: char = ':';
 
 /// 采样输出的定界标记（`BEGIN\0VAR=v\0…END`）。
-///
-/// **刻意不加 `#[cfg(target_os = "macos")]`** —— 两个 marker 只是平台无关的
-/// 字节串，而消费它们的 `parse_snapshot_path` 是纯函数、且其单测必须在
-/// 所有平台都编进来（Linux/Windows CI 上跑 `cargo test`）。此前常量带
-/// macOS cfg 而使用处没有，导致非 macOS 平台编译期报
-/// `cannot find value ENV_BEGIN_MARKER`（CI 三平台全红）。
-///
-/// 非 macOS 下生产路径不采样(只有单测引用)—— 放行 dead_code。
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(unix), allow(dead_code))]
 const ENV_BEGIN_MARKER: &[u8] = b"__ZHUYE_ENV_BEGIN__";
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(unix), allow(dead_code))]
 const ENV_END_MARKER: &[u8] = b"__ZHUYE_ENV_END__";
 
 use parking_lot::RwLock;
@@ -70,15 +75,8 @@ pub(crate) fn inject_effective_path(env: &mut HashMap<String, String>) {
     }
 }
 
-/// 启动期调用一次：快路径同步补全 + 慢路径后台采样。
-/// 非 macOS 为 no-op（GUI 启动 PATH 问题只在 darwin 实证）。
+/// 启动期调用一次：跨平台补全托管运行时/常见用户工具目录；Unix 下额外后台采样登录 Shell PATH。
 pub fn fix_process_path() {
-    #[cfg(target_os = "macos")]
-    macos_fix_path();
-}
-
-#[cfg(target_os = "macos")]
-fn macos_fix_path() {
     if std::env::var_os("ZHUYE_NO_PATH_FIX").is_some_and(|v| v == "1") {
         tracing::info!("[path-fix] ZHUYE_NO_PATH_FIX=1, skipping");
         return;
@@ -92,42 +90,45 @@ fn macos_fix_path() {
         .collect();
     let fast_merged = merge_path(&current, &extra_refs);
     set_path(&fast_merged);
-    if !current
-        .split(':')
-        .any(|d| d == "/usr/local/bin" || d == "/opt/homebrew/bin")
+
+    #[cfg(unix)]
     {
-        tracing::info!(
-            before = %current,
-            after = %fast_merged,
-            "[path-fix] bootstrap PATH merged (launchd minimal PATH detected)"
-        );
+        if !current
+            .split(PATH_SEPARATOR)
+            .any(|d| d == "/usr/local/bin" || d == "/opt/homebrew/bin")
+        {
+            tracing::info!(
+                before = %current,
+                after = %fast_merged,
+                "[path-fix] bootstrap PATH merged (desktop minimal PATH detected)"
+            );
+        }
+        // 慢路径:后台采样用户 login+interactive shell 环境(覆盖 nvm 等)，结果仅写入受锁保护快照。
+        std::thread::Builder::new()
+            .name("zhuye-path-snapshot".into())
+            .spawn(|| match capture_login_shell_path() {
+                Ok(snapshot_path) => {
+                    let current = effective_path().unwrap_or_default();
+                    let extra = runtime_bin_dirs();
+                    let current_parts: Vec<&str> = current
+                        .split(PATH_SEPARATOR)
+                        .chain(extra.iter().map(String::as_str))
+                        .collect();
+                    let merged = merge_path(&snapshot_path, &current_parts);
+                    set_path(&merged);
+                    tracing::info!("[path-fix] login shell PATH applied");
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        error = %error,
+                        "[path-fix] login shell env capture failed; keeping fast-path PATH"
+                    );
+                }
+            })
+            .ok();
     }
-    // 慢路径:后台采样用户 login+interactive shell 环境(覆盖 nvm 等)，结果仅写入受锁保护快照。
-    std::thread::Builder::new()
-        .name("zhuye-path-snapshot".into())
-        .spawn(|| match capture_login_shell_path() {
-            Ok(snapshot_path) => {
-                let current = effective_path().unwrap_or_default();
-                let extra = runtime_bin_dirs();
-                let current_parts: Vec<&str> = current
-                    .split(':')
-                    .chain(extra.iter().map(String::as_str))
-                    .collect();
-                let merged = merge_path(&snapshot_path, &current_parts);
-                set_path(&merged);
-                tracing::info!("[path-fix] login shell PATH applied");
-            }
-            Err(error) => {
-                tracing::warn!(
-                    error = %error,
-                    "[path-fix] login shell env capture failed; keeping fast-path PATH"
-                );
-            }
-        })
-        .ok();
 }
 
-#[cfg(target_os = "macos")]
 fn runtime_bin_dirs() -> Vec<String> {
     let mut dirs = vec![
         zhuye_config::paths::data_path_or_relative(&[
@@ -139,46 +140,97 @@ fn runtime_bin_dirs() -> Vec<String> {
         .to_string_lossy()
         .into_owned(),
     ];
-    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()));
+    if let Some(home) = home {
         let h = std::path::PathBuf::from(home);
-        dirs.push(h.join(".npm-global/bin").to_string_lossy().into_owned());
-        dirs.push(h.join(".local/bin").to_string_lossy().into_owned());
+        dirs.push(
+            h.join(".npm-global")
+                .join("bin")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        dirs.push(h.join(".local").join("bin").to_string_lossy().into_owned());
+        dirs.push(h.join(".cargo").join("bin").to_string_lossy().into_owned());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+            dirs.push(
+                std::path::PathBuf::from(appdata)
+                    .join("npm")
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            dirs.push(
+                std::path::PathBuf::from(&local)
+                    .join("Programs")
+                    .join("nodejs")
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+            dirs.push(
+                std::path::PathBuf::from(local)
+                    .join("Programs")
+                    .join("Git")
+                    .join("usr")
+                    .join("bin")
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+        if let Some(sysroot) = std::env::var_os("SystemRoot").filter(|v| !v.is_empty()) {
+            dirs.push(
+                std::path::PathBuf::from(sysroot)
+                    .join("System32")
+                    .join("OpenSSH")
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+        if let Some(pf) = std::env::var_os("ProgramFiles").filter(|v| !v.is_empty()) {
+            dirs.push(
+                std::path::PathBuf::from(pf)
+                    .join("Git")
+                    .join("usr")
+                    .join("bin")
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
     }
     dirs
 }
 
 /// 安全写回扩展 `PATH` 内存快照（不再修改全局进程环境，消除多线程 env 竞争）。
-#[cfg(target_os = "macos")]
 fn set_path(value: &str) {
     *EFFECTIVE_PATH.write() = Some(value.to_string());
 }
 
-/// 合并 PATH 条目:先 `existing` 后 `additions`,去重保序;空段与仅由
-/// 冒号组成的段(如 `::`)视为空,跳过。
-///
-/// 非 macOS 下生产路径无调用者(采样 shell 是 darwin 专属),但单测跨平台
-/// 复用 —— 放行 dead_code,免得非 mac 平台编译出无意义警告。
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+/// 按当前平台分隔符（Windows `;`、Unix `:`）合并 PATH 条目并去重保序。
 fn merge_path(existing: &str, additions: &[&str]) -> String {
+    merge_path_with_sep(existing, additions, PATH_SEPARATOR)
+}
+
+fn merge_path_with_sep(existing: &str, additions: &[&str], sep: char) -> String {
     let mut seen = std::collections::HashSet::new();
     let mut parts = Vec::new();
-    for part in existing.split(':').chain(additions.iter().copied()) {
-        if part.is_empty() || part.chars().all(|c| c == ':') || !seen.insert(part) {
+    for part in existing.split(sep).chain(additions.iter().copied()) {
+        if part.is_empty() || part.chars().all(|c| c == sep) || !seen.insert(part) {
             continue;
         }
         parts.push(part);
     }
-    parts.join(":")
+    let mut sep_buf = [0u8; 4];
+    let sep_str = sep.encode_utf8(&mut sep_buf);
+    parts.join(sep_str)
 }
 
-/// 采样用户 shell 的 PATH:
-/// - shell 候选:`$SHELL` → `/bin/zsh` → `/bin/bash` → `/bin/sh`(取第一个
-///   存在的;zsh/bash 用 `-ilc` 走 interactive rc —— nvm 只在 .zshrc 注入,
-///   `-l` 拿不到;其余 shell 退化为 `-lc`);
-/// - 探测 env:PATH 用 bootstrap 集(shell 自身要能找到 profile 工具)、
-///   `TERM=dumb`(防 profile 起全屏交互)、`CI=1`(提示非交互);
-/// - 独立进程组 + 4s 超时杀进程,防止 profile 卡住采集。
-#[cfg(target_os = "macos")]
+/// 采样用户 shell 的 PATH（macOS / Linux 共用）。
+#[cfg(unix)]
 fn capture_login_shell_path() -> Result<String, String> {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
@@ -309,6 +361,19 @@ mod tests {
         assert_eq!(
             parse_snapshot_path(output).as_deref(),
             Some("/usr/local/bin:/bin")
+        );
+    }
+
+    #[test]
+    fn merge_path_supports_windows_semicolon_separator() {
+        let merged = merge_path_with_sep(
+            "C:\\Windows\\System32;;C:\\Tools",
+            &[";", "C:\\Tools", "C:\\Program Files\\nodejs"],
+            ';',
+        );
+        assert_eq!(
+            merged,
+            "C:\\Windows\\System32;C:\\Tools;C:\\Program Files\\nodejs"
         );
     }
 

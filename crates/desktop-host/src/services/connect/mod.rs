@@ -5,6 +5,7 @@
 
 pub mod misc;
 pub mod remote;
+pub mod remote_ops;
 pub mod sandbox;
 
 pub use misc::{
@@ -15,10 +16,17 @@ pub use misc::{
 };
 pub use remote::{
     RemoteConfig, RemoteConfigSnapshot, RemoteHost, RemoteSessionInfo, TailscaleStatus,
-    bootstrap_remote_host, get_remote_config, list_remote_hosts, list_remote_sessions, remote_bind,
-    remote_connect, remote_disconnect, remove_remote_host, save_remote_host, set_remote_config,
-    status_server_hint, status_server_start, status_server_state, status_server_stop,
-    tailscale_daemon_command, tailscale_detect, test_remote_host,
+    bootstrap_remote_host, bootstrap_remote_host_with_password, clear_foreground_remote,
+    get_remote_config, list_remote_hosts, list_remote_sessions, remote_bind, remote_connect,
+    remote_connect_with_password, remote_disconnect, remove_remote_host, save_remote_host,
+    save_remote_host_with_password, set_remote_config, status_server_start, status_server_state,
+    status_server_stop, tailscale_daemon_command, tailscale_detect, test_remote_host,
+    test_remote_host_with_password,
+};
+pub use remote_ops::{
+    HostKeyCheckOutcome, HostKeyFingerprint, RemoteHistorySession, inspect_remote_host_key,
+    list_remote_history_sessions, remote_resume_with_password, remote_switch_cwd,
+    save_remote_host_options, trust_remote_host_key,
 };
 pub use sandbox::{
     SandboxStatusInfo, ensure_full_access_network, sandbox_status, set_sandbox_enabled,

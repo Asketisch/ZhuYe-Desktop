@@ -6,6 +6,7 @@ pub mod code_search;
 mod code_search_shim;
 #[cfg(test)]
 mod code_search_tests;
+pub mod marketplace_discover;
 pub mod marketplace_ops;
 pub mod model_downloader;
 pub mod release_catalog;
@@ -24,9 +25,10 @@ pub use code_search::{
     CodeSearchStatusSnapshot, bind_coidx_bin_dir, code_search_status, install_code_search_plugin,
     run_code_search_stdio_shim,
 };
+pub use marketplace_discover::{DiscoveredMarketplaceInfo, discover_plugin_marketplaces};
 pub use marketplace_ops::{
-    AddMarketplaceKind, DiscoveredMarketplaceInfo, add_marketplace, discover_plugin_marketplaces,
-    install_plugin_archive, refresh_marketplace, remove_marketplace,
+    AddMarketplaceKind, add_marketplace, install_plugin_archive, refresh_marketplace,
+    remove_marketplace,
 };
 pub use model_downloader::{
     LFM_LICENSE_NOTICE, LfmDownloadOutcome, LfmModelPreset, LocalModelFileInfo,

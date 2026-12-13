@@ -39,9 +39,10 @@ pub async fn playwright_cli_status(agent: &MinimalAgent) -> PlaywrightCliStatus 
 /// 同步快路径采集（零子进程派生，供 `build_snapshot_locked` 使用）。
 pub(crate) fn quick_playwright_cli_status(
     busy: bool,
+    has_error: bool,
     message: Option<String>,
 ) -> PlaywrightCliStatus {
-    detect_playwright_cli_status(devtools_inspect_url(), busy, message, None)
+    detect_playwright_cli_status(devtools_inspect_url(), busy, has_error, message, None)
 }
 
 /// 异步探测 `node -v` 并校验最低版本要求（Node.js >= 20）。
@@ -76,12 +77,19 @@ pub async fn install_playwright_cli(
     actuator: &BrowserActuator,
     opts: PlaywrightInstallOptions,
 ) -> Result<PlaywrightCliStatus, String> {
-    set_pw_busy(agent, actuator, true, Some("正在检测 Node.js 环境…".into())).await;
+    set_pw_busy(
+        agent,
+        actuator,
+        true,
+        false,
+        Some("正在检测 Node.js 环境…".into()),
+    )
+    .await;
 
     let node_ver = match probe_node_version().await {
         Ok(v) => v,
         Err(e) => {
-            set_pw_busy(agent, actuator, false, Some(e.clone())).await;
+            set_pw_busy(agent, actuator, false, true, Some(e.clone())).await;
             return Err(e);
         }
     };
@@ -92,7 +100,7 @@ pub async fn install_playwright_cli(
         Some(p) => p,
         None => {
             let err = "未检测到 npm 可执行文件，请先安装完整的 Node.js + npm".to_string();
-            set_pw_busy(agent, actuator, false, Some(err.clone())).await;
+            set_pw_busy(agent, actuator, false, true, Some(err.clone())).await;
             return Err(err);
         }
     };
@@ -106,6 +114,7 @@ pub async fn install_playwright_cli(
             agent,
             actuator,
             true,
+            false,
             Some(format!("正在通过 {label} 安装 @playwright/cli…")),
         )
         .await;
@@ -120,14 +129,14 @@ pub async fn install_playwright_cli(
 
     if !installed_ok {
         let msg = format!("安装 @playwright/cli 失败（已尝试多路镜像）: {last_err}");
-        set_pw_busy(agent, actuator, false, Some(msg.clone())).await;
+        set_pw_busy(agent, actuator, false, true, Some(msg.clone())).await;
         return Err(msg);
     }
 
     let skill_dir = playwright_cli_skill_dir();
     if let Err(e) = sync_skill_from_managed(&managed, &skill_dir) {
         let msg = format!("Playwright CLI 已安装，但同步 SKILL.md 失败: {e}");
-        set_pw_busy(agent, actuator, false, Some(msg.clone())).await;
+        set_pw_busy(agent, actuator, false, true, Some(msg.clone())).await;
         return Err(msg);
     }
     if opts.sync_user_agents_skill
@@ -150,6 +159,7 @@ pub async fn install_playwright_cli(
             agent,
             actuator,
             true,
+            false,
             Some(format!("正在安装 Playwright {browser_name} 内核…")),
         )
         .await;
@@ -161,16 +171,21 @@ pub async fn install_playwright_cli(
         )
         .await
         {
-            set_pw_busy(agent, actuator, false, Some(e.clone())).await;
+            set_pw_busy(agent, actuator, false, true, Some(e.clone())).await;
             return Err(e);
         }
     }
 
     let summary =
         "Playwright CLI 与官方 Skill 已就绪，支持独立多内核与 --cdp 附着当前浏览器".to_string();
-    set_pw_busy(agent, actuator, false, Some(summary.clone())).await;
-    let mut status =
-        detect_playwright_cli_status(devtools_inspect_url(), false, Some(summary), Some(node_ver));
+    set_pw_busy(agent, actuator, false, false, Some(summary.clone())).await;
+    let mut status = detect_playwright_cli_status(
+        devtools_inspect_url(),
+        false,
+        false,
+        Some(summary),
+        Some(node_ver),
+    );
     status.node_available = true;
     Ok(status)
 }
@@ -195,22 +210,24 @@ pub async fn install_playwright_browser(
         agent,
         actuator,
         true,
+        false,
         Some(format!("正在下载 Playwright {browser} 内核…")),
     )
     .await;
     match run_install_browser(&cli_bin, &browser, mirror_override, &dirs).await {
         Ok(()) => {
             let msg = format!("Playwright {browser} 内核已就绪");
-            set_pw_busy(agent, actuator, false, Some(msg.clone())).await;
+            set_pw_busy(agent, actuator, false, false, Some(msg.clone())).await;
             Ok(detect_playwright_cli_status(
                 devtools_inspect_url(),
+                false,
                 false,
                 Some(msg),
                 probe_node_version().await.ok(),
             ))
         }
         Err(e) => {
-            set_pw_busy(agent, actuator, false, Some(e.clone())).await;
+            set_pw_busy(agent, actuator, false, true, Some(e.clone())).await;
             Err(e)
         }
     }
@@ -233,9 +250,10 @@ pub async fn uninstall_playwright_cli(
     }
     let _ = crate::services::skills::rescan_extensions(agent, Some(true), Some(false)).await;
     let msg = "已卸载托管 Playwright CLI 与技能目录".to_string();
-    set_pw_busy(agent, actuator, false, Some(msg.clone())).await;
+    set_pw_busy(agent, actuator, false, false, Some(msg.clone())).await;
     Ok(detect_playwright_cli_status(
         devtools_inspect_url(),
+        false,
         false,
         Some(msg),
         probe_node_version().await.ok(),
@@ -409,11 +427,13 @@ async fn set_pw_busy(
     agent: &MinimalAgent,
     actuator: &BrowserActuator,
     busy: bool,
+    has_error: bool,
     message: Option<String>,
 ) {
     let snap = {
         let mut guard = actuator.inner.lock().await;
         guard.pw_install_busy = busy;
+        guard.pw_install_error = has_error;
         guard.pw_install_message = message;
         BrowserActuator::build_snapshot_locked(&guard)
     };

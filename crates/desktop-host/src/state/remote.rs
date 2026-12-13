@@ -1,40 +1,55 @@
 //! SSH 远程会话:远端跑 `zhuye serve`(stdio JSONL),桌面以 SSH 子进程为
 //! 传输成为协议客户端(会话层接缝,见 docs/plans/ssh-remote.md)。
-//!
-//! ## 结构
-//!
-//! - **host 注册表**:持久化 `$ZHUYE_HOME/remote-hosts.json`(不经上游
-//!   ZhuyeConfig —— 远程主机列表是桌面自有概念,改上游 schema 不划算)。
-//! - **传输**:`ssh -o BatchMode=yes -o ConnectTimeout=10 <host> -- zhuye
-//!   serve --cwd <path>` 子进程 stdin/stdout duplex(无 SSH 库,密钥认证);
-//!   二进制可用 `ZHUYE_REMOTE_SSH_BIN` 覆盖(测试 stub 注入点)。
-//! - **事件泵**:stdout 逐行解析 `zhuye_protocol::Event`,前台会话进
-//!   `session_tx`(前端唯一订阅点),非前台进 `background_tx`(带 sid,
-//!   前端徽标),与本地线程的路由语义(`session::route_event`)对齐。
-//! - **前台插槽**:`foreground_remote` —— bind 到远程会话时置位;此时
-//!   `submit` / `submit_op` 把 Submission 直接写远端 stdin(远端引擎
-//!   自管沙箱 / 权限 / 插件 / rollout),本地 AgentThread 全程不动。
 
 use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::Arc;
 
+use parking_lot::Mutex as ParkingMutex;
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin};
+use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
-use zhuye_protocol::Event;
+use zhuye_protocol::{RolloutRecord, ThreadId};
 
 use super::MinimalAgent;
 
+/// SSH 密码认证临时 askpass 守护、密库存储与多行握手辅助。
+pub mod askpass;
 /// 远端 zhuye CLI 一键安装(bootstrap):脚本生成 + 经 ssh stdin 执行。
 pub mod bootstrap;
+/// 全量本地模型组与 `secret://` 加密凭据向远端的安全同步。
+pub mod config_sync;
+/// 首次 `known_hosts` 主机公钥预检、指纹核验与原子信任写入。
+pub mod known_hosts;
+/// SSH 远端 `zhuye serve` 异步 stdout/stderr 转发与断线检测。
+mod pump;
+/// SSH 远程会话状态、历史枚举与远端 Rollout 拉取。
+pub mod sessions;
+/// 跨平台 OpenSSH 二进制解析、`CREATE_NO_WINDOW`、`known_hosts` 路径与复用配置。
+pub mod transport;
+/// SSH 远程工作区代理执行器与路径沙盒约束。
+pub mod workspace_proxy;
+
+pub use sessions::{RemoteConnState, RemoteProcess, RemoteSessionHandle, RemoteSessionRecord};
+pub use transport::{
+    SshCommandOpts, prepare_ssh_command_with_opts, sh_quote, spawn_error_message,
+    validate_ssh_target, validate_ssh_user,
+};
+
+#[cfg(test)]
+mod tests;
 
 /// 连接握手等待上限(ssh 建连 + 远端 serve 启动)。
 const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
-/// 传输二进制覆盖 env(测试 stub 注入点;生产不设)。
-const SSH_BIN_ENV: &str = "ZHUYE_REMOTE_SSH_BIN";
+
+fn default_port() -> u16 {
+    22
+}
+
+fn default_true() -> bool {
+    true
+}
 
 /// 一台远程主机(注册表条目)。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,29 +65,42 @@ pub struct RemoteHost {
     /// 登录用户(缺省走 ssh 默认)。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
+    /// 是否已在 `zhuye-secrets` 中加密存储 SSH 密码。
+    #[serde(default)]
+    pub has_password: bool,
+    /// 是否在建连前自动将本地全部模型组与凭据同步至远端。
+    #[serde(default = "default_true")]
+    pub sync_local_models: bool,
+    /// 可选默认远端工作目录（空则连接时回退用户输入或远端 `$HOME`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_cwd: Option<String>,
+    /// 可选自定义本机 `ssh` 可执行路径覆盖。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_bin: Option<String>,
 }
 
-fn default_port() -> u16 {
-    22
-}
-
-/// 一个活跃的远程会话(serve 子进程 + 写入端)。
-pub struct RemoteSessionHandle {
-    /// 主机显示名。
-    pub host: String,
-    /// 远端工作目录。
-    pub cwd: String,
-    child: Mutex<Child>,
-    stdin: Mutex<ChildStdin>,
-    /// 事件泵取消令牌(断开时取消)。
-    cancel: CancellationToken,
+impl Default for RemoteHost {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            host: String::new(),
+            port: default_port(),
+            user: None,
+            has_password: false,
+            sync_local_models: true,
+            default_cwd: None,
+            ssh_bin: None,
+        }
+    }
 }
 
 /// 远程会话管理器(MinimalAgentInner 持有;tokio Mutex —— 握手与写入跨 await)。
 #[derive(Default)]
 pub struct RemoteManager {
-    /// 活跃会话:uuid 字符串 → 句柄。
+    /// 活跃或已断线可恢复会话:uuid 字符串 → 句柄。
     sessions: HashMap<String, Arc<RemoteSessionHandle>>,
+    /// 已预拉取的远端 Rollout 回放记录缓存（用于冷打开/切回 `--resume` 复原气泡）。
+    rollout_cache: HashMap<String, Vec<RolloutRecord>>,
 }
 
 impl RemoteManager {
@@ -120,108 +148,132 @@ pub fn set_foreground_remote(agent: &MinimalAgent, sid: Option<String>) {
     agent.sessions().set_foreground_remote(sid);
 }
 
-// ====== 连接 / 断开 ======
+/// 读取当前前景远程会话目标 `(RemoteHost, Option<password>, remote_cwd)` 供文件/Git 双模代理使用。
+pub async fn foreground_remote_target(
+    agent: &MinimalAgent,
+) -> Option<(RemoteHost, Option<String>, String)> {
+    let sid = foreground_remote(agent)?;
+    let (host_cfg, cwd) = {
+        let manager = agent.inner.remote_manager.lock().await;
+        let h = manager.sessions.get(&sid)?;
+        (h.host_config.clone(), h.current_cwd())
+    };
+    let pw = if host_cfg.has_password {
+        askpass::load_ssh_password(&host_cfg.name)
+    } else {
+        None
+    };
+    Some((host_cfg, pw, cwd))
+}
 
-/// 组装 ssh 传输 argv(`--` 之后远端命令)。
+#[cfg(test)]
 fn ssh_argv(host: &RemoteHost, cwd: &str) -> Vec<String> {
     let script = format!("exec zhuye serve --cwd {}", sh_quote(cwd));
-    ssh_argv_with_remote_cmd(host, &script)
+    ssh_argv_with_mode(host, &script, false)
 }
 
-/// 校验 SSH 主机/用户目标参数，拒绝 `-` 前缀选项注入与空白/控制字符。
-pub fn validate_ssh_target(raw: &str) -> Result<&str, String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err("SSH 主机不能为空".to_string());
-    }
-    if trimmed.starts_with('-') {
-        return Err(format!("非法的 SSH 主机参数（禁止以 '-' 开头）: {trimmed}"));
-    }
-    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(format!("SSH 主机不能包含空白或控制字符: {trimmed:?}"));
-    }
-    Ok(trimmed)
-}
-
-/// 校验独立 SSH 用户名字段（禁止 `-` 开头、`@` 及空白/控制字符）。
-pub fn validate_ssh_user(raw: &str) -> Result<&str, String> {
-    let trimmed = validate_ssh_target(raw)?;
-    if trimmed.contains('@') {
-        return Err(format!("SSH 用户名不能包含 '@': {trimmed:?}"));
-    }
-    Ok(trimmed)
-}
-
-/// 探测用 argv(`-- sh -lc 'exec zhuye --version'`;连通性 + CLI 存在性一次完成)。
-pub fn ssh_argv_for_probe(host: &RemoteHost) -> Vec<String> {
-    ssh_argv_with_remote_cmd(host, "exec zhuye --version")
-}
-
-/// POSIX sh 单引号引用(内嵌单引号按 `'\''` 转义)。
-fn sh_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
-/// 组装 ssh argv;远端命令一律经 `sh -lc`(**登录 shell**)执行 ——
-/// bootstrap 把 zhuye 装到 `~/.local/bin`,非交互 ssh 命令的默认 PATH
-/// 不含它,登录 shell 才会读 `~/.profile` 把它带上。
-fn ssh_argv_with_remote_cmd(host: &RemoteHost, script: &str) -> Vec<String> {
-    let target = match &host.user {
-        Some(user) => format!("{user}@{}", host.host),
-        None => host.host.clone(),
+#[cfg(test)]
+pub fn ssh_argv_with_mode(host: &RemoteHost, script: &str, use_password: bool) -> Vec<String> {
+    let opts = SshCommandOpts {
+        use_password,
+        known_hosts_file: transport::known_hosts_path().map(|p| p.to_string_lossy().into_owned()),
+        ..Default::default()
     };
-    let mut argv = vec![
-        std::env::var(SSH_BIN_ENV).unwrap_or_else(|_| "ssh".to_string()),
-        "-o".into(),
-        "BatchMode=yes".into(),
-        "-o".into(),
-        "ConnectTimeout=10".into(),
-    ];
-    if host.port != 22 {
-        argv.push("-p".into());
-        argv.push(host.port.to_string());
-    }
-    argv.push(target);
-    // `--` 终结 ssh 选项解析;远端命令 = sh -lc(登录 shell 查 PATH)。
-    argv.push("--".into());
-    argv.push("sh".into());
-    argv.push("-lc".into());
-    argv.push(script.to_string());
-    argv
+    transport::ssh_argv_with_options(host, script, &opts)
 }
 
-/// ssh 进程 spawn 失败的错误文案:缺二进制NotFound 时给平台感知的
-/// 安装引导(Windows OpenSSH 客户端是可选功能,常未启用;macOS/Linux
-/// 系统自带;也可经 ZHUYE_REMOTE_SSH_BIN 显式指定)。
-pub fn spawn_error_message(bin: &str, e: std::io::Error) -> String {
-    if e.kind() == std::io::ErrorKind::NotFound {
-        return format!(
-            "未找到 ssh 可执行文件({bin}):{};可设 {SSH_BIN_ENV} 指向 ssh 路径",
-            if cfg!(target_os = "windows") {
-                "Windows 需在「设置 → 应用 → 可选功能」安装 OpenSSH 客户端,或使用 Git 自带的 ssh"
-            } else {
-                "macOS/Linux 系统自带 ssh,PATH 可能异常"
-            }
-        );
+/// 执行单次探测命令并返回版本输出或结构化错误。
+pub async fn probe_host_with_password(
+    host: &RemoteHost,
+    password: Option<&str>,
+) -> Result<String, String> {
+    let kh = known_hosts::ensure_host_trusted_for_cli(host).await?;
+    let opts = SshCommandOpts {
+        known_hosts_file: kh.clone(),
+        strict_host_key: kh.as_ref().map(|_| "yes"),
+        ..Default::default()
+    };
+    let (mut command, bin, guard) =
+        prepare_ssh_command_with_opts(host, "exec zhuye --version", password, opts)?;
+    command.stdin(Stdio::null());
+    let out = command
+        .output()
+        .await
+        .map_err(|e| spawn_error_message(&bin, e))?;
+    drop(guard);
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!(
+            "远端不可达或 zhuye 未安装(退出码 {:?}): {}; 确认已配密钥/密码且远端已装 zhuye CLI",
+            out.status.code(),
+            stderr.trim()
+        ));
     }
-    format!("ssh 进程启动失败({bin}): {e}")
+    let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if version.is_empty() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!(
+            "远端探测未返回版本信息(退出码 {:?}): {}",
+            out.status.code(),
+            stderr.trim()
+        ));
+    }
+    Ok(version)
 }
 
-/// 连接远程会话:spawn serve 子进程 → 等 `session_configured` 握手 →
-/// 登记句柄 + 启动事件泵。返回会话 sid(uuid 字符串)。
-pub async fn connect(agent: &MinimalAgent, host: &RemoteHost, cwd: &str) -> Result<String, String> {
-    validate_ssh_target(&host.host)?;
-    if let Some(ref user) = host.user {
-        validate_ssh_user(user)?;
+/// 建连或 `--resume` 恢复远程会话；返回会话 sid(uuid 字符串)。
+pub async fn connect_or_resume_with_password(
+    agent: &MinimalAgent,
+    host: &RemoteHost,
+    cwd: &str,
+    password: Option<&str>,
+    resume_sid: Option<&str>,
+) -> Result<String, String> {
+    let kh = known_hosts::ensure_host_trusted_for_cli(host).await?;
+    let resolved_cwd = sessions::resolve_remote_cwd(host, password, kh.clone(), cwd).await?;
+    let clean_resume = match resume_sid.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let tid =
+                ThreadId::parse_str(raw).map_err(|_| format!("无效的恢复会话 UUID: {raw}"))?;
+            Some(tid.to_string())
+        }
+        None => None,
+    };
+
+    // 建连前同步全量本地模型组与加密凭据至远端 `$HOME/.zhuye/`。
+    let _ = config_sync::sync_local_models_to_remote(agent, host, password, kh.clone()).await?;
+
+    // 如果是恢复远端会话且本地尚未缓存 Rollout 记录，先从远端读取供桌面界面重放。
+    if let Some(ref rsid) = clean_resume {
+        let need_fetch = {
+            let manager = agent.inner.remote_manager.lock().await;
+            !manager.rollout_cache.contains_key(rsid)
+        };
+        if need_fetch
+            && let Ok(recs) =
+                sessions::fetch_remote_rollout_records(host, password, kh.clone(), rsid).await
+            && !recs.is_empty()
+        {
+            let mut manager = agent.inner.remote_manager.lock().await;
+            manager.rollout_cache.insert(rsid.clone(), recs);
+        }
     }
-    let argv = ssh_argv(host, cwd);
-    let bin = argv[0].clone();
-    let mut command = tokio::process::Command::new(&bin);
-    command
-        .args(&argv[1..])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+
+    let script = match &clean_resume {
+        Some(rsid) => format!(
+            "exec zhuye serve --cwd {} --resume {}",
+            sh_quote(&resolved_cwd),
+            sh_quote(rsid)
+        ),
+        None => format!("exec zhuye serve --cwd {}", sh_quote(&resolved_cwd)),
+    };
+    let opts = SshCommandOpts {
+        known_hosts_file: kh.clone(),
+        strict_host_key: kh.as_ref().map(|_| "yes"),
+        ..Default::default()
+    };
+    let (mut command, bin, askpass_guard) =
+        prepare_ssh_command_with_opts(host, &script, password, opts)?;
     let mut child = command.spawn().map_err(|e| spawn_error_message(&bin, e))?;
     let stdin = child
         .stdin
@@ -231,138 +283,163 @@ pub async fn connect(agent: &MinimalAgent, host: &RemoteHost, cwd: &str) -> Resu
         .stdout
         .take()
         .ok_or_else(|| "ssh 子进程无 stdout".to_string())?;
+    let mut stderr_opt = child.stderr.take();
 
-    // 握手:等第一行(session_configured,EVENT_ID_NONE)。
     let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
-    let n = tokio::time::timeout(HANDSHAKE_TIMEOUT, reader.read_line(&mut line))
-        .await
-        .map_err(|_| "握手超时:远端 serve 未在时限内报告会话(检查 zhuye 是否已安装)".to_string())?
-        .map_err(|e| format!("读取握手失败: {e}"))?;
-    if n == 0 {
-        return Err("远端 serve 提前退出(无握手输出)".to_string());
-    }
-    let event: Event =
-        serde_json::from_str(line.trim()).map_err(|e| format!("握手行不是合法 Event: {e}"))?;
-    let sid = match &event.msg {
-        zhuye_protocol::EventMsg::SessionConfigured(configured) => configured.session_id,
-        other => {
-            return Err(format!(
-                "握手首行应为 session_configured,实际 {other:?}(检查远端 zhuye 版本)"
-            ));
+    let handshake =
+        askpass::read_handshake_session_id(&mut reader, &mut stderr_opt, HANDSHAKE_TIMEOUT).await;
+    drop(askpass_guard);
+    let (sid_str, pre_events) = match handshake {
+        Ok(res) => res,
+        Err(e) => {
+            let _ = child.kill().await;
+            return Err(e);
         }
     };
-    let sid_str = sid.to_string();
-
-    // stderr 归诊断日志(ssh 错误信息在这)。
-    if let Some(stderr) = child.stderr.take() {
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                tracing::warn!(target: "zhuye_remote", "{line}");
-            }
-        });
-    }
 
     let cancel = CancellationToken::new();
-    let handle = Arc::new(RemoteSessionHandle {
-        host: host.name.clone(),
-        cwd: cwd.to_string(),
+    let proc_arc = Arc::new(RemoteProcess {
         child: Mutex::new(child),
         stdin: Mutex::new(stdin),
         cancel: cancel.clone(),
     });
-
-    // 登记(幂等:同 sid 重连先清旧槽)。
-    {
+    let handle = {
         let mut manager = agent.inner.remote_manager.lock().await;
-        manager.sessions.insert(sid_str.clone(), handle);
+        if let Some(existing) = manager.sessions.get(&sid_str).cloned() {
+            if let Some(old_proc) = existing.process.lock().await.take() {
+                old_proc.cancel.cancel();
+                let _ = old_proc.child.lock().await.kill().await;
+            }
+            *existing.cwd.lock() = resolved_cwd.clone();
+            *existing.state.lock() = RemoteConnState::Connected;
+            *existing.process.lock().await = Some(proc_arc.clone());
+            existing
+        } else {
+            let h = Arc::new(RemoteSessionHandle {
+                host_config: host.clone(),
+                host: host.name.clone(),
+                cwd: ParkingMutex::new(resolved_cwd.clone()),
+                state: ParkingMutex::new(RemoteConnState::Connected),
+                process: Mutex::new(Some(proc_arc.clone())),
+            });
+            manager.sessions.insert(sid_str.clone(), h.clone());
+            h
+        }
+    };
+
+    for ev in pre_events {
+        pump::route_remote_event(agent, &sid_str, ev);
     }
 
-    // 事件泵:逐行解析 Event → 前台/后台分流(与本地 route_event 语义对齐)。
-    let pump_agent = agent.clone();
-    let pump_sid = sid_str.clone();
-    tokio::spawn(async move {
-        let mut lines = reader.lines();
-        loop {
-            tokio::select! {
-                _ = cancel.cancelled() => break,
-                next = lines.next_line() => match next {
-                    Ok(Some(line)) if line.trim().is_empty() => continue,
-                    Ok(Some(line)) => {
-                        let Ok(event) = serde_json::from_str::<Event>(line.trim()) else {
-                            tracing::warn!(target: "zhuye_remote", "非 Event 行忽略: {line:.120}");
-                            continue;
-                        };
-                        route_remote_event(&pump_agent, &pump_sid, event);
-                    }
-                    Ok(None) => break, // serve 进程退出
-                    Err(_) => break,
-                }
-            }
-        }
-        // 泵退出 = 会话断开:清前台插槽(若指本会话)并从注册表摘除。
-        set_foreground_remote_if(&pump_agent, &pump_sid, None);
-        let mut manager = pump_agent.inner.remote_manager.lock().await;
-        manager.sessions.remove(&pump_sid);
-        tracing::info!(target: "zhuye_remote", sid = %pump_sid, "远程会话断开");
-    });
+    pump::spawn_remote_pumps(
+        agent,
+        pump::RemotePumpArgs {
+            sid_str: sid_str.clone(),
+            host_name: host.name.clone(),
+            cwd: resolved_cwd,
+            reader,
+            stderr_opt,
+            handle,
+            cancel,
+        },
+    );
 
     Ok(sid_str)
 }
 
-/// 事件分流:前台(用户正在看的远程会话)进 session_tx;其余带 sid 进
-/// background_tx —— 与本地线程 route_event 同语义。
-fn route_remote_event(agent: &MinimalAgent, sid: &str, event: Event) {
-    if foreground_remote(agent).as_deref() == Some(sid) {
-        agent.sessions().emit_session_event(event);
-    } else {
-        // ThreadId(uuid)重建:协议 id 是 uuid 字符串。
-        if let Ok(tid) = zhuye_protocol::ThreadId::parse_str(sid) {
-            agent.sessions().emit_background_event(tid, event);
-        }
-    }
+/// 兼容旧签名：新建远程 SSH 会话。
+pub async fn connect_with_password(
+    agent: &MinimalAgent,
+    host: &RemoteHost,
+    cwd: &str,
+    password: Option<&str>,
+) -> Result<String, String> {
+    connect_or_resume_with_password(agent, host, cwd, password, None).await
 }
 
-/// 仅当前台插槽当前指 `sid` 时清除(泵退出 / 断开时避免误伤新会话)。
 fn set_foreground_remote_if(agent: &MinimalAgent, sid: &str, value: Option<String>) {
     agent.sessions().set_foreground_remote_if(sid, value);
 }
 
-/// 断开远程会话:取消泵 → 杀 serve 子进程(远端 rollout 已落盘,可 resume)。
+/// 断开并销毁远程会话记录。
 pub async fn disconnect(agent: &MinimalAgent, sid: &str) -> Result<(), String> {
     let handle = {
         let mut manager = agent.inner.remote_manager.lock().await;
+        manager.rollout_cache.remove(sid);
         manager.sessions.remove(sid)
     }
     .ok_or_else(|| format!("远程会话不存在: {sid}"))?;
-    handle.cancel.cancel();
-    let mut child = handle.child.lock().await;
-    let _ = child.kill().await;
+    if let Some(proc_h) = handle.process.lock().await.take() {
+        proc_h.cancel.cancel();
+        let mut child = proc_h.child.lock().await;
+        let _ = child.kill().await;
+    }
     set_foreground_remote_if(agent, sid, None);
     Ok(())
 }
 
-/// 列出活跃远程会话(uuid 字符串 + host + cwd)。
-pub async fn active_sessions(agent: &MinimalAgent) -> Vec<(String, String, String)> {
+/// 读取远端会话已缓存或现场拉取的 Rollout 回放记录。
+pub async fn take_or_fetch_remote_records(agent: &MinimalAgent, sid: &str) -> Vec<RolloutRecord> {
+    if let Some(cached) = {
+        let mut manager = agent.inner.remote_manager.lock().await;
+        manager.rollout_cache.remove(sid)
+    } {
+        return cached;
+    }
+    let host_cfg = {
+        let manager = agent.inner.remote_manager.lock().await;
+        manager.sessions.get(sid).map(|h| h.host_config.clone())
+    };
+    let Some(host) = host_cfg else {
+        return Vec::new();
+    };
+    let pw = if host.has_password {
+        askpass::load_ssh_password(&host.name)
+    } else {
+        None
+    };
+    let Ok(kh) = known_hosts::ensure_host_trusted_for_cli(&host).await else {
+        return Vec::new();
+    };
+    sessions::fetch_remote_rollout_records(&host, pw.as_deref(), kh, sid)
+        .await
+        .unwrap_or_default()
+}
+
+/// 切换活跃远程会话记录的工作目录（供远端 Worktree 切换与下次重连沿用）。
+pub async fn update_session_cwd(agent: &MinimalAgent, sid: &str, new_cwd: String) -> bool {
+    let manager = agent.inner.remote_manager.lock().await;
+    if let Some(handle) = manager.sessions.get(sid) {
+        *handle.cwd.lock() = new_cwd;
+        true
+    } else {
+        false
+    }
+}
+
+/// 列出进程内全部已知远程会话（含活跃与断线可恢复）。
+pub async fn active_sessions(agent: &MinimalAgent) -> Vec<RemoteSessionRecord> {
     let manager = agent.inner.remote_manager.lock().await;
     manager
         .sessions
         .iter()
-        .map(|(sid, h)| (sid.clone(), h.host.clone(), h.cwd.clone()))
+        .map(|(sid, h)| RemoteSessionRecord {
+            sid: sid.clone(),
+            host: h.host.clone(),
+            cwd: h.current_cwd(),
+            connected: h.is_connected(),
+            disconnect_reason: h.disconnect_reason(),
+        })
         .collect()
 }
 
-/// sid 是否为活跃远程会话(bind 分流用)。
+/// sid 是否为已知远程会话（含已断开但未手动销毁的会话，防止提交误落本地）。
 pub async fn is_remote_session(agent: &MinimalAgent, sid: &str) -> bool {
     let manager = agent.inner.remote_manager.lock().await;
     manager.sessions.contains_key(sid)
 }
 
-// ====== 提交路由 ======
-
-/// 把 Submission 写远端 stdin(serve 的 stdio 协议面)。事件经泵回前台上
-/// 述分流 —— 不需要本地 per-turn forwarder。
+/// 把 Submission 写远端 stdin（断开态拒绝回落本地，返回明确重连指引）。
 pub async fn submit_to_session(
     agent: &MinimalAgent,
     sid: &str,
@@ -372,94 +449,22 @@ pub async fn submit_to_session(
         let manager = agent.inner.remote_manager.lock().await;
         manager.sessions.get(sid).cloned()
     }
-    .ok_or_else(|| anyhow::anyhow!("远程会话不存在或已断开;重新连接后再提交"))?;
+    .ok_or_else(|| anyhow::anyhow!("远程会话不存在或已销毁，请重新连接"))?;
+    if !handle.is_connected() {
+        let detail = handle
+            .disconnect_reason()
+            .unwrap_or_else(|| "连接已断开".to_string());
+        anyhow::bail!("远程 SSH 会话已断开（{detail}），请先重连并恢复会话（--resume）后再发送");
+    }
+    let proc_opt = handle.process.lock().await.clone();
+    let proc_h = proc_opt.ok_or_else(|| anyhow::anyhow!("远程 SSH 通道已关闭，请重连恢复"))?;
     let mut line = serde_json::to_string(&submission)?;
     line.push('\n');
-    let mut stdin = handle.stdin.lock().await;
+    let mut stdin = proc_h.stdin.lock().await;
     stdin
         .write_all(line.as_bytes())
         .await
         .map_err(|e| anyhow::anyhow!("写入远端失败(会话可能已断开): {e}"))?;
     stdin.flush().await?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn host(name: &str) -> RemoteHost {
-        RemoteHost {
-            name: name.to_string(),
-            host: "example.invalid".to_string(),
-            port: 22,
-            user: None,
-        }
-    }
-
-    #[test]
-    fn ssh_argv_contains_batch_mode_and_login_shell_serve() {
-        let argv = ssh_argv(&host("dev"), "/home/me/proj");
-        assert_eq!(argv[0], "ssh");
-        assert!(argv.windows(2).any(|w| w == ["-o", "BatchMode=yes"]));
-        assert!(argv.windows(2).any(|w| w == ["-o", "ConnectTimeout=10"]));
-        assert!(argv.contains(&"example.invalid".to_string()));
-        // `--` 之后 = sh -lc 'exec zhuye serve --cwd …'(登录 shell:bootstrap
-        // 把 zhuye 装到 ~/.local/bin,只有登录 shell 的 PATH 才带它)。
-        let dd = argv.iter().position(|a| a == "--").unwrap();
-        assert_eq!(
-            &argv[dd + 1..dd + 3],
-            &["sh".to_string(), "-lc".to_string()]
-        );
-        let script = &argv[dd + 3];
-        assert!(script.contains("exec zhuye serve --cwd"), "{script}");
-        assert!(script.contains("'/home/me/proj'"), "cwd 应带引号: {script}");
-    }
-
-    #[test]
-    fn ssh_argv_includes_user_and_nondefault_port() {
-        let mut h = host("dev");
-        h.user = Some("me".to_string());
-        h.port = 2222;
-        let argv = ssh_argv(&h, "/tmp");
-        assert!(argv.contains(&"me@example.invalid".to_string()));
-        assert!(argv.windows(2).any(|w| w == ["-p", "2222"]));
-    }
-
-    #[test]
-    fn ssh_argv_omits_port_flag_for_default() {
-        let argv = ssh_argv(&host("dev"), "/tmp");
-        assert!(!argv.iter().any(|a| a == "-p"));
-    }
-
-    #[test]
-    fn sh_quote_escapes_embedded_single_quotes() {
-        assert_eq!(sh_quote("/opt/proj"), "'/opt/proj'");
-        // 内嵌单引号按 POSIX 惯例转义为 '\''。
-        assert_eq!(sh_quote("it's"), "'it'\\''s'");
-    }
-
-    #[test]
-    fn hosts_round_trip_through_json() {
-        let dir = tempfile::tempdir().unwrap();
-        // 直接测 serde 形态(文件路径经 paths 单测覆盖)。
-        let hosts = vec![
-            host("dev"),
-            RemoteHost {
-                port: 2200,
-                ..host("box")
-            },
-        ];
-        let json = serde_json::to_string(&hosts).unwrap();
-        let back: Vec<RemoteHost> = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, hosts);
-        assert_eq!(back[1].port, 2200);
-        drop(dir);
-    }
-
-    #[tokio::test]
-    async fn is_remote_session_false_for_unknown_sid() {
-        let agent = MinimalAgent::new_empty();
-        assert!(!is_remote_session(&agent, "00000000-0000-4000-8000-000000000001").await);
-    }
 }

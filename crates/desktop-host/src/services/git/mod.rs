@@ -1,5 +1,7 @@
 //! Git 集成服务 —— status / diff / log / stage / unstage / commit / branches / worktrees / PR。
 
+mod async_ops;
+mod remote;
 mod status;
 
 use std::path::PathBuf;
@@ -10,6 +12,11 @@ use status::parse_status_z;
 
 pub use crate::domain::git_branch::BranchInfo;
 pub use crate::domain::worktree::WorktreeInfo;
+pub use async_ops::{
+    create_worktree_async, gh_pr_list_async, git_branches_async, git_checkout_async,
+    git_commit_async, git_diff_async, git_log_async, git_stage_async, git_status_async,
+    git_unstage_async, list_worktrees_async, prune_worktrees_async, remove_worktree_async,
+};
 
 use crate::error::{HostError, HostResult};
 use crate::state::MinimalAgent;
@@ -169,17 +176,7 @@ pub fn git_diff(agent: &MinimalAgent, staged: Option<bool>) -> HostResult<String
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-/// 读取最近 N 条 git 提交日志。
-pub fn git_log(agent: &MinimalAgent, limit: Option<usize>) -> HostResult<Vec<GitLogEntry>> {
-    let n = limit.unwrap_or(20).to_string();
-    let fmt = "%H%x1f%h%x1f%an%x1f%at%x1f%s";
-    let out = run_git(agent, &["log", &format!("--pretty=format:{fmt}"), "-n", &n])?;
-    if !out.status.success() {
-        return Err(HostError {
-            msg: format!("git log failed: {}", String::from_utf8_lossy(&out.stderr)),
-        });
-    }
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+pub(crate) fn parse_git_log_output(stdout: &str) -> Vec<GitLogEntry> {
     let mut entries = Vec::new();
     for line in stdout.lines() {
         let parts: Vec<&str> = line.split('\u{1f}').collect();
@@ -195,7 +192,20 @@ pub fn git_log(agent: &MinimalAgent, limit: Option<usize>) -> HostResult<Vec<Git
             subject: parts[4].to_string(),
         });
     }
-    Ok(entries)
+    entries
+}
+
+/// 读取最近 N 条 git 提交日志。
+pub fn git_log(agent: &MinimalAgent, limit: Option<usize>) -> HostResult<Vec<GitLogEntry>> {
+    let n = limit.unwrap_or(20).to_string();
+    let fmt = "%H%x1f%h%x1f%an%x1f%at%x1f%s";
+    let out = run_git(agent, &["log", &format!("--pretty=format:{fmt}"), "-n", &n])?;
+    if !out.status.success() {
+        return Err(HostError {
+            msg: format!("git log failed: {}", String::from_utf8_lossy(&out.stderr)),
+        });
+    }
+    Ok(parse_git_log_output(&String::from_utf8_lossy(&out.stdout)))
 }
 
 /// stage 文件；`paths` 为空时相当于 `git add --all`。
@@ -282,6 +292,39 @@ pub fn git_checkout(agent: &MinimalAgent, branch: &str) -> HostResult<()> {
     })
 }
 
+pub(crate) fn parse_gh_pr_json(stdout: &[u8]) -> HostResult<Vec<GhPullRequest>> {
+    #[derive(serde::Deserialize)]
+    #[allow(non_snake_case)]
+    struct RawPr {
+        number: u64,
+        title: String,
+        headRefName: String,
+        author: Option<RawAuthor>,
+        updatedAt: String,
+        url: String,
+        isDraft: bool,
+    }
+    #[derive(serde::Deserialize)]
+    struct RawAuthor {
+        login: String,
+    }
+    let raw: Vec<RawPr> = serde_json::from_slice(stdout).map_err(|e| HostError {
+        msg: format!("parse gh output: {e}"),
+    })?;
+    Ok(raw
+        .into_iter()
+        .map(|pr| GhPullRequest {
+            number: pr.number,
+            title: pr.title,
+            head_ref: pr.headRefName,
+            author: pr.author.map(|a| a.login).unwrap_or_default(),
+            updated_at: pr.updatedAt,
+            url: pr.url,
+            draft: pr.isDraft,
+        })
+        .collect())
+}
+
 /// 调用 `gh pr list` 列出当前仓库打开中的 GitHub PR。
 pub fn gh_pr_list(agent: &MinimalAgent, limit: Option<usize>) -> HostResult<Vec<GhPullRequest>> {
     let limit = limit.unwrap_or(20).clamp(1, 50);
@@ -310,34 +353,5 @@ pub fn gh_pr_list(agent: &MinimalAgent, limit: Option<usize>) -> HostResult<Vec<
             msg: stderr.trim().to_string(),
         });
     }
-    #[derive(serde::Deserialize)]
-    #[allow(non_snake_case)]
-    struct RawPr {
-        number: u64,
-        title: String,
-        headRefName: String,
-        author: Option<RawAuthor>,
-        updatedAt: String,
-        url: String,
-        isDraft: bool,
-    }
-    #[derive(serde::Deserialize)]
-    struct RawAuthor {
-        login: String,
-    }
-    let raw: Vec<RawPr> = serde_json::from_slice(&output.stdout).map_err(|e| HostError {
-        msg: format!("parse gh output: {e}"),
-    })?;
-    Ok(raw
-        .into_iter()
-        .map(|pr| GhPullRequest {
-            number: pr.number,
-            title: pr.title,
-            head_ref: pr.headRefName,
-            author: pr.author.map(|a| a.login).unwrap_or_default(),
-            updated_at: pr.updatedAt,
-            url: pr.url,
-            draft: pr.isDraft,
-        })
-        .collect())
+    parse_gh_pr_json(&output.stdout)
 }

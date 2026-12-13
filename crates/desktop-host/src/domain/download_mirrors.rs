@@ -5,11 +5,14 @@
 
 use serde::{Deserialize, Serialize};
 
-/// 内置 GitHub Releases / Raw 加速代理列表（默认故障转移链）。
+/// 内置 GitHub Releases / Raw 加速代理列表（面向全球及中国大陆：`gh-proxy.com` 首选，资产链路含 `ghfast.top` 备用）。
 pub const BUILTIN_GITHUB_PROXIES: &[(&str, &str)] = &[
     ("gh-proxy.com", "https://gh-proxy.com/"),
     ("ghfast.top", "https://ghfast.top/"),
 ];
+
+/// 可选环境变量：覆盖默认 GitHub 加速代理前缀（例如 `https://gh-proxy.com/`）。
+pub const GITHUB_PROXY_ENV: &str = "ZHUYE_GITHUB_PROXY";
 
 /// 内置 HuggingFace 模型加速镜像站。
 pub const BUILTIN_HF_MIRRORS: &[(&str, &str)] = &[("hf-mirror.com", "https://hf-mirror.com")];
@@ -71,6 +74,73 @@ pub fn hf_model_resolve_url(repo: &str, revision: &str, file_name: &str) -> Stri
     format!("https://huggingface.co/{repo}/resolve/{rev}/{file}")
 }
 
+/// 判定 GitHub URL 是否需要全协议能力代理（REST API / Releases Atom / HTML 页面，需跳过仅放行下载的镜像以免 403）。
+pub fn github_url_requires_full_proxy(github_url: &str) -> bool {
+    let clean = github_url.split('?').next().unwrap_or(github_url);
+    clean.starts_with("https://api.github.com/")
+        || clean.ends_with("/releases.atom")
+        || clean.ends_with("/releases")
+}
+
+/// 生成 GitHub API（`api.github.com`）多路候选地址：优先 `gh-proxy.com`（及自定义代理），失败回退 GitHub 直连。
+pub fn resolve_github_api_candidates_with_mode(
+    api_url: &str,
+    opts: &DownloadAccelerationOptions,
+) -> Vec<MirrorCandidate> {
+    let mut out = Vec::new();
+    let custom_raw = opts
+        .custom_mirror
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let push_custom = |list: &mut Vec<MirrorCandidate>| {
+        let Some(raw) = custom_raw else {
+            return;
+        };
+        let trimmed = raw.trim_end_matches('/');
+        if looks_like_github_proxy(trimmed) || !trimmed.ends_with(".json") {
+            push_unique(
+                list,
+                "自定义加速代理".to_string(),
+                format!("{trimmed}/{api_url}"),
+            );
+        }
+    };
+    let push_builtin = |list: &mut Vec<MirrorCandidate>| {
+        for (label, prefix) in BUILTIN_GITHUB_PROXIES {
+            if github_url_requires_full_proxy(api_url) && *label != "gh-proxy.com" {
+                continue;
+            }
+            let base = prefix.trim_end_matches('/');
+            push_unique(list, (*label).to_string(), format!("{base}/{api_url}"));
+        }
+    };
+    let push_direct = |list: &mut Vec<MirrorCandidate>| {
+        push_unique(list, "GitHub 直连".to_string(), api_url.to_string());
+    };
+
+    match opts.mode {
+        MirrorMode::AutoFailover => {
+            push_custom(&mut out);
+            push_builtin(&mut out);
+            push_direct(&mut out);
+        }
+        MirrorMode::DirectFirst => {
+            push_direct(&mut out);
+            push_custom(&mut out);
+            push_builtin(&mut out);
+        }
+        MirrorMode::CustomOnly => {
+            push_custom(&mut out);
+            if out.is_empty() {
+                push_direct(&mut out);
+            }
+        }
+    }
+    out
+}
+
 /// 生成按策略排序的 GitHub 资源候选下载地址列表。
 pub fn resolve_github_candidates_with_mode(
     github_url: &str,
@@ -119,7 +189,11 @@ pub fn resolve_github_candidates_with_mode(
     };
 
     let push_builtin = |list: &mut Vec<MirrorCandidate>| {
+        let full_proxy_only = github_url_requires_full_proxy(github_url);
         for (label, prefix) in BUILTIN_GITHUB_PROXIES {
+            if full_proxy_only && *label != "gh-proxy.com" {
+                continue;
+            }
             let base = prefix.trim_end_matches('/');
             push_unique(list, (*label).to_string(), format!("{base}/{github_url}"));
         }
@@ -310,6 +384,31 @@ mod tests {
         let cands = resolve_github_candidates_with_mode(&gh, "SHA256SUMS.txt", None, &opts);
         assert_eq!(cands[0].label, "GitHub 直连");
         assert_eq!(cands[1].label, "gh-proxy.com");
+    }
+
+    #[test]
+    fn api_and_atom_candidates_prefer_gh_proxy_and_skip_asset_only_mirrors() {
+        let atom = "https://github.com/Asketisch/ZhuYe/releases.atom";
+        let atom_cands = resolve_github_candidates_with_mode(
+            atom,
+            "releases.atom",
+            None,
+            &DownloadAccelerationOptions::default(),
+        );
+        assert_eq!(atom_cands[0].label, "gh-proxy.com");
+        assert!(!atom_cands.iter().any(|c| c.label == "ghfast.top"));
+        assert_eq!(atom_cands.last().unwrap().label, "GitHub 直连");
+
+        let api = "https://api.github.com/repos/Asketisch/ZhuYe-Desktop/releases/latest";
+        let api_cands =
+            resolve_github_api_candidates_with_mode(api, &DownloadAccelerationOptions::default());
+        assert_eq!(api_cands[0].label, "gh-proxy.com");
+        assert_eq!(
+            api_cands[0].url,
+            "https://gh-proxy.com/https://api.github.com/repos/Asketisch/ZhuYe-Desktop/releases/latest"
+        );
+        assert!(!api_cands.iter().any(|c| c.label == "ghfast.top"));
+        assert_eq!(api_cands.last().unwrap().label, "GitHub 直连");
     }
 
     #[test]
