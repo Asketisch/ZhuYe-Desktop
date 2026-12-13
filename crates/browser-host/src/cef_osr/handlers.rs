@@ -50,6 +50,11 @@ wrap_download_handler! {
                 .lock()
                 .map_or_else(|_| std::env::temp_dir(), |g| g.clone());
             let _ = std::fs::create_dir_all(&dir);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+            }
             let raw_name = suggested_name
                 .map(ToString::to_string)
                 .filter(|s| !s.is_empty())
@@ -157,8 +162,10 @@ wrap_jsdialog_handler! {
             if let Some(s) = suppress_message {
                 *s = 0;
             }
+            // 对话框安全策略：`confirm` / `prompt` 默认拒绝，仅通知 CDP 观察者；`alert` 允许关闭。
+            let accept = if dialog_type == JsdialogType::ALERT { 1 } else { 0 };
             if let Some(cb) = callback {
-                cb.cont(1, None);
+                cb.cont(accept, None);
             }
             1
         }

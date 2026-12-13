@@ -46,12 +46,16 @@ impl SidecarSession {
 
     /// 构造初始握手 `Ready` 事件。
     pub fn ready_event(&self, engine_version: Option<String>) -> SidecarToHost {
+        let auth_token = std::env::var("ZHUYE_SIDECAR_TOKEN")
+            .ok()
+            .filter(|s| !s.is_empty());
         SidecarToHost::Ready {
             protocol_version: IPC_PROTOCOL_VERSION,
             cef_active: self.active,
             cdp_port: None,
             cdp_ws_path: None,
             engine_version,
+            auth_token,
         }
     }
 

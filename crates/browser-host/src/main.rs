@@ -1,5 +1,8 @@
 //! `zhuye-browser-host` Sidecar 进程入口（支持标准桥接、测试图案与 `--features cef-osr` 真实渲染）。
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use std::path::PathBuf;
 
 use zhuye_browser_host::server::{SidecarConfig, run_sidecar_client};
