@@ -43,16 +43,11 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: '. -> target'
-
-      # 锁 ^0.22:0.21.x 移除了 --format 参数且解析不了新版 advisory DB
-      # 的 CVSS 4.0 条目(RUSTSEC-2026-0073 实测);0.22 恢复 --format
-      # 并支持 CVSS 4.0。
+      # 直接下载预编译 cargo-audit 二进制（~2s），免去每次 ~156s 源码编译与多余缓存占用。
       - name: Install cargo-audit
-        run: cargo install cargo-audit --locked --version "^0.22"
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit@0.22
 
       - name: Run cargo audit
         # cargo-audit 在漏洞或 --deny warnings 覆盖的警告(unmaintained 等)

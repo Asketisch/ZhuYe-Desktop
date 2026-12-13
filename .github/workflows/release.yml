@@ -17,6 +17,10 @@ concurrency:
   group: release-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
 jobs:
   gate:
     name: release gate (static + frontend + backend + e2e)
@@ -48,6 +52,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
+          prefix-key: 'v1-dev'
+          shared-key: 'ubuntu-x64'
+          save-if: false
 
       - name: Setup Linux GPUI & Xvfb deps
         uses: ./.github/actions/setup-linux-gpui
@@ -59,6 +66,8 @@ jobs:
           E2E_REQUIRED: '1'
           GATE_STRICT: '1'
           BACKEND_COVERAGE: '0'
+          BACKEND_LOCKED: '1'
+          FRONTEND_SKIP_CHECK: '1'
         run: bash tests/run_all.sh static frontend backend e2e
 
       - name: Upload release review report
@@ -94,6 +103,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
+          prefix-key: 'v1-dev'
+          shared-key: 'ubuntu-x64'
+          save-if: false
 
       - name: Setup Linux GPUI system deps
         uses: ./.github/actions/setup-linux-gpui
@@ -101,6 +113,7 @@ jobs:
       - name: Run headless desktop e2e gateway suite
         env:
           GATE_STRICT: '1'
+          ZHUYE_E2E_JOBS: '4'
         run: bash tests/run_all.sh e2e-gateway
 
   build:
@@ -164,7 +177,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
-          key: ${{ matrix.os }}
+          prefix-key: 'v1-dev'
+          shared-key: ${{ matrix.os }}
+          save-if: false
 
       - name: Setup Linux GPUI, Xvfb & AppImage deps
         uses: ./.github/actions/setup-linux-gpui

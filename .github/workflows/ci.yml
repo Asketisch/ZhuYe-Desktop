@@ -2,17 +2,15 @@
 #
 # 触发与分层覆盖：
 #   - runner-tests / fmt：Python 调度器与可靠性选择器自测、rustfmt（L1 静态审查已拆分至常驻 docs-gate.yml,不受 paths-ignore 影响）
-#   - rust-linux：L2（frontend）+ L3（backend，含 cargo metadata、doctest、全量测试、ignored.awk、集成目标完整性）+ --locked 校验
-#   - rust-cross-os（Windows x64/x86/arm64）/ rust-macos（macOS）：clippy --locked、doctest 与全目标测试（arm64 为交叉编译校验）
-#   - e2e-gateway：无头 desktop_ipc_bridge + ScriptedGateway 离线全链路（12 组 36 场景）
-#   - e2e-native / e2e-native-macos：三平台 L5 原生 GPUI 窗口冒烟（含 Windows x64/x86）+ 跨平台 harness 自测
-#   - package-and-perf / package-and-perf-macos（main/develop push & 手动触发）：scripts/build.sh --fast + L4 发布产物审计 + tests/performance.py 性能门禁
-# macOS 容量策略：托管 macOS arm64 runner 排队超过获取窗口会硬失败
-# ("not acquired by Runner of type hosted")。job 级共享并发组实测反噬
-# （并发队列对排队中请求"最新优先",多 run 并发时旧 run 的排队 job 被取消）,
-# 故跨 run 不设车道,仅保留单 run 内 needs 串行;获取超时类失败由 ci-retry
-# 工作流自动重试失败 job（见 .github/workflows/ci-retry.yml）。
-# 注意：本仓库通过 `zhuye-agent/` submodule 引用核心 crate，Rust 相关 job 必须递归 checkout submodule。
+#   - rust-linux：L2+L3（backend 内统一执行全部 gpui/desktop-host/browser-ipc/browser-host 测试 + clippy + metadata + ignored.awk）+ 产出无头 E2E 二进制
+#   - rust-cross-os（Windows x64/arm64）/ rust-macos（macOS + 同机原生窗口 E2E）：合并特征单次编译 clippy + test + doctest + 产出下游 E2E 二进制
+#   - e2e-gateway：下载 linux 预构建 desktop_ipc_bridge，4 并发跑 12 组 36 离线网关场景（0 Rust 编译/缓存）
+#   - ssh-windows-e2e：下载 windows-x64 预构建二进制，走真实 OpenSSH / askpass 验证（0 Rust 编译/缓存）
+#   - e2e-native-ubuntu / e2e-native-windows：下载预构建 zhuye-desktop 跑原生窗口冒烟（0 Rust 编译/缓存）
+#   - package-and-perf-*（main push / 每日 schedule / 手动触发）：按平台独立解锁并行打包 + L4 产物审计 + 冷启动检查（Ubuntu 跑全量 release-fast 微基准）
+# 缓存策略：全库严格收拢为 4 个 dev 缓存 + 4 个 pkg 缓存（总量 < 9 GiB < GitHub 10 GiB 上限），
+# PR 仅只读恢复不写入（save-if 仅限 main/develop push），彻底消除缓存驱逐死循环；
+# macOS 容量策略：e2e-native-macos 直接合入 rust-macos 同机执行，不再二次申请稀缺 macOS runner。
 
 name: ci
 
@@ -29,6 +27,9 @@ on:
     paths-ignore:
       - '**.md'
       - 'docs/**'
+  schedule:
+    # 每日 UTC 19:17（北京时间 03:17）：低峰期跑全平台打包与性能基准并保鲜主干缓存
+    - cron: '17 19 * * *'
   workflow_dispatch:
 
 permissions:
@@ -36,10 +37,12 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 env:
   CARGO_TERM_COLOR: always
+  # 禁用 CI 增量编译：避免 release-fast 在一次性 Runner 上做冗余增量图序列化并膨胀缓存
+  CARGO_INCREMENTAL: '0'
 
 jobs:
   runner-tests:
@@ -88,24 +91,43 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: clippy
 
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
+          prefix-key: 'v1-dev'
+          shared-key: 'ubuntu-x64'
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') }}
 
       - name: Setup Linux GPUI system deps
         uses: ./.github/actions/setup-linux-gpui
 
-      - name: Verify locked workspace check
-        run: cargo check --locked --workspace --all-targets
-
-      - name: Run L2 frontend & L3 backend gates
+      - name: Run L2+L3 gates (backend covers all 4 workspace crates incl. gpui)
         env:
           GATE_STRICT: '1'
           BACKEND_COVERAGE: '0'
-        run: bash tests/run_all.sh frontend backend
+          BACKEND_SKIP_FMT: '1'
+          BACKEND_LOCKED: '1'
+        run: bash tests/run_all.sh backend
+
+      - name: Build debug binaries for downstream E2E
+        run: |
+          cargo build --locked -p gpui --bin zhuye-desktop
+          cargo build --locked -p desktop-host --example desktop_ipc_bridge
+          mkdir -p .ci-e2e-bins
+          cp target/debug/zhuye-desktop .ci-e2e-bins/
+          cp target/debug/examples/desktop_ipc_bridge .ci-e2e-bins/
+
+      - name: Upload Ubuntu E2E binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-bins-ubuntu
+          retention-days: 1
+          compression-level: 6
+          if-no-files-found: error
+          path: .ci-e2e-bins/*
 
       - name: Upload L2/L3 diagnostics
         if: failure()
@@ -116,10 +138,9 @@ jobs:
           if-no-files-found: ignore
           path: |
             .test-results/release-review.md
-            .test-results/frontend-*.log
             .test-results/backend-*.log
 
-  # Windows 双架构原生腿（x64 / arm64）: 与 macOS 分离，避免 job 级并发组连带排队非 macOS 平台。
+  # Windows 双架构原生腿（x64 / arm64）: 统一特征单次编译并产出下游 E2E 二进制
   rust-cross-os:
     name: rust clippy & test (${{ matrix.label }})
     needs: fmt
@@ -132,12 +153,10 @@ jobs:
             label: windows-x64
             runner: windows-latest
             target: x86_64-pc-windows-msvc
-            run_tests: true
           - os: windows-arm64
             label: windows-arm64
             runner: windows-11-arm
             target: aarch64-pc-windows-msvc
-            run_tests: true
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -159,57 +178,50 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
-          key: ${{ matrix.target }}
+          prefix-key: 'v1-dev'
+          shared-key: ${{ matrix.target }}
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') }}
 
       - name: cargo clippy --locked (own crates)
         run: cargo clippy --locked --target ${{ matrix.target }} -p browser-ipc -p browser-host -p desktop-host -p gpui --all-targets
 
-      - name: cargo test --locked --doc (own crates)
-        run: cargo test --locked --target ${{ matrix.target }} -p browser-ipc -p browser-host -p desktop-host -p gpui --doc
-
-      - name: cargo test --locked (own crates)
+      - name: cargo test --locked (unified features + doc)
         env:
-          RUST_TEST_THREADS: ${{ matrix.rust_test_threads || '4' }}
+          RUST_TEST_THREADS: '4'
         run: |
-          cargo test --locked --target ${{ matrix.target }} -p browser-ipc -p browser-host -p desktop-host --all-targets --no-fail-fast
-          cargo test --locked --target ${{ matrix.target }} -p gpui --features test-support --all-targets --no-fail-fast
+          cargo test --locked --target ${{ matrix.target }} -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --no-fail-fast
+          cargo test --locked --target ${{ matrix.target }} -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --doc
 
-  # macOS 腿:与 Windows 腿分离,便于独立命名检查与后续 needs 串行。
+      - name: Build debug binaries for downstream E2E
+        shell: bash
+        env:
+          TARGET_TRIPLE: ${{ matrix.target }}
+          IS_X64: ${{ matrix.os == 'windows-x86_64' }}
+        run: |
+          set -euo pipefail
+          cargo build --locked --target "$TARGET_TRIPLE" -p gpui --bin zhuye-desktop
+          mkdir -p .ci-e2e-bins
+          cp "target/${TARGET_TRIPLE}/debug/zhuye-desktop.exe" .ci-e2e-bins/
+          if [ "$IS_X64" = "true" ]; then
+            cargo build --locked --target "$TARGET_TRIPLE" -p desktop-host --example desktop_ipc_bridge --bin zhuye-ssh-askpass
+            cp "target/${TARGET_TRIPLE}/debug/examples/desktop_ipc_bridge.exe" .ci-e2e-bins/
+            cp "target/${TARGET_TRIPLE}/debug/zhuye-ssh-askpass.exe" .ci-e2e-bins/
+          fi
+
+      - name: Upload Windows E2E binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-bins-${{ matrix.os }}
+          retention-days: 1
+          compression-level: 6
+          if-no-files-found: error
+          path: .ci-e2e-bins/*
+
+  # macOS 腿: 合入原生 GPUI 窗口 E2E 同机顺序执行，直接复用温热 target 并免去二次申请稀缺 macOS runner
   rust-macos:
-    name: rust clippy & test (macos)
+    name: rust clippy, test & e2e (macos)
     needs: fmt
     runs-on: macos-latest
-    steps:
-      - name: Checkout (with submodules)
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: '. -> target'
-
-      - name: cargo clippy --locked (own crates)
-        run: cargo clippy --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --all-targets
-
-      - name: cargo test --locked --doc (own crates)
-        run: cargo test --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --doc
-
-      - name: cargo test --locked (own crates)
-        run: |
-          cargo test --locked -p browser-ipc -p browser-host -p desktop-host --all-targets --no-fail-fast
-          cargo test --locked -p gpui --features test-support --all-targets --no-fail-fast
-
-  e2e-gateway:
-    name: headless e2e gateway (ubuntu)
-    needs: fmt
-    runs-on: ubuntu-24.04
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -222,19 +234,92 @@ jobs:
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
+          prefix-key: 'v1-dev'
+          shared-key: 'macos-arm64'
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') }}
 
-      - name: Setup Linux GPUI system deps
+      - name: cargo clippy --locked (own crates)
+        run: cargo clippy --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --all-targets
+
+      - name: cargo test --locked (unified features + doc)
+        run: |
+          cargo test --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --no-fail-fast
+          cargo test --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --doc
+
+      - name: Test native e2e harness
+        shell: bash
+        run: |
+          bash tests/static/lib.test.sh
+          bash tests/static/e2e-deps.test.sh
+          bash tests/static/e2e-scenarios.test.sh
+          bash tests/static/e2e-window-env.test.sh
+          bash tests/static/e2e-windows-env.test.sh
+
+      - name: Pre-build debug binary (outside scenario timeout)
+        shell: bash
+        run: |
+          cargo build --locked -p gpui --bin zhuye-desktop
+          echo "E2E_APP_BIN=$(cd target/debug && pwd)/zhuye-desktop" >> "$GITHUB_ENV"
+
+      - name: Run native GPUI e2e
+        shell: bash
+        env:
+          E2E_REQUIRED: '1'
+          GATE_STRICT: '1'
+          E2E_APP_BIN: ${{ env.E2E_APP_BIN }}
+        run: bash tests/run_all.sh e2e
+
+      - name: Upload native e2e diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-e2e-macos
+          include-hidden-files: true
+          if-no-files-found: ignore
+          path: |
+            .test-results/release-review.md
+            .test-results/e2e-*.log
+            .test-results/e2e-scenarios/
+
+  e2e-gateway:
+    name: headless e2e gateway (ubuntu)
+    needs: rust-linux
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Setup Linux GPUI runtime deps
         uses: ./.github/actions/setup-linux-gpui
 
-      - name: Run headless desktop e2e gateway suite
+      - name: Download prebuilt desktop_ipc_bridge
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-bins-ubuntu
+          path: .ci-e2e-bins
+
+      - name: Run headless desktop e2e gateway suite (4x parallel)
         env:
           GATE_STRICT: '1'
-        run: bash tests/run_all.sh e2e-gateway
+          ZHUYE_E2E_JOBS: '4'
+          ZHUYE_E2E_AUTO_BUILD: '0'
+        run: |
+          chmod +x .ci-e2e-bins/desktop_ipc_bridge
+          export ZHUYE_DESKTOP_IPC_BIN="$(pwd)/.ci-e2e-bins/desktop_ipc_bridge"
+          bash tests/run_all.sh e2e-gateway
 
       - name: Upload gateway diagnostics
         if: failure()
@@ -247,10 +332,10 @@ jobs:
             .test-results/release-review.md
             .test-results/e2e-gateway.*
 
-  # Windows -> OpenSSH E2E 门禁:安装上游 zhuye CLI 并通过真实 OpenSSH / askpass 验证建连、模型同步、文件/Git 代理与 --resume
+  # Windows -> OpenSSH E2E 门禁: 下载预构建桥接与 askpass，安装上游 zhuye CLI 并走真实 OpenSSH 验证
   ssh-windows-e2e:
     name: ssh remote e2e (windows-latest)
-    needs: fmt
+    needs: rust-cross-os
     runs-on: windows-latest
     steps:
       - name: Checkout (with submodules)
@@ -262,17 +347,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Setup Windows target toolchain
-        uses: ./.github/actions/setup-windows-target
-
-      - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
+      - name: Download prebuilt Windows x64 E2E binaries
+        uses: actions/download-artifact@v8
         with:
-          workspaces: '. -> target'
-          key: windows-latest-ssh
+          name: e2e-bins-windows-x86_64
+          path: .ci-e2e-bins
 
       - name: Install upstream ZhuYe CLI & configure loopback OpenSSH Server
         shell: pwsh
@@ -324,6 +403,9 @@ jobs:
 
       - name: Run Windows OpenSSH acceptance (known_hosts + askpass + model sync + files/git + resume)
         shell: pwsh
+        env:
+          ZHUYE_BRIDGE_BIN: ${{ github.workspace }}\.ci-e2e-bins\desktop_ipc_bridge.exe
+          ZHUYE_SSH_ASKPASS_BIN: ${{ github.workspace }}\.ci-e2e-bins\zhuye-ssh-askpass.exe
         run: |
           $ErrorActionPreference = 'Stop'
           python tests/live/windows_ssh_acceptance.py `
@@ -334,23 +416,10 @@ jobs:
             --remote-cwd '/c/zhuye-ci-repo' `
             --expected-file 'README.md'
 
-  e2e-native:
-    name: native gpui e2e (${{ matrix.os }})
-    needs: fmt
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu
-            runner: ubuntu-24.04
-            target: ''
-          - os: windows-x86_64
-            runner: windows-latest
-            target: x86_64-pc-windows-msvc
-          - os: windows-arm64
-            runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
+  e2e-native-ubuntu:
+    name: native gpui e2e (ubuntu)
+    needs: rust-linux
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -361,26 +430,16 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Setup Windows target toolchain
-        uses: ./.github/actions/setup-windows-target
-        with:
-          target: ${{ matrix.target }}
-
-      - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: '. -> target'
-          key: ${{ matrix.os }}
-
       - name: Setup Linux GPUI & Xvfb deps
         uses: ./.github/actions/setup-linux-gpui
         with:
           xvfb: 'true'
+
+      - name: Download prebuilt debug binary
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-bins-ubuntu
+          path: .ci-e2e-bins
 
       - name: Test native e2e harness
         shell: bash
@@ -391,35 +450,73 @@ jobs:
           bash tests/static/e2e-window-env.test.sh
           bash tests/static/e2e-windows-env.test.sh
 
-      # 预构建调试二进制:单场景 900s 时限原本同时覆盖首次构建与窗口探测,
-      # 托管 runner 上构建吃掉大半预算导致贴线超时(develop run 47177476355
-      # 实证:成功 run 探测阶段也要 ~570s)。构建移出计时窗口后,900s 仅守护
-      # 启动与探测,E2E_APP_BIN 使场景内跳过构建(tests/e2e/run.sh 支持)。
-      # 路径在 bash 内转 POSIX 绝对路径写入 GITHUB_ENV:run.sh 校验要求以
-      # `/` 开头,Windows 的 github.workspace 反斜杠盘符路径会被拒
-      # (main run 47190064915 实证)。
-      - name: Pre-build debug binary (outside scenario timeout)
+      - name: Run native GPUI e2e
         shell: bash
         env:
-          TARGET_TRIPLE: ${{ matrix.target }}
+          E2E_REQUIRED: '1'
+          GATE_STRICT: '1'
         run: |
-          if [ -n "$TARGET_TRIPLE" ]; then
-            cargo build --locked --target "$TARGET_TRIPLE" -p gpui --bin zhuye-desktop
-            bin="target/${TARGET_TRIPLE}/debug/zhuye-desktop"
-          else
-            cargo build --locked -p gpui --bin zhuye-desktop
-            bin="target/debug/zhuye-desktop"
-          fi
-          [ "${RUNNER_OS:-}" != "Windows" ] || bin="${bin}.exe"
-          echo "E2E_APP_BIN=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")" >> "$GITHUB_ENV"
+          chmod +x .ci-e2e-bins/zhuye-desktop
+          export E2E_APP_BIN="$(pwd)/.ci-e2e-bins/zhuye-desktop"
+          bash tests/run_all.sh e2e
+
+      - name: Upload native e2e diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-e2e-ubuntu
+          include-hidden-files: true
+          if-no-files-found: ignore
+          path: |
+            .test-results/release-review.md
+            .test-results/e2e-*.log
+            .test-results/e2e-scenarios/
+
+  e2e-native-windows:
+    name: native gpui e2e (${{ matrix.os }})
+    needs: rust-cross-os
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-x86_64
+            runner: windows-latest
+          - os: windows-arm64
+            runner: windows-11-arm
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Download prebuilt debug binary
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-bins-${{ matrix.os }}
+          path: .ci-e2e-bins
+
+      - name: Test native e2e harness
+        shell: bash
+        run: |
+          bash tests/static/lib.test.sh
+          bash tests/static/e2e-deps.test.sh
+          bash tests/static/e2e-scenarios.test.sh
+          bash tests/static/e2e-window-env.test.sh
+          bash tests/static/e2e-windows-env.test.sh
 
       - name: Run native GPUI e2e
         shell: bash
         env:
           E2E_REQUIRED: '1'
           GATE_STRICT: '1'
-          E2E_APP_BIN: ${{ env.E2E_APP_BIN }}
-        run: bash tests/run_all.sh e2e
+        run: |
+          export E2E_APP_BIN="$(cd .ci-e2e-bins && pwd)/zhuye-desktop.exe"
+          bash tests/run_all.sh e2e
 
       - name: Upload native e2e diagnostics
         if: failure()
@@ -433,12 +530,12 @@ jobs:
             .test-results/e2e-*.log
             .test-results/e2e-scenarios/
 
-  # 单独串行于 rust-macos 之后（needs 链内同 run 顺序执行），复用前序
-  # cargo target 缓存。
-  e2e-native-macos:
-    name: native gpui e2e (macos)
-    needs: [fmt, rust-macos]
-    runs-on: macos-latest
+  # 打包与 L4 产物审计 + 性能预算（按平台独立解锁，仅在 main push / schedule / 手动触发运行）
+  package-and-perf-ubuntu:
+    name: package audit & perf (ubuntu)
+    needs: rust-linux
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -456,74 +553,70 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
+          prefix-key: 'v1-pkg'
+          shared-key: 'ubuntu-x64'
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
-      - name: Test native e2e harness
+      - name: Setup Linux GPUI, Xvfb & AppImage deps
+        uses: ./.github/actions/setup-linux-gpui
+        with:
+          xvfb: 'true'
+          appimage: 'true'
+
+      - name: Build fast native bundles
         shell: bash
-        run: |
-          bash tests/static/lib.test.sh
-          bash tests/static/e2e-deps.test.sh
-          bash tests/static/e2e-scenarios.test.sh
-          bash tests/static/e2e-window-env.test.sh
-          bash tests/static/e2e-windows-env.test.sh
+        run: bash scripts/build.sh --fast --locked --bundles=deb,appimage
 
-      # 同 e2e-native:构建移出单场景 900s 计时窗口;路径经 GITHUB_ENV 以
-      # POSIX 绝对路径传入(run.sh 校验要求以 `/` 开头)。
-      - name: Pre-build debug binary (outside scenario timeout)
-        shell: bash
-        run: |
-          cargo build -p gpui --bin zhuye-desktop
-          echo "E2E_APP_BIN=$(cd target/debug && pwd)/zhuye-desktop" >> "$GITHUB_ENV"
-
-      - name: Run native GPUI e2e
+      - name: Audit L4 package artifacts
         shell: bash
         env:
-          E2E_REQUIRED: '1'
+          ARTIFACT_REQUIRED: '1'
+          ARTIFACT_EXPECTED: deb,appimage
           GATE_STRICT: '1'
-          E2E_APP_BIN: ${{ env.E2E_APP_BIN }}
-        run: bash tests/run_all.sh e2e
+          DIST_DIR: target/release-fast/bundle
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: bash tests/run_all.sh artifact
 
-      - name: Upload native e2e diagnostics
-        if: failure()
+      - name: Run full desktop performance budgets (release-fast)
+        shell: bash
+        env:
+          ZHUYE_PERF_BIN: target/release-fast/zhuye-desktop
+          ZHUYE_PERF_CARGO_PROFILE: release-fast
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: python3 tests/performance.py
+
+      - name: Upload package & performance evidence
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: native-e2e-macos
+          name: package-perf-ubuntu
           include-hidden-files: true
           if-no-files-found: ignore
+          retention-days: 14
           path: |
             .test-results/release-review.md
-            .test-results/e2e-*.log
-            .test-results/e2e-scenarios/
+            .test-results/desktop-performance.json
+            .test-results/artifact-*.log
 
-  package-and-perf:
+  package-and-perf-windows:
     name: package audit & perf (${{ matrix.os }})
-    needs: [rust-linux, rust-cross-os, rust-macos, e2e-native-macos]
-    if: github.event_name != 'pull_request'
+    needs: rust-cross-os
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu
-            runner: ubuntu-24.04
-            bundles: deb,appimage
-            target: ''
-            bin_path: target/release-fast/zhuye-desktop
-            dist_dir: target/release-fast/bundle
-            run_perf: true
           - os: windows-x86_64
             runner: windows-latest
-            bundles: setup,msi
             target: x86_64-pc-windows-msvc
             bin_path: target/x86_64-pc-windows-msvc/release-fast/zhuye-desktop.exe
             dist_dir: target/x86_64-pc-windows-msvc/release-fast/bundle
-            run_perf: true
           - os: windows-arm64
             runner: windows-11-arm
-            bundles: setup,msi
             target: aarch64-pc-windows-msvc
             bin_path: target/aarch64-pc-windows-msvc/release-fast/zhuye-desktop.exe
             dist_dir: target/aarch64-pc-windows-msvc/release-fast/bundle
-            run_perf: true
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -550,39 +643,30 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
-          key: ${{ matrix.os }}
-
-      - name: Setup Linux GPUI, Xvfb & AppImage deps
-        uses: ./.github/actions/setup-linux-gpui
-        with:
-          xvfb: 'true'
-          appimage: 'true'
+          prefix-key: 'v1-pkg'
+          shared-key: ${{ matrix.os }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Build fast native bundles
         shell: bash
         run: >-
-          bash scripts/build.sh --fast --locked --bundles=${{ matrix.bundles }}
-          ${{ matrix.target != '' && format('--target={0}', matrix.target) || '' }}
+          bash scripts/build.sh --fast --locked --bundles=setup,msi
+          --target=${{ matrix.target }}
 
       - name: Audit L4 package artifacts
         shell: bash
         env:
           ARTIFACT_REQUIRED: '1'
-          ARTIFACT_EXPECTED: ${{ matrix.bundles }}
+          ARTIFACT_EXPECTED: setup,msi
           GATE_STRICT: '1'
           DIST_DIR: ${{ matrix.dist_dir }}
-          LIBGL_ALWAYS_SOFTWARE: '1'
         run: bash tests/run_all.sh artifact
 
-      - name: Run desktop performance budgets
-        if: matrix.run_perf
+      - name: Run packaged cold-start performance check
         shell: bash
         env:
           ZHUYE_PERF_BIN: ${{ matrix.bin_path }}
-          ZHUYE_PERF_CARGO_PROFILE: release-fast
-          ZHUYE_PERF_CARGO_TARGET: ${{ matrix.target }}
-          LIBGL_ALWAYS_SOFTWARE: '1'
-        run: python3 tests/performance.py
+        run: python3 tests/performance.py --cold-start-only
 
       - name: Upload package & performance evidence
         if: always()
@@ -597,12 +681,10 @@ jobs:
             .test-results/desktop-performance.json
             .test-results/artifact-*.log
 
-  # macOS 打包与性能腿:从 package-and-perf 矩阵拆出以便独立命名(该腿仅
-  # push 触发,PR 上不运行)。
   package-and-perf-macos:
     name: package audit & perf (macos)
-    needs: [rust-linux, rust-macos, e2e-native-macos]
-    if: github.event_name != 'pull_request'
+    needs: rust-macos
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: macos-latest
     steps:
       - name: Checkout (with submodules)
@@ -621,6 +703,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
+          prefix-key: 'v1-pkg'
+          shared-key: 'macos-arm64'
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Build fast native bundles
         shell: bash
@@ -636,13 +721,11 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: bash tests/run_all.sh artifact
 
-      - name: Run desktop performance budgets
+      - name: Run packaged cold-start performance check
         shell: bash
         env:
           ZHUYE_PERF_BIN: target/release-fast/zhuye-desktop
-          ZHUYE_PERF_CARGO_PROFILE: release-fast
-          LIBGL_ALWAYS_SOFTWARE: '1'
-        run: python3 tests/performance.py
+        run: python3 tests/performance.py --cold-start-only
 
       - name: Upload package & performance evidence
         if: always()
