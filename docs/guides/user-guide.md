@@ -82,9 +82,9 @@ cargo run -p gpui --bin zhuye-desktop
 
 ## 6. 应用内更新检查
 
-- 菜单「检查更新」与设置页「检查更新」卡片均探测 GitHub Releases 最新版本，展示当前版本、最新版本或错误信息。
+- 菜单「检查更新」与设置页「检查更新」卡片均探测 GitHub Releases 最新版本（默认面向全球与中国大陆用户优先经 `gh-proxy.com` 加速并自动回退 GitHub 直连与无 API 配额限制的 `latest.json`，可在设置页「更新」或扩展中心切换「自动镜像故障转移 / 直连优先」），展示当前版本、最新版本或错误信息。
 - 当前版本为**只检查不自动安装**；发布包随附 `latest.json` 与 `SHA256SUMS.txt` 校验清单，新版本请前往 [GitHub Releases](https://github.com/Asketisch/ZhuYe-Desktop/releases) 下载覆盖安装。
-- 检查端点可通过环境变量 `ZHUYE_UPDATE_URL` 覆盖；应用内下载校验与安装规划见 [../plans/hot-update.md](../plans/hot-update.md)。
+- 检查端点与代理前缀可分别通过环境变量 `ZHUYE_UPDATE_URL`、`ZHUYE_GITHUB_PROXY` 覆盖；应用内下载校验与安装规划见 [../plans/hot-update.md](../plans/hot-update.md)。
 
 ## 7. 跨平台状态
 
@@ -106,7 +106,7 @@ cargo run -p gpui --bin zhuye-desktop
 
 - **`binary not found: .../target/release/zhuye-desktop`**（运行 `install.sh` 时）—— 先执行原生构建：`bash scripts/build.sh --bundles=app`（或按平台默认目标）。
 - **构建提示找不到 `zhuye-*` crate** —— submodule 未初始化：`git submodule update --init --recursive`。
-- **更新检查失败 / 离线环境报错** —— 确认网络可访问 `api.github.com`；内网环境可通过 `ZHUYE_UPDATE_URL` 指向自建清单端点。
+- **更新检查失败 / 离线环境报错** —— 默认会先尝试 `gh-proxy.com` 再回退 `api.github.com` 与 `latest.json`；若为离线内网或需自定义代理，可在设置页切换「直连优先」、设置 `ZHUYE_GITHUB_PROXY` 或将 `ZHUYE_UPDATE_URL` 指向自建清单端点。
 - **浏览器面板提示缺少运行时或无法启动** —— 可在扩展中心一键安装官方 CEF OSR 运行时（支持国内镜像加速或离线 `.tar.xz` 导入），或在未安装 CEF 时确保本机已安装 Chrome / Edge / Chromium（可用 `ZHUYE_BROWSER_EXECUTABLE` 指定可执行文件路径）。
 
 版本历史见 [../development/changelog.md](../development/changelog.md)。

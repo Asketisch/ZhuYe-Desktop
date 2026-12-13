@@ -1,40 +1,44 @@
-# 测试实施计划
+# 测试规划与调度映射（PLAN）
 
-本文件是桌面端统一调度器的权威任务目录。桌面端必须保留四层证据:前端替身、
-真实命令体、真实 Tauri 窗口和最终安装包;低层通过不能替代高层通过。
+> 本文件将规划中的 Suites、Tasks 与 Case ID（`B*` / `D-U*` / `D-I*` / `D-E*` / `D-P*` / `D-Q*`）映射到 `tests/test_registry.py`、`tests/runner.py` 与各层执行入口。
 
-## 1. 公共基座
+## 1. 统一调度入口
 
-非 live 套件使用本地模型、隔离数据目录、真实临时工作区和生产命令注册表。
-E2E 由统一 runner 注入 `E2E_REQUIRED=1`,依赖缺失判失败。Linux/Windows 走
-Tauri WebDriver,macOS 走 CoreGraphics 原生窗口层;三个平台都必须真跑。
+```bash
+python3 tests/runner.py list
+python3 tests/runner.py run --suite pr
+python3 tests/runner.py run --task desktop.contract.replay
+```
 
-结果状态固定为 `pass`、`fail`、`skip`、`infra_error`、`timeout`、`pending`。
-`pending` 与基础设施错误返回 2;断言失败或超时返回 1;dry-run 全部为 `skip`。
+## 2. Suite 与 Task 映射（对齐 `tests/test_registry.py`）
 
-## 2. 桌面端任务
-
-| 任务 | 覆盖目标 | 状态 |
+| Suite | 包含 Tasks | 适用场景 |
 |---|---|---|
-| `desktop.static` | 命令面、文档、版本、仓库卫生 | 映射 L1 |
-| `desktop.component.frontend` | UI 状态、组件、a11y、路由 | 映射 L2 |
-| `desktop.unit.backend` / `desktop.contract.ipc` | 真命令体与 IPC 契约 | 映射 L3 |
-| `desktop.integration.backend` | 设置、会话、终端、扩展、调度 | 映射 L3 |
-| `desktop.e2e.native` | 真窗口、真实 WebView/IPC | Linux/Windows WebDriver + macOS CoreGraphics 窗口层 |
-| `desktop.platform` / `desktop.visual` | 平台矩阵、视觉基线 | 随 L5;专项待补 |
-| `desktop.accessibility` | 键盘、axe、可访问名称 | 映射 L2 |
-| `desktop.security` | IPC 权限、CSP、内容边界 | 核心映射;专项待补 |
-| `desktop.performance` | 冷启动、前端预算与大数据回放 | 三层性能门禁映射 |
-| `desktop.release` | 最终安装包、资源、清洁性、签名、安装升级 | 映射 L4 |
-| `desktop.fault` | 存储损坏 / 只读 / Runtime 故障 | L2 错误恢复 + L3 真后端矩阵 |
-| `desktop.live` | 真实 provider 演练 | 条件项 |
+| `pr` | `desktop.static`, `desktop.component.frontend`, `desktop.unit.backend`, `desktop.contract.ipc`, `desktop.contract.replay` | 每次 Pull Request 必跑快速闭环 |
+| `smoke` | `desktop.component.frontend`, `desktop.unit.backend`, `desktop.e2e.native` | 构建后原生窗口与基础功能冒烟 |
+| `main` | `pr` 全部 + `desktop.integration.backend`, `desktop.accessibility`, `desktop.performance`, `desktop.e2e.native`, `desktop.e2e.gateway` | 主分支全能力集成与离线网关全链路 |
+| `nightly` | `desktop.platform`, `desktop.visual`, `desktop.security`, `desktop.fault`, `desktop.e2e.gateway`, `desktop.live` | 夜间扩展与长稳验证 |
+| `release` | `desktop.static`, `desktop.release`, `desktop.e2e.native` | 发布候选产物体检、签名校验与窗口启动验收 |
 
-`CASE_INDEX` 保留 D 系列编号。mock IPC 只能证明 UI 意图,不能证明 Tauri
-capability、真实 WebView 或安装包行为。
+## 3. Case ID 分段映射
 
-## 3. 执行与报告
+| Case 前缀 | Task ID | 实际执行层 | 说明 |
+|---|---|---|---|
+| `B01`..`B16` | `shared.harness` | `tests/runner.py` 内置 | Python 版本、工具链可用性与报告目录可写性 |
+| `D-U01` | `desktop.static` | `tests/run_all.sh static` | L1 静态源码、契约奇偶、文档与卫生审查 |
+| `D-U02`..`D-U05` | `desktop.unit.backend` | `tests/run_all.sh backend` | 宿主服务模块、IPC/SHM 与纯 Rust 运行时单元测试 |
+| `D-U06`..`D-U16` | `desktop.component.frontend` | `tests/run_all.sh frontend` | L2 纯 Rust GPUI 组件、Store 与 UI 端到端无头测试 |
+| `D-I01`..`D-I06` | `desktop.contract.ipc` | `tests/run_all.sh backend` + `desktop.contract.replay` | `events.json` / `ops.json` / `roundtrips.json` 契约与宿主集成 |
+| `D-I07`..`D-I18` | `desktop.integration.backend` | `tests/run_all.sh backend` | 会话、MCP/LSP、Rollout、沙箱、配额与热重载集成 |
+| `D-E01`..`D-E17` | `desktop.e2e.native` | `tests/run_all.sh e2e` | L5 原生 GPUI 窗口启动与跨平台冒烟（`E2E_REQUIRED=1`） |
+| `D-P10`..`D-P11` | `desktop.visual` | `tests/run_all.sh frontend` | 多路由与帧预算验证（`#[gpui_kit::test]`） |
+| `D-P12`..`D-P13` | `desktop.accessibility` | `tests/run_all.sh frontend` | 键盘焦点、快捷键与模态对话框矩阵（`D-P14` 读屏专项待补） |
+| `D-P01`..`D-P09`, `D-P14`..`D-P15` | `desktop.platform` | `tests/run_all.sh e2e` | Linux/macOS/Windows 原生窗口兼容 |
+| `D-Q01`..`D-Q06` | `desktop.security` | `tests/run_all.sh backend` | 权限边界、沙箱网络/`.git` 护栏、PromptGuard 与无密钥泄漏 |
+| `D-Q08`..`D-Q09` | `desktop.fault` | `tests/run_all.sh backend` | 损坏配置、只读目录、Provider 与热重载故障降级 |
+| `D-Q10`..`D-Q12` | `desktop.performance` | `python3 tests/performance.py` | 冷启动、UI 帧预算与 500 会话/5k 回放延迟预算 |
+| `D-Q07`, `D-Q13`..`D-Q20` | `desktop.release` | `tests/run_all.sh artifact` | L4 产物结构、版本、codesign/entitlements 与安装冒烟 |
+| 离线网关场景 | `desktop.e2e.gateway` | `tests/run_all.sh e2e-gateway` | `desktop_ipc_bridge` + `ScriptedGateway` 12 组 36 场景 |
+| 实模型演练 | `desktop.live` | `tests/run_all.sh live` | 需显式设置 `ZHUYE_LIVE=1` |
 
-选集固定为 `pr`、`smoke`、`main`、`nightly`、`release`。PR 包含静态、前端、
-真后端和核心 IPC;主分支补完整后端与真实窗口;发布必须跑最终产物并暴露
-未覆盖的平台矩阵。报告写入 `.test-runner/`,记录 HEAD、子模块指针、平台、
-复现命令、日志、截图路径和 seed。
+参见：[COVERAGE.md](COVERAGE.md) · [README.md](README.md) · [AGENTS.md](AGENTS.md)

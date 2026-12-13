@@ -9,16 +9,15 @@
 #
 # ## 能力覆盖层是什么
 #
-# `src-tauri/tests/ipc_*.rs` 用 `tauri::test` 的 mock runtime 建 app,
-# 对**生产同一份** `generate_handler!` 注册表
-# (`zhuye_desktop_lib::configure`)注入 JSON 负载,断言真命令体返回的真结果。
-# 不经前端 `invoke` 包装,不经 `tests/helpers/fakeBackend.ts`。
+# `desktop-host`、`browser-{ipc,host}` 与 `gpui --features gpui/test-support` 的单元/集成测试
+# 直接在隔离环境下驱动真实宿主机服务（`zhuye_desktop_host::services::*`）与
+# `MinimalAgent` / `AgentThread` 引擎链路，校验真实状态迁移与协议序列化。
 #
-# 为什么必须有这一层:前端测试的后端是**模拟**的 —— 模拟后端的 bug 会把
-# 真后端的 bug 遮住。与 submodule「能力覆盖层不经过任何 SDK」同理。
+# 为什么必须有这一层:L2 无头 UI 测试重在 GPUI Store 与渲染交互，本层直接覆盖
+# 纯 Rust 宿主服务、IPC/SHM 协议与并发/性能不变量，不遮掩后端回归。
 #
 # 隔离:HOME / cwd 指向进程专属临时目录，清除继承的 ZHUYE_HOME
-# (见 `src-tauri/tests/common/mod.rs`),不污染开发者的 `~/.zhuye`。
+# （见 `crates/desktop-host/src/state/agent.rs::ensure_isolated_zhuye_home`），不污染 `~/.zhuye`。
 #
 # 退出码 0 = 全部通过。
 

@@ -19,7 +19,7 @@
 | ✅ | Wired: host service / engine assembly exists and GPUI provides a full UI consumer |
 | 🟡 | Partial: wired in host or auto-active in engine, missing a dedicated config UI or pending on-device verification |
 | ❌ | Unwired: engine provides the capability, desktop has not wired it yet |
-| ⛔ | Intentionally unwired: CLI / SDK / server-only by nature, or gated/hidden pending field acceptance |
+| ⛔ | Intentionally unwired: CLI / SDK / server-only by nature |
 
 ---
 
@@ -37,7 +37,7 @@
 | Side-channel (`/btw` / aside) | `core::side_channel` | `SideChannelDriver` / `SideChannelRegistry` / `Op::{Start,Cancel,Query}SideChannels` | ✅ Native execution (`state/session_deps.rs::build_side_channel_driver` inheriting approvals/sanitizer/telemetry) + `side_channel_forwarder.rs` terminal emission + 3-tab `SideChannelPanelView` (Side-channel / `/btw` / `Arena`) |
 | Media / Computer Use | Desktop native (`xcap` / `enigo`) | `domain::media` / `media_backend` / `services::telemetry` | ✅ Screen capture, image processing, and input actions exposed in `Telemetry` → `MediaTab` (upstream `computer-use` is packaged separately as a prebuilt plugin) |
 | Permissions | `permissions` (`zhuye-permissions`) | 3-layer store (`config > project > user`) / `HeuristicYoloClassifier` / `resource_glob` | ✅ Mounted identically to CLI (`state/permissions.rs`, fail-closed on malformed stores); `PermissionsPageView` manages `tool_glob` + `resource_glob` rules and "Always allow" writes to `permissions.toml` |
-| Configuration & hot reload | `config` (`zhuye-config`) | `ZhuyeConfig` / `ConfigWatcher` / `ConfigDiff` / `paths` / `[context_windows]` / `[sanitize]` | 🟡 Structured forms + raw TOML editor, `ConfigInfo` health diagnostics, and `zhuye_config::paths` SSOT; hot-reload diff delegates to `ZhuyeConfig::diff` (rebinds on thread-snapshot changes; `[goal].max_turns` reattaches in place); niche/reserved sections remain editable in raw TOML |
+| Configuration & hot reload | `config` (`zhuye-config`) | `ZhuyeConfig` / `ConfigWatcher` / `ConfigDiff` / `paths` / `[context_windows]` / `[sanitize]` | 🟡 Structured forms + raw TOML editor, `ConfigInfo` health diagnostics, and `zhuye_config::paths` SSOT; hot-reload diff delegates to `ZhuyeConfig::diff` (rebinds on thread-snapshot changes and prunes idle warm background threads; `[goal].max_turns` reattaches in place; `[token_budget]`/`[cache_warming]` sync foreground & background threads; MCP/LSP support incremental reload); niche/reserved sections remain editable in raw TOML |
 | Reasoning effort | `llm::reasoning_effort` | `low \| medium \| high \| xhigh \| max \| ultra` clamping + `models.dev` voting | ✅ Composer inline picker and `ModelsPageView` share `services::effort::effort_capability` |
 | Model catalog discovery | `config::model_discovery` / `llm::model_catalog` | `model = "free"` / `FreeModelRules` / `[model_discovery].tos_avoid` | ✅ Resolves live model IDs, tags `free` and `tos_sensitive` compliance markers, exposes `tos_avoid` toggle; `endpoint = "openai"` allows keyless discovery |
 | MCP & PKCE OAuth | `mcp` (`zhuye-mcp`) | `McpConnectionManager` / `McpRegistry` / `ToolSource::Mcp` / RFC 9728 & 8414 PKCE S256 | ✅ `McpPageView` covers server CRUD, curated catalog, resources/prompts, plugin-bundled MCP sync (`new_plugin_mcp_manager`), OAuth 2.1 + PKCE (`services::mcp_oauth`), and schema-driven `takeover_elicitation.rs` form/URL UI (300 s TTL fallback) |
@@ -52,19 +52,20 @@
 | Prompt library | `prompt` (`zhuye-prompt`) + `smart-prompt` | 11 vendor layers + two-level tool×model catalog (36 variants) / `PromptSelection` / `SmartPromptOpHandler` | ✅ Cascading 2-pane `PromptPicker` in Composer, full-height Settings prompt preview (with `tool.*` toggle), per-session rollout restoration & auto re-match on model switches |
 | Compaction | `compact` (`zhuye-compact`) | Escalation pipeline / `compact_main_prefix_slot` | ✅ Inspector context window analyzer (3D Silicon Die + 400-cell waffle matrix + per-compaction records); summary calls reuse main prefix cache |
 | Rollout & sessions | `rollout` (`zhuye-rollout`) | JSONL persistence / `replay` / `fork_with_history` / `session_stats` / `to_markdown` | ✅ Chronological replay, O(1) title scan, cross-slice rewind reconciliation, AI title generation, archiving, Markdown/JSONL export, cross-session search, and external import (`domain::session_import`) |
-| Telemetry | `telemetry` (`zhuye-telemetry`) | `model-io` / `span` logs / `activity` / `PluginUiHints` | ✅ `TracePageView` (`model-io`, Span tree, `Plugins` hints), `UsagePageView` (KPIs, trend charts, breakdown donut, heatmap, rate cards), and `ActivityTab` |
+| Telemetry | `telemetry` (`zhuye-telemetry`) | `model-io` / `span` logs / `activity` / `PluginUiHints` | ✅ `TracePageView` (linked from Settings → Behavior & Command Palette) (`model-io`, Span tree, `Plugins` hints), `UsagePageView` (KPIs, trend charts, breakdown donut, heatmap, rate cards), and `ActivityTab` |
 | Subagents & orchestration | `subagent` / `agent-def` / `task` / `discussion` / `pipeline` / `goal` | Async dispatch / follow-up / shared `ApprovalContext` / `GoalModePlugin` / DAG / discussion | ✅ All five primitives wired: capsule & bottom-bar subagent counters, shared parent/child approvals with source badges, 900 s sync & async suspend/resume, `ActiveAgent` switch, `TodoWrite`, `AutomationPageView`, and `GoalsPageView` |
 | Plugin ecosystem & WASM | `plugin` / `wasm` / `catalog.toml` | 23 bundled items / `PluginProfile::{Standard, Pure}` / 5 prebuilt release plugins / `code-search` / WASM | ✅ `Standard`/`Pure` preset switcher + live capability summary, mirror-accelerated downloads for the 5 official plugins across 6 targets, `LFM2.5-350M-GGUF` model setup, `code-search` (Remote / Local `coidx` / `--mcp-code-search`), local archive/dir import, GitHub topic discovery, and `[plugins.config]` dynamic forms |
-| Sandbox | `sandbox` (`zhuye-sandbox`) | Seatbelt / Landlock + seccomp / `network_allowlist` / `strict_network` / `protect_git` | ✅ Controlled in `SandboxPageView` and Settings: per-turn `os_level` stamping, outbound domain allowlist & strict mode, 3-state `.git` protection, honest `UntrustedGate` status badge, and actionable toast hints |
+| Sandbox | `sandbox` (`zhuye-sandbox`) | Seatbelt / Landlock + seccomp / `network_allowlist` / `strict_network` / `protect_git` | ✅ Controlled in `SandboxPageView` (linked from Settings → Behavior & Command Palette) and Settings: per-turn `os_level` stamping, outbound domain allowlist & strict mode, 3-state `.git` protection, honest `UntrustedGate` status badge, and actionable toast hints |
 | BM25 | `bm25` (`zhuye-bm25`) | `rank_lines` / `tokenize` | ✅ `services::search` (`rank=bm25`) matches engine `grep` ranking verbatim |
 | AST | `ast` (`zhuye-ast`, `lang-all`) | Tree-sitter 24-language grid | ✅ `lang-all` enabled; exposed via `services::runtime_status::list_ast_languages` and displayed in Settings → Agent Behavior |
-| Controlled browser (F39) | `browser` (`zhuye-browser`) + `browser-{ipc,host}` | `BrowserActuator` / `CefSidecarEngine` + `ExternalCdpEngine` / 13 native `browser_*` tools + `browser_playwright` | ✅ Bottom-dock multi-tab browser panel & Chat/Agents live preview sharing one instance: `IOSurface`/SHM zero-copy frames, `USER_TAKEOVER`/`USER_STOP`, `Parked` keep-alive, Extension Center CEF OSR & `@playwright/cli` installers |
+| Controlled browser (F39) | `browser` (`zhuye-browser`) + `browser-{ipc,host}` | `BrowserActuator` / `CefSidecarEngine` + `ExternalCdpEngine` / 13 native `browser_*` tools + `browser_playwright` | ✅ Bottom-dock multi-tab browser panel & Chat/Agents live preview sharing one instance: `IOSurface`/SHM zero-copy frames (with dynamic `.g{N}.shm` growth above 4K, internal CDP ID filtering, and `ImeBoundsChanged` caret sync), `USER_TAKEOVER`/`USER_STOP`, `Parked` keep-alive, structured `has_error` state, and Extension Center CEF OSR & `@playwright/cli` installers |
 | KMS | `kms` (`zhuye-kms`) | Multi-wiki / page CRUD / grep search / `dream` insights | ✅ `KmsPanelView` provides wiki/page CRUD, search, and Dream insight generation (standalone `kms` plugin also available via official releases) |
 | File & git primitives | `fs` / `git` (`zhuye-fs` / `zhuye-git`) | Atomic writes / worktree / checkpoint | ✅ Engine primitives active internally; desktop files use `persistence.rs` `SymlinkPolicy` atomic writes, while `GitPageView` covers staging, commits, branches, PRs, and worktrees |
+| SSH remote development | `remote` + `exec::serve` stdio client | `SSH_ASKPASS` (incl. `zhuye-ssh-askpass`) / `known_hosts` prompt / full `[[model_group]]` sync / `serve --resume` / async remote files & git proxy | ✅ v2 implemented and verified end to end on `macOS -> Linux` plus `windows-latest` OpenSSH CI (see [../plans/ssh-remote.en.md](../plans/ssh-remote.en.md)): covers first-connect host-key verification & mismatch blocking, full local model-group & `secret://` sync, disconnect retention with one-click `--resume`, and async remote Files/Search/Git/Worktree/Dock/Inspector/`@` completion (explicit remote LSP-disabled hint); dual-machine physical `Windows -> Linux` verification pending |
 
 ---
 
-## 2. Intentionally Unwired or Controlled-Hidden (⛔)
+## 2. Intentionally Unwired (⛔)
 
 | Capability | Reason |
 |---|---|
@@ -75,7 +76,6 @@
 | `eval` (`zhuye-eval`) / `core::eval` | Offline evaluation suite and scoring harness |
 | `integration::WebhookNotifier` | Upstream stub without desktop UI settings |
 | Dedicated `services::shell::list_shell_sessions` UI | Terminal tabs track active PTY sessions directly in UI state |
-| `RemotePageView` (SSH remote dev & remote daemon UI) | **Controlled hidden**: `services::connect::remote`, `state/remote.rs`, `NavRoute::Remote`, and `RemotePageView` remain compiled, wired, and L3-tested with a stub SSH transport, while nav/settings entry points stay hidden pending real-device SSH verification (see [../plans/ssh-remote.en.md](../plans/ssh-remote.en.md)) |
 
 ---
 

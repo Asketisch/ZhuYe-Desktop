@@ -6,10 +6,10 @@
 #   bash scripts/gen-icons.sh path/to/logo.png      换源图（正方形 PNG，或 SVG）
 #   bash scripts/gen-icons.sh --check               只校验现有图标是否齐全、尺寸是否正确、是否过期
 #   bash scripts/gen-icons.sh --dry-run             生成到临时目录并打印结果，不写入仓库
-#   bash scripts/gen-icons.sh --local               跳过 tauri CLI，只用系统工具链生成
+#   bash scripts/gen-icons.sh --local               仅使用系统本地引擎（保留兼容参数）
 #   bash scripts/gen-icons.sh --tray-keep           保留现有 icon32.png（托盘图标），不重新推导
-#   bash scripts/gen-icons.sh --no-web              不更新 public/tauri-icon.png（favicon）
-#                                                   与 public/brand-mark.png（侧栏品牌位）
+#   bash scripts/gen-icons.sh --no-web              跳过可选 ZHUYE_PUBLIC_ICON / ZHUYE_BRAND_MARK
+#                                                   辅助图标输出
 #
 # 约定（与 docs/development/changelog.md「采用 logo.png 作为跨平台统一应用 logo」一致）：
 #   应用图标源图 = zhuye-agent/res/logo.png（submodule 资源，ZhuYe-Desktop 根目录不另存副本）
@@ -220,7 +220,7 @@ NORM="$SRC"
 case "$SRC" in
   *.svg|*.SVG)
     if ! $HAVE_CLI; then
-      command -v rsvg-convert >/dev/null 2>&1 || die "SVG 源图需要 tauri CLI 或 rsvg-convert"
+      command -v rsvg-convert >/dev/null 2>&1 || die "SVG 源图需要 rsvg-convert"
       rsvg-convert -w 1024 -h 1024 -o "$TMP/source.png" "$SRC"
       NORM="$TMP/source.png"
     fi ;;
@@ -287,7 +287,7 @@ PY
     iconutil -c icns -o "$OUT/icon.icns" "$TMP/AppIcon.iconset"
   else
     "$PYTHON" - "$NORM" "$OUT/icon.icns" <<'PY'
-# 非 macOS 且无 tauri CLI：直接写 icns 容器（各尺寸以 PNG 负载存放）
+# 非 macOS：直接写 icns 容器（各尺寸以 PNG 负载存放）
 import io, struct, sys
 from PIL import Image
 src, dst = sys.argv[1], sys.argv[2]

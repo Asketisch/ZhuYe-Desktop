@@ -266,15 +266,18 @@ if [ -n "$APP_BUNDLE" ]; then
         if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ]; then
             echo "已安装二进制启动失败(退出码 $rc):"
             tail -8 "$log" 2>/dev/null | sed 's/^/         │ /'
+            rm -rf "$tmp"
             return 1
         fi
         [ -x "$prefix/zhuye-desktop" ] || {
             echo "安装升级后二进制缺失:$prefix/zhuye-desktop"
+            rm -rf "$tmp"
             return 1
         }
         rm "$prefix/zhuye-desktop"
         [ -e "$prefix/zhuye-desktop" ] && {
             echo "卸载后二进制仍存在:$prefix/zhuye-desktop"
+            rm -rf "$tmp"
             return 1
         }
         rm -rf "$tmp"
@@ -492,6 +495,12 @@ if [ -n "$SETUP_FILE" ]; then
                 rm -rf "$install_dir"
                 return 1
             fi
+            local installed_askpass="${install_dir}/zhuye-ssh-askpass.exe"
+            if ! verify_windows_bin_pe "$installed_askpass" "$win_arch" "$pkg_version"; then
+                rm -rf "$install_dir"
+                echo "setup 安装包缺失或受损: zhuye-ssh-askpass.exe"
+                return 1
+            fi
             local out
             if ! out=$("$installed_exe" --version 2>/dev/null | tr -d '\r') || [ -z "$out" ]; then
                 rm -rf "$install_dir"
@@ -577,13 +586,16 @@ $q2 = "SELECT FileName FROM File"
 $v2 = $db.GetType().InvokeMember('OpenView','InvokeMethod',$null,$db,@($q2))
 $v2.GetType().InvokeMember('Execute','InvokeMethod',$null,$v2,$null)
 $found = 0
+$askpass = 0
 while ($true) {
     $row = $v2.GetType().InvokeMember('Fetch','InvokeMethod',$null,$v2,$null)
     if ($null -eq $row) { break }
     $n = $row.GetType().InvokeMember('StringData','GetProperty',$null,$row,@(1))
-    if ($n -match '(zhuye|ZhuYe).*\.exe$') { $found = 1; Write-Output ("EXE=" + $n) }
+    if ($n -eq 'zhuye-ssh-askpass.exe') { $askpass = 1; Write-Output ("ASKPASS=" + $n) }
+    if ($n -match '(zhuye|ZhuYe).*\.exe$' -and $n -ne 'zhuye-ssh-askpass.exe') { $found = 1; Write-Output ("EXE=" + $n) }
 }
 Write-Output ("EXE_FOUND=" + $found)
+Write-Output ("ASKPASS_FOUND=" + $askpass)
 PSEOF
 )
         psout=$(MSI_WIN="$msi_win" powershell -NoProfile -ExecutionPolicy Bypass -Command "$ps_script" 2>&1 | tr -d '\r')
@@ -591,8 +603,14 @@ PSEOF
         tpl_val=$(echo "$psout" | sed -n 's/^TEMPLATE=//p' | head -1)
         ver=$(echo "$psout" | sed -n 's/^VERSION=//p' | head -1)
         exe_found=$(echo "$psout" | sed -n 's/^EXE_FOUND=//p' | head -1)
+        local askpass_found
+        askpass_found=$(echo "$psout" | sed -n 's/^ASKPASS_FOUND=//p' | head -1)
         if [ "$exe_found" != "1" ]; then
             echo ".msi File 表中未找到主 exe(COM 只读路径)"
+            return 1
+        fi
+        if [ "$askpass_found" != "1" ]; then
+            echo ".msi File 表中未找到 zhuye-ssh-askpass.exe"
             return 1
         fi
         if [ -n "$ver" ] && [ "$ver" != "$pkg_version" ]; then
@@ -611,14 +629,16 @@ PSEOF
             windir=$(cygpath -w "$dir" 2>/dev/null || echo "$dir")
             echo "msiexec 管理映像解包(看门狗 180s)..."
             if MSYS_NO_PATHCONV=1 run_with_timeout 180 msiexec /a "$msi_win" /qn TARGETDIR="$windir"; then
-                local exe
+                local exe askpass_exe
                 exe=$(find "$dir" -name 'zhuye-desktop*.exe' -o -name 'ZhuYe*.exe' 2>/dev/null | head -1)
-                if [ -z "$exe" ]; then
+                askpass_exe=$(find "$dir" -name 'zhuye-ssh-askpass.exe' 2>/dev/null | head -1)
+                if [ -z "$exe" ] || [ -z "$askpass_exe" ]; then
                     rm -rf "$dir"
-                    echo ".msi 解包后未找到主 exe"
+                    echo ".msi 解包后未找到主 exe 或 zhuye-ssh-askpass.exe"
                     return 1
                 fi
-                if ! verify_windows_bin_pe "$exe" "$win_arch" "$pkg_version"; then
+                if ! verify_windows_bin_pe "$exe" "$win_arch" "$pkg_version" \
+                    || ! verify_windows_bin_pe "$askpass_exe" "$win_arch" "$pkg_version"; then
                     rm -rf "$dir"
                     return 1
                 fi
@@ -668,9 +688,8 @@ if launch_smoke_enabled; then
     if [ -n "$DEB_FILE" ] || [ -n "$APPIMAGE_FILE" ]; then
         if require_cmd xvfb-run; then
             check_launch_smoke_linux() {
-                local target=""
+                local target="" root=""
                 if [ -n "$DEB_FILE" ]; then
-                    local root
                     root=$(mktemp -d "${TMPDIR:-/tmp}/zhuye-launch-deb.XXXXXX")
                     dpkg-deb -x "$DEB_FILE" "$root" 2>/dev/null
                     target="$root/usr/bin/zhuye-desktop"
@@ -678,9 +697,14 @@ if launch_smoke_enabled; then
                     target="$APPIMAGE_FILE"
                     chmod +x "$target" 2>/dev/null
                 fi
-                [ -n "$target" ] && [ -e "$target" ] || { echo "找不到可启动的二进制"; return 1; }
+                if [ -z "$target" ] || [ ! -e "$target" ]; then
+                    echo "找不到可启动的二进制"
+                    [ -n "$root" ] && rm -rf "$root"
+                    return 1
+                fi
                 run_with_timeout 10 xvfb-run -a "$target"
                 local rc=$?
+                [ -n "$root" ] && rm -rf "$root"
                 if [ "$rc" -eq 124 ] || [ "$rc" -eq 0 ]; then
                     echo "Linux 二进制启动冒烟通过(退出码 $rc)"
                     return 0

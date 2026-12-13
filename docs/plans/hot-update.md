@@ -17,11 +17,11 @@
 
 | 路径 | 实现 | 消费面 |
 |---|---|---|
-| 原生菜单「检查更新」 | `crates/gpui/src/os/updater.rs`（`check_for_updates`：curl 子进程探测，8s 超时，16 MiB 响应上限） | `crates/gpui/src/app/mod.rs` `MenuCommand::CheckUpdates` → toast（有新版本 / 已是最新 / 失败原因） |
-| 设置页「检查更新」卡片 | `crates/desktop-host/src/services/maintenance.rs`（`check_update`：reqwest，8s 超时，UA `ZhuYe-Desktop`） | `crates/gpui/src/ui/settings/settings_ops.rs` `check_updates` → `crates/gpui/src/ui/settings/sections.rs` 卡片展示（当前版本 / 检查按钮 / 新版本或错误详情） |
+| 原生菜单「检查更新」 | `crates/gpui/src/os/updater.rs`（`check_for_updates` → 复用宿主机 `maintenance::check_update`） | `crates/gpui/src/app/mod.rs` `MenuCommand::CheckUpdates` → toast（有新版本 / 已是最新 / 失败原因） |
+| 设置页「检查更新」卡片 | `crates/desktop-host/src/services/maintenance.rs`（`check_update`：优先经 `gh-proxy.com` 探测并回退 GitHub 直连与无 API 限流的 `latest.json`，强制 HTTPS/回环协议校验 + SemVer 2.0.0 预发布排序，8s 超时，16 MiB 上限） | `crates/gpui/src/ui/settings/settings_ops.rs` `check_updates` → `crates/gpui/src/ui/settings/sections.rs` 卡片展示（当前版本 / 下载与更新源切换 / 检查 / 打开发布页 / 错误详情） |
 
 - 版本来源：编译期 `env!("CARGO_PKG_VERSION")`（workspace 根版本）。
-- 端点默认 `https://api.github.com/repos/Asketisch/ZhuYe-Desktop/releases/latest`，环境变量 `ZHUYE_UPDATE_URL` 可覆盖（两条路径一致）。
+- 端点默认 `https://api.github.com/repos/Asketisch/ZhuYe-Desktop/releases/latest`：常规模式下优先经 `gh-proxy.com`（全局 `DownloadAccelerationOptions` / `ZHUYE_GITHUB_PROXY` 可调，支持设置页与扩展中心一键切换 `AutoFailover` / `DirectFirst`）拉取并自动回退 GitHub 直连；若 GitHub REST API 匿名触发限流或不可达，自动兜底探测 Release 资产 `latest.json`（同样支持 `gh-proxy.com` → `ghfast.top` → 直连）；环境变量 `ZHUYE_UPDATE_URL` 显式设置时固定单源覆盖。
 - 探测失败返回结构化错误（`UpdateInfo.error`）而非阻断 UI；无任何下载 / 安装 / 重启代码。
 
 ### 1.2 发布链（CI 产物元数据）
