@@ -63,9 +63,9 @@ impl TabRenderShared {
 
     /// 写入紧凑 BGRA8 帧至 SHM 三缓冲并通告宿主就绪。
     pub fn push_bgra_frame(&self, width: u32, height: u32, bgra: &[u8]) {
-        let Some(shm_path) = self.shm_path.as_ref() else {
+        if self.shm_path.is_none() {
             return;
-        };
+        }
         let (_, _, scale_factor) = self.metrics();
         let Ok(mut guard) = self.shm_writer.lock() else {
             return;
@@ -73,17 +73,20 @@ impl TabRenderShared {
         let Some(writer) = guard.as_mut() else {
             return;
         };
-        if let Ok(seq) = writer.write_bgra(width, height, scale_factor, bgra) {
-            let _ = self.ipc_tx.send(SidecarToHost::FrameReady {
-                tab_id: self.tab_id.clone(),
-                width,
-                height,
-                scale_factor,
-                transport: FrameTransportHandle::ShmTripleBuffer {
-                    shm_path: shm_path.clone(),
-                    seq,
-                },
-            });
+        match writer.grow_and_write_bgra(width, height, scale_factor, bgra) {
+            Ok(seq) => {
+                let shm_path = writer.path().to_string_lossy().into_owned();
+                let _ = self.ipc_tx.send(SidecarToHost::FrameReady {
+                    tab_id: self.tab_id.clone(),
+                    width,
+                    height,
+                    scale_factor,
+                    transport: FrameTransportHandle::ShmTripleBuffer { shm_path, seq },
+                });
+            }
+            Err(error) => {
+                tracing::warn!(%error, width, height, "写入 CEF OSR 共享内存帧失败");
+            }
         }
     }
 

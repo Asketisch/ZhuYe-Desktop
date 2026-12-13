@@ -23,6 +23,12 @@ struct TabEntry {
     last_click: Option<(f64, f64)>,
 }
 
+/// 判断 CDP `id` 是否属于 Sidecar 内部注入指令（`Target.setAutoAttach` / `Emulation.setPageScaleFactor` 等），
+/// 拦截其响应避免污染宿主 CDP 请求通道。
+pub fn is_internal_cdp_request_id(req_id: u64) -> bool {
+    req_id == 9_000_001 || (9_900_000..9_901_000).contains(&req_id)
+}
+
 /// Sidecar 控制会话状态（管理全部标签页、`ShmTripleBufferWriter` 与测试图案 / CEF 帧回推）。
 pub struct SidecarSession {
     /// 是否激活真实/模拟引擎（`false` 时报告未激活以便宿主平滑回退）。
@@ -224,7 +230,7 @@ impl SidecarSession {
         if !tab.visible {
             return None;
         }
-        let path = tab.shm_path.clone()?;
+        tab.shm_path.as_ref()?;
         let writer = tab.shm_writer.as_mut()?;
         let w = tab.width.min(640);
         let h = tab.height.min(480);
@@ -237,7 +243,11 @@ impl SidecarSession {
             px[2] = 0x28; // R
             px[3] = 0xff; // A
         }
-        let seq = writer.write_bgra(w, h, tab.scale_factor, &bgra).ok()?;
+        let seq = writer
+            .grow_and_write_bgra(w, h, tab.scale_factor, &bgra)
+            .ok()?;
+        let path = writer.path().to_string_lossy().into_owned();
+        tab.shm_path = Some(path.clone());
         tab.frame_seq = seq;
         Some(SidecarToHost::FrameReady {
             tab_id: tab_id.clone(),
@@ -249,5 +259,20 @@ impl SidecarSession {
                 seq,
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_internal_cdp_request_id;
+
+    #[test]
+    fn filters_internal_cdp_request_ids_only() {
+        assert!(is_internal_cdp_request_id(9_000_001));
+        assert!(is_internal_cdp_request_id(9_900_000));
+        assert!(is_internal_cdp_request_id(9_900_003));
+        assert!(!is_internal_cdp_request_id(1));
+        assert!(!is_internal_cdp_request_id(9_899_999));
+        assert!(!is_internal_cdp_request_id(9_901_000));
     }
 }

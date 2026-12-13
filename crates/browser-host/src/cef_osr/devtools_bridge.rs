@@ -95,6 +95,12 @@ wrap_dev_tools_message_observer! {
                 return 0;
             };
             if let Some(req_id) = v.get("id").and_then(Value::as_u64) {
+                if crate::session::is_internal_cdp_request_id(req_id) {
+                    if let Some(err) = v.get("error") {
+                        tracing::debug!(req_id, error = %err, "内部 CDP 指令返回错误（已拦截不回推宿主）");
+                    }
+                    return 1;
+                }
                 let err = v.get("error").map(|e| e.to_string());
                 let result = if err.is_none() {
                     Some(v.get("result").cloned().unwrap_or(Value::Null))
