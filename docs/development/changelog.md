@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **升级 `zhuye-agent` 至 `bb11837` 并清除 `cargo audit` 漏洞（`zhuye-agent` · `Cargo.lock`）**：submodule 自 `355ecef` 前移至 `bb11837`（协议面 `Op` 30 / `EventMsg` 66、workspace 清单 49 键与 `zhuye-session` 装配面零变化），上游落地 Windows AppContainer 属性列表接线（修复 Windows clippy 与 e2e 预构建拒编）、`ConfigWatcher::spawn_with_overlay` / `ConfigOverlay` 热重载保留 CLI 覆盖层（桌面无 CLI 覆盖参数，无需接入）、WASM 与 bash 工具安全加固及平台分叉测试修复；根 `Cargo.lock` 将 `cookie 0.18.2 → 0.18.3`，修复 `browser-host` → `cef` → `download-cef` 依赖链上的 RUSTSEC-2026-0594（`cargo audit` 漏洞清零），能力矩阵审计锚行同步刷新至新 sha。
+
 - **全栈纯 Rust 性能与并发安全极致加固（`crates/{gpui,desktop-host,browser-ipc,browser-host}` · `zhuye-agent` `355ecef`）**：
   1. **原生 GPUI 与构建调优（`crates/gpui` · `crates/browser-host` · `Cargo.toml`）**：启用 `MiMalloc` 作为 `zhuye-desktop` 与 `zhuye-browser-host` 全局分配器，开启 `[profile.release]` 全程序 `lto = "fat"` 并裁剪 `reqwest` 默认 `native-tls` 特性与工作区冗余依赖；`build.rs` 编译期生成按字典序排序的静态 `i18n` 二分查找表（3,254 条词条加载从毫秒级降至微秒级）；移除多处多余状态/帧克隆与无界任务，实现终端 `tokio` 通道与 OS 托盘事件驱动 0Hz 空转、Emblem 后台光栅化与自动休眠、独立 `BrowserLivePreviewView` 隔离 60Hz 帧重绘、`CachedTurnData` 按回合哈希缓存分组与文件变更、Markdown 单遍分段快路与 `TextViewStyle` 缓存、250ms 防抖异步草稿落盘及后台剪贴板图片转码。
   2. **宿主服务与零拷贝 IPC（`crates/desktop-host` · `crates/browser-ipc`）**：新增 `http_client` 进程级共享 `reqwest::Client` 连接池；下载流改用 `128 KiB` `BufWriter` 并首程内联单遍 `SHA-256`；新增 `ShmTripleBufferReader::read_into_if_newer` 支持调用方复用帧缓冲；修复受控浏览器并发启动竞态（`launch_lock` 双检锁）、`create_tab` 锁内 `.await` 及远程重绑权限标签错误；会话标题扫描引入 `(mtime, len)` LRU 缓存、全文搜索迁入 `spawn_blocking` 原始子串预筛；`git_status` 合并为单次 `git status --porcelain=v1 --branch -z`，MCP 资源/Prompt 拉取改为并发 `join_all`，PTY 关闭异步回收子进程；同步修复沙箱、FFI 内存安全、WASM 与传输层 P0 隐患。
