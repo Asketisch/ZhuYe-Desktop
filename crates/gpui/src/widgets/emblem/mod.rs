@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{
     Context, IntoElement, ObjectFit, ParentElement as _, Pixels, Render, RenderImage, Styled,
-    StyledImage, Task, Window, div, img,
+    StyledImage, Task, Window, div, img, prelude::FluentBuilder as _,
 };
 
 pub use compositor::render_emblem_pixmap_at;
@@ -33,14 +33,15 @@ pub struct ZhuyeEmblemView {
     reduced_motion: bool,
     paused: bool,
     started_at: Instant,
-    current_frame: Arc<RenderImage>,
+    current_frame: Option<Arc<RenderImage>>,
     _ticker: Option<Task<()>>,
 }
 
 impl ZhuyeEmblemView {
     /// 构建徽记组件；`reduced_motion = true` 时仅合成静态首帧 `t = 0.0`。
     pub fn new(size: Pixels, reduced_motion: bool, cx: &mut Context<Self>) -> Self {
-        let initial = super::pixmap_to_render_image(&render_emblem_pixmap_at(0.0));
+        let initial =
+            reduced_motion.then(|| super::pixmap_to_render_image(&render_emblem_pixmap_at(0.0)));
         let mut this = Self {
             size,
             reduced_motion,
@@ -83,18 +84,40 @@ impl ZhuyeEmblemView {
 
     fn start_ticker(&mut self, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
+        let started_at = self.started_at;
         self._ticker = Some(cx.spawn(async move |_, cx| {
+            let mut first_frame = true;
             loop {
-                cx.background_executor().timer(FRAME_INTERVAL).await;
+                if !first_frame {
+                    cx.background_executor().timer(FRAME_INTERVAL).await;
+                }
+                first_frame = false;
+                let should_render = cx.update(|cx| {
+                    weak.upgrade().is_some_and(|entity| {
+                        let view = entity.read(cx);
+                        !view.paused && !view.reduced_motion
+                    })
+                });
+                if !should_render {
+                    break;
+                }
+                let next = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let elapsed = started_at.elapsed().as_secs_f32();
+                        let pixmap = render_emblem_pixmap_at(elapsed);
+                        super::pixmap_to_render_image(&pixmap)
+                    })
+                    .await;
                 let keep_going = cx.update(|cx| {
                     weak.upgrade().is_some_and(|entity| {
                         entity.update(cx, |view, cx| {
                             if view.paused || view.reduced_motion {
                                 return false;
                             }
-                            let elapsed = view.started_at.elapsed().as_secs_f32();
-                            let pixmap = render_emblem_pixmap_at(elapsed);
-                            view.current_frame = super::pixmap_to_render_image(&pixmap);
+                            if let Some(old) = view.current_frame.replace(next) {
+                                cx.drop_image(old, None);
+                            }
                             cx.notify();
                             true
                         })
@@ -116,11 +139,13 @@ impl Render for ZhuyeEmblemView {
             .flex()
             .items_center()
             .justify_center()
-            .child(
-                img(self.current_frame.clone())
-                    .w(self.size)
-                    .h(self.size)
-                    .object_fit(ObjectFit::Contain),
-            )
+            .when_some(self.current_frame.clone(), |el, frame| {
+                el.child(
+                    img(frame)
+                        .w(self.size)
+                        .h(self.size)
+                        .object_fit(ObjectFit::Contain),
+                )
+            })
     }
 }

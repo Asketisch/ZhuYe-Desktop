@@ -20,13 +20,20 @@ pub(crate) fn load_cropped_clear_logo_rgba(
 }
 
 #[cfg(target_os = "macos")]
+static TRAY_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+#[cfg(target_os = "macos")]
 mod imp {
     use std::cell::RefCell;
 
+    use parking_lot::Mutex;
+
     use global_hotkey::hotkey::{Code, HotKey, Modifiers};
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+    use objc2::rc::{Retained, autoreleasepool};
     use objc2::runtime::AnyObject;
-    use objc2::{Encode, Encoding, msg_send};
+    use objc2::{Encode, Encoding, msg_send, msg_send_id};
+    use objc2_foundation::MainThreadMarker;
     use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
     use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
@@ -49,6 +56,9 @@ mod imp {
     pub const TRAY_HIDE: &str = "tray_hide";
     pub const TRAY_NEW_AGENT: &str = "tray_new_agent";
     pub const TRAY_QUIT: &str = "tray_quit";
+
+    static MENU_QUEUE: Mutex<Vec<MenuEvent>> = Mutex::new(Vec::new());
+    static HOTKEY_QUEUE: Mutex<Vec<GlobalHotKeyEvent>> = Mutex::new(Vec::new());
 
     struct TrayHolder {
         tray: TrayIcon,
@@ -120,80 +130,103 @@ mod imp {
     }
 
     fn apply_macos_status_icon_size(tray: &TrayIcon, pt_w: f64, pt_h: f64) {
+        let Some(_mtm) = MainThreadMarker::new() else {
+            return;
+        };
         let Some(item) = tray.ns_status_item() else {
             return;
         };
         let item_ptr = std::ptr::from_ref(&**item).cast::<AnyObject>();
-        // 安全说明：`ns_status_item()` 返回有效的主线程 NSStatusItem，经标准 ObjC 选择器缩放图像展示尺寸。
-        unsafe {
-            let button: *const AnyObject = msg_send![item_ptr, button];
-            if button.is_null() {
-                return;
+        autoreleasepool(|_| {
+            // 安全说明：`MainThreadMarker` 已校验主线程，`msg_send_id!` 以 `Retained` 持有 AppKit 对象防悬垂释放。
+            unsafe {
+                let Some(button): Option<Retained<AnyObject>> = msg_send_id![item_ptr, button]
+                else {
+                    return;
+                };
+                let Some(image): Option<Retained<AnyObject>> = msg_send_id![&button, image] else {
+                    return;
+                };
+                let target_size = ObjCCgSize {
+                    width: pt_w,
+                    height: pt_h,
+                };
+                let (): () = msg_send![&*image, setSize: target_size];
+                let (): () = msg_send![&*button, setImage: &*image];
             }
-            let image: *const AnyObject = msg_send![button, image];
-            if image.is_null() {
-                return;
-            }
-            let target_size = ObjCCgSize {
-                width: pt_w,
-                height: pt_h,
-            };
-            let (): () = msg_send![image, setSize: target_size];
-            let (): () = msg_send![button, setImage: image];
-        }
+        });
         // `tray-icon` 内部仅在 set_tooltip / set_icon 等入口触发 TrayTarget 尺寸同步。
         let _ = tray.set_tooltip(Some("烛夜 ZhuYe"));
     }
 
     pub fn install(locale: Locale) {
-        TRAY_HOLDER.with(|slot| {
-            if slot.borrow().is_some() {
-                return;
-            }
-            let Ok(menu) = build_tray_menu(locale) else {
-                return;
-            };
-            let Ok((icon, pt_w, pt_h)) = load_tray_icon() else {
-                return;
-            };
-            let Ok(tray) = TrayIconBuilder::new()
-                .with_menu(Box::new(menu))
-                .with_tooltip("烛夜 ZhuYe")
-                .with_menu_on_left_click(true)
-                .with_icon(icon)
-                .build()
-            else {
-                return;
-            };
-            apply_macos_status_icon_size(&tray, pt_w, pt_h);
-            let toggle_hotkey = GlobalHotKeyManager::new().ok().and_then(|mgr| {
-                let hk = HotKey::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::Space);
-                mgr.register(hk).ok().map(|()| (mgr, hk))
-            });
-            if toggle_hotkey.is_some() {
-                tracing::info!("[zhuye-gpui] registered global hotkey Cmd+Shift+Space");
-            }
-            *slot.borrow_mut() = Some(TrayHolder {
-                tray,
-                toggle_hotkey,
+        let Some(_mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        autoreleasepool(|_| {
+            TRAY_HOLDER.with(|slot| {
+                if slot.borrow().is_some() {
+                    return;
+                }
+                let Ok(menu) = build_tray_menu(locale) else {
+                    return;
+                };
+                let Ok((icon, pt_w, pt_h)) = load_tray_icon() else {
+                    return;
+                };
+                let Ok(tray) = TrayIconBuilder::new()
+                    .with_menu(Box::new(menu))
+                    .with_tooltip("烛夜 ZhuYe")
+                    .with_menu_on_left_click(true)
+                    .with_icon(icon)
+                    .build()
+                else {
+                    return;
+                };
+                apply_macos_status_icon_size(&tray, pt_w, pt_h);
+                let toggle_hotkey = GlobalHotKeyManager::new().ok().and_then(|mgr| {
+                    let hk = HotKey::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::Space);
+                    mgr.register(hk).ok().map(|()| (mgr, hk))
+                });
+                if toggle_hotkey.is_some() {
+                    tracing::info!("[zhuye-gpui] registered global hotkey Cmd+Shift+Space");
+                }
+                MenuEvent::set_event_handler(Some(|ev| {
+                    MENU_QUEUE.lock().push(ev);
+                    super::TRAY_WAKE.notify_one();
+                }));
+                GlobalHotKeyEvent::set_event_handler(Some(|ev| {
+                    HOTKEY_QUEUE.lock().push(ev);
+                    super::TRAY_WAKE.notify_one();
+                }));
+                *slot.borrow_mut() = Some(TrayHolder {
+                    tray,
+                    toggle_hotkey,
+                });
             });
         });
     }
 
     pub fn rebuild(locale: Locale) {
-        TRAY_HOLDER.with(|slot| {
-            let guard = slot.borrow();
-            let Some(holder) = guard.as_ref() else {
-                return;
-            };
-            if let Ok(menu) = build_tray_menu(locale) {
-                holder.tray.set_menu(Some(Box::new(menu)));
-            }
+        let Some(_mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        autoreleasepool(|_| {
+            TRAY_HOLDER.with(|slot| {
+                let guard = slot.borrow();
+                let Some(holder) = guard.as_ref() else {
+                    return;
+                };
+                if let Ok(menu) = build_tray_menu(locale) {
+                    holder.tray.set_menu(Some(Box::new(menu)));
+                }
+            });
         });
     }
 
     pub fn poll_events(cx: &mut gpui_kit::App) {
-        while let Ok(ev) = MenuEvent::receiver().try_recv() {
+        let menu_events: Vec<MenuEvent> = std::mem::take(&mut *MENU_QUEUE.lock());
+        for ev in menu_events {
             match ev.id().as_ref() {
                 TRAY_SHOW => {
                     cx.activate(true);
@@ -221,7 +254,8 @@ mod imp {
                 .as_ref()
                 .and_then(|h| h.toggle_hotkey.as_ref().map(|(_, hk)| hk.id()))
         });
-        while let Ok(ev) = GlobalHotKeyEvent::receiver().try_recv() {
+        let hotkey_events: Vec<GlobalHotKeyEvent> = std::mem::take(&mut *HOTKEY_QUEUE.lock());
+        for ev in hotkey_events {
             if Some(ev.id) == hotkey_id
                 && ev.state == HotKeyState::Pressed
                 && let Some(w) = cx.windows().first().copied()
@@ -261,6 +295,14 @@ pub fn rebuild_tray_menu(locale: Locale) {
     {
         let _ = locale;
     }
+}
+
+/// 事件驱动等待托盘菜单或全局快捷键通知（空闲期 0Hz 零轮询；非 macOS 永久挂起等待退出）。
+pub async fn wait_tray_or_hotkey_event() {
+    #[cfg(target_os = "macos")]
+    TRAY_WAKE.notified().await;
+    #[cfg(not(target_os = "macos"))]
+    std::future::pending::<()>().await;
 }
 
 /// 轮询托盘菜单与全局快捷键事件（由应用主循环轻量驱动）。

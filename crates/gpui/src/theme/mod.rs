@@ -3,6 +3,8 @@
 pub mod ctx_palette;
 pub mod tokens;
 
+use std::sync::Arc;
+
 use gpui_kit::component::{Theme, ThemeMode as ComponentThemeMode};
 use gpui_kit::{App, Global, SharedString, Window, WindowAppearance, px};
 
@@ -21,6 +23,7 @@ pub struct ThemeState {
     pub system_is_dark: bool,
     pub prefs: UiPrefs,
     pub tokens: ZhuyeTheme,
+    pub tokens_arc: Arc<ZhuyeTheme>,
 }
 
 impl Global for ThemeState {}
@@ -35,6 +38,7 @@ impl Default for ThemeState {
             system_is_dark: true,
             prefs,
             tokens,
+            tokens_arc: Arc::new(tokens),
         }
     }
 }
@@ -60,13 +64,22 @@ impl ThemeState {
     /// 重算解析后的 token。
     pub fn recompute(&mut self) {
         let dark = self.resolved_is_dark();
-        self.tokens = ZhuyeTheme::from_mode(dark, self.semantic, &self.prefs);
+        let next = ZhuyeTheme::from_mode(dark, self.semantic, &self.prefs);
+        self.tokens = next;
+        self.tokens_arc = Arc::new(next);
+    }
+
+    /// 读取共享 `Arc<ZhuyeTheme>`（适合需要跨子树共享或避免按值传参复制的场景）。
+    pub fn tokens_arc(cx: &App) -> Arc<ZhuyeTheme> {
+        cx.try_global::<Self>()
+            .map(|s| Arc::clone(&s.tokens_arc))
+            .unwrap_or_else(|| Arc::new(Self::default().tokens))
     }
 
     /// 从任意只读 `App` 上下文读取当前 `ZhuyeTheme`（未初始化时回退默认暗色）。
     pub fn current(cx: &App) -> ZhuyeTheme {
         cx.try_global::<Self>()
-            .map(|s| s.tokens.clone())
+            .map(|s| s.tokens)
             .unwrap_or_else(|| Self::default().tokens)
     }
 
@@ -84,15 +97,17 @@ impl ThemeState {
             .unwrap_or_else(|| cx.window_appearance());
         let system_is_dark = Self::appearance_is_dark(appearance);
         let prefs = prefs.normalized();
+        let initial_tokens = ZhuyeTheme::from_mode(true, semantic, &UiPrefs::default());
         let mut state = Self {
             preference,
             semantic,
             system_is_dark,
             prefs,
-            tokens: ZhuyeTheme::from_mode(true, semantic, &UiPrefs::default()),
+            tokens: initial_tokens,
+            tokens_arc: Arc::new(initial_tokens),
         };
         state.recompute();
-        let tokens = state.tokens.clone();
+        let tokens = state.tokens;
         cx.set_global(state);
         apply_tokens_to_gpui(&tokens, window, cx);
     }
@@ -116,7 +131,7 @@ impl ThemeState {
                 state.system_is_dark = Self::appearance_is_dark(w.appearance());
             }
             state.recompute();
-            state.tokens.clone()
+            state.tokens
         };
         apply_tokens_to_gpui(&tokens, window, cx);
     }
@@ -131,7 +146,7 @@ impl ThemeState {
             let state = cx.global_mut::<Self>();
             state.prefs = prefs.normalized();
             state.recompute();
-            state.tokens.clone()
+            state.tokens
         };
         apply_tokens_to_gpui(&tokens, None, cx);
     }
@@ -163,7 +178,7 @@ impl ThemeState {
                 return;
             }
             state.recompute();
-            state.tokens.clone()
+            state.tokens
         };
         apply_tokens_to_gpui(&updated, window, cx);
     }

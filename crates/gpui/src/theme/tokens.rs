@@ -151,7 +151,7 @@ pub fn rgba_u8(r: u8, g: u8, b: u8, a: f32) -> Hsla {
 }
 
 /// 烛夜运行时完整设计 token 集合（按当前深浅与语义开关解析完成）。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ZhuyeTheme {
     pub is_dark: bool,
     pub semantic: bool,

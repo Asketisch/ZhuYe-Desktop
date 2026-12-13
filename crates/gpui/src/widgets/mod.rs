@@ -37,7 +37,10 @@ pub fn shared_fontdb() -> &'static Arc<fontdb::Database> {
     })
 }
 
-/// 使用共享 `fontdb` 将完整 SVG 文档按 `scale` 倍率光栅化为 `tiny_skia::Pixmap`。
+const MAX_SVG_RASTER_DIM: f32 = 4096.0;
+const MAX_DECODE_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+
+/// 使用共享 `fontdb` 将完整 SVG 文档按 `scale` 倍率光栅化为 `tiny_skia::Pixmap`（单边限制 4096px 防 OOM DoS）。
 pub fn rasterize_svg_pixmap(svg_xml: &str, scale: f32) -> Result<Pixmap> {
     let opts = usvg::Options {
         fontdb: Arc::clone(shared_fontdb()),
@@ -45,17 +48,23 @@ pub fn rasterize_svg_pixmap(svg_xml: &str, scale: f32) -> Result<Pixmap> {
     };
     let tree = usvg::Tree::from_str(svg_xml, &opts).context("解析 SVG 文档失败")?;
     let size = tree.size();
-    let scale = if scale.is_finite() && scale > 0.1 {
-        scale
+    let base_scale = if scale.is_finite() && scale > 0.1 {
+        scale.min(16.0)
     } else {
         1.0
     };
-    let width = ((size.width() * scale).ceil() as u32).max(1);
-    let height = ((size.height() * scale).ceil() as u32).max(1);
+    let raw_w = size.width().max(1.0);
+    let raw_h = size.height().max(1.0);
+    // 将缩放后输出限制在 4096x4096 像素以内，防止恶意 SVG viewBox 触发超大 Pixmap 分配。
+    let safe_scale = base_scale
+        .min(MAX_SVG_RASTER_DIM / raw_w)
+        .min(MAX_SVG_RASTER_DIM / raw_h);
+    let width = ((raw_w * safe_scale).ceil() as u32).clamp(1, MAX_SVG_RASTER_DIM as u32);
+    let height = ((raw_h * safe_scale).ceil() as u32).clamp(1, MAX_SVG_RASTER_DIM as u32);
     let mut pixmap = Pixmap::new(width, height).context("分配 SVG 离屏像素缓冲失败")?;
     resvg::render(
         &tree,
-        Transform::from_scale(scale, scale),
+        Transform::from_scale(safe_scale, safe_scale),
         &mut pixmap.as_mut(),
     );
     Ok(pixmap)
@@ -143,10 +152,16 @@ pub fn decode_encoded_image_to_render_image(
     bytes: &[u8],
     format: ImageFormat,
 ) -> Result<(Arc<RenderImage>, u32, u32)> {
+    if bytes.len() > MAX_DECODE_IMAGE_BYTES {
+        bail!("图片字节流超出 {MAX_DECODE_IMAGE_BYTES} 字节安全上限");
+    }
     let img = image::load_from_memory_with_format(bytes, format)
         .with_context(|| format!("解码 {format:?} 图片失败"))?;
     let rgba = img.into_rgba8();
     let (w, h) = rgba.dimensions();
+    if w > 8192 || h > 8192 {
+        bail!("解码图片尺寸超出 8192x8192 安全上限: {w}x{h}");
+    }
     Ok((rgba_to_render_image(rgba), w, h))
 }
 

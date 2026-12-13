@@ -205,7 +205,11 @@ impl Element for TerminalCanvasElement {
                     .iter()
                     .map(|(len, key)| build_text_run(*len, key, &prepaint.base_font))
                     .collect();
-                let force_w = (!chunk.is_wide).then_some(prepaint.cell_width);
+                let force_w = Some(if chunk.is_wide {
+                    prepaint.cell_width * 2.0
+                } else {
+                    prepaint.cell_width
+                });
                 let shaped = window.text_system().shape_line(
                     SharedString::from(chunk.text.clone()),
                     prepaint.font_size,

@@ -176,7 +176,7 @@ impl AuthModalState {
             ProviderAuthStage::AwaitingBrowser { authorize_url, .. } => {
                 if self.opened_url_for_flow.as_deref() != Some(flow_id.as_str()) {
                     self.opened_url_for_flow = Some(flow_id.clone());
-                    cx.open_url(authorize_url);
+                    crate::os::open_safe_external_url(authorize_url, cx);
                 }
             }
             ProviderAuthStage::AwaitingDeviceCode {
@@ -184,7 +184,7 @@ impl AuthModalState {
             } => {
                 if self.opened_url_for_flow.as_deref() != Some(flow_id.as_str()) {
                     self.opened_url_for_flow = Some(flow_id.clone());
-                    cx.open_url(verification_uri);
+                    crate::os::open_safe_external_url(verification_uri, cx);
                 }
             }
             ProviderAuthStage::AwaitingCandidateChoice { candidates, .. } => {

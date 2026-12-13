@@ -11,13 +11,13 @@ use gpui_kit::{
 };
 
 use crate::i18n::I18nState;
-use crate::stores::types::{Turn, TurnRunStatus};
-use crate::stores::{AgentStoreHandle, BrowserStoreHandle};
+use crate::stores::AgentStoreHandle;
+use crate::stores::types::Turn;
 use crate::theme::tokens::ZhuyeTheme;
-use crate::ui::conversation::activity::{
-    GroupedTurnBlock, derive_turn_changes_with_deliverables, group_turn_items,
+use crate::ui::conversation::activity::GroupedTurnBlock;
+use crate::ui::conversation::message_items::{
+    CachedTurnData, render_passive_turn_block, sync_turn_cache,
 };
-use crate::ui::conversation::message_items::render_passive_turn_block;
 use crate::ui::conversation::message_rows::{
     ActivityGroupRenderOpts, ThinkingRenderOpts, TurnChangesCardCtx, render_aborted_turn_notice,
     render_activity_group, render_thinking_block, render_turn_actions, render_turn_changes_card,
@@ -27,6 +27,7 @@ use crate::ui::conversation::question_card::{QuestionCardViewProps, render_histo
 use crate::ui::conversation::queue_strip::render_queued_strip;
 use crate::ui::conversation::scroll_follow::MessageScrollFollower;
 use crate::ui::primitives::{theme, tr};
+use crate::widgets::browser::live_preview::BrowserLivePreviewView;
 use crate::widgets::code_diff::DiffViewerView;
 use crate::widgets::markdown::{ImageLightbox, MessageMarkdownView};
 
@@ -52,6 +53,8 @@ pub struct MessageListView {
     expanded_keys: HashSet<String>,
     question_card_tabs: HashMap<String, usize>,
     md_cache: HashMap<String, Entity<MessageMarkdownView>>,
+    turn_cache: HashMap<String, CachedTurnData>,
+    browser_preview: Entity<BrowserLivePreviewView>,
     active_diff: Option<(String, Entity<DiffViewerView>)>,
     lightbox: Entity<ImageLightbox>,
     handlers: TurnActionHandlers,
@@ -68,15 +71,16 @@ impl MessageListView {
         if let Some(store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
             cx.observe(&store, |_, _, cx| cx.notify()).detach();
         }
-        if let Some(br_store) = cx.try_global::<BrowserStoreHandle>().map(|h| h.0.clone()) {
-            cx.observe(&br_store, |_, _, cx| cx.notify()).detach();
-        }
+        // `BrowserLivePreviewView` 内部自行订阅浏览器帧流，避免 60FPS 浏览器帧连带重绘整棵对话树。
+        let browser_preview = cx.new(|cx| BrowserLivePreviewView::new("chat-act", 148.0, cx));
         Self {
             scroll_handle: ScrollHandle::new(),
             scroll_follower: MessageScrollFollower::default(),
             expanded_keys: HashSet::new(),
             question_card_tabs: HashMap::new(),
             md_cache: HashMap::new(),
+            turn_cache: HashMap::new(),
+            browser_preview,
             active_diff: None,
             lightbox,
             handlers,
@@ -124,7 +128,7 @@ impl MessageListView {
     fn markdown_entity(
         &mut self,
         key: String,
-        text: String,
+        text: &str,
         streaming: bool,
         cx: &mut Context<Self>,
     ) -> Entity<MessageMarkdownView> {
@@ -134,7 +138,7 @@ impl MessageListView {
                 r.markdown() != text || r.is_streaming() != streaming
             };
             if need_update {
-                ent.update(cx, |v, cx| v.set_markdown(&text, streaming, cx));
+                ent.update(cx, |v, cx| v.set_markdown(text, streaming, cx));
             }
             return ent.clone();
         }
@@ -145,31 +149,31 @@ impl MessageListView {
         ent
     }
 
-    fn render_turn(
+    fn render_turn_cached(
         &mut self,
-        turn: &Turn,
-        deliverables: Option<&zhuye_protocol::event_msg::WorkspaceChangesEvent>,
+        cached: &CachedTurnData,
         is_last: bool,
         t: &ZhuyeTheme,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
-        let blocks = group_turn_items(turn);
-        let changes = derive_turn_changes_with_deliverables(turn, deliverables);
-        let is_streaming = turn.status == TurnRunStatus::Streaming;
-        let is_aborted = turn.status == TurnRunStatus::Aborted;
-        let mut rendered_blocks = Vec::new();
+        let blocks = &cached.blocks;
+        let changes = &cached.changes;
+        let is_streaming = cached.is_streaming;
+        let is_aborted = cached.is_aborted;
+        let turn_id = &cached.turn_id;
+        let mut rendered_blocks = Vec::with_capacity(blocks.len());
         let read_only = self.override_turns.is_some();
 
-        for block in blocks {
-            if let Some(el) = render_passive_turn_block(&block, t, cx) {
+        for block in blocks.iter() {
+            if let Some(el) = render_passive_turn_block(block, t, cx) {
                 rendered_blocks.push(el);
                 continue;
             }
             match block {
                 GroupedTurnBlock::UserAttachments { attachments } => {
                     rendered_blocks.push(render_user_attachments(
-                        &turn.id,
-                        &attachments,
+                        turn_id,
+                        attachments,
                         &self.lightbox,
                         t,
                         cx,
@@ -177,8 +181,8 @@ impl MessageListView {
                 }
                 GroupedTurnBlock::UserText { text } => {
                     rendered_blocks.push(render_user_text_row(
-                        &turn.id,
-                        text,
+                        turn_id,
+                        text.clone(),
                         read_only,
                         &self.handlers,
                         t,
@@ -192,19 +196,19 @@ impl MessageListView {
                     started_at,
                     ended_at,
                 } => {
-                    let key = format!("{}:think:{index}", turn.id);
+                    let key = format!("{turn_id}:think:{index}");
                     let expanded = self.expanded_keys.contains(&key);
                     let key_toggle = key.clone();
                     let weak = cx.entity().downgrade();
                     rendered_blocks.push(render_thinking_block(
                         key,
-                        &text,
+                        text,
                         ThinkingRenderOpts {
                             expanded,
                             streaming: is_streaming && ended_at.is_none(),
-                            variant,
-                            started_at,
-                            ended_at,
+                            variant: *variant,
+                            started_at: *started_at,
+                            ended_at: *ended_at,
                             theme: t,
                         },
                         cx,
@@ -217,12 +221,13 @@ impl MessageListView {
                 GroupedTurnBlock::ActivityGroup { key, entries } => {
                     let weak = cx.entity().downgrade();
                     rendered_blocks.push(render_activity_group(
-                        key,
-                        &entries,
+                        key.clone(),
+                        entries,
                         ActivityGroupRenderOpts {
                             expanded_keys: &self.expanded_keys,
                             turn_streaming: is_streaming,
                             theme: t,
+                            browser_preview: Some(&self.browser_preview),
                         },
                         cx,
                         move |k, _, cx| {
@@ -236,8 +241,8 @@ impl MessageListView {
                     streaming,
                 } => {
                     if !text.is_empty() {
-                        let key = format!("{}:md:{index}", turn.id);
-                        let ent = self.markdown_entity(key, text, streaming, cx);
+                        let key = format!("{turn_id}:md:{index}");
+                        let ent = self.markdown_entity(key, text, *streaming, cx);
                         rendered_blocks.push(div().w_full().child(ent).into_any_element());
                     }
                 }
@@ -249,17 +254,17 @@ impl MessageListView {
                     error_message,
                     elapsed_ms,
                 } => {
-                    let active_tab = self.question_card_tabs.get(&call_id).copied().unwrap_or(0);
+                    let active_tab = self.question_card_tabs.get(call_id).copied().unwrap_or(0);
                     let cid_key = call_id.clone();
                     let weak = cx.entity().downgrade();
                     rendered_blocks.push(render_history_question_card(
                         QuestionCardViewProps {
-                            call_id: &call_id,
-                            questions: &questions,
-                            status,
+                            call_id,
+                            questions,
+                            status: *status,
                             answers: answers.as_ref(),
                             error_message: error_message.as_deref(),
-                            elapsed_ms,
+                            elapsed_ms: *elapsed_ms,
                             active_tab,
                             theme: t,
                         },
@@ -281,17 +286,17 @@ impl MessageListView {
             }
         }
 
-        let changes_key = format!("{}:changes", turn.id);
+        let changes_key = format!("{turn_id}:changes");
         let changes_open = self.expanded_keys.contains(&changes_key);
         let active_diff_key = self.active_diff.as_ref().map(|(k, _)| k.clone());
         let active_diff_viewer = self.active_diff.as_ref().map(|(_, v)| v.clone());
-        let tid_ch = turn.id.clone();
-        let tid_diff = turn.id.clone();
+        let tid_ch = turn_id.clone();
+        let tid_diff = turn_id.clone();
         let weak_ch = cx.entity().downgrade();
         let weak_diff = cx.entity().downgrade();
         let changes_card = render_turn_changes_card(
-            &turn.id,
-            &changes,
+            turn_id,
+            changes,
             TurnChangesCardCtx {
                 expanded: changes_open,
                 active_diff_key: active_diff_key.as_deref(),
@@ -333,29 +338,34 @@ impl MessageListView {
 impl Render for MessageListView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let (active_sid, store_turns, queued, workspace_changes) = cx
-            .try_global::<AgentStoreHandle>()
-            .map(|h| {
-                let st = h.0.read(cx).state();
-                let active = st.loaded_session_id().map(str::to_owned);
-                let q: Vec<_> = crate::stores::queue::select_queued_for_active_session(st)
-                    .into_iter()
-                    .cloned()
-                    .collect();
-                (
-                    active,
-                    st.turns().to_vec(),
-                    q,
-                    st.workspace_changes().to_vec(),
-                )
-            })
-            .unwrap_or_default();
-
-        let (scroll_key, turns) = match &self.override_turns {
-            Some(over) => (Some(format!("override:{}", over.len())), over.clone()),
-            None => (active_sid, store_turns),
+        let mut turn_order = Vec::new();
+        let queued = if let Some(over) = self.override_turns.as_deref() {
+            self.scroll_follower
+                .sync_context(Some(format!("override:{}", over.len())), over);
+            sync_turn_cache(&mut self.turn_cache, over, &[], &mut turn_order);
+            Vec::new()
+        } else if let Some(h) = cx.try_global::<AgentStoreHandle>() {
+            let st = h.0.read(cx).state();
+            let active_sid = st.loaded_session_id().map(str::to_owned);
+            let q: Vec<_> = crate::stores::queue::select_queued_for_active_session(st)
+                .into_iter()
+                .cloned()
+                .collect();
+            let turns = st.turns();
+            self.scroll_follower.sync_context(active_sid, turns);
+            sync_turn_cache(
+                &mut self.turn_cache,
+                turns,
+                st.workspace_changes(),
+                &mut turn_order,
+            );
+            q
+        } else {
+            self.scroll_follower.sync_context(None, &[]);
+            self.turn_cache.clear();
+            Vec::new()
         };
-        self.scroll_follower.sync_context(scroll_key, &turns);
+
         if self.scroll_follower.sync_offsets(
             self.scroll_handle.offset().y,
             self.scroll_handle.max_offset().y,
@@ -371,14 +381,12 @@ impl Render for MessageListView {
             self.scroll_handle.max_offset().y,
         );
 
-        let total = turns.len();
+        let total = turn_order.len();
         let mut turn_views = Vec::with_capacity(total);
-        for (idx, turn) in turns.iter().enumerate() {
-            let deliverables = workspace_changes.iter().rev().find(|ev| {
-                let tid = ev.turn_id.to_string();
-                tid == turn.id || turn.rollout_id.as_deref() == Some(tid.as_str())
-            });
-            turn_views.push(self.render_turn(turn, deliverables, idx + 1 == total, &t, cx));
+        for (idx, tid) in turn_order.iter().enumerate() {
+            if let Some(cached) = self.turn_cache.get(tid).cloned() {
+                turn_views.push(self.render_turn_cached(&cached, idx + 1 == total, &t, cx));
+            }
         }
 
         let scroll_list = div()

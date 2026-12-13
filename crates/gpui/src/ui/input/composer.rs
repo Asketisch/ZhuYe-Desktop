@@ -10,8 +10,10 @@ use gpui_kit::{
 };
 use zhuye_desktop_host::services::files::DirEntry;
 
-use super::composer_bar::{BottomBarActions, BottomBarProps, render_composer_bottom_bar};
-use super::composer_submit::set_textarea_value_at_end;
+use super::composer_bar::{BottomBarProps, render_composer_bottom_bar};
+use super::composer_submit::{
+    ComposerStoreKey, read_composer_store_key, set_textarea_value_at_end,
+};
 use crate::i18n::I18nState;
 use crate::stores::queue::select_is_turn_running;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
@@ -65,6 +67,7 @@ pub struct ComposerView {
     pub(super) edit_rewind_turn: Option<String>,
     pub(super) loaded_draft_key: String,
     pub(super) worktree_creating: bool,
+    last_store_key: ComposerStoreKey,
 }
 
 impl ComposerView {
@@ -89,14 +92,26 @@ impl ComposerView {
             cx.notify();
         })
         .detach();
-        // 状态库与导航变化时刷新输入区草稿、状态徽标、底栏提示与队列计数
-        if let Some(store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
-            cx.observe_in(&store, window, |this, _, window, cx| {
-                this.sync_draft_on_session_change(window, cx);
-                cx.notify();
-            })
-            .detach();
-        }
+        // 仅当会话切换、运行态、权限模式、队列或接管卡片等输入卡关心的状态变动时才刷新（忽略高频流式文本增量）
+        let initial_store_key =
+            if let Some(store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
+                let init = read_composer_store_key(store.read(cx));
+                cx.observe_in(&store, window, |this, store, window, cx| {
+                    let next = read_composer_store_key(store.read(cx));
+                    if next != this.last_store_key {
+                        let sid_changed = next.session_id != this.last_store_key.session_id;
+                        this.last_store_key = next;
+                        if sid_changed {
+                            this.sync_draft_on_session_change(window, cx);
+                        }
+                        cx.notify();
+                    }
+                })
+                .detach();
+                init
+            } else {
+                ComposerStoreKey::default()
+            };
         let nav = crate::ui::nav::NavController::entity(cx);
         let mut last_ws_rev = nav.read(cx).workspace_rev;
         cx.observe_in(&nav, window, move |this, nav_ent, window, cx| {
@@ -160,13 +175,14 @@ impl ComposerView {
             edit_rewind_turn: None,
             loaded_draft_key: String::new(),
             worktree_creating: false,
+            last_store_key: initial_store_key,
         };
         this.load_workspace_files(cx);
         this.sync_draft_on_session_change(window, cx);
         this
     }
 
-    fn set_send_on_enter(
+    pub(crate) fn set_send_on_enter(
         &mut self,
         send_on_enter: bool,
         window: &mut Window,
@@ -254,7 +270,7 @@ impl Render for ComposerView {
             &t,
         )
         .into_any_element();
-        let t_plus = t.clone();
+        let t_plus = t;
         let weak_open = cx.entity().downgrade();
         let weak_menu = cx.entity().downgrade();
         let plus_popover = Popover::new("comp-plus-popover")
@@ -431,51 +447,7 @@ impl Render for ComposerView {
                                             can_send,
                                             t: &t,
                                         },
-                                        BottomBarActions {
-                                            on_select_steer: {
-                                                let weak = cx.entity().downgrade();
-                                                std::rc::Rc::new(move |steer, _, cx| {
-                                                    let _ = weak.update(cx, |this, cx| {
-                                                        this.send_mode = if steer {
-                                                            SendMode::Steer
-                                                        } else {
-                                                            SendMode::Queue
-                                                        };
-                                                        this.send_menu_open = false;
-                                                        cx.notify();
-                                                    });
-                                                })
-                                            },
-                                            on_send: Box::new(cx.listener(
-                                                move |this, _, window, cx| {
-                                                    if can_send && !this.worktree_creating {
-                                                        this.submit(window, cx);
-                                                    }
-                                                },
-                                            )),
-                                            on_menu_open_change: {
-                                                let weak = cx.entity().downgrade();
-                                                std::rc::Rc::new(move |open, _, cx| {
-                                                    let _ = weak.update(cx, |this, cx| {
-                                                        this.send_menu_open = *open;
-                                                        if *open {
-                                                            this.plus_open = false;
-                                                            this.pickers
-                                                                .update(cx, |s, cx| s.close(cx));
-                                                        }
-                                                        cx.notify();
-                                                    });
-                                                })
-                                            },
-                                            on_select_send_on_enter: {
-                                                let weak = cx.entity().downgrade();
-                                                std::rc::Rc::new(move |next, window, cx| {
-                                                    let _ = weak.update(cx, |this, cx| {
-                                                        this.set_send_on_enter(next, window, cx);
-                                                    });
-                                                })
-                                            },
-                                        },
+                                        self.bottom_bar_actions(can_send, cx),
                                         cx,
                                     )),
                             ),

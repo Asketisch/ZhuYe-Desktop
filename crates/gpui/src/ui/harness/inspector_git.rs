@@ -7,7 +7,7 @@ use gpui_kit::{
 };
 use zhuye_desktop_host::services::git::{GitLogEntry, GitStatus};
 
-use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
+use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
 use crate::ui::primitives::{badge_pill, pill_btn, tr, tr_vars};
 
 /// 渲染检查器内部「Git」分栏内容（分支 / 变更条目 / 最近提交）。
@@ -159,4 +159,52 @@ pub(crate) fn inspector_card(title: impl Into<String>, t: &ZhuyeTheme) -> gpui_k
                 .text_color(t.fg_3)
                 .child(title.into()),
         )
+}
+
+/// 渲染检查器 MCP/LSP 服务状态摘要行。
+pub(crate) fn server_row(name: &str, ok: bool, count: usize, t: &ZhuyeTheme) -> gpui_kit::Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .text_size(px(t.fs_sm))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(div().w(px(6.0)).h(px(6.0)).rounded(px(99.0)).bg(if ok {
+                    t.ok
+                } else {
+                    t.danger
+                }))
+                .child(div().text_color(t.fg_2).child(name.to_string())),
+        )
+        .child(badge_pill(count.to_string(), t.fill, t.fg_3, t))
+}
+
+/// 渲染检查器顶部紧凑分栏标签按钮。
+pub(crate) fn tab_chip(
+    id: &'static str,
+    label: String,
+    active: bool,
+    t: &ZhuyeTheme,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let hover = t.fill;
+    div()
+        .id(id)
+        .px(px(8.0))
+        .py(px(3.0))
+        .rounded(px(RADIUS_SM))
+        .bg(if active {
+            t.accent_soft
+        } else {
+            t.bg.opacity(0.0)
+        })
+        .text_color(if active { t.accent } else { t.fg_3 })
+        .text_size(px(t.fs_sm))
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(label)
 }

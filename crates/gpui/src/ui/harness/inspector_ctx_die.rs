@@ -344,7 +344,7 @@ impl Render for SiliconDieView {
         let ext_hover_snap = self.external_hover.clone();
         let local_hover = self.local_hover;
         let active_filter = self.active_filter;
-        let theme_snap = t.clone();
+        let theme_snap = t;
         let pal_snap = pal.clone();
         let bounds_cell = self.stage_bounds.clone();
         let hits_paint = self.hit_regions.clone();

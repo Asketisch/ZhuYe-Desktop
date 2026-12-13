@@ -1,18 +1,85 @@
 //! 受控浏览器画布对中文/CJK 系统输入法（IME Preedit / 候选框锚点 / 粘贴）的支持。
 
+use std::collections::VecDeque;
 use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::{
-    Bounds, Context, EntityInputHandler, KeyDownEvent, KeyUpEvent, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, ScrollEvent, UTF16Selection, Window, point, px, size,
+    App, Bounds, Context, EntityInputHandler, KeyDownEvent, KeyUpEvent, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, UTF16Selection, Window, point, px, size,
 };
-use zhuye_desktop_host::services::browser::BrowserInputEvent;
+use parking_lot::Mutex;
+use tokio::sync::Notify;
+use zhuye_desktop_host::services::browser::{self, BrowserInputEvent};
+
+use crate::app::HostRuntime;
 
 use super::BrowserCanvasView;
 use super::input::{
     BrowserShortcut, cdp_button_name, encode_cdp_modifiers, key_down_to_cdp, key_up_to_cdp,
     match_browser_shortcut, normalized_gpui_point, track_click,
 };
+
+const MAX_BROWSER_INPUT_QUEUE: usize = 128;
+
+/// 有界顺序输入派遣队列：合并连续 `MouseMove` 尾帧并复用到单条工作协程（免去每次移动 spawn）。
+#[derive(Clone, Default)]
+pub(super) struct BrowserInputQueue {
+    inner: Arc<BrowserInputQueueInner>,
+}
+
+#[derive(Default)]
+struct BrowserInputQueueInner {
+    queue: Mutex<VecDeque<BrowserInputEvent>>,
+    notify: Notify,
+    worker_started: AtomicBool,
+}
+
+impl BrowserInputQueue {
+    pub(super) fn enqueue(&self, event: BrowserInputEvent, cx: &App) {
+        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        {
+            let mut q = self.inner.queue.lock();
+            // 仅合并不带按压状态变化的连续移动帧；点击/按键严格 FIFO 保序入队。
+            if matches!(event, BrowserInputEvent::MouseMove { .. })
+                && let Some(last @ BrowserInputEvent::MouseMove { .. }) = q.back_mut()
+            {
+                *last = event;
+                self.inner.notify.notify_one();
+                return;
+            }
+            if q.len() >= MAX_BROWSER_INPUT_QUEUE {
+                if let Some(pos) = q
+                    .iter()
+                    .position(|ev| matches!(ev, BrowserInputEvent::MouseMove { .. }))
+                {
+                    let _ = q.remove(pos);
+                } else {
+                    return;
+                }
+            }
+            q.push_back(event);
+        }
+        if !self.inner.worker_started.swap(true, Ordering::AcqRel) {
+            let inner = Arc::clone(&self.inner);
+            let agent = rt.agent.clone();
+            rt.spawn(async move {
+                loop {
+                    let next = inner.queue.lock().pop_front();
+                    if let Some(ev) = next {
+                        let _ = browser::dispatch_input(&agent, ev).await;
+                    } else {
+                        inner.notify.notified().await;
+                    }
+                }
+            });
+        }
+        self.inner.notify.notify_one();
+    }
+}
 
 impl BrowserCanvasView {
     pub(super) fn handle_mouse_down(

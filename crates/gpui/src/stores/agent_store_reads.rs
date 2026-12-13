@@ -120,6 +120,21 @@ impl AgentStore {
         self.state.inbox_snapshot()
     }
 
+    /// 统计当前内存托管的前台与后台活跃会话数（零分配，供侧栏增量键快速判定）。
+    pub fn live_session_count(&self) -> usize {
+        let mut count = 0usize;
+        let fg_id = self.state.current.loaded_session_id.as_deref();
+        if let Some(id) = fg_id
+            && !(self.state.current.turns.is_empty()
+                && !self.state.current.is_session_active()
+                && !self.state.current.has_pending_interaction())
+            && ThreadId::parse_str(id).is_ok()
+        {
+            count += 1;
+        }
+        count + self.background.live_session_count(fg_id)
+    }
+
     /// 生成当前内存托管的前台与后台活跃会话只读列表，供侧栏在磁盘落盘竞态窗口或离线刷新前兜底展示。
     pub fn live_session_snapshots(&self, fallback_workspace: Option<&str>) -> Vec<SessionInfo> {
         let mut out = Vec::new();

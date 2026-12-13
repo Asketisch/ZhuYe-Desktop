@@ -1,5 +1,8 @@
 //! 烛夜（ZhuYe）纯 Rust GPUI 桌面应用二进制入口。
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let mut args = std::env::args().skip(1);
     if let Some(arg) = args.next() {

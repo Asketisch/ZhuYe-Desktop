@@ -65,6 +65,7 @@ pub struct BrowserCanvasView {
     pub(super) click_state: Option<ClickState>,
     pub(super) frame_rect: Rc<Cell<FrameRect>>,
     pub(super) ime: ImeBridgeState,
+    input_queue: ime::BrowserInputQueue,
     last_viewport_sent: Option<(u32, u32)>,
     last_resize_at: Instant,
 }
@@ -96,6 +97,7 @@ impl BrowserCanvasView {
                 height: 800.0,
             })),
             ime: ImeBridgeState::default(),
+            input_queue: ime::BrowserInputQueue::default(),
             last_viewport_sent: None,
             last_resize_at: Instant::now(),
         }
@@ -285,7 +287,7 @@ impl BrowserCanvasView {
     /// 在默认浏览器打开当前受控页的 Chrome DevTools 调试视图。
     pub fn open_devtools(&mut self, cx: &mut Context<Self>) {
         if let Some(url) = browser::devtools_inspect_url() {
-            cx.open_url(&url);
+            crate::os::open_safe_external_url(&url, cx);
         } else {
             let msg = tr("browser.devtoolsUnavailable", cx);
             ToastDispatch::warn(cx, msg);
@@ -371,13 +373,7 @@ impl BrowserCanvasView {
     }
 
     pub(super) fn dispatch_input(&self, event: BrowserInputEvent, cx: &App) {
-        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
-        };
-        let agent = rt.agent.clone();
-        rt.spawn(async move {
-            let _ = browser::dispatch_input(&agent, event).await;
-        });
+        self.input_queue.enqueue(event, cx);
     }
 }
 

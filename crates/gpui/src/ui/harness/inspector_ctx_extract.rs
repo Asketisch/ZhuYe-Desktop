@@ -11,6 +11,76 @@ use super::inspector_ctx_data::{
 use super::inspector_ctx_turns::{distribute_tool_schemas, extract_turn_parts};
 use crate::stores::types::{AgentState, TokenState, TurnRunStatus};
 
+/// 检查器上下文与概览快照签名，用于过滤纯流式文本 delta 并节流高频条目标记。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CtxSyncSig {
+    pub(crate) streaming: bool,
+    pub(crate) turns_len: usize,
+    pub(crate) last_items_len: usize,
+    pub(crate) context_window_size: Option<u32>,
+    pub(crate) session_total: u64,
+    pub(crate) last_call_input: u32,
+    pub(crate) last_call_cached: Option<u32>,
+    pub(crate) history_len: usize,
+    pub(crate) comp_updated_at: u64,
+    pub(crate) comp_len: usize,
+    pub(crate) compactions: usize,
+    pub(crate) compactions_saved: u64,
+    pub(crate) overview_sig: (usize, usize, usize, usize, usize),
+}
+
+impl CtxSyncSig {
+    /// 从当前会话状态提取轻量指纹。
+    pub(crate) fn capture(state: &AgentState) -> Self {
+        let turns = state.turns();
+        let streaming = turns
+            .last()
+            .is_some_and(|t| t.status == TurnRunStatus::Streaming);
+        let last_items_len = turns.last().map_or(0, |t| t.items.len());
+        let tk = state.tokens();
+        let comp = state.context_composition();
+        let cmp = state.compactions();
+        Self {
+            streaming,
+            turns_len: turns.len(),
+            last_items_len,
+            context_window_size: state.context_window_size(),
+            session_total: tk.map_or(0, |t| t.session_total),
+            last_call_input: tk.map_or(0, |t| t.last_call_input),
+            last_call_cached: tk.and_then(|t| t.last_call_cached),
+            history_len: tk.map_or(0, |t| t.history.len()),
+            comp_updated_at: comp.map_or(0, |c| c.updated_at),
+            comp_len: comp.map_or(0, |c| c.categories.len()),
+            compactions: cmp.count,
+            compactions_saved: cmp.tokens_saved,
+            overview_sig: (
+                state.blocking_takeover_count(),
+                state.mcp_servers().len(),
+                state.lsp_servers().len(),
+                state.todos().len(),
+                state.last_error().map_or(0, str::len),
+            ),
+        }
+    }
+
+    /// 判断两份签名之间是否仅发生高频条数变化（可安全节流合并）。
+    pub(crate) fn only_streaming_items_changed(&self, prev: Self) -> bool {
+        self.streaming
+            && prev.streaming
+            && self.turns_len == prev.turns_len
+            && self.context_window_size == prev.context_window_size
+            && self.session_total == prev.session_total
+            && self.last_call_input == prev.last_call_input
+            && self.last_call_cached == prev.last_call_cached
+            && self.history_len == prev.history_len
+            && self.comp_updated_at == prev.comp_updated_at
+            && self.comp_len == prev.comp_len
+            && self.compactions == prev.compactions
+            && self.compactions_saved == prev.compactions_saved
+            && self.overview_sig == prev.overview_sig
+    }
+}
+
 /// 从 `AgentState` 归纳并校准上下文窗口完整数据；若会话尚无上下文与窗口信息返回 `None`。
 pub fn build_context_window_data(
     state: &AgentState,

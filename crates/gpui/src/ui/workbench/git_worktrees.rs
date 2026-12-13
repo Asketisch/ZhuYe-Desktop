@@ -377,7 +377,9 @@ impl Render for GitWorktreeSection {
                             )
                             .child(
                                 pill_btn(format!("pr-open-{}", pr.number), "GitHub", false, &t)
-                                    .on_click(move |_, _, cx| cx.open_url(&url)),
+                                    .on_click(move |_, _, cx| {
+                                        crate::os::open_safe_external_url(&url, cx);
+                                    }),
                             )
                     })),
             )

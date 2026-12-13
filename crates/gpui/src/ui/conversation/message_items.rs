@@ -1,10 +1,193 @@
 //! 聊天消息流单条非实体子组件（子代理提示 / 系统注释 / 错误卡 / 压缩统计 / 计划草稿）。
 
-use gpui_kit::{AnyElement, App, IntoElement, ParentElement as _, Styled, div, px};
+use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
+use gpui_kit::{AnyElement, App, IntoElement, ParentElement as _, Styled, div, px};
+use zhuye_protocol::event_msg::WorkspaceChangesEvent;
+
+use crate::stores::types::{ToolCallStatus, Turn, TurnItem, TurnRunStatus};
 use crate::theme::tokens::{RADIUS_MD, RADIUS_XS, ZhuyeTheme};
-use crate::ui::conversation::activity::GroupedTurnBlock;
+use crate::ui::conversation::activity::{
+    GroupedTurnBlock, TurnFileChange, derive_turn_changes_with_deliverables, group_turn_items,
+};
 use crate::ui::primitives::{badge_pill, tr_vars};
+
+/// 单轮会话派生结果缓存条目（`Arc` 共享归并块与改动列表，避免每帧整列表深拷贝）。
+#[derive(Clone)]
+pub(crate) struct CachedTurnData {
+    pub(crate) fingerprint: u64,
+    pub(crate) turn_id: String,
+    pub(crate) is_streaming: bool,
+    pub(crate) is_aborted: bool,
+    pub(crate) blocks: Arc<Vec<GroupedTurnBlock>>,
+    pub(crate) changes: Arc<Vec<TurnFileChange>>,
+}
+
+fn hash_str_edge(s: &str, h: &mut DefaultHasher) {
+    s.len().hash(h);
+    let b = s.as_bytes();
+    if b.len() <= 32 {
+        b.hash(h);
+    } else {
+        b[..16].hash(h);
+        b[b.len() - 16..].hash(h);
+    }
+}
+
+fn turn_fingerprint(turn: &Turn, deliverables: Option<&WorkspaceChangesEvent>) -> u64 {
+    let mut h = DefaultHasher::new();
+    turn.id.hash(&mut h);
+    turn.rollout_id.hash(&mut h);
+    (match turn.status {
+        TurnRunStatus::Streaming => 0u8,
+        TurnRunStatus::Done => 1u8,
+        TurnRunStatus::Aborted => 2u8,
+    })
+    .hash(&mut h);
+    turn.items.len().hash(&mut h);
+    for item in &turn.items {
+        std::mem::discriminant(item).hash(&mut h);
+        match item {
+            TurnItem::UserText { text } | TurnItem::SystemNote { text } => {
+                hash_str_edge(text, &mut h)
+            }
+            TurnItem::UserAttachments { attachments } => attachments.len().hash(&mut h),
+            TurnItem::Thinking { text, ended_at, .. } => {
+                ended_at.hash(&mut h);
+                hash_str_edge(text, &mut h);
+            }
+            TurnItem::AssistantText { text, streaming } => {
+                streaming.hash(&mut h);
+                hash_str_edge(text, &mut h);
+            }
+            TurnItem::ToolCall {
+                tool_name,
+                call_id,
+                status,
+                args_stream,
+                output_stream,
+                ..
+            } => {
+                tool_name.hash(&mut h);
+                call_id.hash(&mut h);
+                (match status {
+                    ToolCallStatus::Running => 0u8,
+                    ToolCallStatus::Done => 1u8,
+                    ToolCallStatus::Error => 2u8,
+                })
+                .hash(&mut h);
+                args_stream.as_ref().map_or(0, String::len).hash(&mut h);
+                output_stream.as_ref().map_or(0, String::len).hash(&mut h);
+            }
+            TurnItem::ToolOutput {
+                call_id,
+                text,
+                is_error,
+                diff,
+                ..
+            } => {
+                call_id.hash(&mut h);
+                is_error.hash(&mut h);
+                text.len().hash(&mut h);
+                diff.as_ref().map_or(0, String::len).hash(&mut h);
+            }
+            TurnItem::CompactionBanner {
+                removed_messages,
+                before_tokens,
+                after_tokens,
+                ..
+            } => (removed_messages, before_tokens, after_tokens).hash(&mut h),
+            TurnItem::SubagentMessage { child_id, text, .. } => {
+                child_id.hash(&mut h);
+                hash_str_edge(text, &mut h);
+            }
+            TurnItem::SubagentTool {
+                call_id,
+                done,
+                is_error,
+                ..
+            } => (call_id, done, is_error).hash(&mut h),
+            TurnItem::PlanDraft {
+                draft_id,
+                markdown,
+                path,
+            } => {
+                draft_id.hash(&mut h);
+                path.hash(&mut h);
+                hash_str_edge(markdown, &mut h);
+            }
+            TurnItem::QuestionCard {
+                call_id,
+                status,
+                answers,
+                error_message,
+                ..
+            } => {
+                call_id.hash(&mut h);
+                std::mem::discriminant(status).hash(&mut h);
+                answers.is_some().hash(&mut h);
+                error_message.as_ref().map_or(0, String::len).hash(&mut h);
+            }
+            TurnItem::Error { code, message } => {
+                code.hash(&mut h);
+                hash_str_edge(message, &mut h);
+            }
+        }
+    }
+    if let Some(d) = deliverables {
+        d.files.len().hash(&mut h);
+        for f in &d.files {
+            f.path.hash(&mut h);
+            f.added_lines.hash(&mut h);
+            f.deleted_lines.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+/// 零克隆原地同步回合派生缓存：仅对首次出现或内容指纹变化（如流式回合）执行分组归并。
+pub(crate) fn sync_turn_cache(
+    cache: &mut HashMap<String, CachedTurnData>,
+    turns: &[Turn],
+    workspace_changes: &[WorkspaceChangesEvent],
+    turn_order: &mut Vec<String>,
+) {
+    turn_order.clear();
+    turn_order.reserve(turns.len());
+    for turn in turns {
+        let deliverables = workspace_changes.iter().rev().find(|ev| {
+            let tid = ev.turn_id.to_string();
+            tid == turn.id || turn.rollout_id.as_deref() == Some(tid.as_str())
+        });
+        let fp = turn_fingerprint(turn, deliverables);
+        turn_order.push(turn.id.clone());
+        let cache_hit = cache.get(&turn.id).is_some_and(|c| c.fingerprint == fp);
+        if cache_hit {
+            continue;
+        }
+        cache.insert(
+            turn.id.clone(),
+            CachedTurnData {
+                fingerprint: fp,
+                turn_id: turn.id.clone(),
+                is_streaming: turn.status == TurnRunStatus::Streaming,
+                is_aborted: turn.status == TurnRunStatus::Aborted,
+                blocks: Arc::new(group_turn_items(turn)),
+                changes: Arc::new(derive_turn_changes_with_deliverables(turn, deliverables)),
+            },
+        );
+    }
+    if turns.is_empty() && !cache.is_empty() {
+        cache.clear();
+    } else if cache.len() > turn_order.len().saturating_add(16) {
+        let active: std::collections::HashSet<&str> =
+            turn_order.iter().map(String::as_str).collect();
+        cache.retain(|k, _| active.contains(k.as_str()));
+    }
+}
 
 /// 格式化单轮错误标题文本（携带非空错误码前缀）。
 pub(crate) fn format_turn_error_message(code: &str, message: &str) -> String {

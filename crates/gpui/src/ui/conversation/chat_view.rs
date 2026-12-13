@@ -26,6 +26,18 @@ use gpui_kit::{
 };
 use zhuye_desktop_host::services;
 
+type ChatChromeKey = (
+    Option<String>,
+    bool,
+    usize,
+    bool,
+    bool,
+    bool,
+    usize,
+    Option<usize>,
+    Option<u32>,
+);
+
 /// 主对话容器（统一管理首页英雄态、活动对话流、子代理只读查看、轨迹模式及 Diff 分屏）。
 pub struct ChatView {
     pub(crate) hero: Entity<HomeHeroView>,
@@ -47,6 +59,7 @@ pub struct ChatView {
     pub(crate) todo_pop_open: bool,
     pub(crate) capsule_sections: CapsulePanelState,
     pub(crate) focus_handle: FocusHandle,
+    pub(crate) last_chrome_key: ChatChromeKey,
 }
 
 impl ChatView {
@@ -87,6 +100,7 @@ impl ChatView {
             todo_pop_open: capsule_open,
             capsule_sections: CapsulePanelState::default(),
             focus_handle: cx.focus_handle(),
+            last_chrome_key: (None, true, 0, false, false, false, 0, None, None),
         };
         this.install_observers(cx);
         this.sync_session_binding(cx);

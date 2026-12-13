@@ -7,6 +7,7 @@ use crate::stores::ShellUiHandle;
 #[path = "nav_shell_actions.rs"]
 mod shell_actions;
 pub use shell_actions::ShellActions;
+pub(crate) use shell_actions::{render_secondary_route_stub_panel, toast_sig};
 
 /// 聊天主区视图切换环模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

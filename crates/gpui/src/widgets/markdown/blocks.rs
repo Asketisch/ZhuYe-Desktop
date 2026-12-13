@@ -78,7 +78,8 @@ pub fn safe_url(raw: &str) -> Option<String> {
     }
     if let Ok(parsed) = url::Url::parse(trimmed) {
         let scheme = parsed.scheme();
-        if matches!(scheme, "http" | "https" | "mailto" | "file") {
+        // 拒绝 `file://` 等本地文件 URI，避免 Markdown 链接诱导外部打开本地敏感路径或应用包。
+        if matches!(scheme, "http" | "https" | "mailto") {
             return Some(trimmed.to_string());
         }
         return None;
@@ -89,6 +90,9 @@ pub fn safe_url(raw: &str) -> Option<String> {
 
 /// 提取安全净化后的图片引用列表（用于缩略图栏 / Lightbox）。
 pub fn extract_images(markdown: &str) -> Vec<MarkdownImageRef> {
+    if !markdown.contains("![") {
+        return Vec::new();
+    }
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_TABLES);
     opts.insert(Options::ENABLE_STRIKETHROUGH);
@@ -129,6 +133,16 @@ pub fn extract_images(markdown: &str) -> Vec<MarkdownImageRef> {
 pub fn parse_markdown_segments(raw: &str) -> Vec<MarkdownSegment> {
     if raw.is_empty() {
         return Vec::new();
+    }
+    // 无围栏与块级公式定界符时整段即单一 Prose，跳过逐行扫描与中间缓冲分配。
+    if !raw.contains("```") && !raw.contains("~~~") && !raw.contains("$$") {
+        if raw.trim().is_empty() {
+            return Vec::new();
+        }
+        return vec![MarkdownSegment::Prose {
+            hash: stable_hash("prose", raw),
+            markdown: raw.to_string(),
+        }];
     }
 
     let mut segments = Vec::new();

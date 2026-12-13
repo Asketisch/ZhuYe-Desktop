@@ -58,11 +58,18 @@ pub fn active_pending_interaction_count(state: &AgentState, background_pending: 
 }
 
 /// 同步更新 macOS Dock 徽标计数。
+/// 仅当 Dock 角标实际展示数值发生变化时才触发平台原生 Objective-C/系统调用。
 pub fn sync_dock_badge(opts: &NotifyOptions, pending_count: usize) {
-    if !opts.dock_badge || pending_count == 0 {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static LAST_BADGE: AtomicUsize = AtomicUsize::new(usize::MAX);
+    let desired = if opts.dock_badge { pending_count } else { 0 };
+    if LAST_BADGE.swap(desired, Ordering::AcqRel) == desired {
+        return;
+    }
+    if desired == 0 {
         set_dock_badge(None);
     } else {
-        let label = pending_count.to_string();
+        let label = desired.to_string();
         set_dock_badge(Some(&label));
     }
 }

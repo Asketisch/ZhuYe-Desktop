@@ -118,7 +118,7 @@ impl McpPageView {
             let auth_url = pending.authorize_url.clone();
             let _ = weak.update(cx, |this, cx| {
                 this.oauth.pending_open_url = Some(auth_url.clone());
-                cx.open_url(&auth_url);
+                crate::os::open_safe_external_url(&auth_url, cx);
                 if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                     let msg = tr("mcp.oauthOpening", cx);
                     h.0.update(cx, |s, cx| s.push_toast(ToastKind::Info, msg, cx));

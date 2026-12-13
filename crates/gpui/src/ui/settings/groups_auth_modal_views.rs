@@ -86,7 +86,9 @@ pub(super) fn render_auth_modal_body(
                                     .primary()
                                     .small()
                                     .label(tr("settings.auth.reopenBrowser", cx))
-                                    .on_click(move |_, _, cx| cx.open_url(&open_url)),
+                                    .on_click(move |_, _, cx| {
+                                        crate::os::open_safe_external_url(&open_url, cx);
+                                    }),
                             )
                             .child(
                                 Button::new("auth-copy-url")
@@ -195,7 +197,9 @@ pub(super) fn render_auth_modal_body(
                                 .primary()
                                 .small()
                                 .label(tr("settings.auth.openDevicePage", cx))
-                                .on_click(move |_, _, cx| cx.open_url(&open_url)),
+                                .on_click(move |_, _, cx| {
+                                    crate::os::open_safe_external_url(&open_url, cx);
+                                }),
                         ),
                     )
                     .into_any_element()

@@ -455,3 +455,33 @@ fn usage_row(label: impl AsRef<str>, value: String, t: &ZhuyeTheme) -> gpui_kit:
         .child(div().text_color(t.fg_3).child(label.as_ref().to_string()))
         .child(div().text_color(t.fg).child(value))
 }
+
+/// PlanDock 增量刷新签名（过滤纯文本/工具流增量，仅在计划与权限状态改变时重绘）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PlanDockKey {
+    plan_id_and_len: Option<(String, usize)>,
+    draft_id_and_len: Option<(String, usize)>,
+    pending_id: Option<(String, bool)>,
+    permission_mode: String,
+    running: bool,
+}
+
+pub(crate) fn read_plan_dock_key(st: &crate::stores::types::AgentState) -> PlanDockKey {
+    PlanDockKey {
+        plan_id_and_len: st.plan().map(|p| (p.plan_id.clone(), p.markdown.len())),
+        draft_id_and_len: st
+            .plan_draft()
+            .map(|d| (d.draft_id.clone(), d.markdown.len())),
+        pending_id: st.pending_plan().map(|p| {
+            (
+                p.id.clone(),
+                p.kind == crate::stores::types::PendingPlanKind::Request,
+            )
+        }),
+        permission_mode: st.permission_mode().to_string(),
+        running: st
+            .turns()
+            .last()
+            .is_some_and(|tn| tn.status == crate::stores::TurnRunStatus::Streaming),
+    }
+}

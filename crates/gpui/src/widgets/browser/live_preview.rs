@@ -1,17 +1,44 @@
 //! Chat 活动区与 Dock Agents 面板共用的内置浏览器实时预览卡片（复用 GPU 零拷贝帧）。
 
 use gpui_kit::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _,
-    StatefulInteractiveElement as _, Styled, StyledImage as _, div, img,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled, StyledImage as _, Window, div, img,
     prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services::browser::{self, BrowserEngineKind, LeaseStateDto};
 
 use crate::app::HostRuntime;
-use crate::stores::{BrowserGpuFrame, DockTabKind, browser_store};
+use crate::stores::{BrowserGpuFrame, BrowserStoreHandle, DockTabKind, browser_store};
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, status_dot, tr};
+use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, status_dot, theme, tr};
+
+/// 独立订阅 [`BrowserStoreHandle`] 的嵌入式实时预览卡实体（隔离 60FPS 浏览器帧重绘，不牵连外部消息流）。
+pub struct BrowserLivePreviewView {
+    id_prefix: &'static str,
+    preview_height: f32,
+}
+
+impl BrowserLivePreviewView {
+    /// 构建独立受控浏览器实时预览实体并订阅 [`BrowserStoreHandle`]。
+    pub fn new(id_prefix: &'static str, preview_height: f32, cx: &mut Context<Self>) -> Self {
+        if let Some(br_store) = cx.try_global::<BrowserStoreHandle>().map(|h| h.0.clone()) {
+            cx.observe(&br_store, |_, _, cx| cx.notify()).detach();
+        }
+        Self {
+            id_prefix,
+            preview_height,
+        }
+    }
+}
+
+impl Render for BrowserLivePreviewView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        render_browser_live_preview_card(self.id_prefix, self.preview_height, &t, cx)
+            .unwrap_or_else(|| div().into_any_element())
+    }
+}
 
 /// 将 [`BrowserGpuFrame`] 直接渲染为 `gpui_kit::surface`（macOS 零拷贝）或 `img`。
 pub fn render_browser_gpu_frame(frame: &BrowserGpuFrame) -> AnyElement {

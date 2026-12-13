@@ -439,3 +439,30 @@ pub(crate) fn set_textarea_value_at_end(
     st.set_value(text, window, cx);
     st.set_cursor_position(end, window, cx);
 }
+
+/// Composer 关注的精简状态切片（忽略流式正文 delta，仅关键字段变动才重绘输入卡）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct ComposerStoreKey {
+    pub(super) session_id: Option<String>,
+    pub(super) is_running: bool,
+    pub(super) blocking_takeover: bool,
+    pub(super) has_pending_plan: bool,
+    pub(super) permission_mode: String,
+    pub(super) model_id: Option<String>,
+    pub(super) worktree_intent: Option<crate::stores::types::WorktreeIntent>,
+    pub(super) queue_len: usize,
+}
+
+pub(super) fn read_composer_store_key(store: &crate::stores::AgentStore) -> ComposerStoreKey {
+    let st = store.state();
+    ComposerStoreKey {
+        session_id: st.loaded_session_id().map(str::to_owned),
+        is_running: select_is_turn_running(st),
+        blocking_takeover: st.has_blocking_takeover(),
+        has_pending_plan: st.pending_plan().is_some(),
+        permission_mode: st.permission_mode().to_string(),
+        model_id: st.session().map(|s| s.model.clone()),
+        worktree_intent: st.worktree_intent().cloned(),
+        queue_len: st.queued_messages().len(),
+    }
+}

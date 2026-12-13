@@ -12,8 +12,46 @@ use crate::theme::tokens::RADIUS_XS;
 use crate::theme::{ThemePreference, ThemeState};
 use crate::ui::primitives::{format_compact_tokens, theme, tr_vars};
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct StatusBarKey {
+    has_error: bool,
+    error_len: usize,
+    mcp_len: usize,
+    mcp_failed: usize,
+    lsp_failed: usize,
+    turn_count: usize,
+    token_sig: Option<(u32, u32, u32)>,
+}
+
+fn read_status_bar_key(store: &crate::stores::AgentStore) -> StatusBarKey {
+    let st = store.state();
+    let mcp_failed = st
+        .mcp_servers()
+        .iter()
+        .filter(|s| s.status == ServerRuntimeStatus::Failed)
+        .count();
+    let lsp_failed = st
+        .lsp_servers()
+        .iter()
+        .filter(|s| s.status == ServerRuntimeStatus::Failed)
+        .count();
+    StatusBarKey {
+        has_error: st.last_error().is_some(),
+        error_len: st.last_error().map_or(0, str::len),
+        mcp_len: st.mcp_servers().len(),
+        mcp_failed,
+        lsp_failed,
+        turn_count: st.turns().len(),
+        token_sig: st
+            .tokens()
+            .map(|tk| (tk.turn.input, tk.turn.output, tk.turn.cached)),
+    }
+}
+
 /// 底部 26px 紧致状态条。
-pub struct StatusBarView;
+pub struct StatusBarView {
+    last_key: StatusBarKey,
+}
 
 impl StatusBarView {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -21,10 +59,24 @@ impl StatusBarView {
             .detach();
         cx.observe_global::<crate::i18n::I18nState>(|_, cx| cx.notify())
             .detach();
-        if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
-            cx.observe(&agent_store, |_, _, cx| cx.notify()).detach();
+        let initial_key =
+            if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
+                let init = read_status_bar_key(agent_store.read(cx));
+                cx.observe(&agent_store, |this, store, cx| {
+                    let next = read_status_bar_key(store.read(cx));
+                    if next != this.last_key {
+                        this.last_key = next;
+                        cx.notify();
+                    }
+                })
+                .detach();
+                init
+            } else {
+                StatusBarKey::default()
+            };
+        Self {
+            last_key: initial_key,
         }
-        Self
     }
 }
 

@@ -31,7 +31,7 @@ fn sidebar_live_key(store: &crate::stores::AgentStore) -> SidebarLiveKey {
     let mut bg_ids = store.background_running_ids();
     bg_ids.sort();
     let pending = store.total_pending_interaction_count();
-    let live_count = store.live_session_snapshots(None).len();
+    let live_count = store.live_session_count();
     (
         store.state().loaded_session_id().map(str::to_owned),
         fg_running,

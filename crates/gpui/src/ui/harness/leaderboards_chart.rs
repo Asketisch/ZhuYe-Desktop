@@ -43,7 +43,7 @@ pub(super) fn render_cost_chart_card(
     let dots_move = projected_dots.clone();
     let dots_click = projected_dots;
     let bounds_write = chart_bounds_cell;
-    let theme_paint = t.clone();
+    let theme_paint = *t;
 
     div()
         .id("lb-cost-chart-card")

@@ -1,7 +1,9 @@
 //! Composer 剪贴板粘贴编排与图片转码（原生图像 / TIFF 转 PNG / 文件路径 / macOS 图文兜底）。
 
 use std::io::Cursor;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(all(test, feature = "test-support"))]
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::{
@@ -30,6 +32,7 @@ pub(crate) enum PasteError {
     DecodeFailed(String),
 }
 
+#[cfg(all(test, feature = "test-support"))]
 #[derive(Debug)]
 pub(crate) enum ClipboardExtract {
     Paths(Vec<PathBuf>),
@@ -178,6 +181,7 @@ pub(crate) fn encoded_image_to_staged(
 }
 
 /// 从 `gpui_kit::ClipboardItem` 中提取可暂存的外部路径列表或图片载荷。
+#[cfg(all(test, feature = "test-support"))]
 pub(crate) fn extract_clipboard_attachments(
     item: &ClipboardItem,
     start_seq: usize,
@@ -210,25 +214,55 @@ impl ComposerView {
         item: Option<&ClipboardItem>,
         cx: &mut Context<Self>,
     ) -> bool {
+        let mut raw_images: Vec<(Vec<u8>, ImageFormat)> = Vec::new();
         if let Some(clip) = item {
-            match extract_clipboard_attachments(clip, self.next_paste_seq) {
-                ClipboardExtract::Paths(paths) => {
-                    self.stage_paths(paths, false, cx);
-                    return true;
+            let mut paths = Vec::new();
+            for entry in clip.entries() {
+                match entry {
+                    ClipboardEntry::ExternalPaths(ext) => paths.extend(ext.paths().iter().cloned()),
+                    ClipboardEntry::Image(img) => {
+                        raw_images.push((img.bytes.clone(), img.format));
+                    }
+                    ClipboardEntry::String(_) => {}
                 }
-                ClipboardExtract::Images(results) => {
-                    return self.apply_pasted_image_results(results, cx);
-                }
-                ClipboardExtract::None => {}
+            }
+            if !paths.is_empty() {
+                self.stage_paths(paths, false, cx);
+                return true;
             }
         }
 
-        let text_hint = item.and_then(|c| c.text());
-        if let Some(native) = read_macos_clipboard_image_fallback(text_hint.as_deref()) {
-            let res = encoded_image_to_staged(native.bytes, native.format, self.next_paste_seq);
-            return self.apply_pasted_image_results(vec![res], cx);
+        if raw_images.is_empty() {
+            let text_hint = item.and_then(|c| c.text());
+            if let Some(native) = read_macos_clipboard_image_fallback(text_hint.as_deref()) {
+                raw_images.push((native.bytes, native.format));
+            }
         }
-        false
+        if raw_images.is_empty() {
+            return false;
+        }
+        // 将剪贴板位图转 PNG / 缩略图缩放 / Base64 编码卸载至后台执行器，避免粘贴大图阻塞 UI 线程。
+        let start_seq = self.next_paste_seq;
+        self.next_paste_seq = self.next_paste_seq.saturating_add(raw_images.len());
+        cx.spawn(async move |weak, cx| {
+            let results = cx
+                .background_executor()
+                .spawn(async move {
+                    raw_images
+                        .into_iter()
+                        .enumerate()
+                        .map(|(offset, (bytes, fmt))| {
+                            encoded_image_to_staged(bytes, fmt, start_seq + offset)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                let _ = this.apply_pasted_image_results(results, cx);
+            });
+        })
+        .detach();
+        true
     }
 
     /// 响应 macOS 编辑菜单（`Edit -> Paste`）动作：图片/文件走附件暂存，纯文本转交 `Textarea`。
@@ -261,7 +295,6 @@ impl ComposerView {
             match res {
                 Ok(att) => {
                     self.attachments.push(att);
-                    self.next_paste_seq = self.next_paste_seq.saturating_add(1);
                     added = true;
                 }
                 Err(err) => {

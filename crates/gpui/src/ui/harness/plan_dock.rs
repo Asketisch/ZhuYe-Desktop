@@ -22,18 +22,33 @@ use crate::ui::primitives::{
 };
 use crate::widgets::markdown::{ImageLightbox, MessageMarkdownView};
 
+use crate::ui::harness::dock_tabs::{PlanDockKey, read_plan_dock_key};
+
 /// 右栏「计划」页签。
 pub struct PlanDockView {
     md_view: Option<Entity<MessageMarkdownView>>,
     rendered_key: String,
     lightbox: Entity<ImageLightbox>,
+    last_key: PlanDockKey,
 }
 
 impl PlanDockView {
     pub fn new(lightbox: Entity<ImageLightbox>, cx: &mut Context<Self>) -> Self {
-        if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
-            cx.observe(&agent_store, |_, _, cx| cx.notify()).detach();
-        }
+        let initial_key =
+            if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
+                let init = read_plan_dock_key(agent_store.read(cx).state());
+                cx.observe(&agent_store, |this, store, cx| {
+                    let next = read_plan_dock_key(store.read(cx).state());
+                    if next != this.last_key {
+                        this.last_key = next;
+                        cx.notify();
+                    }
+                })
+                .detach();
+                init
+            } else {
+                PlanDockKey::default()
+            };
         if let Some(shell) = cx.try_global::<ShellUiHandle>().map(|h| h.0.clone()) {
             cx.observe(&shell, |_, _, cx| cx.notify()).detach();
         }
@@ -41,6 +56,7 @@ impl PlanDockView {
             md_view: None,
             rendered_key: String::new(),
             lightbox,
+            last_key: initial_key,
         }
     }
 
@@ -67,7 +83,7 @@ impl PlanDockView {
 impl Render for PlanDockView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let (state, running) = cx
+        let (pending, draft, plan, permission_mode, running) = cx
             .try_global::<AgentStoreHandle>()
             .map(|h| {
                 let st = h.0.read(cx).state();
@@ -75,20 +91,22 @@ impl Render for PlanDockView {
                     .turns()
                     .iter()
                     .any(|tn| tn.status == TurnRunStatus::Streaming);
-                (st.clone_chrome(false), running)
+                (
+                    st.pending_plan().cloned(),
+                    st.plan_draft().cloned(),
+                    st.plan().cloned(),
+                    st.permission_mode().to_string(),
+                    running,
+                )
             })
             .unwrap_or_default();
-
-        let pending = state.pending_plan().cloned();
-        let draft = state.plan_draft().cloned();
-        let plan = state.plan().cloned();
-        let show_request = pending.as_ref().is_some_and(|p| {
-            p.kind == PendingPlanKind::Request && state.permission_mode() != "plan"
-        });
+        let show_request = pending
+            .as_ref()
+            .is_some_and(|p| p.kind == PendingPlanKind::Request && permission_mode != "plan");
         let show_ready = pending
             .as_ref()
             .is_some_and(|p| p.kind != PendingPlanKind::Request);
-        let show_draft_submit = state.permission_mode() == "plan"
+        let show_draft_submit = permission_mode == "plan"
             && plan.is_none()
             && draft.is_some()
             && pending.is_none()
@@ -245,10 +263,7 @@ impl Render for PlanDockView {
                 )
             })
             .when(
-                state.permission_mode() == "plan"
-                    && !show_request
-                    && !show_ready
-                    && !show_draft_submit,
+                permission_mode == "plan" && !show_request && !show_ready && !show_draft_submit,
                 |this| {
                     this.child(plan_card(tr("plan.title", cx), &t).child(
                         pill_btn("plan-dock-exit", tr("plan.exit", cx), false, &t).on_click(
@@ -308,6 +323,7 @@ pub(crate) struct PlanSurfacingTracker {
 }
 
 /// 从只读 `AgentState` 提取计划浮出判断所需的轻量快照（及时释放实体借用）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PlanSurfaceSnapshot {
     pub(crate) session_id: Option<String>,
     pub(crate) permission_mode: String,

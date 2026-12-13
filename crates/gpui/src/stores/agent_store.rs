@@ -43,6 +43,7 @@ pub struct AgentStore {
     pub(crate) active_turn_started_at: Option<(String, Instant)>,
     pub(crate) last_turn_notify_at: Option<Instant>,
     pub(crate) pending_permission_sync: bool,
+    pub(crate) dock_badge_synced: bool,
 }
 
 impl Default for AgentStore {
@@ -63,6 +64,7 @@ impl AgentStore {
             active_turn_started_at: None,
             last_turn_notify_at: None,
             pending_permission_sync: false,
+            dock_badge_synced: false,
         }
     }
 
@@ -75,7 +77,7 @@ impl AgentStore {
         cx: &mut Context<Self>,
     ) {
         let mut need_resync = had_lag_gap && self.seq_tracker.mark_lagged_resync();
-        let mut combined_effects = Vec::new();
+        let mut combined_effects: Vec<(bool, _)> = Vec::new();
         let locale = I18nState::current_locale(cx);
         let prev_pending = self.pending_interaction_count();
 
@@ -93,32 +95,18 @@ impl AgentStore {
             ) {
                 self.pending_permission_sync = false;
             }
-            if matches!(
-                &event.msg,
-                zhuye_protocol::EventMsg::TurnComplete(_)
-                    | zhuye_protocol::EventMsg::TurnAborted(_)
-            ) || matches!(
-                &event.msg,
-                zhuye_protocol::EventMsg::Error(err)
-                    if matches!(
-                        err.code.as_str(),
-                        "GOAL_VERIFY_FAILED"
-                            | "GOAL_TURN_CAP"
-                            | "GOAL_BUDGET_EXCEEDED"
-                            | "GOAL_BLOCKED"
-                            | "GOAL_NO_PROGRESS"
-                    )
-            ) {
+            if crate::stores::agent_effects::is_goal_refresh_event(&event.msg) {
                 should_refresh_goal = true;
             }
+            let is_turn_complete = matches!(&event.msg, zhuye_protocol::EventMsg::TurnComplete(_));
             let effects = reduce_event(&mut self.state, event);
             self.materialize_toasts(&effects.toasts, locale);
-            combined_effects.push((event.msg.clone(), effects));
+            combined_effects.push((is_turn_complete, effects));
         }
 
-        // 先驱动附属 side-effects，再统一发出单次通知。
-        for (msg, effects) in combined_effects {
-            self.dispatch_effects(msg, effects, agent, cx);
+        // 先驱动附属 side-effects，再统一发出单次通知（避免流式批内克隆完整 EventMsg）。
+        for (is_turn_complete, effects) in combined_effects {
+            self.dispatch_effects(is_turn_complete, effects, agent, cx);
         }
 
         match agent.goal_snapshot() {
@@ -158,14 +146,25 @@ impl AgentStore {
         self.background.ingest(session_id, event);
         self.maybe_refresh_sessions_for_background_event(session_id, event, cx);
         let next = self.background.total_pending_count();
-        if let Some(prefs) = cx.try_global::<PreferencesStore>() {
-            let opts = prefs.snapshot().notify;
-            let total = active_pending_interaction_count(&self.state, next);
-            sync_dock_badge(&opts, total);
-            if next > prev {
-                let locale = I18nState::current_locale(cx);
-                let focused = is_any_window_active(cx);
-                notify_pending_attention(&format!("bg:{session_id}"), locale, &opts, focused, cx);
+        if next != prev || !self.dock_badge_synced {
+            if let Some(opts) = cx
+                .try_global::<PreferencesStore>()
+                .map(|p| p.read(|d| d.notify))
+            {
+                let total = active_pending_interaction_count(&self.state, next);
+                sync_dock_badge(&opts, total);
+                self.dock_badge_synced = true;
+                if next > prev {
+                    let locale = I18nState::current_locale(cx);
+                    let focused = is_any_window_active(cx);
+                    notify_pending_attention(
+                        &format!("bg:{session_id}"),
+                        locale,
+                        &opts,
+                        focused,
+                        cx,
+                    );
+                }
             }
         }
         cx.notify();

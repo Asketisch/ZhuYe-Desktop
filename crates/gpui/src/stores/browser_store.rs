@@ -147,13 +147,26 @@ impl BrowserStore {
 
     /// 接收工作台状态快照更新并通知视图重绘。
     pub fn ingest_snapshot(&mut self, snapshot: BrowserWorkbenchSnapshot, cx: &mut Context<Self>) {
-        // 清理已关闭标签页的缓存帧以释放 GPU/内存引用。
+        // 清理已关闭标签页的缓存帧并立即回收不再引用的 GPU 纹理，防止图集 VRAM 泄漏。
         let live: HashSet<&BrowserTabId> = snapshot.tabs.iter().map(|t| &t.tab_id).collect();
-        self.frames.retain(|id, _| live.contains(id));
-        self.pending_decode.retain(|id, _| live.contains(id));
-        if snapshot.tabs.is_empty() {
-            self.latest_frame = None;
+        if snapshot.tabs.is_empty()
+            && let Some(prev_latest) = self.latest_frame.take()
+        {
+            retire_frame_if_unique(prev_latest, cx);
         }
+        let mut evicted = Vec::new();
+        self.frames.retain(|id, frame| {
+            if live.contains(id) {
+                true
+            } else {
+                evicted.push(frame.clone());
+                false
+            }
+        });
+        for old in evicted {
+            retire_frame_if_unique(old, cx);
+        }
+        self.pending_decode.retain(|id, _| live.contains(id));
         self.workbench = snapshot;
         cx.notify();
     }
@@ -171,17 +184,24 @@ impl BrowserStore {
                 ..
             } => {
                 if let Some(pb) =
-                    crate::widgets::browser::surface_mac::cv_pixel_buffer_from_mach_port(mach_port)
+                    crate::widgets::browser::surface_mac::cv_pixel_buffer_from_mach_port(
+                        mach_port.raw(),
+                    )
                 {
                     let gpu = BrowserGpuFrame::MacSurface {
                         pixel_buffer: pb,
                         width,
                         height,
                     };
-                    self.frames.insert(tab_id, gpu.clone());
-                    self.latest_frame = Some(gpu);
+                    let prev_latest = self.latest_frame.replace(gpu.clone());
+                    let prev_tab = self.frames.insert(tab_id, gpu);
+                    drop(prev_latest);
+                    if let Some(old) = prev_tab {
+                        retire_frame_if_unique(old, cx);
+                    }
                     cx.notify();
                 }
+                // `mach_port` 在此处离开作用域，RAII 自动调用 `mach_port_deallocate`。
             }
             other => {
                 let tid = match &other {
@@ -217,8 +237,12 @@ impl BrowserStore {
                         width,
                         height,
                     };
-                    this.frames.insert(tab_id.clone(), gpu.clone());
-                    this.latest_frame = Some(gpu);
+                    let prev_latest = this.latest_frame.replace(gpu.clone());
+                    let prev_tab = this.frames.insert(tab_id.clone(), gpu);
+                    drop(prev_latest);
+                    if let Some(old) = prev_tab {
+                        retire_frame_if_unique(old, cx);
+                    }
                     cx.notify();
                 }
                 if this.pending_decode.contains_key(&tab_id) {
@@ -257,6 +281,14 @@ impl Default for BrowserStore {
     }
 }
 
+fn retire_frame_if_unique(frame: BrowserGpuFrame, cx: &mut gpui_kit::App) {
+    if let BrowserGpuFrame::Image { image, .. } = frame
+        && Arc::strong_count(&image) == 1
+    {
+        cx.drop_image(image, None);
+    }
+}
+
 fn decode_payload_to_render_image(
     payload: BrowserFramePayload,
 ) -> Option<(Arc<RenderImage>, u32, u32)> {
@@ -270,7 +302,9 @@ fn decode_payload_to_render_image(
             bytes,
             ..
         } => {
-            let buf = RgbaImage::from_raw(width, height, bytes.to_vec())?;
+            // 单引用场景直接移交 `Vec<u8>` 所有权，避免逐帧 8–33 MiB 二次拷贝。
+            let owned = Arc::try_unwrap(bytes).unwrap_or_else(|arc| (*arc).clone());
+            let buf = RgbaImage::from_raw(width, height, owned)?;
             let render = Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(buf), 1)));
             Some((render, width, height))
         }
@@ -334,7 +368,7 @@ mod tests {
                     width: 4,
                     height: 4,
                     scale_factor: 1.0,
-                    bytes: Arc::from(bgra),
+                    bytes: Arc::new(bgra),
                 },
                 cx,
             );

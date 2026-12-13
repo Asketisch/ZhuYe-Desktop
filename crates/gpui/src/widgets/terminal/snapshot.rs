@@ -83,6 +83,8 @@ pub(crate) fn extract_paint_snapshot(
     let mut bg_runs: Vec<BgRectRun> = Vec::new();
     let mut rows: Vec<(usize, Vec<StyledChunk>)> = Vec::new();
     let mut active_bg: Option<BgRectRun> = None;
+    let mut cur_row: Option<usize> = None;
+    let mut chunk_next_col: usize = 0;
 
     for indexed in content.display_iter {
         let Indexed { point: pt, cell } = indexed;
@@ -137,6 +139,8 @@ pub(crate) fn extract_paint_snapshot(
 
         if rows.last().is_none_or(|(r, _)| *r != v_row) {
             rows.push((v_row, Vec::new()));
+            cur_row = Some(v_row);
+            chunk_next_col = 0;
         }
         let (_, row_chunks) = rows.last_mut().expect("row just pushed");
         let ch = if cell.c == '\0' { ' ' } else { cell.c };
@@ -150,9 +154,12 @@ pub(crate) fn extract_paint_snapshot(
             strikeout: cell.flags.contains(Flags::STRIKEOUT),
         };
 
+        // 连续同宽字符（含连续 CJK 宽字形）合并成单段，绘制期通过 force_width (1x/2x cell_width) 严格对齐栅格。
         let need_new_chunk = match row_chunks.last() {
             None => true,
-            Some(prev) => prev.is_wide || is_wide,
+            Some(prev) => {
+                prev.is_wide != is_wide || (cur_row == Some(v_row) && v_col != chunk_next_col)
+            }
         };
         if need_new_chunk {
             row_chunks.push(StyledChunk {
@@ -162,6 +169,7 @@ pub(crate) fn extract_paint_snapshot(
                 runs: Vec::new(),
             });
         }
+        chunk_next_col = v_col + if is_wide { 2 } else { 1 };
         let chunk = row_chunks.last_mut().expect("chunk just pushed");
         let start_len = chunk.text.len();
         chunk.text.push(ch);

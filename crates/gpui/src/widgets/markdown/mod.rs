@@ -8,12 +8,12 @@ pub mod lightbox;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::{
-    App, ClipboardItem, Context, ElementId, Entity, ImageSource, InteractiveElement as _,
+    ClipboardItem, Context, ElementId, Entity, Hsla, ImageSource, InteractiveElement as _,
     IntoElement, ObjectFit, ParentElement as _, Render, RenderImage, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled, StyledImage, Task, Window, div, img,
     px, rems,
@@ -53,9 +53,10 @@ pub struct MessageMarkdownView {
     diagram_cache: HashMap<(u64, bool), Result<CachedDiagram, String>>,
     image_cache: HashMap<String, (Arc<RenderImage>, u32, u32)>,
     mermaid_show_source: HashSet<u64>,
-    copied_blocks: HashSet<String>,
+    copied_blocks: HashMap<String, Instant>,
     lightbox: Option<Entity<ImageLightbox>>,
-    _copy_reset_tasks: Vec<Task<()>>,
+    _copy_reset_task: Option<Task<()>>,
+    cached_style: Option<(bool, u32, Hsla, Hsla, TextViewStyle)>,
 }
 
 impl MessageMarkdownView {
@@ -78,9 +79,10 @@ impl MessageMarkdownView {
             diagram_cache: HashMap::new(),
             image_cache: HashMap::new(),
             mermaid_show_source: HashSet::new(),
-            copied_blocks: HashSet::new(),
+            copied_blocks: HashMap::new(),
             lightbox,
-            _copy_reset_tasks: Vec::new(),
+            _copy_reset_task: None,
+            cached_style: None,
         }
     }
 
@@ -142,29 +144,55 @@ impl MessageMarkdownView {
 
     fn copy_code(&mut self, key: String, code: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(code));
-        self.copied_blocks.insert(key.clone());
+        let now = Instant::now();
+        self.copied_blocks.retain(|_, exp| *exp > now);
+        self.copied_blocks.insert(key, now + COPY_BADGE_DURATION);
         cx.notify();
+        if self._copy_reset_task.is_some() {
+            return;
+        }
         let weak = cx.weak_entity();
-        self._copy_reset_tasks.push(cx.spawn(async move |_, cx| {
-            cx.background_executor().timer(COPY_BADGE_DURATION).await;
-            cx.update(|cx| {
-                if let Some(entity) = weak.upgrade() {
-                    entity.update(cx, |view, cx| {
-                        view.copied_blocks.remove(&key);
-                        cx.notify();
-                    });
+        self._copy_reset_task = Some(cx.spawn(async move |_, cx| {
+            loop {
+                cx.background_executor().timer(COPY_BADGE_DURATION).await;
+                let keep = cx.update(|cx| {
+                    weak.upgrade().is_some_and(|entity| {
+                        entity.update(cx, |view, cx| {
+                            let now = Instant::now();
+                            view.copied_blocks.retain(|_, exp| *exp > now);
+                            if view.copied_blocks.is_empty() {
+                                view._copy_reset_task = None;
+                                cx.notify();
+                                false
+                            } else {
+                                cx.notify();
+                                true
+                            }
+                        })
+                    })
+                });
+                if !keep {
+                    break;
                 }
-            });
+            }
         }));
     }
 
-    fn build_text_style(&self, cx: &App) -> TextViewStyle {
-        let theme = ThemeState::current(cx);
+    fn ensure_text_style(&mut self, theme: &crate::theme::ZhuyeTheme) -> TextViewStyle {
+        let key_fs = theme.fs_base.to_bits();
+        if let Some((dark, fs, fill, fg, style)) = &self.cached_style
+            && *dark == theme.is_dark
+            && *fs == key_fs
+            && *fill == theme.fill
+            && *fg == theme.fg
+        {
+            return style.clone();
+        }
         let mut cb = StyleRefinement::default();
         cb.overflow.x = Some(gpui_kit::Overflow::Scroll);
         let mut tbl = StyleRefinement::default();
         tbl.overflow.x = Some(gpui_kit::Overflow::Scroll);
-        TextViewStyle {
+        let style = TextViewStyle {
             is_dark: theme.is_dark,
             paragraph_gap: rems(0.65),
             heading_base_font_size: px(theme.fs_base),
@@ -181,24 +209,31 @@ impl MessageMarkdownView {
             code_block: cb,
             table: tbl,
             ..Default::default()
-        }
+        };
+        self.cached_style = Some((theme.is_dark, key_fs, theme.fill, theme.fg, style.clone()));
+        style
     }
 
     fn render_prose_block(
         &self,
-        hash: u64,
         idx: usize,
         markdown: &str,
+        style: TextViewStyle,
+        theme: crate::theme::ZhuyeTheme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let theme = ThemeState::current(cx);
-        let style = self.build_text_style(cx);
         let entity = cx.weak_entity();
-        let copied_snapshot = self.copied_blocks.clone();
+        let copied_now = Instant::now();
+        let copied_snapshot: HashSet<String> = self
+            .copied_blocks
+            .iter()
+            .filter(|(_, exp)| **exp > copied_now)
+            .map(|(k, _)| k.clone())
+            .collect();
         let predecoded = self.image_cache.clone();
 
         TextView::markdown(
-            ElementId::Name(format!("{}-prose-{idx}-{hash:x}", self.id_prefix).into()),
+            ElementId::Name(format!("{}-prose-{idx}", self.id_prefix).into()),
             markdown.to_string(),
         )
         .style(style)
@@ -356,6 +391,7 @@ impl MessageMarkdownView {
 impl Render for MessageMarkdownView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeState::current(cx);
+        let text_style = self.ensure_text_style(&theme);
         let segments = self.segments.clone();
         let image_refs = self.images.clone();
 
@@ -375,8 +411,14 @@ impl Render for MessageMarkdownView {
 
         for (idx, seg) in segments.into_iter().enumerate() {
             match seg {
-                MarkdownSegment::Prose { hash, markdown } => {
-                    root = root.child(self.render_prose_block(hash, idx, &markdown, cx));
+                MarkdownSegment::Prose { markdown, .. } => {
+                    root = root.child(self.render_prose_block(
+                        idx,
+                        &markdown,
+                        text_style.clone(),
+                        theme,
+                        cx,
+                    ));
                 }
                 MarkdownSegment::Mermaid { hash, source } => {
                     root = root.child(self.render_mermaid_block(hash, &source, cx));

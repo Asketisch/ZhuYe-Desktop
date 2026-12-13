@@ -313,8 +313,17 @@ impl TakeoversView {
     ) -> gpui_kit::AnyElement {
         if self.active_ask_id != ask.id {
             self.active_ask_id = ask.id.clone();
-            self.ask_user_input
-                .update(cx, |st, cx| st.set_value("", window, cx));
+            let ph = ask
+                .placeholder
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| tr("modal.askUser.placeholder", cx));
+            let secret = ask.secret;
+            self.ask_user_input.update(cx, |st, cx| {
+                st.set_value("", window, cx);
+                st.set_placeholder(ph, window, cx);
+                st.set_masked(secret, window, cx);
+            });
         }
         let id = ask.id.clone();
         takeover_shell(IconName::User, tr("question.title", cx), t.accent, t)
