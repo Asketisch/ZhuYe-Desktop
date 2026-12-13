@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
@@ -85,7 +86,19 @@ def run(command: list[str], *, env: dict[str, str] | None = None) -> subprocess.
         )
 
 
-def main() -> int:
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="桌面端性能门禁:冷启动、GPUI 帧预算与宿主机大数据预算")
+    parser.add_argument(
+        "--cold-start-only",
+        action="store_true",
+        default=(os.environ.get("ZHUYE_PERF_MODE", "").strip().lower() == "cold-start"),
+        help="仅运行打包后二进制冷启动验证（跳过 release-fast 下二次重编译 cargo test 基准）",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
     if not BINARY.is_file():
         print(f"[ERROR] 缺少二进制:{BINARY};可先执行 bash scripts/build.sh --fast 并设 ZHUYE_PERF_BIN", file=sys.stderr)
         return 2
@@ -142,26 +155,29 @@ def main() -> int:
             cold_start_seconds.append(round(elapsed, 3))
         report["cold_start_seconds"] = cold_start_seconds
 
-    profile_args = _cargo_profile_args(_resolve_cargo_profile())
-    target_args = _cargo_target_args(_resolve_cargo_target())
+    if not args.cold_start_only:
+        profile_args = _cargo_profile_args(_resolve_cargo_profile())
+        target_args = _cargo_target_args(_resolve_cargo_target())
 
-    frontend = run(["cargo", "test", "--locked", *profile_args, *target_args, "-p", "gpui", "--lib", "--features", "test-support", "perf_tests", "--", "--nocapture"])
-    report["frontend_perf"] = {
-        "returncode": frontend.returncode,
-        "stdout_tail": frontend.stdout[-2000:],
-    }
-    if frontend.returncode != 0:
-        print(frontend.stdout + frontend.stderr, file=sys.stderr)
-        return 1
+        frontend = run(["cargo", "test", "--locked", *profile_args, *target_args, "-p", "gpui", "--lib", "--features", "test-support", "perf_tests", "--", "--nocapture"])
+        report["frontend_perf"] = {
+            "returncode": frontend.returncode,
+            "stdout_tail": frontend.stdout[-2000:],
+        }
+        if frontend.returncode != 0:
+            print(frontend.stdout + frontend.stderr, file=sys.stderr)
+            return 1
 
-    backend = run(["cargo", "test", "--locked", *profile_args, *target_args, "-p", "desktop-host", "--test", "perf_budgets", "--", "--nocapture"])
-    report["backend_perf"] = {
-        "returncode": backend.returncode,
-        "stdout_tail": backend.stdout[-2000:],
-    }
-    if backend.returncode != 0:
-        print(backend.stdout + backend.stderr, file=sys.stderr)
-        return 1
+        backend = run(["cargo", "test", "--locked", *profile_args, *target_args, "-p", "desktop-host", "--test", "perf_budgets", "--", "--nocapture"])
+        report["backend_perf"] = {
+            "returncode": backend.returncode,
+            "stdout_tail": backend.stdout[-2000:],
+        }
+        if backend.returncode != 0:
+            print(backend.stdout + backend.stderr, file=sys.stderr)
+            return 1
+    else:
+        report["mode"] = "cold-start-only"
 
     result_dir = ROOT / ".test-results"
     result_dir.mkdir(exist_ok=True)

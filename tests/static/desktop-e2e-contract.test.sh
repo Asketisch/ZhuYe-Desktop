@@ -174,4 +174,10 @@ if run_gw "$TMP/res-crash" FAKE_MODE=crash; then fail "crash 模式必须退出�
 grep -q '^status=fail$' "$TMP/res-crash/e2e-gateway.status" || fail "crash 模式 status 应为 fail"
 grep -q $'^FAIL\talpha · 场景执行器正常产出结果' "$TMP/res-crash/e2e-gateway.cases" || fail "crash 应记录无产出失败项"
 
+# 3f) 并行执行(ZHUYE_E2E_JOBS=2)：结果汇总顺序与计数保持与串行一致。
+run_gw "$TMP/res-parallel" ZHUYE_E2E_JOBS=2 FAKE_MODE=pass || { cat "$TMP/gw.log" >&2; fail "并行 pass 模式应退出 0"; }
+grep -q '^status=pass$' "$TMP/res-parallel/e2e-gateway.status" || fail "并行 pass 模式 status 应为 pass"
+grep -q '^passed=3$' "$TMP/res-parallel/e2e-gateway.status" || fail "并行 pass 模式 passed 应为 3"
+diff -u "$TMP/res-pass/e2e-gateway.cases" "$TMP/res-parallel/e2e-gateway.cases" || fail "并行模式用例输出顺序与串行不一致"
+
 echo "desktop-e2e-contract.test.sh self-test: ok"

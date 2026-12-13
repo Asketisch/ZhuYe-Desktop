@@ -35,6 +35,7 @@
 #   ZHUYE_E2E_TIMEOUT         —— 单场景超时秒数（网关默认 150，真模型默认 900）
 #   ZHUYE_E2E_KEEP=1          —— 保留隔离临时目录与日志供排查
 #   ZHUYE_E2E_AUTO_BUILD      —— 缺桥接二进制时是否自动 cargo build（默认 1）
+#   ZHUYE_E2E_JOBS            —— 场景并发数（默认 1；离线网关可在 CI 设为 4）
 
 set -u
 
@@ -169,40 +170,38 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for scenario in $SCENARIOS; do
-    if ! is_selected "$scenario"; then
-        tskip "$scenario" "未被 ZHUYE_E2E_SCENARIOS 选中"
-        continue
-    fi
+JOBS="${ZHUYE_E2E_JOBS:-1}"
+if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "警告: ZHUYE_E2E_JOBS=$JOBS 无效，回退为 1" >&2
+    JOBS=1
+fi
 
-    echo
-    echo "  ── 场景: $scenario ──"
-    SC_DIR="$SUITE_WORK/$scenario"
-    RESULT="$SC_DIR/result.json"
-    mkdir -p "$SC_DIR"
+run_scenario_worker() {
+    local scenario="$1"
+    local sc_dir="$SUITE_WORK/$scenario"
+    local result="$sc_dir/result.json"
+    local absorb_file="$sc_dir/absorb.tsv"
+    local flag_file="$sc_dir/status.flag"
+    mkdir -p "$sc_dir"
 
-    ARGS=(--scenario "$scenario" --bin "$BRIDGE_BIN" --work "$SC_DIR/ws-root"
-          --toml "$TOML" --result "$RESULT")
-    [ "$GATEWAY" = "1" ] && ARGS+=(--gateway)
+    local args=(--scenario "$scenario" --bin "$BRIDGE_BIN" --work "$sc_dir/ws-root"
+                --toml "$TOML" --result "$result")
+    [ "$GATEWAY" = "1" ] && args+=(--gateway)
 
-    run_with_timeout "$TIMEOUT" python3 "$HERE/desktop_e2e_run.py" "${ARGS[@]}" \
-        > "$SC_DIR/run.out" 2> "$SC_DIR/run.err"
-    rc=$?
+    local rc=0
+    run_with_timeout "$TIMEOUT" python3 "$HERE/desktop_e2e_run.py" "${args[@]}" \
+        </dev/null > "$sc_dir/run.out" 2> "$sc_dir/run.err" || rc=$?
 
     if [ "$rc" = "124" ]; then
-        tcase "$scenario · 场景执行未超时(${TIMEOUT}s)" bash -c \
-            'printf "超时 %ss: 查 bridge-*.stderr.log 与 events-*.jsonl 定位卡点\n" "$1"; exit 1' _ "$TIMEOUT"
-        tail -10 "$SC_DIR/run.err" 2>/dev/null | sed 's/^/         │ /'
-        continue
+        echo "timeout" > "$flag_file"
+        return 0
     fi
-    if [ "$rc" != "0" ] && [ ! -s "$RESULT" ]; then
-        tcase "$scenario · 场景执行器正常产出结果" false
-        tail -25 "$SC_DIR/run.err" 2>/dev/null | sed 's/^/         │ /'
-        continue
+    if [ "$rc" != "0" ] && [ ! -s "$result" ]; then
+        echo "crash" > "$flag_file"
+        return 0
     fi
 
-    ABSORB_FILE="$SC_DIR/absorb.tsv"
-    if ! python3 - "$RESULT" "$scenario" > "$ABSORB_FILE" <<'PYEOF'
+    if ! python3 - "$result" "$scenario" > "$absorb_file" <<'PYEOF'
 import json
 import sys
 
@@ -219,15 +218,77 @@ for item in result.get("checks", []):
     print(f"{tag}\t{sc} · {name}\t{detail}")
 PYEOF
     then
-        tcase "$scenario · 结果 JSON 解析" false
-        continue
+        echo "parse_fail" > "$flag_file"
+        return 0
     fi
 
-    if [ ! -s "$ABSORB_FILE" ]; then
-        tcase "$scenario · 至少产出一项检查" false
+    if [ ! -s "$absorb_file" ]; then
+        echo "empty" > "$flag_file"
+        return 0
+    fi
+    echo "ok" > "$flag_file"
+}
+
+collect_scenario_result() {
+    local scenario="$1"
+    local sc_dir="$SUITE_WORK/$scenario"
+    local flag_file="$sc_dir/status.flag"
+    local status
+    status="$(cat "$flag_file" 2>/dev/null || echo "missing")"
+
+    echo
+    echo "  ── 场景: $scenario ──"
+    case "$status" in
+        timeout)
+            tcase "$scenario · 场景执行未超时(${TIMEOUT}s)" bash -c \
+                'printf "超时 %ss: 查 bridge-*.stderr.log 与 events-*.jsonl 定位卡点\n" "$1"; exit 1' _ "$TIMEOUT"
+            tail -10 "$sc_dir/run.err" 2>/dev/null | sed 's/^/         │ /'
+            ;;
+        crash|missing)
+            tcase "$scenario · 场景执行器正常产出结果" false
+            tail -25 "$sc_dir/run.err" 2>/dev/null | sed 's/^/         │ /'
+            ;;
+        parse_fail)
+            tcase "$scenario · 结果 JSON 解析" false
+            ;;
+        empty)
+            tcase "$scenario · 至少产出一项检查" false
+            ;;
+        ok)
+            suite_absorb "$sc_dir/absorb.tsv"
+            ;;
+    esac
+}
+
+declare -a SCENARIO_PIDS=()
+declare -a SELECTED_SCENARIOS=()
+
+for scenario in $SCENARIOS; do
+    if ! is_selected "$scenario"; then
+        tskip "$scenario" "未被 ZHUYE_E2E_SCENARIOS 选中"
         continue
     fi
-    suite_absorb "$ABSORB_FILE"
+    SELECTED_SCENARIOS+=("$scenario")
+    if [ "$JOBS" -eq 1 ]; then
+        run_scenario_worker "$scenario"
+        collect_scenario_result "$scenario"
+    else
+        run_scenario_worker "$scenario" &
+        SCENARIO_PIDS+=("$!")
+        if [ "${#SCENARIO_PIDS[@]}" -ge "$JOBS" ]; then
+            wait "${SCENARIO_PIDS[0]}" 2>/dev/null || true
+            SCENARIO_PIDS=("${SCENARIO_PIDS[@]:1}")
+        fi
+    fi
 done
+
+if [ "$JOBS" -gt 1 ]; then
+    for pid in ${SCENARIO_PIDS[@]+"${SCENARIO_PIDS[@]}"}; do
+        wait "$pid" 2>/dev/null || true
+    done
+    for scenario in ${SELECTED_SCENARIOS[@]+"${SELECTED_SCENARIOS[@]}"}; do
+        collect_scenario_result "$scenario"
+    done
+fi
 
 tfinish

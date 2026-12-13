@@ -34,10 +34,12 @@ if ! require_cmd cargo; then
     exit 0
 fi
 
-# ── 1. 编译与借用检查 ─────────────────────────────────────────────────────
-tcase_log "cargo check -p gpui --all-targets" \
-    "$RESULT_DIR/frontend-check.log" \
-    cargo check --manifest-path "$ROOT/Cargo.toml" -p gpui --all-targets
+# ── 1. 编译与借用检查（上游已跑 workspace check 时可设 FRONTEND_SKIP_CHECK=1 跳过）──
+if [ "${FRONTEND_SKIP_CHECK:-0}" != "1" ]; then
+    tcase_log "cargo check -p gpui --all-targets" \
+        "$RESULT_DIR/frontend-check.log" \
+        cargo check --manifest-path "$ROOT/Cargo.toml" -p gpui --all-targets
+fi
 
 # ── 2. GPUI 无头 UI 行为、协议归约与性能预算测试 ──────────────────────────
 tcase_log "cargo test -p gpui --features test-support --all-targets" \

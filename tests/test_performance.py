@@ -58,6 +58,13 @@ class PerformanceScriptTest(unittest.TestCase):
         self.assertIn("progress line", res.stderr)
         self.assertIn("命令超时", res.stderr)
 
+    def test_parse_args_cold_start_only_flag_and_env(self) -> None:
+        with mock.patch.dict(perf.os.environ, {"ZHUYE_PERF_MODE": ""}, clear=False):
+            self.assertFalse(perf._parse_args([]).cold_start_only)
+            self.assertTrue(perf._parse_args(["--cold-start-only"]).cold_start_only)
+        with mock.patch.dict(perf.os.environ, {"ZHUYE_PERF_MODE": "cold-start"}, clear=False):
+            self.assertTrue(perf._parse_args([]).cold_start_only)
+
 
 if __name__ == "__main__":
     unittest.main()
