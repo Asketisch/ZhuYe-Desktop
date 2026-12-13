@@ -206,11 +206,10 @@ proptest           = "1"
 # Tauri 已退役：桌面端纯 Rust 宿主机与 GPUI 原生界面见 crates/desktop-host 与 crates/gpui。
 
 # LLM/Tools(核心 crate 依赖,需在此声明供 workspace=true 解析)
-reqwest            = { version = "0.12", features = ["json", "stream", "gzip", "rustls-tls"] }
+reqwest            = { version = "0.12", default-features = false, features = ["json", "stream", "gzip", "rustls-tls", "http2", "charset", "macos-system-configuration"] }
 tiktoken-rs        = "0.12"
 # pyo3 ≥ 0.27 才正式支持 Python 3.14 final;0.30 进一步支持 3.15,与核心 workspace 对齐。
 pyo3               = "0.30"
-walkdir            = "2"
 ignore             = "0.4"
 similar            = "2"
 regex              = "1"
@@ -226,7 +225,8 @@ htmd               = "0.5"
 tar                = "0.4"
 flate2             = "1"
 minijinja          = "2"
-sled               = "0.34"
+zeroize            = "1.8"
+mimalloc           = "0.1"
 # zhuye-memory 的 SQLite 记忆后端(v1.x,ZHUYE_MEMORY_BACKEND=sqlite):
 # submodule 成员经 workspace 继承链取用,本 root 必须保留声明。
 rusqlite           = { version = "0.41", features = ["bundled"] }
@@ -249,7 +249,6 @@ wasmtime           = { version = "=36.0.24", default-features = false, features 
 ] }
 wasmtime-wasi      = { version = "=36.0.24", default-features = false }
 filetime           = "0.2"
-pollster           = "0.4"
 lsp-types          = { version = "=0.97", default-features = false }
 rmcp               = { version = "=3.10.0", features = [
     "client",
@@ -275,7 +274,7 @@ alacritty_terminal = "0.26"
 pulldown-cmark     = "0.13"
 
 [profile.release]
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"
 
