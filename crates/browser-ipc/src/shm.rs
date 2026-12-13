@@ -28,6 +28,8 @@ pub const SHM_SLOT_HEADER_BYTES: usize = 64;
 pub const SHM_SLOT_COUNT: usize = 3;
 /// 默认单槽容量（支持最高 4K `3840x2160x4` ≈ 33.2 MiB；按需构造也可指定更小容量）。
 pub const DEFAULT_SLOT_CAPACITY: usize = 3840 * 2160 * 4;
+/// 超高分辨率动态扩容时的单槽字节上限（256 MiB，足以覆盖 8K `7680x4320x4` 而不无限制分配）。
+pub const MAX_DYNAMIC_SLOT_CAPACITY: usize = 256 * 1024 * 1024;
 
 /// 共享内存全局头部布局（精确 64 字节，C ABI 布局）。
 #[repr(C)]
@@ -102,9 +104,23 @@ fn compute_layout(slot_capacity: usize) -> std::io::Result<(usize, usize, usize,
     Ok((cap, slot_stride, total, cap_u32))
 }
 
+fn next_shm_generation_path(base_path: &Path, generation: u64) -> PathBuf {
+    let parent = base_path.parent().unwrap_or_else(|| Path::new("."));
+    let stem = base_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("tab");
+    match base_path.extension().and_then(|s| s.to_str()) {
+        Some(ext) if !ext.is_empty() => parent.join(format!("{stem}.g{generation}.{ext}")),
+        _ => parent.join(format!("{stem}.g{generation}")),
+    }
+}
+
 /// 三缓冲写端（运行于 Sidecar 或本地渲染生产者）。
 pub struct ShmTripleBufferWriter {
+    base_path: PathBuf,
     path: PathBuf,
+    generation: u64,
     _file: File,
     mmap: MmapMut,
     slot_capacity: usize,
@@ -145,7 +161,9 @@ impl ShmTripleBufferWriter {
         header.active_slot = AtomicU32::new(0);
         fence(Ordering::Release);
         Ok(Self {
+            base_path: path.clone(),
             path,
+            generation: 0,
             _file: file,
             mmap,
             slot_capacity: cap,
@@ -177,7 +195,9 @@ impl ShmTripleBufferWriter {
                 let active = hdr.active_slot.load(Ordering::Acquire) as usize;
                 let next_slot = (active + 1) % SHM_SLOT_COUNT;
                 return Ok(Self {
+                    base_path: path_ref.to_path_buf(),
                     path: path_ref.to_path_buf(),
+                    generation: 0,
                     _file: file,
                     mmap,
                     slot_capacity: cap,
@@ -190,9 +210,56 @@ impl ShmTripleBufferWriter {
         Self::create(path_ref, slot_capacity)
     }
 
-    /// 共享内存文件路径。
+    /// 当前共享内存文件路径（若经历动态扩容则指向最新代际文件）。
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// 单槽最大像素字节容量。
+    pub fn slot_capacity(&self) -> usize {
+        self.slot_capacity
+    }
+
+    /// 写入一帧 BGRA8 像素；若帧尺寸超出当前槽容量但仍在 [`MAX_DYNAMIC_SLOT_CAPACITY`] 内，
+    /// 则自动分配新代际共享内存环并切换路径后写入，避免 4K 以上高分屏渲染静默丢帧。
+    pub fn grow_and_write_bgra(
+        &mut self,
+        width: u32,
+        height: u32,
+        scale_factor: f32,
+        bgra: &[u8],
+    ) -> std::io::Result<u64> {
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|px| px.checked_mul(4))
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "BGRA 帧尺寸溢出")
+            })?;
+        if expected > self.slot_capacity && width > 0 && height > 0 && bgra.len() == expected {
+            if expected > MAX_DYNAMIC_SLOT_CAPACITY {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!(
+                        "BGRA 帧 {expected} bytes 超出动态共享内存上限 {MAX_DYNAMIC_SLOT_CAPACITY}"
+                    ),
+                ));
+            }
+            let next_cap = expected
+                .checked_next_power_of_two()
+                .unwrap_or(MAX_DYNAMIC_SLOT_CAPACITY)
+                .clamp(expected, MAX_DYNAMIC_SLOT_CAPACITY);
+            let next_gen = self.generation + 1;
+            let next_path = next_shm_generation_path(&self.base_path, next_gen);
+            let mut grown = Self::create(&next_path, next_cap)?;
+            grown.base_path = self.base_path.clone();
+            grown.generation = next_gen;
+            #[cfg(unix)]
+            if self.generation > 0 {
+                let _ = std::fs::remove_file(&self.path);
+            }
+            *self = grown;
+        }
+        self.write_bgra(width, height, scale_factor, bgra)
     }
 
     /// 写入一帧 BGRA8 像素并原子切换活跃槽位，返回新帧序列号。
@@ -424,40 +491,5 @@ impl ShmTripleBufferReader {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shm_triple_buffer_writes_and_reads_all_three_slots() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("tab.shm");
-        let mut writer = ShmTripleBufferWriter::create(&path, 16 * 16 * 4).unwrap();
-        let reader = ShmTripleBufferReader::open(&path).unwrap();
-
-        assert!(reader.read_if_newer(0).is_none());
-
-        for step in 1u8..=4 {
-            let frame = vec![step; 2 * 2 * 4];
-            let seq = writer.write_bgra(2, 2, 2.0, &frame).unwrap();
-            assert_eq!(seq, u64::from(step));
-            let got = reader.read_if_newer(u64::from(step - 1)).unwrap();
-            assert_eq!(got.seq, u64::from(step));
-            assert_eq!(got.width, 2);
-            assert_eq!(got.height, 2);
-            assert_eq!(got.scale_factor, 2.0);
-            assert_eq!(got.bgra, frame);
-            assert!(reader.read_if_newer(seq).is_none());
-        }
-    }
-
-    #[test]
-    fn shm_triple_buffer_rejects_oversized_and_overflow_frames() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("small.shm");
-        let mut writer = ShmTripleBufferWriter::create(&path, 4096).unwrap();
-        let big = vec![1u8; 64 * 64 * 4];
-        assert!(writer.write_bgra(64, 64, 1.0, &big).is_err());
-        // 像素乘法溢出不可绕过边界检查。
-        assert!(writer.write_bgra(u32::MAX, 2, 1.0, &[]).is_err());
-    }
-}
+#[path = "shm_tests.rs"]
+mod tests;
