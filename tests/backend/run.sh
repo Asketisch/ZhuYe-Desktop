@@ -76,29 +76,35 @@ tcase_log "cargo metadata(submodule 跨 workspace 解析)" \
     "$RESULT_DIR/backend-metadata.log" \
     cargo metadata --no-deps --format-version 1 --quiet
 
-# ── 1. 格式 ───────────────────────────────────────────────────────────────
-# 只检查本仓库自有 crate:
-# zhuye-agent/ submodule 的格式由上游 ZhuYe 仓库的 CI 负责。
-tcase_log "cargo fmt --check(自有 crate)" \
-    "$RESULT_DIR/backend-fmt.log" \
-    cargo fmt -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check
+# ── 1. 格式（支持上游 fmt job 已通过时 via BACKEND_SKIP_FMT=1 跳过）──────────
+if [ "${BACKEND_SKIP_FMT:-0}" != "1" ]; then
+    tcase_log "cargo fmt --check(自有 crate)" \
+        "$RESULT_DIR/backend-fmt.log" \
+        cargo fmt -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check
+fi
+
+LOCK_ARGS=()
+if [ "${BACKEND_LOCKED:-0}" = "1" ]; then
+    LOCK_ARGS=(--locked)
+fi
 
 # ── 2. clippy ────────────────────────────────────────────────────────────
 tcase_log "cargo clippy(自有 crate --all-targets)" \
     "$RESULT_DIR/backend-clippy.log" \
-    cargo clippy -p browser-ipc -p browser-host -p desktop-host -p gpui --all-targets
+    cargo clippy ${LOCK_ARGS[@]+"${LOCK_ARGS[@]}"} -p browser-ipc -p browser-host -p desktop-host -p gpui --all-targets
 
-# ── 3. 文档测试(rust-testing 技能:Testing Commands)─────────────────────
-# `--all-targets` 不含 doctest(cargo 行为)—— 单独验证自有 crate 的 `///` 示例。
-tcase_log "cargo doc-test(/// 示例可编译可运行)" \
-    "$RESULT_DIR/backend-doctest.log" \
-    run_isolated_cargo test --manifest-path "$ROOT/Cargo.toml" -p browser-ipc -p browser-host -p desktop-host -p gpui --doc
-
-# ── 4. 测试(单元 + 能力覆盖层)────────────────────────────────────────────
+# ── 3. 测试(单元 + 能力覆盖层，先于 --doc 以统一特征编译产物)───────────────
 # 仅跑本仓库自有 crate，上游 zhuye-agent submodule 的 crate 由上游 CI 独立测试；--no-fail-fast 保留全貌。
 tcase_log "cargo test(自有 crate 单元 + 集成测试)" \
     "$RESULT_DIR/backend-test.log" \
-    run_isolated_cargo test --manifest-path "$ROOT/Cargo.toml" -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --no-fail-fast
+    run_isolated_cargo test ${LOCK_ARGS[@]+"${LOCK_ARGS[@]}"} --manifest-path "$ROOT/Cargo.toml" -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --no-fail-fast
+
+# ── 4. 文档测试(rust-testing 技能:Testing Commands)─────────────────────
+# `--all-targets` 不含 doctest(cargo 行为)—— 放在全目标测试之后并对齐相同特征，
+# 直接复用已编译 .rlib，秒级验证自有 crate 的 `///` 示例。
+tcase_log "cargo doc-test(/// 示例可编译可运行)" \
+    "$RESULT_DIR/backend-doctest.log" \
+    run_isolated_cargo test ${LOCK_ARGS[@]+"${LOCK_ARGS[@]}"} --manifest-path "$ROOT/Cargo.toml" -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --doc
 
 # cargo 在部分 CI 环境下强制带色输出(CARGO_TERM_COLOR / TTY 探测),下游
 # 纯文本解析器都会被 ANSI 序列打断:ignored.awk 的 `/^Running /` 行首锚定
