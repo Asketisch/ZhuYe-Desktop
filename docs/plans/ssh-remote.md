@@ -4,10 +4,10 @@
   <b>中文</b> · <a href="ssh-remote.en.md">English</a>
 </p>
 
-> **状态**：v1 核心回路已在纯 Rust `desktop-host` 与 `gpui` 实现（Host 注册表 + SSH 登录 shell 传输 + 握手 + 前台插槽提交路由 + 事件泵 + 断开清理 + 远端一键安装 `zhuye` CLI），`tests/` L3 已以 stub `ssh`（`ZHUYE_REMOTE_SSH_BIN`）全链路覆盖；当前在导航与设置入口**受控隐藏**，待实机 SSH 验收后开放。
-> **待办**：实机验收（`macOS -> Linux` 与 `Windows -> Linux`）；后续增量（反向 `RemoteTool` 注册、文件/Git 面板远端化、侧栏「远程」分组、`serve resume` 切回恢复、`known_hosts` 首连引导）。
+> **状态**：v2 全能力已在纯 Rust `desktop-host` 与 `gpui` 落地（v1 全部能力 + **全量本地 `[[model_group]]` 与加密凭据自动同步**至远端 `~/.zhuye/`、**首次 `known_hosts` 公钥指纹核验/冲突阻断弹窗**、**`zhuye serve --resume` 断线会话保留/远端历史读取与一键重连**、**工作区 Files / Search / Git / Worktree / Dock / Inspector / `@` 文件补全异步双模远端代理**（远端文件页显式提示本地 LSP 停用；远端 Worktree 打开切换远端会话 `cwd`）、**Windows -> Linux 跨平台加固**（独立 `zhuye-ssh-askpass` 二进制 + `ZHUYE_ASKPASS_SELF` 兜底、`CREATE_NO_WINDOW`、`UserKnownHostsFile`、`ssh`/`ssh-keygen`/`ssh-keyscan` 自动发现）），已在 `macOS -> Linux` 实机走通 v2 全链路验收，并在 GitHub Actions 增加 `ssh-windows-e2e`（`windows-latest` 安装上游 Release 后真实 `sshd` / `ssh.exe` / `askpass` 闭环）。
+> **待办**：物理 `Windows -> Linux` 双机实机硬件运行验收、侧栏独立「远程」分组及反向 `RemoteTool` 注册（`Op::RegisterTools`）。
 > **目标**：桌面端经 SSH 连接远端主机，Agent 会话在远端运行（远端 `cwd`、远端工具执行、远端 rollout 持久化），桌面端 GPUI 原生界面无差别消费事件流。
-> **关联**：[remote-daemon.md](remote-daemon.md)（同构形态的常驻守护与 TCP/Tailscale 蓝图）；[../architecture/capabilities.md](../architecture/capabilities.md) §2「有意不接线与受控隐藏」；[../architecture/protocol-bridge.md](../architecture/protocol-bridge.md)。
+> **关联**：[remote-daemon.md](remote-daemon.md)（同构形态的常驻守护与 TCP/Tailscale 蓝图）；[../architecture/capabilities.md](../architecture/capabilities.md) §1/§2；[../architecture/protocol-bridge.md](../architecture/protocol-bridge.md)。
 
 ## 1. 接缝决策
 
@@ -24,36 +24,36 @@
 
 | 桌面端 → 远端 | 状态 | 说明 |
 |---|---|---|
-| macOS → Linux | ✅ 设计主场景 | 系统自带 OpenSSH；密钥免密 + 远端 `zhuye`（支持 bootstrap 一键安装） |
-| Windows → Linux | 🟡 可用，前置较多 | Windows OpenSSH 客户端为可选组件（缺失时给出引导或通过 `ZHUYE_REMOTE_SSH_BIN` 指定 Git 自带 `ssh`）；带口令私钥需 `ssh-agent` |
-| macOS/Windows → macOS 远端 | 🟡 理论可行，待实机验证 | 上游发布 Darwin 产物，bootstrap 流程同样适用 |
-| 任意 → Windows 远端 | ⛔ 非目标场景 | 未验证且暂不承诺支持 |
+| macOS → Linux | ✅ v2 实机已验收 | 系统 OpenSSH + ControlMaster 短路径；`known_hosts` 首次弹窗、`[[model_group]]` 全量同步、远端文件/Git 代理与 `--resume` 实机全链路通过 |
+| Windows → Linux | ✅ 工程与 CI 闭环，待物理双机终验 | 自研 `zhuye-ssh-askpass.exe` + `ZHUYE_ASKPASS_SELF` + `CREATE_NO_WINDOW` + 系统 OpenSSH / Git Bash 自动发现；`windows-latest` CI 安装上游 CLI 并走真实 `ssh.exe` 闭环，`windows_ssh_acceptance.py` 供双机直验 |
+| macOS/Windows → macOS 远端 | 🟡 理论可行，待实机验证 | 上游发布 Darwin 产物，bootstrap 与 POSIX 代理流程同样适用 |
+| 任意 → Windows 远端 | ⛔ 非目标场景 | 远端代理假设 POSIX shell 与 `zhuye serve` 目标 |
 
-- **共同前置**：全程使用 `ssh -o BatchMode=yes -o ConnectTimeout=10` 密钥免密（不支持交互式密码）；**首次连接前 `known_hosts` 需已包含目标主机**，否则 BatchMode 会直接拒绝主机密钥确认。
-- **远端免 sudo 一键安装**：`crates/desktop-host/src/state/remote/bootstrap.rs` 经 `ssh` 向远端发送 POSIX sh 脚本（全部远端执行统一经登录 shell `sh -lc`，保证 `~/.local/bin` 进入 `PATH`），探测 OS/架构后拉取上游 release 包安装并自检版本。
+- **认证、公钥核验与前置**：建连/探测/bootstrap/拉历史前先经 `known_hosts.rs`（`ssh-keygen -F` + `ssh-keyscan` + `ssh-keygen -lf -`）预检公钥并在未信任或密钥冲突时弹窗提示或硬阻断（绝不在未信任前发送 `SSH_ASKPASS` 密码）。显式透传 `UserKnownHostsFile` 与 `StrictHostKeyChecking=yes`；默认空工作目录由登录 shell 解析 `$HOME`，`config_sync.rs` 将全量 `[[model_group]]` 与引用 `secret://` 经 stdin 写入远端（首次备份 `config.toml.bak` 并保留远端 `[mcp_servers]`/`[sandbox]`/`[plugins]`/`[hooks]`）。
+- **远端免 sudo 一键安装**：`crates/desktop-host/src/state/remote/bootstrap.rs` 经 `ssh` 向远端发送 POSIX sh 脚本（随全局 `DownloadAccelerationOptions` 调整排序），面向全球与中国大陆用户以 `gh-proxy.com` 为首选、`releases.atom` / `/releases/latest` 重定向 / GitHub API 三路探测 tag（元信息请求跳过仅支持下载文件的 `ghfast.top` 以避开 403），并按 `gh-proxy.com` → 直连 → `ghfast.top`（及校验 `tar -tzf` 防 HTML 毒化）拉取 `zhuye-<ver>-<triple>.tar.gz` 安装至 `~/.local/bin` 后自检 `--version`。
 
 ## 3. 现已实现的代码架构
 
 1. **宿主机状态与传输**（`crates/desktop-host/src/state/remote.rs`、`crates/desktop-host/src/state/remote/`）：
-   - `RemoteManager` 维护活跃 `RemoteSessionHandle`（子进程、`stdin`、异步事件泵与 `CancellationToken`）。
-   - 主机注册表持久化于 `$ZHUYE_HOME/remote-hosts.json`（经 `zhuye_config::paths::data_path(&["remote-hosts.json"])` 读写，避免修改上游 `ZhuyeConfig` schema）。
-   - 前台插槽 `foreground_remote` 置位后，`submit` / `submit_op` 将 `Submission` 写入远端 `zhuye serve` 的 `stdin`；远端 `stdout` 逐行解码为 `zhuye_protocol::Event`，前台注入 `session_tx`、后台注入 `background_tx`。
-   - `ZHUYE_REMOTE_SSH_BIN` 允许测试注入 stub OpenSSH 二进制。
-2. **宿主服务面**（`crates/desktop-host/src/services/connect/remote.rs`）：
-   - `list_remote_hosts` / `save_remote_host` / `remove_remote_host` / `test_remote_host` / `bootstrap_remote_host`
-   - `remote_connect` / `remote_bind` / `remote_disconnect` / `list_remote_sessions`
-3. **GPUI 控制视图**（`crates/gpui/src/ui/connect/{remote_page,remote_ssh}.rs`）：
-   - `NavRoute::Remote` 对应 `RemotePageView`（含主机 CRUD、连通探测、CLI 引导安装与活跃远程会话绑定/断开），当前在导航与设置入口保持受控隐藏，待真机验收通过后放开展示。
+   - 拆分子模块：`transport`（跨平台 `ssh`/`ssh-keygen`/`ssh-keyscan` 解析、`CREATE_NO_WINDOW`、`< 100` 字节 Unix ControlMaster）、`askpass`（Unix `0o700` 脚本 + Windows `zhuye-ssh-askpass.exe` 零特殊字符损坏）、`known_hosts`（指纹预检/冲突阻断/原子写入）、`config_sync`（全量 `[[model_group]]` + `zhuye secrets set` stdin 同步）、`sessions`（`RemoteConnState::Connected`/`Disconnected`、远端 `sessions/**/*.jsonl` 列表与 rollout 拉取）、`pump`（意外 EOF 保留句柄并合成 `TurnAborted` + `Error(remote_ssh_disconnected)`）、`workspace_proxy`（POSIX 工作区边界防护与命令执行）、`bootstrap`（镜像故障转移安装脚本）。
+   - 前台插槽 `foreground_remote` 置位后，断开态拒绝静默回落本地；`ZHUYE_REMOTE_SSH_BIN` 与 `ZHUYE_REMOTE_KNOWN_HOSTS` 供自动化测试隔离使用。
+2. **宿主服务面**（`crates/desktop-host/src/services/{connect/{remote,remote_ops},files,search,git}/`）：
+   - 连接服务新增 `save_remote_host_options`、`inspect_remote_host_key`、`trust_remote_host_key`、`remote_resume_with_password`、`list_remote_history_sessions`、`remote_switch_cwd` 与 `clear_foreground_remote`。
+   - `files` / `search` / `git` 全量提供 `*_async` 异步双模入口，检测 `foreground_remote_target` 后透明路由至远端 SSH 工作区/Git 执行器。
+3. **GPUI 控制视图与工作台**（`crates/gpui/src/ui/{connect,conversation,workbench,harness,input}/`）：
+   - `RemotePageView`（`known_hosts_dialog`、`remote_actions`、`remote_history`、`remote_ssh`）：支持模型同步开关、自定义 `ssh` 路径、空 `cwd` 默认 `$HOME`、首次指纹核验弹窗、历史列表与 `--resume` 恢复。
+   - `ChatView`（`chat_remote` / `chat_header`）：顶栏展示 `SSH · host · cwd` 徽章，断线时展示阻塞回落告警横幅与一键 `--resume` 重连按钮（并支持 `known_hosts` 弹窗）。
+   - `FilesPageView` / `GitPageView` / `GitWorktreeSection` / `Dock` / `Inspector` / Composer `@` & 分支选择器全量迁移至异步双模 API；远端文件页显式标识「本地 LSP 停用」，远端 Worktree 打开操作切换远端会话 `cwd`。
 
 ## 4. 后续演进与诚实边界
 
-- **工作区边界**：远端工作区尚未适配本地文件树、代码编辑器与 Git 面板，切换至远端会话时相关侧栏/文件面板应显式呈现「远端暂不支持」状态。
+- **工作区边界**：远端 LSP 语言服务器尚不在本地代理，`FilesPageView` 在远端态显式禁用并提示；其余工作区文件浏览/编辑/搜索与 Git 分期/提交/分支/Worktree 均已远端化。
 - **反向工具注册**：点亮 [../architecture/capabilities.md](../architecture/capabilities.md) §2 记录的 `Op::RegisterTools` / `Op::ToolExecutionResponse` / `EventMsg::ToolExecutionRequest`，允许远端 Agent 按需调桌面终端或本地预览。
-- **切回恢复与列表分组**：补齐 `zhuye serve --resume` 断线/切回续接与会话侧栏「远程」分组。
+- **独立侧栏分组**：按需在会话侧栏增加独立「远程」折叠分区展示活跃与断线可恢复 SSH 会话。
 - **常驻 TCP/TLS 守护进化**：见 [remote-daemon.md](remote-daemon.md)。
 
 ## 5. 风险
 
-- SSH BatchMode 强制依赖密钥认证与预先写入的 `known_hosts`，连接失败错误文案需直指密钥与首次手动 `ssh` 检查项。
+- 纯密钥 `BatchMode` 强制依赖密钥认证与预先写入的 `known_hosts`（密码模式下亦需远端已完成首次主机指纹确认或可信赖网络），连接失败时 `askpass.rs` 会收集 `stderr` 上报具体 SSH/服务端诊断。
 - 每个远端会话独立持有子进程边界，网络瞬断需在 UI 明确标识断开态并提供基于远端 rollout 的恢复入口。
-- 远端 `zhuye` CLI 与桌面嵌入式引擎协议主版本若存在偏差，建连探测阶段需给出兼容警告。
+- 远端 `zhuye` CLI 需先具备模型组配置（`~/.zhuye/config.toml`）方能启动 `serve`，否则握手阶段将如实透传服务端配置缺失报错。

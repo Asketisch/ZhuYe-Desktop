@@ -73,7 +73,7 @@ jobs:
           components: rustfmt
 
       - name: cargo fmt --check (own crates)
-        run: cargo fmt -p desktop-host -p gpui -- --check
+        run: cargo fmt -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check
 
   rust-linux:
     name: rust L2+L3 gates (ubuntu)
@@ -162,25 +162,17 @@ jobs:
           key: ${{ matrix.target }}
 
       - name: cargo clippy --locked (own crates)
-        run: cargo clippy --locked --target ${{ matrix.target }} -p desktop-host -p gpui --all-targets
+        run: cargo clippy --locked --target ${{ matrix.target }} -p browser-ipc -p browser-host -p desktop-host -p gpui --all-targets
 
       - name: cargo test --locked --doc (own crates)
-        if: matrix.run_tests
-        run: cargo test --locked --target ${{ matrix.target }} -p desktop-host -p gpui --doc
+        run: cargo test --locked --target ${{ matrix.target }} -p browser-ipc -p browser-host -p desktop-host -p gpui --doc
 
       - name: cargo test --locked (own crates)
-        if: matrix.run_tests
         env:
           RUST_TEST_THREADS: ${{ matrix.rust_test_threads || '4' }}
         run: |
-          cargo test --locked --target ${{ matrix.target }} -p desktop-host --all-targets --no-fail-fast
+          cargo test --locked --target ${{ matrix.target }} -p browser-ipc -p browser-host -p desktop-host --all-targets --no-fail-fast
           cargo test --locked --target ${{ matrix.target }} -p gpui --features test-support --all-targets --no-fail-fast
-
-      - name: cargo test --locked --no-run (cross target compile check)
-        if: ${{ !matrix.run_tests }}
-        run: |
-          cargo test --locked --no-run --target ${{ matrix.target }} -p desktop-host --all-targets
-          cargo test --locked --no-run --target ${{ matrix.target }} -p gpui --features test-support --all-targets
 
   # macOS 腿:与 Windows 腿分离,便于独立命名检查与后续 needs 串行。
   rust-macos:
@@ -204,14 +196,14 @@ jobs:
           workspaces: '. -> target'
 
       - name: cargo clippy --locked (own crates)
-        run: cargo clippy --locked -p desktop-host -p gpui --all-targets
+        run: cargo clippy --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --all-targets
 
       - name: cargo test --locked --doc (own crates)
-        run: cargo test --locked -p desktop-host -p gpui --doc
+        run: cargo test --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --doc
 
       - name: cargo test --locked (own crates)
         run: |
-          cargo test --locked -p desktop-host --all-targets --no-fail-fast
+          cargo test --locked -p browser-ipc -p browser-host -p desktop-host --all-targets --no-fail-fast
           cargo test --locked -p gpui --features test-support --all-targets --no-fail-fast
 
   e2e-gateway:
@@ -254,6 +246,93 @@ jobs:
           path: |
             .test-results/release-review.md
             .test-results/e2e-gateway.*
+
+  # Windows -> OpenSSH E2E 门禁:安装上游 zhuye CLI 并通过真实 OpenSSH / askpass 验证建连、模型同步、文件/Git 代理与 --resume
+  ssh-windows-e2e:
+    name: ssh remote e2e (windows-latest)
+    needs: fmt
+    runs-on: windows-latest
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Windows target toolchain
+        uses: ./.github/actions/setup-windows-target
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+          key: windows-latest-ssh
+
+      - name: Install upstream ZhuYe CLI & configure loopback OpenSSH Server
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $binDir = 'C:\zhuye-ci-bin'
+          New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+          $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/Asketisch/ZhuYe/releases/latest' -Headers @{ 'User-Agent' = 'ZhuYe-CI' }
+          $asset = $rel.assets | Where-Object { $_.name -like '*x86_64-pc-windows-msvc.zip' } | Select-Object -First 1
+          if (-not $asset) { throw "Upstream x86_64-pc-windows-msvc.zip asset not found" }
+          $zipPath = Join-Path $env:TEMP $asset.name
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipPath
+          Expand-Archive -Path $zipPath -DestinationPath (Join-Path $env:TEMP 'zhuye-cli-extract') -Force
+          $zhuyeExe = Get-ChildItem -Path (Join-Path $env:TEMP 'zhuye-cli-extract') -Filter 'zhuye.exe' -Recurse | Select-Object -First 1
+          if (-not $zhuyeExe) { throw "zhuye.exe missing inside upstream release archive" }
+          Copy-Item $zhuyeExe.FullName (Join-Path $binDir 'zhuye.exe') -Force
+          $curMachinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          [Environment]::SetEnvironmentVariable('Path', "$binDir;$curMachinePath", 'Machine')
+          $env:Path = "$binDir;$env:Path"
+          zhuye --version
+
+          if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
+            Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null
+          }
+          $gitBash = 'C:\Program Files\Git\bin\bash.exe'
+          New-Item -Path 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null
+          New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value $gitBash -PropertyType String -Force | Out-Null
+
+          $ciUser = 'zhuye_ci'
+          $ciPass = 'ZhuyeCi@2026!Pass'
+          $secPass = ConvertTo-SecureString $ciPass -AsPlainText -Force
+          if (Get-LocalUser -Name $ciUser -ErrorAction SilentlyContinue) {
+            Set-LocalUser -Name $ciUser -Password $secPass
+          } else {
+            New-LocalUser -Name $ciUser -Password $secPass -FullName 'ZhuYe CI SSH User' | Out-Null
+          }
+          Add-LocalGroupMember -Group 'Users' -Member $ciUser -ErrorAction SilentlyContinue
+
+          Start-Service sshd
+          $repoDir = 'C:\zhuye-ci-repo'
+          New-Item -ItemType Directory -Force -Path $repoDir | Out-Null
+          Set-Content -Path (Join-Path $repoDir 'README.md') -Value "ZhuYe Windows SSH CI"
+          git -C $repoDir init
+          git -C $repoDir config user.email 'ci@zhuye.local'
+          git -C $repoDir config user.name 'ZhuYe CI'
+          git -C $repoDir add README.md
+          git -C $repoDir commit -m 'init'
+          icacls $repoDir /grant "${ciUser}:(OI)(CI)F" /T | Out-Null
+
+      - name: Run Windows OpenSSH acceptance (known_hosts + askpass + model sync + files/git + resume)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tests/live/windows_ssh_acceptance.py `
+            --host 127.0.0.1 `
+            --port 22 `
+            --user zhuye_ci `
+            --password 'ZhuyeCi@2026!Pass' `
+            --remote-cwd '/c/zhuye-ci-repo' `
+            --expected-file 'README.md'
 
   e2e-native:
     name: native gpui e2e (${{ matrix.os }})

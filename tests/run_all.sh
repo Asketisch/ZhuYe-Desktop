@@ -13,15 +13,15 @@
 #
 # ## 分层模型
 #
-#   L1 static-audit   源码与仓库状态审查(命令面 / 文档 / 版本 / 卫生)
-#   L2 frontend       真实前端的行为测试(typecheck + vitest 全量)
-#   L3 backend        **真实后端**能力覆盖层(mock runtime 驱动真实命令体)
-#   L4 artifact       发布产物审查(.app / .dmg / .deb / .msi 结构与内容)
-#   L5 e2e            真窗口冒烟(tauri-driver)+ 视觉回归(路由 × 主题截图);依赖缺失时整层可跳过
-#   L6 live           **真免费模型**演练层(真实 provider + 真实 SSE);默认跳过,需 ZHUYE_LIVE=1
+#   L1 static-audit   源码与仓库状态审查(services 全接线 / NavRoute / 契约奇偶 / 文档 / 版本 / 卫生)
+#   L2 frontend       纯 Rust GPUI 原生前端无头测试(store / reducer / UI 视图 / 帧预算 `perf_tests`)
+#   L3 backend        **真实宿主与引擎**能力覆盖层(`desktop-host` / `browser-{ipc,host}` / `gpui` 全量 cargo test + clippy + fmt)
+#   L4 artifact       发布产物审查(.app / .dmg / .deb / .AppImage / .exe / .msi 结构与内容)
+#   L5 e2e            原生 GPUI 窗口冒烟与交互驱动(macOS CGWindow / AX / xvfb-run);依赖缺失时整层可跳过
+#   L6 live           **真免费模型**演练层(无头 `desktop_ipc_bridge` + 真实 provider + 真实 SSE);默认跳过,需 ZHUYE_LIVE=1
 #
-# L2 的后端是模拟的(fakeBackend),L3 的后端是真的。两者合起来才覆盖
-# 完整功能面 —— 与 submodule「能力覆盖层 + SDK 绑定层」的分层同理。
+# L2 验证纯 Rust GPUI 状态归约与组件交互，L3 验证真实桌面宿主与引擎运行时。两者合起来
+# 才覆盖完整功能面 —— 与 submodule「能力覆盖层 + SDK 绑定层」的分层同理。
 #
 # L6 补的是 L3 补不了的那一环:真实模型 / 真实网络 / 真实限流。
 #

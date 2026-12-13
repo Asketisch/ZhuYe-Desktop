@@ -72,8 +72,11 @@ function collectDocTargets() {
   for (const f of walkMarkdown('crates')) {
     if (f.endsWith('/AGENTS.md')) files.add(f);
   }
-  for (const extra of ['scripts/AGENTS.md', 'tests/AGENTS.md']) {
-    if (existsSync(join(ROOT, extra))) files.add(extra);
+  for (const f of walkMarkdown('tests')) {
+    files.add(f);
+  }
+  if (existsSync(join(ROOT, 'scripts/AGENTS.md'))) {
+    files.add('scripts/AGENTS.md');
   }
   return [...files].sort();
 }

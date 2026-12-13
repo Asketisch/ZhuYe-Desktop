@@ -48,6 +48,8 @@ const isRustTestFile = (p) =>
   p.endsWith('tests.rs') || p.includes('/tests/') || p.endsWith('_tests.rs');
 
 const prodRustFiles = [
+  ...walk('crates/browser-ipc/src', (p) => p.endsWith('.rs')),
+  ...walk('crates/browser-host/src', (p) => p.endsWith('.rs')),
   ...walk('crates/desktop-host/src', (p) => p.endsWith('.rs')),
   ...walk('crates/gpui/src', (p) => p.endsWith('.rs')),
 ].filter((p) => !isRustTestFile(p));
@@ -89,12 +91,17 @@ if (!enumMatch) {
   }
 }
 
-// ── 3. 生产 Rust 文件大小预算（<= 800 行棘轮）──────────────────────────────
-const MAX_LINES = 800;
+// ── 3. 生产与测试 Rust 文件大小预算（<= 500 行棘轮）───────────────────────────
+const MAX_LINES = 500;
 const baseline = existsSync(BASELINE_PATH) ? JSON.parse(read('tests/static/baseline.json')) : {};
 const knownOversized = new Set(baseline['file-size-budget'] ?? []);
 const allOwnRs = [
+  ...walk('crates/browser-ipc/src', (p) => p.endsWith('.rs')),
+  ...walk('crates/browser-host/src', (p) => p.endsWith('.rs')),
+  ...walk('crates/browser-host/tests', (p) => p.endsWith('.rs')),
   ...walk('crates/desktop-host/src', (p) => p.endsWith('.rs')),
+  ...walk('crates/desktop-host/tests', (p) => p.endsWith('.rs')),
+  ...walk('crates/desktop-host/examples', (p) => p.endsWith('.rs')),
   ...walk('crates/gpui/src', (p) => p.endsWith('.rs')),
 ];
 const oversized = [];
@@ -105,7 +112,7 @@ for (const f of allOwnRs) {
 const newOversized = oversized.filter((f) => !knownOversized.has(f.split('(')[0]));
 const cratesOversized = oversized.filter((f) => f.startsWith('crates/'));
 if (cratesOversized.length > 0) {
-  fail('file-size-budget', `crates/ 下禁止超 800 行文件: ${cratesOversized.join(', ')}`);
+  fail('file-size-budget', `crates/ 下禁止超 ${MAX_LINES} 行文件: ${cratesOversized.join(', ')}`);
 } else if (newOversized.length === 0) {
   pass('file-size-budget', `无新增超 ${MAX_LINES} 行文件（存量 ${oversized.length} 个已登记基线）`);
 } else {
@@ -129,10 +136,11 @@ if (debugHits.length === 0) {
   fail('no-debug-leftover', `调试残留: ${debugHits.join(', ')}`);
 }
 
-// ── 5. 多语言字典结构完整性 ───────────────────────────────────────────────
+// ── 5. 多语言字典结构完整性 + 生产代码字面量键存在性 ───────────────────────
 try {
   const dict = JSON.parse(read('crates/gpui/locales/strings.json'));
   const entries = Object.entries(dict);
+  const knownKeys = new Set(Object.keys(dict));
   const bad = entries.filter(
     ([, v]) =>
       !v ||
@@ -141,12 +149,27 @@ try {
       typeof v['zh-CN'] !== 'string' ||
       v['zh-CN'].length === 0,
   );
+  const keyCallRe =
+    /\b(?:crate::i18n::t|i18n::t|crate::i18n::t_vars|i18n::t_vars|i18n::pluralize|tr|tr_vars|PendingToast::key)\(\s*"([^"]+)"/g;
+  const gpuiProdRs = walk('crates/gpui/src', (p) => p.endsWith('.rs') && !isRustTestFile(p));
+  const missingLocaleKeys = [];
+  for (const f of gpuiProdRs) {
+    const prodSrc = read(f).split('#[cfg(test)]')[0];
+    for (const m of prodSrc.matchAll(keyCallRe)) {
+      if (!knownKeys.has(m[1])) missingLocaleKeys.push(`${f}:${m[1]}`);
+    }
+  }
   if (entries.length < 1000) {
     fail('i18n-catalog-valid', `词典条目过少: ${entries.length}`);
   } else if (bad.length > 0) {
     fail('i18n-catalog-valid', `存在缺 en/zh-CN 文案键: ${bad.slice(0, 5).map((x) => x[0]).join(', ')}`);
+  } else if (missingLocaleKeys.length > 0) {
+    fail(
+      'i18n-catalog-valid',
+      `生产代码引用了未在 strings.json 定义的 i18n 键: ${missingLocaleKeys.slice(0, 8).join(', ')}`,
+    );
   } else {
-    pass('i18n-catalog-valid', `locales/strings.json 校验通过（${entries.length} 条中英双语映射）`);
+    pass('i18n-catalog-valid', `locales/strings.json 校验通过（${entries.length} 条中英双语映射，生产字面量键全命中）`);
   }
 } catch (err) {
   fail('i18n-catalog-valid', `locales/strings.json 解析失败: ${err.message}`);

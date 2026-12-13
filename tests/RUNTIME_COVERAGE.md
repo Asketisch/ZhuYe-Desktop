@@ -1,61 +1,43 @@
-# 运行态集成覆盖清单
+# 运行时与无头全链路覆盖清单
 
-> 当前门禁的逐场景断言与原生执行状态见[桌面窗口场景矩阵](COVERAGE.md#桌面窗口场景矩阵)。下表保留已取得的能力证据；旧 `window.smoke.test.ts` 里的挂起用例不计入本次门禁。
+> 记录纯 Rust 宿主运行时、Browser Sidecar、集成测试目标与 `desktop_ipc_bridge` 无头全链路场景的实际覆盖范围。
 
-本清单区分三个不同的证据：**前端替身**（真实 React，模拟 IPC）、**真实后端**
-（Tauri mock runtime + 真命令体）和 **真窗口**（WebDriver 或系统辅助功能驱动实际 WebView、
-IPC、AgentThread 与隔离数据目录）。模型替身仅替代 provider，不替代后端。
-命令注册、参数反序列化、空列表或错误返回均不能证明完整业务回路。
+## 1. Rust Crate 与集成测试目标
 
-这是逐项补强工作的清单，不是已完成声明。具体命令映射见 [COVERAGE.md](COVERAGE.md)，
-单次运行结果见 `.test-results/release-review.md`；依赖缺失或实模型限流必须
-保持跳过状态，不得折算成通过。
+| 目标 | 类型 | 入口路径 | 核心验证内容 |
+|---|---|---|---|
+| `desktop-host` | `--lib` 单元测试（550+ 用例） | `crates/desktop-host/src/` | `services/*`（35 个领域模块）、`state/{submit,reload,session_coordinator,plugins,quota}`、`domain/*`、`browser_backend/*` |
+| `perf_budgets` | 集成测试 | `crates/desktop-host/tests/perf_budgets.rs` | 500 条 Rollout 索引与 5k 行回放水合延迟上限 |
+| `browser-ipc` | `--lib` 单元测试 | `crates/browser-ipc/src/` | 长度前缀 JSON IPC 协议（`IPC_PROTOCOL_VERSION`）与 SHM 三缓冲环（含超过 4K 帧的动态代际 `.g{N}.shm` 扩容） |
+| `browser-host` | `--lib` + 集成测试 | `crates/browser-host/tests/ipc_shm.rs` | 独立进程 IPC 握手、测试帧推送、SHM 零拷贝读回与内部 CDP 请求 ID 过滤 |
+| `gpui` | `--lib --features test-support` | `crates/gpui/src/` | 66 变体 `reduce_event` 全量回放、Store/控制器与 UI 行为端到端测试、帧预算 `perf_tests` |
 
-| 功能与运行时效果 | 现有证据 | 尚需核对或补强 |
+---
+
+## 2. `desktop_ipc_bridge` 无头网关全链路（`e2e-gateway`）
+
+通过 `crates/desktop-host/examples/desktop_ipc_bridge/` 无头桥接真实 `zhuye_desktop_host::services::*` 与本地 `ScriptedGateway`（真实 reqwest HTTP/SSE，支持 OpenAI / Anthropic / Google 多方言），执行 `tests/live/desktop_e2e_run.py` 的 12 组 36 个零 token 场景：
+
+| 场景模块 | 文件路径 | 覆盖能力 |
 |---|---|---|
-| 聊天、流式正文、用量和结束 | Linux ARM64 真窗口验证合成消息经本地 SSE 生成回复，状态栏显示 10 输入 + 7 输出 = 17 tokens；真后端 `ipc_mock_provider.rs` 验证正文、用量和完成终态；`ipc_chat_restart.rs` 验证新进程回放旧用户与助手消息，并在下一模型请求中继续携带上下文 | — |
-| 工具调用、审批、拒绝、结果 | Linux ARM64 真窗口验证审批前不提交工具结果、批准后 bash 输出进入第二次模型请求，以及批准后的沙箱内工作区写入；拒绝后模型收到错误且目标文件不存在；真后端覆盖批准与工具结果 | Windows 原生窗口待验 |
-| 中断、恢复、排队、steer | Linux ARM64 真窗口验证请求到达本地模型后中断挂起回合、排队消息进入后续回合并得到模型回复；`ipc_steer_runtime.rs` 验证运行中提交的 `zhuye_steer` 进入后续模型请求；真后端覆盖中断和后续恢复；前端替身覆盖队列与抢占 | — |
-| Plan / Goal / 压缩 / 回退 | 前端脚本事件；真后端验证 Plan 请求、进入、读取文件、修改与批准的状态流转；Unix 真后端验证 Goal 模型判定与验证命令共同决定目标是否结束；本地模型跑两轮后回退第一轮，验证事件、截断数量与回放共同收缩；32 轮后手动压缩，验证事件 token 变化和下一条模型请求移除旧中段；Linux ARM64 真窗口通过斜杠命令挂载和清除真实 Goal 控制器并检查徽标，验证 `/compact` 的真实后端回执；实模型矩阵可选 | Goal 其他状态及回退的真窗口回执 |
-| 问答和用户输入 | 前端验证单选/多选、自定义、敏感输入掩码及失效弹窗清理；真后端验证结构化问题和自由文本的模型请求 → IPC 回执 → 答案返回模型；Linux 真窗口验证单选、多选、取消选择、自定义答案和密文输入经弹窗与 IPC 返回本地模型；跨进程验证挂起文件保留，重新调用同一 context 时消费预写答案并返回模型 | 异常退出后的原回合自动恢复（现有文件不足以关联会话及原工具调用） |
-| 会话创建、切换、重命名、归档、删除、分叉、回放 | 前端替身、真后端存储操作；`ipc_session_lifecycle_restart.rs` 验证重命名、分叉、归档和删除状态跨进程保持，活跃与归档回放内容完整，取消归档后重新进入活跃列表；Linux ARM64 真窗口验证侧栏会话切换及原聊天历史水合 | 跨工作区与失败恢复 |
-| 工作区与文件编辑、搜索 | 真窗口编辑隔离工作区文件，再通过终端读取保存内容；前端替身、真后端临时工作区 | 真窗口选择工作区、搜索与越界错误 |
-| Git 暂存、撤销、提交和差异 | 真窗口在隔离仓库中暂存已编辑文件、提交并读取提交对象验证内容；真后端临时 Git 仓库验证暂存与工作区差异内容、撤销暂存、IPC 提交、提交后干净状态及无变更提交错误 | 真窗口验证撤销、差异和失败提示 |
-| 终端运行、输出、退出、终止 | 真窗口执行 shell 并验证 stdout 与退出码，终止延迟命令并确认副作用没有发生；`ipc_shell_runtime.rs` 验证两个真实 shell 会话独立完成、活动列表按会话退出收敛，生命周期终止后无副作用且进程被回收 | 真窗口确认终端事件按 session id 分流 |
-| 任务、团队、Squad | 真窗口创建任务、推进到完成、切页后读回；真后端本地模型创建任务，经审批完成任务及创建、删除团队，验证认领、释放、重新认领、读取输出、停止和错误传播；团队删除后任务保留，IPC 读回状态；前端验证按会话选择和定时刷新 | 真窗口验证 Agent 创建的会话任务、认领、删除、团队与 Squad |
-| 记忆和会话笔记 | 真窗口创建项目记忆、重新加载后读取、删除并再次加载；真后端模型写入笔记、拒绝空笔记、下一回合注入与会话隔离；跨进程重启后读回笔记并验证模型请求中的会话记忆恢复消息 | 真窗口切换记忆作用域、编辑与会话笔记生效内容 |
-| 技能、插件、Hook、扩展重扫 | 真后端重扫、插件与 Hook 集成；`ipc_skill_runtime.rs` 验证模型经审批调用 `load_skill`，技能正文进入工具结果和下一轮模型请求；前端替身 | 真窗口安装、启停、其余扩展实际执行和重新加载 |
-| MCP / LSP | 真后端经 IPC 启动本地 MCP 子进程，模型发起工具调用、审批、真实执行并将结果返回模型；服务重配后重启并删除；LSP 本地服务启动及失败事件、预热文件、诊断、hover、关闭与重启，并验证握手期间关闭、重开和并发启用；模型经审批调用真实 LSP hover 并接收结果；服务意外断线时发失败事件、移除状态并可重新启用；React 视图验证失败原因显示与重启后清除，以及关闭成功/失败时共享状态的处理 | 真窗口中的断线提示与恢复交互 |
-| 定时任务 / Autopilot / Side-channel | 真后端定时任务经真实 driver 在会话重绑定后触发本地模型，禁用任务未触发，跨进程重启后恢复；Autopilot 覆盖单次执行、禁用、重绑定、失败、中断、并发和快速结束时的历史关联，以及迭代和 token 预算限制；跨桌面进程验证活跃运行不被误判、异常退出后的任务恢复；指定 agent 的定义加载与模型请求有测试；旁路代理通过本地模型返回摘要及取消，前端验证 finished 事件驱动状态更新 | 真窗口验证配置、触发与历史显示；与其他运行时共享同一数据目录时的调度协调 |
-| 讨论 / 流水线 / 子代理 | 真后端讨论通过本地模型驱动两个角色顺序及并发发言，验证身份、运行中事件、失败与取消终态、历史筛选、provider 认证失败和会话 transcript 持久化；流水线通过 IPC 执行两个 shell 节点，自定义输入进入模板；团队流水线通过本地模型跑 plan/prd/exec/verify 四节点并验证四次模型请求；子代理完成审批、执行、嵌套父→子→孙代理、两次结果回传、状态查询与会话隔离，定向取消经 Inspector 后父回合继续 | — |
-| 设置、权限、模型与凭据 | 前端替身、真后端配置/权限往返；`ipc_settings_restart.rs` 验证新进程保存的 token 预算实际约束后续 Agent 回合；`ipc_settings_concurrency.rs` 验证两个模型切换并发执行后两个 provider 段均保留；`ipc_permission_runtime.rs` 验证新增 deny 规则立即阻断模型发起的 bash 调用，且拒绝结果返回模型；Linux/macOS/Windows CI 执行后端测试，Windows 隔离 `USERPROFILE` / `APPDATA` / `LOCALAPPDATA` | 真窗口修改后的行为与错误展示；其余设置项的跨进程生效 |
-| 遥测、用量、搜索、媒体、知识库 | `ipc_telemetry_runtime.rs` 验证真实模型回合生成 activity、模型调用 trace 与 turn/model span，并按会话查询；`ipc_activity_disabled.rs` 验证关闭后无内存和磁盘审计；`ipc_workspace.rs` 验证新增文件即被搜索、图片处理产物进入媒体列表、删除后即时消失；KMS 验证页面写入、并发保护、搜索和错误恢复；前端替身 | 搜索、媒体、知识库的真实窗口交互 |
-| SSH 远程开发 | 真后端 `ipc_remote.rs`:stub-ssh 按远端命令分支全链路(host 注册表持久化 → 连接握手提取 sid → bind 置前台 → `zhuye_submit` 经前台插槽路由远端 stdin → stub 回合事件进 session 通道 → 断开摘除 → bootstrap 返回安装自验版本);argv 组装(登录 shell `sh -lc`、BatchMode/ConnectTimeout/user@host/-p)与 bootstrap 脚本(平台探测/资产命名/免 sudo 安装/curl-wget 自适应)单测钉死 | 真机连接与 bootstrap 实机验收(Windows→Linux、macOS→Linux 各一台;远端需能访问 GitHub Releases) |
-| 受控浏览器面板 | 真后端 `ipc_browser.rs`:status 无副作用(隔离 HOME 无实例 → running=false)、start 在句柄缺失时返回结构化错误(**早于**浏览器探测,测试环境绝不拉起真浏览器)、stop 幂等、env profile 路径隔离;前端替身覆盖空态引导 / 帧事件渲染 / 停止清帧 / 失败展示 | screencast 真画面与 agent 控制联动(需真浏览器 + 装插件;见 docs/plans/browser-control.md) |
-| 路由、主题、键盘、可访问性 | Linux ARM64 真窗口逐条挂载路由矩阵并检查主内容和渲染错误边界；macOS 全路由 dark/light 视觉回归通过；路由矩阵 + jsdom axe | 各路由更深层业务操作与系统级键盘快捷键 |
-| 原生窗口、菜单、托盘、系统选择器、通知 | Linux ARM64 真窗口启动、导航和本地模型交互；菜单 mock runtime | Windows 实际事件与生命周期；系统选择器/通知隔离测试 |
-| 原生产物与升级 | macOS `.app` / DMG 结构、前端嵌入、签名与授权通过；安装脚本在隔离 HOME 中连续安装两次，验证二进制和 `.app` 替换及旧 bundle 文件清理；已安装二进制在隔离 HOME 中 `--help` 启动成功；OTA 自更新（`zhuye_download_install_update` / `zhuye_relaunch_app`）真后端验证应用句柄缺失时返回结构化错误，前端替身覆盖进度事件 → 完成重启引导与失败展示；release.yml 产签名更新包与 latest.json（依赖 `TAURI_SIGNING_*` secrets，未配置即构建失败） | 真实下载/安装回路的实机验收（需真发布密钥与多版本发布） |
-| 真实 provider | L6 使用免费池实时发现的 `openai/baidu/ernie-5.5-flash-preview:free`，最近一次完整门禁完成 16 项通过：模型解析、真实 SSE 主回合、工具调用、中断、压缩、回退、Plan/Goal、标题、任务工具、子代理、讨论、流水线、团队流水线及完整链路协议形状；此前一次配额恢复时还完成过工具审批 | 本轮模型未发起工具审批所需调用、未发起追问，两项显式跳过；不把跳过折算成覆盖 |
+| 核心对话与模型 | `tests/live/desktop_e2e_scenarios/sc_interact.py` | 首发流式回复、多轮历史、模型切换与思考强度档位 |
+| 上下文压缩 | `tests/live/desktop_e2e_scenarios/sc_compact.py` | 自动/手动压缩、上下文阈值与恢复 |
+| Goal 模式 | `tests/live/desktop_e2e_scenarios/sc_goal.py` | `/goal` 目标生命周期、验证命令、无进度熔断与中途调整 |
+| Plan 模式 | `tests/live/desktop_e2e_scenarios/sc_plan.py` | EnterPlan / PlanWrite / ExitPlan 与审批决策 |
+| 多 Agent 编排 | `tests/live/desktop_e2e_scenarios/sc_orchestration.py` | 子代理派发、讨论轮次、DAG 流水线与团队执行 |
+| 定时与调度 | `tests/live/desktop_e2e_scenarios/sc_schedule.py` | Cron 调度创建、列表、触发与取消 |
+| 会话生命周期 | `tests/live/desktop_e2e_scenarios/sc_sessions.py` | 会话创建、重绑、切走保活、回退与归档 |
+| 工作区与工具 | `tests/live/desktop_e2e_scenarios/sc_tools_ws.py` | 工作区切换、文件读写、检索与工具审批 |
+| 安全与 Hook | `tests/live/desktop_e2e_scenarios/sc_guard_hooks.py` | PromptGuard、权限规则、Hook 生命周期回调 |
+| 扩展与市场 | `tests/live/desktop_e2e_scenarios/sc_ext.py` | 插件配置、MCP/LSP 状态与技能重扫 |
+| 可观测性与远端 | `tests/live/desktop_e2e_scenarios/sc_obs_remote.py` | Usage / Trace / Activity 查询与远端宿主配置读写 |
+| 可靠性 | `tests/live/desktop_e2e_scenarios/sc_reliability.py` | 流中断恢复、故障退避与状态自愈 |
 
-`screenshot`、真实鼠标键盘、系统守护进程和打开文件管理器涉及宿主系统；
-需要专用隔离桌面或替身，不能对用户当前桌面执行。外网服务、平台差异及
-凭据相关能力也须记录实际环境和结果。
+---
 
-## 运行态修复与已知限制
+## 3. 原生窗口 E2E 与性能脚本
 
-- Autopilot 已改为每次运行独立订阅，普通回合按 submission id、指定 agent 按 side-channel id 关联终态，且在提交前订阅。真实 IPC 回归验证指定 agent 运行期间普通回合完成不会提前终结其历史，两个自动任务交错时快速任务先完成不会终结慢任务，随后两条历史分别回填成功。
-- 真实 IPC 回归覆盖 Autopilot 达到迭代上限，以及 token 预算分别在启动配置和绑定会话后热更新时生效并耗尽的失败终态；移除预算后同一会话恢复模型调用。
-- LSP 握手期间关闭后，旧实例的事件已被拦截，握手结束后会关闭该实例。
-  当前上游握手仍不可安全中断；无响应的服务最长会保留到配置的握手超时。
-- 持久化人工输入由外部文件应答后，上游会留下已失效的界面等待器；桌面
-  已在工具结束时关闭弹窗，但等待器释放仍需上游修复并升级子模块。
-- 人工输入的挂起文件只保存提示和时间，没有会话及工具调用信息；进程异常
-  退出后不会自动恢复原回合。相同 context 重新调用工具可消费预写答案，
-  已由跨进程真实 IPC 回归验证；自动恢复仍需上游协议与运行时支持。
-- 桌面讨论已向编排器注入 recorder，并保证新会话在写入 transcript 前有
-  SessionMeta。桌面适配层现在实时转发路由消息、把模型失败与用户取消映射为
-  `collab_finished` 终态，并在无筛选历史中排除普通会话；对应真实 IPC
-  回归已通过。讨论与子代理运行态取消均有入口。
-- 流水线 shell 节点已由桌面适配层透传 `inputs` 并复用上游 BashTool；
-  `ipc_pipeline_input_probe.rs` 覆盖模板值落到实际文件。上游后续可收敛
-  该适配层。
+- **原生真窗口**（`tests/e2e/run.sh`）：macOS 通过 `macos_window_probe.swift` / `macos_ax_driver.swift` 验证 Metal 窗口存活与可访问性交互；Linux 使用 `xvfb-run`；Windows 使用隔离 `USERPROFILE` 验证原生 `zhuye-desktop.exe` 启动。
+- **性能汇总入口**（`tests/performance.py`）：汇总冷启动探针、GPUI `perf_tests` 与 `desktop-host/tests/perf_budgets.rs` 指标。
+
+参见：[COVERAGE.md](COVERAGE.md) · [README.md](README.md) · [PLAN.md](PLAN.md)

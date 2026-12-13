@@ -75,7 +75,7 @@ tcase() {
 }
 
 # tcase_log <名称> <日志文件> <命令...>:执行一条用例,输出落日志文件。
-# 失败时把日志尾部打出来 —— 长跑型命令(typecheck / vitest / cargo test)
+# 失败时把日志尾部打出来 —— 长跑型命令(cargo clippy / cargo test / cross-target checks)
 # 的失败原因通常在末尾,直接打出来省一次手动翻日志。
 tcase_log() {
     local name="$1" log="$2"

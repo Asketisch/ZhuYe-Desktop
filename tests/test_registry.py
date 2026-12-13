@@ -49,7 +49,7 @@ TASKS: dict[str, dict] = {
     },
     "desktop.contract.replay": {
         # 协议回放与属性测试:核心仓 events.json 契约样本在 GPUI reducer 回放 + proptest 不变量
-        "command": ["cargo", "test", "-p", "zhuye-gpui", "--features", "test-support", "contract_tests"],
+        "command": ["cargo", "test", "-p", "gpui", "--features", "test-support", "contract_tests"],
         "note": "协议契约回放(events.json / ops.json 全变体覆盖)+ GPUI 状态机归约幂等属性",
         "timeout_s": 1800,
     },

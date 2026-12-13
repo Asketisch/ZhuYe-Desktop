@@ -82,9 +82,9 @@ See [../architecture/capabilities.en.md](../architecture/capabilities.en.md) for
 
 ## 6. In-App Update Check
 
-- Both the native menu item and Settings → Check Updates probe GitHub Releases for newer versions and display current version, latest release, or probe error.
+- Both the native menu item and Settings → Check Updates probe GitHub Releases for newer versions (accelerating via `gh-proxy.com` first for global and mainland China users with automatic failover to direct GitHub and rate-limit-free `latest.json`; switchable between Auto Failover and Direct First in Settings → Updates or Extension Center) and display current version, latest release, or probe error.
 - Updates are **check-only** in the current release; downloads are published on [GitHub Releases](https://github.com/Asketisch/ZhuYe-Desktop/releases) with `latest.json` and `SHA256SUMS.txt`.
-- Override the check endpoint via `ZHUYE_UPDATE_URL`; see [../plans/hot-update.en.md](../plans/hot-update.en.md) for the planned OTA loop.
+- Override the check endpoint via `ZHUYE_UPDATE_URL` or the proxy prefix via `ZHUYE_GITHUB_PROXY`; see [../plans/hot-update.en.md](../plans/hot-update.en.md) for the planned OTA loop.
 
 ## 7. Platform Status
 
@@ -106,7 +106,7 @@ Gate layers are detailed in [../../AGENTS.md](../../AGENTS.md).
 
 - **`binary not found: .../target/release/zhuye-desktop`** when running `install.sh` — build first via `bash scripts/build.sh --bundles=app` (or default OS targets).
 - **Build fails with missing `zhuye-*` crates** — initialize the submodule: `git submodule update --init --recursive`.
-- **Update check fails in offline/intranet environments** — verify access to `api.github.com` or point `ZHUYE_UPDATE_URL` to a local mirror endpoint.
+- **Update check fails in offline/intranet environments** — by default checks accelerate via `gh-proxy.com` before failing over to direct `api.github.com` and `latest.json`; switch to Direct First in Settings, set `ZHUYE_GITHUB_PROXY`, or point `ZHUYE_UPDATE_URL` to a local mirror endpoint.
 - **Browser panel missing runtime or fails to launch** — install the CEF OSR runtime from Extension Center (mirror-accelerated or offline `.tar.xz` import), or verify local Chrome / Edge / Chromium is installed (optionally set `ZHUYE_BROWSER_EXECUTABLE`).
 
 Release history lives in [../development/changelog.md](../development/changelog.md).

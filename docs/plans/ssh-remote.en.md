@@ -4,10 +4,10 @@
   <a href="ssh-remote.md">中文</a> · <b>English</b>
 </p>
 
-> **Status**: v1 core loop is implemented in pure Rust `desktop-host` and `gpui` (host registry + SSH login-shell transport + handshake + foreground-slot submit routing + event pump + disconnect cleanup + one-click remote `zhuye` CLI bootstrap), with L3 end-to-end tests using stub `ssh` (`ZHUYE_REMOTE_SSH_BIN`). Currently **controlled-hidden** in nav and Settings UI pending real-device SSH acceptance.
-> **TODO**: on-device acceptance (`macOS -> Linux` and `Windows -> Linux`); follow-up increments (reverse `RemoteTool` registration, remote files/git panels, sidebar "Remote" group, `serve --resume` on switch-back, first-connect `known_hosts` guidance).
+> **Status**: v2 capabilities are implemented in pure Rust `desktop-host` and `gpui` (all v1 capabilities plus **automatic full local `[[model_group]]` & encrypted secret sync** into remote `~/.zhuye/`, **first-connect `known_hosts` host-key verification / mismatch-blocking modal**, **`zhuye serve --resume` disconnect retention, remote history & one-click reconnect**, **async dual-mode remote workspace proxying** across Files / Search / Git / Worktree / Dock / Inspector / Composer `@` mentions with explicit remote local-LSP disabled notice and remote worktree `cwd` switching, and **Windows -> Linux hardening** with standalone `zhuye-ssh-askpass`, `ZHUYE_ASKPASS_SELF` portable fallback, `CREATE_NO_WINDOW`, explicit `UserKnownHostsFile`, and OpenSSH / Git Bash auto-discovery). Verified end to end on `macOS -> Linux`, with a Windows `ssh-windows-e2e` OpenSSH loopback CI job installing upstream GitHub `zhuye` releases.
+> **TODO**: physical dual-machine `Windows -> Linux` on-device verification, dedicated sidebar "Remote" group, and reverse `RemoteTool` registration (`Op::RegisterTools`).
 > **Goal**: desktop connects over SSH to a remote host where the agent session executes natively (remote `cwd`, remote tool execution, remote rollout persistence) while GPUI consumes the unified event stream unchanged.
-> **Related**: [remote-daemon.en.md](remote-daemon.en.md) (isomorphic long-lived daemon / TCP+Tailscale blueprint); [../architecture/capabilities.en.md](../architecture/capabilities.en.md) §2 ("Intentionally Unwired or Controlled-Hidden"); [../architecture/protocol-bridge.en.md](../architecture/protocol-bridge.en.md).
+> **Related**: [remote-daemon.en.md](remote-daemon.en.md) (isomorphic long-lived daemon / TCP+Tailscale blueprint); [../architecture/capabilities.en.md](../architecture/capabilities.en.md) §1/§2; [../architecture/protocol-bridge.en.md](../architecture/protocol-bridge.en.md).
 
 ## 1. Seam Decision
 
@@ -24,36 +24,36 @@ Session-layer advantages: `zhuye-protocol` envelopes are transport-agnostic, `zh
 
 | Desktop → Remote | Status | Notes |
 |---|---|---|
-| macOS → Linux | ✅ Primary target | System OpenSSH; key auth + remote `zhuye` (one-click bootstrap available) |
-| Windows → Linux | 🟡 Usable with extra prerequisites | Windows OpenSSH client is optional (override with `ZHUYE_REMOTE_SSH_BIN`, e.g., Git's `ssh`); passphrase keys require `ssh-agent` |
-| macOS/Windows → macOS remote | 🟡 Plausible, unverified on device | Upstream publishes Darwin binaries; bootstrap workflow also applies |
-| Any → Windows remote | ⛔ Non-goal | Unsupported and unverified |
+| macOS → Linux | ✅ Verified on device (v2) | System OpenSSH + bounded ControlMaster; verified `known_hosts` prompt, full `[[model_group]]` sync, remote files/git proxy, and `--resume` end to end |
+| Windows → Linux | ✅ Engineered & CI-backed, pending dual-machine device run | Native `zhuye-ssh-askpass.exe` + `ZHUYE_ASKPASS_SELF` fallback + `CREATE_NO_WINDOW` + OpenSSH / Git Bash auto-discovery; `windows-latest` CI installs upstream CLI and exercises real `ssh.exe`, plus `windows_ssh_acceptance.py` for on-device runs |
+| macOS/Windows → macOS remote | 🟡 Plausible, unverified on device | Upstream publishes Darwin binaries; bootstrap & POSIX proxy flows apply |
+| Any → Windows remote | ⛔ Non-goal | Remote proxy assumes POSIX shell & `zhuye serve` targets |
 
-- **Shared prerequisites**: always uses `ssh -o BatchMode=yes -o ConnectTimeout=10` key authentication (interactive passwords are unsupported); **`known_hosts` must already contain the target host** before the first connection so BatchMode does not fail on host-key prompts.
-- **No-sudo remote bootstrap**: `crates/desktop-host/src/state/remote/bootstrap.rs` streams a POSIX sh installer over `ssh` (all probes/launches execute via login shell `sh -lc` so `~/.local/bin` is on `PATH`), resolves OS/arch, installs the upstream release binary under `~/.local/bin`, and verifies its version.
+- **Authentication, host keys & prerequisites**: before any probe/bootstrap/connect/resume/history call, `known_hosts.rs` (`ssh-keygen -F` + `ssh-keyscan` + `ssh-keygen -lf -`) verifies host keys and blocks/prompts on untrusted or mismatched keys before passing secrets via `SSH_ASKPASS`. Passes explicit `UserKnownHostsFile` and `StrictHostKeyChecking=yes`; empty cwd resolves remote `$HOME`; `config_sync.rs` pushes referenced `secret://` entries via stdin (`zhuye secrets set`) and merges all local `[[model_group]]`, `[active]`, `[routing]`, `[context_windows]`, and `[model_discovery]` sections while keeping remote non-model sections and backing up `config.toml.bak`.
+- **No-sudo remote bootstrap**: `crates/desktop-host/src/state/remote/bootstrap.rs` streams a POSIX sh installer over `ssh` (respecting global `DownloadAccelerationOptions`), prioritizing `gh-proxy.com` for global & mainland China users with triple tag discovery (`releases.atom`, `/releases/latest` redirect, and GitHub API fallback, skipping asset-only `ghfast.top` on metadata calls) and `gh-proxy.com` → direct → `ghfast.top` tarball download with `tar -tzf` HTML-poison validation under `~/.local/bin` + `--version` check.
 
 ## 3. Implemented Code Surface
 
 1. **Host state & transport** (`crates/desktop-host/src/state/remote.rs`, `crates/desktop-host/src/state/remote/`):
-   - `RemoteManager` tracks active `RemoteSessionHandle` instances (child process, `stdin`, async event pump, `CancellationToken`).
-   - Host registry persists in `$ZHUYE_HOME/remote-hosts.json` via `zhuye_config::paths::data_path(&["remote-hosts.json"])`, keeping upstream `ZhuyeConfig` schema untouched.
-   - When `foreground_remote` is set, `submit` / `submit_op` serialize `Submission` frames to remote `zhuye serve` `stdin`; remote `stdout` lines decode into `zhuye_protocol::Event` and feed `session_tx` (foreground) or `background_tx` (background).
-   - `ZHUYE_REMOTE_SSH_BIN` overrides the OpenSSH executable in automated tests.
-2. **Host services** (`crates/desktop-host/src/services/connect/remote.rs`):
-   - `list_remote_hosts` / `save_remote_host` / `remove_remote_host` / `test_remote_host` / `bootstrap_remote_host`
-   - `remote_connect` / `remote_bind` / `remote_disconnect` / `list_remote_sessions`
-3. **GPUI view** (`crates/gpui/src/ui/connect/{remote_page,remote_ssh}.rs`):
-   - `NavRoute::Remote` maps to `RemotePageView` (host CRUD, SSH connectivity probes, CLI bootstrap, and active remote session bind/disconnect). Controlled-hidden in the navigation chrome and Settings UI until real-device acceptance completes.
+   - Submodules: `transport` (cross-platform `ssh`/`ssh-keygen`/`ssh-keyscan` lookup, `CREATE_NO_WINDOW`, `< 100`-byte Unix ControlMaster), `askpass` (Unix `0o700` script + Windows `zhuye-ssh-askpass.exe` preserving shell metacharacters), `known_hosts` (fingerprint inspection, mismatch block, atomic trust writes), `config_sync` (full `[[model_group]]` + `zhuye secrets set` stdin sync), `sessions` (`RemoteConnState::{Connected, Disconnected}`, remote `sessions/**/*.jsonl` enumeration & rollout replay), `pump` (disconnect retention emitting `TurnAborted` + `Error(remote_ssh_disconnected)`), `workspace_proxy` (POSIX canonical containment & command execution), and `bootstrap` (mirror-failover CLI installer).
+   - While `foreground_remote` is bound (including disconnected retention), submissions never fall back silently to local workspaces; `ZHUYE_REMOTE_SSH_BIN` and `ZHUYE_REMOTE_KNOWN_HOSTS` isolate automated tests.
+2. **Host services** (`crates/desktop-host/src/services/{connect/{remote,remote_ops},files,search,git}/`):
+   - Connect services add `save_remote_host_options`, `inspect_remote_host_key`, `trust_remote_host_key`, `remote_resume_with_password`, `list_remote_history_sessions`, `remote_switch_cwd`, and `clear_foreground_remote`.
+   - `files` / `search` / `git` expose `*_async` dual-mode dispatchers that transparently proxy via SSH when `foreground_remote_target` is active.
+3. **GPUI views** (`crates/gpui/src/ui/{connect,conversation,workbench,harness,input}/`):
+   - `RemotePageView` (`known_hosts_dialog`, `remote_actions`, `remote_history`, `remote_ssh`): exposes `sync_local_models`, custom `ssh` path, empty `$HOME` cwd default, first-connect host-key verification dialog, and remote session history + `--resume`.
+   - `ChatView` (`chat_remote` / `chat_header`): shows `[SSH · host · cwd]` header pill, disconnected fallback-blocked banner with one-click `--resume` reconnect, and `known_hosts` modal integration.
+   - `FilesPageView`, `GitPageView`, `GitWorktreeSection`, `Dock`, `Inspector`, and Composer `@`/branch pickers all consume async dual-mode services; remote file view marks local LSP explicitly disabled, and opening a remote worktree switches remote session `cwd`.
 
 ## 4. Follow-ups & Honest Boundaries
 
-- **Workspace panel boundaries**: remote workspaces do not yet drive the local file tree, code editor, or Git panel; UI surfaces must show an explicit unsupported empty state rather than mixing local workspace files.
+- **Workspace panel boundaries**: local LSP servers are not tunneled remotely yet and `FilesPageView` marks them explicitly disabled in remote mode; remote browsing/editing/searching and Git staging/committing/branching/worktrees are all live.
 - **Reverse remote tools**: wire `Op::RegisterTools` / `Op::ToolExecutionResponse` / `EventMsg::ToolExecutionRequest` noted in [../architecture/capabilities.en.md](../architecture/capabilities.en.md) §2 so remote agents can invoke desktop-local capabilities explicitly.
-- **Switch-back resume & sidebar grouping**: wire `zhuye serve --resume` reconnects and add a dedicated "Remote" group in the session sidebar.
+- **Sidebar grouping**: optionally surface a dedicated collapsible "Remote" section in the session sidebar.
 - **Persistent TCP/TLS daemon evolution**: see [remote-daemon.en.md](remote-daemon.en.md).
 
 ## 5. Risks
 
-- Strict BatchMode SSH fails immediately when keys or `known_hosts` are missing; error surfaces must direct users to key setup and an initial manual `ssh` handshake.
+- Pure key `BatchMode` SSH fails immediately when keys or `known_hosts` are missing (and password mode still requires trusted `known_hosts`); on early exit `askpass.rs` captures `stderr` diagnostics for the UI.
 - Each remote session owns an external process boundary; dropped connections must mark the session disconnected in UI and expose rollout-backed recovery.
-- Version skew between the remote `zhuye` CLI and desktop's bundled engine requires probe-time warnings when major compatibility diverges.
+- The remote `zhuye` CLI requires a configured model group (`~/.zhuye/config.toml`) to launch `zhuye serve`; missing config surfaces directly via early-EOF diagnostics.

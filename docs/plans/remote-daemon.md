@@ -6,18 +6,18 @@
 
 > **状态**：**基础探测、内存配置与只读 HTTP `/status` 已实现；独立常驻守护进程与移动端客户端仍在规划中。**
 > **定位**：汇总原无头守护（daemon）与 Tailscale + 移动端接入规划，严格区分「仓库已落地的代码事实」与「待立项实现项」。
-> **关联**：[ssh-remote.md](ssh-remote.md)（SSH 远程驱动项目，已完成会话层接入）；[../architecture/capabilities.md](../architecture/capabilities.md) §2（受控隐藏入口说明）。
+> **关联**：[ssh-remote.md](ssh-remote.md)（SSH 远程驱动项目，已完成会话层接入并开放入口）；[../architecture/capabilities.md](../architecture/capabilities.md) §1/§2。
 
 ## 1. 仓库已实现地基（代码事实）
 
-以下模块已编译进 `zhuye-desktop-host` 与 `zhuye-desktop`（GPUI），其中 UI 卡片位于 `RemotePageView`（`NavRoute::Remote`，目前与 SSH 远程页一同保持受控隐藏，待真机端到端验收完成后开启）：
+以下模块已编译进 `zhuye-desktop-host` 与 `zhuye-desktop`（GPUI），其中 UI 卡片位于 `RemotePageView`（`NavRoute::Remote`，已在设置页与命令面板中开放）：
 
 | 组件 | 位置与职责 | 当前限制 / 事实边界 |
 |---|---|---|
 | **Tailscale 状态探测** | `crates/desktop-host/src/domain/tailscale.rs`：`detect()` 调用 `tailscale status --json=true`（1.5s 超时），解析 `dns_name` / `host_name` / `tailnet_name` / IPv4 / IPv6，生成 `suggested_remote_host`（`<dns_name>:4732`）；未安装或未运行时优雅降级 | 默认常量 `DEFAULT_DAEMON_PORT = 4732`；`daemon_command_preview()` 当前输出命令行连接提示 |
 | **进程内远端配置状态** | `crates/desktop-host/src/state/remote_config.rs`：`RemoteConfig`（`host`、`port`、可选 `auth_token`、`auto_connect`）与 `RemoteStatus` | **仅进程内存保存**，应用重启即重置；尚未接入文件或系统钥匙串持久化 |
 | **只读 HTTP `/status` 服务器** | `crates/desktop-host/src/status_server.rs`（经 `services::connect::remote::status_server_*` 暴露）：`GET /status` 返回桌面 Agent 只读运行快照 JSON，支持 `?token=` 或 `Authorization: Bearer` 校验（错误返回 `401`，非 `/status` 返回 `404`，非 `GET` 返回 `405`） | 仅提供只读诊断快照，不接受 `Submission` / `Op` 提交 |
-| **远程接入 UI 页面** | `crates/gpui/src/ui/connect/{remote_page,remote_daemon}.rs`：`RemotePageView` 集中承载配置编辑、Tailscale 状态展示、`/status` 启停开关与 SSH 远程面板 | 当前由 `ui/` 受控隐藏，不作为默认主导航暴露 |
+| **远程接入 UI 页面** | `crates/gpui/src/ui/connect/{remote_page,remote_daemon}.rs`：`RemotePageView` 集中承载配置编辑、Tailscale 状态展示、`/status` 启停开关与 SSH 远程面板 | 已在设置页（`Agent -> 远程接入`）与命令面板（⌘K `nav.remote`）开放（未占主侧栏快捷按钮） |
 
 ## 2. 待规划与待实现项
 
@@ -38,4 +38,4 @@
 ## 3. 明确未承诺事项
 
 - 当前仓库**不存在**独立的 `zhuye daemon` 可执行二进制，也**不存在**可构建打包的原生 iOS / Android 客户端工程或构建脚本。
-- 未开启受控隐藏开关前，`RemotePageView` 不会出现在正式用户的侧栏导航中。
+- `RemotePageView` 中的 Daemon 配置与 `/status` 状态服务仍局限于进程内只读巡检，完整的常驻后台守护与移动端双向控制通道尚未实现。

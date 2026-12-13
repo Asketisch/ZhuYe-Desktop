@@ -133,51 +133,79 @@ ACTIVITY_TRACES_SPANS_STATS = lib.Scenario(
 
 # ── 2) remote_ssh_and_status_server ──────────────────────────────────────────
 
-_STUB_SSH_PY = """#!/usr/bin/env python3
-import json, sys
+_STUB_SSH_PY = r"""#!/usr/bin/env python3
+import json, os, shlex, shutil, subprocess, sys
 
 args = sys.argv[1:]
 cmd = " ".join(args)
+raw_last = args[-1] if args else ""
+try:
+    parts = shlex.split(raw_last)
+    remote_cmd = parts[0] if len(parts) == 1 else raw_last
+except Exception:
+    remote_cmd = raw_last.strip("'")
+
 if "--version" in cmd:
     print("zhuye 0.1.0-stub", flush=True)
     sys.exit(0)
 
-sid = "00000000-0000-4000-8000-0000000000aa"
-# remote handshake expects session_configured on line 1
-print(json.dumps({
-    "id": "init",
-    "msg": {
-        "type": "session_configured",
-        "session_id": sid,
-        "model": "remote/stub-model",
-        "provider": "remote",
-        "approval_policy": "auto",
-        "sandbox_policy": "workspace_only",
-    },
-}), flush=True)
+if "zhuye serve" in remote_cmd:
+    sid = "00000000-0000-4000-8000-0000000000aa"
+    resumed = "--resume" in remote_cmd
+    print(json.dumps({
+        "id": "init",
+        "msg": {
+            "type": "session_configured",
+            "session_id": sid,
+            "model": "remote/stub-model",
+            "provider": "remote",
+            "approval_policy": "auto",
+            "sandbox_policy": "workspace_only",
+        },
+    }), flush=True)
+    for line in iter(sys.stdin.readline, ""):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            sub = json.loads(line)
+        except Exception:
+            continue
+        sub_id = sub.get("id") or "r1"
+        op = sub.get("op") or {}
+        if op.get("type") == "user_input":
+            items = op.get("items") or []
+            body = " ".join(str(it.get("text") or "") for it in items if isinstance(it, dict))
+            if "__DROP_NOW__" in body:
+                sys.exit(255)
+            tid = "11111111-1111-4000-8000-000000000001"
+            uid = "22222222-2222-4000-8000-000000000002"
+            tag = "RESUMED_STUB_REPLY" if resumed else "REMOTE_STUB_REPLY"
+            print(json.dumps({"id": sub_id, "msg": {"type": "turn_started", "turn_id": tid, "user_message_id": uid}}), flush=True)
+            print(json.dumps({"id": sub_id, "msg": {"type": "agent_message_delta", "delta": tag}}), flush=True)
+            print(json.dumps({"id": sub_id, "msg": {
+                "type": "turn_complete",
+                "turn_id": tid,
+                "status": "success",
+                "usage": {"input_tokens": 10, "output_tokens": 5, "cached_tokens": 0, "cache_write_tokens": 0, "total_tokens": 15},
+            }}), flush=True)
+            print(json.dumps({"id": sub_id, "msg": {"type": "submission_closed"}}), flush=True)
+    sys.exit(0)
 
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    try:
-        sub = json.loads(line)
-    except Exception:
-        continue
-    sub_id = sub.get("id") or "r1"
-    op = sub.get("op") or {}
-    if op.get("type") == "user_input":
-        tid = "11111111-1111-4000-8000-000000000001"
-        uid = "22222222-2222-4000-8000-000000000002"
-        print(json.dumps({"id": sub_id, "msg": {"type": "turn_started", "turn_id": tid, "user_message_id": uid}}), flush=True)
-        print(json.dumps({"id": sub_id, "msg": {"type": "agent_message_delta", "delta": "REMOTE_STUB_REPLY"}}), flush=True)
-        print(json.dumps({"id": sub_id, "msg": {
-            "type": "turn_complete",
-            "turn_id": tid,
-            "status": "success",
-            "usage": {"input_tokens": 10, "output_tokens": 5, "cached_tokens": 0, "cache_write_tokens": 0, "total_tokens": 15},
-        }}), flush=True)
-        print(json.dumps({"id": sub_id, "msg": {"type": "submission_closed"}}), flush=True)
+if remote_cmd.strip() == "pwd" or "exec zhuye secrets set" in remote_cmd:
+    if remote_cmd.strip() == "pwd":
+        print(os.environ.get("ZHUYE_STUB_REMOTE_ROOT") or "/home/e2e/proj", flush=True)
+    else:
+        sys.stdin.read()
+    sys.exit(0)
+
+sh_bin = shutil.which("sh") or "/bin/sh"
+sub_env = os.environ.copy()
+sub_env.pop("ZHUYE_HOME", None)
+if os.environ.get("ZHUYE_STUB_REMOTE_HOME"):
+    sub_env["HOME"] = os.environ["ZHUYE_STUB_REMOTE_HOME"]
+proc = subprocess.run([sh_bin, "-c", remote_cmd], env=sub_env)
+sys.exit(proc.returncode)
 """
 
 
@@ -191,41 +219,138 @@ def _http_status(url: str, headers: dict[str, str] | None = None) -> tuple[int, 
 
 
 def _run_remote_ssh_and_status_server(cx: lib.DesktopCtx) -> None:
-    os.makedirs(cx.work, exist_ok=True)
-    stub_ssh = os.path.join(cx.work, "stub-ssh")
-    with open(stub_ssh, "w", encoding="utf-8") as f:
-        f.write(f"#!{sys.executable}\n" + _STUB_SSH_PY.split("\n", 1)[1])
-    os.chmod(stub_ssh, os.stat(stub_ssh).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    import subprocess as _sp
 
-    env = cx.env(env_extra={"ZHUYE_REMOTE_SSH_BIN": stub_ssh})
+    os.makedirs(cx.work, exist_ok=True)
+    bin_dir = os.path.join(cx.work, "stub-bin")
+    remote_home = os.path.join(cx.work, "remote-home")
+    remote_repo = os.path.join(cx.work, "remote-repo")
+    kh_path = os.path.join(cx.work, "stub-known-hosts")
+    os.makedirs(bin_dir, exist_ok=True)
+    os.makedirs(remote_home, exist_ok=True)
+    os.makedirs(remote_repo, exist_ok=True)
+    with open(os.path.join(remote_repo, "README.remote.md"), "w", encoding="utf-8") as f:
+        f.write("hello remote workspace\n")
+    _sp.run(["git", "-C", remote_repo, "init"], check=True, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+    _sp.run(["git", "-C", remote_repo, "config", "user.email", "e2e@zhuye.local"], check=True)
+    _sp.run(["git", "-C", remote_repo, "config", "user.name", "E2E"], check=True)
+    _sp.run(["git", "-C", remote_repo, "add", "README.remote.md"], check=True)
+    _sp.run(["git", "-C", remote_repo, "commit", "-m", "init"], check=True, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+
+    stub_py = os.path.join(bin_dir, "stub-ssh.py")
+    with open(stub_py, "w", encoding="utf-8") as f:
+        f.write(_STUB_SSH_PY.lstrip("\n"))
+
+    if os.name == "nt":
+        stub_ssh = os.path.join(bin_dir, "ssh.cmd")
+        with open(stub_ssh, "w", encoding="utf-8") as f:
+            f.write(f'@"{sys.executable}" "{stub_py}" %*\r\n')
+    else:
+        stub_ssh = os.path.join(bin_dir, "ssh")
+        with open(stub_ssh, "w", encoding="utf-8") as f:
+            f.write(f"#!{sys.executable}\n" + _STUB_SSH_PY.split("\n", 1)[1])
+        os.chmod(stub_ssh, os.stat(stub_ssh).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+        stub_ks = os.path.join(bin_dir, "ssh-keyscan")
+        with open(stub_ks, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\necho '[stub.invalid]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIStubGwKey0001'\n")
+        os.chmod(stub_ks, os.stat(stub_ks).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+        stub_kg = os.path.join(bin_dir, "ssh-keygen")
+        with open(stub_kg, "w", encoding="utf-8") as f:
+            f.write(
+                "#!/bin/sh\n"
+                'if [ "$1" = "-F" ]; then\n'
+                '  shift; entry="$1"; shift; file=""; [ "$1" = "-f" ] && file="$2"\n'
+                '  grep -F "$entry" "$file" 2>/dev/null && exit 0 || exit 1\n'
+                "fi\n"
+                "echo '256 SHA256:StubGwFp01 [stub.invalid]:2222 (ED25519)'\n"
+            )
+        os.chmod(stub_kg, os.stat(stub_kg).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    env = cx.env(
+        extra_toml=(
+            "\n[[model_group]]\n"
+            'id = "sync-extra"\n'
+            'endpoint = "openai"\n'
+            'api_key = "sk-stub-extra"\n'
+            'model = "gpt-4o-mini"\n'
+            "credentials = []\n"
+        ),
+        env_extra={
+            "ZHUYE_REMOTE_SSH_BIN": stub_ssh,
+            "ZHUYE_REMOTE_KNOWN_HOSTS": kh_path,
+            "ZHUYE_STUB_REMOTE_HOME": remote_home,
+            "ZHUYE_STUB_REMOTE_ROOT": remote_repo,
+        },
+    )
     app = cx.session(env)
 
-    # 1) SSH Host CRUD + probe + connect + sessions + bind + 前台路由 submit + disconnect
-    app.invoke("zhuye_remote_host_save", {"name": "stub-box", "host": "stub.invalid", "port": 2222, "user": "e2e"})
+    # 1) Host 选项保存 + known_hosts 预检/信任 + test + connect(模型同步) + 文件/Git 代理 + --resume
+    app.invoke(
+        "zhuye_remote_host_save_options",
+        {"name": "stub-box", "host": "stub.invalid", "port": 2222, "user": "e2e", "syncLocalModels": True},
+    )
     hosts = app.invoke("zhuye_remote_hosts")
+    kh_res = True
+    if os.name != "nt":
+        hk = app.invoke("zhuye_remote_inspect_host_key", {"name": "stub-box", "host": "stub.invalid", "port": 2222})
+        fps = (hk or {}).get("fingerprints") or []
+        app.invoke("zhuye_remote_trust_host_key", {"host": "stub.invalid", "port": 2222, "rawLines": [x["rawLine"] for x in fps]})
+        hk2 = app.invoke("zhuye_remote_inspect_host_key", {"name": "stub-box", "host": "stub.invalid", "port": 2222})
+        kh_res = isinstance(hk, dict) and hk.get("status") == "untrusted" and isinstance(hk2, dict) and hk2.get("status") == "trusted"
+
     ver = str(app.invoke("zhuye_remote_test", {"host": "stub.invalid", "port": 2222, "user": "e2e"}))
-    sid_rem = str(app.invoke("zhuye_remote_connect", {"host": "stub-box", "cwd": "/home/e2e/proj"}))
+    sid_rem = str(app.invoke("zhuye_remote_connect", {"host": "stub-box", "cwd": remote_repo}))
     app.invoke("zhuye_remote_bind", {"sid": sid_rem})
     sessions_rem = app.invoke("zhuye_remote_sessions")
 
+    synced_cfg = os.path.join(remote_home, ".zhuye", "config.toml")
+    synced_ok = os.path.isfile(synced_cfg) and "sync-extra" in open(synced_cfg, encoding="utf-8").read()
+    r_listing = app.invoke("zhuye_list_dir", {"maxDepth": 2}) or {}
+    r_read = app.invoke("zhuye_read_file", {"path": "README.remote.md"}) or {}
+    r_git = app.invoke("zhuye_git_status") or {}
+
     t_rem = app.turn("远程 stub 会话你好。", timeout=20.0)
-    app.invoke("zhuye_remote_disconnect", {"sid": sid_rem})
+
+    # 模拟意外断线（EOF 255）：保留 disconnected 会话并拒绝本地回落，再用 --resume 恢复。
+    app.submit_user_input("__DROP_NOW__")
+    app.wait(
+        lambda e: lib.etype(e) == "error" and (e.get("msg") or {}).get("code") == "remote_ssh_disconnected",
+        10.0,
+        what="remote_ssh_disconnected",
+    )
+    retained = app.invoke("zhuye_remote_sessions") or []
+    retained_ok = any(s.get("sid") == sid_rem and (not s.get("connected")) for s in retained)
+    app.invoke_err("zhuye_submit", {"submission": {"id": "sub-block", "op": {"type": "user_input", "items": [{"type": "text", "text": "blocked"}], "thread_settings": {}}}})
+    sid_resumed = str(app.invoke("zhuye_remote_resume", {"host": "stub-box", "sid": sid_rem, "cwd": remote_repo}))
+    t_resumed = app.turn("恢复后消息。", timeout=20.0)
+
+    app.invoke("zhuye_remote_disconnect", {"sid": sid_resumed})
     app.invoke("zhuye_remote_host_remove", {"name": "stub-box"})
     hosts_after = app.invoke("zhuye_remote_hosts")
 
-    remote_ok = (
-        any(h.get("name") == "stub-box" for h in (hosts or []))
-        and "zhuye 0.1.0-stub" in ver
-        and sid_rem == "00000000-0000-4000-8000-0000000000aa"
-        and any(s.get("sid") == sid_rem and s.get("isForeground") for s in (sessions_rem or []))
-        and t_rem.completed
-        and "REMOTE_STUB_REPLY" in t_rem.text
-        and not any(h.get("name") == "stub-box" for h in (hosts_after or []))
-    )
+    sub_checks = {
+        "kh": kh_res,
+        "host_saved": any(h.get("name") == "stub-box" for h in (hosts or [])),
+        "ver": "zhuye 0.1.0-stub" in ver,
+        "sid": sid_rem == "00000000-0000-4000-8000-0000000000aa",
+        "fg": any(s.get("sid") == sid_rem and s.get("isForeground") for s in (sessions_rem or [])),
+        "sync": synced_ok,
+        "list": any(e.get("name") == "README.remote.md" for e in (r_listing.get("entries") or [])),
+        "read": "hello remote workspace" in str(r_read.get("content") or ""),
+        "git": bool(r_git.get("is_repo")),
+        "turn": t_rem.completed and "REMOTE_STUB_REPLY" in t_rem.text,
+        "retained": retained_ok,
+        "resume_sid": sid_resumed == sid_rem,
+        "resume_turn": t_resumed.completed and "RESUMED_STUB_REPLY" in t_resumed.text,
+        "removed": not any(h.get("name") == "stub-box" for h in (hosts_after or [])),
+    }
+    remote_ok = all(sub_checks.values())
     cx.checks.add(
-        "stub-ssh remote_* 全链路（host CRUD/test/connect/bind/submit/disconnect）通过",
+        "stub-ssh remote_* v2 全链路（known_hosts/模型同步/文件与Git代理/断线保持/--resume）通过",
         remote_ok,
-        f"ver={ver!r}, sid={sid_rem}, text={t_rem.text!r}",
+        f"checks={sub_checks}, listing={r_listing}, read={r_read}",
     )
 
     # 2) Status Server 启动 + authToken 三态鉴权 (401/401/200) + 停止

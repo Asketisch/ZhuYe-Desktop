@@ -374,6 +374,7 @@ BIN_SUFFIX=""
 [ "$PLATFORM" = "windows" ] && BIN_SUFFIX=".exe"
 BIN_PATH="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/zhuye-desktop${BIN_SUFFIX}"
 SIDECAR_BIN_PATH="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/zhuye-browser-host${BIN_SUFFIX}"
+ASKPASS_BIN_PATH="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/zhuye-ssh-askpass${BIN_SUFFIX}"
 BUNDLE_ROOT="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/bundle"
 
 echo "── ZhuYe build (Pure Rust GPUI) ───────────────────────────"
@@ -395,6 +396,36 @@ if ! bash "$REPO_ROOT/scripts/gen-icons.sh" --check >/dev/null 2>&1; then
   echo "WARN: assets/icons/ 与 zhuye-agent/res/logo.png 不一致 —— 可运行 bash scripts/gen-icons.sh 同步" >&2
 fi
 
+build_sidecar_args() {
+  SIDECAR_FLAGS=(
+    build
+    --manifest-path "$REPO_ROOT/Cargo.toml"
+    -p browser-host
+    --bin zhuye-browser-host
+  )
+  if $FAST; then SIDECAR_FLAGS+=(--profile release-fast); else SIDECAR_FLAGS+=(--release); fi
+  $OFFLINE && SIDECAR_FLAGS+=(--offline)
+  $LOCKED && SIDECAR_FLAGS+=(--locked)
+  if [ -n "${ZHUYE_CEF_DIR:-${CEF_PATH:-}}" ] || [ "${ZHUYE_CEF_OSR:-0}" = "1" ]; then
+    if [ -n "${ZHUYE_CEF_DIR:-}" ] && [ -z "${CEF_PATH:-}" ]; then
+      export CEF_PATH="${ZHUYE_CEF_DIR}"
+    fi
+    SIDECAR_FLAGS+=(--features cef-osr)
+  fi
+}
+
+build_askpass_args() {
+  ASKPASS_FLAGS=(
+    build
+    --manifest-path "$REPO_ROOT/Cargo.toml"
+    -p desktop-host
+    --bin zhuye-ssh-askpass
+  )
+  if $FAST; then ASKPASS_FLAGS+=(--profile release-fast); else ASKPASS_FLAGS+=(--release); fi
+  $OFFLINE && ASKPASS_FLAGS+=(--offline)
+  $LOCKED && ASKPASS_FLAGS+=(--locked)
+}
+
 build_binary() {
   if $UNIVERSAL; then
     $DRY_RUN || need_cmd lipo
@@ -410,8 +441,9 @@ build_binary() {
     run_cmd mkdir -p "$(dirname "$BIN_PATH")"
     run_cmd lipo -create "$arm_bin" "$x64_bin" -output "$BIN_PATH"
     if $WITH_CEF; then
+      build_sidecar_args
       for t in aarch64-apple-darwin x86_64-apple-darwin; do
-        run_cmd cargo build --manifest-path "$REPO_ROOT/Cargo.toml" -p browser-host --bin zhuye-browser-host --target "$t" $([ "$FAST" = true ] && echo '--profile release-fast' || echo '--release') $($OFFLINE && echo '--offline') $($LOCKED && echo '--locked')
+        run_cmd cargo "${SIDECAR_FLAGS[@]}" --target "$t"
       done
       local arm_sc="$REPO_ROOT/target/aarch64-apple-darwin/${PROFILE_DIR}/zhuye-browser-host"
       local x64_sc="$REPO_ROOT/target/x86_64-apple-darwin/${PROFILE_DIR}/zhuye-browser-host"
@@ -419,17 +451,23 @@ build_binary() {
     fi
   elif [ -n "$TARGET_OVERRIDE" ]; then
     run_cmd cargo "${CARGO_FLAGS[@]}" --target "$TARGET_OVERRIDE"
+    if [ "$PLATFORM" = "windows" ]; then
+      build_askpass_args
+      run_cmd cargo "${ASKPASS_FLAGS[@]}" --target "$TARGET_OVERRIDE"
+    fi
     if $WITH_CEF; then
-      run_cmd cargo "${CARGO_FLAGS[@]/--bin zhuye-desktop/--bin zhuye-browser-host}" -p browser-host --target "$TARGET_OVERRIDE"
+      build_sidecar_args
+      run_cmd cargo "${SIDECAR_FLAGS[@]}" --target "$TARGET_OVERRIDE"
     fi
   else
     run_cmd cargo "${CARGO_FLAGS[@]}"
+    if [ "$PLATFORM" = "windows" ]; then
+      build_askpass_args
+      run_cmd cargo "${ASKPASS_FLAGS[@]}"
+    fi
     if $WITH_CEF; then
-      local sidecar_flags=(build --manifest-path "$REPO_ROOT/Cargo.toml" -p browser-host --bin zhuye-browser-host)
-      if $FAST; then sidecar_flags+=(--profile release-fast); else sidecar_flags+=(--release); fi
-      $OFFLINE && sidecar_flags+=(--offline)
-      $LOCKED && sidecar_flags+=(--locked)
-      run_cmd cargo "${sidecar_flags[@]}"
+      build_sidecar_args
+      run_cmd cargo "${SIDECAR_FLAGS[@]}"
     fi
   fi
 }
@@ -594,6 +632,13 @@ assemble_linux_deb() {
   stage="$(make_stage_dir)"
   mkdir -p "${stage}/DEBIAN" "${stage}/usr/bin" "${stage}/usr/share/applications"
   install -m 0755 "$BIN_PATH" "${stage}/usr/bin/zhuye-desktop"
+  if $WITH_CEF && [ -f "$SIDECAR_BIN_PATH" ]; then
+    install -m 0755 "$SIDECAR_BIN_PATH" "${stage}/usr/bin/zhuye-browser-host"
+    if [ -n "${ZHUYE_CEF_DIR:-}" ] && [ -d "$ZHUYE_CEF_DIR" ]; then
+      mkdir -p "${stage}/usr/bin/cef"
+      cp -R "${ZHUYE_CEF_DIR}/." "${stage}/usr/bin/cef/"
+    fi
+  fi
   install_linux_icons "$stage"
   write_linux_desktop_entry "${stage}/usr/share/applications/zhuye-desktop.desktop"
   installed_kb="$(du -sk "${stage}/usr" | cut -f1)"
@@ -625,6 +670,13 @@ assemble_linux_appimage() {
   appdir="${stage}/ZhuYe.AppDir"
   mkdir -p "${appdir}/usr/bin"
   install -m 0755 "$BIN_PATH" "${appdir}/usr/bin/zhuye-desktop"
+  if $WITH_CEF && [ -f "$SIDECAR_BIN_PATH" ]; then
+    install -m 0755 "$SIDECAR_BIN_PATH" "${appdir}/usr/bin/zhuye-browser-host"
+    if [ -n "${ZHUYE_CEF_DIR:-}" ] && [ -d "$ZHUYE_CEF_DIR" ]; then
+      mkdir -p "${appdir}/usr/bin/cef"
+      cp -R "${ZHUYE_CEF_DIR}/." "${appdir}/usr/bin/cef/"
+    fi
+  fi
   install_linux_icons "$appdir"
   write_linux_desktop_entry "${appdir}/zhuye-desktop.desktop"
   [ -f "$REPO_ROOT/assets/icons/icon.png" ] && {
@@ -712,6 +764,25 @@ assemble_windows_setup() {
 Name: \"chinesesimplified\"; MessagesFile: \"compiler:Languages\\ChineseSimplified.isl\""
   fi
 
+  local extra_files_block=""
+  if [ -f "$ASKPASS_BIN_PATH" ]; then
+    local askpass_win
+    askpass_win="$(to_win_path "$ASKPASS_BIN_PATH")"
+    extra_files_block="Source: \"${askpass_win}\"; DestDir: \"{app}\"; DestName: \"zhuye-ssh-askpass.exe\"; Flags: ignoreversion"
+  fi
+  if $WITH_CEF && [ -f "$SIDECAR_BIN_PATH" ]; then
+    local sidecar_win
+    sidecar_win="$(to_win_path "$SIDECAR_BIN_PATH")"
+    extra_files_block="${extra_files_block:+${extra_files_block}
+}Source: \"${sidecar_win}\"; DestDir: \"{app}\"; DestName: \"zhuye-browser-host.exe\"; Flags: ignoreversion"
+    if [ -n "${ZHUYE_CEF_DIR:-}" ] && [ -d "$ZHUYE_CEF_DIR" ]; then
+      local cef_win
+      cef_win="$(to_win_path "$ZHUYE_CEF_DIR")"
+      extra_files_block="${extra_files_block}
+Source: \"${cef_win}\\*\"; DestDir: \"{app}\\cef\"; Flags: ignoreversion recursesubdirs createallsubdirs"
+    fi
+  fi
+
   # 写入 UTF-8 BOM，确保 Inno Setup 6 在含非 ASCII 路径环境下也能正确读取脚本
   printf '\xef\xbb\xbf' > "$iss_path"
   cat >> "$iss_path" <<ISS
@@ -750,6 +821,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "${bin_win}"; DestDir: "{app}"; DestName: "zhuye-desktop.exe"; Flags: ignoreversion
+${extra_files_block}
 
 [Icons]
 Name: "{group}\\ZhuYe"; Filename: "{app}\\zhuye-desktop.exe"
@@ -805,6 +877,22 @@ assemble_windows_msi() {
     <Property Id=\"ARPPRODUCTICON\" Value=\"AppIcon\" />"
     shortcut_icon_attr=" Icon=\"AppIcon\""
   fi
+  local sidecar_wix_comp=""
+  if [ -f "$ASKPASS_BIN_PATH" ]; then
+    local askpass_win
+    askpass_win="$(to_win_path "$ASKPASS_BIN_PATH")"
+    sidecar_wix_comp="      <Component Id=\"SshAskpassExecutable\" Directory=\"INSTALLFOLDER\" Guid=\"*\">
+        <File Id=\"ZhuyeSshAskpassExe\" Name=\"zhuye-ssh-askpass.exe\" Source=\"${askpass_win}\" KeyPath=\"yes\" />
+      </Component>"
+  fi
+  if $WITH_CEF && [ -f "$SIDECAR_BIN_PATH" ]; then
+    local sidecar_win
+    sidecar_win="$(to_win_path "$SIDECAR_BIN_PATH")"
+    sidecar_wix_comp="${sidecar_wix_comp:+${sidecar_wix_comp}
+}      <Component Id=\"BrowserHostExecutable\" Directory=\"INSTALLFOLDER\" Guid=\"*\">
+        <File Id=\"ZhuyeBrowserHostExe\" Name=\"zhuye-browser-host.exe\" Source=\"${sidecar_win}\" KeyPath=\"yes\" />
+      </Component>"
+  fi
 
   if [ "$wix_mode" = "v3" ]; then
     local installer_ver="200"
@@ -829,6 +917,7 @@ ${icon_block}
       <Component Id="MainExecutable" Directory="INSTALLFOLDER" Guid="*">
         <File Id="ZhuyeExe" Name="zhuye-desktop.exe" Source="${bin_win}" KeyPath="yes" />
       </Component>
+${sidecar_wix_comp}
       <Component Id="ApplicationShortcut" Directory="ApplicationProgramsFolder" Guid="*">
         <Shortcut Id="ApplicationStartMenuShortcut"
                   Name="ZhuYe"
@@ -875,6 +964,7 @@ ${icon_block}
       <Component Id="MainExecutable" Directory="INSTALLFOLDER" Guid="*">
         <File Id="ZhuyeExe" Name="zhuye-desktop.exe" Source="${bin_win}" KeyPath="yes" />
       </Component>
+${sidecar_wix_comp}
       <Component Id="ApplicationShortcut" Directory="ApplicationProgramsFolder" Guid="*">
         <Shortcut Id="ApplicationStartMenuShortcut"
                   Name="ZhuYe"
