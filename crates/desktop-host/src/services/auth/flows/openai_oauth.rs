@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
 
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -136,10 +135,7 @@ where
         .ok_or_else(|| "OpenAI 未在回调中返回动态注册 client_id，请重试".to_string())?
         .to_string();
 
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
+    let http = crate::http_client::shared_30s();
 
     let resp = http
         .post(&endpoints.token_url)

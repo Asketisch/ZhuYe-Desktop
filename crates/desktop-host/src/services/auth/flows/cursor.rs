@@ -52,10 +52,7 @@ pub async fn run_cursor_flow<F>(
 where
     F: FnMut(ProviderAuthStage),
 {
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("构造 Cursor HTTP 客户端失败: {e}"))?;
+    let http = crate::http_client::shared_20s();
 
     let (verifier, challenge) = generate_pkce_pair();
     let uuid = uuid::Uuid::new_v4().to_string();

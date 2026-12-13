@@ -214,21 +214,29 @@ fn collect_all_mcp_managers(
     managers
 }
 
-/// 查询当前已连接 MCP server（含用户配置与插件自带）暴露的全部资源。
+/// 查询当前已连接 MCP server（含用户配置与插件自带）暴露的全部资源（并发探测各服务）。
 pub async fn list_mcp_resources(agent: &MinimalAgent) -> Vec<McpResourceInfo> {
-    let mut out = Vec::new();
+    let mut pairs = Vec::new();
     for mgr in collect_all_mcp_managers(agent) {
-        for (server, peer) in mgr.server_peers().await {
-            if let Ok(resources) = peer.list_all_resources().await {
-                for r in resources {
-                    out.push(McpResourceInfo {
-                        server: server.clone(),
-                        name: r.name.clone(),
-                        uri: r.uri.clone(),
-                        description: r.description.clone(),
-                        mime_type: r.mime_type.clone(),
-                    });
-                }
+        pairs.extend(mgr.server_peers().await);
+    }
+    let results = futures::future::join_all(
+        pairs
+            .into_iter()
+            .map(|(server, peer)| async move { (server, peer.list_all_resources().await) }),
+    )
+    .await;
+    let mut out = Vec::new();
+    for (server, res) in results {
+        if let Ok(resources) = res {
+            for r in resources {
+                out.push(McpResourceInfo {
+                    server: server.clone(),
+                    name: r.name.clone(),
+                    uri: r.uri.clone(),
+                    description: r.description.clone(),
+                    mime_type: r.mime_type.clone(),
+                });
             }
         }
     }
@@ -236,24 +244,32 @@ pub async fn list_mcp_resources(agent: &MinimalAgent) -> Vec<McpResourceInfo> {
     out
 }
 
-/// 查询当前已连接 MCP server（含用户配置与插件自带）暴露的全部 Prompt 模板。
+/// 查询当前已连接 MCP server（含用户配置与插件自带）暴露的全部 Prompt 模板（并发探测各服务）。
 pub async fn list_mcp_prompts(agent: &MinimalAgent) -> Vec<McpPromptInfo> {
-    let mut out = Vec::new();
+    let mut pairs = Vec::new();
     for mgr in collect_all_mcp_managers(agent) {
-        for (server, peer) in mgr.server_peers().await {
-            if let Ok(prompts) = peer.list_all_prompts().await {
-                for p in prompts {
-                    out.push(McpPromptInfo {
-                        server: server.clone(),
-                        name: p.name.clone(),
-                        description: p.description.clone(),
-                        arguments: p
-                            .arguments
-                            .as_ref()
-                            .map(|args| args.iter().map(|a| a.name.clone()).collect())
-                            .unwrap_or_default(),
-                    });
-                }
+        pairs.extend(mgr.server_peers().await);
+    }
+    let results = futures::future::join_all(
+        pairs
+            .into_iter()
+            .map(|(server, peer)| async move { (server, peer.list_all_prompts().await) }),
+    )
+    .await;
+    let mut out = Vec::new();
+    for (server, res) in results {
+        if let Ok(prompts) = res {
+            for p in prompts {
+                out.push(McpPromptInfo {
+                    server: server.clone(),
+                    name: p.name.clone(),
+                    description: p.description.clone(),
+                    arguments: p
+                        .arguments
+                        .as_ref()
+                        .map(|args| args.iter().map(|a| a.name.clone()).collect())
+                        .unwrap_or_default(),
+                });
             }
         }
     }

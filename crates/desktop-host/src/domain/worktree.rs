@@ -55,11 +55,14 @@ fn run_git(repo: &Path, args: &[&str]) -> Result<String> {
     Ok(stdout)
 }
 
-/// worktree 名称校验：必须是单一路径组件（会落盘为目录名 + 缺省分支名）。
+/// worktree 名称校验：必须是单一路径组件且禁止 `-` 开头（防 git 选项注入）。
 pub fn validate_worktree_name(name: &str) -> Result<()> {
     let trimmed = name.trim();
     if trimmed.is_empty() || trimmed != name {
         return Err(anyhow!("worktree 名称不能为空或含首尾空白: {name:?}"));
+    }
+    if name.starts_with('-') {
+        return Err(anyhow!("worktree 名称不能以 '-' 开头: {name:?}"));
     }
     if name == "."
         || name == ".."
@@ -114,12 +117,24 @@ pub fn worktree_add(
     }
     match branch {
         Some(b) => {
-            run_git(repo, &["worktree", "add", &target.to_string_lossy(), b])?;
+            let b_trim = b.trim();
+            if b_trim.is_empty() || b_trim.starts_with('-') {
+                return Err(anyhow!("非法的分支名称: {b:?}"));
+            }
+            let target_str = target.to_string_lossy();
+            run_git(repo, &["worktree", "add", "--", &target_str, b_trim])?;
         }
         None => {
             run_git(
                 repo,
-                &["worktree", "add", "-b", name, &target.to_string_lossy()],
+                &[
+                    "worktree",
+                    "add",
+                    "-b",
+                    name,
+                    "--",
+                    &target.to_string_lossy(),
+                ],
             )?;
         }
     }
@@ -130,9 +145,9 @@ pub fn worktree_add(
 pub fn worktree_remove(repo: &Path, path: &Path, force: bool) -> Result<()> {
     let path_str = path.to_string_lossy();
     if force {
-        run_git(repo, &["worktree", "remove", "--force", &path_str])?;
+        run_git(repo, &["worktree", "remove", "--force", "--", &path_str])?;
     } else {
-        run_git(repo, &["worktree", "remove", &path_str])?;
+        run_git(repo, &["worktree", "remove", "--", &path_str])?;
     }
     Ok(())
 }

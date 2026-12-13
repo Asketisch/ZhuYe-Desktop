@@ -98,10 +98,7 @@ async fn probe_release(url: &str) -> anyhow::Result<(String, Option<String>, Opt
         html_url: Option<String>,
         body: Option<String>,
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
-        .user_agent("ZhuYe-Desktop")
-        .build()?;
+    let client = crate::http_client::quick_8s();
     let resp = client
         .get(url)
         .header("Accept", "application/vnd.github+json")

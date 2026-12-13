@@ -104,6 +104,8 @@ impl Default for ActuatorInner {
 #[derive(Clone, Default)]
 pub struct BrowserActuator {
     pub(super) inner: Arc<Mutex<ActuatorInner>>,
+    /// 串行化冷启动引擎探测与子进程拉起，防止并发 `browser_*` 调用重复启动多个 Chromium/CEF。
+    launch_lock: Arc<Mutex<()>>,
 }
 
 impl BrowserActuator {
@@ -134,7 +136,21 @@ impl BrowserActuator {
             .platform_sink()
             .ok_or_else(|| "应用句柄未就绪，无法启动浏览器面板".to_string())?;
 
-        // 若已有激活引擎和激活标签页，直接复用。
+        // 快速路径：已有激活引擎与标签页时免去启动锁争用。
+        {
+            let guard = self.inner.lock().await;
+            if let Some(engine) = guard.engine.clone()
+                && let Some(tab_id) = guard
+                    .active_tab
+                    .clone()
+                    .or_else(|| guard.tab_order.first().cloned())
+            {
+                return Ok((engine, tab_id));
+            }
+        }
+
+        let _launch_guard = self.launch_lock.lock().await;
+        // 二次检查（可能已在等待 launch_lock 期间由另一并发请求完成启动）。
         {
             let guard = self.inner.lock().await;
             if let Some(engine) = guard.engine.clone()

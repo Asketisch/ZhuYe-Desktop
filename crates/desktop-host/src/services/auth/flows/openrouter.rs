@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
 
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -105,10 +104,7 @@ where
         detail: "已收到回调授权码，正在换取 OpenRouter API Key…".into(),
     });
 
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
+    let http = crate::http_client::shared_20s();
     let resp = http
         .post(&endpoints.exchange_url)
         .header("Accept", "application/json")

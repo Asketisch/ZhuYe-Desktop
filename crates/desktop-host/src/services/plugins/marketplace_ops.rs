@@ -63,11 +63,21 @@ pub async fn install_plugin_archive(
         .unwrap_or_default();
 
     let installed_id = if lower.ends_with(".zip") {
-        let unpack_dir = tempfile::tempdir().map_err(|e| HostError {
-            msg: format!("创建解压临时目录失败: {e}"),
-        })?;
-        extract_zip_archive_safely(path, unpack_dir.path()).map_err(|msg| HostError { msg })?;
-        let plugin_root = locate_unpacked_plugin_root(unpack_dir.path())?;
+        let path_owned = path.to_path_buf();
+        let (unpack_dir, plugin_root) = tokio::task::spawn_blocking(move || -> HostResult<_> {
+            let unpack_dir = tempfile::tempdir().map_err(|e| HostError {
+                msg: format!("创建解压临时目录失败: {e}"),
+            })?;
+            extract_zip_archive_safely(&path_owned, unpack_dir.path())
+                .map_err(|msg| HostError { msg })?;
+            let plugin_root = locate_unpacked_plugin_root(unpack_dir.path())?;
+            Ok((unpack_dir, plugin_root))
+        })
+        .await
+        .map_err(|e| HostError {
+            msg: format!("解压插件归档任务异常: {e}"),
+        })??;
+        let _keep_dir = unpack_dir;
         install_path_blocking(agent, &plugin_root, &mkt, scope).await?
     } else {
         install_path_blocking(agent, path, &mkt, scope).await?

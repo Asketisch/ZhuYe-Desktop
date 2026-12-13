@@ -37,6 +37,14 @@ pub const SESSION_BROADCAST_CAPACITY: usize = 1024;
 /// 后台会话线程表上限。切走的会话保留后台运行；超限按「空闲优先、最旧兜底」驱逐。
 pub const MAX_BACKGROUND_THREADS: usize = 8;
 
+/// 合并管理后台保活线程、运行态标志与活跃 turn 集合，单一互斥锁消除多锁交叉死锁。
+#[derive(Default)]
+pub(super) struct BackgroundState {
+    pub(super) threads: Vec<(ThreadId, Arc<AgentThread>)>,
+    pub(super) running: HashSet<ThreadId>,
+    pub(super) active_turns: HashSet<ThreadId>,
+}
+
 /// 挂在 [`super::agent::MinimalAgentInner`] 上的统一会话生命周期协调器。
 pub(crate) struct SessionCoordinator {
     pub(super) thread: ParkingMutex<Option<Arc<AgentThread>>>,
@@ -44,9 +52,7 @@ pub(crate) struct SessionCoordinator {
     pub(super) transition_lock: tokio::sync::Mutex<()>,
     pub(super) recorder_gates: ParkingMutex<HashMap<ThreadId, Weak<RecorderGate>>>,
     pub(super) bound_session_id: ParkingMutex<Option<ThreadId>>,
-    pub(super) background: ParkingMutex<Vec<(ThreadId, Arc<AgentThread>)>>,
-    pub(super) background_running: ParkingMutex<HashSet<ThreadId>>,
-    pub(super) active_turn_sessions: ParkingMutex<HashSet<ThreadId>>,
+    pub(super) bg_state: ParkingMutex<BackgroundState>,
     pub(super) forwarder_count: AtomicUsize,
     pub(super) rebind_generation: watch::Sender<u64>,
     pub(super) foreground_remote: ParkingMutex<Option<String>>,
@@ -65,9 +71,7 @@ impl SessionCoordinator {
             transition_lock: tokio::sync::Mutex::new(()),
             recorder_gates: ParkingMutex::new(HashMap::new()),
             bound_session_id: ParkingMutex::new(None),
-            background: ParkingMutex::new(Vec::new()),
-            background_running: ParkingMutex::new(HashSet::new()),
-            active_turn_sessions: ParkingMutex::new(HashSet::new()),
+            bg_state: ParkingMutex::new(BackgroundState::default()),
             forwarder_count: AtomicUsize::new(0),
             rebind_generation,
             foreground_remote: ParkingMutex::new(None),

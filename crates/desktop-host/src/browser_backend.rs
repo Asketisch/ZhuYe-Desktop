@@ -30,6 +30,7 @@ mod cef_archive;
 pub mod cef_download;
 pub mod cef_engine;
 pub mod cef_installer;
+mod cef_ipc;
 pub mod driver;
 pub mod driver_debug;
 pub mod driver_emulation;
@@ -167,6 +168,12 @@ pub async fn navigate(
     raw_url: &str,
 ) -> Result<BrowserStatusDto, String> {
     let actuator = agent.browser_actuator();
+    let policy = actuator.policy().await;
+    if let crate::domain::browser::policy::UrlPolicyVerdict::Deny(reason) =
+        crate::domain::browser::policy::evaluate_url_policy(raw_url, &policy)
+    {
+        return Err(reason);
+    }
     let (engine, tab_id) = actuator.ensure_ready(agent, None).await?;
     let meta = driver::navigate(engine.as_ref(), &tab_id, raw_url).await?;
     actuator.update_tab_meta(agent, &tab_id, meta).await;

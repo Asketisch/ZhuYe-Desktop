@@ -80,7 +80,7 @@ async fn background_running_tracks_turn_lifecycle() {
             }),
         ),
     );
-    assert!(coord.background_running.lock().contains(&sid));
+    assert!(coord.bg_state.lock().running.contains(&sid));
     track_running(
         coord,
         Some(sid),
@@ -92,7 +92,7 @@ async fn background_running_tracks_turn_lifecycle() {
             }),
         ),
     );
-    assert!(!coord.background_running.lock().contains(&sid));
+    assert!(!coord.bg_state.lock().running.contains(&sid));
 }
 
 #[derive(Debug)]
@@ -203,7 +203,7 @@ async fn deactivate_session_cancels_and_removes_background_thread() {
         .rebind(&agent, sid_a, vec![], None)
         .unwrap();
     let thread_a = agent.sessions().current_thread().unwrap();
-    agent.sessions().active_turn_sessions.lock().insert(sid_a);
+    agent.sessions().bg_state.lock().active_turns.insert(sid_a);
 
     // 切到 B：A 降级至后台保活表，并保持未取消的活跃标志。
     let sid_b = ThreadId::new();
@@ -223,23 +223,15 @@ async fn deactivate_session_cancels_and_removes_background_thread() {
         thread_a.cancel_token().is_cancelled(),
         "停用后台会话必须取消其滞留线程"
     );
-    assert!(
-        !agent
-            .sessions()
-            .background
-            .lock()
-            .iter()
-            .any(|(s, _)| *s == sid_a),
-        "停用后台会话必须从后台表摘除"
-    );
-    assert!(!agent.sessions().background_running.lock().contains(&sid_a));
-    assert!(
-        !agent
-            .sessions()
-            .active_turn_sessions
-            .lock()
-            .contains(&sid_a)
-    );
+    {
+        let st = agent.sessions().bg_state.lock();
+        assert!(
+            !st.threads.iter().any(|(s, _)| *s == sid_a),
+            "停用后台会话必须从后台表摘除"
+        );
+        assert!(!st.running.contains(&sid_a));
+        assert!(!st.active_turns.contains(&sid_a));
+    }
     assert!(!agent.live_background_session_ids().contains(&sid_a));
 
     let (ev_sid, ev) = bg_rx

@@ -17,11 +17,13 @@ pub(super) fn route_event(
     sid: Option<ThreadId>,
     event: Event,
 ) {
-    let current = coord.thread.lock();
-    if current
+    // 判定完立即释放 `thread` 锁，避免持锁执行广播投递。
+    let is_foreground = coord
+        .thread
+        .lock()
         .as_ref()
-        .is_some_and(|active| Arc::ptr_eq(active, thread))
-    {
+        .is_some_and(|active| Arc::ptr_eq(active, thread));
+    if is_foreground {
         coord.emit_session_event(event);
     } else if let Some(sid) = sid {
         coord.emit_background_event(sid, event);
@@ -31,18 +33,22 @@ pub(super) fn route_event(
 /// 跟踪每个会话的 Turn 运行状态（服务后台表驱逐优先级与 re-demote 恢复）。
 pub(super) fn track_running(coord: &SessionCoordinator, sid: Option<ThreadId>, event: &Event) {
     let Some(sid) = sid else { return };
-    let mut running = coord.background_running.lock();
-    let mut active = coord.active_turn_sessions.lock();
-    match &event.msg {
-        EventMsg::TurnStarted(_) => {
-            running.insert(sid);
-            active.insert(sid);
-        }
-        EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_) | EventMsg::ShutdownComplete => {
-            running.remove(&sid);
-            active.remove(&sid);
-        }
-        _ => {}
+    // 非生命周期事件直接短路，流式增量零锁争用。
+    let is_start = matches!(event.msg, EventMsg::TurnStarted(_));
+    let is_stop = matches!(
+        event.msg,
+        EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_) | EventMsg::ShutdownComplete
+    );
+    if !is_start && !is_stop {
+        return;
+    }
+    let mut state = coord.bg_state.lock();
+    if is_start {
+        state.running.insert(sid);
+        state.active_turns.insert(sid);
+    } else {
+        state.running.remove(&sid);
+        state.active_turns.remove(&sid);
     }
 }
 
@@ -92,17 +98,22 @@ pub(super) fn take_background(
     coord: &SessionCoordinator,
     sid: ThreadId,
 ) -> Option<Arc<AgentThread>> {
-    let mut bg = coord.background.lock();
-    let at = bg.iter().position(|(s, _)| *s == sid)?;
-    let (_, thread) = bg.remove(at);
-    drop(bg);
-    coord.background_running.lock().remove(&sid);
-    if thread.cancel_token().is_cancelled() || thread.submission_sender().is_closed() {
-        coord.active_turn_sessions.lock().remove(&sid);
+    let thread = {
+        let mut state = coord.bg_state.lock();
+        let at = state.threads.iter().position(|(s, _)| *s == sid)?;
+        let (_, thread) = state.threads.remove(at);
+        state.running.remove(&sid);
+        if thread.cancel_token().is_cancelled() || thread.submission_sender().is_closed() {
+            state.active_turns.remove(&sid);
+            None
+        } else {
+            Some(thread)
+        }
+    };
+    if thread.is_none() {
         tracing::debug!("rebind_session: {sid} 后台线程已不可用,走重建");
-        return None;
     }
-    Some(thread)
+    thread
 }
 
 /// 将切走的会话线程降级至后台保活表，超限按「空闲优先、最旧兜底」驱逐。
@@ -111,40 +122,46 @@ pub(super) fn demote_background(
     sid: ThreadId,
     thread: Arc<AgentThread>,
 ) {
-    if coord.active_turn_sessions.lock().contains(&sid) {
-        coord.background_running.lock().insert(sid);
-    }
     let mut evicted: Vec<(ThreadId, Arc<AgentThread>)> = Vec::new();
     {
-        let mut bg = coord.background.lock();
-        bg.retain(|(s, _)| *s != sid);
-        bg.push((sid, thread));
-        while bg.len() > MAX_BACKGROUND_THREADS {
-            let running = coord.background_running.lock();
-            let idx = bg
+        let mut state = coord.bg_state.lock();
+        if state.active_turns.contains(&sid) {
+            state.running.insert(sid);
+        }
+        state.threads.retain(|(s, _)| *s != sid);
+        state.threads.push((sid, thread));
+        while state.threads.len() > MAX_BACKGROUND_THREADS {
+            let idx = state
+                .threads
                 .iter()
-                .position(|(s, t)| !running.contains(s) && !has_live_background_tasks(t))
+                .position(|(s, t)| !state.running.contains(s) && !has_live_background_tasks(t))
                 .unwrap_or(0);
-            drop(running);
-            evicted.push(bg.remove(idx));
+            let (ev_sid, ev_thread) = state.threads.remove(idx);
+            state.running.remove(&ev_sid);
+            state.active_turns.remove(&ev_sid);
+            evicted.push((ev_sid, ev_thread));
         }
     }
     for (evicted_sid, evicted_thread) in evicted {
         tracing::info!("rebind_session: 后台表超限,驱逐会话 {evicted_sid}");
-        cancel_and_notify_background_exit(coord, evicted_sid, &evicted_thread);
+        if !evicted_thread.cancel_token().is_cancelled() {
+            evicted_thread.cancel_token().cancel();
+        }
+        coord.emit_background_event(evicted_sid, Event::new("", EventMsg::ShutdownComplete));
     }
 }
 
 /// 热重载强制清场：取消并清空全部后台线程。
 pub(super) fn clear_background(coord: &SessionCoordinator) {
-    let drained: Vec<(ThreadId, Arc<AgentThread>)> = std::mem::take(&mut *coord.background.lock());
-    coord.background_running.lock().clear();
-    {
-        let mut active = coord.active_turn_sessions.lock();
+    let drained: Vec<(ThreadId, Arc<AgentThread>)> = {
+        let mut state = coord.bg_state.lock();
+        let drained = std::mem::take(&mut state.threads);
+        state.running.clear();
         for (sid, _) in &drained {
-            active.remove(sid);
+            state.active_turns.remove(sid);
         }
-    }
+        drained
+    };
     for (sid, thread) in drained {
         tracing::info!("rebind_session: 热重载清场,取消后台会话 {sid}");
         if !thread.cancel_token().is_cancelled() {
@@ -157,13 +174,15 @@ pub(super) fn clear_background(coord: &SessionCoordinator) {
 /// 删除或归档会话时清理仍在后台运行的同会话线程，杜绝僵尸运行或 promote 复活。
 pub(super) fn remove_background_for_deactivate(coord: &SessionCoordinator, sid: ThreadId) {
     let removed = {
-        let mut bg = coord.background.lock();
-        bg.iter()
+        let mut state = coord.bg_state.lock();
+        state.running.remove(&sid);
+        state.active_turns.remove(&sid);
+        state
+            .threads
+            .iter()
             .position(|(s, _)| *s == sid)
-            .map(|pos| bg.remove(pos))
+            .map(|pos| state.threads.remove(pos))
     };
-    coord.background_running.lock().remove(&sid);
-    coord.active_turn_sessions.lock().remove(&sid);
     if let Some((removed_sid, thread)) = removed {
         tracing::info!("deactivate_session: 取消并清理后台会话 {removed_sid}");
         if !thread.cancel_token().is_cancelled() {
@@ -175,17 +194,24 @@ pub(super) fn remove_background_for_deactivate(coord: &SessionCoordinator, sid: 
 
 /// 返回后台表中当前仍在运行（活跃 Turn 或活跃后台进程）的会话 ID 集合。
 pub(super) fn live_background_session_ids(coord: &SessionCoordinator) -> HashSet<ThreadId> {
-    let bg = coord.background.lock();
-    let active = coord.active_turn_sessions.lock();
-    let running = coord.background_running.lock();
-    bg.iter()
-        .filter(|(sid, thread)| {
+    let snapshot: Vec<(ThreadId, Arc<AgentThread>, bool)> = {
+        let state = coord.bg_state.lock();
+        state
+            .threads
+            .iter()
+            .map(|(sid, thread)| {
+                let active_flag = state.running.contains(sid) || state.active_turns.contains(sid);
+                (*sid, Arc::clone(thread), active_flag)
+            })
+            .collect()
+    };
+    snapshot
+        .into_iter()
+        .filter(|(_, thread, active_flag)| {
             !thread.cancel_token().is_cancelled()
-                && (running.contains(sid)
-                    || active.contains(sid)
-                    || has_live_background_tasks(thread))
+                && (*active_flag || has_live_background_tasks(thread))
         })
-        .map(|(sid, _)| *sid)
+        .map(|(sid, _, _)| sid)
         .collect()
 }
 
@@ -196,17 +222,4 @@ fn has_live_background_tasks(thread: &AgentThread) -> bool {
             zhuye_core::BackgroundTaskStatus::Pending | zhuye_core::BackgroundTaskStatus::Running
         )
     })
-}
-
-fn cancel_and_notify_background_exit(
-    coord: &SessionCoordinator,
-    sid: ThreadId,
-    thread: &Arc<AgentThread>,
-) {
-    coord.background_running.lock().remove(&sid);
-    coord.active_turn_sessions.lock().remove(&sid);
-    if !thread.cancel_token().is_cancelled() {
-        thread.cancel_token().cancel();
-    }
-    coord.emit_background_event(sid, Event::new("", EventMsg::ShutdownComplete));
 }

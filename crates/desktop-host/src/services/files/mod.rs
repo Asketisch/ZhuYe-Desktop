@@ -96,7 +96,7 @@ pub(super) fn walk_dir(
         if should_skip(&name) {
             continue;
         }
-        let Ok(meta) = entry.metadata() else {
+        let Ok(ft) = entry.file_type() else {
             continue;
         };
         if out.len() >= cap {
@@ -104,23 +104,29 @@ pub(super) fn walk_dir(
             return;
         }
         let path = entry.path();
-        let kind = if meta.is_dir() {
-            "dir"
-        } else if meta.file_type().is_symlink() {
-            "symlink"
+        // 先用 `file_type()`（不跟随软链）拦截符号链接目录循环与跨界逃逸，仅对常规条目调用 `metadata()`。
+        let (kind, size, mtime) = if ft.is_symlink() {
+            ("symlink", 0, 0)
         } else {
-            "file"
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let mt = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs() as i64);
+            if ft.is_dir() {
+                ("dir", 0, mt)
+            } else {
+                ("file", meta.len(), mt)
+            }
         };
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_secs() as i64);
         out.push(DirEntry {
             name,
             path: path.display().to_string(),
             kind: kind.to_string(),
-            size: if meta.is_dir() { 0 } else { meta.len() },
+            size,
             mtime,
             depth,
         });

@@ -56,32 +56,38 @@ pub async fn commit_authorized_credentials(
         }
     }
 
-    let (mut cfg, mut catalog) = config::load_config_and_catalog(agent);
-    let mut obsolete_secrets = Vec::new();
-    let mut final_labels = Vec::with_capacity(writes.len());
-    let mut effective_group_id = group_id.trim().to_string();
+    let (final_labels, obsolete_secrets, committed_cfg) =
+        crate::state::config_tx::mutate_config_and_catalog(
+            agent,
+            crate::state::config_tx::ReloadMode::BestEffort,
+            |cfg, catalog| {
+                let mut obsolete_secrets = Vec::new();
+                let mut final_labels = Vec::with_capacity(writes.len());
+                let mut effective_group_id = group_id.trim().to_string();
 
-    for (idx, w) in writes.iter().enumerate() {
-        let (gid, label, replaced_secret) = apply_authorized_credential_to_config(
-            &mut cfg,
-            &mut catalog,
-            &effective_group_id,
-            if idx == 0 { preset_id } else { None },
-            w,
-            zh_cn,
-        )?;
-        effective_group_id = gid;
-        final_labels.push(label);
-        if let Some(old_ref) = replaced_secret {
-            obsolete_secrets.push(old_ref);
-        }
-    }
-
-    config::save_config_and_catalog(agent, cfg.clone(), catalog).await?;
+                for (idx, w) in writes.iter().enumerate() {
+                    let (gid, label, replaced_secret) = apply_authorized_credential_to_config(
+                        cfg,
+                        catalog,
+                        &effective_group_id,
+                        if idx == 0 { preset_id } else { None },
+                        w,
+                        zh_cn,
+                    )?;
+                    effective_group_id = gid;
+                    final_labels.push(label);
+                    if let Some(old_ref) = replaced_secret {
+                        obsolete_secrets.push(old_ref);
+                    }
+                }
+                Ok((final_labels, obsolete_secrets, cfg.clone()))
+            },
+        )
+        .await?;
 
     // 删除不再被任何凭据引用的旧密库条目。
     for old_ref in obsolete_secrets {
-        if !secret_ref_still_in_use(&cfg, &old_ref) {
+        if !secret_ref_still_in_use(&committed_cfg, &old_ref) {
             let _ = store.delete_secret_ref(&old_ref);
         }
     }

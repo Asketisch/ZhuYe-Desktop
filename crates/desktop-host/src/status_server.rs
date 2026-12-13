@@ -16,19 +16,24 @@
 //! 生命周期:全局单例(start 幂等替换;stop 经 `Notify` 优雅退出)。
 
 use std::sync::Arc;
+use std::time::Duration;
 
-use once_cell::sync::Lazy;
 use parking_lot::RwLock;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 use tokio::task::JoinHandle;
+use zhuye_browser_ipc::constant_time_eq;
 
 use crate::state::MinimalAgent;
 
+const STATUS_IO_TIMEOUT: Duration = Duration::from_secs(5);
+const STATUS_MAX_CONNS: usize = 32;
+
 /// 当前运行中的状态服务器(join handle + 停止信号)。`None` = 未启动。
-static SERVER: Lazy<RwLock<Option<StatusServerHandle>>> = Lazy::new(|| RwLock::new(None));
+static SERVER: std::sync::LazyLock<RwLock<Option<StatusServerHandle>>> =
+    std::sync::LazyLock::new(|| RwLock::new(None));
 
 struct StatusServerHandle {
     join: JoinHandle<()>,
@@ -59,12 +64,19 @@ pub async fn start(
     auth_token: Option<String>,
 ) -> std::io::Result<u16> {
     stop().await;
-    let listener = TcpListener::bind(("0.0.0.0", port)).await?;
+    let token = auth_token.filter(|t| !t.trim().is_empty());
+    let token_protected = token.is_some();
+    // 未配置认证令牌时仅绑定本机回环地址，防止状态信息暴露给未授权局域网设备。
+    let bind_ip = if token_protected {
+        "0.0.0.0"
+    } else {
+        "127.0.0.1"
+    };
+    let listener = TcpListener::bind((bind_ip, port)).await?;
     let bound = listener.local_addr()?.port();
     let stop = Arc::new(Notify::new());
     let stop_for_task = stop.clone();
-    let token = auth_token.filter(|t| !t.trim().is_empty());
-    let token_protected = token.is_some();
+    let sem = Arc::new(Semaphore::new(STATUS_MAX_CONNS));
     let token_for_task = token;
     let join = tokio::spawn(async move {
         loop {
@@ -72,10 +84,13 @@ pub async fn start(
                 _ = stop_for_task.notified() => break,
                 accepted = listener.accept() => {
                     let Ok((stream, _)) = accepted else { break };
+                    let Ok(permit) = sem.clone().try_acquire_owned() else {
+                        continue;
+                    };
                     let agent = agent.clone();
                     let token = token_for_task.clone();
-                    // 每连接独立任务;单请求体量极小,无需并发上限。
                     tokio::spawn(async move {
+                        let _permit = permit;
                         serve_one(stream, agent, token).await;
                     });
                 }
@@ -115,8 +130,8 @@ async fn serve_one(
     let mut buf = Vec::with_capacity(8192);
     let mut chunk = [0u8; 4096];
     loop {
-        let n = match stream.read(&mut chunk).await {
-            Ok(n) if n > 0 => n,
+        let n = match tokio::time::timeout(STATUS_IO_TIMEOUT, stream.read(&mut chunk)).await {
+            Ok(Ok(n)) if n > 0 => n,
             _ => break,
         };
         buf.extend_from_slice(&chunk[..n]);
@@ -133,17 +148,14 @@ async fn serve_one(
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default().to_string();
     let path = parts.next().unwrap_or_default().to_string();
-    // Authorization: Bearer <token>(头名大小写不敏感 —— reqwest 发小写
-    // `authorization:`,浏览器/其他客户端可能发首字母大写)。
-    let bearer = lines
-        .find(|l| l.to_ascii_lowercase().starts_with("authorization: bearer "))
-        .and_then(|l| l.split_once(':'))
-        .map(|(_, v)| {
-            v.trim()
-                .strip_prefix("Bearer ")
-                .unwrap_or(v.trim())
-                .to_string()
-        });
+    let bearer = lines.find_map(|l| {
+        let (name, val) = l.split_once(':')?;
+        if !name.trim().eq_ignore_ascii_case("authorization") {
+            return None;
+        }
+        let v = val.trim();
+        (v.len() >= 7 && v[..7].eq_ignore_ascii_case("bearer ")).then(|| v[7..].trim().to_string())
+    });
 
     // 非 GET → 405。
     if method != "GET" {
@@ -172,17 +184,17 @@ async fn serve_one(
     }
     // token 校验:配置了 token 时,?token= 或 Bearer 必须命中其一。
     if let Some(expected) = &auth_token {
-        // 拆 key=value 后按键名比较 —— 不用整段 query 前缀字面量做
-        // starts_with(字面量与下行代码拼接会触发静态审查的硬编码密钥
-        // 误报模式,见 tests/static/analyze.mjs 的 SECRET_PATTERNS)。
-        let query_token = path
-            .split_once('?')
-            .map(|(_, q)| q)
-            .and_then(|q| q.split('&').find_map(|kv| kv.split_once('=')))
-            .filter(|(key, _)| *key == "token")
-            .map(|(_, value)| value.to_string());
+        let query_token = path.split_once('?').map(|(_, q)| q).and_then(|q| {
+            q.split('&').find_map(|kv| {
+                let (key, value) = kv.split_once('=')?;
+                (key == "token").then(|| value.to_string())
+            })
+        });
         let supplied = query_token.or(bearer);
-        if supplied.as_deref() != Some(expected.as_str()) {
+        let authorized = supplied
+            .as_deref()
+            .is_some_and(|got| constant_time_eq(got.as_bytes(), expected.as_bytes()));
+        if !authorized {
             write_response(
                 &mut stream,
                 401,
@@ -223,9 +235,12 @@ async fn write_response(
         "HTTP/1.1 {code} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    let _ = stream.write_all(head.as_bytes()).await;
-    let _ = stream.write_all(body.as_bytes()).await;
-    let _ = stream.flush().await;
+    let _ = tokio::time::timeout(STATUS_IO_TIMEOUT, async {
+        let _ = stream.write_all(head.as_bytes()).await;
+        let _ = stream.write_all(body.as_bytes()).await;
+        let _ = stream.flush().await;
+    })
+    .await;
 }
 
 #[cfg(test)]
@@ -236,7 +251,8 @@ mod tests {
     /// 正在用的实例(cargo test 默认并行),并发跑必互踩。整组测试持
     /// 同一把锁串行执行 —— async 测试跨 await 持有,必须用 tokio 的
     /// 异步感知 Mutex(parking_lot 的 guard 跨 await 会死锁同 worker)。
-    static TEST_LOCK: Lazy<tokio::sync::Mutex<()>> = Lazy::new(|| tokio::sync::Mutex::new(()));
+    static TEST_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+        std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
 
     /// start/stop 幂等:二次 start 替换旧实例,stop 后 running_port 为空。
     #[tokio::test]

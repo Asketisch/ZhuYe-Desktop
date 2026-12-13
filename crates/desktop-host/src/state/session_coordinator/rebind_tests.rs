@@ -187,8 +187,9 @@ async fn rebind_demotes_old_thread_and_promotes_warm_thread() {
     assert!(
         agent
             .sessions()
-            .background
+            .bg_state
             .lock()
+            .threads
             .iter()
             .any(|(sid, t)| *sid == session_a && Arc::ptr_eq(t, &thread_a)),
         "旧线程必须入后台表"
@@ -210,8 +211,9 @@ async fn rebind_demotes_old_thread_and_promotes_warm_thread() {
     assert!(
         !agent
             .sessions()
-            .background
+            .bg_state
             .lock()
+            .threads
             .iter()
             .any(|(sid, _)| *sid == session_a),
         "promote 后表项必须移除"
@@ -219,8 +221,9 @@ async fn rebind_demotes_old_thread_and_promotes_warm_thread() {
     assert!(
         !agent
             .sessions()
-            .background_running
+            .bg_state
             .lock()
+            .running
             .contains(&session_a),
         "promote 后 running 标记必须清除"
     );
@@ -269,8 +272,9 @@ async fn in_place_rebuild_cancels_old_thread() {
     assert!(
         !agent
             .sessions()
-            .background
+            .bg_state
             .lock()
+            .threads
             .iter()
             .any(|(s, _)| *s == sid),
         "原地重建不得把同会话线程降级后台"
@@ -286,7 +290,7 @@ async fn forced_rebind_clears_background_threads() {
     rebind_session(agent.sessions(), &agent, session_a, vec![], None).unwrap();
     let thread_a = agent.sessions().current_thread().unwrap();
     rebind_session(agent.sessions(), &agent, ThreadId::new(), vec![], None).unwrap();
-    assert!(!agent.sessions().background.lock().is_empty());
+    assert!(!agent.sessions().bg_state.lock().threads.is_empty());
     assert!(!thread_a.cancel_token().is_cancelled());
 
     rebind_session_forced(
@@ -298,7 +302,7 @@ async fn forced_rebind_clears_background_threads() {
     )
     .unwrap();
     assert!(
-        agent.sessions().background.lock().is_empty(),
+        agent.sessions().bg_state.lock().threads.is_empty(),
         "热重载必须清空后台表"
     );
     assert!(
@@ -424,8 +428,9 @@ async fn redemoted_active_session_is_protected_and_eviction_notifies_background_
     rebind_session(agent.sessions(), &agent, sid_active, vec![], None).unwrap();
     agent
         .sessions()
-        .active_turn_sessions
+        .bg_state
         .lock()
+        .active_turns
         .insert(sid_active);
 
     let sid_idle = ThreadId::new();
@@ -434,8 +439,9 @@ async fn redemoted_active_session_is_protected_and_eviction_notifies_background_
     assert!(
         !agent
             .sessions()
-            .background_running
+            .bg_state
             .lock()
+            .running
             .contains(&sid_active)
     );
 
@@ -443,8 +449,9 @@ async fn redemoted_active_session_is_protected_and_eviction_notifies_background_
     assert!(
         agent
             .sessions()
-            .background_running
+            .bg_state
             .lock()
+            .running
             .contains(&sid_active),
         "re-demote 必须恢复运行态保护标记"
     );

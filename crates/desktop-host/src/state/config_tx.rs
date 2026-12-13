@@ -223,6 +223,23 @@ pub(crate) async fn switch_active_group(agent: &MinimalAgent, group_id: &str) ->
     .await
 }
 
+/// 在单一写锁事务内原子加载并变更 `(ZhuyeConfig, ModelProvidersUiCatalog)`，落盘后触发热重载。
+pub(crate) async fn mutate_config_and_catalog<T, F>(
+    agent: &MinimalAgent,
+    reload: ReloadMode,
+    mutate: F,
+) -> HostResult<T>
+where
+    F: FnOnce(&mut ZhuyeConfig, &mut ModelProvidersUiCatalog) -> HostResult<T>,
+{
+    let _config_write = agent.inner.config_write_lock.lock().await;
+    let old_cfg = agent.cfg_snapshot();
+    let (mut cfg, mut catalog) = load_config_and_catalog(agent);
+    let out = mutate(&mut cfg, &mut catalog)?;
+    commit_locked(agent, old_cfg, cfg, reload, CatalogSync::Replace(catalog)).await?;
+    Ok(out)
+}
+
 /// 读取并就地对账实例当前的 `(ZhuyeConfig, ModelProvidersUiCatalog)`。
 pub(crate) fn load_config_and_catalog(
     agent: &MinimalAgent,

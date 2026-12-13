@@ -46,6 +46,30 @@ const ENV_BEGIN_MARKER: &[u8] = b"__ZHUYE_ENV_BEGIN__";
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const ENV_END_MARKER: &[u8] = b"__ZHUYE_ENV_END__";
 
+use parking_lot::RwLock;
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+/// 解析后的进程扩展 `PATH` 快照（避免在多线程环境中 `unsafe { std::env::set_var }` 引发数据竞争 UB）。
+static EFFECTIVE_PATH: LazyLock<RwLock<Option<String>>> = LazyLock::new(|| RwLock::new(None));
+
+/// 返回当前生效的扩展 `PATH`（优先返回 `fix_process_path` 快照，否则回退进程当前 `PATH`）。
+pub fn effective_path() -> Option<String> {
+    if let Some(cached) = EFFECTIVE_PATH.read().as_ref() {
+        return Some(cached.clone());
+    }
+    std::env::var("PATH").ok().filter(|p| !p.is_empty())
+}
+
+/// 若给定子进程环境变量映射未显式覆盖 `PATH`，则注入当前生效的扩展 `PATH`。
+pub(crate) fn inject_effective_path(env: &mut HashMap<String, String>) {
+    if !env.contains_key("PATH")
+        && let Some(path) = effective_path()
+    {
+        env.insert("PATH".to_string(), path);
+    }
+}
+
 /// 启动期调用一次：快路径同步补全 + 慢路径后台采样。
 /// 非 macOS 为 no-op（GUI 启动 PATH 问题只在 darwin 实证）。
 pub fn fix_process_path() {
@@ -60,50 +84,44 @@ fn macos_fix_path() {
         return;
     }
     let current = std::env::var("PATH").unwrap_or_default();
-    // 快路径:PATH 缺常见 GUI 缺失目录(homebrew/本机 node)时立即补,
-    // 覆盖「启动后头几秒就有子进程派生」与「慢路径失败」两种情况。
-    let has_common = current
-        .split(':')
-        .any(|d| d == "/usr/local/bin" || d == "/opt/homebrew/bin");
     let extra = runtime_bin_dirs();
     let extra_refs: Vec<&str> = BOOTSTRAP_DIRS
         .iter()
         .copied()
         .chain(extra.iter().map(String::as_str))
         .collect();
-    if !has_common {
-        let merged = merge_path(&current, &extra_refs);
-        set_path(&merged);
+    let fast_merged = merge_path(&current, &extra_refs);
+    set_path(&fast_merged);
+    if !current
+        .split(':')
+        .any(|d| d == "/usr/local/bin" || d == "/opt/homebrew/bin")
+    {
         tracing::info!(
             before = %current,
-            after = %merged,
+            after = %fast_merged,
             "[path-fix] bootstrap PATH merged (launchd minimal PATH detected)"
         );
     }
-    // 慢路径:后台采样用户 login+interactive shell 环境(覆盖 nvm 等)。
+    // 慢路径:后台采样用户 login+interactive shell 环境(覆盖 nvm 等)，结果仅写入受锁保护快照。
     std::thread::Builder::new()
         .name("zhuye-path-snapshot".into())
-        .spawn(|| {
-            match capture_login_shell_path() {
-                Ok(snapshot_path) => {
-                    let current = std::env::var("PATH").unwrap_or_default();
-                    // 快照 PATH 为基(通常已含系统目录与 profile 追加),
-                    // 进程现有条目与托管运行时目录兜底追加,去重保序。
-                    let extra = runtime_bin_dirs();
-                    let current_parts: Vec<&str> = current
-                        .split(':')
-                        .chain(extra.iter().map(String::as_str))
-                        .collect();
-                    let merged = merge_path(&snapshot_path, &current_parts);
-                    set_path(&merged);
-                    tracing::info!("[path-fix] login shell PATH applied");
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        error = %error,
-                        "[path-fix] login shell env capture failed; keeping fast-path PATH"
-                    );
-                }
+        .spawn(|| match capture_login_shell_path() {
+            Ok(snapshot_path) => {
+                let current = effective_path().unwrap_or_default();
+                let extra = runtime_bin_dirs();
+                let current_parts: Vec<&str> = current
+                    .split(':')
+                    .chain(extra.iter().map(String::as_str))
+                    .collect();
+                let merged = merge_path(&snapshot_path, &current_parts);
+                set_path(&merged);
+                tracing::info!("[path-fix] login shell PATH applied");
+            }
+            Err(error) => {
+                tracing::warn!(
+                    error = %error,
+                    "[path-fix] login shell env capture failed; keeping fast-path PATH"
+                );
             }
         })
         .ok();
@@ -129,13 +147,10 @@ fn runtime_bin_dirs() -> Vec<String> {
     dirs
 }
 
-/// 写回进程 PATH(edition 2024 起 set_var 为 unsafe)。
+/// 安全写回扩展 `PATH` 内存快照（不再修改全局进程环境，消除多线程 env 竞争）。
 #[cfg(target_os = "macos")]
 fn set_path(value: &str) {
-    // SAFETY:仅在应用启动早期(run 事件循环开始前/后即刻)一次性调用,
-    // 此刻应用尚未 spawn 任何子进程、无并发 env 读写;标准库对 set_var
-    // 的安全性要求(其他线程未在并发读 env)由该时序保证。
-    unsafe { std::env::set_var("PATH", value) };
+    *EFFECTIVE_PATH.write() = Some(value.to_string());
 }
 
 /// 合并 PATH 条目:先 `existing` 后 `additions`,去重保序;空段与仅由
@@ -207,12 +222,25 @@ fn capture_login_shell_path() -> Result<String, String> {
         .process_group(0);
 
     let mut child = command.spawn().map_err(|e| format!("spawn {shell}: {e}"))?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "capture stdout unavailable".to_string())?;
+    // 后台并发排空 stdout，避免用户 shell 输出超过 64KiB 管道缓冲区时死锁等待。
+    let reader = std::thread::Builder::new()
+        .name("zhuye-path-stdout".into())
+        .spawn(move || {
+            let mut out = Vec::new();
+            let res = stdout.read_to_end(&mut out);
+            res.map(|_| out)
+        })
+        .map_err(|e| format!("spawn stdout reader: {e}"))?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
             Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(50));
+                std::thread::sleep(std::time::Duration::from_millis(25));
             }
             Ok(None) => {
                 let _ = child.kill();
@@ -222,12 +250,9 @@ fn capture_login_shell_path() -> Result<String, String> {
             Err(error) => return Err(format!("wait {shell}: {error}")),
         }
     }
-    let mut output = Vec::new();
-    child
-        .stdout
-        .take()
-        .ok_or_else(|| "capture stdout unavailable".to_string())?
-        .read_to_end(&mut output)
+    let output = reader
+        .join()
+        .map_err(|_| "stdout reader panicked".to_string())?
         .map_err(|e| format!("read capture output: {e}"))?;
     parse_snapshot_path(&output).ok_or_else(|| "env capture output missing PATH".to_string())
 }

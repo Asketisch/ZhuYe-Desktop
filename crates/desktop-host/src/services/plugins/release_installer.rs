@@ -104,6 +104,15 @@ pub async fn download_and_install_release_plugin(
             .unwrap_or(spec.fallback_version.as_str());
         default_release_asset_name(spec, ver, target_triple)
     });
+    if asset_name.is_empty()
+        || asset_name == "."
+        || asset_name == ".."
+        || asset_name.contains(['/', '\\', '\0'])
+    {
+        return Err(HostError {
+            msg: format!("非法的插件归档文件名: {asset_name:?}"),
+        });
+    }
 
     let client = build_download_client().map_err(|msg| HostError { msg })?;
     let expected_sha = match req.expected_sha256.filter(|s| s.len() == 64) {

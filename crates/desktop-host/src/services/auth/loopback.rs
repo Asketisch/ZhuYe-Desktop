@@ -94,7 +94,15 @@ impl LoopbackCallbackServer {
     pub fn shutdown(&self) {
         self.stop.notify_waiters();
     }
+}
 
+impl Drop for LoopbackCallbackServer {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+impl LoopbackCallbackServer {
     /// 接收用户在远程/受阻浏览器环境下粘贴的完整回环地址，经同口径校验后完成授权。
     pub fn submit_pasted_url(&self, raw: &str) -> HostResult<()> {
         let trimmed = raw.trim();

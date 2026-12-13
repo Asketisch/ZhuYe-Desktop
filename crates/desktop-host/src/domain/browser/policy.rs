@@ -215,7 +215,7 @@ pub fn resolve_download_path(base_dir: &Path, suggested_filename: &str) -> PathB
     base_dir.join(final_name)
 }
 
-/// 校验待上传至网页 `<input type="file">` 的文件路径安全边界（拦截系统敏感目录与凭据文件）。
+/// 校验待上传至网页 `<input type="file">` 的文件路径安全边界（限定工作区内并拦截系统敏感目录与凭据文件）。
 pub fn validate_upload_files(
     raw_paths: &[String],
     workspace: Option<&Path>,
@@ -223,12 +223,19 @@ pub fn validate_upload_files(
     if raw_paths.is_empty() {
         return Err("upload_file 至少需要一个文件路径".into());
     }
+    let ws_canon = workspace
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|ws| {
+            ws.canonicalize()
+                .map_err(|e| format!("当前工作区路径不可规范化: {e}"))
+        })
+        .transpose()?;
     let mut out = Vec::with_capacity(raw_paths.len());
     for raw in raw_paths {
         let candidate = Path::new(raw.trim());
         let joined = if candidate.is_absolute() {
             candidate.to_path_buf()
-        } else if let Some(ws) = workspace.filter(|p| !p.as_os_str().is_empty()) {
+        } else if let Some(ref ws) = ws_canon {
             ws.join(candidate)
         } else {
             return Err(format!("无当前工作区，相对路径无法解析: {raw}"));
@@ -239,18 +246,36 @@ pub fn validate_upload_files(
         if !canonical.is_file() {
             return Err(format!("只能上传常规文件（不支持目录）: {raw}"));
         }
-        let lower = canonical.to_string_lossy().to_ascii_lowercase();
+        // Windows 路径分隔符统一归一化为 `/` 再做黑名单前缀匹配，避免 `\.ssh\` 绕过。
+        let lower = canonical
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase();
         for forbidden in [
             "/.ssh/",
             "/.gnupg/",
             "/.aws/",
+            "/.kube/",
+            "/.docker/config.json",
+            "/.git-credentials",
+            "/.netrc",
+            "/.npmrc",
+            "/.pypirc",
             "/.zhuye/secrets",
+            "/.zhuye/.machine.key",
+            "/library/keychains/",
             "/etc/shadow",
             "/etc/passwd",
+            "/etc/sudoers",
         ] {
             if lower.contains(forbidden) {
                 return Err(format!("安全策略禁止向网页上传敏感目录文件: {raw}"));
             }
+        }
+        if let Some(ref ws) = ws_canon
+            && !canonical.starts_with(ws)
+        {
+            return Err(format!("安全策略禁止向网页上传工作区外文件: {raw}"));
         }
         out.push(canonical);
     }
@@ -277,25 +302,47 @@ fn is_loopback_host(host: &Host<&str>) -> bool {
     match host {
         Host::Domain(d) => d.eq_ignore_ascii_case("localhost") || d.ends_with(".localhost"),
         Host::Ipv4(ip) => ip.is_loopback(),
-        Host::Ipv6(ip) => ip.is_loopback(),
+        Host::Ipv6(ip) => {
+            ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
     }
 }
 
-fn is_private_non_loopback_host(host: &Host<&str>) -> bool {
+pub(crate) fn is_private_non_loopback_host(host: &Host<&str>) -> bool {
     let ip: IpAddr = match host {
         Host::Ipv4(v4) => IpAddr::V4(*v4),
         Host::Ipv6(v6) => IpAddr::V6(*v6),
-        Host::Domain(d) => return d.ends_with(".local") || d.ends_with(".internal"),
+        Host::Domain(d) => {
+            let lower = d.to_ascii_lowercase();
+            return lower.ends_with(".local")
+                || lower.ends_with(".internal")
+                || lower == "metadata.google.internal"
+                || lower == "metadata.goog";
+        }
     };
+    is_private_non_loopback_ip(ip)
+}
+
+fn is_private_non_loopback_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             v4.is_private()
                 || v4.is_link_local()
                 || v4.is_multicast()
                 || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.octets()[0] == 0
                 || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
         }
-        IpAddr::V6(v6) => v6.is_unique_local() || v6.is_unicast_link_local() || v6.is_multicast(),
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return !v4.is_loopback() && is_private_non_loopback_ip(IpAddr::V4(v4));
+            }
+            v6.is_unique_local()
+                || v6.is_unicast_link_local()
+                || v6.is_multicast()
+                || v6.is_unspecified()
+        }
     }
 }
 

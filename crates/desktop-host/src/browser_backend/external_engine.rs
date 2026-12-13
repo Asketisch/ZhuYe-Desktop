@@ -33,6 +33,7 @@ struct ExternalRuntime {
     browser_ws: String,
     process: Option<chrome::BrowserProcess>,
     tabs: HashMap<BrowserTabId, ExternalTabSession>,
+    initial_tab_claimed: bool,
 }
 
 /// 外部本机 Chromium CDP 持久连接引擎。
@@ -57,6 +58,7 @@ impl ExternalCdpEngine {
                 browser_ws,
                 process,
                 tabs: HashMap::new(),
+                initial_tab_claimed: false,
             })),
         })
     }
@@ -101,14 +103,26 @@ impl BrowserEngine for ExternalCdpEngine {
         viewport: (u32, u32),
         scale_factor: f32,
     ) -> Result<(), String> {
-        let mut guard = self.state.lock().await;
-        if guard.tabs.contains_key(tab_id) {
-            return Ok(());
-        }
-        let is_first = guard.tabs.is_empty();
-        let browser_ws = guard.browser_ws.clone();
+        // 仅短锁读取并占用首个复用标记，随后立即释放状态锁，禁止在持锁状态跨越网络 CDP await。
+        let (is_first, browser_ws) = {
+            let mut guard = self.state.lock().await;
+            if guard.tabs.contains_key(tab_id) {
+                return Ok(());
+            }
+            let first = !guard.initial_tab_claimed && guard.tabs.is_empty();
+            if first {
+                guard.initial_tab_claimed = true;
+            }
+            (first, guard.browser_ws.clone())
+        };
         let (target_id, owned_target) = if is_first {
-            let target = super::first_page_target(&browser_ws).await?;
+            let target = match super::first_page_target(&browser_ws).await {
+                Ok(t) => t,
+                Err(err) => {
+                    self.state.lock().await.initial_tab_claimed = false;
+                    return Err(err);
+                }
+            };
             let tid = target
                 .get("targetId")
                 .and_then(Value::as_str)
@@ -183,15 +197,33 @@ impl BrowserEngine for ExternalCdpEngine {
             })
             .await;
 
-        guard.tabs.insert(
-            tab_id.clone(),
-            ExternalTabSession {
-                target_id,
-                owned_target,
-                cmd_tx,
-                cancel,
-            },
-        );
+        let mut dup_target = None;
+        {
+            let mut guard = self.state.lock().await;
+            if guard.tabs.contains_key(tab_id) {
+                cancel.cancel();
+                if owned_target {
+                    dup_target = Some(target_id);
+                }
+            } else {
+                guard.tabs.insert(
+                    tab_id.clone(),
+                    ExternalTabSession {
+                        target_id,
+                        owned_target,
+                        cmd_tx,
+                        cancel,
+                    },
+                );
+            }
+        }
+        if let Some(target_id) = dup_target
+            && let Ok(mut conn) = CdpConnection::connect(&browser_ws).await
+        {
+            let _ = conn
+                .command("Target.closeTarget", json!({ "targetId": target_id }))
+                .await;
+        }
         Ok(())
     }
 

@@ -98,10 +98,7 @@ pub async fn run_stepfun_flow<F>(
 where
     F: FnMut(ProviderAuthStage),
 {
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("构造 StepFun HTTP 客户端失败: {e}"))?;
+    let http = crate::http_client::shared_20s();
 
     let (auth_base, plan_base, payg_base, profile) = endpoints.site_urls(site);
     let auth_base = auth_base.trim_end_matches('/');
