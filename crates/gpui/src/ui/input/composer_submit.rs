@@ -99,7 +99,7 @@ impl ComposerView {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
-        if host.agent.active_workspace().is_none() {
+        if !host.agent.is_foreground_remote() && host.agent.active_workspace().is_none() {
             self.file_root.clear();
             self.file_entries.clear();
             return;
@@ -107,7 +107,9 @@ impl ComposerView {
         cx.spawn(async move |weak, cx| {
             let listing = host
                 .spawn_agent(|agent| async move {
-                    services::files::list_dir(&agent, None, Some(3)).ok()
+                    services::files::list_dir_async(&agent, None, Some(3))
+                        .await
+                        .ok()
                 })
                 .await
                 .ok()

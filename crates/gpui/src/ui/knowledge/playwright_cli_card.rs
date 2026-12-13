@@ -28,11 +28,7 @@ pub(crate) fn render_playwright_cli_card(
     cx: &App,
     h: PlaywrightCliCardHandlers,
 ) -> AnyElement {
-    let is_error = !status.busy
-        && status
-            .message
-            .as_deref()
-            .is_some_and(|m| m.contains("失败") || m.contains("过低") || m.contains("未检测"));
+    let is_error = !status.busy && status.has_error;
 
     let cli_badge = if status.cli_installed {
         let txt = match &status.cli_version {

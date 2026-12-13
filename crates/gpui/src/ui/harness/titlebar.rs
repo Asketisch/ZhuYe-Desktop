@@ -273,7 +273,14 @@ impl Render for TitleBarView {
                                     .size(px(13.0))
                                     .text_color(t.fg_3),
                             )
-                            .child(key_hint("⌘K", &t)),
+                            .child(key_hint(
+                                if cfg!(target_os = "macos") {
+                                    "⌘K"
+                                } else {
+                                    "Ctrl+K"
+                                },
+                                &t,
+                            )),
                         tr("harness.title.palette", cx),
                     ))
                     .child(

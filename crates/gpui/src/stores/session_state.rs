@@ -44,6 +44,11 @@ pub struct SessionState {
     pub(in crate::stores) last_stream_error: Option<Vec<TriedCredential>>,
     pub(in crate::stores) workspace_changes: Vec<WorkspaceChangesEvent>,
     pub(in crate::stores) plugin_capabilities: Option<PluginsConfiguredEvent>,
+    pub(in crate::stores) cache_warming: Option<zhuye_protocol::event_msg::CacheWarmingEvent>,
+    pub(in crate::stores) stream_recovery: Option<zhuye_protocol::event_msg::StreamRecoveryEvent>,
+    pub(in crate::stores) task_budget: Option<zhuye_protocol::event_msg::TaskBudgetSnapshotEvent>,
+    /// SSH 远程会话连接/断线状态变更信号（驱动聊天页顶栏与断线恢复横幅实时刷新）。
+    pub(in crate::stores) remote_status_rev: u64,
 }
 
 impl SessionState {
@@ -149,6 +154,15 @@ impl SessionState {
         }
         if self.plugin_capabilities.is_none() {
             self.plugin_capabilities = bg.plugin_capabilities;
+        }
+        if self.cache_warming.is_none() {
+            self.cache_warming = bg.cache_warming;
+        }
+        if self.stream_recovery.is_none() {
+            self.stream_recovery = bg.stream_recovery;
+        }
+        if self.task_budget.is_none() {
+            self.task_budget = bg.task_budget;
         }
     }
 }

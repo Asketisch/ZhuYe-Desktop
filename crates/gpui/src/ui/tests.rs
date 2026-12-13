@@ -40,6 +40,7 @@ pub(crate) fn boot_ui_harness(cx: &mut TestAppContext) -> Entity<HarnessAppShell
         // 会被机器上的真实模型组污染,测试持久化也不得落盘到用户目录)。
         HostRuntime::boot_for_test(MinimalAgent::new_empty_isolated(), cx)
             .expect("host boot for test");
+        crate::app::wire_menu_commands(cx);
     });
     let mut shell_out = None;
     let (_root, _vcx) = cx.add_window_view(|window, cx| {

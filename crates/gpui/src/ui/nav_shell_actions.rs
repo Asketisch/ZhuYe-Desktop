@@ -193,15 +193,7 @@ impl ShellActions {
         Self::update_with_prefs(cx, |s, prefs, cx| {
             s.inspector_tab = tab;
             if let Some(p) = prefs {
-                let wire = match tab {
-                    InspectorTab::Overview => "overview",
-                    InspectorTab::Changes => "changes",
-                    InspectorTab::Plan => "plan",
-                    InspectorTab::Browser => "browser",
-                    InspectorTab::Sessions => "sessions",
-                    InspectorTab::Diff => "diff",
-                };
-                p.update(|d| d.shell_ui.inspector_tab = wire.to_string());
+                p.update(|d| d.shell_ui.inspector_tab = tab.as_wire().to_string());
             }
             cx.notify();
         });

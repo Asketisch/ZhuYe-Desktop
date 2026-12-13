@@ -5,6 +5,7 @@ pub mod activity_rows;
 pub mod activity_summary;
 pub(crate) mod chat_header;
 pub mod chat_ops;
+mod chat_remote;
 pub mod chat_view;
 pub mod home;
 pub(crate) mod message_items;

@@ -12,7 +12,7 @@ use crate::app::HostRuntime;
 use crate::i18n::I18nState;
 use crate::stores::ShellUiHandle;
 use crate::theme::tokens::RADIUS_MD;
-use crate::ui::connect::{HooksPageView, KmsPanelView};
+use crate::ui::connect::{HooksPageView, KmsPanelView, RemotePageView, SandboxPageView};
 use crate::ui::knowledge::{
     MarketplacePageView, MarketplaceTab, McpPageView, MemoryPageView, PermissionsPageView,
 };
@@ -26,7 +26,7 @@ use crate::ui::settings::sections::{
     SettingsSectionState, render_advanced_section, render_appearance_section,
     render_behavior_section, render_general_section, render_personalization_section,
 };
-use crate::ui::telemetry::UsagePageView;
+use crate::ui::telemetry::{TracePageView, UsagePageView};
 use crate::widgets::code_diff::CodeViewerView;
 
 /// 全屏两栏系统设置视图。
@@ -44,7 +44,10 @@ pub struct SettingsView {
     automation: Option<Entity<AutomationPageView>>,
     kms: Option<Entity<KmsPanelView>>,
     hooks: Option<Entity<HooksPageView>>,
+    sandbox: Option<Entity<SandboxPageView>>,
+    remote: Option<Entity<RemotePageView>>,
     usage: Option<Entity<UsagePageView>>,
+    trace: Option<Entity<TracePageView>>,
     pub(crate) error: Option<String>,
     pub(crate) loaded: bool,
 }
@@ -96,7 +99,10 @@ impl SettingsView {
             automation: None,
             kms: None,
             hooks: None,
+            sandbox: None,
+            remote: None,
             usage: None,
+            trace: None,
             error: None,
             loaded: false,
         }
@@ -215,10 +221,31 @@ impl SettingsView {
                     .clone();
                 div().size_full().min_h(px(0.0)).child(v).into_any_element()
             }
+            "sandbox" => {
+                let v = self
+                    .sandbox
+                    .get_or_insert_with(|| cx.new(|cx| SandboxPageView::new(true, window, cx)))
+                    .clone();
+                div().size_full().min_h(px(0.0)).child(v).into_any_element()
+            }
+            "remote" => {
+                let v = self
+                    .remote
+                    .get_or_insert_with(|| cx.new(|cx| RemotePageView::new(true, window, cx)))
+                    .clone();
+                div().size_full().min_h(px(0.0)).child(v).into_any_element()
+            }
             "usage" => {
                 let v = self
                     .usage
                     .get_or_insert_with(|| cx.new(|cx| UsagePageView::new(true, cx)))
+                    .clone();
+                div().size_full().min_h(px(0.0)).child(v).into_any_element()
+            }
+            "trace" => {
+                let v = self
+                    .trace
+                    .get_or_insert_with(|| cx.new(|cx| TracePageView::new(true, window, cx)))
                     .clone();
                 div().size_full().min_h(px(0.0)).child(v).into_any_element()
             }
@@ -255,7 +282,10 @@ impl Render for SettingsView {
                 | "automation"
                 | "kms"
                 | "hooks"
+                | "sandbox"
+                | "remote"
                 | "usage"
+                | "trace"
         );
         div()
             .id("zhuye-settings-page")

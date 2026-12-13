@@ -51,12 +51,13 @@ impl ComposerView {
             let wt_name_bg = wt_name.clone();
             let res = host
                 .spawn(async move {
-                    let wt = services::git::create_worktree(
+                    let wt = services::git::create_worktree_async(
                         &agent,
                         &wt_name_bg,
                         branch_ref.as_deref(),
                         None,
-                    )?;
+                    )
+                    .await?;
                     services::workspaces::set_workspace(&agent, wt.path.clone(), Some(true))
                         .await?;
                     let effective_perm_mode = if enter_plan_mode {

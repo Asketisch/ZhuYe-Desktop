@@ -22,10 +22,12 @@ impl GitPageView {
             let agent = host.agent.clone();
             let res = host
                 .spawn(async move {
-                    let st = services::git::git_status(&agent)?;
-                    let diff = services::git::git_diff(&agent, Some(staged))?;
-                    let log = services::git::git_log(&agent, Some(25))?;
-                    let br = services::git::git_branches(&agent).unwrap_or_default();
+                    let st = services::git::git_status_async(&agent).await?;
+                    let diff = services::git::git_diff_async(&agent, Some(staged)).await?;
+                    let log = services::git::git_log_async(&agent, Some(25)).await?;
+                    let br = services::git::git_branches_async(&agent)
+                        .await
+                        .unwrap_or_default();
                     Ok::<_, zhuye_desktop_host::HostError>((st, diff, log, br))
                 })
                 .await;
@@ -67,9 +69,9 @@ impl GitPageView {
             let res = host
                 .spawn_agent(|agent| async move {
                     if unstage {
-                        services::git::git_unstage(&agent, &paths)
+                        services::git::git_unstage_async(&agent, &paths).await
                     } else {
-                        services::git::git_stage(&agent, &paths)
+                        services::git::git_stage_async(&agent, &paths).await
                     }
                 })
                 .await;
@@ -101,7 +103,9 @@ impl GitPageView {
             .update(cx, |i, cx| i.set_value("", window, cx));
         cx.spawn(async move |weak, cx| {
             let res = host
-                .spawn_agent(|agent| async move { services::git::git_commit(&agent, &msg) })
+                .spawn_agent(
+                    |agent| async move { services::git::git_commit_async(&agent, &msg).await },
+                )
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.mutating = false;
@@ -132,7 +136,9 @@ impl GitPageView {
         self.branch_menu_open = false;
         cx.spawn(async move |weak, cx| {
             let res = host
-                .spawn_agent(|agent| async move { services::git::git_checkout(&agent, &branch) })
+                .spawn_agent(|agent| async move {
+                    services::git::git_checkout_async(&agent, &branch).await
+                })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 if let Ok(Err(e)) = res {

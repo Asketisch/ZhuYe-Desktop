@@ -97,6 +97,7 @@ impl MarketplacePageView {
                     on_set_mirror_mode: Rc::new(move |mode, _, cx| {
                         let _ = wr2.update(cx, |this, cx| {
                             this.mirror_mode = mode;
+                            this.persist_download_accel(cx);
                             cx.notify();
                         });
                     }),

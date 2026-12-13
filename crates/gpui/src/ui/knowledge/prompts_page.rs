@@ -114,6 +114,8 @@ impl Render for PromptsPageView {
         div()
             .id("zhuye-prompts-page")
             .size_full()
+            .min_w(px(0.0))
+            .overflow_hidden()
             .flex()
             .flex_col()
             .bg(t.bg)
@@ -159,11 +161,12 @@ impl Render for PromptsPageView {
             )
             .child(
                 div()
-                    .id("prompts-scroll")
+                    .id("prompts-scroll-area")
                     .flex_1()
+                    .w_full()
+                    .min_w(px(0.0))
                     .min_h(px(0.0))
                     .overflow_y_scrollbar()
-                    .id("prompts-scroll-area")
                     .p(px(20.0))
                     .flex()
                     .flex_col()
@@ -172,6 +175,9 @@ impl Render for PromptsPageView {
                         el.when_some(self.effective.clone(), |el, eff| {
                             el.child(
                                 div()
+                                    .w_full()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
                                     .p(px(12.0))
                                     .rounded(px(RADIUS_MD))
                                     .bg(t.surface)

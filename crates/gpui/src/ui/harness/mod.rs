@@ -1,5 +1,6 @@
 //! Wave 1 核心工作台外壳视图模块集合（TitleBar / Sidebar / Dock / Inspector / StatusBar / Palette）。
 
+pub mod about_dialog;
 pub mod bottom_dock;
 #[cfg(all(test, feature = "test-support"))]
 mod context_ring_tests;
@@ -49,6 +50,8 @@ mod leaderboards_detail;
 mod leaderboards_list;
 #[cfg(all(test, feature = "test-support"))]
 mod leaderboards_tests;
+#[cfg(all(test, feature = "test-support"))]
+mod menu_actions_tests;
 pub mod palette;
 pub mod palette_catalog;
 pub mod plan_dock;
@@ -72,6 +75,7 @@ mod todo_capsule_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod ux_polish_tests;
 
+pub use about_dialog::AboutDialog;
 pub use bottom_dock::BottomTerminalDock;
 pub use dock::DockPanelView;
 pub use inspector::InspectorView;

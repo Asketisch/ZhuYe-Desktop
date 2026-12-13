@@ -188,9 +188,11 @@ impl DockPanelView {
         cx.spawn(async move |weak, cx| {
             let agent = host.agent.clone();
             let diff = host
-                .spawn(
-                    async move { services::git::git_diff(&agent, Some(false)).unwrap_or_default() },
-                )
+                .spawn(async move {
+                    services::git::git_diff_async(&agent, Some(false))
+                        .await
+                        .unwrap_or_default()
+                })
                 .await
                 .unwrap_or_default();
             let _ = weak.update(cx, |this, cx| {
@@ -217,9 +219,9 @@ impl DockPanelView {
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let listing = host
-                .spawn_agent(
-                    |agent| async move { services::files::list_dir(&agent, None, Some(4)) },
-                )
+                .spawn_agent(|agent| async move {
+                    services::files::list_dir_async(&agent, None, Some(4)).await
+                })
                 .await
                 .ok()
                 .and_then(|r| r.ok());
@@ -253,10 +255,20 @@ impl DockPanelView {
         cx.notify();
         cx.spawn(async move |weak, cx| {
             let req_path = path.clone();
-            let file_res = cx
-                .background_executor()
-                .spawn(async move { services::files::read_file(&agent, &req_path).ok() })
-                .await;
+            let file_res = if agent.is_foreground_remote() {
+                host.spawn(async move {
+                    services::files::read_file_async(&agent, &req_path)
+                        .await
+                        .ok()
+                })
+                .await
+                .ok()
+                .flatten()
+            } else {
+                cx.background_executor()
+                    .spawn(async move { services::files::read_file(&agent, &req_path).ok() })
+                    .await
+            };
             let Some(file_res) = file_res else {
                 return;
             };

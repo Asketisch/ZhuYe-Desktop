@@ -9,6 +9,8 @@ mod agents_subagents;
 pub mod agents_tab;
 pub mod automation_page;
 pub mod goals_page;
+#[cfg(all(test, feature = "test-support"))]
+mod goals_page_tests;
 mod tasks_board;
 mod tasks_squad;
 pub mod tasks_tab;

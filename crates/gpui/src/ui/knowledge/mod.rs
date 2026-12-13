@@ -17,6 +17,8 @@ pub mod memory_ops;
 pub mod memory_page;
 pub mod memory_preferences;
 pub mod models_page;
+#[cfg(all(test, feature = "test-support"))]
+mod models_prompts_tests;
 pub mod permissions_page;
 pub mod playwright_cli_card;
 pub mod plugin_config_form;
@@ -26,6 +28,8 @@ pub mod prompts_page;
 pub mod release_plugins_card;
 pub mod skills_tab;
 
+#[cfg(all(test, feature = "test-support"))]
+mod mirror_prefs_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod plugins_tests;
 #[cfg(all(test, feature = "test-support"))]

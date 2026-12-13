@@ -18,7 +18,8 @@ use crate::stores::preferences::PreferencesStore;
 use crate::stores::queue::{
     pop_next_for_active_session, select_has_pending_interaction, select_is_turn_running,
 };
-use crate::stores::reducer::{PendingToast, ReduceEffects, push_toast};
+use crate::stores::reducer::{PendingSystemNote, PendingToast, ReduceEffects, push_toast};
+use crate::stores::turns::append_item;
 use crate::stores::types::{TurnItem, now_ms};
 
 impl AgentStore {
@@ -34,6 +35,19 @@ impl AgentStore {
                 continue;
             };
             push_toast(&mut self.state, item.kind, msg);
+        }
+    }
+
+    pub(crate) fn materialize_system_notes(&mut self, notes: &[PendingSystemNote], locale: Locale) {
+        for note in notes {
+            let pairs: Vec<(&str, &str)> =
+                note.vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            let text = t_vars(note.i18n_key, locale, &pairs);
+            append_item(
+                &mut self.state.current.turns,
+                &note.turn_id,
+                TurnItem::SystemNote { text },
+            );
         }
     }
 

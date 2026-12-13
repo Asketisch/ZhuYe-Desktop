@@ -6,6 +6,7 @@ use gpui_kit::{
     Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_config::{ZhuyeConfig, load_from_str};
+use zhuye_desktop_host::domain::download_mirrors::MirrorMode;
 use zhuye_desktop_host::services::maintenance::UpdateInfo;
 use zhuye_desktop_host::services::runtime_status::{ConfigInfo, CredentialPoolStatus};
 
@@ -173,21 +174,103 @@ where
                         .on_click(move |_, w, cx| on_check_update(w, cx)),
                     t,
                 ))
+                .child({
+                    let accel = cx
+                        .try_global::<PreferencesStore>()
+                        .map(|p| p.read(|d| d.download_accel.clone()))
+                        .unwrap_or_default();
+                    let cur_custom_auto = accel.custom_mirror.clone();
+                    let cur_custom_direct = accel.custom_mirror.clone();
+                    settings_row(
+                        tr("settings.updates.mirrorLabel", cx),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(
+                                pill_btn(
+                                    "set-upd-mirror-auto",
+                                    tr("marketplace.mirrorAuto", cx),
+                                    accel.mode != MirrorMode::DirectFirst,
+                                    t,
+                                )
+                                .on_click(move |_, _, cx| {
+                                    if let Some(p) = cx.try_global::<PreferencesStore>() {
+                                        p.set_download_accel(
+                                            zhuye_desktop_host::domain::download_mirrors::DownloadAccelerationOptions {
+                                                mode: MirrorMode::AutoFailover,
+                                                custom_mirror: cur_custom_auto.clone(),
+                                            },
+                                        );
+                                        cx.refresh_windows();
+                                    }
+                                }),
+                            )
+                            .child(
+                                pill_btn(
+                                    "set-upd-mirror-direct",
+                                    tr("marketplace.mirrorDirect", cx),
+                                    accel.mode == MirrorMode::DirectFirst,
+                                    t,
+                                )
+                                .on_click(move |_, _, cx| {
+                                    if let Some(p) = cx.try_global::<PreferencesStore>() {
+                                        p.set_download_accel(
+                                            zhuye_desktop_host::domain::download_mirrors::DownloadAccelerationOptions {
+                                                mode: MirrorMode::DirectFirst,
+                                                custom_mirror: cur_custom_direct.clone(),
+                                            },
+                                        );
+                                        cx.refresh_windows();
+                                    }
+                                }),
+                            ),
+                        t,
+                    )
+                })
                 .when_some(st.update_info.as_ref(), |card, u| {
+                    let release_url = u.release_url.clone().filter(|s| !s.trim().is_empty());
                     card.child(
                         div()
-                            .text_size(px(t.fs_xs))
-                            .text_color(if u.update_available { t.ok } else { t.fg_3 })
-                            .child(if let Some(e) = &u.error {
-                                tr_vars("updater.error", &[("err", e)], cx)
-                            } else if u.update_available {
-                                tr_vars(
-                                    "updater.newRelease",
-                                    &[("version", u.latest_version.as_deref().unwrap_or(""))],
-                                    cx,
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .text_size(px(t.fs_xs))
+                                    .text_color(if u.update_available { t.ok } else { t.fg_3 })
+                                    .child(if let Some(e) = &u.error {
+                                        tr_vars("updater.error", &[("err", e)], cx)
+                                    } else if u.update_available {
+                                        tr_vars(
+                                            "updater.newRelease",
+                                            &[(
+                                                "version",
+                                                u.latest_version.as_deref().unwrap_or(""),
+                                            )],
+                                            cx,
+                                        )
+                                    } else {
+                                        tr("settings.updates.upToDate", cx)
+                                    }),
+                            )
+                            .when_some(release_url, |row, url| {
+                                row.child(
+                                    pill_btn(
+                                        "set-upd-open",
+                                        tr("settings.updates.openRelease", cx),
+                                        u.update_available,
+                                        t,
+                                    )
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            crate::os::open_safe_external_url(&url, cx);
+                                        },
+                                    ),
                                 )
-                            } else {
-                                tr("settings.updates.upToDate", cx)
                             }),
                     )
                 }),

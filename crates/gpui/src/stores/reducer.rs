@@ -6,6 +6,7 @@ use zhuye_protocol::event_msg::{
 use zhuye_protocol::{EVENT_ID_NONE, Event};
 
 mod background;
+mod diagnostics;
 mod gates;
 mod helpers;
 mod prompts;
@@ -42,6 +43,8 @@ use crate::stores::types::{
 pub struct ReduceEffects {
     /// 需要产生或显示的轻提示条目（包含国际化键或格式化原文）。
     pub toasts: Vec<PendingToast>,
+    /// 需要按当前语言物化进回合时间线的系统提示项。
+    pub system_notes: Vec<PendingSystemNote>,
     /// 本次事件让回合并发完成或中断，需要检查排队消息排空。
     pub drain_queue: bool,
     /// 收到单次 `token_count`，触发自动压缩阈值检查。
@@ -62,6 +65,14 @@ pub struct ReduceEffects {
     pub extensions_rescanned: bool,
     pub side_channel_changed: bool,
     pub subagent_status_updated: bool,
+}
+
+/// 需要按活跃语言物化为 `TurnItem::SystemNote` 的延时系统提示。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingSystemNote {
+    pub turn_id: String,
+    pub i18n_key: &'static str,
+    pub vars: Vec<(&'static str, String)>,
 }
 
 /// 延迟生成国际化文案的 Toast 指令。
@@ -93,7 +104,7 @@ impl PendingToast {
     }
 }
 
-/// 对 `AgentState` 原地归约单条协议事件（全 63 变体穷举，编译器强制奇偶同步）。
+/// 对 `AgentState` 原地归约单条协议事件（全 66 变体穷举，编译器强制奇偶同步）。
 pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
     let mut effects = ReduceEffects::default();
     let event_id = event.id.as_str();
@@ -110,6 +121,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
             if ev.context_window_size.is_some() {
                 state.current.context_window_size = ev.context_window_size;
             }
+            state.current.remote_status_rev = state.current.remote_status_rev.wrapping_add(1);
         }
         EventMsg::TurnStarted(ev) => {
             let rollout = ev.turn_id.to_string();
@@ -396,44 +408,29 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
         EventMsg::GuardStats(ev) => {
             state.guard_stats = Some(ev.clone());
         }
-        EventMsg::CacheWarming(_)
-        | EventMsg::StreamRecoveryStarted(_)
-        | EventMsg::StreamRecoveryAnchorSelected(_)
-        | EventMsg::StreamRecoveryTailDiscarded(_)
-        | EventMsg::StreamRecoveryRetryStarted(_) => {}
+        EventMsg::CacheWarming(ev) => self::diagnostics::apply_cache_warming(state, ev),
+        EventMsg::StreamRecoveryStarted(ev) => {
+            self::diagnostics::apply_stream_recovery(state, ev, true, &mut effects)
+        }
+        EventMsg::StreamRecoveryAnchorSelected(ev)
+        | EventMsg::StreamRecoveryTailDiscarded(ev)
+        | EventMsg::StreamRecoveryRetryStarted(ev) => {
+            self::diagnostics::apply_stream_recovery(state, ev, false, &mut effects)
+        }
         EventMsg::ToolExecutionUncertain(ev) => {
             let tid = resolve_active_turn_id(state, event_id);
-            append_item(
-                &mut state.current.turns,
+            self::diagnostics::apply_tool_execution_uncertain(
                 &tid,
-                TurnItem::SystemNote {
-                    text: format!(
-                        "tool execution uncertain after recovery: {} ({})",
-                        ev.tool_name, ev.call_id
-                    ),
-                },
+                &ev.tool_name,
+                &ev.call_id,
+                &mut effects,
             );
         }
-        EventMsg::TaskBudgetSnapshot(_) => {}
+        EventMsg::TaskBudgetSnapshot(ev) => self::diagnostics::apply_task_budget(state, ev),
         EventMsg::BackgroundTaskUpdated(ev) => {
             self::background::apply_background_task_updated(state, ev, &mut effects);
         }
-        EventMsg::WorkspaceChanges(ev) => {
-            if let Some(existing) = state
-                .current
-                .workspace_changes
-                .iter_mut()
-                .find(|cur| cur.turn_id == ev.turn_id)
-            {
-                *existing = ev.clone();
-            } else {
-                state.current.workspace_changes.push(ev.clone());
-                if state.current.workspace_changes.len() > 50 {
-                    let excess = state.current.workspace_changes.len() - 50;
-                    state.current.workspace_changes.drain(0..excess);
-                }
-            }
-        }
+        EventMsg::WorkspaceChanges(ev) => self::diagnostics::apply_workspace_changes(state, ev),
         EventMsg::PluginsConfigured(ev) | EventMsg::PluginState(ev) => {
             state.current.plugin_capabilities = Some(ev.clone());
         }

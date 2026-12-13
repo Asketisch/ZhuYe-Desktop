@@ -30,6 +30,7 @@ pub enum TraceTab {
 
 /// 可观测性中心实体。
 pub struct TracePageView {
+    embedded: bool,
     pub tab: TraceTab,
     sessions: Vec<TraceSessionSummary>,
     selected_sid: Option<String>,
@@ -38,16 +39,17 @@ pub struct TracePageView {
     selected_day: Option<String>,
     spans: Vec<TraceSpan>,
     plugin_hints: Vec<PluginUiHintInfo>,
-    activity: Entity<ActivityTabState>,
-    media: Entity<MediaTabState>,
+    pub(crate) activity: Entity<ActivityTabState>,
+    pub(crate) media: Entity<MediaTabState>,
     error: Option<String>,
 }
 
 impl TracePageView {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(embedded: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let activity = cx.new(|cx| ActivityTabState::new(window, cx));
         let media = cx.new(|cx| MediaTabState::new(window, cx));
         let mut this = Self {
+            embedded,
             tab: TraceTab::Calls,
             sessions: Vec::new(),
             selected_sid: None,
@@ -123,35 +125,36 @@ impl TracePageView {
                 self.sessions.iter().map(|s| {
                     let active = self.selected_sid.as_deref() == Some(s.session_id.as_str());
                     let sid = s.session_id.clone();
-                    div()
-                        .id(gpui_kit::SharedString::from(format!(
-                            "tr-s-{}",
-                            s.session_id
-                        )))
-                        .p(px(10.0))
-                        .rounded(px(RADIUS_MD))
-                        .bg(if active { t.accent_soft } else { t.surface })
-                        .border_1()
-                        .border_color(if active { t.accent_line } else { t.line })
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.selected_sid = Some(sid.clone());
-                            this.refresh(cx);
-                        }))
-                        .child(
-                            div()
-                                .text_size(px(t.fs_xs))
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(t.fg)
-                                .child(s.title.clone()),
-                        )
-                        .child(div().text_size(px(t.fs_xs - 1.0)).text_color(t.fg_3).child(
-                            tr_vars(
-                                "trace.callsHeader",
-                                &[("calls", s.calls.to_string()), ("model", s.model.clone())],
-                                cx,
-                            ),
-                        ))
+                    let row_id = gpui_kit::ElementId::Name(format!("tr-s-{}", s.session_id).into());
+                    crate::ui::primitives::named_debug_selector(
+                        div()
+                            .id(row_id.clone())
+                            .p(px(10.0))
+                            .rounded(px(RADIUS_MD))
+                            .bg(if active { t.accent_soft } else { t.surface })
+                            .border_1()
+                            .border_color(if active { t.accent_line } else { t.line })
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.selected_sid = Some(sid.clone());
+                                this.refresh(cx);
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(t.fs_xs))
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(t.fg)
+                                    .child(s.title.clone()),
+                            )
+                            .child(div().text_size(px(t.fs_xs - 1.0)).text_color(t.fg_3).child(
+                                tr_vars(
+                                    "trace.callsHeader",
+                                    &[("calls", s.calls.to_string()), ("model", s.model.clone())],
+                                    cx,
+                                ),
+                            )),
+                        &row_id,
+                    )
                 }),
             ))
             .child(div().flex_1().flex().flex_col().gap(px(8.0)).children(
@@ -333,7 +336,7 @@ impl Render for TracePageView {
             .bg(t.bg)
             .child(
                 div()
-                    .px(px(20.0))
+                    .px(px(if self.embedded { 12.0 } else { 20.0 }))
                     .py(px(14.0))
                     .border_b_1()
                     .border_color(t.line)
@@ -347,10 +350,12 @@ impl Render for TracePageView {
                             .flex()
                             .items_center()
                             .gap(px(8.0))
-                            .child(
-                                icon_btn("trace-back", IconName::ArrowLeft, false, &t)
-                                    .on_click(|_, _, cx| NavController::go_chat(cx)),
-                            )
+                            .when(!self.embedded, |row| {
+                                row.child(
+                                    icon_btn("trace-back", IconName::ArrowLeft, false, &t)
+                                        .on_click(|_, _, cx| NavController::go_chat(cx)),
+                                )
+                            })
                             .child(Icon::new(IconName::Cpu).size(px(16.0)).text_color(t.accent))
                             .child(
                                 div()

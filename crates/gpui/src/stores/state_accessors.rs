@@ -118,6 +118,26 @@ impl AgentState {
         &self.current.compactions
     }
 
+    /// 最近一次提示词缓存保温状态快照（`CacheWarming`）。
+    pub fn cache_warming(&self) -> Option<&zhuye_protocol::event_msg::CacheWarmingEvent> {
+        self.current.cache_warming.as_ref()
+    }
+
+    /// 最近一次流锚点恢复诊断事件（`StreamRecovery*`）。
+    pub fn stream_recovery(&self) -> Option<&zhuye_protocol::event_msg::StreamRecoveryEvent> {
+        self.current.stream_recovery.as_ref()
+    }
+
+    /// 最近一次任务树预算账本快照（`TaskBudgetSnapshot`）。
+    pub fn task_budget(&self) -> Option<&zhuye_protocol::event_msg::TaskBudgetSnapshotEvent> {
+        self.current.task_budget.as_ref()
+    }
+
+    /// SSH 远程连接状态版本号。
+    pub fn remote_status_rev(&self) -> u64 {
+        self.current.remote_status_rev
+    }
+
     /// 最近一次会话级错误文案。
     pub fn last_error(&self) -> Option<&str> {
         self.current.last_error.as_deref()
@@ -276,6 +296,10 @@ impl AgentState {
             last_stream_error: self.current.last_stream_error.clone(),
             workspace_changes: self.current.workspace_changes.clone(),
             plugin_capabilities: self.current.plugin_capabilities.clone(),
+            cache_warming: self.current.cache_warming.clone(),
+            stream_recovery: self.current.stream_recovery.clone(),
+            task_budget: self.current.task_budget.clone(),
+            remote_status_rev: self.current.remote_status_rev,
         };
         if !include_turns {
             current.turns.shrink_to_fit();

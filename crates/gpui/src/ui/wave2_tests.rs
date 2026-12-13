@@ -284,14 +284,13 @@ async fn settings_memory_tab_refreshes_without_tokio_panic(cx: &mut TestAppConte
     vcx.simulate_click(add_btn.center(), Modifiers::default());
     draw_and_settle(&mut vcx);
 
-    // 确认未实测的远程能力在设置导航中已隐藏。
-    assert!(
-        vcx.debug_bounds("set-nav-remote").is_none(),
-        "未验证的远程设置入口应隐藏"
-    );
-
-    // 确认独立拆分后的「子智能体 / 自动化 / 知识库」入口均在设置导航中。
-    for expected_nav in ["set-nav-agents", "set-nav-automation", "set-nav-kms"] {
+    // 确认独立拆分后的「子智能体 / 自动化 / 知识库」及已开放的「远程接入」入口均在设置导航中。
+    for expected_nav in [
+        "set-nav-agents",
+        "set-nav-automation",
+        "set-nav-kms",
+        "set-nav-remote",
+    ] {
         assert!(
             vcx.debug_bounds(expected_nav).is_some(),
             "设置左侧栏应包含独立导航项 {expected_nav}"
@@ -310,6 +309,7 @@ async fn settings_memory_tab_refreshes_without_tokio_panic(cx: &mut TestAppConte
         "agents",
         "automation",
         "kms",
+        "remote",
         "plugins",
         "mcp",
         "skills",

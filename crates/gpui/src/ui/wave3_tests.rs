@@ -43,7 +43,16 @@ async fn wave3_routes_render_and_settings_tabs_mount(cx: &mut TestAppContext) {
         });
     }
 
-    for tab in ["agents", "automation", "kms", "hooks", "usage"] {
+    for tab in [
+        "agents",
+        "automation",
+        "kms",
+        "hooks",
+        "sandbox",
+        "remote",
+        "usage",
+        "trace",
+    ] {
         vcx.update(|_, cx| {
             NavController::open_settings_tab(tab, cx);
             assert_eq!(
@@ -64,10 +73,17 @@ async fn wave3_routes_render_and_settings_tabs_mount(cx: &mut TestAppContext) {
     vcx.update(|_, _cx| {
         assert_eq!(services::telemetry::daily_activity_buckets().len(), 91);
         assert!(services::connect::list_hook_events().len() >= 12);
-        assert!(
-            !palette_catalog().iter().any(|p| p.id == "nav.remote"),
-            "远程入口应在命令面板中隐藏"
-        );
+        let ids: Vec<&str> = palette_catalog().iter().map(|p| p.id).collect();
+        for required in [
+            "nav.trace",
+            "nav.sandbox",
+            "nav.remote",
+            "nav.goals",
+            "nav.models",
+            "nav.prompts",
+        ] {
+            assert!(ids.contains(&required), "命令面板应包含 `{required}` 入口");
+        }
     });
 }
 

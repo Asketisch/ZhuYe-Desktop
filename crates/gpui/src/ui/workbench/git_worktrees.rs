@@ -16,7 +16,7 @@ use crate::stores::AgentStoreHandle;
 use crate::stores::types::ToastKind;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, theme, tr};
+use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, theme, tr, tr_vars};
 
 /// Git Worktrees 与 PR 子面板。
 pub struct GitWorktreeSection {
@@ -26,10 +26,21 @@ pub struct GitWorktreeSection {
     busy: bool,
     loaded: bool,
     error: Option<String>,
+    last_workspace_rev: u64,
 }
 
 impl GitWorktreeSection {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let nav = NavController::entity(cx);
+        let initial_ws_rev = nav.read(cx).workspace_rev;
+        cx.observe(&nav, |this, nav, cx| {
+            let rev = nav.read(cx).workspace_rev;
+            if rev != this.last_workspace_rev {
+                this.last_workspace_rev = rev;
+                this.refresh(cx);
+            }
+        })
+        .detach();
         let wt_ph = tr("git.worktreePh", cx);
         let wt_name = cx.new(|cx| InputState::new(window, cx).placeholder(wt_ph));
         cx.subscribe_in(&wt_name, window, |this, _, ev: &InputEvent, _, cx| {
@@ -53,6 +64,7 @@ impl GitWorktreeSection {
             busy: false,
             loaded: false,
             error: None,
+            last_workspace_rev: initial_ws_rev,
         }
     }
 
@@ -66,8 +78,10 @@ impl GitWorktreeSection {
             let agent = host.agent.clone();
             let res = host
                 .spawn(async move {
-                    let wt = services::git::list_worktrees(&agent).unwrap_or_default();
-                    let pr = services::git::gh_pr_list(&agent, Some(20));
+                    let wt = services::git::list_worktrees_async(&agent)
+                        .await
+                        .unwrap_or_default();
+                    let pr = services::git::gh_pr_list_async(&agent, Some(20)).await;
                     (wt, pr)
                 })
                 .await;
@@ -103,7 +117,7 @@ impl GitWorktreeSection {
         cx.spawn(async move |weak, cx| {
             let res = host
                 .spawn_agent(|agent| async move {
-                    services::git::create_worktree(&agent, name.trim(), None, None)
+                    services::git::create_worktree_async(&agent, name.trim(), None, None).await
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
@@ -125,8 +139,23 @@ impl GitWorktreeSection {
         };
         cx.spawn(async move |weak, cx| {
             let _ = host
+                .spawn_agent(|agent| async move {
+                    services::git::remove_worktree_async(&agent, &path, false).await
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| this.refresh(cx));
+        })
+        .detach();
+    }
+
+    fn prune_worktrees(&mut self, cx: &mut Context<Self>) {
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        cx.spawn(async move |weak, cx| {
+            let _ = host
                 .spawn_agent(
-                    |agent| async move { services::git::remove_worktree(&agent, &path, false) },
+                    |agent| async move { services::git::prune_worktrees_async(&agent).await },
                 )
                 .await;
             let _ = weak.update(cx, |this, cx| this.refresh(cx));
@@ -138,7 +167,40 @@ impl GitWorktreeSection {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
+        let is_remote = host.agent.is_foreground_remote();
         cx.spawn(async move |_, cx| {
+            if is_remote {
+                let target_path = path.clone();
+                let res = host
+                    .spawn_agent(|agent| async move {
+                        let sessions = services::connect::list_remote_sessions(&agent).await;
+                        let Some(fg) = sessions.into_iter().find(|s| s.is_foreground) else {
+                            return Err(zhuye_desktop_host::HostError {
+                                msg: "未找到前台远程 SSH 会话".into(),
+                            });
+                        };
+                        services::connect::remote_switch_cwd(&agent, &fg.sid, target_path).await
+                    })
+                    .await;
+                cx.update(|cx| match res {
+                    Ok(Ok(())) => {
+                        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                            h.0.update(cx, |s, cx| {
+                                let msg = tr_vars("git.remoteSwitchedCwd", &[("cwd", path)], cx);
+                                s.push_toast(ToastKind::Success, msg, cx);
+                            });
+                        }
+                        NavController::notify_workspace_changed(cx);
+                    }
+                    Ok(Err(e)) => {
+                        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                            h.0.update(cx, |s, cx| s.push_toast(ToastKind::Error, e.msg, cx));
+                        }
+                    }
+                    Err(_) => {}
+                });
+                return;
+            }
             let res = host
                 .spawn_agent(|agent| async move {
                     services::workspaces::set_workspace(&agent, path, Some(true)).await
@@ -205,11 +267,7 @@ impl Render for GitWorktreeSection {
                                     .child(
                                         pill_btn("wt-prune", tr("common.prune", cx), false, &t)
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                if let Some(host) = cx.try_global::<HostRuntime>() {
-                                                    let _ =
-                                                        services::git::prune_worktrees(&host.agent);
-                                                }
-                                                this.refresh(cx);
+                                                this.prune_worktrees(cx);
                                             })),
                                     )
                                     .child(

@@ -131,3 +131,98 @@ async fn sandbox_page_saves_network_allowlist_and_strict_flag(cx: &mut TestAppCo
         });
     });
 }
+
+#[gpui_kit::test]
+async fn sandbox_page_toggles_os_level_and_git_lock_auto_and_refreshes(cx: &mut TestAppContext) {
+    let _shell = boot_ui_harness(cx);
+    let win = cx.windows()[0];
+    let mut vcx = VisualTestContext::from_window(win, cx);
+    vcx.update(|_, cx| {
+        let agent = &cx.global::<HostRuntime>().agent;
+        let mut cfg = agent.cfg_snapshot();
+        cfg.sandbox.os_level = Some(false);
+        cfg.sandbox.protect_git = Some(false);
+        agent.set_cfg_for_test(cfg);
+        NavController::navigate(NavRoute::Sandbox, cx);
+    });
+    settle(&mut vcx);
+
+    let host = vcx.read(|cx| cx.global::<HostRuntime>().clone());
+    let click_and_pump = |vcx: &mut VisualTestContext, id: &'static str| {
+        let btn = vcx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("应存在按钮 {id}"));
+        vcx.simulate_click(btn.center(), Modifiers::default());
+        for _ in 0..8 {
+            host.block_on(async {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            });
+            settle(vcx);
+        }
+    };
+
+    click_and_pump(&mut vcx, "sbx-git-lock");
+    vcx.read(|cx| {
+        assert_eq!(
+            cx.global::<HostRuntime>()
+                .agent
+                .read_cfg(|cfg| cfg.sandbox.protect_git),
+            Some(true),
+            "点击 sbx-git-lock 后应写入 protect_git = Some(true)"
+        );
+    });
+
+    click_and_pump(&mut vcx, "sbx-git-auto");
+    vcx.read(|cx| {
+        assert_eq!(
+            cx.global::<HostRuntime>()
+                .agent
+                .read_cfg(|cfg| cfg.sandbox.protect_git),
+            None,
+            "点击 sbx-git-auto 后应恢复 protect_git = None"
+        );
+    });
+
+    click_and_pump(&mut vcx, "sbx-toggle-cfg");
+    vcx.read(|cx| {
+        assert_eq!(
+            cx.global::<HostRuntime>()
+                .agent
+                .read_cfg(|cfg| cfg.sandbox.os_level),
+            Some(true),
+            "点击 sbx-toggle-cfg 后应开启 OS 沙箱开关"
+        );
+    });
+
+    click_and_pump(&mut vcx, "sbx-refresh");
+}
+
+#[gpui_kit::test]
+async fn settings_embeds_sandbox_and_trace_without_back_buttons(cx: &mut TestAppContext) {
+    let _shell = boot_ui_harness(cx);
+    let win = cx.windows()[0];
+    let mut vcx = VisualTestContext::from_window(win, cx);
+    vcx.simulate_resize(gpui_kit::size(gpui_kit::px(1280.0), gpui_kit::px(900.0)));
+
+    vcx.update(|_, cx| NavController::open_settings_tab("sandbox", cx));
+    settle(&mut vcx);
+    assert!(
+        vcx.debug_bounds("sbx-toggle-cfg").is_some(),
+        "设置页内嵌 sandbox 标签应渲染配置开关"
+    );
+    assert!(
+        vcx.debug_bounds("sbx-back").is_none(),
+        "嵌入设置页时应隐藏独立返回按钮 sbx-back"
+    );
+
+    vcx.update(|_, cx| NavController::open_settings_tab("trace", cx));
+    settle(&mut vcx);
+    assert!(
+        vcx.debug_bounds("tr-tab-Calls").is_some(),
+        "设置页内嵌 trace 标签应渲染 Trace 页签"
+    );
+    assert!(
+        vcx.debug_bounds("trace-back").is_none(),
+        "嵌入设置页时应隐藏独立返回按钮 trace-back"
+    );
+}

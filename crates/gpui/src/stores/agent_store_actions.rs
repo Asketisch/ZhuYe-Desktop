@@ -75,6 +75,25 @@ impl AgentStore {
         cx.notify();
     }
 
+    /// 同步当前会话镜像中的推理强度档位（供菜单栏循环切换推理强度后即时对齐前端展示）。
+    pub fn sync_session_effort(
+        &mut self,
+        effort: zhuye_protocol::ReasoningEffortMirror,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(session) = self.state.current.session.as_mut() {
+            session.effort = Some(effort);
+        } else {
+            self.state.current.session = Some(crate::stores::types::SessionConfigMirror {
+                session_id: String::new(),
+                model: String::new(),
+                provider: String::new(),
+                effort: Some(effort),
+            });
+        }
+        cx.notify();
+    }
+
     /// 清除状态栏/检查器展示的最近会话级错误。
     pub fn clear_last_error(&mut self, cx: &mut Context<Self>) {
         if self.state.current.last_error.take().is_some() {

@@ -124,14 +124,26 @@ impl NavController {
             .and_then(|h| h.0.read(cx).active_session_id.clone())
     }
 
-    /// 回到首页英雄态（保留后端连接，不强制清除正在运行的会话，除非调用 `new_chat`）。
+    /// 回到首页英雄态（同步清除远程前台绑定并刷新工作区状态，使文件树与 Git 面板安全回到本机）。
     pub fn go_home(cx: &mut App) {
+        let had_remote = cx
+            .try_global::<crate::app::HostRuntime>()
+            .is_some_and(|rt| {
+                let was = rt.agent.is_foreground_remote();
+                if was {
+                    zhuye_desktop_host::services::connect::clear_foreground_remote(&rt.agent);
+                }
+                was
+            });
         let entity = Self::entity(cx);
         entity.update(cx, |s, cx| {
             s.route = NavRoute::Home;
             s.active_session_id = None;
             s.active_sub_session = None;
             s.view_mode = ChatViewMode::Chat;
+            if had_remote {
+                s.workspace_rev = s.workspace_rev.wrapping_add(1);
+            }
             cx.notify();
         });
     }

@@ -15,7 +15,6 @@ use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
 use crate::ui::knowledge::marketplace_page::MarketplacePageView;
 use crate::ui::knowledge::plugins_tab::UnitPluginCb;
 use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, tr, tr_vars};
-use crate::ui::workbench::browser_panel_bars::is_cef_status_error;
 
 /// 浏览器运行时卡片交互回调表。
 pub(crate) struct BrowserRuntimeCardHandlers {
@@ -33,7 +32,7 @@ pub(crate) fn render_browser_runtime_card(
     h: BrowserRuntimeCardHandlers,
 ) -> AnyElement {
     let installing = status.install_progress_pct;
-    let is_error = installing.is_none() && is_cef_status_error(status.message.as_deref());
+    let is_error = installing.is_none() && status.has_error;
 
     let status_badge = if status.installed && status.cef_osr_enabled {
         badge_pill(
@@ -203,6 +202,7 @@ pub(crate) fn render_browser_runtime_card(
 impl MarketplacePageView {
     /// 一键从 GitHub Releases（自动多路国内加速代理 failover + SHA-256 校验）安装 CEF 运行时。
     pub(super) fn install_browser_runtime(&mut self, cx: &mut Context<Self>) {
+        self.persist_download_accel(cx);
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };

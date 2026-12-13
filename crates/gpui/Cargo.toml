@@ -79,3 +79,5 @@ zhuye-desktop-host = { workspace = true, features = ["test-support"] }
 zhuye-memory = { workspace = true }
 # 授权池 UI 测试直接构造 OAuth 密库条目与 `secret://` 引用。
 zhuye-secrets = { workspace = true }
+# Traces 页面 E2E 测试直接写入真实 model-io / span / activity 遥测记录。
+zhuye-telemetry = { workspace = true }

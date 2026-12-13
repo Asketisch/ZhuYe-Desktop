@@ -34,7 +34,7 @@ use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::connect::{HooksPageView, RemotePageView, SandboxPageView};
 use crate::ui::conversation::ChatView;
 use crate::ui::harness::{
-    BottomTerminalDock, CommandPaletteView, DockPanelView, InboxOverlay, SidebarView,
+    AboutDialog, BottomTerminalDock, CommandPaletteView, DockPanelView, InboxOverlay, SidebarView,
     StatusBarView, TitleBarView,
 };
 use crate::ui::knowledge::{
@@ -66,6 +66,7 @@ pub struct HarnessAppShell {
     status_bar: Entity<StatusBarView>,
     palette: Entity<CommandPaletteView>,
     inbox: Entity<InboxOverlay>,
+    about_dialog: Entity<AboutDialog>,
     files_page: Option<Entity<FilesPageView>>,
     git_page: Option<Entity<GitPageView>>,
     pub(crate) memory_page: Option<Entity<MemoryPageView>>,
@@ -76,9 +77,9 @@ pub struct HarnessAppShell {
     permissions_page: Option<Entity<PermissionsPageView>>,
     automation_page: Option<Entity<AutomationPageView>>,
     hooks_page: Option<Entity<HooksPageView>>,
-    remote_page: Option<Entity<RemotePageView>>,
-    goals_page: Option<Entity<GoalsPageView>>,
-    trace_page: Option<Entity<TracePageView>>,
+    pub(crate) remote_page: Option<Entity<RemotePageView>>,
+    pub(crate) goals_page: Option<Entity<GoalsPageView>>,
+    pub(crate) trace_page: Option<Entity<TracePageView>>,
     usage_page: Option<Entity<UsagePageView>>,
     pub(crate) sandbox_page: Option<Entity<SandboxPageView>>,
     pub(crate) settings_view: Option<Entity<SettingsView>>,
@@ -104,6 +105,7 @@ impl HarnessAppShell {
         let status_bar = cx.new(StatusBarView::new);
         let palette = cx.new(|cx| CommandPaletteView::new(window, cx));
         let inbox = cx.new(|_| InboxOverlay::new());
+        let about_dialog = cx.new(|_| AboutDialog::new());
 
         cx.observe_global::<crate::i18n::I18nState>(|_, cx| cx.notify())
             .detach();
@@ -190,6 +192,7 @@ impl HarnessAppShell {
             status_bar,
             palette,
             inbox,
+            about_dialog,
             files_page: None,
             git_page: None,
             memory_page: None,
@@ -313,7 +316,7 @@ impl HarnessAppShell {
             NavRoute::Trace => {
                 let v = self
                     .trace_page
-                    .get_or_insert_with(|| cx.new(|cx| TracePageView::new(window, cx)))
+                    .get_or_insert_with(|| cx.new(|cx| TracePageView::new(false, window, cx)))
                     .clone();
                 v.into_any_element()
             }
@@ -327,7 +330,7 @@ impl HarnessAppShell {
             NavRoute::Sandbox => {
                 let v = self
                     .sandbox_page
-                    .get_or_insert_with(|| cx.new(|cx| SandboxPageView::new(window, cx)))
+                    .get_or_insert_with(|| cx.new(|cx| SandboxPageView::new(false, window, cx)))
                     .clone();
                 v.into_any_element()
             }
@@ -449,13 +452,21 @@ impl Render for HarnessAppShell {
                 } else if cmd && key == "`" {
                     ShellActions::toggle_term(cx);
                 } else if key == "escape" {
-                    let palette_open = cx
+                    let (about_open, palette_open, inbox_open) = cx
                         .try_global::<ShellUiHandle>()
-                        .is_some_and(|h| h.0.read(cx).palette_open);
-                    let inbox_open = cx
-                        .try_global::<ShellUiHandle>()
-                        .is_some_and(|h| h.0.read(cx).inbox_open);
-                    if palette_open {
+                        .map(|h| {
+                            let s = h.0.read(cx);
+                            (s.about_open, s.palette_open, s.inbox_open)
+                        })
+                        .unwrap_or((false, false, false));
+                    if about_open {
+                        if let Some(h) = cx.try_global::<ShellUiHandle>().cloned() {
+                            h.0.update(cx, |s, cx| {
+                                s.about_open = false;
+                                cx.notify();
+                            });
+                        }
+                    } else if palette_open {
                         ShellActions::toggle_palette(Some(false), cx);
                     } else if inbox_open {
                         ShellActions::toggle_inbox(cx);
@@ -474,6 +485,7 @@ impl Render for HarnessAppShell {
             .child(self.status_bar.clone())
             .child(self.inbox.clone())
             .child(self.palette.clone())
+            .child(self.about_dialog.clone())
             .child(toast_overlay(&toasts, dismiss_toast, &t))
     }
 }

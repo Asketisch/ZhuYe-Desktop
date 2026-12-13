@@ -8,8 +8,15 @@
 pub mod arena_panel;
 pub mod hooks_page;
 pub mod kms_panel;
+pub(crate) mod known_hosts_dialog;
+mod remote_actions;
 mod remote_daemon;
+mod remote_history;
 pub mod remote_page;
+#[cfg(all(test, feature = "test-support"))]
+mod remote_page_tests;
+#[cfg(all(test, feature = "test-support"))]
+mod remote_resume_tests;
 mod remote_ssh;
 pub mod sandbox_page;
 #[cfg(all(test, feature = "test-support"))]

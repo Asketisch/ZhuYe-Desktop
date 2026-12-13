@@ -250,7 +250,7 @@ pub(crate) fn render_picker_popup_body(
                         cx.spawn(async move |cx| {
                             let _ = host
                                 .spawn_agent(|agent| async move {
-                                    services::git::git_checkout(&agent, &bn)
+                                    services::git::git_checkout_async(&agent, &bn).await
                                 })
                                 .await;
                             cx.update(|cx| {

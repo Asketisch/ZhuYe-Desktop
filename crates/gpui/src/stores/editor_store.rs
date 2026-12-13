@@ -3,8 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gpui_kit::{Context, Global};
-use zhuye_desktop_host::services::files as files_svc;
-use zhuye_desktop_host::state::MinimalAgent;
 
 use crate::stores::diff_hunks::{
     DiffHunk, apply_inverse_all, apply_inverse_hunk, parse_unified_diff,
@@ -119,23 +117,29 @@ impl EditorStore {
         cx.notify();
     }
 
-    /// 拒绝单块改动：在磁盘写回逆向内容后移除该 hunk，并自增 `content_version`。
-    pub fn reject_hunk_sync(
-        &mut self,
-        agent: &MinimalAgent,
+    /// 计算单个或全部 Hunk 逆向撤销后的期望文本（纯内存，不触碰阻塞磁盘/SSH IO）。
+    pub fn compute_reject_text(
+        &self,
         path: &str,
-        index: usize,
+        all: bool,
         current_content: &str,
-        cx: &mut Context<Self>,
     ) -> Option<String> {
-        let hunk = self.pending.get(path)?.hunks.get(index)?.clone();
-        let restored = apply_inverse_hunk(current_content, &hunk)?;
-        if files_svc::write_file(agent, path, &restored).is_err() {
-            return None;
+        let hunks = &self.pending.get(path)?.hunks;
+        if all {
+            apply_inverse_all(current_content, hunks)
+        } else {
+            let first = hunks.first()?;
+            apply_inverse_hunk(current_content, first)
         }
+    }
+
+    /// 异步写回成功后再从待决列表清除单块或全部 hunk，并推进版本号。
+    pub fn finish_reject(&mut self, path: &str, all: bool, cx: &mut Context<Self>) {
         if let Some(entry) = self.pending.get_mut(path) {
-            if index < entry.hunks.len() {
-                entry.hunks.remove(index);
+            if all {
+                entry.hunks.clear();
+            } else if !entry.hunks.is_empty() {
+                entry.hunks.remove(0);
             }
             entry.updated_at = now_ms();
             if entry.hunks.is_empty() {
@@ -144,25 +148,5 @@ impl EditorStore {
         }
         *self.content_version.entry(path.to_string()).or_insert(0) += 1;
         cx.notify();
-        Some(restored)
-    }
-
-    /// 拒绝全部变更（任一块无法唯一定位则整体不写盘）。
-    pub fn reject_all_sync(
-        &mut self,
-        agent: &MinimalAgent,
-        path: &str,
-        current_content: &str,
-        cx: &mut Context<Self>,
-    ) -> Option<String> {
-        let hunks = self.pending.get(path)?.hunks.clone();
-        let restored = apply_inverse_all(current_content, &hunks)?;
-        if files_svc::write_file(agent, path, &restored).is_err() {
-            return None;
-        }
-        self.pending.remove(path);
-        *self.content_version.entry(path.to_string()).or_insert(0) += 1;
-        cx.notify();
-        Some(restored)
     }
 }
