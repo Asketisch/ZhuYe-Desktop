@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（49 个只读上游 crate）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `b135f56`（上一审计 `2b723bc`）。上游仅两笔文档与迁移脚本清理（`2b723bc2..b135f56b`），**协议面（`Op` 30 / `EventMsg` 66）、workspace crate 清单（49 键）与 `zhuye-session` 装配面零变化**；桌面端已完成自有 crate 去前缀重构（`crates/{desktop-host,gpui,browser-ipc,browser-host}`）与协议奇偶、PluginProfile（23 项内置插件 / `Standard` vs `Pure`）全链路接线。
+> 最近审计：submodule `355ecef`（上一审计 `b135f56`）。上游在分支 `perf-security-hardening` 完成多轮性能与安全加固：**协议面（`Op` 30 / `EventMsg` 66）、workspace crate 清单（49 键）与 `zhuye-session` 装配面零变化**；核心引入脱敏/PII/PromptGuard/命令分级 `RegexSet` 与 `LazyLock` 单遍预筛、WASM `InstancePre` 预链接复用、AST 线程本地 `Parser` 复用、Rollout 增量 FNV-1a 指纹与账本句柄缓存、SQLite `prepare_cached` 与 `(mtime, size)` 对账快路、`deliverables` 单次合批 `git diff` 及 OAuth 锁/零化清理；桌面端同步完成 `MiMalloc` 全局分配器、GPUI 编译期 `i18n` 二分查找表、120Hz `Inspector` 节流与 `BrowserLivePreviewView` 独立实体隔离、零空转驱动与共享 HTTP 连接池。
 
 ## 阅读约定
 
