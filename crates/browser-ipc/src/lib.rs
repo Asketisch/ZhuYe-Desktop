@@ -233,6 +233,9 @@ pub enum SidecarToHost {
         cdp_ws_path: Option<String>,
         /// CEF/Chromium 版本串。
         engine_version: Option<String>,
+        /// 回传宿主通过环境变量下发的握手认证令牌（`ZHUYE_SIDECAR_TOKEN`）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auth_token: Option<String>,
     },
     /// 标签页已生成一帧新画面。
     FrameReady {
@@ -324,6 +327,18 @@ pub enum SidecarToHost {
         /// 错误详情。
         message: String,
     },
+}
+
+/// 常量时间字节切片比对（用于本地控制面与 Sidecar 握手令牌校验，防时序侧信道）。
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 /// 将任意可序列化 IPC 消息编码为「4 字节小端长度 + JSON 载荷」。

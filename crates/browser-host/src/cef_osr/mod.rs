@@ -148,16 +148,27 @@ pub fn run_cef_sidecar(cfg: SidecarConfig) -> Result<(), String> {
         .major_version
         .map(|v| format!("cef-osr-{v}"))
         .or_else(|| Some("cef-osr".to_string()));
+    let auth_token = std::env::var("ZHUYE_SIDECAR_TOKEN")
+        .ok()
+        .filter(|s| !s.is_empty());
     let _ = ipc_tx.send(SidecarToHost::Ready {
         protocol_version: IPC_PROTOCOL_VERSION,
         cef_active: true,
         cdp_port: Some(cdp_port),
         cdp_ws_path: Some("/devtools/browser".to_string()),
         engine_version,
+        auth_token,
     });
 
     let mut tabs: HashMap<BrowserTabId, ActiveCefTab> = HashMap::new();
-    let download_dir = Arc::new(Mutex::new(std::env::temp_dir().join("zhuye-downloads")));
+    let dl_root = std::env::temp_dir().join(format!("zhuye-downloads-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dl_root);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dl_root, std::fs::Permissions::from_mode(0o700));
+    }
+    let download_dir = Arc::new(Mutex::new(dl_root));
     let mut running = true;
 
     while running {
@@ -168,7 +179,9 @@ pub fn run_cef_sidecar(cfg: SidecarConfig) -> Result<(), String> {
             }
         }
         do_message_loop_work();
-        std::thread::sleep(Duration::from_millis(4));
+        // 无活跃标签页时退避至 32ms，有活跃标签页保持 4ms 高刷调度。
+        let sleep_ms = if tabs.is_empty() { 32 } else { 4 };
+        std::thread::sleep(Duration::from_millis(sleep_ms));
     }
 
     for (_, tab) in tabs.drain() {

@@ -92,50 +92,77 @@ impl TabRenderShared {
         use cef::ColorType;
         use objc2_io_surface::{IOSurfaceLockOptions, IOSurfaceRef};
 
+        struct IoSurfaceLockGuard<'a>(&'a IOSurfaceRef);
+        impl Drop for IoSurfaceLockGuard<'_> {
+            fn drop(&mut self) {
+                // Safety: 与成功返回的 `surface.lock(ReadOnly)` 严格配对。
+                let _ = unsafe {
+                    self.0
+                        .unlock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut())
+                };
+            }
+        }
+
         let ptr = info.shared_texture_io_surface;
         if ptr.is_null() {
             return;
         }
         // Safety: `on_accelerated_paint` 回调作用域内 Chromium 保证 `IOSurfaceRef` 句柄有效；
-        // 加只读锁后立即将像素压紧写入跨进程 SHM 环再解锁，避免跨进程异步复用竞争。
+        // 加只读锁后由 RAII 守卫保障任何路径退出均解锁。
         let surface = unsafe { &*(ptr.cast::<IOSurfaceRef>()) };
         let rc = unsafe { surface.lock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut()) };
         if rc != 0 {
             return;
         }
+        let _lock_guard = IoSurfaceLockGuard(surface);
+
         let width = surface.width();
         let height = surface.height();
         let stride = surface.bytes_per_row();
         let base = surface.base_address().as_ptr().cast::<u8>();
-        let row_bytes = width.saturating_mul(4);
-        let need_swizzle = info.format == ColorType::RGBA_8888;
-
-        if width > 0 && height > 0 && stride >= row_bytes {
-            let src_len = stride.saturating_mul(height);
-            let src = unsafe { std::slice::from_raw_parts(base, src_len) };
-            if stride == row_bytes && !need_swizzle {
-                self.push_bgra_frame(width as u32, height as u32, &src[..row_bytes * height]);
-            } else if let Ok(mut scratch) = self.scratch_bgra.lock() {
-                let total = row_bytes * height;
-                scratch.resize(total, 0);
-                for y in 0..height {
-                    let s_row = &src[y * stride..y * stride + row_bytes];
-                    let d_row = &mut scratch[y * row_bytes..(y + 1) * row_bytes];
-                    if need_swizzle {
-                        for (s, d) in s_row.chunks_exact(4).zip(d_row.chunks_exact_mut(4)) {
-                            d[0] = s[2];
-                            d[1] = s[1];
-                            d[2] = s[0];
-                            d[3] = s[3];
-                        }
-                    } else {
-                        d_row.copy_from_slice(s_row);
-                    }
-                }
-                self.push_bgra_frame(width as u32, height as u32, &scratch[..total]);
-            }
+        if base.is_null() || width == 0 || height == 0 {
+            return;
         }
-        let _ = unsafe { surface.unlock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut()) };
+        let Some(row_bytes) = width.checked_mul(4) else {
+            return;
+        };
+        let Some(src_len) = stride.checked_mul(height) else {
+            return;
+        };
+        let Some(total) = row_bytes.checked_mul(height) else {
+            return;
+        };
+        let (Ok(w_u32), Ok(h_u32)) = (u32::try_from(width), u32::try_from(height)) else {
+            return;
+        };
+        let alloc_size = surface.alloc_size();
+        if stride < row_bytes || (alloc_size > 0 && src_len > alloc_size) {
+            return;
+        }
+
+        let need_swizzle = info.format == ColorType::RGBA_8888;
+        // Safety: 已校验 `base` 非空、乘法未溢出、`stride >= row_bytes` 且未超出 `alloc_size`。
+        let src = unsafe { std::slice::from_raw_parts(base, src_len) };
+        if stride == row_bytes && !need_swizzle {
+            self.push_bgra_frame(w_u32, h_u32, &src[..total]);
+        } else if let Ok(mut scratch) = self.scratch_bgra.lock() {
+            scratch.resize(total, 0);
+            for y in 0..height {
+                let s_row = &src[y * stride..y * stride + row_bytes];
+                let d_row = &mut scratch[y * row_bytes..(y + 1) * row_bytes];
+                if need_swizzle {
+                    for (s, d) in s_row.chunks_exact(4).zip(d_row.chunks_exact_mut(4)) {
+                        d[0] = s[2];
+                        d[1] = s[1];
+                        d[2] = s[0];
+                        d[3] = s[3];
+                    }
+                } else {
+                    d_row.copy_from_slice(s_row);
+                }
+            }
+            self.push_bgra_frame(w_u32, h_u32, &scratch[..total]);
+        }
     }
 }
 
@@ -191,7 +218,12 @@ wrap_render_handler! {
             if type_ != PaintElementType::VIEW || buffer.is_null() || width <= 0 || height <= 0 {
                 return;
             }
-            let len = (width as usize).saturating_mul(height as usize).saturating_mul(4);
+            let Some(len) = (width as usize)
+                .checked_mul(height as usize)
+                .and_then(|px| px.checked_mul(4))
+            else {
+                return;
+            };
             // Safety: `on_paint` 保证 `buffer` 指向至少 `width * height * 4` 字节的连续 BGRA8 缓冲。
             let slice = unsafe { std::slice::from_raw_parts(buffer, len) };
             self.shared.push_bgra_frame(width as u32, height as u32, slice);

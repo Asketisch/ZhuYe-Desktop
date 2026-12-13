@@ -1,7 +1,9 @@
 //! CEF（Chromium Embedded Framework）运行时动态定位与加载校验。
 
+use std::collections::HashMap;
 use std::ffi::c_int;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 /// CEF 二进制库探针结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,9 +34,19 @@ pub fn cef_library_path(cef_dir: &Path) -> PathBuf {
     }
 }
 
+static PROBE_CACHE: OnceLock<Mutex<HashMap<PathBuf, CefProbeResult>>> = OnceLock::new();
+
 /// 通过 `libloading` 在运行时探测 CEF 动态库架构与核心符号（无编译期 SDK 依赖）。
+///
+/// 加载后的 CEF 动态库通过 `std::mem::forget` 常驻进程，避免 `dlclose` 卸载 ObjC/C++ 静态状态触发 UB。
 pub fn probe_cef_library(cef_dir: &Path) -> Result<CefProbeResult, String> {
     let lib_path = cef_library_path(cef_dir);
+    let cache = PROBE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(cached) = guard.get(&lib_path)
+    {
+        return Ok(cached.clone());
+    }
     if !lib_path.exists() {
         return Err(format!("未找到 CEF 动态库: {}", lib_path.display()));
     }
@@ -49,12 +61,18 @@ pub fn probe_cef_library(cef_dir: &Path) -> Result<CefProbeResult, String> {
             .ok()
             .map(|f| f(0))
     };
+    // 禁止卸载含 Objective-C 元数据与全局静态对象的 Chromium/CEF 动态库。
+    std::mem::forget(lib);
 
-    Ok(CefProbeResult {
-        library_path: lib_path,
+    let result = CefProbeResult {
+        library_path: lib_path.clone(),
         major_version,
         initialize_symbol_present,
-    })
+    };
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(lib_path, result.clone());
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
