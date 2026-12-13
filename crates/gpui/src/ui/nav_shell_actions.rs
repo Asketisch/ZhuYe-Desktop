@@ -222,3 +222,76 @@ impl ShellActions {
         });
     }
 }
+
+pub(crate) fn toast_sig(
+    toasts: &[crate::stores::types::Toast],
+) -> (usize, Option<String>, Option<String>) {
+    (
+        toasts.len(),
+        toasts.first().map(|t| t.id.clone()),
+        toasts.last().map(|t| t.id.clone()),
+    )
+}
+
+pub(crate) fn render_secondary_route_stub_panel(
+    route: super::NavRoute,
+    t: &crate::theme::tokens::ZhuyeTheme,
+    cx: &App,
+) -> gpui_kit::AnyElement {
+    use gpui_kit::{
+        IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, px,
+    };
+    div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(12.0))
+        .p(px(24.0))
+        .child(
+            div()
+                .p(px(20.0))
+                .rounded(px(crate::theme::tokens::RADIUS_MD))
+                .bg(t.surface)
+                .border_1()
+                .border_color(t.line)
+                .max_w(px(460.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(crate::ui::primitives::badge_pill(
+                    route.path(),
+                    t.accent_bg,
+                    t.accent,
+                    t,
+                ))
+                .child(
+                    div()
+                        .text_size(px(t.fs_base))
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(t.fg)
+                        .child(format!("Route: {}", route.path())),
+                )
+                .child(
+                    div()
+                        .text_size(px(t.fs_sm))
+                        .text_color(t.fg_3)
+                        .child(crate::ui::primitives::tr("view.chat", cx)),
+                )
+                .child(
+                    div().pt(px(4.0)).child(
+                        crate::ui::primitives::pill_btn(
+                            "route-back-chat",
+                            crate::ui::primitives::tr("view.chat", cx),
+                            true,
+                            t,
+                        )
+                        .on_click(|_, _, cx| {
+                            super::NavController::navigate(super::NavRoute::Chat, cx);
+                        }),
+                    ),
+                ),
+        )
+        .into_any_element()
+}

@@ -1,11 +1,23 @@
 //! 原生 Release Manifest 更新检查器（对齐 `src-tauri/src/commands/update.rs`）。
 
+use std::sync::LazyLock;
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 /// 默认更新检查端点；可通过 `ZHUYE_UPDATE_URL` 环境变量覆盖。
 const DEFAULT_UPDATE_URL: &str =
     "https://api.github.com/repos/Asketisch/ZhuYe-Desktop/releases/latest";
 const UPDATE_RESPONSE_MAX: usize = 16 * 1024 * 1024;
+
+static UPDATER_HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::limited(4))
+        .user_agent(concat!("ZhuYe-Desktop/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+});
 
 /// 更新检查结果（camelCase 字段语义对齐旧前端 DTO）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,29 +74,39 @@ async fn probe_release(url: &str) -> anyhow::Result<(String, Option<String>, Opt
         body: Option<String>,
     }
 
-    let out = tokio::process::Command::new("curl")
-        .args([
-            "-fsSL",
-            "--max-time",
-            "8",
-            "-H",
-            "Accept: application/vnd.github+json",
-            url,
-        ])
-        .output()
-        .await
-        .map_err(|e| anyhow::anyhow!("spawn curl: {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-        return Err(anyhow::anyhow!("release probe failed: {stderr}"));
+    let parsed =
+        url::Url::parse(url.trim()).map_err(|e| anyhow::anyhow!("invalid update url: {e}"))?;
+    let is_loopback = parsed
+        .host_str()
+        .is_some_and(|h| matches!(h, "127.0.0.1" | "localhost" | "[::1]" | "::1"));
+    if parsed.scheme() != "https" && !(parsed.scheme() == "http" && is_loopback) {
+        anyhow::bail!(
+            "update endpoint must use https (found {}://)",
+            parsed.scheme()
+        );
     }
-    if out.stdout.len() > UPDATE_RESPONSE_MAX {
-        return Err(anyhow::anyhow!(
-            "release manifest exceeds {UPDATE_RESPONSE_MAX} byte limit"
-        ));
+
+    let mut resp = UPDATER_HTTP
+        .get(parsed)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await?;
+    if !resp.status().is_success() {
+        anyhow::bail!("release probe failed: HTTP {}", resp.status());
     }
-    let json = String::from_utf8_lossy(&out.stdout);
-    let release: Release = serde_json::from_str(&json)?;
+    if let Some(len) = resp.content_length()
+        && len as usize > UPDATE_RESPONSE_MAX
+    {
+        anyhow::bail!("release manifest exceeds {UPDATE_RESPONSE_MAX} byte limit");
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if body.len().saturating_add(chunk.len()) > UPDATE_RESPONSE_MAX {
+            anyhow::bail!("release manifest exceeds {UPDATE_RESPONSE_MAX} byte limit");
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let release: Release = serde_json::from_slice(&body)?;
     Ok((release.tag_name, release.html_url, release.body))
 }
 

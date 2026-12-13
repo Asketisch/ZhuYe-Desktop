@@ -11,14 +11,16 @@ use zhuye_desktop_host::services::git::{GitLogEntry, GitStatus};
 use crate::app::HostRuntime;
 use crate::stores::types::ServerRuntimeStatus;
 use crate::stores::{AgentStoreHandle, InspectorTab, ShellUiHandle};
-use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};
+use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::harness::dock_tabs::render_usage_summary_card;
 use crate::ui::harness::inspector_ctx::render_inspector_context_card;
 use crate::ui::harness::inspector_ctx_data::CtxWindowData;
 use crate::ui::harness::inspector_ctx_die::SiliconDieView;
-use crate::ui::harness::inspector_ctx_extract::build_context_window_data;
+use crate::ui::harness::inspector_ctx_extract::{CtxSyncSig, build_context_window_data};
 use crate::ui::harness::inspector_ctx_map::InspectorCtxUiState;
-use crate::ui::harness::inspector_git::{inspector_card, render_inspector_git_panel};
+use crate::ui::harness::inspector_git::{
+    inspector_card, render_inspector_git_panel, server_row, tab_chip,
+};
 use crate::ui::harness::todo_capsule::render_todo_items_list;
 use crate::ui::nav::ShellActions;
 use crate::ui::primitives::{badge_pill, pill_btn, theme, tr, tr_vars};
@@ -33,6 +35,28 @@ pub struct InspectorView {
     pub(crate) ctx_ui: InspectorCtxUiState,
     pub(crate) die_view: Entity<SiliconDieView>,
     cached_ctx_data: Option<CtxWindowData>,
+    ctx_dirty: bool,
+    git_loaded: bool,
+    last_ctx_sync: Option<std::time::Instant>,
+    last_ctx_sig: Option<CtxSyncSig>,
+    ctx_flush_scheduled: bool,
+}
+
+fn is_inspector_visible(cx: &gpui_kit::App) -> bool {
+    cx.try_global::<ShellUiHandle>().is_none_or(|h| {
+        let sh = h.0.read(cx);
+        sh.dock_open
+            && sh
+                .open_tabs
+                .iter()
+                .find(|t| t.id == sh.active_tab_id)
+                .is_some_and(|t| {
+                    matches!(
+                        t.kind,
+                        crate::stores::DockTabKind::Inspector | crate::stores::DockTabKind::Usage
+                    )
+                })
+    })
 }
 
 impl InspectorView {
@@ -41,7 +65,30 @@ impl InspectorView {
         let die_view = cx.new(|_| SiliconDieView::new(weak_self));
 
         if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
-            cx.observe(&agent_store, |this, _, cx| {
+            cx.observe(&agent_store, |this, store, cx| {
+                // 检查器不可见时延迟到打开时再同步；纯流式文本 delta 零开销跳过，仅条目增量节流至 4Hz。
+                if !is_inspector_visible(cx) {
+                    this.ctx_dirty = true;
+                    return;
+                }
+                let sig = CtxSyncSig::capture(store.read(cx).state());
+                if this.last_ctx_sig == Some(sig) && !this.ctx_dirty {
+                    return;
+                }
+                let can_throttle = this
+                    .last_ctx_sig
+                    .is_some_and(|prev| sig.only_streaming_items_changed(prev))
+                    && this
+                        .last_ctx_sync
+                        .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(250));
+                if can_throttle {
+                    this.ctx_dirty = true;
+                    this.schedule_ctx_flush(cx);
+                    return;
+                }
+                this.ctx_dirty = false;
+                this.last_ctx_sig = Some(sig);
+                this.last_ctx_sync = Some(std::time::Instant::now());
                 this.sync_ctx_and_die(cx);
                 cx.notify();
             })
@@ -49,11 +96,26 @@ impl InspectorView {
         }
         if let Some(shell) = cx.try_global::<ShellUiHandle>().map(|h| h.0.clone()) {
             cx.observe(&shell, |this, _, cx| {
-                this.sync_ctx_and_die(cx);
+                if !is_inspector_visible(cx) {
+                    return;
+                }
+                if this.ctx_dirty {
+                    this.ctx_dirty = false;
+                    this.last_ctx_sync = Some(std::time::Instant::now());
+                    this.sync_ctx_and_die(cx);
+                }
+                if !this.git_loaded {
+                    this.git_loaded = true;
+                    this.refresh_git(cx);
+                }
                 cx.notify();
             })
             .detach();
         }
+        let visible_now = is_inspector_visible(cx);
+        let initial_sig = cx
+            .try_global::<AgentStoreHandle>()
+            .map(|h| CtxSyncSig::capture(h.0.read(cx).state()));
         let mut this = Self {
             git_status: None,
             git_log: Vec::new(),
@@ -63,10 +125,40 @@ impl InspectorView {
             ctx_ui: InspectorCtxUiState::default(),
             die_view,
             cached_ctx_data: None,
+            ctx_dirty: !visible_now,
+            git_loaded: visible_now,
+            last_ctx_sync: None,
+            last_ctx_sig: initial_sig,
+            ctx_flush_scheduled: false,
         };
-        this.sync_ctx_and_die(cx);
-        this.refresh_git(cx);
+        if visible_now {
+            this.last_ctx_sync = Some(std::time::Instant::now());
+            this.sync_ctx_and_die(cx);
+            this.refresh_git(cx);
+        }
         this
+    }
+
+    fn schedule_ctx_flush(&mut self, cx: &mut Context<Self>) {
+        if self.ctx_flush_scheduled {
+            return;
+        }
+        self.ctx_flush_scheduled = true;
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(250))
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.ctx_flush_scheduled = false;
+                if this.ctx_dirty && is_inspector_visible(cx) {
+                    this.ctx_dirty = false;
+                    this.last_ctx_sync = Some(std::time::Instant::now());
+                    this.sync_ctx_and_die(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// 按需在 Store/Shell 变更时重建 `CtxWindowData` 并同步至 3D 沙盘实体（免去悬停时全量克隆）。
@@ -76,6 +168,7 @@ impl InspectorView {
             .map(|h| h.0.clone())
             .and_then(|store| {
                 let state = store.read(cx).state();
+                self.last_ctx_sig = Some(CtxSyncSig::capture(state));
                 let resolved_win = crate::stores::policy::resolve_app_context_window(state, "", cx);
                 build_context_window_data(state, resolved_win, "")
             });
@@ -385,50 +478,4 @@ impl Render for InspectorView {
                 _ => self.render_overview(&t, cx).into_any_element(),
             }))
     }
-}
-
-fn server_row(name: &str, ok: bool, count: usize, t: &ZhuyeTheme) -> gpui_kit::Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .text_size(px(t.fs_sm))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(div().w(px(6.0)).h(px(6.0)).rounded(px(99.0)).bg(if ok {
-                    t.ok
-                } else {
-                    t.danger
-                }))
-                .child(div().text_color(t.fg_2).child(name.to_string())),
-        )
-        .child(badge_pill(count.to_string(), t.fill, t.fg_3, t))
-}
-
-fn tab_chip(
-    id: &'static str,
-    label: String,
-    active: bool,
-    t: &ZhuyeTheme,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let hover = t.fill;
-    div()
-        .id(id)
-        .px(px(8.0))
-        .py(px(3.0))
-        .rounded(px(RADIUS_SM))
-        .bg(if active {
-            t.accent_soft
-        } else {
-            t.bg.opacity(0.0)
-        })
-        .text_color(if active { t.accent } else { t.fg_3 })
-        .text_size(px(t.fs_sm))
-        .font_weight(gpui_kit::FontWeight::MEDIUM)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .child(label)
 }

@@ -151,9 +151,10 @@ fn read_macos_general_pasteboard_image(text_hint: Option<&str>) -> Option<Native
         let data: Option<Retained<AnyObject>> = unsafe { msg_send_id![&pb, dataForType: &*ns_uti] };
         let data = data?;
 
-        // SAFETY: data 为有效的 NSData 实例，读取其字节长度。
+        // SAFETY: data 为有效的 NSData 实例，读取其字节长度并设 32 MiB 安全上限防内存炸弹。
         let len: usize = unsafe { msg_send![&data, length] };
-        if len == 0 {
+        const MAX_PASTEBOARD_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+        if len == 0 || len > MAX_PASTEBOARD_IMAGE_BYTES {
             return None;
         }
         // SAFETY: NSData::bytes 返回指向至少 `len` 字节只读内存的指针（在 data 存活期内有效）。

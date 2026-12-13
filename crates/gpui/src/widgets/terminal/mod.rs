@@ -18,6 +18,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
 use alacritty_terminal::event::{Event as TermEvent, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point as TermPoint, Side};
@@ -173,7 +175,7 @@ impl TerminalView {
         };
 
         if let (Some(pid), Some(ws)) = (pty_id, workspace) {
-            let (tx, rx) = channel::<PtyEvent>();
+            let (tx, rx) = unbounded_channel::<PtyEvent>();
             match pty_start(&ws, pid.clone(), cols as u16, rows as u16, move |ev| {
                 let _ = tx.send(ev);
             }) {
@@ -271,30 +273,33 @@ impl TerminalView {
         self.exited
     }
 
-    fn start_pty_pump(&mut self, rx: Receiver<PtyEvent>, cx: &mut Context<Self>) {
+    fn start_pty_pump(&mut self, mut rx: UnboundedReceiver<PtyEvent>, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
         self._pty_pump = Some(cx.spawn(async move |_, cx| {
             let mut batch = Vec::with_capacity(4096);
             loop {
-                cx.background_executor().timer(PTY_POLL_INTERVAL).await;
+                // 事件驱动阻塞等待首包 PTY 输出（终端空闲期 0Hz 零唤醒）。
+                let Some(first) = rx.recv().await else {
+                    break;
+                };
                 batch.clear();
                 let mut saw_exit = false;
-                while batch.len() < PTY_MAX_BATCH_BYTES {
-                    match rx.try_recv() {
-                        Ok(PtyEvent::Output { data, .. }) => batch.extend_from_slice(&data),
-                        Ok(PtyEvent::Exit { .. }) => {
-                            saw_exit = true;
-                            break;
-                        }
-                        Err(_) => break,
-                    }
+                match first {
+                    PtyEvent::Output { data, .. } => batch.extend_from_slice(&data),
+                    PtyEvent::Exit { .. } => saw_exit = true,
                 }
-                if batch.is_empty() && !saw_exit {
-                    let alive = cx.update(|_| weak.upgrade().is_some());
-                    if !alive {
-                        break;
+                if !saw_exit {
+                    cx.background_executor().timer(PTY_POLL_INTERVAL).await;
+                    while batch.len() < PTY_MAX_BATCH_BYTES {
+                        match rx.try_recv() {
+                            Ok(PtyEvent::Output { data, .. }) => batch.extend_from_slice(&data),
+                            Ok(PtyEvent::Exit { .. }) => {
+                                saw_exit = true;
+                                break;
+                            }
+                            Err(_) => break,
+                        }
                     }
-                    continue;
                 }
                 let stop = cx.update(|cx| {
                     let Some(entity) = weak.upgrade() else {

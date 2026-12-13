@@ -273,7 +273,7 @@ fn render_split_send_button(
     )
     .into_any_element();
 
-    let t_pop = t.clone();
+    let t_pop = *t;
     let send_on_enter = props.send_on_enter;
     let is_running = props.is_running;
     let is_steer = props.is_steer;

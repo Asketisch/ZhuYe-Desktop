@@ -26,10 +26,12 @@ test-support = ["gpui-kit/test-support", "zhuye-desktop-host/test-support"]
 gpui-kit           = { workspace = true }
 futures            = { workspace = true }
 tokio              = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "process"] }
+mimalloc           = { workspace = true }
 anyhow             = { workspace = true }
 serde              = { workspace = true }
 serde_json         = { workspace = true }
 toml               = { workspace = true }
+reqwest            = { workspace = true }
 tracing            = { workspace = true }
 tracing-subscriber = { workspace = true }
 once_cell          = { workspace = true }
@@ -62,6 +64,9 @@ objc2-foundation      = { version = "0.2", features = ["NSString", "NSThread"] }
 objc2-core-foundation = "0.3.2"
 objc2-io-surface      = "0.3.2"
 objc2-core-video      = { version = "0.3.2", features = ["objc2-io-surface"] }
+
+[build-dependencies]
+serde_json = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.build-dependencies]
 embed-resource = "3.0"

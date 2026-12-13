@@ -47,7 +47,7 @@ impl ChatView {
     }
 
     /// 订阅导航/状态库/语言切换通知，确保 `gpui-fast` 保留渲染树在切换与流式期间及时重绘。
-    pub(crate) fn install_observers(&self, cx: &mut Context<Self>) {
+    pub(crate) fn install_observers(&mut self, cx: &mut Context<Self>) {
         let nav = NavController::entity(cx);
         cx.observe(&nav, |this, _, cx| {
             this.sync_session_binding(cx);
@@ -58,7 +58,40 @@ impl ChatView {
         cx.observe_global::<PreferencesStore>(|_, cx| cx.notify())
             .detach();
         if let Some(store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
-            cx.observe(&store, |_, _, cx| cx.notify()).detach();
+            let nav_for_init = nav.clone();
+            let nav_for_obs = nav.clone();
+            let compute_key = |view: &Self,
+                               nav_ent: &gpui_kit::Entity<crate::ui::nav::NavState>,
+                               s: &crate::stores::AgentStore,
+                               app: &gpui_kit::App| {
+                let st = s.state();
+                let include_traj = view.todo_pop_open
+                    || nav_ent.read(app).view_mode == crate::ui::nav::ChatViewMode::Trajectory;
+                let extra = include_traj
+                    .then(|| st.turns().last().map(|t| t.items.len()))
+                    .flatten();
+                let used = st.tokens().map(|tk| tk.current_context_input());
+                (
+                    st.loaded_session_id().map(str::to_owned),
+                    st.turns().is_empty(),
+                    st.turns().len(),
+                    crate::stores::queue::select_is_turn_running(st),
+                    crate::stores::queue::select_has_blocking_form_takeover(st),
+                    st.goal_active(),
+                    st.todos().len(),
+                    extra,
+                    used,
+                )
+            };
+            self.last_chrome_key = compute_key(self, &nav_for_init, store.read(cx), cx);
+            cx.observe(&store, move |this, store, cx| {
+                let next = compute_key(this, &nav_for_obs, store.read(cx), &*cx);
+                if next != this.last_chrome_key {
+                    this.last_chrome_key = next;
+                    cx.notify();
+                }
+            })
+            .detach();
         }
     }
 

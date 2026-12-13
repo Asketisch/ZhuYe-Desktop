@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
 
 use gpui_kit::{App, Global};
 use parking_lot::Mutex;
@@ -16,7 +18,7 @@ use crate::theme::{ThemePreference, UiPrefs};
 pub const NEW_SESSION_DRAFT_KEY: &str = "__new__";
 
 /// 通知偏好设置（对齐 `AgentNotifyOptions`）。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NotifyOptions {
     pub sound: bool,
@@ -145,6 +147,8 @@ pub struct PreferencesStore {
 struct PreferencesInner {
     path: Option<PathBuf>,
     data: Mutex<GpuiPrefsData>,
+    draft_gen: AtomicU64,
+    draft_flush_tx: Mutex<Option<mpsc::Sender<()>>>,
 }
 
 impl Global for PreferencesStore {}
@@ -178,8 +182,15 @@ impl PreferencesStore {
             inner: Arc::new(PreferencesInner {
                 path,
                 data: Mutex::new(data),
+                draft_gen: AtomicU64::new(0),
+                draft_flush_tx: Mutex::new(None),
             }),
         }
+    }
+
+    /// 只读借用内部偏好配置（零克隆读取热路径字段，避免整树深拷贝 drafts/map）。
+    pub fn read<R>(&self, f: impl FnOnce(&GpuiPrefsData) -> R) -> R {
+        f(&self.inner.data.lock())
     }
 
     /// 取只读快照副本。
@@ -221,6 +232,57 @@ impl PreferencesStore {
             .get(session_key)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// 仅更新内存态草稿，并在静默 250ms 后由后台工作线程合并落盘（避免每次击键阻塞 UI 线程）。
+    pub fn write_draft_debounced(&self, session_key: &str, text: &str) {
+        self.update_in_memory(|data| {
+            if text.trim().is_empty() {
+                data.drafts.remove(session_key);
+            } else {
+                data.drafts
+                    .insert(session_key.to_string(), text.to_string());
+            }
+        });
+        if session_key == NEW_SESSION_DRAFT_KEY || self.inner.path.is_none() {
+            return;
+        }
+        self.inner.draft_gen.fetch_add(1, Ordering::Relaxed);
+        let mut tx_guard = self.inner.draft_flush_tx.lock();
+        if let Some(tx) = tx_guard.as_ref()
+            && tx.send(()).is_ok()
+        {
+            return;
+        }
+        let (tx, rx) = mpsc::channel::<()>();
+        *tx_guard = Some(tx);
+        drop(tx_guard);
+        let inner = Arc::downgrade(&self.inner);
+        std::thread::Builder::new()
+            .name("zhuye-draft-flush".to_string())
+            .spawn(move || {
+                const DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
+                while rx.recv().is_ok() {
+                    loop {
+                        match rx.recv_timeout(DEBOUNCE) {
+                            Ok(()) => continue,
+                            Err(mpsc::RecvTimeoutError::Timeout) => break,
+                            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                        }
+                    }
+                    let Some(inner) = inner.upgrade() else {
+                        return;
+                    };
+                    let Some(path) = inner.path.as_deref() else {
+                        continue;
+                    };
+                    let snap = inner.data.lock().clone();
+                    if let Err(err) = persist_json(path, &snap) {
+                        tracing::warn!(path = %path.display(), error = %err, "后台防抖落盘草稿失败");
+                    }
+                }
+            })
+            .ok();
     }
 
     /// 保存或清理会话草稿（空白串自动移除；未建会话首页草稿仅存内存不落盘，避免重进桌面端残留上个任务文字）。

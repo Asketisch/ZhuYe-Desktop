@@ -4,7 +4,8 @@ use gpui_kit::{App, Context, Window};
 
 use crate::stores::preferences::NEW_SESSION_DRAFT_KEY;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
-use crate::ui::input::composer::ComposerView;
+use crate::ui::input::composer::{ComposerView, SendMode};
+use crate::ui::input::composer_bar::BottomBarActions;
 use crate::ui::input::composer_submit::set_textarea_value_at_end;
 use crate::ui::nav::NavController;
 
@@ -21,7 +22,7 @@ impl ComposerView {
     pub(crate) fn persist_draft(&self, text: &str, cx: &App) {
         let key = self.current_draft_key(cx);
         if let Some(prefs) = cx.try_global::<PreferencesStore>() {
-            prefs.write_draft(&key, text);
+            prefs.write_draft_debounced(&key, text);
         }
     }
 
@@ -81,5 +82,55 @@ impl ComposerView {
             }
         }
         cx.notify();
+    }
+
+    /// 构建底部操作栏回调集合（发送、模式切换与菜单展开）。
+    pub(super) fn bottom_bar_actions(
+        &self,
+        can_send: bool,
+        cx: &mut Context<Self>,
+    ) -> BottomBarActions {
+        BottomBarActions {
+            on_select_steer: {
+                let weak = cx.entity().downgrade();
+                std::rc::Rc::new(move |steer, _, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.send_mode = if steer {
+                            SendMode::Steer
+                        } else {
+                            SendMode::Queue
+                        };
+                        this.send_menu_open = false;
+                        cx.notify();
+                    });
+                })
+            },
+            on_send: Box::new(cx.listener(move |this, _, window, cx| {
+                if can_send && !this.worktree_creating {
+                    this.submit(window, cx);
+                }
+            })),
+            on_menu_open_change: {
+                let weak = cx.entity().downgrade();
+                std::rc::Rc::new(move |open, _, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.send_menu_open = *open;
+                        if *open {
+                            this.plus_open = false;
+                            this.pickers.update(cx, |s, cx| s.close(cx));
+                        }
+                        cx.notify();
+                    });
+                })
+            },
+            on_select_send_on_enter: {
+                let weak = cx.entity().downgrade();
+                std::rc::Rc::new(move |next, window, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.set_send_on_enter(next, window, cx);
+                    });
+                })
+            },
+        }
     }
 }

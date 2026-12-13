@@ -3,10 +3,12 @@
 
 use std::collections::HashSet;
 
+use crate::widgets::browser::live_preview::BrowserLivePreviewView;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::stores::types::ToolCallStatus;
@@ -21,6 +23,7 @@ pub(crate) struct ActivityGroupRenderOpts<'a> {
     pub expanded_keys: &'a HashSet<String>,
     pub turn_streaming: bool,
     pub theme: &'a ZhuyeTheme,
+    pub browser_preview: Option<&'a Entity<BrowserLivePreviewView>>,
 }
 
 /// 渲染外层可折叠活动聚合区（运行态外层展示当前执行工作，展开后内部思考块与工具步各自保持默认折叠）。
@@ -57,9 +60,13 @@ where
         });
     let chat_browser_preview = has_running_browser
         .then(|| {
-            crate::widgets::browser::live_preview::render_browser_live_preview_card(
-                "chat-act", 148.0, t, cx,
-            )
+            opts.browser_preview
+                .map(|ent| ent.clone().into_any_element())
+                .or_else(|| {
+                    crate::widgets::browser::live_preview::render_browser_live_preview_card(
+                        "chat-act", 148.0, t, cx,
+                    )
+                })
         })
         .flatten();
     let outer_id = format!("act-{group_key}");

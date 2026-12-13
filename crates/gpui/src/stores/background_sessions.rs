@@ -177,6 +177,20 @@ impl BackgroundSessionsStore {
         self.lru_order.retain(|id| id != session_id);
     }
 
+    /// 统计当前可展示的活跃/有内容后台会话数（零 SessionInfo 克隆，供侧栏增量键快速判定）。
+    pub(in crate::stores) fn live_session_count(&self, exclude_fg: Option<&str>) -> usize {
+        self.by_session
+            .iter()
+            .filter(|(bg_id, s)| {
+                exclude_fg != Some(bg_id.as_str())
+                    && !(s.turns.is_empty()
+                        && !s.is_session_active()
+                        && !s.has_pending_interaction())
+                    && zhuye_protocol::ThreadId::parse_str(bg_id).is_ok()
+            })
+            .count()
+    }
+
     /// 返回当前所有仍在运行的后台会话 ID 列表。
     pub fn running_ids(&self) -> Vec<String> {
         self.by_session

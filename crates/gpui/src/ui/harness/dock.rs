@@ -39,6 +39,33 @@ pub struct DockPanelView {
     preview_path: Option<String>,
     code_preview: Option<Entity<CodeViewerView>>,
     last_workspace_rev: u64,
+    files_dirty: bool,
+    review_dirty: bool,
+    last_agent_key: (usize, bool, usize, usize),
+    last_browser_key: (usize, usize),
+}
+
+fn read_dock_agent_key(store: &crate::stores::AgentStore) -> (usize, bool, usize, usize) {
+    let st = store.state();
+    let sub_count = st.subagents().last_status.as_ref().map_or(0, |s| s.len());
+    (
+        st.pending_approvals().len(),
+        st.pending_plan().is_some(),
+        sub_count,
+        store.background_running_ids().len(),
+    )
+}
+
+fn dock_is_visible_tab(cx: &gpui_kit::App, kind: DockTabKind) -> bool {
+    cx.try_global::<ShellUiHandle>().is_none_or(|h| {
+        let sh = h.0.read(cx);
+        sh.dock_open
+            && sh
+                .open_tabs
+                .iter()
+                .find(|t| t.id == sh.active_tab_id)
+                .is_some_and(|t| t.kind == kind)
+    })
 }
 
 impl DockPanelView {
@@ -48,29 +75,85 @@ impl DockPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
-            cx.observe(&agent_store, |_, _, cx| cx.notify()).detach();
-        }
-        if let Some(browser_store) = cx.try_global::<BrowserStoreHandle>().map(|h| h.0.clone()) {
-            cx.observe(&browser_store, |_, _, cx| cx.notify()).detach();
-        }
+        let initial_agent_key =
+            if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
+                let init = read_dock_agent_key(agent_store.read(cx));
+                cx.observe(&agent_store, |this, store, cx| {
+                    let next = read_dock_agent_key(store.read(cx));
+                    if next != this.last_agent_key {
+                        this.last_agent_key = next;
+                        cx.notify();
+                    }
+                })
+                .detach();
+                init
+            } else {
+                (0, false, 0, 0)
+            };
+        let initial_browser_key = if let Some(browser_store) =
+            cx.try_global::<BrowserStoreHandle>().map(|h| h.0.clone())
+        {
+            let bs = browser_store.read(cx);
+            let init = (
+                bs.workbench().tabs.len(),
+                usize::from(bs.active_agent_lease().is_some()),
+            );
+            cx.observe(&browser_store, |this, store, cx| {
+                let bs = store.read(cx);
+                let next = (
+                    bs.workbench().tabs.len(),
+                    usize::from(bs.active_agent_lease().is_some()),
+                );
+                if next != this.last_browser_key {
+                    this.last_browser_key = next;
+                    cx.notify();
+                }
+            })
+            .detach();
+            init
+        } else {
+            (0, 0)
+        };
         let nav = NavController::entity(cx);
         let initial_ws_rev = nav.read(cx).workspace_rev;
         cx.observe(&nav, |this, nav, cx| {
             let rev = nav.read(cx).workspace_rev;
             if rev != this.last_workspace_rev {
                 this.last_workspace_rev = rev;
-                this.refresh_files(cx);
-                this.refresh_review_diff(cx);
+                this.files_dirty = true;
+                this.review_dirty = true;
+                if dock_is_visible_tab(cx, DockTabKind::Files) {
+                    this.files_dirty = false;
+                    this.refresh_files(cx);
+                }
+                if dock_is_visible_tab(cx, DockTabKind::Review) {
+                    this.review_dirty = false;
+                    this.refresh_review_diff(cx);
+                }
             }
         })
         .detach();
+        if let Some(shell) = cx.try_global::<ShellUiHandle>().map(|h| h.0.clone()) {
+            cx.observe(&shell, |this, _, cx| {
+                if this.files_dirty && dock_is_visible_tab(cx, DockTabKind::Files) {
+                    this.files_dirty = false;
+                    this.refresh_files(cx);
+                }
+                if this.review_dirty && dock_is_visible_tab(cx, DockTabKind::Review) {
+                    this.review_dirty = false;
+                    this.refresh_review_diff(cx);
+                }
+            })
+            .detach();
+        }
         let inspector = cx.new(InspectorView::new);
         let plan_dock = cx.new(|cx| PlanDockView::new(lightbox, cx));
         let leaderboards = cx.new(|cx| LeaderboardsView::new(window, cx));
         let weak_self = cx.entity().downgrade();
         let launcher_browser = browser.clone();
         let launcher = cx.new(|cx| DockLauncherView::new(weak_self, launcher_browser, window, cx));
+        let files_visible = dock_is_visible_tab(cx, DockTabKind::Files);
+        let review_visible = dock_is_visible_tab(cx, DockTabKind::Review);
         let mut this = Self {
             inspector,
             plan_dock,
@@ -84,9 +167,17 @@ impl DockPanelView {
             preview_path: None,
             code_preview: None,
             last_workspace_rev: initial_ws_rev,
+            files_dirty: !files_visible,
+            review_dirty: !review_visible,
+            last_agent_key: initial_agent_key,
+            last_browser_key: initial_browser_key,
         };
-        this.refresh_files(cx);
-        this.refresh_review_diff(cx);
+        if files_visible {
+            this.refresh_files(cx);
+        }
+        if review_visible {
+            this.refresh_review_diff(cx);
+        }
         this
     }
 
@@ -156,36 +247,54 @@ impl DockPanelView {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
-        let Ok(file_res) = services::files::read_file(&host.agent, &path) else {
-            return;
-        };
-        let content = if file_res.binary {
-            tr("files.binary", cx)
-        } else {
-            file_res.content
-        };
-        match &self.code_preview {
-            Some(ent) => ent.update(cx, |v, cx| {
-                v.set_document(path.clone(), &content, window, cx);
-            }),
-            None => {
-                let ent =
-                    cx.new(|cx| CodeViewerView::new(path.clone(), &content, true, window, cx));
-                self.code_preview = Some(ent);
-            }
-        }
-        self.preview_path = Some(path);
-        // 若右侧 Dock 当前较窄，自动拓宽以给文件树右侧的预览分栏留出舒适空间。
-        ShellActions::update_with_prefs(cx, |s, prefs, cx| {
-            if s.dock_width < 600 {
-                s.dock_width = 620;
-                if let Some(p) = prefs {
-                    p.update(|d| d.shell_ui.dock_width = s.dock_width);
-                }
-                cx.notify();
-            }
-        });
+        let agent = host.agent.clone();
+        self.preview_path = Some(path.clone());
+        let window_handle = window.window_handle();
         cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let req_path = path.clone();
+            let file_res = cx
+                .background_executor()
+                .spawn(async move { services::files::read_file(&agent, &req_path).ok() })
+                .await;
+            let Some(file_res) = file_res else {
+                return;
+            };
+            let _ = window_handle.update(cx, |_, window, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    if this.preview_path.as_deref() != Some(path.as_str()) {
+                        return;
+                    }
+                    let content = if file_res.binary {
+                        tr("files.binary", cx)
+                    } else {
+                        file_res.content
+                    };
+                    match &this.code_preview {
+                        Some(ent) => ent.update(cx, |v, cx| {
+                            v.set_document(path.clone(), &content, window, cx);
+                        }),
+                        None => {
+                            let ent = cx.new(|cx| {
+                                CodeViewerView::new(path.clone(), &content, true, window, cx)
+                            });
+                            this.code_preview = Some(ent);
+                        }
+                    }
+                    ShellActions::update_with_prefs(cx, |s, prefs, cx| {
+                        if s.dock_width < 600 {
+                            s.dock_width = 620;
+                            if let Some(p) = prefs {
+                                p.update(|d| d.shell_ui.dock_width = s.dock_width);
+                            }
+                            cx.notify();
+                        }
+                    });
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn tab_title(kind: DockTabKind, custom: &str, cx: &App) -> String {

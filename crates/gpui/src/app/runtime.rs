@@ -9,8 +9,9 @@
 //! 5. 以单槽覆盖方式保存最新 CDP Screencast 帧，杜绝解码积压。
 
 use std::any::Any;
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -26,6 +27,7 @@ use crate::stores::agent_store::AgentStoreHandle;
 use crate::stores::browser_store::BrowserStoreHandle;
 
 const DELTA_COALESCE_WINDOW: Duration = Duration::from_millis(8);
+const BG_COALESCE_WINDOW: Duration = Duration::from_millis(16);
 const MAX_BATCH_SIZE: usize = 256;
 
 /// 前台广播转发消息。
@@ -48,7 +50,7 @@ pub enum BackgroundSignal {
 /// 浏览器引擎实时推送消息（零 Base64 帧流 + 多标签/接管快照）。
 #[derive(Debug, Clone)]
 pub enum BrowserSignal {
-    Frame(BrowserFramePayload),
+    FrameWake,
     State(Box<BrowserWorkbenchSnapshot>),
 }
 
@@ -57,6 +59,8 @@ pub struct GpuiPlatformSink {
     tokio_handle: tokio::runtime::Handle,
     fg_tx: UnboundedSender<ForegroundSignal>,
     br_tx: UnboundedSender<BrowserSignal>,
+    latest_browser_frames: Arc<Mutex<HashMap<String, BrowserFramePayload>>>,
+    browser_frames_pending: Arc<AtomicBool>,
     latest_browser_jpeg: Arc<Mutex<Option<String>>>,
     browser_frame_seq: Arc<AtomicU64>,
 }
@@ -66,6 +70,8 @@ impl GpuiPlatformSink {
         tokio_handle: tokio::runtime::Handle,
         fg_tx: UnboundedSender<ForegroundSignal>,
         br_tx: UnboundedSender<BrowserSignal>,
+        latest_browser_frames: Arc<Mutex<HashMap<String, BrowserFramePayload>>>,
+        browser_frames_pending: Arc<AtomicBool>,
         latest_browser_jpeg: Arc<Mutex<Option<String>>>,
         browser_frame_seq: Arc<AtomicU64>,
     ) -> Self {
@@ -73,6 +79,8 @@ impl GpuiPlatformSink {
             tokio_handle,
             fg_tx,
             br_tx,
+            latest_browser_frames,
+            browser_frames_pending,
             latest_browser_jpeg,
             browser_frame_seq,
         }
@@ -100,7 +108,16 @@ impl HostPlatformSink for GpuiPlatformSink {
     }
 
     fn emit_browser_frame_v2(&self, frame: BrowserFramePayload) {
-        let _ = self.br_tx.unbounded_send(BrowserSignal::Frame(frame));
+        // 单槽按 tab 覆盖：未消费旧帧立即随 OwnedMachPort / Arc<Vec<u8>> Drop 释放，绝不在通道堆积陈旧帧。
+        let tab_id = frame.tab_id().0.clone();
+        self.latest_browser_frames.lock().insert(tab_id, frame);
+        if self
+            .browser_frames_pending
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            let _ = self.br_tx.unbounded_send(BrowserSignal::FrameWake);
+        }
     }
 
     fn emit_browser_state(&self, snapshot: BrowserWorkbenchSnapshot) {
@@ -184,6 +201,8 @@ impl HostRuntime {
         let (fg_tx, fg_rx) = unbounded::<ForegroundSignal>();
         let (bg_tx, bg_rx) = unbounded::<BackgroundSignal>();
         let (br_tx, br_rx) = unbounded::<BrowserSignal>();
+        let latest_browser_frames = Arc::new(Mutex::new(HashMap::new()));
+        let browser_frames_pending = Arc::new(AtomicBool::new(false));
         let latest_browser_jpeg = Arc::new(Mutex::new(None));
         let browser_frame_seq = Arc::new(AtomicU64::new(0));
 
@@ -194,6 +213,8 @@ impl HostRuntime {
             tokio_rt.handle().clone(),
             fg_tx.clone(),
             br_tx,
+            Arc::clone(&latest_browser_frames),
+            Arc::clone(&browser_frames_pending),
             Arc::clone(&latest_browser_jpeg),
             Arc::clone(&browser_frame_seq),
         )));
@@ -211,7 +232,7 @@ impl HostRuntime {
         spawn_background_pump(&tokio_rt, background_rx, bg_tx);
         spawn_gpui_foreground_consumer(fg_rx, agent.clone(), cx);
         spawn_gpui_background_consumer(bg_rx, agent.clone(), cx);
-        spawn_gpui_browser_consumer(br_rx, cx);
+        spawn_gpui_browser_consumer(br_rx, latest_browser_frames, browser_frames_pending, cx);
 
         let runtime = Self {
             tokio: tokio_rt,
@@ -234,6 +255,8 @@ impl HostRuntime {
         );
         let (fg_tx, _fg_rx) = unbounded::<ForegroundSignal>();
         let (br_tx, _br_rx) = unbounded::<BrowserSignal>();
+        let latest_browser_frames = Arc::new(Mutex::new(HashMap::new()));
+        let browser_frames_pending = Arc::new(AtomicBool::new(false));
         let latest_browser_jpeg = Arc::new(Mutex::new(None));
         let browser_frame_seq = Arc::new(AtomicU64::new(0));
 
@@ -242,6 +265,8 @@ impl HostRuntime {
             tokio_rt.handle().clone(),
             fg_tx,
             br_tx,
+            latest_browser_frames,
+            browser_frames_pending,
             Arc::clone(&latest_browser_jpeg),
             Arc::clone(&browser_frame_seq),
         )));
@@ -377,6 +402,21 @@ fn spawn_gpui_background_consumer(
 ) {
     cx.spawn(async move |cx| {
         while let Some(first) = rx.next().await {
+            // 后台会话高频流式事件以 16ms 合批消化，控制/终止事件仍立即刷出。
+            let is_delta = matches!(
+                &first,
+                BackgroundSignal::Event { event, .. }
+                    if matches!(
+                        &event.msg,
+                        EventMsg::AgentMessageDelta(_)
+                            | EventMsg::ThinkingDelta(_)
+                            | EventMsg::ToolCallArgsDelta(_)
+                            | EventMsg::ToolCallOutputDelta(_)
+                    )
+            );
+            if is_delta {
+                cx.background_executor().timer(BG_COALESCE_WINDOW).await;
+            }
             let mut batch = vec![first];
             while batch.len() < MAX_BATCH_SIZE
                 && let Ok(next) = rx.try_recv()
@@ -410,37 +450,37 @@ fn spawn_gpui_background_consumer(
     .detach();
 }
 
-fn spawn_gpui_browser_consumer(mut rx: UnboundedReceiver<BrowserSignal>, cx: &mut App) {
+fn spawn_gpui_browser_consumer(
+    mut rx: UnboundedReceiver<BrowserSignal>,
+    latest_frames: Arc<Mutex<HashMap<String, BrowserFramePayload>>>,
+    frames_pending: Arc<AtomicBool>,
+    cx: &mut App,
+) {
     cx.spawn(async move |cx| {
         while let Some(first) = rx.next().await {
-            let mut latest_frames = std::collections::HashMap::new();
             let mut states = Vec::new();
-            let push_sig =
-                |sig: BrowserSignal,
-                 frames: &mut std::collections::HashMap<_, _>,
-                 states: &mut Vec<BrowserWorkbenchSnapshot>| match sig {
-                    BrowserSignal::Frame(frame) => {
-                        let tid = match &frame {
-                            BrowserFramePayload::EncodedJpeg { tab_id, .. }
-                            | BrowserFramePayload::RawBgra { tab_id, .. } => tab_id.clone(),
-                            #[cfg(target_os = "macos")]
-                            BrowserFramePayload::MacIoSurface { tab_id, .. } => tab_id.clone(),
-                        };
-                        frames.insert(tid, frame);
-                    }
-                    BrowserSignal::State(snap) => states.push(*snap),
-                };
-            push_sig(first, &mut latest_frames, &mut states);
+            let mut wake_frames = false;
+            let mut push_sig = |sig: BrowserSignal| match sig {
+                BrowserSignal::FrameWake => wake_frames = true,
+                BrowserSignal::State(snap) => states.push(*snap),
+            };
+            push_sig(first);
             while let Ok(next) = rx.try_recv() {
-                push_sig(next, &mut latest_frames, &mut states);
+                push_sig(next);
             }
+            let drained_frames = if wake_frames || frames_pending.load(Ordering::Acquire) {
+                frames_pending.store(false, Ordering::Release);
+                std::mem::take(&mut *latest_frames.lock())
+            } else {
+                HashMap::new()
+            };
             cx.update(|cx| {
                 if let Some(handle) = cx.try_global::<BrowserStoreHandle>().cloned() {
                     handle.0.update(cx, |store, cx| {
                         for state in states {
                             store.ingest_snapshot(state, cx);
                         }
-                        for (_, frame) in latest_frames {
+                        for (_, frame) in drained_frames {
                             store.ingest_frame(frame, cx);
                         }
                     });
@@ -452,32 +492,5 @@ fn spawn_gpui_browser_consumer(mut rx: UnboundedReceiver<BrowserSignal>, cx: &mu
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn gpui_platform_sink_forwards_events_and_overwrites_browser_frame() {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let (tx, mut rx) = unbounded::<ForegroundSignal>();
-        let (br_tx, mut br_rx) = unbounded::<BrowserSignal>();
-        let latest = Arc::new(Mutex::new(None));
-        let seq = Arc::new(AtomicU64::new(0));
-        let sink =
-            GpuiPlatformSink::new(rt.handle().clone(), tx, br_tx, latest.clone(), seq.clone());
-
-        assert!(sink.prefers_binary_browser_frames());
-        sink.emit_agent_event(Event::new("s1", EventMsg::ShutdownComplete));
-        sink.emit_browser_frame("frame-1");
-        sink.emit_browser_frame("frame-2");
-        sink.emit_browser_state(BrowserWorkbenchSnapshot::default());
-
-        assert_eq!(latest.lock().as_deref(), Some("frame-2"));
-        assert_eq!(seq.load(Ordering::Acquire), 2);
-        let got = rx.try_recv().unwrap();
-        assert!(matches!(got, ForegroundSignal::Event(e) if e.id == "s1"));
-        assert!(matches!(br_rx.try_recv().unwrap(), BrowserSignal::State(_)));
-    }
-}
+#[path = "runtime_tests.rs"]
+mod tests;

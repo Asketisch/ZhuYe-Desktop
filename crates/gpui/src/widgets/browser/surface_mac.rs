@@ -73,9 +73,10 @@ mod tests {
         let surface = CVPixelBufferGetIOSurface(Some(&pb)).expect("应生成底层 IOSurface");
         let port = surface.create_mach_port();
         assert_ne!(port, 0);
+        let owned = zhuye_desktop_host::domain::browser::frame::OwnedMachPort::new(port);
 
-        let roundtrip =
-            cv_pixel_buffer_from_mach_port(port).expect("应能从 Mach Port 重建 CVPixelBuffer");
+        let roundtrip = cv_pixel_buffer_from_mach_port(owned.raw())
+            .expect("应能从 Mach Port 重建 CVPixelBuffer");
         assert_eq!(CVPixelBufferGetWidth(&roundtrip), 32);
         assert_eq!(CVPixelBufferGetHeight(&roundtrip), 24);
     }

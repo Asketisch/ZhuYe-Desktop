@@ -27,7 +27,10 @@ fn handle_titlebar_double_click(ev: &gpui_kit::MouseDownEvent, window: &mut Wind
 }
 
 /// 顶部窗口标题条视图（消费全局 `ShellUiStore` 与 `AgentStore`）。
-pub struct TitleBarView;
+pub struct TitleBarView {
+    last_ws_name: String,
+    last_badge_count: usize,
+}
 
 impl TitleBarView {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -41,9 +44,21 @@ impl TitleBarView {
             cx.observe(&shell, |_, _, cx| cx.notify()).detach();
         }
         if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
-            cx.observe(&agent_store, |_, _, cx| cx.notify()).detach();
+            cx.observe(&agent_store, |this, _, cx| {
+                let ws_name = Self::workspace_display_name(cx);
+                let badge_count = Self::unread_badge_count(cx);
+                if ws_name != this.last_ws_name || badge_count != this.last_badge_count {
+                    this.last_ws_name = ws_name;
+                    this.last_badge_count = badge_count;
+                    cx.notify();
+                }
+            })
+            .detach();
         }
-        Self
+        Self {
+            last_ws_name: Self::workspace_display_name(cx),
+            last_badge_count: Self::unread_badge_count(cx),
+        }
     }
 
     fn workspace_display_name(cx: &App) -> String {

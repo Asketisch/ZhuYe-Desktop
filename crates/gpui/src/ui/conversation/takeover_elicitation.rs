@@ -412,8 +412,11 @@ fn render_elicitation_link(
                 .items_center()
                 .gap(px(8.0))
                 .child(
-                    pill_btn("elicit-open", tr("common.open", cx), false, t)
-                        .on_click(move |_, _, cx| cx.open_url(&open)),
+                    pill_btn("elicit-open", tr("common.open", cx), false, t).on_click(
+                        move |_, _, cx| {
+                            crate::os::open_safe_external_url(&open, cx);
+                        },
+                    ),
                 )
                 .child(
                     pill_btn("elicit-accept", tr("common.done", cx), true, t)

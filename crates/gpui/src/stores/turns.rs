@@ -67,9 +67,35 @@ pub fn close_open_thinking_items(items: &mut [TurnItem], ts: u64) {
     }
 }
 
-/// 确保目标 `id` 的 Turn 存在并返回其可变索引。
+/// 工具实时参数/输出预览缓冲区硬上限（256 KiB），超限时保留尾部 192 KiB 防 O(N^2) 渲染拖慢。
+const MAX_TOOL_PREVIEW_BYTES: usize = 256 * 1024;
+const KEEP_TOOL_PREVIEW_TAIL_BYTES: usize = 192 * 1024;
+
+fn append_bounded_preview(buf: &mut String, delta: &str) {
+    buf.push_str(delta);
+    if buf.len() > MAX_TOOL_PREVIEW_BYTES {
+        let mut cut = buf.len() - KEEP_TOOL_PREVIEW_TAIL_BYTES;
+        while cut < buf.len() && !buf.is_char_boundary(cut) {
+            cut += 1;
+        }
+        buf.drain(..cut);
+    }
+}
+
+/// 逆序查找目标 Turn（活跃流式 Turn 总在队尾，快路径 O(1)）。
+fn find_turn_mut_rev<'a>(turns: &'a mut [Turn], id: &str) -> Option<&'a mut Turn> {
+    if turns.last().is_some_and(|t| t.id == id) {
+        return turns.last_mut();
+    }
+    turns.iter_mut().rev().find(|t| t.id == id)
+}
+
+/// 确保目标 `id` 的 Turn 存在并返回其可变索引（逆序定位 O(1)）。
 pub fn ensure_turn_idx(turns: &mut Vec<Turn>, id: &str) -> usize {
-    if let Some(idx) = turns.iter().position(|t| t.id == id) {
+    if !turns.is_empty() && turns[turns.len() - 1].id == id {
+        return turns.len() - 1;
+    }
+    if let Some(idx) = turns.iter().rposition(|t| t.id == id) {
         return idx;
     }
     turns.push(Turn {
@@ -88,9 +114,13 @@ pub fn ensure_turn_idx(turns: &mut Vec<Turn>, id: &str) -> usize {
 /// 向指定 Turn 追加一条独立条目，同时关闭前序未闭合的思考块计时。
 pub fn append_item(turns: &mut Vec<Turn>, turn_id: &str, item: TurnItem) {
     let idx = ensure_turn_idx(turns, turn_id);
-    let ts = now_ms();
-    if !matches!(item, TurnItem::Thinking { .. }) {
-        close_open_thinking_items(&mut turns[idx].items, ts);
+    if !matches!(item, TurnItem::Thinking { .. })
+        && matches!(
+            turns[idx].items.last(),
+            Some(TurnItem::Thinking { ended_at: None, .. })
+        )
+    {
+        close_open_thinking_items(&mut turns[idx].items, now_ms());
     }
     turns[idx].items.push(item);
 }
@@ -136,8 +166,12 @@ pub fn append_thinking_delta(
 /// 追加或续写流式助手文本（`agent_message_delta` 路径）。
 pub fn append_assistant_delta(turns: &mut Vec<Turn>, turn_id: &str, delta: &str) {
     let idx = ensure_turn_idx(turns, turn_id);
-    let ts = now_ms();
-    close_open_thinking_items(&mut turns[idx].items, ts);
+    if matches!(
+        turns[idx].items.last(),
+        Some(TurnItem::Thinking { ended_at: None, .. })
+    ) {
+        close_open_thinking_items(&mut turns[idx].items, now_ms());
+    }
 
     if let Some(TurnItem::AssistantText { text, streaming }) = turns[idx].items.last_mut()
         && *streaming
@@ -154,7 +188,7 @@ pub fn append_assistant_delta(turns: &mut Vec<Turn>, turn_id: &str, delta: &str)
 
 /// 重置本 Turn 正在流式生成的助手缓冲（`agent_message_reset`：保留已完成工具结果）。
 pub fn reset_assistant_streaming_item(turns: &mut [Turn], turn_id: &str) {
-    let Some(turn) = turns.iter_mut().find(|t| t.id == turn_id) else {
+    let Some(turn) = find_turn_mut_rev(turns, turn_id) else {
         return;
     };
     let ts = now_ms();
@@ -190,7 +224,7 @@ pub fn finalize_assistant_text(turns: &mut Vec<Turn>, turn_id: &str, full_text: 
 
 /// 将工具参数增量追加到匹配 `call_id` 的进行中工具卡片。
 pub fn append_tool_args_delta(turns: &mut [Turn], turn_id: &str, call_id: &str, delta: &str) {
-    let Some(turn) = turns.iter_mut().find(|t| t.id == turn_id) else {
+    let Some(turn) = find_turn_mut_rev(turns, turn_id) else {
         return;
     };
     for item in turn.items.iter_mut().rev() {
@@ -202,15 +236,15 @@ pub fn append_tool_args_delta(turns: &mut [Turn], turn_id: &str, call_id: &str, 
             && cid == call_id
         {
             let buf = args_stream.get_or_insert_with(String::new);
-            buf.push_str(delta);
+            append_bounded_preview(buf, delta);
             return;
         }
     }
 }
 
-/// 将工具输出流式预览增量追加到匹配 `call_id` 的进行中工具卡片。
+/// 将工具输出流式预览增量追加到匹配 `call_id` 的进行中工具卡片（逆序定位 + 有界截断）。
 pub fn append_tool_output_delta(turns: &mut [Turn], turn_id: &str, call_id: &str, delta: &str) {
-    let Some(turn) = turns.iter_mut().find(|t| t.id == turn_id) else {
+    let Some(turn) = find_turn_mut_rev(turns, turn_id) else {
         return;
     };
     for item in turn.items.iter_mut().rev() {
@@ -222,7 +256,7 @@ pub fn append_tool_output_delta(turns: &mut [Turn], turn_id: &str, call_id: &str
             && cid == call_id
         {
             let buf = output_stream.get_or_insert_with(String::new);
-            buf.push_str(delta);
+            append_bounded_preview(buf, delta);
             return;
         }
     }

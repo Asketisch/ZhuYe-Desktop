@@ -22,16 +22,15 @@ pub mod workbench;
 pub(crate) mod workspace_tokens;
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Render, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use zhuye_desktop_host::services;
 
 use crate::app::HostRuntime;
 use crate::os::actions::{MenuActionDispatcher, MenuCommand};
 use crate::stores::{AgentStoreHandle, ShellUiHandle, ShellUiStore};
-use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
+use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::connect::{HooksPageView, RemotePageView, SandboxPageView};
 use crate::ui::conversation::ChatView;
 use crate::ui::harness::{
@@ -50,9 +49,7 @@ use crate::stores::PreferencesStore;
 use crate::ui::harness::plan_dock::{
     PlanSurfaceSnapshot, PlanSurfacingTracker, sync_plan_surfacing,
 };
-use crate::ui::primitives::{
-    badge_pill, dismiss_toast, pill_btn, sync_toast_auto_dismiss, theme, toast_overlay, tr,
-};
+use crate::ui::primitives::{dismiss_toast, sync_toast_auto_dismiss, theme, toast_overlay};
 use crate::ui::settings::SettingsView;
 use crate::ui::telemetry::{TracePageView, UsagePageView};
 use crate::ui::workbench::{BrowserPanelView, FilesPageView, GitPageView};
@@ -88,6 +85,8 @@ pub struct HarnessAppShell {
     plan_surfacing: PlanSurfacingTracker,
     toast_timers: std::collections::BTreeMap<String, gpui_kit::Task<()>>,
     last_width: f32,
+    last_plan_snap: PlanSurfaceSnapshot,
+    last_toast_sig: (usize, Option<String>, Option<String>),
 }
 
 impl HarnessAppShell {
@@ -113,8 +112,17 @@ impl HarnessAppShell {
             cx.observe(&shell, |_, _, cx| cx.notify()).detach();
         }
         let mut toast_timers = std::collections::BTreeMap::new();
+        let mut initial_plan_snap = PlanSurfaceSnapshot::default();
+        let mut initial_toast_sig = (0usize, None, None);
         if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
-            let initial_toasts = agent_store.read(cx).state().toasts().to_vec();
+            let st = agent_store.read(cx).state();
+            initial_plan_snap = PlanSurfaceSnapshot::from_state(st);
+            let initial_toasts = st.toasts().to_vec();
+            initial_toast_sig = (
+                initial_toasts.len(),
+                initial_toasts.first().map(|t| t.id.clone()),
+                initial_toasts.last().map(|t| t.id.clone()),
+            );
             sync_toast_auto_dismiss(
                 &mut toast_timers,
                 &initial_toasts,
@@ -124,14 +132,29 @@ impl HarnessAppShell {
                 },
             );
             cx.observe(&agent_store, |this, store, cx| {
-                let st = store.read(cx).state();
-                let snap = PlanSurfaceSnapshot::from_state(st);
-                let toasts = st.toasts().to_vec();
-                sync_plan_surfacing(&mut this.plan_surfacing, snap, cx);
-                sync_toast_auto_dismiss(&mut this.toast_timers, &toasts, cx, |v, id| {
-                    v.toast_timers.remove(id);
-                });
-                cx.notify();
+                let (snap, toast_sig, toasts_opt) = {
+                    let st = store.read(cx).state();
+                    let snap = PlanSurfaceSnapshot::from_state(st);
+                    let sig = crate::ui::nav::toast_sig(st.toasts());
+                    let toasts_opt = (sig != this.last_toast_sig).then(|| st.toasts().to_vec());
+                    (snap, sig, toasts_opt)
+                };
+                let plan_changed = snap != this.last_plan_snap;
+                let toast_changed = toasts_opt.is_some();
+                if !plan_changed && !toast_changed {
+                    return;
+                }
+                if plan_changed {
+                    this.last_plan_snap = snap.clone();
+                    sync_plan_surfacing(&mut this.plan_surfacing, snap, cx);
+                }
+                if let Some(toasts) = toasts_opt {
+                    this.last_toast_sig = toast_sig;
+                    sync_toast_auto_dismiss(&mut this.toast_timers, &toasts, cx, |v, id| {
+                        v.toast_timers.remove(id);
+                    });
+                    cx.notify();
+                }
             })
             .detach();
         }
@@ -186,6 +209,8 @@ impl HarnessAppShell {
             plan_surfacing: PlanSurfacingTracker::default(),
             toast_timers,
             last_width: 0.0,
+            last_plan_snap: initial_plan_snap,
+            last_toast_sig: initial_toast_sig,
         }
     }
 
@@ -313,7 +338,7 @@ impl HarnessAppShell {
                     .clone();
                 v.into_any_element()
             }
-            other => Self::render_secondary_route_stub(other, t, cx),
+            other => crate::ui::nav::render_secondary_route_stub_panel(other, t, cx),
         }
     }
 
@@ -329,54 +354,6 @@ impl HarnessAppShell {
             });
         }
     }
-
-    fn render_secondary_route_stub(
-        route: NavRoute,
-        t: &ZhuyeTheme,
-        cx: &App,
-    ) -> gpui_kit::AnyElement {
-        div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(12.0))
-            .p(px(24.0))
-            .child(
-                div()
-                    .p(px(20.0))
-                    .rounded(px(RADIUS_MD))
-                    .bg(t.surface)
-                    .border_1()
-                    .border_color(t.line)
-                    .max_w(px(460.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .child(badge_pill(route.path(), t.accent_bg, t.accent, t))
-                    .child(
-                        div()
-                            .text_size(px(t.fs_base))
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(t.fg)
-                            .child(format!("Route: {}", route.path())),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(t.fs_sm))
-                            .text_color(t.fg_3)
-                            .child(tr("view.chat", cx)),
-                    )
-                    .child(
-                        div().pt(px(4.0)).child(
-                            pill_btn("route-back-chat", tr("view.chat", cx), true, t)
-                                .on_click(|_, _, cx| NavController::navigate(NavRoute::Chat, cx)),
-                        ),
-                    ),
-            )
-            .into_any_element()
-    }
 }
 
 impl Render for HarnessAppShell {
@@ -391,7 +368,10 @@ impl Render for HarnessAppShell {
         let nav = NavController::entity(cx).read(cx).clone();
         let toasts = cx
             .try_global::<AgentStoreHandle>()
-            .map(|h| h.0.read(cx).state().toasts().to_vec())
+            .map(|h| {
+                let s = h.0.read(cx).state().toasts();
+                if s.is_empty() { Vec::new() } else { s.to_vec() }
+            })
             .unwrap_or_default();
 
         let main_area = if shell.settings_open || nav.route == NavRoute::Settings {

@@ -39,7 +39,7 @@ impl AgentStore {
 
     pub(crate) fn dispatch_effects(
         &mut self,
-        msg: zhuye_protocol::EventMsg,
+        is_turn_complete: bool,
         effects: ReduceEffects,
         agent: &MinimalAgent,
         cx: &mut Context<Self>,
@@ -79,44 +79,46 @@ impl AgentStore {
             }
         }
 
-        let auto_failover = cx
-            .try_global::<PreferencesStore>()
-            .is_none_or(|p| p.snapshot().auto_failover);
-        let cfg_snapshot = agent.cfg_snapshot();
-        let failover_decision = effects
-            .routing_failover
-            .as_ref()
-            .and_then(|ev| {
-                self.failover
-                    .evaluate_routing(ev, &cfg_snapshot, auto_failover)
-            })
-            .or_else(|| {
-                effects
-                    .error_failover_check
-                    .as_ref()
-                    .and_then(|(code, msg, det)| {
-                        self.failover.evaluate_error(
-                            code,
-                            msg,
-                            det.as_ref(),
-                            None,
-                            &cfg_snapshot,
-                            auto_failover,
-                        )
-                    })
-            });
+        if effects.routing_failover.is_some() || effects.error_failover_check.is_some() {
+            let auto_failover = cx
+                .try_global::<PreferencesStore>()
+                .is_none_or(|p| p.read(|d| d.auto_failover));
+            let cfg_snapshot = agent.cfg_snapshot();
+            let failover_decision = effects
+                .routing_failover
+                .as_ref()
+                .and_then(|ev| {
+                    self.failover
+                        .evaluate_routing(ev, &cfg_snapshot, auto_failover)
+                })
+                .or_else(|| {
+                    effects
+                        .error_failover_check
+                        .as_ref()
+                        .and_then(|(code, msg, det)| {
+                            self.failover.evaluate_error(
+                                code,
+                                msg,
+                                det.as_ref(),
+                                None,
+                                &cfg_snapshot,
+                                auto_failover,
+                            )
+                        })
+                });
 
-        if let Some(decision) = failover_decision {
-            self.apply_failover_group_switch(
-                decision.from_group,
-                decision.to_group,
-                decision.reason,
-                agent,
-                cx,
-            );
+            if let Some(decision) = failover_decision {
+                self.apply_failover_group_switch(
+                    decision.from_group,
+                    decision.to_group,
+                    decision.reason,
+                    agent,
+                    cx,
+                );
+            }
         }
 
-        if matches!(msg, zhuye_protocol::EventMsg::TurnComplete(_)) {
+        if is_turn_complete {
             self.maybe_notify_turn_complete(cx);
         }
 
@@ -182,7 +184,7 @@ impl AgentStore {
     fn maybe_notify_turn_complete(&mut self, cx: &mut App) {
         let Some(opts) = cx
             .try_global::<PreferencesStore>()
-            .map(|p| p.snapshot().notify)
+            .map(|p| p.read(|d| d.notify))
         else {
             return;
         };
@@ -221,19 +223,27 @@ impl AgentStore {
     }
 
     pub(crate) fn refresh_notifications_and_dock(
-        &self,
+        &mut self,
         prev_pending: usize,
         new_pending: usize,
         locale: Locale,
         cx: &mut App,
     ) {
+        if prev_pending == new_pending && self.dock_badge_synced {
+            return;
+        }
         let Some(opts) = cx
             .try_global::<PreferencesStore>()
-            .map(|p| p.snapshot().notify)
+            .map(|p| p.read(|d| d.notify))
         else {
             return;
         };
-        sync_dock_badge(&opts, new_pending);
+        let total = crate::stores::notify::active_pending_interaction_count(
+            &self.state,
+            self.background.total_pending_count(),
+        );
+        sync_dock_badge(&opts, total);
+        self.dock_badge_synced = true;
         if new_pending > prev_pending {
             notify_pending_attention("fg-pending", locale, &opts, is_any_window_active(cx), cx);
         }
@@ -271,6 +281,23 @@ impl AgentStore {
 
 use crate::ui::nav::NavController;
 use zhuye_protocol::{EventMsg, RolloutRecord};
+
+/// 判断当前协议事件是否涉及 Goal 状态收尾，需向宿主机重拉 Goal 快照。
+pub(in crate::stores) fn is_goal_refresh_event(msg: &EventMsg) -> bool {
+    matches!(msg, EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_))
+        || matches!(
+            msg,
+            EventMsg::Error(err)
+                if matches!(
+                    err.code.as_str(),
+                    "GOAL_VERIFY_FAILED"
+                        | "GOAL_TURN_CAP"
+                        | "GOAL_BUDGET_EXCEEDED"
+                        | "GOAL_BLOCKED"
+                        | "GOAL_NO_PROGRESS"
+                )
+        )
+}
 
 pub(crate) fn is_any_window_active(cx: &App) -> bool {
     cx.active_window().is_some()

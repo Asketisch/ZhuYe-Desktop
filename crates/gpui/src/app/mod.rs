@@ -104,39 +104,12 @@ fn wire_menu_commands(cx: &mut App) {
                 })
                 .detach();
             }
-            MenuCommand::OpenSettings => {
-                shell.0.update(cx, |s, cx| s.open_settings(None, cx));
-            }
-            MenuCommand::ToggleSidebar => {
-                let next_rail = !shell.0.read(cx).rail_open;
-                cx.global::<PreferencesStore>()
-                    .update(|d| d.shell_ui.rail_open = next_rail);
-                shell.0.update(cx, |s, cx| {
-                    s.rail_open = next_rail;
-                    s.auto_rail_collapsed = false;
-                    cx.notify();
-                });
-            }
-            MenuCommand::ToggleTerminal => {
-                let next_term = !shell.0.read(cx).term_open;
-                cx.global::<PreferencesStore>()
-                    .update(|d| d.shell_ui.term_open = next_term);
-                shell.0.update(cx, |s, cx| {
-                    s.term_open = next_term;
-                    cx.notify();
-                });
-            }
-            MenuCommand::NewAgent => {
-                agent_store
-                    .0
-                    .update(cx, |store, cx| store.clear_to_home(cx));
-            }
-            MenuCommand::Interrupt => {
-                let agent = host.agent.clone();
-                agent_store
-                    .0
-                    .update(cx, |store, _| store.interrupt(None, agent));
-            }
+            // 导航/侧栏/终端/新会话/中断命令由 `ui::HarnessAppShell` 统一订阅处理，避免重复触发与状态反转。
+            MenuCommand::OpenSettings
+            | MenuCommand::ToggleSidebar
+            | MenuCommand::ToggleTerminal
+            | MenuCommand::NewAgent
+            | MenuCommand::Interrupt => {}
             MenuCommand::CycleModel => {
                 tracing::debug!("[zhuye-gpui] cycle model action dispatched");
             }

@@ -2,6 +2,7 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    generate_i18n_catalog();
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
@@ -104,4 +105,66 @@ END
     embed_resource::compile_for(&rc_path, ["zhuye-desktop"], embed_resource::NONE)
         .manifest_required()
         .unwrap_or_else(|err| panic!("嵌入 Windows 图标与版本资源失败: {err}"));
+}
+
+/// 将 `locales/strings.json` 在编译期生成按字典序排序的静态 `&'static [(&'static str, LocaleEntry)]` 查找表，
+/// 消除启动期 3,000+ 条目 JSON 反序列化与堆字符串分配开销。
+fn generate_i18n_catalog() {
+    use std::collections::BTreeMap;
+    use std::fmt::Write as _;
+
+    let Some(manifest_dir) = std::env::var_os("CARGO_MANIFEST_DIR") else {
+        return;
+    };
+    let strings_path = std::path::Path::new(&manifest_dir)
+        .join("locales")
+        .join("strings.json");
+    println!("cargo:rerun-if-changed={}", strings_path.display());
+    let raw = std::fs::read_to_string(&strings_path)
+        .unwrap_or_else(|err| panic!("读取 {} 失败: {err}", strings_path.display()));
+    let root: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&raw).expect("embedded locales/strings.json must be a JSON object");
+
+    let mut sorted: BTreeMap<String, (String, String)> = BTreeMap::new();
+    for (key, val) in root {
+        let obj = val.as_object().expect("locale entry must be an object");
+        let en = obj
+            .get("en")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let zh_cn = obj
+            .get("zh-CN")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        sorted.insert(key, (en, zh_cn));
+    }
+
+    let mut code = String::with_capacity(raw.len() + 2048);
+    code.push_str(
+        "/// 单条编译期静态多语言文案条目（英文 + 简体中文，零堆分配）。\n\
+         #[derive(Debug, Clone, Copy)]\n\
+         pub struct LocaleEntry {\n\
+         \x20   pub en: &'static str,\n\
+         \x20   pub zh_cn: &'static str,\n\
+         }\n\n\
+         static ENTRIES: &[(&str, LocaleEntry)] = &[\n",
+    );
+    for (key, (en, zh_cn)) in sorted {
+        let _ = writeln!(
+            code,
+            "    ({key:?}, LocaleEntry {{ en: {en:?}, zh_cn: {zh_cn:?} }}),"
+        );
+    }
+    code.push_str("];\n");
+
+    let out_dir = std::path::PathBuf::from(
+        std::env::var_os("OUT_DIR").expect("Cargo 未提供 OUT_DIR 环境变量"),
+    );
+    let dest = out_dir.join("i18n_catalog.rs");
+    if std::fs::read_to_string(&dest).ok().as_deref() != Some(code.as_str()) {
+        std::fs::write(&dest, code)
+            .unwrap_or_else(|err| panic!("写入 {} 失败: {err}", dest.display()));
+    }
 }
