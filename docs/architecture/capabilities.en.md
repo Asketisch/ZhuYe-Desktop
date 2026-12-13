@@ -10,7 +10,7 @@
 >
 > Audit scope: `zhuye-agent/crates/**` (49 read-only upstream crates) mapped against `crates/desktop-host/src/**` (pure-Rust host layer), `crates/gpui/src/**` (pure-Rust GPUI native frontend), and `crates/browser-{ipc,host}/` (browser IPC & CEF OSR Sidecar).
 
-> Latest audit: submodule `b135f56` (previous audit `2b723bc`). The latest two upstream commits (`2b723bc2..b135f56b`) cleaned up downstream docs and migration scripts with **zero changes to protocol (`Op` 30 / `EventMsg` 66), workspace crates (49 keys), or `zhuye-session` assembly**. Desktop completed crate un-prefixing (`crates/{desktop-host,gpui,browser-ipc,browser-host}`), protocol parity, and full `PluginProfile` (23 bundled plugins / `Standard` vs `Pure`) wiring.
+> Latest audit: submodule `355ecef` (previous audit `b135f56`). The `perf-security-hardening` submodule branch hardened engine performance and memory/concurrency safety with **zero changes to protocol (`Op` 30 / `EventMsg` 66), workspace crates (49 keys), or `zhuye-session` assembly**: single-pass `RegexSet` + `LazyLock` prefiltering in sanitization/PromptGuard/command classification, WASM `InstancePre` pre-linking, thread-local AST `Parser` reuse, incremental FNV-1a rollout replay + cached journal writer, SQLite `prepare_cached` + `(mtime, size)` reconcile fast path, batched deliverable `git diff`, and async OAuth file locking + secret zeroizing. Desktop pairs this with `MiMalloc` global allocation, compile-time sorted `i18n` binary lookup, event-driven idle loops, shared HTTP connection pools, and isolated GPUI entities.
 
 ## Legend
 
