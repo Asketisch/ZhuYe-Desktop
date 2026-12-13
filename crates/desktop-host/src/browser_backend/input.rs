@@ -110,55 +110,7 @@ pub fn map_point(nx: f64, ny: f64, viewport: (f64, f64)) -> (f64, f64) {
     (nx * viewport.0, ny * viewport.1)
 }
 
-/// 特殊键的 Windows 虚拟键码（CDP 的 `windowsVirtualKeyCode`）。
-///
-/// 可打印 ASCII 用其码位；其余按 WebKit/Chromium 的常规映射。
-pub fn virtual_key_code(key: &str) -> u32 {
-    match key {
-        "Backspace" => 8,
-        "Tab" => 9,
-        "Enter" => 13,
-        "Shift" => 16,
-        "Control" => 17,
-        "Alt" => 18,
-        "Pause" => 19,
-        "CapsLock" => 20,
-        "Escape" => 27,
-        " " => 32,
-        "PageUp" => 33,
-        "PageDown" => 34,
-        "End" => 35,
-        "Home" => 36,
-        "ArrowLeft" => 37,
-        "ArrowUp" => 38,
-        "ArrowRight" => 39,
-        "ArrowDown" => 40,
-        "Insert" => 45,
-        "Delete" => 46,
-        "Meta" => 91,
-        "ContextMenu" => 93,
-        "F1" => 112,
-        "F2" => 113,
-        "F3" => 114,
-        "F4" => 115,
-        "F5" => 116,
-        "F6" => 117,
-        "F7" => 118,
-        "F8" => 119,
-        "F9" => 120,
-        "F10" => 121,
-        "F11" => 122,
-        "F12" => 123,
-        _ => {
-            // 单字符可打印键：取其码位（Unicode 码点即 ASCII 时等价）。
-            let mut chars = key.chars();
-            match (chars.next(), chars.next()) {
-                (Some(c), None) if !c.is_control() => c as u32,
-                _ => 0,
-            }
-        }
-    }
-}
+pub use super::keycodes::{virtual_key_code, web_keyboard_code};
 
 /// 键盘事件的 CDP 参数（`Input.dispatchKeyEvent`）。
 ///

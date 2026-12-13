@@ -158,10 +158,19 @@ pub fn with_latest_alias_fallback(mut tags: Vec<String>) -> Vec<String> {
     tags
 }
 
-/// 生成 `releases.atom` 订阅源多路候选 URL（经自定义代理 / `gh-proxy.com` / `ghfast.top` / 直连）。
+/// 生成 `releases.atom` 订阅源多路候选 URL（默认 `AutoFailover`：自定义代理 / `gh-proxy.com` / 直连）。
 pub fn resolve_atom_discovery_urls(
     repo: &str,
     mirror_override: Option<&str>,
+) -> Vec<MirrorCandidate> {
+    resolve_atom_discovery_urls_with_mode(repo, mirror_override, MirrorMode::AutoFailover)
+}
+
+/// 按指定策略生成 `releases.atom` 订阅源多路候选 URL。
+pub fn resolve_atom_discovery_urls_with_mode(
+    repo: &str,
+    mirror_override: Option<&str>,
+    mode: MirrorMode,
 ) -> Vec<MirrorCandidate> {
     let clean_repo = repo.trim().trim_matches('/');
     let github_url = format!("https://github.com/{clean_repo}/releases.atom");
@@ -170,16 +179,25 @@ pub fn resolve_atom_discovery_urls(
         "releases.atom",
         None,
         &DownloadAccelerationOptions {
-            mode: MirrorMode::AutoFailover,
+            mode,
             custom_mirror: mirror_override.map(str::to_string),
         },
     )
 }
 
-/// 生成 `/releases` 发布列表页的多路候选 URL（覆盖随主版本 `v*` 与独立 `browser-runtime-v*`）。
+/// 生成 `/releases` 发布列表页的多路候选 URL（默认 `AutoFailover`：自定义代理 / `gh-proxy.com` / 直连）。
 pub fn resolve_releases_html_urls(
     repo: &str,
     mirror_override: Option<&str>,
+) -> Vec<MirrorCandidate> {
+    resolve_releases_html_urls_with_mode(repo, mirror_override, MirrorMode::AutoFailover)
+}
+
+/// 按指定策略生成 `/releases` 发布列表页的多路候选 URL。
+pub fn resolve_releases_html_urls_with_mode(
+    repo: &str,
+    mirror_override: Option<&str>,
+    mode: MirrorMode,
 ) -> Vec<MirrorCandidate> {
     let clean_repo = repo.trim().trim_matches('/');
     let github_url = format!("https://github.com/{clean_repo}/releases");
@@ -188,7 +206,7 @@ pub fn resolve_releases_html_urls(
         "releases.html",
         None,
         &DownloadAccelerationOptions {
-            mode: MirrorMode::AutoFailover,
+            mode,
             custom_mirror: mirror_override.map(str::to_string),
         },
     )

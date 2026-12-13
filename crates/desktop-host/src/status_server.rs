@@ -41,8 +41,8 @@ struct StatusServerHandle {
     port: u16,
 }
 
-/// 状态服务器的对外提示(供 UI / 状态页展示访问 URL)。
-pub fn status_server_hint() -> String {
+/// 状态服务器的对外提示(供状态 JSON 接口返回访问 URL)。
+pub(crate) fn status_server_hint() -> String {
     let port = running_port();
     match port {
         None => "status server not running".into(),

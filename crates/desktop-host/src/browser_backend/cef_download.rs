@@ -10,8 +10,11 @@ use crate::domain::browser::runtime_manifest::{BrowserRuntimeManifest, MirrorCan
 use crate::domain::browser::runtime_release::{
     github_releases_api_url, is_safe_release_tag, parse_runtime_tags_from_atom,
     parse_runtime_tags_from_html, parse_runtime_tags_from_releases_json, priority_runtime_tags,
-    resolve_atom_discovery_urls, resolve_releases_html_urls, sort_runtime_tags_desc,
-    with_latest_alias_fallback,
+    resolve_atom_discovery_urls_with_mode, resolve_releases_html_urls_with_mode,
+    sort_runtime_tags_desc, with_latest_alias_fallback,
+};
+use crate::domain::download_mirrors::{
+    DownloadAccelerationOptions, resolve_github_api_candidates_with_mode,
 };
 pub use crate::services::download::{
     DownloadProgress, build_download_client, download_verified_file, fetch_text_with_failover,
@@ -49,34 +52,46 @@ pub async fn discover_runtime_tags(
     mirror_override: Option<&str>,
 ) -> Vec<String> {
     let mut found = Vec::new();
-    let atom_cands = resolve_atom_discovery_urls(repo, mirror_override);
+    let mode = crate::services::download::global_accel_options().mode;
+    let atom_cands = resolve_atom_discovery_urls_with_mode(repo, mirror_override, mode);
     if let Ok((xml, _)) = fetch_text_with_failover(client, &atom_cands, DISCOVERY_MAX_BYTES).await {
         found.extend(parse_runtime_tags_from_atom(&xml));
     }
 
     if found.is_empty() {
         let api_url = github_releases_api_url(repo);
-        if let Ok(resp) = tokio::time::timeout(
-            MANIFEST_TIMEOUT,
-            client
-                .get(&api_url)
-                .header("Accept", "application/vnd.github+json")
-                .send(),
-        )
-        .await
-            && let Ok(r) = resp
-            && r.status().is_success()
-            && let Ok(bytes) = tokio::time::timeout(MANIFEST_TIMEOUT, r.bytes()).await
-            && let Ok(body) = bytes
-            && body.len() <= DISCOVERY_MAX_BYTES
-            && let Ok(api_tags) = parse_runtime_tags_from_releases_json(&body)
-        {
-            found.extend(api_tags);
+        let api_cands = resolve_github_api_candidates_with_mode(
+            &api_url,
+            &DownloadAccelerationOptions {
+                mode,
+                custom_mirror: mirror_override.map(str::to_string),
+            },
+        );
+        for cand in api_cands {
+            if let Ok(resp) = tokio::time::timeout(
+                MANIFEST_TIMEOUT,
+                client
+                    .get(&cand.url)
+                    .header("Accept", "application/vnd.github+json")
+                    .send(),
+            )
+            .await
+                && let Ok(r) = resp
+                && r.status().is_success()
+                && let Ok(bytes) = tokio::time::timeout(MANIFEST_TIMEOUT, r.bytes()).await
+                && let Ok(body) = bytes
+                && body.len() <= DISCOVERY_MAX_BYTES
+                && let Ok(api_tags) = parse_runtime_tags_from_releases_json(&body)
+                && !api_tags.is_empty()
+            {
+                found.extend(api_tags);
+                break;
+            }
         }
     }
 
     if found.is_empty() {
-        let html_cands = resolve_releases_html_urls(repo, mirror_override);
+        let html_cands = resolve_releases_html_urls_with_mode(repo, mirror_override, mode);
         if let Ok((html, _)) =
             fetch_text_with_failover(client, &html_cands, DISCOVERY_MAX_BYTES).await
         {

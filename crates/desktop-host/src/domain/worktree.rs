@@ -158,12 +158,11 @@ pub fn worktree_prune(repo: &Path) -> Result<()> {
     Ok(())
 }
 
-/// 列出仓库全部 worktree；第一个条目视为主工作树，其余标 `isolated`；
-/// 隔离且脏标 `stranded`（改动被困风险）。
-pub fn worktree_list(repo: &Path) -> Result<Vec<WorktreeInfo>> {
-    let raw = run_git(repo, &["worktree", "list", "--porcelain"])?;
-
-    // porcelain 格式:空行分隔的块,每块含 worktree/HEAD/branch 行。
+/// 解析 `git worktree list --porcelain` 输出（供本地与 SSH 远端代理复用）。
+pub(crate) fn parse_worktree_porcelain_raw(
+    raw: &str,
+    check_local_dirty: bool,
+) -> Vec<WorktreeInfo> {
     let mut blocks: Vec<Vec<String>> = Vec::new();
     let mut current: Vec<String> = Vec::new();
     for line in raw.lines() {
@@ -190,7 +189,6 @@ pub fn worktree_list(repo: &Path) -> Result<Vec<WorktreeInfo>> {
             } else if let Some(h) = line.strip_prefix("HEAD ") {
                 head = h.trim().to_string();
             } else if let Some(b) = line.strip_prefix("branch ") {
-                // `refs/heads/<name>` → `<name>`
                 branch = b
                     .trim()
                     .strip_prefix("refs/heads/")
@@ -201,13 +199,17 @@ pub fn worktree_list(repo: &Path) -> Result<Vec<WorktreeInfo>> {
         if path.is_empty() {
             continue;
         }
-        let dirty = zhuye_tools::worktree_dirty(Path::new(&path)).unwrap_or(false);
+        let dirty = if check_local_dirty {
+            zhuye_tools::worktree_dirty(Path::new(&path)).unwrap_or(false)
+        } else {
+            false
+        };
         infos.push(WorktreeInfo {
             path,
             branch,
             head,
             dirty,
-            isolated: false, // 下面统一回填
+            isolated: false,
             stranded: false,
         });
     }
@@ -216,7 +218,14 @@ pub fn worktree_list(repo: &Path) -> Result<Vec<WorktreeInfo>> {
         w.isolated = !w.path.is_empty() && w.path != main_path;
         w.stranded = w.isolated && w.dirty;
     }
-    Ok(infos)
+    infos
+}
+
+/// 列出仓库全部 worktree；第一个条目视为主工作树，其余标 `isolated`；
+/// 隔离且脏标 `stranded`（改动被困风险）。
+pub fn worktree_list(repo: &Path) -> Result<Vec<WorktreeInfo>> {
+    let raw = run_git(repo, &["worktree", "list", "--porcelain"])?;
+    Ok(parse_worktree_porcelain_raw(&raw, true))
 }
 
 #[cfg(test)]

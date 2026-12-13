@@ -213,7 +213,12 @@ fn build_empty_inner_with_config(
     let remote_config = parking_lot::RwLock::new(RemoteConfig::default());
     let kms_manager = zhuye_kms::KnowledgeManager::with_default_home();
     let autopilot_manager = zhuye_stream::autopilot::AutopilotManager::new();
-    let activity_log = super::activity::build_activity_log();
+    // 隔离测试宿主使用纯内存 ActivityLog，避免并发测试通过进程级 Weak 单例或 $ZHUYE_HOME/activity 相互串扰。
+    let activity_log = if isolated_workspace_data {
+        crate::domain::activity::ActivityLog::in_memory()
+    } else {
+        super::activity::build_activity_log()
+    };
     // SquadManager 复用 task_manager(team 存储),必须在 task_manager 之后构造。
     let squad_manager = Arc::new(zhuye_task::SquadManager::new(Arc::clone(&task_manager)));
     MinimalAgentInner {

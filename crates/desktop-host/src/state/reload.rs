@@ -107,25 +107,30 @@ pub(crate) async fn hot_reload_provider_stack(
     }
     let prev_prompt_snapshot = capture_prompt_reload_snapshot(agent, old, &old_model_spec);
     let current_thread = agent.current_thread();
-    if old.token_budget != new.token_budget
-        && let Some(thread) = current_thread.as_ref()
-    {
-        thread
-            .config()
-            .set_token_budget(zhuye_core::config::token_budget_from_env(
-                new.token_budget
-                    .as_ref()
-                    .and_then(|section| section.session_total_tokens),
-            ));
-    }
-    if old.cache_warming != new.cache_warming
-        && let Some(thread) = current_thread.as_ref()
-    {
-        let settings = new
-            .cache_warming
+    let budget_update = (old.token_budget != new.token_budget).then(|| {
+        zhuye_core::config::token_budget_from_env(
+            new.token_budget
+                .as_ref()
+                .and_then(|section| section.session_total_tokens),
+        )
+    });
+    let warming_update = (old.cache_warming != new.cache_warming).then(|| {
+        new.cache_warming
             .as_ref()
-            .map_or_else(zhuye_llm::CacheWarmingSettings::default, |s| s.resolved());
-        thread.config().enable_cache_warming(settings);
+            .map_or_else(zhuye_llm::CacheWarmingSettings::default, |s| s.resolved())
+    });
+    if let Some(thread) = current_thread.as_ref() {
+        if let Some(budget) = budget_update {
+            thread.config().set_token_budget(budget);
+        }
+        if let Some(settings) = warming_update.clone() {
+            thread.config().enable_cache_warming(settings);
+        }
+    }
+    if budget_update.is_some() || warming_update.is_some() {
+        agent
+            .sessions()
+            .sync_background_runtime_tuning(budget_update, warming_update);
     }
     if old != new
         && let Some(thread) = current_thread.as_ref()
@@ -192,6 +197,14 @@ pub(crate) async fn hot_reload_provider_stack(
     // 词表里 —— 改该配置要重启应用才生效。
     if diff.contains(ConfigSection::AskUserQuestion) {
         super::install::resync_builtin_tools_on_config_reload(agent);
+    }
+    if diff.contains(ConfigSection::McpServers)
+        && let Err(err) = crate::mcp::reload_user_mcp(agent, new).await
+    {
+        reload_errors.push(err);
+    }
+    if diff.contains(ConfigSection::LspServers) {
+        crate::lsp_runtime::reload_lsp(agent, old, new).await;
     }
     // 线程构造期快照的段（沙箱、治理参数、门控标志等）变更后重绑才能生效。
     let thread_config_changed = thread_snapshot_changed(&diff, old, new);
@@ -274,6 +287,9 @@ pub(crate) async fn hot_reload_provider_stack(
                 &new_model_spec,
                 prev_prompt_snapshot.as_ref(),
             );
+        }
+        if provider_changed || thread_config_changed {
+            agent.sessions().prune_idle_background();
         }
         info!("[zhuye-gui] no bound session; updated configuration takes effect on next bind");
         return finish_reload(agent, reload_errors);

@@ -14,6 +14,10 @@ workspace = true
 name = "zhuye_desktop_host"
 path = "src/lib.rs"
 
+[[bin]]
+name = "zhuye-ssh-askpass"
+path = "src/bin/zhuye_ssh_askpass.rs"
+
 [features]
 default = []
 test-support = []

@@ -159,14 +159,14 @@ pub async fn try_dispatch(
         "zhuye_list_dir" => {
             let path = opt_str(args, "path", "path");
             let depth = opt_usize(args, "maxDepth", "max_depth");
-            to_json_res(files::list_dir(agent, path.as_deref(), depth))
+            to_json_res(files::list_dir_async(agent, path.as_deref(), depth).await)
         }
         "zhuye_read_file" => {
             let path = match req_str(args, "path", "path") {
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
-            to_json_res(files::read_file(agent, &path))
+            to_json_res(files::read_file_async(agent, &path).await)
         }
         "zhuye_write_file" => {
             let path = match req_str(args, "path", "path") {
@@ -177,7 +177,7 @@ pub async fn try_dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
-            to_json_res(files::write_file(agent, &path, &content))
+            to_json_res(files::write_file_async(agent, &path, &content).await)
         }
         "zhuye_read_image_base64" => {
             let path = match req_str(args, "path", "path") {
@@ -208,17 +208,11 @@ pub async fn try_dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
-            to_json_res(search::search_files(
-                agent,
-                &query,
-                path.as_deref(),
-                max,
-                rank,
-            ))
+            to_json_res(search::search_files_async(agent, &query, path.as_deref(), max, rank).await)
         }
 
         // ── Git & Worktrees ─────────────────────────────────────────────
-        "zhuye_list_worktrees" => to_json_res(git::list_worktrees(agent)),
+        "zhuye_list_worktrees" => to_json_res(git::list_worktrees_async(agent).await),
         "zhuye_create_worktree" => {
             let name = match req_str(args, "name", "name") {
                 Ok(v) => v,
@@ -226,12 +220,9 @@ pub async fn try_dispatch(
             };
             let branch = opt_str(args, "branch", "branch");
             let path = opt_str(args, "path", "path");
-            to_json_res(git::create_worktree(
-                agent,
-                &name,
-                branch.as_deref(),
-                path.as_deref(),
-            ))
+            to_json_res(
+                git::create_worktree_async(agent, &name, branch.as_deref(), path.as_deref()).await,
+            )
         }
         "zhuye_remove_worktree" => {
             let path = match req_str(args, "path", "path") {
@@ -239,43 +230,47 @@ pub async fn try_dispatch(
                 Err(e) => return Some(Err(e)),
             };
             let force = opt_bool(args, "force", "force").unwrap_or(false);
-            to_json_res(git::remove_worktree(agent, &path, force))
+            to_json_res(git::remove_worktree_async(agent, &path, force).await)
         }
-        "zhuye_prune_worktrees" => to_json_res(git::prune_worktrees(agent)),
-        "zhuye_git_status" => to_json_res(git::git_status(agent)),
-        "zhuye_git_diff" => to_json_res(git::git_diff(agent, opt_bool(args, "staged", "staged"))),
-        "zhuye_git_log" => to_json_res(git::git_log(agent, opt_usize(args, "limit", "limit"))),
+        "zhuye_prune_worktrees" => to_json_res(git::prune_worktrees_async(agent).await),
+        "zhuye_git_status" => to_json_res(git::git_status_async(agent).await),
+        "zhuye_git_diff" => {
+            to_json_res(git::git_diff_async(agent, opt_bool(args, "staged", "staged")).await)
+        }
+        "zhuye_git_log" => {
+            to_json_res(git::git_log_async(agent, opt_usize(args, "limit", "limit")).await)
+        }
         "zhuye_git_stage" => {
             let paths: Vec<String> = match parse_field(args, "paths", "paths") {
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
-            to_json_res(git::git_stage(agent, &paths))
+            to_json_res(git::git_stage_async(agent, &paths).await)
         }
         "zhuye_git_unstage" => {
             let paths: Vec<String> = match parse_field(args, "paths", "paths") {
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
-            to_json_res(git::git_unstage(agent, &paths))
+            to_json_res(git::git_unstage_async(agent, &paths).await)
         }
         "zhuye_git_commit" => {
             let msg = match req_str(args, "message", "message") {
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
-            to_json_res(git::git_commit(agent, &msg))
+            to_json_res(git::git_commit_async(agent, &msg).await)
         }
-        "zhuye_git_branches" => to_json_res(git::git_branches(agent)),
+        "zhuye_git_branches" => to_json_res(git::git_branches_async(agent).await),
         "zhuye_git_checkout" => {
             let branch = match req_str(args, "branch", "branch") {
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
-            to_json_res(git::git_checkout(agent, &branch))
+            to_json_res(git::git_checkout_async(agent, &branch).await)
         }
         "zhuye_gh_pr_list" => {
-            to_json_res(git::gh_pr_list(agent, opt_usize(args, "limit", "limit")))
+            to_json_res(git::gh_pr_list_async(agent, opt_usize(args, "limit", "limit")).await)
         }
 
         // ── Shell / PTY / Preview ───────────────────────────────────────

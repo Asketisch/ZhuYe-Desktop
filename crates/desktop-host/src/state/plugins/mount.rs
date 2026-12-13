@@ -112,6 +112,7 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
         // 血缘、不进运行注册表(`Op::Interrupt { child_id }` 定向取消不到)、
         // 模型调用不落 model-io。
         let parent_cfg = thread.config().clone();
+        factory.set_workspace(workspace.clone());
         factory.set_parent_config(parent_cfg.clone());
         if m4.recorder.is_some() {
             factory.set_rollout_base(zhuye_rollout::path::default_base());

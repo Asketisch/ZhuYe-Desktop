@@ -122,11 +122,35 @@ impl BrowserActuator {
         speed_kbps: Option<u64>,
         message: Option<String>,
     ) {
+        self.set_cef_install_state(agent, pct, mirror, speed_kbps, false, message)
+            .await;
+    }
+
+    /// 写入 CEF 安装失败错误状态并广播。
+    pub async fn set_cef_install_error(
+        &self,
+        agent: &crate::state::MinimalAgent,
+        error_message: String,
+    ) {
+        self.set_cef_install_state(agent, None, None, None, true, Some(error_message))
+            .await;
+    }
+
+    async fn set_cef_install_state(
+        &self,
+        agent: &crate::state::MinimalAgent,
+        pct: Option<u8>,
+        mirror: Option<String>,
+        speed_kbps: Option<u64>,
+        has_error: bool,
+        message: Option<String>,
+    ) {
         let snap = {
             let mut guard = self.inner.lock().await;
             guard.cef_install_progress = pct;
             guard.cef_install_mirror = mirror;
             guard.cef_install_speed_kbps = speed_kbps;
+            guard.cef_install_error = has_error;
             guard.cef_install_message = message;
             Self::build_snapshot_locked(&guard)
         };
@@ -215,6 +239,7 @@ impl BrowserActuator {
             guard.cef_install_message.clone(),
             guard.cef_install_mirror.clone(),
             guard.cef_install_speed_kbps,
+            guard.cef_install_error,
         );
 
         let tabs = guard
@@ -230,8 +255,13 @@ impl BrowserActuator {
             .unwrap_or(BrowserEngineKind::ExternalCdp);
         let playwright_cli = super::playwright_cli_installer::quick_playwright_cli_status(
             guard.pw_install_busy,
+            guard.pw_install_error,
             guard.pw_install_message.clone(),
         );
+        let ime_bounds = guard
+            .ime_bounds
+            .as_ref()
+            .and_then(|(tid, rect)| (guard.active_tab.as_ref() == Some(tid)).then_some(*rect));
         BrowserWorkbenchSnapshot {
             engine_kind,
             running: guard.engine.is_some() && !tabs.is_empty(),
@@ -241,6 +271,7 @@ impl BrowserActuator {
             cef_runtime,
             playwright_cli,
             message: None,
+            ime_bounds,
         }
     }
 }
@@ -309,6 +340,15 @@ pub(super) fn apply_engine_event(guard: &mut ActuatorInner, ev: EngineEvent) {
         }
         EngineEvent::EngineFault { tab_id, message } => {
             tracing::warn!(target: "zhuye_browser", ?tab_id, %message, "浏览器引擎运行事件");
+        }
+        EngineEvent::ImeBoundsChanged {
+            tab_id,
+            x,
+            y,
+            width,
+            height,
+        } => {
+            guard.ime_bounds = Some((tab_id, [x, y, width, height]));
         }
         EngineEvent::Diagnostics(diag) => apply_diag_event(guard, diag),
     }

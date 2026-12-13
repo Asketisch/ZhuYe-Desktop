@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-pub use crate::browser_backend::input::{BrowserInputEvent, virtual_key_code};
+pub use crate::browser_backend::input::{BrowserInputEvent, virtual_key_code, web_keyboard_code};
 pub use crate::browser_backend::{
     BrowserStatusDto, activate_tab, back, cef_runtime_status, close_tab, devtools_inspect_url,
     dispatch_input, forward, install_cef_runtime, install_cef_runtime_from_archive,

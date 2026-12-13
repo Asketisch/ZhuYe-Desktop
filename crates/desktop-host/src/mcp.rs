@@ -163,6 +163,36 @@ pub async fn stop_one_server(
 }
 
 /// 把 zhuye_mcp 的 transport kind 映射成 protocol 的 mirror 枚举。
+/// `[mcp_servers]` 配置段热重载：增量停止已删除/变更的服务并重启新增/变更服务。
+pub(crate) async fn reload_user_mcp(
+    agent: &crate::state::MinimalAgent,
+    new_cfg: &ZhuyeConfig,
+) -> Result<(), String> {
+    let Some(manager) = agent.inner.mcp_manager.lock().clone() else {
+        return Ok(());
+    };
+    let shapes = new_cfg
+        .mcp_server_configs()
+        .map_err(|e| format!("MCP config invalid on reload: {e}"))?;
+    let new_configs: Vec<zhuye_mcp::McpServerConfig> = shapes
+        .into_iter()
+        .map(|shape| {
+            let mut cfg = zhuye_mcp::McpServerConfig::from(shape);
+            crate::shell_env::inject_effective_path(&mut cfg.env);
+            cfg
+        })
+        .collect();
+    let tools = agent.tools();
+    let mcp_tools = agent.inner.mcp_tools.clone();
+    manager
+        .reload(new_configs, |server, _tool_names| {
+            mcp_tools.remove(&tools, server);
+        })
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("mcp reload: {e}"))
+}
+
 fn transport_mirror(transport: zhuye_mcp::McpTransport) -> zhuye_protocol::McpTransportMirror {
     match transport {
         zhuye_mcp::McpTransport::Stdio => zhuye_protocol::McpTransportMirror::Stdio,

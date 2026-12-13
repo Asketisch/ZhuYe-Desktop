@@ -104,10 +104,35 @@ pub fn load_cached_snapshot(
     Some((snap, is_stale))
 }
 
-/// 获取模型榜单快照（默认前 50 名）：命中未过期缓存直接返回，否则按代理优先、直连回退刷新并更新缓存。
+/// 获取模型榜单快照（默认前 50 名）：命中未过期缓存直接返回，否则按全局镜像策略刷新并更新缓存。
 pub async fn get_leaderboards_snapshot(force_refresh: bool) -> HostResult<LeaderboardSnapshot> {
-    let cfg = LeaderboardEndpointConfig::default();
+    let accel = crate::services::download::global_accel_options();
     let cache_dir = default_cache_dir();
+    if accel.mode == crate::domain::download_mirrors::MirrorMode::DirectFirst {
+        let direct_cfg = LeaderboardEndpointConfig {
+            proxy_prefix: None,
+            ..LeaderboardEndpointConfig::default()
+        };
+        if let Ok(snap) = get_leaderboards_snapshot_with(
+            &direct_cfg,
+            cache_dir.as_deref(),
+            DEFAULT_CACHE_TTL_SECS,
+            force_refresh,
+        )
+        .await
+        {
+            return Ok(snap);
+        }
+    }
+    let mut cfg = LeaderboardEndpointConfig::default();
+    if let Some(custom) = accel
+        .custom_mirror
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        cfg.proxy_prefix = Some(custom.to_string());
+    }
     get_leaderboards_snapshot_with(
         &cfg,
         cache_dir.as_deref(),

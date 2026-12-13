@@ -298,13 +298,17 @@ pub async fn query_subagents(agent: &MinimalAgent, child_id: Option<String>) -> 
         .map_err(HostError::from)
 }
 
-/// 进入目标模式。
+/// 进入目标模式（若尚未绑定真实会话，则自动新建并绑定后再进入，避免在无插件的占位线程上静默丢弃）。
 pub async fn enter_goal_mode(
     agent: &MinimalAgent,
     goal: String,
     verify_command: Option<String>,
     token_budget: Option<u64>,
 ) -> HostResult<String> {
+    if agent.bound_session_id().is_none() {
+        let tid = zhuye_protocol::ThreadId::new();
+        super::sessions::bind_session(agent, tid).await?;
+    }
     agent
         .submit_op(Op::EnterGoalMode {
             goal,

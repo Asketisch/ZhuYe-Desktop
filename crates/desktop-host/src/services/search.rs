@@ -67,6 +67,38 @@ pub fn search_files(
     })
 }
 
+/// 异步双模工作区源码搜索（前景为远程会话时自动切换 SSH 远端 grep/rg 检索）。
+pub async fn search_files_async(
+    agent: &MinimalAgent,
+    query: &str,
+    path: Option<&str>,
+    max_results: Option<usize>,
+    rank: Option<SearchRank>,
+) -> HostResult<FileSearchResult> {
+    if let Some((host, pw, cwd)) = crate::state::remote::foreground_remote_target(agent).await {
+        return super::files::remote::remote_search_files(
+            &host,
+            pw.as_deref(),
+            &cwd,
+            query,
+            path,
+            max_results,
+            rank,
+        )
+        .await;
+    }
+    let agent_c = agent.clone();
+    let q_owned = query.to_string();
+    let p_owned = path.map(ToOwned::to_owned);
+    tokio::task::spawn_blocking(move || {
+        search_files(&agent_c, &q_owned, p_owned.as_deref(), max_results, rank)
+    })
+    .await
+    .map_err(|e| HostError {
+        msg: format!("search_files task aborted: {e}"),
+    })?
+}
+
 pub fn bm25_search(root: &Path, query: &str, cap: usize) -> FileSearchResult {
     let terms = zhuye_tools::bm25::tokenize(query);
     let mut candidates: Vec<(String, usize, String)> = Vec::new();

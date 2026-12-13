@@ -336,18 +336,19 @@ impl BrowserEngine for ExternalCdpEngine {
 
     async fn set_download_dir(&self, dir: &Path) -> Result<(), String> {
         let browser_ws = { self.state.lock().await.browser_ws.clone() };
-        if let Ok(mut conn) = CdpConnection::connect(&browser_ws).await {
-            let _ = conn
-                .command(
-                    "Browser.setDownloadBehavior",
-                    json!({
-                        "behavior": "allowAndName",
-                        "downloadPath": dir.display().to_string(),
-                        "eventsEnabled": true
-                    }),
-                )
-                .await;
-        }
+        let mut conn = CdpConnection::connect(&browser_ws)
+            .await
+            .map_err(|e| format!("connect browser CDP for download dir failed: {e}"))?;
+        conn.command(
+            "Browser.setDownloadBehavior",
+            json!({
+                "behavior": "allowAndName",
+                "downloadPath": dir.display().to_string(),
+                "eventsEnabled": true
+            }),
+        )
+        .await
+        .map_err(|e| format!("Browser.setDownloadBehavior failed: {e}"))?;
         Ok(())
     }
 

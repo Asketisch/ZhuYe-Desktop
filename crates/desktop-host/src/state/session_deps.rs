@@ -227,24 +227,32 @@ pub fn build_side_channel_driver(
                 side_telemetry.clone(),
                 Some(&side_tools),
             );
-            let mut side_cfg = AgentConfig::new(model.clone(), workspace)
-                .with_m4(m4)
-                .with_cancel(cancel)
-                .with_approvals(parent_approvals)
-                .with_policy(Arc::new(cfg_for_side.routing_policy_with(&model)))
-                .with_telemetry(side_telemetry.clone())
-                .with_sandbox_writable(sandbox_writable_for_side.clone())
-                .with_sandbox_network(Some(sandbox_network_for_side))
-                .with_sandbox_protect_git(sandbox_protect_git_for_side)
-                .with_tool_env(tool_env_for_side.clone());
+            let mut side_cfg = zhuye_session::apply_zhuye_config(
+                AgentConfig::new(model.clone(), workspace),
+                &cfg_for_side,
+                zhuye_session::AgentConfigOptions {
+                    approvals: Some(parent_approvals),
+                    cancel: Some(cancel),
+                    policy: Some(Arc::new(cfg_for_side.routing_policy_with(&model))),
+                    m4: Some(m4),
+                    telemetry: side_telemetry.clone(),
+                    extra_tool_env: tool_env_for_side.clone(),
+                    prompt_guard: side_prompt_guard.clone(),
+                    guard_stats: side_guard_stats.clone(),
+                    apply_permissions: false,
+                    ..Default::default()
+                },
+            )
+            // 保留桌面附加目录并入后的可写目录及未缺省配置覆盖。
+            .with_sandbox_writable(sandbox_writable_for_side.clone())
+            .with_sandbox_network(Some(sandbox_network_for_side))
+            .with_sandbox_protect_git(sandbox_protect_git_for_side);
             side_cfg.inherited_approval_mode = Some(parent_mode.clone());
             side_cfg.yolo_classifier = parent_yolo_classifier.clone();
             side_cfg.yolo_threshold = parent_yolo_threshold;
             if let Some(resolver) = &parent_resolver {
                 side_cfg = side_cfg.with_permission_resolver(resolver.clone());
             }
-            side_cfg.prompt_guard = side_prompt_guard.clone();
-            side_cfg.guard_stats = side_guard_stats.clone();
             let side_thread = AgentThread::new(
                 side_cfg,
                 Arc::clone(&registry_for_side),

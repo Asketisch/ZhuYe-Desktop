@@ -107,6 +107,9 @@ where
                 }),
             }
         }
+        if let Ok(mut guard) = TERMINALS.lock() {
+            guard.remove(&id);
+        }
         on_event(PtyEvent::Exit { id });
     });
     Ok(())

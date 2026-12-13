@@ -42,6 +42,14 @@ pub enum EngineEvent {
         tab_id: Option<BrowserTabId>,
         message: String,
     },
+    /// 页面内 IME 光标矩形更新（逻辑像素）。
+    ImeBoundsChanged {
+        tab_id: BrowserTabId,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    },
     /// 细粒度 CDP 诊断、网络生命周期、跨域子帧与请求拦截事件。
     Diagnostics(super::cdp_diagnostics::CdpDiagEvent),
 }

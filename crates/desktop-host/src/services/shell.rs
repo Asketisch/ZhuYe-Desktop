@@ -70,17 +70,23 @@ pub fn strip_exit_marker(buffer: &str) -> &str {
     }
 }
 
-/// SSH 远端执行参数拼装（禁用交互提示并限制连接超时）。
+/// SSH 远端执行参数拼装（禁用交互提示并限制连接超时，复用跨平台 ssh 探测）。
 pub fn ssh_argv(host: &str, cmd: &str) -> Vec<String> {
-    vec![
-        "ssh".to_string(),
+    let bin = crate::state::remote::transport::resolve_ssh_tool("ssh", None);
+    let mut argv = vec![
+        bin,
         "-o".to_string(),
         "BatchMode=yes".to_string(),
         "-o".to_string(),
         "ConnectTimeout=10".to_string(),
-        host.trim().to_string(),
-        cmd.to_string(),
-    ]
+    ];
+    if let Some(kh) = crate::state::remote::transport::known_hosts_path() {
+        argv.push("-o".to_string());
+        argv.push(format!("UserKnownHostsFile={}", kh.display()));
+    }
+    argv.push(host.trim().to_string());
+    argv.push(cmd.to_string());
+    argv
 }
 
 /// 启动本地或 SSH 远端 shell 命令，通过 `on_chunk` 持续推送逐行输出与退出状态。
@@ -255,31 +261,30 @@ mod tests {
     #[test]
     fn ssh_argv_含免交互与超时选项且顺序稳定() {
         let argv = ssh_argv("mac-mini", "uptime");
+        assert!(argv[0].ends_with("ssh") || argv[0].ends_with("ssh.exe"));
         assert_eq!(
-            argv,
-            vec![
-                "ssh",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=10",
-                "mac-mini",
-                "uptime",
-            ],
+            &argv[1..5],
+            &["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
         );
+        let tail = &argv[argv.len() - 2..];
+        assert_eq!(tail, &["mac-mini", "uptime"]);
+        if let Some(kh) = crate::state::remote::transport::known_hosts_path() {
+            let expected = format!("UserKnownHostsFile={}", kh.display());
+            assert!(argv.windows(2).any(|w| w[0] == "-o" && w[1] == expected));
+        }
     }
 
     #[test]
     fn ssh_argv_容忍host前后空白() {
         let argv = ssh_argv("  mac-mini\t", "uptime");
-        assert_eq!(argv[5], "mac-mini");
+        assert_eq!(argv[argv.len() - 2], "mac-mini");
     }
 
     #[test]
     fn ssh_argv_命令整体作为单参数() {
         let argv = ssh_argv("h", "git status --short");
-        assert_eq!(argv[6], "git status --short");
-        assert_eq!(argv.len(), 7);
+        assert_eq!(argv[argv.len() - 1], "git status --short");
+        assert_eq!(argv[argv.len() - 2], "h");
     }
 
     proptest::proptest! {

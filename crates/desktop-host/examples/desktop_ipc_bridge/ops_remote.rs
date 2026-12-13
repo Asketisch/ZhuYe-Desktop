@@ -1,7 +1,7 @@
 //! Remote、Tailscale 与 StatusServer 命令路由。
 
 use serde_json::Value;
-use zhuye_desktop_host::services::connect::remote;
+use zhuye_desktop_host::services::connect::{self, remote};
 use zhuye_desktop_host::state::{MinimalAgent, RemoteConfig};
 
 use super::helpers::*;
@@ -42,11 +42,12 @@ pub async fn try_dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
-            to_json_res(remote::save_remote_host(
+            to_json_res(remote::save_remote_host_with_password(
                 name,
                 host,
                 opt_u16(args, "port", "port"),
                 opt_str(args, "user", "user"),
+                opt_str(args, "password", "password"),
             ))
         }
         "zhuye_remote_host_remove" => {
@@ -62,10 +63,12 @@ pub async fn try_dispatch(
                 Err(e) => return Some(Err(e)),
             };
             to_json_res(
-                remote::test_remote_host(
+                remote::test_remote_host_with_password(
+                    opt_str(args, "name", "name"),
                     host,
                     opt_u16(args, "port", "port"),
                     opt_str(args, "user", "user"),
+                    opt_str(args, "password", "password"),
                 )
                 .await,
             )
@@ -75,10 +78,117 @@ pub async fn try_dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
-            to_json_res(remote::bootstrap_remote_host(agent, &host).await)
+            to_json_res(
+                remote::bootstrap_remote_host_with_password(
+                    agent,
+                    &host,
+                    opt_str(args, "password", "password"),
+                )
+                .await,
+            )
+        }
+        "zhuye_remote_host_save_options" => {
+            let name = match req_str(args, "name", "name") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            let host = match req_str(args, "host", "host") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            to_json_res(connect::save_remote_host_options(
+                name,
+                host,
+                opt_u16(args, "port", "port"),
+                opt_str(args, "user", "user"),
+                opt_str(args, "password", "password"),
+                opt_bool(args, "syncLocalModels", "sync_local_models").unwrap_or(true),
+                opt_str(args, "defaultCwd", "default_cwd"),
+                opt_str(args, "sshBin", "ssh_bin"),
+            ))
+        }
+        "zhuye_remote_inspect_host_key" => {
+            let host = match req_str(args, "host", "host") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            to_json_res(
+                connect::inspect_remote_host_key(
+                    opt_str(args, "name", "name"),
+                    host,
+                    opt_u16(args, "port", "port"),
+                    opt_str(args, "sshBin", "ssh_bin"),
+                )
+                .await,
+            )
+        }
+        "zhuye_remote_trust_host_key" => {
+            let host = match req_str(args, "host", "host") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            let lines: Vec<String> = match parse_field(args, "rawLines", "raw_lines") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            to_json_res(connect::trust_remote_host_key(
+                host,
+                opt_u16(args, "port", "port"),
+                lines,
+            ))
         }
         "zhuye_remote_connect" => {
             let host = match req_str(args, "host", "host") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            let cwd = opt_str(args, "cwd", "cwd").unwrap_or_default();
+            to_json_res(
+                remote::remote_connect_with_password(
+                    agent,
+                    &host,
+                    &cwd,
+                    opt_str(args, "password", "password"),
+                )
+                .await,
+            )
+        }
+        "zhuye_remote_resume" => {
+            let host = match req_str(args, "host", "host") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            let sid = match req_str(args, "sid", "sid") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            to_json_res(
+                connect::remote_resume_with_password(
+                    agent,
+                    host,
+                    sid,
+                    opt_str(args, "cwd", "cwd"),
+                    opt_str(args, "password", "password"),
+                )
+                .await,
+            )
+        }
+        "zhuye_remote_history" => {
+            let host = match req_str(args, "host", "host") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            to_json_res(
+                connect::list_remote_history_sessions(
+                    &host,
+                    opt_usize(args, "limit", "limit"),
+                    opt_str(args, "password", "password"),
+                )
+                .await,
+            )
+        }
+        "zhuye_remote_switch_cwd" => {
+            let sid = match req_str(args, "sid", "sid") {
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
@@ -86,7 +196,7 @@ pub async fn try_dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
-            to_json_res(remote::remote_connect(agent, &host, &cwd).await)
+            to_json_res(connect::remote_switch_cwd(agent, &sid, cwd).await)
         }
         "zhuye_remote_bind" => {
             let sid = match req_str(args, "sid", "sid") {

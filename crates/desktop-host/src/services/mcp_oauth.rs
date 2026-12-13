@@ -330,6 +330,8 @@ async fn restart_configured_server(agent: &MinimalAgent, server_name: &str) {
             .await;
         let mut mcp_cfg = zhuye_mcp::McpServerConfig::from(shape);
         crate::shell_env::inject_effective_path(&mut mcp_cfg.env);
-        let _ = crate::mcp::start_one_server(&mgr, mcp_cfg).await;
+        if let Err(error) = crate::mcp::start_one_server(&mgr, mcp_cfg).await {
+            tracing::warn!(server = %server_name, %error, "OAuth 完成后重启 MCP 服务失败");
+        }
     }
 }
