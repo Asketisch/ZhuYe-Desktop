@@ -14,8 +14,6 @@ pub mod presets;
 mod store_tests;
 mod wire;
 
-use std::time::Duration;
-
 use futures::StreamExt;
 use serde::Serialize;
 
@@ -78,12 +76,7 @@ pub async fn list_provider_models(
     let url = wire::build_models_url(base_url, endpoint)?;
     let rules = catalog::free_model_rules(agent);
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| HostError {
-            msg: format!("http client: {e}"),
-        })?;
+    let client = crate::http_client::quick_15s();
     let mut req = client.get(&url);
     req = wire::apply_auth(req, endpoint, key, base_url);
     let resp = req
@@ -151,12 +144,7 @@ pub async fn test_provider_chat(
     }
     let url = wire::build_chat_test_url(base_url, endpoint, model.trim())?;
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| HostError {
-            msg: format!("http client: {e}"),
-        })?;
+    let client = crate::http_client::shared_30s();
     let mut req = client
         .post(&url)
         .json(&wire::build_chat_test_body(endpoint, model.trim()));
@@ -245,12 +233,7 @@ pub async fn test_provider_connection(
         });
     }
     let url = format!("{base}/responses");
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| HostError {
-            msg: format!("http client: {e}"),
-        })?;
+    let client = crate::http_client::shared_30s();
     let body_json = serde_json::json!({
         "model": model,
         "input": TEST_PROMPT,

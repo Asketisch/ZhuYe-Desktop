@@ -86,6 +86,10 @@ install -m 0755 "$TMP/zhuye-$VER-$TRIPLE/zhuye" "$HOME/.local/bin/zhuye"
 /// 登录 shell 能找到它)。
 pub async fn run(agent: &MinimalAgent, host: &RemoteHost) -> Result<String, String> {
     let _ = agent; // 预留:进度事件转发(bootstrap 不发事件,参数留位)
+    super::validate_ssh_target(&host.host)?;
+    if let Some(ref user) = host.user {
+        super::validate_ssh_user(user)?;
+    }
     let argv = ssh_argv_with_remote_cmd(host, "exec sh");
     let bin = argv[0].clone();
     let mut command = tokio::process::Command::new(&bin);

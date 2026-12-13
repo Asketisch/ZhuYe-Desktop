@@ -127,9 +127,9 @@ fn run_git(agent: &MinimalAgent, args: &[&str]) -> HostResult<std::process::Outp
 
 /// 查询当前工作区的 `git status`。
 pub fn git_status(agent: &MinimalAgent) -> HostResult<GitStatus> {
-    let probe = run_git(agent, &["rev-parse", "--is-inside-work-tree"])?;
-    let is_repo = String::from_utf8_lossy(&probe.stdout).trim() == "true";
-    if !is_repo {
+    // 合并原先三次串行子进程调用（rev-parse + status + status -z）为单次 porcelain-z 查询。
+    let paths_out = run_git(agent, &["status", "--porcelain=v1", "--branch", "-z"])?;
+    if !paths_out.status.success() {
         return Ok(GitStatus {
             branch: None,
             upstream: None,
@@ -140,26 +140,8 @@ pub fn git_status(agent: &MinimalAgent) -> HostResult<GitStatus> {
             is_repo: false,
         });
     }
-    let out = run_git(agent, &["status", "--porcelain=v1", "--branch"])?;
-    if !out.status.success() {
-        return Err(HostError {
-            msg: format!(
-                "git status failed: {}",
-                String::from_utf8_lossy(&out.stderr)
-            ),
-        });
-    }
-    let raw = String::from_utf8_lossy(&out.stdout).to_string();
-    let paths_out = run_git(agent, &["status", "--porcelain=v1", "--branch", "-z"])?;
-    if !paths_out.status.success() {
-        return Err(HostError {
-            msg: format!(
-                "git status failed: {}",
-                String::from_utf8_lossy(&paths_out.stderr)
-            ),
-        });
-    }
     let (branch, upstream, ahead, behind, entries) = parse_status_z(&paths_out.stdout);
+    let raw = String::from_utf8_lossy(&paths_out.stdout).replace('\0', "\n");
     Ok(GitStatus {
         branch,
         upstream,

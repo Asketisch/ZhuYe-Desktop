@@ -129,13 +129,19 @@ pub async fn get_leaderboards_snapshot_with(
         return Ok(snap.clone());
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(cfg.timeout)
-        .user_agent("ZhuYe-Desktop")
-        .build()
-        .map_err(|e| HostError {
-            msg: format!("http client init failed: {e}"),
-        })?;
+    let custom_client;
+    let client = if cfg.timeout == Duration::from_secs(REQUEST_TIMEOUT_SECS) {
+        crate::http_client::quick_8s()
+    } else {
+        custom_client = reqwest::Client::builder()
+            .timeout(cfg.timeout)
+            .user_agent("ZhuYe-Desktop")
+            .build()
+            .map_err(|e| HostError {
+                msg: format!("http client init failed: {e}"),
+            })?;
+        &custom_client
+    };
 
     match fetch_remote_pair(&client, cfg).await {
         Ok((unified_bytes, unified, manifest_bytes, manifest, origin)) => {

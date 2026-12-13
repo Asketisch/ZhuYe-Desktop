@@ -74,12 +74,7 @@ pub async fn start_mcp_oauth_login(
         )
     });
 
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| HostError {
-            msg: format!("初始化 HTTP 客户端失败: {e}"),
-        })?;
+    let http = crate::http_client::no_redirect_20s().clone();
 
     let mut auth_url = params
         .authorization_url
@@ -115,12 +110,14 @@ pub async fn start_mcp_oauth_login(
         .ok_or_else(|| HostError {
             msg: "未能解析 MCP OAuth authorization_url（请先配置或在登录弹窗填写）".into(),
         })?;
+    validate_oauth_endpoint_url(&authorization_url).map_err(|msg| HostError { msg })?;
     let token_url = token_url
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| HostError {
             msg: "未能解析 MCP OAuth token_url（请先配置或在登录弹窗填写）".into(),
         })?;
+    validate_oauth_endpoint_url(&token_url).map_err(|msg| HostError { msg })?;
     let client_id = params
         .client_id
         .filter(|s| !s.trim().is_empty())
@@ -209,7 +206,10 @@ pub async fn finish_mcp_oauth_login(
             msg: format!("MCP OAuth token 请求被拒: HTTP {status} {text}"),
         });
     }
-    let token: OAuthToken = resp.json().await.map_err(|e| HostError {
+    let bytes = read_bounded_bytes(resp, 1024 * 1024)
+        .await
+        .map_err(|msg| HostError { msg })?;
+    let token: OAuthToken = serde_json::from_slice(&bytes).map_err(|e| HostError {
         msg: format!("解析 MCP OAuth token 响应失败: {e}"),
     })?;
     let secrets_dir = zhuye_session::default_secrets_dir();
@@ -235,7 +235,7 @@ async fn discover_oauth(
     http: &reqwest::Client,
     resource_url: &str,
 ) -> Option<(Option<String>, Option<String>, Vec<String>)> {
-    let parsed = url::Url::parse(resource_url).ok()?;
+    let parsed = validate_oauth_endpoint_url(resource_url).ok()?;
     let origin = format!(
         "{}://{}{}",
         parsed.scheme(),
@@ -244,9 +244,11 @@ async fn discover_oauth(
     );
     let path = parsed.path().trim_end_matches('/');
     let pr_url = format!("{origin}/.well-known/oauth-protected-resource{path}");
-    let pr: ProtectedResourceMeta = http.get(pr_url).send().await.ok()?.json().await.ok()?;
+    let pr_resp = http.get(pr_url).send().await.ok()?;
+    let pr_bytes = read_bounded_bytes(pr_resp, 1024 * 1024).await.ok()?;
+    let pr: ProtectedResourceMeta = serde_json::from_slice(&pr_bytes).ok()?;
     let issuer = pr.authorization_servers.first()?;
-    let iss_parsed = url::Url::parse(issuer).ok()?;
+    let iss_parsed = validate_oauth_endpoint_url(issuer).ok()?;
     let iss_origin = format!(
         "{}://{}{}",
         iss_parsed.scheme(),
@@ -255,7 +257,9 @@ async fn discover_oauth(
     );
     let iss_path = iss_parsed.path().trim_end_matches('/');
     let as_url = format!("{iss_origin}/.well-known/oauth-authorization-server{iss_path}");
-    let meta: AuthServerMeta = http.get(as_url).send().await.ok()?.json().await.ok()?;
+    let meta_resp = http.get(as_url).send().await.ok()?;
+    let meta_bytes = read_bounded_bytes(meta_resp, 1024 * 1024).await.ok()?;
+    let meta: AuthServerMeta = serde_json::from_slice(&meta_bytes).ok()?;
     Some((
         meta.authorization_endpoint,
         meta.token_endpoint,
@@ -265,6 +269,51 @@ async fn discover_oauth(
             pr.scopes_supported
         },
     ))
+}
+
+async fn read_bounded_bytes(resp: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>, String> {
+    if let Some(len) = resp.content_length()
+        && len > max_bytes as u64
+    {
+        return Err(format!("OAuth 响应体超过上限 ({len} > {max_bytes} bytes)"));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("读取 OAuth 响应失败: {e}"))?;
+    if bytes.len() > max_bytes {
+        return Err(format!(
+            "OAuth 响应体超过上限 ({} > {max_bytes} bytes)",
+            bytes.len()
+        ));
+    }
+    Ok(bytes.to_vec())
+}
+
+fn validate_oauth_endpoint_url(raw: &str) -> Result<url::Url, String> {
+    let parsed = url::Url::parse(raw.trim()).map_err(|e| format!("OAuth URL 解析失败: {e}"))?;
+    let scheme = parsed.scheme().to_ascii_lowercase();
+    let Some(host) = parsed.host() else {
+        return Err("OAuth URL 缺少主机名".to_string());
+    };
+    let is_loopback = match &host {
+        url::Host::Domain(d) => d.eq_ignore_ascii_case("localhost") || d.ends_with(".localhost"),
+        url::Host::Ipv4(v4) => v4.is_loopback(),
+        url::Host::Ipv6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+    };
+    if scheme != "https" && !(scheme == "http" && is_loopback) {
+        return Err(format!(
+            "OAuth 端点仅允许 HTTPS（本机回环允许 HTTP）: {raw}"
+        ));
+    }
+    if !is_loopback && crate::domain::browser::policy::is_private_non_loopback_host(&host) {
+        return Err(format!(
+            "安全策略禁止 OAuth 发现或令牌请求访问私有内网地址: {raw}"
+        ));
+    }
+    Ok(parsed)
 }
 
 async fn restart_configured_server(agent: &MinimalAgent, server_name: &str) {
@@ -279,6 +328,8 @@ async fn restart_configured_server(agent: &MinimalAgent, server_name: &str) {
     if let Some(shape) = cfg_shape {
         crate::mcp::stop_one_server(&mgr, &agent.tools(), &agent.inner.mcp_tools, server_name)
             .await;
-        let _ = crate::mcp::start_one_server(&mgr, zhuye_mcp::McpServerConfig::from(shape)).await;
+        let mut mcp_cfg = zhuye_mcp::McpServerConfig::from(shape);
+        crate::shell_env::inject_effective_path(&mut mcp_cfg.env);
+        let _ = crate::mcp::start_one_server(&mgr, mcp_cfg).await;
     }
 }

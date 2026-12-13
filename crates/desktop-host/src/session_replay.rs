@@ -96,13 +96,20 @@ fn matching_session_file(path: &Path, id: &ThreadId) -> std::io::Result<bool> {
 fn first_line_session_id(path: &Path) -> std::io::Result<Option<String>> {
     use std::io::BufRead;
     let file = std::fs::File::open(path)?;
-    let Some(first) = std::io::BufReader::new(file).lines().next() else {
+    let mut line = String::new();
+    if std::io::BufReader::new(file).read_line(&mut line)? == 0 {
         return Ok(None);
-    };
-    Ok(match serde_json::from_str::<RolloutRecord>(&first?).ok() {
-        Some(RolloutRecord::SessionMeta { session_id, .. }) => Some(session_id.to_string()),
-        _ => None,
-    })
+    }
+    // 首行非 session_meta 记录时直接跳过 JSON 反序列化。
+    if !line.contains("session_meta") {
+        return Ok(None);
+    }
+    Ok(
+        match serde_json::from_str::<RolloutRecord>(line.trim()).ok() {
+            Some(RolloutRecord::SessionMeta { session_id, .. }) => Some(session_id.to_string()),
+            _ => None,
+        },
+    )
 }
 
 /// 文件名 stem 恰为 `<id>` 或 `<id>.<n>`（`1..=MAX_ROTATED_FILES`）。

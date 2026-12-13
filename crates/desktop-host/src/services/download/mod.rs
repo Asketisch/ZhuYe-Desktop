@@ -8,7 +8,7 @@ pub use archive::{
 };
 
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -40,11 +40,7 @@ pub struct DownloadProgress {
 
 /// 构建带连接超时的下载客户端。
 pub fn build_download_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .user_agent(concat!("ZhuYe-Desktop/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))
+    Ok(crate::http_client::download().clone())
 }
 
 /// 沿候选源顺序拉取小体积文本/清单（带尺寸上限保护），返回 `(正文, 命中的源名)`。
@@ -200,7 +196,7 @@ async fn try_download_from_candidate(
         return Err(format!("HTTP {status}"));
     }
 
-    let (mut file, mut downloaded, total_size) =
+    let (file, mut downloaded, total_size, is_fresh) =
         if status == StatusCode::PARTIAL_CONTENT && resume_offset > 0 {
             let f = OpenOptions::new()
                 .create(true)
@@ -211,7 +207,7 @@ async fn try_download_from_candidate(
                 .content_length()
                 .map(|len| resume_offset.saturating_add(len))
                 .or(expected_size_bytes);
-            (f, resume_offset, total)
+            (f, resume_offset, total, false)
         } else {
             let f = OpenOptions::new()
                 .create(true)
@@ -219,8 +215,11 @@ async fn try_download_from_candidate(
                 .truncate(true)
                 .open(part_path)
                 .map_err(|e| format!("创建临时文件失败: {e}"))?;
-            (f, 0u64, resp.content_length().or(expected_size_bytes))
+            (f, 0u64, resp.content_length().or(expected_size_bytes), true)
         };
+    let mut writer = BufWriter::with_capacity(128 * 1024, file);
+    // 全新下载流在写入缓冲的同时单遍计算 SHA-256，省去落盘后再全盘重读一遍的 I/O 开销。
+    let mut inline_hasher = is_fresh.then(Sha256::new);
 
     let mut last_pct = total_size
         .filter(|&t| t > 0)
@@ -236,8 +235,12 @@ async fn try_download_from_candidate(
             .map_err(|_| "读取字节流超时（已停滞超过 30 秒）".to_string())?;
         let Some(chunk) = next_chunk else { break };
         let bytes = chunk.map_err(|e| format!("下载流中断: {e}"))?;
-        file.write_all(&bytes)
+        writer
+            .write_all(&bytes)
             .map_err(|e| format!("写入临时文件失败: {e}"))?;
+        if let Some(h) = inline_hasher.as_mut() {
+            h.update(&bytes);
+        }
         downloaded = downloaded.saturating_add(bytes.len() as u64);
         win_bytes = win_bytes.saturating_add(bytes.len() as u64);
 
@@ -266,10 +269,17 @@ async fn try_download_from_candidate(
         }
     }
 
-    file.flush().map_err(|e| format!("落盘失败: {e}"))?;
-    drop(file);
+    writer.flush().map_err(|e| format!("落盘失败: {e}"))?;
+    drop(writer);
 
-    let actual_digest = sha256_file(part_path)?;
+    let actual_digest = match inline_hasher {
+        Some(hasher) => hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+        None => sha256_file(part_path)?,
+    };
     if let Some(expected) = expected_sha256
         && !actual_digest.eq_ignore_ascii_case(expected)
     {

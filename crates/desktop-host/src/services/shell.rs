@@ -92,7 +92,8 @@ pub fn run_shell(
 ) -> HostResult<ShellSession> {
     let workdir = agent.workspace();
     if let Some(host) = ssh_host.filter(|h| !h.trim().is_empty()) {
-        let host = host.trim();
+        let host =
+            crate::state::remote::validate_ssh_target(host).map_err(|msg| HostError { msg })?;
         let argv = ssh_argv(host, cmd);
         let session = agent
             .inner

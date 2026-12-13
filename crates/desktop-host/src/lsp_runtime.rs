@@ -82,13 +82,14 @@ pub async fn bootstrap_lsp(
     tools.register_runtime_tool(tool);
 
     for cfg_shape in &configs {
-        let lsp_cfg: LspServerConfig = match cfg_shape.clone().try_into() {
+        let mut lsp_cfg: LspServerConfig = match cfg_shape.clone().try_into() {
             Ok(c) => c,
             Err(e) => {
                 tracing::warn!(error = %e, "LSP config shape→strong-type conversion failed");
                 continue;
             }
         };
+        crate::shell_env::inject_effective_path(&mut lsp_cfg.env);
         let mgr = manager.clone();
         let inner = Arc::downgrade(&agent.inner);
         tokio::spawn(async move {

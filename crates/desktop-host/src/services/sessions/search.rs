@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde::Serialize;
 use zhuye_protocol::{RolloutRecord, SessionInfo};
-use zhuye_rollout::{index as rollout_index, reader as rollout_reader};
+use zhuye_rollout::index as rollout_index;
 
 use super::list::archive_base;
 use super::titles::message_text;
@@ -41,27 +41,101 @@ pub async fn search_sessions(
             msg: "no home dir".into(),
         });
     };
+    tokio::task::spawn_blocking(move || search_sessions_sync(&base, &needle, limit))
+        .await
+        .map_err(|e| HostError {
+            msg: format!("search_sessions task failed: {e}"),
+        })?
+}
+
+fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    haystack
+        .windows(needle_lower.len())
+        .any(|w| w.eq_ignore_ascii_case(needle_lower))
+}
+
+fn scan_session_file_sync(
+    path: &Path,
+    needle: &str,
+    ascii_prefilter: bool,
+) -> anyhow::Result<(usize, Option<String>)> {
+    use std::io::BufRead;
+    let file = std::fs::File::open(path)?;
+    let reader = std::io::BufReader::new(file);
+    let needle_bytes = needle.as_bytes();
+    let mut match_count = 0usize;
+    let mut snippet: Option<String> = None;
+
+    for line in reader.lines() {
+        let line = line?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        // 纯可见 ASCII 查询先对原始 JSON 行做零分配大小写折叠预筛，未命中行直接跳过 serde 解析。
+        if ascii_prefilter && !contains_ascii_ci(trimmed.as_bytes(), needle_bytes) {
+            continue;
+        }
+        let Ok(RolloutRecord::Message { content, .. }) =
+            serde_json::from_str::<RolloutRecord>(trimmed)
+        else {
+            continue;
+        };
+        let Some(text) = message_text(&content) else {
+            continue;
+        };
+        let haystack = text.to_ascii_lowercase();
+        let mut from = 0usize;
+        while let Some(pos) = haystack[from..].find(needle) {
+            match_count += 1;
+            if snippet.is_none() {
+                snippet = Some(build_snippet(&text, from + pos, needle.len()));
+            }
+            from += pos + needle.len();
+            if from >= haystack.len() {
+                break;
+            }
+        }
+    }
+    Ok((match_count, snippet))
+}
+
+fn search_sessions_sync(
+    base: &Path,
+    needle: &str,
+    limit: usize,
+) -> HostResult<Vec<SessionSearchHit>> {
     let mut candidates: Vec<SessionInfo> = Vec::new();
-    if let Ok(mut infos) = rollout_index::list_sessions(&base) {
+    if let Ok(mut infos) = rollout_index::list_sessions(base) {
         candidates.append(&mut infos);
     }
-    if let Some(archive) = archive_base()
-        && let Ok(mut infos) = rollout_index::list_sessions(&archive)
+    let archive = archive_base();
+    if let Some(archive_dir) = archive.as_deref()
+        && let Ok(mut infos) = rollout_index::list_sessions(archive_dir)
     {
         candidates.append(&mut infos);
     }
     candidates.sort_by_key(|a| std::cmp::Reverse(a.started_at));
     candidates.truncate(SESSION_SEARCH_SCAN_CAP);
 
+    let ascii_prefilter = !needle.is_empty()
+        && needle
+            .bytes()
+            .all(|b| b.is_ascii() && !b.is_ascii_control() && b != b'"' && b != b'\\');
     let mut hits: Vec<SessionSearchHit> = Vec::new();
     for info in candidates {
-        let Some(path) = rollout_index::find_session_path(&base, info.session_id).or_else(|| {
-            archive_base().and_then(|a| rollout_index::find_session_path(&a, info.session_id))
+        let Some(path) = rollout_index::find_session_path(base, info.session_id).or_else(|| {
+            archive
+                .as_deref()
+                .and_then(|a| rollout_index::find_session_path(a, info.session_id))
         }) else {
             continue;
         };
-        let records = match replay_path_quiet(&path).await {
-            Ok(r) => r,
+        let (match_count, snippet) = match scan_session_file_sync(&path, needle, ascii_prefilter) {
+            Ok(res) => res,
             Err(e) => {
                 tracing::debug!(
                     session_id = %info.session_id,
@@ -72,28 +146,6 @@ pub async fn search_sessions(
                 continue;
             }
         };
-        let mut match_count = 0usize;
-        let mut snippet: Option<String> = None;
-        for record in &records {
-            let RolloutRecord::Message { content, .. } = record else {
-                continue;
-            };
-            let Some(text) = message_text(content) else {
-                continue;
-            };
-            let haystack = text.to_ascii_lowercase();
-            let mut from = 0usize;
-            while let Some(pos) = haystack[from..].find(&needle) {
-                match_count += 1;
-                if snippet.is_none() {
-                    snippet = Some(build_snippet(&text, from + pos, needle.len()));
-                }
-                from += pos + needle.len();
-                if from >= haystack.len() {
-                    break;
-                }
-            }
-        }
         if match_count > 0 {
             hits.push(SessionSearchHit {
                 session_id: info.session_id.to_string(),
@@ -109,12 +161,6 @@ pub async fn search_sessions(
         }
     }
     Ok(hits)
-}
-
-async fn replay_path_quiet(path: &Path) -> anyhow::Result<Vec<RolloutRecord>> {
-    rollout_reader::replay_path(path)
-        .await
-        .map_err(anyhow::Error::from)
 }
 
 pub(super) fn build_snippet(text: &str, match_start: usize, match_len: usize) -> String {

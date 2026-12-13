@@ -108,7 +108,8 @@ pub fn construct_thread_with_prompt(
     // web_search 工具级 env:`[web_search].api_key` → BRAVE_API_KEY
     // (与 CLI headless 同口径)。此前桌面只注册工具、不注入 key ——
     // 配了 key 的 web_search 调用仍会报"未配置"。
-    let tool_env = super::web_search::tool_env(&cfg_snapshot);
+    let mut tool_env = super::web_search::tool_env(&cfg_snapshot);
+    crate::shell_env::inject_effective_path(&mut tool_env);
     // 内置 hook(verification / test_runner / search_budget / plan_completion)
     // 采用**显式启用**语义:`[hooks]` 未配置时一个都不挂,与 headless serve
     // 的 hooks_explicit_only 同一原则。此前默认全开,verification Stop hook

@@ -117,13 +117,17 @@ fn collect_candidates(dir: &Path, terms: &[String], candidates: &mut Vec<(String
         if should_skip(&name) {
             continue;
         }
-        let path = entry.path();
-        let Ok(meta) = entry.metadata() else {
+        let Ok(ft) = entry.file_type() else {
             continue;
         };
-        if meta.is_dir() {
+        // 严禁跟随符号链接遍历，防软链循环与沙盒外目录读取。
+        if ft.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if ft.is_dir() {
             collect_candidates(&path, terms, candidates);
-        } else if meta.is_file() && meta.len() < 512 * 1024 {
+        } else if ft.is_file() && entry.metadata().is_ok_and(|meta| meta.len() < 512 * 1024) {
             let Ok(content) = std::fs::read_to_string(&path) else {
                 continue;
             };
@@ -163,13 +167,16 @@ pub(super) fn search_walk(
         if should_skip(&name) {
             continue;
         }
-        let path = entry.path();
-        let Ok(meta) = entry.metadata() else {
+        let Ok(ft) = entry.file_type() else {
             continue;
         };
-        if meta.is_dir() {
+        if ft.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if ft.is_dir() {
             search_walk(&path, query, cap, hits, truncated);
-        } else if meta.is_file() && meta.len() < 512 * 1024 {
+        } else if ft.is_file() && entry.metadata().is_ok_and(|meta| meta.len() < 512 * 1024) {
             search_file(&path, query, hits, cap, truncated);
         }
     }

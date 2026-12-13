@@ -81,6 +81,9 @@ where
     let mut cmd = CommandBuilder::new(shell);
     cmd.cwd(workspace);
     cmd.env("TERM", "xterm-256color");
+    if let Some(path) = crate::shell_env::effective_path() {
+        cmd.env("PATH", path);
+    }
     let child = pair.slave.spawn_command(cmd).map_err(error)?;
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().map_err(error)?;
@@ -140,7 +143,14 @@ pub fn pty_close(id: &str) -> HostResult<()> {
     let terminal = TERMINALS.lock().map_err(error)?.remove(id);
     if let Some(mut terminal) = terminal {
         let _ = terminal.child.kill();
-        let _ = terminal.child.wait();
+        // 异步等待子进程回收，避免关闭标签卡顿 UI/宿主调度线程。
+        std::thread::Builder::new()
+            .name("zhuye-pty-reap".to_string())
+            .spawn(move || {
+                let _ = terminal.child.wait();
+                drop(terminal);
+            })
+            .ok();
     }
     Ok(())
 }

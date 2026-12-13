@@ -32,10 +32,7 @@ pub async fn run_zhipu_flow<F>(
 where
     F: FnMut(ProviderAuthStage),
 {
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
+    let http = crate::http_client::shared_20s();
     let device_mid = ensure_persisted_uuid(DEVICE_MID_FILE, false);
     // CLI OAuth 初始化与轮询接口要求携带随机 32 字节（64 位 hex）Bearer 轮询密钥。
     let poll_auth = format!("Bearer {}", random_hex(32));

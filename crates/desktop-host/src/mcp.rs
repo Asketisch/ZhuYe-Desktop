@@ -79,16 +79,19 @@ pub async fn bootstrap_mcp(
         ),
     );
 
-    // 并发启动每个 server;工具注册收拢在 lifecycle 转发器的 Started 分支
-    // (按 manager 最新快照对账,先于 `McpServerStarted` 发出)。
+    // 释放配置读锁后再并发启动各 MCP server，避免阻塞配置写事务及串行化慢启服务。
     for cfg_shape in &configs {
-        let mcp_cfg: McpServerConfig = McpServerConfig::from(cfg_shape.clone());
+        let mut mcp_cfg: McpServerConfig = McpServerConfig::from(cfg_shape.clone());
+        crate::shell_env::inject_effective_path(&mut mcp_cfg.env);
         let mgr = manager.clone();
         let inner = agent.inner.clone();
         let expected = cfg.mcp_servers.servers.get(&cfg_shape.name).cloned();
         tokio::spawn(async move {
-            let _config = inner.config_write_lock.lock().await;
-            if inner.cfg.read().mcp_servers.servers.get(&mcp_cfg.name) != expected.as_ref() {
+            let still_matches = {
+                let _config = inner.config_write_lock.lock().await;
+                inner.cfg.read().mcp_servers.servers.get(&mcp_cfg.name) == expected.as_ref()
+            };
+            if !still_matches {
                 return;
             }
             if let Err(error) = start_one_server(&mgr, mcp_cfg.clone()).await {

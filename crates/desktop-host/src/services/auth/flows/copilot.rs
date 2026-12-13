@@ -42,7 +42,15 @@ impl CopilotEndpoints {
                     .trim_start_matches("http://")
                     .trim_end_matches('/')
             })
-            .filter(|h| !h.is_empty() && !h.eq_ignore_ascii_case("github.com"));
+            .filter(|h| !h.is_empty() && !h.eq_ignore_ascii_case("github.com"))
+            // 严禁主机名包含路径/查询/userinfo/@ 等注入字符，防 Bearer token 泄漏至恶意域名。
+            .filter(|h| {
+                h.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+                    && !h.starts_with('.')
+                    && !h.ends_with('.')
+                    && !h.contains("..")
+            });
 
         match cleaned {
             None => Self {
@@ -124,10 +132,7 @@ pub async fn run_copilot_device_flow<F>(
 where
     F: FnMut(ProviderAuthStage),
 {
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
+    let http = crate::http_client::no_redirect_20s();
 
     let resp = http
         .post(&endpoints.device_code_url)

@@ -428,6 +428,12 @@ fn header_kind_for(norm_ep: &str) -> HeaderAuthKind {
 }
 
 fn build_http_client(timeout: Duration) -> HostResult<reqwest::Client> {
+    if timeout == Duration::from_secs(20) {
+        return Ok(crate::http_client::shared_20s().clone());
+    }
+    if timeout == Duration::from_secs(30) {
+        return Ok(crate::http_client::shared_30s().clone());
+    }
     reqwest::Client::builder()
         .timeout(timeout)
         .build()

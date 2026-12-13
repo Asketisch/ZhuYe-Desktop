@@ -9,6 +9,7 @@ pub(crate) mod browser_backend;
 pub mod domain;
 pub mod error;
 pub(crate) mod hook_store;
+pub(crate) mod http_client;
 pub(crate) mod lsp_runtime;
 pub(crate) mod mcp;
 pub(crate) mod mcp_tools;

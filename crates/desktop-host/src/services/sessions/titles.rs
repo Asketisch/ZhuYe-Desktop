@@ -2,6 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::UNIX_EPOCH;
 
 use zhuye_llm::{
     ChatEvent, ChatMessage, ChatRequest, ContentBlock, ModelRegistry, SystemBlock, SystemBlocks,
@@ -232,10 +234,32 @@ pub(super) fn custom_names(base: &Path) -> HashMap<String, String> {
     out
 }
 
+#[derive(Clone)]
 struct DerivedFileMeta {
     title: Option<String>,
     is_user_title: bool,
     has_conversation: bool,
+}
+
+type FileStamp = (u64, u32, u64);
+
+#[derive(Clone)]
+struct CachedScanEntry {
+    stamp: FileStamp,
+    meta: Option<(String, DerivedFileMeta)>,
+}
+
+static TITLE_SCAN_CACHE: LazyLock<Mutex<HashMap<PathBuf, CachedScanEntry>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    let dur = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .unwrap_or_default();
+    Some((dur.as_secs(), dur.subsec_nanos(), meta.len()))
 }
 
 fn derived_titles(base: &Path) -> HashMap<String, DerivedFileMeta> {
@@ -273,6 +297,14 @@ fn walk_for_titles(dir: &Path, out: &mut HashMap<String, DerivedFileMeta>) {
 
 fn scan_session_title_and_activity(path: &Path) -> Option<(String, DerivedFileMeta)> {
     use std::io::BufRead;
+    let stamp = file_stamp(path)?;
+    if let Ok(cache) = TITLE_SCAN_CACHE.lock()
+        && let Some(cached) = cache.get(path)
+        && cached.stamp == stamp
+    {
+        return cached.meta.clone();
+    }
+
     let file = std::fs::File::open(path).ok()?;
     let mut state = TitleScanState::new();
     for line in std::io::BufReader::new(file).lines() {
@@ -290,18 +322,35 @@ fn scan_session_title_and_activity(path: &Path) -> Option<(String, DerivedFileMe
         }
     }
     let meta = state.finish();
-    if !meta.has_conversation && meta.title.is_none() {
-        return None;
+    let parsed = if !meta.has_conversation && meta.title.is_none() {
+        None
+    } else {
+        meta.session_id
+            .or_else(|| session_file_id(path))
+            .map(|session_id| {
+                (
+                    session_id,
+                    DerivedFileMeta {
+                        title: meta.title,
+                        is_user_title: meta.is_user_title,
+                        has_conversation: meta.has_conversation,
+                    },
+                )
+            })
+    };
+    if let Ok(mut cache) = TITLE_SCAN_CACHE.lock() {
+        if cache.len() >= 4096 {
+            cache.clear();
+        }
+        cache.insert(
+            path.to_path_buf(),
+            CachedScanEntry {
+                stamp,
+                meta: parsed.clone(),
+            },
+        );
     }
-    let session_id = meta.session_id.or_else(|| session_file_id(path))?;
-    Some((
-        session_id,
-        DerivedFileMeta {
-            title: meta.title,
-            is_user_title: meta.is_user_title,
-            has_conversation: meta.has_conversation,
-        },
-    ))
+    parsed
 }
 
 pub(super) fn session_file_id(path: &Path) -> Option<String> {

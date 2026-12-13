@@ -128,6 +128,30 @@ fn ssh_argv(host: &RemoteHost, cwd: &str) -> Vec<String> {
     ssh_argv_with_remote_cmd(host, &script)
 }
 
+/// 校验 SSH 主机/用户目标参数，拒绝 `-` 前缀选项注入与空白/控制字符。
+pub fn validate_ssh_target(raw: &str) -> Result<&str, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("SSH 主机不能为空".to_string());
+    }
+    if trimmed.starts_with('-') {
+        return Err(format!("非法的 SSH 主机参数（禁止以 '-' 开头）: {trimmed}"));
+    }
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!("SSH 主机不能包含空白或控制字符: {trimmed:?}"));
+    }
+    Ok(trimmed)
+}
+
+/// 校验独立 SSH 用户名字段（禁止 `-` 开头、`@` 及空白/控制字符）。
+pub fn validate_ssh_user(raw: &str) -> Result<&str, String> {
+    let trimmed = validate_ssh_target(raw)?;
+    if trimmed.contains('@') {
+        return Err(format!("SSH 用户名不能包含 '@': {trimmed:?}"));
+    }
+    Ok(trimmed)
+}
+
 /// 探测用 argv(`-- sh -lc 'exec zhuye --version'`;连通性 + CLI 存在性一次完成)。
 pub fn ssh_argv_for_probe(host: &RemoteHost) -> Vec<String> {
     ssh_argv_with_remote_cmd(host, "exec zhuye --version")
@@ -186,6 +210,10 @@ pub fn spawn_error_message(bin: &str, e: std::io::Error) -> String {
 /// 连接远程会话:spawn serve 子进程 → 等 `session_configured` 握手 →
 /// 登记句柄 + 启动事件泵。返回会话 sid(uuid 字符串)。
 pub async fn connect(agent: &MinimalAgent, host: &RemoteHost, cwd: &str) -> Result<String, String> {
+    validate_ssh_target(&host.host)?;
+    if let Some(ref user) = host.user {
+        validate_ssh_user(user)?;
+    }
     let argv = ssh_argv(host, cwd);
     let bin = argv[0].clone();
     let mut command = tokio::process::Command::new(&bin);

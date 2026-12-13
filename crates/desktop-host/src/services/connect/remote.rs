@@ -76,18 +76,28 @@ pub fn save_remote_host(
     user: Option<String>,
 ) -> HostResult<Vec<RemoteHost>> {
     let name = name.trim().to_string();
-    let host = host.trim().to_string();
-    if name.is_empty() || host.is_empty() {
+    let host = crate::state::remote::validate_ssh_target(&host)
+        .map_err(|msg| HostError { msg })?
+        .to_string();
+    if name.is_empty() {
         return Err(HostError {
             msg: "name 与 host 不能为空".into(),
         });
     }
+    let clean_user = match user.map(|u| u.trim().to_string()).filter(|u| !u.is_empty()) {
+        Some(u) => Some(
+            crate::state::remote::validate_ssh_user(&u)
+                .map_err(|msg| HostError { msg })?
+                .to_string(),
+        ),
+        None => None,
+    };
     let mut hosts = crate::state::remote::load_hosts();
     let entry = RemoteHost {
         name,
         host,
         port: port.unwrap_or(22),
-        user: user.map(|u| u.trim().to_string()).filter(|u| !u.is_empty()),
+        user: clean_user,
     };
     match hosts.iter_mut().find(|h| h.name == entry.name) {
         Some(slot) => *slot = entry,
@@ -111,19 +121,23 @@ pub async fn test_remote_host(
     port: Option<u16>,
     user: Option<String>,
 ) -> HostResult<String> {
+    let valid_host = crate::state::remote::validate_ssh_target(&host)
+        .map_err(|msg| HostError { msg })?
+        .to_string();
+    let valid_user = match user.filter(|u| !u.trim().is_empty()) {
+        Some(u) => Some(
+            crate::state::remote::validate_ssh_user(&u)
+                .map_err(|msg| HostError { msg })?
+                .to_string(),
+        ),
+        None => None,
+    };
     let entry = RemoteHost {
         name: "probe".into(),
-        host: host.trim().to_string(),
+        host: valid_host,
         port: port.unwrap_or(22),
-        user: user
-            .filter(|u| !u.trim().is_empty())
-            .map(|u| u.trim().to_string()),
+        user: valid_user,
     };
-    if entry.host.is_empty() {
-        return Err(HostError {
-            msg: "host 不能为空".into(),
-        });
-    }
     let mut argv = crate::state::remote::ssh_argv_for_probe(&entry);
     let bin = argv.remove(0);
     let out = tokio::process::Command::new(&bin)

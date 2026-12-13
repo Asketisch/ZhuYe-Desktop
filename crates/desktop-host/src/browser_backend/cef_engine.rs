@@ -14,39 +14,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use serde_json::Value;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use zhuye_browser_ipc::shm::{DEFAULT_SLOT_CAPACITY, ShmTripleBufferReader, ShmTripleBufferWriter};
 use zhuye_browser_ipc::{
-    BrowserEngineKind, BrowserTabId, FrameTransportHandle, HostToSidecar, IPC_PROTOCOL_VERSION,
-    MAX_IPC_FRAME_BYTES, SidecarToHost, encode_ipc_message,
+    BrowserEngineKind, BrowserTabId, HostToSidecar, IPC_PROTOCOL_VERSION, SidecarToHost,
+    encode_ipc_message,
 };
 
+use super::cef_ipc::{PendingCdpMap, SidecarInner, dispatch_sidecar_msg, read_async_frame};
 use super::engine::{BrowserEngine, EngineEvent};
 use super::input::{BrowserInputEvent, to_ipc_payload};
 use crate::HostPlatformSink;
-use crate::domain::browser::frame::BrowserFramePayload;
-
-type PendingCdpMap = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
-
-struct SidecarInner {
-    child: Option<Child>,
-    shm_readers: HashMap<BrowserTabId, (ShmTripleBufferReader, u64, PathBuf)>,
-    shm_dir: tempfile::TempDir,
-    profile_dir: PathBuf,
-}
-
-impl Drop for SidecarInner {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        super::clear_active_profile_if(&self.profile_dir);
-        let _ = std::fs::remove_file(self.profile_dir.join("DevToolsActivePort"));
-    }
-}
 
 /// 独立 CEF Sidecar 子进程客户端引擎。
 pub struct CefSidecarEngine {
@@ -103,22 +83,70 @@ impl CefSidecarEngine {
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("启动 zhuye-browser-host 失败: {e}"))?;
+        // 异步排空 stderr 防止 64KiB 管道写满导致 Sidecar 阻塞死锁。
+        if let Some(stderr) = child.stderr.take() {
+            std::thread::Builder::new()
+                .name("zhuye-sidecar-stderr".into())
+                .spawn(move || {
+                    use std::io::{BufRead, BufReader};
+                    let reader = BufReader::new(stderr);
+                    for line in reader.lines().map_while(Result::ok) {
+                        if !line.trim().is_empty() {
+                            tracing::debug!(target: "zhuye_browser_host", "{line}");
+                        }
+                    }
+                })
+                .ok();
+        }
 
-        let (mut stream, _) =
-            tokio::time::timeout(std::time::Duration::from_secs(10), listener.accept())
-                .await
-                .map_err(|_| {
-                    let _ = child.kill();
-                    "等待 zhuye-browser-host 握手连接超时".to_string()
-                })?
-                .map_err(|e| format!("接收 Sidecar 连接失败: {e}"))?;
-
-        // 首帧校验令牌并等待 Ready 信号。
-        let first = read_async_frame(&mut stream).await.inspect_err(|_| {
+        let kill_and_reap = |child: &mut Child| {
             let _ = child.kill();
-        })?;
-        let ready: SidecarToHost =
-            serde_json::from_slice(&first).map_err(|e| format!("Sidecar Ready 帧解析失败: {e}"))?;
+            let _ = child.wait();
+        };
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        let (mut stream, ready) = loop {
+            let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remain.is_zero() {
+                kill_and_reap(&mut child);
+                return Err("等待 zhuye-browser-host 认证握手超时".to_string());
+            }
+            if let Ok(Some(status)) = child.try_wait() {
+                return Err(format!("zhuye-browser-host 握手前提前退出: {status}"));
+            }
+            let (mut candidate_stream, _) =
+                match tokio::time::timeout(remain, listener.accept()).await {
+                    Ok(Ok(conn)) => conn,
+                    Ok(Err(e)) => {
+                        kill_and_reap(&mut child);
+                        return Err(format!("接收 Sidecar 连接失败: {e}"));
+                    }
+                    Err(_) => {
+                        kill_and_reap(&mut child);
+                        return Err("等待 zhuye-browser-host 握手连接超时".to_string());
+                    }
+                };
+            let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let Ok(Ok(first)) =
+                tokio::time::timeout(remain, read_async_frame(&mut candidate_stream)).await
+            else {
+                continue;
+            };
+            let Ok(msg) = serde_json::from_slice::<SidecarToHost>(&first) else {
+                continue;
+            };
+            let token_ok = matches!(
+                &msg,
+                SidecarToHost::Ready { auth_token: Some(tok), .. }
+                if zhuye_browser_ipc::constant_time_eq(tok.as_bytes(), auth_token.as_bytes())
+            );
+            if token_ok {
+                break (candidate_stream, msg);
+            }
+            tracing::warn!("拒绝未携带有效 ZHUYE_SIDECAR_TOKEN 的本地连接尝试");
+        };
+
+        let _ = &mut stream;
         match ready {
             SidecarToHost::Ready {
                 protocol_version,
@@ -128,7 +156,7 @@ impl CefSidecarEngine {
                 ..
             } => {
                 if protocol_version != IPC_PROTOCOL_VERSION {
-                    let _ = child.kill();
+                    kill_and_reap(&mut child);
                     let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
                     return Err(format!(
                         "Sidecar IPC 协议版本不匹配（宿主 v{IPC_PROTOCOL_VERSION} != Sidecar v{protocol_version}），请升级内置浏览器扩展"
@@ -142,11 +170,11 @@ impl CefSidecarEngine {
             SidecarToHost::Ready {
                 cef_active: false, ..
             } => {
-                let _ = child.kill();
+                kill_and_reap(&mut child);
                 return Err("Sidecar 报告 CEF 运行时未激活（未启用 cef-osr 或缺库）".to_string());
             }
             other => {
-                let _ = child.kill();
+                kill_and_reap(&mut child);
                 return Err(format!("Sidecar 首帧协议异常: {other:?}"));
             }
         }
@@ -220,124 +248,6 @@ impl CefSidecarEngine {
             .await
             .map_err(|_| "Sidecar 写入通道已关闭".to_string())
     }
-}
-
-async fn dispatch_sidecar_msg(
-    msg: SidecarToHost,
-    sink: &Arc<dyn HostPlatformSink>,
-    events_tx: &mpsc::UnboundedSender<EngineEvent>,
-    pending_cdp: &PendingCdpMap,
-    inner: &Arc<Mutex<SidecarInner>>,
-) {
-    match msg {
-        SidecarToHost::FrameReady {
-            tab_id,
-            width,
-            height,
-            scale_factor,
-            transport,
-        } => match transport {
-            FrameTransportHandle::MacIoSurface { mach_port } => {
-                #[cfg(target_os = "macos")]
-                sink.emit_browser_frame_v2(BrowserFramePayload::MacIoSurface {
-                    tab_id,
-                    mach_port,
-                    width,
-                    height,
-                    scale_factor,
-                });
-                #[cfg(not(target_os = "macos"))]
-                let _ = (tab_id, mach_port, width, height, scale_factor, sink);
-            }
-            FrameTransportHandle::ShmTripleBuffer { seq, .. } => {
-                let mut guard = inner.lock().await;
-                if let Some((reader, last_seq, _)) = guard.shm_readers.get_mut(&tab_id)
-                    && let Some(frame) =
-                        reader.read_if_newer((*last_seq).min(seq.saturating_sub(1)))
-                {
-                    *last_seq = frame.seq;
-                    sink.emit_browser_frame_v2(BrowserFramePayload::RawBgra {
-                        tab_id,
-                        width: frame.width,
-                        height: frame.height,
-                        scale_factor: frame.scale_factor,
-                        bytes: Arc::from(frame.bgra),
-                    });
-                }
-            }
-        },
-        SidecarToHost::TabStateChanged {
-            tab_id,
-            url,
-            title,
-            can_go_back,
-            can_go_forward,
-            loading,
-        } => {
-            let _ = events_tx.send(EngineEvent::TabStateChanged {
-                tab_id,
-                url: Some(url),
-                title: Some(title),
-                can_go_back: Some(can_go_back),
-                can_go_forward: Some(can_go_forward),
-                loading: Some(loading),
-            });
-        }
-        SidecarToHost::CdpResponse {
-            request_id,
-            result,
-            error,
-            ..
-        } => {
-            if let Some(tx) = pending_cdp.lock().await.remove(&request_id) {
-                let outcome = match error {
-                    Some(err) => Err(err),
-                    None => Ok(result.unwrap_or(Value::Null)),
-                };
-                let _ = tx.send(outcome);
-            }
-        }
-        SidecarToHost::DownloadUpdated { item } => {
-            let _ = events_tx.send(EngineEvent::DownloadUpdated { item });
-        }
-        SidecarToHost::Error { tab_id, message } => {
-            let _ = events_tx.send(EngineEvent::EngineFault { tab_id, message });
-        }
-        SidecarToHost::CdpEvent {
-            tab_id,
-            session_id,
-            method,
-            params,
-        } => {
-            for ev in super::cdp_diagnostics::parse_cdp_events(
-                &tab_id,
-                session_id.as_deref(),
-                &method,
-                &params,
-            ) {
-                let _ = events_tx.send(ev);
-            }
-        }
-        _ => {}
-    }
-}
-
-async fn read_async_frame<R: AsyncReadExt + Unpin>(reader: &mut R) -> Result<Vec<u8>, String> {
-    let mut len_buf = [0u8; 4];
-    reader
-        .read_exact(&mut len_buf)
-        .await
-        .map_err(|e| format!("读取 Sidecar 帧长度失败: {e}"))?;
-    let len = u32::from_le_bytes(len_buf) as usize;
-    if len == 0 || len > MAX_IPC_FRAME_BYTES {
-        return Err(format!("Sidecar 帧长度非法: {len}"));
-    }
-    let mut buf = vec![0u8; len];
-    reader
-        .read_exact(&mut buf)
-        .await
-        .map_err(|e| format!("读取 Sidecar 帧体失败: {e}"))?;
-    Ok(buf)
 }
 
 #[async_trait]
