@@ -1,5 +1,10 @@
 //! 设置页「内置提示词」预览主视图（左栏目录检索 + 右栏完整 Markdown 预览）。
 
+pub(super) mod prompts_preview_catalog;
+pub(super) mod prompts_preview_detail;
+#[cfg(all(test, feature = "test-support"))]
+mod prompts_preview_tests;
+
 use std::collections::BTreeSet;
 
 use gpui_kit::component::input::InputState;
