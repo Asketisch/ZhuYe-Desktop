@@ -18,7 +18,11 @@ use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, tr};
 
 impl MarketplacePageView {
     /// 批准工作区 `.zhuye/skills-candidates/` 中的候选技能并原子晋升激活。
-    pub(super) fn promote_candidate(&mut self, name: String, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn promote_candidate(
+        &mut self,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -50,7 +54,11 @@ impl MarketplacePageView {
     }
 
     /// 拒绝工作区 `.zhuye/skills-candidates/` 中的候选技能并留存原因。
-    pub(super) fn reject_candidate(&mut self, name: String, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn reject_candidate(
+        &mut self,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -87,7 +95,7 @@ impl MarketplacePageView {
 }
 
 /// 渲染工作区 `.zhuye/skills-candidates/` 待审与历史候选技能队列。
-pub(super) fn render_skill_candidates_card<FPromote, FReject>(
+pub(in crate::ui::knowledge) fn render_skill_candidates_card<FPromote, FReject>(
     candidates: &[SkillCandidateInfo],
     t: &ZhuyeTheme,
     cx: &App,
@@ -209,7 +217,7 @@ where
 }
 
 /// 渲染所有挂载运行时插件声明的 UI 扩展插槽（`PluginUiHints`）。
-pub(super) fn render_plugin_ui_hints_card(
+pub(in crate::ui::knowledge) fn render_plugin_ui_hints_card(
     hints: &[PluginUiHintInfo],
     t: &ZhuyeTheme,
     cx: &App,

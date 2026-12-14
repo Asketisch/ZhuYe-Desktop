@@ -95,7 +95,11 @@ impl MarketplacePageView {
     }
 
     /// 检索 `skills.sh` 远程技能市场结果。
-    pub(super) fn search_skills_market(&mut self, query: String, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn search_skills_market(
+        &mut self,
+        query: String,
+        cx: &mut Context<Self>,
+    ) {
         if query.trim().len() < 2 {
             self.market_hits.clear();
             cx.notify();
@@ -127,7 +131,7 @@ impl MarketplacePageView {
     }
 
     /// 从 GitHub 仓库或 skills.sh 市场加速安装技能并刷新目录。
-    pub(super) fn install_skill(
+    pub(in crate::ui::knowledge) fn install_skill(
         &mut self,
         source: String,
         from_market: bool,
@@ -173,7 +177,7 @@ impl MarketplacePageView {
     }
 
     /// 触发宿主重新扫描 Skills 与插件扩展目录。
-    pub(super) fn rescan_skills(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn rescan_skills(&mut self, cx: &mut Context<Self>) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -189,7 +193,7 @@ impl MarketplacePageView {
     }
 
     /// 弹出原生目录选择器并安装本地目录插件。
-    pub(super) fn install_local_plugin(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn install_local_plugin(&mut self, cx: &mut Context<Self>) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -210,7 +214,11 @@ impl MarketplacePageView {
     }
 
     /// 切换 `[plugins].profile` 装配预设（`Standard` / `Pure`）并热重载插件运行时。
-    pub(super) fn set_plugin_profile(&mut self, profile: PluginProfile, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn set_plugin_profile(
+        &mut self,
+        profile: PluginProfile,
+        cx: &mut Context<Self>,
+    ) {
         if self.plugin_profile == profile {
             return;
         }
@@ -252,7 +260,12 @@ impl MarketplacePageView {
     }
 
     /// 切换已安装插件的启用状态。
-    pub(super) fn toggle_plugin(&mut self, id: String, next: bool, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn toggle_plugin(
+        &mut self,
+        id: String,
+        next: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -277,7 +290,12 @@ impl MarketplacePageView {
     }
 
     /// 按作用域卸载指定插件并刷新清单。
-    pub(super) fn uninstall_plugin(&mut self, id: String, scope_s: String, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn uninstall_plugin(
+        &mut self,
+        id: String,
+        scope_s: String,
+        cx: &mut Context<Self>,
+    ) {
         let scope = match scope_s.as_str() {
             "project" => PluginScope::Project,
             "local" => PluginScope::Local,
@@ -306,7 +324,7 @@ impl MarketplacePageView {
     }
 
     /// 加载指定 Marketplace 仓库的插件目录。
-    pub(super) fn browse_mkt(&mut self, name: String, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn browse_mkt(&mut self, name: String, cx: &mut Context<Self>) {
         self.active_mkt = Some(name.clone());
         match services::plugins::browse_marketplace(&name) {
             Ok(list) => {
@@ -319,7 +337,7 @@ impl MarketplacePageView {
     }
 
     /// 从当前浏览的 Marketplace 一键安装插件。
-    pub(super) fn install_from_mkt(
+    pub(in crate::ui::knowledge) fn install_from_mkt(
         &mut self,
         mkt_name: String,
         plugin_name: String,
@@ -348,7 +366,7 @@ impl MarketplacePageView {
     }
 
     /// 展开或收起指定插件的 `user_config` 表单，并按需创建受控输入框实体。
-    pub(super) fn toggle_plugin_cfg_panel(
+    pub(in crate::ui::knowledge) fn toggle_plugin_cfg_panel(
         &mut self,
         id: String,
         fields: Vec<PluginUserConfigField>,
@@ -384,7 +402,7 @@ impl MarketplacePageView {
     }
 
     /// 切换配置表单中的布尔开关草稿值。
-    pub(super) fn set_plugin_bool_field(
+    pub(in crate::ui::knowledge) fn set_plugin_bool_field(
         &mut self,
         id: String,
         key: String,
@@ -396,7 +414,7 @@ impl MarketplacePageView {
     }
 
     /// 校验并持久化 `[plugins.config.<id>]` 至宿主，然后热重载 Plugin v2 运行时。
-    pub(super) fn save_plugin_cfg(
+    pub(in crate::ui::knowledge) fn save_plugin_cfg(
         &mut self,
         id: String,
         fields: Vec<PluginUserConfigField>,

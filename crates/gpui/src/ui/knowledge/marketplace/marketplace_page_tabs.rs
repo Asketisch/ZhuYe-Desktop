@@ -25,7 +25,7 @@ use crate::ui::knowledge::release_plugins_card::{
 
 impl MarketplacePageView {
     /// 组装「Plugins」页签内容：官方二进制发布下载 + 内嵌浏览器扩展 + 内置/本地插件列表 + UI 提示卡。
-    pub(super) fn render_plugins_section_tab(
+    pub(in crate::ui::knowledge) fn render_plugins_section_tab(
         &self,
         t: &ZhuyeTheme,
         cx: &mut Context<Self>,
@@ -212,7 +212,7 @@ impl MarketplacePageView {
     }
 
     /// 组装「Marketplaces」页签（新增、移除、刷新、GitHub 主题发现与安装）。
-    pub(super) fn render_marketplaces_section_tab(
+    pub(in crate::ui::knowledge) fn render_marketplaces_section_tab(
         &self,
         t: &ZhuyeTheme,
         cx: &mut Context<Self>,
