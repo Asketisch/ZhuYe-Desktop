@@ -14,7 +14,7 @@
 
 use crate::domain::activity::map_event;
 
-use super::MinimalAgent;
+use crate::state::MinimalAgent;
 
 /// 按配置构造共享 Activity 日志；关闭 telemetry 时退化为纯内存。
 pub fn build_activity_log() -> std::sync::Arc<crate::domain::activity::ActivityLog> {

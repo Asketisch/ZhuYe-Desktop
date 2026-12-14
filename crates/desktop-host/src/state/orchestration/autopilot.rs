@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use zhuye_protocol::{EventMsg, Op, SideChannelEvent, Submission};
 
-use super::MinimalAgent;
+use crate::state::MinimalAgent;
 use fs2::FileExt;
 use zhuye_stream::autopilot::AutopilotRunStatus;
 

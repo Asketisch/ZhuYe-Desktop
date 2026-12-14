@@ -61,7 +61,7 @@ pub fn to_protocol_event(event: &RegistryEvent) -> Option<EventMsg> {
 
 /// 通过平台事件桥接 [`crate::HostPlatformSink`] 派生 side-channel 终态补发 task。
 pub fn spawn_side_channel_forwarder_with_sink(
-    agent: &super::MinimalAgent,
+    agent: &crate::state::MinimalAgent,
     sink: Arc<dyn crate::HostPlatformSink>,
     registry: &zhuye_core::side_channel::SideChannelRegistry,
 ) {
