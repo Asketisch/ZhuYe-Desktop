@@ -1,5 +1,12 @@
 //! Composer 顶部上下文条与底栏选择器胶囊行状态实体。
 
+pub mod context_pill;
+pub mod full_access_dialog;
+pub mod picker_popups;
+pub mod prompt_picker_popup;
+pub mod prompt_picker_state;
+pub(super) mod workspace_picker;
+
 use std::collections::BTreeSet;
 
 use gpui_kit::{
