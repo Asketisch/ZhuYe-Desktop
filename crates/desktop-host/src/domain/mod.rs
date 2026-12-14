@@ -23,9 +23,7 @@ pub mod discussion;
 pub(crate) mod discussion_events;
 pub mod download_mirrors;
 pub mod git_branch;
-pub mod leaderboards;
-#[cfg(test)]
-mod leaderboards_tests;
+pub mod insights;
 pub mod media;
 pub mod pipeline;
 pub mod prompt_env;
@@ -35,7 +33,7 @@ pub mod session_import;
 pub mod session_title;
 #[cfg(test)]
 mod session_title_tests;
-pub mod stats;
 pub mod tailscale;
-pub mod traces;
 pub mod worktree;
+
+pub use insights::{leaderboards, stats, traces};
