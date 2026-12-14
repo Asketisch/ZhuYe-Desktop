@@ -5,7 +5,7 @@ use gpui_kit::{
     Styled, div, prelude::FluentBuilder as _, px,
 };
 
-use super::inspector::InspectorView;
+use super::InspectorView;
 use super::inspector_ctx_data::{CtxItem, CtxPartKind, CtxWindowData, fmt_k, split_file_display};
 use super::inspector_ctx_map::{
     CtxFilter, CtxHover, InspectorCtxUiState, localized_item_name, part_color,

@@ -6,7 +6,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px, quad, size,
 };
 
-use super::inspector::InspectorView;
+use super::InspectorView;
 use super::inspector_ctx_data::{CtxWindowData, fmt_k, pct_round};
 use super::inspector_ctx_map::{CtxFilter, CtxHover, CtxLook, InspectorCtxUiState, part_color};
 use crate::stores::types::TokenPoint;
