@@ -12,7 +12,10 @@
 |---|---|---|
 | `build.sh` | 按 OS 选默认打包目标且默认全量内置 CEF OSR 的纯 Rust GPUI 原生构建 | `--fast` / `--offline` / `--locked` / `--universal` / `--bundles=` / `--target=` / `--sync-app` / `--dry-run` |
 | `stage-cef-bundle.sh` | 跨平台内置 CEF OSR Sidecar 定位、locale 裁剪、`runtime-meta.json` 写入、macOS Helper 签名与 WiX XML 装配助手（供 `build.sh` 调用） | `find_target_cef_dir` / `stage_cef_macos_bundle` / `merge_universal_macos_cef` / `stage_cef_flat_bundle` / `emit_cef_wix_fragments` |
-| `create_tag.sh` | 一站式发版：版本 bump + CHANGELOG 转正 + 提交 + tag + 推送 | `--dry-run` / `--no-push` / `--yes` |
+| `create_tag.sh` | 两段式严谨发版：`--prepare`（本地终检+bump/支持 `--allow-current`+CHANGELOG 转正+推 `main`）/ `--status` / `--tag`（智能免重复 CEF 重编，改过打包链再自动要求 `release` 演练） | `--prepare` / `--status` / `--tag` / `--allow-current` / `--require-release-drill` / `--skip-release-drill` / `--full` / `--dispatch` / `--dry-run` / `--no-push` / `--yes` |
+| `release_preflight.sh` | 发布前本地终检入口（平时不增负，仅发版准备/打 tag 前校验） | `--fast` / `--standard` / `--full` |
+| `check_release_ready.py` | 校验版本继承、CHANGELOG、父仓锁定 `zhuye-agent` 指针（合入上游 `main` 且上游 `CI`/`docs-gate` 绿灯）、本仓 `ci`/`docs-gate` 及按需 `release` 状态 | `--tag` / `--commit` / `--require-release-drill` / `--skip-release-drill` / `--skip-remote` / `--json` |
+| `git_pre_push_tag_gate.sh` | Git `pre-push` 发布 tag 专属守卫（普通分支零耗时放行，推 `v*` tag 自动拦截未演练提交） | `--install` |
 | `gc.sh` | Cargo 1.100+ 智能缓存治理：按包/类型/目标保留最新 `GC_KEEP_HASHES` 份去重、清外部 `.rcgu.o`、裁剪非自有增量缓存与 `GC_INC_MAX_MB` 上限 | `bash scripts/gc.sh` / `--dry-run` / `status` / `gc-release-build` / `gc-deep` |
 | `gen-update-keys.sh` | 生成 OTA 自更新的 minisign 密钥对（私钥不入库） | 直接运行（依赖 `minisign -G`） |
 | `gen-latest-json.sh` | 汇总各平台原生安装包生成更新清单 `latest.json`（release CI 专用） | `[--require-formats=] <目录> <版本> <owner/repo> [输出]` |
@@ -40,10 +43,13 @@
 - `gen-desktop-release-notes.py`：配合 `.github/workflows/release.yml`（`make_latest: 'true'`）产出结构化可点击下载矩阵、内置 CEF OSR 说明与折叠 SHA256SUMS，缺包时 Fail-Closed 报错阻断发布；门禁自测 `tests/static/release-workflows.test.sh`
 - `--fast` 使用 `--profile release-fast`；`--offline` / `--locked` 透传 Cargo；`CARGO_BUILD_ARGS` 支持追加构建参数；`--universal`（仅 macOS）并行编译 arm64/x86_64（含双架构 CEF Slice）后 `lipo -create`；`--sync-app` 快速替换现有 `ZhuYe.app` 内的 `zhuye-desktop` 并保持/更新内置 `ZhuyeBrowserHost.app` 重签；`--dry-run` 打印执行计划不写入。
 
-### `create_tag.sh` —— 工作区版本同步契约
+### `create_tag.sh` —— 两段式严谨发版与工作区版本同步契约
 
-- 版本号唯一权威：`Cargo.toml` 的 `[workspace.package].version`（成员 `crates/desktop-host`、`crates/gpui` 均以 `version.workspace = true` 继承；`Cargo.lock` 由 `cargo check` 刷新）。
-- 流程：前置校验（`main` 分支 + 工作区干净 + 不落后远端 + submodule 指针已推上远端）→ bump `[workspace.package].version` → CHANGELOG「未发布」段转正 → 跑 `bash tests/run_all.sh static` → 提交 + annotated tag + 推送。
+- 版本号唯一权威：`Cargo.toml` 的 `[workspace.package].version`（成员 `crates/browser-ipc`、`crates/browser-host`、`crates/desktop-host`、`crates/gpui` 均以 `version.workspace = true` 继承；`Cargo.lock` 由 `cargo check` 刷新）。
+- 两段式流程（兼顾下游重型 CEF 桌面端特点，不强制每次双跑 5 平台全量打包）：
+  1. `./scripts/create_tag.sh --prepare [ver] [--allow-current] [--full] [--dispatch]`：前置校验（`main` 分支 + 工作区干净 + 不落后远端 + 父仓锁定 `zhuye-agent` 指针已合入上游跟踪分支）→ 跑 `release_preflight.sh` → bump `[workspace.package].version` → CHANGELOG「未发布」段转正 → `tests/static/run.sh` → 提交并推送 `main`（不打 tag）；
+  2. `./scripts/create_tag.sh --status [ver]`：通过 `check_release_ready.py` 核对上游 `zhuye-agent`（`CI` + `docs-gate`）与本仓 `ci`（含 `package-and-perf-*`）+ `docs-gate` 状态；**仅当自上个 `v*` tag 以来修改过 `release.yml` / `build.sh` / `stage-cef-bundle.sh` / `gen-latest-json.sh` / `gen-desktop-release-notes.py` 或显式传 `--require-release-drill` 时，才额外要求 `release` 演练绿灯**；
+  3. `./scripts/create_tag.sh --tag [ver]`：确认全绿后在当前 `HEAD` 原地打 annotated `v*` tag 并推送（`git_pre_push_tag_gate.sh --install` 安装的 `pre-push` 钩子同步拦截未满足条件的 tag 推送）。
 
 ### `gc.sh` —— 磁盘治理契约
 

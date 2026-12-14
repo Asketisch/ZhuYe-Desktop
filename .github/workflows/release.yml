@@ -1,6 +1,8 @@
 # 烛夜 ZhuYe 跨平台发布构建器（纯 Rust GPUI 原生应用）。
 #
-# 仅由 `git push --tags v*` 触发，或从 Actions 页签手动 dispatch。
+# 由 `git push --tags v*` 触发正式发布，或从 Actions 页签手动 `workflow_dispatch`
+# 触发演练（演练亦跑通门禁、5 平台打包、`latest.json`、`SHA256SUMS.txt` 与
+# `gen-desktop-release-notes.py` 资产完整性校验，仅上传 GitHub Release 限 tag）。
 
 name: release
 
@@ -254,10 +256,9 @@ jobs:
           retention-days: 30
 
   release:
-    name: attach to release
+    name: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) && 'attach to release' || 'verify release bundle (dry-run)' }}
     needs: [build]
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     steps:
       - name: Checkout (scripts only)
         uses: actions/checkout@v7
@@ -284,10 +285,17 @@ jobs:
 
       - name: Generate updater latest.json & SHA256SUMS
         env:
-          UPDATE_VERSION: ${{ github.ref_name }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
         run: |
           set -euo pipefail
-          ver="${UPDATE_VERSION#v}"
+          cargo_ver="$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0} f && /^version = /{print; exit}' Cargo.toml | cut -d'"' -f2)"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            ver="${GITHUB_REF_NAME#v}"
+            [ "$ver" = "$cargo_ver" ] || { echo "FAIL: tag v${ver} != Cargo.toml ${cargo_ver}" >&2; exit 1; }
+          else
+            ver="$cargo_ver"
+          fi
           bash scripts/gen-latest-json.sh \
             --require-formats=dmg,deb,appimage,setup,msi \
             release-assets "$ver" \
@@ -301,15 +309,31 @@ jobs:
           cat release-assets/SHA256SUMS.txt
 
       - name: Generate structured desktop Release download matrix
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
         run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            tag_label="${GITHUB_REF_NAME}"
+          else
+            cargo_ver="$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0} f && /^version = /{print; exit}' Cargo.toml | cut -d'"' -f2)"
+            tag_label="v${cargo_ver}"
+          fi
           python3 scripts/gen-desktop-release-notes.py \
             --mode desktop \
-            --tag "${{ github.ref_name }}" \
+            --tag "${tag_label}" \
             --repo "${{ github.repository }}" \
             --assets-dir release-assets \
             --out desktop-release-body.md
 
+      - name: Preview desktop Release body (dry-run summary)
+        if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) }}
+        shell: bash
+        run: cat desktop-release-body.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Attach to GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
           body_path: desktop-release-body.md
