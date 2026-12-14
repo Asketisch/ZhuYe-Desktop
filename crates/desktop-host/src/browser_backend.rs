@@ -19,8 +19,6 @@ mod cdp;
 pub mod cef_engine;
 mod cef_ipc;
 pub mod driver;
-pub mod driver_debug;
-pub mod driver_emulation;
 pub mod engine;
 pub mod external_engine;
 pub mod input;
@@ -38,6 +36,7 @@ use agent_tools::{
     agent_tools_state,
 };
 pub use cdp::cdp_diagnostics;
+pub use driver::{driver_debug, driver_emulation};
 
 pub use input::BrowserInputEvent;
 
