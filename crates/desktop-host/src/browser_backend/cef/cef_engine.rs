@@ -24,9 +24,9 @@ use zhuye_browser_ipc::{
 };
 
 use super::cef_ipc::{PendingCdpMap, SidecarInner, dispatch_sidecar_msg, read_async_frame};
-use super::engine::{BrowserEngine, EngineEvent};
-use super::input::{BrowserInputEvent, to_ipc_payload};
 use crate::HostPlatformSink;
+use crate::browser_backend::engine::{BrowserEngine, EngineEvent};
+use crate::browser_backend::input::{BrowserInputEvent, to_ipc_payload};
 
 /// 独立 CEF Sidecar 子进程客户端引擎。
 pub struct CefSidecarEngine {
@@ -57,7 +57,7 @@ impl CefSidecarEngine {
         #[cfg(target_os = "macos")]
         let mach_rx = super::mach_surface::MachSurfaceRx::start(Arc::clone(&sink));
 
-        let profile = super::cef_profile_dir();
+        let profile = crate::browser_backend::cef_profile_dir();
         let _ = std::fs::create_dir_all(&profile);
         // 启动前清理旧端口文件，确保即使搭配已发布的 v0.1.0 Sidecar 也会写入本次新端口。
         let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
@@ -184,9 +184,13 @@ impl CefSidecarEngine {
                     ));
                 }
                 if let Some(cdp) = cdp_port {
-                    super::write_devtools_active_port(&profile, cdp, cdp_ws_path.as_deref());
+                    crate::browser_backend::write_devtools_active_port(
+                        &profile,
+                        cdp,
+                        cdp_ws_path.as_deref(),
+                    );
                 }
-                super::set_active_profile_dir(Some(profile.clone()));
+                crate::browser_backend::set_active_profile_dir(Some(profile.clone()));
             }
             SidecarToHost::Ready {
                 cef_active: false, ..
@@ -428,7 +432,7 @@ impl BrowserEngine for CefSidecarEngine {
             let _ = child.kill();
             let _ = child.wait();
         }
-        super::clear_active_profile_if(&guard.profile_dir);
+        crate::browser_backend::clear_active_profile_if(&guard.profile_dir);
         let _ = std::fs::remove_file(guard.profile_dir.join("DevToolsActivePort"));
     }
 }
