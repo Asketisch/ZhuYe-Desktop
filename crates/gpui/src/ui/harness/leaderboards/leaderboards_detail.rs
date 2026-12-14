@@ -9,9 +9,9 @@ use zhuye_desktop_host::services::leaderboards::{
     DataOrigin, LeaderboardModel, LeaderboardSnapshot,
 };
 
-use super::{LeaderboardLoadState, LeaderboardsView};
 use super::leaderboards_chart_paint::fmt_cost;
 use super::leaderboards_derive::format_utc_stamp;
+use super::{LeaderboardLoadState, LeaderboardsView};
 use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};
 use crate::ui::primitives::{badge_pill, icon_btn_tip, tr, tr_vars};
 
