@@ -15,6 +15,16 @@
 
 - 颜色 / 圆角 / 字号 / 间距一律消费 `theme::tokens::ZhuyeTheme` 与 `ui/primitives` 原语，禁止硬编码 `rgb(...)` / `rgba(...)`；全部 `.rs` 文件 ≤ 500 行、注释一律中文（根契约见 [../../../../../AGENTS.md](../../../../../AGENTS.md)）。
 
+## 子目录路由
+
+| 子目录 | 职责 | 读哪篇 |
+|---|---|---|
+| `mcp/` | MCP 页签与 OAuth 登录 | [mcp/AGENTS.md](mcp/AGENTS.md) |
+| `memory/` | 记忆与偏好审批页签 | [memory/AGENTS.md](memory/AGENTS.md) |
+| `models_prompts/` | 模型与提示词页签 | [models_prompts/AGENTS.md](models_prompts/AGENTS.md) |
+| `marketplace/` | 市场页与候选技能审核 | [marketplace/AGENTS.md](marketplace/AGENTS.md) |
+| `extensions/` | 扩展中心卡片与插件页签 | [extensions/AGENTS.md](extensions/AGENTS.md) |
+
 ## 深入阅读
 
 - [../AGENTS.md](../AGENTS.md) — `ui/` 路由篇与跨域契约

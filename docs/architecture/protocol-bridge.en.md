@@ -146,7 +146,7 @@ All **66** `EventMsg` variants live in `zhuye-agent/crates/protocol/protocol/src
 | Variant | GPUI surface | Paired `Op` |
 |---|---|---|
 | `approval_request` | `TakeoversView` approval card (shows subagent source badge & inline JSON `ApproveEdited` editor) | `tool_approval` / `hook_approval` / `plan_approval` |
-| `ask_user_question` | `takeover_question.rs` multi-question tabs; persisted into stream as `QuestionCard` | `ask_user_question_response` |
+| `ask_user_question` | `takeover/takeover_question.rs` multi-question tabs; persisted into stream as `QuestionCard` | `ask_user_question_response` |
 | `ask_user_input` | Free-text input card (masked when `secret = true`) | `ask_user_input_response` |
 | `permission_bubble` | Non-blocking toast notification | — |
 | `interaction_resolved` | Unconditionally clears local pending approval/question/plan state by `request_id` (prevents stale dialogs on TTL expiry or cancellation) | — |
@@ -176,7 +176,7 @@ All **66** `EventMsg` variants live in `zhuye-agent/crates/protocol/protocol/src
 | `mcp_server_started` | Updates runtime MCP server list |
 | `mcp_server_failed` | Records failure diagnostic and raises error toast |
 | `mcp_tool_invoked` | Records `mcp:<server>` tool provenance |
-| `mcp_elicitation` | Rendered by `ui/conversation/takeover_elicitation.rs` per server schema (text, masked secret, number, boolean, single/multi enum) or URL prompt, submitting `{field: value}` with a 300 s host TTL fallback (`cancel`) |
+| `mcp_elicitation` | Rendered by `ui/conversation/takeover/takeover_elicitation.rs` per server schema (text, masked secret, number, boolean, single/multi enum) or URL prompt, submitting `{field: value}` with a 300 s host TTL fallback (`cancel`) |
 
 ### 3.8 LSP (2)
 
@@ -230,7 +230,7 @@ All **66** `EventMsg` variants live in `zhuye-agent/crates/protocol/protocol/src
 | Variant | GPUI consumption |
 |---|---|
 | `side_channel_started` | Signals `SideChannelPanelView` refresh |
-| `side_channel_finished` | Emitted via `state/side_channel_forwarder.rs` on terminal completion to refresh panel |
+| `side_channel_finished` | Emitted via `state/orchestration/side_channel_forwarder.rs` on terminal completion to refresh panel |
 | `side_channel_status` | Stores latest side-channel snapshot |
 
 ### 3.14 Cache warming / Stream recovery (5)
@@ -304,7 +304,7 @@ To test the full `services` + `AgentThread` + HTTP/SSE pipeline without spawning
 |---|---|---|
 | Build fails after submodule bump | New `EventMsg` variant missing match arm | Add branch in `crates/gpui/src/stores/reducer.rs` and update `tests/contracts/events.json` |
 | Static parity fails in `tests/static/run.sh` | `ops.json` / `events.json` out of sync with `zhuye-protocol` | Compare `zhuye-agent/crates/protocol/protocol/src/{op.rs,event_msg/mod.rs}` and sync JSON fixtures |
-| Missing stream text or dialogs after session switch | Background channel missed or `bind` omitted `pending_gates` | Inspect `stores/background_sessions.rs` and `services/sessions/bind.rs` |
+| Missing stream text or dialogs after session switch | Background channel missed or `bind` omitted `pending_gates` | Inspect `stores/session/background_sessions.rs` and `services/sessions/bind.rs` |
 | Dropped deltas under slow subscriber | Broadcast hit `RecvError::Lagged(n)` | Check `HostRuntime` `LagGap` handling and `SessionSeqTracker::observe` replay trigger |
 | Submissions fail silently | Config parse failure or host degradation | Check `MinimalAgent::degraded_reason()` and `tracing` logs in `crates/desktop-host/src/state/` |
 

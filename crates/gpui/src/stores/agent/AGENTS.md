@@ -1,0 +1,24 @@
+# crates/gpui/src/stores/agent/ —— AgentStore 与会话副作用
+
+> **何时读我**：修改 `AgentStore` 的动作 / 读取 / 副作用实现或会话级副作用前读我。
+
+## 核心文件导航
+
+| 文件 | 职责（取自文件首行文档注释） |
+|---|---|
+| `agent_effects.rs` | `AgentStore` 副作用调度与通知/重同步辅助实现（保持主 store 文件 ≤ 500 行）。 |
+| `agent_store.rs` | GPUI 前台核心 Agent 状态实体（整合协议事件流、后台切换、队列、自动压缩与 Failover）。 |
+| `agent_store_actions.rs` | `AgentStore` 对外语义写操作收口（消除视图层对 `AgentState` 字段的直接写入）。 |
+| `agent_store_ops.rs` | AgentStore 的交互回执响应、转向提交与新会话偏好同步动作。 |
+| `agent_store_reads.rs` | `AgentStore` 只读投影与查询接口（与写变更/异步副作用隔离）。 |
+| `mod.rs` | agent 子域。 |
+| `session_effects.rs` | 会话策略读取快照与跨 Store/宿主机副作用统一调度器。 |
+
+## 本层契约
+
+- 沿用上级篇契约（见 [../AGENTS.md](../AGENTS.md)）；全部 `.rs` 文件 ≤ 500 行、注释一律中文。
+- 父模块 `mod.rs` 保留 `use agent::…` 再导出垫片，使 `<父模块>::<模块>` 旧路径继续可用；调用方迁到 `<父模块>::agent::<模块>` 后逐项移除垫片。
+
+## 深入阅读
+
+- [../AGENTS.md](../AGENTS.md) — 上级篇

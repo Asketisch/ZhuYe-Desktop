@@ -39,7 +39,7 @@
 L2 运行 `cargo test -p gpui --features test-support --all-targets`，主要覆盖：
 
 - **协议回放与状态机不变量**（`stores/contract_tests.rs`）：逐条回放 `tests/contracts/events.json` 全部 66 个 `EventMsg` 变体并验证归约器幂等与 `ops.json` / `roundtrips.json` 契约；
-- **Store 与多会话协调**（`stores/agent_store.rs`、`stores/browser_store.rs`、`stores/preferences_tests.rs` 等）：前后台会话切换、事件序列缺口自愈、browser IME 坐标与 SHM/LivePreview 同步；
+- **Store 与多会话协调**（`stores/agent/agent_store.rs`、`stores/browser_store.rs`、`stores/preferences_tests.rs` 等）：前后台会话切换、事件序列缺口自愈、browser IME 坐标与 SHM/LivePreview 同步；
 - **界面端到端组件测试**（`#[gpui_kit::test]`）：包括菜单动作与弹窗闭环（`AboutDialog` / 模型与推理档位循环 / 快捷切换）、Settings 行为页/Agent 页与 Command Palette（含 `Sandbox` / `Traces` / `Remote` 直达与 `Open Chat` 闭环）、`GoalsPageView`、`TracePageView`、受控浏览器面板与横幅等；
 - **帧预算基准**（`stores/perf_tests.rs`）：消息树展开与批量事件渲染帧预算。
 

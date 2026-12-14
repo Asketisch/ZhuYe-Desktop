@@ -14,7 +14,7 @@
 Agent (`browser_*` tools) / UI (`BrowserPanelView` · `BrowserLivePreviewCard`)
         │
         ▼
-BrowserActuator (`crates/desktop-host/src/browser_backend/actuator.rs`)
+BrowserActuator (`crates/desktop-host/src/browser_backend/actuator/mod.rs`)
    ├── Tab lifecycle & parking (`Active` / `Parked` / `Closed`)
    ├── Session lease / `USER_TAKEOVER` / `USER_STOP` (`CancellationToken` immediate abort)
    ├── Security policy (URL scheme / SSRF block · human confirmation on Parked sensitive sites · controlled download/upload)
@@ -40,7 +40,7 @@ All operations are guarded by `BrowserActuator::run_agent_op` leases and cancell
 - **CJK IME & shortcuts**: `BrowserCanvasView` implements `gpui_kit::EntityInputHandler` (preedit `ImeSetComposition` / commit `InsertText` / candidate anchor) alongside `Cmd/Ctrl+R`, `Cmd+[` / `]`, and `Cmd+T`.
 - **Co-sourced live preview card**: `crates/gpui/src/widgets/browser/live_preview.rs` renders the shared GPU frame stream and takeover controls in both active Chat `browser_*` activity groups and the right-dock `Agents` tab.
 - **Built-in CEF OSR everywhere (bundled installers + dev fallback)**: `scripts/build.sh` and `scripts/stage-cef-bundle.sh` compile the `--features cef-osr` Sidecar (`zhuye-browser-host`) and embed the trimmed CEF 158 runtime directly into all macOS / Linux / Windows installers (signed nested `ZhuyeBrowserHost.app` + 5 `Helper*.app` + `Chromium Embedded Framework.framework` + `Contents/Resources/runtime-meta.json` on macOS; sibling `cef/` and WiX `CefComponents` on Linux / Windows) so installed apps work out of the box with zero extra download. Unpackaged `cargo run` dev builds fall back cleanly to local Chrome CDP unless `ZHUYE_CEF_DIR` / `target/*/build/cef-dll-sys-*/out` is populated.
-- **Panel & Extension Center entry points**: Extension Center plugin pages expose `crates/gpui/src/ui/knowledge/browser_runtime_card.rs` (read-only built-in CEF OSR readiness and runtime metadata) alongside `crates/gpui/src/ui/knowledge/playwright_cli_card.rs` (`@playwright/cli` + official `SKILL.md` sync, on-demand Chromium/Firefox/WebKit install, and `--cdp` attach status); the Browser panel toolbar provides live engine switching (CEF OSR <-> Chrome CDP) and one-click `DevTools` launch.
+- **Panel & Extension Center entry points**: Extension Center plugin pages expose `crates/gpui/src/ui/knowledge/extensions/browser_runtime_card.rs` (read-only built-in CEF OSR readiness and runtime metadata) alongside `crates/gpui/src/ui/knowledge/extensions/playwright_cli_card.rs` (`@playwright/cli` + official `SKILL.md` sync, on-demand Chromium/Firefox/WebKit install, and `--cdp` attach status); the Browser panel toolbar provides live engine switching (CEF OSR <-> Chrome CDP) and one-click `DevTools` launch.
 
 ## 4. Profile Isolation & Side-by-Side Compatibility
 

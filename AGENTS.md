@@ -19,8 +19,10 @@
 | 想了解什么 | 读哪个 AGENTS.md |
 |---|---|
 | 纯 Rust GPUI 原生前端（主题 / i18n / stores / widgets / OS 集成） | [crates/gpui/AGENTS.md](crates/gpui/AGENTS.md) |
+| GPUI 状态层 `stores/` 子域（agent / replay / turns / session） | [crates/gpui/src/stores/AGENTS.md](crates/gpui/src/stores/AGENTS.md) |
 | GPUI 界面层 `ui/` 域路由与各域视图（harness / conversation / input / knowledge / settings 另有独立篇） | [crates/gpui/src/ui/AGENTS.md](crates/gpui/src/ui/AGENTS.md) |
 | 纯 Rust 桌面宿主与 UI 无关服务（services / runtime / session_replay） | [crates/desktop-host/AGENTS.md](crates/desktop-host/AGENTS.md) |
+| 浏览器后端（Actuator / CDP / CEF 引擎 / 原生 Agent 工具） | [crates/desktop-host/src/browser_backend/AGENTS.md](crates/desktop-host/src/browser_backend/AGENTS.md) |
 | AgentThread 宿主状态（MinimalAgent / state 子模块） | [crates/desktop-host/src/state/AGENTS.md](crates/desktop-host/src/state/AGENTS.md) |
 | UI 无关领域服务（domain 子模块 / 上游收敛判定） | [crates/desktop-host/src/domain/AGENTS.md](crates/desktop-host/src/domain/AGENTS.md) |
 | 构建发版 / 图标 / 版本同步脚本 | [scripts/AGENTS.md](scripts/AGENTS.md) |
@@ -106,10 +108,12 @@ bash tests/run_all.sh static frontend backend
 
    | 代码改动 | 同步更新 |
    |---|---|
-   | GPUI Store / 主题 / i18n / 控件 / OS 集成（`crates/gpui/src/stores/` · `crates/gpui/src/theme/` · `crates/gpui/src/i18n/` · `crates/gpui/src/widgets/` · `crates/gpui/src/os/` · `crates/gpui/src/app/`） | `crates/gpui/AGENTS.md` |
+   | GPUI Store（`crates/gpui/src/stores/`） | `crates/gpui/src/stores/AGENTS.md` 及对应子域篇（`agent/` `replay/` `turns/` `session/`） |
+   | GPUI 主题 / i18n / 控件 / OS 集成（`crates/gpui/src/theme/` · `crates/gpui/src/i18n/` · `crates/gpui/src/widgets/` · `crates/gpui/src/os/` · `crates/gpui/src/app/`） | `crates/gpui/AGENTS.md` |
    | GPUI 视图（`crates/gpui/src/ui/`） | `crates/gpui/src/ui/AGENTS.md` 及对应域篇（`harness/` `conversation/` `input/` `knowledge/` `settings/`） |
    | 宿主服务 `crates/desktop-host/src/services/` / 无头桥接器 `crates/desktop-host/examples/` 变更 | `crates/desktop-host/AGENTS.md` |
    | 宿主状态 / `crates/desktop-host/src/state/` 子模块增删 | `crates/desktop-host/src/state/AGENTS.md` |
+   | 浏览器后端 `crates/desktop-host/src/browser_backend/` 子域增删 | `crates/desktop-host/src/browser_backend/AGENTS.md` 及对应子域篇 |
    | UI 无关领域子域 `crates/desktop-host/src/domain/` 模块增删 | `crates/desktop-host/src/domain/AGENTS.md` |
    | 脚本新增/移除/行为变更 | `scripts/AGENTS.md` 速览表 |
    | 门禁分层 / 覆盖矩阵结构变更 | `tests/AGENTS.md`（+ `tests/COVERAGE.md`） |
