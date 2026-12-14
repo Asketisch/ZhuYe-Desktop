@@ -18,7 +18,10 @@ use crate::ui::primitives::{tr, tr_vars};
 
 impl MarketplacePageView {
     /// 读取扩展中心当前加速策略与可选自定义镜像前缀，并同步写入全局偏好。
-    pub(super) fn current_accel_options(&self, cx: &App) -> DownloadAccelerationOptions {
+    pub(in crate::ui::knowledge) fn current_accel_options(
+        &self,
+        cx: &App,
+    ) -> DownloadAccelerationOptions {
         let raw = self
             .browser_mirror_input
             .read(cx)
@@ -38,12 +41,12 @@ impl MarketplacePageView {
         opts
     }
 
-    pub(super) fn persist_download_accel(&self, cx: &App) {
+    pub(in crate::ui::knowledge) fn persist_download_accel(&self, cx: &App) {
         let _ = self.current_accel_options(cx);
     }
 
     /// 刷新官方 Release 插件清单与本地 GGUF 模型扫描结果。
-    pub(super) fn refresh_official_plugins(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn refresh_official_plugins(&mut self, cx: &mut Context<Self>) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -74,7 +77,7 @@ impl MarketplacePageView {
     }
 
     /// 从官方 Release 下载、校验 SHA-256 并自动启用指定二进制插件。
-    pub(super) fn install_official_plugin(
+    pub(in crate::ui::knowledge) fn install_official_plugin(
         &mut self,
         plugin_name: String,
         asset_name: Option<String>,
@@ -152,7 +155,10 @@ impl MarketplacePageView {
     }
 
     /// 加速下载推荐 `LFM2.5` GGUF 模型并绑定到 `[plugins.config.memory-distill].model_path`。
-    pub(super) fn download_memory_distill_model(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn download_memory_distill_model(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
         if self.release_state.downloading_model {
             return;
         }
@@ -208,7 +214,10 @@ impl MarketplacePageView {
     }
 
     /// 弹出系统文件选择器并安装 `.tar.gz`/`.tgz`/`.zip` 插件压缩包（安装后自动启用）。
-    pub(super) fn install_local_archive_plugin(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn install_local_archive_plugin(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -243,7 +252,7 @@ impl MarketplacePageView {
     }
 
     /// 为插件 `[user_config]` 的 `file` / `directory` 字段打开原生路径选择器。
-    pub(super) fn pick_plugin_config_path(
+    pub(in crate::ui::knowledge) fn pick_plugin_config_path(
         &mut self,
         plugin_id: String,
         key: String,
@@ -282,7 +291,11 @@ impl MarketplacePageView {
         }
     }
 
-    pub(super) fn pick_marketplace_dir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn pick_marketplace_dir(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let pick = pick_directory(tr("common.browse", cx), cx);
         cx.spawn_in(window, async move |weak, cx| {
             let Some(dir) = pick.await else { return };
@@ -296,7 +309,7 @@ impl MarketplacePageView {
         .detach();
     }
 
-    pub(super) fn add_mkt(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn add_mkt(&mut self, cx: &mut Context<Self>) {
         let name = self.mkt_add_name.read(cx).value().trim().to_string();
         let target = self.mkt_add_target.read(cx).value().trim().to_string();
         if name.is_empty() || target.is_empty() {
@@ -329,7 +342,7 @@ impl MarketplacePageView {
         .detach();
     }
 
-    pub(super) fn remove_mkt(&mut self, name: String, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn remove_mkt(&mut self, name: String, cx: &mut Context<Self>) {
         match services::plugins::remove_marketplace(&name) {
             Ok(()) => {
                 if self.active_mkt.as_deref() == Some(name.as_str()) {
@@ -345,7 +358,11 @@ impl MarketplacePageView {
         }
     }
 
-    pub(super) fn refresh_mkt(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn refresh_mkt(
+        &mut self,
+        name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -372,7 +389,7 @@ impl MarketplacePageView {
         .detach();
     }
 
-    pub(super) fn discover_mkts(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn discover_mkts(&mut self, cx: &mut Context<Self>) {
         self.persist_download_accel(cx);
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
@@ -399,7 +416,11 @@ impl MarketplacePageView {
         .detach();
     }
 
-    pub(super) fn connect_discovered_mkt(&mut self, repo: String, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn connect_discovered_mkt(
+        &mut self,
+        repo: String,
+        cx: &mut Context<Self>,
+    ) {
         let suggested = repo.split('/').next_back().unwrap_or(&repo).to_string();
         let accel = self.current_accel_options(cx);
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {

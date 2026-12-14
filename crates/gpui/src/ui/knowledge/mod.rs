@@ -3,12 +3,7 @@
 pub mod browser_runtime_card;
 pub mod code_search_card;
 pub mod distill_model_box;
-pub mod marketplace_candidates;
-pub mod marketplace_ops;
-pub mod marketplace_page;
-pub mod marketplace_page_tabs;
-pub mod marketplace_release_ops;
-pub mod marketplace_tab;
+pub mod marketplace;
 pub mod mcp;
 pub mod memory;
 pub mod models_prompts;
@@ -25,6 +20,10 @@ mod mirror_prefs_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod plugins_tests;
 
+pub use marketplace::{
+    marketplace_candidates, marketplace_ops, marketplace_page, marketplace_page_tabs,
+    marketplace_release_ops, marketplace_tab,
+};
 pub use marketplace_page::{MarketplacePageView, MarketplaceTab};
 pub use mcp::{mcp_oauth_ui, mcp_page, mcp_tabs};
 pub use mcp_page::McpPageView;
