@@ -359,6 +359,7 @@ jobs:
 
       - name: Install upstream ZhuYe CLI & configure loopback OpenSSH Server
         shell: pwsh
+        # 本机密码复杂度策略禁止口令包含账户名 / 全名片段（zhuye / ssh / user），否则 New-LocalUser 抛 InvalidPasswordException；口令与下方验收步骤保持一致
         run: |
           $ErrorActionPreference = 'Stop'
           $binDir = 'C:\zhuye-ci-bin'
@@ -385,7 +386,7 @@ jobs:
           New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value $gitBash -PropertyType String -Force | Out-Null
 
           $ciUser = 'zhuye_ci'
-          $ciPass = 'ZhuyeCi@2026!Pass'
+          $ciPass = 'Loopback!Nimbus#47Qx'
           $secPass = ConvertTo-SecureString $ciPass -AsPlainText -Force
           if (Get-LocalUser -Name $ciUser -ErrorAction SilentlyContinue) {
             Set-LocalUser -Name $ciUser -Password $secPass
@@ -416,7 +417,7 @@ jobs:
             --host 127.0.0.1 `
             --port 22 `
             --user zhuye_ci `
-            --password 'ZhuyeCi@2026!Pass' `
+            --password 'Loopback!Nimbus#47Qx' `
             --remote-cwd '/c/zhuye-ci-repo' `
             --expected-file 'README.md'
 
