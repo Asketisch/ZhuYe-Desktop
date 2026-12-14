@@ -3,7 +3,7 @@
 use tokio_util::sync::CancellationToken;
 use zhuye_browser_ipc::{BrowserTabId, BrowserTabSnapshot, TabLifecycleState};
 
-use super::actuator::{BrowserActuator, TabRuntime, now_ms};
+use super::{BrowserActuator, TabRuntime, now_ms};
 use crate::domain::browser::BrowserWorkbenchSnapshot;
 use crate::domain::browser::lease::TabLease;
 use crate::domain::browser::tab::{
@@ -21,7 +21,9 @@ impl BrowserActuator {
         let validated_url = match initial_url.map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) => {
                 let policy = self.policy().await;
-                Some(super::nav::normalize_and_validate_url(raw, &policy)?)
+                Some(crate::browser_backend::nav::normalize_and_validate_url(
+                    raw, &policy,
+                )?)
             }
             None => None,
         };

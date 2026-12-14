@@ -21,8 +21,8 @@ fn out_text(out: &ToolOutput) -> String {
         .join("\n")
 }
 
+use crate::browser_backend::actuator::actuator_diag::apply_diag_event;
 use crate::browser_backend::actuator::{ActuatorInner, TabRuntime};
-use crate::browser_backend::actuator_diag::apply_diag_event;
 use crate::browser_backend::agent_tools::register_native_browser_tools;
 use crate::browser_backend::cdp_diagnostics::CdpDiagEvent;
 use crate::browser_backend::engine::BrowserEngine;

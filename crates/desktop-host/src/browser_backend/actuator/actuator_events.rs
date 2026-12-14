@@ -6,11 +6,13 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use zhuye_browser_ipc::{BrowserEngineKind, BrowserTabId};
 
-use super::actuator::{ActuatorInner, BrowserActuator, MAX_LOG_ENTRIES};
 use super::actuator_diag::apply_diag_event;
-use super::cdp_diagnostics::{CdpDiagEvent, build_fetch_resolution, match_route_rule};
-use super::engine::EngineEvent;
+use super::{ActuatorInner, BrowserActuator, MAX_LOG_ENTRIES};
 use crate::HostPlatformSink;
+use crate::browser_backend::cdp_diagnostics::{
+    CdpDiagEvent, build_fetch_resolution, match_route_rule,
+};
+use crate::browser_backend::engine::EngineEvent;
 use crate::domain::browser::BrowserWorkbenchSnapshot;
 use crate::domain::browser::runtime_manifest::detect_cef_runtime_status;
 use crate::domain::browser::snapshot::{AxRefEntry, AxSnapshot};
@@ -65,9 +67,9 @@ impl BrowserActuator {
     pub async fn sync_after_navigation(
         &self,
         agent: &crate::state::MinimalAgent,
-        engine: &dyn super::engine::BrowserEngine,
+        engine: &dyn crate::browser_backend::engine::BrowserEngine,
         tab_id: &BrowserTabId,
-        meta: super::driver::PageMeta,
+        meta: crate::browser_backend::driver::PageMeta,
     ) {
         self.update_tab_meta(agent, tab_id, meta).await;
         if engine.kind() == BrowserEngineKind::ExternalCdp
@@ -82,7 +84,7 @@ impl BrowserActuator {
             && let Some(b64) = shot.get("data").and_then(serde_json::Value::as_str)
             && !b64.is_empty()
         {
-            super::page::push_screencast_frame(sink.as_ref(), tab_id, b64);
+            crate::browser_backend::page::push_screencast_frame(sink.as_ref(), tab_id, b64);
         }
     }
 
@@ -91,7 +93,7 @@ impl BrowserActuator {
         &self,
         agent: &crate::state::MinimalAgent,
         tab_id: &BrowserTabId,
-        meta: super::driver::PageMeta,
+        meta: crate::browser_backend::driver::PageMeta,
     ) {
         let snap = {
             let mut guard = self.inner.lock().await;
@@ -180,7 +182,7 @@ impl BrowserActuator {
         Ok(self.snapshot().await)
     }
 
-    pub(super) fn spawn_event_loop(
+    pub(in crate::browser_backend) fn spawn_event_loop(
         &self,
         mut rx: mpsc::UnboundedReceiver<EngineEvent>,
         sink: Arc<dyn HostPlatformSink>,
@@ -211,7 +213,7 @@ impl BrowserActuator {
         });
     }
 
-    pub(super) fn broadcast_snapshot(
+    pub(in crate::browser_backend) fn broadcast_snapshot(
         &self,
         agent: &crate::state::MinimalAgent,
         snap: BrowserWorkbenchSnapshot,
@@ -221,7 +223,9 @@ impl BrowserActuator {
         }
     }
 
-    pub(super) fn build_snapshot_locked(guard: &ActuatorInner) -> BrowserWorkbenchSnapshot {
+    pub(in crate::browser_backend) fn build_snapshot_locked(
+        guard: &ActuatorInner,
+    ) -> BrowserWorkbenchSnapshot {
         let exe = std::env::current_exe().ok();
         let cef_runtime = detect_cef_runtime_status(exe.as_deref(), None, false);
 
@@ -236,11 +240,12 @@ impl BrowserActuator {
             .as_ref()
             .map(|e| e.kind())
             .unwrap_or(BrowserEngineKind::ExternalCdp);
-        let playwright_cli = super::playwright_cli_installer::quick_playwright_cli_status(
-            guard.pw_install_busy,
-            guard.pw_install_error,
-            guard.pw_install_message.clone(),
-        );
+        let playwright_cli =
+            crate::browser_backend::playwright_cli_installer::quick_playwright_cli_status(
+                guard.pw_install_busy,
+                guard.pw_install_error,
+                guard.pw_install_message.clone(),
+            );
         let ime_bounds = guard
             .ime_bounds
             .as_ref()
@@ -259,7 +264,7 @@ impl BrowserActuator {
     }
 }
 
-pub(super) fn apply_engine_event(guard: &mut ActuatorInner, ev: EngineEvent) {
+pub(in crate::browser_backend) fn apply_engine_event(guard: &mut ActuatorInner, ev: EngineEvent) {
     match ev {
         EngineEvent::TabStateChanged {
             tab_id,
@@ -338,7 +343,7 @@ pub(super) fn apply_engine_event(guard: &mut ActuatorInner, ev: EngineEvent) {
 }
 
 type FetchDispatchTask = (
-    Arc<dyn super::engine::BrowserEngine>,
+    Arc<dyn crate::browser_backend::engine::BrowserEngine>,
     BrowserTabId,
     Option<String>,
     &'static str,

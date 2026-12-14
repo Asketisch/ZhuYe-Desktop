@@ -2,8 +2,8 @@
 
 use zhuye_browser_ipc::BrowserTabId;
 
-use super::actuator::{ActuatorInner, BrowserActuator, MAX_LOG_ENTRIES};
-use super::cdp_diagnostics::{
+use super::{ActuatorInner, BrowserActuator, MAX_LOG_ENTRIES};
+use crate::browser_backend::cdp_diagnostics::{
     CdpDiagEvent, ConsoleEntry, NetworkEntry, RouteRule, SubframeTarget, now_epoch_ms,
 };
 
@@ -139,7 +139,7 @@ impl BrowserActuator {
     }
 }
 
-pub(super) fn apply_diag_event(guard: &mut ActuatorInner, diag: CdpDiagEvent) {
+pub(in crate::browser_backend) fn apply_diag_event(guard: &mut ActuatorInner, diag: CdpDiagEvent) {
     let now = now_epoch_ms();
     match diag {
         CdpDiagEvent::Console { tab_id, entry } => {
