@@ -452,7 +452,16 @@ async fn worktree_checkbox_git_visibility_and_deferred_submit_in_temp_repo(
         );
     });
 
-    drive_async(&mut vcx, &rt, 20);
+    for _ in 0..150 {
+        drive_async(&mut vcx, &rt, 1);
+        let ready = vcx.read(|cx| {
+            let turns = cx.global::<AgentStoreHandle>().0.read(cx).state().turns();
+            !composer.read(cx).worktree_creating && turns.len() == 1
+        });
+        if ready {
+            break;
+        }
+    }
 
     vcx.read(|cx| {
         let comp = composer.read(cx);
