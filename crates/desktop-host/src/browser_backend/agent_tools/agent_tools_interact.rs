@@ -8,11 +8,11 @@ use zhuye_browser_ipc::BrowserTabId;
 use zhuye_protocol::{PermissionMode, RiskLevel};
 use zhuye_tools::{Tool, ToolContext, ToolError, ToolOutput};
 
-use super::agent_tools::{err_text, ok_text, policy_from_env};
-use super::driver;
-use super::driver_debug;
-use super::engine::BrowserEngine;
-use super::input::BrowserInputEvent;
+use super::{err_text, ok_text, policy_from_env};
+use crate::browser_backend::driver;
+use crate::browser_backend::driver_debug;
+use crate::browser_backend::engine::BrowserEngine;
+use crate::browser_backend::input::BrowserInputEvent;
 use crate::domain::browser::policy::{assess_interaction_risk, validate_upload_files};
 use crate::domain::browser::snapshot::AxRefEntry;
 use crate::state::MinimalAgent;
@@ -20,7 +20,7 @@ use crate::state::MinimalAgent;
 /// 4. `browser_interact`：点击、双击、右键、填写、输入、快捷键、滚动、悬停、拖拽、下拉选择与文件上传。
 pub struct BrowserInteractTool {
     /// 宿主实例句柄。
-    pub(super) agent: MinimalAgent,
+    pub(in crate::browser_backend) agent: MinimalAgent,
 }
 
 #[async_trait]

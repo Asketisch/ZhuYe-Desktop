@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use zhuye_protocol::{PermissionMode, RiskLevel};
 use zhuye_tools::{Tool, ToolContext, ToolError, ToolOutput};
 
-use super::agent_tools::{err_text, ok_text};
-use super::driver_emulation;
+use super::{err_text, ok_text};
+use crate::browser_backend::driver_emulation;
 use crate::state::MinimalAgent;
 
 const MAX_RESPONSE_BODY_CHARS: usize = 12_000;
@@ -14,7 +14,7 @@ const MAX_RESPONSE_BODY_CHARS: usize = 12_000;
 /// 7. `browser_console`：读取结构化浏览器控制台日志与未捕获异常堆栈。
 pub struct BrowserConsoleTool {
     /// 宿主实例句柄。
-    pub(super) agent: MinimalAgent,
+    pub(in crate::browser_backend) agent: MinimalAgent,
 }
 
 #[async_trait]
@@ -93,7 +93,7 @@ impl Tool for BrowserConsoleTool {
 /// 8. `browser_network`：检视 HTTP/XHR/Fetch 请求列表与拉取指定 `request_id` 的完整响应体。
 pub struct BrowserNetworkTool {
     /// 宿主实例句柄。
-    pub(super) agent: MinimalAgent,
+    pub(in crate::browser_backend) agent: MinimalAgent,
 }
 
 #[async_trait]
@@ -217,7 +217,7 @@ impl Tool for BrowserNetworkTool {
 /// 9. `browser_wait`：Playwright 风格 Auto-Wait（等待选择器可见、文本、URL、网络空闲或 JS 条件）。
 pub struct BrowserWaitTool {
     /// 宿主实例句柄。
-    pub(super) agent: MinimalAgent,
+    pub(in crate::browser_backend) agent: MinimalAgent,
 }
 
 #[async_trait]
@@ -321,7 +321,7 @@ impl Tool for BrowserWaitTool {
 /// 10. `browser_emulate`：设备视口、DPR、`prefers-color-scheme` 暗亮主题与离线网络仿真。
 pub struct BrowserEmulateTool {
     /// 宿主实例句柄。
-    pub(super) agent: MinimalAgent,
+    pub(in crate::browser_backend) agent: MinimalAgent,
 }
 
 #[async_trait]

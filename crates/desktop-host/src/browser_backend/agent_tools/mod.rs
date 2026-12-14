@@ -4,12 +4,21 @@
 //! 零 stdio MCP 中转；全部工具经 `ToolRegistry::register_runtime_tool` 注册并受
 //! `FloorEnforcingTool`、`ApprovalGate`（高危 Parked Op 确认）与 URL 安全策略保护。
 
+pub(super) mod agent_tools_capture;
+pub(super) mod agent_tools_debug;
+pub(super) mod agent_tools_interact;
+pub(super) mod agent_tools_playwright;
+pub(super) mod agent_tools_state;
+#[cfg(test)]
+mod agent_tools_tests;
+mod output;
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use zhuye_browser_ipc::BrowserTabId;
-use zhuye_protocol::{ContentBlock, PermissionMode, RiskLevel};
+use zhuye_protocol::{PermissionMode, RiskLevel};
 use zhuye_tools::{PermissionTarget, Tool, ToolContext, ToolError, ToolOutput, ToolRegistry};
 
 use super::agent_tools_capture::{BrowserEvalTool, BrowserScreenshotTool};
@@ -27,25 +36,9 @@ use crate::domain::browser::policy::{
 };
 use crate::state::MinimalAgent;
 
+pub(super) use output::{err_text, ok_text};
+
 const DISABLE_NATIVE_BROWSER_ENV: &str = "ZHUYE_DISABLE_NATIVE_BROWSER";
-
-pub(super) fn ok_text(text: impl Into<String>, meta: Value) -> ToolOutput {
-    ToolOutput {
-        content: vec![ContentBlock::text(text)],
-        is_error: false,
-        metadata: meta,
-        elapsed_ms: 0,
-    }
-}
-
-pub(super) fn err_text(text: impl Into<String>, meta: Value) -> ToolOutput {
-    ToolOutput {
-        content: vec![ContentBlock::text(text)],
-        is_error: true,
-        metadata: meta,
-        elapsed_ms: 0,
-    }
-}
 
 pub(super) fn policy_from_env() -> BrowserPolicyConfig {
     BrowserPolicyConfig::default()

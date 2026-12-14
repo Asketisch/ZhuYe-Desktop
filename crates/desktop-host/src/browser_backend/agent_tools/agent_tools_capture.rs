@@ -5,17 +5,17 @@ use serde_json::{Value, json};
 use zhuye_protocol::{ContentBlock, PermissionMode, RiskLevel};
 use zhuye_tools::{Tool, ToolContext, ToolError, ToolOutput};
 
-use super::agent_tools::{err_text, ok_text};
-use super::driver;
-use super::driver_debug;
-use super::driver_emulation;
+use super::{err_text, ok_text};
+use crate::browser_backend::driver;
+use crate::browser_backend::driver_debug;
+use crate::browser_backend::driver_emulation;
 use crate::domain::browser::policy::{controlled_download_dir, resolve_download_path};
 use crate::state::MinimalAgent;
 
 /// 5. `browser_screenshot`：截取高清 PNG（可选整页 `full_page`）或导出 PDF（`export_pdf`）。
 pub struct BrowserScreenshotTool {
     /// 宿主实例句柄。
-    pub(super) agent: MinimalAgent,
+    pub(in crate::browser_backend) agent: MinimalAgent,
 }
 
 #[async_trait]
@@ -120,7 +120,7 @@ impl Tool for BrowserScreenshotTool {
 /// 6. `browser_eval`：在隔离世界（支持可选 `frame_id` 跨域子帧）执行 JS 表达式（高危需审批）。
 pub struct BrowserEvalTool {
     /// 宿主实例句柄。
-    pub(super) agent: MinimalAgent,
+    pub(in crate::browser_backend) agent: MinimalAgent,
 }
 
 #[async_trait]

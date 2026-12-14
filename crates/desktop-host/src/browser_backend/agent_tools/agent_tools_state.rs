@@ -5,15 +5,15 @@ use serde_json::{Value, json};
 use zhuye_protocol::{PermissionMode, RiskLevel};
 use zhuye_tools::{Tool, ToolContext, ToolError, ToolOutput};
 
-use super::agent_tools::{err_text, ok_text};
-use super::cdp_diagnostics::RouteRule;
-use super::driver_debug;
+use super::{err_text, ok_text};
+use crate::browser_backend::cdp_diagnostics::RouteRule;
+use crate::browser_backend::driver_debug;
 use crate::state::MinimalAgent;
 
 /// 11. `browser_storage`：读写 Cookie（含 `HttpOnly`）、`localStorage` 以及注入新页面预加载脚本。
 pub struct BrowserStorageTool {
     /// 宿主实例句柄。
-    pub(super) agent: MinimalAgent,
+    pub(in crate::browser_backend) agent: MinimalAgent,
 }
 
 #[async_trait]
@@ -200,7 +200,7 @@ impl Tool for BrowserStorageTool {
 /// 12. `browser_route`：基于 CDP `Fetch.enable` 的请求拦截、Mock API 响应与资源屏蔽（对标 `page.route`）。
 pub struct BrowserRouteTool {
     /// 宿主实例句柄。
-    pub(super) agent: MinimalAgent,
+    pub(in crate::browser_backend) agent: MinimalAgent,
 }
 
 #[async_trait]
