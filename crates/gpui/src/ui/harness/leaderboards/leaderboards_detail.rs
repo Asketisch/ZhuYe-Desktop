@@ -9,7 +9,7 @@ use zhuye_desktop_host::services::leaderboards::{
     DataOrigin, LeaderboardModel, LeaderboardSnapshot,
 };
 
-use super::leaderboards::{LeaderboardLoadState, LeaderboardsView};
+use super::{LeaderboardLoadState, LeaderboardsView};
 use super::leaderboards_chart_paint::fmt_cost;
 use super::leaderboards_derive::format_utc_stamp;
 use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};

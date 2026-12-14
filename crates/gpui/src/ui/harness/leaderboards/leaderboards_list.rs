@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 use zhuye_desktop_host::services::leaderboards::{LeaderboardModel, weighted_cost};
 
-use super::leaderboards::LeaderboardsView;
+use super::LeaderboardsView;
 use super::leaderboards_chart_paint::fmt_cost;
 use super::leaderboards_derive::LeaderboardSortMode;
 use super::leaderboards_detail::render_expanded_detail;
