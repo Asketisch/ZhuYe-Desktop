@@ -126,6 +126,8 @@ jobs:
           name: e2e-bins-ubuntu
           retention-days: 1
           compression-level: 6
+          # 暂存目录 `.ci-e2e-bins` 以点开头，upload-artifact 默认排除隐藏目录，不显式包含则恒报无文件
+          include-hidden-files: true
           if-no-files-found: error
           path: .ci-e2e-bins/*
 
@@ -214,6 +216,8 @@ jobs:
           name: e2e-bins-${{ matrix.os }}
           retention-days: 1
           compression-level: 6
+          # 同上：隐藏暂存目录 `.ci-e2e-bins` 需显式包含
+          include-hidden-files: true
           if-no-files-found: error
           path: .ci-e2e-bins/*
 

@@ -98,12 +98,12 @@ impl AskpassGuard {
         #[cfg(windows)]
         {
             let (script_path, use_self_fallback) = resolve_windows_askpass_exe()?;
-            return Ok(Self {
+            Ok(Self {
                 _dir: None,
                 script_path,
                 secret: password.to_string(),
                 use_self_fallback,
-            });
+            })
         }
         #[cfg(not(windows))]
         {
@@ -286,6 +286,8 @@ mod tests {
         assert!(matches!(parsed2.msg, EventMsg::SessionConfigured(ref c) if c.session_id == sid));
     }
 
+    // 握手桩依赖 POSIX `sh`（Windows runner 的 pwsh 步骤 PATH 上无 `sh.exe`），仅 Unix 运行
+    #[cfg(unix)]
     #[tokio::test]
     async fn read_handshake_collects_pre_events_and_skips_banner() {
         let sid = zhuye_protocol::ThreadId::new();
@@ -329,6 +331,7 @@ mod tests {
         assert!(matches!(pre_events[1].msg, EventMsg::SessionConfigured(_)));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn read_handshake_surfaces_stderr_on_early_eof() {
         let mut child = tokio::process::Command::new("sh")
