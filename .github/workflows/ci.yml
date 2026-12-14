@@ -183,7 +183,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') }}
 
       - name: cargo clippy --locked (own crates)
-        run: cargo clippy --locked --target ${{ matrix.target }} -p browser-ipc -p browser-host -p desktop-host -p gpui --all-targets
+        run: cargo clippy --locked --target ${{ matrix.target }} -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
 
       - name: cargo test --locked (unified features + doc)
         env:
@@ -246,7 +246,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') }}
 
       - name: cargo clippy --locked (own crates)
-        run: cargo clippy --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --all-targets
+        run: cargo clippy --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
 
       - name: cargo test --locked (unified features + doc)
         run: |

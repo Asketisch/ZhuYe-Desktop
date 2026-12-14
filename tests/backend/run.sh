@@ -30,6 +30,9 @@ cd "$ROOT"
 
 suite_begin "backend"
 
+# 门禁批跑包含 clippy / --all-targets / --doc，默认关闭增量（与 CI 一致）以避免生成十余份一次性增量缓存。
+export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
+
 # Cargo 仍使用开发者已安装的工具链和依赖缓存，测试进程的数据目录则隔离。
 run_isolated_cargo() (
     export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
@@ -88,10 +91,10 @@ if [ "${BACKEND_LOCKED:-0}" = "1" ]; then
     LOCK_ARGS=(--locked)
 fi
 
-# ── 2. clippy ────────────────────────────────────────────────────────────
+# ── 2. clippy（统一 --features gpui/test-support，与下方 test/doctest 共用同一特征依赖树）──
 tcase_log "cargo clippy(自有 crate --all-targets)" \
     "$RESULT_DIR/backend-clippy.log" \
-    cargo clippy ${LOCK_ARGS[@]+"${LOCK_ARGS[@]}"} -p browser-ipc -p browser-host -p desktop-host -p gpui --all-targets
+    cargo clippy ${LOCK_ARGS[@]+"${LOCK_ARGS[@]}"} -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
 
 # ── 3. 测试(单元 + 能力覆盖层，先于 --doc 以统一特征编译产物)───────────────
 # 仅跑本仓库自有 crate，上游 zhuye-agent submodule 的 crate 由上游 CI 独立测试；--no-fail-fast 保留全貌。
