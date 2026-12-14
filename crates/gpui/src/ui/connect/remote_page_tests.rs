@@ -67,6 +67,9 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
     });
 
     let rt = vcx.read(|cx| cx.global::<HostRuntime>().clone());
+    let _env_permit = rt
+        .block_on(crate::ui::tests::REMOTE_TEST_ENV_SEM.acquire())
+        .expect("acquire remote test env semaphore");
     let host_alias = format!("e2e-ssh-{}", uuid::Uuid::new_v4().simple());
     let _guard = RemoteTestGuard {
         prev_ssh: std::env::var_os("ZHUYE_REMOTE_SSH_BIN"),

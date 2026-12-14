@@ -67,6 +67,12 @@ mod sidebar_ws_fold_tests;
 pub mod sidebar_ws_ops;
 #[cfg(all(test, feature = "test-support"))]
 mod sidebar_ws_tests;
+mod ssh_workspace_async;
+pub mod ssh_workspace_dialog;
+mod ssh_workspace_dir;
+mod ssh_workspace_state;
+#[cfg(all(test, feature = "test-support"))]
+mod ssh_workspace_tests;
 pub mod status_bar;
 pub mod titlebar;
 pub mod todo_capsule;

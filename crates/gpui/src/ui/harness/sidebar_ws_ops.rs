@@ -14,6 +14,7 @@ use crate::stores::types::ToastKind;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::harness::sidebar::SidebarView;
+use crate::ui::harness::ssh_workspace_dialog::open_ssh_workspace_dialog;
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{named_debug_selector, tr};
 use crate::ui::settings::provider_icons::ui_icon_pencil;
@@ -179,7 +180,7 @@ impl SidebarView {
     }
 }
 
-/// 渲染工作区右侧 `⋯` 下拉菜单（Worktrees / 编辑项目 / 置顶 / 删除项目 / 管理项目…）。
+/// 渲染工作区右侧 `⋯` 下拉菜单（Worktrees / 编辑项目 / 置顶 / 删除项目 / 管理项目 / 连接 SSH 远程工作区）。
 pub(crate) fn render_workspace_menu(
     weak_sb: &gpui_kit::WeakEntity<SidebarView>,
     ws_path: &str,
@@ -188,7 +189,8 @@ pub(crate) fn render_workspace_menu(
     t: &ZhuyeTheme,
     cx: &App,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let (w1, w2, w3, w4, w5) = (
+    let (w1, w2, w3, w4, w5, w6) = (
+        weak_sb.clone(),
         weak_sb.clone(),
         weak_sb.clone(),
         weak_sb.clone(),
@@ -206,7 +208,7 @@ pub(crate) fn render_workspace_menu(
     div()
         .id("sb-ws-menu")
         .debug_selector(|| "sb-ws-menu".into())
-        .w(px(164.0))
+        .w(px(208.0))
         .p(px(4.0))
         .rounded(px(RADIUS_SM))
         .bg(t.surface_2)
@@ -284,6 +286,70 @@ pub(crate) fn render_workspace_menu(
             t,
             move |_, _, cx| {
                 let _ = w5.update(cx, |this, cx| this.manage_projects_pick(cx));
+            },
+        ))
+        .child(ws_menu_item(
+            "sb-ws-act-ssh",
+            Icon::new(IconName::Globe),
+            tr("workspace.connectSsh", cx),
+            false,
+            t,
+            move |_, window, cx| {
+                let _ = w6.update(cx, |this, cx| {
+                    this.menu_workspace_path = None;
+                    cx.notify();
+                });
+                open_ssh_workspace_dialog(window, cx);
+            },
+        ))
+}
+
+/// 渲染侧栏 `+` 添加工作区弹出菜单（本地文件夹 / 连接 SSH 远程工作区）。
+pub(crate) fn render_add_workspace_menu(
+    weak_sb: &gpui_kit::WeakEntity<SidebarView>,
+    t: &ZhuyeTheme,
+    cx: &App,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let w_local = weak_sb.clone();
+    let w_ssh = weak_sb.clone();
+    div()
+        .id("sb-ws-add-menu")
+        .debug_selector(|| "sb-ws-add-menu".into())
+        .w(px(216.0))
+        .p(px(4.0))
+        .rounded(px(RADIUS_SM))
+        .bg(t.surface_2)
+        .border_1()
+        .border_color(t.line_2)
+        .shadow_md()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(ws_menu_item(
+            "sb-ws-add-local",
+            Icon::new(IconName::Folder),
+            tr("workspace.addLocal", cx),
+            false,
+            t,
+            move |_, _, cx| {
+                let _ = w_local.update(cx, |this, cx| {
+                    this.add_ws_menu_open = false;
+                    this.manage_projects_pick(cx);
+                });
+            },
+        ))
+        .child(ws_menu_item(
+            "sb-ws-add-ssh",
+            Icon::new(IconName::Globe),
+            tr("workspace.connectSsh", cx),
+            false,
+            t,
+            move |_, window, cx| {
+                let _ = w_ssh.update(cx, |this, cx| {
+                    this.add_ws_menu_open = false;
+                    cx.notify();
+                });
+                open_ssh_workspace_dialog(window, cx);
             },
         ))
 }

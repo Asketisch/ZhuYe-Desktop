@@ -24,9 +24,10 @@ pub use remote::{
     test_remote_host_with_password,
 };
 pub use remote_ops::{
-    HostKeyCheckOutcome, HostKeyFingerprint, RemoteHistorySession, inspect_remote_host_key,
+    HostKeyCheckOutcome, HostKeyFingerprint, RemoteDirBrowseListing, RemoteDirEntry,
+    RemoteHistorySession, browse_remote_dirs, inspect_remote_host_key,
     list_remote_history_sessions, remote_resume_with_password, remote_switch_cwd,
-    save_remote_host_options, trust_remote_host_key,
+    save_remote_host_options, trust_remote_host_key, update_remote_host_default_cwd,
 };
 pub use sandbox::{
     SandboxStatusInfo, ensure_full_access_network, sandbox_status, set_sandbox_enabled,

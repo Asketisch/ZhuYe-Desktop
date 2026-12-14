@@ -186,6 +186,11 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
     // 8. 后台记忆整理:agent 生命周期一个任务,按前台工作区定期合并 MEMORY.md。
     super::memory_consolidation::spawn_memory_consolidation(agent);
 
+    // 9. 初始化推送受控浏览器快照，使前端 Store 启动即与磁盘 CEF 状态对齐。
+    if let Some(sink) = agent.platform_sink() {
+        sink.emit_browser_state(crate::browser_backend::workbench_snapshot(agent).await);
+    }
+
     tracing::info!(
         "[zhuye-gui] AgentThread installed (model={}, workspace={}, degraded={})",
         model_spec,

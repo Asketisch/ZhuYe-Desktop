@@ -72,6 +72,7 @@ pub async fn set_workspace(
         .inner
         .host_workspace
         .record_workspace_used(&p, unhide.unwrap_or(false));
+    agent.sessions().set_foreground_remote(None);
     agent.set_workspace(p);
     Ok(())
 }
@@ -89,6 +90,7 @@ pub fn current_workspace(agent: &MinimalAgent) -> String {
 /// 清除当前项目工作区绑定，进入「不属于任何工作区」的无归属会话模式。
 pub async fn clear_workspace(agent: &MinimalAgent) -> HostResult<()> {
     let _transition = agent.lock_session_transition().await;
+    agent.sessions().set_foreground_remote(None);
     agent.set_unassigned_workspace();
     Ok(())
 }
@@ -132,6 +134,7 @@ pub async fn set_workspace_dirs(
         }
         extra.push(p);
     }
+    agent.sessions().set_foreground_remote(None);
     agent.set_workspace(main_path);
     agent.set_additional_dirs(extra);
     Ok(())

@@ -27,10 +27,34 @@ pub(crate) fn workspace_leaf_name(path: &Path) -> String {
         .to_string()
 }
 
-/// 提取当前激活工作区的目录展示名；处于无归属模式时返回 `None`。
+/// 提取当前激活工作区完整路径字符串（优先前台 SSH 远端目录，其次本地激活工作区）。
+pub(crate) fn active_workspace_path(cx: &App) -> Option<String> {
+    let rt = cx.try_global::<HostRuntime>()?;
+    if let Some((_, cwd)) = rt.agent.foreground_remote_workspace() {
+        let trimmed = cwd.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    rt.agent
+        .active_workspace()
+        .map(|p| p.display().to_string())
+        .filter(|p| !zhuye_desktop_host::services::workspaces::is_placeholder_workspace_path(p))
+}
+
+/// 提取当前激活工作区的目录展示名（SSH 远程会话附带主机标签）；处于无归属模式时返回 `None`。
 pub(crate) fn active_workspace_name(cx: &App) -> Option<String> {
-    cx.try_global::<HostRuntime>()
-        .and_then(|rt| rt.agent.active_workspace())
+    let rt = cx.try_global::<HostRuntime>()?;
+    if let Some((host, cwd)) = rt.agent.foreground_remote_workspace() {
+        let leaf = workspace_leaf_name(Path::new(&cwd));
+        return Some(if leaf.is_empty() {
+            host
+        } else {
+            format!("{leaf} ({host})")
+        });
+    }
+    rt.agent
+        .active_workspace()
         .map(|ws| workspace_leaf_name(&ws))
         .filter(|s| !s.is_empty())
 }

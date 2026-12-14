@@ -158,6 +158,11 @@ impl MinimalAgent {
         self.inner.sessions.foreground_remote().is_some()
     }
 
+    /// 当前前台 SSH 远程会话对应的 `(host_name, remote_cwd)`（无前后台远程绑定时返回 `None`）。
+    pub fn foreground_remote_workspace(&self) -> Option<(String, String)> {
+        self.inner.sessions.foreground_remote_workspace()
+    }
+
     /// 获取会话过渡串行锁（创建、绑定、删除、归档、工作区切换、插件重载共享）。
     pub(crate) async fn lock_session_transition(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.inner.sessions.lock_transition().await

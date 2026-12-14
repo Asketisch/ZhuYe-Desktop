@@ -33,7 +33,7 @@ pub async fn bind_session_with_records(
     id: ThreadId,
 ) -> HostResult<(BindSessionOutput, Vec<RolloutRecord>)> {
     if crate::state::remote::is_remote_session(agent, &id.to_string()).await {
-        agent.sessions().set_foreground_remote(Some(id.to_string()));
+        crate::state::remote::bind_foreground_remote(agent, &id.to_string()).await;
         let records =
             crate::state::remote::take_or_fetch_remote_records(agent, &id.to_string()).await;
         let mode = agent.sessions().current_permission_mode().map_or_else(

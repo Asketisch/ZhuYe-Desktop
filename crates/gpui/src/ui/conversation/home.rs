@@ -7,7 +7,6 @@ use gpui_kit::{
     ParentElement as _, Render, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use crate::app::HostRuntime;
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{theme, tr};
 use crate::widgets::emblem::ZhuyeEmblemView;
@@ -28,10 +27,7 @@ impl HomeHeroView {
                 .try_global::<crate::stores::AgentStoreHandle>()
                 .is_none_or(|h| h.0.read(cx).state().turns().is_empty());
             let is_chat = nav_read.read(cx).route == crate::ui::nav::NavRoute::Chat;
-            let ws = cx
-                .try_global::<HostRuntime>()
-                .and_then(|rt| rt.agent.active_workspace())
-                .map(|p| p.display().to_string());
+            let ws = crate::ui::workspace_tokens::active_workspace_path(cx);
             (turns_empty, is_chat, ws)
         };
         let initial_key = read_key(cx);
@@ -87,21 +83,9 @@ impl HomeHeroView {
 impl Render for HomeHeroView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let active_ws = cx
-            .try_global::<HostRuntime>()
-            .and_then(|rt| rt.agent.active_workspace());
-        let ws = active_ws
-            .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default();
-        let ws_short = if ws.is_empty() {
-            tr("composer.top.noWorkspace", cx)
-        } else {
-            ws.rsplit(['/', '\\'])
-                .find(|s| !s.is_empty())
-                .unwrap_or(&ws)
-                .to_string()
-        };
+        let active_ws = crate::ui::workspace_tokens::active_workspace_path(cx);
+        let ws_short =
+            crate::ui::workspace_tokens::active_workspace_label(cx, "composer.top.noWorkspace");
         let has_ws = active_ws.is_some();
 
         div()
