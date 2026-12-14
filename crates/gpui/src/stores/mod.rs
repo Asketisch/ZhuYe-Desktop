@@ -14,9 +14,6 @@ pub mod preferences;
 pub mod queue;
 pub mod reducer;
 pub mod replay;
-mod replay_reconcile;
-#[cfg(test)]
-mod replay_tests;
 mod session_state;
 #[cfg(test)]
 mod session_switch_tests;
@@ -34,6 +31,7 @@ pub use background_sessions::BackgroundSessionsStore;
 pub use browser_store::{BrowserGpuFrame, BrowserStore, BrowserStoreHandle, browser_store};
 pub use editor_store::{EditorStore, EditorStoreHandle};
 pub use preferences::{NotifyOptions, PreferencesStore};
+use replay::replay_reconcile;
 pub use shell_ui::{DockTabKind, InspectorTab, ShellUiHandle, ShellUiStore};
 pub use state_accessors::PendingTakeover;
 pub use types::{AgentState, Turn, TurnItem, TurnRunStatus};

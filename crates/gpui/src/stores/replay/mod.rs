@@ -1,5 +1,9 @@
 //! Rollout JSONL 记录流重放重构器（对齐 `src/stores/replay.ts`）。
 
+pub(super) mod replay_reconcile;
+#[cfg(test)]
+mod replay_tests;
+
 use std::collections::HashMap;
 use std::sync::OnceLock;
 

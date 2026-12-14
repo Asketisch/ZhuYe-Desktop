@@ -2,11 +2,11 @@
 
 use zhuye_protocol::{MessageRole, RolloutRecord, ThreadId, ToolExecutionPhase, TurnId};
 
-use super::aux_types::QuestionCardStatus;
-use super::replay::{
+use super::{
     strip_injected_system_blocks, todos_from_rollout, tokens_from_rollout, turns_from_rollout,
 };
-use super::types::{ToolCallStatus, TurnItem, TurnRunStatus, UserAttachmentMeta};
+use crate::stores::aux_types::QuestionCardStatus;
+use crate::stores::types::{ToolCallStatus, TurnItem, TurnRunStatus, UserAttachmentMeta};
 
 #[test]
 fn strip_injected_blocks_preserves_user_prose() {
