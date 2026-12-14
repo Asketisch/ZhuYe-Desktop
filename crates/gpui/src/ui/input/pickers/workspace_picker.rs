@@ -13,7 +13,7 @@ use crate::ui::nav::NavController;
 use crate::ui::primitives::tr;
 
 /// 构建 `ActivePicker::Workspace` 弹出菜单的条目列表（含本地与 SSH 远程工作区入口）。
-pub(super) fn build_workspace_picker_rows<F>(
+pub(in crate::ui::input) fn build_workspace_picker_rows<F>(
     ent: &Entity<ComposerPickersState>,
     st: &ComposerPickersState,
     t: &ZhuyeTheme,
