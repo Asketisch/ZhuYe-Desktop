@@ -17,6 +17,8 @@ pub struct SidecarConfig {
     pub profile_dir: Option<std::path::PathBuf>,
     /// 启用测试图案渲染（SHM BGRA8 直写验证，无需完整 CEF 窗口回调）。
     pub test_pattern: bool,
+    /// macOS 零拷贝 `IOSurface` Mach Bootstrap 服务名（通常通过环境变量或 `--surf-service` 传入）。
+    pub surf_service: Option<String>,
 }
 
 /// 连接到宿主监听地址并驱动长度前缀 JSON 指令循环，直到收到 `Shutdown` 或通道断开。

@@ -54,6 +54,8 @@ impl CefSidecarEngine {
             .map_err(|e| format!("读取 Sidecar 监听端口失败: {e}"))?
             .port();
         let auth_token = uuid::Uuid::new_v4().to_string();
+        #[cfg(target_os = "macos")]
+        let mach_rx = super::mach_surface::MachSurfaceRx::start(Arc::clone(&sink));
 
         let profile = super::cef_profile_dir();
         let _ = std::fs::create_dir_all(&profile);
@@ -71,6 +73,11 @@ impl CefSidecarEngine {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
+        #[cfg(target_os = "macos")]
+        if let Some(rx) = &mach_rx {
+            cmd.env("ZHUYE_SURF_SERVICE", rx.service_name())
+                .env("ZHUYE_SURF_COOKIE", rx.cookie_hex());
+        }
         #[cfg(target_os = "linux")]
         {
             let prev = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
@@ -80,9 +87,22 @@ impl CefSidecarEngine {
                 cmd.env("LD_LIBRARY_PATH", joined);
             }
         }
+        #[cfg(windows)]
+        {
+            let prev = std::env::var_os("PATH").unwrap_or_default();
+            let mut paths = vec![cef_runtime_dir.clone()];
+            paths.extend(std::env::split_paths(&prev));
+            if let Ok(joined) = std::env::join_paths(paths) {
+                cmd.env("PATH", joined);
+            }
+        }
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("启动 zhuye-browser-host 失败: {e}"))?;
+        #[cfg(target_os = "macos")]
+        if let Some(rx) = &mach_rx {
+            rx.set_expected_pid(child.id());
+        }
         // 异步排空 stderr 防止 64KiB 管道写满导致 Sidecar 阻塞死锁。
         if let Some(stderr) = child.stderr.take() {
             std::thread::Builder::new()
@@ -102,6 +122,7 @@ impl CefSidecarEngine {
         let kill_and_reap = |child: &mut Child| {
             let _ = child.kill();
             let _ = child.wait();
+            let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
         };
 
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -188,6 +209,8 @@ impl CefSidecarEngine {
             shm_readers: HashMap::new(),
             shm_dir,
             profile_dir: profile,
+            #[cfg(target_os = "macos")]
+            mach_rx,
         }));
 
         // 写泵。
@@ -263,13 +286,13 @@ impl BrowserEngine for CefSidecarEngine {
         viewport: (u32, u32),
         scale_factor: f32,
     ) -> Result<(), String> {
-        let shm_path = {
+        let (shm_path, tab_slot) = {
             let mut guard = self.inner.lock().await;
             let path = guard
                 .shm_dir
                 .path()
                 .join(format!("{}.shm", tab_id.as_str()));
-            // 先预初始化 SHM 文件确保读端可立即映射。
+            // 先预初始化 SHM 文件确保读端可立即映射（macOS 回落 / 非 macOS 主路径共用）。
             let _writer = ShmTripleBufferWriter::create(&path, DEFAULT_SLOT_CAPACITY)
                 .map_err(|e| format!("初始化标签页 SHM 环失败: {e}"))?;
             let reader = ShmTripleBufferReader::open(&path)
@@ -277,7 +300,11 @@ impl BrowserEngine for CefSidecarEngine {
             guard
                 .shm_readers
                 .insert(tab_id.clone(), (reader, 0, path.clone()));
-            path
+            #[cfg(target_os = "macos")]
+            let slot = guard.mach_rx.as_ref().map(|rx| rx.alloc_tab_slot(tab_id));
+            #[cfg(not(target_os = "macos"))]
+            let slot = None;
+            (path, slot)
         };
         self.send_msg(&HostToSidecar::CreateTab {
             tab_id: tab_id.clone(),
@@ -286,6 +313,7 @@ impl BrowserEngine for CefSidecarEngine {
             height: viewport.1,
             scale_factor,
             shm_path: Some(shm_path.display().to_string()),
+            tab_slot,
         })
         .await
     }
@@ -293,6 +321,10 @@ impl BrowserEngine for CefSidecarEngine {
     async fn close_tab(&self, tab_id: &BrowserTabId) -> Result<(), String> {
         {
             let mut guard = self.inner.lock().await;
+            #[cfg(target_os = "macos")]
+            if let Some(rx) = &guard.mach_rx {
+                rx.remove_tab(tab_id);
+            }
             if let Some((_, _, path)) = guard.shm_readers.remove(tab_id) {
                 let _ = std::fs::remove_file(path);
             }

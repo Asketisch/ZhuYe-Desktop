@@ -26,10 +26,7 @@ mod agent_tools_state;
 mod cdp;
 pub mod cdp_diagnostics;
 pub mod cdp_route;
-mod cef_archive;
-pub mod cef_download;
 pub mod cef_engine;
-pub mod cef_installer;
 mod cef_ipc;
 pub mod driver;
 pub mod driver_debug;
@@ -38,6 +35,8 @@ pub mod engine;
 pub mod external_engine;
 pub mod input;
 mod keycodes;
+#[cfg(target_os = "macos")]
+mod mach_surface;
 pub mod nav;
 mod page;
 pub mod page_events;
@@ -170,51 +169,51 @@ pub async fn navigate(
 ) -> Result<BrowserStatusDto, String> {
     let actuator = agent.browser_actuator();
     let policy = actuator.policy().await;
-    if let crate::domain::browser::policy::UrlPolicyVerdict::Deny(reason) =
-        crate::domain::browser::policy::evaluate_url_policy(raw_url, &policy)
-    {
-        return Err(reason);
-    }
+    let url = nav::normalize_and_validate_url(raw_url, &policy)?;
     let (engine, tab_id) = actuator.ensure_ready(agent, None).await?;
-    let meta = driver::navigate(engine.as_ref(), &tab_id, raw_url).await?;
-    actuator.update_tab_meta(agent, &tab_id, meta).await;
+    actuator.mark_tab_loading(agent, &tab_id, Some(&url)).await;
+    let meta = driver::navigate(engine.as_ref(), &tab_id, &url).await?;
+    actuator
+        .sync_after_navigation(agent, engine.as_ref(), &tab_id, meta)
+        .await;
+    status(agent).await
+}
+
+async fn run_tab_nav(
+    agent: &crate::state::MinimalAgent,
+    reload: bool,
+    delta: i64,
+) -> Result<BrowserStatusDto, String> {
+    let actuator = agent.browser_actuator();
+    let (engine, tab_id) = actuator
+        .active_engine_and_tab(None)
+        .await
+        .ok_or_else(|| "浏览器面板未启动".to_string())?;
+    actuator.mark_tab_loading(agent, &tab_id, None).await;
+    let meta = if reload {
+        driver::reload(engine.as_ref(), &tab_id).await?
+    } else {
+        driver::history_step(engine.as_ref(), &tab_id, delta).await?
+    };
+    actuator
+        .sync_after_navigation(agent, engine.as_ref(), &tab_id, meta)
+        .await;
     status(agent).await
 }
 
 /// 后退一步。
 pub async fn back(agent: &crate::state::MinimalAgent) -> Result<BrowserStatusDto, String> {
-    let actuator = agent.browser_actuator();
-    let (engine, tab_id) = actuator
-        .active_engine_and_tab(None)
-        .await
-        .ok_or_else(|| "浏览器面板未启动".to_string())?;
-    let meta = driver::history_step(engine.as_ref(), &tab_id, -1).await?;
-    actuator.update_tab_meta(agent, &tab_id, meta).await;
-    status(agent).await
+    run_tab_nav(agent, false, -1).await
 }
 
 /// 前进一步。
 pub async fn forward(agent: &crate::state::MinimalAgent) -> Result<BrowserStatusDto, String> {
-    let actuator = agent.browser_actuator();
-    let (engine, tab_id) = actuator
-        .active_engine_and_tab(None)
-        .await
-        .ok_or_else(|| "浏览器面板未启动".to_string())?;
-    let meta = driver::history_step(engine.as_ref(), &tab_id, 1).await?;
-    actuator.update_tab_meta(agent, &tab_id, meta).await;
-    status(agent).await
+    run_tab_nav(agent, false, 1).await
 }
 
 /// 刷新当前页面。
 pub async fn reload(agent: &crate::state::MinimalAgent) -> Result<BrowserStatusDto, String> {
-    let actuator = agent.browser_actuator();
-    let (engine, tab_id) = actuator
-        .active_engine_and_tab(None)
-        .await
-        .ok_or_else(|| "浏览器面板未启动".to_string())?;
-    let meta = driver::reload(engine.as_ref(), &tab_id).await?;
-    actuator.update_tab_meta(agent, &tab_id, meta).await;
-    status(agent).await
+    run_tab_nav(agent, true, 0).await
 }
 
 /// 停止加载当前页面。
@@ -329,31 +328,18 @@ pub async fn stop_agent_action(
         .await
 }
 
-/// 查询 CEF 运行时状态。
+/// 查询 CEF 内置运行时状态。
 pub fn cef_runtime_status() -> CefRuntimeStatus {
     let exe = std::env::current_exe().ok();
-    detect_cef_runtime_status(exe.as_deref(), None, None, None, None, false)
+    detect_cef_runtime_status(exe.as_deref(), None, false)
 }
 
-/// 按需下载安装内嵌 CEF 运行时。
-pub async fn install_cef_runtime(
-    agent: &crate::state::MinimalAgent,
-    mirror_override: Option<&str>,
-) -> Result<PathBuf, String> {
-    let actuator = agent.browser_actuator();
-    cef_installer::install_cef_runtime(agent, &actuator, mirror_override).await
+/// 检测本机是否已安装 Chrome / Chromium / Edge 等可降级使用的系统浏览器。
+pub fn has_system_browser() -> bool {
+    chrome::discover_executable().is_some()
 }
 
-/// 从本地离线压缩包（`.tar.xz` / `.tar.bz2` / `.tar.gz`）导入并安装内嵌 CEF 扩展。
-pub async fn install_cef_runtime_from_archive(
-    agent: &crate::state::MinimalAgent,
-    archive_path: &std::path::Path,
-) -> Result<PathBuf, String> {
-    let actuator = agent.browser_actuator();
-    cef_installer::install_cef_runtime_from_local_archive(agent, &actuator, archive_path).await
-}
-
-/// 在已安装 CEF 零拷贝与本机 Chrome CDP 间热切换并保留当前打开标签页。
+/// 在内置 CEF 零拷贝与本机 Chrome CDP 间热切换并保留当前打开标签页。
 pub async fn restart_with_preferred_engine(
     agent: &crate::state::MinimalAgent,
     preferred: BrowserEngineKind,
@@ -362,12 +348,6 @@ pub async fn restart_with_preferred_engine(
         .browser_actuator()
         .switch_engine_preference(agent, preferred)
         .await
-}
-
-/// 卸载按需下载的 CEF 运行时。
-pub async fn uninstall_cef_runtime(agent: &crate::state::MinimalAgent) -> Result<(), String> {
-    let actuator = agent.browser_actuator();
-    cef_installer::uninstall_cef_runtime(agent, &actuator).await
 }
 
 /// 查询 Playwright CLI 与独立浏览器内核就绪状态。
@@ -474,23 +454,3 @@ pub fn devtools_inspect_url() -> Option<String> {
 
 #[cfg(test)]
 mod agent_tools_tests;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn status_dto_is_camel_case() {
-        let dto = BrowserStatusDto {
-            running: true,
-            url: Some("https://example.com".into()),
-            title: None,
-            streaming: true,
-            message: None,
-        };
-        let json = serde_json::to_value(&dto).unwrap();
-        assert!(json.get("running").is_some());
-        assert!(json.get("streaming").is_some());
-        assert!(json.get("title").is_some());
-    }
-}

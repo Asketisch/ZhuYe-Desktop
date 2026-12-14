@@ -21,6 +21,8 @@ pub(super) struct SidecarInner {
     pub(super) shm_readers: HashMap<BrowserTabId, (ShmTripleBufferReader, u64, PathBuf)>,
     pub(super) shm_dir: tempfile::TempDir,
     pub(super) profile_dir: PathBuf,
+    #[cfg(target_os = "macos")]
+    pub(super) mach_rx: Option<super::mach_surface::MachSurfaceRx>,
 }
 
 impl Drop for SidecarInner {
@@ -236,6 +238,8 @@ mod tests {
             shm_readers,
             shm_dir: dir,
             profile_dir: std::env::temp_dir().join("zhuye-cef-ipc-test"),
+            #[cfg(target_os = "macos")]
+            mach_rx: None,
         }));
         let frame_sink = Arc::new(FrameSink::default());
         let sink: Arc<dyn HostPlatformSink> = frame_sink.clone();

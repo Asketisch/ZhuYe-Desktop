@@ -42,7 +42,8 @@ pub fn bootstrap_app_state(window: Option<&mut Window>, cx: &mut App) -> HostRun
     let shell_persisted = cx.global::<PreferencesStore>().snapshot().shell_ui;
     let shell_ui = cx.new(|_| ShellUiStore::from_persisted(&shell_persisted));
     let editor_store = cx.new(|_| EditorStore::new());
-    let browser_store = cx.new(|_| BrowserStore::new());
+    let initial_cef = zhuye_desktop_host::services::browser::cef_runtime_status();
+    let browser_store = cx.new(|_| BrowserStore::with_initial_cef(initial_cef));
 
     cx.set_global(AgentStoreHandle(agent_store));
     cx.set_global(ShellUiHandle(shell_ui));

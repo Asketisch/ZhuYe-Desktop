@@ -45,3 +45,18 @@ fn parses_exception_and_network_failure_and_subframes() {
             if subframe.session_id == "S-OOPIF-1" && subframe.url == "https://auth.example.com"
     ));
 }
+
+#[test]
+fn status_dto_is_camel_case() {
+    let dto = crate::browser_backend::BrowserStatusDto {
+        running: true,
+        url: Some("https://example.com".into()),
+        title: None,
+        streaming: true,
+        message: None,
+    };
+    let json = serde_json::to_value(&dto).unwrap();
+    assert!(json.get("running").is_some());
+    assert!(json.get("streaming").is_some());
+    assert!(json.get("title").is_some());
+}

@@ -168,46 +168,304 @@ async fn live_preview_and_canvas_reflect_store_lease_and_ime(cx: &mut TestAppCon
     })
     .unwrap();
 
-    // 验证多路加速下载进度条 / 错误重试 / 已安装态横幅装配无 panic 且严格区分显示条件。
+    // 验证未打包/错误/内置就绪三种运行时横幅状态渲染无 panic 且严格区分显示条件。
     let mut wb_dl = make_sample_snapshot(false);
     wb_dl.cef_runtime.installed = false;
-    wb_dl.cef_runtime.install_progress_pct = Some(64);
-    wb_dl.cef_runtime.active_mirror = Some("gh-proxy.com".into());
-    wb_dl.cef_runtime.speed_kbps = Some(4096);
+    wb_dl.cef_runtime.bundled = false;
+    wb_dl.cef_runtime.has_error = false;
     win.update(cx, |_, _, cx| {
         let t = ThemeState::current(cx);
-        let banner = crate::ui::workbench::browser_panel_bars::render_cef_banner(
-            canvas.clone(),
-            &wb_dl,
-            |_, _| {},
-            &t,
-            cx,
-        );
-        assert!(banner.is_some(), "未安装且下载中应渲染带镜像速率的进度条");
+        let banner =
+            crate::ui::workbench::browser_panel_bars::render_cef_banner(&wb_dl, |_, _| {}, &t, cx);
+        assert!(banner.is_some(), "未安装 CEF 的开发构型应渲染提示横幅");
 
-        wb_dl.cef_runtime.install_progress_pct = None;
         wb_dl.cef_runtime.has_error = true;
-        wb_dl.cef_runtime.message = Some("获取浏览器运行时清单失败：HTTP 404 Not Found".into());
-        let err_banner = crate::ui::workbench::browser_panel_bars::render_cef_banner(
-            canvas.clone(),
-            &wb_dl,
-            |_, _| {},
-            &t,
-            cx,
-        );
-        assert!(err_banner.is_some(), "失败态应渲染带重试按钮的错误横幅");
+        wb_dl.cef_runtime.message = Some("内置 CEF 启动失败：framework 缺失".into());
+        let err_banner =
+            crate::ui::workbench::browser_panel_bars::render_cef_banner(&wb_dl, |_, _| {}, &t, cx);
+        assert!(err_banner.is_some(), "失败态应渲染带错误说明的提示横幅");
 
         wb_dl.cef_runtime.has_error = false;
         wb_dl.cef_runtime.installed = true;
-        wb_dl.cef_runtime.install_progress_pct = None;
-        let hidden = crate::ui::workbench::browser_panel_bars::render_cef_banner(
-            canvas.clone(),
-            &wb_dl,
-            |_, _| {},
-            &t,
-            cx,
-        );
-        assert!(hidden.is_none(), "已安装 CEF 时不应渲染安装横幅");
+        wb_dl.cef_runtime.bundled = true;
+        let hidden =
+            crate::ui::workbench::browser_panel_bars::render_cef_banner(&wb_dl, |_, _| {}, &t, cx);
+        assert!(hidden.is_none(), "已内置 CEF 时不应渲染提示横幅");
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+async fn browser_panel_gates_default_install_banner_and_surfaces_last_error(
+    cx: &mut TestAppContext,
+) {
+    let store = cx.new(|_| BrowserStore::new());
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(crate::i18n::I18nState {
+            locale: crate::i18n::Locale::ZhCn,
+        });
+        ThemeState::init(
+            crate::theme::tokens::ThemePreference::Dark,
+            true,
+            crate::theme::tokens::UiPrefs::default(),
+            None,
+            cx,
+        );
+        cx.set_global(BrowserStoreHandle(store.clone()));
+    });
+
+    let mut wb = make_sample_snapshot(false);
+    wb.running = false;
+    wb.tabs.clear();
+    wb.active_tab_id = None;
+    wb.cef_runtime = CefRuntimeStatus::default();
+    store.update(cx, |s, cx| {
+        s.ingest_snapshot(wb.clone(), cx);
+    });
+
+    let canvas = cx.new(BrowserCanvasView::new);
+    let win = cx.add_window(|window: &mut Window, cx| {
+        crate::ui::workbench::BrowserPanelView::new(canvas.clone(), window, cx)
+    });
+
+    let mut vcx = gpui_kit::VisualTestContext::from_window(*win, cx);
+    vcx.simulate_resize(size(px(900.0), px(700.0)));
+    vcx.run_until_parked();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.run_until_parked();
+
+    // 1. 本机已存在 Chrome/Chromium 等系统浏览器且未安装 CEF 时，默认不弹窗提示安装
+    win.update(cx, |p, _, cx| {
+        p.set_has_system_browser(true);
+        cx.notify();
+    })
+    .unwrap();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("br-cef-banner").is_none(),
+        "存在系统浏览器时不得默认渲染 CEF 安装横幅"
+    );
+
+    // 2. 既无系统浏览器也未安装 CEF 时，才兜底显示按需安装引导横幅
+    win.update(cx, |p, _, cx| {
+        p.set_has_system_browser(false);
+        cx.notify();
+    })
+    .unwrap();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("br-cef-banner").is_some(),
+        "既无 CEF 也无系统浏览器时应渲染安装引导"
+    );
+
+    // 3. 即使存在系统浏览器，检测到运行时诊断错误时仍应展示状态横幅
+    wb.cef_runtime.has_error = true;
+    wb.cef_runtime.message = Some("CEF 启动参数校验异常".into());
+    store.update(cx, |s, cx| s.ingest_snapshot(wb.clone(), cx));
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("br-cef-banner").is_some());
+
+    // 4. CEF 内置就绪且无错误后彻底隐藏提示横幅
+    wb.cef_runtime.has_error = false;
+    wb.cef_runtime.message = None;
+    wb.cef_runtime.installed = true;
+    wb.cef_runtime.bundled = true;
+    store.update(cx, |s, cx| s.ingest_snapshot(wb, cx));
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("br-cef-banner").is_none());
+
+    // 5. 导航/启动失败时渲染可关闭的 br-error-bar，点击关闭后隐藏
+    canvas.update(cx, |c, cx| {
+        c.last_error = Some("导航失败: net::ERR_NAME_NOT_RESOLVED".into());
+        cx.notify();
+    });
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    let dismiss = vcx
+        .debug_bounds("br-error-dismiss")
+        .expect("出现浏览器错误时应展示错误条与关闭按钮");
+    assert!(vcx.debug_bounds("br-error-bar").is_some());
+    vcx.simulate_click(dismiss.center(), Modifiers::default());
+    vcx.run_until_parked();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("br-error-bar").is_none(),
+        "点击关闭错误条后应清除并隐藏"
+    );
+
+    // 6. 实测 url_input 回车提交与画布布局尺寸（含 DockPanelView 内嵌）
+    let wb2 = make_sample_snapshot(false);
+    let mut jpg_bytes = Vec::new();
+    let img = RgbaImage::from_pixel(32, 24, image::Rgba([0x22, 0x88, 0x44, 0xff]));
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(
+            &mut std::io::Cursor::new(&mut jpg_bytes),
+            image::ImageFormat::Jpeg,
+        )
+        .unwrap();
+    store.update(cx, |s, cx| {
+        s.ingest_snapshot(wb2.clone(), cx);
+        s.ingest_frame(
+            zhuye_desktop_host::services::browser::BrowserFramePayload::EncodedJpeg {
+                tab_id: BrowserTabId::new("tab-1"),
+                width: Some(32),
+                height: Some(24),
+                bytes: Arc::from(jpg_bytes),
+            },
+            cx,
+        );
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.run_until_parked();
+
+    let url_box = vcx
+        .debug_bounds("br-url-input")
+        .expect("br-url-input 应已渲染");
+    vcx.simulate_click(url_box.center(), Modifiers::default());
+    vcx.run_until_parked();
+    win.update(cx, |p, window, cx| {
+        p.url_input_set_for_test("bing.com", window, cx);
+    })
+    .unwrap();
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.run_until_parked();
+
+    // 验证画布与帧外框尺寸
+    let canvas_bounds = vcx
+        .debug_bounds("zhuye-browser-canvas")
+        .expect("zhuye-browser-canvas 应存在");
+    assert!(
+        canvas_bounds.size.height > px(100.0) && canvas_bounds.size.width > px(100.0),
+        "浏览器画布区域不应塌陷: {canvas_bounds:?}"
+    );
+    assert!(
+        canvas.read_with(cx, |c, app| c.has_any_frame(app)),
+        "EncodedJpeg 帧应异步解码并写入 Store"
+    );
+}
+
+#[gpui_kit::test]
+async fn dock_browser_panel_url_enter_and_go_button_show_immediate_loading_and_keep_full_width(
+    cx: &mut TestAppContext,
+) {
+    let store = cx.new(|_| BrowserStore::new());
+    let shell = crate::ui::tests::boot_ui_harness(cx);
+    cx.update(|cx| {
+        cx.set_global(BrowserStoreHandle(store.clone()));
+        crate::ui::nav::ShellActions::open_dock_tab(crate::stores::DockTabKind::Browser, cx);
+    });
+    let win = cx.windows()[0];
+    let mut vcx = gpui_kit::VisualTestContext::from_window(win, cx);
+    vcx.simulate_resize(size(px(1360.0), px(860.0)));
+    vcx.run_until_parked();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.run_until_parked();
+
+    let _ = &shell;
+    let url_box = vcx
+        .debug_bounds("br-url-input")
+        .expect("Dock 内 br-url-input 应渲染");
+    assert!(
+        url_box.size.width >= px(150.0),
+        "双行工具条拆分后地址栏应保持充足可读宽度，实测: {:?}",
+        url_box.size
+    );
+    let go_btn = vcx
+        .debug_bounds("br-go")
+        .expect("地址栏右侧应提供 br-go 前往按钮");
+
+    // 1. 地址栏输入后按回车，首帧即可见 br-loading-banner，待策略拦截后切换为 br-error-bar
+    vcx.simulate_click(url_box.center(), Modifiers::default());
+    vcx.run_until_parked();
+    vcx.simulate_input("javascript:alert(1)");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("enter");
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("br-loading-banner").is_some(),
+        "回车触发导航后首帧应立即出现加载提示，不得毫无变化"
+    );
+
+    for _ in 0..20 {
+        vcx.read(|cx| {
+            cx.global::<crate::app::HostRuntime>().block_on(async {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            });
+        });
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        vcx.run_until_parked();
+        if vcx.debug_bounds("br-error-bar").is_some() {
+            break;
+        }
+    }
+    assert!(vcx.debug_bounds("br-error-bar").is_some());
+
+    // 2. 点击「前往」按钮同样可提交并展示即时加载提示
+    let dismiss = vcx.debug_bounds("br-error-dismiss").unwrap();
+    vcx.simulate_click(dismiss.center(), Modifiers::default());
+    vcx.run_until_parked();
+    vcx.simulate_click(url_box.center(), Modifiers::default());
+    vcx.run_until_parked();
+    vcx.simulate_input("ftp://blocked.example");
+    vcx.run_until_parked();
+    vcx.simulate_click(go_btn.center(), Modifiers::default());
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("br-loading-banner").is_some(),
+        "点击 br-go 前往按钮同样应立刻显示加载反馈"
+    );
+    for _ in 0..20 {
+        vcx.read(|cx| {
+            cx.global::<crate::app::HostRuntime>().block_on(async {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            });
+        });
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        vcx.run_until_parked();
+        if vcx.debug_bounds("br-error-bar").is_some() {
+            break;
+        }
+    }
+    assert!(vcx.debug_bounds("br-error-bar").is_some());
+
+    // 3. 注入帧后验证 Dock 内画布尺寸与图片解码生效
+    let mut jpg = Vec::new();
+    let img = RgbaImage::from_pixel(32, 24, image::Rgba([0x22, 0x88, 0x44, 0xff]));
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(
+            &mut std::io::Cursor::new(&mut jpg),
+            image::ImageFormat::Jpeg,
+        )
+        .unwrap();
+    store.update(cx, |s, cx| {
+        s.ingest_snapshot(make_sample_snapshot(false), cx);
+        s.ingest_frame(
+            zhuye_desktop_host::services::browser::BrowserFramePayload::EncodedJpeg {
+                tab_id: BrowserTabId::new("tab-1"),
+                width: Some(32),
+                height: Some(24),
+                bytes: Arc::from(jpg),
+            },
+            cx,
+        );
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    let canvas_bounds = vcx
+        .debug_bounds("zhuye-browser-canvas")
+        .expect("Dock 内 zhuye-browser-canvas 应存在");
+    assert!(canvas_bounds.size.height > px(200.0) && canvas_bounds.size.width > px(250.0));
+    assert!(store.read_with(cx, |s, _| s.frame_for_active().is_some()));
 }

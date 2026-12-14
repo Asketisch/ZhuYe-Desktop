@@ -9,6 +9,7 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc as tokio_mpsc;
 use zhuye_browser_ipc::{HostToSidecar, MAX_IPC_FRAME_BYTES, SidecarToHost, encode_ipc_message};
 
+use super::pump::PumpScheduler;
 use crate::cef_loader::cef_library_path;
 
 /// 派生独立 Tokio 网络线程处理宿主长度前缀 TCP IPC 读写。
@@ -16,6 +17,7 @@ pub fn spawn_ipc_thread(
     addr: String,
     cmd_tx: std_mpsc::Sender<HostToSidecar>,
     mut ipc_rx: tokio_mpsc::UnboundedReceiver<SidecarToHost>,
+    pump: PumpScheduler,
 ) -> Result<(), String> {
     std::thread::Builder::new()
         .name("zhuye-cef-ipc".into())
@@ -29,6 +31,7 @@ pub fn spawn_ipc_thread(
             rt.block_on(async move {
                 let Ok(stream) = TcpStream::connect(&addr).await else {
                     let _ = cmd_tx.send(HostToSidecar::Shutdown);
+                    pump.wake_now();
                     return;
                 };
                 let (mut r_half, mut w_half) = stream.into_split();
@@ -56,12 +59,15 @@ pub fn spawn_ipc_thread(
                     }
                     if let Ok(cmd) = serde_json::from_slice::<HostToSidecar>(&buf) {
                         let is_shutdown = matches!(cmd, HostToSidecar::Shutdown);
-                        if cmd_tx.send(cmd).is_err() || is_shutdown {
+                        let send_err = cmd_tx.send(cmd).is_err();
+                        pump.wake_now();
+                        if send_err || is_shutdown {
                             break;
                         }
                     }
                 }
                 let _ = cmd_tx.send(HostToSidecar::Shutdown);
+                pump.wake_now();
                 writer.abort();
             });
         })
@@ -71,23 +77,34 @@ pub fn spawn_ipc_thread(
 
 /// 定位 CEF Framework / 动态库根目录。
 pub fn resolve_cef_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().ok();
+    resolve_cef_dir_from(explicit, exe.as_deref())
+}
+
+/// 基于显式路径与可执行文件位置定位 CEF 运行时根目录（支持 macOS `Frameworks/` 与跨平台 `<exe_dir>/cef/` 子目录）。
+pub(crate) fn resolve_cef_dir_from(
+    explicit: Option<&Path>,
+    exe: Option<&Path>,
+) -> Result<PathBuf, String> {
     if let Some(d) = explicit.filter(|p| p.exists()) {
         return Ok(d.to_path_buf());
     }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
+    if let Some(dir) = exe.and_then(|p| p.parent()) {
         #[cfg(target_os = "macos")]
         if let Some(fw) = dir.parent().map(|p| p.join("Frameworks"))
             && cef_library_path(&fw).exists()
         {
             return Ok(fw);
         }
+        let sub_cef = dir.join("cef");
+        if cef_library_path(&sub_cef).exists() {
+            return Ok(sub_cef);
+        }
         if cef_library_path(dir).exists() {
             return Ok(dir.to_path_buf());
         }
     }
-    Err("未定位到有效的 CEF 运行时目录（请传入 --cef-dir 或安装扩展包）".to_string())
+    Err("未定位到有效的 CEF 运行时目录（请确认内置 CEF 包完整或传入 --cef-dir）".to_string())
 }
 
 /// 动态加载 CEF（macOS）并验证 `cef_api_hash` 编译期 ABI 匹配。
@@ -123,11 +140,38 @@ pub fn load_and_verify_abi(explicit_dir: Option<&Path>) -> Result<(), String> {
     Ok(())
 }
 
+/// 解析 macOS 嵌套 App Bundle 下 `framework_dir_path`、`browser_subprocess_path` 与 `main_bundle_path`。
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MacosBundlePaths {
+    pub framework_dir: Option<PathBuf>,
+    pub subprocess_bin: Option<PathBuf>,
+    pub main_bundle: Option<PathBuf>,
+}
+
+/// 从 `cef_dir`（`Contents/Frameworks`）派生 macOS CEF Bundle 路径。
+#[cfg(target_os = "macos")]
+pub(crate) fn resolve_macos_bundle_paths(cef_dir: &Path) -> MacosBundlePaths {
+    let fw = cef_dir.join("Chromium Embedded Framework.framework");
+    let helper = cef_dir.join("ZhuyeBrowserHost Helper.app/Contents/MacOS/ZhuyeBrowserHost Helper");
+    let main_bundle = cef_dir
+        .parent()
+        .filter(|c| c.file_name().and_then(|n| n.to_str()) == Some("Contents"))
+        .and_then(|c| c.parent())
+        .map(Path::to_path_buf);
+    MacosBundlePaths {
+        framework_dir: fw.exists().then_some(fw),
+        subprocess_bin: helper.is_file().then_some(helper),
+        main_bundle,
+    }
+}
+
 /// 组装 windowless OSR 与多进程路径配置。
 pub fn build_cef_settings(cef_dir: &Path, profile_dir: &Path, cdp_port: u16) -> Settings {
     let mut s = Settings {
         no_sandbox: 1,
         windowless_rendering_enabled: 1,
+        external_message_pump: 1,
         root_cache_path: CefString::from(profile_dir.to_string_lossy().as_ref()),
         remote_debugging_port: cdp_port as i32,
         log_severity: LogSeverity::WARNING,
@@ -135,19 +179,14 @@ pub fn build_cef_settings(cef_dir: &Path, profile_dir: &Path, cdp_port: u16) -> 
     };
     #[cfg(target_os = "macos")]
     {
-        let fw = cef_dir.join("Chromium Embedded Framework.framework");
-        if fw.exists() {
+        let paths = resolve_macos_bundle_paths(cef_dir);
+        if let Some(fw) = paths.framework_dir {
             s.framework_dir_path = CefString::from(fw.to_string_lossy().as_ref());
         }
-        let helper =
-            cef_dir.join("ZhuyeBrowserHost Helper.app/Contents/MacOS/ZhuyeBrowserHost Helper");
-        if helper.is_file() {
+        if let Some(helper) = paths.subprocess_bin {
             s.browser_subprocess_path = CefString::from(helper.to_string_lossy().as_ref());
         }
-        if let Some(contents) = cef_dir.parent()
-            && contents.file_name().and_then(|n| n.to_str()) == Some("Contents")
-            && let Some(app_dir) = contents.parent()
-        {
+        if let Some(app_dir) = paths.main_bundle {
             s.main_bundle_path = CefString::from(app_dir.to_string_lossy().as_ref());
         }
     }
@@ -247,5 +286,61 @@ mod tests {
         ensure_devtools_active_port(&dir, 0);
         assert!(!dir.join("DevToolsActivePort").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn resolve_cef_dir_and_settings_support_nested_macos_app_bundle() {
+        let root =
+            std::env::temp_dir().join(format!("zhuye-cef-nested-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let host_app = root.join("ZhuYe.app/Contents/Frameworks/ZhuyeBrowserHost.app");
+        let exe = host_app.join("Contents/MacOS/zhuye-browser-host");
+        let fw_dir = host_app.join("Contents/Frameworks");
+        let cef_bin =
+            fw_dir.join("Chromium Embedded Framework.framework/Chromium Embedded Framework");
+        let helper_bin =
+            fw_dir.join("ZhuyeBrowserHost Helper.app/Contents/MacOS/ZhuyeBrowserHost Helper");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(cef_bin.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(helper_bin.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"").unwrap();
+        std::fs::write(&cef_bin, b"").unwrap();
+        std::fs::write(&helper_bin, b"").unwrap();
+
+        let resolved =
+            super::resolve_cef_dir_from(None, Some(&exe)).expect("应命中嵌套 Frameworks");
+        assert_eq!(resolved, fw_dir);
+
+        // 单元测试进程未调用 cef_load_library，直接断言纯路径派生结构而非 C API CefString 构造。
+        let paths = super::resolve_macos_bundle_paths(&resolved);
+        assert_eq!(paths.main_bundle.as_deref(), Some(host_app.as_path()));
+        assert_eq!(
+            paths.framework_dir.as_deref(),
+            Some(
+                fw_dir
+                    .join("Chromium Embedded Framework.framework")
+                    .as_path()
+            )
+        );
+        assert_eq!(paths.subprocess_bin.as_deref(), Some(helper_bin.as_path()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn resolve_cef_dir_supports_sibling_cef_subdirectory() {
+        let root = std::env::temp_dir().join(format!("zhuye-cef-sub-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let exe = root.join("zhuye-browser-host");
+        let cef_dir = root.join("cef");
+        std::fs::create_dir_all(&cef_dir).unwrap();
+        std::fs::write(&exe, b"").unwrap();
+        std::fs::write(super::cef_library_path(&cef_dir), b"").unwrap();
+
+        let resolved =
+            super::resolve_cef_dir_from(None, Some(&exe)).expect("应命中 <exe_dir>/cef/");
+        assert_eq!(resolved, cef_dir);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -17,6 +17,7 @@ fn parse_args() -> Result<RunMode, String> {
     let mut connect_addr = None;
     let mut cef_dir = None;
     let mut profile_dir = None;
+    let mut surf_service = None;
     let mut self_check = false;
     let mut test_pattern = std::env::var("ZHUYE_SIDECAR_TEST_PATTERN").as_deref() == Ok("1");
 
@@ -30,6 +31,9 @@ fn parse_args() -> Result<RunMode, String> {
             }
             "--profile-dir" => {
                 profile_dir = args.next().map(PathBuf::from);
+            }
+            "--surf-service" => {
+                surf_service = args.next();
             }
             "--test-pattern" => {
                 test_pattern = true;
@@ -49,6 +53,7 @@ fn parse_args() -> Result<RunMode, String> {
         connect_addr,
         cef_dir,
         profile_dir,
+        surf_service,
         test_pattern,
     }))
 }

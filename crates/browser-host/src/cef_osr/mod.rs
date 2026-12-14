@@ -3,6 +3,9 @@
 pub mod devtools_bridge;
 pub mod handlers;
 pub mod input_bridge;
+#[cfg(all(target_os = "macos", feature = "cef-osr"))]
+pub mod mach_surface;
+pub mod pump;
 pub mod render_handler;
 pub mod runtime_env;
 
@@ -24,6 +27,9 @@ use zhuye_browser_ipc::{BrowserTabId, HostToSidecar, IPC_PROTOCOL_VERSION, Sidec
 
 use self::devtools_bridge::{TabClientState, attach_devtools_observer, build_tab_client};
 use self::input_bridge::dispatch_input_to_cef;
+#[cfg(all(target_os = "macos", feature = "cef-osr"))]
+use self::mach_surface::MachSurfaceClient;
+use self::pump::PumpScheduler;
 use self::render_handler::TabRenderShared;
 use self::runtime_env::{
     allocate_loopback_port, build_cef_settings, ensure_devtools_active_port, load_and_verify_abi,
@@ -38,8 +44,15 @@ struct ActiveCefTab {
 }
 
 wrap_browser_process_handler! {
-    struct ZhuyeBrowserProcessHandler;
-    impl BrowserProcessHandler {}
+    struct ZhuyeBrowserProcessHandler {
+        pump: PumpScheduler,
+    }
+
+    impl BrowserProcessHandler {
+        fn on_schedule_message_pump_work(&self, delay_ms: i64) {
+            self.pump.schedule(delay_ms);
+        }
+    }
 }
 
 wrap_app! {
@@ -84,7 +97,7 @@ pub fn maybe_run_subprocess() -> Option<i32> {
     }
     let _ = load_and_verify_abi(None);
     let args = cef::args::Args::new();
-    let mut app = ZhuyeCefApp::new(ZhuyeBrowserProcessHandler::new());
+    let mut app = ZhuyeCefApp::new(ZhuyeBrowserProcessHandler::new(PumpScheduler::new()));
     let code = execute_process(
         Some(args.as_main_args()),
         Some(&mut app),
@@ -115,9 +128,10 @@ pub fn run_cef_sidecar(cfg: SidecarConfig) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     runtime_env::ensure_macos_app_protocol();
 
+    let pump = PumpScheduler::new();
     let (cmd_tx, cmd_rx) = std_mpsc::channel::<HostToSidecar>();
     let (ipc_tx, ipc_rx) = tokio_mpsc::unbounded_channel::<SidecarToHost>();
-    spawn_ipc_thread(cfg.connect_addr.clone(), cmd_tx, ipc_rx)?;
+    spawn_ipc_thread(cfg.connect_addr.clone(), cmd_tx, ipc_rx, pump.clone())?;
 
     let cdp_port = allocate_loopback_port();
     let profile_dir = cfg
@@ -128,7 +142,7 @@ pub fn run_cef_sidecar(cfg: SidecarConfig) -> Result<(), String> {
 
     let settings = build_cef_settings(&cef_dir, &profile_dir, cdp_port);
     let args = cef::args::Args::new();
-    let mut app = ZhuyeCefApp::new(ZhuyeBrowserProcessHandler::new());
+    let mut app = ZhuyeCefApp::new(ZhuyeBrowserProcessHandler::new(pump.clone()));
     if initialize(
         Some(args.as_main_args()),
         Some(&settings),
@@ -168,21 +182,38 @@ pub fn run_cef_sidecar(cfg: SidecarConfig) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&dl_root, std::fs::Permissions::from_mode(0o700));
     }
+    #[cfg(target_os = "macos")]
+    let mach_client = MachSurfaceClient::from_env(cfg.surf_service.as_deref()).map(Arc::new);
     let download_dir = Arc::new(Mutex::new(dl_root));
     let mut running = true;
 
     while running {
         while let Ok(cmd) = cmd_rx.try_recv() {
-            if !handle_cef_command(cmd, &mut tabs, &download_dir, &ipc_tx) {
+            if !handle_cef_command(
+                cmd,
+                &mut tabs,
+                &download_dir,
+                &ipc_tx,
+                #[cfg(target_os = "macos")]
+                mach_client.as_ref(),
+            ) {
                 running = false;
                 break;
             }
         }
         do_message_loop_work();
-        // 无活跃标签页时退避至 32ms，有活跃标签页保持 4ms 高刷调度。
-        let sleep_ms = if tabs.is_empty() { 32 } else { 4 };
-        std::thread::sleep(Duration::from_millis(sleep_ms));
+        if !running {
+            break;
+        }
+        // 事件驱动外部消息泵：有调度或 IPC 入站时 0ms 唤醒，空闲自动休眠。
+        let max_idle = if tabs.is_empty() {
+            Duration::from_millis(33)
+        } else {
+            Duration::from_millis(16)
+        };
+        pump.wait_next(max_idle);
     }
+    pump.close();
 
     for (_, tab) in tabs.drain() {
         if let Ok(g) = tab.state.browser.lock()
@@ -200,11 +231,20 @@ pub fn run_cef_sidecar(cfg: SidecarConfig) -> Result<(), String> {
     Ok(())
 }
 
+fn target_windowless_fps() -> i32 {
+    std::env::var("ZHUYE_CEF_FPS")
+        .ok()
+        .and_then(|v| v.trim().parse::<i32>().ok())
+        .unwrap_or(120)
+        .clamp(1, 240)
+}
+
 fn handle_cef_command(
     cmd: HostToSidecar,
     tabs: &mut HashMap<BrowserTabId, ActiveCefTab>,
     download_dir: &Arc<Mutex<PathBuf>>,
     ipc_tx: &tokio_mpsc::UnboundedSender<SidecarToHost>,
+    #[cfg(target_os = "macos")] mach_client: Option<&Arc<MachSurfaceClient>>,
 ) -> bool {
     match cmd {
         HostToSidecar::CreateTab {
@@ -214,6 +254,7 @@ fn handle_cef_command(
             height,
             scale_factor,
             shm_path,
+            tab_slot,
         } => {
             let url = initial_url.unwrap_or_else(|| "about:blank".to_string());
             let render = TabRenderShared::new(
@@ -222,8 +263,13 @@ fn handle_cef_command(
                 height,
                 scale_factor,
                 shm_path,
+                tab_slot,
                 ipc_tx.clone(),
             );
+            #[cfg(target_os = "macos")]
+            if let Some(client) = mach_client {
+                render.set_mach_client(Arc::clone(client));
+            }
             let state = TabClientState::new(
                 tab_id.clone(),
                 url.clone(),
@@ -243,7 +289,7 @@ fn handle_cef_command(
                 win.shared_texture_enabled = 1;
             }
             let b_settings = BrowserSettings {
-                windowless_frame_rate: 60,
+                windowless_frame_rate: target_windowless_fps(),
                 webgl: State::ENABLED,
                 local_storage: State::ENABLED,
                 ..Default::default()
@@ -273,12 +319,17 @@ fn handle_cef_command(
             tabs.insert(tab_id, ActiveCefTab { state, render });
         }
         HostToSidecar::CloseTab { tab_id } => {
-            if let Some(tab) = tabs.remove(&tab_id)
-                && let Ok(g) = tab.state.browser.lock()
-                && let Some(b) = g.as_ref()
-                && let Some(host) = b.host()
-            {
-                host.close_browser(1);
+            if let Some(tab) = tabs.remove(&tab_id) {
+                #[cfg(target_os = "macos")]
+                if let (Some(slot), Some(client)) = (tab.render.tab_slot(), mach_client) {
+                    client.remove_tab_slot(slot);
+                }
+                if let Ok(g) = tab.state.browser.lock()
+                    && let Some(b) = g.as_ref()
+                    && let Some(host) = b.host()
+                {
+                    host.close_browser(1);
+                }
             }
         }
         HostToSidecar::SetVisible { tab_id, visible } => {
@@ -313,8 +364,7 @@ fn handle_cef_command(
                 && let Some(b) = g.as_ref()
                 && let Some(host) = b.host()
             {
-                let (w, h, _) = tab.render.metrics();
-                dispatch_input_to_cef(&host, &payload, w, h);
+                dispatch_input_to_cef(&host, &payload, &tab.render);
             }
         }
         HostToSidecar::CdpRequest {
