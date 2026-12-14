@@ -1,16 +1,7 @@
 //! Wave 1 核心工作台外壳视图模块集合（TitleBar / Sidebar / Dock / Inspector / StatusBar / Palette）。
 
-pub mod bottom_dock;
 pub mod dialogs;
 pub mod dock;
-mod dock_header;
-pub mod dock_launcher;
-pub mod dock_launcher_items;
-#[cfg(all(test, feature = "test-support"))]
-mod dock_launcher_tests;
-pub mod dock_tabs;
-#[cfg(all(test, feature = "test-support"))]
-mod dock_ux_tests;
 pub mod inbox_overlay;
 pub mod inspector;
 pub mod leaderboards;
@@ -25,7 +16,6 @@ mod leaderboards_tests;
 mod menu_actions_tests;
 pub mod palette;
 pub mod palette_catalog;
-pub mod plan_dock;
 pub mod sidebar;
 pub mod status_bar;
 pub mod titlebar;
@@ -35,6 +25,8 @@ mod todo_capsule_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod ux_polish_tests;
 
+pub use dock::{dock_tabs, dock_launcher, dock_launcher_items, bottom_dock, plan_dock};
+use dock::{dock_header};
 pub use inspector::{inspector_git, inspector_ctx, inspector_ctx_contents, inspector_ctx_data, inspector_ctx_die, inspector_ctx_die_data, inspector_ctx_die_math, inspector_ctx_extract, inspector_ctx_kpis, inspector_ctx_layout, inspector_ctx_legend, inspector_ctx_map, inspector_ctx_turns, inspector_ctx_waffle};
 pub use dialogs::{about_dialog, import_dialog, ssh_workspace_dialog};
 use dialogs::{import_dialog_parts, import_dialog_state, ssh_workspace_dir, ssh_workspace_state};

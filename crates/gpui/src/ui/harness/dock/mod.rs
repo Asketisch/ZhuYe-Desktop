@@ -1,5 +1,16 @@
 //! 右侧多标签 Dock 工作区外壳（标签条 / 宽度拖拽缩放 / 视图保活宿主）。
 
+pub(super) mod dock_header;
+pub mod dock_tabs;
+pub mod dock_launcher;
+pub mod dock_launcher_items;
+#[cfg(all(test, feature = "test-support"))]
+mod dock_launcher_tests;
+#[cfg(all(test, feature = "test-support"))]
+mod dock_ux_tests;
+pub mod bottom_dock;
+pub mod plan_dock;
+
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Window, div,

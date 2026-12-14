@@ -6,7 +6,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
 
-use super::dock::DockPanelView;
+use super::DockPanelView;
 use crate::stores::{DockTabKind, ShellUiStore};
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::nav::ShellActions;
