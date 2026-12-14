@@ -5,11 +5,11 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use zhuye_browser_ipc::BrowserTabId;
 
-use super::engine::BrowserEngine;
-use super::input::BrowserInputEvent;
+use crate::browser_backend::engine::BrowserEngine;
+use crate::browser_backend::input::BrowserInputEvent;
 use crate::domain::browser::snapshot::{AxSnapshot, build_ax_snapshot};
 
-pub(super) const DEEP_QUERY_FN: &str = r#"function querySelectorDeep(root, sel) {
+pub(in crate::browser_backend) const DEEP_QUERY_FN: &str = r#"function querySelectorDeep(root, sel) {
   const direct = root.querySelector(sel);
   if (direct) return direct;
   const all = root.querySelectorAll('*');

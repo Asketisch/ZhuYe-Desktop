@@ -6,9 +6,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use zhuye_browser_ipc::BrowserTabId;
 
-use super::actuator::BrowserActuator;
 use super::driver_debug::{DEEP_QUERY_FN, eval_in_session};
-use super::engine::BrowserEngine;
+use crate::browser_backend::actuator::BrowserActuator;
+use crate::browser_backend::engine::BrowserEngine;
 use crate::domain::codec::base64_decode;
 
 /// 截取当前标签页高清 PNG（`full_page = true` 时启用整页超视口长截图）。

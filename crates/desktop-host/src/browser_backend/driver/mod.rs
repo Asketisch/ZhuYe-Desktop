@@ -3,6 +3,9 @@
 //! 全部页面控制（导航、可及性快照、按 `[ref=eN]` 点击/填写、隔离世界 JS 求值、截图）
 //! 与用户鼠标/键盘输入共享同一底层 [`BrowserEngine`] 实例与页面会话。
 
+pub mod driver_debug;
+pub mod driver_emulation;
+
 use serde_json::{Value, json};
 use zhuye_browser_ipc::BrowserTabId;
 
