@@ -19,13 +19,11 @@ pub mod activity;
 pub mod browser;
 pub mod codec;
 pub mod config_health;
-pub mod discussion;
-pub(crate) mod discussion_events;
 pub mod download_mirrors;
 pub mod git_branch;
 pub mod insights;
 pub mod media;
-pub mod pipeline;
+pub mod orchestration;
 pub mod prompt_env;
 pub mod recall_hook;
 pub mod sandbox;
@@ -37,3 +35,5 @@ pub mod tailscale;
 pub mod worktree;
 
 pub use insights::{leaderboards, stats, traces};
+
+pub use orchestration::{discussion, pipeline};
