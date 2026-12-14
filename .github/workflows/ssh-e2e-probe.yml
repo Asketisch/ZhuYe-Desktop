@@ -1,14 +1,13 @@
-# Windows SSH E2E 认证方案线上探针 · 第三轮（临时 workflow，结论落地后即移除）。
+# Windows SSH E2E 认证方案线上探针 · 第四轮（临时 workflow，结论落地后即移除）。
 #
-# 第二轮判决性发现：
-#   - ADSI ValidateCredentials(zhuye_ci, pw) = True（账户与密码正确）
-#   - 4625: user=NOUSER, SubStatus=0xc0000064(NO_SUCH_USER), LogonType=8 —— sshd 在
-#     用户查找阶段即拒绝，用户名从未送达 LSA
-#   - Get-LocalUser 显示 PasswordRequired=False（UF_PASSWD_NOTREQD 标志异常）
-#   - sshd -T 无任何 Allow/Deny 限制，password/kbd-interactive 均启用
-# 第三轮按因果链验证「UF_PASSWD_NOTREQD 导致 sshd 拒绝」假设：
-#   阶段1: 基线复现（未修复）→ 阶段2: Set-LocalUser -PasswordRequired $true 后复测
-#   → 阶段3: net user 创建对照账户交叉验证 → 阶段4: 桥接完整验收（候选服务端修复）
+# R3 时间线判决性事实（同一失败认证内）：
+#   sshd.exe 产生多次 zhuye_ci 4624 成功登录(LogonType=3) + 一次 4625 NOUSER
+#   (0xc0000064 NO_SUCH_USER, LogonType=8) —— 凭据校验成功但 SSH 层仍拒绝；
+#   源码证实密码校验走自定义 SSH-LSA 认证包(ssh-lsa.dll, LsaLogonUser "SSH-LSA")。
+# R4 修正 R3 两处探针缺陷并补齐三块决定性证据：
+#   1. Set-LocalUser 无 -PasswordRequired 参数 → 改用 net user /passwordreq:yes
+#   2. net user /add 超长密码交互卡死 → 加 /y
+#   3. 新增 sshd OpenSSH/Operational VERBOSE 日志与 SSH-LSA 注册状态取证
 
 name: ci-ssh-e2e-probe
 
@@ -29,7 +28,7 @@ permissions:
 
 jobs:
   probe:
-    name: ssh 方案探针 R3 (windows-latest)
+    name: ssh 方案探针 R4 (windows-latest)
     runs-on: windows-latest
     timeout-minutes: 25
     env:
@@ -89,8 +88,8 @@ jobs:
             New-LocalUser -Name $ciUser -Password $secPass -FullName 'ZhuYe CI SSH User' -AccountNeverExpires | Out-Null
           }
           Add-LocalGroupMember -Group 'Users' -Member $ciUser -ErrorAction SilentlyContinue
-          Write-Host '--- 修复前账户标志（阶段1基线）---'
-          Get-LocalUser -Name $ciUser | Format-List Name,Enabled,PasswordRequired,PasswordNeverExpires,PasswordLastSet
+          Write-Host '--- net user 修复前标志 ---'
+          net user $ciUser | Select-String -Pattern 'Password required|Password last set|Account active|Last logon'
 
           Add-Type -AssemblyName System.DirectoryServices.AccountManagement
           $ctx = [System.DirectoryServices.AccountManagement.PrincipalContext]::new('Machine')
@@ -99,6 +98,12 @@ jobs:
           Start-Service sshd
           Add-Content 'C:\ProgramData\ssh\sshd_config' "`nLogLevel VERBOSE"
           Restart-Service sshd
+
+          # SSH-LSA 认证包注册状态取证
+          Write-Host '--- LSA 认证包注册 ---'
+          reg query 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa' /v 'Authentication Packages' 2>&1
+          reg query 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa' /v 'Security Packages' 2>&1
+          Get-ChildItem 'C:\Windows\System32\OpenSSH' -Filter '*.dll' | ForEach-Object { Write-Host "  $($_.Name)" }
 
           $repoDir = 'C:\zhuye-ci-repo'
           New-Item -ItemType Directory -Force -Path $repoDir | Out-Null
@@ -110,7 +115,7 @@ jobs:
           git -C $repoDir commit -m 'init'
           icacls $repoDir /grant "${ciUser}:(OI)(CI)F" /T | Out-Null
 
-      - name: 探针 R3 —— 基线复现 / 标志修复复测 / 对照账户 / 桥接验收
+      - name: 探针 R4 —— 基线 / PasswordRequired 修复 / 简密码对照 / 桥接验收
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -139,29 +144,45 @@ jobs:
             [string]$stdout = ''
             if (Test-Path $outF) { $stdout = [string](Get-Content $outF -Raw) }
             Write-Host "===PROBE=== name=$Name exit=$code stdout=$($stdout.Trim())"
-            if ((Test-Path $vvv) -and $code -ne 0) {
-              Get-Content $vvv -Tail 8 | ForEach-Object { Write-Host ("  " + $_.TrimEnd()) }
-            }
             "$stdout".Trim() | Set-Content -Path "probe_results/$Name.txt"
             "exit=$code" | Add-Content -Path "probe_results/$Name.txt"
           }
 
-          # 阶段1: 基线复现（PasswordRequired=False 原始状态）
-          Invoke-AuthProbe -Name 'R3-baseline-system32' -SshPath $sysSsh -User 'zhuye_ci'
+          # 阶段1: 基线复现
+          Invoke-AuthProbe -Name 'R4-baseline-system32' -SshPath $sysSsh -User 'zhuye_ci'
 
-          # 阶段2: 打上 PasswordRequired=$true 标志后复测（候选服务端修复）
-          Set-LocalUser -Name 'zhuye_ci' -PasswordRequired $true -PasswordNeverExpires $true
-          Add-Type -AssemblyName System.DirectoryServices.AccountManagement
-          $ctx = [System.DirectoryServices.AccountManagement.PrincipalContext]::new('Machine')
-          Write-Host "===ADSI_VALIDATE=== 修复后: $($ctx.ValidateCredentials('zhuye_ci', $env:CI_PASS))"
-          Get-LocalUser -Name 'zhuye_ci' | Format-List Name,PasswordRequired,PasswordNeverExpires
-          Invoke-AuthProbe -Name 'R3-fixed-system32' -SshPath $sysSsh -User 'zhuye_ci'
-          Invoke-AuthProbe -Name 'R3-fixed-gitssh' -SshPath $gitSsh -User 'zhuye_ci'
+          # 阶段2: net user /passwordreq:yes 修复标志后复测（候选服务端修复）
+          net user zhuye_ci /passwordreq:yes /y 2>&1 | ForEach-Object { Write-Host "  passwordreq: $_" }
+          net user zhuye_ci /homedir:'C:\Users\zhuye_ci' /y 2>&1 | Select-Object -First 1
+          Write-Host '--- net user 修复后标志 ---'
+          net user zhuye_ci | Select-String -Pattern 'Password required|Account active|Home directory|Last logon|Logon script'
+          Invoke-AuthProbe -Name 'R4-flagfix-system32' -SshPath $sysSsh -User 'zhuye_ci'
+          Invoke-AuthProbe -Name 'R4-flagfix-gitssh' -SshPath $gitSsh -User 'zhuye_ci'
 
-          # 阶段3: net user 创建对照账户（PasswordRequired 默认为 Yes）
-          net user zhuye_ci2 "$env:CI_PASS" /add /fullname:'ZhuYe CI SSH User 2' 2>&1 | ForEach-Object { Write-Host "  net user: $_" }
-          net localgroup users zhuye_ci2 /add 2>&1 | ForEach-Object { Write-Host "  net localgroup: $_" }
-          Invoke-AuthProbe -Name 'R3-netuser-system32' -SshPath $sysSsh -User 'zhuye_ci2'
+          # 阶段3: net user 创建简密码对照账户（密码 ≤14 字符避免交互；复杂度达标）
+          net user zhuye_ci3 'Aa1!aaaa' /add /y /fullname:'ZhuYe CI SSH User 3' 2>&1 | ForEach-Object { Write-Host "  netuser3: $_" }
+          net localgroup users zhuye_ci3 /add 2>&1 | Select-Object -First 1
+          $env:ZHUYE_SSH_ASKPASS_SECRET = 'Aa1!aaaa'
+          $kh3 = Join-Path $env:TEMP 'kh_R4-netuser3'
+          $outF3 = Join-Path $env:TEMP 'out_R4-netuser3.txt'
+          & $sysSsh -o StrictHostKeyChecking=no -o "UserKnownHostsFile=$kh3" -o ConnectTimeout=10 `
+            -o PreferredAuthentications=password -o NumberOfPasswordPrompts=1 `
+            zhuye_ci3@127.0.0.1 'echo PROBE_AUTH_OK' 1> $outF3 2> $null
+          $code3 = $LASTEXITCODE
+          $stdout3 = if (Test-Path $outF3) { [string](Get-Content $outF3 -Raw) } else { '' }
+          Write-Host "===PROBE=== name=R4-netuser3 exit=$code3 stdout=$($stdout3.Trim())"
+          $env:ZHUYE_SSH_ASKPASS_SECRET = $script:Pass
+
+          # 阶段4: 桥接完整验收（System32 默认）
+          $env:ZHUYE_BRIDGE_BIN = (Join-Path (Get-Location) '.ci-e2e-bins\desktop_ipc_bridge.exe')
+          $env:ZHUYE_SSH_ASKPASS_BIN = (Join-Path (Get-Location) '.ci-e2e-bins\zhuye-ssh-askpass.exe')
+          python tests/live/windows_ssh_acceptance.py `
+            --host 127.0.0.1 --port 22 --user zhuye_ci `
+            --password $env:CI_PASS `
+            --remote-cwd '/c/zhuye-ci-repo' --expected-file 'README.md'
+          $codeD = $LASTEXITCODE
+          "exit=$codeD" | Set-Content -Path 'probe_results/D-bridge-default.txt'
+          Write-Host "===PROBE=== name=D-bridge-default exit=$codeD"
 
           Write-Host '=== 探针矩阵汇总 ==='
           Get-ChildItem probe_results -File | ForEach-Object {
@@ -169,58 +190,44 @@ jobs:
           }
           exit 0
 
-      - name: 探针 D —— 桥接完整验收（System32 默认，服务端修复后预期通过）
-        shell: pwsh
-        continue-on-error: true
-        env:
-          ZHUYE_BRIDGE_BIN: ${{ github.workspace }}\.ci-e2e-bins\desktop_ipc_bridge.exe
-          ZHUYE_SSH_ASKPASS_BIN: ${{ github.workspace }}\.ci-e2e-bins\zhuye-ssh-askpass.exe
-        run: |
-          $ErrorActionPreference = 'Continue'
-          New-Item -ItemType Directory -Force -Path probe_results | Out-Null
-          python tests/live/windows_ssh_acceptance.py `
-            --host 127.0.0.1 --port 22 --user zhuye_ci `
-            --password $env:CI_PASS `
-            --remote-cwd '/c/zhuye-ci-repo' --expected-file 'README.md'
-          $code = $LASTEXITCODE
-          "exit=$code" | Set-Content -Path 'probe_results/D-bridge-default.txt'
-          Write-Host "===PROBE=== name=D-bridge-default exit=$code （服务端修复后预期 exit=0）"
-          exit 0
-
-      - name: 取证 —— 4624/4625 时间线与账户对照
+      - name: 取证 —— sshd VERBOSE 日志与 4624/4625 时间线
         if: always()
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
           $since = (Get-Date).AddMinutes(-20)
-          $report = @()
 
-          $events = Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4624, 4625; StartTime = $since } -MaxEvents 120 -ErrorAction SilentlyContinue
+          Write-Host '--- OpenSSH/Operational 事件文本 ---'
+          $op = wevtutil qe 'OpenSSH/Operational' /f:text /c:60 2>&1 | Out-String
+          Write-Host $op
+          $op | Set-Content diag/sshd_operational.txt
+
+          $report = @()
+          $events = Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4624, 4625; StartTime = $since } -MaxEvents 150 -ErrorAction SilentlyContinue
           foreach ($e in @($events)) {
             $xml = [xml]$e.ToXml()
             $d = @{}
             foreach ($x in $xml.Event.EventData.Data) { $d[$x.Name] = $x.'#text' }
             $u = $d['TargetUserName']
-            if ($u -notin @('zhuye_ci', 'zhuye_ci2', 'NOUSER')) { continue }
+            if ($u -notin @('zhuye_ci', 'zhuye_ci2', 'zhuye_ci3', 'NOUSER')) { continue }
             if ($e.Id -eq 4624) {
-              $line = "4624 OK   time=$($e.TimeCreated.ToString('HH:mm:ss')) user=$u LogonType=$($d['LogonType']) proc=$($d['ProcessName'])"
+              $line = "4624 OK   time=$($e.TimeCreated.ToString('HH:mm:ss.fff')) user=$u LogonType=$($d['LogonType']) proc=$($d['ProcessName'])"
             } else {
-              $line = "4625 FAIL time=$($e.TimeCreated.ToString('HH:mm:ss')) user=$u Status=$($d['Status']) SubStatus=$($d['SubStatus']) LogonType=$($d['LogonType']) proc=$($d['ProcessName'])"
+              $line = "4625 FAIL time=$($e.TimeCreated.ToString('HH:mm:ss.fff')) user=$u Status=$($d['Status']) SubStatus=$($d['SubStatus']) LogonType=$($d['LogonType']) proc=$($d['ProcessName'])"
             }
-            Write-Host "  $line"
+            $line | Out-Host
             $report += $line
           }
           $report | Set-Content diag/events_timeline.txt
           Copy-Item (Join-Path $env:TEMP 'vvv_*.log') diag/ -ErrorAction SilentlyContinue
           Copy-Item (Join-Path $env:TEMP 'out_*.txt') diag/ -ErrorAction SilentlyContinue
-          Get-LocalUser | Format-List Name,Enabled,PasswordRequired | Out-String | Set-Content diag/users_dump.txt
           exit 0
 
       - name: 上传诊断日志产物
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ssh-probe-diag-r3
+          name: ssh-probe-diag-r4
           path: |
             probe_results/
             diag/
@@ -232,13 +239,13 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           $names = [ordered]@{
-            'R3-baseline-system32.txt' = '阶段1. 基线复现（PasswordRequired=False）'
-            'R3-fixed-system32.txt'    = '阶段2. 修复后 System32 ssh（候选服务端修复）'
-            'R3-fixed-gitssh.txt'      = '阶段2. 修复后 Git OpenSSH'
-            'R3-netuser-system32.txt'  = '阶段3. net user 对照账户'
+            'R4-baseline-system32.txt' = '阶段1. 基线复现'
+            'R4-flagfix-system32.txt'  = '阶段2. passwordreq:yes 后 System32 ssh'
+            'R4-flagfix-gitssh.txt'    = '阶段2. passwordreq:yes 后 Git OpenSSH'
+            'R4-netuser3.txt'          = '阶段3. net user 简密码对照账户'
             'D-bridge-default.txt'     = '阶段4. 桥接完整验收（System32 默认）'
           }
-          $lines = @('## Windows SSH E2E 认证方案探针结果 R3', '')
+          $lines = @('## Windows SSH E2E 认证方案探针结果 R4', '')
           foreach ($k in $names.Keys) {
             $p = Join-Path 'probe_results' $k
             $val = if (Test-Path $p) { (Get-Content $p -Raw).Trim() } else { '（未产出）' }
