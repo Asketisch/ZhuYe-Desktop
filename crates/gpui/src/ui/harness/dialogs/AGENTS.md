@@ -1,0 +1,19 @@
+# crates/gpui/src/ui/harness/dialogs/ —— 外壳弹窗
+
+> **何时读我**：修改「关于」弹窗、外部会话导入向导或 SSH 远程工作区建连 / 目录挑选弹窗前读我。
+
+## 核心文件导航
+
+- `ssh_workspace_dialog`・`ssh_workspace_dir`・`ssh_workspace_state`・`ssh_workspace_async`・`ssh_workspace_tests`（侧栏 `+` / 菜单与 Composer 选择器统一唤起的两步式 SSH 远程工作区建连与目录挑选弹窗：先选择已保存主机或快捷新建并完成 `known_hosts` 核验，随后交互浏览并选中远端工作区目录再完成绑定打开）
+- `import_dialog`・`import_dialog_parts`・`import_dialog_state`・`import_dialog_tests`（`import_dialog_fixtures` 测试专用 serde_json 转义 JSONL fixture）外部会话发现・筛选・预演・批量导入向导弹窗与一键跳转
+- `about_dialog`（`AboutDialog` 关于弹窗，由 `nav_shell_actions` 唤起）
+
+## 本层契约
+
+- 颜色 / 圆角 / 字号 / 间距一律消费 `theme::tokens::ZhuyeTheme` 与 `ui/primitives` 原语，禁止硬编码 `rgb(...)` / `rgba(...)`；全部 `.rs` 文件 ≤ 500 行、注释一律中文。
+- 本子域模块经 `harness/mod.rs` 的 `pub use dialogs::…` 垫片仍可用旧路径 `harness::<模块>` 访问；调用方迁到 `harness::dialogs::<模块>` 后逐项移除垫片。
+
+## 深入阅读
+
+- [../AGENTS.md](../AGENTS.md) — `harness/` 路由篇
+- [../../AGENTS.md](../../AGENTS.md) — `ui/` 路由篇与跨域契约
