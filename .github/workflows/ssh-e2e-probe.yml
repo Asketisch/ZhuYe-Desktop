@@ -1,13 +1,13 @@
-# Windows SSH E2E 认证方案线上探针（临时 workflow，结论落地后即移除）。
+# Windows SSH E2E 认证方案线上探针 · 第二轮（临时 workflow，结论落地后即移除）。
 #
-# 背景：`ssh remote e2e (windows-latest)` 在 Server 2025 runner 上报
-# `zhuye_ci@127.0.0.1: Permission denied (publickey,password,keyboard-interactive)`。
-# 本探针在同一 runner 环境逐一实测候选方案（全部无头、零编译，复用既有 E2E 产物）：
-#   A. System32 Win32-OpenSSH + SSH_ASKPASS_REQUIRE=force（现状；-vvv 观测 askpass 是否被拉起）
-#   B. Git for Windows OpenSSH (`Git\usr\bin\ssh.exe`) + 同一 askpass（候选修复）
-#   C. 公钥认证 BatchMode（兜底数据点）
-#   D. 桥接 `zhuye_remote_test` 复现（默认 System32 sshBin，预期复现 Permission denied）
-#   E. 桥接完整验收 + `--ssh-bin` Git OpenSSH（候选修复全链路）
+# 第一轮结论：System32 ssh 9.5p2 / Git OpenSSH 10.6p2 两种客户端 + askpass 全部
+# `Permission denied (publickey,password,keyboard-interactive)`，桥接链路同败 ——
+# 认证本身全灭，与客户端无关。第二轮升级为审判级诊断，分清三种根因：
+#   1. 账户密码与预期不符     → ADSI ValidateCredentials 直接验证
+#   2. LSA/sshd 拒绝正确密码  → Security 4625 事件 Status/SubStatus 码 + sshd 日志
+#   3. 客户端未提交密码       → 正确放置的 -vvv 调试日志（上传产物）
+# 同时修复第一轮的三个探针缺陷：`-vvv` 误入远端命令、`$null.Trim()` 报错、
+# Summary 步骤 `` `" `` 转义吞噬字符串导致的解析错误。
 
 name: ci-ssh-e2e-probe
 
@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       artifact_run_id:
-        description: '复用 e2e-bins-windows-x86_64 产物所在 run id（默认取首次失败 run）'
+        description: '复用 e2e-bins-windows-x86_64 产物所在 run id'
         required: false
         default: '49312869043'
 
@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   probe:
-    name: ssh 方案探针 (windows-latest)
+    name: ssh 方案探针 R2 (windows-latest)
     runs-on: windows-latest
     timeout-minutes: 25
     env:
@@ -77,16 +77,31 @@ jobs:
           New-Item -Path 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null
           New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value $gitBash -PropertyType String -Force | Out-Null
 
+          # 探针会反复试错密码，放宽锁定/过期策略避免中途锁定污染诊断
+          net accounts /lockoutthreshold:0 | Out-Null
+          net accounts /maxpwage:unlimited | Out-Null
+
           $ciUser = 'zhuye_ci'
           $secPass = ConvertTo-SecureString $env:CI_PASS -AsPlainText -Force
           if (Get-LocalUser -Name $ciUser -ErrorAction SilentlyContinue) {
-            Set-LocalUser -Name $ciUser -Password $secPass
+            Set-LocalUser -Name $ciUser -Password $secPass -AccountNeverExpires
           } else {
-            New-LocalUser -Name $ciUser -Password $secPass -FullName 'ZhuYe CI SSH User' | Out-Null
+            New-LocalUser -Name $ciUser -Password $secPass -FullName 'ZhuYe CI SSH User' -AccountNeverExpires | Out-Null
           }
           Add-LocalGroupMember -Group 'Users' -Member $ciUser -ErrorAction SilentlyContinue
 
+          # 服务端直接验证密码正确性（与 ssh 客户端完全解耦）
+          Add-Type -AssemblyName System.DirectoryServices.AccountManagement
+          $ctx = [System.DirectoryServices.AccountManagement.PrincipalContext]::new('Machine')
+          $adsiOk = $ctx.ValidateCredentials($ciUser, $env:CI_PASS)
+          Write-Host "===ADSI_VALIDATE=== zhuye_ci 密码验证: $adsiOk"
+          Get-LocalUser -Name $ciUser | Format-List Name,Enabled,PasswordRequired,PasswordNeverExpires,PasswordLastSet,UserMayChangePassword,AccountExpires,LastLogon
+
           Start-Service sshd
+          # 提升 sshd 服务端日志级别，便于审计认证失败细节
+          Add-Content 'C:\ProgramData\ssh\sshd_config' "`nLogLevel VERBOSE"
+          Restart-Service sshd
+
           $repoDir = 'C:\zhuye-ci-repo'
           New-Item -ItemType Directory -Force -Path $repoDir | Out-Null
           Set-Content -Path (Join-Path $repoDir 'README.md') -Value "ZhuYe Windows SSH CI"
@@ -97,76 +112,75 @@ jobs:
           git -C $repoDir commit -m 'init'
           icacls $repoDir /grant "${ciUser}:(OI)(CI)F" /T | Out-Null
 
-      - name: 探针 A/B/C —— 原生 ssh 认证矩阵（System32 askpass / Git ssh askpass / 公钥）
+      - name: 探针矩阵 —— 双客户端 × 密码/KI/公钥 + askpass 自检
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          New-Item -ItemType Directory -Force -Path probe_results | Out-Null
+          New-Item -ItemType Directory -Force -Path probe_results, diag | Out-Null
           $script:Pass = $env:CI_PASS
           $script:Askpass = Join-Path (Get-Location) '.ci-e2e-bins\zhuye-ssh-askpass.exe'
           if (-not (Test-Path $script:Askpass)) { throw "askpass 不存在: $script:Askpass" }
           $sysSsh = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh.exe'
           $gitSsh = 'C:\Program Files\Git\usr\bin\ssh.exe'
-          Write-Host "System32 ssh 存在: $(Test-Path $sysSsh)"
-          Write-Host "Git ssh 存在: $(Test-Path $gitSsh)"
-          Write-Host "PATH 胜出的 ssh: $((Get-Command ssh -ErrorAction SilentlyContinue).Source)"
-          Write-Host "System32 版本: $(& $sysSsh -V 2>&1)"
-          Write-Host "Git ssh 版本: $(& $gitSsh -V 2>&1)"
-          Write-Host 'sshd_config 关键项:'
-          Get-Content 'C:\ProgramData\ssh\sshd_config' -ErrorAction SilentlyContinue |
-            Select-String -Pattern '^\s*(PasswordAuthentication|PubkeyAuthentication|AuthorizedKeysFile|KbdInteractiveAuthentication)' |
-            ForEach-Object { Write-Host "  $($_.Line.Trim())" }
+
+          # askpass 独立自检：不经 ssh 直接执行，确认能吐出密码
+          $env:ZHUYE_SSH_ASKPASS_SECRET = $env:CI_PASS
+          $apOut = & $script:Askpass
+          $apCode = $LASTEXITCODE
+          $apLen = if ($null -ne $apOut) { ("$apOut").Trim().Length } else { -1 }
+          Write-Host "===ASKPASS_STANDALONE=== exit=$apCode len=$apLen"
+          "exit=$apCode len=$apLen" | Set-Content diag/askpass_standalone.txt
+          Remove-Item Env:ZHUYE_SSH_ASKPASS_SECRET -ErrorAction SilentlyContinue
 
           function Invoke-AuthProbe {
-            param([string]$Name, [string]$SshPath, [string[]]$ExtraArgs = @(),
-                  [string]$PrefAuth = 'publickey,keyboard-interactive,password', [switch]$BatchMode)
+            param([string]$Name, [string]$SshPath, [string]$PrefAuth, [string[]]$ExtraArgs = @(), [switch]$BatchMode)
             $kh = Join-Path $env:TEMP "kh_$Name"
             $vvv = Join-Path $env:TEMP "vvv_$Name.log"
             $outF = Join-Path $env:TEMP "out_$Name.txt"
             if ($BatchMode) {
-              Remove-Item Env:SSH_ASKPASS, Env:SSH_ASKPASS_REQUIRE, Env:DISPLAY, Env:ZHUYE_SSH_ASKPASS_SECRET -ErrorAction SilentlyContinue
+              Remove-Item Env:SSH_ASKPASS, Env:SSH_ASKPASS_REQUIRE, Env:DISPLAY -ErrorAction SilentlyContinue
             } else {
               $env:SSH_ASKPASS = $script:Askpass
               $env:SSH_ASKPASS_REQUIRE = 'force'
               $env:DISPLAY = 'zhuye-probe:0'
               $env:ZHUYE_SSH_ASKPASS_SECRET = $script:Pass
             }
-            $sshArgs = @('-o', 'StrictHostKeyChecking=no', '-o', "UserKnownHostsFile=$kh",
+            $sshArgs = @('-vvv', '-o', 'StrictHostKeyChecking=no', '-o', "UserKnownHostsFile=$kh",
                          '-o', 'ConnectTimeout=10', '-o', "PreferredAuthentications=$PrefAuth")
             if ($BatchMode) { $sshArgs += @('-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes') }
             else { $sshArgs += @('-o', 'NumberOfPasswordPrompts=1') }
             $sshArgs += $ExtraArgs
             $sshArgs += @('zhuye_ci@127.0.0.1', 'echo PROBE_AUTH_OK')
-            & $SshPath @sshArgs -vvv 1> $outF 2> $vvv
+            & $SshPath @sshArgs 1> $outF 2> $vvv
             $code = $LASTEXITCODE
-            $stdout = ''
-            if (Test-Path $outF) { $stdout = (Get-Content $outF -Raw) }
+            [string]$stdout = ''
+            if (Test-Path $outF) { $stdout = [string](Get-Content $outF -Raw) }
             Write-Host "===PROBE=== name=$Name exit=$code stdout=$($stdout.Trim())"
             if (Test-Path $vvv) {
               Get-Content $vvv |
-                Select-String -Pattern 'askpass|read_passphrase|Permission|Authentications|denied|keyboard-interactive|password' |
-                Select-Object -First 40 | ForEach-Object { Write-Host ("  " + $_.Line.TrimEnd()) }
-              Write-Host '--- vvv 末尾 ---'
-              Get-Content $vvv -Tail 5 | ForEach-Object { Write-Host ("  " + $_.TrimEnd()) }
+                Select-String -Pattern 'Authentications|askpass|read_pass|password|passphrase|Permission|denied|Offering|Trying|userauth|No such identity|Server accepts|Next authentication|send:|received:' |
+                Select-Object -First 50 | ForEach-Object { Write-Host ("  " + $_.Line.TrimEnd()) }
             }
-            Set-Content -Path "probe_results/$Name.txt" -Value "exit=$code;stdout=$($stdout.Trim())"
+            "$stdout".Trim() | Set-Content -Path "probe_results/$Name.txt"
+            "exit=$code" | Add-Content -Path "probe_results/$Name.txt"
           }
 
-          Invoke-AuthProbe -Name 'A-system32-askpass' -SshPath $sysSsh
-          Invoke-AuthProbe -Name 'B-git-askpass' -SshPath $gitSsh
+          Invoke-AuthProbe -Name 'A2-system32-password' -SshPath $sysSsh -PrefAuth 'password'
+          Invoke-AuthProbe -Name 'A3-system32-kbdint' -SshPath $sysSsh -PrefAuth 'keyboard-interactive'
+          Invoke-AuthProbe -Name 'B2-git-password' -SshPath $gitSsh -PrefAuth 'password'
+          Invoke-AuthProbe -Name 'B3-git-kbdint' -SshPath $gitSsh -PrefAuth 'keyboard-interactive'
 
-          # C. 公钥认证兜底数据点（BatchMode，与 askpass 无关）
+          # 公钥兜底数据点（修正 ACL 写法：去掉上一轮报 Access denied 的 /setowner）
           $key = Join-Path $env:TEMP 'probe_key'
           & ssh-keygen -q -t ed25519 -N '' -f $key
           $authDir = 'C:\Users\zhuye_ci\.ssh'
           New-Item -ItemType Directory -Force -Path $authDir | Out-Null
           $authKeys = Join-Path $authDir 'authorized_keys'
-          Add-Content -Path $authKeys -Value ((Get-Content "$key.pub" -Raw).Trim())
-          icacls $authDir /inheritance:r /grant 'zhuye_ci:F' /grant 'SYSTEM:F' | Out-Null
-          icacls $authKeys /inheritance:r /grant 'zhuye_ci:F' /grant 'SYSTEM:F' | Out-Null
-          icacls $authKeys /setowner 'zhuye_ci' | Out-Null
-          Invoke-AuthProbe -Name 'C-publickey' -SshPath $sysSsh -PrefAuth 'publickey' -BatchMode `
-            -ExtraArgs @('-i', $key)
+          Set-Content -Path $authKeys -Value ((Get-Content "$key.pub" -Raw).Trim())
+          Write-Host "authorized_keys icacls 输出:"
+          icacls $authDir /inheritance:r /grant 'zhuye_ci:(OI)(CI)F' /grant 'SYSTEM:F'
+          icacls $authKeys /inheritance:r /grant 'zhuye_ci:F' /grant 'SYSTEM:F'
+          Invoke-AuthProbe -Name 'C2-publickey' -SshPath $sysSsh -PrefAuth 'publickey' -BatchMode -ExtraArgs @('-i', $key)
 
           Write-Host '=== 探针矩阵汇总 ==='
           Get-ChildItem probe_results -File | ForEach-Object {
@@ -188,8 +202,8 @@ jobs:
             --password $env:CI_PASS `
             --remote-cwd '/c/zhuye-ci-repo' --expected-file 'README.md'
           $code = $LASTEXITCODE
-          Set-Content -Path 'probe_results/D-bridge-system32.txt' -Value "exit=$code"
-          Write-Host "===PROBE=== name=D-bridge-system32 exit=$code （预期 exit=1 复现 Permission denied）"
+          "exit=$code" | Set-Content -Path 'probe_results/D-bridge-system32.txt'
+          Write-Host "===PROBE=== name=D-bridge-system32 exit=$code"
           exit 0
 
       - name: 探针 E —— 桥接完整验收 + Git OpenSSH（候选修复，须通过）
@@ -206,27 +220,90 @@ jobs:
             --remote-cwd '/c/zhuye-ci-repo' --expected-file 'README.md' `
             --ssh-bin 'C:\Program Files\Git\usr\bin\ssh.exe'
           $code = $LASTEXITCODE
-          Set-Content -Path 'probe_results/E-bridge-gitssh.txt' -Value "exit=$code"
+          "exit=$code" | Set-Content -Path 'probe_results/E-bridge-gitssh.txt'
           Write-Host "===PROBE=== name=E-bridge-gitssh exit=$code （候选修复，预期 exit=0）"
           if ($code -ne 0) { exit $code }
+
+      - name: 取证 —— LSA 失败事件码 / sshd 服务端日志 / 有效配置
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $since = (Get-Date).AddMinutes(-20)
+
+          $report = @()
+          $fails = Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4625; StartTime = $since } -MaxEvents 15 -ErrorAction SilentlyContinue
+          foreach ($e in @($fails)) {
+            $xml = [xml]$e.ToXml()
+            $d = @{}
+            foreach ($x in $xml.Event.EventData.Data) { $d[$x.Name] = $x.'#text' }
+            $line = "4625 time=$($e.TimeCreated) user=$($d['TargetUserName']) Status=$($d['Status']) SubStatus=$($d['SubStatus']) LogonType=$($d['LogonType']) proc=$($d['ProcessName'])"
+            Write-Host "  $line"
+            $report += $line
+          }
+          $okLogons = Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4624; StartTime = $since } -MaxEvents 50 -ErrorAction SilentlyContinue
+          $okCount = 0
+          foreach ($e in @($okLogons)) {
+            $xml = [xml]$e.ToXml()
+            $u = ($xml.Event.EventData.Data | Where-Object { $_.Name -eq 'TargetUserName' }).'#text'
+            if ($u -eq 'zhuye_ci') { $okCount++ }
+          }
+          $okLine = "zhuye_ci 4624 成功登录事件数: $okCount"
+          Write-Host "  $okLine"
+          $report += $okLine
+          $report | Set-Content diag/events_4625.txt
+
+          Write-Host '--- OpenSSH/Operational 事件日志 ---'
+          $sshlog = Get-WinEvent -LogName 'OpenSSH/Operational' -MaxEvents 40 -ErrorAction SilentlyContinue
+          $sshlogText = foreach ($e in @($sshlog)) { "$($e.TimeCreated) $($_.Message)" }
+          $sshlogText | ForEach-Object { Write-Host "  $_" }
+          $sshlogText | Set-Content diag/sshd_eventlog.txt
+
+          Write-Host '--- sshd 文件日志尾部 ---'
+          $fileLog = Get-Content 'C:\ProgramData\ssh\logs\sshd.log' -Tail 60 -ErrorAction SilentlyContinue
+          $fileLog | ForEach-Object { Write-Host "  $_" }
+          $fileLog | Set-Content diag/sshd_filelog.txt
+
+          Write-Host '--- sshd -T 有效配置（认证相关）---'
+          $eff = & "$env:SystemRoot\System32\OpenSSH\sshd.exe" -T 2>&1 |
+            Select-String -Pattern 'password|pubkey|kbd|authentication|authorizedkeys|allowusers|denyusers|permit|shell'
+          $eff | ForEach-Object { Write-Host "  $_" }
+          $eff | Set-Content diag/sshd_T.txt
+
+          Copy-Item (Join-Path $env:TEMP 'vvv_*.log') diag/ -ErrorAction SilentlyContinue
+          Copy-Item (Join-Path $env:TEMP 'out_*.txt') diag/ -ErrorAction SilentlyContinue
+          exit 0
+
+      - name: 上传诊断日志产物
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ssh-probe-diag
+          path: |
+            probe_results/
+            diag/
+          if-no-files-found: warn
 
       - name: 汇总探针结果到 Job Summary
         if: always()
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          $lines = @('## Windows SSH E2E 认证方案探针结果', '')
-          $names = @{
-            'A-system32-askpass.txt' = 'A. System32 ssh + askpass (现状)'
-            'B-git-askpass.txt'      = 'B. Git OpenSSH + askpass (候选)'
-            'C-publickey.txt'        = 'C. System32 ssh + 公钥 (兜底)'
-            'D-bridge-system32.txt'  = 'D. 桥接复现 (System32 默认)'
-            'E-bridge-gitssh.txt'    = 'E. 桥接验收 + Git OpenSSH (候选修复)'
+          $names = [ordered]@{
+            'A2-system32-password.txt' = 'A2. System32 ssh 密码认证 + askpass'
+            'A3-system32-kbdint.txt'   = 'A3. System32 ssh keyboard-interactive + askpass'
+            'B2-git-password.txt'      = 'B2. Git OpenSSH 密码认证 + askpass'
+            'B3-git-kbdint.txt'        = 'B3. Git OpenSSH keyboard-interactive + askpass'
+            'C2-publickey.txt'         = 'C2. System32 ssh 公钥 BatchMode'
+            'D-bridge-system32.txt'    = 'D. 桥接复现（System32 默认）'
+            'E-bridge-gitssh.txt'      = 'E. 桥接验收 + Git OpenSSH（候选修复）'
           }
+          $lines = @('## Windows SSH E2E 认证方案探针结果 R2', '')
           foreach ($k in $names.Keys) {
             $p = Join-Path 'probe_results' $k
             $val = if (Test-Path $p) { (Get-Content $p -Raw).Trim() } else { '（未产出）' }
-            $lines += ("- {0}: `{1}`" -f $names[$k], $val)
+            $lines += ('- {0}: [{1}]' -f $names[$k], $val)
           }
-          $lines -join "`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $nl = [Environment]::NewLine
+          [System.IO.File]::WriteAllText($env:GITHUB_STEP_SUMMARY, ($lines -join $nl) + $nl, [System.Text.Encoding]::UTF8)
           Get-Content $env:GITHUB_STEP_SUMMARY
