@@ -41,6 +41,10 @@ pub struct BundledPluginInfo {
     pub enabled: bool,
     pub default_enabled: bool,
     pub runtime_mounted: bool,
+    /// 已启用（`enabled == true`）但尚未激活运行（`runtime_mounted == false`）时的原因代码
+    ///（`"needs_quota"` | `"needs_api_key"` | `"awaiting_session"` | `"standby"`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inactive_reason: Option<String>,
     pub description: String,
     pub user_config: Vec<PluginUserConfigField>,
     pub current_config: serde_json::Value,
@@ -133,11 +137,26 @@ pub async fn list_bundled_plugins(agent: &MinimalAgent) -> Vec<BundledPluginInfo
                 "lsp" => enabled && agent.tools().get("lsp").is_some(),
                 _ => enabled,
             };
+            let inactive_reason = if enabled && !runtime_mounted {
+                Some(
+                    match *name {
+                        "smart-switch" => "needs_quota",
+                        "web-search" => "needs_api_key",
+                        "lsp" | "tool-defer" | "notebook" => "standby",
+                        _ if agent.bound_session_id().is_none() => "awaiting_session",
+                        _ => "standby",
+                    }
+                    .to_string(),
+                )
+            } else {
+                None
+            };
             BundledPluginInfo {
                 name: (*name).to_string(),
                 enabled,
                 default_enabled: *default_on,
                 runtime_mounted,
+                inactive_reason,
                 description: bundled_description(name).to_string(),
                 user_config,
                 current_config: raw
@@ -301,13 +320,23 @@ mod tests {
             .expect("model-routing bundled entry");
         assert!(mr.enabled);
         assert!(mr.default_enabled);
+        assert_eq!(mr.inactive_reason.as_deref(), Some("awaiting_session"));
         assert!(mr.user_config.iter().any(|f| f.key == "auto_tier"));
+
+        let sw = bundled
+            .iter()
+            .find(|b| b.name == "smart-switch")
+            .expect("smart-switch bundled entry");
+        assert!(sw.enabled);
+        assert!(!sw.runtime_mounted);
+        assert_eq!(sw.inactive_reason.as_deref(), Some("needs_quota"));
 
         let td = bundled
             .iter()
             .find(|b| b.name == "tool-defer")
             .expect("tool-defer bundled entry");
         assert!(!td.enabled);
+        assert!(td.inactive_reason.is_none());
 
         assert!(
             validate_plugin_config("model-routing", serde_json::json!({"hysteresis": 0})).is_err()

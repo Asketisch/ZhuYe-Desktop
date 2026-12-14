@@ -31,6 +31,9 @@ pub mod plugins;
 pub mod preference;
 pub mod preview;
 pub mod prompts;
+#[cfg(test)]
+mod prompts_tests;
+mod prompts_unbound;
 pub mod pty;
 pub mod runtime_status;
 pub mod search;

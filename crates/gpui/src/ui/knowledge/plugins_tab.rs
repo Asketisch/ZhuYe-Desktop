@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
-    AnyElement, App, Entity, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
-    Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::domain::download_mirrors::{
     current_plugin_platform_slug, current_plugin_target_triple, plugin_target_matches_host,
@@ -16,7 +16,7 @@ use zhuye_desktop_host::services::plugins::{BundledPluginInfo, PluginInfo, Plugi
 
 use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
 use crate::ui::knowledge::plugin_config_form::{PickConfigPathCb, render_user_config_panel};
-use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, tr};
+use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, tr, with_tooltip};
 
 pub(crate) type UnitPluginCb = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type TogglePluginCb = Rc<dyn Fn(String, bool, &mut Window, &mut App)>;
@@ -157,13 +157,42 @@ fn render_bundled_row(
     let fields_cfg = b.user_config.clone();
     let next = !b.enabled;
 
-    let runtime_badge = if b.runtime_mounted {
+    let runtime_badge: AnyElement = if b.runtime_mounted {
         badge_pill(
             tr("marketplace.runtimeActive", cx),
             t.accent_soft,
             t.accent,
             t,
         )
+    } else if b.enabled {
+        let (label_key, tip_key) = match b.inactive_reason.as_deref() {
+            Some("needs_quota") => (
+                "marketplace.runtimeNeedsQuota",
+                "marketplace.runtimeNeedsQuotaTip",
+            ),
+            Some("needs_api_key") => (
+                "marketplace.runtimeNeedsApiKey",
+                "marketplace.runtimeNeedsApiKeyTip",
+            ),
+            Some("awaiting_session") => (
+                "marketplace.runtimeAwaitingSession",
+                "marketplace.runtimeAwaitingSessionTip",
+            ),
+            _ => (
+                "marketplace.runtimeStandby",
+                "marketplace.runtimeStandbyTip",
+            ),
+        };
+        with_tooltip(
+            div().id(("pl-bun-rt", idx)).child(badge_pill(
+                tr(label_key, cx),
+                t.surface_2,
+                t.fg_2,
+                t,
+            )),
+            tr(tip_key, cx),
+        )
+        .into_any_element()
     } else {
         badge_pill(
             tr("marketplace.runtimeInactive", cx),

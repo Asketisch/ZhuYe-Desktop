@@ -232,3 +232,47 @@ async fn submit_op_returns_err_when_not_installed() {
         "error message must explain root cause: {err_msg}"
     );
 }
+
+/// 刚完成 rebind 时立即调用 `prompt_command` 必须自动等待 `smart-prompt` 插件异步挂载完成，
+/// 不得抢跑在 `bootstrap_plugins_v2` 之前触发 `plugin_disabled` 误报。
+#[tokio::test]
+async fn prompt_command_after_rebind_waits_for_smart_prompt_mount() {
+    let agent = MinimalAgent::new_empty_isolated();
+    agent.install_agent_thread().await;
+
+    let sid = zhuye_protocol::ThreadId::new();
+    agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
+    let mut rx = agent.subscribe_session();
+
+    crate::services::prompts::prompt_command(
+        &agent,
+        zhuye_protocol::PromptAction::Select {
+            selection: Some(zhuye_protocol::PromptSelection::Auto),
+        },
+    )
+    .await
+    .expect("绑定后紧接调用 prompt_command 不得返回 Err");
+
+    let mut saw_switched = false;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    while tokio::time::Instant::now() < deadline {
+        match tokio::time::timeout_at(deadline, rx.recv()).await {
+            Ok(Ok(ev)) => match ev.msg {
+                zhuye_protocol::EventMsg::PromptSwitched(ps) => {
+                    assert_eq!(ps.selection, zhuye_protocol::PromptSelection::Auto);
+                    saw_switched = true;
+                    break;
+                }
+                zhuye_protocol::EventMsg::Error(e) if e.code == "plugin_disabled" => {
+                    panic!("smart-prompt 默认开启且绑定等待就绪后不应报 plugin_disabled: {e:?}");
+                }
+                _ => {}
+            },
+            _ => break,
+        }
+    }
+    assert!(
+        saw_switched,
+        "应收到 SmartPromptOpHandler 回传的 PromptSwitched"
+    );
+}
