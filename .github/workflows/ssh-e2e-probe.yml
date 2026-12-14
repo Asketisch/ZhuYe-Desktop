@@ -93,6 +93,7 @@ jobs:
           Add-LocalGroupMember -Group 'Users' -Member $ciUser -ErrorAction SilentlyContinue
 
           # ---- 公钥认证基建：runner 默认密钥 + agent + zhuye_ci authorized_keys ----
+          Set-Service ssh-agent -StartupType Manual
           Start-Service ssh-agent
           $sshKey = 'C:\zhuye-ci-key'
           if (-not (Test-Path $sshKey)) { & ssh-keygen -q -t ed25519 -N '' -f $sshKey }
