@@ -1,5 +1,8 @@
 //! 会话顶部右上角 Todo / 目标 / 计划状态胶囊与右上角悬浮展开面板（兼供检查器概览复用）。
 
+#[cfg(all(test, feature = "test-support"))]
+mod todo_capsule_tests;
+
 #[path = "todo_capsule_bg.rs"]
 mod bg;
 #[path = "todo_capsule_items.rs"]
