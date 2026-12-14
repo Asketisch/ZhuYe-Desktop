@@ -406,7 +406,11 @@ impl GroupsSectionView {
         self.persist_all(true, cx);
     }
 
-    pub(super) fn persist_all(&mut self, show_toast: bool, cx: &mut Context<Self>) {
+    pub(in crate::ui::settings) fn persist_all(
+        &mut self,
+        show_toast: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.catalog.sync_to_zhuye_config(&mut self.cfg);
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             cx.notify();
