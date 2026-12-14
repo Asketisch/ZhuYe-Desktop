@@ -10,7 +10,7 @@ use zhuye_protocol::{PermissionMode, ThreadId};
 use super::SessionCoordinator;
 use super::background::{clear_background, demote_background, start_forwarder, take_background};
 use crate::state::MinimalAgent;
-use crate::state::thread_factory::{construct_thread, construct_thread_with_prompt};
+use crate::state::thread_factory::construct_thread_with_prompt;
 
 /// 把 `agent` 的当前线程换绑到指定 `sid`（带历史 preload 与可选权限模式）。
 pub(super) fn rebind_session(
@@ -93,7 +93,14 @@ fn rebind_session_inner(
         preload,
         initial_mode,
         force,
-        construct_thread,
+        |a, s, p, m| {
+            let initial_prompt = if !force && coord.bound_session_id().is_none() {
+                a.inner.pending_unbound_prompt_selection.lock().clone()
+            } else {
+                None
+            };
+            construct_thread_with_prompt(a, s, p, m, initial_prompt)
+        },
         None,
     )
 }
@@ -181,6 +188,9 @@ pub(super) fn rebind_session_with(
     *coord.thread.lock() = Some(thread.clone());
     *agent.inner.task_hook_target.write() = Some(thread.hook_engine());
     *coord.bound_session_id.lock() = Some(sid);
+    if !force {
+        *agent.inner.pending_unbound_prompt_selection.lock() = None;
+    }
     crate::state::reload::clear_pending_rebind(agent);
     coord
         .rebind_generation

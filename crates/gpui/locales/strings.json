@@ -12015,6 +12015,38 @@
     "en": "Inactive",
     "zh-CN": "未激活"
   },
+  "marketplace.runtimeNeedsQuota": {
+    "en": "Awaiting Quota",
+    "zh-CN": "待配置配额"
+  },
+  "marketplace.runtimeNeedsQuotaTip": {
+    "en": "Enabled in config. Background polling activates once at least one model group credential declares [quota] tracking.",
+    "zh-CN": "已在配置中启用；需在至少一个模型组凭据中配置 [quota] 配额监控后才会启动后台轮询。"
+  },
+  "marketplace.runtimeNeedsApiKey": {
+    "en": "Needs API Key",
+    "zh-CN": "待配密钥"
+  },
+  "marketplace.runtimeNeedsApiKeyTip": {
+    "en": "Enabled in config. Tool activates once a Web Search API key is configured.",
+    "zh-CN": "已在配置中启用；配置 Web Search API Key 后工具自动激活。"
+  },
+  "marketplace.runtimeAwaitingSession": {
+    "en": "Mount on Session",
+    "zh-CN": "待建会话"
+  },
+  "marketplace.runtimeAwaitingSessionTip": {
+    "en": "Enabled in config. Automatically mounted once you open or start a chat session.",
+    "zh-CN": "已在配置中启用；新建或打开对话进入真实会话后将自动挂载运行。"
+  },
+  "marketplace.runtimeStandby": {
+    "en": "Standby",
+    "zh-CN": "按需待命"
+  },
+  "marketplace.runtimeStandbyTip": {
+    "en": "Enabled in config and waiting for workspace activation.",
+    "zh-CN": "已在配置中启用，将在对应工作区能力开启时激活。"
+  },
   "marketplace.defaultOn": {
     "en": "Default On",
     "zh-CN": "默认开启"

@@ -172,9 +172,16 @@ async fn submit_op_with_wait(
     let thread = current_thread(agent)?;
     if matches!(
         op,
-        zhuye_protocol::Op::EnterGoalMode { .. } | zhuye_protocol::Op::ExitGoalMode
+        zhuye_protocol::Op::EnterGoalMode { .. }
+            | zhuye_protocol::Op::ExitGoalMode
+            | zhuye_protocol::Op::PromptCommand { .. }
+            | zhuye_protocol::Op::EnterPlanMode { .. }
+            | zhuye_protocol::Op::ExitPlanMode
+            | zhuye_protocol::Op::PlanApproval { .. }
+            | zhuye_protocol::Op::SetPermissionMode { .. }
+            | zhuye_protocol::Op::CyclePermissionMode
     ) {
-        // Goal 模式控制面由 `goal-mode` 内嵌插件处理，提交前必须等插件挂载就绪。
+        // Goal / Plan / SmartPrompt 控制面由内嵌运行时插件与 hook 接管，提交前必须等挂载就绪。
         wait_for_plugins_until_rebind(agent, &thread).await?;
     }
     let transition = agent.lock_session_transition().await;

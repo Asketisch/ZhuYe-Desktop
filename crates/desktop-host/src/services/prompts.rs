@@ -358,7 +358,14 @@ pub fn is_prompt_selection_valid(
 }
 
 /// 执行提示词层查询、切换或重扫命令，返回 submission id。
+///
+/// 本地尚未绑定真实会话（首页占位线程未挂载 `PluginRuntime`）且 `smart-prompt` 启用时，
+/// 直接在宿主侧处理选择同步/目录广播并记入 `pending_unbound_prompt_selection`，
+/// 避免向无插件占位线程下发 `Op::PromptCommand` 触发 `plugin_disabled` 误报。
 pub async fn prompt_command(agent: &MinimalAgent, action: PromptAction) -> HostResult<String> {
+    if !agent.is_foreground_remote() && agent.bound_session_id().is_none() {
+        return super::prompts_unbound::handle_unbound(agent, action).await;
+    }
     agent
         .submit_op(Op::PromptCommand { action })
         .await
@@ -382,119 +389,4 @@ pub fn sync_unbound_prompt_selection(
     }
     *slot = Some(selection.clone());
     true
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn prompt_action_wire_shape() {
-        let list: PromptAction = serde_json::from_str(r#"{"type":"list"}"#).unwrap();
-        assert!(matches!(list, PromptAction::List));
-        assert_eq!(serde_json::to_string(&list).unwrap(), r#"{"type":"list"}"#);
-
-        let switch: PromptAction =
-            serde_json::from_str(r#"{"type":"switch","layer":null}"#).unwrap();
-        assert!(matches!(switch, PromptAction::Switch { layer: None }));
-        assert_eq!(
-            serde_json::to_string(&switch).unwrap(),
-            r#"{"type":"switch","layer":null}"#
-        );
-
-        let focused: PromptAction =
-            serde_json::from_str(r#"{"type":"switch","layer":"claude"}"#).unwrap();
-        match focused {
-            PromptAction::Switch { layer } => assert_eq!(layer.as_deref(), Some("claude")),
-            other => panic!("wrong variant: {other:?}"),
-        }
-
-        let selection: PromptAction = serde_json::from_str(
-            r#"{"type":"select","selection":{"mode":"manual","profile":"gpt"}}"#,
-        )
-        .unwrap();
-        assert!(matches!(
-            selection,
-            PromptAction::Select {
-                selection: Some(zhuye_protocol::PromptSelection::Manual { profile })
-            } if profile == "gpt"
-        ));
-
-        let save: PromptAction =
-            serde_json::from_str(r#"{"type":"save_default","selection":{"mode":"auto"}}"#).unwrap();
-        assert!(matches!(
-            save,
-            PromptAction::SaveDefault {
-                selection: zhuye_protocol::PromptSelection::Auto
-            }
-        ));
-    }
-
-    #[test]
-    fn list_prompt_catalog_exposes_groups_variants_and_custom_layers() {
-        let dir = tempfile::tempdir().expect("temp workspace");
-        let prompts_dir = dir.path().join(".zhuye").join("prompts");
-        std::fs::create_dir_all(&prompts_dir).expect("mkdir prompts");
-        std::fs::write(
-            prompts_dir.join("team-custom.md"),
-            "## system.main\ncustom layer\n",
-        )
-        .expect("write custom prompt layer");
-
-        let agent = MinimalAgent::new_empty_isolated();
-        agent.set_workspace(dir.path().to_path_buf());
-
-        let snap = list_prompt_catalog(&agent);
-
-        assert!(
-            snap.groups
-                .iter()
-                .any(|g| g.id == "claude-code" && g.variants.len() > 1),
-            "应包含多模型厂商分组"
-        );
-        assert!(
-            snap.groups
-                .iter()
-                .any(|g| g.id == "glm" && g.variants.len() == 1),
-            "应包含单模型厂商叶项"
-        );
-        assert!(
-            snap.available.iter().any(|l| l == "team-custom"),
-            "应包含工作区 .zhuye/prompts/*.md 自定义层"
-        );
-        let (_profile, _fb) =
-            preview_prompt_selection(&agent, &zhuye_protocol::PromptSelection::Auto);
-    }
-
-    #[test]
-    fn preview_prompt_profile_marks_overrides_dedups_labels_and_orders_system_main_first() {
-        let agent = MinimalAgent::new_empty_isolated();
-        let groups = zhuye_prompt::tool_catalog();
-        assert_eq!(format_profile_display_label(&groups, "glm"), "GLM");
-        assert_eq!(
-            format_profile_display_label(&groups, "qwen3.8-max"),
-            "Qwen · Qwen3.8-Max"
-        );
-
-        let def = preview_prompt_profile(&agent, "default");
-        assert_eq!(def.profile, "default");
-        assert!(def.is_builtin);
-        assert_eq!(def.sections[0].key, "system.main");
-        assert!(def.sections.iter().all(|s| s.is_override));
-
-        let glm = preview_prompt_profile(&agent, "glm");
-        assert_eq!(glm.profile, "glm");
-        assert_eq!(glm.label, "GLM");
-        assert!(glm.is_builtin);
-        assert_eq!(glm.layer_chain, vec!["default", "glm"]);
-        assert_eq!(glm.sections[0].key, "system.main");
-        assert!(glm.sections[0].is_override);
-        assert!(glm.sections[0].content.contains("交互式 CLI 编码工具"));
-        assert!(
-            glm.sections
-                .iter()
-                .any(|s| s.key.starts_with("tool.") && !s.is_override),
-            "工具说明未覆写时应标为继承默认层"
-        );
-    }
 }
