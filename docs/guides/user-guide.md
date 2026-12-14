@@ -72,7 +72,7 @@ cargo run -p gpui --bin zhuye-desktop
 | 聊天渲染 | 自研流式 Markdown + Mermaid / LaTeX SVG 光栅化 + 语法高亮 + 图片灯箱；工具连续调用与思考混合活动折叠分组、回合交付物摘要与 `presented` 核心交付徽章（`WorkspaceChanges`）；120Hz 批交付渲染与一键回到底部 |
 | 审批与问答 | 工具 / 钩子 / 计划审批弹窗与内联条（允许一次 / 始终允许 / 内联编辑 JSON 参数再授权 `ApproveEdited` / 拒绝）；多题问答选项卡与历史卡片；全 schema MCP Elicitation 表单/URL 面板；计划审阅与执行 |
 | 终端 | 原生 `alacritty_terminal` + `portable-pty` GPU 栅格终端页签（CJK 宽字符、SGR 鼠标） |
-| 浏览器 | 底部停靠「浏览器」多标签页签与 Chat/Agents 实时预览卡：支持独立 **CEF OSR Sidecar**（扩展中心一键镜像安装/离线 `.tar.xz` 导入）与本机 Chrome/Edge/Chromium **CDP** 自动回退，内置 13 项原生 `browser_*` 工具与 `@playwright/cli` 协同（见 [../plans/browser-control.md](../plans/browser-control.md)） |
+| 浏览器 | 底部停靠「浏览器」多标签页签与 Chat/Agents 实时预览卡：**安装包默认内置 CEF OSR Sidecar**（开箱即享零拷贝流畅渲染），开发构建或按需回退支持本机 Chrome/Edge/Chromium **CDP**，内置 13 项原生 `browser_*` 工具与 `@playwright/cli` 协同（见 [../plans/browser-control.md](../plans/browser-control.md)） |
 | 编排与扩展 | 子代理（异步挂起与来源徽章）、任务板 / 团队 / Squad、目标模式、定时任务、流水线；侧通道 + `/btw` 旁白问答 + 多模型匿名盲测对比（`Arena`）；23 项内置门控/运行时插件（支持 `Standard` / `Pure` 预设一键切换）、官方 5 款 Release 插件与端侧 GGUF 模型加速下载、`code-search` 代码检索、候选技能隔离审批队列、HTTP MCP OAuth 2.1 + PKCE |
 | 安全与沙箱 | 三层工具权限规则、16 事件 Hooks 守卫、OS 沙箱（Seatbelt / Landlock + seccomp）+ 出站域名白名单（`network_allowlist`）与 `strict_network`、`.git` 写保护三态开关、`zhuye-audit` 审计日志、`PromptGuard` 防注入与 `privacy-masking` 双向脱敏 |
 | 观测 | Inspector（上下文 3D 硅晶沙盘与 400 格华夫矩阵、溢出工件读取、Todo、凭证池）、Leaderboard 模型性价比 Pareto 前沿榜、Traces（`model-io` + Span 树 + `Plugins` 提示）、Usage（KPI/趋势/热力图/费率卡）与记忆溯源热度 |
@@ -107,6 +107,6 @@ cargo run -p gpui --bin zhuye-desktop
 - **`binary not found: .../target/release/zhuye-desktop`**（运行 `install.sh` 时）—— 先执行原生构建：`bash scripts/build.sh --bundles=app`（或按平台默认目标）。
 - **构建提示找不到 `zhuye-*` crate** —— submodule 未初始化：`git submodule update --init --recursive`。
 - **更新检查失败 / 离线环境报错** —— 默认会先尝试 `gh-proxy.com` 再回退 `api.github.com` 与 `latest.json`；若为离线内网或需自定义代理，可在设置页切换「直连优先」、设置 `ZHUYE_GITHUB_PROXY` 或将 `ZHUYE_UPDATE_URL` 指向自建清单端点。
-- **浏览器面板提示缺少运行时或无法启动** —— 可在扩展中心一键安装官方 CEF OSR 运行时（支持国内镜像加速或离线 `.tar.xz` 导入），或在未安装 CEF 时确保本机已安装 Chrome / Edge / Chromium（可用 `ZHUYE_BROWSER_EXECUTABLE` 指定可执行文件路径）。
+- **浏览器面板提示缺少运行时或无法启动** —— 正式安装包已默认内置 CEF OSR 运行时无需额外下载；若在源码开发构建环境下遇到回退提示，可运行 `scripts/build.sh` 打完整包、设置 `ZHUYE_CEF_DIR`，或确保本机已安装 Chrome / Edge / Chromium（可用 `ZHUYE_BROWSER_EXECUTABLE` 指定可执行文件路径）。
 
 版本历史见 [../development/changelog.md](../development/changelog.md)。

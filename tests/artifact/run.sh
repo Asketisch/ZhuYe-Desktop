@@ -228,6 +228,60 @@ if [ -n "$APP_BUNDLE" ]; then
     }
     tcase "Info.plist 版本与 Cargo.toml 一致" check_info_version
 
+    check_macos_cef_bundle() {
+        local host_app="$APP_BUNDLE/Contents/Frameworks/ZhuyeBrowserHost.app"
+        local sidecar="$host_app/Contents/MacOS/zhuye-browser-host"
+        local fw_dir="$host_app/Contents/Frameworks"
+        local meta="$host_app/Contents/Resources/runtime-meta.json"
+
+        [ -x "$sidecar" ] || {
+            echo "缺少内置 CEF Sidecar: $sidecar"
+            return 1
+        }
+        [ -s "$fw_dir/Chromium Embedded Framework.framework/Chromium Embedded Framework" ] || {
+            echo "缺少 Chromium Embedded Framework.framework: $fw_dir"
+            return 1
+        }
+        for helper in \
+            "ZhuyeBrowserHost Helper.app/Contents/MacOS/ZhuyeBrowserHost Helper" \
+            "ZhuyeBrowserHost Helper (GPU).app/Contents/MacOS/ZhuyeBrowserHost Helper (GPU)" \
+            "ZhuyeBrowserHost Helper (Plugin).app/Contents/MacOS/ZhuyeBrowserHost Helper (Plugin)" \
+            "ZhuyeBrowserHost Helper (Renderer).app/Contents/MacOS/ZhuyeBrowserHost Helper (Renderer)" \
+            "ZhuyeBrowserHost Helper (Alerts).app/Contents/MacOS/ZhuyeBrowserHost Helper (Alerts)"; do
+            [ -x "$fw_dir/$helper" ] || {
+                echo "缺少 CEF Helper 进程 bundle: $fw_dir/$helper"
+                return 1
+            }
+        done
+        [ -f "$meta" ] || {
+            echo "缺少内置 CEF 元数据: $meta"
+            return 1
+        }
+        if ! grep -Eq '"cefOsr"[[:space:]]*:[[:space:]]*true' "$meta"; then
+            echo "runtime-meta.json 未声明 cefOsr=true: $meta"
+            return 1
+        fi
+        if ! grep -Eq '"source"[[:space:]]*:[[:space:]]*"built-in"' "$meta"; then
+            echo "runtime-meta.json 未声明 source=built-in: $meta"
+            return 1
+        fi
+        if command -v codesign >/dev/null 2>&1; then
+            if ! codesign --verify --deep --strict "$host_app" 2>"$RESULT_DIR/codesign-cef-verify.log"; then
+                echo "ZhuyeBrowserHost.app 封印校验失败:"
+                tail -3 "$RESULT_DIR/codesign-cef-verify.log" 2>/dev/null | sed 's/^/         │ /'
+                return 1
+            fi
+        fi
+        if ! run_with_timeout 30 "$sidecar" --self-check >"$RESULT_DIR/cef-self-check.log" 2>&1; then
+            echo "内置 zhuye-browser-host --self-check 失败:"
+            tail -6 "$RESULT_DIR/cef-self-check.log" 2>/dev/null | sed 's/^/         │ /'
+            return 1
+        fi
+        echo "macOS 内置 CEF OSR Bundle 校验通过(5 Helpers + Framework + --self-check)"
+        return 0
+    }
+    tcase "macOS 内置 CEF OSR Bundle 完整与自检通过" check_macos_cef_bundle
+
     check_no_dev_leftovers() {
         local junk
         junk=$(find "$APP_BUNDLE" \( -name '.DS_Store' -o -name '*.map' -o -name 'node_modules' \) 2>/dev/null | head -5)
@@ -337,6 +391,8 @@ if [ -n "$APP_BUNDLE" ]; then
                 inner=$(find "$mount" -maxdepth 1 -name '*.app' 2>/dev/null | head -1)
                 if [ -z "$inner" ]; then
                     echo "DMG 顶层找不到 .app"
+                elif [ ! -s "$inner/Contents/Frameworks/ZhuyeBrowserHost.app/Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework" ]; then
+                    echo "DMG 内 .app 缺少内置 ZhuyeBrowserHost.app CEF Framework"
                 elif ! codesign --verify --deep --strict "$inner" 2> "$RESULT_DIR/codesign-dmg-verify.log"; then
                     echo "DMG 内 .app 封印校验失败(--verify --deep --strict):"
                     tail -3 "$RESULT_DIR/codesign-dmg-verify.log" 2>/dev/null | sed 's/^/         │ /'
@@ -378,6 +434,13 @@ if [ -n "$DEB_FILE" ]; then
             local exe="$root/usr/bin/zhuye-desktop"
             if [ ! -x "$exe" ]; then
                 echo ".deb 缺少可执行文件 usr/bin/zhuye-desktop(实际:$(ls "$root/usr/bin" 2>/dev/null))"
+                return 1
+            fi
+            if [ ! -x "$root/usr/bin/zhuye-browser-host" ] \
+                || [ ! -s "$root/usr/bin/cef/libcef.so" ] \
+                || [ ! -s "$root/usr/bin/cef/icudtl.dat" ] \
+                || [ ! -f "$root/usr/bin/cef/runtime-meta.json" ]; then
+                echo ".deb 缺少内置 CEF 运行时载荷(zhuye-browser-host / cef/libcef.so / icudtl.dat / runtime-meta.json)"
                 return 1
             fi
             local desktop
@@ -423,6 +486,14 @@ if [ -n "$APPIMAGE_FILE" ]; then
                 return 1
             fi
             [ -e "$root/squashfs-root/AppRun" ] || { echo "AppImage 缺 AppRun"; rm -rf "$root"; return 1; }
+            if [ ! -x "$root/squashfs-root/usr/bin/zhuye-browser-host" ] \
+                || [ ! -s "$root/squashfs-root/usr/bin/cef/libcef.so" ] \
+                || [ ! -s "$root/squashfs-root/usr/bin/cef/icudtl.dat" ] \
+                || [ ! -f "$root/squashfs-root/usr/bin/cef/runtime-meta.json" ]; then
+                echo "AppImage 缺少内置 CEF 运行时载荷(usr/bin/zhuye-browser-host / cef/libcef.so)"
+                rm -rf "$root"
+                return 1
+            fi
             local desktop
             desktop=$(find "$root/squashfs-root" -maxdepth 1 -name '*.desktop' | head -1)
             [ -n "$desktop" ] || { echo "AppImage 缺 .desktop"; rm -rf "$root"; return 1; }
@@ -499,6 +570,19 @@ if [ -n "$SETUP_FILE" ]; then
             if ! verify_windows_bin_pe "$installed_askpass" "$win_arch" "$pkg_version"; then
                 rm -rf "$install_dir"
                 echo "setup 安装包缺失或受损: zhuye-ssh-askpass.exe"
+                return 1
+            fi
+            local installed_sidecar="${install_dir}/zhuye-browser-host.exe"
+            if ! verify_windows_bin_pe "$installed_sidecar" "$win_arch" ""; then
+                rm -rf "$install_dir"
+                echo "setup 安装包缺失或受损: zhuye-browser-host.exe"
+                return 1
+            fi
+            if [ ! -s "${install_dir}/cef/libcef.dll" ] \
+                || [ ! -s "${install_dir}/cef/icudtl.dat" ] \
+                || [ ! -f "${install_dir}/cef/runtime-meta.json" ]; then
+                rm -rf "$install_dir"
+                echo "setup 安装包缺少内置 CEF 载荷(cef/libcef.dll / icudtl.dat / runtime-meta.json)"
                 return 1
             fi
             local out
@@ -587,15 +671,25 @@ $v2 = $db.GetType().InvokeMember('OpenView','InvokeMethod',$null,$db,@($q2))
 $v2.GetType().InvokeMember('Execute','InvokeMethod',$null,$v2,$null)
 $found = 0
 $askpass = 0
+$sidecar = 0
+$libcef = 0
+$icudtl = 0
+$cefmeta = 0
 while ($true) {
     $row = $v2.GetType().InvokeMember('Fetch','InvokeMethod',$null,$v2,$null)
     if ($null -eq $row) { break }
-    $n = $row.GetType().InvokeMember('StringData','GetProperty',$null,$row,@(1))
+    $raw = $row.GetType().InvokeMember('StringData','GetProperty',$null,$row,@(1))
+    $n = ($raw -split '\|')[-1]
     if ($n -eq 'zhuye-ssh-askpass.exe') { $askpass = 1; Write-Output ("ASKPASS=" + $n) }
-    if ($n -match '(zhuye|ZhuYe).*\.exe$' -and $n -ne 'zhuye-ssh-askpass.exe') { $found = 1; Write-Output ("EXE=" + $n) }
+    if ($n -eq 'zhuye-browser-host.exe') { $sidecar = 1; Write-Output ("SIDECAR=" + $n) }
+    if ($n -eq 'libcef.dll') { $libcef = 1 }
+    if ($n -eq 'icudtl.dat') { $icudtl = 1 }
+    if ($n -eq 'runtime-meta.json') { $cefmeta = 1 }
+    if ($n -match '(zhuye|ZhuYe).*\.exe$' -and $n -ne 'zhuye-ssh-askpass.exe' -and $n -ne 'zhuye-browser-host.exe') { $found = 1; Write-Output ("EXE=" + $n) }
 }
 Write-Output ("EXE_FOUND=" + $found)
 Write-Output ("ASKPASS_FOUND=" + $askpass)
+Write-Output ("CEF_FOUND=" + [int]($sidecar -eq 1 -and $libcef -eq 1 -and $icudtl -eq 1 -and $cefmeta -eq 1))
 PSEOF
 )
         psout=$(MSI_WIN="$msi_win" powershell -NoProfile -ExecutionPolicy Bypass -Command "$ps_script" 2>&1 | tr -d '\r')
@@ -603,14 +697,19 @@ PSEOF
         tpl_val=$(echo "$psout" | sed -n 's/^TEMPLATE=//p' | head -1)
         ver=$(echo "$psout" | sed -n 's/^VERSION=//p' | head -1)
         exe_found=$(echo "$psout" | sed -n 's/^EXE_FOUND=//p' | head -1)
-        local askpass_found
+        local askpass_found cef_found
         askpass_found=$(echo "$psout" | sed -n 's/^ASKPASS_FOUND=//p' | head -1)
+        cef_found=$(echo "$psout" | sed -n 's/^CEF_FOUND=//p' | head -1)
         if [ "$exe_found" != "1" ]; then
             echo ".msi File 表中未找到主 exe(COM 只读路径)"
             return 1
         fi
         if [ "$askpass_found" != "1" ]; then
             echo ".msi File 表中未找到 zhuye-ssh-askpass.exe"
+            return 1
+        fi
+        if [ "$cef_found" != "1" ]; then
+            echo ".msi File 表中缺少内置 CEF 载荷(zhuye-browser-host.exe / libcef.dll / icudtl.dat / runtime-meta.json)"
             return 1
         fi
         if [ -n "$ver" ] && [ "$ver" != "$pkg_version" ]; then
@@ -629,16 +728,21 @@ PSEOF
             windir=$(cygpath -w "$dir" 2>/dev/null || echo "$dir")
             echo "msiexec 管理映像解包(看门狗 180s)..."
             if MSYS_NO_PATHCONV=1 run_with_timeout 180 msiexec /a "$msi_win" /qn TARGETDIR="$windir"; then
-                local exe askpass_exe
+                local exe askpass_exe sidecar_exe libcef_dll icudtl_dat meta_json
                 exe=$(find "$dir" -name 'zhuye-desktop*.exe' -o -name 'ZhuYe*.exe' 2>/dev/null | head -1)
                 askpass_exe=$(find "$dir" -name 'zhuye-ssh-askpass.exe' 2>/dev/null | head -1)
-                if [ -z "$exe" ] || [ -z "$askpass_exe" ]; then
+                sidecar_exe=$(find "$dir" -name 'zhuye-browser-host.exe' 2>/dev/null | head -1)
+                libcef_dll=$(find "$dir" -name 'libcef.dll' 2>/dev/null | head -1)
+                icudtl_dat=$(find "$dir" -name 'icudtl.dat' 2>/dev/null | head -1)
+                meta_json=$(find "$dir" -name 'runtime-meta.json' 2>/dev/null | head -1)
+                if [ -z "$exe" ] || [ -z "$askpass_exe" ] || [ -z "$sidecar_exe" ] || [ -z "$libcef_dll" ] || [ -z "$icudtl_dat" ] || [ -z "$meta_json" ]; then
                     rm -rf "$dir"
-                    echo ".msi 解包后未找到主 exe 或 zhuye-ssh-askpass.exe"
+                    echo ".msi 解包后缺少主 exe、zhuye-ssh-askpass.exe 或内置 CEF 载荷"
                     return 1
                 fi
                 if ! verify_windows_bin_pe "$exe" "$win_arch" "$pkg_version" \
-                    || ! verify_windows_bin_pe "$askpass_exe" "$win_arch" "$pkg_version"; then
+                    || ! verify_windows_bin_pe "$askpass_exe" "$win_arch" "$pkg_version" \
+                    || ! verify_windows_bin_pe "$sidecar_exe" "$win_arch" ""; then
                     rm -rf "$dir"
                     return 1
                 fi

@@ -10,14 +10,13 @@
 
 | 脚本 | 干什么 | 关键入口 |
 |---|---|---|
-| `build.sh` | 按 OS 选默认打包目标的纯 Rust GPUI 原生构建 | `--fast` / `--offline` / `--locked` / `--universal` / `--bundles=` / `--target=` / `--sync-app` / `--with-cef` / `--dry-run` |
+| `build.sh` | 按 OS 选默认打包目标且默认全量内置 CEF OSR 的纯 Rust GPUI 原生构建 | `--fast` / `--offline` / `--locked` / `--universal` / `--bundles=` / `--target=` / `--sync-app` / `--dry-run` |
+| `stage-cef-bundle.sh` | 跨平台内置 CEF OSR Sidecar 定位、locale 裁剪、`runtime-meta.json` 写入、macOS Helper 签名与 WiX XML 装配助手（供 `build.sh` 调用） | `find_target_cef_dir` / `stage_cef_macos_bundle` / `merge_universal_macos_cef` / `stage_cef_flat_bundle` / `emit_cef_wix_fragments` |
 | `create_tag.sh` | 一站式发版：版本 bump + CHANGELOG 转正 + 提交 + tag + 推送 | `--dry-run` / `--no-push` / `--yes` |
 | `gc.sh` | 磁盘治理：清 `incremental` / `llvm-cov-target` / `examples` 与 Cargo 1.100 过期构建单元 | `bash scripts/gc.sh` / `gc-deep` |
 | `gen-update-keys.sh` | 生成 OTA 自更新的 minisign 密钥对（私钥不入库） | 直接运行（依赖 `minisign -G`） |
 | `gen-latest-json.sh` | 汇总各平台原生安装包生成更新清单 `latest.json`（release CI 专用） | `[--require-formats=] <目录> <版本> <owner/repo> [输出]` |
-| `gen-desktop-release-notes.py` | 扫描 `latest.json` / `browser-runtime-manifest.json` 生成结构化 Fail-Closed Release 下载矩阵正文 | `--mode desktop\|browser-runtime --tag --assets-dir --out` |
-| `package-browser-runtime.sh` | 独立编译打包 `browser-host`（`--features cef-osr`，可执行名 `zhuye-browser-host`）+ CEF 为 `.tar.xz` 扩展 | `--platform=` / `--target=` / `--cef-dir=` / `--self-check` / `--skip-build` |
-| `gen-browser-runtime-manifest.sh` | 汇总多平台 CEF 扩展 `.tar.xz` 生成 `browser-runtime-manifest.json` | `[--require-platforms=] <目录> [输出]` |
+| `gen-desktop-release-notes.py` | 扫描 `latest.json` 生成结构化 Fail-Closed Release 下载矩阵正文（含内置 CEF 说明） | `--mode desktop --tag --assets-dir --out` |
 | `gen-icons.sh` | `zhuye-agent/res/logo.png` → `assets/icons/` 全套应用图标；`res/clear-logo.png` → 彩色托盘图标 `icon32.png` + `brand-mark.png` | `--check` / `--dry-run` / `--local` / `--tray-keep` |
 | `install.sh` | 装 `zhuye-desktop` 二进制与 `ZhuYe.app` 到本机 | `--prefix=` / `--app-dir=` / `--dry-run` |
 
@@ -33,14 +32,13 @@
 
 ### `build.sh` —— 纯 Rust GPUI 原生打包契约
 
-打包前运行 `gen-icons.sh --check`，图标落后于 submodule 源图只打 WARN，不阻断；在调用 Cargo 编译前即校验 `--bundles` 合法性与冲突标志（`validate_bundles`）。按平台输出至 `target/<triple?>/<profile>/bundle/`：
-- macOS：`app,dmg`（装配 `ZhuYe.app`、`Info.plist` 读 `[workspace.package].version`、嵌入 `assets/macos/Entitlements.plist` 并执行 `codesign` 与 `--verify --deep --strict`，再经 `hdiutil` 生成 `ZhuYe_<ver>_arm64.dmg` / `ZhuYe_<ver>_x86_64.dmg` —— 即便显式 `--target=aarch64-apple-darwin` 亦统一归一化输出 `arm64` 文件名，展示文案标注 `arm64 (aarch64)`）
-- Linux：`deb`（默认；或显式 `--bundles=deb,appimage`，需 `appimagetool`，打包阶段启用 `APPIMAGE_EXTRACT_AND_RUN=1` 以兼容无 FUSE 容器；装配 `/usr/bin/zhuye-desktop`、多分辨率图标、`.desktop` 与 `DEBIAN/control` 按目标架构计算；`--with-cef` 同步打包 `/usr/bin/zhuye-browser-host` 及可选 `/usr/bin/cef`）
-- Windows：`setup`（默认通过 Inno Setup 6 `ISCC.exe` 生成支持用户级/提权切换与原生架构拦截的双语图形安装向导 `ZhuYe_<ver>_<arch>-setup.exe`）、`msi`（自动探测 WiX Toolset v3 `candle`/`light` 或 v4 `wix` CLI 生成 `ZhuYe_<ver>_<arch>_en-US.msi`，v3 下 `arm64` 显式设 `InstallerVersion="500"`）与可选便携单文件 `exe`（`--with-cef` 下 `setup`/`msi` 同步安装 `zhuye-browser-host.exe` 及可选 `cef` 目录）；MSVC 构建通过 `crates/gpui/build.rs` 内嵌 `assets/windows/app-manifest.xml`、`assets/icons/icon.ico` 与 `VS_VERSION_INFO`（`embed-resource`），目标架构由 `--target` 或 `rustc -vV` 推导（支持 `x64` / `arm64`，已停止 32 位 `x86` 支持）
+打包前运行 `gen-icons.sh --check`，图标落后于 submodule 源图只打 WARN，不阻断；在调用 Cargo 编译前即校验 `--bundles` 合法性与冲突标志（`validate_bundles`）；所有平台均无条件编译 `zhuye-browser-host --features cef-osr`（macOS 同步编译 `zhuye-browser-helper`）并调用 `stage-cef-bundle.sh` 内置完整 CEF 158 OSR 运行时（SDK 或 Sidecar 缺失时 Fail-Closed 阻断，保留 `--with-cef` 为静默兼容空参数）。按平台输出至 `target/<triple?>/<profile>/bundle/`：
+- macOS：`app,dmg`（装配 `ZhuYe.app`、`Info.plist` 读 `[workspace.package].version`、嵌入 `Contents/Frameworks/ZhuyeBrowserHost.app`（含 `zhuye-browser-host`、5 个 `Helper*.app`、`Chromium Embedded Framework.framework` 与 `Contents/Resources/runtime-meta.json`）、嵌入 `assets/macos/Entitlements.plist` 逐层 `codesign` 并严格校验 `--verify --deep --strict`，再经 `hdiutil` 生成 `ZhuYe_<ver>_arm64.dmg` / `ZhuYe_<ver>_x86_64.dmg` —— 即便显式 `--target=aarch64-apple-darwin` 亦统一归一化输出 `arm64` 文件名，展示文案标注 `arm64 (aarch64)`；`--universal` 需双架构 CEF SDK `lipo` 合并）
+- Linux：`deb`（默认；或显式 `--bundles=deb,appimage`，需 `appimagetool`，打包阶段启用 `APPIMAGE_EXTRACT_AND_RUN=1` 以兼容无 FUSE 容器；装配 `/usr/bin/zhuye-desktop`、`/usr/bin/zhuye-browser-host` 与 `/usr/bin/cef/`、多分辨率图标、`.desktop` 与 `DEBIAN/control` 按目标架构计算）
+- Windows：`setup`（默认通过 Inno Setup 6 `ISCC.exe` 生成支持用户级/提权切换与原生架构拦截的双语图形安装向导 `ZhuYe_<ver>_<arch>-setup.exe`）、`msi`（自动探测 WiX Toolset v3 `candle`/`light` 或 v4 `wix` CLI 生成 `ZhuYe_<ver>_<arch>_en-US.msi`，v3 下 `arm64` 显式设 `InstallerVersion="500"`，并经 `emit_cef_wix_fragments` 将 `zhuye-browser-host.exe` 与 `cef\` 组件打入 `<Feature>`）与可选便携单文件 `exe`；MSVC 构建通过 `crates/gpui/build.rs` 内嵌 `assets/windows/app-manifest.xml`、`assets/icons/icon.ico` 与 `VS_VERSION_INFO`（`embed-resource`），目标架构由 `--target` 或 `rustc -vV` 推导（支持 `x64` / `arm64`，已停止 32 位 `x86` 支持）
 - `gen-latest-json.sh`：扫描 `.dmg` / `.AppImage` / `.deb` / `-setup.exe` / `.msi` / `.exe`，输出含 SHA-256、字节大小与分格式 `packages` 的 `latest.json`（Windows 主格式优先 `setup` → `msi` → `exe`；强校验 `darwin-arm64` / `darwin-x86_64` / `linux-x86_64` / `windows-x86_64` / `windows-arm64` 五大主键与可选 `--require-formats=`，并写入 `darwin-aarch64` / `windows-aarch64` 兼容别名；门禁自测 `tests/static/gen-latest-json.test.sh`）
-- `gen-desktop-release-notes.py`：配合 `.github/workflows/release.yml`（`make_latest: 'true'`）与 `browser-runtime.yml`（`make_latest: 'false'` 防劫持 `/releases/latest`）产出结构化可点击下载矩阵与折叠 SHA256SUMS，缺包时 Fail-Closed 报错阻断发布；主发布 `--mode desktop` 支持通过 `--browser-assets-dir` 附带展示同版 `browser-runtime` 扩展矩阵；门禁自测 `tests/static/release-workflows.test.sh`
-- `package-browser-runtime.sh` + `gen-browser-runtime-manifest.sh`：由 `release.yml` 在推主版 tag `v*` 时通过 `browser-runtime.yml`（`workflow_call`）同步触发编译并合并附着于同版 `v*` Release（同时更新轻量滚动清单 `browser-runtime-latest` 保持 `make_latest: 'false'`；保留 `browser-runtime-v*` 供独立热修）；产出全平台 `zhuye-browser-cef-<ver>-<platform>.tar.xz`（macOS 装配 `ZhuyeBrowserHost.app` + 5 个 `Helper*.app` 并签名）与含 `releaseTag` 字段的 `browser-runtime-manifest.json`；门禁自测 `tests/static/gen-browser-runtime-manifest.test.sh`
-- `--fast` 使用 `--profile release-fast`；`--offline` / `--locked` 透传 Cargo；`CARGO_BUILD_ARGS` 支持追加构建参数；`--with-cef` 经 `build_sidecar_args` 按 `ZHUYE_CEF_DIR`/`CEF_PATH`/`ZHUYE_CEF_OSR=1` 自动附带 `--features cef-osr` 编译并随各平台包收录 `zhuye-browser-host`；`--universal`（仅 macOS）并行编译 arm64/x86_64 后 `lipo -create`；`--sync-app` 快速替换现有 `ZhuYe.app` 内的 `zhuye-desktop` 并重签；`--dry-run` 打印执行计划不写入。
+- `gen-desktop-release-notes.py`：配合 `.github/workflows/release.yml`（`make_latest: 'true'`）产出结构化可点击下载矩阵、内置 CEF OSR 说明与折叠 SHA256SUMS，缺包时 Fail-Closed 报错阻断发布；门禁自测 `tests/static/release-workflows.test.sh`
+- `--fast` 使用 `--profile release-fast`；`--offline` / `--locked` 透传 Cargo；`CARGO_BUILD_ARGS` 支持追加构建参数；`--universal`（仅 macOS）并行编译 arm64/x86_64（含双架构 CEF Slice）后 `lipo -create`；`--sync-app` 快速替换现有 `ZhuYe.app` 内的 `zhuye-desktop` 并保持/更新内置 `ZhuyeBrowserHost.app` 重签；`--dry-run` 打印执行计划不写入。
 
 ### `create_tag.sh` —— 工作区版本同步契约
 
