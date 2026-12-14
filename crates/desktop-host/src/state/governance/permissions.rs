@@ -157,7 +157,7 @@ fn apply_permission_layers_with_user(
     cfg
 }
 
-impl super::MinimalAgent {
+impl crate::state::MinimalAgent {
     /// 固定指定会话（或未建绑占位）的审批策略，并同步更新匹配当前绑定的存活 `AgentThread`。
     pub fn set_pinned_approval_policy(
         &self,
