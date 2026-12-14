@@ -56,17 +56,6 @@ pub mod palette;
 pub mod palette_catalog;
 pub mod plan_dock;
 pub mod sidebar;
-#[cfg(all(test, feature = "test-support"))]
-mod sidebar_live_sync_tests;
-pub mod sidebar_ops;
-pub mod sidebar_row;
-pub mod sidebar_sections;
-pub mod sidebar_ws;
-#[cfg(all(test, feature = "test-support"))]
-mod sidebar_ws_fold_tests;
-pub mod sidebar_ws_ops;
-#[cfg(all(test, feature = "test-support"))]
-mod sidebar_ws_tests;
 mod ssh_workspace_async;
 pub mod ssh_workspace_dialog;
 mod ssh_workspace_dir;
@@ -81,6 +70,7 @@ mod todo_capsule_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod ux_polish_tests;
 
+pub use sidebar::{sidebar_ops, sidebar_row, sidebar_sections, sidebar_ws, sidebar_ws_ops};
 pub use about_dialog::AboutDialog;
 pub use bottom_dock::BottomTerminalDock;
 pub use dock::DockPanelView;
