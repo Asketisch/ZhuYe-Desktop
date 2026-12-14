@@ -146,7 +146,7 @@ pub struct Submission {
 | 变体 | GPUI 交互界面 | 配对 `Op` |
 |---|---|---|
 | `approval_request` | `TakeoversView` 审批卡（支持子代理来源徽章与工具 JSON 参数内联编辑 `ApproveEdited`） | `tool_approval` / `hook_approval` / `plan_approval` |
-| `ask_user_question` | `takeover_question.rs` 多题问答选项卡，并将历史问答作为 `QuestionCard` 持久化回放 | `ask_user_question_response` |
+| `ask_user_question` | `takeover/takeover_question.rs` 多题问答选项卡，并将历史问答作为 `QuestionCard` 持久化回放 | `ask_user_question_response` |
 | `ask_user_input` | 自由文本追问卡（`secret` 模式掩码输入） | `ask_user_input_response` |
 | `permission_bubble` | 非阻塞轻提示 | — |
 | `interaction_resolved` | 按 `request_id` 无条件清理本地四类挂起审批/提问状态，防止超时或取消后残留幽灵弹窗 | — |
@@ -176,7 +176,7 @@ pub struct Submission {
 | `mcp_server_started` | 更新运行时 MCP server 状态列表 |
 | `mcp_server_failed` | 弹出错误提示并记录失败原因 |
 | `mcp_tool_invoked` | 记录 MCP 工具调用来源（`mcp:<server>`） |
-| `mcp_elicitation` | 由 `ui/conversation/takeover_elicitation.rs` 按服务端 schema 逐字段渲染表单（文本/掩码/数值/布尔/单多选枚举）或 URL 引导链接，提交 `{字段名: 值}`；未应答由宿主机 300s TTL 自动按 `cancel` 兜底 |
+| `mcp_elicitation` | 由 `ui/conversation/takeover/takeover_elicitation.rs` 按服务端 schema 逐字段渲染表单（文本/掩码/数值/布尔/单多选枚举）或 URL 引导链接，提交 `{字段名: 值}`；未应答由宿主机 300s TTL 自动按 `cancel` 兜底 |
 
 ### 3.8 LSP（2）
 
@@ -230,7 +230,7 @@ pub struct Submission {
 | 变体 | GPUI 消费与渲染 |
 |---|---|
 | `side_channel_started` | 标记 `side_channel_changed` 信号刷新 `SideChannelPanelView` |
-| `side_channel_finished` | 由 `state/side_channel_forwarder.rs` 补发终态并驱动面板刷新 |
+| `side_channel_finished` | 由 `state/orchestration/side_channel_forwarder.rs` 补发终态并驱动面板刷新 |
 | `side_channel_status` | 写入最近一次侧通道快照 |
 
 ### 3.14 Cache warming / Stream recovery（5）
@@ -304,7 +304,7 @@ pub struct Submission {
 |---|---|---|
 | 升级 submodule 后编译报错 | `EventMsg` 新增变体缺处理分支 | 在 `crates/gpui/src/stores/reducer.rs` 补全分支，并同步 `tests/contracts/events.json` |
 | `tests/static/run.sh` 奇偶失败 | `ops.json` / `events.json` 与 `zhuye-protocol` 不同步 | 对比 `zhuye-agent/crates/protocol/protocol/src/{op.rs,event_msg/mod.rs}` 更新契约样本 |
-| 切回会话后半截流或弹窗丢失 | 后台通道未投影或 `bind_session` 未水合 `pending_gates` | 检查 `stores/background_sessions.rs` 与 `services/sessions/bind.rs` |
+| 切回会话后半截流或弹窗丢失 | 后台通道未投影或 `bind_session` 未水合 `pending_gates` | 检查 `stores/session/background_sessions.rs` 与 `services/sessions/bind.rs` |
 | 慢订阅后事件缺行 | broadcast `RecvError::Lagged(n)` 发生丢包 | 检查 `HostRuntime` `LagGap` 信号与 `SessionSeqTracker::observe` 重放收敛链路 |
 | 模型/工具提交后静默失败 | 配置解析失败或降级原因未清除 | 读取 `MinimalAgent::degraded_reason()` 与 `crates/desktop-host/src/state/` 的 `tracing` 日志 |
 

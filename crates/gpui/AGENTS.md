@@ -27,6 +27,7 @@
 
 ## 深入阅读
 
+- [src/stores/AGENTS.md](src/stores/AGENTS.md) — `stores/` 子域路由（agent / replay / turns / session）
 - [src/ui/AGENTS.md](src/ui/AGENTS.md) — `ui/` 域路由与各域视图细则
 - [../desktop-host/AGENTS.md](../desktop-host/AGENTS.md) — 纯 Rust 宿主服务与 `MinimalAgent`
 - [../../AGENTS.md](../../AGENTS.md) — 根导航与设计系统 / 验证规范

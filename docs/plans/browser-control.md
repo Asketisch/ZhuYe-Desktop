@@ -14,7 +14,7 @@
 Agent (`browser_*` tools) / UI (`BrowserPanelView` · `BrowserLivePreviewCard`)
         │
         ▼
-BrowserActuator (`crates/desktop-host/src/browser_backend/actuator.rs`)
+BrowserActuator (`crates/desktop-host/src/browser_backend/actuator/mod.rs`)
    ├── 标签页状态与停泊（Active / Parked / Closed）
    ├── Session Lease / `USER_TAKEOVER` / `USER_STOP`（`CancellationToken` 即时中止）
    ├── 安全策略（URL scheme/SSRF 拦截 · 敏感站点 Parked Op 人工确认 · 受控下载/上传）
@@ -40,7 +40,7 @@ BrowserActuator (`crates/desktop-host/src/browser_backend/actuator.rs`)
 - **CJK 输入法与快捷键**：`BrowserCanvasView` 实现 `gpui_kit::EntityInputHandler`（Preedit `ImeSetComposition` / 上屏 `InsertText` / 候选框锚点）及 `Cmd/Ctrl+R`、`Cmd+[` / `]`、`Cmd+T`。
 - **同源实时预览卡**：`crates/gpui/src/widgets/browser/live_preview.rs` 在 Chat 运行中 `browser_*` 活动组与右侧 Dock `Agents` 标签共享同一 GPU 帧显示与接管操作。
 - **开箱内置 CEF OSR（全平台打包 + 开发态自动回退）**：`scripts/build.sh` 与 `scripts/stage-cef-bundle.sh` 在 macOS / Linux / Windows 全部安装包中直接编译 `--features cef-osr` Sidecar（`zhuye-browser-host`）并内置裁剪后 CEF 158 运行时（macOS 为签名封印完备的 `ZhuyeBrowserHost.app` + 5 个 `Helper*.app` + `Chromium Embedded Framework.framework` + `Contents/Resources/runtime-meta.json`；Linux/Windows 为平铺 Sidecar + `cef/` 与 WiX `CefComponents`），发布即就绪无需额外联网下载；仅在未打包 `cargo run` 开发构型且未提供 `ZHUYE_CEF_DIR` / `target/*/build/cef-dll-sys-*/out` 时自动回退本机 Chrome CDP。
-- **面板与扩展中心入口**：扩展中心插件页提供 `crates/gpui/src/ui/knowledge/browser_runtime_card.rs`（只读内置 CEF OSR 就绪状态与架构说明）与紧邻的 `crates/gpui/src/ui/knowledge/playwright_cli_card.rs`（`@playwright/cli` + 官方 `SKILL.md` 一键同步、Chromium/Firefox/WebKit 按需安装及 `--cdp` 附着态显示）；浏览器面板工具栏提供引擎切换（CEF OSR ↔ Chrome CDP）与 `DevTools` 一键调试启动。
+- **面板与扩展中心入口**：扩展中心插件页提供 `crates/gpui/src/ui/knowledge/extensions/browser_runtime_card.rs`（只读内置 CEF OSR 就绪状态与架构说明）与紧邻的 `crates/gpui/src/ui/knowledge/extensions/playwright_cli_card.rs`（`@playwright/cli` + 官方 `SKILL.md` 一键同步、Chromium/Firefox/WebKit 按需安装及 `--cdp` 附着态显示）；浏览器面板工具栏提供引擎切换（CEF OSR ↔ Chrome CDP）与 `DevTools` 一键调试启动。
 
 ## 4. 旁路兼容
 

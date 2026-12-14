@@ -18,6 +18,13 @@
 
 - 颜色 / 圆角 / 字号 / 间距一律消费 `theme::tokens::ZhuyeTheme` 与 `ui/primitives` 原语，禁止硬编码 `rgb(...)` / `rgba(...)`；全部 `.rs` 文件 ≤ 500 行、注释一律中文（根契约见 [../../../../../AGENTS.md](../../../../../AGENTS.md)）。
 
+## 子目录路由
+
+| 子目录 | 职责 | 读哪篇 |
+|---|---|---|
+| `pickers/` | 选择器与弹层 | [pickers/AGENTS.md](pickers/AGENTS.md) |
+| `submit/` | 提交通路与斜杠命令 | [submit/AGENTS.md](submit/AGENTS.md) |
+
 ## 深入阅读
 
 - [../AGENTS.md](../AGENTS.md) — `ui/` 路由篇与跨域契约

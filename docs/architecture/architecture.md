@@ -72,9 +72,9 @@ ZhuYe-Desktop/
 │   BottomDock / Inspector / CommandPalette / SettingsView / StatusBar） │
 │   ↑ cx.observe(&agent_store) / cx.notify()                             │
 │   │                                                                    │
-│ stores/agent_store.rs（AgentStore）—— 唯一前台状态事实来源               │
+│ stores/agent/agent_store.rs（AgentStore）—— 唯一前台状态事实来源               │
 │   ├─ reducer.rs（详尽匹配 66 个 EventMsg 变体）                         │
-│   ├─ background_sessions.rs / replay.rs / pending_gates.rs             │
+│   ├─ session/background_sessions.rs / replay/mod.rs / pending_gates.rs             │
 │   └─ 接收 HostRuntime 8ms/120Hz 批交付与 0ms 直通信号                   │
 └─────────────────────────┬──────────────────────────▲───────────────────┘
                           │ Tokio spawn + Arc        │ GpuiPlatformSink
@@ -87,7 +87,7 @@ ZhuYe-Desktop/
 │                                                                        │
 │     ↔ zhuye_core::AgentThread + BuiltinTools + ModelRegistry +         │
 │       ConfigWatcher + zhuye_rollout::JsonlRolloutWriter                │
-│     （会话级装配经 zhuye-session 单源，落点 state/session_deps.rs）    │
+│     （会话级装配经 zhuye-session 单源，落点 state/construct/session_deps.rs）    │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 

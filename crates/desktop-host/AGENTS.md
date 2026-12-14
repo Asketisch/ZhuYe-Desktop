@@ -24,8 +24,8 @@
 ## 层内边界与契约
 
 - 禁止引入任何 `gpui` / GUI 框架依赖（及已退役的 `tauri`）；向 UI 推流、派发浏览器帧或异步任务时一律经 `HostPlatformSink` 抽象完成。
-- 会话级装配（`M4Deps` / 脱敏器 / coordinator）消费上游 `zhuye-session` 单一事实源（入口 `src/state/session_deps.rs`），不在本 crate 复制；不依赖库门面 `zhuye`，与 headless 的装配差异登记在 [src/state/AGENTS.md](src/state/AGENTS.md)。
-- exec 专属工具（`memory` / `preference` / `cron` / `goal-queue` 插件的 `queue`；原 `goal` 工具迁入 `GoalModePlugin`）定义已下沉 `zhuye-session::tools`（`zhuye-exec` 重导出），本 crate 经 `src/state/exec_tools.rs` 按其 headless 注册口径接线，不复制工具逻辑；`preference` 的 accept / reject / forget 审批门走 `services::preference`（与 CLI 同一份 `preferences.json`，跨进程锁共享）。
+- 会话级装配（`M4Deps` / 脱敏器 / coordinator）消费上游 `zhuye-session` 单一事实源（入口 `src/state/construct/session_deps.rs`），不在本 crate 复制；不依赖库门面 `zhuye`，与 headless 的装配差异登记在 [src/state/AGENTS.md](src/state/AGENTS.md)。
+- exec 专属工具（`memory` / `preference` / `cron` / `goal-queue` 插件的 `queue`；原 `goal` 工具迁入 `GoalModePlugin`）定义已下沉 `zhuye-session::tools`（`zhuye-exec` 重导出），本 crate 经 `src/state/construct/exec_tools.rs` 按其 headless 注册口径接线，不复制工具逻辑；`preference` 的 accept / reject / forget 审批门走 `services::preference`（与 CLI 同一份 `preferences.json`，跨进程锁共享）。
 - 外部来源工具（MCP / LSP / 会话笔记）一律经上游带权限 floor 与定义扫描的注册入口（`register_if_absent_with_floor` / `register_runtime_tool`）进注册表，不走只打来源标签的 `register_with_source`；MCP 工具来源必须是 `ToolSource::Mcp`（tool-defer 目录、`deferred_call` 展开与外部来源标注按它识别）。
 - MCP 工具注册只发生在 lifecycle 转发器的串行循环（`mcp.rs::McpToolsSync::reconcile`，`Started` / `ToolsChanged` 均按 manager 最新快照对账且先于事件发出）；启动任务（`start_one_server`）只负责启动。
 - MCP 引导以 exec `bootstrap_m6` 为对照：elicitation 请求带 TTL 兜底（`McpLifecycleDeps::elicitation_ttl`），等待表与线程 `approval_context.mcp_elicitations` 必须是同一张（`src/mcp/elicitation_tests.rs` 锁定经真实线程提交环路的回执路由）。
@@ -35,5 +35,7 @@
 ## 深入阅读
 
 - [src/state/AGENTS.md](src/state/AGENTS.md) — `MinimalAgent` 与线程生命周期不变量
+- [src/browser_backend/AGENTS.md](src/browser_backend/AGENTS.md) — 浏览器后端子域路由
+- [src/services/prompts/AGENTS.md](src/services/prompts/AGENTS.md) — 提示词服务子域
 - [../gpui/AGENTS.md](../gpui/AGENTS.md) — 纯 Rust GPUI 原生前端
 - [../../AGENTS.md](../../AGENTS.md) — 根导航与开发流程检查表

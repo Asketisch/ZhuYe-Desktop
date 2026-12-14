@@ -72,9 +72,9 @@ The wire format follows `zhuye_protocol::Event` / `Submission` directly (see [pr
 │   BottomDock / Inspector / CommandPalette / SettingsView / StatusBar)  │
 │   ↑ cx.observe(&agent_store) / cx.notify()                              │
 │   │                                                                    │
-│ stores/agent_store.rs (AgentStore) — single source of foreground truth │
+│ stores/agent/agent_store.rs (AgentStore) — single source of foreground truth │
 │   ├─ reducer.rs (exhaustively matches all 66 EventMsg variants)        │
-│   ├─ background_sessions.rs / replay.rs / pending_gates.rs             │
+│   ├─ session/background_sessions.rs / replay/mod.rs / pending_gates.rs             │
 │   └─ receives 8ms/120Hz batched delivery and 0ms passthrough signals   │
 └─────────────────────────┬──────────────────────────▲───────────────────┘
                           │ Tokio spawn + Arc        │ GpuiPlatformSink
@@ -87,7 +87,7 @@ The wire format follows `zhuye_protocol::Event` / `Submission` directly (see [pr
 │                                                                        │
 │     ↔ zhuye_core::AgentThread + BuiltinTools + ModelRegistry +         │
 │       ConfigWatcher + zhuye_rollout::JsonlRolloutWriter                │
-│     (session assembly via zhuye-session SSOT at state/session_deps.rs) │
+│     (session assembly via zhuye-session SSOT at state/construct/session_deps.rs) │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 

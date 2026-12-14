@@ -15,19 +15,19 @@
 | `browser/` | 受控浏览器纯领域核心（`tab` 多标签与 Parked 生命周期 / `lease` 租约与 `USER_TAKEOVER`・`USER_STOP` / `policy` URL・下载・敏感目录上传拦截策略 / `snapshot` 可及性树与 `[ref=eN]` / `frame` 零 Base64 帧 / `runtime_manifest` 按「环境变量 → 应用内置目录（`ZhuyeBrowserHost.app/Contents/Frameworks` 与 `<exe_dir>/cef`）→ 开发构建 `target/*/build/cef-dll-sys[-*|<hash>]/out`」三级定位 CEF OSR Sidecar 与 `runtime-meta.json` 探测 `bundled`・`cef_osr_enabled` 状态 / `playwright_cli` `@playwright/cli` 运行时与内核探测及安全参数校验） | 再导出 `zhuye_browser_ipc`；供 `browser_backend` 与 `services::browser` 消费 |
 | `download_mirrors.rs` | 多路镜像加速抽象核心（`MirrorMode::{AutoFailover, DirectFirst, CustomOnly}`、`DownloadAccelerationOptions`、`GITHUB_PROXY_ENV`、`resolve_github_api_candidates_with_mode` 对 REST API/Atom 自动跳过仅资产源并首选 `gh-proxy.com`、HuggingFace 镜像候选生成器与平台目标 triple 映射） | 供 `browser::runtime_manifest`、`browser_backend`、`services::download`、`services::maintenance`、`services::plugins` 与 `services::skills_accel` 复用 |
 | `session_import/` | 外部 Agent 会话（`claude_code` / `"codex"` / 原生 JSONL）发现、解析（复用 `session_title::TitleScanState` 与 `collapse_and_truncate`，无用户文本时回退助手正文/思考/压缩摘要生成预览与标题）、IR 转换与脱敏原子落盘（`model` / `helpers` / `claude_code` / `codex` / `convert` / `writer` / `mod`） | 由 `services::sessions::import` 暴露；桌面原生重建（上游已下线） |
-| `session_title.rs`（+ `session_title_tests.rs`） | `RolloutRecord` 流式标题状态机 `TitleScanState`（支持首条有效 user 消息即提前终止扫描与唯一 turn 计数）、`<thinking>`/`<system-reminder>` 与历史 `/goal` 自动续跑文本剥离/`is_legacy_goal_continuation` 判定、及 `collapse_and_truncate` 文本折叠截断 | 统一 `services::sessions::titles`、`session_import::convert` 与前端 `replay` 过滤语义 |
+| `session_import/session_title.rs`（+ `session_import/session_title_tests.rs`） | `RolloutRecord` 流式标题状态机 `TitleScanState`（支持首条有效 user 消息即提前终止扫描与唯一 turn 计数）、`<thinking>`/`<system-reminder>` 与历史 `/goal` 自动续跑文本剥离/`is_legacy_goal_continuation` 判定、及 `collapse_and_truncate` 文本折叠截断 | 统一 `services::sessions::titles`、`session_import::convert` 与前端 `replay` 过滤语义 |
 | `media.rs`（+ `media_tests.rs`） | Media Studio / Computer Use 的 trait + enum 抽象层 | 真实实现落 `crate::media_backend` |
-| `pipeline.rs` | DAG 流水线（GUI 对应 CLI `zhuye pipeline`） | |
-| `traces.rs`（+ `traces_tests.rs`） | LLM 调用记录只读查询（数据源 telemetry model-io JSONL） | |
-| `stats.rs` | 会话统计只读查询（数据源 rollout JSONL） | |
-| `discussion.rs`（+ `discussion_events.rs`，`pub(crate)`） | 多 agent 讨论编排（GUI 对应 CLI `zhuye discussion`） | |
+| `orchestration/pipeline.rs` | DAG 流水线（GUI 对应 CLI `zhuye pipeline`） | |
+| `insights/traces.rs`（+ `insights/traces_tests.rs`） | LLM 调用记录只读查询（数据源 telemetry model-io JSONL） | |
+| `insights/stats.rs` | 会话统计只读查询（数据源 rollout JSONL） | |
+| `orchestration/discussion.rs`（+ `orchestration/discussion_events.rs`，`pub(crate)`） | 多 agent 讨论编排（GUI 对应 CLI `zhuye discussion`） | |
 | `tailscale.rs` | Tailscale 检测与远程主机建议 | |
 | `sandbox.rs` | OS 沙箱桌面侧胶水（解析已收编上游 `zhuye_sandbox`） | |
 | `prompt_env.rs` | 内置上下文注入 hooks：`AgentsMdHook` + `EnvContextHook`；`state::thread_factory` 注册 | AGENTS.md 上限由桌面偏好 `agents_md_max_bytes` 注入 |
 | `recall_hook.rs` | `CrossSessionRecallHook`：每轮 `UserPromptSubmit` 按 BM25 召回其他会话笔记（sqlite 后端按工作区过滤） | 与 `zhuye-exec::builtin_hooks` 同源但剥离 CLI 依赖 |
 | `worktree.rs` | git worktree 域服务：`worktree_list/add/remove/prune` + `WorktreeInfo`，判脏复用 `zhuye_tools::worktree_dirty` | 由 `services::git` 调用 |
 | `git_branch.rs` | git 本地分支域服务：`branch_list` + `branch_checkout` + `BranchInfo` | 由 `services::git` 调用 |
-| `leaderboards.rs`（+ `leaderboards_tests.rs`） | LLM 模型榜单纯领域计算：Top 50 截断、加权成本、`log(1+cost)` 坐标边界、Pareto 最优前沿、`unified_models`/`manifest` 字节解析校验与快照组装 `build_snapshot` | 由 `services::leaderboards` 暴露；对齐 `ZhuYe-Pages` / `LLMLeaderboards` |
+| `insights/leaderboards.rs`（+ `insights/leaderboards_tests.rs`） | LLM 模型榜单纯领域计算：Top 50 截断、加权成本、`log(1+cost)` 坐标边界、Pareto 最优前沿、`unified_models`/`manifest` 字节解析校验与快照组装 `build_snapshot` | 由 `services::leaderboards` 暴露；对齐 `ZhuYe-Pages` / `LLMLeaderboards` |
 | `activity.rs` | activity 审计：实现已收编上游 `zhuye_telemetry`，本地仅留共享句柄与再导出 | |
 
 ## 层通用规则
@@ -37,6 +37,13 @@
 3. 本目录不反向依赖 `crate::state`、`crate::services` 或任何 GUI 框架（`gpui` / `gpui-kit`）；公开项必须有 doc 注释（`deny(missing_docs)`）。
 4. 上游能力缺口先补 ZhuYe 仓库再升 submodule，不在本目录造平行实现。
 5. 数据目录路径只经 `zhuye_config::paths`（归档目录从 `zhuye_rollout::path::default_base()` 派生），不自拼目录名。
+
+## 子目录路由
+
+| 子目录 | 职责 | 读哪篇 |
+|---|---|---|
+| `insights/` | 只读查询与榜单领域计算 | [insights/AGENTS.md](insights/AGENTS.md) |
+| `orchestration/` | 多 Agent 编排领域 | [orchestration/AGENTS.md](orchestration/AGENTS.md) |
 
 ## 深入阅读
 

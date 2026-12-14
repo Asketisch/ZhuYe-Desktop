@@ -37,24 +37,24 @@
 | 新增主导航目标 / 视图页面 | `crates/gpui/src/ui/nav.rs`、`crates/gpui/src/ui/mod.rs`（`HarnessAppShell`）、`crates/gpui/src/ui/<domain>/` |
 | 新增或修改宿主服务接口（35 域） | `crates/desktop-host/src/services/mod.rs`、`crates/desktop-host/src/services/<domain>.rs`（或其子模块目录） |
 | 在 UI 中新增/修改 `EventMsg` 处理（66 变体） | `crates/gpui/src/stores/reducer.rs`、`crates/gpui/src/stores/contract_tests.rs`、`tests/contracts/events.json` |
-| 修改输入框（Composer）与 `/`/`@`/`!` 弹层 | `crates/gpui/src/ui/input/`（`composer.rs`、`slash_popup.rs`、`picker_popups.rs`、`prompt_picker_popup.rs` 等） |
-| 修改聊天渲染 / 思考 / 工具分组 / Diff / 交付物摘要 | `crates/gpui/src/ui/conversation/`（含 `activity.rs`、`turn_changes.rs`）、`crates/gpui/src/widgets/markdown/` |
+| 修改输入框（Composer）与 `/`/`@`/`!` 弹层 | `crates/gpui/src/ui/input/`（`composer.rs`、`submit/slash_popup.rs`、`pickers/picker_popups.rs`、`pickers/prompt_picker_popup.rs` 等） |
+| 修改聊天渲染 / 思考 / 工具分组 / Diff / 交付物摘要 | `crates/gpui/src/ui/conversation/`（含 `activity/mod.rs`、`messages/turn_changes.rs`）、`crates/gpui/src/widgets/markdown/` |
 | 更改工作台壳层（标题栏 / 侧栏 / BottomDock / Inspector / 上下文 3D 沙盘） | `crates/gpui/src/ui/mod.rs`、`crates/gpui/src/ui/harness/`（含 `inspector.rs`、`inspector_ctx*.rs`、`leaderboards*.rs`、`todo_capsule*.rs`） |
 | 更改审批 / 问题 / MCP 询问 / 参数修订再授权 / 计划审批条 | `crates/gpui/src/ui/input/popovers.rs`、`crates/gpui/src/ui/conversation/{takeovers,takeover_question,takeover_elicitation}.rs` |
 | 更改会话列表（侧栏 / 置顶 / 工作区折叠 / 导入弹窗） | `crates/gpui/src/ui/harness/{sidebar*,import_dialog*}.rs`、`crates/desktop-host/src/services/sessions/` |
 | 更改实例级工作区与桌面偏好协调 | `crates/desktop-host/src/workspace/`（`mod.rs`、`history.rs`、`desktop_prefs.rs`）、`crates/desktop-host/src/services/workspaces/` |
 | 更改设置持久化、模型组配置与路由策略 / 熔断控制 | `crates/gpui/src/ui/settings/`（含 `groups/`、`routing/`、`prompts_preview/`、`model_dialog/`、`sections/`）、`crates/gpui/src/stores/preferences.rs`、`crates/desktop-host/src/services/{config,models,auth}/` |
-| 更改 coding plan / 额度 failover 与 `smart-switch` | `crates/desktop-host/src/state/quota/`、`crates/desktop-host/src/state/reload.rs`、`crates/gpui/src/ui/knowledge/models_page.rs` |
+| 更改 coding plan / 额度 failover 与 `smart-switch` | `crates/desktop-host/src/state/quota/`、`crates/desktop-host/src/state/reload.rs`、`crates/gpui/src/ui/knowledge/models_prompts/models_page.rs` |
 | 更改会话级装配（M4 / 脱敏 / coordinator）或配置热重载口径 | `crates/desktop-host/src/state/{session_deps,thread_factory,reload}.rs`（装配逻辑单源在 `zhuye-agent/crates/runtime/session/`） |
 | 更改 23 项内置插件、`PluginProfile` 预设、`PluginUiHints` 与候选技能审核 | `crates/desktop-host/src/services/plugins/{bundled,bundled_catalog,ui_hints}.rs`、`crates/gpui/src/ui/knowledge/{plugin_profile_card,marketplace_candidates,marketplace_ops}.rs`、`crates/gpui/src/ui/telemetry/trace_page.rs` |
 | 官方 Release 插件下载、端侧 GGUF 模型、`code-search` 与镜像加速 | `crates/desktop-host/src/domain/download_mirrors.rs`、`crates/desktop-host/src/services/{download,skills_accel}.rs`、`crates/desktop-host/src/services/plugins/{upstream_catalog,release_catalog,release_installer,model_downloader,code_search,marketplace_ops}.rs`、`crates/gpui/src/ui/knowledge/{release_plugins_card,distill_model_box,code_search_card,marketplace_tab,marketplace_release_ops,plugin_config_form}.rs` |
 | 更改受控浏览器、CEF OSR Sidecar 与 Playwright CLI 协同 | `crates/browser-ipc/`、`crates/browser-host/`、`crates/desktop-host/src/domain/browser/`、`crates/desktop-host/src/browser_backend/`、`crates/desktop-host/src/services/browser.rs`、`crates/gpui/src/stores/browser_store.rs`、`crates/gpui/src/widgets/browser/`、`crates/gpui/src/ui/workbench/browser_panel*.rs`、`crates/gpui/src/ui/knowledge/{browser_runtime_card,playwright_cli_card}.rs` |
 | 更改 MCP / LSP 接入、插件 MCP 运行时、PKCE OAuth 或外部工具注册 | `crates/desktop-host/src/{mcp,mcp_tools,lsp_runtime}.rs`、`crates/desktop-host/src/state/plugins/mount.rs`、`crates/desktop-host/src/services/{mcp,mcp_oauth}.rs`、`crates/gpui/src/ui/knowledge/{mcp_page,mcp_oauth_ui}.rs` |
 | 更改 `/btw` 旁白侧通道与 `Arena` 多模型盲测对比 | `crates/gpui/src/ui/connect/{side_channel_panel,arena_panel}.rs`、`crates/desktop-host/src/services/plugins/ui_hints.rs` |
-| 更改后台记忆整理 | `crates/desktop-host/src/state/memory_consolidation.rs` |
-| 更改运行时内置扩展工具接线（`memory` / `preference` / `cron` / `queue`） | `crates/desktop-host/src/state/exec_tools.rs`（逻辑单源在 `zhuye-agent/crates/runtime/session/`，不复制）、`crates/gpui/src/ui/knowledge/memory_preferences.rs` |
-| 更改偏好审批（接受 / 拒绝 / 忘记） | `crates/desktop-host/src/services/preference.rs`、`crates/gpui/src/ui/knowledge/{memory_preferences,memory_page}.rs` |
-| 更改 OS 沙箱开关、出站域名白名单与 `.git` 写保护 | `crates/desktop-host/src/domain/sandbox.rs`、`crates/desktop-host/src/state/{sandbox,sandbox_writable,submit}.rs`、`crates/desktop-host/src/services/connect/sandbox.rs`、`crates/gpui/src/ui/connect/sandbox_page.rs` |
+| 更改后台记忆整理 | `crates/desktop-host/src/state/construct/memory_consolidation.rs` |
+| 更改运行时内置扩展工具接线（`memory` / `preference` / `cron` / `queue`） | `crates/desktop-host/src/state/construct/exec_tools.rs`（逻辑单源在 `zhuye-agent/crates/runtime/session/`，不复制）、`crates/gpui/src/ui/knowledge/memory/memory_preferences.rs` |
+| 更改偏好审批（接受 / 拒绝 / 忘记） | `crates/desktop-host/src/services/preference.rs`、`crates/gpui/src/ui/knowledge/memory/{memory_preferences,memory_page}.rs` |
+| 更改 OS 沙箱开关、出站域名白名单与 `.git` 写保护 | `crates/desktop-host/src/domain/sandbox.rs`、`crates/desktop-host/src/state/governance/{sandbox,sandbox_writable}.rs`、`crates/desktop-host/src/state/submit.rs`、`crates/desktop-host/src/services/connect/sandbox.rs`、`crates/gpui/src/ui/connect/sandbox_page.rs` |
 | 更改 SSH 远程接入与 Tailscale 状态探测 | `crates/desktop-host/src/state/{remote,remote_config}.rs`、`crates/desktop-host/src/services/connect/remote.rs`、`crates/desktop-host/src/domain/tailscale.rs`、`crates/gpui/src/ui/connect/{remote_page,remote_ssh,remote_daemon}.rs` |
 | 增删命令面板条目 | `crates/gpui/src/ui/harness/{palette,palette_catalog}.rs` |
 | 改动任务板 / Subagents / Automation / Pipeline / Goals | `crates/gpui/src/ui/orchestration/`、`crates/desktop-host/src/services/orchestration/` |
