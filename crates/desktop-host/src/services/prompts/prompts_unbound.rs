@@ -7,10 +7,10 @@ use zhuye_protocol::{
 use crate::error::{HostError, HostResult};
 use crate::state::MinimalAgent;
 
-use super::prompts::{is_prompt_selection_valid, list_prompt_catalog};
+use super::{is_prompt_selection_valid, list_prompt_catalog};
 
 /// 在本地未绑定真实会话且 `smart-prompt` 启用时处理 `PromptAction`，同步写入 `pending_unbound_prompt_selection`。
-pub(super) async fn handle_unbound(
+pub(in crate::services) async fn handle_unbound(
     agent: &MinimalAgent,
     action: PromptAction,
 ) -> HostResult<String> {
