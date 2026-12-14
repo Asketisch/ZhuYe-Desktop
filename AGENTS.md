@@ -47,14 +47,15 @@
 ## 常用命令
 
 ```bash
-# 开发与验证（日常）
+# 开发与验证（日常，统一 --features gpui/test-support 以复用同一套依赖缓存）
 cargo run -p gpui --bin zhuye-desktop
-cargo check --workspace --all-targets
-cargo test -p desktop-host
-cargo test -p gpui --features test-support
+cargo check -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
+cargo test -p desktop-host --lib
+cargo test -p gpui --lib --features test-support
 
-# 定向测试（迭代时用定向测试，而不是全量）
+# 定向测试与磁盘治理（迭代时优先 --lib 跳过 450MB 主二进制链接）
 cargo test -p gpui --features test-support perf_tests -- --nocapture
+bash scripts/gc.sh
 
 # 发布构建与门禁
 bash scripts/build.sh --fast
@@ -129,7 +130,7 @@ bash tests/run_all.sh static frontend backend
 
 | 改动范围 | 必跑命令 |
 |---|---|
-| 任何 Rust 代码改动 | `cargo check --workspace --all-targets` + `cargo clippy -p desktop-host -p gpui --all-targets` |
+| 任何 Rust 代码改动 | `cargo check --workspace --all-targets` + `cargo clippy -p desktop-host -p gpui --features gpui/test-support --all-targets` |
 | GPUI 前端 UI / Store / Widgets | `cargo test -p gpui --features test-support` |
 | 宿主机服务 / 领域核心 | `cargo test -p desktop-host` |
 | 文档 / 注释 | `bash tests/run_all.sh static` |
@@ -142,7 +143,7 @@ bash tests/run_all.sh static frontend backend
 | 层 | 命令 | 测什么 | 真实性 |
 |---|---|---|---|
 | L1 静态审查 | `bash tests/run_all.sh static` | `services` 全接线、`NavRoute` ↔ 视图、版本一致、文档新鲜度与链接/过期措辞卫生、仓库卫生、事件/操作契约三方奇偶、文件 ≤ 500 行棘轮、遗留栈退场 | 静态 |
-| L2 前端行为 | `bash tests/run_all.sh frontend` | `cargo check -p gpui --all-targets` + `cargo test -p gpui --features test-support`（UI 行为 / 66 变体回放 / 帧预算 `perf_tests`） | 纯 Rust 无头 GPUI |
+| L2 前端行为 | `bash tests/run_all.sh frontend` | `cargo check -p gpui --features test-support --all-targets` + `cargo test -p gpui --features test-support`（UI 行为 / 66 变体回放 / 帧预算 `perf_tests`） | 纯 Rust 无头 GPUI |
 | L3 真后端能力覆盖 | `bash tests/run_all.sh backend` | `cargo fmt` / `clippy` / `cargo test --workspace --all-targets`（含 `desktop-host/tests/perf_budgets.rs`） | 真 Rust 宿主机 |
 | L4 发布产物 | `bash tests/run_all.sh artifact` | `.app` / `.dmg` / `.deb` / `.AppImage` / `.exe` / `.msi` 结构、版本、授权密封、无开发残留、启动冒烟 | 真产物 |
 | L5 原生窗口 e2e | `bash tests/run_all.sh e2e` | macOS `CGWindow` 探针+截图 / Linux `xvfb-run` / Windows 隔离 `USERPROFILE` 原生窗口启动稳定性 | 真 GPUI 窗口 |
