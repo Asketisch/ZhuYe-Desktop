@@ -22,7 +22,7 @@ pub(super) async fn probe_service_sid(http: &reqwest::Client, base: &str) -> (St
         .headers()
         .get(reqwest::header::LOCATION)
         .and_then(|v| v.to_str().ok())
-        && let Ok(parsed) = reqwest::Url::parse(loc)
+        && let Ok(parsed) = url::Url::parse(loc)
     {
         let sid = parsed
             .query_pairs()
@@ -51,12 +51,12 @@ pub(super) async fn establish_mimo_session(
 ) -> Result<(String, Value), String> {
     let mut acct_cookies = initial_xiaomi_cookies(user_id, c_user_id, pass_token, device_id);
     let mut site_cookies: BTreeMap<String, String> = BTreeMap::new();
-    let base_parsed = reqwest::Url::parse(base).map_err(|e| format!("MiMo 域名无效: {e}"))?;
+    let base_parsed = url::Url::parse(base).map_err(|e| format!("MiMo 域名无效: {e}"))?;
     let base_host = base_parsed.host_str().unwrap_or("").to_ascii_lowercase();
     let mut current_url = format!("{}/user/xiaomi/me", base.trim_end_matches('/'));
 
     for _hop in 0..=10 {
-        let u = reqwest::Url::parse(&current_url).map_err(|e| format!("跳转 URL 无效: {e}"))?;
+        let u = url::Url::parse(&current_url).map_err(|e| format!("跳转 URL 无效: {e}"))?;
         let host = u.host_str().unwrap_or("").to_ascii_lowercase();
         let cookie_hdr = if host == "account.xiaomi.com" {
             join_cookies(&acct_cookies)
@@ -143,7 +143,7 @@ pub(super) async fn probe_token_plan(
     let mut detail_json = Value::Null;
 
     for _ in 0..=10 {
-        let u = reqwest::Url::parse(&url).ok()?;
+        let u = url::Url::parse(&url).ok()?;
         let host = u.host_str().unwrap_or("");
         let hdr = if host == "account.xiaomi.com" {
             join_cookies(&jar)

@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **前移 `zhuye-agent` 至 `v0.1.25`（`cac2495`）并对齐工作区依赖与 MSRV 1.89（`Cargo.toml` · `desktop-host` · `gpui` · `browser-host`）**：submodule 自 `59e33c5` 前移至 `cac2495`（包含依赖栈裁剪、`zhuye-goal` Windows `%ComSpec%` 校验回退、`zhuye-core` `check_stop` 收尾前 steering 收割竞态修复及 `zhuye-shell` Windows 编译修复，协议 `Op` 30 / `EventMsg` 66 不变）；根清单补齐 `opentelemetry-http`、将 `opentelemetry-otlp` 切至无默认 `http-proto`/`trace` 特性、升级 `reqwest` 0.13 / `thiserror` 2 / MSRV `1.89` 并移除冗余 `once_cell` 与 `schemars`；`desktop-host` 迁移 `reqwest::Url` → `url::Url` 与 `LazyLock`，并适配 `gpui`/`browser-host` `as_chunks` / `as_chunks_mut` Clippy 规则。
+
 - **修复 `smart-prompt` 控制指令报错并细化扩展中心内置插件运行态提示（`desktop-host` · `gpui`）**：
   1. **占位线程与异步挂载竞态修复（`services/prompts_unbound.rs` · `state/submit.rs`）**：未建绑占位线程不再把 `Op::PromptCommand` 直接投给无插件的 placeholder，而是在宿主侧基于 `pending_unbound_prompt_selection` 与 `prompts` 配置事务完成 `List`/`Switch`/`Select`/`SaveDefault`（仅当 config 实际禁用 `smart-prompt` 时才报告 `plugin_disabled`）；同时在 `submit_op_with_wait` 为 `PromptCommand`、`EnterPlanMode`、`ExitPlanMode`、`PlanApproval`、`SetPermissionMode` 与 `CyclePermissionMode` 增加 `wait_for_plugins_until_rebind`，消除 `bind_session` 后立即切换/查询与异步 `spawn_mount` 之间的竞态。
   2. **扩展中心「已启用但未激活」原因可视化（`services/plugins/bundled.rs` · `gpui/ui/knowledge/plugins_tab.rs`）**：`BundledPluginInfo` 新增 `inactive_reason`（区分 `needs_quota` 缺配额字段凭据、`needs_api_key` 缺 API Key、`awaiting_session` 会话绑定后按需激活、`standby` 门控待命），扩展中心对「已启用但未运行期挂载」条目展示明确中文状态胶囊与悬浮 tooltip（停用态仍显示「未激活」）。

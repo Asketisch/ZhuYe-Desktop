@@ -147,7 +147,7 @@ fn build_update_info_from_probe(
 }
 
 async fn fetch_validated_bytes(url: &str, accept: &str) -> anyhow::Result<Vec<u8>> {
-    let parsed = reqwest::Url::parse(url)?;
+    let parsed = url::Url::parse(url)?;
     let is_loopback = parsed
         .host_str()
         .is_some_and(|h| h == "127.0.0.1" || h == "::1" || h.eq_ignore_ascii_case("localhost"));

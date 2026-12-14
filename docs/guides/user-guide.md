@@ -11,7 +11,7 @@
 
 ## 1. 环境要求
 
-- Rust 工具链（stable，通道配置见根目录 [`rust-toolchain.toml`](../../rust-toolchain.toml)，主仓 MSRV 1.85 / `zhuye-agent` 子模块 1.89）
+- Rust 工具链（stable，通道配置见根目录 [`rust-toolchain.toml`](../../rust-toolchain.toml)，主仓与 `zhuye-agent` 子模块均声明 MSRV 1.89）
 - Python 3.10+（仅运行无头网关门禁、图标生成或部分发布检查时需要）
 - macOS：Xcode 命令行工具
 - Linux：X11 / Wayland / Vulkan / EGL / xkbcommon / fontconfig / PipeWire / ALSA / OpenSSL 开发库

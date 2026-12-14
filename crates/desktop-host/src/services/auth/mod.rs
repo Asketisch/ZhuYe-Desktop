@@ -11,10 +11,9 @@ pub mod pkce;
 mod tests;
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use once_cell::sync::Lazy;
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -118,8 +117,8 @@ struct AuthFlowEntry {
     pending_candidates: Mutex<Vec<CandidateCredential>>,
 }
 
-static AUTH_FLOWS: Lazy<RwLock<HashMap<String, Arc<AuthFlowEntry>>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
+static AUTH_FLOWS: LazyLock<RwLock<HashMap<String, Arc<AuthFlowEntry>>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
 
 /// 启动一次浏览器登录授权会话，立即返回 `flow_id` 供 UI 观察并等待浏览器地址出现。
 pub fn start_provider_auth(

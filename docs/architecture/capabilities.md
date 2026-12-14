@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（49 个只读上游 crate）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `59e33c5`（上一审计 `bb11837`）。上游落地运行期审查与插件修复（`41fb600`..`59e33c5`）：**协议枚举变体计数零变化（`Op` 30 / `EventMsg` 66，`protocol` 新增 `PluginUiSlot` / `PluginUiHintEntry` / `PluginUiHintContribution` 与 `PluginsConfiguredEvent.ui_hints`）、workspace crate 清单保持 49 键**；核心新增 `[token_budget].per_turn_input_tokens` 单轮预算拦截、`ask_user_question_timeout_secs` 审批超时与 `max_options` 选项上限、`McpLifecycleEvent::{ResourcesChanged, Disconnected}`、`McpServerEntry.always_load`、`zhuye_session::reload_runtime_plugins(..., sanitize_changed)`、`GoalModePlugin`（`verification_model` / `verify_timeout_seconds`）、`AgentConfig.policy`（`RwLock`）以及取消 `smart-prompt` 挂载期无条件前缀缓存失效；桌面端已完成全部接口适配与 `[ask_user_question]`/`per_turn_input_tokens` 接线同步，并修复未绑会话/`async` 挂载竞态的 `smart-prompt` 控制指令报错及扩展中心 `inactive_reason` 细化提示。
+> 最近审计：submodule `cac2495`（上一审计 `59e33c5`）。上游合入 `v0.1.25`（`59e33c5`..`cac2495`）：**协议枚举变体计数零变化（`Op` 30 / `EventMsg` 66）、workspace crate 清单保持 49 键**；工作区依赖统一升级并精简（`reqwest` 0.13、`thiserror` 2、移除 `once_cell` 与 `schemars`，OTLP 经 `opentelemetry-http` 复用 `reqwest` 0.13）、`zhuye-goal` 校验命令补充 Windows `%ComSpec%` 回退、`zhuye-core` 修复 `check_stop` 收尾前 steering 注入竞态、`zhuye-shell` 修复 Windows `tracing` 条件依赖并新增 `AgentConfig.retry_backoff_cap_ms` 测试退避上界。桌面端已完成依赖清单镜像（`opentelemetry-http` / `reqwest` 0.13 / `thiserror` 2 / MSRV `1.89`）、`url::Url` 与 `LazyLock` 迁移及 `as_chunks` Clippy 适配。
 
 ## 阅读约定
 
