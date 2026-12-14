@@ -144,8 +144,10 @@ git diff --submodule zhuye-agent
 git add zhuye-agent && git commit -m "chore: bump zhuye-agent submodule"
 
 # Disk governance
-bash scripts/gc.sh                     # Clear target/**/incremental + llvm-cov-target + examples
-bash scripts/gc.sh gc-deep             # Also clear target/{debug,release,release-fast}/build and debug/deps
+bash scripts/gc.sh                     # Smart hot-cache gc: per-target Keep-Latest dedupe + external .rcgu.o + capped incremental
+bash scripts/gc.sh --dry-run           # Preview reclaimable disk space without deleting anything
+bash scripts/gc.sh gc-release-build    # Also clear release/release-fast intermediate build/ (keeps bundles)
+bash scripts/gc.sh gc-deep             # Clear all target/*/build and incremental/ (rehydrates via sccache)
 ```
 
 Icon / gc / version-sync contracts live in [scripts/AGENTS.md](../../scripts/AGENTS.md).

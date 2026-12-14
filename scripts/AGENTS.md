@@ -13,7 +13,7 @@
 | `build.sh` | 按 OS 选默认打包目标且默认全量内置 CEF OSR 的纯 Rust GPUI 原生构建 | `--fast` / `--offline` / `--locked` / `--universal` / `--bundles=` / `--target=` / `--sync-app` / `--dry-run` |
 | `stage-cef-bundle.sh` | 跨平台内置 CEF OSR Sidecar 定位、locale 裁剪、`runtime-meta.json` 写入、macOS Helper 签名与 WiX XML 装配助手（供 `build.sh` 调用） | `find_target_cef_dir` / `stage_cef_macos_bundle` / `merge_universal_macos_cef` / `stage_cef_flat_bundle` / `emit_cef_wix_fragments` |
 | `create_tag.sh` | 一站式发版：版本 bump + CHANGELOG 转正 + 提交 + tag + 推送 | `--dry-run` / `--no-push` / `--yes` |
-| `gc.sh` | 磁盘治理：清 `incremental` / `llvm-cov-target` / `examples` 与 Cargo 1.100 过期构建单元 | `bash scripts/gc.sh` / `gc-deep` |
+| `gc.sh` | Cargo 1.100+ 智能缓存治理：按包/类型/目标保留最新 `GC_KEEP_HASHES` 份去重、清外部 `.rcgu.o`、裁剪非自有增量缓存与 `GC_INC_MAX_MB` 上限 | `bash scripts/gc.sh` / `--dry-run` / `status` / `gc-release-build` / `gc-deep` |
 | `gen-update-keys.sh` | 生成 OTA 自更新的 minisign 密钥对（私钥不入库） | 直接运行（依赖 `minisign -G`） |
 | `gen-latest-json.sh` | 汇总各平台原生安装包生成更新清单 `latest.json`（release CI 专用） | `[--require-formats=] <目录> <版本> <owner/repo> [输出]` |
 | `gen-desktop-release-notes.py` | 扫描 `latest.json` 生成结构化 Fail-Closed Release 下载矩阵正文（含内置 CEF 说明） | `--mode desktop --tag --assets-dir --out` |
@@ -47,8 +47,9 @@
 
 ### `gc.sh` —— 磁盘治理契约
 
-- `gc`（默认）清理 `target/**/incremental` + `target/llvm-cov-target/` + `target/debug/examples` + Cargo 1.100 布局下超过 `GC_DAYS`（默认 7 天）的过期构建单元；保留近期热单元与 `.fingerprint`，避免下次全量重编。
-- `gc-deep` 追加清理 `target/{debug,release,release-fast}/build` 与 `target/debug/deps`（配合全局 `sccache` 可快速回填）。
+- `gc`（默认，亦支持 `--dry-run` / `status` 预览）：按 Cargo 1.100+ `target/*/build/<pkg>/<hash>/` 布局对同一包、产物类型与目标名（`rlib` / `rmeta` / `script`）保留最新 `GC_KEEP_HASHES` 份（默认 `2`，同时兼顾 `check` 与 `clippy`/不同特征；大型 `bin` 测试可执行文件保留最新 `1` 份），仅对 `>= GC_MIN_DEDUP_MB`（默认 `80` MiB）的重型构建单元做同日去重（避免中小型公共依赖被删导致重编）；清理非自有 crate（`debug = 0`）在 `out/` 残留的 `*.rcgu.o`；清理 `llvm-cov-target/`、`tmp/`、`timings/`、`release-fast/incremental/` 与非自有 crate 的增量缓存，自有 4 crate 增量会话按 `GC_INC_DAYS`（默认 3 天）与 `GC_INC_MAX_MB`（默认 1600 MiB）LRU 限流，不触碰最新热 `.rlib`/`.rmeta` 与 `.fingerprint`。
+- `gc-release-build`：在默认 `gc` 基础上额外清理 `{release,release-fast}/build` 中间目录，保留 `bundle/` 成品安装包与可执行文件。
+- `gc-deep`：清空全部 `target/*/build` 与 `incremental/`（配合全局 `sccache` 可快速回填；不再引用 Cargo v1 的 `target/debug/deps`）。
 
 ### `install.sh`
 
