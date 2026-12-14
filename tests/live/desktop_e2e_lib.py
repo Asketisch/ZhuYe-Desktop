@@ -703,7 +703,10 @@ class DesktopApp:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=self._stderr_file or subprocess.DEVNULL,
+            # bridge 帧恒为 UTF-8；显式声明避免 Windows 本地编码（cp1252）解码多字节中文崩溃泵线程
             text=True,
+            encoding="utf-8",
+            errors="replace",
             bufsize=1,
         )
         assert self.proc.stdout is not None
