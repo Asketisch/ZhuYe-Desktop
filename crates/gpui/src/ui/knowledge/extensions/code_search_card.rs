@@ -20,18 +20,18 @@ use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{badge_pill, pill_btn, tr, tr_vars};
 
-use super::marketplace_page::{MarketplacePageView, MarketplaceTab};
+use crate::ui::knowledge::marketplace_page::{MarketplacePageView, MarketplaceTab};
 
 /// 卡片无参动作回调签名。
-pub(super) type CodeSearchAction = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(in crate::ui::knowledge) type CodeSearchAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// `code-search` 卡片动作回调集合。
 #[derive(Clone)]
-pub(super) struct CodeSearchCardHandlers {
-    pub(super) on_install: CodeSearchAction,
-    pub(super) on_bind_coidx: CodeSearchAction,
-    pub(super) on_configure: CodeSearchAction,
-    pub(super) on_open_chat: CodeSearchAction,
+pub(in crate::ui::knowledge) struct CodeSearchCardHandlers {
+    pub(in crate::ui::knowledge) on_install: CodeSearchAction,
+    pub(in crate::ui::knowledge) on_bind_coidx: CodeSearchAction,
+    pub(in crate::ui::knowledge) on_configure: CodeSearchAction,
+    pub(in crate::ui::knowledge) on_open_chat: CodeSearchAction,
 }
 
 fn render_install_badge(status: &CodeSearchStatusSnapshot, t: &ZhuyeTheme, cx: &App) -> AnyElement {
@@ -80,7 +80,7 @@ fn render_shim_badge(status: &CodeSearchStatusSnapshot, t: &ZhuyeTheme, cx: &App
 }
 
 /// 渲染扩展中心内的 `code-search` 代码索引检索卡片。
-pub(super) fn render_code_search_card(
+pub(in crate::ui::knowledge) fn render_code_search_card(
     status: &CodeSearchStatusSnapshot,
     installing: bool,
     t: &ZhuyeTheme,
@@ -254,7 +254,7 @@ pub(super) fn render_code_search_card(
 
 impl MarketplacePageView {
     /// 一键安装并自动启用 `code-search` 代码索引插件（优先独立二进制，回退桌面 CLI `--mcp-code-search`）。
-    pub(super) fn install_code_search_ext(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn install_code_search_ext(&mut self, cx: &mut Context<Self>) {
         if self.installing_code_search {
             return;
         }
@@ -278,7 +278,7 @@ impl MarketplacePageView {
     }
 
     /// 弹出目录选择框，将本机 `coidx` 二进制所在目录绑定至 `code-search` 配置并热重载。
-    pub(super) fn bind_code_search_coidx_dir(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn bind_code_search_coidx_dir(&mut self, cx: &mut Context<Self>) {
         if self.installing_code_search {
             return;
         }
@@ -309,7 +309,7 @@ impl MarketplacePageView {
     }
 
     /// 切换到插件面板并展开 `code-search` 的用户配置表单（Mode / Remote HTTP URL / Token Env / Bin Dir）。
-    pub(super) fn open_code_search_config(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn open_code_search_config(&mut self, cx: &mut Context<Self>) {
         let cfg_id = self
             .code_search
             .installed_id
@@ -321,7 +321,7 @@ impl MarketplacePageView {
     }
 
     /// 跳转到聊天页并预填 `/code-search ` 命令。
-    pub(super) fn open_code_search_chat(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn open_code_search_chat(&mut self, cx: &mut Context<Self>) {
         NavController::open_chat_with_prefill("/code-search ", cx);
     }
 

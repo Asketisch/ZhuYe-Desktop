@@ -219,7 +219,7 @@ pub(crate) fn render_playwright_cli_card(
 
 impl MarketplacePageView {
     /// 一键同步安装 `@playwright/cli` 并激活 `$ZHUYE_HOME/skills/playwright-cli` 技能。
-    pub(super) fn install_playwright_cli_ext(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn install_playwright_cli_ext(&mut self, cx: &mut Context<Self>) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -251,7 +251,7 @@ impl MarketplacePageView {
     }
 
     /// 按需下载指定 Playwright 浏览器内核（`chromium` / `firefox` / `webkit`）。
-    pub(super) fn install_playwright_browser_ext(
+    pub(in crate::ui::knowledge) fn install_playwright_browser_ext(
         &mut self,
         engine: String,
         cx: &mut Context<Self>,
@@ -284,7 +284,10 @@ impl MarketplacePageView {
     }
 
     /// 卸载托管 Playwright CLI 与同步技能。
-    pub(super) fn uninstall_playwright_cli_ext(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn uninstall_playwright_cli_ext(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
