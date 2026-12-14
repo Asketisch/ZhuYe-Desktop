@@ -1,9 +1,9 @@
 //! Wave 1 核心工作台外壳视图模块集合（TitleBar / Sidebar / Dock / Inspector / StatusBar / Palette）。
 
-pub mod about_dialog;
 pub mod bottom_dock;
 #[cfg(all(test, feature = "test-support"))]
 mod context_ring_tests;
+pub mod dialogs;
 pub mod dock;
 mod dock_header;
 pub mod dock_launcher;
@@ -13,13 +13,6 @@ mod dock_launcher_tests;
 pub mod dock_tabs;
 #[cfg(all(test, feature = "test-support"))]
 mod dock_ux_tests;
-pub mod import_dialog;
-#[cfg(all(test, feature = "test-support"))]
-mod import_dialog_fixtures;
-mod import_dialog_parts;
-mod import_dialog_state;
-#[cfg(all(test, feature = "test-support"))]
-mod import_dialog_tests;
 pub mod inbox_overlay;
 pub mod inspector;
 pub mod inspector_ctx;
@@ -56,12 +49,6 @@ pub mod palette;
 pub mod palette_catalog;
 pub mod plan_dock;
 pub mod sidebar;
-mod ssh_workspace_async;
-pub mod ssh_workspace_dialog;
-mod ssh_workspace_dir;
-mod ssh_workspace_state;
-#[cfg(all(test, feature = "test-support"))]
-mod ssh_workspace_tests;
 pub mod status_bar;
 pub mod titlebar;
 pub mod todo_capsule;
@@ -70,6 +57,8 @@ mod todo_capsule_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod ux_polish_tests;
 
+pub use dialogs::{about_dialog, import_dialog, ssh_workspace_dialog};
+use dialogs::{import_dialog_parts, import_dialog_state, ssh_workspace_dir, ssh_workspace_state};
 pub use sidebar::{sidebar_ops, sidebar_row, sidebar_sections, sidebar_ws, sidebar_ws_ops};
 pub use about_dialog::AboutDialog;
 pub use bottom_dock::BottomTerminalDock;

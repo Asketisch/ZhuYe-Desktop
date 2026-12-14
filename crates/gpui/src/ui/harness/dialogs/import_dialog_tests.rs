@@ -13,7 +13,7 @@ use zhuye_protocol::{RolloutRecord, ThreadId, TurnId};
 use crate::app::HostRuntime;
 use crate::i18n::{I18nState, Locale};
 use crate::ui::harness::import_dialog::open_import_sessions_dialog_scoped;
-use crate::ui::harness::import_dialog_fixtures::write_assistant_only_history_fixtures;
+use crate::ui::harness::dialogs::import_dialog_fixtures::write_assistant_only_history_fixtures;
 use crate::ui::harness::palette_catalog::{PaletteAction, execute_palette_action, palette_catalog};
 use crate::ui::nav::{NavController, NavRoute};
 use crate::ui::tests::boot_ui_harness;
