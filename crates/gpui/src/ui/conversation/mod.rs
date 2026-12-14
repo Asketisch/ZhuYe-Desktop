@@ -6,14 +6,8 @@ pub mod chat_ops;
 mod chat_remote;
 pub mod chat_view;
 pub mod home;
-pub(crate) mod message_items;
-pub mod message_list;
-pub mod message_rows;
-pub mod question_card;
-pub mod queue_strip;
-pub mod scroll_follow;
+pub mod messages;
 pub mod takeover;
-pub mod turn_changes;
 
 #[cfg(all(test, feature = "test-support"))]
 mod background_strip_tests;
@@ -21,12 +15,14 @@ mod background_strip_tests;
 mod chat_send_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod chat_ux_tests;
-#[cfg(all(test, feature = "test-support"))]
-mod question_card_tests;
 
 pub use activity::{activity_rows, activity_summary};
 pub use chat_view::ChatView;
 pub use home::HomeHeroView;
 pub use message_list::MessageListView;
+pub(crate) use messages::message_items;
+pub use messages::{
+    message_list, message_rows, question_card, queue_strip, scroll_follow, turn_changes,
+};
 pub use takeover::{takeover_elicitation, takeover_question, takeovers};
 pub use takeovers::TakeoversView;
