@@ -28,12 +28,10 @@ pub mod prompt_env;
 pub mod recall_hook;
 pub mod sandbox;
 pub mod session_import;
-pub mod session_title;
-#[cfg(test)]
-mod session_title_tests;
 pub mod tailscale;
 pub mod worktree;
 
 pub use insights::{leaderboards, stats, traces};
+pub use session_import::session_title;
 
 pub use orchestration::{discussion, pipeline};
