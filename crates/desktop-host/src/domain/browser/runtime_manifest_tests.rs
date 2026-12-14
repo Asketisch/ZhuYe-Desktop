@@ -104,6 +104,37 @@ fn detects_dev_cargo_target_build_sdk_alongside_sidecar() {
 }
 
 #[test]
+fn detects_dev_cargo_v2_target_build_sdk_alongside_sidecar() {
+    let tmp = tempfile::tempdir().unwrap();
+    let target_dir = tmp.path().join("target/debug");
+    let exe = target_dir.join("zhuye-desktop");
+    let sidecar_name = if cfg!(windows) {
+        "zhuye-browser-host.exe"
+    } else {
+        "zhuye-browser-host"
+    };
+    let sidecar = target_dir.join(sidecar_name);
+    let cef_out = target_dir.join("build/cef-dll-sys/1da6a45b38b97c6c/out/cef_platform");
+
+    std::fs::create_dir_all(&cef_out).unwrap();
+    std::fs::write(&exe, b"app").unwrap();
+    std::fs::write(&sidecar, b"sidecar").unwrap();
+    #[cfg(target_os = "macos")]
+    std::fs::create_dir_all(cef_out.join("Chromium Embedded Framework.framework")).unwrap();
+    #[cfg(target_os = "windows")]
+    std::fs::write(cef_out.join("libcef.dll"), b"").unwrap();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    std::fs::write(cef_out.join("libcef.so"), b"").unwrap();
+
+    let status = detect_cef_runtime_status(Some(&exe), None, false);
+    assert!(status.installed);
+    assert!(status.sidecar_available);
+    assert!(!status.bundled);
+    assert!(status.cef_osr_enabled);
+    assert_eq!(status.runtime_dir.as_deref(), Some(cef_out.as_path()));
+}
+
+#[test]
 fn reports_uninstalled_cleanly_when_no_bundle_present() {
     let tmp = tempfile::tempdir().unwrap();
     let exe = tmp.path().join("bin/zhuye-desktop");

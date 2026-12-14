@@ -13,3 +13,9 @@
 # 见 https://insta.rs/docs/pokemon/snapshots/#workspace-root(强制 workspace_root)。
 [env]
 INSTA_WORKSPACE_ROOT = { value = "", relative = true }
+
+# ── CEF SDK 共享缓存建议（跨 profile 复用，不在 CI/测试强绑全局路径）──────────────
+# `scripts/build.sh` 已默认将 `CEF_PATH` 指向宿主机用户级共享缓存目录
+# （macOS: `~/Library/Caches/zhuye-cef/<platform>-<arch>`）。
+# 本地如需调试 `cargo build -p browser-host --features cef-osr`，可按需在 shell 中导出
+# `CEF_PATH` 以免在 `target/debug/build/cef-dll-sys/` 内重复下载解压 ~500MB SDK。

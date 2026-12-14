@@ -21,7 +21,7 @@
 # 环境变量覆盖：
 #   SIGNING_IDENTITY   macOS 代码签名身份（默认：'-' ad-hoc 签名）
 #   CARGO_BUILD_ARGS   额外追加到 cargo build 的参数（空格分隔）
-#   ZHUYE_CEF_DIR / CEF_PATH   指定已预解压 CEF SDK 目录（默认自动复用 target/.../cef-dll-sys-*/out）
+#   ZHUYE_CEF_DIR / CEF_PATH   指定已预解压 CEF SDK 目录（默认自动复用用户级共享缓存目录，避免跨 profile 重复下载解压）
 
 set -euo pipefail
 
@@ -400,6 +400,39 @@ if ! bash "$REPO_ROOT/scripts/gen-icons.sh" --check >/dev/null 2>&1; then
   echo "WARN: assets/icons/ 与 zhuye-agent/res/logo.png 不一致 —— 可运行 bash scripts/gen-icons.sh 同步" >&2
 fi
 
+default_cef_cache_dir() {
+  local arch_key="${1:-$HOST_ARCH}"
+  local base=""
+  case "$PLATFORM" in
+    macos)
+      base="${HOME}/Library/Caches/zhuye-cef"
+      ;;
+    windows)
+      if [ -n "${LOCALAPPDATA:-}" ] && command -v cygpath >/dev/null 2>&1; then
+        base="$(cygpath -au "${LOCALAPPDATA}")/zhuye-cef"
+      else
+        base="${XDG_CACHE_HOME:-${HOME}/.cache}/zhuye-cef"
+      fi
+      ;;
+    *)
+      base="${XDG_CACHE_HOME:-${HOME}/.cache}/zhuye-cef"
+      ;;
+  esac
+  printf '%s/%s-%s' "$base" "$PLATFORM" "$arch_key"
+}
+
+resolved_target_arch_key() {
+  local raw="${1:-$TARGET_OVERRIDE}"
+  if [ -z "$raw" ]; then
+    raw="$HOST_ARCH"
+  fi
+  case "$raw" in
+    aarch64-*|arm64*) printf 'arm64' ;;
+    x86_64-*|amd64*)  printf 'x86_64' ;;
+    *)                printf '%s' "${raw%%-*}" ;;
+  esac
+}
+
 build_sidecar_args() {
   SIDECAR_FLAGS=(
     build
@@ -416,6 +449,8 @@ build_sidecar_args() {
   $LOCKED && SIDECAR_FLAGS+=(--locked)
   if [ -n "${ZHUYE_CEF_DIR:-}" ] && [ -z "${CEF_PATH:-}" ]; then
     export CEF_PATH="${ZHUYE_CEF_DIR}"
+  elif [ -z "${CEF_PATH:-}" ] && [ -z "${ZHUYE_CEF_DIR:-}" ] && ! $UNIVERSAL; then
+    export CEF_PATH="$(default_cef_cache_dir "$(resolved_target_arch_key)")"
   fi
 }
 
@@ -454,8 +489,9 @@ build_binary() {
         elif [ "$t" = "x86_64-apple-darwin" ] && [ -n "${ZHUYE_CEF_DIR_X64:-}" ]; then
           CEF_PATH="$ZHUYE_CEF_DIR_X64" run_cmd cargo "${SIDECAR_FLAGS[@]}" --target "$t"
         else
-          unset CEF_PATH ZHUYE_CEF_DIR 2>/dev/null || true
-          run_cmd cargo "${SIDECAR_FLAGS[@]}" --target "$t"
+          unset ZHUYE_CEF_DIR 2>/dev/null || true
+          CEF_PATH="$(default_cef_cache_dir "$(resolved_target_arch_key "$t")")" \
+            run_cmd cargo "${SIDECAR_FLAGS[@]}" --target "$t"
         fi
       done
       local arm_sc="$REPO_ROOT/target/aarch64-apple-darwin/${PROFILE_DIR}/zhuye-browser-host"
@@ -497,9 +533,11 @@ resolve_cef_src_dir() {
     return 0
   fi
   if $UNIVERSAL; then
-    local arm_dir x64_dir uni_stage
-    arm_dir="$(find_target_cef_dir "macos" "$REPO_ROOT/target/aarch64-apple-darwin/${PROFILE_DIR}/build" "$REPO_ROOT/target/aarch64-apple-darwin/${PROFILE_DIR}" "${ZHUYE_CEF_DIR_ARM64:-}")" || true
-    x64_dir="$(find_target_cef_dir "macos" "$REPO_ROOT/target/x86_64-apple-darwin/${PROFILE_DIR}/build" "$REPO_ROOT/target/x86_64-apple-darwin/${PROFILE_DIR}" "${ZHUYE_CEF_DIR_X64:-}")" || true
+    local arm_dir x64_dir uni_stage arm_cache x64_cache
+    arm_cache="$(default_cef_cache_dir "arm64")"
+    x64_cache="$(default_cef_cache_dir "x86_64")"
+    arm_dir="$(find_target_cef_dir "macos" "$REPO_ROOT/target/aarch64-apple-darwin/${PROFILE_DIR}/build" "$REPO_ROOT/target/aarch64-apple-darwin/${PROFILE_DIR}" "${ZHUYE_CEF_DIR_ARM64:-$arm_cache}")" || true
+    x64_dir="$(find_target_cef_dir "macos" "$REPO_ROOT/target/x86_64-apple-darwin/${PROFILE_DIR}/build" "$REPO_ROOT/target/x86_64-apple-darwin/${PROFILE_DIR}" "${ZHUYE_CEF_DIR_X64:-$x64_cache}")" || true
     if [ -z "$arm_dir" ] || [ -z "$x64_dir" ]; then
       echo "ERROR: Universal 打包内置 CEF 需要同时存在 arm64 与 x86_64 CEF 框架（请设 ZHUYE_CEF_DIR_ARM64/X64 或改用单架构 --target）" >&2
       exit 1
