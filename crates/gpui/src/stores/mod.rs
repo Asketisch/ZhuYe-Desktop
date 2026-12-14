@@ -20,8 +20,6 @@ mod session_switch_tests;
 pub mod shell_ui;
 pub mod state_accessors;
 pub mod turns;
-pub mod turns_question;
-pub mod turns_summary;
 pub mod types;
 
 use agent::agent_effects;
@@ -34,4 +32,5 @@ pub use preferences::{NotifyOptions, PreferencesStore};
 use replay::replay_reconcile;
 pub use shell_ui::{DockTabKind, InspectorTab, ShellUiHandle, ShellUiStore};
 pub use state_accessors::PendingTakeover;
+pub use turns::{turns_question, turns_summary};
 pub use types::{AgentState, Turn, TurnItem, TurnRunStatus};

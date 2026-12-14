@@ -1,5 +1,8 @@
 //! Turn 与 TurnItem 纯变换辅助函数（对齐 `src/stores/agent/turns.ts`）。
 
+pub mod turns_question;
+pub mod turns_summary;
+
 use zhuye_desktop_host::services::agent::base64_encode;
 use zhuye_protocol::event_msg::{ThinkingDeltaKind, TurnStatus};
 use zhuye_protocol::{ToolOutput, UserInputItem};
