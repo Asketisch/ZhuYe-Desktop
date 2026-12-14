@@ -15,11 +15,6 @@ use zhuye_browser_ipc::{BrowserEngineKind, BrowserTabId, BrowserTabSnapshot};
 
 pub mod actuator;
 pub mod agent_tools;
-mod agent_tools_capture;
-mod agent_tools_debug;
-mod agent_tools_interact;
-mod agent_tools_playwright;
-mod agent_tools_state;
 mod cdp;
 pub mod cdp_diagnostics;
 pub mod cdp_route;
@@ -40,6 +35,10 @@ pub mod page_events;
 pub mod playwright_cli_installer;
 
 pub use actuator::BrowserActuator;
+use agent_tools::{
+    agent_tools_capture, agent_tools_debug, agent_tools_interact, agent_tools_playwright,
+    agent_tools_state,
+};
 
 pub use input::BrowserInputEvent;
 
@@ -449,6 +448,3 @@ pub fn devtools_inspect_url() -> Option<String> {
     devtools_inspect_url_in(&chrome::profile_dir())
         .or_else(|| devtools_inspect_url_in(&cef_profile_dir()))
 }
-
-#[cfg(test)]
-mod agent_tools_tests;

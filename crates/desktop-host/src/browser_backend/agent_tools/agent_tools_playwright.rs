@@ -16,8 +16,8 @@ use tokio::process::Command;
 use zhuye_protocol::{PermissionMode, RiskLevel};
 use zhuye_tools::{Tool, ToolContext, ToolError, ToolOutput};
 
-use super::agent_tools::{err_text, ok_text};
-use super::devtools_inspect_url;
+use super::{err_text, ok_text};
+use crate::browser_backend::devtools_inspect_url;
 use crate::domain::browser::playwright_cli::{
     PLAYWRIGHT_DOWNLOAD_HOST_ENV, assess_playwright_args_risk, candidate_cli_bin_dirs,
     discover_playwright_cli_in, playwright_cli_runtime_root, validate_playwright_command_urls,
@@ -29,7 +29,7 @@ const MAX_CLI_OUTPUT_CHARS: usize = 16_000;
 /// 13. `browser_playwright`：调用官方 `playwright-cli` 覆盖 Trace/Video/Codegen/跨内核与 `run-code`。
 pub struct BrowserPlaywrightTool {
     /// 宿主实例句柄。
-    pub(super) agent: MinimalAgent,
+    pub(in crate::browser_backend) agent: MinimalAgent,
 }
 
 #[async_trait]
