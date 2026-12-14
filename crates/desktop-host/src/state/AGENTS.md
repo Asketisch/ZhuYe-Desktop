@@ -30,7 +30,7 @@
 
 - 宿主状态不变量（`install_agent_thread` 时机、Lagged 容忍、close-to-tray）只认根 [AGENTS.md](../../../../AGENTS.md)「关键不变量」，本篇不复述。
 - 与 `domain` 的消费关系：本目录经 `state.rs`、`activity.rs`、`agent.rs`、`sandbox.rs`、`submit.rs`、`thread_factory.rs` 消费 `crate::domain::*`，完整消费方地图与收敛判定见 [../domain/AGENTS.md](../domain/AGENTS.md)。
-- 改 `reload.rs` 行为时同步补 `reload/tests.rs`（`#[cfg(test)] mod tests;` 目录形式，与 `memory_store/tests.rs`、`commands/config/tests.rs` 同一模式）。
+- 改 `reload.rs` 行为时同步补 `reload/tests.rs`（`#[cfg(test)] mod tests;` 目录形式，与 `memory_store/tests.rs`、`services/config/tests.rs` 同一模式）。
 - **配置热重载的差异判定**走上游 `ZhuyeConfig::diff`（强类型穷尽解构，上游新增顶层段时在 `ConfigSection` 显式归类）：`provider_stack_changed` = `affects_model_registry`（`model_group` / `active` / `model` / `context_windows` / `model_discovery`）+ `routing`，任一变化即重建 registry；`thread_snapshot_changed` 列出 `construct_thread` 构造期读取的全部段（`compact` / `task_budget` / `sandbox` / `sanitize` / `prompt_guard` / `provenance` / `dynamic_context` / `prompts` / `subagent_models` / `subagents` / `coordinator` / `web_search` / `permissions` / `tool_results` / `tool_journal` / `turn_scheduling` / `telemetry`）与派生门控标志，任一变化即强制重绑当前会话。线程构造期新读取配置段时**必须**同步登记进 `thread_snapshot_changed`，否则改配置要等下次切会话才生效。
 - **配额窗口持久化**：`quota::install_quota_tracker` 建 tracker 后必须 `load_state` —— 引擎每次 `record_usage` 后写 `~/.zhuye/quota-state.json`，但恢复只在显式调用处发生，漏掉即重启或配置保存后已用额度清零（headless 与库门面同款）。
 - **装配单源**：会话级依赖（telemetry sink / `M4Deps` / coordinator）只经 `state/session_deps.rs` 消费上游 `zhuye_session`，本目录不复制装配逻辑；`ZhuyeConfig → AgentConfig` 的治理映射须与 `zhuye_session::apply_zhuye_config` 逐项同源，上游新增映射项时同步 `thread_factory.rs`。本 crate 不依赖库门面 `zhuye` 与 `zhuye-exec`。
