@@ -1,5 +1,10 @@
 //! 回合消息分组归并（对齐 `activityGrouping.ts`）与单轮文件改动提取（对齐 `turnChanges.ts`）。
 
+pub mod activity_rows;
+pub mod activity_summary;
+#[cfg(all(test, feature = "test-support"))]
+mod activity_tests;
+
 use std::collections::{BTreeMap, HashMap};
 
 use zhuye_protocol::event_msg::WorkspaceChangesEvent;
