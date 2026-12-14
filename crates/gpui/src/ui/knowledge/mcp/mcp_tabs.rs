@@ -15,7 +15,7 @@ use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, tr};
 
 /// 渲染「新增 MCP 服务」折叠配置表单。
 #[allow(clippy::too_many_arguments)]
-pub(super) fn render_add_mcp_form<FMode, FSave>(
+pub(in crate::ui::knowledge) fn render_add_mcp_form<FMode, FSave>(
     http_mode: bool,
     in_name: &Entity<InputState>,
     in_cmd_or_url: &Entity<InputState>,
@@ -66,7 +66,7 @@ where
 }
 
 /// 渲染已配置 MCP 服务实例列表、OAuth PKCE 操作与删除操作。
-pub(super) fn render_mcp_servers_tab<FDel, FOAuth, FRevoke>(
+pub(in crate::ui::knowledge) fn render_mcp_servers_tab<FDel, FOAuth, FRevoke>(
     servers: &[McpServerInfo],
     t: &ZhuyeTheme,
     cx: &App,
@@ -190,7 +190,7 @@ where
 }
 
 /// 渲染离线精选 MCP 目录与一键安装按钮。
-pub(super) fn render_mcp_catalog_tab<FInst>(
+pub(in crate::ui::knowledge) fn render_mcp_catalog_tab<FInst>(
     catalog: &[McpCatalogEntry],
     t: &ZhuyeTheme,
     cx: &App,
@@ -282,7 +282,7 @@ where
 }
 
 /// 渲染实时 MCP Resources 与 Prompts 原语清单。
-pub(super) fn render_mcp_primitives_tab(
+pub(in crate::ui::knowledge) fn render_mcp_primitives_tab(
     resources: &[McpResourceInfo],
     prompts: &[McpPromptInfo],
     t: &ZhuyeTheme,

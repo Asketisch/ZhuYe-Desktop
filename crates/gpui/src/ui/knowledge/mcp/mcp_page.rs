@@ -43,10 +43,10 @@ pub struct McpPageView {
     in_name: Entity<InputState>,
     in_cmd_or_url: Entity<InputState>,
     in_args: Entity<InputState>,
-    pub(super) oauth: McpOAuthUiState,
-    pub(super) busy: bool,
-    pub(super) loaded: bool,
-    pub(super) error: Option<String>,
+    pub(in crate::ui::knowledge) oauth: McpOAuthUiState,
+    pub(in crate::ui::knowledge) busy: bool,
+    pub(in crate::ui::knowledge) loaded: bool,
+    pub(in crate::ui::knowledge) error: Option<String>,
 }
 
 impl McpPageView {
