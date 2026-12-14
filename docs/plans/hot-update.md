@@ -18,7 +18,7 @@
 | 路径 | 实现 | 消费面 |
 |---|---|---|
 | 原生菜单「检查更新」 | `crates/gpui/src/os/updater.rs`（`check_for_updates` → 复用宿主机 `maintenance::check_update`） | `crates/gpui/src/app/mod.rs` `MenuCommand::CheckUpdates` → toast（有新版本 / 已是最新 / 失败原因） |
-| 设置页「检查更新」卡片 | `crates/desktop-host/src/services/maintenance.rs`（`check_update`：优先经 `gh-proxy.com` 探测并回退 GitHub 直连与无 API 限流的 `latest.json`，强制 HTTPS/回环协议校验 + SemVer 2.0.0 预发布排序，8s 超时，16 MiB 上限） | `crates/gpui/src/ui/settings/settings_ops.rs` `check_updates` → `crates/gpui/src/ui/settings/sections.rs` 卡片展示（当前版本 / 下载与更新源切换 / 检查 / 打开发布页 / 错误详情） |
+| 设置页「检查更新」卡片 | `crates/desktop-host/src/services/maintenance.rs`（`check_update`：优先经 `gh-proxy.com` 探测并回退 GitHub 直连与无 API 限流的 `latest.json`，强制 HTTPS/回环协议校验 + SemVer 2.0.0 预发布排序，8s 超时，16 MiB 上限） | `crates/gpui/src/ui/settings/settings_ops.rs` `check_updates` → `crates/gpui/src/ui/settings/sections/mod.rs` 卡片展示（当前版本 / 下载与更新源切换 / 检查 / 打开发布页 / 错误详情） |
 
 - 版本来源：编译期 `env!("CARGO_PKG_VERSION")`（workspace 根版本）。
 - 端点默认 `https://api.github.com/repos/Asketisch/ZhuYe-Desktop/releases/latest`：常规模式下优先经 `gh-proxy.com`（全局 `DownloadAccelerationOptions` / `ZHUYE_GITHUB_PROXY` 可调，支持设置页与扩展中心一键切换 `AutoFailover` / `DirectFirst`）拉取并自动回退 GitHub 直连；若 GitHub REST API 匿名触发限流或不可达，自动兜底探测 Release 资产 `latest.json`（同样支持 `gh-proxy.com` → `ghfast.top` → 直连）；环境变量 `ZHUYE_UPDATE_URL` 显式设置时固定单源覆盖。
@@ -49,6 +49,6 @@
 ## 4. 实施拆分（后续项开工时）
 
 1. 宿主服务：`crates/desktop-host/src/services/maintenance.rs` 扩展 `download_update` / `apply_update` / `relaunch`（`latest.json` 解析 + 平台分派）。
-2. GPUI：`crates/gpui/src/os/updater.rs` 与设置卡接入进度与重启状态（`ui/settings/sections.rs`）。
+2. GPUI：`crates/gpui/src/os/updater.rs` 与设置卡接入进度与重启状态（`ui/settings/sections/mod.rs`）。
 3. 发布链：`release.yml` 增 minisign 签名步骤（依赖 GitHub secrets 注入私钥，仓库外手工步骤）；`scripts/AGENTS.md` 速览表登记新脚本行为。
 4. 门禁与文档：L3 宿主机测试（错误路径 / 校验失败路径 / 平台分派纯函数）、[../../tests/COVERAGE.md](../../tests/COVERAGE.md) 补行、本文件与 [../development/changelog.md](../development/changelog.md) 同步。

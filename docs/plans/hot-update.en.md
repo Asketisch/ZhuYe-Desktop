@@ -18,7 +18,7 @@ Two independent check paths, both "probe GitHub Releases latest tag → semver c
 | Path | Implementation | Consumer |
 |---|---|---|
 | Native menu "Check Updates" | `crates/gpui/src/os/updater.rs` (`check_for_updates` → delegates to host `maintenance::check_update`) | `crates/gpui/src/app/mod.rs` `MenuCommand::CheckUpdates` → toast (new version available / up to date / failure reason) |
-| Settings "Check Updates" card | `crates/desktop-host/src/services/maintenance.rs` (`check_update`: accelerates via `gh-proxy.com` with direct GitHub + rate-limit-free `latest.json` fallback, enforces HTTPS/loopback + SemVer 2.0.0 prerelease ordering, 8s timeout, 16 MiB cap) | `crates/gpui/src/ui/settings/settings_ops.rs` `check_updates` → card rendering in `crates/gpui/src/ui/settings/sections.rs` (current version / mirror toggle / check / open release page / error detail) |
+| Settings "Check Updates" card | `crates/desktop-host/src/services/maintenance.rs` (`check_update`: accelerates via `gh-proxy.com` with direct GitHub + rate-limit-free `latest.json` fallback, enforces HTTPS/loopback + SemVer 2.0.0 prerelease ordering, 8s timeout, 16 MiB cap) | `crates/gpui/src/ui/settings/settings_ops.rs` `check_updates` → card rendering in `crates/gpui/src/ui/settings/sections/mod.rs` (current version / mirror toggle / check / open release page / error detail) |
 
 - Version source: compile-time `env!("CARGO_PKG_VERSION")` (workspace root version).
 - Default endpoint is `https://api.github.com/repos/Asketisch/ZhuYe-Desktop/releases/latest`: routes through `gh-proxy.com` first with automatic direct GitHub failover (governed by global `DownloadAccelerationOptions` / `ZHUYE_GITHUB_PROXY` and persisted across Settings and Extension Center) and falls back to the unthrottled release asset `latest.json` on REST API rate limits; `ZHUYE_UPDATE_URL` overrides both paths explicitly.
@@ -49,6 +49,6 @@ The app already has version probing; what is missing is the "get the new version
 ## 4. Implementation breakdown (when the follow-up starts)
 
 1. Host service: extend `crates/desktop-host/src/services/maintenance.rs` with `download_update` / `apply_update` / `relaunch` (`latest.json` parsing + platform dispatch).
-2. GPUI: wire progress and restart states into `crates/gpui/src/os/updater.rs` and the Settings card (`ui/settings/sections.rs`).
+2. GPUI: wire progress and restart states into `crates/gpui/src/os/updater.rs` and the Settings card (`ui/settings/sections/mod.rs`).
 3. Release chain: add a minisign signing step to `release.yml` (private key via GitHub secrets, manual step outside the repo); register the script behavior in `scripts/AGENTS.md`.
 4. Gates & docs: L3 host tests (error paths / verification failures / platform dispatch pure functions), a [../../tests/COVERAGE.md](../../tests/COVERAGE.md) row, and syncs of this file plus [../development/changelog.md](../development/changelog.md).

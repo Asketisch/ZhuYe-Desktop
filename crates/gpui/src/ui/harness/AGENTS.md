@@ -25,7 +25,7 @@
 ## 本层契约
 
 - 颜色 / 圆角 / 字号 / 间距一律消费 `theme::tokens::ZhuyeTheme` 与 `ui/primitives` 原语，禁止硬编码 `rgb(...)` / `rgba(...)`；全部 `.rs` 文件 ≤ 500 行、注释一律中文（根契约见 [../../../../../AGENTS.md](../../../../../AGENTS.md)）。
-- **再导出垫片是临时物**：`harness/mod.rs` 保留 `pub use <子域>::<模块>`（或私有 `use`）让 `harness::<模块>` 旧路径继续可用；外部调用方（`ui/tests.rs`、`ui/wave3_tests.rs`、`conversation/chat_*`、`settings/sections.rs`、`input/workspace_picker.rs`、`perf_tests.rs`）迁到 `harness::<子域>::<模块>` 后逐项移除垫片。
+- **再导出垫片是临时物**：`harness/mod.rs` 保留 `pub use <子域>::<模块>`（或私有 `use`）让 `harness::<模块>` 旧路径继续可用；外部调用方（`ui/tests.rs`、`ui/wave3_tests.rs`、`conversation/chat_*`、`settings/sections/mod.rs`、`input/workspace_picker.rs`、`perf_tests.rs`）迁到 `harness::<子域>::<模块>` 后逐项移除垫片。
 
 ## 深入阅读
 
