@@ -67,7 +67,11 @@ impl MemoryPageView {
     }
 
     /// 加载指定会话 ID 关联的只读笔记列表。
-    pub(super) fn load_session_notes(&mut self, sid: String, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn load_session_notes(
+        &mut self,
+        sid: String,
+        cx: &mut Context<Self>,
+    ) {
         let Ok(tid) = ThreadId::parse_str(&sid) else {
             return;
         };
@@ -80,7 +84,11 @@ impl MemoryPageView {
     }
 
     /// 提交新增记忆表单到 user 或 project 作用域。
-    pub(super) fn add_memory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn add_memory(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let key = self.new_key.read(cx).value().trim().to_string();
         let val = self.new_val.read(cx).value().to_string();
         if key.is_empty() || val.trim().is_empty() || self.busy {
@@ -126,7 +134,11 @@ impl MemoryPageView {
     }
 
     /// 保存对已有记忆条目的行内编辑内容并提示成功。
-    pub(super) fn save_edit(&mut self, entry: MemoryEntry, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn save_edit(
+        &mut self,
+        entry: MemoryEntry,
+        cx: &mut Context<Self>,
+    ) {
         let next_val = self.edit_val.read(cx).value().to_string();
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
@@ -175,7 +187,11 @@ impl MemoryPageView {
     }
 
     /// 删除指定记忆条目并刷新列表。
-    pub(super) fn delete_entry(&mut self, entry: MemoryEntry, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn delete_entry(
+        &mut self,
+        entry: MemoryEntry,
+        cx: &mut Context<Self>,
+    ) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };

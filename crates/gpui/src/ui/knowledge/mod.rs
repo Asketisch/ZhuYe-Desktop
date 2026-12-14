@@ -10,10 +10,7 @@ pub mod marketplace_page_tabs;
 pub mod marketplace_release_ops;
 pub mod marketplace_tab;
 pub mod mcp;
-pub mod memory_notes;
-pub mod memory_ops;
-pub mod memory_page;
-pub mod memory_preferences;
+pub mod memory;
 pub mod models_page;
 #[cfg(all(test, feature = "test-support"))]
 mod models_prompts_tests;
@@ -30,12 +27,11 @@ pub mod skills_tab;
 mod mirror_prefs_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod plugins_tests;
-#[cfg(all(test, feature = "test-support"))]
-mod preferences_tests;
 
 pub use marketplace_page::{MarketplacePageView, MarketplaceTab};
 pub use mcp::{mcp_oauth_ui, mcp_page, mcp_tabs};
 pub use mcp_page::McpPageView;
+pub use memory::{memory_notes, memory_ops, memory_page, memory_preferences};
 pub use memory_page::MemoryPageView;
 pub use models_page::ModelsPageView;
 pub use permissions_page::PermissionsPageView;

@@ -19,7 +19,7 @@ use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, tr, tr_vars};
 
 impl MemoryPageView {
     /// 异步加载偏好列表(pending 在前,与审批优先级一致)。
-    pub(super) fn load_preferences(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn load_preferences(&mut self, cx: &mut Context<Self>) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -44,7 +44,7 @@ impl MemoryPageView {
     }
 
     /// 提交一条审批动作(accept / reject / forget)后刷新。
-    pub(super) fn review_preference(
+    pub(in crate::ui::knowledge) fn review_preference(
         &mut self,
         action: &'static str,
         key: String,
@@ -97,7 +97,7 @@ fn status_badge(status: &str, t: &ZhuyeTheme, cx: &gpui_kit::App) -> gpui_kit::A
 }
 
 /// 偏好列表:每条含状态徽标、观察次数、证据与审批按钮。
-pub(super) fn render_preferences(
+pub(in crate::ui::knowledge) fn render_preferences(
     prefs: &[PreferenceInfo],
     busy: bool,
     t: &ZhuyeTheme,
