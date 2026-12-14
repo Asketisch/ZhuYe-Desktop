@@ -103,7 +103,8 @@ pub fn read_installed_meta(dir: &Path) -> Option<InstalledRuntimeMeta> {
     serde_json::from_str(&raw).ok()
 }
 
-/// 在 Cargo 本地构建输出目录（`<exe_dir>/build/cef-dll-sys-*/out/cef_*`）探测开发态 SDK。
+/// 在 Cargo 本地构建输出目录探测开发态 SDK，同时兼容 Cargo v1（`build/cef-dll-sys-*/out/cef_*`）
+/// 与 Cargo 1.100+ v2（`build/cef-dll-sys/<hash>/out/cef_*`）布局。
 fn discover_dev_build_cef_dir(exe_dir: &Path) -> Option<PathBuf> {
     let build_dir = exe_dir.join("build");
     let entries = std::fs::read_dir(build_dir).ok()?;
@@ -115,15 +116,31 @@ fn discover_dev_build_cef_dir(exe_dir: &Path) -> Option<PathBuf> {
         if !name_str.starts_with("cef-dll-sys") {
             continue;
         }
-        let out_dir = entry.path().join("out");
-        let Ok(subs) = std::fs::read_dir(out_dir) else {
-            continue;
-        };
-        for sub in subs.flatten() {
-            let candidate = sub.path();
-            if has_cef_binary(&candidate) {
-                return Some(candidate);
+        let path = entry.path();
+        // Cargo v1 布局：`build/cef-dll-sys-<hash>/out/<cef_*>`
+        if let Some(found) = scan_cef_out_dir(&path.join("out")) {
+            return Some(found);
+        }
+        // Cargo 1.100+ v2 布局：`build/cef-dll-sys/<hash>/out/<cef_*>`
+        if name_str == "cef-dll-sys"
+            && let Ok(hashes) = std::fs::read_dir(&path)
+        {
+            for hash_entry in hashes.flatten() {
+                if let Some(found) = scan_cef_out_dir(&hash_entry.path().join("out")) {
+                    return Some(found);
+                }
             }
+        }
+    }
+    None
+}
+
+fn scan_cef_out_dir(out_dir: &Path) -> Option<PathBuf> {
+    let subs = std::fs::read_dir(out_dir).ok()?;
+    for sub in subs.flatten() {
+        let candidate = sub.path();
+        if has_cef_binary(&candidate) {
+            return Some(candidate);
         }
     }
     None
