@@ -43,7 +43,7 @@
 | 更改审批 / 问题 / MCP 询问 / 参数修订再授权 / 计划审批条 | `crates/gpui/src/ui/input/popovers.rs`、`crates/gpui/src/ui/conversation/{takeovers,takeover_question,takeover_elicitation}.rs` |
 | 更改会话列表（侧栏 / 置顶 / 工作区折叠 / 导入弹窗） | `crates/gpui/src/ui/harness/{sidebar*,import_dialog*}.rs`、`crates/desktop-host/src/services/sessions/` |
 | 更改实例级工作区与桌面偏好协调 | `crates/desktop-host/src/workspace/`（`mod.rs`、`history.rs`、`desktop_prefs.rs`）、`crates/desktop-host/src/services/workspaces/` |
-| 更改设置持久化、模型组配置与路由策略 / 熔断控制 | `crates/gpui/src/ui/settings/`（含 `groups_*.rs`、`routing_panel.rs`、`prompts_preview*.rs`）、`crates/gpui/src/stores/preferences.rs`、`crates/desktop-host/src/services/{config,models,auth}/` |
+| 更改设置持久化、模型组配置与路由策略 / 熔断控制 | `crates/gpui/src/ui/settings/`（含 `groups/`、`routing/`、`prompts_preview/`、`model_dialog/`、`sections/`）、`crates/gpui/src/stores/preferences.rs`、`crates/desktop-host/src/services/{config,models,auth}/` |
 | 更改 coding plan / 额度 failover 与 `smart-switch` | `crates/desktop-host/src/state/quota/`、`crates/desktop-host/src/state/reload.rs`、`crates/gpui/src/ui/knowledge/models_page.rs` |
 | 更改会话级装配（M4 / 脱敏 / coordinator）或配置热重载口径 | `crates/desktop-host/src/state/{session_deps,thread_factory,reload}.rs`（装配逻辑单源在 `zhuye-agent/crates/runtime/session/`） |
 | 更改 23 项内置插件、`PluginProfile` 预设、`PluginUiHints` 与候选技能审核 | `crates/desktop-host/src/services/plugins/{bundled,bundled_catalog,ui_hints}.rs`、`crates/gpui/src/ui/knowledge/{plugin_profile_card,marketplace_candidates,marketplace_ops}.rs`、`crates/gpui/src/ui/telemetry/trace_page.rs` |
