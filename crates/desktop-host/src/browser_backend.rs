@@ -16,8 +16,6 @@ use zhuye_browser_ipc::{BrowserEngineKind, BrowserTabId, BrowserTabSnapshot};
 pub mod actuator;
 pub mod agent_tools;
 mod cdp;
-pub mod cdp_diagnostics;
-pub mod cdp_route;
 pub mod cef_engine;
 mod cef_ipc;
 pub mod driver;
@@ -39,6 +37,7 @@ use agent_tools::{
     agent_tools_capture, agent_tools_debug, agent_tools_interact, agent_tools_playwright,
     agent_tools_state,
 };
+pub use cdp::cdp_diagnostics;
 
 pub use input::BrowserInputEvent;
 

@@ -6,6 +6,9 @@
 //! 约束在这里强制),`Target.attachToTarget(flatten=true)` 拿 sessionId,
 //! 之后所有命令带 `sessionId` 字段发往该 target。
 
+pub mod cdp_diagnostics;
+pub mod cdp_route;
+
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
