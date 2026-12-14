@@ -8,7 +8,7 @@ use gpui_kit::{
     Styled, div, prelude::FluentBuilder as _, px,
 };
 
-use super::inspector::InspectorView;
+use super::InspectorView;
 use super::inspector_ctx_data::{CtxItem, CtxPartKind, CtxWindowData};
 use super::inspector_ctx_die::SiliconDieView;
 use super::inspector_ctx_layout::cells_of;

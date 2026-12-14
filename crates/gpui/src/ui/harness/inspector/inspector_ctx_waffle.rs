@@ -7,7 +7,7 @@ use gpui_kit::{
     size,
 };
 
-use super::inspector::InspectorView;
+use super::InspectorView;
 use super::inspector_ctx_data::{CtxGridCell, CtxItem, CtxWindowData, fmt_k, pct_round};
 use super::inspector_ctx_map::{
     CtxFilter, CtxHover, InspectorCtxUiState, localized_item_name, part_color,

@@ -5,7 +5,7 @@ use gpui_kit::{
     Styled, div, prelude::FluentBuilder as _, px,
 };
 
-use super::inspector::InspectorView;
+use super::InspectorView;
 use super::inspector_ctx_data::{
     CtxCountState, CtxHealth, CtxWindowData, fmt_k, health_of, hit_pct_str, pct_round,
 };

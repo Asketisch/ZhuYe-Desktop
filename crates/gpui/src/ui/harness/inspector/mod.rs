@@ -1,5 +1,28 @@
 //! 右侧检查器标签页视图（Overview 仪表盘 + Git 摘要）。
 
+pub mod inspector_git;
+pub mod inspector_ctx;
+pub mod inspector_ctx_contents;
+pub mod inspector_ctx_data;
+pub mod inspector_ctx_die;
+pub mod inspector_ctx_die_data;
+pub(super) mod inspector_ctx_die_hud;
+pub mod inspector_ctx_die_math;
+pub(super) mod inspector_ctx_die_paint;
+#[cfg(all(test, feature = "test-support"))]
+mod inspector_ctx_die_tests;
+pub mod inspector_ctx_extract;
+pub mod inspector_ctx_kpis;
+pub mod inspector_ctx_layout;
+pub mod inspector_ctx_legend;
+pub mod inspector_ctx_map;
+#[cfg(all(test, feature = "test-support"))]
+mod inspector_ctx_tests;
+pub mod inspector_ctx_turns;
+pub mod inspector_ctx_waffle;
+#[cfg(all(test, feature = "test-support"))]
+mod context_ring_tests;
+
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,

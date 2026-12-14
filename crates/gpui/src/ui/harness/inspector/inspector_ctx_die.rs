@@ -14,7 +14,7 @@ use gpui_kit::{
     Styled, WeakEntity, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 
-use super::inspector::InspectorView;
+use super::InspectorView;
 use super::inspector_ctx_data::{CtxCountState, CtxWindowData};
 use super::inspector_ctx_die_data::{
     CtxDieGranularity, DieSceneModel, MAX_DIE_MONOLITHS, build_die_scene,

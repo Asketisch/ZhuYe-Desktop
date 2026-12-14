@@ -6,7 +6,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
 
-use super::inspector::InspectorView;
+use super::InspectorView;
 use super::inspector_ctx_contents::{render_card_footer, render_contents_section};
 use super::inspector_ctx_data::{CtxCountState, CtxWindowData, fmt_k, pct_round};
 use super::inspector_ctx_die::SiliconDieView;
