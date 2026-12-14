@@ -1,5 +1,17 @@
 //! 左侧可折叠会话导航侧栏容器（固定入口 + 置顶会话 + 可折叠工作区与全部历史会话）。
 
+pub mod sidebar_ops;
+pub mod sidebar_row;
+pub mod sidebar_sections;
+pub mod sidebar_ws;
+pub mod sidebar_ws_ops;
+#[cfg(all(test, feature = "test-support"))]
+mod sidebar_live_sync_tests;
+#[cfg(all(test, feature = "test-support"))]
+mod sidebar_ws_fold_tests;
+#[cfg(all(test, feature = "test-support"))]
+mod sidebar_ws_tests;
+
 use std::collections::HashSet;
 
 use gpui_kit::component::input::{InputEvent, InputState};
