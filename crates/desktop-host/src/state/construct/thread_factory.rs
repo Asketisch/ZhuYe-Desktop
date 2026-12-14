@@ -24,11 +24,11 @@ use zhuye_core::{AgentConfig, AgentThread};
 use zhuye_llm::{ChatMessage, ModelRegistry, SharedModelRegistry};
 use zhuye_protocol::{PermissionMode, ThreadId};
 
-use super::MinimalAgent;
-use super::sandbox_writable::merged_sandbox_writable;
 use super::session_deps::{
     apply_coordinator_mode, bootstrap_session_m4, build_side_channel_driver, build_telemetry_sink,
 };
+use crate::state::MinimalAgent;
+use crate::state::sandbox_writable::merged_sandbox_writable;
 
 /// 构造共享 `ModelRegistry`。逻辑原 `install.rs:47-70` 整体搬过来:
 /// 模型组配置齐 → `cfg.to_registry()`;否则降级到空 registry,
@@ -102,13 +102,13 @@ pub fn construct_thread_with_prompt(
     // / `marker` / `pii` 随配置生效;正则解析失败 warn 并回退默认规则。
     // 此前恒用 `with_defaults()`,设置页「输出敏感信息脱敏」开关是死的。
     let sanitizer = zhuye_session::build_sanitizer(cfg_snapshot.sanitize.as_ref());
-    let (prompt_guard, guard_stats) = super::prompt_guard::sync(agent, &cfg_snapshot);
+    let (prompt_guard, guard_stats) = crate::state::prompt_guard::sync(agent, &cfg_snapshot);
     let policy = Arc::new(cfg_snapshot.routing_policy_with(&model_spec));
     let effort_model_routes = cfg_snapshot.effort_model_routes();
     // web_search 工具级 env:`[web_search].api_key` → BRAVE_API_KEY
     // (与 CLI headless 同口径)。此前桌面只注册工具、不注入 key ——
     // 配了 key 的 web_search 调用仍会报"未配置"。
-    let mut tool_env = super::web_search::tool_env(&cfg_snapshot);
+    let mut tool_env = crate::state::web_search::tool_env(&cfg_snapshot);
     crate::shell_env::inject_effective_path(&mut tool_env);
     // 内置 hook(verification / test_runner / search_budget / plan_completion)
     // 采用**显式启用**语义:`[hooks]` 未配置时一个都不挂,与 headless serve
@@ -179,7 +179,7 @@ pub fn construct_thread_with_prompt(
         .with_max_iterations(zhuye_core::config::max_iterations_from_env(
             cfg_snapshot.active.max_iterations,
         ))
-        .with_sandbox_default(Some(super::sandbox::effective_os_sandbox_enabled(
+        .with_sandbox_default(Some(crate::state::sandbox::effective_os_sandbox_enabled(
             cfg_snapshot.sandbox.os_level.unwrap_or(true),
         )))
         .with_approval_policy(agent.effective_pinned_approval_policy(sid))
@@ -277,7 +277,8 @@ pub fn construct_thread_with_prompt(
     cfg = cfg.with_audit_log(Some(audit_log));
     // 权限层:与 CLI 同构的三层 store(config > project > user)+ YOLO 分类器。
     // 此前桌面端未挂解析器 —— CLI 里生效的 deny 规则在桌面端被静默忽略。
-    cfg = super::permissions::apply_permission_layers(cfg, &cfg_snapshot, &agent.workspace());
+    cfg =
+        crate::state::permissions::apply_permission_layers(cfg, &cfg_snapshot, &agent.workspace());
     // 会话 telemetry sink:线程、压缩摘要器与子代理工厂共用同一份,子代理的
     // 模型调用进同一会话的 model-io 落库(与 headless 一致)。
     let telemetry_sink = build_telemetry_sink(&cfg_snapshot, sid);
@@ -336,12 +337,12 @@ pub fn construct_thread_with_prompt(
             zhuye_skills::ReadSkillResourceTool::new(m4.skills.clone()),
         ));
         m4.recorder = Some(Arc::new(
-            super::session_coordinator::recorder_guard::GuardedRecorder::new(
+            crate::state::session_coordinator::recorder_guard::GuardedRecorder::new(
                 zhuye_rollout::JsonlRolloutWriter::new(zhuye_rollout::path::default_base(), sid),
                 agent.sessions().gate_for(sid),
             ),
         ));
-        super::subagents::expose_task_tools(&m4, agent.task_manager());
+        crate::state::subagents::expose_task_tools(&m4, agent.task_manager());
         cfg = cfg
             .with_m4(m4.clone())
             .with_session_id(sid)
@@ -350,8 +351,8 @@ pub fn construct_thread_with_prompt(
         // agent 既写不了会话笔记(GUI 的笔记面板因此永远是空的),也委派不了
         // 子任务(Inspector 的子代理区块因此永远是空的)。口径与 CLI 的
         // `bootstrap_m5` 同款(见 `state/subagents.rs`)。
-        super::subagents::register_note_tool(&agent.inner.tools, &m4);
-        let subagent_factory = super::subagents::bootstrap_subagents(
+        crate::state::subagents::register_note_tool(&agent.inner.tools, &m4);
+        let subagent_factory = crate::state::subagents::bootstrap_subagents(
             &agent.workspace(),
             &cfg.current_model(),
             &registry,
@@ -421,8 +422,11 @@ pub fn construct_thread_with_prompt(
     // 挂载时读取最新配置，避免排队期间的设置变更被旧快照覆盖。
     let model_for_plugins = cfg.current_model();
     let plugin_bridge = mounted_m4.as_ref().map(|(sid, _, _)| {
-        let (bridge, ready) = super::plugin_hooks::PluginHookBridge::new(*sid, cfg.cancel.clone());
-        hook_engine.register(super::plugin_hooks::PluginHookForwarder(bridge.clone()));
+        let (bridge, ready) =
+            crate::state::plugin_hooks::PluginHookBridge::new(*sid, cfg.cancel.clone());
+        hook_engine.register(crate::state::plugin_hooks::PluginHookForwarder(
+            bridge.clone(),
+        ));
         (bridge, ready)
     });
     let registry_for_mount = Arc::clone(&registry);
@@ -447,12 +451,13 @@ pub fn construct_thread_with_prompt(
             .zip(plugin_bridge)
             .map(|((sid, m4, memory_editor), (bridge, ready))| {
                 let (activate, activation) = tokio::sync::watch::channel(false);
-                *agent.inner.plugin_hook_slot.lock() = Some(super::plugin_hooks::PluginHookSlot {
-                    thread: Arc::downgrade(&thread),
-                    bridge: bridge.clone(),
-                    activate,
-                });
-                super::plugins::PluginMount {
+                *agent.inner.plugin_hook_slot.lock() =
+                    Some(crate::state::plugin_hooks::PluginHookSlot {
+                        thread: Arc::downgrade(&thread),
+                        bridge: bridge.clone(),
+                        activate,
+                    });
+                crate::state::plugins::PluginMount {
                     sid,
                     thread: thread.clone(),
                     hook_engine: bridge.engine.clone(),
@@ -472,7 +477,7 @@ pub fn construct_thread_with_prompt(
     // 插件运行时仅在真实会话挂载。重绑完成后异步启动挂载；线程的
     // SessionStart 和用户输入等待挂载，避免首条事件遗漏插件能力。
     if let Some(mount) = plugin_mount {
-        super::plugins::spawn_mount(agent, mount);
+        crate::state::plugins::spawn_mount(agent, mount);
     }
 
     Ok(thread)

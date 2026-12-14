@@ -17,7 +17,7 @@ use zhuye_protocol::ThreadId;
 use zhuye_stream::QueueScheduler;
 use zhuye_tools::ToolRegistry;
 
-use super::MinimalAgent;
+use crate::state::MinimalAgent;
 
 /// 已接线的 goal-queue:会话 id 用于识别「同一会话已接线」(不重复起
 /// driver),driver 句柄在换会话或停用插件时收尾。

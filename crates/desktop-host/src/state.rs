@@ -7,17 +7,15 @@ use zhuye_config::ZhuyeConfig;
 use zhuye_protocol::{Event, RolloutRecorder, ThreadId};
 use zhuye_tools::ToolRegistry;
 
+pub(crate) use construct::{exec_tools, install, model_spec, thread_factory};
 pub use remote_config::{RemoteConfig, RemoteStatus};
 
 pub(crate) mod activity;
 pub(crate) mod agent;
 pub(crate) mod autopilot;
 pub(crate) mod config_tx;
+pub mod construct;
 pub(crate) mod discussion;
-pub(crate) mod exec_tools;
-pub(crate) mod install;
-pub(crate) mod memory_consolidation;
-pub(crate) mod model_spec;
 pub(crate) mod permissions;
 pub(crate) mod plugin_hooks;
 pub(crate) mod plugin_status;
@@ -30,12 +28,10 @@ pub(crate) mod remote_config;
 pub(crate) mod sandbox;
 pub(crate) mod sandbox_writable;
 pub(crate) mod session_coordinator;
-pub(crate) mod session_deps;
 pub(crate) mod side_channel_forwarder;
 pub(crate) mod subagents;
 pub(crate) mod submit;
 pub(crate) mod task_hooks;
-pub(crate) mod thread_factory;
 pub(crate) mod web_search;
 
 pub use agent::AgentStatus;

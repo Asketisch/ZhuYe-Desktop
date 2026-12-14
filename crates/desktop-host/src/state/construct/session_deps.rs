@@ -21,7 +21,7 @@ use zhuye_subagent::SubAgentFactory;
 use zhuye_telemetry::TelemetrySink;
 use zhuye_tools::ToolRegistry;
 
-use super::MinimalAgent;
+use crate::state::MinimalAgent;
 
 /// 按配置构造当前会话的本地 telemetry sink。
 ///
@@ -173,7 +173,7 @@ pub fn build_side_channel_driver(
     cfg_snapshot: &zhuye_config::ZhuyeConfig,
     registry: SharedModelRegistry,
     telemetry_sink: Option<Arc<TelemetrySink>>,
-    prompt_guard_pair: super::prompt_guard::PromptGuardPair,
+    prompt_guard_pair: crate::state::prompt_guard::PromptGuardPair,
     tool_env: HashMap<String, String>,
 ) -> SideChannelDriver {
     let inner_for_side = Arc::clone(&agent.inner);
@@ -183,7 +183,7 @@ pub fn build_side_channel_driver(
     let tools_for_side = Arc::clone(&agent.inner.tools);
     // workspace-write:侧通道线程与主线程同源的可写目录(GUI 附加目录并入)
     // 与网络开关,bind 时快照,与主线程同生命周期。
-    let sandbox_writable_for_side = super::sandbox_writable::merged_sandbox_writable(
+    let sandbox_writable_for_side = crate::state::sandbox_writable::merged_sandbox_writable(
         cfg_snapshot.sandbox.writable_dirs.clone(),
         agent.additional_dirs(),
     );
@@ -384,7 +384,7 @@ mod tests {
             None,
         );
         let tools = Arc::new(zhuye_tools::ToolRegistry::new());
-        super::super::subagents::register_note_tool(&tools, &out.deps);
+        crate::state::subagents::register_note_tool(&tools, &out.deps);
         let tool = tools.get("add_session_note").expect("笔记工具已注册");
         assert_eq!(
             tool.required_permission(),
