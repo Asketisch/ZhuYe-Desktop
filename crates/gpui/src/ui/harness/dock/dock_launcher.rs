@@ -9,7 +9,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, px,
 };
 
-use super::dock::DockPanelView;
+use super::DockPanelView;
 use super::dock_launcher_items::{
     LauncherAction, LauncherEntry, LauncherHit, build_launcher_hits, launcher_entries,
 };
