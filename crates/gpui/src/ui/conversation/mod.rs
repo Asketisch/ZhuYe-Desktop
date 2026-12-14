@@ -1,22 +1,14 @@
 //! Wave 1 对话工作区组件模块（主页英雄态 / 回合分组 / 消息流 / 交互接管 / 主聊容器）。
 
 pub mod activity;
-pub(crate) mod chat_header;
-pub mod chat_ops;
-mod chat_remote;
-pub mod chat_view;
-pub mod home;
+pub mod chat;
 pub mod messages;
 pub mod takeover;
 
-#[cfg(all(test, feature = "test-support"))]
-mod background_strip_tests;
-#[cfg(all(test, feature = "test-support"))]
-mod chat_send_tests;
-#[cfg(all(test, feature = "test-support"))]
-mod chat_ux_tests;
-
 pub use activity::{activity_rows, activity_summary};
+pub(crate) use chat::chat_header;
+use chat::chat_remote;
+pub use chat::{chat_ops, chat_view, home};
 pub use chat_view::ChatView;
 pub use home::HomeHeroView;
 pub use message_list::MessageListView;
