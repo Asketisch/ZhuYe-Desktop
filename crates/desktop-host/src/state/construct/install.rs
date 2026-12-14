@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use zhuye_tools::ToolRegistry;
 
-use super::MinimalAgent;
+use crate::state::MinimalAgent;
 
 /// 第二阶段:在 Tauri setup 闭包内调用,真构造 AgentThread + 启动 forwarder。
 ///
@@ -46,12 +46,12 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
     register_builtin_tools(&tools, max_questions, max_options, gates);
     // 2a. 任务工具 —— GUI 里有任务板,agent 也得能驱动它(此前只有 GUI 侧
     //     的 CRUD,agent 既看不到也改不了任务)。
-    super::subagents::register_task_tools(&tools, agent.task_manager());
+    crate::state::subagents::register_task_tools(&tools, agent.task_manager());
     // 2a-browser. 原生浏览器工具与 URL 安全策略同步（零子进程 MCP 中转）。
     crate::browser_backend::agent_tools::register_native_browser_tools(&tools, agent);
     agent.browser_actuator().sync_policy(&cfg_snapshot).await;
     // 2b. 提示注入守卫（须在构造线程 / 注册 MCP 与插件外部工具之前落位）。
-    super::prompt_guard::sync(agent, &cfg_snapshot);
+    crate::state::prompt_guard::sync(agent, &cfg_snapshot);
 
     // 3. 构造 ModelRegistry(provider / degraded 两分支)。
     //    注意:registry **先不发布**到 inner —— 步骤 3c 的 model spec 解析
@@ -62,7 +62,7 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
 
     // 3a. coding plan 配额追踪器:config 声明了 quota 的 credential 才会
     //     构建(Some);全无声明 → None(与 headless 行为对齐)。
-    super::quota::install_quota_tracker(agent, &cfg_snapshot);
+    crate::state::quota::install_quota_tracker(agent, &cfg_snapshot);
 
     // 3b. 解析 model spec —— **必须**在 registry 建好之后:`model = "free"`
     //     这类动态值要从 provider 的模型清单里挑(清单来源就是 registry),
@@ -109,7 +109,7 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
     //     把每个 Event 映射成 ActivityEvent 写入本地 timeline,与 forwarder
     //     互不阻塞。
     if activity_enabled {
-        super::activity::subscribe_activity_logger(agent);
+        crate::state::activity::subscribe_activity_logger(agent);
     }
 
     // 6a-2. 启动 side-channel 终态补发:引擎 driver 的 Done / Cancelled /
@@ -151,11 +151,11 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
     if let Some(mut previous) = agent.inner.autopilot_driver.lock().take() {
         previous.stop();
     }
-    let autopilot_driver = super::autopilot::spawn_autopilot_driver(agent);
+    let autopilot_driver = crate::state::autopilot::spawn_autopilot_driver(agent);
     *agent.inner.autopilot_driver.lock() = Some(autopilot_driver);
 
     // 6d. smart-switch 主动配额轮询调度器（仅在 smart-switch 启用且声明 quota 时运行）。
-    super::quota::smart_switch::sync_smart_switch_with_cfg(agent, &cfg_snapshot);
+    crate::state::quota::smart_switch::sync_smart_switch_with_cfg(agent, &cfg_snapshot);
 
     // 7. MCP / LSP bootstrap—— 读 cfg 的 [mcp_servers]/[lsp_servers],
     //    启动 server + 注册 tool。lifecycle event 经 session broadcast 推前端。
@@ -241,7 +241,7 @@ fn builtin_tool_registration_inputs(
         &cfg_snapshot.plugins.enabled_plugins,
         &cfg_snapshot.plugins.disabled_plugins,
     );
-    gates.web_search = gates.web_search && super::web_search::key_configured(cfg_snapshot);
+    gates.web_search = gates.web_search && crate::state::web_search::key_configured(cfg_snapshot);
     (max_questions, max_options, gates)
 }
 

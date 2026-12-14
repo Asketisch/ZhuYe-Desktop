@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use zhuye_memory::{ConsolidateStats, Consolidator, FileMemoryStore, MemoryScope};
 
-use super::MinimalAgent;
+use crate::state::MinimalAgent;
 
 /// 整理间隔(秒):env `ZHUYE_MEMORY_CONSOLIDATE_SECS`(0 = 关闭;缺省 /
 /// 非法值 = 默认 300;上限 86400 防误配),与 exec 同口径。
