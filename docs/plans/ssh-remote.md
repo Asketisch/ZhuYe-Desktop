@@ -4,7 +4,7 @@
   <b>中文</b> · <a href="ssh-remote.en.md">English</a>
 </p>
 
-> **状态**：v2 全能力已在纯 Rust `desktop-host` 与 `gpui` 落地（v1 全部能力 + **全量本地 `[[model_group]]` 与加密凭据自动同步**至远端 `~/.zhuye/`、**首次 `known_hosts` 公钥指纹核验/冲突阻断弹窗**、**`zhuye serve --resume` 断线会话保留/远端历史读取与一键重连**、**工作区 Files / Search / Git / Worktree / Dock / Inspector / `@` 文件补全异步双模远端代理**（远端文件页显式提示本地 LSP 停用；远端 Worktree 打开切换远端会话 `cwd`）、**Windows -> Linux 跨平台加固**（独立 `zhuye-ssh-askpass` 二进制 + `ZHUYE_ASKPASS_SELF` 兜底、`CREATE_NO_WINDOW`、`UserKnownHostsFile`、`ssh`/`ssh-keygen`/`ssh-keyscan` 自动发现）），已在 `macOS -> Linux` 实机走通 v2 全链路验收，并在 GitHub Actions 增加 `ssh-windows-e2e`（`windows-latest` 安装上游 Release 后真实 `sshd` / `ssh.exe` / `askpass` 闭环）。
+> **状态**：v2 全能力已在纯 Rust `desktop-host` 与 `gpui` 落地（v1 全部能力 + **全量本地 `[[model_group]]` 与加密凭据自动同步**至远端 `~/.zhuye/`、**首次 `known_hosts` 公钥指纹核验/冲突阻断弹窗**、**`zhuye serve --resume` 断线会话保留/远端历史读取与一键重连**、**工作区 Files / Search / Git / Worktree / Dock / Inspector / `@` 文件补全异步双模远端代理**（远端文件页显式提示本地 LSP 停用；远端 Worktree 打开切换远端会话 `cwd`）、**Windows -> Linux 跨平台加固**（独立 `zhuye-ssh-askpass` 二进制 + `ZHUYE_ASKPASS_SELF` 兜底、`CREATE_NO_WINDOW`、`UserKnownHostsFile`、`ssh`/`ssh-keygen`/`ssh-keyscan` 自动发现）），已在 `macOS -> Linux` 实机走通 v2 全链路验收，并在 GitHub Actions 增加 `ssh-windows-e2e`（`windows-latest` 安装上游 Release 后真实 `sshd` / `ssh.exe` 闭环；CI 采用 runner 密钥 + `administrators_authorized_keys` 公钥 BatchMode——Server 2025 镜像 sshd 对会话内新建账户 `lookup_sid` 恒 1332、密码路径恒 4625 `NOUSER`，`askpass` 密码链路由 Unix 侧单测与双机直验覆盖）。
 > **待办**：物理 `Windows -> Linux` 双机实机硬件运行验收、侧栏独立「远程」分组及反向 `RemoteTool` 注册（`Op::RegisterTools`）。
 > **目标**：桌面端经 SSH 连接远端主机，Agent 会话在远端运行（远端 `cwd`、远端工具执行、远端 rollout 持久化），桌面端 GPUI 原生界面无差别消费事件流。
 > **关联**：[remote-daemon.md](remote-daemon.md)（同构形态的常驻守护与 TCP/Tailscale 蓝图）；[../architecture/capabilities.md](../architecture/capabilities.md) §1/§2；[../architecture/protocol-bridge.md](../architecture/protocol-bridge.md)。
@@ -25,7 +25,7 @@
 | 桌面端 → 远端 | 状态 | 说明 |
 |---|---|---|
 | macOS → Linux | ✅ v2 实机已验收 | 系统 OpenSSH + ControlMaster 短路径；`known_hosts` 首次弹窗、`[[model_group]]` 全量同步、远端文件/Git 代理与 `--resume` 实机全链路通过 |
-| Windows → Linux | ✅ 工程与 CI 闭环，待物理双机终验 | 自研 `zhuye-ssh-askpass.exe` + `ZHUYE_ASKPASS_SELF` + `CREATE_NO_WINDOW` + 系统 OpenSSH / Git Bash 自动发现；`windows-latest` CI 安装上游 CLI 并走真实 `ssh.exe` 闭环，`windows_ssh_acceptance.py` 供双机直验 |
+| Windows → Linux | ✅ 工程与 CI 闭环，待物理双机终验 | 自研 `zhuye-ssh-askpass.exe` + `ZHUYE_ASKPASS_SELF` + `CREATE_NO_WINDOW` + 系统 OpenSSH / Git Bash 自动发现；`windows-latest` CI 安装上游 CLI 并以公钥 BatchMode 走真实 `ssh.exe` 闭环（Server 2025 镜像 sshd 密码路径缺陷，见 §5），`windows_ssh_acceptance.py` 供双机直验 |
 | macOS/Windows → macOS 远端 | 🟡 理论可行，待实机验证 | 上游发布 Darwin 产物，bootstrap 与 POSIX 代理流程同样适用 |
 | 任意 → Windows 远端 | ⛔ 非目标场景 | 远端代理假设 POSIX shell 与 `zhuye serve` 目标 |
 
@@ -55,5 +55,6 @@
 ## 5. 风险
 
 - 纯密钥 `BatchMode` 强制依赖密钥认证与预先写入的 `known_hosts`（密码模式下亦需远端已完成首次主机指纹确认或可信赖网络），连接失败时 `askpass.rs` 会收集 `stderr` 上报具体 SSH/服务端诊断。
+- Windows Server 2025 runner 镜像 sshd 对会话内新建本地账户 `get_passwd`/`lookup_sid` 恒报 1332（`ERROR_NO_MAPPING`），密码路径表现为凭据校验成功后紧跟一次空用户名 LSA 登录失败（4625 `NOUSER`/`0xc0000064`，双客户端复现），故 `ssh-windows-e2e` CI 采用 runner 密钥 + `administrators_authorized_keys` 公钥 BatchMode 驱动 `runneradmin`；`askpass` 密码链路在 Windows CI 上未覆盖，由 Unix 侧单测与双机直验兜底。
 - 每个远端会话独立持有子进程边界，网络瞬断需在 UI 明确标识断开态并提供基于远端 rollout 的恢复入口。
 - 远端 `zhuye` CLI 需先具备模型组配置（`~/.zhuye/config.toml`）方能启动 `serve`，否则握手阶段将如实透传服务端配置缺失报错。

@@ -359,7 +359,12 @@ jobs:
 
       - name: Install upstream ZhuYe CLI & configure loopback OpenSSH Server
         shell: pwsh
-        # 本机密码复杂度策略禁止口令包含账户名 / 全名片段（zhuye / ssh / user），否则 New-LocalUser 抛 InvalidPasswordException；口令与下方验收步骤保持一致
+        # Windows Server 2025 runner 镜像 sshd 限制（ci-ssh-e2e-probe 七轮探针实测）：
+        # 会话内新建账户在 sshd lookup_sid 恒报 1332（ERROR_NO_MAPPING），密码路径恒
+        # 4625 NOUSER（凭据校验成功后紧跟一次空用户名 LSA 登录失败，双客户端复现，
+        # passwordreq / net user 建户 / 换客户端均无效）。改走产品原生密钥登录链路
+        # （has_password=false → ssh BatchMode）：runner 密钥装入 ssh-agent，公钥写入
+        # administrators_authorized_keys，验收以 runneradmin 无密码连接本机 sshd。
         run: |
           $ErrorActionPreference = 'Stop'
           $binDir = 'C:\zhuye-ci-bin'
@@ -385,15 +390,15 @@ jobs:
           New-Item -Path 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null
           New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value $gitBash -PropertyType String -Force | Out-Null
 
-          $ciUser = 'zhuye_ci'
-          $ciPass = 'Loopback!Nimbus#47Qx'
-          $secPass = ConvertTo-SecureString $ciPass -AsPlainText -Force
-          if (Get-LocalUser -Name $ciUser -ErrorAction SilentlyContinue) {
-            Set-LocalUser -Name $ciUser -Password $secPass
-          } else {
-            New-LocalUser -Name $ciUser -Password $secPass -FullName 'ZhuYe CI SSH User' | Out-Null
-          }
-          Add-LocalGroupMember -Group 'Users' -Member $ciUser -ErrorAction SilentlyContinue
+          Set-Service ssh-agent -StartupType Manual
+          Start-Service ssh-agent
+          $sshKey = 'C:\zhuye-ci-key'
+          & ssh-keygen -q -t ed25519 -N '' -f $sshKey
+          & ssh-add $sshKey
+          $admKeys = 'C:\ProgramData\ssh\administrators_authorized_keys'
+          Set-Content -Path $admKeys -Value ((Get-Content "$sshKey.pub" -Raw).Trim())
+          icacls $admKeys /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F' | Out-Null
+          icacls $admKeys /setowner 'Administrators' | Out-Null
 
           Start-Service sshd
           $repoDir = 'C:\zhuye-ci-repo'
@@ -404,20 +409,21 @@ jobs:
           git -C $repoDir config user.name 'ZhuYe CI'
           git -C $repoDir add README.md
           git -C $repoDir commit -m 'init'
-          icacls $repoDir /grant "${ciUser}:(OI)(CI)F" /T | Out-Null
 
-      - name: Run Windows OpenSSH acceptance (known_hosts + askpass + model sync + files/git + resume)
+      - name: Run Windows OpenSSH acceptance (known_hosts + pubkey BatchMode + model sync + files/git + resume)
         shell: pwsh
         env:
           ZHUYE_BRIDGE_BIN: ${{ github.workspace }}\.ci-e2e-bins\desktop_ipc_bridge.exe
           ZHUYE_SSH_ASKPASS_BIN: ${{ github.workspace }}\.ci-e2e-bins\zhuye-ssh-askpass.exe
+          # bridge → ssh 需要 agent 管道完成公钥认证（验收脚本 proc_env 透传非 ZHUYE_* 变量）
+          SSH_AUTH_SOCK: '\\.\pipe\openssh-ssh-agent'
         run: |
           $ErrorActionPreference = 'Stop'
           python tests/live/windows_ssh_acceptance.py `
             --host 127.0.0.1 `
             --port 22 `
-            --user zhuye_ci `
-            --password 'Loopback!Nimbus#47Qx' `
+            --user runneradmin `
+            --password '' `
             --remote-cwd '/c/zhuye-ci-repo' `
             --expected-file 'README.md'
 
