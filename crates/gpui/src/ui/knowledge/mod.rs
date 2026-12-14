@@ -11,15 +11,12 @@ pub mod marketplace_release_ops;
 pub mod marketplace_tab;
 pub mod mcp;
 pub mod memory;
-pub mod models_page;
-#[cfg(all(test, feature = "test-support"))]
-mod models_prompts_tests;
+pub mod models_prompts;
 pub mod permissions_page;
 pub mod playwright_cli_card;
 pub mod plugin_config_form;
 pub mod plugin_profile_card;
 pub mod plugins_tab;
-pub mod prompts_page;
 pub mod release_plugins_card;
 pub mod skills_tab;
 
@@ -34,5 +31,6 @@ pub use mcp_page::McpPageView;
 pub use memory::{memory_notes, memory_ops, memory_page, memory_preferences};
 pub use memory_page::MemoryPageView;
 pub use models_page::ModelsPageView;
+pub use models_prompts::{models_page, prompts_page};
 pub use permissions_page::PermissionsPageView;
 pub use prompts_page::PromptsPageView;
