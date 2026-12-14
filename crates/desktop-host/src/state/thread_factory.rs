@@ -230,6 +230,19 @@ pub fn construct_thread_with_prompt(
         .as_ref()
         .is_some_and(|s| s.serial);
     cfg.task_budget_limits = cfg_snapshot.task_budget.as_ref().map(|s| s.limits());
+    cfg = cfg.with_per_turn_input_tokens(
+        cfg_snapshot
+            .token_budget
+            .as_ref()
+            .and_then(|s| s.per_turn_input_tokens),
+    );
+    cfg = cfg.with_ask_user_question_timeout_secs(
+        cfg_snapshot
+            .ask_user_question
+            .as_ref()
+            .and_then(|s| s.resolved())
+            .map(|r| r.default_timeout_secs),
+    );
     cfg.dynamic_context = cfg_snapshot
         .dynamic_context
         .as_ref()

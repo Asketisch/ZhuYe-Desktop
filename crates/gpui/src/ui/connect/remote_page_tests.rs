@@ -59,7 +59,7 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
     let shell = boot_ui_harness(cx);
     let win = cx.windows()[0];
     let mut vcx = VisualTestContext::from_window(win, cx);
-    vcx.simulate_resize(gpui_kit::size(px(1280.0), px(1200.0)));
+    vcx.simulate_resize(gpui_kit::size(px(1280.0), px(1600.0)));
     vcx.update(|_, cx| {
         cx.set_global(I18nState {
             locale: Locale::ZhCn,

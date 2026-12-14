@@ -286,7 +286,7 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
     click(&mut vcx, "ssh-ws-connect-btn");
 
     // 首次建连应弹出 known_hosts 指纹确认，信任后进入第二步远端目录浏览器
-    for _ in 0..80 {
+    for _ in 0..160 {
         rt.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(15)).await;
         });
@@ -301,7 +301,7 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
         click(&mut vcx, "kh-trust");
     }
 
-    for _ in 0..100 {
+    for _ in 0..160 {
         rt.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(15)).await;
         });

@@ -42,8 +42,8 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
 
     // 2. 注册内置工具到共享 registry(MCP/LSP 后续也注册进来)。
     let tools = agent.inner.tools.clone();
-    let (max_questions, gates) = builtin_tool_registration_inputs(&cfg_snapshot);
-    register_builtin_tools(&tools, max_questions, gates);
+    let (max_questions, max_options, gates) = builtin_tool_registration_inputs(&cfg_snapshot);
+    register_builtin_tools(&tools, max_questions, max_options, gates);
     // 2a. 任务工具 —— GUI 里有任务板,agent 也得能驱动它(此前只有 GUI 侧
     //     的 CRUD,agent 既看不到也改不了任务)。
     super::subagents::register_task_tools(&tools, agent.task_manager());
@@ -204,6 +204,7 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
 fn register_builtin_tools(
     tools: &Arc<ToolRegistry>,
     max_questions: Option<u32>,
+    max_options: Option<u8>,
     gates: zhuye_tools::BundledToolGates,
 ) {
     zhuye_tools::register_builtin_tools_with_gates(
@@ -212,9 +213,15 @@ fn register_builtin_tools(
         Arc::new(zhuye_ast::AstTool::new()),
         gates,
     );
+    if let Some(max_opt) = max_options {
+        tools.register(Arc::new(zhuye_tools::builtins::AskUserQuestionTool {
+            max_questions: max_questions.unwrap_or(4).clamp(1, 4) as u8,
+            max_options: max_opt.clamp(1, 4),
+        }));
+    }
 }
 
-/// 内置工具注册入参:线程构造期读取的 `[ask_user_question]` 上限与门控型
+/// 内置工具注册入参:线程构造期读取的 `[ask_user_question]` 题数/选项上限与门控型
 /// bundled 插件工具门(web_search / notebook_edit 按插件状态决定是否注册
 /// —— 与 exec headless / lib facade 同一判定源
 /// `zhuye_plugin::bundled_tool_gates`,关闭走 `[plugins].disabled_plugins`;
@@ -222,30 +229,35 @@ fn register_builtin_tools(
 /// `BRAVE_API_KEY` 也缺）时不注册，避免模型看到不可用的工具）。
 fn builtin_tool_registration_inputs(
     cfg_snapshot: &zhuye_config::ZhuyeConfig,
-) -> (Option<u32>, zhuye_tools::BundledToolGates) {
-    let max_questions = cfg_snapshot
+) -> (Option<u32>, Option<u8>, zhuye_tools::BundledToolGates) {
+    let resolved_uq = cfg_snapshot
         .ask_user_question
         .as_ref()
-        .and_then(|section| section.resolved())
-        .map(|resolved| u32::from(resolved.max_questions));
+        .and_then(|section| section.resolved());
+    let max_questions = resolved_uq.as_ref().map(|r| u32::from(r.max_questions));
+    let max_options = resolved_uq.map(|r| r.max_options);
     let mut gates = zhuye_plugin::bundled_tool_gates_with_profile(
         cfg_snapshot.plugins.profile,
         &cfg_snapshot.plugins.enabled_plugins,
         &cfg_snapshot.plugins.disabled_plugins,
     );
     gates.web_search = gates.web_search && super::web_search::key_configured(cfg_snapshot);
-    (max_questions, gates)
+    (max_questions, max_options, gates)
 }
 
 /// `[ask_user_question]` 段热重载:按最新配置重注册内置工具面。
 ///
-/// `max_questions` 在注册期定型,此前只在 install 跑一次 —— 改配置要重启
-/// 才生效。内置工具无状态、运行时按名即时查找,整面重注册与 install
-/// 步骤 2 等价,不需要重绑运行中的会话。
+/// `max_questions` / `max_options` 在注册期定型,此前只在 install 跑一次。
+/// 内置工具无状态、运行时按名即时查找,整面重注册与 install 步骤 2 等价。
 pub(crate) fn resync_builtin_tools_on_config_reload(agent: &MinimalAgent) {
     let cfg_snapshot = agent.inner.cfg.read().clone();
-    let (max_questions, gates) = builtin_tool_registration_inputs(&cfg_snapshot);
-    register_builtin_tools(&agent.inner.tools.clone(), max_questions, gates);
+    let (max_questions, max_options, gates) = builtin_tool_registration_inputs(&cfg_snapshot);
+    register_builtin_tools(
+        &agent.inner.tools.clone(),
+        max_questions,
+        max_options,
+        gates,
+    );
     tracing::info!("[zhuye-gui] builtin tools re-registered after [ask_user_question] reload");
 }
 
@@ -257,7 +269,12 @@ mod tests {
     #[tokio::test]
     async fn register_builtin_tools_populates_registry() {
         let tools = Arc::new(ToolRegistry::new());
-        register_builtin_tools(&tools, Some(2), zhuye_tools::BundledToolGates::all_on());
+        register_builtin_tools(
+            &tools,
+            Some(2),
+            None,
+            zhuye_tools::BundledToolGates::all_on(),
+        );
         let names = tools.list();
         assert_eq!(names.len(), zhuye_tools::BUILTIN_TOOL_COUNT);
         let question = serde_json::json!({
@@ -313,7 +330,7 @@ mod tests {
     async fn register_builtin_tools_respects_gates() {
         let gates = zhuye_tools::BundledToolGates::new();
         let tools = Arc::new(ToolRegistry::new());
-        register_builtin_tools(&tools, None, gates);
+        register_builtin_tools(&tools, None, None, gates);
         let names = tools.list();
         assert_eq!(names.len(), zhuye_tools::UNGATED_BUILTIN_TOOL_COUNT);
         assert!(!names.contains(&"web_search".to_string()));

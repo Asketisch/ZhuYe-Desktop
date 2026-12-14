@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（49 个只读上游 crate）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `bb11837`（上一审计 `355ecef`）。上游合入 `perf-security-hardening` 分支并落地 Windows 平台修复：**协议面（`Op` 30 / `EventMsg` 66）、workspace crate 清单（49 键）与 `zhuye-session` 装配面零变化**；核心接线 Windows AppContainer 属性列表（修复 Windows 拒编）、`ConfigWatcher` 新增 `spawn_with_overlay` / `ConfigOverlay` 使热重载保留 CLI 覆盖层（桌面无 CLI 覆盖参数，无需接入）、WASM 与 bash 工具安全加固、测试平台分叉修复；桌面端同步完成 submodule 前移与 `cookie 0.18.2 → 0.18.3`（修复 `browser-host` → `download-cef` 依赖链上的 RUSTSEC-2026-0594）。
+> 最近审计：submodule `59e33c5`（上一审计 `bb11837`）。上游落地运行期审查与插件修复（`41fb600`..`59e33c5`）：**协议枚举变体计数零变化（`Op` 30 / `EventMsg` 66，`protocol` 新增 `PluginUiSlot` / `PluginUiHintEntry` / `PluginUiHintContribution` 与 `PluginsConfiguredEvent.ui_hints`）、workspace crate 清单保持 49 键**；核心新增 `[token_budget].per_turn_input_tokens` 单轮预算拦截、`ask_user_question_timeout_secs` 审批超时与 `max_options` 选项上限、`McpLifecycleEvent::{ResourcesChanged, Disconnected}`、`McpServerEntry.always_load`、`zhuye_session::reload_runtime_plugins(..., sanitize_changed)`、`GoalModePlugin`（`verification_model` / `verify_timeout_seconds`）、`AgentConfig.policy`（`RwLock`）以及取消 `smart-prompt` 挂载期无条件前缀缓存失效；桌面端已完成全部接口适配与 `[ask_user_question]`/`per_turn_input_tokens` 接线同步，并修复未绑会话/`async` 挂载竞态的 `smart-prompt` 控制指令报错及扩展中心 `inactive_reason` 细化提示。
 
 ## 阅读约定
 

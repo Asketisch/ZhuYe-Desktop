@@ -138,21 +138,21 @@ pub(crate) async fn hot_reload_provider_stack(
         thread.config().bump_cache_generation();
     }
     let diff = old.diff(new);
-    // 0. 插件/路由/提示词/目标段变更：不打断会话直接 diff 同步 Plugin v2（磁盘插件 +
-    //    disabled_plugins + profile + [plugins.config] + ModelRoutingPlugin /
-    //    SmartPromptPlugin / GoalModePlugin）。
+    // 0. 插件/路由/提示词/目标/脱敏段变更：不打断会话直接 diff 同步 Plugin v2。
     let routing_changed = diff.contains(ConfigSection::Routing);
     let prompts_changed = diff.contains(ConfigSection::Prompts);
     let goal_changed = diff.contains(ConfigSection::Goal);
+    let sanitize_changed = diff.contains(ConfigSection::Sanitize);
     let plugins_changed = diff.any(&[
         ConfigSection::Plugins,
         ConfigSection::Routing,
         ConfigSection::Prompts,
         ConfigSection::Goal,
+        ConfigSection::Sanitize,
     ]) || agent.inner.pending_plugin_reload_error.lock().is_some();
     if plugins_changed {
         info!(
-            "[zhuye-gui] plugins/routing/prompts/goal section changed; syncing Plugin v2 runtime: {:?}",
+            "[zhuye-gui] plugins/routing/prompts/goal/sanitize section changed; syncing Plugin v2 runtime: {:?}",
             new.plugins.enabled_plugins
         );
         crate::state::plugins::apply_bundled_tool_gates_with_cfg(agent, new);
@@ -166,6 +166,7 @@ pub(crate) async fn hot_reload_provider_stack(
             routing_changed,
             prompts_changed,
             goal_changed,
+            sanitize_changed,
             preserved,
         ))
         .await
