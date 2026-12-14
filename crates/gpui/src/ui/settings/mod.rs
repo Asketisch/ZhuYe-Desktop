@@ -15,8 +15,6 @@ pub mod prompts_preview;
 pub mod provider_icons;
 pub mod routing;
 pub mod sections;
-pub mod sections_agent;
-pub mod sections_ast;
 pub mod settings_ops;
 pub mod view;
 
@@ -32,4 +30,5 @@ mod groups_tests;
 pub use groups_section::GroupsSectionView;
 use prompts_preview::{prompts_preview_catalog, prompts_preview_detail};
 pub use routing::{routing_panel, routing_state};
+pub use sections::{sections_agent, sections_ast};
 pub use view::SettingsView;

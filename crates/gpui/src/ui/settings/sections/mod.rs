@@ -1,5 +1,8 @@
 //! 设置页基础分区渲染（通用 / 外观）与共享卡片原语（Agent 与高级分区拆至 `sections_agent`）。
 
+pub mod sections_agent;
+pub mod sections_ast;
+
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{
     AnyElement, App, Entity, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
