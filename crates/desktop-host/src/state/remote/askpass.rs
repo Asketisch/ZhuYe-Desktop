@@ -140,14 +140,24 @@ impl AskpassGuard {
         }
     }
 
+    /// 导出 OpenSSH 非交互 `SSH_ASKPASS_REQUIRE=force` 环境变量键值对（供普通 `Command` 与 `portable_pty::CommandBuilder` 复用）。
+    pub(crate) fn env_pairs(&self) -> Vec<(&'static str, std::ffi::OsString)> {
+        let mut pairs = vec![
+            ("SSH_ASKPASS", self.script_path.as_os_str().to_os_string()),
+            ("SSH_ASKPASS_REQUIRE", std::ffi::OsString::from("force")),
+            ("DISPLAY", std::ffi::OsString::from("zhuye-ssh:0")),
+            (ASKPASS_SECRET_ENV, std::ffi::OsString::from(&self.secret)),
+        ];
+        if self.use_self_fallback {
+            pairs.push(("ZHUYE_ASKPASS_SELF", std::ffi::OsString::from("1")));
+        }
+        pairs
+    }
+
     /// 注入 OpenSSH 非交互 `SSH_ASKPASS_REQUIRE=force` 环境变量。
     pub fn apply_to(&self, cmd: &mut tokio::process::Command) {
-        cmd.env("SSH_ASKPASS", &self.script_path)
-            .env("SSH_ASKPASS_REQUIRE", "force")
-            .env("DISPLAY", "zhuye-ssh:0")
-            .env(ASKPASS_SECRET_ENV, &self.secret);
-        if self.use_self_fallback {
-            cmd.env("ZHUYE_ASKPASS_SELF", "1");
+        for (k, v) in self.env_pairs() {
+            cmd.env(k, v);
         }
     }
 }

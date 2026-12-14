@@ -230,7 +230,16 @@ async fn disconnected_remote_session_blocks_submission_instead_of_falling_back()
             }),
         );
     }
-    set_foreground_remote(&agent, Some(sid.clone()));
+    bind_foreground_remote(&agent, &sid).await;
+    assert_eq!(
+        agent.foreground_remote_workspace(),
+        Some(("pi".to_string(), "/home/ubuntu".to_string()))
+    );
+    assert!(update_session_cwd(&agent, &sid, "/srv/app".into()).await);
+    assert_eq!(
+        agent.foreground_remote_workspace(),
+        Some(("pi".to_string(), "/srv/app".to_string()))
+    );
     assert!(is_remote_session(&agent, &sid).await);
     let sub = zhuye_protocol::Submission {
         id: "sub-1".into(),

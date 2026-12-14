@@ -264,7 +264,7 @@ pub async fn remote_bind(agent: &MinimalAgent, sid: &str) -> HostResult<()> {
             msg: format!("远程会话不存在或已销毁: {sid}"),
         });
     }
-    crate::state::remote::set_foreground_remote(agent, Some(sid.to_string()));
+    crate::state::remote::bind_foreground_remote(agent, sid).await;
     Ok(())
 }
 

@@ -65,6 +65,34 @@ where
     F1: Fn(&mut gpui_kit::App) + 'static,
     F2: Fn(&mut gpui_kit::App) + 'static,
 {
+    let mut backdrop = t.bg;
+    backdrop.a = if t.is_dark { 0.72 } else { 0.55 };
+    div()
+        .id("known-hosts-backdrop")
+        .absolute()
+        .inset_0()
+        .bg(backdrop)
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(20.0))
+        .on_click(|_, _, _| {})
+        .child(render_known_hosts_card(prompt, t, cx, on_cancel, on_trust))
+        .into_any_element()
+}
+
+/// 渲染无遮罩的 `known_hosts` 指纹确认卡片，供独立模态框与原生 Dialog 复用。
+pub(crate) fn render_known_hosts_card<F1, F2>(
+    prompt: &KnownHostsPrompt,
+    t: &ZhuyeTheme,
+    cx: &App,
+    on_cancel: F1,
+    on_trust: F2,
+) -> AnyElement
+where
+    F1: Fn(&mut gpui_kit::App) + 'static,
+    F2: Fn(&mut gpui_kit::App) + 'static,
+{
     let title = tr("remote.kh.title", cx);
     let desc = if prompt.mismatch {
         tr("remote.kh.mismatchWarn", cx)
@@ -78,98 +106,84 @@ where
             cx,
         )
     };
-    let mut backdrop = t.bg;
-    backdrop.a = if t.is_dark { 0.72 } else { 0.55 };
     div()
-        .id("known-hosts-backdrop")
-        .absolute()
-        .inset_0()
-        .bg(backdrop)
+        .id("known-hosts-dialog")
+        .w(px(520.0))
+        .max_w_full()
+        .p(px(16.0))
+        .rounded(px(RADIUS_MD))
+        .bg(t.surface)
+        .border_1()
+        .border_color(if prompt.mismatch { t.danger } else { t.line })
         .flex()
-        .items_center()
-        .justify_center()
-        .p(px(20.0))
-        .on_click(|_, _, _| {})
+        .flex_col()
+        .gap(px(12.0))
         .child(
             div()
-                .id("known-hosts-dialog")
-                .w(px(520.0))
-                .max_w_full()
-                .p(px(16.0))
-                .rounded(px(RADIUS_MD))
-                .bg(t.surface)
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(t.fs_md))
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(if prompt.mismatch { t.danger } else { t.fg })
+                        .child(title),
+                )
+                .child(badge_pill(
+                    format!("{}:{}", prompt.host, prompt.port),
+                    t.bg_2,
+                    t.fg_2,
+                    t,
+                )),
+        )
+        .child(
+            div()
+                .text_size(px(t.fs_xs))
+                .text_color(if prompt.mismatch { t.danger } else { t.fg_2 })
+                .child(desc),
+        )
+        .child(
+            div()
+                .p(px(10.0))
+                .rounded(px(RADIUS_SM))
+                .bg(t.bg_2)
                 .border_1()
-                .border_color(if prompt.mismatch { t.danger } else { t.line })
+                .border_color(t.line)
                 .flex()
                 .flex_col()
-                .gap(px(12.0))
-                .child(
+                .gap(px(6.0))
+                .children(prompt.fingerprints.iter().map(|fp| {
                     div()
                         .flex()
                         .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_size(px(t.fs_md))
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(if prompt.mismatch { t.danger } else { t.fg })
-                                .child(title),
-                        )
-                        .child(badge_pill(
-                            format!("{}:{}", prompt.host, prompt.port),
-                            t.bg_2,
-                            t.fg_2,
-                            t,
-                        )),
-                )
-                .child(
-                    div()
-                        .text_size(px(t.fs_xs))
-                        .text_color(if prompt.mismatch { t.danger } else { t.fg_2 })
-                        .child(desc),
-                )
-                .child(
-                    div()
-                        .p(px(10.0))
-                        .rounded(px(RADIUS_SM))
-                        .bg(t.bg_2)
-                        .border_1()
-                        .border_color(t.line)
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .children(prompt.fingerprints.iter().map(|fp| {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(badge_pill(fp.key_type.clone(), t.surface_2, t.fg_2, t))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .text_size(px(t.fs_xs))
-                                        .text_color(t.fg)
-                                        .child(fp.fingerprint.clone()),
-                                )
-                        })),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_end()
                         .gap(px(8.0))
+                        .child(badge_pill(fp.key_type.clone(), t.surface_2, t.fg_2, t))
                         .child(
-                            pill_btn("kh-cancel", tr("remote.kh.cancel", cx), false, t)
-                                .on_click(move |_, _, cx| on_cancel(cx)),
+                            div()
+                                .flex_1()
+                                .text_size(px(t.fs_xs))
+                                .text_color(t.fg)
+                                .child(fp.fingerprint.clone()),
                         )
-                        .when(!prompt.mismatch, |row| {
-                            row.child(
-                                pill_btn("kh-trust", tr("remote.kh.trust", cx), true, t)
-                                    .on_click(move |_, _, cx| on_trust(cx)),
-                            )
-                        }),
-                ),
+                })),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(8.0))
+                .child(
+                    pill_btn("kh-cancel", tr("remote.kh.cancel", cx), false, t)
+                        .on_click(move |_, _, cx| on_cancel(cx)),
+                )
+                .when(!prompt.mismatch, |row| {
+                    row.child(
+                        pill_btn("kh-trust", tr("remote.kh.trust", cx), true, t)
+                            .on_click(move |_, _, cx| on_trust(cx)),
+                    )
+                }),
         )
         .into_any_element()
 }

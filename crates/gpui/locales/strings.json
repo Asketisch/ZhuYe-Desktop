@@ -13154,5 +13154,105 @@
   "stream.toolUncertain": {
     "en": "Tool execution outcome uncertain after recovery: {tool} ({call_id})",
     "zh-CN": "流恢复后工具执行结果待确认：{tool}（{call_id}）"
+  },
+  "workspace.addLocal": {
+    "en": "Open local folder…",
+    "zh-CN": "打开本地文件夹…"
+  },
+  "workspace.connectSsh": {
+    "en": "Connect SSH remote workspace…",
+    "zh-CN": "连接 SSH 远程工作区…"
+  },
+  "sshWorkspace.title": {
+    "en": "Connect SSH Remote Workspace",
+    "zh-CN": "连接 SSH 远程工作区"
+  },
+  "sshWorkspace.subtitle": {
+    "en": "Connect to a saved or new SSH host, then browse and choose the remote workspace folder.",
+    "zh-CN": "连接已保存或新建 SSH 主机，连接成功后浏览并选择远端工作区目录。"
+  },
+  "sshWorkspace.savedHosts": {
+    "en": "Saved SSH hosts",
+    "zh-CN": "已保存的 SSH 主机"
+  },
+  "sshWorkspace.newHostBtn": {
+    "en": "+ New SSH host",
+    "zh-CN": "+ 新增 SSH 主机"
+  },
+  "sshWorkspace.useSavedBtn": {
+    "en": "Select saved host",
+    "zh-CN": "选择已保存主机"
+  },
+  "sshWorkspace.fieldPassword": {
+    "en": "SSH password (optional)",
+    "zh-CN": "SSH 密码（可选）"
+  },
+  "sshWorkspace.cwdHint": {
+    "en": "Optional initial path; leave blank to browse from host default directory or remote home (~).",
+    "zh-CN": "可选初始浏览路径；留空则连接后从主机默认目录或远端主目录（~）开始选择。"
+  },
+  "sshWorkspace.connectBtn": {
+    "en": "Connect & Choose Dir",
+    "zh-CN": "连接并选择目录"
+  },
+  "sshWorkspace.openDirBtn": {
+    "en": "Open Selected Workspace",
+    "zh-CN": "以此目录作为工作区打开"
+  },
+  "sshWorkspace.dirStepHeader": {
+    "en": "Connected to {host} — choose a remote workspace folder",
+    "zh-CN": "已连接到 {host}，请选择远程工作区目录"
+  },
+  "sshWorkspace.backToHosts": {
+    "en": "Change Host",
+    "zh-CN": "切换主机"
+  },
+  "sshWorkspace.browseGo": {
+    "en": "Go",
+    "zh-CN": "跳转"
+  },
+  "sshWorkspace.browseUp": {
+    "en": "Up",
+    "zh-CN": "上级目录"
+  },
+  "sshWorkspace.currentDir": {
+    "en": "Current directory",
+    "zh-CN": "当前目录"
+  },
+  "sshWorkspace.enterDir": {
+    "en": "Open",
+    "zh-CN": "进入"
+  },
+  "sshWorkspace.noSubdirs": {
+    "en": "No subdirectories in this folder (you can open the current directory directly).",
+    "zh-CN": "当前目录下没有子目录，可直接打开当前目录作为工作区。"
+  },
+  "sshWorkspace.selectedWorkspace": {
+    "en": "Selected workspace directory: {path}",
+    "zh-CN": "已选远程工作区目录：{path}"
+  },
+  "sshWorkspace.loadingDirs": {
+    "en": "Loading remote directories…",
+    "zh-CN": "正在加载远程目录…"
+  },
+  "sshWorkspace.browsePathPlaceholder": {
+    "en": "/path/on/remote or ~",
+    "zh-CN": "/path/on/remote 或 ~"
+  },
+  "sshWorkspace.connecting": {
+    "en": "Connecting…",
+    "zh-CN": "连接中…"
+  },
+  "sshWorkspace.openFullSettings": {
+    "en": "Full SSH settings…",
+    "zh-CN": "完整 SSH 设置…"
+  },
+  "sshWorkspace.errHostRequired": {
+    "en": "Please enter the SSH host address.",
+    "zh-CN": "请填写 SSH 主机地址。"
+  },
+  "sshWorkspace.errSelectHost": {
+    "en": "Please select or create an SSH host first.",
+    "zh-CN": "请先选择或新增一台 SSH 主机。"
   }
 }

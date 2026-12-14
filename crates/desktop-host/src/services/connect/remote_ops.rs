@@ -167,7 +167,7 @@ pub async fn remote_resume_with_password(
     )
     .await
     .map_err(HostError::from)?;
-    crate::state::remote::set_foreground_remote(agent, Some(resumed_sid.clone()));
+    crate::state::remote::bind_foreground_remote(agent, &resumed_sid).await;
     Ok(resumed_sid)
 }
 
@@ -206,5 +206,210 @@ pub async fn remote_switch_cwd(agent: &MinimalAgent, sid: &str, new_cwd: String)
         Err(HostError {
             msg: format!("远程会话不存在: {sid}"),
         })
+    }
+}
+
+/// 远端目录列表单条子目录项（供 SSH 连接后工作区目录选择器展示）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDirEntry {
+    pub name: String,
+    pub path: String,
+}
+
+/// 远端目录浏览结果（含规范化当前路径、上级目录与排序后的子目录清单）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDirBrowseListing {
+    pub current_dir: String,
+    pub parent_dir: Option<String>,
+    pub dirs: Vec<RemoteDirEntry>,
+}
+
+fn normalize_posix_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed == "/" {
+        return "/".to_string();
+    }
+    let collapsed = if let Some(rest) = trimmed.strip_prefix("//") {
+        format!("/{}", rest.trim_start_matches('/'))
+    } else {
+        trimmed.to_string()
+    };
+    let no_trail = collapsed.trim_end_matches('/');
+    if no_trail.is_empty() && collapsed.starts_with('/') {
+        "/".to_string()
+    } else {
+        no_trail.to_string()
+    }
+}
+
+pub(crate) fn compute_parent_dir(cur: &str) -> Option<String> {
+    if cur == "/" || cur.is_empty() {
+        return None;
+    }
+    if let Some((parent, _)) = cur.rsplit_once('/') {
+        if parent.is_empty() {
+            Some("/".to_string())
+        } else {
+            Some(parent.to_string())
+        }
+    } else {
+        None
+    }
+}
+
+/// 解析 SSH 远端目录探测脚本 stdout（提取 `__ZHUYE_PWD__` 与 `__ZHUYE_DIR__` 行）。
+pub(crate) fn parse_remote_browse_output(stdout: &str) -> Result<RemoteDirBrowseListing, String> {
+    let mut current_dir = String::new();
+    let mut dirs = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim_end_matches('\r');
+        if let Some(pwd) = trimmed.strip_prefix("__ZHUYE_PWD__\t") {
+            let norm = normalize_posix_path(pwd);
+            if !norm.is_empty() {
+                current_dir = norm;
+            }
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("__ZHUYE_DIR__\t") {
+            let mut parts = rest.splitn(2, '\t');
+            let name = parts.next().unwrap_or("").trim();
+            let full = parts.next().unwrap_or("").trim();
+            if name.is_empty() || matches!(name, "." | "..") || full.is_empty() {
+                continue;
+            }
+            dirs.push(RemoteDirEntry {
+                name: name.to_string(),
+                path: normalize_posix_path(full),
+            });
+        }
+    }
+    if current_dir.is_empty() {
+        return Err("未能解析远端当前目录".to_string());
+    }
+    dirs.sort_by(|a, b| {
+        let a_dot = a.name.starts_with('.');
+        let b_dot = b.name.starts_with('.');
+        a_dot
+            .cmp(&b_dot)
+            .then_with(|| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+            })
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let parent_dir = compute_parent_dir(&current_dir);
+    Ok(RemoteDirBrowseListing {
+        current_dir,
+        parent_dir,
+        dirs,
+    })
+}
+
+/// 浏览已保存 SSH 主机上的任意目录与子目录列表（`path = None` / 空 / `"~"` 默认定位远端 `$HOME`）。
+pub async fn browse_remote_dirs(
+    host_name: &str,
+    path: Option<String>,
+    password: Option<String>,
+) -> HostResult<RemoteDirBrowseListing> {
+    let req = path.as_deref().map(str::trim).unwrap_or("");
+    if req.chars().any(|c| matches!(c, '\0' | '\n' | '\r')) {
+        return Err(HostError {
+            msg: "目录路径包含非法控制字符".into(),
+        });
+    }
+    let entry = find_host(host_name)?;
+    let pw = load_pw(&entry, password);
+    let script = format!(
+        "req={}\n\
+         if [ -z \"$req\" ] || [ \"$req\" = \"~\" ]; then\n\
+           target=\"$HOME\"\n\
+         else\n\
+           case \"$req\" in\n\
+             \"~/\"*) target=\"$HOME/${{req#\\~/}}\" ;;\n\
+             *) target=\"$req\" ;;\n\
+           esac\n\
+         fi\n\
+         cur=$(cd -P -- \"$target\" 2>/dev/null && pwd -P) || {{ echo \"无法进入远端目录: $target\" >&2; exit 42; }}\n\
+         printf '__ZHUYE_PWD__\\t%s\\n' \"$cur\"\n\
+         prefix=\"$cur\"; [ \"$cur\" = \"/\" ] && prefix=\"\"\n\
+         for d in \"$prefix\"/* \"$prefix\"/.[!.]* \"$prefix\"/..?*; do\n\
+           [ -d \"$d\" ] || continue\n\
+           name=$(basename -- \"$d\")\n\
+           printf '__ZHUYE_DIR__\\t%s\\t%s\\n' \"$name\" \"$d\"\n\
+         done | head -n 300\n",
+        crate::state::remote::sh_quote(req)
+    );
+    let out = crate::state::remote::workspace_proxy::run_remote_ws_cmd(
+        &entry,
+        pw.as_deref(),
+        &script,
+        None,
+        std::time::Duration::from_secs(15),
+    )
+    .await
+    .map_err(HostError::from)?;
+    if !out.success {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(HostError {
+            msg: if stderr.is_empty() {
+                format!("浏览远端目录失败（退出码 {:?}）", out.code)
+            } else {
+                stderr
+            },
+        });
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    parse_remote_browse_output(&stdout).map_err(HostError::from)
+}
+
+/// 更新已保存远程主机的 `default_cwd`（在用户在目录浏览器中选定工作区后持久化记忆）。
+pub fn update_remote_host_default_cwd(host_name: &str, cwd: &str) -> HostResult<()> {
+    let trimmed = cwd.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let mut hosts = crate::state::remote::load_hosts();
+    if let Some(entry) = hosts.iter_mut().find(|h| h.name == host_name) {
+        entry.default_cwd = Some(trimmed.to_string());
+        crate::state::remote::save_hosts(&hosts).map_err(HostError::from)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browse_output_parser_sorts_dirs_and_derives_parent() {
+        let out = "__ZHUYE_PWD__\t/srv/projects/\n\
+                   __ZHUYE_DIR__\t.git\t/srv/projects/.git\n\
+                   __ZHUYE_DIR__\tzebra\t/srv/projects/zebra\n\
+                   __ZHUYE_DIR__\tAlpha\t/srv/projects/Alpha\n\
+                   __ZHUYE_DIR__\t.\t/srv/projects/.\n\
+                   __ZHUYE_DIR__\t..\t/srv/projects/..\n";
+        let parsed = parse_remote_browse_output(out).unwrap();
+        assert_eq!(parsed.current_dir, "/srv/projects");
+        assert_eq!(parsed.parent_dir.as_deref(), Some("/srv"));
+        let names: Vec<&str> = parsed.dirs.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, vec!["Alpha", "zebra", ".git"]);
+
+        let root =
+            parse_remote_browse_output("__ZHUYE_PWD__\t/\n__ZHUYE_DIR__\tetc\t//etc\n").unwrap();
+        assert_eq!(root.current_dir, "/");
+        assert_eq!(root.parent_dir, None);
+        assert_eq!(root.dirs[0].path, "/etc");
+    }
+
+    #[tokio::test]
+    async fn browse_remote_dirs_rejects_control_chars() {
+        let _ = crate::state::MinimalAgent::ensure_isolated_zhuye_home_for_test();
+        let err = browse_remote_dirs("demo", Some("/srv\nbad".into()), None)
+            .await
+            .unwrap_err();
+        assert!(err.msg.contains("非法控制字符"));
     }
 }

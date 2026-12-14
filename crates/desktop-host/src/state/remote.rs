@@ -148,6 +148,21 @@ pub fn set_foreground_remote(agent: &MinimalAgent, sid: Option<String>) {
     agent.sessions().set_foreground_remote(sid);
 }
 
+/// 绑定前台远程会话 `sid`，并把其 `(host, cwd)` 写入同步状态槽供标题栏与终端读取。
+pub async fn bind_foreground_remote(agent: &MinimalAgent, sid: &str) {
+    let ws = {
+        let manager = agent.inner.remote_manager.lock().await;
+        manager
+            .sessions
+            .get(sid)
+            .map(|h| (h.host.clone(), h.current_cwd()))
+    };
+    agent.sessions().set_foreground_remote_ws(ws);
+    agent
+        .sessions()
+        .set_foreground_remote(Some(sid.to_string()));
+}
+
 /// 读取当前前景远程会话目标 `(RemoteHost, Option<password>, remote_cwd)` 供文件/Git 双模代理使用。
 pub async fn foreground_remote_target(
     agent: &MinimalAgent,
@@ -406,15 +421,26 @@ pub async fn take_or_fetch_remote_records(agent: &MinimalAgent, sid: &str) -> Ve
         .unwrap_or_default()
 }
 
-/// 切换活跃远程会话记录的工作目录（供远端 Worktree 切换与下次重连沿用）。
+/// 切换活跃远程会话记录的工作目录（供远端 Worktree / 目录切换与下次重连沿用）。
 pub async fn update_session_cwd(agent: &MinimalAgent, sid: &str, new_cwd: String) -> bool {
-    let manager = agent.inner.remote_manager.lock().await;
-    if let Some(handle) = manager.sessions.get(sid) {
-        *handle.cwd.lock() = new_cwd;
-        true
-    } else {
-        false
+    let host_opt = {
+        let manager = agent.inner.remote_manager.lock().await;
+        if let Some(handle) = manager.sessions.get(sid) {
+            *handle.cwd.lock() = new_cwd.clone();
+            Some(handle.host.clone())
+        } else {
+            None
+        }
+    };
+    let Some(host_name) = host_opt else {
+        return false;
+    };
+    if foreground_remote(agent).as_deref() == Some(sid) {
+        agent
+            .sessions()
+            .set_foreground_remote_ws(Some((host_name, new_cwd)));
     }
+    true
 }
 
 /// 列出进程内全部已知远程会话（含活跃与断线可恢复）。

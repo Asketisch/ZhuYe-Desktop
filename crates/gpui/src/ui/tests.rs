@@ -25,6 +25,11 @@ use crate::ui::input::slash_popup::filter_slash_suggestions;
 use crate::ui::nav::{NavController, NavRoute, ShellActions};
 use crate::ui::primitives::theme;
 
+/// 串行化会改写进程级 `ZHUYE_REMOTE_*` 环境变量的无头远程 UI 集成测试，避免并发测试相互覆盖环境变量。
+#[cfg(feature = "test-support")]
+pub(crate) static REMOTE_TEST_ENV_SEM: tokio::sync::Semaphore =
+    tokio::sync::Semaphore::const_new(1);
+
 pub(crate) fn boot_ui_harness(cx: &mut TestAppContext) -> Entity<HarnessAppShell> {
     let _ = MinimalAgent::ensure_isolated_zhuye_home_for_test();
     cx.update(|cx| {

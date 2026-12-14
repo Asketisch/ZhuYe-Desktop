@@ -10,7 +10,6 @@ use gpui_kit::{
 };
 use zhuye_protocol::SessionInfo;
 
-use crate::app::HostRuntime;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::harness::sidebar::SidebarView;
@@ -68,13 +67,7 @@ impl SidebarView {
             }
         }
 
-        let active_ws = cx
-            .try_global::<HostRuntime>()
-            .and_then(|rt| rt.agent.active_workspace())
-            .map(|p| p.display().to_string())
-            .filter(|p| {
-                !zhuye_desktop_host::services::workspaces::is_placeholder_workspace_path(p)
-            });
+        let active_ws = crate::ui::workspace_tokens::active_workspace_path(cx);
 
         let mut children_map: HashMap<String, Vec<SessionInfo>> = HashMap::new();
         let mut top_sessions: Vec<SessionInfo> = Vec::new();

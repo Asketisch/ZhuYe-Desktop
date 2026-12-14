@@ -9,6 +9,7 @@
 
 pub mod color;
 pub mod element;
+pub mod remote_pty;
 pub mod snapshot;
 
 use std::cell::Cell;
@@ -16,9 +17,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
 
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::sync::mpsc::unbounded_channel;
 
 use alacritty_terminal::event::{Event as TermEvent, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
@@ -39,9 +39,6 @@ use crate::os::actions::{Copy, Paste};
 use crate::theme::{RADIUS_MD, ThemeState};
 use color::{encode_key_event, encode_mouse_sgr, wrap_paste_bytes};
 use element::{TerminalCanvasElement, TerminalLayoutSnapshot};
-
-const PTY_POLL_INTERVAL: Duration = Duration::from_millis(8);
-const PTY_MAX_BATCH_BYTES: usize = 64 * 1024;
 
 /// `alacritty_terminal` 事件代理（将窗口标题与设备响应回写至 PTY）。
 #[derive(Clone)]
@@ -137,7 +134,7 @@ impl TerminalView {
         Self::build_inner(Some(id), Some(workspace), 80, 24, cx)
     }
 
-    fn build_inner(
+    pub(super) fn build_inner(
         pty_id: Option<String>,
         workspace: Option<PathBuf>,
         cols: usize,
@@ -271,56 +268,6 @@ impl TerminalView {
 
     pub fn is_exited(&self) -> bool {
         self.exited
-    }
-
-    fn start_pty_pump(&mut self, mut rx: UnboundedReceiver<PtyEvent>, cx: &mut Context<Self>) {
-        let weak = cx.weak_entity();
-        self._pty_pump = Some(cx.spawn(async move |_, cx| {
-            let mut batch = Vec::with_capacity(4096);
-            loop {
-                // 事件驱动阻塞等待首包 PTY 输出（终端空闲期 0Hz 零唤醒）。
-                let Some(first) = rx.recv().await else {
-                    break;
-                };
-                batch.clear();
-                let mut saw_exit = false;
-                match first {
-                    PtyEvent::Output { data, .. } => batch.extend_from_slice(&data),
-                    PtyEvent::Exit { .. } => saw_exit = true,
-                }
-                if !saw_exit {
-                    cx.background_executor().timer(PTY_POLL_INTERVAL).await;
-                    while batch.len() < PTY_MAX_BATCH_BYTES {
-                        match rx.try_recv() {
-                            Ok(PtyEvent::Output { data, .. }) => batch.extend_from_slice(&data),
-                            Ok(PtyEvent::Exit { .. }) => {
-                                saw_exit = true;
-                                break;
-                            }
-                            Err(_) => break,
-                        }
-                    }
-                }
-                let stop = cx.update(|cx| {
-                    let Some(entity) = weak.upgrade() else {
-                        return true;
-                    };
-                    entity.update(cx, |view, cx| {
-                        if !batch.is_empty() {
-                            view.feed_bytes(&batch, cx);
-                        }
-                        if saw_exit {
-                            view.exited = true;
-                            view.feed_bytes(b"\r\n[Process exited]\r\n", cx);
-                        }
-                    });
-                    saw_exit
-                });
-                if stop {
-                    break;
-                }
-            }
-        }));
     }
 
     fn point_from_mouse(&self, pos: gpui_kit::Point<gpui_kit::Pixels>) -> TermPoint {

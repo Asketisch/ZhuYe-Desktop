@@ -7,7 +7,6 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 
-use crate::app::HostRuntime;
 use crate::stores::AgentStoreHandle;
 use crate::stores::types::WorktreeIntent;
 use crate::theme::tokens::{RADIUS_XS, ZhuyeTheme};
@@ -22,11 +21,7 @@ pub(crate) fn render_composer_top_bar(
     cx: &App,
 ) -> AnyElement {
     let st = pickers.read(cx);
-    let current_ws = cx
-        .try_global::<HostRuntime>()
-        .and_then(|rt| rt.agent.active_workspace())
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
+    let current_ws = crate::ui::workspace_tokens::active_workspace_path(cx).unwrap_or_default();
     let ws_name = crate::ui::workspace_tokens::active_workspace_name(cx)
         .unwrap_or_else(|| current_ws.clone());
     let is_git_repo = !current_ws.is_empty() && st.git_status.as_ref().is_some_and(|g| g.is_repo);

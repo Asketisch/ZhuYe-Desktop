@@ -9,11 +9,18 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
 
 use crate::error::{HostError, HostResult};
+use crate::state::MinimalAgent;
+use crate::state::remote::RemoteHost;
+use crate::state::remote::askpass::AskpassGuard;
+use crate::state::remote::transport::{
+    resolve_ssh_tool, sh_quote, validate_ssh_target, validate_ssh_user,
+};
 
 struct Terminal {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
+    _askpass: Option<AskpassGuard>,
 }
 
 static TERMINALS: LazyLock<Mutex<HashMap<String, Terminal>>> =
@@ -50,12 +57,138 @@ fn powershell_or_default() -> String {
     unreachable!("powershell_or_default 仅在 Windows 分支调用")
 }
 
-/// 启动一个新的交互 PTY 会话，工作目录设在 `workspace`，并通过 `on_event` 推送字节流与退出事件。
+/// 启动一个新的本地交互 PTY 会话，工作目录设在 `workspace`，并通过 `on_event` 推送字节流与退出事件。
 pub fn pty_start<F>(
     workspace: &Path,
     id: String,
     cols: u16,
     rows: u16,
+    on_event: F,
+) -> HostResult<()>
+where
+    F: Fn(PtyEvent) + Send + Sync + 'static,
+{
+    let shell = if cfg!(windows) {
+        powershell_or_default()
+    } else {
+        std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
+    };
+    let mut cmd = CommandBuilder::new(shell);
+    cmd.cwd(workspace);
+    spawn_pty_cmd(cmd, id, cols, rows, None, on_event)
+}
+
+/// 组装远程 SSH 交互终端 PTY 的 CLI 参数列表（供执行与单测共用）。
+pub(crate) fn build_remote_pty_argv(
+    host: &RemoteHost,
+    use_password: bool,
+    remote_cwd: &str,
+    known_hosts_file: Option<&str>,
+) -> Result<Vec<String>, String> {
+    validate_ssh_target(&host.host)?;
+    if let Some(ref user) = host.user {
+        validate_ssh_user(user)?;
+    }
+    let bin = resolve_ssh_tool("ssh", host.ssh_bin.as_deref());
+    let mut argv = vec![bin, "-tt".to_string()];
+    if use_password {
+        argv.extend([
+            "-o".into(),
+            "NumberOfPasswordPrompts=1".into(),
+            "-o".into(),
+            "PreferredAuthentications=publickey,keyboard-interactive,password".into(),
+        ]);
+    }
+    argv.extend(["-o".into(), "ConnectTimeout=10".into()]);
+    if let Some(kh) = known_hosts_file {
+        argv.extend([
+            "-o".into(),
+            "StrictHostKeyChecking=yes".into(),
+            "-o".into(),
+            format!("UserKnownHostsFile={kh}"),
+        ]);
+    }
+    if host.port != 22 {
+        argv.push("-p".into());
+        argv.push(host.port.to_string());
+    }
+    let target = match &host.user {
+        Some(user) => format!("{user}@{}", host.host),
+        None => host.host.clone(),
+    };
+    argv.push(target);
+    let cwd = remote_cwd.trim();
+    if !cwd.is_empty() {
+        if cwd.chars().any(|c| matches!(c, '\0' | '\n' | '\r')) {
+            return Err("远端工作目录包含非法控制字符".into());
+        }
+        let quoted_cwd = sh_quote(cwd);
+        let script = format!(
+            "cd -- {quoted_cwd} 2>/dev/null || printf 'warning: cannot enter %s\\n' {quoted_cwd} >&2; exec \"${{SHELL:-/bin/sh}}\" -l"
+        );
+        argv.push("--".into());
+        argv.push("sh".into());
+        argv.push("-lc".into());
+        argv.push(sh_quote(&script));
+    }
+    Ok(argv)
+}
+
+/// 构造远程 SSH 交互终端 PTY 的 `CommandBuilder` 与密码守护（由 UI/服务启动交互终端）。
+pub fn build_remote_pty_command(
+    host: &RemoteHost,
+    password: Option<&str>,
+    remote_cwd: &str,
+    known_hosts_file: Option<&str>,
+) -> Result<(CommandBuilder, Option<AskpassGuard>), String> {
+    let clean_pw = password
+        .map(|s| s.trim_end_matches(['\r', '\n']))
+        .filter(|s| !s.is_empty());
+    let argv = build_remote_pty_argv(host, clean_pw.is_some(), remote_cwd, known_hosts_file)?;
+    let mut cmd = CommandBuilder::new(&argv[0]);
+    for arg in &argv[1..] {
+        cmd.arg(arg);
+    }
+    let guard = if let Some(pw) = clean_pw {
+        let g = AskpassGuard::new(pw)?;
+        for (k, v) in g.env_pairs() {
+            cmd.env(k, v);
+        }
+        Some(g)
+    } else {
+        None
+    };
+    Ok((cmd, guard))
+}
+
+/// 为当前激活的前台 SSH 会话启动交互式远程 PTY（自动落盘 `cd` 至对应远程目录并保留密码/公钥/HostKey 认证）。
+pub async fn pty_start_foreground_remote<F>(
+    agent: &MinimalAgent,
+    id: String,
+    cols: u16,
+    rows: u16,
+    on_event: F,
+) -> HostResult<()>
+where
+    F: Fn(PtyEvent) + Send + Sync + 'static,
+{
+    let Some((host, pw, cwd)) = crate::state::remote::foreground_remote_target(agent).await else {
+        return Err(error("当前未绑定活跃 SSH 远程会话"));
+    };
+    let kh = crate::state::remote::known_hosts::ensure_host_trusted_for_cli(&host)
+        .await
+        .map_err(HostError::from)?;
+    let (cmd, guard) =
+        build_remote_pty_command(&host, pw.as_deref(), &cwd, kh.as_deref()).map_err(error)?;
+    spawn_pty_cmd(cmd, id, cols, rows, guard, on_event)
+}
+
+fn spawn_pty_cmd<F>(
+    mut cmd: CommandBuilder,
+    id: String,
+    cols: u16,
+    rows: u16,
+    askpass: Option<AskpassGuard>,
     on_event: F,
 ) -> HostResult<()>
 where
@@ -73,13 +206,6 @@ where
             pixel_height: 0,
         })
         .map_err(error)?;
-    let shell = if cfg!(windows) {
-        powershell_or_default()
-    } else {
-        std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
-    };
-    let mut cmd = CommandBuilder::new(shell);
-    cmd.cwd(workspace);
     cmd.env("TERM", "xterm-256color");
     if let Some(path) = crate::shell_env::effective_path() {
         cmd.env("PATH", path);
@@ -94,6 +220,7 @@ where
             master: pair.master,
             writer,
             child,
+            _askpass: askpass,
         },
     );
     std::thread::spawn(move || {
@@ -156,4 +283,40 @@ pub fn pty_close(id: &str) -> HostResult<()> {
             .ok();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_pty_argv_quotes_cwd_and_forces_tty() {
+        let host = RemoteHost {
+            name: "box".into(),
+            host: "dev.internal".into(),
+            port: 2222,
+            user: Some("alice".into()),
+            ..Default::default()
+        };
+        let argv = build_remote_pty_argv(&host, true, "/srv/my repo", Some("/tmp/kh")).unwrap();
+        assert_eq!(argv[1], "-tt");
+        assert!(argv.windows(2).any(|w| w == ["-p", "2222"]));
+        assert!(argv.contains(&"alice@dev.internal".to_string()));
+        let cmd_idx = argv.iter().position(|a| a == "-lc").unwrap();
+        let script = &argv[cmd_idx + 1];
+        assert!(
+            script.contains("/srv/my repo"),
+            "应包含目标工作区路径: {script}"
+        );
+        assert!(
+            script.contains("exec"),
+            "应 exec 启动远端交互 shell: {script}"
+        );
+
+        let bad_host = RemoteHost {
+            host: "-oProxyCommand=evil".into(),
+            ..Default::default()
+        };
+        assert!(build_remote_pty_argv(&bad_host, false, "", None).is_err());
+    }
 }

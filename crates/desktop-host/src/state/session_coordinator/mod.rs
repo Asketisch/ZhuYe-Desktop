@@ -56,6 +56,7 @@ pub(crate) struct SessionCoordinator {
     pub(super) forwarder_count: AtomicUsize,
     pub(super) rebind_generation: watch::Sender<u64>,
     pub(super) foreground_remote: ParkingMutex<Option<String>>,
+    pub(super) foreground_remote_ws: ParkingMutex<Option<(String, String)>>,
     pub(super) session_tx: broadcast::Sender<Event>,
     pub(super) background_tx: broadcast::Sender<(ThreadId, Event)>,
 }
@@ -75,6 +76,7 @@ impl SessionCoordinator {
             forwarder_count: AtomicUsize::new(0),
             rebind_generation,
             foreground_remote: ParkingMutex::new(None),
+            foreground_remote_ws: ParkingMutex::new(None),
             session_tx,
             background_tx,
         }
@@ -147,8 +149,24 @@ impl SessionCoordinator {
         self.foreground_remote.lock().clone()
     }
 
-    /// 设置前台远程会话 id（切回本地时传 `None`）。
+    /// 当前前台远程工作区 `(host_name, remote_cwd)`（同步读取供 UI/终端即时响应）。
+    pub(crate) fn foreground_remote_workspace(&self) -> Option<(String, String)> {
+        if self.foreground_remote.lock().is_none() {
+            return None;
+        }
+        self.foreground_remote_ws.lock().clone()
+    }
+
+    /// 同步写入前台远程工作区 `(host_name, remote_cwd)`。
+    pub(crate) fn set_foreground_remote_ws(&self, ws: Option<(String, String)>) {
+        *self.foreground_remote_ws.lock() = ws;
+    }
+
+    /// 设置前台远程会话 id（切回本地时传 `None`，同步清空远程工作区槽）。
     pub(crate) fn set_foreground_remote(&self, sid: Option<String>) {
+        if sid.is_none() {
+            *self.foreground_remote_ws.lock() = None;
+        }
         *self.foreground_remote.lock() = sid;
     }
 
@@ -156,6 +174,9 @@ impl SessionCoordinator {
     pub(crate) fn set_foreground_remote_if(&self, sid: &str, value: Option<String>) {
         let mut slot = self.foreground_remote.lock();
         if slot.as_deref() == Some(sid) {
+            if value.is_none() {
+                *self.foreground_remote_ws.lock() = None;
+            }
             *slot = value;
         }
     }

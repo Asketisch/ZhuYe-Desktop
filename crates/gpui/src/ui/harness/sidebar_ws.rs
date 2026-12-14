@@ -15,7 +15,7 @@ use crate::stores::PreferencesStore;
 use crate::theme::tokens::{RADIUS_XS, ZhuyeTheme};
 use crate::ui::harness::sidebar::SidebarView;
 use crate::ui::harness::sidebar_sections::{SidebarGroups, path_is_active_ws};
-use crate::ui::harness::sidebar_ws_ops::render_workspace_menu;
+use crate::ui::harness::sidebar_ws_ops::{render_add_workspace_menu, render_workspace_menu};
 use crate::ui::primitives::{icon_btn_tip, named_debug_selector, theme, tr, with_tooltip};
 
 /// 单个工作区与全量会话区默认最多直接展示的主会话条数（超出显示「显示更多」可展开）。
@@ -41,6 +41,35 @@ impl SidebarView {
             .any(|(p, _)| self.expanded_workspaces.contains(p));
         let all_paths: Vec<String> = groups.ws_groups.iter().map(|(p, _)| p.clone()).collect();
         let hover = t.fill;
+
+        let add_menu_open = self.add_ws_menu_open;
+        let weak_add_sb = cx.entity().downgrade();
+        let weak_add_menu = weak_add_sb.clone();
+        let add_btn = icon_btn_tip(
+            "sb-ws-add",
+            IconName::Plus,
+            add_menu_open,
+            tr("composer.topBar.addWorkspace", cx),
+            t,
+        )
+        .w(px(22.0))
+        .h(px(22.0))
+        .into_any_element();
+        let add_popover = Popover::new("sb-ws-add-pop")
+            .anchor(Anchor::TopRight)
+            .offset(px(4.0))
+            .open(add_menu_open)
+            .on_open_change(move |open, _, cx| {
+                let _ = weak_add_sb.update(cx, |this, cx| {
+                    this.add_ws_menu_open = *open;
+                    cx.notify();
+                });
+            })
+            .trigger_with(move |_, _, _| add_btn)
+            .content(move |_, _, cx| {
+                let pt = theme(cx);
+                render_add_workspace_menu(&weak_add_menu, &pt, cx)
+            });
 
         let header = div()
             .id("sb-workspaces-header")
@@ -127,18 +156,7 @@ impl SidebarView {
                             )),
                         )
                     })
-                    .child(
-                        icon_btn_tip(
-                            "sb-ws-add",
-                            IconName::Plus,
-                            false,
-                            tr("composer.topBar.addWorkspace", cx),
-                            t,
-                        )
-                        .w(px(22.0))
-                        .h(px(22.0))
-                        .on_click(cx.listener(|this, _, _, cx| this.manage_projects_pick(cx))),
-                    ),
+                    .child(add_popover),
             );
 
         let total_ws = groups.ws_groups.len();
