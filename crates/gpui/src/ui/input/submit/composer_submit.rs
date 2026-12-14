@@ -399,7 +399,7 @@ impl ComposerView {
         self.clear_after_send(window, cx);
     }
 
-    pub(super) fn apply_bang_update(&mut self, upd: BangRunEntry) {
+    pub(in crate::ui::input) fn apply_bang_update(&mut self, upd: BangRunEntry) {
         if let Some(slot) = self.bang_runs.iter_mut().find(|r| r.id == upd.id) {
             slot.output = upd.output;
             slot.exit_code = upd.exit_code;
@@ -444,18 +444,20 @@ pub(crate) fn set_textarea_value_at_end(
 
 /// Composer 关注的精简状态切片（忽略流式正文 delta，仅关键字段变动才重绘输入卡）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct ComposerStoreKey {
-    pub(super) session_id: Option<String>,
-    pub(super) is_running: bool,
-    pub(super) blocking_takeover: bool,
-    pub(super) has_pending_plan: bool,
-    pub(super) permission_mode: String,
-    pub(super) model_id: Option<String>,
-    pub(super) worktree_intent: Option<crate::stores::types::WorktreeIntent>,
-    pub(super) queue_len: usize,
+pub(in crate::ui::input) struct ComposerStoreKey {
+    pub(in crate::ui::input) session_id: Option<String>,
+    pub(in crate::ui::input) is_running: bool,
+    pub(in crate::ui::input) blocking_takeover: bool,
+    pub(in crate::ui::input) has_pending_plan: bool,
+    pub(in crate::ui::input) permission_mode: String,
+    pub(in crate::ui::input) model_id: Option<String>,
+    pub(in crate::ui::input) worktree_intent: Option<crate::stores::types::WorktreeIntent>,
+    pub(in crate::ui::input) queue_len: usize,
 }
 
-pub(super) fn read_composer_store_key(store: &crate::stores::AgentStore) -> ComposerStoreKey {
+pub(in crate::ui::input) fn read_composer_store_key(
+    store: &crate::stores::AgentStore,
+) -> ComposerStoreKey {
     let st = store.state();
     ComposerStoreKey {
         session_id: st.loaded_session_id().map(str::to_owned),

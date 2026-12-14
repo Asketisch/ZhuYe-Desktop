@@ -3,29 +3,21 @@
 pub mod composer;
 pub mod composer_bar;
 pub mod composer_draft;
-pub mod composer_submit;
 pub mod composer_top_bar;
-pub mod paste;
 pub mod pickers;
 pub mod plus_menu;
 pub mod popovers;
-pub mod slash;
-pub mod slash_popup;
-pub mod submit_plan;
-pub mod worktree_submit;
+pub mod submit;
 
 #[cfg(all(test, feature = "test-support"))]
 mod composer_draft_tests;
 #[cfg(all(test, feature = "test-support"))]
-mod composer_paste_tests;
-#[cfg(all(test, feature = "test-support"))]
 mod composer_send_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod composer_tests;
-#[cfg(all(test, feature = "test-support"))]
-mod slash_prompt_tests;
 
 pub use composer::ComposerView;
 pub use pickers::{
     context_pill, full_access_dialog, picker_popups, prompt_picker_popup, prompt_picker_state,
 };
+pub use submit::{composer_submit, paste, slash, slash_popup, submit_plan, worktree_submit};
