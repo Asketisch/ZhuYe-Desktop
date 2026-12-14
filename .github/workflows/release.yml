@@ -173,6 +173,29 @@ jobs:
           innosetup: 'true'
           wix: 'true'
 
+      - name: Install macOS Ninja & CMake (CEF build)
+        if: runner.os == 'macOS'
+        run: brew install ninja cmake
+
+      - name: Install Windows Ninja & CMake (CEF build)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja.exe -ErrorAction SilentlyContinue)) {
+            choco install ninja -y --no-progress
+          }
+          if (-not (Get-Command cmake.exe -ErrorAction SilentlyContinue)) {
+            choco install cmake --installargs 'ADD_CMAKE_TO_PATH=System' -y --no-progress
+          }
+          foreach ($dir in @('C:\ProgramData\chocolatey\bin', 'C:\Program Files\CMake\bin', 'C:\Program Files (x86)\CMake\bin')) {
+            if (Test-Path $dir) {
+              $dir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+              $env:PATH = "$dir;$env:PATH"
+            }
+          }
+          cmake --version
+          ninja --version
+
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@v2
         with:
@@ -181,14 +204,23 @@ jobs:
           shared-key: ${{ matrix.os }}
           save-if: false
 
-      - name: Setup Linux GPUI, Xvfb & AppImage deps
+      - name: Cache CEF SDK binaries
+        uses: actions/cache@v4
+        with:
+          path: .cef-cache
+          key: cef-sdk-158.0.7-${{ matrix.os }}
+
+      - name: Setup Linux GPUI, Xvfb, CEF & AppImage deps
         uses: ./.github/actions/setup-linux-gpui
         with:
           xvfb: 'true'
           appimage: 'true'
+          cef: 'true'
 
-      - name: Build native bundles
+      - name: Build native bundles (with built-in CEF OSR)
         shell: bash
+        env:
+          CEF_PATH: ${{ github.workspace }}/.cef-cache
         run: >-
           bash scripts/build.sh --locked --bundles=${{ matrix.bundles }}
           ${{ matrix.target != '' && format('--target={0}', matrix.target) || '' }}
@@ -221,16 +253,9 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  browser-runtime:
-    name: build browser runtime (cef-osr)
-    needs: [gate, e2e-gateway]
-    uses: ./.github/workflows/browser-runtime.yml
-    with:
-      release_version: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-
   release:
     name: attach to release
-    needs: [build, browser-runtime]
+    needs: [build]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -248,13 +273,6 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Download browser runtime artifacts
-        uses: actions/download-artifact@v8
-        with:
-          pattern: zhuye-browser-runtime-*
-          path: runtime-assets
-          merge-multiple: true
-
       - name: Download release review report
         uses: actions/download-artifact@v8
         with:
@@ -262,9 +280,9 @@ jobs:
           path: release-review
 
       - name: List downloaded
-        run: ls -la release-assets/ runtime-assets/ release-review/ 2>/dev/null || true
+        run: ls -la release-assets/ release-review/ 2>/dev/null || true
 
-      - name: Generate updater latest.json, browser-runtime-manifest.json & SHA256SUMS
+      - name: Generate updater latest.json & SHA256SUMS
         env:
           UPDATE_VERSION: ${{ github.ref_name }}
         run: |
@@ -274,20 +292,6 @@ jobs:
             --require-formats=dmg,deb,appimage,setup,msi \
             release-assets "$ver" \
             "${{ github.repository }}" release-assets/latest.json
-          bash scripts/gen-browser-runtime-manifest.sh \
-            --release-version="$ver" \
-            --release-tag="${{ github.ref_name }}" \
-            --require-platforms=macosarm64,macosx64,windows64,windowsarm64,linux64 \
-            runtime-assets runtime-assets/browser-runtime-manifest.json
-          rm -f runtime-assets/*.meta.json runtime-assets/SHA256SUMS.txt
-          (
-            cd runtime-assets
-            LC_ALL=C sha256sum -- * > ../RUNTIME_SHA256SUMS.txt
-            mv ../RUNTIME_SHA256SUMS.txt SHA256SUMS.txt
-          )
-          for asset in runtime-assets/zhuye-browser-cef-* runtime-assets/browser-runtime-manifest.json; do
-            cp -f "$asset" release-assets/
-          done
           (
             cd release-assets
             rm -f SHA256SUMS.txt
@@ -303,7 +307,6 @@ jobs:
             --tag "${{ github.ref_name }}" \
             --repo "${{ github.repository }}" \
             --assets-dir release-assets \
-            --browser-assets-dir runtime-assets \
             --out desktop-release-body.md
 
       - name: Attach to GitHub Release
@@ -315,29 +318,4 @@ jobs:
             release-review/release-review.md
           generate_release_notes: true
           make_latest: 'true'
-          fail_on_unmatched_files: true
-
-      - name: Refresh rolling browser-runtime-latest manifest pointer
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -f browser-runtime-latest "${{ github.sha }}"
-          git push -f origin refs/tags/browser-runtime-latest
-
-      - name: Update browser-runtime-latest Release manifest
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: browser-runtime-latest
-          name: browser-runtime-latest
-          body: |
-            自动指向最新浏览器运行时扩展清单（随主版本同步发布：[${{ github.ref_name }}](https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }})）。
-          files: |
-            runtime-assets/browser-runtime-manifest.json
-            runtime-assets/SHA256SUMS.txt
-          # 固定 false：仅桌面主版 v* 可占用 /releases/latest
-          make_latest: 'false'
           fail_on_unmatched_files: true

@@ -11,6 +11,10 @@ inputs:
     description: 是否同时安装 appimagetool 与 file（用于生成与校验 Linux AppImage 包）
     required: false
     default: 'false'
+  cef:
+    description: 是否同时安装编译与打包内置 CEF OSR Sidecar 所需的系统开发库（cmake / ninja / GTK-NSS）
+    required: false
+    default: 'false'
 
 runs:
   using: composite
@@ -50,6 +54,25 @@ runs:
             curl
             desktop-file-utils
             file
+          )
+        fi
+        if [ "${{ inputs.cef }}" = "true" ]; then
+          pkgs+=(
+            cmake
+            ninja-build
+            pkg-config
+            xz-utils
+            libnss3-dev
+            libatk1.0-dev
+            libatk-bridge2.0-dev
+            libcups2-dev
+            libxcomposite-dev
+            libxdamage-dev
+            libxfixes-dev
+            libxrandr-dev
+            libpango1.0-dev
+            libcairo2-dev
+            libxshmfence-dev
           )
         fi
         sudo apt-get update

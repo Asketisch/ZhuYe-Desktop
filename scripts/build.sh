@@ -14,18 +14,21 @@
 #   bash scripts/build.sh --universal                    # macOS arm64 + x86_64
 #   bash scripts/build.sh --bundles=app,dmg              # 覆盖打包目标清单（Windows 支持 setup,msi,exe）
 #   bash scripts/build.sh --target=x86_64-apple-darwin   # 指定 rustc 目标三元组
-#   bash scripts/build.sh --sync-app                     # macOS 快速替换 .app 二进制并重签
+#   bash scripts/build.sh --sync-app                     # macOS 快速替换 .app 主程序（保留内置 CEF 若已就绪）并重签
 #   bash scripts/build.sh --dry-run                      # 仅打印命令不执行
 #   bash scripts/build.sh --help
 #
 # 环境变量覆盖：
 #   SIGNING_IDENTITY   macOS 代码签名身份（默认：'-' ad-hoc 签名）
 #   CARGO_BUILD_ARGS   额外追加到 cargo build 的参数（空格分隔）
+#   ZHUYE_CEF_DIR / CEF_PATH   指定已预解压 CEF SDK 目录（默认自动复用 target/.../cef-dll-sys-*/out）
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=scripts/stage-cef-bundle.sh
+source "${REPO_ROOT}/scripts/stage-cef-bundle.sh"
 
 DRY_RUN=false
 FAST=false
@@ -33,7 +36,7 @@ OFFLINE=false
 LOCKED=false
 UNIVERSAL=false
 SYNC_APP=false
-WITH_CEF=false
+WITH_CEF=true
 BUNDLES_OVERRIDE=""
 TARGET_OVERRIDE=""
 SIGNING_IDENTITY="${SIGNING_IDENTITY:--}"
@@ -51,7 +54,6 @@ Options:
   --bundles=LIST       Override bundle list (macOS: app,dmg | Linux: deb,appimage | Windows: setup,msi,exe)
   --target=TRIPLE      Pass explicit rustc target triple to cargo build
   --sync-app           macOS only: rebuild binary into existing ZhuYe.app & re-sign
-  --with-cef           Also bundle zhuye-browser-host sidecar (and ZHUYE_CEF_DIR if set)
   --dry-run            Print commands without executing
   -h, --help           Show this help
 
@@ -74,7 +76,7 @@ while [ $# -gt 0 ]; do
     --locked)      LOCKED=true ;;
     --universal)   UNIVERSAL=true ;;
     --sync-app)    SYNC_APP=true ;;
-    --with-cef)    WITH_CEF=true ;;
+    --with-cef)    WITH_CEF=true ;; # 默认已内置，保留兼容无报错
     --dry-run)     DRY_RUN=true ;;
     --no-frontend) echo "NOTE: --no-frontend 已无需使用（纯 Rust GPUI 随 Cargo 编译）" >&2 ;;
     --bundles)     BUNDLES_OVERRIDE="${2:?--bundles requires a value}"; shift ;;
@@ -374,7 +376,9 @@ BIN_SUFFIX=""
 [ "$PLATFORM" = "windows" ] && BIN_SUFFIX=".exe"
 BIN_PATH="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/zhuye-desktop${BIN_SUFFIX}"
 SIDECAR_BIN_PATH="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/zhuye-browser-host${BIN_SUFFIX}"
+HELPER_BIN_PATH="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/zhuye-browser-helper"
 ASKPASS_BIN_PATH="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/zhuye-ssh-askpass${BIN_SUFFIX}"
+TARGET_BUILD_DIR="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/build"
 BUNDLE_ROOT="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/bundle"
 
 echo "── ZhuYe build (Pure Rust GPUI) ───────────────────────────"
@@ -402,15 +406,16 @@ build_sidecar_args() {
     --manifest-path "$REPO_ROOT/Cargo.toml"
     -p browser-host
     --bin zhuye-browser-host
+    --features cef-osr
   )
+  if [ "$PLATFORM" = "macos" ]; then
+    SIDECAR_FLAGS+=(--bin zhuye-browser-helper)
+  fi
   if $FAST; then SIDECAR_FLAGS+=(--profile release-fast); else SIDECAR_FLAGS+=(--release); fi
   $OFFLINE && SIDECAR_FLAGS+=(--offline)
   $LOCKED && SIDECAR_FLAGS+=(--locked)
-  if [ -n "${ZHUYE_CEF_DIR:-${CEF_PATH:-}}" ] || [ "${ZHUYE_CEF_OSR:-0}" = "1" ]; then
-    if [ -n "${ZHUYE_CEF_DIR:-}" ] && [ -z "${CEF_PATH:-}" ]; then
-      export CEF_PATH="${ZHUYE_CEF_DIR}"
-    fi
-    SIDECAR_FLAGS+=(--features cef-osr)
+  if [ -n "${ZHUYE_CEF_DIR:-}" ] && [ -z "${CEF_PATH:-}" ]; then
+    export CEF_PATH="${ZHUYE_CEF_DIR}"
   fi
 }
 
@@ -442,12 +447,24 @@ build_binary() {
     run_cmd lipo -create "$arm_bin" "$x64_bin" -output "$BIN_PATH"
     if $WITH_CEF; then
       build_sidecar_args
+      local arch_cef
       for t in aarch64-apple-darwin x86_64-apple-darwin; do
-        run_cmd cargo "${SIDECAR_FLAGS[@]}" --target "$t"
+        if [ "$t" = "aarch64-apple-darwin" ] && [ -n "${ZHUYE_CEF_DIR_ARM64:-}" ]; then
+          CEF_PATH="$ZHUYE_CEF_DIR_ARM64" run_cmd cargo "${SIDECAR_FLAGS[@]}" --target "$t"
+        elif [ "$t" = "x86_64-apple-darwin" ] && [ -n "${ZHUYE_CEF_DIR_X64:-}" ]; then
+          CEF_PATH="$ZHUYE_CEF_DIR_X64" run_cmd cargo "${SIDECAR_FLAGS[@]}" --target "$t"
+        else
+          unset CEF_PATH ZHUYE_CEF_DIR 2>/dev/null || true
+          run_cmd cargo "${SIDECAR_FLAGS[@]}" --target "$t"
+        fi
       done
       local arm_sc="$REPO_ROOT/target/aarch64-apple-darwin/${PROFILE_DIR}/zhuye-browser-host"
       local x64_sc="$REPO_ROOT/target/x86_64-apple-darwin/${PROFILE_DIR}/zhuye-browser-host"
+      local arm_hp="$REPO_ROOT/target/aarch64-apple-darwin/${PROFILE_DIR}/zhuye-browser-helper"
+      local x64_hp="$REPO_ROOT/target/x86_64-apple-darwin/${PROFILE_DIR}/zhuye-browser-helper"
       run_cmd lipo -create "$arm_sc" "$x64_sc" -output "$SIDECAR_BIN_PATH"
+      run_cmd lipo -create "$arm_hp" "$x64_hp" -output "$HELPER_BIN_PATH"
+      unset arch_cef
     fi
   elif [ -n "$TARGET_OVERRIDE" ]; then
     run_cmd cargo "${CARGO_FLAGS[@]}" --target "$TARGET_OVERRIDE"
@@ -472,6 +489,33 @@ build_binary() {
   fi
 }
 
+CEF_STAGED_SRC=""
+resolve_cef_src_dir() {
+  [ -n "$CEF_STAGED_SRC" ] && return 0
+  if $DRY_RUN; then
+    CEF_STAGED_SRC="<cef-runtime-dir>"
+    return 0
+  fi
+  if $UNIVERSAL; then
+    local arm_dir x64_dir uni_stage
+    arm_dir="$(find_target_cef_dir "macos" "$REPO_ROOT/target/aarch64-apple-darwin/${PROFILE_DIR}/build" "$REPO_ROOT/target/aarch64-apple-darwin/${PROFILE_DIR}" "${ZHUYE_CEF_DIR_ARM64:-}")" || true
+    x64_dir="$(find_target_cef_dir "macos" "$REPO_ROOT/target/x86_64-apple-darwin/${PROFILE_DIR}/build" "$REPO_ROOT/target/x86_64-apple-darwin/${PROFILE_DIR}" "${ZHUYE_CEF_DIR_X64:-}")" || true
+    if [ -z "$arm_dir" ] || [ -z "$x64_dir" ]; then
+      echo "ERROR: Universal 打包内置 CEF 需要同时存在 arm64 与 x86_64 CEF 框架（请设 ZHUYE_CEF_DIR_ARM64/X64 或改用单架构 --target）" >&2
+      exit 1
+    fi
+    uni_stage="$(make_stage_dir)"
+    merge_universal_macos_cef "$arm_dir" "$x64_dir" "$uni_stage"
+    CEF_STAGED_SRC="$uni_stage"
+    return 0
+  fi
+  CEF_STAGED_SRC="$(find_target_cef_dir "$PLATFORM" "$TARGET_BUILD_DIR" "$(dirname "$SIDECAR_BIN_PATH")" "${ZHUYE_CEF_DIR:-}")" || true
+  if [ -z "$CEF_STAGED_SRC" ] || [ ! -d "$CEF_STAGED_SRC" ]; then
+    echo "ERROR: 未找到目标平台 (${PLATFORM}) 的内置 CEF 运行时目录（请设置 ZHUYE_CEF_DIR / CEF_PATH 或确保 browser-host --features cef-osr 已下载 SDK）" >&2
+    exit 1
+  fi
+}
+
 codesign_app_bundle() {
   local app="$1"
   command -v codesign >/dev/null 2>&1 || return 0
@@ -482,6 +526,9 @@ codesign_app_bundle() {
   run_cmd codesign "${sign_args[@]}" "$app"
   if ! $DRY_RUN; then
     codesign --verify --deep --strict "$app"
+    if [ -d "${app}/Contents/Frameworks/ZhuyeBrowserHost.app" ]; then
+      codesign --verify --deep --strict "${app}/Contents/Frameworks/ZhuyeBrowserHost.app"
+    fi
   fi
 }
 
@@ -493,6 +540,13 @@ if $SYNC_APP; then
     exit 1
   fi
   run_cmd install -m 0755 "$BIN_PATH" "${APP_BUNDLE}/Contents/MacOS/zhuye-desktop"
+  if ! $DRY_RUN && [ ! -x "${APP_BUNDLE}/Contents/Frameworks/ZhuyeBrowserHost.app/Contents/MacOS/zhuye-browser-host" ]; then
+    resolve_cef_src_dir
+    local_arch="macosarm64"
+    [ "$HOST_ARCH" = "x86_64" ] && local_arch="macosx64"
+    stage_cef_macos_bundle "$SIDECAR_BIN_PATH" "$HELPER_BIN_PATH" "$CEF_STAGED_SRC" \
+      "${APP_BUNDLE}/Contents/Frameworks" "$APP_VERSION" "$local_arch" "$SIGNING_IDENTITY"
+  fi
   codesign_app_bundle "$APP_BUNDLE"
   echo "sync-app 完成：${APP_BUNDLE}"
   exit 0
@@ -507,15 +561,21 @@ has_bundle() {
 assemble_macos_app() {
   local app="${BUNDLE_ROOT}/macos/ZhuYe.app"
   local plist="${app}/Contents/Info.plist"
+  local arch_slug="macosarm64"
+  if $UNIVERSAL; then
+    arch_slug="macosuniversal"
+  elif [ "${TARGET_OVERRIDE:-}" = "x86_64-apple-darwin" ] || { [ -z "${TARGET_OVERRIDE:-}" ] && [ "$HOST_ARCH" = "x86_64" ]; }; then
+    arch_slug="macosx64"
+  fi
   run_cmd rm -rf "$app"
-  run_cmd mkdir -p "${app}/Contents/MacOS" "${app}/Contents/Resources"
+  run_cmd mkdir -p "${app}/Contents/MacOS" "${app}/Contents/Resources" "${app}/Contents/Frameworks"
   run_cmd install -m 0755 "$BIN_PATH" "${app}/Contents/MacOS/zhuye-desktop"
-  if $WITH_CEF && [ -f "$SIDECAR_BIN_PATH" ]; then
-    run_cmd install -m 0755 "$SIDECAR_BIN_PATH" "${app}/Contents/MacOS/zhuye-browser-host"
-    if [ -n "${ZHUYE_CEF_DIR:-}" ] && [ -d "${ZHUYE_CEF_DIR}/Chromium Embedded Framework.framework" ]; then
-      run_cmd mkdir -p "${app}/Contents/Frameworks"
-      run_cmd cp -R "${ZHUYE_CEF_DIR}/Chromium Embedded Framework.framework" "${app}/Contents/Frameworks/"
-    fi
+  if $DRY_RUN; then
+    echo "+ stage_cef_macos_bundle ${SIDECAR_BIN_PATH} -> ${app}/Contents/Frameworks/ZhuyeBrowserHost.app"
+  else
+    resolve_cef_src_dir
+    stage_cef_macos_bundle "$SIDECAR_BIN_PATH" "$HELPER_BIN_PATH" "$CEF_STAGED_SRC" \
+      "${app}/Contents/Frameworks" "$APP_VERSION" "$arch_slug" "$SIGNING_IDENTITY"
   fi
   if [ -f "$REPO_ROOT/assets/icons/icon.icns" ]; then
     run_cmd install -m 0644 "$REPO_ROOT/assets/icons/icon.icns" "${app}/Contents/Resources/AppIcon.icns"
@@ -622,23 +682,21 @@ assemble_linux_deb() {
   local deb_dir="${BUNDLE_ROOT}/deb"
   local dpkg_arch
   dpkg_arch="$(linux_target_arch)"
+  local arch_slug="linux64"
+  [ "$dpkg_arch" = "arm64" ] && arch_slug="linuxarm64"
   local deb_out="${deb_dir}/zhuye-desktop_${APP_VERSION}_${dpkg_arch}.deb"
   run_cmd mkdir -p "$deb_dir"
   if $DRY_RUN; then
-    echo "+ dpkg-deb --build <stage> ${deb_out}"
+    echo "+ dpkg-deb --build <stage (+ built-in CEF)> ${deb_out}"
     return 0
   fi
+  resolve_cef_src_dir
   local stage installed_kb
   stage="$(make_stage_dir)"
   mkdir -p "${stage}/DEBIAN" "${stage}/usr/bin" "${stage}/usr/share/applications"
   install -m 0755 "$BIN_PATH" "${stage}/usr/bin/zhuye-desktop"
-  if $WITH_CEF && [ -f "$SIDECAR_BIN_PATH" ]; then
-    install -m 0755 "$SIDECAR_BIN_PATH" "${stage}/usr/bin/zhuye-browser-host"
-    if [ -n "${ZHUYE_CEF_DIR:-}" ] && [ -d "$ZHUYE_CEF_DIR" ]; then
-      mkdir -p "${stage}/usr/bin/cef"
-      cp -R "${ZHUYE_CEF_DIR}/." "${stage}/usr/bin/cef/"
-    fi
-  fi
+  stage_cef_flat_bundle "linux" "$SIDECAR_BIN_PATH" "$CEF_STAGED_SRC" \
+    "${stage}/usr/bin" "${stage}/usr/bin/cef" "$APP_VERSION" "$arch_slug"
   install_linux_icons "$stage"
   write_linux_desktop_entry "${stage}/usr/share/applications/zhuye-desktop.desktop"
   installed_kb="$(du -sk "${stage}/usr" | cut -f1)"
@@ -648,9 +706,10 @@ Version: ${APP_VERSION}
 Section: devel
 Priority: optional
 Architecture: ${dpkg_arch}
+Depends: libnss3, libnspr4, libdrm2, libxcomposite1, libxdamage1, libxfixes3, libxrandr2, libgbm1
 Installed-Size: ${installed_kb}
 Maintainer: ZhuYe Contributors
-Description: Pure Rust GPUI desktop GUI for the ZhuYe agent engine
+Description: Pure Rust GPUI desktop GUI for the ZhuYe agent engine (with built-in CEF OSR)
 CTL
   dpkg-deb --build "$stage" "$deb_out" >/dev/null
 }
@@ -659,24 +718,24 @@ assemble_linux_appimage() {
   local appimg_dir="${BUNDLE_ROOT}/appimage"
   local appimg_arch="${HOST_ARCH}"
   [ -z "$TARGET_OVERRIDE" ] || appimg_arch="${TARGET_OVERRIDE%%-*}"
+  local dpkg_arch
+  dpkg_arch="$(linux_target_arch)"
+  local arch_slug="linux64"
+  [ "$dpkg_arch" = "arm64" ] && arch_slug="linuxarm64"
   local appimg_out="${appimg_dir}/ZhuYe_${APP_VERSION}_${appimg_arch}.AppImage"
   run_cmd mkdir -p "$appimg_dir"
   if $DRY_RUN; then
-    echo "+ appimagetool <AppDir> ${appimg_out}"
+    echo "+ appimagetool <AppDir (+ built-in CEF)> ${appimg_out}"
     return 0
   fi
+  resolve_cef_src_dir
   local stage appdir
   stage="$(make_stage_dir)"
   appdir="${stage}/ZhuYe.AppDir"
   mkdir -p "${appdir}/usr/bin"
   install -m 0755 "$BIN_PATH" "${appdir}/usr/bin/zhuye-desktop"
-  if $WITH_CEF && [ -f "$SIDECAR_BIN_PATH" ]; then
-    install -m 0755 "$SIDECAR_BIN_PATH" "${appdir}/usr/bin/zhuye-browser-host"
-    if [ -n "${ZHUYE_CEF_DIR:-}" ] && [ -d "$ZHUYE_CEF_DIR" ]; then
-      mkdir -p "${appdir}/usr/bin/cef"
-      cp -R "${ZHUYE_CEF_DIR}/." "${appdir}/usr/bin/cef/"
-    fi
-  fi
+  stage_cef_flat_bundle "linux" "$SIDECAR_BIN_PATH" "$CEF_STAGED_SRC" \
+    "${appdir}/usr/bin" "${appdir}/usr/bin/cef" "$APP_VERSION" "$arch_slug"
   install_linux_icons "$appdir"
   write_linux_desktop_entry "${appdir}/zhuye-desktop.desktop"
   [ -f "$REPO_ROOT/assets/icons/icon.png" ] && {
@@ -764,24 +823,25 @@ assemble_windows_setup() {
 Name: \"chinesesimplified\"; MessagesFile: \"compiler:Languages\\ChineseSimplified.isl\""
   fi
 
+  local win_slug="windows64"
+  [ "$win_arch" = "arm64" ] && win_slug="windowsarm64"
+  resolve_cef_src_dir
+  local cef_stage="${stage}/cef_app"
+  stage_cef_flat_bundle "windows" "$SIDECAR_BIN_PATH" "$CEF_STAGED_SRC" \
+    "$cef_stage" "${cef_stage}/cef" "$APP_VERSION" "$win_slug"
+
   local extra_files_block=""
   if [ -f "$ASKPASS_BIN_PATH" ]; then
     local askpass_win
     askpass_win="$(to_win_path "$ASKPASS_BIN_PATH")"
     extra_files_block="Source: \"${askpass_win}\"; DestDir: \"{app}\"; DestName: \"zhuye-ssh-askpass.exe\"; Flags: ignoreversion"
   fi
-  if $WITH_CEF && [ -f "$SIDECAR_BIN_PATH" ]; then
-    local sidecar_win
-    sidecar_win="$(to_win_path "$SIDECAR_BIN_PATH")"
-    extra_files_block="${extra_files_block:+${extra_files_block}
-}Source: \"${sidecar_win}\"; DestDir: \"{app}\"; DestName: \"zhuye-browser-host.exe\"; Flags: ignoreversion"
-    if [ -n "${ZHUYE_CEF_DIR:-}" ] && [ -d "$ZHUYE_CEF_DIR" ]; then
-      local cef_win
-      cef_win="$(to_win_path "$ZHUYE_CEF_DIR")"
-      extra_files_block="${extra_files_block}
+  local sidecar_win cef_win
+  sidecar_win="$(to_win_path "${cef_stage}/zhuye-browser-host.exe")"
+  cef_win="$(to_win_path "${cef_stage}/cef")"
+  extra_files_block="${extra_files_block:+${extra_files_block}
+}Source: \"${sidecar_win}\"; DestDir: \"{app}\"; DestName: \"zhuye-browser-host.exe\"; Flags: ignoreversion
 Source: \"${cef_win}\\*\"; DestDir: \"{app}\\cef\"; Flags: ignoreversion recursesubdirs createallsubdirs"
-    fi
-  fi
 
   # 写入 UTF-8 BOM，确保 Inno Setup 6 在含非 ASCII 路径环境下也能正确读取脚本
   printf '\xef\xbb\xbf' > "$iss_path"
@@ -877,6 +937,13 @@ assemble_windows_msi() {
     <Property Id=\"ARPPRODUCTICON\" Value=\"AppIcon\" />"
     shortcut_icon_attr=" Icon=\"AppIcon\""
   fi
+  local win_slug="windows64"
+  [ "$win_arch" = "arm64" ] && win_slug="windowsarm64"
+  resolve_cef_src_dir
+  local cef_stage="${stage}/cef_app"
+  stage_cef_flat_bundle "windows" "$SIDECAR_BIN_PATH" "$CEF_STAGED_SRC" \
+    "$cef_stage" "${cef_stage}/cef" "$APP_VERSION" "$win_slug"
+
   local sidecar_wix_comp=""
   if [ -f "$ASKPASS_BIN_PATH" ]; then
     local askpass_win
@@ -885,14 +952,17 @@ assemble_windows_msi() {
         <File Id=\"ZhuyeSshAskpassExe\" Name=\"zhuye-ssh-askpass.exe\" Source=\"${askpass_win}\" KeyPath=\"yes\" />
       </Component>"
   fi
-  if $WITH_CEF && [ -f "$SIDECAR_BIN_PATH" ]; then
-    local sidecar_win
-    sidecar_win="$(to_win_path "$SIDECAR_BIN_PATH")"
-    sidecar_wix_comp="${sidecar_wix_comp:+${sidecar_wix_comp}
+  local sidecar_win cef_stage_win cef_dirs_xml cef_group_xml
+  sidecar_win="$(to_win_path "${cef_stage}/zhuye-browser-host.exe")"
+  cef_stage_win="$(to_win_path "${cef_stage}/cef")"
+  sidecar_wix_comp="${sidecar_wix_comp:+${sidecar_wix_comp}
 }      <Component Id=\"BrowserHostExecutable\" Directory=\"INSTALLFOLDER\" Guid=\"*\">
         <File Id=\"ZhuyeBrowserHostExe\" Name=\"zhuye-browser-host.exe\" Source=\"${sidecar_win}\" KeyPath=\"yes\" />
       </Component>"
-  fi
+  emit_cef_wix_fragments "${cef_stage}/cef" "$cef_stage_win" "$wix_mode" \
+    "${stage}/cef_dirs.xml" "${stage}/cef_group.xml"
+  cef_dirs_xml="$(cat "${stage}/cef_dirs.xml")"
+  cef_group_xml="$(cat "${stage}/cef_group.xml")"
 
   if [ "$wix_mode" = "v3" ]; then
     local installer_ver="200"
@@ -907,7 +977,9 @@ assemble_windows_msi() {
 ${icon_block}
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="${pf_id}">
-        <Directory Id="INSTALLFOLDER" Name="ZhuYe" />
+        <Directory Id="INSTALLFOLDER" Name="ZhuYe">
+${cef_dirs_xml}
+        </Directory>
       </Directory>
       <Directory Id="ProgramMenuFolder">
         <Directory Id="ApplicationProgramsFolder" Name="ZhuYe" />
@@ -928,8 +1000,10 @@ ${sidecar_wix_comp}
         <RegistryValue Root="HKCU" Key="Software\\ZhuYe\\ZhuYeDesktop" Name="installed" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </ComponentGroup>
+${cef_group_xml}
     <Feature Id="ProductFeature" Title="ZhuYe" Level="1">
       <ComponentGroupRef Id="ProductComponents" />
+      <ComponentGroupRef Id="CefComponents" />
     </Feature>
   </Product>
 </Wix>
@@ -955,7 +1029,9 @@ WXS
     <MediaTemplate EmbedCab="yes" />
 ${icon_block}
     <StandardDirectory Id="${std_pf}">
-      <Directory Id="INSTALLFOLDER" Name="ZhuYe" />
+      <Directory Id="INSTALLFOLDER" Name="ZhuYe">
+${cef_dirs_xml}
+      </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="ApplicationProgramsFolder" Name="ZhuYe" />
@@ -974,7 +1050,9 @@ ${sidecar_wix_comp}
         <RemoveFolder Id="CleanUpShortCut" Directory="ApplicationProgramsFolder" On="uninstall" />
         <RegistryValue Root="HKCU" Key="Software\\ZhuYe\\ZhuYeDesktop" Name="installed" Type="integer" Value="1" KeyPath="yes" />
       </Component>
+      <ComponentGroupRef Id="CefComponents" />
     </Feature>
+${cef_group_xml}
   </Package>
 </Wix>
 WXS

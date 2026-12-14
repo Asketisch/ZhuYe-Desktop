@@ -35,12 +35,12 @@ BrowserActuator (`crates/desktop-host/src/browser_backend/actuator.rs`)
 
 所有动作受 `BrowserActuator::run_agent_op` 租约与取消保护（若目标页处于 `Parked` 停泊态则操作期间自动短暂唤醒合成器并在结束后恢复）；用户在 Canvas 浮条、工具栏、Agents 标签或 Chat 活动预览卡点击 **接管（Take Over）** 或 **停止（Stop）** 时，立刻取消 `CancellationToken` 并返回结构化 `USER_TAKEOVER` / `USER_STOP`。
 
-## 3. 原生前端交互与独立扩展分发
+## 3. 原生前端交互与内置 CEF 打包分发
 
 - **CJK 输入法与快捷键**：`BrowserCanvasView` 实现 `gpui_kit::EntityInputHandler`（Preedit `ImeSetComposition` / 上屏 `InsertText` / 候选框锚点）及 `Cmd/Ctrl+R`、`Cmd+[` / `]`、`Cmd+T`。
 - **同源实时预览卡**：`crates/gpui/src/widgets/browser/live_preview.rs` 在 Chat 运行中 `browser_*` 活动组与右侧 Dock `Agents` 标签共享同一 GPU 帧显示与接管操作。
-- **随主发布同步构建、多路全球加速与离线导入**：CEF 运行时与真实 `--features cef-osr` Sidecar 由 `.github/workflows/release.yml` 在主版 `v*` 发版时经 `workflow_call` 调用 `.github/workflows/browser-runtime.yml` 同步跨平台构建（亦保留 `browser-runtime-v*` 与 `workflow_dispatch` 供独立热修），通过 `scripts/package-browser-runtime.sh` 与 `scripts/gen-browser-runtime-manifest.sh` 打包为 `.tar.xz` 并生成 `browser-runtime-manifest.json` 附着在同版 `v*` Release（同时更新 `browser-runtime-latest` 滚动别名）；宿主下载器（`cef_download.rs` + `cef_installer.rs` + `cef_archive.rs`）按「`browser-runtime-latest` → 同版本 `v*` → Atom/API 兼容版本发现（Atom/API 统一优先 `gh-proxy.com` 代理与直连回退，联动全局 `DownloadAccelerationOptions` 策略）」叠加「自定义镜像 → `gh-proxy.com` → `ghfast.top` → GitHub 直连」自动故障切换、HTTP `Range` 206 断点续传、SHA-256 强制校验、zip-slip/软链逃逸防护及扩展中心/浏览器面板本地离线 `.tar.xz` 导入。
-- **面板与扩展中心入口**：扩展中心插件页提供 `crates/gpui/src/ui/knowledge/browser_runtime_card.rs`（CEF OSR：自定义加速前缀、一键安装、离线 `.tar.xz` 导入与卸载）与紧邻的 `crates/gpui/src/ui/knowledge/playwright_cli_card.rs`（`@playwright/cli` + 官方 `SKILL.md` 一键同步、Chromium/Firefox/WebKit 按需安装及 `--cdp` 附着态显示）；浏览器面板工具栏新增引擎切换（CEF OSR ↔ Chrome CDP）与 `DevTools` 一键调试启动。
+- **开箱内置 CEF OSR（全平台打包 + 开发态自动回退）**：`scripts/build.sh` 与 `scripts/stage-cef-bundle.sh` 在 macOS / Linux / Windows 全部安装包中直接编译 `--features cef-osr` Sidecar（`zhuye-browser-host`）并内置裁剪后 CEF 158 运行时（macOS 为签名封印完备的 `ZhuyeBrowserHost.app` + 5 个 `Helper*.app` + `Chromium Embedded Framework.framework` + `Contents/Resources/runtime-meta.json`；Linux/Windows 为平铺 Sidecar + `cef/` 与 WiX `CefComponents`），发布即就绪无需额外联网下载；仅在未打包 `cargo run` 开发构型且未提供 `ZHUYE_CEF_DIR` / `target/*/build/cef-dll-sys-*/out` 时自动回退本机 Chrome CDP。
+- **面板与扩展中心入口**：扩展中心插件页提供 `crates/gpui/src/ui/knowledge/browser_runtime_card.rs`（只读内置 CEF OSR 就绪状态与架构说明）与紧邻的 `crates/gpui/src/ui/knowledge/playwright_cli_card.rs`（`@playwright/cli` + 官方 `SKILL.md` 一键同步、Chromium/Firefox/WebKit 按需安装及 `--cdp` 附着态显示）；浏览器面板工具栏提供引擎切换（CEF OSR ↔ Chrome CDP）与 `DevTools` 一键调试启动。
 
 ## 4. 旁路兼容
 
