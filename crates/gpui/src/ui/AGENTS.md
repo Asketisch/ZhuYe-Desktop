@@ -6,7 +6,7 @@
 
 | 域目录 | 职责 | 读哪篇 |
 |---|---|---|
-| `harness/` | 应用外壳：标题栏 / 活动栏 / 侧栏 / 检查器 / Dock / 命令面板 / 状态栏 / 待办胶囊 | [harness/AGENTS.md](harness/AGENTS.md) |
+| `harness/` | 应用外壳：标题栏 / 活动栏 / 侧栏 / 检查器 / Dock / 命令面板 / 状态栏 / 待办胶囊 | [harness/AGENTS.md](harness/AGENTS.md)（含 `sidebar` / `dialogs` / `inspector` / `dock` / `leaderboards` / `todo_capsule` 六个子域篇） |
 | `conversation/` | 对话主视图、消息流、活动聚合、审批与问答卡片 | [conversation/AGENTS.md](conversation/AGENTS.md) |
 | `input/` | Composer 输入区、斜杠命令、附件、选择器、计划 / 目标提交 | [input/AGENTS.md](input/AGENTS.md) |
 | `knowledge/` | 记忆 / 模型 / 提示词 / MCP / 扩展中心 / 权限页签 | [knowledge/AGENTS.md](knowledge/AGENTS.md) |
