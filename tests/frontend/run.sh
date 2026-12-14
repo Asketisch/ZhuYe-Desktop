@@ -17,6 +17,10 @@ cd "$ROOT"
 
 suite_begin "frontend"
 
+# 门禁批跑覆盖全目标测试，默认关闭增量（与 CI 一致）以避免在 incremental/ 产生多 GB 一次性测试会话；
+# 本地日常迭代仍通过 `cargo test -p gpui --lib --features test-support` 享受包级增量。
+export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
+
 run_isolated_frontend_cargo() (
     export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
     export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
@@ -35,10 +39,11 @@ if ! require_cmd cargo; then
 fi
 
 # ── 1. 编译与借用检查（上游已跑 workspace check 时可设 FRONTEND_SKIP_CHECK=1 跳过）──
+# 对齐下方 `cargo test --features test-support` 特征集合，避免 objc2-app-kit / desktop-host / gpui 重复编两遍。
 if [ "${FRONTEND_SKIP_CHECK:-0}" != "1" ]; then
-    tcase_log "cargo check -p gpui --all-targets" \
+    tcase_log "cargo check -p gpui --features test-support --all-targets" \
         "$RESULT_DIR/frontend-check.log" \
-        cargo check --manifest-path "$ROOT/Cargo.toml" -p gpui --all-targets
+        cargo check --manifest-path "$ROOT/Cargo.toml" -p gpui --features test-support --all-targets
 fi
 
 # ── 2. GPUI 无头 UI 行为、协议归约与性能预算测试 ──────────────────────────

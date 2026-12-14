@@ -32,8 +32,7 @@ mod imp {
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
     use objc2::rc::{Retained, autoreleasepool};
     use objc2::runtime::AnyObject;
-    use objc2::{Encode, Encoding, msg_send, msg_send_id};
-    use objc2_foundation::MainThreadMarker;
+    use objc2::{Encode, Encoding, MainThreadMarker, msg_send};
     use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
     use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
@@ -138,13 +137,12 @@ mod imp {
         };
         let item_ptr = std::ptr::from_ref(&**item).cast::<AnyObject>();
         autoreleasepool(|_| {
-            // 安全说明：`MainThreadMarker` 已校验主线程，`msg_send_id!` 以 `Retained` 持有 AppKit 对象防悬垂释放。
+            // 安全说明：`MainThreadMarker` 已校验主线程，`msg_send!` 以 `Retained` 持有 AppKit 对象防悬垂释放。
             unsafe {
-                let Some(button): Option<Retained<AnyObject>> = msg_send_id![item_ptr, button]
-                else {
+                let Some(button): Option<Retained<AnyObject>> = msg_send![item_ptr, button] else {
                     return;
                 };
-                let Some(image): Option<Retained<AnyObject>> = msg_send_id![&button, image] else {
+                let Some(image): Option<Retained<AnyObject>> = msg_send![&button, image] else {
                     return;
                 };
                 let target_size = ObjCCgSize {

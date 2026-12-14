@@ -98,8 +98,8 @@ fn read_macos_general_pasteboard_image(text_hint: Option<&str>) -> Option<Native
 
     use objc2::rc::{Retained, autoreleasepool};
     use objc2::runtime::{AnyObject, Bool};
-    use objc2::{msg_send, msg_send_id};
-    use objc2_foundation::{MainThreadMarker, NSString};
+    use objc2::{MainThreadMarker, msg_send};
+    use objc2_foundation::NSString;
 
     // AppKit 剪贴板仅在主线程读取，避免后台线程触发未定义行为。
     let _mtm = MainThreadMarker::new()?;
@@ -107,11 +107,11 @@ fn read_macos_general_pasteboard_image(text_hint: Option<&str>) -> Option<Native
     autoreleasepool(|_| {
         let pb_cls = objc2::class!(NSPasteboard);
         // SAFETY: 上方 MainThreadMarker::new() 已确认处于主线程，generalPasteboard 返回共享实例。
-        let pb: Option<Retained<AnyObject>> = unsafe { msg_send_id![pb_cls, generalPasteboard] };
+        let pb: Option<Retained<AnyObject>> = unsafe { msg_send![pb_cls, generalPasteboard] };
         let pb = pb?;
 
         // SAFETY: NSPasteboard.types 返回当前剪贴板 UTI 数组（NSArray<NSString *>）。
-        let types: Option<Retained<AnyObject>> = unsafe { msg_send_id![&pb, types] };
+        let types: Option<Retained<AnyObject>> = unsafe { msg_send![&pb, types] };
         let types = types?;
 
         let has_type = |uti: &str| -> bool {
@@ -148,7 +148,7 @@ fn read_macos_general_pasteboard_image(text_hint: Option<&str>) -> Option<Native
 
         let ns_uti = NSString::from_str(target_uti);
         // SAFETY: dataForType: 返回对应 UTI 的 NSData 或 nil。
-        let data: Option<Retained<AnyObject>> = unsafe { msg_send_id![&pb, dataForType: &*ns_uti] };
+        let data: Option<Retained<AnyObject>> = unsafe { msg_send![&pb, dataForType: &*ns_uti] };
         let data = data?;
 
         // SAFETY: data 为有效的 NSData 实例，读取其字节长度并设 32 MiB 安全上限防内存炸弹。
@@ -173,13 +173,13 @@ fn read_macos_general_pasteboard_image(text_hint: Option<&str>) -> Option<Native
 
 #[cfg(all(target_os = "macos", not(test)))]
 fn read_pasteboard_string(pb: &objc2::runtime::AnyObject, uti: &str) -> Option<String> {
-    use objc2::msg_send_id;
+    use objc2::msg_send;
     use objc2::rc::Retained;
     use objc2_foundation::NSString;
 
     let ns_uti = NSString::from_str(uti);
     // SAFETY: pb 为主线程上的有效 NSPasteboard，stringForType: 返回 Option<NSString>。
-    let ns_str: Option<Retained<NSString>> = unsafe { msg_send_id![pb, stringForType: &*ns_uti] };
+    let ns_str: Option<Retained<NSString>> = unsafe { msg_send![pb, stringForType: &*ns_uti] };
     ns_str.map(|s| s.to_string())
 }
 
