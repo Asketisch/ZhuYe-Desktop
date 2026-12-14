@@ -6,8 +6,8 @@ use gpui_kit::{
 };
 use zhuye_desktop_host::services::leaderboards::{ChartAxisBounds, CostCapabilityPoint};
 
-use crate::ui::harness::inspector::inspector_ctx_die_math::{ProjectedVertex, paint_canvas_label};
 use crate::theme::tokens::ZhuyeTheme;
+use crate::ui::harness::inspector::inspector_ctx_die_math::{ProjectedVertex, paint_canvas_label};
 
 /// 绘图区屏幕投影点缓存项（用于指针悬停与点击拾取）。
 #[derive(Debug, Clone)]

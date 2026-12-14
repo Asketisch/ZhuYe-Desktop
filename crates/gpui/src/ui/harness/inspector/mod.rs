@@ -1,6 +1,7 @@
 //! 右侧检查器标签页视图（Overview 仪表盘 + Git 摘要）。
 
-pub mod inspector_git;
+#[cfg(all(test, feature = "test-support"))]
+mod context_ring_tests;
 pub mod inspector_ctx;
 pub mod inspector_ctx_contents;
 pub mod inspector_ctx_data;
@@ -20,20 +21,20 @@ pub mod inspector_ctx_map;
 mod inspector_ctx_tests;
 pub mod inspector_ctx_turns;
 pub mod inspector_ctx_waffle;
-#[cfg(all(test, feature = "test-support"))]
-mod context_ring_tests;
+pub mod inspector_git;
+mod render;
 
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::git::{GitLogEntry, GitStatus};
 
 use crate::app::HostRuntime;
 use crate::stores::types::ServerRuntimeStatus;
-use crate::stores::{AgentStoreHandle, InspectorTab, ShellUiHandle};
+use crate::stores::{AgentStoreHandle, ShellUiHandle};
 use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::harness::dock_tabs::render_usage_summary_card;
 use crate::ui::harness::inspector_ctx::render_inspector_context_card;
@@ -41,12 +42,10 @@ use crate::ui::harness::inspector_ctx_data::CtxWindowData;
 use crate::ui::harness::inspector_ctx_die::SiliconDieView;
 use crate::ui::harness::inspector_ctx_extract::{CtxSyncSig, build_context_window_data};
 use crate::ui::harness::inspector_ctx_map::InspectorCtxUiState;
-use crate::ui::harness::inspector_git::{
-    inspector_card, render_inspector_git_panel, server_row, tab_chip,
-};
+use crate::ui::harness::inspector_git::{inspector_card, server_row};
 use crate::ui::harness::todo_capsule::render_todo_items_list;
-use crate::ui::nav::{NavController, ShellActions};
-use crate::ui::primitives::{badge_pill, pill_btn, theme, tr, tr_vars};
+use crate::ui::nav::NavController;
+use crate::ui::primitives::{badge_pill, pill_btn, tr, tr_vars};
 
 /// 检查器标签页视图（概览 + Git 独有摘要）。
 pub struct InspectorView {
@@ -455,68 +454,5 @@ impl InspectorView {
                         ),
                 )
             })
-    }
-}
-
-impl Render for InspectorView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
-        let tab = cx
-            .try_global::<ShellUiHandle>()
-            .map(|h| h.0.read(cx).inspector_tab)
-            .unwrap_or(InspectorTab::Overview);
-
-        let weak = cx.entity().downgrade();
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .border_b_1()
-                    .border_color(t.line)
-                    .child(
-                        tab_chip(
-                            "insp-tab-overview",
-                            tr("inspector.tab.overview", cx),
-                            tab == InspectorTab::Overview,
-                            &t,
-                        )
-                        .on_click(|_, _, cx| {
-                            ShellActions::set_inspector_tab(InspectorTab::Overview, cx)
-                        }),
-                    )
-                    .child(
-                        tab_chip(
-                            "insp-tab-git",
-                            tr("inspector.tab.git", cx),
-                            tab == InspectorTab::Changes,
-                            &t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            ShellActions::set_inspector_tab(InspectorTab::Changes, cx);
-                            this.refresh_git(cx);
-                        })),
-                    ),
-            )
-            .child(div().flex_1().overflow_hidden().child(match tab {
-                InspectorTab::Changes => render_inspector_git_panel(
-                    self.git_status.as_ref(),
-                    &self.git_log,
-                    self.git_loading,
-                    self.git_error.as_deref(),
-                    &t,
-                    cx,
-                    move |_, cx| {
-                        let _ = weak.update(cx, |this, cx| this.refresh_git(cx));
-                    },
-                ),
-                InspectorTab::Overview => self.render_overview(&t, cx).into_any_element(),
-            }))
     }
 }
