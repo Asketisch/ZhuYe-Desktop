@@ -24,6 +24,8 @@
 //!
 //! CDP 的 `modifiers` 是位掩码：Alt=1 / Ctrl=2 / Meta=4 / Shift=8。
 
+pub(super) mod keycodes;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use zhuye_browser_ipc::BrowserInputPayload;
