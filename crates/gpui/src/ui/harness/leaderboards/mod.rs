@@ -2,6 +2,14 @@
 //!
 //! 展示「能力 / 调用成本」交互式最优前沿折线图与「自研综合能力榜（前 50 名）」。
 
+pub(super) mod leaderboards_chart;
+pub(super) mod leaderboards_chart_paint;
+pub(super) mod leaderboards_derive;
+pub(super) mod leaderboards_detail;
+pub(super) mod leaderboards_list;
+#[cfg(all(test, feature = "test-support"))]
+mod leaderboards_tests;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

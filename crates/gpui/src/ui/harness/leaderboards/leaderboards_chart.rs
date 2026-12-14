@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use zhuye_desktop_host::services::leaderboards::{ChartAxisBounds, CostCapabilityPoint};
 
-use super::leaderboards::LeaderboardsView;
+use super::LeaderboardsView;
 use super::leaderboards_chart_paint::{
     ProjectedCostDot, find_nearest_dot, fmt_cost, paint_cost_chart,
 };

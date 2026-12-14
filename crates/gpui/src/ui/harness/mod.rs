@@ -5,13 +5,6 @@ pub mod dock;
 pub mod inbox_overlay;
 pub mod inspector;
 pub mod leaderboards;
-mod leaderboards_chart;
-mod leaderboards_chart_paint;
-mod leaderboards_derive;
-mod leaderboards_detail;
-mod leaderboards_list;
-#[cfg(all(test, feature = "test-support"))]
-mod leaderboards_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod menu_actions_tests;
 pub mod palette;
@@ -25,6 +18,7 @@ mod todo_capsule_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod ux_polish_tests;
 
+use leaderboards::{leaderboards_chart, leaderboards_chart_paint, leaderboards_derive, leaderboards_detail, leaderboards_list};
 pub use dock::{dock_tabs, dock_launcher, dock_launcher_items, bottom_dock, plan_dock};
 use dock::{dock_header};
 pub use inspector::{inspector_git, inspector_ctx, inspector_ctx_contents, inspector_ctx_data, inspector_ctx_die, inspector_ctx_die_data, inspector_ctx_die_math, inspector_ctx_extract, inspector_ctx_kpis, inspector_ctx_layout, inspector_ctx_legend, inspector_ctx_map, inspector_ctx_turns, inspector_ctx_waffle};
