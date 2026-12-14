@@ -26,7 +26,7 @@
 ### 支柱三：上下文组成分解
 
 - **事件与计量**：`EventMsg::ContextComposition` 输出 `system_prompt / memory / skills / tool_schemas / mcp_tools / messages` 六类估算组成，在 `model_call` 组装请求后生成且指纹未变化时不重复推送。
-- **GPUI 消费**：`crates/gpui/src/ui/harness/inspector_ctx*.rs`（`render_inspector_context_card`、Waffle 构成图与 `SiliconDieView` 3D 硅片可视分解）消费组成指标并叠合回合消息明细展示。
+- **GPUI 消费**：`crates/gpui/src/ui/harness/inspector/inspector_ctx*.rs`（`render_inspector_context_card`、Waffle 构成图与 `SiliconDieView` 3D 硅片可视分解）消费组成指标并叠合回合消息明细展示。
 
 ## 2. 已落地（第二批：v1.x 可靠性与治理能力）
 
