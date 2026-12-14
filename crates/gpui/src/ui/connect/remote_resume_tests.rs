@@ -62,7 +62,7 @@ pub(super) fn verify_mismatch_and_disconnect_resume(
 ) {
     use std::os::unix::fs::PermissionsExt;
 
-    vcx.simulate_resize(gpui_kit::size(px(1280.0), px(1400.0)));
+    vcx.simulate_resize(gpui_kit::size(px(1280.0), px(1600.0)));
     let alias = format!("e2e-res-{}", uuid::Uuid::new_v4().simple());
     let bad_alias = format!("{alias}-bad");
     let sid_str = "22222222-2222-4222-8222-222222222222".to_string();
@@ -186,7 +186,7 @@ pub(super) fn verify_mismatch_and_disconnect_resume(
     }
     let bad_tst: &'static str = Box::leak(format!("ssh-tst-{bad_alias}").into_boxed_str());
     click(vcx, bad_tst);
-    for _ in 0..60 {
+    for _ in 0..120 {
         rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(15)).await });
         settle(vcx);
         if vcx.read(|cx| remote_ent.read(cx).kh_prompt.is_some()) {

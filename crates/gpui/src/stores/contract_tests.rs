@@ -463,6 +463,7 @@ fn plugins_configured_and_plugin_state_update_capabilities_and_reset() {
             enabled: profile == "standard",
             disabled_explicitly: false,
         }],
+        ui_hints: vec![],
     };
     reduce_event(
         &mut state,

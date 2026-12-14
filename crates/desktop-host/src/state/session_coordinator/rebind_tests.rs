@@ -343,6 +343,10 @@ async fn installed_placeholder_wires_plugin_forwarder_while_bound_session_mounts
         hook_names.iter().any(|n| n == "plan_mode_gate"),
         "绑定会话等待PlanModePlugin挂载后必须注册 plan_mode_gate,实得 {hook_names:?}"
     );
+    assert!(
+        thread.hook_engine().has_active_hook("plan_mode_gate"),
+        "PlanModePlugin 挂载后线程级 HookEngine 必须同步激活 plan_mode_gate 以放行 Plan 模式切换"
+    );
 }
 
 #[tokio::test]
@@ -369,6 +373,10 @@ async fn rebound_thread_registers_plan_mode_gate_unless_pure_profile() {
     assert!(
         !hook_names.iter().any(|n| n == "plan_mode_gate"),
         "Pure 预设且未显式启用 plan-mode 时不应注册 plan_mode_gate,实得 {hook_names:?}"
+    );
+    assert!(
+        !thread.hook_engine().has_active_hook("plan_mode_gate"),
+        "Pure 预设下线程级 HookEngine 不得残留 plan_mode_gate 标记"
     );
 }
 

@@ -172,6 +172,7 @@ pub async fn reload_plugins_v2_with_scope(
     routing_changed: bool,
     prompts_changed: bool,
     goal_changed: bool,
+    sanitize_changed: bool,
     preserved_prompt_selection: Option<zhuye_protocol::PromptSelection>,
 ) -> anyhow::Result<()> {
     let enabled = canonical_enabled(&cfg.plugins.enabled_plugins);
@@ -200,6 +201,7 @@ pub async fn reload_plugins_v2_with_scope(
         &enabled,
         routing_changed,
         prompts_changed && !preserve_session_prompt,
+        sanitize_changed,
     );
     if preserve_session_prompt {
         updated_runtime_plugins.push(Arc::new(
@@ -209,9 +211,16 @@ pub async fn reload_plugins_v2_with_scope(
         ));
     }
     if goal_changed {
+        let goal_sec = cfg.goal.as_ref();
         updated_runtime_plugins.push(Arc::new(
             zhuye_session::bundled_plugins::GoalModePlugin::new()
-                .with_default_max_turns(cfg.goal.as_ref().and_then(|g| g.max_turns)),
+                .with_default_max_turns(goal_sec.and_then(|g| g.max_turns))
+                .with_default_verification_model(
+                    goal_sec.and_then(|g| g.verification_model.clone()),
+                )
+                .with_default_verify_timeout_seconds(
+                    goal_sec.and_then(|g| g.verify_timeout_seconds),
+                ),
         ));
     }
     reload_plugins_v2(
@@ -231,6 +240,12 @@ pub async fn reload_plugins_v2_with_scope(
         reload_plugins_v2(&shared, empty_reload_options()).await;
         context.status.clear().await?;
         return Err(error);
+    }
+    if let Some(owner) = context.owner.upgrade() {
+        crate::state::plugin_hooks::sync_plan_mode_gate_marker(
+            &owner.hook_engine(),
+            &context.hooks,
+        );
     }
     Ok(())
 }
@@ -304,6 +319,12 @@ pub async fn refresh_installed_plugins(agent: &MinimalAgent) -> anyhow::Result<(
         context.status.clear().await?;
         *shared.lock().await = None;
         return Err(error);
+    }
+    if let Some(owner) = owner_thread {
+        crate::state::plugin_hooks::sync_plan_mode_gate_marker(
+            &owner.hook_engine(),
+            &context.hooks,
+        );
     }
     *shared.lock().await = runtime.lock().await.take();
     Ok(())

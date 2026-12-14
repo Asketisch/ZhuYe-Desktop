@@ -427,9 +427,12 @@ high = "fb/fb-model"
     agent.install_agent_thread().await;
 
     let initial_thread = agent.current_thread().unwrap();
-    let policy_main = initial_thread.config().policy.resolve(Role::Main);
-    assert_eq!(policy_main.primary, "openai/base-model");
-    assert_eq!(policy_main.fallbacks, vec!["fb/fb-model".to_string()]);
+    {
+        let policy_guard = initial_thread.config().policy.read();
+        let policy_main = policy_guard.resolve(Role::Main);
+        assert_eq!(policy_main.primary, "openai/base-model");
+        assert_eq!(policy_main.fallbacks, vec!["fb/fb-model".to_string()]);
+    }
     assert_eq!(
         initial_thread
             .config()
@@ -451,22 +454,17 @@ high = "fb/fb-model"
 id = "openai"
 endpoint = "openai"
 model = "base-model"
-
 [[model_group]]
 id = "fb"
 endpoint = "openai"
 model = "fb-model"
-
 [active]
 group = "openai"
-
 [routing.main]
 primary = "openai/base-model"
 fallbacks = []
-
 [routing.main.complexity]
 low = "fb/fb-model"
-
 [prompt_guard]
 enabled = false
 "#,
@@ -493,6 +491,7 @@ enabled = false
         updated_thread
             .config()
             .policy
+            .read()
             .resolve(Role::Main)
             .fallbacks
             .is_empty()

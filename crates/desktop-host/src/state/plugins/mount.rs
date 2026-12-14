@@ -186,6 +186,10 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
             reload_plugins_v2(&runtime, empty_reload_options()).await;
             return;
         }
+        crate::state::plugin_hooks::sync_plan_mode_gate_marker(
+            &thread.hook_engine(),
+            &hook_engine,
+        );
         let mounted = runtime.lock().await.take();
         *inner.plugin_runtime.lock().await = mounted;
         *inner.plugin_runtime_context.lock() = Some(context);

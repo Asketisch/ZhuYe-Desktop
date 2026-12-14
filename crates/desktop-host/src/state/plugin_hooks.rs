@@ -174,6 +174,39 @@ impl Hook for PluginHookForwarder {
     }
 }
 
+struct PlanModeGateMarker;
+
+#[async_trait]
+impl Hook for PlanModeGateMarker {
+    fn name(&self) -> &str {
+        "plan_mode_gate"
+    }
+
+    fn events(&self) -> &[HookEventKind] {
+        &[]
+    }
+
+    async fn handle(&self, _event: &HookEvent) -> Result<HookDecision, HookError> {
+        Ok(HookDecision::Allow)
+    }
+}
+
+/// 将插件桥上的 `plan_mode_gate` 激活态同步到线程级 `HookEngine`，满足引擎层对 `PermissionMode::Plan` 的 fail-closed 检查。
+pub(crate) fn sync_plan_mode_gate_marker(thread_hooks: &HookEngine, plugin_hooks: &HookEngine) {
+    if plugin_hooks.has_active_hook("plan_mode_gate") {
+        if !thread_hooks
+            .hook_names()
+            .iter()
+            .any(|name| name == "plan_mode_gate")
+        {
+            thread_hooks.register(PlanModeGateMarker);
+        }
+        thread_hooks.enable("plan_mode_gate");
+    } else {
+        thread_hooks.unregister("plan_mode_gate");
+    }
+}
+
 impl super::MinimalAgent {
     /// 列出已注册的 hook。
     pub fn list_hooks(&self) -> anyhow::Result<Vec<crate::hook_store::HookInfo>> {
@@ -181,7 +214,7 @@ impl super::MinimalAgent {
             .current_thread()
             .ok_or_else(|| anyhow::anyhow!("agent thread is not ready"))?;
         let mut hooks = self.inner.hook_store.list(&thread.hook_engine());
-        hooks.retain(|hook| hook.name != FORWARDER_NAME);
+        hooks.retain(|hook| hook.name != FORWARDER_NAME && hook.name != "plan_mode_gate");
         if let Some(engine) = self.plugin_hook_engine(&thread) {
             hooks.extend(self.inner.hook_store.list(&engine));
         }
@@ -205,7 +238,14 @@ impl super::MinimalAgent {
                     .any(|registered| registered == &name)
             })
             .unwrap_or_else(|| thread.hook_engine());
-        self.inner.hook_store.toggle(&engine, &name, enabled)
+        let res = self.inner.hook_store.toggle(&engine, &name, enabled);
+        if res.is_ok()
+            && name == "plan_mode_gate"
+            && let Some(plugin_engine) = self.plugin_hook_engine(&thread)
+        {
+            sync_plan_mode_gate_marker(&thread.hook_engine(), &plugin_engine);
+        }
+        res
     }
 
     pub(crate) fn plugin_hook_engine(&self, thread: &Arc<AgentThread>) -> Option<Arc<HookEngine>> {
