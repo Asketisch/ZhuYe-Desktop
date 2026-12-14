@@ -2,7 +2,7 @@
 
 use zhuye_protocol::{EventMsg, PromptAction, PromptSelection, ThreadId};
 
-use super::prompts::*;
+use super::*;
 use crate::state::MinimalAgent;
 
 #[test]

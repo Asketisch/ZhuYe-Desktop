@@ -1,5 +1,9 @@
 //! 会话提示词选择、重扫与正文预览服务。
 
+#[cfg(test)]
+mod prompts_tests;
+pub(super) mod prompts_unbound;
+
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
