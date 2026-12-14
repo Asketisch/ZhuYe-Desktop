@@ -16,7 +16,7 @@ use crate::ui::knowledge::mcp_page::McpPageView;
 use crate::ui::primitives::{pill_btn, tr};
 
 /// HTTP MCP Server 的内联 PKCE OAuth 参数与交互状态。
-pub(super) struct McpOAuthUiState {
+pub(in crate::ui::knowledge) struct McpOAuthUiState {
     pub active_server: Option<String>,
     pub auth_url: Entity<InputState>,
     pub token_url: Entity<InputState>,
@@ -44,7 +44,7 @@ impl McpOAuthUiState {
 
 impl McpPageView {
     /// 打开指定 HTTP MCP server 的 PKCE OAuth 登录配置折叠框。
-    pub(super) fn open_oauth_panel(
+    pub(in crate::ui::knowledge) fn open_oauth_panel(
         &mut self,
         server_name: String,
         window: &mut Window,
@@ -68,7 +68,7 @@ impl McpPageView {
     }
 
     /// 绑定本地回环端口，调用系统浏览器打开 OAuth PKCE 授权 URL 并完成换取与加密持久化。
-    pub(super) fn start_oauth_login(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn start_oauth_login(&mut self, cx: &mut Context<Self>) {
         let Some(server_name) = self.oauth.active_server.clone() else {
             return;
         };
@@ -152,7 +152,11 @@ impl McpPageView {
     }
 
     /// 清除指定 MCP 服务已存储的 OAuth 令牌。
-    pub(super) fn revoke_oauth_token(&mut self, server_name: String, cx: &mut Context<Self>) {
+    pub(in crate::ui::knowledge) fn revoke_oauth_token(
+        &mut self,
+        server_name: String,
+        cx: &mut Context<Self>,
+    ) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
@@ -178,7 +182,7 @@ impl McpPageView {
     }
 }
 
-pub(super) fn render_oauth_login_card(
+pub(in crate::ui::knowledge) fn render_oauth_login_card(
     server: &str,
     oauth: &McpOAuthUiState,
     t: &ZhuyeTheme,

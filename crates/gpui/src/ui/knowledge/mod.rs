@@ -9,9 +9,7 @@ pub mod marketplace_page;
 pub mod marketplace_page_tabs;
 pub mod marketplace_release_ops;
 pub mod marketplace_tab;
-pub mod mcp_oauth_ui;
-pub mod mcp_page;
-pub mod mcp_tabs;
+pub mod mcp;
 pub mod memory_notes;
 pub mod memory_ops;
 pub mod memory_page;
@@ -36,6 +34,7 @@ mod plugins_tests;
 mod preferences_tests;
 
 pub use marketplace_page::{MarketplacePageView, MarketplaceTab};
+pub use mcp::{mcp_oauth_ui, mcp_page, mcp_tabs};
 pub use mcp_page::McpPageView;
 pub use memory_page::MemoryPageView;
 pub use models_page::ModelsPageView;
