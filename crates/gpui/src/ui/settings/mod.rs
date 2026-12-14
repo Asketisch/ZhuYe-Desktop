@@ -15,8 +15,7 @@ pub mod prompts_preview;
 mod prompts_preview_catalog;
 mod prompts_preview_detail;
 pub mod provider_icons;
-pub mod routing_panel;
-pub mod routing_state;
+pub mod routing;
 pub mod sections;
 pub mod sections_agent;
 pub mod sections_ast;
@@ -33,8 +32,7 @@ mod groups_presets_tests;
 mod groups_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod prompts_preview_tests;
-#[cfg(all(test, feature = "test-support"))]
-mod routing_panel_tests;
 
 pub use groups_section::GroupsSectionView;
+pub use routing::{routing_panel, routing_state};
 pub use view::SettingsView;
