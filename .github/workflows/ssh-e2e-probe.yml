@@ -1,0 +1,232 @@
+# Windows SSH E2E 认证方案线上探针（临时 workflow，结论落地后即移除）。
+#
+# 背景：`ssh remote e2e (windows-latest)` 在 Server 2025 runner 上报
+# `zhuye_ci@127.0.0.1: Permission denied (publickey,password,keyboard-interactive)`。
+# 本探针在同一 runner 环境逐一实测候选方案（全部无头、零编译，复用既有 E2E 产物）：
+#   A. System32 Win32-OpenSSH + SSH_ASKPASS_REQUIRE=force（现状；-vvv 观测 askpass 是否被拉起）
+#   B. Git for Windows OpenSSH (`Git\usr\bin\ssh.exe`) + 同一 askpass（候选修复）
+#   C. 公钥认证 BatchMode（兜底数据点）
+#   D. 桥接 `zhuye_remote_test` 复现（默认 System32 sshBin，预期复现 Permission denied）
+#   E. 桥接完整验收 + `--ssh-bin` Git OpenSSH（候选修复全链路）
+
+name: ci-ssh-e2e-probe
+
+on:
+  push:
+    branches:
+      - ci/ssh-e2e-probe
+  workflow_dispatch:
+    inputs:
+      artifact_run_id:
+        description: '复用 e2e-bins-windows-x86_64 产物所在 run id（默认取首次失败 run）'
+        required: false
+        default: '49312869043'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  probe:
+    name: ssh 方案探针 (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      CI_PASS: 'Loopback!Nimbus#47Qx'
+    steps:
+      - name: Checkout（仅需 tests/live，无需 submodule）
+        uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: 复用既有 Windows x64 E2E 产物（零编译）
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-bins-windows-x86_64
+          path: .ci-e2e-bins
+          run-id: ${{ inputs.artifact_run_id || '49312869043' }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+
+      - name: 安装上游 ZhuYe CLI 并配置本机 OpenSSH Server
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $binDir = 'C:\zhuye-ci-bin'
+          New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+          $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/Asketisch/ZhuYe/releases/latest' -Headers @{ 'User-Agent' = 'ZhuYe-CI' }
+          $asset = $rel.assets | Where-Object { $_.name -like '*x86_64-pc-windows-msvc.zip' } | Select-Object -First 1
+          if (-not $asset) { throw "Upstream x86_64-pc-windows-msvc.zip asset not found" }
+          $zipPath = Join-Path $env:TEMP $asset.name
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipPath
+          Expand-Archive -Path $zipPath -DestinationPath (Join-Path $env:TEMP 'zhuye-cli-extract') -Force
+          $zhuyeExe = Get-ChildItem -Path (Join-Path $env:TEMP 'zhuye-cli-extract') -Filter 'zhuye.exe' -Recurse | Select-Object -First 1
+          if (-not $zhuyeExe) { throw "zhuye.exe missing inside upstream release archive" }
+          Copy-Item $zhuyeExe.FullName (Join-Path $binDir 'zhuye.exe') -Force
+          $curMachinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          [Environment]::SetEnvironmentVariable('Path', "$binDir;$curMachinePath", 'Machine')
+          $env:Path = "$binDir;$env:Path"
+          zhuye --version
+
+          if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
+            Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null
+          }
+          $gitBash = 'C:\Program Files\Git\bin\bash.exe'
+          New-Item -Path 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null
+          New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value $gitBash -PropertyType String -Force | Out-Null
+
+          $ciUser = 'zhuye_ci'
+          $secPass = ConvertTo-SecureString $env:CI_PASS -AsPlainText -Force
+          if (Get-LocalUser -Name $ciUser -ErrorAction SilentlyContinue) {
+            Set-LocalUser -Name $ciUser -Password $secPass
+          } else {
+            New-LocalUser -Name $ciUser -Password $secPass -FullName 'ZhuYe CI SSH User' | Out-Null
+          }
+          Add-LocalGroupMember -Group 'Users' -Member $ciUser -ErrorAction SilentlyContinue
+
+          Start-Service sshd
+          $repoDir = 'C:\zhuye-ci-repo'
+          New-Item -ItemType Directory -Force -Path $repoDir | Out-Null
+          Set-Content -Path (Join-Path $repoDir 'README.md') -Value "ZhuYe Windows SSH CI"
+          git -C $repoDir init
+          git -C $repoDir config user.email 'ci@zhuye.local'
+          git -C $repoDir config user.name 'ZhuYe CI'
+          git -C $repoDir add README.md
+          git -C $repoDir commit -m 'init'
+          icacls $repoDir /grant "${ciUser}:(OI)(CI)F" /T | Out-Null
+
+      - name: 探针 A/B/C —— 原生 ssh 认证矩阵（System32 askpass / Git ssh askpass / 公钥）
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path probe_results | Out-Null
+          $script:Pass = $env:CI_PASS
+          $script:Askpass = Join-Path (Get-Location) '.ci-e2e-bins\zhuye-ssh-askpass.exe'
+          if (-not (Test-Path $script:Askpass)) { throw "askpass 不存在: $script:Askpass" }
+          $sysSsh = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh.exe'
+          $gitSsh = 'C:\Program Files\Git\usr\bin\ssh.exe'
+          Write-Host "System32 ssh 存在: $(Test-Path $sysSsh)"
+          Write-Host "Git ssh 存在: $(Test-Path $gitSsh)"
+          Write-Host "PATH 胜出的 ssh: $((Get-Command ssh -ErrorAction SilentlyContinue).Source)"
+          Write-Host "System32 版本: $(& $sysSsh -V 2>&1)"
+          Write-Host "Git ssh 版本: $(& $gitSsh -V 2>&1)"
+          Write-Host 'sshd_config 关键项:'
+          Get-Content 'C:\ProgramData\ssh\sshd_config' -ErrorAction SilentlyContinue |
+            Select-String -Pattern '^\s*(PasswordAuthentication|PubkeyAuthentication|AuthorizedKeysFile|KbdInteractiveAuthentication)' |
+            ForEach-Object { Write-Host "  $($_.Line.Trim())" }
+
+          function Invoke-AuthProbe {
+            param([string]$Name, [string]$SshPath, [string[]]$ExtraArgs = @(),
+                  [string]$PrefAuth = 'publickey,keyboard-interactive,password', [switch]$BatchMode)
+            $kh = Join-Path $env:TEMP "kh_$Name"
+            $vvv = Join-Path $env:TEMP "vvv_$Name.log"
+            $outF = Join-Path $env:TEMP "out_$Name.txt"
+            if ($BatchMode) {
+              Remove-Item Env:SSH_ASKPASS, Env:SSH_ASKPASS_REQUIRE, Env:DISPLAY, Env:ZHUYE_SSH_ASKPASS_SECRET -ErrorAction SilentlyContinue
+            } else {
+              $env:SSH_ASKPASS = $script:Askpass
+              $env:SSH_ASKPASS_REQUIRE = 'force'
+              $env:DISPLAY = 'zhuye-probe:0'
+              $env:ZHUYE_SSH_ASKPASS_SECRET = $script:Pass
+            }
+            $sshArgs = @('-o', 'StrictHostKeyChecking=no', '-o', "UserKnownHostsFile=$kh",
+                         '-o', 'ConnectTimeout=10', '-o', "PreferredAuthentications=$PrefAuth")
+            if ($BatchMode) { $sshArgs += @('-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes') }
+            else { $sshArgs += @('-o', 'NumberOfPasswordPrompts=1') }
+            $sshArgs += $ExtraArgs
+            $sshArgs += @('zhuye_ci@127.0.0.1', 'echo PROBE_AUTH_OK')
+            & $SshPath @sshArgs -vvv 1> $outF 2> $vvv
+            $code = $LASTEXITCODE
+            $stdout = ''
+            if (Test-Path $outF) { $stdout = (Get-Content $outF -Raw) }
+            Write-Host "===PROBE=== name=$Name exit=$code stdout=$($stdout.Trim())"
+            if (Test-Path $vvv) {
+              Get-Content $vvv |
+                Select-String -Pattern 'askpass|read_passphrase|Permission|Authentications|denied|keyboard-interactive|password' |
+                Select-Object -First 40 | ForEach-Object { Write-Host ("  " + $_.Line.TrimEnd()) }
+              Write-Host '--- vvv 末尾 ---'
+              Get-Content $vvv -Tail 5 | ForEach-Object { Write-Host ("  " + $_.TrimEnd()) }
+            }
+            Set-Content -Path "probe_results/$Name.txt" -Value "exit=$code;stdout=$($stdout.Trim())"
+          }
+
+          Invoke-AuthProbe -Name 'A-system32-askpass' -SshPath $sysSsh
+          Invoke-AuthProbe -Name 'B-git-askpass' -SshPath $gitSsh
+
+          # C. 公钥认证兜底数据点（BatchMode，与 askpass 无关）
+          $key = Join-Path $env:TEMP 'probe_key'
+          & ssh-keygen -q -t ed25519 -N '' -f $key
+          $authDir = 'C:\Users\zhuye_ci\.ssh'
+          New-Item -ItemType Directory -Force -Path $authDir | Out-Null
+          $authKeys = Join-Path $authDir 'authorized_keys'
+          Add-Content -Path $authKeys -Value ((Get-Content "$key.pub" -Raw).Trim())
+          icacls $authDir /inheritance:r /grant 'zhuye_ci:F' /grant 'SYSTEM:F' | Out-Null
+          icacls $authKeys /inheritance:r /grant 'zhuye_ci:F' /grant 'SYSTEM:F' | Out-Null
+          icacls $authKeys /setowner 'zhuye_ci' | Out-Null
+          Invoke-AuthProbe -Name 'C-publickey' -SshPath $sysSsh -PrefAuth 'publickey' -BatchMode `
+            -ExtraArgs @('-i', $key)
+
+          Write-Host '=== 探针矩阵汇总 ==='
+          Get-ChildItem probe_results -File | ForEach-Object {
+            Write-Host ("  " + $_.Name + " -> " + (Get-Content $_.FullName -Raw).Trim())
+          }
+          exit 0
+
+      - name: 探针 D —— 桥接 zhuye_remote_test 复现（System32 默认，预期失败）
+        shell: pwsh
+        continue-on-error: true
+        env:
+          ZHUYE_BRIDGE_BIN: ${{ github.workspace }}\.ci-e2e-bins\desktop_ipc_bridge.exe
+          ZHUYE_SSH_ASKPASS_BIN: ${{ github.workspace }}\.ci-e2e-bins\zhuye-ssh-askpass.exe
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path probe_results | Out-Null
+          python tests/live/windows_ssh_acceptance.py `
+            --host 127.0.0.1 --port 22 --user zhuye_ci `
+            --password $env:CI_PASS `
+            --remote-cwd '/c/zhuye-ci-repo' --expected-file 'README.md'
+          $code = $LASTEXITCODE
+          Set-Content -Path 'probe_results/D-bridge-system32.txt' -Value "exit=$code"
+          Write-Host "===PROBE=== name=D-bridge-system32 exit=$code （预期 exit=1 复现 Permission denied）"
+          exit 0
+
+      - name: 探针 E —— 桥接完整验收 + Git OpenSSH（候选修复，须通过）
+        shell: pwsh
+        env:
+          ZHUYE_BRIDGE_BIN: ${{ github.workspace }}\.ci-e2e-bins\desktop_ipc_bridge.exe
+          ZHUYE_SSH_ASKPASS_BIN: ${{ github.workspace }}\.ci-e2e-bins\zhuye-ssh-askpass.exe
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path probe_results | Out-Null
+          python tests/live/windows_ssh_acceptance.py `
+            --host 127.0.0.1 --port 22 --user zhuye_ci `
+            --password $env:CI_PASS `
+            --remote-cwd '/c/zhuye-ci-repo' --expected-file 'README.md' `
+            --ssh-bin 'C:\Program Files\Git\usr\bin\ssh.exe'
+          $code = $LASTEXITCODE
+          Set-Content -Path 'probe_results/E-bridge-gitssh.txt' -Value "exit=$code"
+          Write-Host "===PROBE=== name=E-bridge-gitssh exit=$code （候选修复，预期 exit=0）"
+          if ($code -ne 0) { exit $code }
+
+      - name: 汇总探针结果到 Job Summary
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $lines = @('## Windows SSH E2E 认证方案探针结果', '')
+          $names = @{
+            'A-system32-askpass.txt' = 'A. System32 ssh + askpass (现状)'
+            'B-git-askpass.txt'      = 'B. Git OpenSSH + askpass (候选)'
+            'C-publickey.txt'        = 'C. System32 ssh + 公钥 (兜底)'
+            'D-bridge-system32.txt'  = 'D. 桥接复现 (System32 默认)'
+            'E-bridge-gitssh.txt'    = 'E. 桥接验收 + Git OpenSSH (候选修复)'
+          }
+          foreach ($k in $names.Keys) {
+            $p = Join-Path 'probe_results' $k
+            $val = if (Test-Path $p) { (Get-Content $p -Raw).Trim() } else { '（未产出）' }
+            $lines += ("- {0}: `{1}`" -f $names[$k], $val)
+          }
+          $lines -join "`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Get-Content $env:GITHUB_STEP_SUMMARY
