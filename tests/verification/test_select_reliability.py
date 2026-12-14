@@ -34,7 +34,7 @@ class ReliabilitySelectorTest(unittest.TestCase):
             [
                 "crates/desktop-host/src/services/config.rs",
                 "crates/gpui/src/stores/reducer.rs",
-                "crates/gpui/src/ui/harness/sidebar.rs",
+                "crates/gpui/src/ui/harness/sidebar/mod.rs",
             ],
         )
         self.assertEqual(

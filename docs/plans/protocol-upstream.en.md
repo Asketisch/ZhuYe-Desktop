@@ -26,7 +26,7 @@
 ### Pillar 3: Context Composition Breakdown
 
 - **Telemetry event**: `EventMsg::ContextComposition` emits estimated token buckets (`system_prompt / memory / skills / tool_schemas / mcp_tools / messages`) after `model_call` prompt assembly and suppresses redundant emits when the composition fingerprint is unchanged.
-- **GPUI consumption**: `crates/gpui/src/ui/harness/inspector_ctx*.rs` (`render_inspector_context_card`, waffle composition chart, and interactive 3D `SiliconDieView`) visualize per-turn and session context composition.
+- **GPUI consumption**: `crates/gpui/src/ui/harness/inspector/inspector_ctx*.rs` (`render_inspector_context_card`, waffle composition chart, and interactive 3D `SiliconDieView`) visualize per-turn and session context composition.
 
 ## 2. Shipped (Batch 2: v1.x Reliability & Governance)
 
