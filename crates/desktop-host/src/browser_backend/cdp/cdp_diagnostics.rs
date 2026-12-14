@@ -7,7 +7,7 @@ use serde_json::Value;
 use zhuye_browser_ipc::BrowserTabId;
 
 pub use super::cdp_route::{RouteRule, build_fetch_resolution, match_route_rule};
-use super::engine::EngineEvent;
+use crate::browser_backend::engine::EngineEvent;
 
 /// 控制台日志条目（包含普通输出、警告与未捕获 JS/TS 异常堆栈）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
