@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use zhuye_sanitize::{guard_stats::GuardStats, prompt_guard::PromptGuard};
 
-use super::MinimalAgent;
+use crate::state::MinimalAgent;
 
 pub type PromptGuardPair = (Option<Arc<PromptGuard>>, Option<Arc<GuardStats>>);
 

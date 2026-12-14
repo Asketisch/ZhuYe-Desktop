@@ -12,6 +12,7 @@ pub(crate) use governance::{permissions, sandbox, sandbox_writable};
 pub(crate) use orchestration::{
     activity, autopilot, discussion, side_channel_forwarder, subagents, task_hooks,
 };
+pub(crate) use plugins::{plugin_hooks, plugin_status, prompt_guard, web_search};
 pub use remote_config::{RemoteConfig, RemoteStatus};
 
 pub(crate) mod agent;
@@ -19,17 +20,13 @@ pub(crate) mod config_tx;
 pub mod construct;
 pub mod governance;
 pub mod orchestration;
-pub(crate) mod plugin_hooks;
-pub(crate) mod plugin_status;
 pub(crate) mod plugins;
-pub(crate) mod prompt_guard;
 pub(crate) mod quota;
 pub(crate) mod reload;
 pub(crate) mod remote;
 pub(crate) mod remote_config;
 pub(crate) mod session_coordinator;
 pub(crate) mod submit;
-pub(crate) mod web_search;
 
 pub use agent::AgentStatus;
 pub use autopilot::AutopilotDriverHandle;

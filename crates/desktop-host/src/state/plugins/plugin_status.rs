@@ -11,7 +11,7 @@ use parking_lot::Mutex;
 use tokio::sync::{mpsc, watch};
 use zhuye_protocol::{Event, EventMsg, PluginLoadedEvent};
 
-use super::MinimalAgent;
+use crate::state::MinimalAgent;
 
 const BARRIER_PREFIX: &str = "desktop-plugin-status-barrier-";
 

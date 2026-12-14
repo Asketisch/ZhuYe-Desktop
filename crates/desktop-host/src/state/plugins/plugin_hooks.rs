@@ -207,7 +207,7 @@ pub(crate) fn sync_plan_mode_gate_marker(thread_hooks: &HookEngine, plugin_hooks
     }
 }
 
-impl super::MinimalAgent {
+impl crate::state::MinimalAgent {
     /// 列出已注册的 hook。
     pub fn list_hooks(&self) -> anyhow::Result<Vec<crate::hook_store::HookInfo>> {
         let thread = self

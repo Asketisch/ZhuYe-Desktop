@@ -3,6 +3,11 @@
 //! 保留既有生命周期设计：挂载与线程同寿，rebind 时显式 `reload_plugins_v2` 清空旧 runtime；
 //! submit 边界通过 [`expand_submission`] 把 `/command` 展开为命令正文。
 
+pub(crate) mod plugin_hooks;
+pub(crate) mod plugin_status;
+pub(crate) mod prompt_guard;
+pub(crate) mod web_search;
+
 pub mod expand;
 pub mod mount;
 #[cfg(test)]
