@@ -15,7 +15,7 @@ use crate::domain::browser::frame::{BrowserFramePayload, OwnedMachPort};
 static NEXT_SERVICE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// 宿主侧 macOS `IOSurface` Mach 接收服务封装（与 `SidecarInner` 同生命周期）。
-pub(super) struct MachSurfaceRx {
+pub(in crate::browser_backend) struct MachSurfaceRx {
     server: Arc<MachSurfaceServer>,
     expected_pid: Arc<AtomicU32>,
     tab_slots: Arc<Mutex<HashMap<u32, BrowserTabId>>>,
@@ -28,7 +28,7 @@ impl MachSurfaceRx {
     ///
     /// 若受限环境禁止 `bootstrap_check_in` 或显式配置 `ZHUYE_BROWSER_FORCE_SHM=1`，
     /// 返回 `None` 并由宿主无缝使用共享内存三缓冲通道。
-    pub(super) fn start(sink: Arc<dyn HostPlatformSink>) -> Option<Self> {
+    pub(in crate::browser_backend) fn start(sink: Arc<dyn HostPlatformSink>) -> Option<Self> {
         if std::env::var("ZHUYE_BROWSER_FORCE_SHM").as_deref() == Ok("1") {
             return None;
         }
@@ -94,19 +94,19 @@ impl MachSurfaceRx {
         })
     }
 
-    pub(super) fn service_name(&self) -> &str {
+    pub(in crate::browser_backend) fn service_name(&self) -> &str {
         self.server.service_name()
     }
 
-    pub(super) fn cookie_hex(&self) -> String {
+    pub(in crate::browser_backend) fn cookie_hex(&self) -> String {
         format!("{:016x}", self.server.cookie())
     }
 
-    pub(super) fn set_expected_pid(&self, pid: u32) {
+    pub(in crate::browser_backend) fn set_expected_pid(&self, pid: u32) {
         self.expected_pid.store(pid, Ordering::Release);
     }
 
-    pub(super) fn alloc_tab_slot(&self, tab_id: &BrowserTabId) -> u32 {
+    pub(in crate::browser_backend) fn alloc_tab_slot(&self, tab_id: &BrowserTabId) -> u32 {
         let mut guard = self.tab_slots.lock();
         if let Some((&existing, _)) = guard.iter().find(|(_, id)| *id == tab_id) {
             return existing;
@@ -116,7 +116,7 @@ impl MachSurfaceRx {
         slot
     }
 
-    pub(super) fn remove_tab(&self, tab_id: &BrowserTabId) {
+    pub(in crate::browser_backend) fn remove_tab(&self, tab_id: &BrowserTabId) {
         self.tab_slots.lock().retain(|_, id| id != tab_id);
     }
 }

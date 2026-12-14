@@ -16,15 +16,12 @@ use zhuye_browser_ipc::{BrowserEngineKind, BrowserTabId, BrowserTabSnapshot};
 pub mod actuator;
 pub mod agent_tools;
 mod cdp;
-pub mod cef_engine;
-mod cef_ipc;
+pub mod cef;
 pub mod driver;
 pub mod engine;
 pub mod external_engine;
 pub mod input;
 mod keycodes;
-#[cfg(target_os = "macos")]
-mod mach_surface;
 pub mod nav;
 mod page;
 pub mod page_events;
@@ -36,6 +33,8 @@ use agent_tools::{
     agent_tools_state,
 };
 pub use cdp::cdp_diagnostics;
+pub use cef::cef_engine;
+
 pub use driver::{driver_debug, driver_emulation};
 
 pub use input::BrowserInputEvent;

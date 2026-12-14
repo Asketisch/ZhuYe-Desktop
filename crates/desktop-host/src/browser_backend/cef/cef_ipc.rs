@@ -10,19 +10,21 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 use zhuye_browser_ipc::shm::ShmTripleBufferReader;
 use zhuye_browser_ipc::{BrowserTabId, FrameTransportHandle, MAX_IPC_FRAME_BYTES, SidecarToHost};
 
-use super::engine::EngineEvent;
 use crate::HostPlatformSink;
+use crate::browser_backend::engine::EngineEvent;
 use crate::domain::browser::frame::BrowserFramePayload;
 
-pub(super) type PendingCdpMap = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
+pub(in crate::browser_backend) type PendingCdpMap =
+    Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
 
-pub(super) struct SidecarInner {
-    pub(super) child: Option<std::process::Child>,
-    pub(super) shm_readers: HashMap<BrowserTabId, (ShmTripleBufferReader, u64, PathBuf)>,
-    pub(super) shm_dir: tempfile::TempDir,
-    pub(super) profile_dir: PathBuf,
+pub(in crate::browser_backend) struct SidecarInner {
+    pub(in crate::browser_backend) child: Option<std::process::Child>,
+    pub(in crate::browser_backend) shm_readers:
+        HashMap<BrowserTabId, (ShmTripleBufferReader, u64, PathBuf)>,
+    pub(in crate::browser_backend) shm_dir: tempfile::TempDir,
+    pub(in crate::browser_backend) profile_dir: PathBuf,
     #[cfg(target_os = "macos")]
-    pub(super) mach_rx: Option<super::mach_surface::MachSurfaceRx>,
+    pub(in crate::browser_backend) mach_rx: Option<super::mach_surface::MachSurfaceRx>,
 }
 
 impl Drop for SidecarInner {
@@ -31,12 +33,12 @@ impl Drop for SidecarInner {
             let _ = child.kill();
             let _ = child.wait();
         }
-        super::clear_active_profile_if(&self.profile_dir);
+        crate::browser_backend::clear_active_profile_if(&self.profile_dir);
         let _ = std::fs::remove_file(self.profile_dir.join("DevToolsActivePort"));
     }
 }
 
-pub(super) async fn dispatch_sidecar_msg(
+pub(in crate::browser_backend) async fn dispatch_sidecar_msg(
     msg: SidecarToHost,
     sink: &Arc<dyn HostPlatformSink>,
     events_tx: &mpsc::UnboundedSender<EngineEvent>,
@@ -131,7 +133,7 @@ pub(super) async fn dispatch_sidecar_msg(
             method,
             params,
         } => {
-            for ev in super::cdp_diagnostics::parse_cdp_events(
+            for ev in crate::browser_backend::cdp_diagnostics::parse_cdp_events(
                 &tab_id,
                 session_id.as_deref(),
                 &method,
@@ -161,7 +163,7 @@ pub(super) async fn dispatch_sidecar_msg(
     }
 }
 
-pub(super) async fn read_async_frame<R: AsyncReadExt + Unpin>(
+pub(in crate::browser_backend) async fn read_async_frame<R: AsyncReadExt + Unpin>(
     reader: &mut R,
 ) -> Result<Vec<u8>, String> {
     let mut len_buf = [0u8; 4];
