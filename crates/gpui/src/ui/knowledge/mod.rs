@@ -1,25 +1,19 @@
 //! Knowledge 知识与能力扩展视图族（记忆/笔记、模型能力与切换、提示词、MCP、技能与插件市场、权限安全）。
 
-pub mod browser_runtime_card;
-pub mod code_search_card;
-pub mod distill_model_box;
+pub mod extensions;
 pub mod marketplace;
 pub mod mcp;
 pub mod memory;
 pub mod models_prompts;
 pub mod permissions_page;
-pub mod playwright_cli_card;
-pub mod plugin_config_form;
-pub mod plugin_profile_card;
-pub mod plugins_tab;
-pub mod release_plugins_card;
-pub mod skills_tab;
 
 #[cfg(all(test, feature = "test-support"))]
 mod mirror_prefs_tests;
-#[cfg(all(test, feature = "test-support"))]
-mod plugins_tests;
 
+pub use extensions::{
+    browser_runtime_card, code_search_card, distill_model_box, playwright_cli_card,
+    plugin_config_form, plugin_profile_card, plugins_tab, release_plugins_card, skills_tab,
+};
 pub use marketplace::{
     marketplace_candidates, marketplace_ops, marketplace_page, marketplace_page_tabs,
     marketplace_release_ops, marketplace_tab,
