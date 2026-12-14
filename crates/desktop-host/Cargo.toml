@@ -82,7 +82,6 @@ dirs               = { workspace = true }
 chrono             = { workspace = true }
 toml               = { workspace = true }
 tempfile           = { workspace = true }
-once_cell          = { workspace = true }
 image              = { workspace = true }
 xcap               = { workspace = true }
 enigo              = { workspace = true }

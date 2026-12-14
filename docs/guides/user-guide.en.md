@@ -11,7 +11,7 @@ ZhuYe Desktop is a **pure-Rust + GPUI native desktop application** (`gpui-kit` /
 
 ## 1. Requirements
 
-- Rust toolchain (stable per [`rust-toolchain.toml`](../../rust-toolchain.toml); root crate MSRV 1.85 / `zhuye-agent` submodule declares 1.89)
+- Rust toolchain (stable per [`rust-toolchain.toml`](../../rust-toolchain.toml); both root workspace and `zhuye-agent` submodule declare MSRV 1.89)
 - Python 3.10+ (required only for headless gateway suites, icon generation, and certain release checks)
 - macOS: Xcode Command Line Tools
 - Linux: X11 / Wayland / Vulkan / EGL / xkbcommon / fontconfig / PipeWire / ALSA / OpenSSL development libraries

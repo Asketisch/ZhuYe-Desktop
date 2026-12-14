@@ -86,7 +86,7 @@ async fn discover_via_candidates(
     search_base: &str,
     accel: &DownloadAccelerationOptions,
 ) -> HostResult<Vec<DiscoveredMarketplaceInfo>> {
-    let api_url = reqwest::Url::parse_with_params(
+    let api_url = url::Url::parse_with_params(
         search_base,
         &[
             ("q", format!("topic:{topic}")),

@@ -77,7 +77,7 @@ pub fn pixmap_to_render_image(pixmap: &Pixmap) -> Arc<RenderImage> {
     let rgba = pixmap.clone().take_demultiplied();
     let mut buf = RgbaImage::from_raw(width, height, rgba)
         .unwrap_or_else(|| RgbaImage::new(width.max(1), height.max(1)));
-    for pixel in buf.chunks_exact_mut(4) {
+    for pixel in buf.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(buf), 1)))
@@ -96,7 +96,7 @@ pub fn rasterize_svg_to_render_image(
 
 /// 将原始 RGBA8 图像就地交换为 BGRA 并封装为 GPUI `RenderImage`。
 pub fn rgba_to_render_image(mut rgba: RgbaImage) -> Arc<RenderImage> {
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(rgba), 1)))

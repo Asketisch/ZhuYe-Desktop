@@ -326,7 +326,7 @@ mod tests {
         assert!(w > 40 && w < 64, "应紧贴裁切原始纵向徽记比例: w={w}");
         assert_eq!(rgba.len(), (w * h * 4) as usize);
 
-        let transparent_pixels = rgba.chunks_exact(4).filter(|p| p[3] == 0).count();
+        let transparent_pixels = rgba.as_chunks::<4>().0.iter().filter(|p| p[3] == 0).count();
         assert!(
             transparent_pixels * 10 > (w * h) as usize * 3,
             "应保留透明背景以在明暗菜单栏正常显示: {transparent_pixels}/{}",

@@ -236,7 +236,7 @@ impl SidecarSession {
         let w = tab.width.min(640);
         let h = tab.height.min(480);
         let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
-        for (idx, px) in bgra.chunks_exact_mut(4).enumerate() {
+        for (idx, px) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let x = (idx as u32) % w;
             let y = (idx as u32) / w;
             px[0] = ((x + tab.frame_seq as u32 * 7) & 0xff) as u8; // B

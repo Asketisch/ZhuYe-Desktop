@@ -329,7 +329,7 @@ pub(super) async fn call_envelope(
 
 /// 解析 URL 源地址（`scheme://host[:port]`），供订阅查询复用对应开放平台网关。
 pub(super) fn origin_of_url(raw: &str) -> Option<String> {
-    let parsed = reqwest::Url::parse(raw.trim()).ok()?;
+    let parsed = url::Url::parse(raw.trim()).ok()?;
     let host = parsed.host_str()?;
     Some(match parsed.port() {
         Some(port) => format!("{}://{host}:{port}", parsed.scheme()),
@@ -343,7 +343,7 @@ pub(super) fn rewrite_authorize_url(
     zcode_api: &str,
     provider_name: &str,
 ) -> Result<String, String> {
-    let mut auth_url = reqwest::Url::parse(raw_authorize_url)
+    let mut auth_url = url::Url::parse(raw_authorize_url)
         .map_err(|e| format!("智谱 authorize_url 格式无效: {e}"))?;
     let param_key = if provider_name == "bigmodel" {
         "redirect"

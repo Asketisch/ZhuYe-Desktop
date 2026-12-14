@@ -14,7 +14,7 @@ exclude = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "Apache-2.0"
 repository = "https://github.com/Asketisch/ZhuYe-Desktop"
 homepage = "https://github.com/Asketisch/ZhuYe-Desktop"
@@ -187,7 +187,7 @@ toml               = "0.8"
 async-trait        = "0.1"
 anyhow             = "1"
 dirs               = "5"
-thiserror          = "1"
+thiserror          = "2"
 clap               = { version = "4", features = ["derive"] }
 tracing            = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
@@ -195,8 +195,6 @@ futures            = "0.3"
 uuid               = { version = "1", features = ["v4", "v7", "serde"] }
 chrono             = { version = "0.4", features = ["serde"] }
 parking_lot        = "0.12"
-schemars           = "0.8"
-once_cell          = "1"
 wiremock           = "0.6"
 insta              = { version = "1", features = ["yaml"] }
 # v1.x(上游 0.1.11):property-based 测试 —— 纯函数不变式用随机输入
@@ -206,7 +204,7 @@ proptest           = "1"
 # Tauri 已退役：桌面端纯 Rust 宿主机与 GPUI 原生界面见 crates/desktop-host 与 crates/gpui。
 
 # LLM/Tools(核心 crate 依赖,需在此声明供 workspace=true 解析)
-reqwest            = { version = "0.12", default-features = false, features = ["json", "stream", "gzip", "rustls-tls", "http2", "charset", "macos-system-configuration"] }
+reqwest            = { version = "0.13", default-features = false, features = ["json", "stream", "gzip", "rustls", "query", "form", "http2", "charset", "system-proxy"] }
 tiktoken-rs        = "0.12"
 # pyo3 ≥ 0.27 才正式支持 Python 3.14 final;0.30 进一步支持 3.15,与核心 workspace 对齐。
 pyo3               = "0.30"
@@ -241,9 +239,7 @@ hkdf               = "0.13"
 # 宿主与社区组件的 wasi 小版本必须一致。
 # 36.0.24:RUSTSEC-2026-0569/0566/0571/0587 与 RUSTSEC-2026-0633/0634/
 # 0637-0640/0642/0646/0648(Caller panic / wasi 内存增长 / http h2 堆用量 /
-# Windows 沙箱逃逸等)的修复版本。上游 submodule 清单仍钉 36.0.22,其
-# `workspace = true` 解析到本清单(奇偶门禁只查键名);submodule 升级
-# 跟进 36.0.24 后两边回到同一写法。
+# Windows 沙箱逃逸等)的修复版本，与 zhuye-agent/Cargo.toml 对齐。
 wasmtime           = { version = "=36.0.24", default-features = false, features = [
     "async", "cranelift", "component-model", "runtime",
 ] }
@@ -257,7 +253,8 @@ rmcp               = { version = "=3.10.0", features = [
 ] }
 opentelemetry         = "0.27"
 opentelemetry_sdk     = { version = "0.27", features = ["rt-tokio"] }
-opentelemetry-otlp    = { version = "0.27", features = ["http-proto", "reqwest-client", "trace"] }
+opentelemetry-http    = { version = "0.27", default-features = false }
+opentelemetry-otlp    = { version = "0.27", default-features = false, features = ["http-proto", "trace"] }
 tracing-opentelemetry = "0.28"
 
 # ── 纯 Rust GPUI 前端底座（gpui-kit + gpui-fast）──
