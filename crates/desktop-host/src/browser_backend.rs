@@ -21,7 +21,6 @@ pub mod driver;
 pub mod engine;
 pub mod external_engine;
 pub mod input;
-mod keycodes;
 pub mod nav;
 mod page;
 pub mod page_events;
@@ -34,6 +33,7 @@ use agent_tools::{
 };
 pub use cdp::cdp_diagnostics;
 pub use cef::cef_engine;
+use input::keycodes;
 
 pub use driver::{driver_debug, driver_emulation};
 
