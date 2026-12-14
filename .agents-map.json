@@ -1,0 +1,11 @@
+{
+  "ignore_stale_paths": [
+    ".zhuye/skills-candidates",
+    "../guides/user-guide.md",
+    "res/clear-logo.png",
+    "Contents/Frameworks/ZhuyeBrowserHost.app",
+    "Contents/Resources/runtime-meta.json",
+    "*usr/bin/cef",
+    "release-fast/incremental"
+  ]
+}
