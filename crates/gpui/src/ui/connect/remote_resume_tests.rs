@@ -1,12 +1,18 @@
 //! SSH Remote v2 高级交互端到端测试：`known_hosts` 公钥不匹配拦截、意外断线保留及 `ChatView --resume` 重连。
 
-use gpui_kit::{Entity, Modifiers, VisualTestContext, px};
+use gpui_kit::{Entity, VisualTestContext};
+// 真实用例仅 Unix 可跑：以下导入与 `settle` / `click` / `EnvGuard` 随之门控，避免 Windows 下未使用告警
+#[cfg(unix)]
+use gpui_kit::{Modifiers, px};
+#[cfg(unix)]
 use zhuye_desktop_host::services;
 
 use crate::app::HostRuntime;
 use crate::ui::HarnessAppShell;
+#[cfg(unix)]
 use crate::ui::nav::{NavController, NavRoute};
 
+#[cfg(unix)]
 fn settle(vcx: &mut VisualTestContext) {
     for _ in 0..2 {
         vcx.run_until_parked();
@@ -15,6 +21,7 @@ fn settle(vcx: &mut VisualTestContext) {
     }
 }
 
+#[cfg(unix)]
 fn click(vcx: &mut VisualTestContext, id: &'static str) {
     settle(vcx);
     let pt = vcx
@@ -26,6 +33,7 @@ fn click(vcx: &mut VisualTestContext, id: &'static str) {
     settle(vcx);
 }
 
+#[cfg(unix)]
 struct EnvGuard {
     prev_ssh: Option<std::ffi::OsString>,
     prev_kh: Option<std::ffi::OsString>,
@@ -34,6 +42,7 @@ struct EnvGuard {
     rt: HostRuntime,
 }
 
+#[cfg(unix)]
 impl Drop for EnvGuard {
     fn drop(&mut self) {
         let _ = self.rt.block_on(services::connect::remote_disconnect(
