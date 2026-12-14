@@ -14,9 +14,6 @@ use zhuye_browser::chrome;
 use zhuye_browser_ipc::{BrowserEngineKind, BrowserTabId, BrowserTabSnapshot};
 
 pub mod actuator;
-mod actuator_diag;
-mod actuator_events;
-mod actuator_tabs;
 pub mod agent_tools;
 mod agent_tools_capture;
 mod agent_tools_debug;
@@ -43,6 +40,7 @@ pub mod page_events;
 pub mod playwright_cli_installer;
 
 pub use actuator::BrowserActuator;
+
 pub use input::BrowserInputEvent;
 
 use crate::domain::browser::BrowserWorkbenchSnapshot;

@@ -1,6 +1,10 @@
 //! `BrowserActuator` —— 多标签页生命周期、Session Lease、`USER_TAKEOVER` / `USER_STOP` 仲裁、
 //! 受控下载追踪与状态广播中枢。
 
+pub(super) mod actuator_diag;
+pub(super) mod actuator_events;
+pub(super) mod actuator_tabs;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::sync::Arc;
