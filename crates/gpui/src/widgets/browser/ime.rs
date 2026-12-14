@@ -1,17 +1,12 @@
 //! 受控浏览器画布对中文/CJK 系统输入法（IME Preedit / 候选框锚点 / 粘贴）的支持。
 
-use std::collections::VecDeque;
 use std::ops::Range;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::{
     App, Bounds, Context, EntityInputHandler, KeyDownEvent, KeyUpEvent, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, UTF16Selection, Window, point, px, size,
 };
-use parking_lot::Mutex;
-use tokio::sync::Notify;
-use zhuye_desktop_host::services::browser::{self, BrowserInputEvent};
+use zhuye_desktop_host::services::browser::{self, BrowserInputEvent, BrowserStatusDto};
 
 use crate::app::HostRuntime;
 
@@ -20,66 +15,6 @@ use super::input::{
     BrowserShortcut, cdp_button_name, encode_cdp_modifiers, key_down_to_cdp, key_up_to_cdp,
     match_browser_shortcut, normalized_gpui_point, track_click,
 };
-
-const MAX_BROWSER_INPUT_QUEUE: usize = 128;
-
-/// 有界顺序输入派遣队列：合并连续 `MouseMove` 尾帧并复用到单条工作协程（免去每次移动 spawn）。
-#[derive(Clone, Default)]
-pub(super) struct BrowserInputQueue {
-    inner: Arc<BrowserInputQueueInner>,
-}
-
-#[derive(Default)]
-struct BrowserInputQueueInner {
-    queue: Mutex<VecDeque<BrowserInputEvent>>,
-    notify: Notify,
-    worker_started: AtomicBool,
-}
-
-impl BrowserInputQueue {
-    pub(super) fn enqueue(&self, event: BrowserInputEvent, cx: &App) {
-        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
-        };
-        {
-            let mut q = self.inner.queue.lock();
-            // 仅合并不带按压状态变化的连续移动帧；点击/按键严格 FIFO 保序入队。
-            if matches!(event, BrowserInputEvent::MouseMove { .. })
-                && let Some(last @ BrowserInputEvent::MouseMove { .. }) = q.back_mut()
-            {
-                *last = event;
-                self.inner.notify.notify_one();
-                return;
-            }
-            if q.len() >= MAX_BROWSER_INPUT_QUEUE {
-                if let Some(pos) = q
-                    .iter()
-                    .position(|ev| matches!(ev, BrowserInputEvent::MouseMove { .. }))
-                {
-                    let _ = q.remove(pos);
-                } else {
-                    return;
-                }
-            }
-            q.push_back(event);
-        }
-        if !self.inner.worker_started.swap(true, Ordering::AcqRel) {
-            let inner = Arc::clone(&self.inner);
-            let agent = rt.agent.clone();
-            rt.spawn(async move {
-                loop {
-                    let next = inner.queue.lock().pop_front();
-                    if let Some(ev) = next {
-                        let _ = browser::dispatch_input(&agent, ev).await;
-                    } else {
-                        inner.notify.notified().await;
-                    }
-                }
-            });
-        }
-        self.inner.notify.notify_one();
-    }
-}
 
 impl BrowserCanvasView {
     pub(super) fn handle_mouse_down(
@@ -325,5 +260,94 @@ impl EntityInputHandler for BrowserCanvasView {
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
         Some(self.ime.selected_utf16.end)
+    }
+}
+
+const RESIZE_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(180);
+
+impl BrowserCanvasView {
+    pub(super) fn maybe_sync_dynamic_viewport(
+        &mut self,
+        width_px: u32,
+        height_px: u32,
+        scale: f32,
+        cx: &App,
+    ) {
+        if self.device != super::BrowserDevicePreset::Desktop || width_px < 160 || height_px < 120 {
+            return;
+        }
+        let running = crate::stores::browser_store(cx).is_some_and(|s| s.workbench().running);
+        if !running || self.last_resize_at.elapsed() < RESIZE_MIN_INTERVAL {
+            return;
+        }
+        let need_update = self
+            .last_viewport_sent
+            .is_none_or(|(pw, ph)| pw.abs_diff(width_px) >= 16 || ph.abs_diff(height_px) >= 16);
+        if !need_update {
+            return;
+        }
+        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        self.last_viewport_sent = Some((width_px, height_px));
+        self.last_resize_at = std::time::Instant::now();
+        let agent = rt.agent.clone();
+        rt.spawn(async move {
+            let _ =
+                browser::set_viewport_with_scale(&agent, None, width_px, height_px, scale).await;
+        });
+    }
+
+    pub(super) fn spawn_agent_cmd<F>(
+        &mut self,
+        pending: Option<String>,
+        cx: &mut Context<Self>,
+        op: F,
+    ) where
+        F: FnOnce(
+                zhuye_desktop_host::state::MinimalAgent,
+            ) -> std::pin::Pin<
+                Box<
+                    dyn std::future::Future<Output = Result<Option<BrowserStatusDto>, String>>
+                        + Send,
+                >,
+            > + Send
+            + 'static,
+    {
+        if let Some(label) = pending {
+            self.pending_action = Some(label);
+            self.last_error = None;
+            cx.notify();
+        }
+        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
+            self.pending_action = None;
+            return;
+        };
+        let agent = rt.agent.clone();
+        let tokio_handle = rt.tokio_handle();
+        let weak = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let mapped = tokio_handle
+                .spawn(async move { op(agent).await })
+                .await
+                .unwrap_or_else(|err| Err(format!("浏览器任务异常: {err}")));
+            cx.update(|cx| {
+                if let Some(entity) = weak.upgrade() {
+                    entity.update(cx, |view, cx| {
+                        view.pending_action = None;
+                        match mapped {
+                            Ok(Some(status)) => {
+                                view.status = Some(status);
+                                view.last_error = None;
+                            }
+                            Ok(None) => view.last_error = None,
+                            Err(err) => view.last_error = Some(err),
+                        }
+                        cx.notify();
+                    });
+                }
+            });
+        })
+        .detach();
     }
 }

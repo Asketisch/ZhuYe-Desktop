@@ -5,8 +5,10 @@
 //! - 鼠标/滚轮/键盘/CJK IME 组合文本与缩放手势统一透传 [`browser::dispatch_input`]；
 //! - 支持动态 DPR 视口自适应、Agent 驱动光标覆盖层与一键「Take Over / Stop」。
 
+pub mod dyn_texture;
 pub mod ime;
 pub mod input;
+mod input_queue;
 pub mod live_preview;
 #[cfg(target_os = "macos")]
 pub mod surface_mac;
@@ -14,7 +16,7 @@ pub mod surface_mac;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui_kit::{
     App, Context, ElementInputHandler, Entity, FocusHandle, Focusable, InteractiveElement as _,
@@ -25,14 +27,10 @@ use zhuye_desktop_host::services::browser::{
     self, BrowserEngineKind, BrowserInputEvent, BrowserStatusDto, BrowserTabId, LeaseStateDto,
 };
 
-use crate::app::HostRuntime;
-use crate::os::dialogs::pick_files;
-use crate::stores::{BrowserStoreHandle, browser_store};
+use crate::stores::{BrowserGpuFrame, BrowserStoreHandle, browser_store};
 use crate::theme::{RADIUS_MD, ThemeState};
 use crate::ui::primitives::{ToastDispatch, tr};
 use input::{ClickState, FrameRect, ImeBridgeState};
-
-const RESIZE_MIN_INTERVAL: Duration = Duration::from_millis(180);
 
 /// 浏览器设备模拟预设档位。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -60,12 +58,14 @@ pub struct BrowserCanvasView {
     pub(super) started_at: Instant,
     status: Option<BrowserStatusDto>,
     last_error: Option<String>,
+    pending_action: Option<String>,
     device: BrowserDevicePreset,
     test_frame: Option<(Arc<RenderImage>, u32, u32)>,
+    dyn_frame: dyn_texture::DynamicFrameSlot,
     pub(super) click_state: Option<ClickState>,
     pub(super) frame_rect: Rc<Cell<FrameRect>>,
     pub(super) ime: ImeBridgeState,
-    input_queue: ime::BrowserInputQueue,
+    input_queue: input_queue::BrowserInputQueue,
     last_viewport_sent: Option<(u32, u32)>,
     last_resize_at: Instant,
 }
@@ -87,8 +87,10 @@ impl BrowserCanvasView {
             started_at: Instant::now(),
             status: None,
             last_error: None,
+            pending_action: None,
             device: BrowserDevicePreset::Desktop,
             test_frame: None,
+            dyn_frame: dyn_texture::DynamicFrameSlot::default(),
             click_state: None,
             frame_rect: Rc::new(Cell::new(FrameRect {
                 left: 0.0,
@@ -97,7 +99,7 @@ impl BrowserCanvasView {
                 height: 800.0,
             })),
             ime: ImeBridgeState::default(),
-            input_queue: ime::BrowserInputQueue::default(),
+            input_queue: input_queue::BrowserInputQueue::default(),
             last_viewport_sent: None,
             last_resize_at: Instant::now(),
         }
@@ -120,6 +122,16 @@ impl BrowserCanvasView {
 
     pub fn last_error(&self) -> Option<&str> {
         self.last_error.as_deref()
+    }
+
+    pub fn pending_action(&self) -> Option<&str> {
+        self.pending_action.as_deref()
+    }
+
+    pub fn clear_last_error(&mut self, cx: &mut Context<Self>) {
+        if self.last_error.take().is_some() {
+            cx.notify();
+        }
     }
 
     pub fn device(&self) -> BrowserDevicePreset {
@@ -149,70 +161,79 @@ impl BrowserCanvasView {
     }
 
     pub fn start_browser(&mut self, cx: &mut Context<Self>) {
-        self.spawn_agent_cmd(cx, |a| {
+        self.spawn_agent_cmd(Some(String::new()), cx, |a| {
             Box::pin(async move { browser::start(&a).await.map(Some) })
         });
     }
 
     pub fn stop_browser(&mut self, cx: &mut Context<Self>) {
-        self.spawn_agent_cmd(cx, |a| {
+        self.spawn_agent_cmd(None, cx, |a| {
             Box::pin(async move { browser::stop(&a).await.map(Some) })
         });
     }
 
     pub fn refresh_status(&mut self, cx: &mut Context<Self>) {
-        self.spawn_agent_cmd(cx, |a| {
+        self.spawn_agent_cmd(None, cx, |a| {
             Box::pin(async move { browser::status(&a).await.map(Some) })
         });
     }
 
     pub fn navigate(&mut self, url: String, cx: &mut Context<Self>) {
-        self.spawn_agent_cmd(cx, move |a| {
+        let label = url.clone();
+        self.spawn_agent_cmd(Some(label), cx, move |a| {
             Box::pin(async move { browser::navigate(&a, &url).await.map(Some) })
         });
     }
 
     /// 启动浏览器（若尚未运行）并立即导航至目标 URL。
     pub fn open_url(&mut self, url: String, cx: &mut Context<Self>) {
-        self.spawn_agent_cmd(cx, move |a| {
+        let label = url.clone();
+        self.spawn_agent_cmd(Some(label), cx, move |a| {
             Box::pin(async move {
                 let _ = browser::start(&a).await?;
                 browser::navigate(&a, &url).await.map(Some)
             })
         });
     }
+
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
-        self.spawn_agent_cmd(cx, |a| {
+        self.spawn_agent_cmd(Some(String::new()), cx, |a| {
             Box::pin(async move { browser::back(&a).await.map(Some) })
         });
     }
 
     pub fn go_forward(&mut self, cx: &mut Context<Self>) {
-        self.spawn_agent_cmd(cx, |a| {
+        self.spawn_agent_cmd(Some(String::new()), cx, |a| {
             Box::pin(async move { browser::forward(&a).await.map(Some) })
         });
     }
 
     pub fn reload_page(&mut self, cx: &mut Context<Self>) {
-        self.spawn_agent_cmd(cx, |a| {
+        self.spawn_agent_cmd(Some(String::new()), cx, |a| {
             Box::pin(async move { browser::reload(&a).await.map(Some) })
         });
     }
 
+    pub fn stop_loading(&mut self, cx: &mut Context<Self>) {
+        self.spawn_agent_cmd(None, cx, |a| {
+            Box::pin(async move { browser::stop_loading(&a).await.map(Some) })
+        });
+    }
+
     pub fn open_new_tab(&mut self, url: Option<String>, cx: &mut Context<Self>) {
-        self.spawn_agent_cmd(cx, move |a| {
+        self.spawn_agent_cmd(url.clone(), cx, move |a| {
             Box::pin(async move { browser::open_tab(&a, url.as_deref()).await.map(|_| None) })
         });
     }
 
     pub fn activate_tab(&mut self, tab_id: BrowserTabId, cx: &mut Context<Self>) {
-        self.spawn_agent_cmd(cx, move |a| {
+        self.spawn_agent_cmd(None, cx, move |a| {
             Box::pin(async move { browser::activate_tab(&a, &tab_id).await.map(|_| None) })
         });
     }
 
     pub fn close_tab(&mut self, tab_id: BrowserTabId, cx: &mut Context<Self>) {
-        self.spawn_agent_cmd(cx, move |a| {
+        self.spawn_agent_cmd(None, cx, move |a| {
             Box::pin(async move { browser::close_tab(&a, &tab_id).await.map(|_| None) })
         });
     }
@@ -229,53 +250,13 @@ impl BrowserCanvasView {
         live_preview::trigger_stop_agent(cx);
     }
 
-    pub fn install_cef_runtime(&mut self, cx: &mut Context<Self>) {
-        self.spawn_agent_cmd(cx, move |a| {
-            Box::pin(async move { browser::install_cef_runtime(&a, None).await.map(|_| None) })
-        });
-    }
-
-    /// 弹出原生文件选择框导入本地离线 `.tar.xz`/`.tar.gz` CEF 扩展包。
-    pub fn import_cef_archive(&mut self, cx: &mut Context<Self>) {
-        let task = pick_files(false, tr("browser.selectOfflineArchive", cx), cx);
-        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
-        };
-        let agent = rt.agent.clone();
-        let tokio_handle = rt.tokio_handle();
-        let weak = cx.weak_entity();
-        cx.spawn(async move |_, cx| {
-            let files = task.await;
-            let Some(path) = files.into_iter().next() else {
-                return;
-            };
-            let mapped = tokio_handle
-                .spawn(async move {
-                    browser::install_cef_runtime_from_archive(&agent, &path)
-                        .await
-                        .map(|_| ())
-                })
-                .await
-                .unwrap_or_else(|err| Err(format!("导入扩展异常: {err}")));
-            cx.update(|cx| {
-                if let Some(ent) = weak.upgrade() {
-                    ent.update(cx, |view, cx| {
-                        view.last_error = mapped.err();
-                        cx.notify();
-                    });
-                }
-            });
-        })
-        .detach();
-    }
-
     /// 按指定底层引擎偏好重启浏览器实例（CEF OSR 零拷贝 ↔ Chrome CDP）。
     pub fn switch_preferred_engine(
         &mut self,
         preferred: BrowserEngineKind,
         cx: &mut Context<Self>,
     ) {
-        self.spawn_agent_cmd(cx, move |a| {
+        self.spawn_agent_cmd(Some(String::new()), cx, move |a| {
             Box::pin(async move {
                 browser::restart_with_preferred_engine(&a, preferred)
                     .await
@@ -298,78 +279,9 @@ impl BrowserCanvasView {
         self.device = preset;
         let (w, h) = preset.viewport();
         self.last_viewport_sent = Some((w, h));
-        self.spawn_agent_cmd(cx, move |a| {
+        self.spawn_agent_cmd(None, cx, move |a| {
             Box::pin(async move { browser::set_device(&a, w, h).await.map(Some) })
         });
-    }
-
-    fn maybe_sync_dynamic_viewport(&mut self, width_px: u32, height_px: u32, scale: f32, cx: &App) {
-        if self.device != BrowserDevicePreset::Desktop || width_px < 160 || height_px < 120 {
-            return;
-        }
-        let running = browser_store(cx).is_some_and(|s| s.workbench().running);
-        if !running || self.last_resize_at.elapsed() < RESIZE_MIN_INTERVAL {
-            return;
-        }
-        let need_update = self
-            .last_viewport_sent
-            .is_none_or(|(pw, ph)| pw.abs_diff(width_px) >= 16 || ph.abs_diff(height_px) >= 16);
-        if !need_update {
-            return;
-        }
-        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
-        };
-        self.last_viewport_sent = Some((width_px, height_px));
-        self.last_resize_at = Instant::now();
-        let agent = rt.agent.clone();
-        rt.spawn(async move {
-            let _ =
-                browser::set_viewport_with_scale(&agent, None, width_px, height_px, scale).await;
-        });
-    }
-
-    fn spawn_agent_cmd<F>(&mut self, cx: &mut Context<Self>, op: F)
-    where
-        F: FnOnce(
-                zhuye_desktop_host::state::MinimalAgent,
-            ) -> std::pin::Pin<
-                Box<
-                    dyn std::future::Future<Output = Result<Option<BrowserStatusDto>, String>>
-                        + Send,
-                >,
-            > + Send
-            + 'static,
-    {
-        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
-        };
-        let agent = rt.agent.clone();
-        let tokio_handle = rt.tokio_handle();
-        let weak = cx.weak_entity();
-        cx.spawn(async move |_, cx| {
-            let mapped = tokio_handle
-                .spawn(async move { op(agent).await })
-                .await
-                .unwrap_or_else(|err| Err(format!("浏览器任务异常: {err}")));
-            cx.update(|cx| {
-                if let Some(entity) = weak.upgrade() {
-                    entity.update(cx, |view, cx| match mapped {
-                        Ok(Some(status)) => {
-                            view.status = Some(status);
-                            view.last_error = None;
-                            cx.notify();
-                        }
-                        Ok(None) => view.last_error = None,
-                        Err(err) => {
-                            view.last_error = Some(err);
-                            cx.notify();
-                        }
-                    });
-                }
-            });
-        })
-        .detach();
     }
 
     pub(super) fn dispatch_input(&self, event: BrowserInputEvent, cx: &App) {
@@ -381,17 +293,22 @@ impl Render for BrowserCanvasView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeState::current(cx);
         let rect_cell = self.frame_rect.clone();
-        let store_frame = browser_store(cx).and_then(|s| s.frame_for_active().cloned());
+        let (store_frame, frame_seq) = browser_store(cx)
+            .map(|s| (s.frame_for_active().cloned(), s.frame_seq()))
+            .unwrap_or((None, 0));
         let dims = store_frame
             .as_ref()
             .map(|f| f.dimensions())
             .or_else(|| self.test_frame.as_ref().map(|(_, w, h)| (*w, *h)))
             .unwrap_or((1280, 800));
 
-        let active_lease = browser_store(cx)
-            .and_then(|s| s.active_tab())
+        let active_tab = browser_store(cx).and_then(|s| s.active_tab().cloned());
+        let active_lease = active_tab
+            .as_ref()
             .map(|t| t.lease.clone())
             .unwrap_or(LeaseStateDto::Idle);
+        let active_url = active_tab.as_ref().map(|t| t.url.clone());
+        let tab_loading = active_tab.as_ref().is_some_and(|t| t.loading);
         let is_agent = matches!(active_lease, LeaseStateDto::AgentActive { .. });
         let is_takeover = matches!(active_lease, LeaseStateDto::UserTakeover { .. });
 
@@ -410,6 +327,7 @@ impl Render for BrowserCanvasView {
 
         let mut root = div()
             .id("zhuye-browser-canvas")
+            .debug_selector(|| "zhuye-browser-canvas".into())
             .track_focus(&self.focus)
             .size_full()
             .relative()
@@ -464,13 +382,48 @@ impl Render for BrowserCanvasView {
             );
 
         if let Some(gpu_frame) = store_frame.as_ref() {
-            root = root.child(live_preview::render_browser_gpu_frame(gpu_frame));
-        } else if let Some((frame, _, _)) = self.test_frame.as_ref() {
-            root = root.child(
-                img(frame.clone())
-                    .size_full()
-                    .object_fit(ObjectFit::Contain),
-            );
+            let child_el = match gpu_frame {
+                BrowserGpuFrame::Image {
+                    image,
+                    width,
+                    height,
+                } => {
+                    if let Some(tex) = self
+                        .dyn_frame
+                        .sync_image(window, frame_seq, *width, *height, image)
+                    {
+                        dyn_texture::render_dynamic_frame_element(tex, *width, *height)
+                    } else {
+                        live_preview::render_browser_gpu_frame(gpu_frame)
+                    }
+                }
+                #[cfg(target_os = "macos")]
+                BrowserGpuFrame::MacSurface { .. } => {
+                    self.dyn_frame.clear();
+                    live_preview::render_browser_gpu_frame(gpu_frame)
+                }
+            };
+            root = root.child(child_el);
+        } else {
+            self.dyn_frame.clear();
+            if let Some((frame, _, _)) = self.test_frame.as_ref() {
+                root = root.child(
+                    img(frame.clone())
+                        .size_full()
+                        .object_fit(ObjectFit::Contain),
+                );
+            }
+        }
+        let has_frame = store_frame.is_some() || self.test_frame.is_some();
+        if let Some(status_layer) = live_preview::render_canvas_status_layer(
+            has_frame,
+            self.pending_action.as_deref(),
+            active_url.as_deref(),
+            tab_loading,
+            &theme,
+            cx,
+        ) {
+            root = root.child(status_layer);
         }
 
         for layer in live_preview::render_canvas_lease_overlay(

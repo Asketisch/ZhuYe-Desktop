@@ -3,6 +3,8 @@
 
 #![deny(missing_docs)]
 
+#[cfg(target_os = "macos")]
+pub mod mach_surface;
 pub mod shm;
 pub mod types;
 
@@ -157,6 +159,9 @@ pub enum HostToSidecar {
         scale_factor: f32,
         /// 分配的 SHM 文件路径（用于跨平台/回退原始 BGRA 传输）。
         shm_path: Option<String>,
+        /// macOS Mach IOSurface 通道标签页数值槽位（供零拷贝直推帧定位标签页）。
+        #[serde(default)]
+        tab_slot: Option<u32>,
     },
     /// 关闭标签页并回收渲染器。
     CloseTab {
@@ -399,6 +404,7 @@ mod tests {
             height: 800,
             scale_factor: 2.0,
             shm_path: Some("/tmp/tab-1.shm".into()),
+            tab_slot: Some(1),
         };
         let encoded = encode_ipc_message(&req).unwrap();
         let mut cursor = Cursor::new(encoded);

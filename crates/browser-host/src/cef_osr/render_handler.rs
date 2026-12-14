@@ -1,6 +1,8 @@
 //! CEF OSR 离屏渲染回调：macOS `IOSurface` 零编解码拷贝 + 跨平台 SHM 三缓冲写环。
 
 use std::os::raw::c_int;
+#[cfg(all(target_os = "macos", feature = "cef-osr"))]
+use std::sync::OnceLock;
 use std::sync::{Arc, Mutex};
 
 use cef::rc::Rc as _;
@@ -19,6 +21,10 @@ pub struct TabRenderShared {
     /// 发送至宿主 IPC 写泵。
     pub ipc_tx: UnboundedSender<SidecarToHost>,
     metrics: Mutex<(u32, u32, f32)>,
+    wheel_rem: Mutex<(f64, f64)>,
+    tab_slot: Option<u32>,
+    #[cfg(all(target_os = "macos", feature = "cef-osr"))]
+    mach_client: OnceLock<Arc<super::mach_surface::MachSurfaceClient>>,
     shm_path: Option<String>,
     shm_writer: Mutex<Option<ShmTripleBufferWriter>>,
     #[cfg(target_os = "macos")]
@@ -33,6 +39,7 @@ impl TabRenderShared {
         height: u32,
         scale_factor: f32,
         shm_path: Option<String>,
+        tab_slot: Option<u32>,
         ipc_tx: UnboundedSender<SidecarToHost>,
     ) -> Arc<Self> {
         let writer = shm_path
@@ -42,11 +49,41 @@ impl TabRenderShared {
             tab_id,
             ipc_tx,
             metrics: Mutex::new((width.max(1), height.max(1), scale_factor.max(1.0))),
+            wheel_rem: Mutex::new((0.0, 0.0)),
+            tab_slot,
+            #[cfg(all(target_os = "macos", feature = "cef-osr"))]
+            mach_client: OnceLock::new(),
             shm_path,
             shm_writer: Mutex::new(writer),
             #[cfg(target_os = "macos")]
             scratch_bgra: Mutex::new(Vec::new()),
         })
+    }
+
+    /// 绑定 macOS Mach 零拷贝发布客户端（每个标签仅初始化一次，热路径无锁读取）。
+    #[cfg(all(target_os = "macos", feature = "cef-osr"))]
+    pub fn set_mach_client(&self, client: Arc<super::mach_surface::MachSurfaceClient>) {
+        let _ = self.mach_client.set(client);
+    }
+
+    /// 返回当前标签页关联的 Mach 槽位号（若有）。
+    pub fn tab_slot(&self) -> Option<u32> {
+        self.tab_slot
+    }
+
+    /// 累积触控板亚像素滚轮余量并返回对齐 CEF 方向（上/右为正）的整数步进。
+    pub fn accumulate_wheel_delta(&self, dx: f64, dy: f64) -> (i32, i32) {
+        let Ok(mut rem) = self.wheel_rem.lock() else {
+            return (-(dx.round() as i32), -(dy.round() as i32));
+        };
+        let tx = rem.0 + dx;
+        let ty = rem.1 + dy;
+        let ix = tx.round() as i32;
+        let iy = ty.round() as i32;
+        rem.0 = tx - ix as f64;
+        rem.1 = ty - iy as f64;
+        // CEF 滚轮正方向为向上/向右，与浏览面板向下正向约定相反，取反对齐网页滚动直觉。
+        (-ix, -iy)
     }
 
     /// 更新逻辑像素尺寸与 DPR 缩放系数。
@@ -109,6 +146,17 @@ impl TabRenderShared {
         let ptr = info.shared_texture_io_surface;
         if ptr.is_null() {
             return;
+        }
+        #[cfg(feature = "cef-osr")]
+        if let (Some(slot), Some(client)) = (self.tab_slot, self.mach_client.get()) {
+            let (fallback_w, fallback_h, scale) = self.metrics();
+            match client.publish_io_surface(slot, ptr, fallback_w, fallback_h, scale) {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(err) => {
+                    tracing::debug!(%err, tab_slot = slot, "Mach 零拷贝推送失败，回退 SHM");
+                }
+            }
         }
         // Safety: `on_accelerated_paint` 回调作用域内 Chromium 保证 `IOSurfaceRef` 句柄有效；
         // 加只读锁后由 RAII 守卫保障任何路径退出均解锁。
@@ -271,4 +319,25 @@ wrap_render_handler! {
 /// 构造标签页的 `RenderHandler`。
 pub fn build_render_handler(shared: Arc<TabRenderShared>) -> RenderHandler {
     ZhuyeRenderHandler::new(shared)
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::sync::mpsc;
+    use zhuye_browser_ipc::BrowserTabId;
+
+    use super::TabRenderShared;
+
+    #[test]
+    fn subpixel_wheel_deltas_accumulate_without_dropping_small_events() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let shared = TabRenderShared::new(BrowserTabId::new("w1"), 800, 600, 2.0, None, None, tx);
+        let mut sum_y = 0i32;
+        for _ in 0..10 {
+            let (_dx, dy) = shared.accumulate_wheel_delta(0.0, 0.3);
+            sum_y += dy;
+        }
+        // 10 * 0.3 = 3.0；取反后总步进应精确为 -3。
+        assert_eq!(sum_y, -3);
+    }
 }

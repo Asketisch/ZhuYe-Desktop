@@ -111,6 +111,11 @@ pub(super) async fn handle_page_cmd<S>(
             }
         }
         PageCommand::Input { event, reply } => {
+            let streaming = matches!(
+                event,
+                crate::browser_backend::input::BrowserInputEvent::MouseMove { .. }
+                    | crate::browser_backend::input::BrowserInputEvent::MouseWheel { .. }
+            );
             let vp = viewport.unwrap_or((1280.0, 800.0));
             let (method, params) = input::to_cdp_command(&event, vp);
             if ws_sink
@@ -122,7 +127,11 @@ pub(super) async fn handle_page_cmd<S>(
                 .await
                 .is_ok()
             {
-                pending.insert(id, PendingKind::Input(reply));
+                if streaming {
+                    let _ = reply.send(Ok(()));
+                } else {
+                    pending.insert(id, PendingKind::Input(reply));
+                }
             } else {
                 let _ = reply.send(Err("浏览器连接已断开".to_string()));
             }

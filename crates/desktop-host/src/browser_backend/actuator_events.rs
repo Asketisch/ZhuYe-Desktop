@@ -41,6 +41,51 @@ impl BrowserActuator {
         self.broadcast_snapshot(agent, snap);
     }
 
+    /// 发起导航前立即标记标签页处于加载态并广播快照（确保 Enter/点击提交首帧即有加载反馈）。
+    pub async fn mark_tab_loading(
+        &self,
+        agent: &crate::state::MinimalAgent,
+        tab_id: &BrowserTabId,
+        pending_url: Option<&str>,
+    ) {
+        let snap = {
+            let mut guard = self.inner.lock().await;
+            if let Some(rt) = guard.tabs.get_mut(tab_id) {
+                rt.record.loading = true;
+                if let Some(u) = pending_url.map(str::trim).filter(|s| !s.is_empty()) {
+                    rt.record.url = u.to_string();
+                }
+            }
+            Self::build_snapshot_locked(&guard)
+        };
+        self.broadcast_snapshot(agent, snap);
+    }
+
+    /// 导航/刷新完成后更新元信息；外部 CDP 引擎下补抓一帧静态快照兜底无头 Screencast 合并丢帧。
+    pub async fn sync_after_navigation(
+        &self,
+        agent: &crate::state::MinimalAgent,
+        engine: &dyn super::engine::BrowserEngine,
+        tab_id: &BrowserTabId,
+        meta: super::driver::PageMeta,
+    ) {
+        self.update_tab_meta(agent, tab_id, meta).await;
+        if engine.kind() == BrowserEngineKind::ExternalCdp
+            && let Some(sink) = agent.platform_sink()
+            && let Ok(shot) = engine
+                .send_cdp(
+                    tab_id,
+                    "Page.captureScreenshot",
+                    serde_json::json!({ "format": "jpeg", "quality": 82 }),
+                )
+                .await
+            && let Some(b64) = shot.get("data").and_then(serde_json::Value::as_str)
+            && !b64.is_empty()
+        {
+            super::page::push_screencast_frame(sink.as_ref(), tab_id, b64);
+        }
+    }
+
     /// 更新标签页导航元信息（URL / 标题 / 前进后退）。
     pub async fn update_tab_meta(
         &self,
@@ -100,61 +145,6 @@ impl BrowserActuator {
                 )
             })
             .unwrap_or_default()
-    }
-
-    /// 更新 CEF 安装进度提示并广播。
-    pub async fn set_cef_install_progress(
-        &self,
-        agent: &crate::state::MinimalAgent,
-        pct: Option<u8>,
-        message: Option<String>,
-    ) {
-        self.set_cef_install_status(agent, pct, None, None, message)
-            .await;
-    }
-
-    /// 更新含镜像名称与瞬时速率的 CEF 安装状态并广播。
-    pub async fn set_cef_install_status(
-        &self,
-        agent: &crate::state::MinimalAgent,
-        pct: Option<u8>,
-        mirror: Option<String>,
-        speed_kbps: Option<u64>,
-        message: Option<String>,
-    ) {
-        self.set_cef_install_state(agent, pct, mirror, speed_kbps, false, message)
-            .await;
-    }
-
-    /// 写入 CEF 安装失败错误状态并广播。
-    pub async fn set_cef_install_error(
-        &self,
-        agent: &crate::state::MinimalAgent,
-        error_message: String,
-    ) {
-        self.set_cef_install_state(agent, None, None, None, true, Some(error_message))
-            .await;
-    }
-
-    async fn set_cef_install_state(
-        &self,
-        agent: &crate::state::MinimalAgent,
-        pct: Option<u8>,
-        mirror: Option<String>,
-        speed_kbps: Option<u64>,
-        has_error: bool,
-        message: Option<String>,
-    ) {
-        let snap = {
-            let mut guard = self.inner.lock().await;
-            guard.cef_install_progress = pct;
-            guard.cef_install_mirror = mirror;
-            guard.cef_install_speed_kbps = speed_kbps;
-            guard.cef_install_error = has_error;
-            guard.cef_install_message = message;
-            Self::build_snapshot_locked(&guard)
-        };
-        self.broadcast_snapshot(agent, snap);
     }
 
     /// 设置引擎偏好并在当前空闲或重建时生效；若已有标签页则保留 URL 热切换重连。
@@ -233,14 +223,7 @@ impl BrowserActuator {
 
     pub(super) fn build_snapshot_locked(guard: &ActuatorInner) -> BrowserWorkbenchSnapshot {
         let exe = std::env::current_exe().ok();
-        let cef_runtime = detect_cef_runtime_status(
-            exe.as_deref(),
-            guard.cef_install_progress,
-            guard.cef_install_message.clone(),
-            guard.cef_install_mirror.clone(),
-            guard.cef_install_speed_kbps,
-            guard.cef_install_error,
-        );
+        let cef_runtime = detect_cef_runtime_status(exe.as_deref(), None, false);
 
         let tabs = guard
             .tab_order

@@ -7,9 +7,7 @@ use zhuye_desktop_host::services::plugins::AddMarketplaceKind;
 
 use crate::stores::browser_store;
 use crate::theme::tokens::ZhuyeTheme;
-use crate::ui::knowledge::browser_runtime_card::{
-    BrowserRuntimeCardHandlers, render_browser_runtime_card,
-};
+use crate::ui::knowledge::browser_runtime_card::render_browser_runtime_card;
 use crate::ui::knowledge::code_search_card::{CodeSearchCardHandlers, render_code_search_card};
 use crate::ui::knowledge::marketplace_candidates::render_plugin_ui_hints_card;
 use crate::ui::knowledge::marketplace_page::MarketplacePageView;
@@ -43,11 +41,6 @@ impl MarketplacePageView {
             cx.entity().downgrade(),
             cx.entity().downgrade(),
         );
-        let (wb1, wb2, wb3) = (
-            cx.entity().downgrade(),
-            cx.entity().downgrade(),
-            cx.entity().downgrade(),
-        );
         let (wp1, wp2, wp3) = (
             cx.entity().downgrade(),
             cx.entity().downgrade(),
@@ -70,7 +63,7 @@ impl MarketplacePageView {
 
         let cef_live = browser_store(cx)
             .map(|s| s.cef_runtime().clone())
-            .filter(|c| c.install_progress_pct.is_some() || c.installed || c.message.is_some())
+            .filter(|c| c.installed || c.message.is_some())
             .unwrap_or_else(|| self.cef_runtime.clone());
         let mut pw_live = browser_store(cx)
             .map(|s| s.workbench().playwright_cli.clone())
@@ -119,23 +112,7 @@ impl MarketplacePageView {
                     }),
                 },
             ))
-            .child(render_browser_runtime_card(
-                &cef_live,
-                &self.browser_mirror_input,
-                t,
-                cx,
-                BrowserRuntimeCardHandlers {
-                    on_install_online: Rc::new(move |_, cx| {
-                        let _ = wb1.update(cx, |this, cx| this.install_browser_runtime(cx));
-                    }),
-                    on_import_offline: Rc::new(move |_, cx| {
-                        let _ = wb2.update(cx, |this, cx| this.import_browser_runtime_archive(cx));
-                    }),
-                    on_uninstall: Rc::new(move |_, cx| {
-                        let _ = wb3.update(cx, |this, cx| this.uninstall_browser_runtime(cx));
-                    }),
-                },
-            ))
+            .child(render_browser_runtime_card(&cef_live, t, cx))
             .child(render_playwright_cli_card(
                 &pw_live,
                 t,

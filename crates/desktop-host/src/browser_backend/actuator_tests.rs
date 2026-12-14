@@ -60,6 +60,7 @@ impl HostPlatformSink for RecordingSink {
 
 struct MockEngine {
     visible_log: StdMutex<Vec<(BrowserTabId, bool)>>,
+    cdp_calls: StdMutex<Vec<(String, Value)>>,
     eval_delay_ms: u64,
 }
 
@@ -113,12 +114,23 @@ impl BrowserEngine for MockEngine {
         &self,
         _tab_id: &BrowserTabId,
         method: &str,
-        _params: Value,
+        params: Value,
     ) -> Result<Value, String> {
+        self.cdp_calls
+            .lock()
+            .unwrap()
+            .push((method.to_string(), params.clone()));
         if self.eval_delay_ms > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(self.eval_delay_ms)).await;
         }
         if method == "Runtime.evaluate" {
+            if params
+                .get("expression")
+                .and_then(Value::as_str)
+                .is_some_and(|e| e.contains("document.readyState"))
+            {
+                return Ok(json!({"result": {"value": "complete"}}));
+            }
             return Ok(json!({"result": {"value": "ok"}}));
         }
         Ok(json!({}))
@@ -140,6 +152,7 @@ fn seed_actuator_with_engine(
     let actuator = BrowserActuator::new();
     let engine = Arc::new(MockEngine {
         visible_log: StdMutex::new(Vec::new()),
+        cdp_calls: StdMutex::new(Vec::new()),
         eval_delay_ms,
     });
     let tid = BrowserTabId::new("tab-1");
@@ -353,5 +366,106 @@ fn cef_profile_is_isolated_from_chrome_and_devtools_routes_by_active_engine() {
     assert_eq!(
         crate::browser_backend::devtools_inspect_url().as_deref(),
         Some("http://127.0.0.1:62472")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn navigate_normalizes_bare_domain_bing_com_before_policy_and_driver() {
+    let agent = MinimalAgent::new_empty();
+    let sink = Arc::new(RecordingSink::default());
+    agent.set_platform_sink(sink);
+    let engine = Arc::new(MockEngine {
+        visible_log: StdMutex::new(Vec::new()),
+        cdp_calls: StdMutex::new(Vec::new()),
+        eval_delay_ms: 0,
+    });
+    let tid = BrowserTabId::new("tab-1");
+    let mut tabs = HashMap::new();
+    tabs.insert(
+        tid.clone(),
+        TabRuntime::new(TabRecord::new(
+            tid.clone(),
+            Some("sess-a".into()),
+            "https://seed.test".into(),
+            DEFAULT_VIEWPORT,
+            BrowserEngineKind::CefOsr,
+        )),
+    );
+    *agent.browser_actuator().inner.lock().await = ActuatorInner {
+        engine: Some(engine.clone()),
+        tabs,
+        tab_order: vec![tid.clone()],
+        active_tab: Some(tid),
+        next_tab_seq: 2,
+        ..ActuatorInner::default()
+    };
+
+    let status = crate::browser_backend::navigate(&agent, "bing.com")
+        .await
+        .expect("裸域名 bing.com 应先补齐 https:// 后通过策略校验并完成导航");
+    assert!(status.running);
+    {
+        let calls = engine.cdp_calls.lock().unwrap();
+        let nav_call = calls
+            .iter()
+            .find(|(m, _)| m == "Page.navigate")
+            .expect("应发出 Page.navigate CDP 指令");
+        assert_eq!(
+            nav_call.1.get("url").and_then(Value::as_str),
+            Some("https://bing.com")
+        );
+    }
+
+    let denied = crate::browser_backend::navigate(&agent, "javascript:alert(1)").await;
+    assert!(denied.is_err(), "危险协议即使经过归一化也必须被策略拦截");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn navigate_emits_loading_state_immediately_and_syncs_after_completion() {
+    let agent = MinimalAgent::new_empty();
+    let sink = Arc::new(RecordingSink::default());
+    agent.set_platform_sink(sink.clone());
+    let engine = Arc::new(MockEngine {
+        visible_log: StdMutex::new(Vec::new()),
+        cdp_calls: StdMutex::new(Vec::new()),
+        eval_delay_ms: 0,
+    });
+    let tid = BrowserTabId::new("tab-1");
+    let mut tabs = HashMap::new();
+    tabs.insert(
+        tid.clone(),
+        TabRuntime::new(TabRecord::new(
+            tid.clone(),
+            Some("sess-a".into()),
+            "about:blank".into(),
+            DEFAULT_VIEWPORT,
+            BrowserEngineKind::CefOsr,
+        )),
+    );
+    *agent.browser_actuator().inner.lock().await = ActuatorInner {
+        engine: Some(engine),
+        tabs,
+        tab_order: vec![tid],
+        active_tab: Some(BrowserTabId::new("tab-1")),
+        next_tab_seq: 2,
+        ..ActuatorInner::default()
+    };
+
+    let _ = crate::browser_backend::navigate(&agent, "bing.com")
+        .await
+        .unwrap();
+    let states = sink.states.lock().unwrap();
+    assert!(
+        states.iter().any(|s| s
+            .tabs
+            .iter()
+            .any(|t| t.loading && t.url == "https://bing.com")),
+        "navigate 开始时应先推送 loading=true 且带归一化 URL 的快照"
+    );
+    assert!(
+        states
+            .last()
+            .is_some_and(|s| s.tabs.iter().all(|t| !t.loading)),
+        "navigate 结束后应将 loading 复位为 false"
     );
 }

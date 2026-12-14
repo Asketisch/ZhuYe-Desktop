@@ -31,6 +31,7 @@ async fn sidecar_streams_shm_frames_and_replies_to_cdp_and_shutdown() {
         cef_dir: None,
         profile_dir: None,
         test_pattern: true,
+        surf_service: None,
     }));
 
     let (mut stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
@@ -59,6 +60,7 @@ async fn sidecar_streams_shm_frames_and_replies_to_cdp_and_shutdown() {
         height: 90,
         scale_factor: 1.0,
         shm_path: Some(shm_file.to_string_lossy().into_owned()),
+        tab_slot: None,
     };
     stream
         .write_all(&encode_ipc_message(&create).unwrap())

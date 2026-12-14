@@ -10,11 +10,11 @@ use serde::Serialize;
 pub use crate::browser_backend::input::{BrowserInputEvent, virtual_key_code, web_keyboard_code};
 pub use crate::browser_backend::{
     BrowserStatusDto, activate_tab, back, cef_runtime_status, close_tab, devtools_inspect_url,
-    dispatch_input, forward, install_cef_runtime, install_cef_runtime_from_archive,
-    install_playwright_browser, install_playwright_cli, navigate, open_tab, park_tabs,
-    playwright_cli_status, profile_dir, release_takeover, reload, restart_with_preferred_engine,
-    set_device, set_viewport_with_scale, start, status, stop, stop_agent_action, stop_loading,
-    take_over_tab, uninstall_cef_runtime, uninstall_playwright_cli, workbench_snapshot,
+    dispatch_input, forward, has_system_browser, install_playwright_browser,
+    install_playwright_cli, navigate, open_tab, park_tabs, playwright_cli_status, profile_dir,
+    release_takeover, reload, restart_with_preferred_engine, set_device, set_viewport_with_scale,
+    start, status, stop, stop_agent_action, stop_loading, take_over_tab, uninstall_playwright_cli,
+    workbench_snapshot,
 };
 pub use crate::domain::browser::BrowserWorkbenchSnapshot;
 pub use crate::domain::browser::frame::BrowserFramePayload;

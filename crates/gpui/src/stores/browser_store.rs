@@ -64,8 +64,17 @@ pub struct BrowserStore {
 impl BrowserStore {
     /// 创建初始空状态浏览器 Store。
     pub fn new() -> Self {
+        Self::with_initial_cef(CefRuntimeStatus::default())
+    }
+
+    /// 使用预探测到的磁盘 CEF 运行时状态创建浏览器 Store（避免首帧闪烁默认安装提示）。
+    pub fn with_initial_cef(cef_runtime: CefRuntimeStatus) -> Self {
+        let workbench = BrowserWorkbenchSnapshot {
+            cef_runtime,
+            ..Default::default()
+        };
         Self {
-            workbench: BrowserWorkbenchSnapshot::default(),
+            workbench,
             frames: HashMap::new(),
             latest_frame: None,
             pending_decode: HashMap::new(),

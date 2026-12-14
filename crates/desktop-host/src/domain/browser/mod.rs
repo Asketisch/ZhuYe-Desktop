@@ -6,8 +6,7 @@
 //! - [`policy`]：URL 策略、Parked Op 高危分级、文件上传门控与下载安全路由；
 //! - [`snapshot`]：可及性树裁剪与 `[ref=eN]` 元素绑定表；
 //! - [`frame`]：零 Base64 像素帧载体（macOS `IOSurface` / 原始 BGRA / 兼容 JPEG）；
-//! - [`runtime_manifest`]：CEF 运行时平台清单与按需安装发现逻辑；
-//! - [`runtime_release`]：GitHub `browser-runtime-v*` 最新发布版本探测与协议协商；
+//! - [`runtime_manifest`]：CEF 内置运行时与本地构建目录发现逻辑；
 //! - [`playwright_cli`]：Playwright CLI 扩展运行时发现、内核清单与安全策略判定；
 //! - [`ipc`]：宿主与 Sidecar 进程间共享控制协议与三缓冲环（重导出 `zhuye_browser_ipc`）。
 
@@ -18,7 +17,6 @@ pub mod lease;
 pub mod playwright_cli;
 pub mod policy;
 pub mod runtime_manifest;
-pub mod runtime_release;
 pub mod snapshot;
 pub mod tab;
 
@@ -42,7 +40,7 @@ pub struct BrowserWorkbenchSnapshot {
     pub tabs: Vec<BrowserTabSnapshot>,
     /// 受控下载记录列表（最近在前）。
     pub downloads: Vec<DownloadItem>,
-    /// CEF 运行时按需安装与就绪状态。
+    /// CEF 内置运行时就绪状态。
     pub cef_runtime: CefRuntimeStatus,
     /// Playwright CLI 运行时与多内核就绪状态。
     #[serde(default)]

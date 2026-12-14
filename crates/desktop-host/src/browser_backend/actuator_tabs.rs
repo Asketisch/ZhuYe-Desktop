@@ -18,7 +18,14 @@ impl BrowserActuator {
         session_id: Option<String>,
         initial_url: Option<&str>,
     ) -> Result<BrowserTabSnapshot, String> {
-        let (engine, _) = self.ensure_ready(agent, initial_url).await?;
+        let validated_url = match initial_url.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => {
+                let policy = self.policy().await;
+                Some(super::nav::normalize_and_validate_url(raw, &policy)?)
+            }
+            None => None,
+        };
+        let (engine, _) = self.ensure_ready(agent, validated_url.as_deref()).await?;
         let (prev_active, tab_id, count) = {
             let mut guard = self.inner.lock().await;
             if guard.tab_order.len() >= MAX_OPEN_TABS {
@@ -31,7 +38,7 @@ impl BrowserActuator {
             (prev, tid, guard.tab_order.len())
         };
 
-        let url = initial_url.unwrap_or("about:blank");
+        let url = validated_url.as_deref().unwrap_or("about:blank");
         engine
             .create_tab(&tab_id, Some(url), DEFAULT_VIEWPORT, 1.0)
             .await?;

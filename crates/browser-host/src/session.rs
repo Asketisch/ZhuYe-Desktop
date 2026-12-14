@@ -77,6 +77,7 @@ impl SidecarSession {
                 height,
                 scale_factor,
                 shm_path,
+                tab_slot: _,
             } => {
                 let url = initial_url.unwrap_or_else(|| "about:blank".to_string());
                 let writer = shm_path.as_deref().and_then(|p| {

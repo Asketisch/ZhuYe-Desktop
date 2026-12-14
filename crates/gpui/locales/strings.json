@@ -667,13 +667,9 @@
     "en": "Back",
     "zh-CN": "后退"
   },
-  "browser.cefInstalling": {
-    "en": "Downloading embedded CEF runtime ({pct}%)…",
-    "zh-CN": "正在安装内嵌 CEF 运行时 ({pct}%)…"
-  },
   "browser.cefOptionalHint": {
-    "en": "Using Chrome CDP fallback. Install embedded CEF runtime for native zero-copy smoothness.",
-    "zh-CN": "当前回落使用本机 Chrome CDP；可按需安装内嵌 CEF 运行时以开启零拷贝流畅渲染。"
+    "en": "Running unpackaged dev build (no system Chrome/Edge detected). Run scripts/build.sh or set ZHUYE_CEF_DIR to enable built-in CEF zero-copy rendering.",
+    "zh-CN": "当前处于未打包开发构建且未检测到系统 Chrome/Edge；运行 scripts/build.sh 或设置 ZHUYE_CEF_DIR 即可启用内置 CEF 零拷贝渲染。"
   },
   "browser.desk": {
     "en": "Desk",
@@ -702,10 +698,6 @@
   "browser.forward": {
     "en": "Forward",
     "zh-CN": "前进"
-  },
-  "browser.installCef": {
-    "en": "Install CEF",
-    "zh-CN": "安装 CEF"
   },
   "browser.live": {
     "en": "Live:",
@@ -12691,22 +12683,6 @@
     "en": "Plugin Telemetry",
     "zh-CN": "插件遥测扩展"
   },
-  "browser.cefInstallingDetail": {
-    "en": "Downloading extension from {mirror} ({pct}% · {speed} KB/s)…",
-    "zh-CN": "正在从 {mirror} 下载扩展 ({pct}% · {speed} KB/s)…"
-  },
-  "browser.retryInstall": {
-    "en": "Retry",
-    "zh-CN": "重试安装"
-  },
-  "browser.importOffline": {
-    "en": "Import Archive",
-    "zh-CN": "离线导入"
-  },
-  "browser.selectOfflineArchive": {
-    "en": "Select Offline Browser Extension (.tar.xz / .tar.gz)",
-    "zh-CN": "选择离线浏览器扩展包 (.tar.xz / .tar.gz)"
-  },
   "browser.dismissBanner": {
     "en": "Dismiss",
     "zh-CN": "收起"
@@ -12723,17 +12699,33 @@
     "en": "Switch Engine",
     "zh-CN": "切换引擎"
   },
-  "marketplace.browserExtSection": {
-    "en": "Embedded Browser Engine Extension",
-    "zh-CN": "内嵌浏览器引擎扩展"
+  "browser.go": {
+    "en": "Go",
+    "zh-CN": "前往"
+  },
+  "browser.stopLoading": {
+    "en": "Stop",
+    "zh-CN": "停止"
+  },
+  "browser.connecting": {
+    "en": "Starting browser…",
+    "zh-CN": "正在启动浏览器…"
+  },
+  "browser.loadingUrl": {
+    "en": "Loading {url}…",
+    "zh-CN": "正在加载 {url}…"
   },
   "marketplace.browserExtTitle": {
-    "en": "CEF OSR Native Embedded Browser (zhuye-browser-host)",
-    "zh-CN": "CEF OSR 原生嵌入式浏览器 (zhuye-browser-host)"
+    "en": "Built-in CEF OSR Embedded Browser (zhuye-browser-host)",
+    "zh-CN": "内置 CEF OSR 原生嵌入式浏览器 (zhuye-browser-host)"
   },
   "marketplace.browserExtDesc": {
-    "en": "Download the standalone CEF runtime extension on demand (auto mirror failover + SHA-256) for 60 FPS zero-copy rendering and Playwright-parity web debugging.",
-    "zh-CN": "通过 GitHub Releases（自动切换 gh-proxy / ghfast 多路加速 + SHA-256 校验）按需安装独立 CEF 运行时，启用 60 FPS 零拷贝渲染与全能力网页调试。"
+    "en": "Bundled CEF OSR runtime with GPU zero-copy texture sharing, 120 Hz event-driven pump, and full Chrome DevTools Protocol integration — ready out of the box with no extra download.",
+    "zh-CN": "桌面应用内置 CEF OSR 运行时，原生集成 GPU 零拷贝纹理共享、120 Hz 事件驱动渲染泵与 Chrome DevTools 协议，开箱即用无需额外下载。"
+  },
+  "marketplace.browserStatusBuiltInOsr": {
+    "en": "Built-in (CEF OSR Ready)",
+    "zh-CN": "已内置 (CEF OSR 就绪)"
   },
   "marketplace.browserStatusReadyOsr": {
     "en": "Ready (CEF OSR)",
@@ -12741,35 +12733,15 @@
   },
   "marketplace.browserStatusFallback": {
     "en": "Installed (Standard)",
-    "zh-CN": "已安装 (标准帧)"
+    "zh-CN": "已就绪 (标准帧)"
   },
   "marketplace.browserStatusNotInstalled": {
-    "en": "Not Installed",
-    "zh-CN": "未安装"
-  },
-  "marketplace.browserInstallOnline": {
-    "en": "Install Online",
-    "zh-CN": "一键加速安装"
-  },
-  "marketplace.browserImportArchive": {
-    "en": "Import .tar.xz",
-    "zh-CN": "离线导入 .tar.xz"
-  },
-  "marketplace.browserUninstall": {
-    "en": "Uninstall",
-    "zh-CN": "卸载运行时"
+    "en": "Unpackaged (Chrome CDP Fallback)",
+    "zh-CN": "未内置 (Chrome CDP 回退)"
   },
   "marketplace.browserMirrorPh": {
     "en": "Optional: Custom mirror or GitHub proxy prefix",
     "zh-CN": "可选：自定义加速镜像或代理前缀（如 https://gh-proxy.com）"
-  },
-  "marketplace.browserInstalledToast": {
-    "en": "Browser runtime extension installed",
-    "zh-CN": "内嵌浏览器扩展安装完成"
-  },
-  "marketplace.browserUninstalledToast": {
-    "en": "Browser runtime extension uninstalled",
-    "zh-CN": "已卸载内嵌浏览器扩展"
   },
   "marketplace.pwTitle": {
     "en": "Playwright CLI Extension (playwright-cli)",

@@ -1,14 +1,12 @@
-//! CEF 嵌入式浏览器独立运行时扩展清单、加速镜像解析与本机发现。
+//! CEF 嵌入式浏览器内置运行时定位与状态探测（零在线下载，全平台随主包内置）。
 //!
-//! 分发与发现优先级：
+//! 发现优先级：
 //! 1. 环境变量 `ZHUYE_CEF_DIR` / `ZHUYE_BROWSER_HOST` 显式覆盖（开发调试或自备 SDK）；
-//! 2. 应用包内置资源目录（`--with-cef` 打包时附带）；
-//! 3. `$ZHUYE_HOME/runtimes/cef/current/`（扩展中心一键下载或离线 `.tar.xz` 导入落盘目录）。
-//!
-//! 中国大陆与全球下载路由：
-//! `用户自定义镜像（ZHUYE_CEF_MIRROR_URL / UI）` → `gh-proxy.com` → `ghfast.top` → `GitHub Releases 直连`。
+//! 2. 应用包内置目录：
+//!    - macOS：`ZhuYe.app/Contents/Frameworks/ZhuyeBrowserHost.app/Contents/{MacOS/zhuye-browser-host,Frameworks}`
+//!    - Linux / Windows：`<exe_dir>/zhuye-browser-host[.exe]` 与 `<exe_dir>/cef/`
+//! 3. 本地源码 `target/<profile>/` 开发构建输出目录（便于 `cargo run` 直接加载本地 `cef-dll-sys` SDK）。
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -16,36 +14,14 @@ use zhuye_browser_ipc::IPC_PROTOCOL_VERSION;
 
 /// 环境变量覆盖键：指定本地已解压的 CEF 运行时目录。
 pub const CEF_DIR_ENV: &str = "ZHUYE_CEF_DIR";
-/// 环境变量覆盖键：指定自定义扩展下载镜像或代理前缀。
-pub const CEF_MIRROR_ENV: &str = "ZHUYE_CEF_MIRROR_URL";
 /// 环境变量覆盖键：指定自定义 `zhuye-browser-host` Sidecar 可执行文件路径。
 pub const SIDECAR_BIN_ENV: &str = "ZHUYE_BROWSER_HOST";
-/// 环境变量覆盖键：指定自定义 Release 宿主仓库（`<owner>/<repo>`）。
-pub const RUNTIME_REPO_ENV: &str = "ZHUYE_BROWSER_RUNTIME_REPO";
-/// 环境变量覆盖键：指定自定义 Release tag（默认钉定同协议兼容 tag）。
-pub const RUNTIME_TAG_ENV: &str = "ZHUYE_BROWSER_RUNTIME_TAG";
-
-/// 默认托管 Release 的 GitHub 仓库。
-pub const DEFAULT_RUNTIME_REPO: &str = "Asketisch/ZhuYe-Desktop";
-/// 主项目同步发布 Release tag 前缀（如 `v0.1.0` / `v0.0.11`）。
-pub const DESKTOP_RELEASE_TAG_PREFIX: &str = "v";
-/// 独立热修浏览器运行时扩展 Release tag 前缀（应急独立发布通道）。
-pub const BROWSER_RUNTIME_TAG_PREFIX: &str = "browser-runtime-v";
-/// 滚动更新的浏览器运行时清单别名 Release tag（不抢占主端 `/releases/latest`）。
-pub const LATEST_BROWSER_RUNTIME_TAG: &str = "browser-runtime-latest";
-
-/// 返回当前桌面端二进制对应的同版本 Release tag（如 `"v0.0.10"`）。
-pub fn current_app_release_tag() -> String {
-    format!("{DESKTOP_RELEASE_TAG_PREFIX}{}", env!("CARGO_PKG_VERSION"))
-}
-/// Release 清单文件名。
-pub const RUNTIME_MANIFEST_FILENAME: &str = "browser-runtime-manifest.json";
-/// 已安装运行时元数据文件名（写入 `current/` 根目录）。
+/// 内置运行时元数据文件名（位于 macOS `ZhuyeBrowserHost.app/Contents/Resources/` 或 Linux/Windows `cef/`）。
 pub const RUNTIME_META_FILENAME: &str = "runtime-meta.json";
 /// 钉定的 CEF 发行版本号。
 pub const PINNED_CEF_VERSION: &str = "158.0.7+g8900448+chromium-158.0.8127.108";
 
-/// CEF 运行时扩展按需下载与就绪状态（对外透传至扩展中心与浏览器面板）。
+/// CEF 内置运行时就绪状态快照（透传至浏览器面板与扩展中心）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CefRuntimeStatus {
@@ -53,80 +29,34 @@ pub struct CefRuntimeStatus {
     pub installed: bool,
     /// 是否同时存在可执行 Sidecar 二进制。
     pub sidecar_available: bool,
+    /// 是否来自应用主包内置（而非环境变量或外部开发覆盖）。
+    #[serde(default)]
+    pub bundled: bool,
     /// 命中的 CEF 运行时目录（若已安装）。
     pub runtime_dir: Option<PathBuf>,
-    /// 钉定或已安装的 CEF 版本串。
+    /// 钉定或内置元信息声明的 CEF 版本串。
     pub version: String,
-    /// 当前正在执行下载安装的进度百分比（`None` = 空闲）。
-    pub install_progress_pct: Option<u8>,
-    /// 状态说明或最近一次错误文本。
+    /// 状态补充说明或诊断文本。
     pub message: Option<String>,
     /// 命中的 Sidecar 可执行文件路径（若有）。
     #[serde(default)]
     pub sidecar_path: Option<PathBuf>,
-    /// 已安装扩展包声明的发布版本（来自 `runtime-meta.json`）。
+    /// 内置运行时元数据声明的桌面发版版本。
     #[serde(default)]
     pub installed_release_version: Option<String>,
-    /// 已安装扩展是否声明启用了真实 `cef-osr` 渲染。
+    /// 命中的运行时是否支持真实 `cef-osr` 零拷贝渲染。
     #[serde(default)]
     pub cef_osr_enabled: bool,
-    /// 当前活跃下载源名称（下载中可见）。
-    #[serde(default)]
-    pub active_mirror: Option<String>,
-    /// 当前实时下载速率（KiB/s，下载中可见）。
-    #[serde(default)]
-    pub speed_kbps: Option<u64>,
-    /// 最近状态消息是否为错误（供 UI 着色与提示，避免字符串关键词猜测）。
+    /// 最近状态消息是否为错误（供 UI 着色提示）。
     #[serde(default)]
     pub has_error: bool,
 }
 
-/// 单个平台在 Release 清单中的归档描述。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RuntimePlatformAsset {
-    /// 单平台压缩包文件名（如 `zhuye-browser-cef-0.1.0-macosarm64.tar.xz`）。
-    pub filename: String,
-    /// 小写 hex SHA-256 校验摘要。
-    pub sha256: String,
-    /// 归档文件精确字节大小。
-    pub size_bytes: u64,
-    /// 解压根目录下 Sidecar 可执行文件的相对路径。
-    pub sidecar_rel_path: String,
-    /// 解压根目录下 CEF 运行时目录的相对路径。
-    pub cef_rel_path: String,
-    /// 该归档中的 Sidecar 是否编译了真实 `cef-osr` 特性。
-    #[serde(default)]
-    pub cef_osr: bool,
-}
-
-/// `browser-runtime-manifest.json` 跨平台分发清单。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BrowserRuntimeManifest {
-    /// 清单模式版本（当前为 `1`）。
-    pub schema_version: u32,
-    /// 扩展包发行版本（如 `"0.1.0"`）。
-    pub release_version: String,
-    /// 清单对应的真实资产 Release tag（如 `"browser-runtime-v0.1.0"`，供滚动清单重定向）。
-    #[serde(default)]
-    pub release_tag: Option<String>,
-    /// 打包内嵌的 CEF 版本号。
-    pub cef_version: String,
-    /// 要求的 `browser-ipc`（`zhuye_browser_ipc`）协议版本号。
-    pub ipc_protocol_version: u32,
-    /// 清单生成时间戳（RFC3339，可选）。
-    #[serde(default)]
-    pub generated_at: Option<String>,
-    /// 按平台键索引的下载制品表（键如 `macosarm64` / `windows64` / `linux64`）。
-    pub platforms: HashMap<String, RuntimePlatformAsset>,
-}
-
-/// 落盘至 `current/runtime-meta.json` 的已安装运行时元数据。
+/// 随主包落盘的 `runtime-meta.json` 内置运行时元数据。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstalledRuntimeMeta {
-    /// 扩展包发行版本。
+    /// 随主包构建的发行版本。
     pub release_version: String,
     /// 内嵌 CEF 版本。
     pub cef_version: String,
@@ -134,133 +64,15 @@ pub struct InstalledRuntimeMeta {
     pub ipc_protocol_version: u32,
     /// 目标平台标识。
     pub platform: String,
-    /// 安装来源（`"github-release"` / `"offline-archive"` / `"local-package"`）。
+    /// 运行时来源（`"built-in"` 等）。
     pub source: String,
-    /// 相对 `current/` 的 Sidecar 路径。
+    /// 相对锚定根的 Sidecar 路径。
     pub sidecar_rel_path: String,
-    /// 相对 `current/` 的 CEF 运行时路径。
+    /// 相对锚定根的 CEF 运行时路径。
     pub cef_rel_path: String,
     /// 是否启用了 `cef-osr`。
     #[serde(default)]
     pub cef_osr: bool,
-}
-
-use crate::domain::download_mirrors::{
-    DownloadAccelerationOptions, MirrorMode, looks_like_github_proxy,
-    resolve_github_candidates_with_mode,
-};
-pub use crate::domain::download_mirrors::{MirrorCandidate, github_release_asset_url};
-
-/// 兼容结构：描述单个平台架构的原始 CEF 二进制制品名。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CefPlatformArtifact {
-    /// 平台标识（如 `"macosarm64"` / `"macosx64"` / `"windows64"` / `"linux64"`）。
-    pub cef_platform: &'static str,
-    /// 归档扩展名（默认 `"tar.bz2"`）。
-    pub archive_ext: &'static str,
-    /// 分发文件名模板。
-    pub archive_name: String,
-    /// 期望 SHA-256。
-    pub expected_sha256: Option<&'static str>,
-}
-
-/// 返回当前宿主 OS + 架构对应的规范 CEF / 扩展平台键（macOS arm64 为 `macosarm64`）。
-pub fn current_platform_slug() -> Option<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => Some("macosarm64"),
-        ("macos", "x86_64") => Some("macosx64"),
-        ("windows", "x86_64") => Some("windows64"),
-        ("windows", "aarch64") => Some("windowsarm64"),
-        ("linux", "x86_64") => Some("linux64"),
-        ("linux", "aarch64") => Some("linuxarm64"),
-        _ => None,
-    }
-}
-
-/// 解析当前宿主平台对应的原始 CEF 制品描述。
-pub fn current_platform_artifact(version: &str) -> Option<CefPlatformArtifact> {
-    let cef_platform = current_platform_slug()?;
-    let encoded_ver = version.replace('+', "%2B");
-    let archive_name = format!("cef_binary_{encoded_ver}_{cef_platform}_minimal.tar.bz2");
-    Some(CefPlatformArtifact {
-        cef_platform,
-        archive_ext: "tar.bz2",
-        archive_name,
-        expected_sha256: None,
-    })
-}
-
-/// 返回当前生效的扩展 GitHub Release 仓库与可选显式钉定 tag（未显式设置时返回 `None`，自动追踪最新兼容 Release）。
-pub fn effective_runtime_repo_and_tag() -> (String, Option<String>) {
-    let repo = std::env::var(RUNTIME_REPO_ENV)
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_RUNTIME_REPO.to_string());
-    let tag = std::env::var(RUNTIME_TAG_ENV)
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    (repo, tag)
-}
-
-/// 判断用户提供的自定义镜像是否为直接托管清单/静态 CDN 地址（而非 GitHub 代理前缀）。
-pub fn is_direct_manifest_mirror(mirror_override: Option<&str>) -> bool {
-    let Some(raw) = mirror_override.map(str::trim).filter(|s| !s.is_empty()) else {
-        return false;
-    };
-    let trimmed = raw.trim_end_matches('/');
-    trimmed.ends_with(".json") || !looks_like_github_proxy(trimmed)
-}
-
-/// 生成按优先级排序的多路加速候选地址表（默认 `AutoFailover`：自定义镜像 → `gh-proxy.com` → `ghfast.top` → GitHub 直连）。
-pub fn resolve_candidate_urls(
-    github_url: &str,
-    file_name: &str,
-    mirror_override: Option<&str>,
-) -> Vec<MirrorCandidate> {
-    resolve_candidate_urls_with_mode(
-        github_url,
-        file_name,
-        mirror_override,
-        MirrorMode::AutoFailover,
-    )
-}
-
-/// 生成指定路由策略的多路加速候选地址表。
-pub fn resolve_candidate_urls_with_mode(
-    github_url: &str,
-    file_name: &str,
-    mirror_override: Option<&str>,
-    mode: MirrorMode,
-) -> Vec<MirrorCandidate> {
-    resolve_github_candidates_with_mode(
-        github_url,
-        file_name,
-        Some(RUNTIME_MANIFEST_FILENAME),
-        &DownloadAccelerationOptions {
-            mode,
-            custom_mirror: mirror_override.map(str::to_string),
-        },
-    )
-}
-
-/// 兼容旧签名的单源下载地址解析。
-pub fn resolve_download_url(
-    artifact: &CefPlatformArtifact,
-    mirror_override: Option<&str>,
-) -> String {
-    let base = mirror_override
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("https://cef-builds.spotifycdn.com")
-        .trim_end_matches('/');
-    format!("{base}/{}", artifact.archive_name)
-}
-
-/// 返回 CEF 运行时默认存储根目录（`$ZHUYE_HOME/runtimes/cef`）。
-pub fn cef_runtimes_root() -> PathBuf {
-    zhuye_config::paths::data_path_or_relative(&["runtimes", "cef"])
 }
 
 /// 检查给定目录是否真实包含平台对应的 CEF 共享库。
@@ -285,178 +97,165 @@ pub fn has_cef_binary(dir: &Path) -> bool {
     }
 }
 
-/// 读取目录下的 `runtime-meta.json`（若存在且合法）。
-pub fn read_installed_meta(current_dir: &Path) -> Option<InstalledRuntimeMeta> {
-    let raw = std::fs::read_to_string(current_dir.join(RUNTIME_META_FILENAME)).ok()?;
+/// 读取指定元数据目录或文件对应的 `runtime-meta.json`（若存在且合法）。
+pub fn read_installed_meta(dir: &Path) -> Option<InstalledRuntimeMeta> {
+    let raw = std::fs::read_to_string(dir.join(RUNTIME_META_FILENAME)).ok()?;
     serde_json::from_str(&raw).ok()
 }
 
-/// 写出 `runtime-meta.json` 至安装根目录。
-pub fn write_installed_meta(dir: &Path, meta: &InstalledRuntimeMeta) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("创建运行时元数据目录失败: {e}"))?;
-    let json =
-        serde_json::to_string_pretty(meta).map_err(|e| format!("序列化运行时元数据失败: {e}"))?;
-    std::fs::write(dir.join(RUNTIME_META_FILENAME), json)
-        .map_err(|e| format!("写入运行时元数据失败: {e}"))
-}
-
-/// 校验路径位于给定根目录内部（防 `runtime-meta.json` 被篡改指向外部路径）。
-fn resolve_safe_rel(base: &Path, rel: &str) -> Option<PathBuf> {
-    let p = Path::new(rel.trim());
-    // Windows 上 `/abs/path` 无盘符前缀不算 `is_absolute`，必须显式拒绝
-    // `RootDir`，否则 runtime-meta.json 可用根相对绝对路径逃逸 base 目录。
-    if p.is_absolute()
-        || p.components().any(|c| {
-            matches!(
-                c,
-                std::path::Component::ParentDir
-                    | std::path::Component::RootDir
-                    | std::path::Component::Prefix(_)
-            )
-        })
-    {
-        return None;
-    }
-    Some(if rel.trim() == "." || rel.trim().is_empty() {
-        base.to_path_buf()
-    } else {
-        base.join(p)
-    })
-}
-
-/// 在指定根目录内定位可用的 CEF 运行时库目录（支持自定义根以便单测）。
-pub fn discover_cef_runtime_dir_in(root: &Path, exe_path: Option<&Path>) -> Option<PathBuf> {
-    if let Ok(env_dir) = std::env::var(CEF_DIR_ENV) {
-        let p = PathBuf::from(env_dir.trim());
-        return has_cef_binary(&p).then_some(p);
-    }
-
-    if let Some(exe) = exe_path {
-        #[cfg(target_os = "macos")]
-        if let Some(contents) = exe.parent().and_then(Path::parent) {
-            for candidate in [
-                contents.join("Resources").join("cef"),
-                contents.join("Frameworks"),
-                contents
-                    .join("Frameworks")
-                    .join("ZhuyeBrowserHost.app/Contents/Frameworks"),
-            ] {
-                if has_cef_binary(&candidate) {
-                    return Some(candidate);
-                }
-            }
+/// 在 Cargo 本地构建输出目录（`<exe_dir>/build/cef-dll-sys-*/out/cef_*`）探测开发态 SDK。
+fn discover_dev_build_cef_dir(exe_dir: &Path) -> Option<PathBuf> {
+    let build_dir = exe_dir.join("build");
+    let entries = std::fs::read_dir(build_dir).ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.starts_with("cef-dll-sys") {
+            continue;
         }
-        if let Some(dir) = exe.parent() {
-            let bundled = dir.join("cef");
-            if has_cef_binary(&bundled) {
-                return Some(bundled);
+        let out_dir = entry.path().join("out");
+        let Ok(subs) = std::fs::read_dir(out_dir) else {
+            continue;
+        };
+        for sub in subs.flatten() {
+            let candidate = sub.path();
+            if has_cef_binary(&candidate) {
+                return Some(candidate);
             }
         }
     }
+    None
+}
 
-    let current = root.join("current");
-    if let Some(meta) = read_installed_meta(&current)
-        && let Some(cef_dir) = resolve_safe_rel(&current, &meta.cef_rel_path)
-        && has_cef_binary(&cef_dir)
-    {
-        return Some(cef_dir);
-    }
+fn discover_bundled_cef_dir(exe_path: Option<&Path>) -> Option<PathBuf> {
+    let exe = exe_path?;
     #[cfg(target_os = "macos")]
-    {
-        let bundle_fw = current.join("ZhuyeBrowserHost.app/Contents/Frameworks");
-        if has_cef_binary(&bundle_fw) {
-            return Some(bundle_fw);
+    if let Some(contents) = exe.parent().and_then(Path::parent) {
+        for candidate in [
+            contents
+                .join("Frameworks")
+                .join("ZhuyeBrowserHost.app/Contents/Frameworks"),
+            contents.join("Frameworks"),
+            contents.join("Resources").join("cef"),
+        ] {
+            if has_cef_binary(&candidate) {
+                return Some(candidate);
+            }
         }
     }
-    has_cef_binary(&current).then_some(current)
+    let dir = exe.parent()?;
+    let bundled = dir.join("cef");
+    has_cef_binary(&bundled).then_some(bundled)
 }
 
-/// 定位当前可用的 CEF 运行时目录。
-pub fn discover_cef_runtime_dir(exe_path: Option<&Path>) -> Option<PathBuf> {
-    discover_cef_runtime_dir_in(&cef_runtimes_root(), exe_path)
-}
-
-/// 在指定根目录内定位 `zhuye-browser-host` Sidecar 可执行文件。
-pub fn discover_sidecar_executable_in(root: &Path, exe_path: Option<&Path>) -> Option<PathBuf> {
-    if let Ok(custom) = std::env::var(SIDECAR_BIN_ENV) {
-        let p = PathBuf::from(custom.trim());
-        return p.is_file().then_some(p);
-    }
+fn discover_bundled_sidecar(exe_path: Option<&Path>) -> Option<PathBuf> {
+    let dir = exe_path.and_then(Path::parent)?;
     let bin_name = if cfg!(windows) {
         "zhuye-browser-host.exe"
     } else {
         "zhuye-browser-host"
     };
-    if let Some(dir) = exe_path.and_then(Path::parent) {
-        #[cfg(target_os = "macos")]
-        if let Some(contents) = dir.parent() {
-            let bundled = contents
-                .join("Frameworks/ZhuyeBrowserHost.app/Contents/MacOS")
-                .join(bin_name);
-            if bundled.is_file() {
-                return Some(bundled);
-            }
-        }
-        let sibling = dir.join(bin_name);
-        if sibling.is_file() {
-            return Some(sibling);
-        }
-    }
-
-    let current = root.join("current");
-    if let Some(meta) = read_installed_meta(&current)
-        && let Some(sidecar) = resolve_safe_rel(&current, &meta.sidecar_rel_path)
-        && sidecar.is_file()
-    {
-        return Some(sidecar);
-    }
     #[cfg(target_os = "macos")]
-    {
-        let bundle_bin = current
-            .join("ZhuyeBrowserHost.app/Contents/MacOS")
+    if let Some(contents) = dir.parent() {
+        let bundled = contents
+            .join("Frameworks/ZhuyeBrowserHost.app/Contents/MacOS")
             .join(bin_name);
-        if bundle_bin.is_file() {
-            return Some(bundle_bin);
+        if bundled.is_file() {
+            return Some(bundled);
         }
     }
-    let flat = current.join(bin_name);
-    flat.is_file().then_some(flat)
+    let sibling = dir.join(bin_name);
+    sibling.is_file().then_some(sibling)
+}
+
+/// 定位当前可用的 CEF 运行时目录（环境变量覆盖 > 应用主包内置 > 本地构建目录）。
+pub fn discover_cef_runtime_dir(exe_path: Option<&Path>) -> Option<PathBuf> {
+    if let Ok(env_dir) = std::env::var(CEF_DIR_ENV) {
+        let p = PathBuf::from(env_dir.trim());
+        return has_cef_binary(&p).then_some(p);
+    }
+    if let Some(bundled) = discover_bundled_cef_dir(exe_path) {
+        return Some(bundled);
+    }
+    exe_path
+        .and_then(Path::parent)
+        .and_then(discover_dev_build_cef_dir)
 }
 
 /// 定位 `zhuye-browser-host` Sidecar 可执行文件。
 pub fn discover_sidecar_executable(exe_path: Option<&Path>) -> Option<PathBuf> {
-    discover_sidecar_executable_in(&cef_runtimes_root(), exe_path)
+    if let Ok(custom) = std::env::var(SIDECAR_BIN_ENV) {
+        let p = PathBuf::from(custom.trim());
+        return p.is_file().then_some(p);
+    }
+    discover_bundled_sidecar(exe_path)
 }
 
-/// 统一采集当前环境 CEF 扩展就绪快照（供宿主服务与工作台状态快照共用）。
+fn read_bundled_meta(runtime_dir: &Path, exe_path: Option<&Path>) -> Option<InstalledRuntimeMeta> {
+    if let Some(meta) = read_installed_meta(runtime_dir) {
+        return Some(meta);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(contents) = runtime_dir.parent() {
+        let res_dir = contents.join("Resources");
+        if let Some(meta) = read_installed_meta(&res_dir) {
+            return Some(meta);
+        }
+    }
+    if let Some(exe_contents) = exe_path.and_then(Path::parent).and_then(Path::parent) {
+        let res_dir = exe_contents.join("Resources");
+        if let Some(meta) = read_installed_meta(&res_dir) {
+            return Some(meta);
+        }
+    }
+    None
+}
+
+/// 统一采集当前环境 CEF 内置运行时就绪快照（无外网下载，纯本地探测）。
 pub fn detect_cef_runtime_status(
     exe_path: Option<&Path>,
-    progress_pct: Option<u8>,
     message: Option<String>,
-    active_mirror: Option<String>,
-    speed_kbps: Option<u64>,
     has_error: bool,
 ) -> CefRuntimeStatus {
+    let env_cef = std::env::var(CEF_DIR_ENV)
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    let env_sidecar = std::env::var(SIDECAR_BIN_ENV)
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+
     let runtime_dir = discover_cef_runtime_dir(exe_path);
     let sidecar_path = discover_sidecar_executable(exe_path);
-    let meta = read_installed_meta(&cef_runtimes_root().join("current"));
+
+    let bundled = env_cef.is_none()
+        && env_sidecar.is_none()
+        && discover_bundled_cef_dir(exe_path).is_some()
+        && discover_bundled_sidecar(exe_path).is_some();
+
+    let meta = runtime_dir
+        .as_deref()
+        .and_then(|dir| read_bundled_meta(dir, exe_path));
+
+    let cef_osr_enabled = match &meta {
+        Some(m) => m.cef_osr && m.ipc_protocol_version == IPC_PROTOCOL_VERSION,
+        None => runtime_dir.is_some() && sidecar_path.is_some(),
+    };
+
     CefRuntimeStatus {
         installed: runtime_dir.is_some(),
         sidecar_available: sidecar_path.is_some(),
+        bundled,
         runtime_dir,
         version: meta
             .as_ref()
             .map(|m| m.cef_version.clone())
             .unwrap_or_else(|| PINNED_CEF_VERSION.to_string()),
-        install_progress_pct: progress_pct,
         message,
         sidecar_path,
         installed_release_version: meta.as_ref().map(|m| m.release_version.clone()),
-        cef_osr_enabled: meta
-            .as_ref()
-            .is_some_and(|m| m.cef_osr && m.ipc_protocol_version == IPC_PROTOCOL_VERSION),
-        active_mirror,
-        speed_kbps,
+        cef_osr_enabled,
         has_error,
     }
 }

@@ -8,10 +8,11 @@ use gpui_kit::{
 use zhuye_desktop_host::services::browser::{
     BrowserEngineKind, BrowserWorkbenchSnapshot, TabLifecycleState,
 };
+use zhuye_desktop_host::services::preview::PortProbe;
 
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
-use crate::ui::primitives::{badge_pill, icon_btn_tip, pill_btn, tr, tr_vars};
-use crate::widgets::browser::BrowserCanvasView;
+use crate::ui::primitives::{badge_pill, danger_btn, icon_btn_tip, pill_btn, tr};
+use crate::widgets::browser::{BrowserCanvasView, BrowserDevicePreset};
 
 /// 渲染顶部多标签页条（含激活页、停泊 `Parked` 状态标识、关闭与新建标签）。
 pub(crate) fn render_tab_strip(
@@ -131,47 +132,27 @@ pub(crate) fn render_tab_strip(
         .into_any_element()
 }
 
-/// 当未安装 CEF 运行时且侧边引擎未就绪时渲染按需安装/进度提示条（支持多路镜像速率、重试、离线导入与收起）。
+/// 开发期未内置 CEF 运行时（`cargo run` 裸运行）或存在运行时诊断错误时，渲染可收起的降级提示条。
 pub(crate) fn render_cef_banner(
-    browser: Entity<BrowserCanvasView>,
     wb: &BrowserWorkbenchSnapshot,
     on_dismiss: impl Fn(&mut gpui_kit::Window, &mut App) + 'static,
     t: &ZhuyeTheme,
     cx: &App,
 ) -> Option<AnyElement> {
-    if wb.cef_runtime.installed {
+    if wb.cef_runtime.installed && !wb.cef_runtime.has_error {
         return None;
     }
-    let installing = wb.cef_runtime.install_progress_pct;
-    let is_error = installing.is_none() && wb.cef_runtime.has_error;
+    let is_error = wb.cef_runtime.has_error;
+    let status_text = wb
+        .cef_runtime
+        .message
+        .clone()
+        .unwrap_or_else(|| tr("browser.cefOptionalHint", cx));
 
-    let status_text = match (
-        installing,
-        wb.cef_runtime.active_mirror.as_deref(),
-        wb.cef_runtime.speed_kbps,
-    ) {
-        (Some(pct), Some(mirror), Some(spd)) if spd > 0 => tr_vars(
-            "browser.cefInstallingDetail",
-            &[
-                ("pct", pct.to_string()),
-                ("mirror", mirror.to_string()),
-                ("speed", spd.to_string()),
-            ],
-            cx,
-        ),
-        (Some(pct), _, _) => tr_vars("browser.cefInstalling", &[("pct", pct.to_string())], cx),
-        _ => wb
-            .cef_runtime
-            .message
-            .clone()
-            .unwrap_or_else(|| tr("browser.cefOptionalHint", cx)),
-    };
-
-    let br_install = browser.clone();
-    let br_import = browser;
     Some(
         div()
             .id("br-cef-banner")
+            .debug_selector(|| "br-cef-banner".into())
             .px(px(10.0))
             .py(px(4.0))
             .border_b_1()
@@ -189,42 +170,18 @@ pub(crate) fn render_cef_banner(
                     .text_color(if is_error { t.danger } else { t.fg_3 })
                     .child(status_text),
             )
-            .when(installing.is_none(), |row| {
-                row.child(
-                    pill_btn(
-                        "br-install-cef",
-                        if is_error {
-                            tr("browser.retryInstall", cx)
-                        } else {
-                            tr("browser.installCef", cx)
-                        },
-                        false,
-                        t,
-                    )
-                    .on_click(move |_, _, cx| {
-                        br_install.update(cx, |b, cx| b.install_cef_runtime(cx));
-                    }),
-                )
-                .child(
-                    pill_btn("br-import-cef", tr("browser.importOffline", cx), false, t).on_click(
-                        move |_, _, cx| {
-                            br_import.update(cx, |b, cx| b.import_cef_archive(cx));
-                        },
-                    ),
-                )
-                .child(
-                    div()
-                        .id("br-cef-banner-dismiss")
-                        .px(px(5.0))
-                        .py(px(1.0))
-                        .rounded(px(RADIUS_XS))
-                        .text_size(px(t.fs_xs))
-                        .text_color(t.fg_4)
-                        .cursor_pointer()
-                        .on_click(move |_, w, cx| on_dismiss(w, cx))
-                        .child("×"),
-                )
-            })
+            .child(
+                div()
+                    .id("br-cef-banner-dismiss")
+                    .px(px(5.0))
+                    .py(px(1.0))
+                    .rounded(px(RADIUS_XS))
+                    .text_size(px(t.fs_xs))
+                    .text_color(t.fg_4)
+                    .cursor_pointer()
+                    .on_click(move |_, w, cx| on_dismiss(w, cx))
+                    .child("×"),
+            )
             .into_any_element(),
     )
 }
@@ -275,4 +232,173 @@ pub(crate) fn render_downloads_bar(
             }))
             .into_any_element(),
     )
+}
+
+/// 渲染浏览器次级设备预设、端口扫描、引擎切换与租约控制栏。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_secondary_toolbar(
+    browser: Entity<BrowserCanvasView>,
+    wb: &BrowserWorkbenchSnapshot,
+    device: BrowserDevicePreset,
+    scanning_ports: bool,
+    running: bool,
+    is_agent: bool,
+    is_takeover: bool,
+    on_scan_ports: impl Fn(&mut gpui_kit::Window, &mut App) + 'static,
+    t: &ZhuyeTheme,
+    cx: &App,
+) -> AnyElement {
+    let br_desk = browser.clone();
+    let br_tab = browser.clone();
+    let br_mob = browser.clone();
+    let br_eng = browser.clone();
+    let br_dev = browser.clone();
+    let br_take = browser.clone();
+    let br_stop = browser.clone();
+    let br_rel = browser;
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap(px(4.0))
+        .child(
+            pill_btn(
+                "br-dev-desktop",
+                tr("browser.desk", cx),
+                device == BrowserDevicePreset::Desktop,
+                t,
+            )
+            .on_click(move |_, _, cx| {
+                br_desk.update(cx, |b, cx| b.set_device(BrowserDevicePreset::Desktop, cx));
+            }),
+        )
+        .child(
+            pill_btn(
+                "br-dev-tab",
+                tr("browser.tab", cx),
+                device == BrowserDevicePreset::Tablet,
+                t,
+            )
+            .on_click(move |_, _, cx| {
+                br_tab.update(cx, |b, cx| b.set_device(BrowserDevicePreset::Tablet, cx));
+            }),
+        )
+        .child(
+            pill_btn(
+                "br-dev-mob",
+                tr("browser.mob", cx),
+                device == BrowserDevicePreset::Phone,
+                t,
+            )
+            .on_click(move |_, _, cx| {
+                br_mob.update(cx, |b, cx| b.set_device(BrowserDevicePreset::Phone, cx));
+            }),
+        )
+        .child(
+            pill_btn(
+                "br-scan-ports",
+                if scanning_ports {
+                    tr("browser.portsBusy", cx)
+                } else {
+                    tr("browser.ports", cx)
+                },
+                false,
+                t,
+            )
+            .on_click(move |_, w, cx| on_scan_ports(w, cx)),
+        )
+        .when(wb.cef_runtime.installed, |row| {
+            let next_eng = if wb.engine_kind == BrowserEngineKind::CefOsr {
+                BrowserEngineKind::ExternalCdp
+            } else {
+                BrowserEngineKind::CefOsr
+            };
+            row.child(
+                pill_btn("br-switch-engine", tr("browser.switchEngine", cx), false, t).on_click(
+                    move |_, _, cx| {
+                        br_eng.update(cx, |b, cx| b.switch_preferred_engine(next_eng, cx));
+                    },
+                ),
+            )
+        })
+        .when(running, |row| {
+            row.child(
+                pill_btn("br-devtools", tr("browser.devtools", cx), false, t).on_click(
+                    move |_, _, cx| {
+                        br_dev.update(cx, |b, cx| b.open_devtools(cx));
+                    },
+                ),
+            )
+        })
+        .when(is_agent, |row| {
+            row.child(
+                pill_btn("br-takeover", tr("browser.takeOver", cx), true, t).on_click(
+                    move |_, _, cx| {
+                        br_take.update(cx, |b, cx| b.take_over(cx));
+                    },
+                ),
+            )
+            .child(
+                danger_btn("br-stop-agent", tr("browser.stopAgent", cx), t).on_click(
+                    move |_, _, cx| {
+                        br_stop.update(cx, |b, cx| b.stop_agent(cx));
+                    },
+                ),
+            )
+        })
+        .when(is_takeover, |row| {
+            row.child(
+                pill_btn("br-release", tr("browser.releaseControl", cx), true, t).on_click(
+                    move |_, _, cx| {
+                        br_rel.update(cx, |b, cx| b.release_takeover(cx));
+                    },
+                ),
+            )
+        })
+        .into_any_element()
+}
+
+/// 渲染探测到的本地开放 Web 端口一键快捷跳转栏。
+pub(crate) fn render_ports_bar(
+    browser: Entity<BrowserCanvasView>,
+    open_ports: Vec<PortProbe>,
+    t: &ZhuyeTheme,
+    cx: &App,
+) -> AnyElement {
+    div()
+        .px(px(10.0))
+        .py(px(4.0))
+        .border_b_1()
+        .border_color(t.line)
+        .bg(t.bg_2)
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap(px(6.0))
+        .child(
+            div()
+                .text_size(px(t.fs_xs))
+                .text_color(t.fg_4)
+                .child(tr("browser.live", cx)),
+        )
+        .children(open_ports.into_iter().map(|p| {
+            let url = p.url.clone();
+            let br = browser.clone();
+            div()
+                .id(SharedString::from(format!("live-port-{}", p.port)))
+                .px(px(6.0))
+                .py(px(1.0))
+                .rounded(px(RADIUS_XS))
+                .bg(t.ok_bg)
+                .text_size(px(t.fs_xs))
+                .text_color(t.ok)
+                .cursor_pointer()
+                .on_click(move |_, _, cx| {
+                    let u = url.clone();
+                    br.update(cx, |b, cx| b.navigate(u, cx));
+                })
+                .child(format!(":{}", p.port))
+        }))
+        .into_any_element()
 }

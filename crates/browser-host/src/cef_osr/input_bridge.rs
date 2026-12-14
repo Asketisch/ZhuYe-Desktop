@@ -4,13 +4,15 @@ use cef::{CefString, ImplBrowserHost, KeyEvent, KeyEventType, MouseButtonType, M
 use serde_json::json;
 use zhuye_browser_ipc::BrowserInputPayload;
 
+use super::render_handler::TabRenderShared;
+
 /// 在 `TID_UI` 上向目标 `BrowserHost` 投递一条原生输入或 IME 事件。
 pub fn dispatch_input_to_cef(
     host: &cef::BrowserHost,
     payload: &BrowserInputPayload,
-    width: u32,
-    height: u32,
+    render: &TabRenderShared,
 ) {
+    let (width, height, _) = render.metrics();
     let w = width.max(1) as f64;
     let h = height.max(1) as f64;
 
@@ -68,17 +70,15 @@ pub fn dispatch_input_to_cef(
             delta_y,
             modifiers,
         } => {
-            let ev = MouseEvent {
-                x: (x * w).round() as i32,
-                y: (y * h).round() as i32,
-                modifiers: cdp_mods_to_cef(*modifiers),
-            };
-            // CEF 滚轮正方向为向上/向右，与浏览面板向下正向约定相反，取反对齐网页滚动直觉。
-            host.send_mouse_wheel_event(
-                Some(&ev),
-                -(delta_x.round() as i32),
-                -(delta_y.round() as i32),
-            );
+            let (ix, iy) = render.accumulate_wheel_delta(*delta_x, *delta_y);
+            if ix != 0 || iy != 0 {
+                let ev = MouseEvent {
+                    x: (x * w).round() as i32,
+                    y: (y * h).round() as i32,
+                    modifiers: cdp_mods_to_cef(*modifiers),
+                };
+                host.send_mouse_wheel_event(Some(&ev), ix, iy);
+            }
         }
         BrowserInputPayload::Key {
             action,

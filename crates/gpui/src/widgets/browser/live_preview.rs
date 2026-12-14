@@ -11,7 +11,7 @@ use crate::app::HostRuntime;
 use crate::stores::{BrowserGpuFrame, BrowserStoreHandle, DockTabKind, browser_store};
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::nav::ShellActions;
-use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, status_dot, theme, tr};
+use crate::ui::primitives::{badge_pill, danger_btn, pill_btn, status_dot, theme, tr, tr_vars};
 
 /// 独立订阅 [`BrowserStoreHandle`] 的嵌入式实时预览卡实体（隔离 60FPS 浏览器帧重绘，不牵连外部消息流）。
 pub struct BrowserLivePreviewView {
@@ -378,4 +378,117 @@ pub fn render_canvas_lease_overlay(
         LeaseStateDto::ParkedOpPending { .. } | LeaseStateDto::Idle => {}
     }
     layers
+}
+
+/// 在画布尚未收到画面或正在连接/导航加载时渲染清晰的状态占位与顶部进度指示。
+pub fn render_canvas_status_layer(
+    has_frame: bool,
+    pending_target: Option<&str>,
+    current_url: Option<&str>,
+    tab_loading: bool,
+    t: &ZhuyeTheme,
+    cx: &App,
+) -> Option<AnyElement> {
+    let is_loading = pending_target.is_some() || tab_loading;
+    let target_label = pending_target
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            current_url
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && *s != "about:blank")
+        });
+
+    if has_frame {
+        if !is_loading {
+            return None;
+        }
+        let msg = target_label
+            .map(|u| tr_vars("browser.loadingUrl", &[("url", u.to_string())], cx))
+            .unwrap_or_else(|| tr("browser.connecting", cx));
+        return Some(
+            div()
+                .id("br-loading-banner")
+                .debug_selector(|| "br-loading-banner".into())
+                .absolute()
+                .top(px(0.0))
+                .left(px(0.0))
+                .right(px(0.0))
+                .flex()
+                .flex_col()
+                .child(div().w_full().h(px(2.0)).bg(t.accent))
+                .child(
+                    div()
+                        .mt(px(6.0))
+                        .ml(px(8.0))
+                        .px(px(8.0))
+                        .py(px(3.0))
+                        .rounded(px(RADIUS_XS))
+                        .bg(t.surface)
+                        .border_1()
+                        .border_color(t.accent_line)
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(status_dot("br-loading-dot", 6.0, t.accent, true))
+                        .child(div().text_size(px(t.fs_xs)).text_color(t.fg_2).child(msg)),
+                )
+                .into_any_element(),
+        );
+    }
+
+    let (title, subtitle) = if is_loading {
+        let msg = target_label
+            .map(|u| tr_vars("browser.loadingUrl", &[("url", u.to_string())], cx))
+            .unwrap_or_else(|| tr("browser.connecting", cx));
+        (msg, tr("browser.previewWaiting", cx))
+    } else {
+        (tr("browser.emptyHint", cx), tr("browser.emptySub", cx))
+    };
+
+    Some(
+        div()
+            .id(if is_loading {
+                "br-loading-empty"
+            } else {
+                "br-empty-placeholder"
+            })
+            .debug_selector(move || {
+                if is_loading {
+                    "br-loading-banner".into()
+                } else {
+                    "br-empty-placeholder".into()
+                }
+            })
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(24.0))
+            .child(
+                div()
+                    .max_w(px(340.0))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.0))
+                    .when(is_loading, |col| {
+                        col.child(status_dot("br-empty-spin", 8.0, t.accent, true))
+                    })
+                    .child(
+                        div()
+                            .text_size(px(t.fs_sm))
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(if is_loading { t.fg } else { t.fg_2 })
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(t.fs_xs))
+                            .text_color(t.fg_4)
+                            .child(subtitle),
+                    ),
+            )
+            .into_any_element(),
+    )
 }

@@ -30,6 +30,23 @@ pub fn normalize_url(input: &str) -> String {
     format!("https://{trimmed}")
 }
 
+/// 归一化用户输入 URL 并按当前浏览器安全策略校验是否允许访问。
+pub(crate) fn normalize_and_validate_url(
+    raw_url: &str,
+    policy: &crate::domain::browser::policy::BrowserPolicyConfig,
+) -> Result<String, String> {
+    let url = normalize_url(raw_url);
+    if url.is_empty() {
+        return Err("地址为空，无法导航".to_string());
+    }
+    if let crate::domain::browser::policy::UrlPolicyVerdict::Deny(reason) =
+        crate::domain::browser::policy::evaluate_url_policy(&url, policy)
+    {
+        return Err(reason);
+    }
+    Ok(url)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -61,5 +78,16 @@ mod tests {
     fn normalize_url_does_not_treat_host_port_as_scheme() {
         assert_eq!(normalize_url("localhost:3000"), "https://localhost:3000");
         assert_eq!(normalize_url("127.0.0.1:8080"), "https://127.0.0.1:8080");
+    }
+
+    #[test]
+    fn normalize_and_validate_url_allows_bare_domain_like_bing_and_blocks_unsafe_schemes() {
+        let policy = crate::domain::browser::policy::BrowserPolicyConfig::default();
+        assert_eq!(
+            normalize_and_validate_url("bing.com", &policy).expect("裸域名应补齐 https 并放行"),
+            "https://bing.com"
+        );
+        assert!(normalize_and_validate_url("   ", &policy).is_err());
+        assert!(normalize_and_validate_url("javascript:alert(1)", &policy).is_err());
     }
 }
