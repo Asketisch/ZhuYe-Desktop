@@ -12,9 +12,7 @@ pub mod message_rows;
 pub mod question_card;
 pub mod queue_strip;
 pub mod scroll_follow;
-pub mod takeover_elicitation;
-pub mod takeover_question;
-pub mod takeovers;
+pub mod takeover;
 pub mod turn_changes;
 
 #[cfg(all(test, feature = "test-support"))]
@@ -25,11 +23,10 @@ mod chat_send_tests;
 mod chat_ux_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod question_card_tests;
-#[cfg(all(test, feature = "test-support"))]
-mod takeover_elicitation_tests;
 
 pub use activity::{activity_rows, activity_summary};
 pub use chat_view::ChatView;
 pub use home::HomeHeroView;
 pub use message_list::MessageListView;
+pub use takeover::{takeover_elicitation, takeover_question, takeovers};
 pub use takeovers::TakeoversView;
