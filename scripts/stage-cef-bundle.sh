@@ -35,7 +35,10 @@ cef_runtime_dir_complete() {
       done
       ;;
     windows)
-      for item in libcef.dll chrome_elf.dll libEGL.dll libGLESv2.dll vk_swiftshader.dll vk_swiftshader_icd.json \
+      # CEF 158 minimal 发行包的 Release/ 与 Resources/ 已由 download-cef 扁平化到此目录：
+      # 无 libEGL/libGLESv2（ANGLE 自 132 起静态链接进 libcef.dll）、无 locales/（语言包在
+      # Resources/ 里由解压改名时成为 locales/*.pak）。按此真实布局核验，勿按老版 standard 包清单。
+      for item in libcef.dll chrome_elf.dll vk_swiftshader.dll vk_swiftshader_icd.json \
           icudtl.dat resources.pak chrome_100_percent.pak chrome_200_percent.pak \
           v8_context_snapshot.bin locales/en-US.pak; do
         [ -s "${dir}/${item}" ] || return 1
@@ -264,7 +267,8 @@ stage_cef_flat_bundle() {
   local required=(icudtl.dat resources.pak chrome_100_percent.pak chrome_200_percent.pak
                   v8_context_snapshot.bin locales/en-US.pak)
   if [ "$os_kind" = windows ]; then
-    required+=(libcef.dll chrome_elf.dll libEGL.dll libGLESv2.dll vk_swiftshader.dll vk_swiftshader_icd.json)
+    # CEF 158 minimal 无独立 libEGL/libGLESv2（ANGLE 已静态链接进 libcef.dll），不得再列为必需。
+    required+=(libcef.dll chrome_elf.dll vk_swiftshader.dll vk_swiftshader_icd.json)
   else
     required+=(libcef.so libvk_swiftshader.so vk_swiftshader_icd.json)
   fi
@@ -278,7 +282,7 @@ stage_cef_flat_bundle() {
     bin_name="zhuye-browser-host.exe"
     install -m 0755 "$sidecar_bin" "${dest_bin_dir}/${bin_name}"
     for item in libcef.dll chrome_elf.dll d3dcompiler_47.dll dxcompiler.dll dxil.dll \
-        libEGL.dll libGLESv2.dll vk_swiftshader.dll vk_swiftshader_icd.json vulkan-1.dll \
+        vk_swiftshader.dll vk_swiftshader_icd.json vulkan-1.dll \
         icudtl.dat snapshot_blob.bin v8_context_snapshot.bin \
         resources.pak chrome_100_percent.pak chrome_200_percent.pak; do
       [ -e "${cef_src_dir}/${item}" ] && cp -a "${cef_src_dir}/${item}" "${dest_cef_dir}/"
@@ -286,7 +290,7 @@ stage_cef_flat_bundle() {
   else
     bin_name="zhuye-browser-host"
     install -m 0755 "$sidecar_bin" "${dest_bin_dir}/${bin_name}"
-    for item in libcef.so libEGL.so libGLESv2.so libvk_swiftshader.so vk_swiftshader_icd.json \
+    for item in libcef.so libvk_swiftshader.so vk_swiftshader_icd.json \
         libvulkan.so.1 icudtl.dat snapshot_blob.bin v8_context_snapshot.bin \
         resources.pak chrome_100_percent.pak chrome_200_percent.pak chrome-sandbox; do
       [ -e "${cef_src_dir}/${item}" ] && cp -a "${cef_src_dir}/${item}" "${dest_cef_dir}/"
