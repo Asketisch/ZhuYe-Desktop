@@ -42,6 +42,21 @@ if grep -Eq "windows-x86([^_]|$)|i686-pc-windows-msvc" "$WF_CI" "$WF_MAIN"; then
   exit 1
 fi
 
+# GitHub-hosted Ubuntu 预装的 packages.microsoft.com 会间歇 403，apt 随后报
+# “no longer signed”，使无关的 apt-get update 以 100 退出（run 49570460836）。
+# 安装步必须先删掉该源，再跑 apt-get update。
+ACTION="${ROOT}/.github/actions/setup-linux-gpui/action.yml"
+ms_line="$(awk 'index($0, "packages") && index($0, "microsoft") { print NR; exit }' "$ACTION")"
+update_line="$(awk '/^[[:space:]]*if sudo apt-get update; then/ { print NR; exit }' "$ACTION")"
+if [ -z "$ms_line" ] || [ -z "$update_line" ] || [ "$ms_line" -ge "$update_line" ]; then
+  echo "FAIL: setup-linux-gpui 必须在 apt-get update 之前处理 packages.microsoft.com 间歇 403" >&2
+  exit 1
+fi
+if ! awk -v start="$ms_line" -v end="$update_line" 'NR>=start && NR<=end && /rm -f/ { found=1 } END { exit !found }' "$ACTION"; then
+  echo "FAIL: 处理 packages.microsoft.com 时必须删除对应 apt 源文件" >&2
+  exit 1
+fi
+
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 

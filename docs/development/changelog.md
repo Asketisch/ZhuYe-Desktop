@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **发布门禁不再被 GitHub runner 预装的 Microsoft apt 源打断（`.github/actions/setup-linux-gpui`）**：`ubuntu-24.04` 镜像自带的 `packages.microsoft.com` 会间歇返回 403，apt 将其报成 “no longer signed” 并使 `apt-get update` 以 100 退出（[run 49570460836](https://github.com/Asketisch/ZhuYe-Desktop/actions/runs/49570460836)）。安装 GPUI 系统库前先移除只含该源的列表，官方镜像瞬时失败时最多再试 3 次。
+
 - **SSH 远端 `zhuye` 缺失时自动安装与建连阶段可视化（`desktop-host` · `gpui` · `docs`）**：
   1. **建连阶段实时推送与自动补装**：`state/remote/connect_flow.rs` 与 `bootstrap_relay.rs` 落地 `RemoteConnectStage`（`Connecting` / `InstallingCli` / `InstalledCli` / `SyncingConfig` / `StartingServe`），建连或 `--resume` 遇到远端 `zhuye` 缺失（`not found` / exit 127）时自动触发安装并重试；`browse_remote_dirs` 顺带探测远端 `zhuye` 状态与 OS/架构，弹窗在打开前即提示将自动安装。
   2. **`gh-proxy.com` 加速安装与桌面端中继兜底**：`bootstrap.rs` 改为优先经 `gh-proxy.com` 拉取 `SHA256SUMS.txt` 校验资产（兼容 Linux `.tar.gz` 与 macOS `.dmg` 的 `hdiutil attach` 无头提取），远端无出站网络或缺 `curl`/`wget` 时由桌面端经 `gh-proxy.com` 下载校验后经 SSH `stdin` 推送安装；`transport::REMOTE_PATH_PRELUDE` 确保 `~/.local/bin` 在 `sh -lc` 下始终可解析。
