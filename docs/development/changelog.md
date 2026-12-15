@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **内置 CEF 安装包瘦身**：macOS DMG 使用 ULMO 并保留完整语言资源，Linux 与 Windows 提高安装包压缩率，发布构建比较原始与优化后体积。离线构建校验本地 CEF SDK，产物门禁直接验证本地网页渲染与 CDP。
+
 - **前移 `zhuye-agent` 至 `1f081e4`（含 `v0.1.26` 与共享 Docker 底座）（`docs` · `AGENTS.md`）**：submodule 自 `cac2495` 前移至 `1f081e4`（协议 `Op` 30 / `EventMsg` 66、49 个工作区 crate 清单、外部依赖与 `zhuye-session`/`zhuye-config` 装配面零变化，上游仅含 `v0.1.26` 版本号、`zhuye-shell` 单测轮询修复、两段式发版门禁及共享 `docker/` 容器底座；跨平台脚本已由 `7c6bf59` 接入），同步更新能力矩阵审计锚行与根 `AGENTS.md` 上游 `docker/` 索引。
 
 - **前移 `zhuye-agent` 至 `v0.1.25`（`cac2495`）并对齐工作区依赖与 MSRV 1.89（`Cargo.toml` · `desktop-host` · `gpui` · `browser-host`）**：submodule 自 `59e33c5` 前移至 `cac2495`（包含依赖栈裁剪、`zhuye-goal` Windows `%ComSpec%` 校验回退、`zhuye-core` `check_stop` 收尾前 steering 收割竞态修复及 `zhuye-shell` Windows 编译修复，协议 `Op` 30 / `EventMsg` 66 不变）；根清单补齐 `opentelemetry-http`、将 `opentelemetry-otlp` 切至无默认 `http-proto`/`trace` 特性、升级 `reqwest` 0.13 / `thiserror` 2 / MSRV `1.89` 并移除冗余 `once_cell` 与 `schemars`；`desktop-host` 迁移 `reqwest::Url` → `url::Url` 与 `LazyLock`，并适配 `gpui`/`browser-host` `as_chunks` / `as_chunks_mut` Clippy 规则。

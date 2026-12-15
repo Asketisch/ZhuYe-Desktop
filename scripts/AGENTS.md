@@ -10,7 +10,7 @@
 
 | 脚本 | 干什么 | 关键入口 |
 |---|---|---|
-| `build.sh` | 按 OS 选默认打包目标且默认全量内置 CEF OSR 的纯 Rust GPUI 原生构建 | `--fast` / `--offline` / `--locked` / `--universal` / `--bundles=` / `--target=` / `--sync-app` / `--dry-run` |
+| `build.sh` | 按 OS 选默认打包目标且默认全量内置 CEF OSR 的纯 Rust GPUI 原生构建 | `--fast` / `--offline` / `--locked` / `--universal` / `--bundles=` / `--target=` / `--sync-app` / `--compare-compression` / `--dry-run` |
 | `stage-cef-bundle.sh` | 跨平台内置 CEF OSR Sidecar 定位、locale 裁剪、`runtime-meta.json` 写入、macOS Helper 签名与 WiX XML 装配助手（供 `build.sh` 调用） | `find_target_cef_dir` / `stage_cef_macos_bundle` / `merge_universal_macos_cef` / `stage_cef_flat_bundle` / `emit_cef_wix_fragments` |
 | `create_tag.sh` | 两段式严谨发版：`--prepare`（本地终检+bump/支持 `--allow-current`+CHANGELOG 转正+推 `main`）/ `--status` / `--tag`（智能免重复 CEF 重编，改过打包链再自动要求 `release` 演练） | `--prepare` / `--status` / `--tag` / `--allow-current` / `--require-release-drill` / `--skip-release-drill` / `--full` / `--dispatch` / `--watch` / `--dry-run` / `--no-push` / `--yes` |
 | `workflow.sh` | 零参数交互总控入口：展示仓库状态与方案菜单（日常轻检 / Docker 跨平台 / CI 演练 / 发版打 Tag / 清缓存），回显等价命令并调用其余脚本 | 无参数（支持 `--once` / `-h`） |
@@ -44,6 +44,8 @@
 - Windows：`setup`（默认通过 Inno Setup 6 `ISCC.exe` 生成支持用户级/提权切换与原生架构拦截的双语图形安装向导 `ZhuYe_<ver>_<arch>-setup.exe`）、`msi`（自动探测 WiX Toolset v3 `candle`/`light` 或 v4 `wix` CLI 生成 `ZhuYe_<ver>_<arch>_en-US.msi`，v3 下 `arm64` 显式设 `InstallerVersion="500"`，并经 `emit_cef_wix_fragments` 将 `zhuye-browser-host.exe` 与 `cef\` 组件打入 `<Feature>`）与可选便携单文件 `exe`；MSVC 构建通过 `crates/gpui/build.rs` 内嵌 `assets/windows/app-manifest.xml`、`assets/icons/icon.ico` 与 `VS_VERSION_INFO`（`embed-resource`），目标架构由 `--target` 或 `rustc -vV` 推导（支持 `x64` / `arm64`，已停止 32 位 `x86` 支持）
 - `gen-latest-json.sh`：扫描 `.dmg` / `.AppImage` / `.deb` / `-setup.exe` / `.msi` / `.exe`，输出含 SHA-256、字节大小与分格式 `packages` 的 `latest.json`（Windows 主格式优先 `setup` → `msi` → `exe`；强校验 `darwin-arm64` / `darwin-x86_64` / `linux-x86_64` / `windows-x86_64` / `windows-arm64` 五大主键与可选 `--require-formats=`，并写入 `darwin-aarch64` / `windows-aarch64` 兼容别名；门禁自测 `tests/static/gen-latest-json.test.sh`）
 - `gen-desktop-release-notes.py`：配合 `.github/workflows/release.yml`（`make_latest: 'true'`）产出结构化可点击下载矩阵、内置 CEF OSR 说明与折叠 SHA256SUMS，缺包时 Fail-Closed 报错阻断发布；门禁自测 `tests/static/release-workflows.test.sh`
+- 安装包压缩采用 macOS ULMO、Windows Setup LZMA2 ultra64、MSI high、Linux DEB xz 9 和 AppImage zstd 19。正式 CI 自动生成同输入压缩对照，未缩小时保留基线，本地可传 `--compare-compression`。macOS 保留全部 CEF 语言。
+- `--offline` 在启动 Cargo 前验证本地 CEF Minimal SDK 的版本、架构和必要文件，缺失即失败，避免构建脚本自行联网。
 - `--fast` 使用 `--profile release-fast`；`--offline` / `--locked` 透传 Cargo；`CARGO_BUILD_ARGS` 支持追加构建参数；`--universal`（仅 macOS）并行编译 arm64/x86_64（含双架构 CEF Slice）后 `lipo -create`；`--sync-app` 快速替换现有 `ZhuYe.app` 内的 `zhuye-desktop` 并保持/更新内置 `ZhuyeBrowserHost.app` 重签；`--dry-run` 打印执行计划不写入。
 
 ### `create_tag.sh` —— 两段式严谨发版与工作区版本同步契约

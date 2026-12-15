@@ -35,6 +35,8 @@ BrowserActuator (`crates/desktop-host/src/browser_backend/actuator/mod.rs`)
 
 所有动作受 `BrowserActuator::run_agent_op` 租约与取消保护（若目标页处于 `Parked` 停泊态则操作期间自动短暂唤醒合成器并在结束后恢复）；用户在 Canvas 浮条、工具栏、Agents 标签或 Chat 活动预览卡点击 **接管（Take Over）** 或 **停止（Stop）** 时，立刻取消 `CancellationToken` 并返回结构化 `USER_TAKEOVER` / `USER_STOP`。
 
+macOS 安装包采用 ULMO 压缩并保留完整 CEF 语言资源。Linux 和 Windows 分别使用更高压缩等级，发布构建比较同一输入的基线体积。离线构建要求本地具有匹配版本和架构的 CEF Minimal SDK。
+
 ## 3. 原生前端交互与内置 CEF 打包分发
 
 - **CJK 输入法与快捷键**：`BrowserCanvasView` 实现 `gpui_kit::EntityInputHandler`（Preedit `ImeSetComposition` / 上屏 `InsertText` / 候选框锚点）及 `Cmd/Ctrl+R`、`Cmd+[` / `]`、`Cmd+T`。

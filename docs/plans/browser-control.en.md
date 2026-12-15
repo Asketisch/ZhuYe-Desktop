@@ -35,6 +35,8 @@ BrowserActuator (`crates/desktop-host/src/browser_backend/actuator/mod.rs`)
 
 All operations are guarded by `BrowserActuator::run_agent_op` leases and cancellation (if a target tab is `Parked`, the compositor wakes briefly for the op and returns to `Parked` afterward). When the user clicks **Take Over** or **Stop** on the Canvas floating bar, toolbar, Agents tab, or Chat live-preview card, the active `CancellationToken` cancels immediately and returns structured `USER_TAKEOVER` / `USER_STOP`.
 
+macOS installers use ULMO compression and retain all CEF locales. Linux and Windows use higher compression settings, and release builds compare package sizes against the same input. Offline builds require a matching local CEF Minimal SDK.
+
 ## 3. Native Frontend Interaction & Built-in CEF Bundling
 
 - **CJK IME & shortcuts**: `BrowserCanvasView` implements `gpui_kit::EntityInputHandler` (preedit `ImeSetComposition` / commit `InsertText` / candidate anchor) alongside `Cmd/Ctrl+R`, `Cmd+[` / `]`, and `Cmd+T`.
