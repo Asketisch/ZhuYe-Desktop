@@ -163,7 +163,7 @@ impl Render for TitleBarView {
                             .cursor_pointer()
                             .hover(move |s| s.bg(fill_hover))
                             .on_click(|_, _, cx| {
-                                NavController::go_home(cx);
+                                NavController::start_new_chat(cx);
                             })
                             .child(
                                 gpui_kit::component::Icon::new(IconName::Folder)

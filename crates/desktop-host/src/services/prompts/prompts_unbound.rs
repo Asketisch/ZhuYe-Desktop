@@ -48,7 +48,7 @@ pub(in crate::services) async fn handle_unbound(
                     groups: snap.groups,
                 }),
             );
-            let _ = agent.session_tx().send(ev);
+            let _ = agent.global_event_tx().send(ev);
         }
         PromptAction::Switch { layer } => {
             emit_unbound_prompt_switched(agent, &sub_id, layer.as_deref().unwrap_or("reload"));
@@ -108,7 +108,7 @@ fn emit_unbound_prompt_switched(agent: &MinimalAgent, sub_id: &str, action: &str
             fallback_reason: snap.fallback_reason,
         }),
     );
-    let _ = agent.session_tx().send(ev);
+    let _ = agent.global_event_tx().send(ev);
 }
 
 fn fail_unbound_prompt(
@@ -126,7 +126,7 @@ fn fail_unbound_prompt(
             details,
         }),
     );
-    let _ = agent.session_tx().send(ev);
+    let _ = agent.global_event_tx().send(ev);
     HostError {
         msg: message.to_string(),
     }

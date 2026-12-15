@@ -259,10 +259,7 @@ impl SidebarView {
                     .w_full()
                     .justify_center()
                     .on_click(|_, _, cx| {
-                        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                            h.0.update(cx, |s, cx| s.clear_to_home(cx));
-                        }
-                        NavController::go_home(cx);
+                        NavController::start_new_chat(cx);
                     }),
             )
             .child(

@@ -248,3 +248,159 @@ async fn deactivate_session_cancels_and_removes_background_thread() {
     let current = agent.sessions().current_thread().unwrap();
     assert!(!Arc::ptr_eq(&current, &thread_a));
 }
+
+#[tokio::test]
+async fn set_workspace_unbinds_demotes_active_session_and_preserves_scoped_fifo() {
+    let ws_a = tempfile::tempdir().expect("ws_a");
+    let ws_x = tempfile::tempdir().expect("ws_x");
+    let agent = MinimalAgent::new_empty_isolated();
+    agent.set_workspace(ws_a.path().to_path_buf());
+    agent.set_cfg_for_test(zhuye_config::ZhuyeConfig::default());
+    agent.install_agent_thread().await;
+
+    let mut scoped_rx = agent.subscribe_scoped_events();
+    let mut fg_rx = agent.subscribe_session();
+    let mut bg_rx = agent.subscribe_background();
+
+    let sid_a = ThreadId::new();
+    agent
+        .sessions()
+        .rebind(&agent, sid_a, vec![], None)
+        .unwrap();
+    let thread_a = agent.sessions().current_thread().unwrap();
+
+    // 切工作区前，A 的事件携带 sid_a 进入统一作用域通道并走兼容前台通道。
+    agent.sessions().route_event(
+        &thread_a,
+        Some(sid_a),
+        Event::new(
+            "t1",
+            EventMsg::AgentMessageDelta(zhuye_protocol::event_msg::AgentMessageDelta {
+                delta: "before-switch".into(),
+            }),
+        ),
+    );
+
+    // 模拟用户打开新目录 X：必须无损降级会话 A 并重建基于 X 的未绑定占位线程。
+    crate::services::workspaces::set_workspace(&agent, ws_x.path().display().to_string(), None)
+        .await
+        .expect("set_workspace should succeed");
+
+    assert_eq!(
+        agent.bound_session_id(),
+        None,
+        "切换工作区后必须解除前台会话绑定"
+    );
+    assert!(
+        crate::workspace::same_path(&agent.workspace(), ws_x.path()),
+        "宿主机工作区必须已切到新目录 X"
+    );
+    let placeholder = agent
+        .sessions()
+        .current_thread()
+        .expect("placeholder thread");
+    assert!(
+        !Arc::ptr_eq(&placeholder, &thread_a),
+        "切换目录后必须构建指向新目录的占位线程"
+    );
+    assert!(
+        !thread_a.cancel_token().is_cancelled(),
+        "切目录降级旧会话 A 不得取消其正在进行的任务"
+    );
+    assert!(
+        agent
+            .sessions()
+            .bg_state
+            .lock()
+            .threads
+            .iter()
+            .any(|(s, _)| *s == sid_a),
+        "原会话 A 必须已进入后台保活表"
+    );
+
+    // 切换目录后，线程 A 后续流式产出只能进后台与带 Some(sid_a) 的统一通道，不得再进旧 fg_rx。
+    agent.sessions().route_event(
+        &thread_a,
+        Some(sid_a),
+        Event::new(
+            "t1",
+            EventMsg::AgentMessageDelta(zhuye_protocol::event_msg::AgentMessageDelta {
+                delta: "after-switch".into(),
+            }),
+        ),
+    );
+
+    let mut scoped_deltas = Vec::new();
+    while let Ok(scoped) = scoped_rx.try_recv() {
+        if let EventMsg::AgentMessageDelta(d) = scoped.event.msg {
+            scoped_deltas.push((scoped.session_id.map(|s| s.to_string()), d.delta));
+        }
+    }
+    let sid_str = sid_a.to_string();
+    assert_eq!(
+        scoped_deltas,
+        vec![
+            (Some(sid_str.clone()), "before-switch".to_string()),
+            (Some(sid_str), "after-switch".to_string()),
+        ],
+        "统一作用域通道必须以严格 FIFO 保留切换前后的会话归属标识"
+    );
+
+    let mut fg_deltas = Vec::new();
+    while let Ok(ev) = fg_rx.try_recv() {
+        if let EventMsg::AgentMessageDelta(d) = ev.msg {
+            fg_deltas.push(d.delta);
+        }
+    }
+    assert_eq!(fg_deltas, vec!["before-switch".to_string()]);
+
+    let (bg_sid, bg_ev) = bg_rx.try_recv().expect("切换后 A 的事件必须进入后台通道");
+    assert_eq!(bg_sid, sid_a);
+    assert!(matches!(
+        bg_ev.msg,
+        EventMsg::AgentMessageDelta(d) if d.delta == "after-switch"
+    ));
+}
+
+#[tokio::test]
+async fn remote_event_carries_session_scope_across_workspace_clear() {
+    let agent = MinimalAgent::new_empty_isolated();
+    let mut scoped_rx = agent.subscribe_scoped_events();
+    let sid_r = ThreadId::new();
+    let sid_r_str = sid_r.to_string();
+    agent
+        .sessions()
+        .set_foreground_remote(Some(sid_r_str.clone()));
+
+    crate::state::remote::pump::route_remote_event(
+        &agent,
+        &sid_r_str,
+        Event::new(
+            "r1",
+            EventMsg::AgentMessageDelta(zhuye_protocol::event_msg::AgentMessageDelta {
+                delta: "remote-1".into(),
+            }),
+        ),
+    );
+
+    crate::services::workspaces::clear_workspace(&agent)
+        .await
+        .expect("clear_workspace should succeed");
+    assert!(!agent.is_foreground_remote());
+
+    crate::state::remote::pump::route_remote_event(
+        &agent,
+        &sid_r_str,
+        Event::new(
+            "r1",
+            EventMsg::AgentMessageDelta(zhuye_protocol::event_msg::AgentMessageDelta {
+                delta: "remote-2".into(),
+            }),
+        ),
+    );
+
+    let first = scoped_rx.try_recv().expect("remote-1");
+    let second = scoped_rx.try_recv().expect("remote-2");
+    assert_eq!(first.session_id.as_deref(), Some(sid_r_str.as_str()));
+    assert_eq!(second.session_id.as_deref(), Some(sid_r_str.as_str()));
+}

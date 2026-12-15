@@ -45,7 +45,7 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
     let inner = Arc::clone(&agent.inner);
     let tools = agent.inner.tools.clone();
     let mount_lock = Arc::clone(&agent.inner.plugin_mount_lock);
-    let session_tx = agent.session_tx();
+    let session_tx = agent.global_event_tx();
     let workspace = agent.workspace();
     let PluginMount {
         sid,

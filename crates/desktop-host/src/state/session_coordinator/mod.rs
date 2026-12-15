@@ -12,6 +12,7 @@
 pub(crate) mod background;
 pub(crate) mod rebind;
 pub(crate) mod recorder_guard;
+pub(crate) mod unbind;
 
 #[cfg(test)]
 mod lifecycle_tests;
@@ -33,6 +34,69 @@ use recorder_guard::RecorderGate;
 
 /// Session-level broadcast 通道容量。
 pub const SESSION_BROADCAST_CAPACITY: usize = 1024;
+/// 统一作用域事件通道容量（汇聚前台与后台会话及宿主全局事件）。
+pub const SCOPED_BROADCAST_CAPACITY: usize = 4096;
+
+/// 带来源会话标识的事件信封（宿主 -> 前端窗口唯一事实源）。
+#[derive(Debug, Clone)]
+pub struct ScopedSessionEvent {
+    /// 事件归属会话 ID（与前端 `loaded_session_id` 字符串形式一致）；宿主机全局或占位事件为 `None`。
+    pub session_id: Option<Arc<str>>,
+    /// 原始协议事件载荷。
+    pub event: Event,
+}
+
+/// 宿主级全球事件发送句柄：同时投递至兼容 `session_tx` 与统一 `scoped_tx(session_id: None)`。
+#[derive(Clone, Debug)]
+pub struct GlobalEventTx {
+    session_tx: broadcast::Sender<Event>,
+    scoped_tx: Option<broadcast::Sender<ScopedSessionEvent>>,
+}
+
+/// 全局广播通道无任何活跃订阅者时的轻量零字节错误。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoGlobalReceiversError;
+
+impl std::fmt::Display for NoGlobalReceiversError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("no active receivers on global event broadcast")
+    }
+}
+
+impl std::error::Error for NoGlobalReceiversError {}
+
+impl GlobalEventTx {
+    /// 发送一条宿主机级全局事件，并镜像到兼容旧通道；任一通道存在订阅者即视为送达。
+    pub fn send(&self, event: Event) -> Result<usize, NoGlobalReceiversError> {
+        let scoped_rx = self
+            .scoped_tx
+            .as_ref()
+            .and_then(|tx| {
+                tx.send(ScopedSessionEvent {
+                    session_id: None,
+                    event: event.clone(),
+                })
+                .ok()
+            })
+            .unwrap_or(0);
+        let legacy_rx = self.session_tx.send(event).unwrap_or(0);
+        let total = scoped_rx + legacy_rx;
+        if total > 0 {
+            Ok(total)
+        } else {
+            Err(NoGlobalReceiversError)
+        }
+    }
+}
+
+impl From<broadcast::Sender<Event>> for GlobalEventTx {
+    fn from(session_tx: broadcast::Sender<Event>) -> Self {
+        Self {
+            session_tx,
+            scoped_tx: None,
+        }
+    }
+}
 
 /// 后台会话线程表上限。切走的会话保留后台运行；超限按「空闲优先、最旧兜底」驱逐。
 pub const MAX_BACKGROUND_THREADS: usize = 8;
@@ -59,12 +123,14 @@ pub(crate) struct SessionCoordinator {
     pub(super) foreground_remote_ws: ParkingMutex<Option<(String, String)>>,
     pub(super) session_tx: broadcast::Sender<Event>,
     pub(super) background_tx: broadcast::Sender<(ThreadId, Event)>,
+    pub(super) scoped_tx: broadcast::Sender<ScopedSessionEvent>,
 }
 
 impl SessionCoordinator {
     pub(crate) fn new() -> Self {
         let (session_tx, _) = broadcast::channel(SESSION_BROADCAST_CAPACITY);
         let (background_tx, _) = broadcast::channel(SESSION_BROADCAST_CAPACITY);
+        let (scoped_tx, _) = broadcast::channel(SCOPED_BROADCAST_CAPACITY);
         let (rebind_generation, _) = watch::channel(0u64);
         Self {
             thread: ParkingMutex::new(None),
@@ -79,6 +145,7 @@ impl SessionCoordinator {
             foreground_remote_ws: ParkingMutex::new(None),
             session_tx,
             background_tx,
+            scoped_tx,
         }
     }
 
@@ -129,19 +196,73 @@ impl SessionCoordinator {
         self.background_tx.subscribe()
     }
 
+    /// 订阅带会话归属作用域的统一 FIFO 事件流。
+    pub(crate) fn subscribe_scoped_events(&self) -> broadcast::Receiver<ScopedSessionEvent> {
+        self.scoped_tx.subscribe()
+    }
+
     /// 获取前台广播发送方句柄。
     pub(crate) fn session_tx(&self) -> broadcast::Sender<Event> {
         self.session_tx.clone()
     }
 
-    /// 向前台会话通道发送事件（无订阅者时静默忽略）。
+    /// 获取宿主机级全球事件发送句柄（同步投递到作用域通道与兼容前台通道）。
+    pub(crate) fn global_event_tx(&self) -> GlobalEventTx {
+        GlobalEventTx {
+            session_tx: self.session_tx.clone(),
+            scoped_tx: Some(self.scoped_tx.clone()),
+        }
+    }
+
+    /// 发送宿主机级全局事件（镜像到统一作用域通道 `session_id: None` 与兼容 `session_tx`）。
     pub(crate) fn emit_session_event(&self, event: Event) {
+        let _ = self.scoped_tx.send(ScopedSessionEvent {
+            session_id: None,
+            event: event.clone(),
+        });
         let _ = self.session_tx.send(event);
     }
 
-    /// 向后台会话通道发送事件（无订阅者时静默忽略）。
+    /// 发送仅后台语义的合成生命周期事件（镜像到统一作用域通道与 `background_tx`）。
     pub(crate) fn emit_background_event(&self, sid: ThreadId, event: Event) {
+        let scoped_sid: Arc<str> = Arc::from(sid.to_string());
+        let _ = self.scoped_tx.send(ScopedSessionEvent {
+            session_id: Some(scoped_sid),
+            event: event.clone(),
+        });
         let _ = self.background_tx.send((sid, event));
+    }
+
+    /// 线程事件统一分流出口：统一通道单次投递带 `sid` 事件，同时维护旧前后台通道兼容。
+    pub(crate) fn emit_scoped_thread_event(
+        &self,
+        sid: Option<ThreadId>,
+        is_foreground: bool,
+        event: Event,
+    ) {
+        let scoped_sid = sid.map(|id| Arc::<str>::from(id.to_string()));
+        let _ = self.scoped_tx.send(ScopedSessionEvent {
+            session_id: scoped_sid,
+            event: event.clone(),
+        });
+        if is_foreground {
+            let _ = self.session_tx.send(event);
+        } else if let Some(sid) = sid {
+            let _ = self.background_tx.send((sid, event));
+        }
+    }
+
+    /// 远端会话事件统一分流出口：始终标注远端 `sid` 进入统一作用域通道。
+    pub(crate) fn emit_scoped_remote_event(&self, sid: &str, is_foreground: bool, event: Event) {
+        let _ = self.scoped_tx.send(ScopedSessionEvent {
+            session_id: Some(Arc::from(sid)),
+            event: event.clone(),
+        });
+        if is_foreground {
+            let _ = self.session_tx.send(event);
+        } else if let Ok(tid) = ThreadId::parse_str(sid) {
+            let _ = self.background_tx.send((tid, event));
+        }
     }
 
     /// 当前前台远程会话 id。
@@ -251,6 +372,15 @@ impl SessionCoordinator {
             initial_mode,
             initial_prompt,
         )
+    }
+
+    /// 将当前前台会话退居后台保活并重建基于最新工作区的未绑定占位线程。
+    pub(crate) fn unbind_foreground(
+        &self,
+        agent: &MinimalAgent,
+        force_rebuild_placeholder: bool,
+    ) -> anyhow::Result<()> {
+        unbind::unbind_foreground(self, agent, force_rebuild_placeholder)
     }
 
     /// 为当前槽内线程启动唯一事件转发任务。

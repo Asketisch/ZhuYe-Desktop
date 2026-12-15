@@ -100,6 +100,13 @@ pub async fn delete_session(agent: &MinimalAgent, id: ThreadId) -> HostResult<()
     } else {
         tracing::debug!("[zhuye-gui] delete_session: {} not found (no-op)", id);
     }
+    if agent.bound_session_id().is_none()
+        && agent
+            .current_thread()
+            .is_some_and(|t| t.cancel_token().is_cancelled())
+    {
+        let _ = agent.sessions().unbind_foreground(agent, true);
+    }
     Ok(())
 }
 
@@ -122,6 +129,13 @@ pub async fn archive_session(agent: &MinimalAgent, id: ThreadId) -> HostResult<(
         tracing::info!("[zhuye-gui] archived session {} ({} paths)", id, moved);
     } else {
         tracing::debug!("[zhuye-gui] archive_session: {} not found (no-op)", id);
+    }
+    if agent.bound_session_id().is_none()
+        && agent
+            .current_thread()
+            .is_some_and(|t| t.cancel_token().is_cancelled())
+    {
+        let _ = agent.sessions().unbind_foreground(agent, true);
     }
     Ok(())
 }

@@ -50,7 +50,7 @@ impl ComposerView {
         cx.spawn_in(window, async move |weak, cx| {
             let wt_name_bg = wt_name.clone();
             let res = host
-                .spawn(async move {
+                .spawn_transition(async move {
                     let wt = services::git::create_worktree_async(
                         &agent,
                         &wt_name_bg,

@@ -66,6 +66,7 @@ pub(super) async fn deactivate_session(
             thread.cancel_token().cancel();
         }
         *coord.bound_session_id.lock() = None;
+        crate::state::exec_tools::unwire_goal_queue(agent);
         if let Some(mut driver) = agent.inner.cron_driver.lock().take() {
             driver.stop();
         }

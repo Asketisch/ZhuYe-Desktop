@@ -79,7 +79,7 @@ fn spawn_poller(
     let cancel = CancellationToken::new();
     let child_cancel = cancel.clone();
     let controller = Arc::new(SmartSwitchController::new(registry, tracker));
-    let session_tx = agent.session_tx();
+    let session_tx = agent.global_event_tx();
 
     agent.spawn_task(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(SMART_SWITCH_POLL_SECS));

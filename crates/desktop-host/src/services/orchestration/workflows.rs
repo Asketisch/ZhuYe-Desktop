@@ -161,7 +161,7 @@ pub async fn run_discussion(
         agent: agent.clone(),
         id: cancel_id,
     };
-    let tx = agent.session_tx();
+    let tx = agent.global_event_tx();
     let sink: DiscussionEventSink = Arc::new(move |evt: EventMsg| {
         let _ = tx.send(Event {
             id: EVENT_ID_NONE.to_string(),

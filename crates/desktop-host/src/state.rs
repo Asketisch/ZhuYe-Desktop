@@ -30,6 +30,7 @@ pub(crate) mod submit;
 
 pub use agent::AgentStatus;
 pub use autopilot::AutopilotDriverHandle;
+pub use session_coordinator::{GlobalEventTx, ScopedSessionEvent};
 
 /// 主结构:封装一个 `AgentThread` + session 级 broadcast + 共享 config/tools。
 ///
@@ -133,9 +134,19 @@ impl MinimalAgent {
         self.inner.sessions.subscribe_background()
     }
 
+    /// 订阅统一 FIFO 作用域事件流（带来源会话 `session_id: Option<Arc<str>>`）。
+    pub fn subscribe_scoped_events(&self) -> broadcast::Receiver<ScopedSessionEvent> {
+        self.inner.sessions.subscribe_scoped_events()
+    }
+
     /// 会话广播发送方句柄（MCP/LSP 生命周期事件反向推送用）。
     pub fn session_tx(&self) -> broadcast::Sender<Event> {
         self.inner.sessions.session_tx()
+    }
+
+    /// 宿主机级全球事件发送方句柄（同步写统一作用域通道与兼容前台通道）。
+    pub fn global_event_tx(&self) -> GlobalEventTx {
+        self.inner.sessions.global_event_tx()
     }
 
     /// 统一会话生命周期协调器（仅供 `crates/desktop-host` 内部子模块与服务调用）。
