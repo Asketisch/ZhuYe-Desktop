@@ -18,11 +18,47 @@ print(m.group(1))
 PY
 }
 
+# 判定目录是否为可直接装配的完整 CEF 运行时（文件齐全且非空）。
+# 仅凭单个 libcef.* 存在会误判：构建目录中常有链接/拷贝出的单个库文件，
+# 故必须像 stage_cef_flat_bundle / stage_cef_macos_bundle 的硬校验那样逐项核对。
+cef_runtime_dir_complete() {
+  local platform="$1" dir="$2" item
+  [ -n "$dir" ] && [ -d "$dir" ] || return 1
+  case "$platform" in
+    macos)
+      local framework="${dir}/Chromium Embedded Framework.framework"
+      [ -d "$framework" ] || return 1
+      for item in "Chromium Embedded Framework" "Resources/icudtl.dat" "Resources/resources.pak" \
+          "Resources/chrome_100_percent.pak" "Resources/chrome_200_percent.pak" \
+          "Resources/en.lproj/locale.pak" "Libraries/libvk_swiftshader.dylib" "Libraries/vk_swiftshader_icd.json"; do
+        [ -s "${framework}/${item}" ] || return 1
+      done
+      ;;
+    windows)
+      for item in libcef.dll chrome_elf.dll libEGL.dll libGLESv2.dll vk_swiftshader.dll vk_swiftshader_icd.json \
+          icudtl.dat resources.pak chrome_100_percent.pak chrome_200_percent.pak \
+          v8_context_snapshot.bin locales/en-US.pak; do
+        [ -s "${dir}/${item}" ] || return 1
+      done
+      ;;
+    *)
+      for item in libcef.so libvk_swiftshader.so vk_swiftshader_icd.json \
+          icudtl.dat resources.pak chrome_100_percent.pak chrome_200_percent.pak \
+          v8_context_snapshot.bin locales/en-US.pak; do
+        [ -s "${dir}/${item}" ] || return 1
+      done
+      ;;
+  esac
+}
+
 # 按目标架构优先级定位与当前编译目标完全匹配的 CEF 运行时目录（禁止跨架构混捡）。
+# 候选根目录按「完整运行时优先」逐一核验：根目录自身完整时直接命中，否则才向下
+# 深度搜索同完整性标准的子目录——避免浅层残缺副本（如构建目录中的单个 libcef.dll）
+# 抢在真正的 SDK 之前被误选（CI 49601421130 Windows 打包腿实证）。
 # 参数: <platform_slug: macos|linux|windows> <target_build_dir> <binary_dir> [explicit_override]
 find_target_cef_dir() {
   local platform="$1" target_build_dir="$2" binary_dir="$3" explicit="${4:-}"
-  local root cand
+  local root cand cand_dir
   local roots=()
   [ -n "$explicit" ] && roots+=("$explicit")
   [ -n "${ZHUYE_CEF_DIR:-}" ] && roots+=("$ZHUYE_CEF_DIR")
@@ -38,30 +74,39 @@ find_target_cef_dir() {
     [ -e "$root" ] || continue
     case "$platform" in
       macos)
-        if [ -d "${root}/Chromium Embedded Framework.framework" ]; then
+        if cef_runtime_dir_complete macos "$root"; then
           printf '%s' "$root"; return 0
         fi
         cand="$(find "$root" -maxdepth 5 -type d -name "Chromium Embedded Framework.framework" 2>/dev/null | head -n 1 || true)"
         if [ -n "$cand" ]; then
-          dirname "$cand"; return 0
+          cand_dir="$(dirname "$cand")"
+          if cef_runtime_dir_complete macos "$cand_dir"; then
+            printf '%s' "$cand_dir"; return 0
+          fi
         fi
         ;;
       windows)
-        if [ -f "${root}/libcef.dll" ]; then
+        if cef_runtime_dir_complete windows "$root"; then
           printf '%s' "$root"; return 0
         fi
         cand="$(find "$root" -maxdepth 5 -type f -name "libcef.dll" 2>/dev/null | head -n 1 || true)"
         if [ -n "$cand" ]; then
-          dirname "$cand"; return 0
+          cand_dir="$(dirname "$cand")"
+          if cef_runtime_dir_complete windows "$cand_dir"; then
+            printf '%s' "$cand_dir"; return 0
+          fi
         fi
         ;;
       *)
-        if [ -f "${root}/libcef.so" ]; then
+        if cef_runtime_dir_complete linux "$root"; then
           printf '%s' "$root"; return 0
         fi
         cand="$(find "$root" -maxdepth 5 -type f -name "libcef.so" 2>/dev/null | head -n 1 || true)"
         if [ -n "$cand" ]; then
-          dirname "$cand"; return 0
+          cand_dir="$(dirname "$cand")"
+          if cef_runtime_dir_complete linux "$cand_dir"; then
+            printf '%s' "$cand_dir"; return 0
+          fi
         fi
         ;;
     esac
