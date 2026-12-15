@@ -44,6 +44,7 @@
 | 外部集成：MCP / LSP / computer-use / browser / shell / git | [crates/integrations/](zhuye-agent/crates/integrations/AGENTS.md) |
 | 运行时与入口：StateGraph / headless / CLI / facade / PyO3 | [crates/runtime/](zhuye-agent/crates/runtime/AGENTS.md) |
 | 上游构建 · 发布 · 冒烟 · 插件打包脚本 | [scripts/](zhuye-agent/scripts/AGENTS.md) |
+| 跨平台 Docker CI 容器底座 | [docker/](zhuye-agent/docker/AGENTS.md) |
 | 双 SDK：Python / TypeScript | [sdks/](zhuye-agent/sdks/AGENTS.md) |
 | 上游测试分层与覆盖矩阵 | [tests/](zhuye-agent/tests/AGENTS.md) |
 
