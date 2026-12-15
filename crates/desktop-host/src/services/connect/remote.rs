@@ -4,7 +4,7 @@ pub use crate::domain::tailscale::TailscaleStatus;
 use serde::Serialize;
 
 use crate::error::{HostError, HostResult};
-pub use crate::state::remote::RemoteHost;
+pub use crate::state::remote::{RemoteConnectStage, RemoteHost};
 pub use crate::state::{MinimalAgent, RemoteConfig};
 
 /// 远程配置的脱敏快照（不外泄完整 auth_token，仅汇报就绪状态）。
@@ -221,6 +221,16 @@ pub async fn bootstrap_remote_host_with_password(
     host: &str,
     password: Option<String>,
 ) -> HostResult<String> {
+    bootstrap_remote_host_with_progress(agent, host, password, None).await
+}
+
+/// 同 [`bootstrap_remote_host_with_password`]，支持推送安装阶段进度（含桌面端中继切换）。
+pub async fn bootstrap_remote_host_with_progress(
+    agent: &MinimalAgent,
+    host: &str,
+    password: Option<String>,
+    progress_tx: Option<&tokio::sync::mpsc::UnboundedSender<RemoteConnectStage>>,
+) -> HostResult<String> {
     let entry = crate::state::remote::load_hosts()
         .into_iter()
         .find(|h| h.name == host)
@@ -228,12 +238,17 @@ pub async fn bootstrap_remote_host_with_password(
             msg: format!("远程主机不存在: {host}"),
         })?;
     let effective_pw = resolve_effective_password(Some(&entry.name), entry.has_password, password);
-    crate::state::remote::bootstrap::run_with_password(agent, &entry, effective_pw.as_deref())
-        .await
-        .map_err(HostError::from)
+    crate::state::remote::bootstrap::run_with_password_and_progress(
+        agent,
+        &entry,
+        effective_pw.as_deref(),
+        progress_tx,
+    )
+    .await
+    .map_err(HostError::from)
 }
 
-/// 通过 SSH 连接远端 `zhuye serve`，返回会话 id。
+/// 通过 SSH 连接远端 `zhuye serve`，返回会话 id（缺失 `zhuye` 时自动经 `gh-proxy.com` 安装）。
 pub async fn remote_connect(agent: &MinimalAgent, host: &str, cwd: &str) -> HostResult<String> {
     remote_connect_with_password(agent, host, cwd, None).await
 }
@@ -245,6 +260,17 @@ pub async fn remote_connect_with_password(
     cwd: &str,
     password: Option<String>,
 ) -> HostResult<String> {
+    remote_connect_with_progress(agent, host, cwd, password, None).await
+}
+
+/// 同 [`remote_connect_with_password`]，支持接收自动安装、配置同步与服务启动阶段进度。
+pub async fn remote_connect_with_progress(
+    agent: &MinimalAgent,
+    host: &str,
+    cwd: &str,
+    password: Option<String>,
+    progress_tx: Option<&tokio::sync::mpsc::UnboundedSender<RemoteConnectStage>>,
+) -> HostResult<String> {
     let entry = crate::state::remote::load_hosts()
         .into_iter()
         .find(|h| h.name == host)
@@ -252,9 +278,16 @@ pub async fn remote_connect_with_password(
             msg: format!("远程主机不存在: {host}"),
         })?;
     let effective_pw = resolve_effective_password(Some(&entry.name), entry.has_password, password);
-    crate::state::remote::connect_with_password(agent, &entry, cwd.trim(), effective_pw.as_deref())
-        .await
-        .map_err(HostError::from)
+    crate::state::remote::connect_or_resume_with_progress(
+        agent,
+        &entry,
+        cwd.trim(),
+        effective_pw.as_deref(),
+        None,
+        progress_tx,
+    )
+    .await
+    .map_err(HostError::from)
 }
 
 /// 将指定远程会话设为前台会话。

@@ -10,6 +10,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 
+use zhuye_desktop_host::services::connect::RemoteConnectStage;
+
 use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};
 use crate::ui::connect::known_hosts_dialog::{KnownHostsPrompt, render_known_hosts_card};
 use crate::ui::harness::ssh_workspace_dir::render_dir_browser_step;
@@ -44,7 +46,17 @@ pub(crate) fn open_ssh_workspace_dialog(
         let st_ok = state.clone();
         let st_btn_connect = state.clone();
         let connect_label = if connecting {
-            tr("sshWorkspace.connecting", cx)
+            match snap.connect_stage.as_ref() {
+                Some(RemoteConnectStage::InstallingCli { relay: false }) => {
+                    tr("sshWorkspace.stageInstalling", cx)
+                }
+                Some(RemoteConnectStage::InstallingCli { relay: true }) => {
+                    tr("sshWorkspace.stageInstallingRelay", cx)
+                }
+                Some(RemoteConnectStage::SyncingConfig) => tr("sshWorkspace.stageSyncing", cx),
+                Some(RemoteConnectStage::StartingServe) => tr("sshWorkspace.stageStarting", cx),
+                _ => tr("sshWorkspace.connecting", cx),
+            }
         } else if step == SshDialogStep::PickDirectory {
             tr("sshWorkspace.openDirBtn", cx)
         } else {

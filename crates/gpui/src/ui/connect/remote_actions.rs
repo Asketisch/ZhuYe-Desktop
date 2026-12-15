@@ -2,14 +2,16 @@
 
 use gpui_kit::Context;
 use zhuye_desktop_host::services;
-use zhuye_desktop_host::services::connect::{HostKeyCheckOutcome, RemoteHistorySession};
+use zhuye_desktop_host::services::connect::{
+    HostKeyCheckOutcome, RemoteConnectStage, RemoteHistorySession,
+};
 
 use super::known_hosts_dialog::{KnownHostsPrompt, PendingRemoteAction};
 use super::remote_page::RemotePageView;
 use crate::app::HostRuntime;
 use crate::stores::ShellUiHandle;
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{ToastDispatch, tr_vars};
+use crate::ui::primitives::{ToastDispatch, tr, tr_vars};
 
 enum ActionOutput {
     Probe(String),
@@ -65,6 +67,40 @@ impl RemotePageView {
         };
         let hosts = self.hosts.clone();
         let custom_ssh = self.ssh_bin_in.read(cx).value().trim().to_string();
+        let (stage_tx, mut stage_rx) = tokio::sync::mpsc::unbounded_channel::<RemoteConnectStage>();
+        let weak_prog = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            while let Some(stage) = stage_rx.recv().await {
+                if weak_prog
+                    .update(cx, |this, cx| {
+                        match stage {
+                            RemoteConnectStage::InstallingCli { relay: false } => {
+                                this.probe_msg = Some(tr("remote.ssh.autoInstalling", cx));
+                            }
+                            RemoteConnectStage::InstallingCli { relay: true } => {
+                                this.probe_msg = Some(tr("remote.ssh.autoInstallingRelay", cx));
+                            }
+                            RemoteConnectStage::InstalledCli { version } => {
+                                let msg = tr_vars(
+                                    "sshWorkspace.autoInstalledToast",
+                                    &[("version", version)],
+                                    cx,
+                                );
+                                this.probe_msg = Some(msg.clone());
+                                ToastDispatch::info(cx, msg);
+                            }
+                            _ => {}
+                        }
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+
         cx.spawn(async move |weak, cx| {
             let outcome = rt
                 .spawn_agent(|agent| async move {
@@ -146,7 +182,7 @@ impl RemotePageView {
                             }
                         }
                     }
-                    run_action(&agent, action).await
+                    run_action(&agent, action, Some(&stage_tx)).await
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
@@ -160,6 +196,7 @@ impl RemotePageView {
 async fn run_action(
     agent: &zhuye_desktop_host::MinimalAgent,
     action: PendingRemoteAction,
+    stage_tx: Option<&tokio::sync::mpsc::UnboundedSender<RemoteConnectStage>>,
 ) -> PreflightResult {
     match action {
         PendingRemoteAction::Test {
@@ -186,8 +223,8 @@ async fn run_action(
             host_name,
             password,
         } => {
-            match services::connect::bootstrap_remote_host_with_password(
-                agent, &host_name, password,
+            match services::connect::bootstrap_remote_host_with_progress(
+                agent, &host_name, password, stage_tx,
             )
             .await
             {
@@ -200,8 +237,10 @@ async fn run_action(
             cwd,
             password,
         } => {
-            match services::connect::remote_connect_with_password(agent, &host_name, &cwd, password)
-                .await
+            match services::connect::remote_connect_with_progress(
+                agent, &host_name, &cwd, password, stage_tx,
+            )
+            .await
             {
                 Ok(sid) => PreflightResult::ActionOk(ActionOutput::Connected(sid)),
                 Err(e) => PreflightResult::ActionErr(e.msg),
@@ -214,8 +253,8 @@ async fn run_action(
             password,
             open_chat,
         } => {
-            match services::connect::remote_resume_with_password(
-                agent, host_name, sid, cwd, password,
+            match services::connect::remote_resume_with_progress(
+                agent, host_name, sid, cwd, password, stage_tx,
             )
             .await
             {

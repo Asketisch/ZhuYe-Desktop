@@ -7143,6 +7143,14 @@
     "en": "Add Host",
     "zh-CN": "添加主机"
   },
+  "remote.ssh.autoInstalling": {
+    "en": "zhuye missing on remote; auto-installing via gh-proxy.com…",
+    "zh-CN": "远端未检测到 zhuye，正在通过 gh-proxy.com 自动下载安装…"
+  },
+  "remote.ssh.autoInstallingRelay": {
+    "en": "Remote mirror unreachable; downloading via local gh-proxy.com and pushing over SSH…",
+    "zh-CN": "远端无法直连镜像，正在由本机经 gh-proxy.com 下载并推送安装…"
+  },
   "remote.ssh.bootOk": {
     "en": "Bootstrap done: {val}",
     "zh-CN": "Bootstrap 完成: {val}"
@@ -13266,5 +13274,33 @@
   "sshWorkspace.errSelectHost": {
     "en": "Please select or create an SSH host first.",
     "zh-CN": "请先选择或新增一台 SSH 主机。"
+  },
+  "sshWorkspace.zhuyeMissingHint": {
+    "en": "zhuye is not installed on {platform}; opening will auto-install via gh-proxy.com.",
+    "zh-CN": "远端（{platform}）未检测到 zhuye，打开工作区时将自动通过 gh-proxy.com 加速下载并安装。"
+  },
+  "sshWorkspace.zhuyeMissingHintGeneric": {
+    "en": "zhuye is not installed on the remote host; opening will auto-install via gh-proxy.com.",
+    "zh-CN": "远端主机未检测到 zhuye，打开工作区时将自动通过 gh-proxy.com 加速下载并安装。"
+  },
+  "sshWorkspace.stageInstalling": {
+    "en": "Installing zhuye via gh-proxy.com…",
+    "zh-CN": "正通过 gh-proxy.com 安装 zhuye…"
+  },
+  "sshWorkspace.stageInstallingRelay": {
+    "en": "Pushing via local gh-proxy.com…",
+    "zh-CN": "正经本机 gh-proxy.com 推送安装…"
+  },
+  "sshWorkspace.stageSyncing": {
+    "en": "Syncing model config…",
+    "zh-CN": "正在同步模型配置…"
+  },
+  "sshWorkspace.stageStarting": {
+    "en": "Starting remote session…",
+    "zh-CN": "正在启动远端会话…"
+  },
+  "sshWorkspace.autoInstalledToast": {
+    "en": "Auto-installed remote zhuye: {version}",
+    "zh-CN": "已自动在远端安装 zhuye：{version}"
   }
 }

@@ -4,6 +4,10 @@
 
 ## 未发布
 
+- **SSH 远端 `zhuye` 缺失时自动安装与建连阶段可视化（`desktop-host` · `gpui` · `docs`）**：
+  1. **建连阶段实时推送与自动补装**：`state/remote/connect_flow.rs` 与 `bootstrap_relay.rs` 落地 `RemoteConnectStage`（`Connecting` / `InstallingCli` / `InstalledCli` / `SyncingConfig` / `StartingServe`），建连或 `--resume` 遇到远端 `zhuye` 缺失（`not found` / exit 127）时自动触发安装并重试；`browse_remote_dirs` 顺带探测远端 `zhuye` 状态与 OS/架构，弹窗在打开前即提示将自动安装。
+  2. **`gh-proxy.com` 加速安装与桌面端中继兜底**：`bootstrap.rs` 改为优先经 `gh-proxy.com` 拉取 `SHA256SUMS.txt` 校验资产（兼容 Linux `.tar.gz` 与 macOS `.dmg` 的 `hdiutil attach` 无头提取），远端无出站网络或缺 `curl`/`wget` 时由桌面端经 `gh-proxy.com` 下载校验后经 SSH `stdin` 推送安装；`transport::REMOTE_PATH_PRELUDE` 确保 `~/.local/bin` 在 `sh -lc` 下始终可解析。
+
 - **窗口-会话严格绑定与统一作用域事件流（`desktop-host` · `gpui`）**：
   1. **单一 FIFO 作用域事件事实源**：`SessionCoordinator` 新增 `scoped_tx`（`ScopedSessionEvent { session_id, event }`，容量 4096）与宿主机全球广播句柄 `GlobalEventTx`（同步镜像到兼容旧通道 `session_tx`/`background_tx`），前/后台线程事件与远端事件统一经 `emit_scoped_thread_event` / `emit_scoped_remote_event` 投递并始终携带来源 `sid`，保障跨会话降级与新建目录切换时的严格因果序。
   2. **前端按窗口绑定会话严格分流**：新增 `crates/gpui/src/stores/agent/agent_ingest.rs` 的 `WindowSessionBinding` 与 `ingest_scoped_batch`——当前窗口只消费归属其绑定会话（或宿主级全局/允许的未绑定控制事件）的载荷，其余会话的流式增量与生命周期事件一律转后台会话库，杜绝切目录/回首页时旧会话内容污染新窗口；`HostRuntime` 新增 `spawn_transition` FIFO 串行调度器，防止快速连续切换工作区/会话在异步池乱序互踩。

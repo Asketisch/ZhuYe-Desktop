@@ -180,7 +180,11 @@ pub async fn sync_local_models_to_remote(
             else {
                 continue;
             };
-            let script = format!("exec zhuye secrets set {}", sh_quote(safe_name));
+            let script = format!(
+                "{}; exec zhuye secrets set {}",
+                super::transport::REMOTE_PATH_PRELUDE,
+                sh_quote(safe_name)
+            );
             let mut payload = secret_val.into_bytes();
             payload.push(b'\n');
             run_ssh_script_with_stdin(

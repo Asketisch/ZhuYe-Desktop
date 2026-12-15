@@ -2,9 +2,9 @@
 
 use crate::error::{HostError, HostResult};
 use crate::state::MinimalAgent;
-pub use crate::state::remote::RemoteHost;
 pub use crate::state::remote::known_hosts::{HostKeyCheckOutcome, HostKeyFingerprint};
 pub use crate::state::remote::sessions::RemoteHistorySession;
+pub use crate::state::remote::{RemoteConnectStage, RemoteHost};
 
 fn find_host(host_name: &str) -> HostResult<RemoteHost> {
     crate::state::remote::load_hosts()
@@ -136,13 +136,25 @@ pub fn trust_remote_host_key(
         .map_err(HostError::from)
 }
 
-/// 使用 `zhuye serve --resume <sid>` 恢复已断开或历史远端会话并设为前台。
+/// 使用 `zhuye serve --resume <sid>` 恢复已断开或历史远端会话并设为前台（缺失 `zhuye` 时自动安装）。
 pub async fn remote_resume_with_password(
     agent: &MinimalAgent,
     host_name: String,
     sid: String,
     cwd: Option<String>,
     password: Option<String>,
+) -> HostResult<String> {
+    remote_resume_with_progress(agent, host_name, sid, cwd, password, None).await
+}
+
+/// 同 [`remote_resume_with_password`]，支持推送建连与自动安装进度阶段。
+pub async fn remote_resume_with_progress(
+    agent: &MinimalAgent,
+    host_name: String,
+    sid: String,
+    cwd: Option<String>,
+    password: Option<String>,
+    progress_tx: Option<&tokio::sync::mpsc::UnboundedSender<RemoteConnectStage>>,
 ) -> HostResult<String> {
     let entry = find_host(&host_name)?;
     let pw = load_pw(&entry, password);
@@ -158,12 +170,13 @@ pub async fn remote_resume_with_password(
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
         .unwrap_or(existing_cwd);
-    let resumed_sid = crate::state::remote::connect_or_resume_with_password(
+    let resumed_sid = crate::state::remote::connect_or_resume_with_progress(
         agent,
         &entry,
         &target_cwd,
         pw.as_deref(),
         Some(&sid),
+        progress_tx,
     )
     .await
     .map_err(HostError::from)?;
@@ -217,13 +230,19 @@ pub struct RemoteDirEntry {
     pub path: String,
 }
 
-/// 远端目录浏览结果（含规范化当前路径、上级目录与排序后的子目录清单）。
+/// 远端目录浏览结果（含规范化当前路径、上级目录、排序子目录清单与远端 `zhuye` 状态探测）。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDirBrowseListing {
     pub current_dir: String,
     pub parent_dir: Option<String>,
     pub dirs: Vec<RemoteDirEntry>,
+    /// 远端是否已检测到 `zhuye` 可执行文件（旧 stub 未输出对应标记时为 `None`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zhuye_installed: Option<bool>,
+    /// 远端 OS 与架构摘要（如 `"Linux aarch64"`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_platform: Option<String>,
 }
 
 fn normalize_posix_path(raw: &str) -> String {
@@ -259,16 +278,40 @@ pub(crate) fn compute_parent_dir(cur: &str) -> Option<String> {
     }
 }
 
-/// 解析 SSH 远端目录探测脚本 stdout（提取 `__ZHUYE_PWD__` 与 `__ZHUYE_DIR__` 行）。
+/// 解析 SSH 远端目录探测脚本 stdout（提取 `__ZHUYE_PWD__`、`__ZHUYE_DIR__`、`__ZHUYE_CLI__` 与 `__ZHUYE_SYS__` 行）。
 pub(crate) fn parse_remote_browse_output(stdout: &str) -> Result<RemoteDirBrowseListing, String> {
     let mut current_dir = String::new();
     let mut dirs = Vec::new();
+    let mut zhuye_installed = None;
+    let mut remote_platform = None;
     for line in stdout.lines() {
         let trimmed = line.trim_end_matches('\r');
         if let Some(pwd) = trimmed.strip_prefix("__ZHUYE_PWD__\t") {
             let norm = normalize_posix_path(pwd);
             if !norm.is_empty() {
                 current_dir = norm;
+            }
+            continue;
+        }
+        if let Some(flag) = trimmed.strip_prefix("__ZHUYE_CLI__\t") {
+            zhuye_installed = match flag.trim() {
+                "1" => Some(true),
+                "0" => Some(false),
+                _ => zhuye_installed,
+            };
+            continue;
+        }
+        if let Some(sys_raw) = trimmed.strip_prefix("__ZHUYE_SYS__\t") {
+            let mut parts = sys_raw.splitn(2, '\t');
+            let os = parts.next().unwrap_or("").trim();
+            let arch = parts.next().unwrap_or("").trim();
+            if !os.is_empty() && os != "unknown" {
+                let label = if !arch.is_empty() && arch != "unknown" {
+                    format!("{os} {arch}")
+                } else {
+                    os.to_string()
+                };
+                remote_platform = Some(label);
             }
             continue;
         }
@@ -305,6 +348,8 @@ pub(crate) fn parse_remote_browse_output(stdout: &str) -> Result<RemoteDirBrowse
         current_dir,
         parent_dir,
         dirs,
+        zhuye_installed,
+        remote_platform,
     })
 }
 
@@ -339,8 +384,12 @@ pub async fn browse_remote_dirs(
            [ -d \"$d\" ] || continue\n\
            name=$(basename -- \"$d\")\n\
            printf '__ZHUYE_DIR__\\t%s\\t%s\\n' \"$name\" \"$d\"\n\
-         done | head -n 300\n",
-        crate::state::remote::sh_quote(req)
+         done | head -n 300\n\
+         {}\n\
+         if command -v zhuye >/dev/null 2>&1; then printf '__ZHUYE_CLI__\\t1\\n'; else printf '__ZHUYE_CLI__\\t0\\n'; fi\n\
+         printf '__ZHUYE_SYS__\\t%s\\t%s\\n' \"$(uname -s 2>/dev/null || echo unknown)\" \"$(uname -m 2>/dev/null || echo unknown)\"\n",
+        crate::state::remote::sh_quote(req),
+        crate::state::remote::REMOTE_PATH_PRELUDE,
     );
     let out = crate::state::remote::workspace_proxy::run_remote_ws_cmd(
         &entry,
@@ -402,6 +451,15 @@ mod tests {
         assert_eq!(root.current_dir, "/");
         assert_eq!(root.parent_dir, None);
         assert_eq!(root.dirs[0].path, "/etc");
+        assert_eq!(root.zhuye_installed, None);
+        assert_eq!(root.remote_platform, None);
+
+        let with_cli = parse_remote_browse_output(
+            "__ZHUYE_PWD__\t/home/spark-ai\n__ZHUYE_CLI__\t0\n__ZHUYE_SYS__\tLinux\taarch64\n",
+        )
+        .unwrap();
+        assert_eq!(with_cli.zhuye_installed, Some(false));
+        assert_eq!(with_cli.remote_platform.as_deref(), Some("Linux aarch64"));
     }
 
     #[tokio::test]

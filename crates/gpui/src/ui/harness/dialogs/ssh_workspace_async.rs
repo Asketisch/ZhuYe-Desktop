@@ -3,7 +3,7 @@
 use gpui_kit::Context;
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::connect::{
-    HostKeyCheckOutcome, RemoteDirBrowseListing, RemoteHost,
+    HostKeyCheckOutcome, RemoteConnectStage, RemoteDirBrowseListing, RemoteHost,
 };
 
 use super::ssh_workspace_state::SshWorkspaceDialogState;
@@ -136,19 +136,40 @@ pub(super) fn spawn_open_workspace_task(
         return;
     };
     state.connecting = true;
+    state.connect_stage = Some(RemoteConnectStage::Connecting);
+    state.installed_cli_version = None;
     state.error = None;
     let win_handle = state.window_handle;
     cx.notify();
 
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<RemoteConnectStage>();
+    let weak_prog = cx.entity().downgrade();
+    cx.spawn(async move |_, cx| {
+        while let Some(stage) = rx.recv().await {
+            let _ = win_handle.update(cx, |_, _, cx| {
+                let _ = weak_prog.update(cx, |this, cx| {
+                    if let RemoteConnectStage::InstalledCli { ref version } = stage {
+                        this.installed_cli_version = Some(version.clone());
+                    }
+                    this.connect_stage = Some(stage);
+                    cx.notify();
+                });
+                cx.refresh_windows();
+            });
+        }
+    })
+    .detach();
+
     cx.spawn(async move |weak, cx| {
         let outcome = rt
-            .spawn_agent(move |agent| async move {
+            .spawn_agent(|agent| async move {
                 let _ = services::connect::update_remote_host_default_cwd(&host_cfg.name, &cwd);
-                let sid = match services::connect::remote_connect_with_password(
+                let sid = match services::connect::remote_connect_with_progress(
                     &agent,
                     &host_cfg.name,
                     &cwd,
                     password,
+                    Some(&tx),
                 )
                 .await
                 {
