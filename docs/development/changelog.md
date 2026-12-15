@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **Windows CEF 路径识别与发版脚本空数组兼容（`scripts/`）**：`stage-cef-bundle.sh` 对 GitHub Actions 在 Git Bash 中传入的原生 Windows 形态 `CEF_PATH` 先行 `cygpath -u` 归一化，并优先于构建目录里不完整的 `libcef.dll` 定位显式 SDK（旧演练 run 49574972981 的 Windows 打包因此误判 SDK 缺失 `libEGL.dll`）；`create_tag.sh` 的 flags 数组改用 `${arr[@]+...}` 安全展开，修复 macOS 系统 bash 3.2 + `set -u` 下空数组必崩（`STATUS_FLAGS[@]: unbound variable`）。
+
 - **发布门禁不再被 GitHub runner 预装的 Microsoft apt 源打断（`.github/actions/setup-linux-gpui`）**：`ubuntu-24.04` 镜像自带的 `packages.microsoft.com` 会间歇返回 403，apt 将其报成 “no longer signed” 并使 `apt-get update` 以 100 退出（[run 49570460836](https://github.com/Asketisch/ZhuYe-Desktop/actions/runs/49570460836)）。安装 GPUI 系统库前先移除只含该源的列表，官方镜像瞬时失败时最多再试 3 次。
 
 - **SSH 远端 `zhuye` 缺失时自动安装与建连阶段可视化（`desktop-host` · `gpui` · `docs`）**：

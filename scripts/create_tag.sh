@@ -329,10 +329,11 @@ if [ "$MODE" = "status" ]; then
   $SKIP_RELEASE_DRILL && STATUS_FLAGS+=(--skip-release-drill)
   $ALLOW_UNMERGED_SUBMODULE && STATUS_FLAGS+=(--allow-unmerged-submodule)
   if $WATCH; then
-    wait_for_release_ready "$ver" "$WATCH_TIMEOUT" 15 "${STATUS_FLAGS[@]}"
+    # flags 数组可能为空：bash 3.2 + set -u 下 "${arr[@]}" 直接展开会报 unbound variable，须走 ${arr[@]+...} 安全形态
+    wait_for_release_ready "$ver" "$WATCH_TIMEOUT" 15 ${STATUS_FLAGS[@]+"${STATUS_FLAGS[@]}"}
     exit $?
   fi
-  python3 "$ROOT/scripts/check_release_ready.py" --tag "v$ver" --commit HEAD "${STATUS_FLAGS[@]}"
+  python3 "$ROOT/scripts/check_release_ready.py" --tag "v$ver" --commit HEAD ${STATUS_FLAGS[@]+"${STATUS_FLAGS[@]}"}
   exit $?
 fi
 
@@ -407,7 +408,7 @@ if [ "$MODE" = "prepare" ]; then
     fi
     $SKIP_RELEASE_DRILL && WATCH_FLAGS+=(--skip-release-drill)
     $ALLOW_UNMERGED_SUBMODULE && WATCH_FLAGS+=(--allow-unmerged-submodule)
-    wait_for_release_ready "$NEW" "$WATCH_TIMEOUT" 90 "${WATCH_FLAGS[@]}"
+    wait_for_release_ready "$NEW" "$WATCH_TIMEOUT" 90 ${WATCH_FLAGS[@]+"${WATCH_FLAGS[@]}"}
   else
     print_next_after_prepare "$NEW"
   fi
