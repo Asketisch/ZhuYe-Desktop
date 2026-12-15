@@ -185,14 +185,16 @@ pub struct SshCommandOpts {
 }
 
 /// OpenSSH `%C`（2 字符）展开为 40 位十六进制，净增 38 字节。
-#[cfg(any(unix, test))]
+/// 仅与 `select_unix_control_path` 同口径：Windows 的 `cfg(test)` 不能把它们编进去，
+/// 否则 `--all-targets` 会因引用被 `cfg(unix)` 裁掉而报 dead_code。
+#[cfg(unix)]
 const CONTROL_PATH_PERCENT_C_EXTRA: usize = 38;
 /// OpenSSH `muxserver_listen` 建连绑定时附加的 `.XXXXXXXXXXXXXXXX` 临时后缀（17 字节）。
-#[cfg(any(unix, test))]
+#[cfg(unix)]
 const OPENSSH_MUX_TEMP_SUFFIX_LEN: usize = 17;
 /// 受限于 macOS/BSD `sockaddr_un.sun_path`（104 字节，含 NUL）与 Linux（108 字节），
 /// 预留安全余量限制展开后监听路径 < 100 字节。
-#[cfg(any(unix, test))]
+#[cfg(unix)]
 const MAX_UNIX_SOCKET_LISTENER_LEN: usize = 100;
 
 /// 拼装 OpenSSH `-o key=path` 参数：仅在路径包含空白字符时追加双引号，避免词法切分。
