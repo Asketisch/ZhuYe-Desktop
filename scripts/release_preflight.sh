@@ -8,6 +8,9 @@
 #
 # 选项:
 #   --skip-static-selftests   跳过 tests/static/*.test.sh（单测防递归用）
+#   --docker                  追加在 Docker 容器内运行跨平台检查（Linux clippy + Windows MSVC xwin）
+#   --docker-full             在 Docker 容器内运行全量门禁（含 static/frontend/backend/e2e/e2e-gateway）
+#   --docker-arch=<arch>      指定 Docker 架构（amd64 / arm64，默认 amd64）
 #   -h, --help                显示帮助
 
 set -euo pipefail
@@ -17,6 +20,8 @@ cd "$ROOT"
 
 MODE="standard"
 SKIP_STATIC_SELFTESTS=false
+DOCKER_MODE=""
+DOCKER_ARCH="amd64"
 
 for arg in "$@"; do
   case "$arg" in
@@ -24,7 +29,10 @@ for arg in "$@"; do
     --standard) MODE="standard" ;;
     --full) MODE="full" ;;
     --skip-static-selftests) SKIP_STATIC_SELFTESTS=true ;;
-    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --docker) DOCKER_MODE="quick" ;;
+    --docker-full) DOCKER_MODE="full" ;;
+    --docker-arch=*) DOCKER_ARCH="${arg#--docker-arch=}" ;;
+    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "FAIL: 未知参数 $arg" >&2; exit 2 ;;
   esac
 done
@@ -80,6 +88,12 @@ check_yaml_syntax
 cargo fmt -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check
 
 if [ "$MODE" = "fast" ]; then
+  if [ -n "$DOCKER_MODE" ]; then
+    step "Docker 跨平台检查 ($DOCKER_MODE / $DOCKER_ARCH)"
+    DOCKER_SCRIPT="$ROOT/scripts/docker_ci.sh"
+    [ -x "$DOCKER_SCRIPT" ] || { echo "FAIL: 未找到跨平台 Docker 脚本: $DOCKER_SCRIPT" >&2; exit 1; }
+    "$DOCKER_SCRIPT" check --arch "$DOCKER_ARCH" --mode "$DOCKER_MODE"
+  fi
   echo
   echo "✅ ZhuYe-Desktop release_preflight (--fast) 通过。"
   exit 0
@@ -91,6 +105,12 @@ CARGO_INCREMENTAL=0 \
   cargo clippy --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
 
 if [ "$MODE" != "full" ]; then
+  if [ -n "$DOCKER_MODE" ]; then
+    step "Docker 跨平台检查 ($DOCKER_MODE / $DOCKER_ARCH)"
+    DOCKER_SCRIPT="$ROOT/scripts/docker_ci.sh"
+    [ -x "$DOCKER_SCRIPT" ] || { echo "FAIL: 未找到跨平台 Docker 脚本: $DOCKER_SCRIPT" >&2; exit 1; }
+    "$DOCKER_SCRIPT" check --arch "$DOCKER_ARCH" --mode "$DOCKER_MODE"
+  fi
   echo
   echo "✅ ZhuYe-Desktop release_preflight (standard) 通过。"
   exit 0
@@ -101,6 +121,13 @@ step "5/5 深度发版终检 (static/frontend/backend + e2e-gateway + build --dr
 GATE_STRICT=1 BACKEND_COVERAGE=0 BACKEND_LOCKED=1 bash tests/run_all.sh static frontend backend
 GATE_STRICT=1 bash tests/run_all.sh e2e-gateway
 bash scripts/build.sh --dry-run
+
+if [ -n "$DOCKER_MODE" ]; then
+  step "Docker 跨平台检查 ($DOCKER_MODE / $DOCKER_ARCH)"
+  DOCKER_SCRIPT="$ROOT/scripts/docker_ci.sh"
+  [ -x "$DOCKER_SCRIPT" ] || { echo "FAIL: 未找到跨平台 Docker 脚本: $DOCKER_SCRIPT" >&2; exit 1; }
+  "$DOCKER_SCRIPT" check --arch "$DOCKER_ARCH" --mode "$DOCKER_MODE"
+fi
 
 echo
 echo "✅ ZhuYe-Desktop release_preflight (--full) 全部通过。"
