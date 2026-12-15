@@ -4,6 +4,10 @@
 
 ## 未发布
 
+(无)
+
+## 0.1.1 — 2026-12-16
+
 - **Windows CEF 路径识别与发版脚本空数组兼容（`scripts/`）**：`stage-cef-bundle.sh` 对 GitHub Actions 在 Git Bash 中传入的原生 Windows 形态 `CEF_PATH` 先行 `cygpath -u` 归一化，并优先于构建目录里不完整的 `libcef.dll` 定位显式 SDK（旧演练 run 49574972981 的 Windows 打包因此误判 SDK 缺失 `libEGL.dll`）；`create_tag.sh` 的 flags 数组改用 `${arr[@]+...}` 安全展开，修复 macOS 系统 bash 3.2 + `set -u` 下空数组必崩（`STATUS_FLAGS[@]: unbound variable`）。
 - **CEF 运行时定位先核完整性且按 158 minimal 真实布局（`scripts/stage-cef-bundle.sh`）**：新增 `cef_runtime_dir_complete`，`find_target_cef_dir` 在选中任何候选目录前按装配硬校验清单逐项核验且要求非空，残缺目录一律跳过、无完整 SDK 时整体未命中并 Fail-Closed；同时纠正装配清单与完整性判据：CEF 158 minimal 发行包（`download-cef` 解压后 `Release/`+`Resources/` 扁平化、`Resources/` 改名为 `locales/`）根本不存在 `libEGL`/`libGLESv2`（ANGLE 自 132 起静态链接进 `libcef.dll`）——旧清单系老版 standard 包布局，CI run 49601421130 误报缺 `libEGL.dll`、49620781046 误报未找到运行时目录均源于此。此后假 SDK 按真实布局造形并新增残缺目录未命中断言。
 
