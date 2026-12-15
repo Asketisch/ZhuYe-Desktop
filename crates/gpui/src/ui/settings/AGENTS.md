@@ -16,7 +16,7 @@
 
 - `SettingsView` + `settings_ops` 异步宿主加载/保存与全高自适应右栏双栏设置（常规页集成外部会话导入触发卡 `set-open-import`、行为页新增 `sections_ast` Tree-sitter 24 语言卡片及 `tool-defer`/`read_before_edit`/`cache_warming`/`tool_results`、`[model_discovery].tos_avoid` 免费池隐私避险与运行优化门控卡、输出脱敏开关（未表态时显示「开」，与运行时 `[sanitize]` 默认开启同口径）与 `.git` 写保护三态开关（`[sandbox].protect_git`：`beh-git-auto`/`beh-git-lock`/`beh-git-allow`））
 - `view` / `nav_sidebar`：`SettingsView` 外壳与侧栏导航；`settings_ops`：异步宿主加载 / 保存
-- `provider_icons`（含 `copilot.svg` 与 `cursor.svg`）
+- `provider_icons`（含 `copilot.svg`、`cursor.svg` 与 `gemini-color.svg`，以及榜单通用厂商 SVG / 首字母圆角徽章解析）
 - 独立拆分「子智能体/自动化/知识库」且在行为页开放「沙箱设置」「调用追踪」入口
 - 在 Agent 分组开放全高「远程接入 (`remote`)」入口
 - 关于菜单弹窗（`AboutDialog`）

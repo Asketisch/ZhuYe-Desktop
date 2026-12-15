@@ -1,5 +1,6 @@
 //! 模型榜单单行展开后的四大评测支柱进度、子榜原始得分与经济性明细面板。
 
+use gpui_kit::component::link::Link;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
     App, Context, InteractiveElement as _, ParentElement as _, SharedString,
@@ -11,9 +12,9 @@ use zhuye_desktop_host::services::leaderboards::{
 
 use super::leaderboards_chart_paint::fmt_cost;
 use super::leaderboards_derive::format_utc_stamp;
-use super::{LeaderboardLoadState, LeaderboardsView};
+use super::{LEADERBOARDS_WEB_URL, LeaderboardLoadState, LeaderboardsView};
 use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};
-use crate::ui::primitives::{badge_pill, icon_btn_tip, tr, tr_vars};
+use crate::ui::primitives::{badge_pill, icon_btn_tip, tr, tr_vars, with_tooltip};
 
 const SUMMARY_BOARDS: &[(&str, &str)] = &[
     ("arena_text", "Arena Text"),
@@ -205,9 +206,41 @@ pub(super) fn render_lb_header(
                 )
                 .child(
                     div()
-                        .text_size(px(t.fs_xs))
-                        .text_color(t.fg_4)
-                        .child(tr_vars("leaderboards.updatedAt", &[("time", updated)], cx)),
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .text_size(px(t.fs_xs))
+                                .text_color(t.fg_4)
+                                .child(tr_vars("leaderboards.updatedAt", &[("time", updated)], cx)),
+                        )
+                        .child(with_tooltip(
+                            div()
+                                .id("lb-web-header-link")
+                                .debug_selector(|| "lb-web-header-link".into())
+                                .child(
+                                    Link::new("lb-web-header-anchor")
+                                        .text_size(px(t.fs_xs))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(3.0))
+                                        .on_click(|_, _, cx| {
+                                            crate::os::open_safe_external_url(
+                                                LEADERBOARDS_WEB_URL,
+                                                cx,
+                                            );
+                                        })
+                                        .child(tr("leaderboards.fullSiteLink", cx))
+                                        .child(
+                                            Icon::new(IconName::ExternalLink)
+                                                .size(px(11.0))
+                                                .text_color(t.accent),
+                                        ),
+                                ),
+                            LEADERBOARDS_WEB_URL,
+                        )),
                 ),
         )
         .child(

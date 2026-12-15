@@ -23,10 +23,19 @@ fn settle(vcx: &mut VisualTestContext) {
 fn sample_snapshot(total_ranked: usize) -> LeaderboardSnapshot {
     let mut models = Vec::new();
     for rank in 1..=total_ranked {
-        let provider = match rank % 3 {
+        let provider = match rank % 6 {
             1 => "Google",
             2 => "Anthropic",
-            _ => "OpenAI",
+            3 => "OpenAI",
+            4 => "DeepSeek",
+            5 => "Meta",
+            _ => "Thinking Machines",
+        };
+        let display_name = match rank {
+            1 => "Gemini 4 Neon".to_string(),
+            2 => "Claude Opus 5.5".to_string(),
+            3 => "Muse Ember 1.1".to_string(),
+            _ => format!("Demo Model {rank:02}"),
         };
         let cid = format!("demo-model-{rank:02}");
         let mut pillar_scores = BTreeMap::new();
@@ -54,7 +63,7 @@ fn sample_snapshot(total_ranked: usize) -> LeaderboardSnapshot {
         };
         models.push(LeaderboardModel {
             canonical_id: cid.clone(),
-            display_name: format!("Demo Model {rank:02}"),
+            display_name,
             provider: provider.to_string(),
             composite_rank: Some(rank as u32),
             composite_score: Some(98.0 - rank as f64 * 0.5),
@@ -131,8 +140,14 @@ async fn right_dock_leaderboards_renders_chart_and_strict_top50_with_interaction
     });
     settle(&mut vcx);
 
+    let chart_bounds = vcx.debug_bounds("lb-cost-chart").expect("折线图画布应可见");
+    assert!(
+        chart_bounds.size.height.as_f32() >= 270.0,
+        "图表高度应增至足够展示图标与模型标签"
+    );
     assert!(vcx.debug_bounds("lb-cost-chart-card").is_some());
-    assert!(vcx.debug_bounds("lb-cost-chart").is_some());
+    assert!(vcx.debug_bounds("lb-web-header-link").is_some());
+    assert!(vcx.debug_bounds("lb-web-footer-link").is_some());
     assert!(vcx.debug_bounds("lb-top50-card").is_some());
     assert!(vcx.debug_bounds("lb-row-demo-model-01").is_some());
     assert!(vcx.debug_bounds("lb-row-demo-model-50").is_some());
@@ -173,7 +188,7 @@ async fn right_dock_leaderboards_renders_chart_and_strict_top50_with_interaction
     assert!(vcx.debug_bounds("lb-row-demo-model-01").is_none());
     assert!(vcx.debug_bounds("lb-row-demo-model-02").is_some());
     vcx.read(|cx| {
-        assert_eq!(lb.read(cx).filtered_count(), 17);
+        assert_eq!(lb.read(cx).filtered_count(), 9);
     });
 
     // 5. 切回「全部」并按成本排序，再验证点击最优前沿胶囊与搜索框过滤。
@@ -209,4 +224,120 @@ async fn right_dock_leaderboards_renders_chart_and_strict_top50_with_interaction
             .iter()
             .any(|item| item.id == "dock.leaderboards")
     );
+}
+
+#[test]
+fn leaderboard_provider_icons_cover_svgs_and_monogram_fallbacks() {
+    use crate::theme::ProviderBadgeTone;
+    use crate::ui::settings::provider_icons::{
+        ProviderBadgeSpec, color_svg_catalog, resolve_provider_badge_spec,
+    };
+
+    let catalog = color_svg_catalog();
+    assert!(
+        catalog.contains_key("gemini"),
+        "应成功光栅化 gemini-color.svg"
+    );
+    assert_eq!(catalog.len(), 10, "全部 10 个彩色 SVG 均应成功缓存");
+
+    assert!(matches!(
+        resolve_provider_badge_spec("Google", "Gemini 4 Neon"),
+        ProviderBadgeSpec::ColorImage { key: "gemini", .. }
+    ));
+    assert!(matches!(
+        resolve_provider_badge_spec("OpenAI", "GPT-6.3 Astra"),
+        ProviderBadgeSpec::MonoSvg { key: "openai", .. }
+    ));
+    assert!(matches!(
+        resolve_provider_badge_spec("DeepSeek", "DeepSeek V4.1 Flash 1017"),
+        ProviderBadgeSpec::ColorImage {
+            key: "deepseek",
+            ..
+        }
+    ));
+    assert!(matches!(
+        resolve_provider_badge_spec("Meta", "Muse Ember 1.1"),
+        ProviderBadgeSpec::Monogram {
+            letter: 'M',
+            tone: ProviderBadgeTone::MetaBlue
+        }
+    ));
+    assert!(matches!(
+        resolve_provider_badge_spec("Thinking Machines", "Inkling 2 Mini"),
+        ProviderBadgeSpec::Monogram {
+            letter: 'T',
+            tone: ProviderBadgeTone::Slate
+        }
+    ));
+    assert!(matches!(
+        resolve_provider_badge_spec("Alibaba / Qwen", "Qwen4 Max"),
+        ProviderBadgeSpec::ColorImage { key: "bailian", .. }
+    ));
+    assert!(matches!(
+        resolve_provider_badge_spec("Anthropic", "Claude Opus 5.5"),
+        ProviderBadgeSpec::MonoSvg {
+            key: "anthropic",
+            ..
+        }
+    ));
+}
+
+#[test]
+fn frontier_label_placement_avoids_overlap_and_handles_narrow_dock() {
+    use gpui_kit::TextAlign;
+
+    use super::leaderboards_chart_labels::{RectBox, plan_frontier_label_placements};
+
+    let wide_safe = RectBox {
+        x0: 40.0,
+        y0: 14.0,
+        x1: 420.0,
+        y1: 248.0,
+    };
+    let wide_items = [
+        ("Muse Ember 1.1", 55.0, 180.0, 74.0),
+        ("GPT-6.1 Terra", 180.0, 118.0, 68.0),
+        ("Gemini 4 Hydrogen", 218.0, 115.0, 92.0),
+        ("GPT-6.3 Astra", 402.0, 42.0, 70.0),
+    ];
+    let placed_wide =
+        plan_frontier_label_placements(&wide_items, 9.0, wide_safe, &|s| (s.to_string(), 50.0));
+    assert_eq!(placed_wide.len(), 4);
+    let last = placed_wide[3].as_ref().expect("最右侧节点应成功落位");
+    assert_eq!(last.align, TextAlign::Right);
+    assert!(last.bounds.x1 <= wide_safe.x1);
+
+    let narrow_safe = RectBox {
+        x0: 36.0,
+        y0: 12.0,
+        x1: 374.0,
+        y1: 250.0,
+    };
+    let narrow_items = [
+        ("Muse Ember 1.1", 50.0, 152.0, 74.0),
+        ("DeepSeek V4.1 Flash 1017", 76.0, 123.0, 116.0),
+        ("GPT-6.1 Terra", 136.0, 89.0, 66.0),
+        ("Gemini 4 Hydrogen", 162.0, 87.0, 90.0),
+        ("GPT-6.2 Sol", 182.0, 73.0, 58.0),
+        ("Gemini 4 Neon", 212.0, 44.0, 72.0),
+        ("GPT-6.3 Astra", 292.0, 32.5, 68.0),
+    ];
+    let placed_narrow =
+        plan_frontier_label_placements(&narrow_items, 8.0, narrow_safe, &|s| (s.to_string(), 48.0));
+    assert!(
+        placed_narrow.iter().all(Option::is_some),
+        "窄栏 7 个前沿模型标签应全部成功避让落位: {placed_narrow:?}"
+    );
+    let boxes: Vec<RectBox> = placed_narrow.iter().flatten().map(|p| p.bounds).collect();
+    for i in 0..boxes.len() {
+        assert!(boxes[i].fits_in(&narrow_safe));
+        for j in (i + 1)..boxes.len() {
+            assert!(
+                !boxes[i].intersects(&boxes[j]),
+                "窄栏标签 {i} 与 {j} 发生重叠: {:?} vs {:?}",
+                boxes[i],
+                boxes[j]
+            );
+        }
+    }
 }

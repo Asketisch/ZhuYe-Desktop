@@ -17,6 +17,7 @@ use super::leaderboards_chart_paint::{
 };
 use crate::theme::tokens::{RADIUS_LG, RADIUS_SM, ZhuyeTheme};
 use crate::ui::primitives::{tr, tr_vars};
+use crate::ui::settings::provider_icons::render_leaderboard_provider_icon;
 
 /// 渲染「能力 / 调用成本」折线图卡片。
 #[allow(clippy::too_many_arguments)]
@@ -132,7 +133,7 @@ pub(super) fn render_cost_chart_card(
                 .id("lb-cost-chart")
                 .debug_selector(|| "lb-cost-chart".into())
                 .w_full()
-                .h(px(206.0))
+                .h(px(276.0))
                 .rounded(px(RADIUS_SM))
                 .bg(t.bg)
                 .border_1()
@@ -206,8 +207,17 @@ pub(super) fn render_cost_chart_card(
                             .border_color(if is_sel { t.accent_line } else { t.line })
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover_fill))
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
                             .text_size(px(t.fs_xs))
                             .text_color(if is_sel { t.accent } else { t.fg_2 })
+                            .child(render_leaderboard_provider_icon(
+                                &fm.provider,
+                                &fm.display_name,
+                                14.0,
+                                t,
+                            ))
                             .child(format!(
                                 "{} · {:.1} · ${}",
                                 fm.display_name,

@@ -6,6 +6,7 @@ use gpui_kit::{
 };
 use zhuye_desktop_host::services::leaderboards::{ChartAxisBounds, CostCapabilityPoint};
 
+use super::leaderboards_chart_labels::{FrontierNode, RectBox, paint_frontier_nodes_and_labels};
 use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::harness::inspector::inspector_ctx_die_math::{ProjectedVertex, paint_canvas_label};
 
@@ -38,7 +39,7 @@ pub(super) fn find_nearest_dot(
     best.map(|(_, id)| id.to_string())
 }
 
-/// 在 Canvas `paint` 阶段绘制网格、对数坐标刻度、Pareto 最优前沿折线、散点与悬浮提示卡。
+/// 在 Canvas `paint` 阶段绘制网格、对数坐标刻度、散点、Pareto 最优前沿折线、厂商图标与悬浮提示卡。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_cost_chart(
     bounds: Bounds<Pixels>,
@@ -59,9 +60,9 @@ pub(super) fn paint_cost_chart(
 
     let ox = bounds.origin.x.as_f32();
     let oy = bounds.origin.y.as_f32();
-    let left = 40.0_f32;
-    let right = 14.0_f32;
-    let top = 14.0_f32;
+    let left = 38.0_f32;
+    let right = 18.0_f32;
+    let top = 20.0_f32;
     let bottom = 28.0_f32;
     let pw = (w - left - right).max(20.0);
     let ph = (h - top - bottom).max(20.0);
@@ -169,8 +170,11 @@ pub(super) fn paint_cost_chart(
         }
     }
 
-    // 4. 散点绘制（普通模型 -> 最优前沿点 -> 当前悬停/选中高亮点）
+    // 4. 散点记录与非前沿散点绘制（圆角精确等于半径，避免 SDF 裁空）
     let mut active_pt: Option<(&CostCapabilityPoint, f32, f32)> = None;
+    let mut frontier_nodes = Vec::new();
+    let has_active = active_id.is_some();
+
     for pt in points {
         let sx = x_at(pt.cost_usd_1m);
         let sy = y_at(pt.composite_score);
@@ -179,23 +183,28 @@ pub(super) fn paint_cost_chart(
             x: sx,
             y: sy,
         });
-        if active_id == Some(pt.canonical_id.as_str()) {
+        let is_active = active_id == Some(pt.canonical_id.as_str());
+        if is_active {
             active_pt = Some((pt, sx, sy));
-            continue;
         }
-        let dimmed = active_id.is_some();
         if pt.is_frontier {
-            paint_dot(sx, sy, 4.4, t.accent, t.surface, 1.4, window);
-        } else {
-            let col = if dimmed {
-                t.fg_3.opacity(0.32)
+            frontier_nodes.push(FrontierNode {
+                point: pt,
+                sx,
+                sy,
+                is_active,
+            });
+        } else if !is_active {
+            let col = if has_active {
+                t.fg_3.opacity(0.28)
             } else {
-                t.fg_3.opacity(0.72)
+                t.fg_3.opacity(0.68)
             };
-            paint_dot(sx, sy, 3.0, col, t.bg, 0.8, window);
+            paint_dot(sx, sy, 3.2, col, t.bg, 0.8, window);
         }
     }
 
+    // 5. 若悬停/选中点为前沿或普通散点，先绘制十字准线（位于徽章与浮卡下方）
     if let Some((pt, sx, sy)) = active_pt {
         let mut cross = PathBuilder::stroke(px(1.0)).dash_array(&[px(2.0), px(3.0)]);
         cross.move_to(point(px(sx), px(oy + top)));
@@ -205,9 +214,31 @@ pub(super) fn paint_cost_chart(
         if let Ok(path) = cross.build() {
             window.paint_path(path, t.accent.opacity(0.38));
         }
+        if !pt.is_frontier {
+            paint_dot(sx, sy, 8.0, t.accent_soft, t.accent_soft, 0.0, window);
+            paint_dot(sx, sy, 4.8, t.accent, t.white, 1.6, window);
+        }
+    }
 
-        paint_dot(sx, sy, 8.0, t.accent_soft, t.accent_soft, 0.0, window);
-        paint_dot(sx, sy, 4.8, t.accent, t.white, 1.6, window);
+    // 6. 绘制 Pareto 前沿厂商圆角图标与碰撞避让后的模型名称标签
+    let plot_rect = RectBox {
+        x0: ox + left,
+        y0: oy + top,
+        x1: ox + left + pw,
+        y1: oy + top + ph,
+    };
+    paint_frontier_nodes_and_labels(
+        &frontier_nodes,
+        plot_rect,
+        pw < 460.0,
+        t,
+        &ui_font,
+        window,
+        cx,
+    );
+
+    // 7. 最顶层绘制悬停/选中详情浮卡
+    if let Some((pt, sx, sy)) = active_pt {
         paint_active_tooltip(pt, sx, sy, bounds, t, &ui_font, window, cx);
     }
 }
@@ -225,9 +256,11 @@ fn paint_dot(
         point(px(cx - radius), px(cy - radius)),
         size(px(radius * 2.0), px(radius * 2.0)),
     );
+    // `Window::paint_quad` 不会自动钳制 `corner_radii`，必须精确传入半宽高 `radius`，
+    // 否则 Metal `quad_sdf` 会把整个圆点裁成空白。
     window.paint_quad(quad(
         rect,
-        Corners::all(px(99.0)),
+        Corners::all(px(radius)),
         fill_col,
         Edges::all(px(border_w)),
         border_col,
@@ -246,19 +279,19 @@ fn paint_active_tooltip(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let box_w = 166.0_f32;
+    let box_w = 172.0_f32;
     let box_h = 36.0_f32;
     let min_x = bounds.origin.x.as_f32() + 8.0;
     let max_x = (bounds.origin.x.as_f32() + bounds.size.width.as_f32() - box_w - 8.0).max(min_x);
     let min_y = bounds.origin.y.as_f32() + 6.0;
     let max_y = (bounds.origin.y.as_f32() + bounds.size.height.as_f32() - box_h - 6.0).max(min_y);
 
-    let tx = if sx + 12.0 + box_w <= max_x + box_w {
-        (sx + 10.0).clamp(min_x, max_x)
+    let tx = if sx + 14.0 + box_w <= max_x + box_w {
+        (sx + 12.0).clamp(min_x, max_x)
     } else {
-        (sx - box_w - 10.0).clamp(min_x, max_x)
+        (sx - box_w - 12.0).clamp(min_x, max_x)
     };
-    let ty = (sy - box_h - 8.0).clamp(min_y, max_y);
+    let ty = (sy - box_h - 10.0).clamp(min_y, max_y);
 
     let rect = Bounds::new(point(px(tx), px(ty)), size(px(box_w), px(box_h)));
     window.paint_quad(quad(

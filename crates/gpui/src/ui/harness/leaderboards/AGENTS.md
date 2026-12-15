@@ -4,7 +4,7 @@
 
 ## 核心文件导航
 
-- `LeaderboardsView`（`leaderboards` / `leaderboards_chart` / `leaderboards_chart_paint` / `leaderboards_derive` / `leaderboards_detail` / `leaderboards_list` / `leaderboards_tests`，`DockTabKind::Leaderboards` 右侧栏独立页签，直接消费托管函数 `get_leaderboards_snapshot(force)`，展示 `log(1+cost)` 能力/调用成本 Pareto 最优前沿折线图、输入比例滑块与自研综合能力前 50 名交互榜单）
+- `LeaderboardsView`（`leaderboards` / `leaderboards_chart` / `leaderboards_chart_labels` / `leaderboards_chart_paint` / `leaderboards_derive` / `leaderboards_detail` / `leaderboards_list` / `leaderboards_tests`，`DockTabKind::Leaderboards` 右侧栏独立页签，直接消费托管函数 `get_leaderboards_snapshot(force)`，展示 `log(1+cost)` 能力/调用成本 Pareto 最优前沿折线图（含散点、厂商圆角图标、无重叠模型标签与 `zhuye.info/leaderboards` 官网指引）、输入比例滑块与自研综合能力前 50 名交互榜单）
 
 ## 本层契约
 
