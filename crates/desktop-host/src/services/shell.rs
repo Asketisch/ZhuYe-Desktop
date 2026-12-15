@@ -82,7 +82,10 @@ pub fn ssh_argv(host: &str, cmd: &str) -> Vec<String> {
     ];
     if let Some(kh) = crate::state::remote::transport::known_hosts_path() {
         argv.push("-o".to_string());
-        argv.push(format!("UserKnownHostsFile={}", kh.display()));
+        argv.push(crate::state::remote::transport::format_ssh_path_option(
+            "UserKnownHostsFile",
+            &kh.display().to_string(),
+        ));
     }
     argv.push(host.trim().to_string());
     argv.push(cmd.to_string());

@@ -275,3 +275,152 @@ fn trust_host_key_writes_sanitized_normalized_entries() {
     let saved2 = std::fs::read_to_string(&kh).unwrap();
     assert_eq!(saved, saved2);
 }
+
+#[test]
+fn ssh_argv_quotes_paths_with_whitespace_only_when_needed() {
+    let h = host("prod");
+    let plain = SshCommandOpts {
+        known_hosts_file: Some("/tmp/kh".into()),
+        control_path: Some("/tmp/cm-%C".into()),
+        ..Default::default()
+    };
+    let plain_argv = transport::ssh_argv_with_options(&h, "echo ok", &plain);
+    assert!(
+        plain_argv
+            .windows(2)
+            .any(|w| w == ["-o", "UserKnownHostsFile=/tmp/kh"])
+    );
+    assert!(
+        plain_argv
+            .windows(2)
+            .any(|w| w == ["-o", "ControlPath=/tmp/cm-%C"])
+    );
+
+    let spaced = SshCommandOpts {
+        known_hosts_file: Some("/Users/Alice Smith/.ssh/known_hosts".into()),
+        control_path: Some("/Users/Alice Smith/.zhuye/cm/c-%C".into()),
+        ..Default::default()
+    };
+    let spaced_argv = transport::ssh_argv_with_options(&h, "echo ok", &spaced);
+    assert!(spaced_argv.windows(2).any(|w| w
+        == [
+            "-o",
+            "UserKnownHostsFile=\"/Users/Alice Smith/.ssh/known_hosts\""
+        ]));
+    assert!(
+        spaced_argv
+            .windows(2)
+            .any(|w| w == ["-o", "ControlPath=\"/Users/Alice Smith/.zhuye/cm/c-%C\""])
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_control_path_skips_macos_long_tmpdir_and_selects_short_fallback() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let long_base = tempfile::Builder::new()
+        .prefix("zcm-long-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    // 构造与 macOS `/var/folders/.../T/zcm` 等长的 52 字节目录（+ `/c-%C` = 57 字节，+ 55 = 112 >= 100）。
+    let pad_len = 52usize.saturating_sub(long_base.path().as_os_str().len() + 1);
+    let long_dir = long_base.path().join("x".repeat(pad_len));
+    assert!(long_dir.join("c-%C").as_os_str().len() >= 57);
+
+    let short_base = tempfile::Builder::new()
+        .prefix("z")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let short_dir = short_base.path().join("cm");
+    let selected =
+        transport::select_unix_control_path(&[long_dir.clone(), short_dir.clone()], None)
+            .expect("应跳过超长候选并选中短目录");
+    assert_eq!(selected, short_dir.join("c-%C").to_string_lossy());
+    assert!(!long_dir.exists(), "超长目录候选不得被创建");
+    assert!(selected.len() + 38 + 17 < 100);
+    let mode = std::fs::metadata(&short_dir).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_control_path_respects_exact_44_byte_template_boundary() {
+    let base = tempfile::Builder::new()
+        .prefix("z")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let base_len = base.path().as_os_str().len();
+    // `/c-%C` 占 5 字节：总模板 45 字节（45 + 38 + 17 = 100）被拒，44 字节（44 + 38 + 17 = 99）放行。
+    let too_long_dir = base.path().join("a".repeat(40 - base_len - 1));
+    let exact_ok_dir = base.path().join("b".repeat(39 - base_len - 1));
+    assert_eq!(too_long_dir.join("c-%C").as_os_str().len(), 45);
+    assert_eq!(exact_ok_dir.join("c-%C").as_os_str().len(), 44);
+
+    let selected =
+        transport::select_unix_control_path(&[too_long_dir.clone(), exact_ok_dir.clone()], None)
+            .expect("44 字节边界模板应被放行");
+    assert_eq!(selected, exact_ok_dir.join("c-%C").to_string_lossy());
+    assert!(!too_long_dir.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_control_path_rejects_symlink_file_and_unsafe_chars() {
+    use std::os::unix::fs::MetadataExt;
+
+    let base = tempfile::Builder::new()
+        .prefix("z")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let space_dir = base.path().join("a b");
+    let pct_dir = base.path().join("a%b");
+    let file_path = base.path().join("f");
+    std::fs::write(&file_path, b"not-a-dir").unwrap();
+    let real_target = base.path().join("t");
+    std::fs::create_dir(&real_target).unwrap();
+    let symlink_dir = base.path().join("l");
+    std::os::unix::fs::symlink(&real_target, &symlink_dir).unwrap();
+    let valid_dir = base.path().join("ok");
+    std::fs::create_dir(&valid_dir).unwrap();
+    let actual_uid = std::fs::metadata(&valid_dir).unwrap().uid();
+
+    assert_eq!(
+        transport::select_unix_control_path(
+            std::slice::from_ref(&valid_dir),
+            Some(actual_uid.wrapping_add(1)),
+        ),
+        None,
+        "UID 不匹配的目录必须拒绝"
+    );
+
+    let selected = transport::select_unix_control_path(
+        &[
+            space_dir.clone(),
+            pct_dir.clone(),
+            file_path,
+            symlink_dir,
+            valid_dir.clone(),
+        ],
+        Some(actual_uid),
+    )
+    .expect("应过滤不安全候选并选中有效目录");
+    assert_eq!(selected, valid_dir.join("c-%C").to_string_lossy());
+    assert!(!space_dir.exists());
+    assert!(!pct_dir.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_control_path_returns_valid_short_path_on_current_unix() {
+    let cp = transport::unix_control_path().expect("Unix 下应能解析短 ControlPath");
+    assert!(cp.ends_with("/c-%C"), "unexpected control path: {cp}");
+    assert!(
+        cp.len() + 38 + 17 < 100,
+        "ControlPath 计入 %C(+38) 与 OpenSSH 临时后缀(+17) 后必须 < 100: {cp}"
+    );
+    assert!(
+        !cp.starts_with("/var/folders/"),
+        "macOS 不得选用超长的 /var/folders/... TMPDIR 路径: {cp}"
+    );
+}
