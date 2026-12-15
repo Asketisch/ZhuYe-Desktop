@@ -41,6 +41,7 @@ BUNDLES_OVERRIDE=""
 TARGET_OVERRIDE=""
 SIGNING_IDENTITY="${SIGNING_IDENTITY:--}"
 STAGE_DIRS=()
+COMPARE_COMPRESSION=false
 
 usage() {
   cat <<EOF
@@ -48,7 +49,8 @@ Usage: bash scripts/build.sh [options]
 
 Options:
   --fast               Use release-fast profile (no LTO, ~2x faster)
-  --offline            Pass --offline to cargo build
+  --offline            Require cached Cargo dependencies and a local matching CEF SDK
+  --compare-compression  Build matching reference packages for the artifact gate
   --locked             Pass --locked to cargo build
   --universal          macOS only: build universal arm64+x86_64 binary
   --bundles=LIST       Override bundle list (macOS: app,dmg | Linux: deb,appimage | Windows: setup,msi,exe)
@@ -73,6 +75,7 @@ while [ $# -gt 0 ]; do
   case "$arg" in
     --fast)        FAST=true ;;
     --offline)     OFFLINE=true ;;
+    --compare-compression) COMPARE_COMPRESSION=true ;;
     --locked)      LOCKED=true ;;
     --universal)   UNIVERSAL=true ;;
     --sync-app)    SYNC_APP=true ;;
@@ -147,7 +150,8 @@ make_stage_dir() {
   local d
   d="$(mktemp -d "${TMPDIR:-/tmp}/zhuye-build.XXXXXX")"
   STAGE_DIRS+=("$d")
-  printf '%s' "$d"
+  # 在当前 shell 写回变量，避免命令替换子进程吞掉清理列表。
+  printf -v "$1" '%s' "$d"
 }
 
 OS_NAME="$(uname -s)"
@@ -464,9 +468,60 @@ build_askpass_args() {
   if $FAST; then ASKPASS_FLAGS+=(--profile release-fast); else ASKPASS_FLAGS+=(--release); fi
   $OFFLINE && ASKPASS_FLAGS+=(--offline)
   $LOCKED && ASKPASS_FLAGS+=(--locked)
+  return 0
+}
+
+# Cargo 的 --offline 不约束 cef-dll-sys 的构建脚本，先锁定已解压 SDK。
+require_offline_cef() {
+  local target="$1" configured="$2" os arch slug candidate
+  case "$target" in
+    aarch64-apple-darwin) os=macos; arch=aarch64; slug=macosarm64 ;;
+    x86_64-apple-darwin) os=macos; arch=x86_64; slug=macosx64 ;;
+    x86_64-unknown-linux-gnu) os=linux; arch=x86_64; slug=linux64 ;;
+    aarch64-unknown-linux-gnu) os=linux; arch=aarch64; slug=linuxarm64 ;;
+    x86_64-pc-windows-msvc) os=windows; arch=x86_64; slug=windows64 ;;
+    aarch64-pc-windows-msvc) os=windows; arch=aarch64; slug=windowsarm64 ;;
+    *) echo "ERROR: 不支持离线 CEF 目标 $target" >&2; return 1 ;;
+  esac
+  candidate="$configured/158.0.7/cef_${os}_${arch}"
+  [ -f "$candidate/archive.json" ] || candidate="$configured"
+  local python_candidate="$candidate"
+  if [ "$PLATFORM" = windows ] && command -v cygpath >/dev/null 2>&1; then
+    candidate="$(cygpath -m "$candidate")"
+    python_candidate="$candidate"
+  fi
+  python3 - "$python_candidate" "$slug" "$PINNED_CEF_VERSION_DEFAULT" <<'PYCHECK' || return 1
+import json, pathlib, sys
+root, slug, version = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+try:
+    manifest = json.loads((root / "archive.json").read_text())
+    expected = f"cef_binary_{version}_{slug}_minimal.tar.bz2"
+    if manifest.get("type") != "minimal" or manifest.get("name") != expected:
+        raise ValueError("CEF 版本或架构不匹配")
+    required = {"macos": "Chromium Embedded Framework.framework/Chromium Embedded Framework",
+                "linux": "libcef.so", "windows": "libcef.dll"}
+    kind = next(k for k in required if slug.startswith(k))
+    for name in (required[kind], "CMakeLists.txt", "include", "libcef_dll"):
+        if not (root / name).exists():
+            raise ValueError(f"缺少 {name}")
+except (OSError, ValueError, KeyError) as exc:
+    raise SystemExit(f"ERROR: 离线 CEF SDK 不完整或版本不匹配 {root}: {exc}")
+PYCHECK
+  printf '%s\n' "$candidate"
 }
 
 build_binary() {
+  if $OFFLINE && ! $DRY_RUN; then
+    if $UNIVERSAL; then
+      ZHUYE_CEF_DIR_ARM64="$(require_offline_cef aarch64-apple-darwin "${ZHUYE_CEF_DIR_ARM64:-$(default_cef_cache_dir arm64)}")"
+      ZHUYE_CEF_DIR_X64="$(require_offline_cef x86_64-apple-darwin "${ZHUYE_CEF_DIR_X64:-$(default_cef_cache_dir x86_64)}")"
+    else
+      local offline_target="${TARGET_OVERRIDE:-$(rustc -vV | sed -n 's/^host: //p')}"
+      local offline_cache="${CEF_PATH:-${ZHUYE_CEF_DIR:-$(default_cef_cache_dir "$(resolved_target_arch_key)")}}"
+      CEF_PATH="$(require_offline_cef "$offline_target" "$offline_cache")" || return 1
+      export CEF_PATH
+    fi
+  fi
   if $UNIVERSAL; then
     $DRY_RUN || need_cmd lipo
     local t
@@ -542,7 +597,7 @@ resolve_cef_src_dir() {
       echo "ERROR: Universal 打包内置 CEF 需要同时存在 arm64 与 x86_64 CEF 框架（请设 ZHUYE_CEF_DIR_ARM64/X64 或改用单架构 --target）" >&2
       exit 1
     fi
-    uni_stage="$(make_stage_dir)"
+    make_stage_dir uni_stage
     merge_universal_macos_cef "$arm_dir" "$x64_dir" "$uni_stage"
     CEF_STAGED_SRC="$uni_stage"
     return 0
@@ -661,19 +716,21 @@ assemble_macos_dmg() {
   case "$arch_tag" in
     aarch64|arm64) arch_tag="arm64" ;;
   esac
-  local dmg_dir="${BUNDLE_ROOT}/dmg"
+  local dmg_dir="$1/dmg" format=ULMO
+  if [ "$2" = baseline ]; then format=UDZO; fi
   local dmg="${dmg_dir}/ZhuYe_${APP_VERSION}_${arch_tag}.dmg"
+  package_path="$dmg"
   run_cmd mkdir -p "$dmg_dir"
   if $DRY_RUN; then
-    echo "+ hdiutil create -volname ZhuYe -srcfolder <stage> -ov -format UDZO ${dmg}"
+    echo "+ hdiutil create -volname ZhuYe -srcfolder <stage> -ov -format ${format} ${dmg}"
     return 0
   fi
   local stage
-  stage="$(make_stage_dir)"
+  make_stage_dir stage
   cp -R "$app" "${stage}/ZhuYe.app"
   ln -s /Applications "${stage}/Applications"
   rm -f "$dmg"
-  hdiutil create -volname "ZhuYe" -srcfolder "$stage" -ov -format UDZO "$dmg" >/dev/null
+  hdiutil create -volname "ZhuYe" -srcfolder "$stage" -ov -format "$format" "$dmg" >/dev/null
 }
 
 linux_target_arch() {
@@ -717,20 +774,23 @@ DSK
 
 assemble_linux_deb() {
   $DRY_RUN || need_cmd dpkg-deb
-  local deb_dir="${BUNDLE_ROOT}/deb"
+  local deb_dir="$1/deb"
+  local flags=()
+  if [ "$2" = optimized ]; then flags=(-Zxz -z9); fi
   local dpkg_arch
   dpkg_arch="$(linux_target_arch)"
   local arch_slug="linux64"
   [ "$dpkg_arch" = "arm64" ] && arch_slug="linuxarm64"
   local deb_out="${deb_dir}/zhuye-desktop_${APP_VERSION}_${dpkg_arch}.deb"
+  package_path="$deb_out"
   run_cmd mkdir -p "$deb_dir"
   if $DRY_RUN; then
-    echo "+ dpkg-deb --build <stage (+ built-in CEF)> ${deb_out}"
+    echo "+ dpkg-deb ${flags[*]+"${flags[*]}"} --build <stage (+ built-in CEF)> ${deb_out}"
     return 0
   fi
   resolve_cef_src_dir
   local stage installed_kb
-  stage="$(make_stage_dir)"
+  make_stage_dir stage
   mkdir -p "${stage}/DEBIAN" "${stage}/usr/bin" "${stage}/usr/share/applications"
   install -m 0755 "$BIN_PATH" "${stage}/usr/bin/zhuye-desktop"
   stage_cef_flat_bundle "linux" "$SIDECAR_BIN_PATH" "$CEF_STAGED_SRC" \
@@ -749,11 +809,16 @@ Installed-Size: ${installed_kb}
 Maintainer: ZhuYe Contributors
 Description: Pure Rust GPUI desktop GUI for the ZhuYe agent engine (with built-in CEF OSR)
 CTL
-  dpkg-deb --build "$stage" "$deb_out" >/dev/null
+  dpkg-deb "${flags[@]+"${flags[@]}"}" --build "$stage" "$deb_out" >/dev/null
 }
 
 assemble_linux_appimage() {
-  local appimg_dir="${BUNDLE_ROOT}/appimage"
+  local appimg_dir="$1/appimage"
+  local flags=()
+  # 保留 appimagetool 的 128 KiB 块，避免加重冷启动时的随机读取。
+  if [ "$2" = optimized ]; then
+    flags=(--comp zstd --mksquashfs-opt=-Xcompression-level --mksquashfs-opt=19)
+  fi
   local appimg_arch="${HOST_ARCH}"
   [ -z "$TARGET_OVERRIDE" ] || appimg_arch="${TARGET_OVERRIDE%%-*}"
   local dpkg_arch
@@ -761,14 +826,15 @@ assemble_linux_appimage() {
   local arch_slug="linux64"
   [ "$dpkg_arch" = "arm64" ] && arch_slug="linuxarm64"
   local appimg_out="${appimg_dir}/ZhuYe_${APP_VERSION}_${appimg_arch}.AppImage"
+  package_path="$appimg_out"
   run_cmd mkdir -p "$appimg_dir"
   if $DRY_RUN; then
-    echo "+ appimagetool <AppDir (+ built-in CEF)> ${appimg_out}"
+    echo "+ appimagetool ${flags[*]+${flags[*]}} <AppDir (+ built-in CEF)> ${appimg_out}"
     return 0
   fi
   resolve_cef_src_dir
   local stage appdir
-  stage="$(make_stage_dir)"
+  make_stage_dir stage
   appdir="${stage}/ZhuYe.AppDir"
   mkdir -p "${appdir}/usr/bin"
   install -m 0755 "$BIN_PATH" "${appdir}/usr/bin/zhuye-desktop"
@@ -786,7 +852,7 @@ HERE="$(dirname "$(readlink -f "$0")")"
 exec "$HERE/usr/bin/zhuye-desktop" "$@"
 APPRUN
   chmod 0755 "${appdir}/AppRun"
-  APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$appimg_arch" appimagetool "$appdir" "$appimg_out" >/dev/null
+  APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$appimg_arch" appimagetool "${flags[@]+"${flags[@]}"}" "$appdir" "$appimg_out" >/dev/null
 }
 
 assemble_windows_exe() {
@@ -805,19 +871,21 @@ assemble_windows_setup() {
       exit 1
     }
   fi
-  local setup_dir="${BUNDLE_ROOT}/setup"
+  local setup_dir="$1/setup" compression=lzma2/ultra64
+  if [ "$2" = baseline ]; then compression=lzma2; fi
   local win_arch
   win_arch="$(windows_target_arch)"
   local setup_base="ZhuYe_${APP_VERSION}_${win_arch}-setup"
   local setup_out="${setup_dir}/${setup_base}.exe"
+  package_path="$setup_out"
   run_cmd mkdir -p "$setup_dir"
   if $DRY_RUN; then
-    echo "+ iscc -arch ${win_arch} -> ${setup_out}"
+    echo "+ iscc -arch ${win_arch} Compression=${compression} -> ${setup_out}"
     return 0
   fi
 
   local stage iss_path bin_win setup_dir_win iss_win
-  stage="$(make_stage_dir)"
+  make_stage_dir stage
   iss_path="${stage}/Product.iss"
   bin_win="$(to_win_path "$BIN_PATH")"
   setup_dir_win="$(to_win_path "$setup_dir")"
@@ -898,7 +966,7 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=${setup_dir_win}
 OutputBaseFilename=${setup_base}
-Compression=lzma2
+Compression=${compression}
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
@@ -943,19 +1011,21 @@ assemble_windows_msi() {
       exit 1
     }
   fi
-  local msi_dir="${BUNDLE_ROOT}/msi"
+  local msi_dir="$1/msi" compression=' CompressionLevel="high"'
+  if [ "$2" = baseline ]; then compression=""; fi
   local win_arch
   win_arch="$(windows_target_arch)"
   local msi_version="${APP_VERSION%%-*}"
   local msi_out="${msi_dir}/ZhuYe_${APP_VERSION}_${win_arch}_en-US.msi"
+  package_path="$msi_out"
   run_cmd mkdir -p "$msi_dir"
   if $DRY_RUN; then
-    echo "+ wix(${wix_mode}) -arch ${win_arch} -> ${msi_out}"
+    echo "+ wix(${wix_mode}) -arch ${win_arch}${compression} -> ${msi_out}"
     return 0
   fi
 
   local stage wxs_path wixobj_path bin_win msi_win wxs_win wixobj_win
-  stage="$(make_stage_dir)"
+  make_stage_dir stage
   wxs_path="${stage}/Product.wxs"
   wixobj_path="${stage}/Product.wixobj"
   bin_win="$(to_win_path "$BIN_PATH")"
@@ -1011,7 +1081,7 @@ assemble_windows_msi() {
   <Product Id="*" Name="ZhuYe" Language="1033" Version="${msi_version}" Manufacturer="ZhuYe Contributors" UpgradeCode="7B9E4A10-3C52-4F8B-A6D1-9E204B7C8D3A">
     <Package InstallerVersion="${installer_ver}" Compressed="yes" InstallScope="perMachine" />
     <MajorUpgrade DowngradeErrorMessage="A newer version of ZhuYe is already installed." />
-    <MediaTemplate EmbedCab="yes" />
+    <MediaTemplate EmbedCab="yes"${compression} />
 ${icon_block}
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="${pf_id}">
@@ -1064,7 +1134,7 @@ WXS
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="ZhuYe" Manufacturer="ZhuYe Contributors" Version="${msi_version}" UpgradeCode="7B9E4A10-3C52-4F8B-A6D1-9E204B7C8D3A" Scope="perMachine">
     <MajorUpgrade DowngradeErrorMessage="A newer version of ZhuYe is already installed." />
-    <MediaTemplate EmbedCab="yes" />
+    <MediaTemplate EmbedCab="yes"${compression} />
 ${icon_block}
     <StandardDirectory Id="${std_pf}">
       <Directory Id="INSTALLFOLDER" Name="ZhuYe">
@@ -1101,6 +1171,39 @@ WXS
   fi
 }
 
+# 发布矩阵对同一组已编译文件打两种包，基线目录不进入发布清单。
+# 本地可按需启用；开发快速构建只打一次包。
+if [ "${GITHUB_ACTIONS:-}" = true ] && ! $FAST; then COMPARE_COMPRESSION=true; fi
+package_with_comparison() {
+  local builder="$1" package_path="" baseline="" before after started
+  if $COMPARE_COMPRESSION; then
+    started=$SECONDS
+    "$builder" "$BUNDLE_ROOT/.baseline" baseline
+    baseline="$package_path"
+    echo "基线打包耗时 $((SECONDS - started)) 秒"
+  fi
+  started=$SECONDS
+  "$builder" "$BUNDLE_ROOT" optimized
+  echo "优化打包耗时 $((SECONDS - started)) 秒"
+  $DRY_RUN && return 0
+  if ! $COMPARE_COMPRESSION; then
+    rm -f "$BUNDLE_ROOT/.baseline/${package_path#"$BUNDLE_ROOT"/}"
+    return 0
+  fi
+  [ -s "$baseline" ] && [ -s "$package_path" ] || { echo "ERROR: 对照产物缺失" >&2; return 1; }
+  before=$(wc -c < "$baseline")
+  after=$(wc -c < "$package_path")
+  echo "压缩对照 $(basename "$package_path"): ${before} → ${after} 字节"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    printf '%s
+' "- $(basename "$package_path") 基线 ${before} 字节，优化 ${after} 字节" >> "$GITHUB_STEP_SUMMARY"
+  fi
+  if [ "$after" -ge "$before" ]; then
+    echo "体积未下降，保留原压缩方式"
+    cp -p "$baseline" "$package_path"
+  fi
+}
+
 BUNDLE_DIRS=()
 case "$PLATFORM" in
   macos)
@@ -1109,23 +1212,23 @@ case "$PLATFORM" in
       BUNDLE_DIRS+=("${BUNDLE_ROOT}/macos")
     fi
     if has_bundle dmg; then
-      assemble_macos_dmg
+      package_with_comparison assemble_macos_dmg
       BUNDLE_DIRS+=("${BUNDLE_ROOT}/dmg")
     fi
     ;;
   linux)
     if has_bundle deb; then
-      assemble_linux_deb
+      package_with_comparison assemble_linux_deb
       BUNDLE_DIRS+=("${BUNDLE_ROOT}/deb")
     fi
     if has_bundle appimage; then
-      assemble_linux_appimage
+      package_with_comparison assemble_linux_appimage
       BUNDLE_DIRS+=("${BUNDLE_ROOT}/appimage")
     fi
     ;;
   windows)
     if has_bundle setup; then
-      assemble_windows_setup
+      package_with_comparison assemble_windows_setup
       BUNDLE_DIRS+=("${BUNDLE_ROOT}/setup")
     fi
     if has_bundle exe; then
@@ -1133,7 +1236,7 @@ case "$PLATFORM" in
       BUNDLE_DIRS+=("${BUNDLE_ROOT}/exe")
     fi
     if has_bundle msi; then
-      assemble_windows_msi
+      package_with_comparison assemble_windows_msi
       BUNDLE_DIRS+=("${BUNDLE_ROOT}/msi")
     fi
     ;;

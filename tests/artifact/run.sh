@@ -34,6 +34,9 @@ cd "$ROOT"
 RELEASE_DIR="$(dirname "$DIST_DIR")"
 
 suite_begin "artifact"
+export CEF_SMOKE_LABEL=optimized
+: > "$RESULT_DIR/cef-smoke-timing.log"
+: > "$RESULT_DIR/package-timing.log"
 
 PLATFORM="$(uname -s)"
 
@@ -165,6 +168,22 @@ check_gpui_native_bundle() {
     return 0
 }
 tcase "纯 Rust GPUI 原生资源与可执行文件完备" check_gpui_native_bundle
+
+# 直接运行安装包内的 Sidecar，确保 CEF 真实启动而非回退本机浏览器。
+check_cef_smoke() {
+    local sidecar="$1" cef_dir="$2"
+    export CEF_SMOKE_REPORT="$RESULT_DIR/cef-smoke-timing.log"
+    export PYTHONUTF8=1
+    if [ "$PLATFORM" = Linux ] && [ -z "${DISPLAY:-}" ]; then
+        require_cmd xvfb-run || { echo "CEF 渲染测试需要 xvfb-run"; return 1; }
+        LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 "$HERE/cef_smoke.py" "$sidecar" "$cef_dir"
+    elif [ "$PLATFORM" = Darwin ] && command -v sandbox-exec >/dev/null 2>&1; then
+        sandbox-exec -p '(version 1) (allow default) (deny network-outbound) (allow network-outbound (remote ip "localhost:*"))' \
+            python3 "$HERE/cef_smoke.py" "$sidecar" "$cef_dir"
+    else
+        python3 "$HERE/cef_smoke.py" "$sidecar" "$cef_dir"
+    fi
+}
 
 # ── 2. macOS:.app 结构与 Info.plist ──────────────────────────────────────
 if [ -n "$APP_BUNDLE" ]; then
@@ -392,7 +411,7 @@ if [ -n "$APP_BUNDLE" ]; then
     if [ -n "$DMG_FILE" ]; then
         if require_cmd hdiutil; then
             check_dmg_signature() {
-                local mount
+                local mount started=$SECONDS
                 mount=$(mktemp -d "${TMPDIR:-/tmp}/zhuye-dmg-audit.XXXXXX")
                 if ! run_with_timeout 120 hdiutil attach -readonly -nobrowse -noautoopen \
                     -mountpoint "$mount" "$DMG_FILE" >/dev/null 2>&1; then
@@ -400,6 +419,7 @@ if [ -n "$APP_BUNDLE" ]; then
                     rm -rf "$mount"
                     return 1
                 fi
+                echo "DMG ${CEF_SMOKE_LABEL:-optimized} 挂载耗时 $((SECONDS - started)) 秒" >> "$RESULT_DIR/package-timing.log"
                 local rc=1
                 local inner
                 inner=$(find "$mount" -maxdepth 1 -name '*.app' 2>/dev/null | head -1)
@@ -410,8 +430,10 @@ if [ -n "$APP_BUNDLE" ]; then
                 elif ! codesign --verify --deep --strict "$inner" 2> "$RESULT_DIR/codesign-dmg-verify.log"; then
                     echo "DMG 内 .app 封印校验失败(--verify --deep --strict):"
                     tail -3 "$RESULT_DIR/codesign-dmg-verify.log" 2>/dev/null | sed 's/^/         │ /'
+                elif ! check_cef_smoke "$inner/Contents/Frameworks/ZhuyeBrowserHost.app/Contents/MacOS/zhuye-browser-host" "$inner/Contents/Frameworks/ZhuyeBrowserHost.app/Contents/Frameworks"; then
+                    echo "DMG 内 CEF 离线页面验证失败"
                 else
-                    echo "DMG 内 .app 封印校验通过($(basename "$DMG_FILE"))"
+                    echo "DMG 内 .app 封印和 CEF 离线页面验证通过($(basename "$DMG_FILE"))"
                     rc=0
                 fi
                 hdiutil detach "$mount" -force >/dev/null 2>&1 || true
@@ -419,6 +441,11 @@ if [ -n "$APP_BUNDLE" ]; then
                 return "$rc"
             }
             tcase "macOS DMG 内 .app 封印可校验(真正发出的形态)" check_dmg_signature
+            baseline_dmg="$DIST_DIR/.baseline/dmg/$(basename "$DMG_FILE")"
+            if [ -f "$baseline_dmg" ]; then
+                check_baseline_dmg() { local DMG_FILE="$baseline_dmg" CEF_SMOKE_LABEL=baseline; export CEF_SMOKE_LABEL; check_dmg_signature; }
+                tcase "基线 DMG 安装包与 CEF 对照" check_baseline_dmg
+            fi
         else
             tskip "macOS DMG 内 .app 封印可校验(真正发出的形态)" "本机无 hdiutil"
         fi
@@ -444,7 +471,9 @@ if [ -n "$DEB_FILE" ]; then
             # 解包验真实布局:可执行文件 / .desktop / 图标。
             local root
             root=$(mktemp -d "${TMPDIR:-/tmp}/zhuye-deb-audit.XXXXXX")
+            local started=$SECONDS
             dpkg-deb -x "$DEB_FILE" "$root" 2>/dev/null || { echo "dpkg-deb -x 解包失败"; return 1; }
+            echo "DEB ${CEF_SMOKE_LABEL:-optimized} 解包耗时 $((SECONDS - started)) 秒" >> "$RESULT_DIR/package-timing.log"
             local exe="$root/usr/bin/zhuye-desktop"
             if [ ! -x "$exe" ]; then
                 echo ".deb 缺少可执行文件 usr/bin/zhuye-desktop(实际:$(ls "$root/usr/bin" 2>/dev/null))"
@@ -456,6 +485,9 @@ if [ -n "$DEB_FILE" ]; then
                 || [ ! -f "$root/usr/bin/cef/runtime-meta.json" ]; then
                 echo ".deb 缺少内置 CEF 运行时载荷(zhuye-browser-host / cef/libcef.so / icudtl.dat / runtime-meta.json)"
                 return 1
+            fi
+            if ! check_cef_smoke "$root/usr/bin/zhuye-browser-host" "$root/usr/bin/cef"; then
+                rm -rf "$root"; return 1
             fi
             local desktop
             desktop=$(find "$root/usr/share/applications" -name '*.desktop' 2>/dev/null | head -1)
@@ -473,6 +505,11 @@ if [ -n "$DEB_FILE" ]; then
             return 0
         }
         tcase ".deb 深度校验(可执行 / .desktop / 图标 / control 版本)" check_deb_contents
+        baseline_deb="$DIST_DIR/.baseline/deb/$(basename "$DEB_FILE")"
+        if [ -f "$baseline_deb" ]; then
+            check_baseline_deb() { local DEB_FILE="$baseline_deb" CEF_SMOKE_LABEL=baseline; export CEF_SMOKE_LABEL; check_deb_contents; }
+            tcase "基线 DEB 安装包与 CEF 对照" check_baseline_deb
+        fi
     else
         tskip ".deb 深度校验(可执行 / .desktop / 图标 / control 版本)" "本机无 dpkg-deb"
     fi
@@ -487,11 +524,15 @@ if [ -n "$APPIMAGE_FILE" ]; then
             # APPIMAGE_EXTRACT_AND_RUN=1:强制走内嵌的 squashfs 离线解包,
             # 不试 FUSE —— CI 无 /dev/fuse,默认路径会阻塞或提示挂载失败。
             # 看门狗 180s:解包卡住不能让审查步骤无限等(与 check_msi 同理)。
-            local rc=0
+            local rc=0 started=$SECONDS
             (
                 cd "$root"
                 chmod +x app.AppImage
-                APPIMAGE_EXTRACT_AND_RUN=1 run_with_timeout 180 ./app.AppImage --appimage-extract
+                if [ -n "${APPIMAGE_EXTRACT_RUNNER:-}" ]; then
+                    APPIMAGE_EXTRACT_AND_RUN=1 run_with_timeout 180 "$APPIMAGE_EXTRACT_RUNNER" ./app.AppImage --appimage-extract
+                else
+                    APPIMAGE_EXTRACT_AND_RUN=1 run_with_timeout 180 ./app.AppImage --appimage-extract
+                fi
             ) >"$root/extract.log" 2>&1 || rc=$?
             if [ "$rc" -ne 0 ]; then
                 echo "--appimage-extract 解包失败/超时(rc=$rc)"
@@ -499,6 +540,7 @@ if [ -n "$APPIMAGE_FILE" ]; then
                 rm -rf "$root"
                 return 1
             fi
+            echo "AppImage ${CEF_SMOKE_LABEL:-optimized} 解包耗时 $((SECONDS - started)) 秒" >> "$RESULT_DIR/package-timing.log"
             [ -e "$root/squashfs-root/AppRun" ] || { echo "AppImage 缺 AppRun"; rm -rf "$root"; return 1; }
             if [ ! -x "$root/squashfs-root/usr/bin/zhuye-browser-host" ] \
                 || [ ! -s "$root/squashfs-root/usr/bin/cef/libcef.so" ] \
@@ -507,6 +549,9 @@ if [ -n "$APPIMAGE_FILE" ]; then
                 echo "AppImage 缺少内置 CEF 运行时载荷(usr/bin/zhuye-browser-host / cef/libcef.so)"
                 rm -rf "$root"
                 return 1
+            fi
+            if ! check_cef_smoke "$root/squashfs-root/usr/bin/zhuye-browser-host" "$root/squashfs-root/usr/bin/cef"; then
+                rm -rf "$root"; return 1
             fi
             local desktop
             desktop=$(find "$root/squashfs-root" -maxdepth 1 -name '*.desktop' | head -1)
@@ -517,6 +562,11 @@ if [ -n "$APPIMAGE_FILE" ]; then
             return 0
         }
         tcase ".AppImage 深度校验(AppRun / .desktop)" check_appimage
+        baseline_appimage="$DIST_DIR/.baseline/appimage/$(basename "$APPIMAGE_FILE")"
+        if [ -f "$baseline_appimage" ]; then
+            check_baseline_appimage() { local APPIMAGE_FILE="$baseline_appimage" CEF_SMOKE_LABEL=baseline; export CEF_SMOKE_LABEL; check_appimage; }
+            tcase "基线 AppImage 安装包与 CEF 对照" check_baseline_appimage
+        fi
     else
         tskip ".AppImage 深度校验(AppRun / .desktop)" "本机无 file 命令"
     fi
@@ -565,7 +615,7 @@ if [ -n "$SETUP_FILE" ]; then
         verify_windows_bin_pe "$release_exe" "$win_arch" "$pkg_version" || return 1
 
         if command -v powershell >/dev/null 2>&1 && windows_host_can_exec "$win_arch"; then
-            local install_dir install_win uninst
+            local install_dir install_win uninst started=$SECONDS
             install_dir=$(mktemp -d "${TMPDIR:-/tmp}/zhuye-setup-audit.XXXXXX")
             install_win=$(cygpath -w "$install_dir" 2>/dev/null || echo "$install_dir")
             if ! MSYS_NO_PATHCONV=1 run_with_timeout 120 "$SETUP_FILE" \
@@ -575,6 +625,7 @@ if [ -n "$SETUP_FILE" ]; then
                 echo "Inno Setup 静默安装冒烟失败:$SETUP_FILE"
                 return 1
             fi
+            echo "Setup ${CEF_SMOKE_LABEL:-optimized} 安装耗时 $((SECONDS - started)) 秒" >> "$RESULT_DIR/package-timing.log"
             local installed_exe="${install_dir}/zhuye-desktop.exe"
             if ! verify_windows_bin_pe "$installed_exe" "$win_arch" "$pkg_version"; then
                 rm -rf "$install_dir"
@@ -599,6 +650,14 @@ if [ -n "$SETUP_FILE" ]; then
                 echo "setup 安装包缺少内置 CEF 载荷(cef/libcef.dll / icudtl.dat / runtime-meta.json)"
                 return 1
             fi
+            local py_sidecar py_cef
+            py_sidecar=$(cygpath -w "$installed_sidecar")
+            py_cef=$(cygpath -w "$install_dir/cef")
+            if ! check_cef_smoke "$py_sidecar" "$py_cef"; then
+                uninst="${install_dir}/unins000.exe"
+                [ ! -x "$uninst" ] || MSYS_NO_PATHCONV=1 run_with_timeout 60 "$uninst" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART >/dev/null 2>&1 || true
+                rm -rf "$install_dir"; return 1
+            fi
             local out
             if ! out=$("$installed_exe" --version 2>/dev/null | tr -d '\r') || [ -z "$out" ]; then
                 rm -rf "$install_dir"
@@ -611,8 +670,10 @@ if [ -n "$SETUP_FILE" ]; then
                 return 1
             fi
             uninst="${install_dir}/unins000.exe"
-            if [ -x "$uninst" ]; then
-                MSYS_NO_PATHCONV=1 run_with_timeout 60 "$uninst" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART >/dev/null 2>&1 || true
+            if [ ! -x "$uninst" ] || ! MSYS_NO_PATHCONV=1 run_with_timeout 60 "$uninst" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART >/dev/null 2>&1; then
+                echo "setup 卸载失败"
+                rm -rf "$install_dir"
+                return 1
             fi
             rm -rf "$install_dir"
             echo "Windows setup 校验通过($(basename "$SETUP_FILE"), arch=${win_arch:-unknown}, 静默安装+卸载冒烟通过)"
@@ -622,6 +683,11 @@ if [ -n "$SETUP_FILE" ]; then
         return 0
     }
     tcase "Windows setup 安装向导与载荷架构校验" check_windows_setup
+    baseline_setup="$DIST_DIR/.baseline/setup/$(basename "$SETUP_FILE")"
+    if [ -f "$baseline_setup" ]; then
+        check_baseline_setup() { local SETUP_FILE="$baseline_setup" CEF_SMOKE_LABEL=baseline; export CEF_SMOKE_LABEL; check_windows_setup; }
+        tcase "基线 setup 安装包与 CEF 对照" check_baseline_setup
+    fi
 fi
 
 if [ -n "$EXE_FILE" ]; then
@@ -741,7 +807,9 @@ PSEOF
             dir=$(mktemp -d "${TMPDIR:-/tmp}/zhuye-msi-audit.XXXXXX")
             windir=$(cygpath -w "$dir" 2>/dev/null || echo "$dir")
             echo "msiexec 管理映像解包(看门狗 180s)..."
+            local started=$SECONDS
             if MSYS_NO_PATHCONV=1 run_with_timeout 180 msiexec /a "$msi_win" /qn TARGETDIR="$windir"; then
+                echo "MSI ${CEF_SMOKE_LABEL:-optimized} 解包耗时 $((SECONDS - started)) 秒" >> "$RESULT_DIR/package-timing.log"
                 local exe askpass_exe sidecar_exe libcef_dll icudtl_dat meta_json
                 exe=$(find "$dir" -name 'zhuye-desktop*.exe' -o -name 'ZhuYe*.exe' 2>/dev/null | head -1)
                 askpass_exe=$(find "$dir" -name 'zhuye-ssh-askpass.exe' 2>/dev/null | head -1)
@@ -760,18 +828,30 @@ PSEOF
                     rm -rf "$dir"
                     return 1
                 fi
+                if ! check_cef_smoke "$(cygpath -w "$sidecar_exe")" "$(cygpath -w "$(dirname "$libcef_dll")")"; then
+                    rm -rf "$dir"; return 1
+                fi
                 rm -rf "$dir"
                 echo ".msi 深度校验通过(msiexec 解包 + COM, arch=${win_arch:-unknown}, 版本 $pkg_version)"
                 return 0
             fi
             rm -rf "$dir"
-            echo ".msi 深度校验通过(msiexec 超时/拒访已由 COM 只读表+Template='${tpl_val}' 校验通过)"
+            if [ "${GATE_STRICT:-0}" = 1 ]; then
+                echo ".msi 管理解包失败，无法验证内置浏览器"
+                return 1
+            fi
+            echo ".msi 静态校验通过，管理解包失败"
             return 0
         fi
         echo ".msi 静态深度校验通过(交叉架构 arch=${win_arch:-unknown}, Template='${tpl_val}', 版本 $pkg_version)"
         return 0
     }
     tcase ".msi 深度校验(Template 架构 + 解包/COM 表 + exe 版本)" check_msi
+    baseline_msi="$DIST_DIR/.baseline/msi/$(basename "$MSI_FILE")"
+    if [ -f "$baseline_msi" ]; then
+        check_baseline_msi() { local MSI_FILE="$baseline_msi" CEF_SMOKE_LABEL=baseline; export CEF_SMOKE_LABEL; check_msi; }
+        tcase "基线 MSI 安装包与 CEF 对照" check_baseline_msi
+    fi
     else
         tskip ".msi 深度校验(Template 架构 + 解包/COM 表 + exe 版本)" "缺 msiexec 或 powershell"
     fi
@@ -840,4 +920,16 @@ fi
 # ── 6. 门禁自测(与自测脚本共享生产断言,rust-testing:测试也要测)────
 tcase "门禁自测(codesign 授权断言)" bash "$HERE/codesign-entitlements.test.sh"
 
+if [ -s "$RESULT_DIR/package-timing.log" ] || [ -s "$RESULT_DIR/cef-smoke-timing.log" ]; then
+    echo "── 安装包与浏览器耗时 ──"
+    cat "$RESULT_DIR/package-timing.log" "$RESULT_DIR/cef-smoke-timing.log"
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+        {
+            echo "### 安装包与浏览器耗时"
+            echo '```'
+            cat "$RESULT_DIR/package-timing.log" "$RESULT_DIR/cef-smoke-timing.log"
+            echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+    fi
+fi
 tfinish

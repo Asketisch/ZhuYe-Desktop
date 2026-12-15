@@ -129,6 +129,12 @@ stage_cef_macos_bundle() {
     return 1
   }
 
+  local item framework="${cef_src_dir}/Chromium Embedded Framework.framework"
+  for item in "Chromium Embedded Framework" Resources/icudtl.dat Resources/resources.pak \
+      Resources/chrome_100_percent.pak Resources/chrome_200_percent.pak \
+      Resources/en.lproj/locale.pak Libraries/libvk_swiftshader.dylib Libraries/vk_swiftshader_icd.json; do
+    [ -s "$framework/$item" ] || { echo "ERROR: CEF Framework 缺少 $item" >&2; return 1; }
+  done
   local ipc_proto host_app suffix hname happ slug
   ipc_proto="$(read_ipc_protocol_version)"
   host_app="${dest_frameworks_dir}/ZhuyeBrowserHost.app"
@@ -206,6 +212,16 @@ stage_cef_flat_bundle() {
   local app_version="$6" arch_slug="$7" cef_version="${8:-$PINNED_CEF_VERSION_DEFAULT}"
   [ -f "$sidecar_bin" ] || { echo "ERROR: 缺少 Sidecar 二进制: ${sidecar_bin}" >&2; return 1; }
   local ipc_proto item bin_name
+  local required=(icudtl.dat resources.pak chrome_100_percent.pak chrome_200_percent.pak
+                  v8_context_snapshot.bin locales/en-US.pak)
+  if [ "$os_kind" = windows ]; then
+    required+=(libcef.dll chrome_elf.dll libEGL.dll libGLESv2.dll vk_swiftshader.dll vk_swiftshader_icd.json)
+  else
+    required+=(libcef.so libvk_swiftshader.so vk_swiftshader_icd.json)
+  fi
+  for item in "${required[@]}"; do
+    [ -s "$cef_src_dir/$item" ] || { echo "ERROR: CEF 运行时缺少 $item" >&2; return 1; }
+  done
   ipc_proto="$(read_ipc_protocol_version)"
   mkdir -p "$dest_bin_dir" "$dest_cef_dir"
 
