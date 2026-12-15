@@ -162,3 +162,54 @@ windows_host_can_exec() {
         *)     return 0 ;;
     esac
 }
+
+# is_rosetta_linux:
+# 检测当前是否运行在 Apple Rosetta 2 的 Linux 转译环境（Kiri VirtualApple VM 或 binfmt_misc rosetta）。
+is_rosetta_linux() {
+    local cpuinfo="${ZHUYE_PROC_CPUINFO:-/proc/cpuinfo}"
+    local binfmt_rosetta="${ZHUYE_ROSETTA_BINFMT:-/proc/sys/fs/binfmt_misc/rosetta}"
+    local rosetta_bin="${ZHUYE_ROSETTA_BIN:-/rosetta/rosetta}"
+    [ -e "$binfmt_rosetta" ] && return 0
+    [ -e "$rosetta_bin" ] && return 0
+    if [ -r "$cpuinfo" ]; then
+        if grep -qi 'VirtualApple' "$cpuinfo"; then
+            return 0
+        fi
+        if [ "$(uname -m 2>/dev/null || true)" = "x86_64" ] \
+            && grep -qiE 'CPU implementer[[:space:]]*:[[:space:]]*0x61|Apple' "$cpuinfo"; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+# appimage_extract_hit_enoexec <退出码> <日志文件>:
+# 判断 --appimage-extract 是否因内核/Rosetta 2 拒绝 ELF 触发 ENOEXEC（含 glibc execvp 回退 sh 报 ELF 控制字节行）。
+appimage_extract_hit_enoexec() {
+    local rc="$1" log="$2"
+    [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && [ -s "$log" ] || return 1
+    LC_ALL=C grep -qaE 'Exec format error|cannot execute binary file|: 1: .*ELF' "$log"
+}
+
+# appimage_strip_type2_magic_for_rosetta <临时 AppImage 副本>:
+# 校验文件头确为 64 位小端 ELF 且 e_ident[8..11] 含 Type-2 魔数 AI\x02，
+# 仅在临时审计副本上将该 3 字节魔数清零，以便 Rosetta 2 执行真实自解压。
+appimage_strip_type2_magic_for_rosetta() {
+    local img="$1"
+    [ -f "$img" ] || return 1
+    python3 - "$img" <<'PY'
+import sys
+
+path = sys.argv[1]
+with open(path, "r+b") as f:
+    head = f.read(16)
+    if len(head) < 16 or head[:4] != b"\x7fELF" or head[4] != 2 or head[5] != 1:
+        sys.stderr.write("AppImage 非合法 64 位小端 ELF，拒绝 Rosetta 2 临时魔数剥离\n")
+        sys.exit(1)
+    if head[8:11] != b"AI\x02":
+        sys.stderr.write("AppImage 缺少 Type-2 魔数 AI\\x02，拒绝 Rosetta 2 临时魔数剥离\n")
+        sys.exit(1)
+    f.seek(8)
+    f.write(b"\x00\x00\x00")
+PY
+}

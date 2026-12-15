@@ -534,6 +534,21 @@ if [ -n "$APPIMAGE_FILE" ]; then
                     APPIMAGE_EXTRACT_AND_RUN=1 run_with_timeout 180 ./app.AppImage --appimage-extract
                 fi
             ) >"$root/extract.log" 2>&1 || rc=$?
+            if [ "$rc" -ne 0 ] \
+                && [ -z "${APPIMAGE_EXTRACT_RUNNER:-}" ] \
+                && is_rosetta_linux \
+                && appimage_extract_hit_enoexec "$rc" "$root/extract.log"; then
+                # Kiri / Rosetta 2 的 x86_64 ELF 加载器会以 ENOEXEC 拒绝 e_ident[8..11]=AI\x02；
+                # 仅在确认原包头含合法 ELF + Type-2 AI\x02 魔数后，对临时审计副本清零这 3 字节再运行真实自解压。
+                if appimage_strip_type2_magic_for_rosetta "$root/app.AppImage" >>"$root/extract.log" 2>&1; then
+                    rm -rf "$root/squashfs-root"
+                    rc=0
+                    (
+                        cd "$root"
+                        APPIMAGE_EXTRACT_AND_RUN=1 run_with_timeout 180 ./app.AppImage --appimage-extract
+                    ) >"$root/extract.log" 2>&1 || rc=$?
+                fi
+            fi
             if [ "$rc" -ne 0 ]; then
                 echo "--appimage-extract 解包失败/超时(rc=$rc)"
                 tail -5 "$root/extract.log" 2>/dev/null | sed 's/^/         │ /'
