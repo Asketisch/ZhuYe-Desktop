@@ -25,6 +25,24 @@ MOCK
     [[ "$output" == *'Compression=lzma2/ultra64'* && "$output" == *'CompressionLevel="high"'* ]]
 }
 tcase "Linux 和 Windows 打包计划包含压缩参数" check_other_platforms_plan
+check_windows_cef_path() {
+    (
+        source "$ROOT/scripts/stage-cef-bundle.sh"
+        mkdir -p "$tmp/sdk/158.0.7/cef_windows_x86_64" "$tmp/build" "$tmp/cygpath"
+        printf sdk > "$tmp/sdk/158.0.7/cef_windows_x86_64/libcef.dll"
+        printf incomplete > "$tmp/build/libcef.dll"
+        cat > "$tmp/cygpath/cygpath" <<'MOCK'
+#!/usr/bin/env bash
+if [ "$2" = 'C:\cef-cache' ]; then printf '%s\n' "$MOCK_CEF_ROOT"; else printf '%s\n' "$2"; fi
+MOCK
+        chmod +x "$tmp/cygpath/cygpath"
+        local found
+        found=$(MOCK_CEF_ROOT="$tmp/sdk" PATH="$tmp/cygpath:$PATH" CEF_PATH='C:\cef-cache' \
+            find_target_cef_dir windows "$tmp/build" "$tmp/build")
+        [ "$found" = "$tmp/sdk/158.0.7/cef_windows_x86_64" ]
+    )
+}
+tcase "Windows 原生 CEF 路径优先于不完整构建目录" check_windows_cef_path
 check_missing_resources() {
     (
         source "$ROOT/scripts/stage-cef-bundle.sh"
