@@ -5,12 +5,9 @@ use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::Arc;
 
-use parking_lot::Mutex as ParkingMutex;
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncWriteExt, BufReader};
-use tokio::sync::Mutex;
-use tokio_util::sync::CancellationToken;
-use zhuye_protocol::{RolloutRecord, ThreadId};
+use tokio::io::AsyncWriteExt;
+use zhuye_protocol::RolloutRecord;
 
 use super::MinimalAgent;
 
@@ -18,8 +15,12 @@ use super::MinimalAgent;
 pub mod askpass;
 /// 远端 zhuye CLI 一键安装(bootstrap):脚本生成 + 经 ssh stdin 执行。
 pub mod bootstrap;
+/// 远端缺失 `zhuye` 时桌面端经 `gh-proxy.com` 下载并经 SSH 推送中继与建连阶段类型。
+pub mod bootstrap_relay;
 /// 全量本地模型组与 `secret://` 加密凭据向远端的安全同步。
 pub mod config_sync;
+/// SSH 远程 `zhuye serve` 建连/重连与缺失自动安装协调流。
+pub mod connect_flow;
 /// 首次 `known_hosts` 主机公钥预检、指纹核验与原子信任写入。
 pub mod known_hosts;
 /// SSH 远端 `zhuye serve` 异步 stdout/stderr 转发与断线检测。
@@ -31,10 +32,14 @@ pub mod transport;
 /// SSH 远程工作区代理执行器与路径沙盒约束。
 pub mod workspace_proxy;
 
-pub use sessions::{RemoteConnState, RemoteProcess, RemoteSessionHandle, RemoteSessionRecord};
+pub use bootstrap_relay::RemoteConnectStage;
+pub use connect_flow::connect_or_resume_with_progress;
+#[cfg(test)]
+use sessions::RemoteConnState;
+pub use sessions::{RemoteSessionHandle, RemoteSessionRecord};
 pub use transport::{
-    SshCommandOpts, prepare_ssh_command_with_opts, sh_quote, spawn_error_message,
-    validate_ssh_target, validate_ssh_user,
+    REMOTE_PATH_PRELUDE, SshCommandOpts, prepare_ssh_command_with_opts, sh_quote,
+    spawn_error_message, validate_ssh_target, validate_ssh_user,
 };
 
 #[cfg(test)]
@@ -208,8 +213,9 @@ pub async fn probe_host_with_password(
         strict_host_key: kh.as_ref().map(|_| "yes"),
         ..Default::default()
     };
+    let probe_script = format!("{REMOTE_PATH_PRELUDE}; exec zhuye --version");
     let (mut command, bin, guard) =
-        prepare_ssh_command_with_opts(host, "exec zhuye --version", password, opts)?;
+        prepare_ssh_command_with_opts(host, &probe_script, password, opts)?;
     command.stdin(Stdio::null());
     let out = command
         .output()
@@ -234,142 +240,6 @@ pub async fn probe_host_with_password(
         ));
     }
     Ok(version)
-}
-
-/// 建连或 `--resume` 恢复远程会话；返回会话 sid(uuid 字符串)。
-pub async fn connect_or_resume_with_password(
-    agent: &MinimalAgent,
-    host: &RemoteHost,
-    cwd: &str,
-    password: Option<&str>,
-    resume_sid: Option<&str>,
-) -> Result<String, String> {
-    let kh = known_hosts::ensure_host_trusted_for_cli(host).await?;
-    let resolved_cwd = sessions::resolve_remote_cwd(host, password, kh.clone(), cwd).await?;
-    let clean_resume = match resume_sid.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => {
-            let tid =
-                ThreadId::parse_str(raw).map_err(|_| format!("无效的恢复会话 UUID: {raw}"))?;
-            Some(tid.to_string())
-        }
-        None => None,
-    };
-
-    // 建连前同步全量本地模型组与加密凭据至远端 `$HOME/.zhuye/`。
-    let _ = config_sync::sync_local_models_to_remote(agent, host, password, kh.clone()).await?;
-
-    // 如果是恢复远端会话且本地尚未缓存 Rollout 记录，先从远端读取供桌面界面重放。
-    if let Some(ref rsid) = clean_resume {
-        let need_fetch = {
-            let manager = agent.inner.remote_manager.lock().await;
-            !manager.rollout_cache.contains_key(rsid)
-        };
-        if need_fetch
-            && let Ok(recs) =
-                sessions::fetch_remote_rollout_records(host, password, kh.clone(), rsid).await
-            && !recs.is_empty()
-        {
-            let mut manager = agent.inner.remote_manager.lock().await;
-            manager.rollout_cache.insert(rsid.clone(), recs);
-        }
-    }
-
-    let script = match &clean_resume {
-        Some(rsid) => format!(
-            "exec zhuye serve --cwd {} --resume {}",
-            sh_quote(&resolved_cwd),
-            sh_quote(rsid)
-        ),
-        None => format!("exec zhuye serve --cwd {}", sh_quote(&resolved_cwd)),
-    };
-    let opts = SshCommandOpts {
-        known_hosts_file: kh.clone(),
-        strict_host_key: kh.as_ref().map(|_| "yes"),
-        ..Default::default()
-    };
-    let (mut command, bin, askpass_guard) =
-        prepare_ssh_command_with_opts(host, &script, password, opts)?;
-    let mut child = command.spawn().map_err(|e| spawn_error_message(&bin, e))?;
-    let stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| "ssh 子进程无 stdin".to_string())?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "ssh 子进程无 stdout".to_string())?;
-    let mut stderr_opt = child.stderr.take();
-
-    let mut reader = BufReader::new(stdout);
-    let handshake =
-        askpass::read_handshake_session_id(&mut reader, &mut stderr_opt, HANDSHAKE_TIMEOUT).await;
-    drop(askpass_guard);
-    let (sid_str, pre_events) = match handshake {
-        Ok(res) => res,
-        Err(e) => {
-            let _ = child.kill().await;
-            return Err(e);
-        }
-    };
-
-    let cancel = CancellationToken::new();
-    let proc_arc = Arc::new(RemoteProcess {
-        child: Mutex::new(child),
-        stdin: Mutex::new(stdin),
-        cancel: cancel.clone(),
-    });
-    let handle = {
-        let mut manager = agent.inner.remote_manager.lock().await;
-        if let Some(existing) = manager.sessions.get(&sid_str).cloned() {
-            if let Some(old_proc) = existing.process.lock().await.take() {
-                old_proc.cancel.cancel();
-                let _ = old_proc.child.lock().await.kill().await;
-            }
-            *existing.cwd.lock() = resolved_cwd.clone();
-            *existing.state.lock() = RemoteConnState::Connected;
-            *existing.process.lock().await = Some(proc_arc.clone());
-            existing
-        } else {
-            let h = Arc::new(RemoteSessionHandle {
-                host_config: host.clone(),
-                host: host.name.clone(),
-                cwd: ParkingMutex::new(resolved_cwd.clone()),
-                state: ParkingMutex::new(RemoteConnState::Connected),
-                process: Mutex::new(Some(proc_arc.clone())),
-            });
-            manager.sessions.insert(sid_str.clone(), h.clone());
-            h
-        }
-    };
-
-    for ev in pre_events {
-        pump::route_remote_event(agent, &sid_str, ev);
-    }
-
-    pump::spawn_remote_pumps(
-        agent,
-        pump::RemotePumpArgs {
-            sid_str: sid_str.clone(),
-            host_name: host.name.clone(),
-            cwd: resolved_cwd,
-            reader,
-            stderr_opt,
-            handle,
-            cancel,
-        },
-    );
-
-    Ok(sid_str)
-}
-
-/// 兼容旧签名：新建远程 SSH 会话。
-pub async fn connect_with_password(
-    agent: &MinimalAgent,
-    host: &RemoteHost,
-    cwd: &str,
-    password: Option<&str>,
-) -> Result<String, String> {
-    connect_or_resume_with_password(agent, host, cwd, password, None).await
 }
 
 fn set_foreground_remote_if(agent: &MinimalAgent, sid: &str, value: Option<String>) {

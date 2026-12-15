@@ -8,6 +8,8 @@ use gpui_kit::{
     px,
 };
 
+use zhuye_desktop_host::services::connect::RemoteConnectStage;
+
 use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};
 use crate::ui::harness::ssh_workspace_state::SshWorkspaceDialogState;
 use crate::ui::primitives::{named_debug_selector, pill_btn, tr, tr_vars};
@@ -32,6 +34,27 @@ pub(super) fn render_dir_browser_step(
     let in_browse_path = snap.in_browse_path.clone();
     let error = snap.error.clone();
     let busy = snap.connecting;
+    let stage = snap.connect_stage.clone();
+    let cli_notice = match stage.as_ref() {
+        Some(RemoteConnectStage::InstallingCli { relay: false }) if busy => {
+            Some((tr("sshWorkspace.stageInstalling", cx), false))
+        }
+        Some(RemoteConnectStage::InstallingCli { relay: true }) if busy => {
+            Some((tr("sshWorkspace.stageInstallingRelay", cx), false))
+        }
+        _ => listing
+            .as_ref()
+            .filter(|l| l.zhuye_installed == Some(false))
+            .map(|l| {
+                let text = match l.remote_platform.as_ref() {
+                    Some(plat) => {
+                        tr_vars("sshWorkspace.zhuyeMissingHint", &[("platform", plat)], cx)
+                    }
+                    None => tr("sshWorkspace.zhuyeMissingHintGeneric", cx),
+                };
+                (text, true)
+            }),
+    };
 
     let st_back = state.clone();
     let st_go = state.clone();
@@ -301,6 +324,28 @@ pub(super) fn render_dir_browser_step(
                     cx,
                 )),
         )
+        .when_some(cli_notice, |col, (hint, is_warn)| {
+            let notice_id = ElementId::from("ssh-ws-cli-notice");
+            let (bg, border, fg) = if is_warn {
+                (t.warn_bg, t.warn, t.warn)
+            } else {
+                (t.accent_soft, t.accent, t.accent)
+            };
+            col.child(named_debug_selector(
+                div()
+                    .id(notice_id.clone())
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(RADIUS_SM))
+                    .bg(bg)
+                    .border_1()
+                    .border_color(border)
+                    .text_size(px(t.fs_xs))
+                    .text_color(fg)
+                    .child(hint),
+                &notice_id,
+            ))
+        })
         .when_some(error, |col, msg| {
             let err_id = ElementId::from("ssh-ws-error");
             col.child(named_debug_selector(

@@ -10,6 +10,8 @@ use super::askpass;
 pub const SSH_BIN_ENV: &str = "ZHUYE_REMOTE_SSH_BIN";
 /// 测试隔离用 `known_hosts` 文件路径覆盖 env。
 pub const KNOWN_HOSTS_ENV: &str = "ZHUYE_REMOTE_KNOWN_HOSTS";
+/// 远端执行 `zhuye` 命令时统一注入的 PATH 前导：确保 `~/.local/bin` 等免 sudo 安装目录在 `sh -lc` 下始终可解析。
+pub const REMOTE_PATH_PRELUDE: &str = "PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/opt/homebrew/bin:$PATH\"; export PATH";
 /// Windows `CREATE_NO_WINDOW` 标志：防止 GUI 进程拉起 `ssh` / `ssh-keygen` / `tailscale` 时闪出黑窗。
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;

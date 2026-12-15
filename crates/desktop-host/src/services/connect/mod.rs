@@ -15,19 +15,21 @@ pub use misc::{
     list_side_channels, list_wikis, save_page, start_side_channel, toggle_hook,
 };
 pub use remote::{
-    RemoteConfig, RemoteConfigSnapshot, RemoteHost, RemoteSessionInfo, TailscaleStatus,
-    bootstrap_remote_host, bootstrap_remote_host_with_password, clear_foreground_remote,
-    get_remote_config, list_remote_hosts, list_remote_sessions, remote_bind, remote_connect,
-    remote_connect_with_password, remote_disconnect, remove_remote_host, save_remote_host,
-    save_remote_host_with_password, set_remote_config, status_server_start, status_server_state,
-    status_server_stop, tailscale_daemon_command, tailscale_detect, test_remote_host,
-    test_remote_host_with_password,
+    RemoteConfig, RemoteConfigSnapshot, RemoteConnectStage, RemoteHost, RemoteSessionInfo,
+    TailscaleStatus, bootstrap_remote_host, bootstrap_remote_host_with_password,
+    bootstrap_remote_host_with_progress, clear_foreground_remote, get_remote_config,
+    list_remote_hosts, list_remote_sessions, remote_bind, remote_connect,
+    remote_connect_with_password, remote_connect_with_progress, remote_disconnect,
+    remove_remote_host, save_remote_host, save_remote_host_with_password, set_remote_config,
+    status_server_start, status_server_state, status_server_stop, tailscale_daemon_command,
+    tailscale_detect, test_remote_host, test_remote_host_with_password,
 };
 pub use remote_ops::{
     HostKeyCheckOutcome, HostKeyFingerprint, RemoteDirBrowseListing, RemoteDirEntry,
     RemoteHistorySession, browse_remote_dirs, inspect_remote_host_key,
-    list_remote_history_sessions, remote_resume_with_password, remote_switch_cwd,
-    save_remote_host_options, trust_remote_host_key, update_remote_host_default_cwd,
+    list_remote_history_sessions, remote_resume_with_password, remote_resume_with_progress,
+    remote_switch_cwd, save_remote_host_options, trust_remote_host_key,
+    update_remote_host_default_cwd,
 };
 pub use sandbox::{
     SandboxStatusInfo, ensure_full_access_network, sandbox_status, set_sandbox_enabled,

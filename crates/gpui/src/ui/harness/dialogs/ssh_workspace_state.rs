@@ -6,7 +6,9 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Window,
 };
 use zhuye_desktop_host::services;
-use zhuye_desktop_host::services::connect::{RemoteDirBrowseListing, RemoteHost};
+use zhuye_desktop_host::services::connect::{
+    RemoteConnectStage, RemoteDirBrowseListing, RemoteHost,
+};
 
 use super::ssh_workspace_async::{self, ConnectOutcome};
 use crate::ui::connect::known_hosts_dialog::{KnownHostsPrompt, PendingRemoteAction};
@@ -40,6 +42,8 @@ pub(crate) struct SshWorkspaceDialogState {
     pub(crate) browse_listing: Option<RemoteDirBrowseListing>,
     pub(crate) selected_dir: String,
     pub(crate) connecting: bool,
+    pub(crate) connect_stage: Option<RemoteConnectStage>,
+    pub(crate) installed_cli_version: Option<String>,
     pub(crate) error: Option<String>,
     pub(crate) kh_prompt: Option<KnownHostsPrompt>,
     pub(crate) focus_handle: FocusHandle,
@@ -130,6 +134,8 @@ impl SshWorkspaceDialogState {
             browse_listing: None,
             selected_dir: String::new(),
             connecting: false,
+            connect_stage: None,
+            installed_cli_version: None,
             error: None,
             kh_prompt: None,
             focus_handle: cx.focus_handle(),
@@ -178,6 +184,8 @@ impl SshWorkspaceDialogState {
         }
         self.step = SshDialogStep::HostConfig;
         self.error = None;
+        self.connect_stage = None;
+        self.installed_cli_version = None;
         self.browse_listing = None;
         cx.notify();
         cx.refresh_windows();
@@ -389,6 +397,7 @@ impl SshWorkspaceDialogState {
         cx: &mut Context<Self>,
     ) {
         self.connecting = false;
+        self.connect_stage = None;
         match outcome {
             ConnectOutcome::NeedsTrust(prompt) => {
                 self.kh_prompt = Some(prompt);
@@ -412,6 +421,7 @@ impl SshWorkspaceDialogState {
                 cx.refresh_windows();
             }
             ConnectOutcome::Err(msg) => {
+                self.installed_cli_version = None;
                 self.error = Some(msg);
                 cx.notify();
                 cx.refresh_windows();
@@ -419,6 +429,11 @@ impl SshWorkspaceDialogState {
             ConnectOutcome::Connected { sid } => {
                 if let Some(mut pw) = self.pending_password.take() {
                     pw.clear();
+                }
+                if let Some(ver) = self.installed_cli_version.take() {
+                    let boot_msg =
+                        tr_vars("sshWorkspace.autoInstalledToast", &[("version", ver)], cx);
+                    ToastDispatch::info(cx, boot_msg);
                 }
                 window.close_dialog(cx);
                 if let Some(handle) = &self.return_focus {
