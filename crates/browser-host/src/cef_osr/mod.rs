@@ -107,10 +107,26 @@ pub fn maybe_run_subprocess() -> Option<i32> {
 }
 
 /// 校验 CEF 动态库可加载且 `cef_api_hash` 与当前二进制编译期完全一致（CI `--self-check` 专用）。
+///
+/// 各阶段向 stderr 打进度标记（含已耗时）：Rosetta 翻译执行等慢路径被 CI
+/// 看门狗截断时，日志能定位卡在哪一步 —— dlopen 探测 libcef 是首跑最慢的一步。
 pub fn self_check_cef_runtime(cef_dir: Option<&Path>) -> Result<String, String> {
+    let started = std::time::Instant::now();
+    let mark = |stage: &str| {
+        eprintln!(
+            "self-check [{:4.1}s] {stage}",
+            started.elapsed().as_secs_f32()
+        );
+    };
     let dir = resolve_cef_dir(cef_dir)?;
+    mark("解析 CEF 目录完成");
     let probe = probe_cef_library(&dir)?;
+    mark(&format!(
+        "动态库 dlopen 完成 major={:?}",
+        probe.major_version
+    ));
     load_and_verify_abi(Some(&dir))?;
+    mark("cef_api_hash ABI 校验完成");
     Ok(format!(
         "cef-osr ready: lib={} major={:?} init_sym={}",
         probe.library_path.display(),

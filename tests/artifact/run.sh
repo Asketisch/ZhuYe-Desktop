@@ -272,8 +272,22 @@ if [ -n "$APP_BUNDLE" ]; then
                 return 1
             fi
         fi
-        if ! run_with_timeout 30 "$sidecar" --self-check >"$RESULT_DIR/cef-self-check.log" 2>&1; then
-            echo "内置 zhuye-browser-host --self-check 失败:"
+        # 自检看门狗按执行形态分级：侧车 Mach-O 含宿主架构（原生执行）维持
+        # 30s；不含（arm64 CI 宿主跑 x86_64 产物 = Rosetta 2 翻译执行）时放宽
+        # 到 300s —— 首次 dlopen 约 200MB 的 libcef 需要逐页 AOT 翻译，首跑
+        # 可达数十秒且中途零输出，30s 看门狗会误杀（v0.1.0 release CI
+        # macos-x86_64 job 实测：arm64 原生自检 1.5s，x86_64 翻译执行 30s
+        # 超时被杀且日志为空）。
+        local sc_timeout=30
+        local host_arch sidecar_arches
+        host_arch=$(uname -m)
+        sidecar_arches=$(lipo -info "$sidecar" 2>/dev/null | sed -n 's/.*is architecture: //p; s/.*are: //p')
+        case " $sidecar_arches " in
+            *" $host_arch "*) ;;
+            *) sc_timeout=300 ;;
+        esac
+        if ! run_with_timeout "$sc_timeout" "$sidecar" --self-check >"$RESULT_DIR/cef-self-check.log" 2>&1; then
+            echo "内置 zhuye-browser-host --self-check 失败(看门狗 ${sc_timeout}s):"
             tail -6 "$RESULT_DIR/cef-self-check.log" 2>/dev/null | sed 's/^/         │ /'
             return 1
         fi
