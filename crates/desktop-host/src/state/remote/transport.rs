@@ -182,60 +182,119 @@ pub struct SshCommandOpts {
     pub control_path: Option<String>,
 }
 
-/// Unix ControlMaster 复用的短 socket 路径（计入 `%C` 展开后 +38 字节，确保总长 < 100 < 104 字节 SunPath 上限）。
+/// OpenSSH `%C`（2 字符）展开为 40 位十六进制，净增 38 字节。
+#[cfg(any(unix, test))]
+const CONTROL_PATH_PERCENT_C_EXTRA: usize = 38;
+/// OpenSSH `muxserver_listen` 建连绑定时附加的 `.XXXXXXXXXXXXXXXX` 临时后缀（17 字节）。
+#[cfg(any(unix, test))]
+const OPENSSH_MUX_TEMP_SUFFIX_LEN: usize = 17;
+/// 受限于 macOS/BSD `sockaddr_un.sun_path`（104 字节，含 NUL）与 Linux（108 字节），
+/// 预留安全余量限制展开后监听路径 < 100 字节。
+#[cfg(any(unix, test))]
+const MAX_UNIX_SOCKET_LISTENER_LEN: usize = 100;
+
+/// 拼装 OpenSSH `-o key=path` 参数：仅在路径包含空白字符时追加双引号，避免词法切分。
+pub(crate) fn format_ssh_path_option(key: &str, path: &str) -> String {
+    if path.chars().any(char::is_whitespace) {
+        format!("{key}=\"{path}\"")
+    } else {
+        format!("{key}={path}")
+    }
+}
+
+/// 从候选目录中挑选首个满足长度、安全与权限要求的 Unix ControlMaster socket 模板路径。
+#[cfg(unix)]
+pub(crate) fn select_unix_control_path(
+    candidates: &[PathBuf],
+    owner_uid: Option<u32>,
+) -> Option<String> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+
+    for dir in candidates {
+        let Some(dir_str) = dir.to_str() else {
+            continue;
+        };
+        // 含空白、控制字符或 `%` 的路径会触发 OpenSSH `-o` 拆分或 token 误解析，直接跳过。
+        if dir_str
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '%')
+        {
+            continue;
+        }
+        let sock = dir.join("c-%C");
+        if sock.as_os_str().len() + CONTROL_PATH_PERCENT_C_EXTRA + OPENSSH_MUX_TEMP_SUFFIX_LEN
+            >= MAX_UNIX_SOCKET_LISTENER_LEN
+        {
+            continue;
+        }
+        if !dir.exists() {
+            let mut builder = std::fs::DirBuilder::new();
+            builder.recursive(true).mode(0o700);
+            if builder.create(dir).is_err() {
+                continue;
+            }
+        }
+        let Ok(meta) = std::fs::symlink_metadata(dir) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        if let Some(uid) = owner_uid
+            && meta.uid() != uid
+        {
+            continue;
+        }
+        if std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).is_err() {
+            continue;
+        }
+        return Some(sock.to_string_lossy().into_owned());
+    }
+    None
+}
+
+/// Unix ControlMaster 复用的短 socket 路径（计入 `%C` +38 与 OpenSSH 临时监听后缀 +17，总长 < 100 < 104 字节 SunPath 上限）。
 pub fn unix_control_path() -> Option<String> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+        use std::os::unix::fs::MetadataExt;
+
+        let owner_uid = dirs::home_dir()
+            .and_then(|h| std::fs::metadata(h).ok())
+            .map(|m| m.uid());
+        let user_suffix = match owner_uid {
+            Some(uid) => uid.to_string(),
+            None => {
+                let user = std::env::var("USER").unwrap_or_else(|_| "u".into());
+                let user_tag: String = user
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .take(8)
+                    .collect();
+                if user_tag.is_empty() {
+                    "u".to_string()
+                } else {
+                    user_tag
+                }
+            }
+        };
+        let zcm_dir_name = format!("zcm-{user_suffix}");
 
         let mut candidates: Vec<PathBuf> = Vec::new();
         if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
             candidates.push(PathBuf::from(xdg).join("zcm"));
         }
-        candidates.push(std::env::temp_dir().join("zcm"));
+        let temp_candidate = std::env::temp_dir().join(&zcm_dir_name);
+        candidates.push(temp_candidate.clone());
         if let Some(home) = dirs::home_dir() {
             candidates.push(home.join(".zhuye").join("cm"));
         }
-        let user = std::env::var("USER").unwrap_or_else(|_| "u".into());
-        let user_tag: String = user
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .take(8)
-            .collect();
-        let fallback_tag = if user_tag.is_empty() { "u" } else { &user_tag };
-        candidates.push(PathBuf::from(format!("/tmp/zcm-{fallback_tag}")));
-
-        let owner_uid = dirs::home_dir()
-            .and_then(|h| std::fs::metadata(h).ok())
-            .map(|m| m.uid());
-        for dir in candidates {
-            let sock = dir.join("c-%C");
-            // OpenSSH `%C`（2 字符）运行时展开为 40 位十六进制，净增 38 字节。
-            if sock.as_os_str().len() + 38 >= 100 {
-                continue;
-            }
-            if !dir.exists() {
-                let mut builder = std::fs::DirBuilder::new();
-                builder.recursive(true).mode(0o700);
-                if builder.create(&dir).is_err() {
-                    continue;
-                }
-            }
-            let Ok(meta) = std::fs::symlink_metadata(&dir) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() || !meta.is_dir() {
-                continue;
-            }
-            if let Some(uid) = owner_uid
-                && meta.uid() != uid
-            {
-                continue;
-            }
-            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-            return Some(sock.to_string_lossy().into_owned());
+        let tmp_fallback = PathBuf::from(format!("/tmp/{zcm_dir_name}"));
+        if tmp_fallback != temp_candidate {
+            candidates.push(tmp_fallback);
         }
-        None
+
+        select_unix_control_path(&candidates, owner_uid)
     }
     #[cfg(not(unix))]
     {
@@ -270,14 +329,17 @@ pub fn ssh_argv_with_options(
         argv.extend(["-o".into(), format!("StrictHostKeyChecking={strict}")]);
     }
     if let Some(ref kh) = opts.known_hosts_file {
-        argv.extend(["-o".into(), format!("UserKnownHostsFile={kh}")]);
+        argv.extend([
+            "-o".into(),
+            format_ssh_path_option("UserKnownHostsFile", kh),
+        ]);
     }
     if let Some(ref cp) = opts.control_path {
         argv.extend([
             "-o".into(),
             "ControlMaster=auto".into(),
             "-o".into(),
-            format!("ControlPath={cp}"),
+            format_ssh_path_option("ControlPath", cp),
             "-o".into(),
             "ControlPersist=120s".into(),
         ]);

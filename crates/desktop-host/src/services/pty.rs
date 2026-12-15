@@ -13,7 +13,7 @@ use crate::state::MinimalAgent;
 use crate::state::remote::RemoteHost;
 use crate::state::remote::askpass::AskpassGuard;
 use crate::state::remote::transport::{
-    resolve_ssh_tool, sh_quote, validate_ssh_target, validate_ssh_user,
+    format_ssh_path_option, resolve_ssh_tool, sh_quote, validate_ssh_target, validate_ssh_user,
 };
 
 struct Terminal {
@@ -105,7 +105,7 @@ pub(crate) fn build_remote_pty_argv(
             "-o".into(),
             "StrictHostKeyChecking=yes".into(),
             "-o".into(),
-            format!("UserKnownHostsFile={kh}"),
+            format_ssh_path_option("UserKnownHostsFile", kh),
         ]);
     }
     if host.port != 22 {
