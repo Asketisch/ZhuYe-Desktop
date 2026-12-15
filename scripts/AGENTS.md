@@ -12,8 +12,11 @@
 |---|---|---|
 | `build.sh` | 按 OS 选默认打包目标且默认全量内置 CEF OSR 的纯 Rust GPUI 原生构建 | `--fast` / `--offline` / `--locked` / `--universal` / `--bundles=` / `--target=` / `--sync-app` / `--dry-run` |
 | `stage-cef-bundle.sh` | 跨平台内置 CEF OSR Sidecar 定位、locale 裁剪、`runtime-meta.json` 写入、macOS Helper 签名与 WiX XML 装配助手（供 `build.sh` 调用） | `find_target_cef_dir` / `stage_cef_macos_bundle` / `merge_universal_macos_cef` / `stage_cef_flat_bundle` / `emit_cef_wix_fragments` |
-| `create_tag.sh` | 两段式严谨发版：`--prepare`（本地终检+bump/支持 `--allow-current`+CHANGELOG 转正+推 `main`）/ `--status` / `--tag`（智能免重复 CEF 重编，改过打包链再自动要求 `release` 演练） | `--prepare` / `--status` / `--tag` / `--allow-current` / `--require-release-drill` / `--skip-release-drill` / `--full` / `--dispatch` / `--dry-run` / `--no-push` / `--yes` |
-| `release_preflight.sh` | 发布前本地终检入口（平时不增负，仅发版准备/打 tag 前校验） | `--fast` / `--standard` / `--full` |
+| `create_tag.sh` | 两段式严谨发版：`--prepare`（本地终检+bump/支持 `--allow-current`+CHANGELOG 转正+推 `main`）/ `--status` / `--tag`（智能免重复 CEF 重编，改过打包链再自动要求 `release` 演练） | `--prepare` / `--status` / `--tag` / `--allow-current` / `--require-release-drill` / `--skip-release-drill` / `--full` / `--dispatch` / `--watch` / `--dry-run` / `--no-push` / `--yes` |
+| `workflow.sh` | 零参数交互总控入口：展示仓库状态与方案菜单（日常轻检 / Docker 跨平台 / CI 演练 / 发版打 Tag / 清缓存），回显等价命令并调用其余脚本 | 无参数（支持 `--once` / `-h`） |
+| `release_preflight.sh` | 发布前本地终检入口（平时不增负，仅发版准备/打 tag 前校验；支持 `--docker` / `--docker-full` 联动跨平台容器检查） | `--fast` / `--standard` / `--full` / `--docker` / `--docker-full` |
+| `docker_ci.sh` | 优先复用 `zhuye-agent/docker/` 跨平台底座，在 Kiri Ubuntu 24.04 容器内跑本仓 Linux 与 Windows MSVC 交叉检查、headless 后端/门禁与缓存清理 | `build-image` / `check` / `pkg` / `exec` / `shell` / `down` / `gc` |
+| `ci_dispatch.sh` | 手动触发本仓 GitHub Actions 预演（`ci.yml` / `docs-gate.yml` / 可选 `release.yml`）并等待全绿 | `--ref` / `--with-release` / `--watch` / `--timeout` / `--dry-run` |
 | `check_release_ready.py` | 校验版本继承、CHANGELOG、父仓锁定 `zhuye-agent` 指针（合入上游 `main` 且上游 `CI`/`docs-gate` 绿灯）、本仓 `ci`/`docs-gate` 及按需 `release` 状态 | `--tag` / `--commit` / `--require-release-drill` / `--skip-release-drill` / `--skip-remote` / `--json` |
 | `git_pre_push_tag_gate.sh` | Git `pre-push` 发布 tag 专属守卫（普通分支零耗时放行，推 `v*` tag 自动拦截未演练提交） | `--install` |
 | `gc.sh` | Cargo 1.100+ 智能缓存治理：按包/类型/目标保留最新 `GC_KEEP_HASHES` 份去重、清外部 `.rcgu.o`、裁剪非自有增量缓存与 `GC_INC_MAX_MB` 上限 | `bash scripts/gc.sh` / `--dry-run` / `status` / `gc-release-build` / `gc-deep` |
