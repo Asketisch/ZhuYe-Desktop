@@ -386,8 +386,8 @@ handle_local_or_pkg() {
         2) run_action "本机全量终检" "$ROOT/scripts/release_preflight.sh" --full ;;
         3)
             pick_arch arch false || return 0
-            echo "  提示: docker_ci pkg 默认包含 --bundles=deb,appimage；若在 Kiri Rosetta 2 (amd64) 运行，"
-            echo "        Type-2 AppImage 自解压可能受模拟限制，仅需 Debian 包时可先试运行或进 shell 单独打 deb。"
+            echo "  说明: docker_ci pkg 将构建 deb + appimage 并执行完整 L4 产物门禁与冷启动校验"
+            echo "        （Kiri Rosetta 2 amd64 容器下会自动校验并临时剥离 Type-2 AI\\x02 魔数完成自解压）。"
             confirm_y "确认开始容器内 pkg 打包校验 (${arch})" || return 0
             run_action "Docker 容器内打包校验 (${arch})" "$ROOT/scripts/docker_ci.sh" pkg --arch "$arch"
             ;;
