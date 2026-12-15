@@ -138,6 +138,17 @@ pub async fn bind_session(agent: &MinimalAgent, id: ThreadId) -> HostResult<Bind
         .map(|(out, _)| out)
 }
 
+/// 将当前前台会话无损退居后台并恢复到未绑定占位态（切回首页 / 新建会话时调用）。
+pub async fn unbind_foreground(agent: &MinimalAgent) -> HostResult<()> {
+    let _transition = agent.lock_session_transition().await;
+    agent
+        .sessions()
+        .unbind_foreground(agent, false)
+        .map_err(|e| HostError {
+            msg: format!("unbind_foreground failed: {e:#}"),
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

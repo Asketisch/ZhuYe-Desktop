@@ -21,7 +21,7 @@ pub async fn bootstrap_lsp(
         return Ok(Some(existing));
     }
     let tools = agent.tools();
-    let session_tx = agent.session_tx();
+    let session_tx = agent.global_event_tx();
     let configs = match cfg.lsp_server_configs() {
         Ok(c) if c.is_empty() => {
             return Ok(None);

@@ -164,10 +164,7 @@ impl HarnessAppShell {
         // 将原生菜单栏导航与视图切换命令同步到 UI 导航根。
         MenuActionDispatcher::on_command(cx, |cmd, cx| match cmd {
             MenuCommand::NewAgent => {
-                if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                    h.0.update(cx, |s, cx| s.clear_to_home(cx));
-                }
-                NavController::go_home(cx);
+                NavController::start_new_chat(cx);
             }
             MenuCommand::Interrupt => {
                 if let (Some(host), Some(h)) = (

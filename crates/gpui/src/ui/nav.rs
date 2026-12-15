@@ -1,8 +1,11 @@
 //! 应用内路由与活动会话导航状态控制器（Wave 1 核心骨架 + Wave 2/3 路由枚举）。
 
 use gpui_kit::{App, AppContext as _, Entity, Global};
+use zhuye_desktop_host::services;
 
-use crate::stores::ShellUiHandle;
+use crate::app::HostRuntime;
+use crate::stores::types::ToastKind;
+use crate::stores::{AgentStoreHandle, ShellUiHandle};
 
 #[path = "nav_shell_actions.rs"]
 mod shell_actions;
@@ -146,6 +149,82 @@ impl NavController {
             }
             cx.notify();
         });
+    }
+
+    /// 新建空白会话并回到首页：同步清空前端窗口并将后端当前会话无损降级至后台占位态。
+    pub fn start_new_chat(cx: &mut App) {
+        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+            h.0.update(cx, |s, cx| s.clear_to_home(cx));
+        }
+        Self::go_home(cx);
+        if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
+            let agent = host.agent.clone();
+            drop(host.spawn_transition(async move {
+                let _ = services::sessions::unbind_foreground(&agent).await;
+            }));
+        }
+    }
+
+    /// 切换或打开工作区目录并开启干净的新会话：立即清窗隔离旧会话，再串行在后端切目录与降级原会话。
+    pub fn open_workspace_new_chat(ws_path: String, unhide: Option<bool>, cx: &mut App) {
+        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+            h.0.update(cx, |s, cx| s.clear_to_home(cx));
+        }
+        Self::go_home(cx);
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            Self::refresh_sessions_and_workspaces(cx);
+            return;
+        };
+        let agent = host.agent.clone();
+        cx.spawn(async move |cx| {
+            let res = host
+                .spawn_transition(async move {
+                    services::workspaces::set_workspace(&agent, ws_path, unhide).await
+                })
+                .await;
+            cx.update(|cx| match res {
+                Ok(Ok(())) => {
+                    Self::refresh_sessions_and_workspaces(cx);
+                }
+                Ok(Err(err)) => {
+                    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                        h.0.update(cx, |s, cx| s.push_toast(ToastKind::Error, err.msg, cx));
+                    }
+                }
+                Err(err) => {
+                    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                        h.0.update(cx, |s, cx| {
+                            s.push_toast(ToastKind::Error, err.to_string(), cx);
+                        });
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 清除工作区绑定并进入无归属新会话：同步清窗隔离，再串行在后端切无归属态与降级原会话。
+    pub fn clear_workspace_new_chat(cx: &mut App) {
+        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+            h.0.update(cx, |s, cx| s.clear_to_home(cx));
+        }
+        Self::go_home(cx);
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            Self::notify_workspace_changed(cx);
+            return;
+        };
+        let agent = host.agent.clone();
+        cx.spawn(async move |cx| {
+            let _ = host
+                .spawn_transition(
+                    async move { services::workspaces::clear_workspace(&agent).await },
+                )
+                .await;
+            cx.update(|cx| {
+                Self::refresh_sessions_and_workspaces(cx);
+            });
+        })
+        .detach();
     }
 
     /// 打开或切换到指定主会话（自动退出只读子会话预览）。

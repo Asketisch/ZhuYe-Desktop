@@ -168,7 +168,8 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
         let _config = agent.inner.config_write_lock.lock().await;
         let current_cfg = agent.inner.cfg.read().clone();
         let (manager, invoked_tx) =
-            crate::mcp::bootstrap_mcp(agent, &current_cfg, tools.clone(), agent.session_tx()).await;
+            crate::mcp::bootstrap_mcp(agent, &current_cfg, tools.clone(), agent.global_event_tx())
+                .await;
         *agent.inner.mcp_manager.lock() = Some(manager.clone());
         *agent.inner.mcp_invoked_tx.lock() = Some(invoked_tx);
         tools.register(Arc::new(zhuye_mcp::ListMcpResourcesTool::new(

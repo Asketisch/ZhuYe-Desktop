@@ -4,60 +4,38 @@
 //! 1. 修复 Finder/Dock 启动时的 PATH 并恢复上次工作区；
 //! 2. 创建共享 `tokio::runtime::Runtime` 并注入 [`MinimalAgent`]；
 //! 3. 通过 [`GpuiPlatformSink`] 接管 `HostPlatformSink`；
-//! 4. 将 `subscribe_session()` 与 `subscribe_background()` 的 broadcast 事件流
-//!    直接送入 GPUI 前台协程（对流式 delta 应用 8ms/120Hz 合批，对状态控制事件 0ms 直通）；
-//! 5. 以单槽覆盖方式保存最新 CDP Screencast 帧，杜绝解码积压。
+//! 4. 将 `subscribe_scoped_events()` 的单一 FIFO 作用域事件流送入 GPUI 主协程，
+//!    保证跨会话降级与新建目录切换时的严格因果序与窗口边界；
+//! 5. 提供 `spawn_transition` FIFO 串行调度，防止快速连续切换工作区/会话在异步池乱序互踩；
+//! 6. 以单槽覆盖方式保存最新 CDP Screencast 帧，杜绝解码积压。
+
+#[path = "event_pump.rs"]
+mod event_pump;
 
 use std::any::Any;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
 
-use futures::StreamExt;
-use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::{App, Global};
 use parking_lot::Mutex;
 use zhuye_desktop_host::services::browser::{BrowserFramePayload, BrowserWorkbenchSnapshot};
 use zhuye_desktop_host::state::MinimalAgent;
-use zhuye_desktop_host::{BoxFuture, HostPlatformSink};
-use zhuye_protocol::{Event, EventMsg, ThreadId};
+use zhuye_desktop_host::{BoxFuture, HostPlatformSink, ScopedSessionEvent};
+use zhuye_protocol::Event;
 
-use crate::stores::agent_store::AgentStoreHandle;
-use crate::stores::browser_store::BrowserStoreHandle;
+pub use event_pump::{BrowserSignal, ScopedSignal};
+use event_pump::{
+    spawn_gpui_browser_consumer, spawn_gpui_scoped_consumer, spawn_scoped_event_pump,
+};
 
-const DELTA_COALESCE_WINDOW: Duration = Duration::from_millis(8);
-const BG_COALESCE_WINDOW: Duration = Duration::from_millis(16);
-const MAX_BATCH_SIZE: usize = 256;
-
-/// 前台广播转发消息。
-#[derive(Debug, Clone)]
-pub enum ForegroundSignal {
-    Event(Box<Event>),
-    LagGap(u64),
-}
-
-/// 后台会话广播转发消息。
-#[derive(Debug, Clone)]
-pub enum BackgroundSignal {
-    Event {
-        session_id: String,
-        event: Box<Event>,
-    },
-    LagGap(u64),
-}
-
-/// 浏览器引擎实时推送消息（零 Base64 帧流 + 多标签/接管快照）。
-#[derive(Debug, Clone)]
-pub enum BrowserSignal {
-    FrameWake,
-    State(Box<BrowserWorkbenchSnapshot>),
-}
+type TransitionTail = Mutex<Option<tokio::sync::oneshot::Receiver<()>>>;
 
 /// GPUI 宿主事件接收器实现（替代过渡期 `TauriHostSink`）。
 pub struct GpuiPlatformSink {
     tokio_handle: tokio::runtime::Handle,
-    fg_tx: UnboundedSender<ForegroundSignal>,
+    scoped_tx: UnboundedSender<ScopedSignal>,
     br_tx: UnboundedSender<BrowserSignal>,
     latest_browser_frames: Arc<Mutex<HashMap<String, BrowserFramePayload>>>,
     browser_frames_pending: Arc<AtomicBool>,
@@ -68,7 +46,7 @@ pub struct GpuiPlatformSink {
 impl GpuiPlatformSink {
     fn new(
         tokio_handle: tokio::runtime::Handle,
-        fg_tx: UnboundedSender<ForegroundSignal>,
+        scoped_tx: UnboundedSender<ScopedSignal>,
         br_tx: UnboundedSender<BrowserSignal>,
         latest_browser_frames: Arc<Mutex<HashMap<String, BrowserFramePayload>>>,
         browser_frames_pending: Arc<AtomicBool>,
@@ -77,7 +55,7 @@ impl GpuiPlatformSink {
     ) -> Self {
         Self {
             tokio_handle,
-            fg_tx,
+            scoped_tx,
             br_tx,
             latest_browser_frames,
             browser_frames_pending,
@@ -94,8 +72,11 @@ impl HostPlatformSink for GpuiPlatformSink {
 
     fn emit_agent_event(&self, event: Event) {
         let _ = self
-            .fg_tx
-            .unbounded_send(ForegroundSignal::Event(Box::new(event)));
+            .scoped_tx
+            .unbounded_send(ScopedSignal::Event(Box::new(ScopedSessionEvent {
+                session_id: None,
+                event,
+            })));
     }
 
     fn emit_browser_frame(&self, base64_jpeg: &str) {
@@ -134,11 +115,12 @@ impl HostPlatformSink for GpuiPlatformSink {
 /// 全局宿主机运行时句柄（供所有纯 Rust GPUI 视图与控制器直接调用后端服务）。
 ///
 /// 内部 `tokio` 运行时与浏览器单槽帧缓冲均保持私有，外部只通过 [`Self::spawn`]、
-/// [`Self::tokio_handle`] 与 [`Self::browser_frame_if_newer`] 等领域安全入口访问。
+/// [`Self::spawn_transition`]、[`Self::tokio_handle`] 与 [`Self::browser_frame_if_newer`] 等领域安全入口访问。
 #[derive(Clone)]
 pub struct HostRuntime {
     tokio: Arc<tokio::runtime::Runtime>,
     pub agent: MinimalAgent,
+    transition_tail: Arc<TransitionTail>,
     latest_browser_jpeg: Arc<Mutex<Option<String>>>,
     browser_frame_seq: Arc<AtomicU64>,
 }
@@ -153,6 +135,31 @@ impl HostRuntime {
         F::Output: Send + 'static,
     {
         self.tokio.spawn(fut)
+    }
+
+    /// 按 GPUI 发起的精确 FIFO 顺序串行执行会话/工作区切换任务，杜绝并发切换在异步线程池乱序互踩。
+    pub fn spawn_transition<F>(&self, fut: F) -> tokio::task::JoinHandle<F::Output>
+    where
+        F: std::future::Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        let (next_tx, next_rx) = tokio::sync::oneshot::channel();
+        let prev_rx = (*self.transition_tail.lock()).replace(next_rx);
+        self.tokio.spawn(async move {
+            if let Some(rx) = prev_rx {
+                let _ = rx.await;
+            }
+            struct ReleaseOnDrop(Option<tokio::sync::oneshot::Sender<()>>);
+            impl Drop for ReleaseOnDrop {
+                fn drop(&mut self) {
+                    if let Some(tx) = self.0.take() {
+                        let _ = tx.send(());
+                    }
+                }
+            }
+            let _release = ReleaseOnDrop(Some(next_tx));
+            fut.await
+        })
     }
 
     /// 注入克隆后的 `MinimalAgent` 在宿主 Tokio 运行时上派生任务（避免闭包内借用冲突与散落 `.agent.clone()`）。
@@ -186,7 +193,7 @@ impl HostRuntime {
         self.tokio.block_on(fut)
     }
 
-    /// 启动纯 Rust 宿主机运行时与前/后台事件转发泵。
+    /// 启动纯 Rust 宿主机运行时与统一作用域事件转发泵。
     pub fn boot(cx: &mut App) -> anyhow::Result<Self> {
         let tokio_rt = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
@@ -198,8 +205,7 @@ impl HostRuntime {
         // 先于任何工具、MCP、LSP 派生执行 GUI PATH 修复。
         zhuye_desktop_host::fix_process_path();
 
-        let (fg_tx, fg_rx) = unbounded::<ForegroundSignal>();
-        let (bg_tx, bg_rx) = unbounded::<BackgroundSignal>();
+        let (scoped_tx, scoped_rx) = unbounded::<ScopedSignal>();
         let (br_tx, br_rx) = unbounded::<BrowserSignal>();
         let latest_browser_frames = Arc::new(Mutex::new(HashMap::new()));
         let browser_frames_pending = Arc::new(AtomicBool::new(false));
@@ -211,7 +217,7 @@ impl HostRuntime {
         agent.set_tokio_handle(tokio_rt.handle().clone());
         agent.set_platform_sink(Arc::new(GpuiPlatformSink::new(
             tokio_rt.handle().clone(),
-            fg_tx.clone(),
+            scoped_tx.clone(),
             br_tx,
             Arc::clone(&latest_browser_frames),
             Arc::clone(&browser_frames_pending),
@@ -219,8 +225,7 @@ impl HostRuntime {
             Arc::clone(&browser_frame_seq),
         )));
 
-        let session_rx = agent.subscribe_session();
-        let background_rx = agent.subscribe_background();
+        let scoped_broadcast_rx = agent.subscribe_scoped_events();
         let agent_for_install = agent.clone();
         agent_for_install.mark_install_started();
 
@@ -228,15 +233,14 @@ impl HostRuntime {
             agent_for_install.install_agent_thread().await;
         });
 
-        spawn_session_pump(&tokio_rt, session_rx, fg_tx);
-        spawn_background_pump(&tokio_rt, background_rx, bg_tx);
-        spawn_gpui_foreground_consumer(fg_rx, agent.clone(), cx);
-        spawn_gpui_background_consumer(bg_rx, agent.clone(), cx);
+        spawn_scoped_event_pump(&tokio_rt, scoped_broadcast_rx, scoped_tx);
+        spawn_gpui_scoped_consumer(scoped_rx, agent.clone(), cx);
         spawn_gpui_browser_consumer(br_rx, latest_browser_frames, browser_frames_pending, cx);
 
         let runtime = Self {
             tokio: tokio_rt,
             agent,
+            transition_tail: Arc::new(Mutex::new(None)),
             latest_browser_jpeg,
             browser_frame_seq,
         };
@@ -253,7 +257,7 @@ impl HostRuntime {
                 .enable_all()
                 .build()?,
         );
-        let (fg_tx, _fg_rx) = unbounded::<ForegroundSignal>();
+        let (scoped_tx, _scoped_rx) = unbounded::<ScopedSignal>();
         let (br_tx, _br_rx) = unbounded::<BrowserSignal>();
         let latest_browser_frames = Arc::new(Mutex::new(HashMap::new()));
         let browser_frames_pending = Arc::new(AtomicBool::new(false));
@@ -263,7 +267,7 @@ impl HostRuntime {
         agent.set_tokio_handle(tokio_rt.handle().clone());
         agent.set_platform_sink(Arc::new(GpuiPlatformSink::new(
             tokio_rt.handle().clone(),
-            fg_tx,
+            scoped_tx,
             br_tx,
             latest_browser_frames,
             browser_frames_pending,
@@ -274,221 +278,13 @@ impl HostRuntime {
         let runtime = Self {
             tokio: tokio_rt,
             agent,
+            transition_tail: Arc::new(Mutex::new(None)),
             latest_browser_jpeg,
             browser_frame_seq,
         };
         cx.set_global(runtime.clone());
         Ok(runtime)
     }
-}
-
-fn spawn_session_pump(
-    rt: &tokio::runtime::Runtime,
-    mut rx: tokio::sync::broadcast::Receiver<Event>,
-    tx: UnboundedSender<ForegroundSignal>,
-) {
-    rt.spawn(async move {
-        loop {
-            match rx.recv().await {
-                Ok(event) => {
-                    if tx
-                        .unbounded_send(ForegroundSignal::Event(Box::new(event)))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
-                    if tx
-                        .unbounded_send(ForegroundSignal::LagGap(dropped))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-            }
-        }
-    });
-}
-
-fn spawn_background_pump(
-    rt: &tokio::runtime::Runtime,
-    mut rx: tokio::sync::broadcast::Receiver<(ThreadId, Event)>,
-    tx: UnboundedSender<BackgroundSignal>,
-) {
-    rt.spawn(async move {
-        loop {
-            match rx.recv().await {
-                Ok((tid, event)) => {
-                    let msg = BackgroundSignal::Event {
-                        session_id: tid.to_string(),
-                        event: Box::new(event),
-                    };
-                    if tx.unbounded_send(msg).is_err() {
-                        break;
-                    }
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
-                    if tx
-                        .unbounded_send(BackgroundSignal::LagGap(dropped))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-            }
-        }
-    });
-}
-
-fn is_streaming_delta(sig: &ForegroundSignal) -> bool {
-    let ForegroundSignal::Event(event) = sig else {
-        return false;
-    };
-    matches!(
-        &event.msg,
-        EventMsg::AgentMessageDelta(_)
-            | EventMsg::ThinkingDelta(_)
-            | EventMsg::ToolCallArgsDelta(_)
-            | EventMsg::ToolCallOutputDelta(_)
-    )
-}
-
-fn spawn_gpui_foreground_consumer(
-    mut rx: UnboundedReceiver<ForegroundSignal>,
-    agent: MinimalAgent,
-    cx: &mut App,
-) {
-    cx.spawn(async move |cx| {
-        while let Some(first) = rx.next().await {
-            // 流式 delta 合批等待 8ms（120Hz 帧窗口）；控制/审批事件 0ms 立即刷出。
-            if is_streaming_delta(&first) {
-                cx.background_executor().timer(DELTA_COALESCE_WINDOW).await;
-            }
-
-            let mut events = Vec::with_capacity(16);
-            let mut had_gap = false;
-            match first {
-                ForegroundSignal::Event(e) => events.push(*e),
-                ForegroundSignal::LagGap(_) => had_gap = true,
-            }
-            while events.len() < MAX_BATCH_SIZE
-                && let Ok(next) = rx.try_recv()
-            {
-                match next {
-                    ForegroundSignal::Event(e) => events.push(*e),
-                    ForegroundSignal::LagGap(_) => had_gap = true,
-                }
-            }
-
-            cx.update(|cx| {
-                if let Some(handle) = cx.try_global::<AgentStoreHandle>().cloned() {
-                    handle.0.update(cx, |store, cx| {
-                        store.ingest_foreground_batch(&events, had_gap, &agent, cx);
-                    });
-                }
-            });
-        }
-    })
-    .detach();
-}
-
-fn spawn_gpui_background_consumer(
-    mut rx: UnboundedReceiver<BackgroundSignal>,
-    agent: MinimalAgent,
-    cx: &mut App,
-) {
-    cx.spawn(async move |cx| {
-        while let Some(first) = rx.next().await {
-            // 后台会话高频流式事件以 16ms 合批消化，控制/终止事件仍立即刷出。
-            let is_delta = matches!(
-                &first,
-                BackgroundSignal::Event { event, .. }
-                    if matches!(
-                        &event.msg,
-                        EventMsg::AgentMessageDelta(_)
-                            | EventMsg::ThinkingDelta(_)
-                            | EventMsg::ToolCallArgsDelta(_)
-                            | EventMsg::ToolCallOutputDelta(_)
-                    )
-            );
-            if is_delta {
-                cx.background_executor().timer(BG_COALESCE_WINDOW).await;
-            }
-            let mut batch = vec![first];
-            while batch.len() < MAX_BATCH_SIZE
-                && let Ok(next) = rx.try_recv()
-            {
-                batch.push(next);
-            }
-
-            let updated = || {
-                cx.update(|cx| {
-                    if let Some(handle) = cx.try_global::<AgentStoreHandle>().cloned() {
-                        handle.0.update(cx, |store, cx| {
-                            let mut had_gap = false;
-                            for item in batch {
-                                match item {
-                                    BackgroundSignal::Event { session_id, event } => {
-                                        store.ingest_background_event(&session_id, &event, cx);
-                                    }
-                                    BackgroundSignal::LagGap(_) => had_gap = true,
-                                }
-                            }
-                            if had_gap {
-                                store.reconcile_background_with_host(&agent, cx);
-                            }
-                        });
-                    }
-                });
-            };
-            updated();
-        }
-    })
-    .detach();
-}
-
-fn spawn_gpui_browser_consumer(
-    mut rx: UnboundedReceiver<BrowserSignal>,
-    latest_frames: Arc<Mutex<HashMap<String, BrowserFramePayload>>>,
-    frames_pending: Arc<AtomicBool>,
-    cx: &mut App,
-) {
-    cx.spawn(async move |cx| {
-        while let Some(first) = rx.next().await {
-            let mut states = Vec::new();
-            let mut wake_frames = false;
-            let mut push_sig = |sig: BrowserSignal| match sig {
-                BrowserSignal::FrameWake => wake_frames = true,
-                BrowserSignal::State(snap) => states.push(*snap),
-            };
-            push_sig(first);
-            while let Ok(next) = rx.try_recv() {
-                push_sig(next);
-            }
-            let drained_frames = if wake_frames || frames_pending.load(Ordering::Acquire) {
-                frames_pending.store(false, Ordering::Release);
-                std::mem::take(&mut *latest_frames.lock())
-            } else {
-                HashMap::new()
-            };
-            cx.update(|cx| {
-                if let Some(handle) = cx.try_global::<BrowserStoreHandle>().cloned() {
-                    handle.0.update(cx, |store, cx| {
-                        for state in states {
-                            store.ingest_snapshot(state, cx);
-                        }
-                        for (_, frame) in drained_frames {
-                            store.ingest_frame(frame, cx);
-                        }
-                    });
-                }
-            });
-        }
-    })
-    .detach();
 }
 
 #[cfg(test)]

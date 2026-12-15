@@ -270,10 +270,7 @@ pub fn execute_slash_command(raw: &str, cx: &mut App) -> SlashOutcome {
 fn execute_local_slash(cmd: &str, arg: String, cx: &mut App) -> SlashOutcome {
     match cmd {
         "clear" => {
-            if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                h.0.update(cx, |s, cx| s.clear_to_home(cx));
-            }
-            NavController::go_home(cx);
+            NavController::start_new_chat(cx);
             SlashOutcome::Handled
         }
         "interrupt" | "stop" => {

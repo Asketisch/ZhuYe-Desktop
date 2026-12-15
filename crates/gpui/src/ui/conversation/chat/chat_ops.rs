@@ -93,12 +93,15 @@ impl ChatView {
                 self.refresh_remote_status(cx);
                 return;
             }
-            if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                h.0.update(cx, |store, cx| store.clear_to_home(cx));
-            }
             if let Some(sid) = next_id {
+                if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                    h.0.update(cx, |store, cx| store.begin_session_switch(&sid, cx));
+                }
                 self.load_and_bind(sid, cx);
             } else {
+                if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                    h.0.update(cx, |store, cx| store.clear_to_home(cx));
+                }
                 self.loading = false;
                 self.error = None;
             }
@@ -137,7 +140,7 @@ impl ChatView {
         cx.spawn(async move |weak, cx| {
             let host_clone = host.clone();
             let bind_res = host
-                .spawn(async move {
+                .spawn_transition(async move {
                     let (out, records) =
                         services::sessions::bind_session_with_records(&host_clone.agent, tid)
                             .await?;
@@ -156,8 +159,11 @@ impl ChatView {
                     return;
                 }
                 this.loading = false;
-                match bind_res {
-                    Ok(Ok((out, records, (branch, summary)))) => {
+                match bind_res
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r.map_err(|e| e.msg))
+                {
+                    Ok((out, records, (branch, summary))) => {
                         this.git_branch = branch;
                         this.git_summary = summary;
                         NavController::notify_workspace_changed(cx);
@@ -173,8 +179,12 @@ impl ChatView {
                             });
                         }
                     }
-                    Ok(Err(e)) => this.error = Some(e.msg),
-                    Err(e) => this.error = Some(e.to_string()),
+                    Err(msg) => {
+                        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                            h.0.update(cx, |s, cx| s.fail_session_switch(&session_id, cx));
+                        }
+                        this.error = Some(msg);
+                    }
                 }
                 cx.notify();
             });

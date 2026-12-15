@@ -268,7 +268,7 @@ impl SidebarView {
                 if let Some(nav) = cx.try_global::<NavHandle>().cloned()
                     && nav.0.read(cx).active_session_id.as_deref() == Some(session_id.as_str())
                 {
-                    NavController::go_home(cx);
+                    NavController::start_new_chat(cx);
                 }
                 this.refresh_sessions(cx);
             });
@@ -293,7 +293,7 @@ impl SidebarView {
                 if let Some(nav) = cx.try_global::<NavHandle>().cloned()
                     && nav.0.read(cx).active_session_id.as_deref() == Some(session_id.as_str())
                 {
-                    NavController::go_home(cx);
+                    NavController::start_new_chat(cx);
                 }
                 this.refresh_sessions(cx);
             });

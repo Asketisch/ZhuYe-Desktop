@@ -3,7 +3,6 @@
 use gpui_kit::{AnyElement, App, Entity, Window};
 use zhuye_desktop_host::services;
 
-use crate::app::HostRuntime;
 use crate::os::dialogs::pick_directory;
 use crate::stores::AgentStoreHandle;
 use crate::theme::tokens::ZhuyeTheme;
@@ -34,25 +33,8 @@ where
             tr("composer.top.noWorkspace", cx),
             t,
             Box::new(move |_, cx| {
-                let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-                    return;
-                };
-                let e2 = ent_none.clone();
-                cx.spawn(async move |cx| {
-                    let _ = host
-                        .spawn_agent(|agent| async move {
-                            services::workspaces::clear_workspace(&agent).await
-                        })
-                        .await;
-                    cx.update(|cx| {
-                        e2.update(cx, |s, cx| {
-                            s.close(cx);
-                            s.refresh_all(cx);
-                        });
-                        NavController::notify_workspace_changed(cx);
-                    });
-                })
-                .detach();
+                ent_none.update(cx, |s, cx| s.close(cx));
+                NavController::clear_workspace_new_chat(cx);
             }),
         ));
     }
@@ -69,28 +51,8 @@ where
             format!("{} ({})", ws.label, ws.path),
             t,
             Box::new(move |_, cx| {
-                let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-                    return;
-                };
-                let p2 = p.clone();
-                let e2 = ent_c.clone();
-                cx.spawn(async move |cx| {
-                    let res = host
-                        .spawn_agent(|agent| async move {
-                            services::workspaces::set_workspace(&agent, p2, Some(true)).await
-                        })
-                        .await;
-                    cx.update(|cx| {
-                        e2.update(cx, |s, cx| {
-                            s.close(cx);
-                            s.refresh_all(cx);
-                        });
-                        if let Ok(Ok(())) = res {
-                            NavController::refresh_sessions_and_workspaces(cx);
-                        }
-                    });
-                })
-                .detach();
+                ent_c.update(cx, |s, cx| s.close(cx));
+                NavController::open_workspace_new_chat(p.clone(), Some(true), cx);
             }),
         ));
     }
@@ -103,26 +65,14 @@ where
         t,
         Box::new(move |_, cx| {
             ent_add.update(cx, |s, cx| s.close(cx));
-            let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-                return;
-            };
-            let e2 = ent_add.clone();
             let task = pick_directory(pick_prompt.clone(), cx);
             cx.spawn(async move |cx| {
                 let Some(picked) = task.await else {
                     return;
                 };
                 let p2 = picked.display().to_string();
-                let res = host
-                    .spawn_agent(|agent| async move {
-                        services::workspaces::set_workspace(&agent, p2, Some(true)).await
-                    })
-                    .await;
                 cx.update(|cx| {
-                    e2.update(cx, |s, cx| s.refresh_all(cx));
-                    if let Ok(Ok(())) = res {
-                        NavController::refresh_sessions_and_workspaces(cx);
-                    }
+                    NavController::open_workspace_new_chat(p2, Some(true), cx);
                 });
             })
             .detach();

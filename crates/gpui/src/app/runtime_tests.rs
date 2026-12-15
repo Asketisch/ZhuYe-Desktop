@@ -1,4 +1,5 @@
 use super::*;
+use zhuye_protocol::EventMsg;
 
 #[test]
 fn gpui_platform_sink_forwards_events_and_overwrites_browser_frame() {
@@ -6,7 +7,7 @@ fn gpui_platform_sink_forwards_events_and_overwrites_browser_frame() {
         .enable_all()
         .build()
         .unwrap();
-    let (tx, mut rx) = unbounded::<ForegroundSignal>();
+    let (tx, mut rx) = unbounded::<ScopedSignal>();
     let (br_tx, mut br_rx) = unbounded::<BrowserSignal>();
     let latest_frames = Arc::new(Mutex::new(HashMap::new()));
     let frames_pending = Arc::new(AtomicBool::new(false));
@@ -31,6 +32,9 @@ fn gpui_platform_sink_forwards_events_and_overwrites_browser_frame() {
     assert_eq!(latest.lock().as_deref(), Some("frame-2"));
     assert_eq!(seq.load(Ordering::Acquire), 2);
     let got = rx.try_recv().unwrap();
-    assert!(matches!(got, ForegroundSignal::Event(e) if e.id == "s1"));
+    assert!(matches!(
+        got,
+        ScopedSignal::Event(scoped) if scoped.session_id.is_none() && scoped.event.id == "s1"
+    ));
     assert!(matches!(br_rx.try_recv().unwrap(), BrowserSignal::State(_)));
 }

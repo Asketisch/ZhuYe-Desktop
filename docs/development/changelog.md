@@ -4,6 +4,10 @@
 
 ## 未发布
 
+- **窗口-会话严格绑定与统一作用域事件流（`desktop-host` · `gpui`）**：
+  1. **单一 FIFO 作用域事件事实源**：`SessionCoordinator` 新增 `scoped_tx`（`ScopedSessionEvent { session_id, event }`，容量 4096）与宿主机全球广播句柄 `GlobalEventTx`（同步镜像到兼容旧通道 `session_tx`/`background_tx`），前/后台线程事件与远端事件统一经 `emit_scoped_thread_event` / `emit_scoped_remote_event` 投递并始终携带来源 `sid`，保障跨会话降级与新建目录切换时的严格因果序。
+  2. **前端按窗口绑定会话严格分流**：新增 `crates/gpui/src/stores/agent/agent_ingest.rs` 的 `WindowSessionBinding` 与 `ingest_scoped_batch`——当前窗口只消费归属其绑定会话（或宿主级全局/允许的未绑定控制事件）的载荷，其余会话的流式增量与生命周期事件一律转后台会话库，杜绝切目录/回首页时旧会话内容污染新窗口；`HostRuntime` 新增 `spawn_transition` FIFO 串行调度器，防止快速连续切换工作区/会话在异步池乱序互踩。
+
 - **内置 CEF 安装包瘦身**：macOS DMG 使用 ULMO 并保留完整语言资源，Linux 与 Windows 提高安装包压缩率，发布构建比较原始与优化后体积。离线构建校验本地 CEF SDK，产物门禁直接验证本地网页渲染与 CDP。
 
 - **前移 `zhuye-agent` 至 `1f081e4`（含 `v0.1.26` 与共享 Docker 底座）（`docs` · `AGENTS.md`）**：submodule 自 `cac2495` 前移至 `1f081e4`（协议 `Op` 30 / `EventMsg` 66、49 个工作区 crate 清单、外部依赖与 `zhuye-session`/`zhuye-config` 装配面零变化，上游仅含 `v0.1.26` 版本号、`zhuye-shell` 单测轮询修复、两段式发版门禁及共享 `docker/` 容器底座；跨平台脚本已由 `7c6bf59` 接入），同步更新能力矩阵审计锚行与根 `AGENTS.md` 上游 `docker/` 索引。

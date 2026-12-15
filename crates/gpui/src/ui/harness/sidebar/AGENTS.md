@@ -4,7 +4,7 @@
 
 ## 核心文件导航
 
-- `Sidebar`（含 `refresh_seq` 请求序号防并发/延迟 `refresh_sessions` 竞态覆盖、全量历史拉取、`observe_window_activation` 冷却窗切回刷新、融合 `AgentStore::live_session_snapshots` 实时前后台会话与 `sidebar_ops` 导入后工作区/会话自动展开揭示 + `sidebar_live_sync_tests`）观察 `AgentStoreHandle` 实时更新运行态并给运行中会话前面的状态灯渲染呼吸特效 + 清晰雄鸡徽记与 `HARNESS` 徽标・新会话・外部会话导入入口（`sb-import-sessions`）・自动化・插件 + 可折叠「工作区」大区块（头部折叠、`ListChevronsUpDown/DownUp` 一键展开/收起全部工作区会话、`+` 添加工作区按钮（点击弹出本地文件夹与 SSH 远程工作区双入口菜单 `sb-ws-add-menu`）、当前工作区圆点指示、默认单行紧凑点击展开、`⋯` 菜单归入 `sidebar_ws_ops`（含 `sb-ws-act-ssh` 入口））+ 工作区下方可折叠「会话」全量历史总览（含 5 条「显示更多」折叠与工作区目录超 5 个折叠、`WS_GROUP_FOLD_LIMIT`、以及头部 `MessageCirclePlus` 创建无工作区会话入口，按作用域前缀防状态冲突；运行中 Turn 或活跃后台进程均点亮呼吸灯）
+- `Sidebar`（含 `refresh_seq` 请求序号防并发/延迟 `refresh_sessions` 竞态覆盖、全量历史拉取、`observe_window_activation` 冷却窗切回刷新、融合 `AgentStore::live_session_snapshots` 实时前后台会话与 `sidebar_ops` 导入后工作区/会话自动展开揭示 + `sidebar_live_sync_tests` + `sidebar_isolation_tests` 跨目录/回首页窗口隔离测试）观察 `AgentStoreHandle` 实时更新运行态并给运行中会话前面的状态灯渲染呼吸特效 + 清晰雄鸡徽记与 `HARNESS` 徽标・新会话・外部会话导入入口（`sb-import-sessions`）・自动化・插件 + 可折叠「工作区」大区块（头部折叠、`ListChevronsUpDown/DownUp` 一键展开/收起全部工作区会话、`+` 添加工作区按钮（点击弹出本地文件夹与 SSH 远程工作区双入口菜单 `sb-ws-add-menu`）、当前工作区圆点指示、默认单行紧凑点击展开、`⋯` 菜单归入 `sidebar_ws_ops`（复用 `NavController` 切换目录即退居旧会话，含 `sb-ws-act-ssh` 入口））+ 工作区下方可折叠「会话」全量历史总览（含 5 条「显示更多」折叠与工作区目录超 5 个折叠、`WS_GROUP_FOLD_LIMIT`、以及头部 `MessageCirclePlus` 创建无工作区会话入口，按作用域前缀防状态冲突；运行中 Turn 或活跃后台进程均点亮呼吸灯）
 - 检索旁会话刷新・按钮下方垂直操作菜单及底栏整行长条设置入口
 
 ## 本层契约

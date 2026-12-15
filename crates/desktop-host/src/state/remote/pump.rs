@@ -6,9 +6,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{ChildStderr, ChildStdout};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
-use zhuye_protocol::{
-    AbortReason, ErrorEvent, Event, EventMsg, ThreadId, TurnAbortedEvent, TurnId,
-};
+use zhuye_protocol::{AbortReason, ErrorEvent, Event, EventMsg, TurnAbortedEvent, TurnId};
 
 use super::sessions::{RemoteConnState, RemoteSessionHandle};
 use super::{MinimalAgent, foreground_remote};
@@ -136,11 +134,8 @@ pub(super) fn spawn_remote_pumps(agent: &MinimalAgent, args: RemotePumpArgs) {
     });
 }
 
-/// 事件分流:前台(用户正在看的远程会话)进 session_tx;其余带 sid 进 background_tx。
-pub(super) fn route_remote_event(agent: &MinimalAgent, sid: &str, event: Event) {
-    if foreground_remote(agent).as_deref() == Some(sid) {
-        agent.sessions().emit_session_event(event);
-    } else if let Ok(tid) = ThreadId::parse_str(sid) {
-        agent.sessions().emit_background_event(tid, event);
-    }
+/// 远端会话事件分流：始终带 `sid` 进入统一作用域通道，并维持兼容前后通道分流。
+pub(in crate::state) fn route_remote_event(agent: &MinimalAgent, sid: &str, event: Event) {
+    let is_fg = foreground_remote(agent).as_deref() == Some(sid);
+    agent.sessions().emit_scoped_remote_event(sid, is_fg, event);
 }

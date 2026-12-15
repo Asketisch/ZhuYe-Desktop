@@ -168,54 +168,39 @@ impl GitWorktreeSection {
             return;
         };
         let is_remote = host.agent.is_foreground_remote();
+        if !is_remote {
+            NavController::open_workspace_new_chat(path, Some(true), cx);
+            return;
+        }
         cx.spawn(async move |_, cx| {
-            if is_remote {
-                let target_path = path.clone();
-                let res = host
-                    .spawn_agent(|agent| async move {
-                        let sessions = services::connect::list_remote_sessions(&agent).await;
-                        let Some(fg) = sessions.into_iter().find(|s| s.is_foreground) else {
-                            return Err(zhuye_desktop_host::HostError {
-                                msg: "未找到前台远程 SSH 会话".into(),
-                            });
-                        };
-                        services::connect::remote_switch_cwd(&agent, &fg.sid, target_path).await
-                    })
-                    .await;
-                cx.update(|cx| match res {
-                    Ok(Ok(())) => {
-                        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                            h.0.update(cx, |s, cx| {
-                                let msg = tr_vars("git.remoteSwitchedCwd", &[("cwd", path)], cx);
-                                s.push_toast(ToastKind::Success, msg, cx);
-                            });
-                        }
-                        NavController::notify_workspace_changed(cx);
-                    }
-                    Ok(Err(e)) => {
-                        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                            h.0.update(cx, |s, cx| s.push_toast(ToastKind::Error, e.msg, cx));
-                        }
-                    }
-                    Err(_) => {}
-                });
-                return;
-            }
+            let target_path = path.clone();
             let res = host
                 .spawn_agent(|agent| async move {
-                    services::workspaces::set_workspace(&agent, path, Some(true)).await
+                    let sessions = services::connect::list_remote_sessions(&agent).await;
+                    let Some(fg) = sessions.into_iter().find(|s| s.is_foreground) else {
+                        return Err(zhuye_desktop_host::HostError {
+                            msg: "未找到前台远程 SSH 会话".into(),
+                        });
+                    };
+                    services::connect::remote_switch_cwd(&agent, &fg.sid, target_path).await
                 })
                 .await;
-            cx.update(|cx| {
-                if let Ok(Err(e)) = res
-                    && let Some(h) = cx.try_global::<AgentStoreHandle>().cloned()
-                {
-                    h.0.update(cx, |s, cx| {
-                        s.push_toast(ToastKind::Error, e.msg, cx);
-                    });
-                } else {
-                    NavController::refresh_sessions_and_workspaces(cx);
+            cx.update(|cx| match res {
+                Ok(Ok(())) => {
+                    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                        h.0.update(cx, |s, cx| {
+                            let msg = tr_vars("git.remoteSwitchedCwd", &[("cwd", path)], cx);
+                            s.push_toast(ToastKind::Success, msg, cx);
+                        });
+                    }
+                    NavController::notify_workspace_changed(cx);
                 }
+                Ok(Err(e)) => {
+                    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                        h.0.update(cx, |s, cx| s.push_toast(ToastKind::Error, e.msg, cx));
+                    }
+                }
+                Err(_) => {}
             });
         })
         .detach();

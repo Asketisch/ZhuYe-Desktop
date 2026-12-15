@@ -10,7 +10,6 @@ use zhuye_desktop_host::services;
 
 use crate::app::HostRuntime;
 use crate::os::dialogs::pick_directory;
-use crate::stores::types::ToastKind;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::harness::sidebar::SidebarView;
@@ -20,76 +19,26 @@ use crate::ui::primitives::{named_debug_selector, tr};
 use crate::ui::settings::provider_icons::ui_icon_pencil;
 
 impl SidebarView {
-    /// 在指定工作区下发起新会话（切换工作区 + 回到首页准备输入）。
+    /// 在指定工作区下发起新会话（同步清窗隔离 + 串行切换工作区并退居旧会话）。
     pub(crate) fn new_chat_in_workspace(&mut self, ws_path: String, cx: &mut Context<Self>) {
         self.menu_workspace_path = None;
         self.hidden_workspaces.remove(&ws_path);
-        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
-        };
-        let agent = host.agent.clone();
-        let ws = ws_path.clone();
-        cx.spawn(async move |weak, cx| {
-            let res =
-                host.spawn(async move {
-                    services::workspaces::set_workspace(&agent, ws, Some(true)).await
-                })
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                if let Err(msg) = res
-                    .map_err(|err| format!("{err}"))
-                    .and_then(|inner| inner.map_err(|err| err.msg))
-                {
-                    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                        h.0.update(cx, |s, cx| {
-                            s.push_toast(ToastKind::Error, msg, cx);
-                        });
-                    }
-                    return;
-                }
-                if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                    h.0.update(cx, |s, cx| s.clear_to_home(cx));
-                }
-                NavController::go_home(cx);
-                NavController::notify_workspace_changed(cx);
-                NavController::trigger_session_refresh(cx);
-                this.refresh_sessions(cx);
-            });
-        })
-        .detach();
+        NavController::open_workspace_new_chat(ws_path, Some(true), cx);
     }
 
-    /// 创建一个不属于任何工作区的新会话（清除工作区绑定并回到首页准备输入）。
+    /// 创建一个不属于任何工作区的新会话（同步清窗隔离 + 串行切至无归属态）。
     pub(crate) fn new_unassigned_chat(&mut self, cx: &mut Context<Self>) {
         self.menu_workspace_path = None;
         self.menu_session_key = None;
-        if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
-            let agent = host.agent.clone();
-            cx.spawn(async move |_, cx| {
-                let _ = host
-                    .spawn(async move { services::workspaces::clear_workspace(&agent).await })
-                    .await;
-                cx.update(|cx| {
-                    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                        h.0.update(cx, |s, cx| s.clear_to_home(cx));
-                    }
-                    NavController::go_home(cx);
-                    NavController::notify_workspace_changed(cx);
-                });
-            })
-            .detach();
-            return;
-        }
-        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-            h.0.update(cx, |s, cx| s.clear_to_home(cx));
-        }
-        NavController::go_home(cx);
-        NavController::notify_workspace_changed(cx);
+        NavController::clear_workspace_new_chat(cx);
     }
 
     /// 切换当前工作区并打开 Git -> Worktrees 标签页。
     pub(crate) fn open_workspace_worktrees(&mut self, ws_path: String, cx: &mut Context<Self>) {
         self.menu_workspace_path = None;
+        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+            h.0.update(cx, |s, cx| s.clear_to_home(cx));
+        }
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             NavController::open_git_worktrees(cx);
             return;
@@ -97,11 +46,14 @@ impl SidebarView {
         let agent = host.agent.clone();
         cx.spawn(async move |_, cx| {
             let _ = host
-                .spawn(async move {
+                .spawn_transition(async move {
                     services::workspaces::set_workspace(&agent, ws_path, Some(true)).await
                 })
                 .await;
-            cx.update(NavController::open_git_worktrees);
+            cx.update(|cx| {
+                NavController::go_home(cx);
+                NavController::open_git_worktrees(cx);
+            });
         })
         .detach();
     }

@@ -303,10 +303,7 @@ pub(crate) fn execute_palette_action(action: PaletteAction, window: &mut Window,
     match action {
         PaletteAction::Navigate(route) => NavController::navigate(route, cx),
         PaletteAction::NewChat => {
-            if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                h.0.update(cx, |s, cx| s.clear_to_home(cx));
-            }
-            NavController::go_home(cx);
+            NavController::start_new_chat(cx);
         }
         PaletteAction::OpenImportDialog => {
             crate::ui::harness::import_dialog::open_import_sessions_dialog(window, cx);

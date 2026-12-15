@@ -10,7 +10,7 @@ use zhuye_protocol::{Event, EventMsg, ThreadId};
 use super::{MAX_BACKGROUND_THREADS, SessionCoordinator};
 use crate::state::MinimalAgent;
 
-/// 事件路由：当前前台线程进 `session_tx`，其余有归属会话线程带 `sid` 进 `background_tx`。
+/// 事件路由：在统一作用域通道保留归属 `sid` 投递；过期的无归属占位线程事件直接丢弃。
 pub(super) fn route_event(
     coord: &SessionCoordinator,
     thread: &Arc<AgentThread>,
@@ -23,11 +23,10 @@ pub(super) fn route_event(
         .lock()
         .as_ref()
         .is_some_and(|active| Arc::ptr_eq(active, thread));
-    if is_foreground {
-        coord.emit_session_event(event);
-    } else if let Some(sid) = sid {
-        coord.emit_background_event(sid, event);
+    if !is_foreground && sid.is_none() {
+        return;
     }
+    coord.emit_scoped_thread_event(sid, is_foreground, event);
 }
 
 /// 跟踪每个会话的 Turn 运行状态（服务后台表驱逐优先级与 re-demote 恢复）。

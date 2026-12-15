@@ -22,7 +22,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use tokio::sync::broadcast;
 use zhuye_config::ZhuyeConfig;
 use zhuye_mcp::{McpConnectionManager, McpLifecycleEvent, McpServerConfig, McpToolAdapter};
 use zhuye_protocol::{EVENT_ID_NONE, Event, EventMsg, McpElicitationResponse};
@@ -38,8 +37,9 @@ pub async fn bootstrap_mcp(
     agent: &crate::state::MinimalAgent,
     cfg: &ZhuyeConfig,
     tools: Arc<ToolRegistry>,
-    session_tx: broadcast::Sender<Event>,
+    session_tx: impl Into<crate::state::GlobalEventTx>,
 ) -> (Arc<McpConnectionManager>, tokio::sync::mpsc::Sender<Event>) {
+    let session_tx = session_tx.into();
     let configs = match cfg.mcp_server_configs() {
         Ok(c) => c,
         Err(e) => {
@@ -112,8 +112,9 @@ pub async fn bootstrap_mcp(
 pub fn new_plugin_mcp_manager(
     tools: Arc<ToolRegistry>,
     elicitations: McpElicitationWaiters,
-    session_tx: broadcast::Sender<Event>,
+    session_tx: impl Into<crate::state::GlobalEventTx>,
 ) -> Arc<McpConnectionManager> {
+    let session_tx = session_tx.into();
     let (host_event_tx, mut host_event_rx) = tokio::sync::mpsc::channel::<Event>(64);
     tokio::spawn(async move {
         while let Some(ev) = host_event_rx.recv().await {
@@ -302,9 +303,10 @@ impl McpToolsSync {
 /// 将 `McpConnectionManager` 的内部生命周期事件转发到会话广播并同步工具注册表。
 pub fn spawn_mcp_lifecycle_forwarder(
     mut internal_rx: tokio::sync::mpsc::Receiver<McpLifecycleEvent>,
-    session_tx: broadcast::Sender<Event>,
+    session_tx: impl Into<crate::state::GlobalEventTx>,
     deps: McpLifecycleDeps,
 ) {
+    let session_tx = session_tx.into();
     tokio::spawn(async move {
         while let Some(evt) = internal_rx.recv().await {
             let msg = match evt {

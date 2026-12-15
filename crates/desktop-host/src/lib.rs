@@ -29,4 +29,4 @@ pub use error::{HostError, HostResult};
 pub use persistence::write_atomic;
 pub use runtime::{BoxFuture, HostPlatformSink};
 pub use shell_env::fix_process_path;
-pub use state::{AgentStatus, MinimalAgent, RemoteConfig, RemoteStatus};
+pub use state::{AgentStatus, MinimalAgent, RemoteConfig, RemoteStatus, ScopedSessionEvent};

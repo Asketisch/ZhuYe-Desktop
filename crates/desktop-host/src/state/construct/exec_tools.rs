@@ -111,6 +111,11 @@ pub fn wire_goal_queue(
         install_goal_queue(agent, thread, sid);
         return;
     }
+    unwire_goal_queue(agent);
+}
+
+/// 撤除当前绑定会话的 `queue` 工具与后台队列调度驱动（切换回首页 / 占位态或停用会话时调用）。
+pub(crate) fn unwire_goal_queue(agent: &MinimalAgent) {
     let tools = agent.tools();
     tools.unregister("queue");
     if let Some(mut previous) = agent.inner.goal_queue.lock().take() {

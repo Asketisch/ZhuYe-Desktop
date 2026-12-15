@@ -141,6 +141,13 @@ impl Render for ChatView {
             .unwrap_or_default();
         let goal_snapshot = cx
             .try_global::<HostRuntime>()
+            .filter(|rt| {
+                state.loaded_session_id().is_some_and(|loaded| {
+                    rt.agent
+                        .bound_session_id()
+                        .is_none_or(|bid| bid.to_string() == loaded)
+                })
+            })
             .and_then(|rt| services::agent::goal_snapshot(&rt.agent))
             .or(stored_goal_snapshot);
 

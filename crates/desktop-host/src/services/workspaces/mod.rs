@@ -68,12 +68,25 @@ pub async fn set_workspace(
             msg: format!("workspace path is not a directory: {path}"),
         });
     }
+    let prev_ws = agent.workspace();
+    let was_unassigned = agent.is_unassigned_workspace();
+    let had_remote = agent.sessions().foreground_remote().is_some();
+    let had_bound = agent.bound_session_id().is_some();
+    let ws_changed = was_unassigned || !same_path(&prev_ws, &p);
     agent
         .inner
         .host_workspace
         .record_workspace_used(&p, unhide.unwrap_or(false));
-    agent.sessions().set_foreground_remote(None);
     agent.set_workspace(p);
+    if ws_changed || had_remote || had_bound {
+        agent.sessions().set_foreground_remote(None);
+        agent
+            .sessions()
+            .unbind_foreground(agent, ws_changed || had_remote)
+            .map_err(|e| HostError {
+                msg: format!("unbind_foreground failed: {e:#}"),
+            })?;
+    }
     Ok(())
 }
 
@@ -90,8 +103,19 @@ pub fn current_workspace(agent: &MinimalAgent) -> String {
 /// 清除当前项目工作区绑定，进入「不属于任何工作区」的无归属会话模式。
 pub async fn clear_workspace(agent: &MinimalAgent) -> HostResult<()> {
     let _transition = agent.lock_session_transition().await;
-    agent.sessions().set_foreground_remote(None);
+    let had_bound = agent.bound_session_id().is_some();
+    let had_remote = agent.sessions().foreground_remote().is_some();
+    let was_assigned = !agent.is_unassigned_workspace();
     agent.set_unassigned_workspace();
+    if had_bound || had_remote || was_assigned {
+        agent.sessions().set_foreground_remote(None);
+        agent
+            .sessions()
+            .unbind_foreground(agent, was_assigned || had_remote)
+            .map_err(|e| HostError {
+                msg: format!("unbind_foreground failed: {e:#}"),
+            })?;
+    }
     Ok(())
 }
 
@@ -134,9 +158,23 @@ pub async fn set_workspace_dirs(
         }
         extra.push(p);
     }
-    agent.sessions().set_foreground_remote(None);
+    let prev_ws = agent.workspace();
+    let was_unassigned = agent.is_unassigned_workspace();
+    let had_remote = agent.sessions().foreground_remote().is_some();
+    let main_changed = was_unassigned || !same_path(&prev_ws, &main_path);
     agent.set_workspace(main_path);
     agent.set_additional_dirs(extra);
+    if main_changed || had_remote {
+        agent.sessions().set_foreground_remote(None);
+        agent
+            .sessions()
+            .unbind_foreground(agent, true)
+            .map_err(|e| HostError {
+                msg: format!("unbind_foreground failed: {e:#}"),
+            })?;
+    } else {
+        agent.sessions().set_foreground_remote(None);
+    }
     Ok(())
 }
 

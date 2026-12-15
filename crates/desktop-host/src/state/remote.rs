@@ -23,7 +23,7 @@ pub mod config_sync;
 /// 首次 `known_hosts` 主机公钥预检、指纹核验与原子信任写入。
 pub mod known_hosts;
 /// SSH 远端 `zhuye serve` 异步 stdout/stderr 转发与断线检测。
-mod pump;
+pub(in crate::state) mod pump;
 /// SSH 远程会话状态、历史枚举与远端 Rollout 拉取。
 pub mod sessions;
 /// 跨平台 OpenSSH 二进制解析、`CREATE_NO_WINDOW`、`known_hosts` 路径与复用配置。

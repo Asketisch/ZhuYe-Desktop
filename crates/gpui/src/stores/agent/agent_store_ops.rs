@@ -322,7 +322,7 @@ impl AgentStore {
 
         cx.spawn(async move |weak, cx| {
             let res = host
-                .spawn(async move {
+                .spawn_transition(async move {
                     services::agent::prepare_and_submit_turn(&agent, spec)
                         .await
                         .map(|_| ())
