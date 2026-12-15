@@ -75,7 +75,35 @@ runs:
             libxshmfence-dev
           )
         fi
-        sudo apt-get update
+        # GitHub-hosted Ubuntu 预装 packages.microsoft.com。该源与下面要装的官方库包无关，
+        # 但会间歇返回 403，apt 随后把它报成 “no longer signed”，使 apt-get update 以 100
+        # 退出并中断发布门禁（run 49570460836，us-west-2）。只删除不含 Ubuntu 官方源的列表。
+        if [ -d /etc/apt/sources.list.d ]; then
+          while IFS= read -r -d '' src; do
+            if grep -q 'packages\.microsoft\.com' "$src" \
+              && ! grep -Eq 'archive\.ubuntu\.com|security\.ubuntu\.com' "$src"; then
+              echo "移除无关 apt 源（packages.microsoft.com 间歇 403）: ${src}"
+              sudo rm -f "$src"
+            fi
+          done < <(find /etc/apt/sources.list.d -maxdepth 1 -type f -print0)
+        fi
+        if [ -f /etc/apt/sources.list ] && grep -q 'packages\.microsoft\.com' /etc/apt/sources.list; then
+          echo "注释 /etc/apt/sources.list 中的 packages.microsoft.com"
+          sudo sed -i -E '\|packages\.microsoft\.com|s|^|# |' /etc/apt/sources.list
+        fi
+        update_ok=0
+        for attempt in 1 2 3; do
+          if sudo apt-get update; then
+            update_ok=1
+            break
+          fi
+          echo "apt-get update 失败（第 ${attempt}/3 次），5 秒后重试" >&2
+          sleep 5
+        done
+        if [ "$update_ok" -ne 1 ]; then
+          echo "apt-get update 在重试后仍然失败" >&2
+          exit 1
+        fi
         sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${pkgs[@]}"
 
     - name: Install appimagetool (FUSE-free extracted)
