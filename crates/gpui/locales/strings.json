@@ -12363,6 +12363,14 @@
     "en": "Stale sources: {sources}",
     "zh-CN": "部分来源沿用旧快照：{sources}"
   },
+  "leaderboards.fullSiteLink": {
+    "en": "Full rankings",
+    "zh-CN": "官网完整榜单"
+  },
+  "leaderboards.moreModelsGuide": {
+    "en": "Explore all ranked models & sub-leaderboards:",
+    "zh-CN": "更多模型排行与完整分榜请访问官网："
+  },
   "settings.auth.sectionTitle": {
     "en": "Browser Sign-In",
     "zh-CN": "网页登录授权"

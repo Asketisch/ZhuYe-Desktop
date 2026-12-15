@@ -1,6 +1,7 @@
 //! 「自研综合能力榜（前 50 名）」工具条与排名列表渲染。
 
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::link::Link;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -8,12 +9,13 @@ use gpui_kit::{
 };
 use zhuye_desktop_host::services::leaderboards::{LeaderboardModel, weighted_cost};
 
-use super::LeaderboardsView;
 use super::leaderboards_chart_paint::fmt_cost;
 use super::leaderboards_derive::LeaderboardSortMode;
 use super::leaderboards_detail::render_expanded_detail;
+use super::{LEADERBOARDS_WEB_URL, LeaderboardsView};
 use crate::theme::tokens::{RADIUS_LG, RADIUS_MD, RADIUS_XS, ZhuyeTheme};
 use crate::ui::primitives::{badge_pill, pill_btn, tr};
+use crate::ui::settings::provider_icons::render_leaderboard_provider_icon;
 
 /// 渲染「自研综合能力榜（前 50 名）」主卡片（检索、厂商筛选、排序与可展开明细）。
 #[allow(clippy::too_many_arguments)]
@@ -154,9 +156,43 @@ pub(super) fn render_top50_card(
         })
         .child(
             div()
-                .text_size(px(t.fs_xs - 0.5))
-                .text_color(t.fg_4)
-                .child(tr("leaderboards.methodNote", cx)),
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_size(px(t.fs_xs - 0.5))
+                        .text_color(t.fg_4)
+                        .child(tr("leaderboards.methodNote", cx)),
+                )
+                .child(
+                    div()
+                        .id("lb-web-footer-link")
+                        .debug_selector(|| "lb-web-footer-link".into())
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(4.0))
+                        .text_size(px(t.fs_xs - 0.5))
+                        .text_color(t.fg_3)
+                        .child(tr("leaderboards.moreModelsGuide", cx))
+                        .child(
+                            Link::new("lb-web-footer-anchor")
+                                .text_size(px(t.fs_xs - 0.5))
+                                .flex()
+                                .items_center()
+                                .gap(px(3.0))
+                                .on_click(|_, _, cx| {
+                                    crate::os::open_safe_external_url(LEADERBOARDS_WEB_URL, cx);
+                                })
+                                .child(LEADERBOARDS_WEB_URL)
+                                .child(
+                                    Icon::new(IconName::ExternalLink)
+                                        .size(px(11.0))
+                                        .text_color(t.accent),
+                                ),
+                        ),
+                ),
         )
 }
 
@@ -292,6 +328,12 @@ fn render_model_row(
                         .text_color(rank_fg)
                         .child(format!("#{rank:02}")),
                 )
+                .child(render_leaderboard_provider_icon(
+                    &model.provider,
+                    &model.display_name,
+                    20.0,
+                    t,
+                ))
                 .child(
                     div()
                         .flex_1()

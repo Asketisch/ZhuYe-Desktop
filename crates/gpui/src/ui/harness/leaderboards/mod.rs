@@ -3,12 +3,16 @@
 //! 展示「能力 / 调用成本」交互式最优前沿折线图与「自研综合能力榜（前 50 名）」。
 
 pub(super) mod leaderboards_chart;
+mod leaderboards_chart_labels;
 pub(super) mod leaderboards_chart_paint;
 pub(super) mod leaderboards_derive;
 pub(super) mod leaderboards_detail;
 pub(super) mod leaderboards_list;
 #[cfg(all(test, feature = "test-support"))]
 mod leaderboards_tests;
+
+/// 模型榜单官网完整页面地址。
+pub(super) const LEADERBOARDS_WEB_URL: &str = "https://zhuye.info/leaderboards/";
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
