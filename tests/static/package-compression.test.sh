@@ -25,11 +25,21 @@ MOCK
     [[ "$output" == *'Compression=lzma2/ultra64'* && "$output" == *'CompressionLevel="high"'* ]]
 }
 tcase "Linux 和 Windows 打包计划包含压缩参数" check_other_platforms_plan
+_write_fake_windows_cef() {
+    local dir="$1"
+    mkdir -p "$dir/locales"
+    local item
+    for item in libcef.dll chrome_elf.dll libEGL.dll libGLESv2.dll vk_swiftshader.dll vk_swiftshader_icd.json \
+        icudtl.dat resources.pak chrome_100_percent.pak chrome_200_percent.pak \
+        v8_context_snapshot.bin locales/en-US.pak; do
+        printf sdk > "$dir/$item"
+    done
+}
 check_windows_cef_path() {
     (
         source "$ROOT/scripts/stage-cef-bundle.sh"
         mkdir -p "$tmp/sdk/158.0.7/cef_windows_x86_64" "$tmp/build" "$tmp/cygpath"
-        printf sdk > "$tmp/sdk/158.0.7/cef_windows_x86_64/libcef.dll"
+        _write_fake_windows_cef "$tmp/sdk/158.0.7/cef_windows_x86_64"
         printf incomplete > "$tmp/build/libcef.dll"
         cat > "$tmp/cygpath/cygpath" <<'MOCK'
 #!/usr/bin/env bash
@@ -40,6 +50,12 @@ MOCK
         found=$(MOCK_CEF_ROOT="$tmp/sdk" PATH="$tmp/cygpath:$PATH" CEF_PATH='C:\cef-cache' \
             find_target_cef_dir windows "$tmp/build" "$tmp/build")
         [ "$found" = "$tmp/sdk/158.0.7/cef_windows_x86_64" ]
+        # 构建目录里仅有单个 libcef.dll 的残缺副本不得被当作完整运行时（CI 49601421130 实证）：
+        # 无任何完整 SDK 时必须整体未命中，让上层 Fail-Closed 而不是误选残缺目录后缺 libEGL.dll。
+        if find_target_cef_dir windows "$tmp/build" "$tmp/build" >/dev/null 2>&1; then
+            echo "残缺构建目录被误判为完整 CEF 运行时"
+            return 1
+        fi
     )
 }
 tcase "Windows 原生 CEF 路径优先于不完整构建目录" check_windows_cef_path
