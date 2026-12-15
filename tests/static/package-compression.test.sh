@@ -29,7 +29,8 @@ _write_fake_windows_cef() {
     local dir="$1"
     mkdir -p "$dir/locales"
     local item
-    for item in libcef.dll chrome_elf.dll libEGL.dll libGLESv2.dll vk_swiftshader.dll vk_swiftshader_icd.json \
+    # 按 CEF 158 minimal 真实布局造假 SDK：无 libEGL/libGLESv2（ANGLE 已静态链接进 libcef.dll）。
+    for item in libcef.dll chrome_elf.dll vk_swiftshader.dll vk_swiftshader_icd.json \
         icudtl.dat resources.pak chrome_100_percent.pak chrome_200_percent.pak \
         v8_context_snapshot.bin locales/en-US.pak; do
         printf sdk > "$dir/$item"
@@ -51,7 +52,7 @@ MOCK
             find_target_cef_dir windows "$tmp/build" "$tmp/build")
         [ "$found" = "$tmp/sdk/158.0.7/cef_windows_x86_64" ]
         # 构建目录里仅有单个 libcef.dll 的残缺副本不得被当作完整运行时（CI 49601421130 实证）：
-        # 无任何完整 SDK 时必须整体未命中，让上层 Fail-Closed 而不是误选残缺目录后缺 libEGL.dll。
+        # 无任何完整 SDK 时必须整体未命中，让上层 Fail-Closed 而不是误选残缺目录。
         if find_target_cef_dir windows "$tmp/build" "$tmp/build" >/dev/null 2>&1; then
             echo "残缺构建目录被误判为完整 CEF 运行时"
             return 1
