@@ -31,6 +31,10 @@ find_target_cef_dir() {
   [ -d "$binary_dir" ] && roots+=("$binary_dir")
 
   for root in "${roots[@]}"; do
+    # GitHub Actions 的 CEF_PATH 在 Git Bash 中可能是原生 Windows 路径。
+    if [ "$platform" = windows ] && command -v cygpath >/dev/null 2>&1; then
+      root="$(cygpath -u "$root")" || continue
+    fi
     [ -e "$root" ] || continue
     case "$platform" in
       macos)
