@@ -167,8 +167,18 @@ async fn harness_boot_and_route_switch_stay_within_budget(cx: &mut TestAppContex
         nav_elapsed.as_secs_f64() * 1000.0
     );
 
-    assert!(boot_elapsed < Duration::from_secs(5));
-    assert!(nav_elapsed < Duration::from_secs(5));
+    // 墙钟上限，不是帧时间。热路径仍由同文件其余用例守住。
+    // `cargo test` 默认按核数并行；Rosetta amd64 CI（VirtualApple，18 线程）
+    // 实测冷启动约 11s、六次路由约 4.5s，本机 arm64 单测约 0.9s / 0.3s。
+    // 留出约 2.5 倍余量，避免并行抢核误报，仍能抓住数十秒级回退。
+    assert!(
+        boot_elapsed < Duration::from_secs(30),
+        "harness boot took {boot_elapsed:?}, exceeded debug wall-clock budget"
+    );
+    assert!(
+        nav_elapsed < Duration::from_secs(15),
+        "6-route switch took {nav_elapsed:?}, exceeded debug wall-clock budget"
+    );
 }
 
 #[test]
