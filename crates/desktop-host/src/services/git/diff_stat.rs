@@ -227,7 +227,8 @@ mod tests {
 
     #[test]
     fn parse_numstat_z_handles_standard_and_renames() {
-        let raw = b"12\t3\tsrc/main.rs\0\t\0-\t-\tassets/logo.png\00\t0\t\0old/a.rs\0new/b.rs\05\t2\t\0r_old.rs\0r_new.rs\0";
+        // NUL 紧跟数字时写作 `\x00`（`\00` 形似八进制转义，被 clippy::octal_escapes 拒绝）
+        let raw = b"12\t3\tsrc/main.rs\0\t\0-\t-\tassets/logo.png\x000\t0\t\0old/a.rs\0new/b.rs\x005\t2\t\0r_old.rs\0r_new.rs\0";
         let stats = parse_numstat_z(raw);
         assert_eq!(stats.get("src/main.rs"), Some(&(12, 3)));
         assert_eq!(stats.get("assets/logo.png"), Some(&(0, 0)));
