@@ -89,7 +89,7 @@ impl CefSidecarEngine {
         }
         #[cfg(windows)]
         {
-            crate::state::remote::transport::apply_windows_no_window_std(&mut cmd);
+            crate::win_process::apply_windows_no_window_std(&mut cmd);
             let prev = std::env::var_os("PATH").unwrap_or_default();
             let mut paths = vec![cef_runtime_dir.clone()];
             paths.extend(std::env::split_paths(&prev));

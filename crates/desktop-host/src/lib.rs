@@ -23,6 +23,7 @@ pub(crate) mod shell_env;
 pub(crate) mod shell_sessions;
 pub mod state;
 pub(crate) mod status_server;
+pub(crate) mod win_process;
 pub(crate) mod workspace;
 
 pub use error::{HostError, HostResult};

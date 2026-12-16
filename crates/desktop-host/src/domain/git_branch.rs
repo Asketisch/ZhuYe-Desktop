@@ -29,7 +29,9 @@ pub struct BranchInfo {
 
 /// 在 `repo` 目录跑 git 子命令并要求退出码为 0，返回 stdout 文本。
 fn run_git(repo: &Path, args: &[&str]) -> Result<String> {
-    let output = StdCommand::new("git")
+    let mut cmd = StdCommand::new("git");
+    crate::win_process::apply_windows_no_window_std(&mut cmd);
+    let output = cmd
         .current_dir(repo)
         .env("GIT_LITERAL_PATHSPECS", "1")
         // 输出路径不做 C 引号转义(与桌面 git 集成同口径)。

@@ -129,8 +129,9 @@ pub fn prune_worktrees(agent: &MinimalAgent) -> HostResult<()> {
 
 fn run_git(agent: &MinimalAgent, args: &[&str]) -> HostResult<std::process::Output> {
     let cwd = agent.workspace();
-    StdCommand::new("git")
-        .current_dir(&cwd)
+    let mut cmd = StdCommand::new("git");
+    crate::win_process::apply_windows_no_window_std(&mut cmd);
+    cmd.current_dir(&cwd)
         .env("GIT_LITERAL_PATHSPECS", "1")
         .args(["-c", "core.quotepath=off"])
         .args(args)
@@ -338,7 +339,9 @@ pub(crate) fn parse_gh_pr_json(stdout: &[u8]) -> HostResult<Vec<GhPullRequest>> 
 pub fn gh_pr_list(agent: &MinimalAgent, limit: Option<usize>) -> HostResult<Vec<GhPullRequest>> {
     let limit = limit.unwrap_or(20).clamp(1, 50);
     let cwd = worktree_repo(agent)?;
-    let output = StdCommand::new("gh")
+    let mut cmd = StdCommand::new("gh");
+    crate::win_process::apply_windows_no_window_std(&mut cmd);
+    let output = cmd
         .current_dir(&cwd)
         .args([
             "pr",

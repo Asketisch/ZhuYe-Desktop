@@ -8,10 +8,10 @@
 //! 按「UI 无关领域逻辑下沉 `domain`」红线落在这里，`services/git` 只做
 //! 薄封装。未来若 TUI 需要同款操作，按 SUBMODULE.md 流程上游化。
 //!
-//! 判脏复用上游 `zhuye_tools::worktree_dirty`（与 agent 侧同语义，
-//! 上游 0.1.17 目录重组后由 `checkpoint::worktree` 根级 re-export）；git
-//! 一律走外部 CLI（与 `services::git` 同款环境：
-//! `core.quotepath=off` + `GIT_LITERAL_PATHSPECS=1`）。
+//! 判脏采用与上游 `zhuye_tools::worktree_dirty` 相同的 `git status --porcelain`
+//! 语义，但统一经本模块带 `CREATE_NO_WINDOW` 的 `run_git` 执行，防止 Windows
+//! GUI 进程在启动或刷新 worktree 列表时闪出黑窗；git 一律走外部 CLI
+//! （与 `services::git` 同款环境：`core.quotepath=off` + `GIT_LITERAL_PATHSPECS=1`）。
 
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
@@ -39,7 +39,9 @@ pub struct WorktreeInfo {
 
 /// 在 `repo` 目录跑 git 子命令并要求退出码为 0。
 fn run_git(repo: &Path, args: &[&str]) -> Result<String> {
-    let output = StdCommand::new("git")
+    let mut cmd = StdCommand::new("git");
+    crate::win_process::apply_windows_no_window_std(&mut cmd);
+    let output = cmd
         .current_dir(repo)
         .env("GIT_LITERAL_PATHSPECS", "1")
         // porcelain/log 输出的路径不做 C 引号转义(与桌面 git 集成同口径)。
@@ -200,7 +202,8 @@ pub(crate) fn parse_worktree_porcelain_raw(
             continue;
         }
         let dirty = if check_local_dirty {
-            zhuye_tools::worktree_dirty(Path::new(&path)).unwrap_or(false)
+            run_git(Path::new(&path), &["status", "--porcelain"])
+                .is_ok_and(|out| !out.trim().is_empty())
         } else {
             false
         };

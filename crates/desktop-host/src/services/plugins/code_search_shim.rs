@@ -158,7 +158,9 @@ pub(super) fn detect_installed_mcp_target(
 
 pub(super) async fn build_shim_from_submodule(manifest_path: &Path) -> HostResult<PathBuf> {
     let manifest_owned = manifest_path.to_path_buf();
-    let output = tokio::process::Command::new("cargo")
+    let mut cmd = tokio::process::Command::new("cargo");
+    crate::win_process::apply_windows_no_window_tokio(&mut cmd);
+    let output = cmd
         .arg("build")
         .arg("--release")
         .arg("--manifest-path")
