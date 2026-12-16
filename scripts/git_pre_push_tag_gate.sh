@@ -60,11 +60,12 @@ for entry in "${RELEASE_TAGS[@]}"; do
   tag_name="${entry%%:*}"
   obj_sha="${entry##*:}"
   commit_sha="$(git -C "$ROOT" rev-parse --verify "${obj_sha}^{commit}")"
+  # flags 数组可能为空：bash 3.2 + set -u 下 "${arr[@]}" 直接展开会报 unbound variable（推 v0.1.1 实证），须走安全形态
   python3 "$ROOT/scripts/check_release_ready.py" \
     --tag "$tag_name" \
     --commit "$commit_sha" \
     --skip-remote \
-    "${SUB_REMOTE_FLAG[@]}" >/dev/null
+    ${SUB_REMOTE_FLAG[@]+"${SUB_REMOTE_FLAG[@]}"} >/dev/null
 done
 
 "$ROOT/scripts/release_preflight.sh" --fast
@@ -103,7 +104,7 @@ for entry in "${RELEASE_TAGS[@]}"; do
   python3 "$ROOT/scripts/check_release_ready.py" \
     --tag "$tag_name" \
     --commit "$commit_sha" \
-    "${REMOTE_FLAG[@]}"
+    ${REMOTE_FLAG[@]+"${REMOTE_FLAG[@]}"}
 done
 
 echo "✅ ZhuYe-Desktop 发布 tag 门禁全部通过，允许推送。"
