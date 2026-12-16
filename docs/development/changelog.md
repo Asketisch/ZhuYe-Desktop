@@ -4,7 +4,9 @@
 
 ## 未发布
 
-(无)
+- **修复 Windows 打包黑窗、缺失 SVG 图标与顶部窗口控制按钮（`desktop-host` · `gpui`）**：`zhuye-desktop` / `zhuye-browser-host` / `zhuye-ssh-askpass` 三个二进制在非 debug 构建启用 `windows_subsystem = "windows"`，`CefSidecarEngine::connect` 注入 `CREATE_NO_WINDOW` 避免打包版弹出控制台黑窗；`app::run` 注册 `gpui_kit::assets::AllAssets` 全量图标集，补齐 `list-chevrons-up-down` / `download` / `message-circle-plus` 等缺失图标，并仅在 macOS 配置左侧 `traffic_light_position`；新增 `window_controls` 模块在 Windows 与 Linux CSD 标题栏右上角贴边渲染最小化 / 最大化(还原) / 关闭按钮（区分于 macOS 左侧红绿灯），同步观察窗口边界状态与原生双击缩放，并补充单测。
+- **Windows 后台子进程统一注入 `CREATE_NO_WINDOW` 消除闪窗（`desktop-host`）**：新增 `win_process` 模块统一提供 std / tokio 无窗子进程标记，收敛 `state::remote::transport` 与 `domain::tailscale`、`cef_engine` 中的重复/跨层引用；为启动期及运行时的 git / gh / tar / unzip / cargo / node / npm / playwright-cli 调用补齐无窗标记，worktree 判脏由只读子模块 `zhuye_tools::worktree_dirty` 改走本地带无窗标记的 `run_git`，消除 GUI 启动瞬间闪出多个终端窗口的问题。
+- **每轮 TurnSettled 交付插件子进程注入 `CREATE_NO_WINDOW`（`desktop-host`）**：新增 `DesktopDeliverablesPlugin` / `DeliverablesTurnHook`，在宿主侧 `run_git_bounded` 注入无窗标记；`build_runtime_plugins` 于 `#[cfg(windows)]` 下替换只读子模块默认的 deliverables 插件槽位，消除每轮对话结束后的终端闪窗，并补充 `desktop_deliverables_plugin_emits_workspace_changes_on_turn_settled` 单元测试。
 
 ## 0.1.1 — 2026-12-16
 
