@@ -12,7 +12,10 @@
 pub(crate) mod background;
 pub(crate) mod rebind;
 pub(crate) mod recorder_guard;
+pub(crate) mod remote_meta;
 pub(crate) mod unbind;
+
+pub use remote_meta::RemoteSessionSummary;
 
 #[cfg(test)]
 mod lifecycle_tests;
@@ -121,6 +124,7 @@ pub(crate) struct SessionCoordinator {
     pub(super) rebind_generation: watch::Sender<u64>,
     pub(super) foreground_remote: ParkingMutex<Option<String>>,
     pub(super) foreground_remote_ws: ParkingMutex<Option<(String, String)>>,
+    pub(super) remote_sessions_meta: ParkingMutex<HashMap<String, RemoteSessionSummary>>,
     pub(super) session_tx: broadcast::Sender<Event>,
     pub(super) background_tx: broadcast::Sender<(ThreadId, Event)>,
     pub(super) scoped_tx: broadcast::Sender<ScopedSessionEvent>,
@@ -143,6 +147,7 @@ impl SessionCoordinator {
             rebind_generation,
             foreground_remote: ParkingMutex::new(None),
             foreground_remote_ws: ParkingMutex::new(None),
+            remote_sessions_meta: ParkingMutex::new(HashMap::new()),
             session_tx,
             background_tx,
             scoped_tx,
@@ -270,17 +275,9 @@ impl SessionCoordinator {
         self.foreground_remote.lock().clone()
     }
 
-    /// 当前前台远程工作区 `(host_name, remote_cwd)`（同步读取供 UI/终端即时响应）。
+    /// 当前前台远程工作区 `(host_name, remote_cwd)`（含未绑定激活远程会话槽时的目标远程目录）。
     pub(crate) fn foreground_remote_workspace(&self) -> Option<(String, String)> {
-        if self.foreground_remote.lock().is_none() {
-            return None;
-        }
         self.foreground_remote_ws.lock().clone()
-    }
-
-    /// 同步写入前台远程工作区 `(host_name, remote_cwd)`。
-    pub(crate) fn set_foreground_remote_ws(&self, ws: Option<(String, String)>) {
-        *self.foreground_remote_ws.lock() = ws;
     }
 
     /// 设置前台远程会话 id（切回本地时传 `None`，同步清空远程工作区槽）。

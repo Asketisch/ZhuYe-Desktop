@@ -316,7 +316,7 @@ impl ChatView {
         };
         let workspace = cx
             .try_global::<HostRuntime>()
-            .and_then(|host| host.agent.active_workspace().is_none().then(String::new));
+            .and_then(|host| crate::ui::workspace_tokens::submit_workspace_override(&host.agent));
         let items = vec![zhuye_protocol::UserInputItem::Text { text: text.clone() }];
         crate::stores::session_effects::rewind_and_resubmit(
             crate::stores::session_effects::RewindResubmitRequest {

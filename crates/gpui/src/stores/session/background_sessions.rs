@@ -51,7 +51,10 @@ impl BackgroundSessionsStore {
         if session_id.is_empty() {
             return;
         }
-        if !fg.is_session_active() && !fg.has_pending_interaction() {
+        if !fg.is_session_active()
+            && !fg.has_pending_interaction()
+            && !(fg.remote_host.is_some() && !fg.turns.is_empty())
+        {
             self.clear(session_id);
             return;
         }
@@ -169,6 +172,12 @@ impl BackgroundSessionsStore {
     /// 获取指定后台会话的可变引用（用于同步刷新标志位）。
     pub(in crate::stores) fn get_mut(&mut self, session_id: &str) -> Option<&mut SessionState> {
         self.by_session.get_mut(session_id)
+    }
+
+    /// 取出并移除指定后台会话快照（供懒建连完成或会话切换时直接接管）。
+    pub(in crate::stores) fn take(&mut self, session_id: &str) -> Option<SessionState> {
+        self.lru_order.retain(|id| id != session_id);
+        self.by_session.remove(session_id)
     }
 
     /// 清理某会话的后台快照。

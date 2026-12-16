@@ -49,6 +49,8 @@ pub struct SessionState {
     pub(in crate::stores) task_budget: Option<zhuye_protocol::event_msg::TaskBudgetSnapshotEvent>,
     /// SSH 远程会话连接/断线状态变更信号（驱动聊天页顶栏与断线恢复横幅实时刷新）。
     pub(in crate::stores) remote_status_rev: u64,
+    /// 若该会话通过 SSH 远程连接运行，记录所属远程主机名。
+    pub(in crate::stores) remote_host: Option<String>,
 }
 
 impl SessionState {
@@ -163,6 +165,9 @@ impl SessionState {
         }
         if self.task_budget.is_none() {
             self.task_budget = bg.task_budget;
+        }
+        if self.remote_host.is_none() {
+            self.remote_host = bg.remote_host;
         }
     }
 }

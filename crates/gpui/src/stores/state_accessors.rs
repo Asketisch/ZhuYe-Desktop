@@ -300,6 +300,7 @@ impl AgentState {
             stream_recovery: self.current.stream_recovery.clone(),
             task_budget: self.current.task_budget.clone(),
             remote_status_rev: self.current.remote_status_rev,
+            remote_host: self.current.remote_host.clone(),
         };
         if !include_turns {
             current.turns.shrink_to_fit();

@@ -19,11 +19,27 @@ use crate::ui::primitives::{named_debug_selector, tr};
 use crate::ui::settings::provider_icons::ui_icon_pencil;
 
 impl SidebarView {
-    /// 在指定工作区下发起新会话（同步清窗隔离 + 串行切换工作区并退居旧会话）。
+    /// 在指定本地工作区下发起新会话（兼容测试与外部直接传路径调用）。
     pub(crate) fn new_chat_in_workspace(&mut self, ws_path: String, cx: &mut Context<Self>) {
+        self.new_chat_in_workspace_entry(ws_path.clone(), ws_path, None, cx);
+    }
+
+    /// 在指定本地或 SSH 远程工作区下发起新会话。
+    pub(crate) fn new_chat_in_workspace_entry(
+        &mut self,
+        ws_key: String,
+        ws_path: String,
+        remote_host: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.menu_workspace_path = None;
+        self.hidden_workspaces.remove(&ws_key);
         self.hidden_workspaces.remove(&ws_path);
-        NavController::open_workspace_new_chat(ws_path, Some(true), cx);
+        if let Some(host) = remote_host {
+            NavController::open_remote_workspace_new_chat(host, ws_path, Some(true), cx);
+        } else {
+            NavController::open_workspace_new_chat(ws_path, Some(true), cx);
+        }
     }
 
     /// 创建一个不属于任何工作区的新会话（同步清窗隔离 + 串行切至无归属态）。
@@ -33,25 +49,38 @@ impl SidebarView {
         NavController::clear_workspace_new_chat(cx);
     }
 
-    /// 切换当前工作区并打开 Git -> Worktrees 标签页。
-    pub(crate) fn open_workspace_worktrees(&mut self, ws_path: String, cx: &mut Context<Self>) {
+    /// 切换当前本地或 SSH 远程工作区并打开 Git -> Worktrees 标签页。
+    pub(crate) fn open_workspace_worktrees_entry(
+        &mut self,
+        ws_path: String,
+        remote_host: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.menu_workspace_path = None;
         if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-            h.0.update(cx, |s, cx| s.clear_to_home(cx));
+            let rh = remote_host.clone();
+            let wp = rh.as_ref().map(|_| ws_path.clone());
+            h.0.update(cx, |s, cx| s.clear_to_home_with_workspace(rh, wp, cx));
         }
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             NavController::open_git_worktrees(cx);
             return;
         };
         let agent = host.agent.clone();
+        let is_remote = remote_host.is_some();
         cx.spawn(async move |_, cx| {
             let _ = host
                 .spawn_transition(async move {
-                    services::workspaces::set_workspace(&agent, ws_path, Some(true)).await
+                    if let Some(rh) = remote_host {
+                        services::workspaces::set_remote_workspace(&agent, rh, ws_path, Some(true))
+                            .await
+                    } else {
+                        services::workspaces::set_workspace(&agent, ws_path, Some(true)).await
+                    }
                 })
                 .await;
             cx.update(|cx| {
-                NavController::go_home(cx);
+                NavController::go_home_with_remote_policy(is_remote, cx);
                 NavController::open_git_worktrees(cx);
             });
         })
@@ -101,16 +130,23 @@ impl SidebarView {
         cx.notify();
     }
 
-    /// 从侧栏移除工作区项目（保留磁盘代码与历史记录）。
-    pub(crate) fn delete_workspace_project(&mut self, ws_path: String, cx: &mut Context<Self>) {
+    /// 从侧栏移除指定本地或 SSH 远程工作区项目。
+    pub(crate) fn delete_workspace_project_entry(
+        &mut self,
+        ws_key: String,
+        ws_path: String,
+        remote_host: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.menu_workspace_path = None;
-        self.hidden_workspaces.insert(ws_path.clone());
-        self.workspaces.retain(|w| w.path != ws_path);
+        self.hidden_workspaces.insert(ws_key.clone());
+        self.workspaces
+            .retain(|w| !(w.path == ws_path && w.remote_host == remote_host));
         if let Some(prefs) = cx.try_global::<PreferencesStore>() {
-            prefs.remove_workspace_prefs(&ws_path);
+            prefs.remove_workspace_prefs(&ws_key);
         }
         if let Some(host) = cx.try_global::<HostRuntime>() {
-            let _ = services::workspaces::remove_workspace(&host.agent, ws_path);
+            let _ = services::workspaces::remove_workspace_entry(&host.agent, ws_path, remote_host);
         }
         cx.notify();
     }
@@ -133,9 +169,12 @@ impl SidebarView {
 }
 
 /// 渲染工作区右侧 `⋯` 下拉菜单（Worktrees / 编辑项目 / 置顶 / 删除项目 / 管理项目 / 连接 SSH 远程工作区）。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_workspace_menu(
     weak_sb: &gpui_kit::WeakEntity<SidebarView>,
+    ws_key: &str,
     ws_path: &str,
+    remote_host: Option<String>,
     ws_label: &str,
     is_pinned: bool,
     t: &ZhuyeTheme,
@@ -149,12 +188,13 @@ pub(crate) fn render_workspace_menu(
         weak_sb.clone(),
         weak_sb.clone(),
     );
-    let (p1, p2, p3, p4) = (
-        ws_path.to_string(),
-        ws_path.to_string(),
-        ws_path.to_string(),
-        ws_path.to_string(),
-    );
+    let p1 = ws_path.to_string();
+    let k2 = ws_key.to_string();
+    let k3 = ws_key.to_string();
+    let k4 = ws_key.to_string();
+    let p4 = ws_path.to_string();
+    let h1 = remote_host.clone();
+    let h4 = remote_host;
     let lbl = ws_label.to_string();
 
     div()
@@ -177,7 +217,9 @@ pub(crate) fn render_workspace_menu(
             false,
             t,
             move |_, _, cx| {
-                let _ = w1.update(cx, |this, cx| this.open_workspace_worktrees(p1.clone(), cx));
+                let _ = w1.update(cx, |this, cx| {
+                    this.open_workspace_worktrees_entry(p1.clone(), h1.clone(), cx);
+                });
             },
         ))
         .child(ws_menu_item(
@@ -188,7 +230,7 @@ pub(crate) fn render_workspace_menu(
             t,
             move |_, window, cx| {
                 let _ = w2.update(cx, |this, cx| {
-                    this.begin_rename_workspace(p2.clone(), lbl.clone(), window, cx);
+                    this.begin_rename_workspace(k2.clone(), lbl.clone(), window, cx);
                 });
             },
         ))
@@ -211,7 +253,7 @@ pub(crate) fn render_workspace_menu(
             t,
             move |_, _, cx| {
                 if let Some(prefs) = cx.try_global::<PreferencesStore>() {
-                    prefs.toggle_pinned_workspace(&p3);
+                    prefs.toggle_pinned_workspace(&k3);
                 }
                 let _ = w3.update(cx, |this, cx| {
                     this.menu_workspace_path = None;
@@ -226,7 +268,9 @@ pub(crate) fn render_workspace_menu(
             true,
             t,
             move |_, _, cx| {
-                let _ = w4.update(cx, |this, cx| this.delete_workspace_project(p4.clone(), cx));
+                let _ = w4.update(cx, |this, cx| {
+                    this.delete_workspace_project_entry(k4.clone(), p4.clone(), h4.clone(), cx);
+                });
             },
         ))
         .child(div().h(px(1.0)).w_full().my(px(2.0)).bg(t.line))
@@ -242,7 +286,7 @@ pub(crate) fn render_workspace_menu(
         ))
         .child(ws_menu_item(
             "sb-ws-act-ssh",
-            Icon::new(IconName::Globe),
+            Icon::new(gpui_kit::assets::IconName::Server),
             tr("workspace.connectSsh", cx),
             false,
             t,
@@ -292,7 +336,7 @@ pub(crate) fn render_add_workspace_menu(
         ))
         .child(ws_menu_item(
             "sb-ws-add-ssh",
-            Icon::new(IconName::Globe),
+            Icon::new(gpui_kit::assets::IconName::Server),
             tr("workspace.connectSsh", cx),
             false,
             t,

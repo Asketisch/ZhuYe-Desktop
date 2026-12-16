@@ -162,21 +162,33 @@ pub async fn bind_foreground_remote(agent: &MinimalAgent, sid: &str) {
             .get(sid)
             .map(|h| (h.host.clone(), h.current_cwd()))
     };
-    agent.sessions().set_foreground_remote_ws(ws);
+    if let Some((ref host, ref cwd)) = ws {
+        agent
+            .inner
+            .host_workspace
+            .record_remote_workspace_used(host, cwd, false);
+    }
+    agent.sessions().set_foreground_remote_target_ws(ws);
     agent
         .sessions()
         .set_foreground_remote(Some(sid.to_string()));
 }
 
 /// 读取当前前景远程会话目标 `(RemoteHost, Option<password>, remote_cwd)` 供文件/Git 双模代理使用。
+///
+/// 若当前仅激活未绑定远端工作区，则从已保存主机注册表中按主机名解析配置。
 pub async fn foreground_remote_target(
     agent: &MinimalAgent,
 ) -> Option<(RemoteHost, Option<String>, String)> {
-    let sid = foreground_remote(agent)?;
-    let (host_cfg, cwd) = {
+    let (host_cfg, cwd) = if let Some(sid) = foreground_remote(agent) {
         let manager = agent.inner.remote_manager.lock().await;
         let h = manager.sessions.get(&sid)?;
         (h.host_config.clone(), h.current_cwd())
+    } else if let Some((host_name, remote_cwd)) = agent.foreground_remote_workspace() {
+        let host_cfg = load_hosts().into_iter().find(|h| h.name == host_name)?;
+        (host_cfg, remote_cwd)
+    } else {
+        return None;
     };
     let pw = if host_cfg.has_password {
         askpass::load_ssh_password(&host_cfg.name)
@@ -259,44 +271,72 @@ pub async fn disconnect(agent: &MinimalAgent, sid: &str) -> Result<(), String> {
         let mut child = proc_h.child.lock().await;
         let _ = child.kill().await;
     }
+    agent.sessions().remove_remote_session_meta(sid);
     set_foreground_remote_if(agent, sid, None);
     Ok(())
 }
 
 /// 读取远端会话已缓存或现场拉取的 Rollout 回放记录。
 pub async fn take_or_fetch_remote_records(agent: &MinimalAgent, sid: &str) -> Vec<RolloutRecord> {
-    if let Some(cached) = {
+    let (cached, host_and_cwd) = {
         let mut manager = agent.inner.remote_manager.lock().await;
-        manager.rollout_cache.remove(sid)
-    } {
-        return cached;
-    }
-    let host_cfg = {
-        let manager = agent.inner.remote_manager.lock().await;
-        manager.sessions.get(sid).map(|h| h.host_config.clone())
+        let cached = manager.rollout_cache.remove(sid);
+        let meta = manager
+            .sessions
+            .get(sid)
+            .map(|h| (h.host_config.clone(), h.current_cwd()));
+        (cached, meta)
     };
-    let Some(host) = host_cfg else {
-        return Vec::new();
-    };
-    let pw = if host.has_password {
-        askpass::load_ssh_password(&host.name)
+    let records = if let Some(cached) = cached {
+        cached
     } else {
-        None
+        let Some((ref host, _)) = host_and_cwd else {
+            return Vec::new();
+        };
+        let pw = if host.has_password {
+            askpass::load_ssh_password(&host.name)
+        } else {
+            None
+        };
+        let Ok(kh) = known_hosts::ensure_host_trusted_for_cli(host).await else {
+            return Vec::new();
+        };
+        sessions::fetch_remote_rollout_records(host, pw.as_deref(), kh, sid)
+            .await
+            .unwrap_or_default()
     };
-    let Ok(kh) = known_hosts::ensure_host_trusted_for_cli(&host).await else {
-        return Vec::new();
-    };
-    sessions::fetch_remote_rollout_records(&host, pw.as_deref(), kh, sid)
-        .await
-        .unwrap_or_default()
+    if !records.is_empty()
+        && let Some((host, cwd)) = host_and_cwd
+    {
+        let meta = super::session_coordinator::remote_meta::summary_from_rollout(&records);
+        let ws = if !cwd.trim().is_empty() {
+            Some(crate::workspace::normalize_remote_path(&cwd))
+        } else {
+            meta.workspace
+                .map(|w| crate::workspace::normalize_remote_path(&w))
+        };
+        agent
+            .sessions()
+            .upsert_remote_session_meta(super::RemoteSessionSummary {
+                session_id: sid.to_string(),
+                model: meta.model.unwrap_or_default(),
+                started_at: meta.started_at.unwrap_or_else(chrono::Utc::now),
+                message_count: meta.message_count,
+                title: meta.title,
+                workspace: ws,
+                host: host.name,
+            });
+    }
+    records
 }
 
 /// 切换活跃远程会话记录的工作目录（供远端 Worktree / 目录切换与下次重连沿用）。
 pub async fn update_session_cwd(agent: &MinimalAgent, sid: &str, new_cwd: String) -> bool {
+    let norm = crate::workspace::normalize_remote_path(&new_cwd);
     let host_opt = {
         let manager = agent.inner.remote_manager.lock().await;
         if let Some(handle) = manager.sessions.get(sid) {
-            *handle.cwd.lock() = new_cwd.clone();
+            *handle.cwd.lock() = norm.clone();
             Some(handle.host.clone())
         } else {
             None
@@ -305,10 +345,17 @@ pub async fn update_session_cwd(agent: &MinimalAgent, sid: &str, new_cwd: String
     let Some(host_name) = host_opt else {
         return false;
     };
+    agent
+        .inner
+        .host_workspace
+        .record_remote_workspace_used(&host_name, &norm, false);
+    agent
+        .sessions()
+        .update_remote_session_meta_cwd(sid, norm.clone());
     if foreground_remote(agent).as_deref() == Some(sid) {
         agent
             .sessions()
-            .set_foreground_remote_ws(Some((host_name, new_cwd)));
+            .set_foreground_remote_target_ws(Some((host_name, norm)));
     }
     true
 }
@@ -362,5 +409,12 @@ pub async fn submit_to_session(
         .await
         .map_err(|e| anyhow::anyhow!("写入远端失败(会话可能已断开): {e}"))?;
     stdin.flush().await?;
+    if matches!(submission.op, zhuye_protocol::Op::UserInput { .. }) {
+        let preview =
+            super::session_coordinator::remote_meta::preview_title_from_op(&submission.op);
+        agent
+            .sessions()
+            .touch_remote_session_input(sid, preview.as_deref());
+    }
     Ok(())
 }

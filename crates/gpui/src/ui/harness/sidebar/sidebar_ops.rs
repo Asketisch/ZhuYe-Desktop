@@ -49,20 +49,40 @@ impl SidebarView {
         self.refresh_sessions(cx);
     }
 
-    /// 合并磁盘会话列表与 `AgentStore` 内存活跃/后台会话快照，消除新建会话落盘竞态窗口内的短暂不可见。
+    /// 合并磁盘会话列表、`AgentStore` 内存会话与宿主 SSH 远程会话摘要，消除新建或跨机竞态不可见。
     pub(crate) fn collect_merged_sessions(
         &self,
         fallback_ws: Option<&str>,
         cx: &App,
     ) -> Vec<SessionInfo> {
         let mut merged = self.sessions.clone();
-        let Some(store_h) = cx.try_global::<AgentStoreHandle>() else {
-            return merged;
-        };
-        let existing: HashSet<ThreadId> = merged.iter().map(|s| s.session_id).collect();
-        for live in store_h.0.read(cx).live_session_snapshots(fallback_ws) {
-            if !existing.contains(&live.session_id) {
-                merged.push(live);
+        let mut existing: HashSet<ThreadId> = merged.iter().map(|s| s.session_id).collect();
+        if let Some(store_h) = cx.try_global::<AgentStoreHandle>() {
+            for live in store_h.0.read(cx).live_session_snapshots(fallback_ws) {
+                if existing.insert(live.session_id) {
+                    merged.push(live);
+                }
+            }
+        }
+        if let Some(host_rt) = cx.try_global::<HostRuntime>() {
+            for sum in host_rt.agent.remote_session_summaries() {
+                if let Ok(tid) = ThreadId::parse_str(&sum.session_id)
+                    && existing.insert(tid)
+                {
+                    merged.push(SessionInfo {
+                        session_id: tid,
+                        model: sum.model,
+                        started_at: sum.started_at,
+                        message_count: sum.message_count,
+                        title: sum.title,
+                        input_tokens: 0,
+                        output_tokens: 0,
+                        total_tokens: 0,
+                        cost_usd: None,
+                        workspace: sum.workspace,
+                        parent_session_id: None,
+                    });
+                }
             }
         }
         merged
@@ -127,9 +147,13 @@ impl SidebarView {
             .unwrap_or_default();
         let groups = self.collect_sidebar_groups("", &pinned_set, cx);
         for (idx, (ws_key, list)) in groups.ws_groups.iter().enumerate() {
+            let ws_path = groups
+                .ws_meta
+                .get(ws_key)
+                .map_or(ws_key.as_str(), |m| m.path.as_str());
             let is_revealed = reveal_ws
                 .iter()
-                .any(|ws| same_path(Path::new(ws), Path::new(ws_key)));
+                .any(|ws| same_path(Path::new(ws), Path::new(ws_path)));
             if !is_revealed {
                 continue;
             }

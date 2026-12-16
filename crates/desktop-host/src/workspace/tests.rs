@@ -159,3 +159,62 @@ fn set_active_agent_rejects_path_traversal() {
     assert!(agent.set_active_agent("a\\b").is_err());
     assert!(agent.set_active_agent("").is_err());
 }
+
+#[test]
+fn remote_workspace_history_persists_separately_and_never_auto_picks_on_local_boot() {
+    let agent = MinimalAgent::new_empty_isolated();
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("Code");
+    std::fs::create_dir_all(&local_path).unwrap();
+    agent
+        .inner
+        .host_workspace
+        .record_workspace_used(&local_path, true);
+
+    agent
+        .inner
+        .host_workspace
+        .record_remote_workspace_used("spark", "/home/spark-ai/Code/", true);
+    agent
+        .inner
+        .host_workspace
+        .record_remote_workspace_used("prod", "/home/spark-ai/Code", true);
+
+    let list = agent.inner.host_workspace.list_history().unwrap();
+    let remote_entries: Vec<_> = list.iter().filter(|w| w.remote_host.is_some()).collect();
+    assert_eq!(remote_entries.len(), 2);
+    assert!(
+        remote_entries
+            .iter()
+            .any(|w| w.remote_host.as_deref() == Some("spark") && w.path == "/home/spark-ai/Code")
+    );
+    assert!(
+        remote_entries
+            .iter()
+            .any(|w| w.remote_host.as_deref() == Some("prod") && w.path == "/home/spark-ai/Code")
+    );
+    assert!(
+        history::pick_last_used(&serde_json::to_string(&list).unwrap())
+            .is_some_and(|p| p == local_path),
+        "pick_last_used 必须忽略远程历史记录"
+    );
+
+    agent
+        .inner
+        .host_workspace
+        .hide_workspace_entry("/home/spark-ai/Code".into(), Some("spark".into()))
+        .unwrap();
+    let after_hide = agent.inner.host_workspace.list_history().unwrap();
+    assert!(
+        after_hide
+            .iter()
+            .find(|w| w.remote_host.as_deref() == Some("spark"))
+            .is_some_and(|w| w.hidden)
+    );
+    assert!(
+        after_hide
+            .iter()
+            .find(|w| w.remote_host.as_deref() == Some("prod"))
+            .is_some_and(|w| !w.hidden)
+    );
+}

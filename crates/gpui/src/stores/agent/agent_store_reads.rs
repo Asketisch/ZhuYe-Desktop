@@ -1,5 +1,7 @@
 //! `AgentStore` 只读投影与查询接口（与写变更/异步副作用隔离）。
 
+use std::collections::HashMap;
+
 use zhuye_desktop_host::domain::session_title::clean_message_text_for_title;
 use zhuye_protocol::{SessionInfo, ThreadId, derive_title};
 
@@ -153,6 +155,22 @@ impl AgentStore {
             }
         }
         out
+    }
+
+    /// 汇总前后台内存会话对应的远程 SSH 主机映射 `session_id -> host_name`。
+    pub fn remote_host_by_session(&self) -> HashMap<String, String> {
+        let mut map = HashMap::new();
+        if let Some(fg_id) = self.state.current.loaded_session_id.as_deref()
+            && let Some(host) = self.state.current.remote_host.as_deref()
+        {
+            map.insert(fg_id.to_string(), host.to_string());
+        }
+        for (bg_id, bg_state) in self.background.iter() {
+            if let Some(host) = bg_state.remote_host.as_deref() {
+                map.entry(bg_id.clone()).or_insert_with(|| host.to_string());
+            }
+        }
+        map
     }
 
     /// 仅限测试注入 Goal 运行快照，避免对外暴露可变字段。

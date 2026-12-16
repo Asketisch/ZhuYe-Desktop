@@ -9,6 +9,7 @@ fn entry(path: &str, last_used: u64) -> WorkspaceInfo {
         last_used,
         session_count: 0,
         hidden: false,
+        remote_host: None,
     }
 }
 
@@ -171,6 +172,7 @@ fn register_imported_workspaces_adds_existing_and_unhides_variants_without_steal
             last_used: 5_000,
             session_count: 2,
             hidden: false,
+            remote_host: None,
         },
         false,
     )
@@ -183,6 +185,7 @@ fn register_imported_workspaces_adds_existing_and_unhides_variants_without_steal
             last_used: 1_000,
             session_count: 1,
             hidden: true,
+            remote_host: None,
         },
         false,
     )
@@ -227,4 +230,75 @@ fn register_imported_workspaces_adds_existing_and_unhides_variants_without_steal
             .all(|w| w.path != missing_ws.display().to_string()),
         "磁盘上不存在且历史里未出现过的路径不应写进可选工作区列表"
     );
+}
+
+#[tokio::test]
+async fn set_remote_workspace_skips_local_check_and_unbind_preserves_target_ws() {
+    let agent = crate::state::MinimalAgent::new_empty_isolated();
+    let alias = format!(
+        "ws-remote-unit-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    );
+    crate::services::connect::save_remote_host(alias.clone(), "10.0.0.42".into(), Some(22), None)
+        .expect("save remote host");
+
+    let missing_host = set_remote_workspace(
+        &agent,
+        "nonexistent-ssh-host".into(),
+        "/home/spark-ai/Code".into(),
+        Some(true),
+    )
+    .await
+    .unwrap_err();
+    assert!(missing_host.msg.contains("远程主机不存在"));
+
+    set_remote_workspace(
+        &agent,
+        alias.clone(),
+        "/home/spark-ai/Code/".into(),
+        Some(true),
+    )
+    .await
+    .expect("远程目录不应走本机 exists() 校验");
+
+    assert!(agent.is_foreground_remote());
+    assert!(agent.foreground_remote_session().is_none());
+    assert_eq!(
+        agent.foreground_remote_workspace(),
+        Some((alias.clone(), "/home/spark-ai/Code".to_string()))
+    );
+
+    let list = list_workspaces(&agent).expect("list_workspaces");
+    assert!(
+        list.iter()
+            .any(|w| w.remote_host.as_deref() == Some(alias.as_str())
+                && w.path == "/home/spark-ai/Code"
+                && !w.hidden)
+    );
+
+    // 切到本地目录后再切回，或触发 clear_workspace，必须清掉远程标记且不影响远程历史记录
+    let local_dir = tempfile::tempdir().unwrap();
+    set_workspace(
+        &agent,
+        local_dir.path().to_string_lossy().into_owned(),
+        Some(true),
+    )
+    .await
+    .expect("switch to local");
+    assert!(!agent.is_foreground_remote());
+    assert!(agent.foreground_remote_workspace().is_none());
+
+    remove_workspace_entry(&agent, "/home/spark-ai/Code".into(), Some(alias.clone()))
+        .expect("hide remote entry");
+    let after = list_workspaces(&agent).expect("list after hide");
+    assert!(
+        after
+            .iter()
+            .find(|w| w.remote_host.as_deref() == Some(alias.as_str()))
+            .is_some_and(|w| w.hidden)
+    );
+    let _ = crate::services::connect::remove_remote_host(&alias);
 }

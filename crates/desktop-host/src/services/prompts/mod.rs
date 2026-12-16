@@ -367,7 +367,7 @@ pub fn is_prompt_selection_valid(
 /// 直接在宿主侧处理选择同步/目录广播并记入 `pending_unbound_prompt_selection`，
 /// 避免向无插件占位线程下发 `Op::PromptCommand` 触发 `plugin_disabled` 误报。
 pub async fn prompt_command(agent: &MinimalAgent, action: PromptAction) -> HostResult<String> {
-    if !agent.is_foreground_remote() && agent.bound_session_id().is_none() {
+    if agent.foreground_remote_session().is_none() && agent.bound_session_id().is_none() {
         return super::prompts_unbound::handle_unbound(agent, action).await;
     }
     agent

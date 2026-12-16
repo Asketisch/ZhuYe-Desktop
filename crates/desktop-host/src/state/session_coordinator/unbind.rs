@@ -25,7 +25,7 @@ pub(super) fn unbind_foreground(
     force_rebuild_placeholder: bool,
 ) -> anyhow::Result<()> {
     let _rebind = coord.rebind_lock.lock();
-    coord.set_foreground_remote(None);
+    coord.detach_foreground_remote_session();
     *agent.inner.pending_unbound_prompt_selection.lock() = None;
 
     let old_sid = coord.bound_session_id.lock().take();

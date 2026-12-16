@@ -33,6 +33,15 @@ pub async fn bind_session_with_records(
     id: ThreadId,
 ) -> HostResult<(BindSessionOutput, Vec<RolloutRecord>)> {
     if crate::state::remote::is_remote_session(agent, &id.to_string()).await {
+        if agent.bound_session_id().is_some() {
+            let _transition = agent.lock_session_transition().await;
+            agent
+                .sessions()
+                .unbind_foreground(agent, false)
+                .map_err(|e| HostError {
+                    msg: format!("unbind_foreground failed: {e:#}"),
+                })?;
+        }
         crate::state::remote::bind_foreground_remote(agent, &id.to_string()).await;
         let records =
             crate::state::remote::take_or_fetch_remote_records(agent, &id.to_string()).await;

@@ -292,7 +292,7 @@ impl ComposerView {
             } => {
                 let items = self.prepare_direct_submit(&trimmed_text, enter_plan_mode, cx);
                 self.edit_rewind_turn = None;
-                let submit_ws = host.agent.active_workspace().is_none().then(String::new);
+                let submit_ws = crate::ui::workspace_tokens::submit_workspace_override(&host.agent);
                 self.clear_after_send_for(&submit_draft_key, window, cx);
                 self.submit_edited_turn_after_rewind(
                     rewind_id,
@@ -325,7 +325,7 @@ impl ComposerView {
             } => {
                 let items = self.prepare_direct_submit(&trimmed_text, enter_plan_mode, cx);
                 let _ = crate::ui::harness::plan_dock::revise_pending_plan_if_any(cx);
-                let submit_ws = host.agent.active_workspace().is_none().then(String::new);
+                let submit_ws = crate::ui::workspace_tokens::submit_workspace_override(&host.agent);
                 self.clear_after_send_for(&submit_draft_key, window, cx);
                 store_h.0.update(cx, |store, cx| {
                     store.submit_configured(

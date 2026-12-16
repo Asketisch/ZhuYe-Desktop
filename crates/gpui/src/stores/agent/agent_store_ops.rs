@@ -205,6 +205,9 @@ impl AgentStore {
     ) {
         let can_bind = agent.model_registry_ready() || agent.is_install_started();
         let had_session = self.state.current.loaded_session_id.is_some();
+        let is_unbound_remote = !had_session
+            && agent.is_foreground_remote()
+            && agent.foreground_remote_session().is_none();
         let force_perm_sync = std::mem::take(&mut self.pending_permission_sync);
         let read_prefs = (!had_session && can_bind) || sync_prefs_even_if_bound || force_perm_sync;
         let pref_sid = self.state.current.loaded_session_id.as_deref();
@@ -213,12 +216,15 @@ impl AgentStore {
         let pending_perm_mode = snap.permission_mode;
         let pending_prompt_sel = snap.prompt_selection;
 
-        let resolved_ws = match workspace.as_deref() {
+        let resolved_ws = match workspace.as_deref().map(str::trim) {
             Some("") => Some(String::new()),
             Some(ws) => Some(ws.to_string()),
-            None => agent.active_workspace().map(|p| p.display().to_string()),
+            None => agent
+                .foreground_remote_workspace()
+                .map(|(_, cwd)| cwd)
+                .or_else(|| agent.active_workspace().map(|p| p.display().to_string())),
         };
-        let created_sid = if !had_session && can_bind {
+        let created_sid = if !had_session && can_bind && !is_unbound_remote {
             let new_sid = services::sessions::create_session();
             self.state.current.loaded_session_id = Some(new_sid.clone());
             self.state.current.started_at = Some(chrono::Utc::now());
@@ -230,6 +236,10 @@ impl AgentStore {
             }
             Some(new_sid)
         } else {
+            if is_unbound_remote && self.state.current.remote_host.is_none() {
+                self.state.current.remote_host =
+                    agent.foreground_remote_workspace().map(|(h, _)| h);
+            }
             if self.state.current.started_at.is_none() {
                 self.state.current.started_at = Some(chrono::Utc::now());
             }
@@ -321,17 +331,17 @@ impl AgentStore {
         };
 
         cx.spawn(async move |weak, cx| {
+            let agent_for_promote = host.agent.clone();
             let res = host
                 .spawn_transition(async move {
-                    services::agent::prepare_and_submit_turn(&agent, spec)
+                    services::agent::prepare_and_submit_turn_with_result(&agent, spec)
                         .await
-                        .map(|_| ())
                         .map_err(|e| e.msg)
                 })
                 .await;
 
             let _ = weak.update(cx, |this, cx| match res {
-                Ok(Ok(())) => {
+                Ok(Ok(turn_res)) => {
                     if had_goal {
                         this.state.current.goal_active = true;
                     }
@@ -340,6 +350,17 @@ impl AgentStore {
                     {
                         NavController::open_session(sid, cx);
                         NavController::trigger_session_refresh(cx);
+                    } else if let Some(remote_sid) = turn_res.bound_session_id
+                        && this.state.current.loaded_session_id.is_none()
+                    {
+                        this.promote_pending_remote_session(
+                            remote_sid,
+                            turn_res.remote_host,
+                            turn_res.remote_cwd,
+                            &sub_id,
+                            &agent_for_promote,
+                            cx,
+                        );
                     } else if had_goal {
                         NavController::trigger_session_refresh(cx);
                     }
@@ -357,6 +378,88 @@ impl AgentStore {
             });
         })
         .detach();
+    }
+
+    /// 在未绑定活跃远程工作区首条消息 SSH 懒建连成功后，原子接管远端生成的会话 ID 与早期事件。
+    fn promote_pending_remote_session(
+        &mut self,
+        session_id: String,
+        remote_host: Option<String>,
+        remote_cwd: Option<String>,
+        sub_id: &str,
+        agent: &MinimalAgent,
+        cx: &mut Context<Self>,
+    ) {
+        self.binding_target_sid = None;
+        self.state.current.loaded_session_id = Some(session_id.clone());
+        if self.state.current.started_at.is_none() {
+            self.state.current.started_at = Some(chrono::Utc::now());
+        }
+        if let Some(h) = remote_host.or_else(|| agent.foreground_remote_workspace().map(|(h, _)| h))
+        {
+            self.state.current.remote_host = Some(h);
+        }
+        if let Some(cwd) =
+            remote_cwd.or_else(|| agent.foreground_remote_workspace().map(|(_, w)| w))
+        {
+            self.state.current.workspace = Some(cwd);
+        }
+        if let Some(bg) = self.background.take(&session_id) {
+            for bg_turn in &bg.turns {
+                if let Some(cur_turn) = self
+                    .state
+                    .current
+                    .turns
+                    .iter_mut()
+                    .find(|t| t.id == bg_turn.id)
+                {
+                    for item in &bg_turn.items {
+                        let skip_dup = matches!(
+                            item,
+                            TurnItem::UserText { .. } | TurnItem::UserAttachments { .. }
+                        ) && cur_turn.items.iter().any(|existing| {
+                            matches!(
+                                (existing, item),
+                                (TurnItem::UserText { .. }, TurnItem::UserText { .. })
+                                    | (
+                                        TurnItem::UserAttachments { .. },
+                                        TurnItem::UserAttachments { .. }
+                                    )
+                            )
+                        });
+                        if !skip_dup {
+                            cur_turn.items.push(item.clone());
+                        }
+                    }
+                    cur_turn.status = bg_turn.status;
+                    if bg_turn.tokens.is_some() {
+                        cur_turn.tokens = bg_turn.tokens.clone();
+                    }
+                    if bg_turn.duration_ms.is_some() {
+                        cur_turn.duration_ms = bg_turn.duration_ms;
+                    }
+                    if bg_turn.completed_at.is_some() {
+                        cur_turn.completed_at = bg_turn.completed_at;
+                    }
+                    if bg_turn.rollout_id.is_some() {
+                        cur_turn.rollout_id = bg_turn.rollout_id.clone();
+                    }
+                } else {
+                    self.state.current.turns.push(bg_turn.clone());
+                }
+            }
+            self.state.current.promote_background(bg);
+        }
+        if self.active_turn_started_at.is_none() {
+            self.active_turn_started_at = Some((sub_id.to_string(), Instant::now()));
+        }
+        if let Some(prefs) = cx.try_global::<PreferencesStore>() {
+            promote_new_session_prefs(prefs, &session_id);
+            prefs.write_draft(NEW_SESSION_DRAFT_KEY, "");
+        }
+        NavController::open_session(session_id, cx);
+        NavController::notify_workspace_changed(cx);
+        NavController::trigger_session_refresh(cx);
     }
 
     fn fail_submission_dispatch(

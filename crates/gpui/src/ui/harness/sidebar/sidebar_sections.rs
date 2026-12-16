@@ -1,6 +1,6 @@
 //! 侧栏会话聚合快照与顶部/快捷导航/底栏结构区块渲染。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{Icon, IconName};
@@ -10,6 +10,9 @@ use gpui_kit::{
 };
 use zhuye_protocol::SessionInfo;
 
+pub(crate) use super::sidebar_ws_grouping::{SidebarWsMeta, meta_is_active, path_is_active_ws};
+use super::sidebar_ws_grouping::{build_workspace_groups, collect_remote_hosts_by_sid};
+use crate::app::HostRuntime;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::harness::sidebar::SidebarView;
@@ -18,13 +21,16 @@ use crate::ui::nav::{NavController, NavRoute};
 use crate::ui::primitives::{
     badge_pill, icon_btn_tip, named_debug_selector, pill_btn, tr, with_tooltip,
 };
+use crate::ui::workspace_tokens::active_workspace_path;
 
 /// 侧栏渲染期会话过滤与聚合后的快照数据（置顶 / 工作区 / 全量历史会话）。
 pub(crate) struct SidebarGroups {
     pub(crate) pinned_rows: Vec<SessionInfo>,
     pub(crate) all_sessions: Vec<SessionInfo>,
     pub(crate) ws_groups: Vec<(String, Vec<SessionInfo>)>,
+    pub(crate) ws_meta: HashMap<String, SidebarWsMeta>,
     pub(crate) active_ws: Option<String>,
+    pub(crate) active_ws_remote_host: Option<String>,
     pub(crate) children_map: HashMap<String, Vec<SessionInfo>>,
     pub(crate) running_ids: HashSet<String>,
     pub(crate) pending_flags: HashMap<String, PendingFlag>,
@@ -67,7 +73,12 @@ impl SidebarView {
             }
         }
 
-        let active_ws = crate::ui::workspace_tokens::active_workspace_path(cx);
+        let remote_ws_opt = cx
+            .try_global::<HostRuntime>()
+            .and_then(|rt| rt.agent.foreground_remote_workspace());
+        let active_ws = active_workspace_path(cx);
+        let active_ws_remote_host = remote_ws_opt.as_ref().map(|(h, _)| h.clone());
+        let remote_hosts_by_sid = collect_remote_hosts_by_sid(cx);
 
         let mut children_map: HashMap<String, Vec<SessionInfo>> = HashMap::new();
         let mut top_sessions: Vec<SessionInfo> = Vec::new();
@@ -105,14 +116,6 @@ impl SidebarView {
                 )
             })
             .unwrap_or_default();
-        let mut hidden_ws: HashSet<String> = self
-            .workspaces
-            .iter()
-            .filter(|w| w.hidden)
-            .map(|w| w.path.clone())
-            .collect();
-        hidden_ws.extend(self.hidden_workspaces.iter().cloned());
-
         let pinned_rows: Vec<SessionInfo> = top_sessions
             .iter()
             .filter(|s| pinned_set.contains(&s.session_id.to_string()))
@@ -120,77 +123,27 @@ impl SidebarView {
             .collect();
         let all_sessions = top_sessions.clone();
 
-        let mut grouped: BTreeMap<String, Vec<SessionInfo>> = BTreeMap::new();
-        for sess in top_sessions {
-            let Some(ws_key) = sess
-                .workspace
-                .as_deref()
-                .map(str::trim)
-                .filter(|w| {
-                    !w.is_empty()
-                        && !zhuye_desktop_host::services::workspaces::is_placeholder_workspace_path(
-                            w,
-                        )
-                })
-                .map(str::to_string)
-            else {
-                continue;
-            };
-            if hidden_ws.contains(&ws_key) {
-                continue;
-            }
-            grouped.entry(ws_key).or_default().push(sess);
-        }
-
-        if !self.pending_only {
-            let mut register_ws = |path: &str, label: &str| {
-                let trimmed = path.trim();
-                if trimmed.is_empty()
-                    || zhuye_desktop_host::services::workspaces::is_placeholder_workspace_path(
-                        trimmed,
-                    )
-                    || hidden_ws.contains(trimmed)
-                {
-                    return;
-                }
-                if !query.is_empty() {
-                    let alias = aliases.get(trimmed).map(String::as_str).unwrap_or("");
-                    let match_p = trimmed.to_ascii_lowercase().contains(query)
-                        || label.to_ascii_lowercase().contains(query)
-                        || alias.to_ascii_lowercase().contains(query);
-                    if !match_p {
-                        return;
-                    }
-                }
-                grouped.entry(trimmed.to_string()).or_default();
-            };
-            if let Some(cur) = active_ws.as_deref() {
-                register_ws(cur, "");
-            }
-            for ws in &self.workspaces {
-                if !ws.hidden {
-                    register_ws(&ws.path, &ws.label);
-                }
-            }
-        }
-
-        let mut ws_groups: Vec<(String, Vec<SessionInfo>)> = grouped.into_iter().collect();
-        ws_groups.sort_by(|a, b| {
-            let a_pin = pinned_ws.contains(&a.0);
-            let b_pin = pinned_ws.contains(&b.0);
-            let a_cur = path_is_active_ws(active_ws.as_deref(), &a.0);
-            let b_cur = path_is_active_ws(active_ws.as_deref(), &b.0);
-            b_pin
-                .cmp(&a_pin)
-                .then_with(|| b_cur.cmp(&a_cur))
-                .then_with(|| a.0.cmp(&b.0))
-        });
+        let grouping = build_workspace_groups(
+            &self.workspaces,
+            &self.hidden_workspaces,
+            top_sessions,
+            remote_ws_opt.as_ref(),
+            active_ws.as_deref(),
+            active_ws_remote_host.as_deref(),
+            self.pending_only,
+            query,
+            &pinned_ws,
+            &aliases,
+            &remote_hosts_by_sid,
+        );
 
         SidebarGroups {
             pinned_rows,
             all_sessions,
-            ws_groups,
+            ws_groups: grouping.ws_groups,
+            ws_meta: grouping.ws_meta,
             active_ws,
+            active_ws_remote_host,
             children_map,
             running_ids,
             pending_flags,
@@ -440,15 +393,4 @@ fn nav_list_row(
             ),
         &elem_id,
     )
-}
-
-/// 判定给定路径是否为当前激活的工作区目录（支持符号链接等价比对）。
-pub(crate) fn path_is_active_ws(active_ws: Option<&str>, ws_path: &str) -> bool {
-    active_ws.is_some_and(|cur| {
-        cur == ws_path
-            || zhuye_desktop_host::services::workspaces::same_path(
-                std::path::Path::new(cur),
-                std::path::Path::new(ws_path),
-            )
-    })
 }
