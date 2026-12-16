@@ -97,7 +97,7 @@ impl HarnessAppShell {
         let browser_panel = cx.new(|cx| BrowserPanelView::new(browser, window, cx));
         let lightbox = cx.new(ImageLightbox::new);
 
-        let titlebar = cx.new(TitleBarView::new);
+        let titlebar = cx.new(|cx| TitleBarView::new(window, cx));
         let sidebar = cx.new(|cx| SidebarView::new(window, cx));
         let chat = cx.new(|cx| ChatView::new(lightbox.clone(), window, cx));
         let dock = cx.new(|cx| DockPanelView::new(browser_panel, lightbox, window, cx));

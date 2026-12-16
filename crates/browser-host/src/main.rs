@@ -1,5 +1,8 @@
 //! `zhuye-browser-host` Sidecar 进程入口（支持标准桥接、测试图案与 `--features cef-osr` 真实渲染）。
 
+// Windows 非 debug 构建启用 GUI 子系统，避免主进程或 CEF GPU/Renderer 子进程闪出控制台黑窗。
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

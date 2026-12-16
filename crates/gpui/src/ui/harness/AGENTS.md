@@ -15,12 +15,12 @@
 
 ## 根层文件
 
-- `TitleBar` 全部图标附 Tooltip 功能说明，无工作区时显示未选择工作区
-- 右侧集成 `titlebar-settings` 设置入口且拖拽区支持系统习惯双击缩放最大化
+- `TitleBar` 全部图标附 Tooltip 功能说明，无工作区时显示未选择工作区；macOS 左侧避让原生红绿灯，Windows/Linux 客户端装饰在右上角贴边渲染 `window_controls`（最小化 / 最大化-还原 / 关闭三键）并监听窗口最大化状态同步图标
+- 右侧集成 `titlebar-settings` 设置入口且拖拽区支持系统习惯双击缩放最大化（Windows 由原生 `HTCAPTION` 双击双向切换）
 - `ActivityBar`
 - `CommandPalette`（含 `ses.import` `palette.item.goImport`、`goSandbox`/`goTraces`/`nav.remote` 与 `dock.leaderboards` 入口）
 - `StatusBar`
-- `inbox_overlay` 收件箱浮层；`palette_catalog` 命令面板条目目录；`ux_polish_tests` / `menu_actions_tests` 跨子域回归
+- `inbox_overlay` 收件箱浮层；`palette_catalog` 命令面板条目目录；`window_controls` 跨平台标题栏右侧系统三键；`titlebar_tests` / `ux_polish_tests` / `menu_actions_tests` 跨子域回归
 
 ## 本层契约
 

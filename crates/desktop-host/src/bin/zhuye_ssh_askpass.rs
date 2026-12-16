@@ -3,6 +3,8 @@
 //! OpenSSH（含 Win32-OpenSSH 与 Git OpenSSH）经 `SSH_ASKPASS` 拉起本程序；
 //! 密码仅通过仅驻留内存的 `ZHUYE_SSH_ASKPASS_SECRET` 环境变量传递并原样写回 stdout。
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::io::Write;
 
 const ASKPASS_SECRET_ENV: &str = "ZHUYE_SSH_ASKPASS_SECRET";
