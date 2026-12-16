@@ -18,7 +18,7 @@
 | `docker_ci.sh` | 优先复用 `zhuye-agent/docker/` 跨平台底座，在 Kiri Ubuntu 24.04 容器内跑本仓 Linux 与 Windows MSVC 交叉检查、headless 后端/门禁与缓存清理 | `build-image` / `check` / `pkg` / `exec` / `shell` / `down` / `gc` |
 | `ci_dispatch.sh` | 手动触发本仓 GitHub Actions 预演（`ci.yml` / `docs-gate.yml` / 可选 `release.yml`）并等待全绿 | `--ref` / `--with-release` / `--watch` / `--timeout` / `--dry-run` |
 | `check_release_ready.py` | 校验版本继承、CHANGELOG、父仓锁定 `zhuye-agent` 指针（合入上游 `main` 且上游 `CI`/`docs-gate` 绿灯）、本仓 `ci`/`docs-gate` 及按需 `release` 状态 | `--tag` / `--commit` / `--require-release-drill` / `--skip-release-drill` / `--skip-remote` / `--json` |
-| `git_pre_push_tag_gate.sh` | Git `pre-push` 发布 tag 专属守卫（普通分支零耗时放行，推 `v*` tag 自动拦截未演练提交） | `--install` |
+| `git_pre_push_tag_gate.sh` | Git `pre-push` 发布 tag 专属守卫（普通分支零耗时放行，推 `v*` tag 自动拦截未演练提交；flags 数组以 `${arr[@]+...}` 安全展开，兼容系统 bash 3.2） | `--install` |
 | `gc.sh` | Cargo 1.100+ 智能缓存治理：按包/类型/目标保留最新 `GC_KEEP_HASHES` 份去重、清外部 `.rcgu.o`、裁剪非自有增量缓存与 `GC_INC_MAX_MB` 上限 | `bash scripts/gc.sh` / `--dry-run` / `status` / `gc-release-build` / `gc-deep` |
 | `gen-update-keys.sh` | 生成 OTA 自更新的 minisign 密钥对（私钥不入库） | 直接运行（依赖 `minisign -G`） |
 | `gen-latest-json.sh` | 汇总各平台原生安装包生成更新清单 `latest.json`（release CI 专用） | `[--require-formats=] <目录> <版本> <owner/repo> [输出]` |
