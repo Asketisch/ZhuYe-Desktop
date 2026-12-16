@@ -103,9 +103,10 @@ def _run_plan_dev(cx: lib.DesktopCtx) -> None:
         lib._msg(e) for e in app.events if lib.etype(e) == "plan_approved"
     ]
     all_modes = [f"{m.get('from')}→{m.get('to')}" for m in [lib._msg(e) for e in app.events if lib.etype(e) == "permission_mode_changed"]]
+    # 上游已将 AcceptEdits 并入 Auto（plan_mode.rs「use auto mode」切默认档），批准后应落在 plan→auto。
     cx.checks.add(
-        "zhuye_plan_approval(auto_mode) 生效切到 accept_edits",
-        bool(all_approved) and any("accept_edits" in m for m in all_modes),
+        "zhuye_plan_approval(auto_mode) 生效切到 auto 默认档",
+        bool(all_approved) and any(m.endswith("→auto") for m in all_modes),
         f"plan_approved={len(all_approved)}, 权限切换={all_modes}",
     )
 
@@ -223,9 +224,10 @@ def _run_plan_revise(cx: lib.DesktopCtx) -> None:
     second = app.turn(REVISE_FEEDBACK, timeout=cx.timeout(), respond=[approve])
     new_id = bool(plans) and bool(rejected) and plans[0].get("plan_id") != rejected[0].get("plan_id")
     modes2 = _mode_flow(second)
+    # 同上：批准「auto_mode」后权限应切到默认档 Auto，而非弃用的 accept_edits。
     cx.checks.add(
         "修订后产出新 plan_id 并批准进入开发",
-        new_id and bool(second._msgs("plan_approved")) and any("accept_edits" in m for m in modes2),
+        new_id and bool(second._msgs("plan_approved")) and any(m.endswith("→auto") for m in modes2),
         f"new_plan={plans[0].get('plan_id') if plans else None}, modes={modes2}",
     )
     cx.checks.add(
