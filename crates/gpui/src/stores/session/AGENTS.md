@@ -8,7 +8,7 @@
 |---|---|
 | `background_sessions.rs` | 后台运行会话缓存与切换投影（直接托管有界 `SessionState`，消除字段镜像漂移与内存无界增长）。 |
 | `mod.rs` | session 子域。 |
-| `session_state.rs` | 会话级前端状态切片（与进程级全局镜像隔离，作为切换重置与后台托管的单一事实源）。 |
+| `session_state.rs` | 会话级前端状态切片（与进程级全局镜像隔离，含 `history_truncated` 与 `recoverable_goal`，作为切换重置与后台托管的单一事实源）。 |
 | `session_switch_tests.rs` | 会话切换、单一重置事实源、跨会话队列隔离与后台运行态校准测试。 |
 
 ## 本层契约

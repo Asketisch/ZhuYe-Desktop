@@ -188,27 +188,15 @@ fn session_files_matches_by_embedded_meta_id_when_filename_differs() {
 #[test]
 fn session_files_falls_back_to_filename_without_meta() {
     let dir = tempdir().unwrap();
-    let base = dir.path();
-    let day = base.join("2026").join("07").join("01");
-    write_file(
-        &day,
-        "11111111-2222-3333-4444-555555555555.jsonl",
-        "garbage\n",
-    );
-    write_file(
-        &day,
-        "11111111-2222-3333-4444-555555555555.1.jsonl",
-        "garbage\n",
-    );
-    write_file(
-        &day,
-        "11111111-2222-3333-4444-555555555555.9.jsonl",
-        "garbage\n",
-    );
-
-    let id = ThreadId::parse_str("11111111-2222-3333-4444-555555555555").unwrap();
-    let files = session_files(base, &id).unwrap();
-    assert_eq!(files.len(), 2);
+    let day = dir.path().join("2026").join("07").join("01");
+    let raw = "11111111-2222-3333-4444-555555555555";
+    for suffix in [".jsonl", ".1.jsonl", ".9.jsonl", ".0.jsonl", ".bad.jsonl"] {
+        write_file(&day, &format!("{raw}{suffix}"), "garbage\n");
+    }
+    let id = ThreadId::parse_str(raw).unwrap();
+    let files = session_files(dir.path(), &id).unwrap();
+    // 取消 3 分片上限后，正整数分片（含 .9.jsonl）同样纳入恢复集合；.0.jsonl 与非数字后缀继续排除。
+    assert_eq!(files.len(), 3);
 }
 
 #[test]

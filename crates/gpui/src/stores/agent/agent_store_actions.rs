@@ -69,9 +69,28 @@ impl AgentStore {
     /// 更新当前会话 Goal 模式激活状态，并在退出时清理快照。
     pub fn set_goal_active(&mut self, active: bool, clear_snapshot: bool, cx: &mut Context<Self>) {
         self.state.current.goal_active = active;
+        if active {
+            self.state.current.recoverable_goal = None;
+        }
         if clear_snapshot {
             self.goal_snapshot = None;
         }
+        cx.notify();
+    }
+
+    /// 从宿主机实时同步活跃 Goal 快照与磁盘可恢复侧车（切模型、热重绑或恢复/放弃后调用）。
+    pub fn refresh_goal_from_host(&mut self, agent: &MinimalAgent, cx: &mut Context<Self>) {
+        self.sync_goal_snapshot_for_window(agent, true);
+        cx.notify();
+    }
+
+    /// 直接更新前端持有的未挂载 Goal 可恢复断点记录（例如放弃恢复时立即隐藏引导横幅）。
+    pub fn set_recoverable_goal(
+        &mut self,
+        rec: Option<zhuye_desktop_host::services::sessions::PersistedGoalRecord>,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.current.recoverable_goal = rec;
         cx.notify();
     }
 

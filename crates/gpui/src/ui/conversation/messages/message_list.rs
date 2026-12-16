@@ -15,9 +15,8 @@ use crate::stores::AgentStoreHandle;
 use crate::stores::types::Turn;
 use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::conversation::activity::GroupedTurnBlock;
-use crate::ui::conversation::message_items::{
-    CachedTurnData, render_passive_turn_block, sync_turn_cache,
-};
+use crate::ui::conversation::message_items::{CachedTurnData, render_passive_turn_block, sync_turn_cache};
+use crate::ui::conversation::message_notices::render_truncated_history_notice;
 use crate::ui::conversation::message_rows::{
     ActivityGroupRenderOpts, ThinkingRenderOpts, TurnChangesCardCtx, render_aborted_turn_notice,
     render_activity_group, render_thinking_block, render_turn_actions, render_turn_changes_card,
@@ -339,11 +338,11 @@ impl Render for MessageListView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let mut turn_order = Vec::new();
-        let queued = if let Some(over) = self.override_turns.as_deref() {
+        let (queued, history_truncated) = if let Some(over) = self.override_turns.as_deref() {
             self.scroll_follower
                 .sync_context(Some(format!("override:{}", over.len())), over);
             sync_turn_cache(&mut self.turn_cache, over, &[], &mut turn_order);
-            Vec::new()
+            (Vec::new(), false)
         } else if let Some(h) = cx.try_global::<AgentStoreHandle>() {
             let st = h.0.read(cx).state();
             let active_sid = st.loaded_session_id().map(str::to_owned);
@@ -351,6 +350,7 @@ impl Render for MessageListView {
                 .into_iter()
                 .cloned()
                 .collect();
+            let truncated = st.history_truncated();
             let turns = st.turns();
             self.scroll_follower.sync_context(active_sid, turns);
             sync_turn_cache(
@@ -359,11 +359,11 @@ impl Render for MessageListView {
                 st.workspace_changes(),
                 &mut turn_order,
             );
-            q
+            (q, truncated)
         } else {
             self.scroll_follower.sync_context(None, &[]);
             self.turn_cache.clear();
-            Vec::new()
+            (Vec::new(), false)
         };
 
         if self.scroll_follower.sync_offsets(
@@ -427,6 +427,7 @@ impl Render for MessageListView {
                     .flex()
                     .flex_col()
                     .gap(px(16.0))
+                    .children(history_truncated.then(|| render_truncated_history_notice(&t, cx)))
                     .children(turn_views)
                     .child(render_queued_strip(queued, &t, cx)),
             );

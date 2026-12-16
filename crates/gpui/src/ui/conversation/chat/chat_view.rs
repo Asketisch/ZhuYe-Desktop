@@ -7,6 +7,7 @@ use crate::stores::queue::{select_has_blocking_form_takeover, select_is_turn_run
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::RADIUS_MD;
 use crate::ui::connect::known_hosts_dialog::KnownHostsPrompt;
+use crate::ui::conversation::chat_goal::render_goal_resume_banner;
 use crate::ui::conversation::chat_header::{
     ChatHeaderOpts, render_chat_header, render_split_diff_panel, render_subagent_view,
 };
@@ -40,6 +41,7 @@ pub(crate) type ChatChromeKey = (
     Option<usize>,
     Option<u32>,
     u64,
+    Option<String>,
 );
 
 /// 主对话容器（统一管理首页英雄态、活动对话流、子代理只读查看、轨迹模式及 Diff 分屏）。
@@ -110,7 +112,7 @@ impl ChatView {
             remote_session: None,
             remote_kh_prompt: None,
             remote_reconnecting: false,
-            last_chrome_key: (None, true, 0, false, false, false, 0, None, None, 0),
+            last_chrome_key: (None, true, 0, false, false, false, 0, None, None, 0, None),
         };
         this.install_observers(cx);
         this.sync_session_binding(cx);
@@ -150,6 +152,9 @@ impl Render for ChatView {
             })
             .and_then(|rt| services::agent::goal_snapshot(&rt.agent))
             .or(stored_goal_snapshot);
+        let recoverable_goal = (!state.goal_active() && goal_snapshot.is_none())
+            .then(|| state.recoverable_goal().cloned())
+            .flatten();
 
         let split_on = cx
             .try_global::<PreferencesStore>()
@@ -316,6 +321,13 @@ impl Render for ChatView {
                                                     ))
                                                 }),
                                         ),
+                                )
+                            })
+                            .when(!running && !has_takeover, |col| {
+                                col.children(
+                                    recoverable_goal
+                                        .as_ref()
+                                        .map(|rec| render_goal_resume_banner(rec, &t, cx)),
                                 )
                             })
                             .child(if has_takeover {

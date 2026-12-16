@@ -10,8 +10,8 @@
 - `QuestionCard`（消息流只读持久化问答选项卡与历史回放）
 - `QueueStrip`
 - `TakeoverCard`（审批卡按需渲染子代理来源徽章并新增工具 JSON 参数内联编辑与 `ReviewDecision::ApproveEdited` 审批提交，`takeover_question` 单选选中自动跳下题、上下题按钮与未全选隐藏提交；`takeover_elicitation` 按 MCP 服务端 schema 逐字段渲染 Elicitation 面板并回 `{字段名: 值}` —— 文本 / 掩码 / 数值 / 布尔 / 单选与多选枚举，必填缺失与数值非法分型提示且不放行，URL 引导模式提供打开链接 / 完成 / 拒绝；输入框实体只在构造与状态库回调里按需创建）
-- `ChatView` + `chat_header` + `chat_remote`（独立顶栏/子代理查看、`SSH · host · cwd` 远程状态徽章、断线保持与阻塞回落 `--resume` 一键重连横幅/模态确认、底栏「子代理 (N)」按钮联动工作区胶囊「子代理」分节与分屏 Diff 子视图）在导航监听而非渲染期通过 `AgentStore` 切换/绑定会话并按需仅在轨迹或展开胶囊时克隆 `turns`・会话标题前运行态呼吸灯 + 右上角 Todo 与计划状态胶囊 + 分支・回退・重放・轨迹切换
-- `chat_send_tests`・`chat_ux_tests`・`dock_ux_tests` 回归
+- `ChatView` + `chat_header` + `chat_goal` + `chat_remote`（独立顶栏/子代理查看、`SSH · host · cwd` 远程状态徽章、断线保持与阻塞回落 `--resume` 一键重连横幅/模态确认、因报错或重启中断的未完成 Goal 输入框上方恢复引导横幅、底栏「子代理 (N)」按钮联动工作区胶囊「子代理」分节与分屏 Diff 子视图）在导航监听而非渲染期通过 `AgentStore` 切换/绑定会话并按需仅在轨迹或展开胶囊时克隆 `turns`・会话标题前运行态呼吸灯 + 右上角 Todo 与计划状态胶囊 + 分支・回退・重放・轨迹切换
+- `chat_send_tests`・`chat_ux_tests`・`scroll_and_goal_tests`・`dock_ux_tests` 回归
 
 ## 本层契约
 

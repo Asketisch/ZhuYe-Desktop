@@ -14,6 +14,9 @@ use crate::app::HostRuntime;
 use crate::i18n::I18nState;
 use crate::stores::AgentStoreHandle;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM};
+use crate::ui::conversation::chat_goal::{
+    goal_resume_meta_line, trigger_dismiss_goal, trigger_resume_goal,
+};
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{ToastDispatch, badge_pill, icon_btn, pill_btn, theme, tr, tr_vars};
 
@@ -116,19 +119,37 @@ impl GoalsPageView {
 impl Render for GoalsPageView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let (goal_active, snapshot) = cx
+        let (goal_active, snapshot, recoverable) = cx
             .try_global::<AgentStoreHandle>()
             .map(|h| {
                 let st = h.0.read(cx);
                 let live = cx
                     .try_global::<HostRuntime>()
                     .and_then(|rt| services::agent::goal_snapshot(&rt.agent));
-                (
-                    st.state().goal_active(),
-                    live.or_else(|| st.goal_snapshot().cloned()),
-                )
+                let snap = live.or_else(|| st.goal_snapshot().cloned());
+                let rec = (!st.state().goal_active() && snap.is_none())
+                    .then(|| st.state().recoverable_goal().cloned())
+                    .flatten();
+                (st.state().goal_active(), snap, rec)
             })
-            .unwrap_or((false, None));
+            .unwrap_or((false, None, None));
+        let (status_key, status_bg, status_fg) = if goal_active {
+            ("goals.statusActive", t.accent_soft, t.accent)
+        } else if let Some(rec) = recoverable.as_ref() {
+            let k = match rec.state.status {
+                zhuye_protocol::GoalStatus::Blocked => "harness.corner.goal.status.blocked",
+                zhuye_protocol::GoalStatus::BudgetLimited => {
+                    "harness.corner.goal.status.budgetLimited"
+                }
+                zhuye_protocol::GoalStatus::Complete => "harness.corner.goal.status.complete",
+                zhuye_protocol::GoalStatus::Paused | zhuye_protocol::GoalStatus::Active => {
+                    "harness.corner.goal.status.paused"
+                }
+            };
+            (k, t.warn_bg, t.warn)
+        } else {
+            ("goals.statusIdle", t.fill, t.fg_3)
+        };
 
         div()
             .id("goals-page-root")
@@ -166,19 +187,7 @@ impl Render for GoalsPageView {
                                     .text_color(t.fg)
                                     .child(tr("nav.goals", cx)),
                             )
-                            .child(badge_pill(
-                                tr(
-                                    if goal_active {
-                                        "goals.statusActive"
-                                    } else {
-                                        "goals.statusIdle"
-                                    },
-                                    cx,
-                                ),
-                                if goal_active { t.accent_soft } else { t.fill },
-                                if goal_active { t.accent } else { t.fg_3 },
-                                &t,
-                            )),
+                            .child(badge_pill(tr(status_key, cx), status_bg, status_fg, &t)),
                     )
                     .when(goal_active, |row| {
                         row.child(
@@ -229,6 +238,98 @@ impl Render for GoalsPageView {
                                     ),
                             ),
                     )
+                    // ①-b 可恢复的历史 Goal 断点（模型断费/404/中断后原地接续）
+                    .when_some(recoverable, |d, rec| {
+                        let meta_line = goal_resume_meta_line(&rec, cx);
+                        let st_cont = rec.state.clone();
+                        let st_only = rec.state.clone();
+                        let st_dismiss = rec.state.clone();
+                        d.child(
+                            div()
+                                .id("goals-recoverable-card")
+                                .debug_selector(|| "goals-recoverable-card".into())
+                                .p(px(14.0))
+                                .rounded(px(RADIUS_MD))
+                                .bg(t.surface)
+                                .border_1()
+                                .border_color(t.warn)
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(8.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(t.fs_sm))
+                                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                                .text_color(t.fg)
+                                                .child(tr("goals.recoverableHeading", cx)),
+                                        )
+                                        .child(badge_pill(
+                                            tr(status_key, cx),
+                                            status_bg,
+                                            status_fg,
+                                            &t,
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(t.fs_sm))
+                                        .text_color(t.fg_2)
+                                        .child(rec.state.goal.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(t.fs_xs))
+                                        .text_color(t.fg_3)
+                                        .child(meta_line),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .child(
+                                            pill_btn(
+                                                "goals-resume-continue",
+                                                tr("chat.goalResume.resumeAndContinue", cx),
+                                                true,
+                                                &t,
+                                            )
+                                            .on_click(move |_, _, cx| {
+                                                trigger_resume_goal(st_cont.clone(), true, cx);
+                                                NavController::go_chat(cx);
+                                            }),
+                                        )
+                                        .child(
+                                            pill_btn(
+                                                "goals-resume-only",
+                                                tr("chat.goalResume.resumeOnly", cx),
+                                                false,
+                                                &t,
+                                            )
+                                            .on_click(move |_, _, cx| {
+                                                trigger_resume_goal(st_only.clone(), false, cx);
+                                            }),
+                                        )
+                                        .child(
+                                            pill_btn(
+                                                "goals-dismiss",
+                                                tr("chat.goalResume.dismiss", cx),
+                                                false,
+                                                &t,
+                                            )
+                                            .on_click(move |_, _, cx| {
+                                                trigger_dismiss_goal(st_dismiss.clone(), cx);
+                                            }),
+                                        ),
+                                ),
+                        )
+                    })
                     // ② 运行态快照与校验历史
                     .when_some(snapshot, |d, snap| {
                         d.child(

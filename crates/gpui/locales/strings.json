@@ -13310,5 +13310,61 @@
   "sshWorkspace.autoInstalledToast": {
     "en": "Auto-installed remote zhuye: {version}",
     "zh-CN": "已自动在远端安装 zhuye：{version}"
+  },
+  "chat.historyTruncated.title": {
+    "en": "Earlier conversation history was rotated out",
+    "zh-CN": "更早的对话记录已因旧版分片上限被轮转清除"
+  },
+  "chat.historyTruncated.desc": {
+    "en": "Only the remaining turns are shown below (the original opening prompt is unavailable). Full history retention is now enabled for new segments.",
+    "zh-CN": "当前仅可查看剩余轮次（最初发送的消息与更早记录已无法追溯）；当前版本已移除旧版 3 分片上限，后续记录将完整保留。"
+  },
+  "chat.goalResume.title": {
+    "en": "Unfinished Goal paused",
+    "zh-CN": "存在上次未完成的 Goal 目标"
+  },
+  "chat.goalResume.desc": {
+    "en": "{goal}",
+    "zh-CN": "{goal}"
+  },
+  "chat.goalResume.meta": {
+    "en": "{turns} turns completed · {tokens} tokens",
+    "zh-CN": "已完成 {turns} 轮 · 已用 {tokens} token"
+  },
+  "chat.goalResume.stopReason": {
+    "en": "Stop reason: {reason}",
+    "zh-CN": "停止原因：{reason}"
+  },
+  "chat.goalResume.legacyHint": {
+    "en": "Recovered from earlier Goal continuation history (turn/token counters were not saved in that version).",
+    "zh-CN": "已从历史自动续跑指令中提取目标内容（旧版本未落盘轮次与 token 计数）。"
+  },
+  "chat.goalResume.resumeAndContinue": {
+    "en": "Resume & Continue",
+    "zh-CN": "恢复并继续"
+  },
+  "chat.goalResume.resumeOnly": {
+    "en": "Restore Goal Only",
+    "zh-CN": "仅恢复目标"
+  },
+  "chat.goalResume.dismiss": {
+    "en": "Dismiss",
+    "zh-CN": "放弃"
+  },
+  "chat.goalResume.resumedToast": {
+    "en": "Goal mode restored",
+    "zh-CN": "已恢复目标模式"
+  },
+  "chat.goalResume.dismissedToast": {
+    "en": "Cleared unfinished Goal prompt",
+    "zh-CN": "已放弃恢复该目标"
+  },
+  "chat.goalResume.continuePrompt": {
+    "en": "Continue advancing toward the restored goal from where we left off.",
+    "zh-CN": "继续执行已恢复的目标，从上次中断处接续推进。"
+  },
+  "goals.recoverableHeading": {
+    "en": "Paused Goal Checkpoint",
+    "zh-CN": "可恢复的历史 Goal 断点"
   }
 }

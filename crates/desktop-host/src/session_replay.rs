@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use zhuye_llm::ChatMessage;
 use zhuye_protocol::{RolloutRecord, ThreadId};
-use zhuye_rollout::{reader as rollout_reader, types::MAX_ROTATED_FILES};
+use zhuye_rollout::reader as rollout_reader;
 
 /// 复用 `zhuye_rollout::path::default_base()` = `$HOME/.zhuye/sessions`。
 pub fn sessions_base() -> Option<PathBuf> {
@@ -112,7 +112,7 @@ fn first_line_session_id(path: &Path) -> std::io::Result<Option<String>> {
     )
 }
 
-/// 文件名 stem 恰为 `<id>` 或 `<id>.<n>`（`1..=MAX_ROTATED_FILES`）。
+/// 文件名 stem 恰为 `<id>` 或 `<id>.<n>`（`n >= 1`，兼容全部无损轮转分片）。
 fn filename_session_match(path: &Path, id_str: &str) -> Option<PathBuf> {
     let file_name = path.file_name()?.to_str()?;
     let stem = file_name.strip_suffix(".jsonl")?;
@@ -123,7 +123,45 @@ fn filename_session_match(path: &Path, id_str: &str) -> Option<PathBuf> {
         .strip_prefix(&format!("{id_str}."))?
         .parse::<usize>()
         .ok()?;
-    (1..=MAX_ROTATED_FILES)
-        .contains(&n)
-        .then(|| path.to_path_buf())
+    (n >= 1).then(|| path.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zhuye_protocol::{MessageRole, TurnId};
+
+    #[tokio::test]
+    async fn replays_more_than_three_rotated_segments_in_chronological_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let day = dir.path().join("2026").join("12").join("16");
+        std::fs::create_dir_all(&day).unwrap();
+        let sid = ThreadId::new();
+        for (suffix, text) in [
+            (".5", "turn-1"),
+            (".4", "turn-2"),
+            (".3", "turn-3"),
+            (".2", "turn-4"),
+            (".1", "turn-5"),
+            ("", "turn-6"),
+        ] {
+            let rec = RolloutRecord::message(TurnId::new(), MessageRole::User, serde_json::json!(text));
+            let line = format!("{}\n", serde_json::to_string(&rec).unwrap());
+            std::fs::write(day.join(format!("{sid}{suffix}.jsonl")), line).unwrap();
+        }
+        let files = session_files(dir.path(), &sid).unwrap();
+        assert_eq!(files.len(), 6);
+        let records = replay_session(dir.path(), &sid).await.unwrap();
+        let texts: Vec<String> = records
+            .into_iter()
+            .filter_map(|r| match r {
+                RolloutRecord::Message { content, .. } => content.as_str().map(str::to_owned),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            vec!["turn-1", "turn-2", "turn-3", "turn-4", "turn-5", "turn-6"]
+        );
+    }
 }

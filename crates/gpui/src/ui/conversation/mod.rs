@@ -6,6 +6,7 @@ pub mod messages;
 pub mod takeover;
 
 pub use activity::{activity_rows, activity_summary};
+pub(crate) use chat::chat_goal;
 pub(crate) use chat::chat_header;
 use chat::chat_remote;
 pub use chat::{chat_ops, chat_view, home};
@@ -13,6 +14,7 @@ pub use chat_view::ChatView;
 pub use home::HomeHeroView;
 pub use message_list::MessageListView;
 pub(crate) use messages::message_items;
+pub(crate) use messages::message_notices;
 pub use messages::{
     message_list, message_rows, question_card, queue_strip, scroll_follow, turn_changes,
 };

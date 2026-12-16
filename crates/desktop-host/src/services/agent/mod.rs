@@ -310,22 +310,79 @@ pub async fn enter_goal_mode(
         let tid = zhuye_protocol::ThreadId::new();
         super::sessions::bind_session(agent, tid).await?;
     }
-    agent
-        .submit_op(Op::EnterGoalMode {
+    let id = crate::state::submit::submit_op_and_wait(
+        agent,
+        Op::EnterGoalMode {
             goal,
             verify_command,
             token_budget,
-        })
-        .await
-        .map_err(HostError::from)
+        },
+    )
+    .await
+    .map_err(HostError::from)?;
+    if agent.foreground_remote_session().is_none()
+        && let Some(sid) = agent.bound_session_id()
+    {
+        crate::state::reload::goal::record_entered_goal(agent, sid);
+    }
+    Ok(id)
 }
 
 /// 退出目标模式。
 pub async fn exit_goal_mode(agent: &MinimalAgent) -> HostResult<String> {
-    agent
-        .submit_op(Op::ExitGoalMode)
+    let is_remote = agent.foreground_remote_session().is_some();
+    let sid = agent.bound_session_id();
+    let id = crate::state::submit::submit_op_and_wait(agent, Op::ExitGoalMode)
         .await
-        .map_err(HostError::from)
+        .map_err(HostError::from)?;
+    if !is_remote && let Some(sid) = sid {
+        crate::state::reload::goal::record_exited_goal(agent, sid, "UserExit", None);
+    }
+    Ok(id)
+}
+
+/// 恢复此前因模型报错/切模型/中断停下的 Goal（本地会话原地保留历史轮次与 token，远端会话回退重新进入）。
+pub async fn resume_goal(
+    agent: &MinimalAgent,
+    mut state: zhuye_protocol::GoalState,
+) -> HostResult<Option<zhuye_protocol::GoalState>> {
+    if state.status == zhuye_protocol::GoalStatus::BudgetLimited
+        && state
+            .token_budget
+            .is_some_and(|budget| state.tokens_used >= budget)
+    {
+        // 若此前因触达预算上限而停下且用户仍直接点击恢复，则解除旧上限以避免恢复后首轮即再次触发熔断。
+        state.token_budget = None;
+    }
+    if agent.foreground_remote_session().is_some() {
+        agent
+            .submit_op(Op::EnterGoalMode {
+                goal: state.goal.clone(),
+                verify_command: state.verify_command.clone(),
+                token_budget: state.token_budget,
+            })
+            .await
+            .map_err(HostError::from)?;
+        return Ok(Some(state));
+    }
+    let sid = agent.bound_session_id().ok_or_else(|| HostError {
+        msg: "no active session bound for goal recovery".into(),
+    })?;
+    crate::state::plugins::reload_goal_mode_plugin(agent, state, true)
+        .await
+        .map_err(HostError::from)?;
+    crate::state::reload::goal::record_entered_goal(agent, sid);
+    Ok(goal_snapshot(agent))
+}
+
+/// 显式放弃当前会话可恢复的 Goal 断点（标记 `resumable = false`，防止遗留 rollout 再次触发提示）。
+pub async fn dismiss_recoverable_goal(
+    agent: &MinimalAgent,
+    id: zhuye_protocol::ThreadId,
+    fallback_state: Option<zhuye_protocol::GoalState>,
+) -> HostResult<()> {
+    crate::state::reload::goal::record_exited_goal(agent, id, "Dismissed", fallback_state);
+    Ok(())
 }
 
 /// 直读当前目标模式状态快照。

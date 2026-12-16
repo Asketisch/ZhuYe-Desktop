@@ -7,7 +7,7 @@
 | 文件 | 职责（取自文件首行文档注释） |
 |---|---|
 | `mod.rs` | Rollout JSONL 记录流重放重构器。 |
-| `replay_reconcile.rs` | Rollout JSONL 重放时的工具状态与回合终止处置对账辅助函数。 |
+| `replay_reconcile.rs` | Rollout JSONL 重放时的工具状态、回合终止处置对账与旧版截断检测（`detect_truncated_history`）辅助函数。 |
 | `replay_tests.rs` | Rollout 重放（消息/附件/Todo/Token 用量与缓存快照重构）单元测试。 |
 
 ## 本层契约

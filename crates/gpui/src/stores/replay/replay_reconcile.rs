@@ -175,3 +175,38 @@ pub(crate) fn finalize_replayed_turn(turn: &mut Turn) {
         }
     }
 }
+
+/// 识别早期分片因旧版 3 分片上限被滚动淘汰的截断会话：
+/// 注：`zhuye-rollout::writer::rotate()` 会在保留的每个分片头部重写 `SessionMeta` /
+/// `PromptSelectionChanged` 供索引识别，因此不能以 `SessionMeta` 存在与否判断完整度，
+/// 而必须跳过头部元数据记录，检查首条实际回合记录/首轮是否从完整用户输入起步。
+pub(crate) fn detect_truncated_history(records: &[RolloutRecord], turns: &[Turn]) -> bool {
+    if records.is_empty() || turns.is_empty() {
+        return false;
+    }
+    let first_turn_record = records.iter().find(|r| {
+        matches!(
+            r,
+            RolloutRecord::Message { .. }
+                | RolloutRecord::ToolExecution { .. }
+                | RolloutRecord::InputDisposition { .. }
+                | RolloutRecord::Compaction { .. }
+        )
+    });
+    let first_turn_has_user = turns.first().is_some_and(|t| {
+        t.items
+            .iter()
+            .any(|i| matches!(i, TurnItem::UserText { .. } | TurnItem::UserAttachments { .. }))
+    });
+    let starts_before_user = matches!(
+        first_turn_record,
+        Some(r) if !matches!(
+            r,
+            RolloutRecord::Message {
+                role: zhuye_protocol::MessageRole::User,
+                ..
+            }
+        )
+    );
+    !first_turn_has_user || starts_before_user
+}

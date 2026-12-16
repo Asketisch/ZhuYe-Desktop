@@ -246,6 +246,9 @@ pub(crate) fn render_chat_todo_popover(
     let todo_body = render_todo_items_list(state, t);
     let has_plan = is_plan_active(state);
     let has_goal = is_goal_active(state, goal_snapshot);
+    let recoverable_goal =
+        (!state.goal_active() && goal_snapshot.is_none()).then(|| state.recoverable_goal()).flatten();
+    let effective_goal = goal_snapshot.or_else(|| recoverable_goal.map(|r| &r.state));
 
     let entries = collect_todo_entries(state);
     let total = entries.len();
@@ -338,9 +341,9 @@ pub(crate) fn render_chat_todo_popover(
                                 row.child(badge_pill(format!("{done}/{total}"), t.fill, t.fg_2, t))
                             })
                             .when(has_goal, |row| {
-                                let (g_bg, _, g_fg) = goal_tone_colors(goal_snapshot, false, t);
+                                let (g_bg, _, g_fg) = goal_tone_colors(effective_goal, false, t);
                                 row.child(badge_pill(
-                                    goal_status_label(goal_snapshot, cx),
+                                    goal_status_label(effective_goal, cx),
                                     g_bg,
                                     g_fg,
                                     t,
@@ -436,6 +439,7 @@ pub(crate) fn render_chat_todo_popover(
                     .when(has_goal, |scroll| {
                         scroll.child(render_goal_popover_section(
                             goal_snapshot,
+                            recoverable_goal,
                             sections_state.goal_open,
                             goal_after,
                             chat_goal,

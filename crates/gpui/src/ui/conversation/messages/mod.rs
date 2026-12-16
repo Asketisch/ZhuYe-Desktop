@@ -2,6 +2,7 @@
 
 pub(crate) mod message_items;
 pub mod message_list;
+pub(crate) mod message_notices;
 pub mod message_rows;
 pub mod question_card;
 #[cfg(all(test, feature = "test-support"))]

@@ -73,12 +73,16 @@ impl AgentStore {
         cx: &mut Context<Self>,
     ) {
         self.binding_target_sid = None;
+        let recoverable_goal = out.recoverable_goal.clone();
         self.hydrate_from_rollout_records(
             session_id.clone(),
             records,
             Some(&out.permission_mode),
             agent,
         );
+        if !self.state.current.goal_active {
+            self.state.current.recoverable_goal = recoverable_goal;
+        }
         if !out.pending_gates.is_empty() {
             self.apply_pending_gates(&out.pending_gates);
         }
@@ -130,6 +134,11 @@ impl AgentStore {
         agent: &MinimalAgent,
     ) {
         let (replayed_turns, compactions) = turns_from_rollout(records);
+        let history_truncated =
+            crate::stores::replay::replay_reconcile::detect_truncated_history(
+                records,
+                &replayed_turns,
+            );
         let plan = plan_from_rollout(records);
         let todos = todos_from_rollout(records);
         let tokens = tokens_from_rollout(records);
@@ -144,6 +153,7 @@ impl AgentStore {
             authoritative_perm_mode,
             agent,
         );
+        self.state.current.history_truncated |= history_truncated;
         crate::stores::agent_effects::sync_session_meta_from_records(
             &mut self.state.current,
             records,
@@ -192,6 +202,8 @@ impl AgentStore {
         cur.plan = plan;
         cur.plan_draft = None;
         cur.goal_active = false;
+        cur.history_truncated = false;
+        cur.recoverable_goal = None;
         cur.plan_steps.clear();
         cur.todos = todos;
         if cur.todos.is_empty()

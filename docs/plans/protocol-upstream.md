@@ -39,7 +39,7 @@
 - **错误体耗尽分类**：`zhuye-llm` 识别多供应商配额/余额耗尽响应并归类为 `RetryAction::QuotaExhausted` 与 `quota_exhausted` 结果码。
 - **钱包与配额集成**：多供应商钱包/套餐配额源与 `QuotaSnapshot` 在宿主 `services::quota` 聚合，并在设置与模型面板直观呈现余额与冷却倒计时。
 - **智能切换插件**：门控内置插件 `smart-switch` 默认开启，配合 `[[model_group]]` 与 `RoutingEventKind::group_drained` 协同切换与提前冷却恢复。
-- **上游同步机制**：桌面与引擎间不再保留未合入的本地分叉补丁；引擎侧增强统一按 [../development/submodule-sync.md](../development/submodule-sync.md) 与 [../../SUBMODULE.md](../../SUBMODULE.md) 随 submodule 更新。
+- **上游同步与临时桌面补丁**：桌面在 `zhuye-agent` 遵循 [../development/submodule-sync.md](../development/submodule-sync.md) 与 [../../SUBMODULE.md](../../SUBMODULE.md) 流程；当前在本地 `desktop-patches`（`77b98ed`）暂持两项低风险非协议类可靠性补丁（`zhuye-rollout` 全分片无损保留与 `GoalController::from_state` / `GoalModePlugin::with_initial_state` 状态恢复），待合入上游后即删支归零。
 
 ## 4. 后续 Roadmap（经上游合入推进）
 

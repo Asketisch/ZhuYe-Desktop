@@ -32,6 +32,8 @@ pub struct PluginMount {
     pub quota_tracker: Option<SharedQuotaTracker>,
     /// 启动/恢复期显式注入给 `SmartPromptPlugin` 的初始提示词选择策略。
     pub initial_prompt_selection: Option<zhuye_protocol::PromptSelection>,
+    /// 启动/重绑期需保留或恢复的 `GoalState` 与是否重置阻塞计数基准。
+    pub initial_goal_state: Option<(zhuye_protocol::GoalState, bool)>,
 }
 
 /// 异步挂载插件运行时，在线程发布后结束旧会话、卸旧并装新。
@@ -61,6 +63,7 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
         child_registry,
         quota_tracker,
         initial_prompt_selection,
+        initial_goal_state,
     } = mount;
 
     agent.spawn_task(async move {
@@ -173,6 +176,7 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
                     Some(&thread),
                     memory_editor,
                     initial_prompt_selection,
+                    initial_goal_state,
                 ),
                 prompt_sections_sink: Some(prompt_sections_sink),
                 traffic_transforms_sink: Some(traffic_transforms_sink),

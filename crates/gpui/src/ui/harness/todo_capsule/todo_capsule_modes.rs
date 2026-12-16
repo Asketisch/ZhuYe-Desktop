@@ -6,6 +6,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, WeakEntity, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
+use zhuye_desktop_host::services::sessions::PersistedGoalRecord;
 use zhuye_protocol::{GoalState, GoalStatus};
 
 use super::sections::{
@@ -17,6 +18,7 @@ use crate::stores::types::AgentState;
 use crate::stores::{AgentStoreHandle, DockTabKind};
 use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::conversation::ChatView;
+use crate::ui::conversation::chat_goal::{trigger_dismiss_goal, trigger_resume_goal};
 use crate::ui::nav::{NavController, NavRoute, ShellActions};
 use crate::ui::primitives::{
     pill_btn, status_dot, tr, tr_vars, with_running_capsule_glow, with_tooltip,
@@ -49,9 +51,9 @@ pub(super) fn plan_status_label(state: &AgentState, cx: &App) -> String {
     }
 }
 
-/// 判断当前会话是否处于「目标」模式（激活标志或存在 live 快照）。
+/// 判断当前会话是否处于「目标」模式（激活标志、存在 live 快照或存在可恢复断点）。
 pub(super) fn is_goal_active(state: &AgentState, snapshot: Option<&GoalState>) -> bool {
-    state.goal_active() || snapshot.is_some()
+    state.goal_active() || snapshot.is_some() || state.recoverable_goal().is_some()
 }
 
 /// 生成当前「目标」状态短标签（如 `目标 · 推进中` / `目标 · 受阻`）。
@@ -96,9 +98,10 @@ pub(crate) fn render_chat_goal_capsule(
     if !is_goal_active(state, snapshot) {
         return None;
     }
-    let (bg, border, fg) = goal_tone_colors(snapshot, open, t);
+    let effective = snapshot.or_else(|| state.recoverable_goal().map(|r| &r.state));
+    let (bg, border, fg) = goal_tone_colors(effective, open, t);
     let hover = t.accent_soft;
-    let label = goal_status_label(snapshot, cx);
+    let label = goal_status_label(effective, cx);
     let is_running = snapshot.map_or(state.goal_active(), |s| s.status == GoalStatus::Active);
 
     let pill = div()
@@ -141,19 +144,21 @@ pub(crate) fn render_chat_goal_capsule(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_goal_popover_section(
     snapshot: Option<&GoalState>,
+    recoverable: Option<&PersistedGoalRecord>,
     expanded: bool,
     divider: bool,
     chat: WeakEntity<ChatView>,
     t: &ZhuyeTheme,
     cx: &App,
 ) -> AnyElement {
-    let (bg, _, fg) = goal_tone_colors(snapshot, false, t);
-    let label = goal_status_label(snapshot, cx);
-    let summary = snapshot
+    let effective = snapshot.or_else(|| recoverable.map(|r| &r.state));
+    let (bg, _, fg) = goal_tone_colors(effective, false, t);
+    let label = goal_status_label(effective, cx);
+    let summary = effective
         .map(|s| s.goal.clone())
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| tr("harness.corner.goal.noSnapshot", cx));
-    let meta = snapshot.map(|s| {
+    let meta = effective.map(|s| {
         let turns = tr_vars(
             "harness.corner.goal.turns",
             &[("turns", s.turn_count.to_string())],
@@ -178,6 +183,93 @@ pub(super) fn render_goal_popover_section(
     });
     let chat_open = chat.clone();
     let chat_exit = chat.clone();
+    let chat_resume_cont = chat.clone();
+    let chat_resume_only = chat.clone();
+    let chat_dismiss = chat.clone();
+    let rec_for_actions = recoverable.filter(|_| snapshot.is_none()).cloned();
+
+    let action_row = if let Some(rec) = rec_for_actions {
+        let st_cont = rec.state.clone();
+        let st_only = rec.state.clone();
+        let st_dismiss = rec.state;
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                pill_btn(
+                    "todo-pop-resume-goal-continue",
+                    tr("chat.goalResume.resumeAndContinue", cx),
+                    true,
+                    t,
+                )
+                .on_click(move |_, _, cx| {
+                    trigger_resume_goal(st_cont.clone(), true, cx);
+                    set_capsule_open_with_prefs(&chat_resume_cont, false, cx);
+                }),
+            )
+            .child(
+                pill_btn(
+                    "todo-pop-resume-goal-only",
+                    tr("chat.goalResume.resumeOnly", cx),
+                    false,
+                    t,
+                )
+                .on_click(move |_, _, cx| {
+                    trigger_resume_goal(st_only.clone(), false, cx);
+                    set_capsule_open_with_prefs(&chat_resume_only, false, cx);
+                }),
+            )
+            .child(
+                pill_btn("todo-pop-dismiss-goal", tr("chat.goalResume.dismiss", cx), false, t)
+                    .on_click(move |_, _, cx| {
+                        trigger_dismiss_goal(st_dismiss.clone(), cx);
+                        set_capsule_open_with_prefs(&chat_dismiss, false, cx);
+                    }),
+            )
+    } else {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                pill_btn("todo-pop-open-goals", tr("nav.goals", cx), false, t).on_click(
+                    move |_, _, cx| {
+                        NavController::navigate(NavRoute::Goals, cx);
+                        set_capsule_open_with_prefs(&chat_open, false, cx);
+                    },
+                ),
+            )
+            .child(
+                pill_btn(
+                    "todo-pop-exit-goal",
+                    tr("harness.corner.goal.exit", cx),
+                    false,
+                    t,
+                )
+                .on_click(move |_, _, cx| {
+                    if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
+                        cx.spawn(async move |cx| {
+                            let _ = host
+                                .spawn_agent(|agent| async move {
+                                    services::agent::exit_goal_mode(&agent).await
+                                })
+                                .await;
+                            cx.update(|cx| {
+                                if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                                    h.0.update(cx, |s, cx| {
+                                        s.set_goal_active(false, true, cx);
+                                    });
+                                }
+                            });
+                        })
+                        .detach();
+                    }
+                    set_capsule_open_with_prefs(&chat_exit, false, cx);
+                }),
+            )
+    };
 
     let body = div()
         .flex()
@@ -197,48 +289,7 @@ pub(super) fn render_goal_popover_section(
                 .text_color(t.fg_2)
                 .child(summary),
         )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(
-                    pill_btn("todo-pop-open-goals", tr("nav.goals", cx), false, t).on_click(
-                        move |_, _, cx| {
-                            NavController::navigate(NavRoute::Goals, cx);
-                            set_capsule_open_with_prefs(&chat_open, false, cx);
-                        },
-                    ),
-                )
-                .child(
-                    pill_btn(
-                        "todo-pop-exit-goal",
-                        tr("harness.corner.goal.exit", cx),
-                        false,
-                        t,
-                    )
-                    .on_click(move |_, _, cx| {
-                        if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
-                            cx.spawn(async move |cx| {
-                                let _ = host
-                                    .spawn_agent(|agent| async move {
-                                        services::agent::exit_goal_mode(&agent).await
-                                    })
-                                    .await;
-                                cx.update(|cx| {
-                                    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                                        h.0.update(cx, |s, cx| {
-                                            s.set_goal_active(false, true, cx);
-                                        });
-                                    }
-                                });
-                            })
-                            .detach();
-                        }
-                        set_capsule_open_with_prefs(&chat_exit, false, cx);
-                    }),
-                ),
-        )
+        .child(action_row)
         .into_any_element();
 
     render_collapsible_section(

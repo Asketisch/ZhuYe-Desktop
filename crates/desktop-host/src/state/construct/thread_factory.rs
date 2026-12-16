@@ -70,16 +70,17 @@ pub fn construct_thread(
     preload: Vec<ChatMessage>,
     initial_mode: Option<PermissionMode>,
 ) -> anyhow::Result<Arc<AgentThread>> {
-    construct_thread_with_prompt(agent, sid, preload, initial_mode, None)
+    construct_thread_with_restore(agent, sid, preload, initial_mode, None, None)
 }
 
-/// 构造 `AgentThread` 并允许显式传入 `SmartPromptPlugin` 的初始提示词选择策略。
-pub fn construct_thread_with_prompt(
+/// 构造 `AgentThread` 并同步注入初始提示词选择与需跨重绑保活的 `GoalState`。
+pub fn construct_thread_with_restore(
     agent: &MinimalAgent,
     sid: Option<ThreadId>,
     preload: Vec<ChatMessage>,
     initial_mode: Option<PermissionMode>,
     initial_prompt_selection: Option<zhuye_protocol::PromptSelection>,
+    initial_goal_state: Option<(zhuye_protocol::GoalState, bool)>,
 ) -> anyhow::Result<Arc<AgentThread>> {
     let cfg_snapshot = agent.inner.cfg.read().clone();
     // model spec 用 **已解析** 的值(安装 / 热重载时写入 `inner.model_spec`)。
@@ -471,6 +472,7 @@ pub fn construct_thread_with_prompt(
                     child_registry: cfg_snapshot.to_child_registry().map(Arc::new),
                     quota_tracker: agent.inner.quota_tracker.lock().clone(),
                     initial_prompt_selection: initial_prompt_selection.clone(),
+                    initial_goal_state,
                 }
             });
 
