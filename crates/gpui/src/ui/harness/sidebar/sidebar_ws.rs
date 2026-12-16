@@ -7,15 +7,17 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
     Anchor, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_protocol::SessionInfo;
 
 use crate::stores::PreferencesStore;
 use crate::theme::tokens::{RADIUS_XS, ZhuyeTheme};
 use crate::ui::harness::sidebar::SidebarView;
-use crate::ui::harness::sidebar_sections::{SidebarGroups, path_is_active_ws};
-use crate::ui::harness::sidebar_ws_ops::{render_add_workspace_menu, render_workspace_menu};
+use crate::ui::harness::sidebar_sections::{
+    SidebarGroups, SidebarWsMeta, meta_is_active, path_is_active_ws,
+};
+use crate::ui::harness::sidebar_ws_ops::render_add_workspace_menu;
 use crate::ui::primitives::{icon_btn_tip, named_debug_selector, theme, tr, with_tooltip};
 
 /// 单个工作区与全量会话区默认最多直接展示的主会话条数（超出显示「显示更多」可展开）。
@@ -214,7 +216,7 @@ impl SidebarView {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_workspace_group(
         &mut self,
-        ws_path: &str,
+        ws_key: &str,
         list: &[SessionInfo],
         active_id: Option<&str>,
         query: &str,
@@ -223,21 +225,56 @@ impl SidebarView {
         t: &ZhuyeTheme,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
-        let expanded = self.expanded_workspaces.contains(ws_path) || !query.is_empty();
-        let ws_expanded = self.expanded_ws_sessions.contains(ws_path) || !query.is_empty();
-        let is_active = path_is_active_ws(groups.active_ws.as_deref(), ws_path);
+        let meta = groups
+            .ws_meta
+            .get(ws_key)
+            .cloned()
+            .unwrap_or_else(|| SidebarWsMeta {
+                key: ws_key.to_string(),
+                path: ws_key.to_string(),
+                remote_host: None,
+                label: String::new(),
+            });
+        let expanded = self.expanded_workspaces.contains(ws_key) || !query.is_empty();
+        let ws_expanded = self.expanded_ws_sessions.contains(ws_key) || !query.is_empty();
+        let is_active = if groups.ws_meta.contains_key(ws_key) {
+            meta_is_active(
+                groups.active_ws.as_deref(),
+                groups.active_ws_remote_host.as_deref(),
+                &meta,
+            )
+        } else {
+            path_is_active_ws(groups.active_ws.as_deref(), &meta.path)
+        };
         let prefs_snap = cx.try_global::<PreferencesStore>().map(|p| p.snapshot());
-        let is_ws_pinned = prefs_snap
-            .as_ref()
-            .is_some_and(|s| s.pinned_workspaces.iter().any(|p| p == ws_path));
-        let default_name = ws_path
+        let is_ws_pinned = prefs_snap.as_ref().is_some_and(|s| {
+            s.pinned_workspaces
+                .iter()
+                .any(|p| p == ws_key || (meta.remote_host.is_none() && p == &meta.path))
+        });
+        let default_name = meta
+            .path
             .rsplit(['/', '\\'])
             .find(|s| !s.is_empty())
-            .unwrap_or(ws_path)
-            .to_string();
+            .filter(|_| !meta.label.trim().is_empty())
+            .map(|_| meta.label.clone())
+            .unwrap_or_else(|| {
+                meta.path
+                    .rsplit(['/', '\\'])
+                    .find(|s| !s.is_empty())
+                    .unwrap_or(&meta.path)
+                    .to_string()
+            });
         let ws_label = prefs_snap
             .as_ref()
-            .and_then(|s| s.workspace_aliases.get(ws_path))
+            .and_then(|s| {
+                s.workspace_aliases.get(ws_key).or_else(|| {
+                    meta.remote_host
+                        .is_none()
+                        .then(|| s.workspace_aliases.get(&meta.path))
+                        .flatten()
+                })
+            })
             .filter(|s| !s.trim().is_empty())
             .cloned()
             .unwrap_or(default_name);
@@ -264,17 +301,17 @@ impl SidebarView {
                 ));
             }
             if list.len() > WS_SESSION_FOLD_LIMIT && query.is_empty() {
-                rows.push(self.render_ws_show_more_row(ws_path, ws_expanded, t, cx));
+                rows.push(self.render_ws_show_more_row(ws_key, ws_expanded, t, cx));
             }
         }
 
-        let header = if self.rename_workspace_path.as_deref() == Some(ws_path)
+        let header = if self.rename_workspace_path.as_deref() == Some(ws_key)
             && let Some(input) = &self.rename_workspace_input
         {
             div().px(px(6.0)).py(px(3.0)).child(Input::new(input))
         } else {
             self.render_workspace_header_row(
-                ws_path,
+                &meta,
                 &ws_label,
                 list.len(),
                 expanded,
@@ -291,165 +328,5 @@ impl SidebarView {
             .gap(px(2.0))
             .child(header)
             .children(rows)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn render_workspace_header_row(
-        &self,
-        ws_path: &str,
-        ws_label: &str,
-        count: usize,
-        expanded: bool,
-        is_active: bool,
-        is_ws_pinned: bool,
-        t: &ZhuyeTheme,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::Div {
-        let fill_hover = t.fill;
-        let ws_toggle = ws_path.to_string();
-        let ws_new = ws_path.to_string();
-        let ws_more = ws_path.to_string();
-        let ws_label_s = ws_label.to_string();
-        let ws_id = ElementId::from(SharedString::from(format!("sb-ws-{ws_path}")));
-        let new_id = ElementId::from(SharedString::from(format!("sb-ws-new-{ws_path}")));
-        let more_id = ElementId::from(SharedString::from(format!("sb-ws-more-{ws_path}")));
-        let pop_id = ElementId::from(SharedString::from(format!("sb-ws-pop-{ws_path}")));
-        let menu_open = self.menu_workspace_path.as_deref() == Some(ws_path);
-
-        let toggle_area = named_debug_selector(
-            div()
-                .id(ws_id.clone())
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .px(px(6.0))
-                .py(px(3.0))
-                .rounded(px(RADIUS_XS))
-                .cursor_pointer()
-                .hover(move |s| s.bg(fill_hover))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.expanded_workspaces.remove(&ws_toggle) {
-                        this.expanded_workspaces.insert(ws_toggle.clone());
-                    }
-                    cx.notify();
-                }))
-                .child(
-                    Icon::new(if expanded {
-                        IconName::FolderOpen
-                    } else {
-                        IconName::Folder
-                    })
-                    .size(px(13.0))
-                    .text_color(if is_active { t.accent } else { t.fg_3 }),
-                )
-                .when(is_ws_pinned, |row| {
-                    row.child(
-                        Icon::new(IconName::StarFill)
-                            .size(px(10.0))
-                            .text_color(t.accent),
-                    )
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .overflow_hidden()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.0))
-                        .child(
-                            div()
-                                .min_w(px(0.0))
-                                .overflow_hidden()
-                                .text_size(px(t.fs_xs))
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(if is_active { t.fg } else { t.fg_2 })
-                                .child(ws_label_s.clone()),
-                        )
-                        .when(is_active, |row| {
-                            row.child(
-                                div()
-                                    .w(px(6.0))
-                                    .h(px(6.0))
-                                    .flex_shrink_0()
-                                    .rounded(px(99.0))
-                                    .bg(t.accent),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(px(t.fs_xs - 1.0))
-                        .text_color(t.fg_4)
-                        .child(count.to_string()),
-                ),
-            &ws_id,
-        );
-
-        let weak_sb = cx.entity().downgrade();
-        let weak_menu = cx.entity().downgrade();
-        let ws_for_open = ws_more.clone();
-        let ws_for_menu = ws_more.clone();
-        let label_for_menu = ws_label_s;
-        let more_btn = icon_btn_tip(
-            more_id,
-            IconName::Ellipsis,
-            menu_open,
-            tr("sidebar.group.actions", cx),
-            t,
-        )
-        .w(px(22.0))
-        .h(px(22.0))
-        .into_any_element();
-
-        let more_popover = Popover::new(pop_id)
-            .anchor(Anchor::TopRight)
-            .offset(px(4.0))
-            .open(menu_open)
-            .on_open_change(move |open, _, cx| {
-                let _ = weak_sb.update(cx, |this, cx| {
-                    if *open {
-                        this.menu_workspace_path = Some(ws_for_open.clone());
-                    } else if this.menu_workspace_path.as_deref() == Some(ws_for_open.as_str()) {
-                        this.menu_workspace_path = None;
-                    }
-                    cx.notify();
-                });
-            })
-            .trigger_with(move |_, _, _| more_btn)
-            .content(move |_, _, cx| {
-                let pt = theme(cx);
-                render_workspace_menu(
-                    &weak_menu,
-                    &ws_for_menu,
-                    &label_for_menu,
-                    is_ws_pinned,
-                    &pt,
-                    cx,
-                )
-            });
-
-        div()
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .child(toggle_area)
-            .child(
-                icon_btn_tip(
-                    new_id,
-                    IconName::Plus,
-                    false,
-                    tr("sidebar.group.newChatIn", cx),
-                    t,
-                )
-                .w(px(22.0))
-                .h(px(22.0))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.new_chat_in_workspace(ws_new.clone(), cx);
-                })),
-            )
-            .child(more_popover)
     }
 }

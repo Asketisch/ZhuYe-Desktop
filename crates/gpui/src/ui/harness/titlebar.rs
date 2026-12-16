@@ -166,9 +166,21 @@ impl Render for TitleBarView {
                                 NavController::start_new_chat(cx);
                             })
                             .child(
-                                gpui_kit::component::Icon::new(IconName::Folder)
-                                    .size(px(13.0))
-                                    .text_color(t.fg_3),
+                                if crate::ui::workspace_tokens::is_active_workspace_remote(cx) {
+                                    gpui_kit::component::Icon::new(
+                                        gpui_kit::assets::IconName::Server,
+                                    )
+                                } else {
+                                    gpui_kit::component::Icon::new(IconName::Folder)
+                                }
+                                .size(px(13.0))
+                                .text_color(
+                                    if crate::ui::workspace_tokens::is_active_workspace_remote(cx) {
+                                        t.accent
+                                    } else {
+                                        t.fg_3
+                                    },
+                                ),
                             )
                             .child(
                                 div()

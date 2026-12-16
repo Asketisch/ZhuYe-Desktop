@@ -227,3 +227,156 @@ async fn prepare_and_submit_turn_rejects_invalid_session_id() {
     .unwrap_err();
     assert!(err.msg.contains("会话 ID 无效"), "unexpected: {}", err.msg);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn prepare_and_submit_turn_lazy_connects_unbound_remote_workspace() {
+    use std::os::unix::fs::PermissionsExt;
+    use zhuye_protocol::{ApprovalPolicy, ThreadSettingsOverrides};
+
+    let agent = MinimalAgent::new_empty_isolated();
+    let tmp = tempfile::tempdir().unwrap();
+    let ssh_stub = tmp.path().join("ssh");
+    let sid = zhuye_protocol::ThreadId::parse_str("55555555-5555-4555-8555-555555555555").unwrap();
+    let init_ev = zhuye_protocol::Event::new(
+        "",
+        zhuye_protocol::EventMsg::SessionConfigured(zhuye_protocol::item::SessionConfiguredEvent {
+            session_id: sid,
+            model: "stub/lazy-remote".into(),
+            provider: "stub".into(),
+            approval_policy: ApprovalPolicy::Auto,
+            sandbox_policy: zhuye_protocol::SandboxPolicy::WorkspaceOnly,
+            context_window_size: None,
+        }),
+    );
+    let init_json = serde_json::to_string(&init_ev).unwrap();
+    let seen_cwd_flag = tmp.path().join("seen_cwd");
+    let seen_stdin = tmp.path().join("seen_stdin.jsonl");
+    std::fs::write(
+        &ssh_stub,
+        format!(
+            "#!/bin/sh\n\
+             cmd=\"$*\"\n\
+             case \"$cmd\" in\n\
+               *pwd*) echo '/home/spark-ai/Code'; exit 0 ;;\n\
+               *serve*)\n\
+                 case \"$cmd\" in *'/home/spark-ai/Code'*) touch '{cwd_flag}' ;; esac\n\
+                 printf '%s\\n' '{init_json}'\n\
+                 IFS= read -r first_line || true\n\
+                 printf '%s\\n' \"$first_line\" > '{stdin_file}'\n\
+                 sleep 1\n\
+                 exit 0 ;;\n\
+               *) exit 0 ;;\n\
+             esac\n",
+            cwd_flag = seen_cwd_flag.display(),
+            stdin_file = seen_stdin.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&ssh_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let alias = format!(
+        "lazy-ssh-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    );
+    crate::services::connect::save_remote_host_options(
+        alias.clone(),
+        "stub.remote.local".into(),
+        Some(22),
+        None,
+        None,
+        false,
+        None,
+        Some(ssh_stub.to_string_lossy().into_owned()),
+    )
+    .expect("save stub host");
+    crate::services::workspaces::set_remote_workspace(
+        &agent,
+        alias.clone(),
+        "/home/spark-ai/Code".into(),
+        Some(true),
+    )
+    .await
+    .expect("set remote workspace");
+
+    let res = prepare_and_submit_turn_with_result(
+        &agent,
+        PreparedTurnSpec {
+            target_session_id: None,
+            permission_mode: None,
+            prompt_selection: None,
+            sync_prefs_even_if_bound: false,
+            pre_submit_goal: None,
+            submission: Submission {
+                id: "sub-lazy-1".into(),
+                op: Op::UserInput {
+                    items: vec![UserInputItem::Text {
+                        text: "hello remote".into(),
+                    }],
+                    thread_settings: ThreadSettingsOverrides::default(),
+                },
+                client_user_message_id: None,
+                trace: None,
+                workspace: None,
+                source_command: None,
+            },
+        },
+    )
+    .await
+    .expect("lazy remote connect and submit should succeed");
+
+    assert_eq!(
+        res.bound_session_id.as_deref(),
+        Some(sid.to_string().as_str())
+    );
+    assert_eq!(res.remote_host.as_deref(), Some(alias.as_str()));
+    assert_eq!(res.remote_cwd.as_deref(), Some("/home/spark-ai/Code"));
+    assert_eq!(
+        agent.foreground_remote_session().as_deref(),
+        Some(sid.to_string().as_str())
+    );
+    assert!(
+        seen_cwd_flag.exists(),
+        "远端 zhuye serve 必须锚定在目标目录"
+    );
+    let mut stdin_line = String::new();
+    for _ in 0..30 {
+        if let Ok(content) = std::fs::read_to_string(&seen_stdin)
+            && !content.trim().is_empty()
+        {
+            stdin_line = content;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(
+        stdin_line.contains("\"/home/spark-ai/Code\""),
+        "stdin payload should include remote workspace: {stdin_line:?}"
+    );
+    assert!(
+        agent
+            .remote_session_summaries()
+            .iter()
+            .any(|s| s.session_id == sid.to_string()
+                && s.workspace.as_deref() == Some("/home/spark-ai/Code")
+                && s.message_count >= 1),
+        "宿主进程内远端会话摘要应登记工作目录与消息计数"
+    );
+
+    // 模拟在远程工作区点击「新建会话」解绑前台会话：仅清除 session 槽，保留激活远程工作区目标
+    crate::services::sessions::unbind_foreground(&agent)
+        .await
+        .expect("unbind foreground remote session");
+    assert!(agent.foreground_remote_session().is_none());
+    assert_eq!(
+        agent.foreground_remote_workspace(),
+        Some((alias.clone(), "/home/spark-ai/Code".to_string()))
+    );
+    assert!(agent.is_foreground_remote());
+
+    let _ = crate::services::connect::remote_disconnect(&agent, &sid.to_string()).await;
+    let _ = crate::services::connect::remove_remote_host(&alias);
+}

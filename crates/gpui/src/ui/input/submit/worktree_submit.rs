@@ -58,44 +58,61 @@ impl ComposerView {
                         None,
                     )
                     .await?;
-                    services::workspaces::set_workspace(&agent, wt.path.clone(), Some(true))
-                        .await?;
-                    let effective_perm_mode = if enter_plan_mode {
-                        Some("plan".to_string())
-                    } else {
-                        pending_perm_mode
-                    };
-                    let bound_sid = if agent.model_registry_ready() {
-                        let new_sid = services::sessions::create_session();
-                        let tid = ThreadId::parse_str(&new_sid)
-                            .map_err(|e| HostError { msg: e.to_string() })?;
-                        if approval_policy == zhuye_protocol::ApprovalPolicy::FullAccess {
-                            let _ = services::connect::ensure_full_access_network(&agent).await;
-                        }
-                        let _ = services::agent::set_approval_policy(
-                            &agent,
-                            Some(tid),
-                            approval_policy,
-                        )
-                        .await;
-                        services::sessions::bind_session(&agent, tid).await?;
-                        if let Some(mode) = effective_perm_mode {
-                            let _ = services::agent::set_permission_mode(&agent, &mode).await;
-                        }
-                        if let Some(sel) = pending_prompt_sel
-                            && services::prompts::is_prompt_selection_valid(&agent, &sel)
-                        {
-                            let _ = services::prompts::prompt_command(
+                    let bound_sid = if let Some((rhost, _)) = agent.foreground_remote_workspace() {
+                        if let Some(rsid) = agent.foreground_remote_session() {
+                            services::connect::remote_switch_cwd(&agent, &rsid, wt.path.clone())
+                                .await?;
+                            Some(rsid)
+                        } else {
+                            services::workspaces::set_remote_workspace(
                                 &agent,
-                                PromptAction::Select {
-                                    selection: Some(sel),
-                                },
+                                rhost,
+                                wt.path.clone(),
+                                Some(true),
+                            )
+                            .await?;
+                            None
+                        }
+                    } else {
+                        services::workspaces::set_workspace(&agent, wt.path.clone(), Some(true))
+                            .await?;
+                        let effective_perm_mode = if enter_plan_mode {
+                            Some("plan".to_string())
+                        } else {
+                            pending_perm_mode
+                        };
+                        if agent.model_registry_ready() {
+                            let new_sid = services::sessions::create_session();
+                            let tid = ThreadId::parse_str(&new_sid)
+                                .map_err(|e| HostError { msg: e.to_string() })?;
+                            if approval_policy == zhuye_protocol::ApprovalPolicy::FullAccess {
+                                let _ = services::connect::ensure_full_access_network(&agent).await;
+                            }
+                            let _ = services::agent::set_approval_policy(
+                                &agent,
+                                Some(tid),
+                                approval_policy,
                             )
                             .await;
+                            services::sessions::bind_session(&agent, tid).await?;
+                            if let Some(mode) = effective_perm_mode {
+                                let _ = services::agent::set_permission_mode(&agent, &mode).await;
+                            }
+                            if let Some(sel) = pending_prompt_sel
+                                && services::prompts::is_prompt_selection_valid(&agent, &sel)
+                            {
+                                let _ = services::prompts::prompt_command(
+                                    &agent,
+                                    PromptAction::Select {
+                                        selection: Some(sel),
+                                    },
+                                )
+                                .await;
+                            }
+                            Some(new_sid)
+                        } else {
+                            None
                         }
-                        Some(new_sid)
-                    } else {
-                        None
                     };
                     Ok::<_, HostError>((wt, bound_sid))
                 })

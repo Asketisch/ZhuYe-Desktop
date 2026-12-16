@@ -1,5 +1,6 @@
-//! Composer 顶部工作区选择器行构建（无工作区 / 已有本地工作区 / 打开本地文件夹 / 连接 SSH 远程工作区）。
+//! Composer 顶部工作区选择器行构建（无工作区 / 已有本地与 SSH 远程工作区 / 打开本地文件夹 / 连接 SSH 远程工作区）。
 
+use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{AnyElement, App, Entity, Window};
 use zhuye_desktop_host::services;
 
@@ -10,6 +11,7 @@ use crate::ui::harness::ssh_workspace_dialog::open_ssh_workspace_dialog;
 use crate::ui::input::pickers::ComposerPickersState;
 use crate::ui::nav::NavController;
 use crate::ui::primitives::tr;
+use crate::ui::workspace_tokens::workspace_group_key;
 
 /// 构建 `ActivePicker::Workspace` 弹出菜单的条目列表（含本地与 SSH 远程工作区入口）。
 pub(in crate::ui::input) fn build_workspace_picker_rows<F>(
@@ -20,7 +22,13 @@ pub(in crate::ui::input) fn build_workspace_picker_rows<F>(
     picker_row: F,
 ) -> Vec<AnyElement>
 where
-    F: Fn(String, String, &ZhuyeTheme, Box<dyn Fn(&mut Window, &mut App) + 'static>) -> AnyElement,
+    F: Fn(
+        String,
+        Option<(Icon, bool)>,
+        String,
+        &ZhuyeTheme,
+        Box<dyn Fn(&mut Window, &mut App) + 'static>,
+    ) -> AnyElement,
 {
     let mut rows = Vec::new();
     let turns_empty = cx
@@ -30,6 +38,7 @@ where
         let ent_none = ent.clone();
         rows.push(picker_row(
             "ws-__none__".to_string(),
+            None,
             tr("composer.top.noWorkspace", cx),
             t,
             Box::new(move |_, cx| {
@@ -46,21 +55,46 @@ where
     {
         let p = ws.path.clone();
         let ent_c = ent.clone();
-        rows.push(picker_row(
-            format!("ws-{}", ws.path),
-            format!("{} ({})", ws.label, ws.path),
-            t,
-            Box::new(move |_, cx| {
-                ent_c.update(cx, |s, cx| s.close(cx));
-                NavController::open_workspace_new_chat(p.clone(), Some(true), cx);
-            }),
-        ));
+        let row_id = format!(
+            "ws-{}",
+            workspace_group_key(&ws.path, ws.remote_host.as_deref())
+        );
+        if let Some(rhost) = ws.remote_host.clone() {
+            let label = format!("SSH · {} ({} · {})", ws.label, rhost, ws.path);
+            rows.push(picker_row(
+                row_id,
+                Some((Icon::new(gpui_kit::assets::IconName::Server), true)),
+                label,
+                t,
+                Box::new(move |_, cx| {
+                    ent_c.update(cx, |s, cx| s.close(cx));
+                    NavController::open_remote_workspace_new_chat(
+                        rhost.clone(),
+                        p.clone(),
+                        Some(true),
+                        cx,
+                    );
+                }),
+            ));
+        } else {
+            rows.push(picker_row(
+                row_id,
+                Some((Icon::new(IconName::Folder), false)),
+                format!("{} ({})", ws.label, ws.path),
+                t,
+                Box::new(move |_, cx| {
+                    ent_c.update(cx, |s, cx| s.close(cx));
+                    NavController::open_workspace_new_chat(p.clone(), Some(true), cx);
+                }),
+            ));
+        }
     }
 
     let ent_add = ent.clone();
     let pick_prompt = tr("sidebar.openProject", cx);
     rows.push(picker_row(
         "ws-__open_folder__".to_string(),
+        Some((Icon::new(IconName::FolderOpen), false)),
         tr("composer.top.openFolder", cx),
         t,
         Box::new(move |_, cx| {
@@ -82,6 +116,7 @@ where
     let ent_ssh = ent.clone();
     rows.push(picker_row(
         "ws-__ssh_remote__".to_string(),
+        Some((Icon::new(gpui_kit::assets::IconName::Server), true)),
         tr("workspace.connectSsh", cx),
         t,
         Box::new(move |window, cx| {

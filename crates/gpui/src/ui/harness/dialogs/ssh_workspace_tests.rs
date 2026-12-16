@@ -94,6 +94,7 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
                 last_used: 100,
                 session_count: 1,
                 hidden: false,
+                remote_host: None,
             }];
             sb.sessions = vec![SessionInfo {
                 session_id: ThreadId::new(),

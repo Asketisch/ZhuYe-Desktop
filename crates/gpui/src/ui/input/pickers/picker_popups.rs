@@ -5,7 +5,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
     Anchor, AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled, Window, div, px,
+    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
 use zhuye_protocol::{ApprovalPolicy, PermissionMode};
@@ -131,7 +131,9 @@ pub(crate) fn render_picker_popup_body(
                 &st,
                 &t,
                 cx,
-                |id, label, theme, cb| picker_row(id, label, theme, move |w, cx| cb(w, cx)),
+                |id, icon, label, theme, cb| {
+                    picker_row_with_icon(id, icon, label, false, theme, move |w, cx| cb(w, cx))
+                },
             );
         }
         ActivePicker::Branch => {
@@ -371,6 +373,20 @@ fn picker_row_styled<F>(
 where
     F: Fn(&mut Window, &mut App) + 'static,
 {
+    picker_row_with_icon(id, None, label, active, t, on_click)
+}
+
+fn picker_row_with_icon<F>(
+    id: String,
+    icon: Option<(Icon, bool)>,
+    label: String,
+    active: bool,
+    t: &ZhuyeTheme,
+    on_click: F,
+) -> AnyElement
+where
+    F: Fn(&mut Window, &mut App) + 'static,
+{
     let hover = t.fill;
     let elem_id = gpui_kit::ElementId::from(gpui_kit::SharedString::from(id));
     named_debug_selector(
@@ -379,6 +395,9 @@ where
             .px(px(8.0))
             .py(px(5.0))
             .rounded(px(RADIUS_XS))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
             .text_size(px(t.fs_xs))
             .font_weight(if active {
                 FontWeight::SEMIBOLD
@@ -394,7 +413,11 @@ where
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .on_click(move |_, window, cx| on_click(window, cx))
-            .child(label),
+            .when_some(icon, |row, (ic, use_accent)| {
+                let tint = if use_accent { t.accent } else { t.fg_3 };
+                row.child(ic.size(px(12.0)).text_color(tint))
+            })
+            .child(div().flex_1().min_w(px(0.0)).overflow_hidden().child(label)),
         &elem_id,
     )
     .into_any_element()

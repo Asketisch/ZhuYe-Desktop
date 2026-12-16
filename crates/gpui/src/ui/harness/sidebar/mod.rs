@@ -10,7 +10,11 @@ pub mod sidebar_sections;
 pub mod sidebar_ws;
 #[cfg(all(test, feature = "test-support"))]
 mod sidebar_ws_fold_tests;
+pub mod sidebar_ws_grouping;
 pub mod sidebar_ws_ops;
+#[cfg(all(test, feature = "test-support"))]
+mod sidebar_ws_remote_tests;
+pub mod sidebar_ws_row;
 #[cfg(all(test, feature = "test-support"))]
 mod sidebar_ws_tests;
 

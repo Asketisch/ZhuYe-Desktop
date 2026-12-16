@@ -11,7 +11,7 @@ use crate::error::{HostError, HostResult};
 pub const WORKSPACE_HISTORY_CAP: usize = 20;
 
 /// 工作区历史条目。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceInfo {
     pub path: String,
     #[serde(default)]
@@ -22,6 +22,40 @@ pub struct WorkspaceInfo {
     pub session_count: usize,
     #[serde(default)]
     pub hidden: bool,
+    /// 非 `None` 表示经 SSH 控制的远端工作区，值为 `remote-hosts.json` 中的主机名。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_host: Option<String>,
+}
+
+/// 归一化 POSIX 远端路径（去重前导双斜杠与尾随 `/`，根目录保持 `"/"`）。
+pub fn normalize_remote_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed == "/" {
+        return "/".to_string();
+    }
+    let collapsed = if let Some(rest) = trimmed.strip_prefix("//") {
+        format!("/{}", rest.trim_start_matches('/'))
+    } else {
+        trimmed.to_string()
+    };
+    let no_trail = collapsed.trim_end_matches('/');
+    if no_trail.is_empty() && collapsed.starts_with('/') {
+        "/".to_string()
+    } else {
+        no_trail.to_string()
+    }
+}
+
+/// 判断历史条目是否与给定的 `(path, remote_host)` 匹配（本地与远端、不同远端主机严格隔离）。
+pub fn same_workspace_entry(entry: &WorkspaceInfo, path: &str, remote_host: Option<&str>) -> bool {
+    if entry.remote_host.as_deref() != remote_host {
+        return false;
+    }
+    if remote_host.is_some() {
+        normalize_remote_path(&entry.path) == normalize_remote_path(path)
+    } else {
+        same_path(Path::new(&entry.path), Path::new(path))
+    }
 }
 
 /// 路径等价比对（同时兼容软链接或相对分量 `..`）。
@@ -35,11 +69,11 @@ pub fn is_placeholder_workspace_path(path: &str) -> bool {
     stripped.is_empty() || stripped == "." || stripped.ends_with("/.") || stripped.ends_with("\\.")
 }
 
-/// 从 `workspaces.json` 原文挑选「最近使用的非隐藏、仍存在的目录」。
+/// 从 `workspaces.json` 原文挑选「最近使用的非隐藏、仍存在的本地目录」。
 pub(crate) fn pick_last_used(raw: &str) -> Option<PathBuf> {
     let list: Vec<WorkspaceInfo> = serde_json::from_str(raw).ok()?;
     list.into_iter()
-        .filter(|c| !c.hidden)
+        .filter(|c| !c.hidden && c.remote_host.is_none())
         .filter(|c| PathBuf::from(&c.path).is_dir())
         .max_by_key(|c| c.last_used)
         .map(|c| PathBuf::from(c.path))
@@ -60,14 +94,16 @@ pub fn read_history(path: &Path) -> HostResult<Vec<WorkspaceInfo>> {
 /// upsert 一条 workspace 记录并按最近使用降序裁剪后写回历史文件。
 pub fn upsert_history(path: &Path, entry: WorkspaceInfo, unhide: bool) -> HostResult<()> {
     let mut list = read_history(path)?;
-    let prev = list.iter().find(|w| w.path == entry.path);
+    let prev = list
+        .iter()
+        .find(|w| same_workspace_entry(w, &entry.path, entry.remote_host.as_deref()));
     let prev_count = prev.map_or(0, |w| w.session_count);
     let mut entry = entry;
     entry.session_count = prev_count;
     if !unhide && let Some(prev) = prev {
         entry.hidden = prev.hidden;
     }
-    list.retain(|w| w.path != entry.path);
+    list.retain(|w| !same_workspace_entry(w, &entry.path, entry.remote_host.as_deref()));
     list.insert(0, entry);
     sort_and_cap(&mut list);
     write_history_file(path, &list)
@@ -109,7 +145,7 @@ pub fn register_imported_workspaces_in(path: &Path, workspaces: &[String]) -> Ho
         let target = Path::new(ws);
         let mut matched_any = false;
         for entry in list.iter_mut() {
-            if same_path(Path::new(&entry.path), target) {
+            if entry.remote_host.is_none() && same_path(Path::new(&entry.path), target) {
                 matched_any = true;
                 if entry.hidden {
                     entry.hidden = false;
@@ -131,6 +167,7 @@ pub fn register_imported_workspaces_in(path: &Path, workspaces: &[String]) -> Ho
                 last_used: import_ts,
                 session_count: 0,
                 hidden: false,
+                remote_host: None,
             });
             changed += 1;
         }
@@ -145,12 +182,12 @@ pub fn register_imported_workspaces_in(path: &Path, workspaces: &[String]) -> Ho
     Ok(changed)
 }
 
-/// 按规范化路径匹配把所有变体一并标记为 `hidden`。
+/// 按规范化路径匹配把所有本地变体一并标记为 `hidden`。
 pub fn hide_workspace_variants(list: &mut [WorkspaceInfo], path: &str) -> bool {
     let target = PathBuf::from(path);
     let mut matched = false;
     for entry in list.iter_mut() {
-        if same_path(Path::new(&entry.path), &target) {
+        if entry.remote_host.is_none() && same_path(Path::new(&entry.path), &target) {
             entry.hidden = true;
             matched = true;
         }
@@ -158,16 +195,38 @@ pub fn hide_workspace_variants(list: &mut [WorkspaceInfo], path: &str) -> bool {
     matched
 }
 
-/// 将指定目录在历史文件中标记为隐藏并清理占位路径。
-pub(crate) fn hide_in_file(file: &Path, path: String) -> HostResult<()> {
+/// 将指定本地或远端工作区在历史文件中标记为隐藏并清理占位路径。
+pub(crate) fn hide_workspace_entry_in_file(
+    file: &Path,
+    path: String,
+    remote_host: Option<String>,
+) -> HostResult<()> {
     let mut list = read_history(file)?;
-    if !hide_workspace_variants(&mut list, &path) {
+    let matched = if remote_host.is_some() {
+        let mut hit = false;
+        for entry in list.iter_mut() {
+            if same_workspace_entry(entry, &path, remote_host.as_deref()) {
+                entry.hidden = true;
+                hit = true;
+            }
+        }
+        hit
+    } else {
+        hide_workspace_variants(&mut list, &path)
+    };
+    if !matched {
+        let stored_path = if remote_host.is_some() {
+            normalize_remote_path(&path)
+        } else {
+            path
+        };
         list.push(WorkspaceInfo {
-            label: path.clone(),
-            path,
+            label: stored_path.clone(),
+            path: stored_path,
             last_used: 0,
             session_count: 0,
             hidden: true,
+            remote_host,
         });
     }
     list.retain(|entry| !is_placeholder_workspace_path(&entry.path));

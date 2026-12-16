@@ -59,6 +59,41 @@ pub(crate) fn active_workspace_name(cx: &App) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// 计算工作区分组唯一键：本地工作区保持规范路径本身（兼容已有测试选择器），
+/// SSH 远程工作区使用 `ssh://{host}{path}` 以隔离同名本机路径与多台远端主机。
+pub(crate) fn workspace_group_key(path: &str, remote_host: Option<&str>) -> String {
+    let trimmed = path.trim();
+    if let Some(host) = remote_host.map(str::trim).filter(|h| !h.is_empty()) {
+        let norm = zhuye_desktop_host::services::workspaces::normalize_remote_path(trimmed);
+        if norm.starts_with('/') {
+            format!("ssh://{host}{norm}")
+        } else {
+            format!("ssh://{host}/{norm}")
+        }
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// 当前激活工作区是否由 SSH 远程控制（含未绑定激活远端目录与已绑定远程会话）。
+pub(crate) fn is_active_workspace_remote(cx: &App) -> bool {
+    cx.try_global::<HostRuntime>()
+        .is_some_and(|rt| rt.agent.is_foreground_remote())
+}
+
+/// 构造 `Submission.workspace` 覆盖值：远程模式携带远端目录，本地无归属传空串，其余保持 `None`。
+pub(crate) fn submit_workspace_override(
+    agent: &zhuye_desktop_host::state::MinimalAgent,
+) -> Option<String> {
+    if let Some((_, cwd)) = agent.foreground_remote_workspace() {
+        let trimmed = cwd.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    agent.active_workspace().is_none().then(String::new)
+}
+
 /// 渲染顶栏/标题条当前工作区名称；无宿主机或未选中工作区时使用统一 i18n 回退键。
 pub(crate) fn active_workspace_label(cx: &App, unassigned_key: &str) -> String {
     active_workspace_name(cx).unwrap_or_else(|| tr(unassigned_key, cx))

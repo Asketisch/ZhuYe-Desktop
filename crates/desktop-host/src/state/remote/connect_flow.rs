@@ -196,9 +196,13 @@ pub async fn connect_or_resume_with_progress(
         stdin: Mutex::new(stdin),
         cancel: cancel.clone(),
     });
-    let handle = {
+    let (handle, rollout_meta) = {
         let mut manager = agent.inner.remote_manager.lock().await;
-        if let Some(existing) = manager.sessions.get(&sid_str).cloned() {
+        let rollout_meta = manager
+            .rollout_cache
+            .get(&sid_str)
+            .map(|recs| crate::state::session_coordinator::remote_meta::summary_from_rollout(recs));
+        let h = if let Some(existing) = manager.sessions.get(&sid_str).cloned() {
             if let Some(old_proc) = existing.process.lock().await.take() {
                 old_proc.cancel.cancel();
                 let _ = old_proc.child.lock().await.kill().await;
@@ -217,8 +221,42 @@ pub async fn connect_or_resume_with_progress(
             });
             manager.sessions.insert(sid_str.clone(), h.clone());
             h
-        }
+        };
+        (h, rollout_meta)
     };
+
+    let norm_cwd = crate::workspace::normalize_remote_path(&resolved_cwd);
+    if !norm_cwd.is_empty() {
+        agent
+            .inner
+            .host_workspace
+            .record_remote_workspace_used(&host.name, &norm_cwd, true);
+    }
+    let event_model =
+        crate::state::session_coordinator::remote_meta::extract_model_from_events(&pre_events);
+    let rec_meta = rollout_meta.unwrap_or_default();
+    let meta_ws = if norm_cwd.is_empty() {
+        rec_meta
+            .workspace
+            .map(|w| crate::workspace::normalize_remote_path(&w))
+    } else {
+        Some(norm_cwd)
+    };
+    agent
+        .sessions()
+        .upsert_remote_session_meta(crate::state::RemoteSessionSummary {
+            session_id: sid_str.clone(),
+            model: if !event_model.is_empty() {
+                event_model
+            } else {
+                rec_meta.model.unwrap_or_default()
+            },
+            started_at: rec_meta.started_at.unwrap_or_else(chrono::Utc::now),
+            message_count: rec_meta.message_count,
+            title: rec_meta.title,
+            workspace: meta_ws,
+            host: host.name.clone(),
+        });
 
     for ev in pre_events {
         pump::route_remote_event(agent, &sid_str, ev);

@@ -177,12 +177,21 @@ impl GitWorktreeSection {
             let res = host
                 .spawn_agent(|agent| async move {
                     let sessions = services::connect::list_remote_sessions(&agent).await;
-                    let Some(fg) = sessions.into_iter().find(|s| s.is_foreground) else {
-                        return Err(zhuye_desktop_host::HostError {
+                    if let Some(fg) = sessions.into_iter().find(|s| s.is_foreground) {
+                        services::connect::remote_switch_cwd(&agent, &fg.sid, target_path).await
+                    } else if let Some((rhost, _)) = agent.foreground_remote_workspace() {
+                        services::workspaces::set_remote_workspace(
+                            &agent,
+                            rhost,
+                            target_path,
+                            Some(true),
+                        )
+                        .await
+                    } else {
+                        Err(zhuye_desktop_host::HostError {
                             msg: "未找到前台远程 SSH 会话".into(),
-                        });
-                    };
-                    services::connect::remote_switch_cwd(&agent, &fg.sid, target_path).await
+                        })
+                    }
                 })
                 .await;
             cx.update(|cx| match res {

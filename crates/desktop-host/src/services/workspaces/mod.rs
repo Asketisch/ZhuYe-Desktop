@@ -13,7 +13,8 @@ use crate::state::MinimalAgent;
 
 pub use crate::workspace::history::{
     WORKSPACE_HISTORY_CAP, WorkspaceInfo, hide_workspace_variants, is_placeholder_workspace_path,
-    read_history, register_imported_workspaces_in, same_path, upsert_history,
+    normalize_remote_path, read_history, register_imported_workspaces_in, same_path,
+    upsert_history,
 };
 
 /// 多目录综合工作区状态（camelCase 出线）。
@@ -70,7 +71,7 @@ pub async fn set_workspace(
     }
     let prev_ws = agent.workspace();
     let was_unassigned = agent.is_unassigned_workspace();
-    let had_remote = agent.sessions().foreground_remote().is_some();
+    let had_remote = agent.is_foreground_remote();
     let had_bound = agent.bound_session_id().is_some();
     let ws_changed = was_unassigned || !same_path(&prev_ws, &p);
     agent
@@ -90,9 +91,65 @@ pub async fn set_workspace(
     Ok(())
 }
 
+/// 切换至经 SSH 控制的远端工作区（不校验本机磁盘路径，持久化历史并无损解绑旧会话进入新会话准备态）。
+pub async fn set_remote_workspace(
+    agent: &MinimalAgent,
+    remote_host: String,
+    path: String,
+    unhide: Option<bool>,
+) -> HostResult<()> {
+    let _transition = agent.lock_session_transition().await;
+    let host_trimmed = remote_host.trim().to_string();
+    let norm_path = normalize_remote_path(&path);
+    if host_trimmed.is_empty() || is_placeholder_workspace_path(&norm_path) {
+        return Err(HostError {
+            msg: format!("invalid remote workspace: {remote_host}:{path}"),
+        });
+    }
+    if !crate::state::remote::load_hosts()
+        .iter()
+        .any(|h| h.name == host_trimmed)
+    {
+        return Err(HostError {
+            msg: format!("远程主机不存在: {host_trimmed}"),
+        });
+    }
+    agent.inner.host_workspace.record_remote_workspace_used(
+        &host_trimmed,
+        &norm_path,
+        unhide.unwrap_or(false),
+    );
+    let had_bound = agent.bound_session_id().is_some();
+    agent
+        .sessions()
+        .set_foreground_remote_target_ws(Some((host_trimmed, norm_path)));
+    agent.sessions().detach_foreground_remote_session();
+    if had_bound {
+        agent
+            .sessions()
+            .unbind_foreground(agent, false)
+            .map_err(|e| HostError {
+                msg: format!("unbind_foreground failed: {e:#}"),
+            })?;
+    }
+    Ok(())
+}
+
 /// 从最近项目列表隐藏指定目录（保留磁盘文件与历史会话）。
 pub fn remove_workspace(agent: &MinimalAgent, path: String) -> HostResult<()> {
-    agent.inner.host_workspace.hide_workspace(path)
+    remove_workspace_entry(agent, path, None)
+}
+
+/// 按 `(path, remote_host)` 从最近项目列表隐藏本地或 SSH 远端工作区。
+pub fn remove_workspace_entry(
+    agent: &MinimalAgent,
+    path: String,
+    remote_host: Option<String>,
+) -> HostResult<()> {
+    agent
+        .inner
+        .host_workspace
+        .hide_workspace_entry(path, remote_host)
 }
 
 /// 读取当前主工作区路径。
@@ -104,7 +161,7 @@ pub fn current_workspace(agent: &MinimalAgent) -> String {
 pub async fn clear_workspace(agent: &MinimalAgent) -> HostResult<()> {
     let _transition = agent.lock_session_transition().await;
     let had_bound = agent.bound_session_id().is_some();
-    let had_remote = agent.sessions().foreground_remote().is_some();
+    let had_remote = agent.is_foreground_remote();
     let was_assigned = !agent.is_unassigned_workspace();
     agent.set_unassigned_workspace();
     if had_bound || had_remote || was_assigned {
@@ -160,7 +217,7 @@ pub async fn set_workspace_dirs(
     }
     let prev_ws = agent.workspace();
     let was_unassigned = agent.is_unassigned_workspace();
-    let had_remote = agent.sessions().foreground_remote().is_some();
+    let had_remote = agent.is_foreground_remote();
     let main_changed = was_unassigned || !same_path(&prev_ws, &main_path);
     agent.set_workspace(main_path);
     agent.set_additional_dirs(extra);

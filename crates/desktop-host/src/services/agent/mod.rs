@@ -72,7 +72,8 @@ pub use crate::domain::codec::{base64_decode, base64_encode};
 
 mod turn_prep;
 pub use turn_prep::{
-    PreparedTurnSpec, prepare_and_submit_turn, submission_requires_full_access_network,
+    PreparedTurnResult, PreparedTurnSpec, prepare_and_submit_turn,
+    prepare_and_submit_turn_with_result, submission_requires_full_access_network,
 };
 
 /// 中断当前主会话或指定子代理。
@@ -305,7 +306,7 @@ pub async fn enter_goal_mode(
     verify_command: Option<String>,
     token_budget: Option<u64>,
 ) -> HostResult<String> {
-    if agent.bound_session_id().is_none() {
+    if agent.foreground_remote_session().is_none() && agent.bound_session_id().is_none() {
         let tid = zhuye_protocol::ThreadId::new();
         super::sessions::bind_session(agent, tid).await?;
     }

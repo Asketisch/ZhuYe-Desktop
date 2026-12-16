@@ -21,7 +21,7 @@ use crate::state::MinimalAgent;
 #[cfg(test)]
 pub(crate) use desktop_prefs::DEFAULT_ACTIVE_AGENT;
 use history::WorkspaceInfo;
-pub use history::{is_placeholder_workspace_path, same_path};
+pub use history::{is_placeholder_workspace_path, normalize_remote_path, same_path};
 
 #[derive(Clone, Default)]
 enum WorkspaceSelection {
@@ -188,6 +188,7 @@ impl HostWorkspace {
                 last_used: 0,
                 session_count: 0,
                 hidden: false,
+                remote_host: None,
             }]);
         }
         Ok(list)
@@ -208,18 +209,60 @@ impl HostWorkspace {
             last_used: history::unix_now(),
             session_count: 0,
             hidden: false,
+            remote_host: None,
         };
         if let Err(e) = history::upsert_history(&hist, entry, unhide) {
             tracing::warn!("[zhuye-gui] persist workspace history failed: {}", e.msg);
         }
     }
 
-    pub(crate) fn hide_workspace(&self, path: String) -> HostResult<()> {
+    /// 登记经 SSH 控制的远端工作区历史条目（供侧栏与工作区选择器持久化展示）。
+    pub(crate) fn record_remote_workspace_used(
+        &self,
+        remote_host: &str,
+        remote_cwd: &str,
+        unhide: bool,
+    ) {
+        let host = remote_host.trim();
+        let norm_path = history::normalize_remote_path(remote_cwd);
+        if host.is_empty() || is_placeholder_workspace_path(&norm_path) {
+            return;
+        }
+        let Some(hist) = self.workspaces_file() else {
+            return;
+        };
+        let _guard = self.history_lock.lock();
+        let label = norm_path
+            .rsplit('/')
+            .find(|s| !s.is_empty())
+            .unwrap_or(&norm_path)
+            .to_string();
+        let entry = WorkspaceInfo {
+            path: norm_path,
+            label,
+            last_used: history::unix_now(),
+            session_count: 0,
+            hidden: false,
+            remote_host: Some(host.to_string()),
+        };
+        if let Err(e) = history::upsert_history(&hist, entry, unhide) {
+            tracing::warn!(
+                "[zhuye-gui] persist remote workspace history failed: {}",
+                e.msg
+            );
+        }
+    }
+
+    pub(crate) fn hide_workspace_entry(
+        &self,
+        path: String,
+        remote_host: Option<String>,
+    ) -> HostResult<()> {
         let _guard = self.history_lock.lock();
         let file = self.workspaces_file().ok_or_else(|| HostError {
             msg: "no HOME dir".into(),
         })?;
-        history::hide_in_file(&file, path)
+        history::hide_workspace_entry_in_file(&file, path, remote_host)
     }
 
     pub(crate) fn register_imported_workspaces(&self, workspaces: &[String]) -> HostResult<usize> {

@@ -30,7 +30,7 @@ pub(crate) mod submit;
 
 pub use agent::AgentStatus;
 pub use autopilot::AutopilotDriverHandle;
-pub use session_coordinator::{GlobalEventTx, ScopedSessionEvent};
+pub use session_coordinator::{GlobalEventTx, RemoteSessionSummary, ScopedSessionEvent};
 
 /// 主结构:封装一个 `AgentThread` + session 级 broadcast + 共享 config/tools。
 ///
@@ -154,14 +154,30 @@ impl MinimalAgent {
         &self.inner.sessions
     }
 
-    /// 当前前台是否处于远程 SSH 会话模式（含断线可恢复状态）。
+    /// 当前前台是否处于远程 SSH 工作区或会话模式（含未绑定激活远端目录与断线可恢复会话）。
     pub fn is_foreground_remote(&self) -> bool {
         self.inner.sessions.foreground_remote().is_some()
+            || self.inner.sessions.foreground_remote_workspace().is_some()
     }
 
-    /// 当前前台 SSH 远程会话对应的 `(host_name, remote_cwd)`（无前后台远程绑定时返回 `None`）。
+    /// 当前前台已绑定远程 SSH 会话 ID（未绑定激活远端工作区态返回 `None`）。
+    pub fn foreground_remote_session(&self) -> Option<String> {
+        self.inner.sessions.foreground_remote_session()
+    }
+
+    /// 当前前台 SSH 远程工作区对应的 `(host_name, remote_cwd)`（含未绑定目标远端目录）。
     pub fn foreground_remote_workspace(&self) -> Option<(String, String)> {
         self.inner.sessions.foreground_remote_workspace()
+    }
+
+    /// 返回进程内已追踪的 SSH 远程会话摘要快照（按 `started_at` 倒序）。
+    pub fn remote_session_summaries(&self) -> Vec<RemoteSessionSummary> {
+        self.inner.sessions.remote_session_summaries()
+    }
+
+    /// 查询指定远程会话 ID 对应的 `(host_name, remote_cwd)`。
+    pub fn remote_session_workspace(&self, sid: &str) -> Option<(String, String)> {
+        self.inner.sessions.remote_session_workspace(sid)
     }
 
     /// 获取会话过渡串行锁（创建、绑定、删除、归档、工作区切换、插件重载共享）。

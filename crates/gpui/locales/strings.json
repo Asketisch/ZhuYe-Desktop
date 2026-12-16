@@ -10027,6 +10027,14 @@
     "en": "Show more",
     "zh-CN": "显示更多"
   },
+  "sidebar.group.sshBadge": {
+    "en": "SSH",
+    "zh-CN": "SSH"
+  },
+  "sidebar.group.sshTooltip": {
+    "en": "SSH Remote Control: {host} · {path}",
+    "zh-CN": "SSH 远程控制：{host} · {path}"
+  },
   "sidebar.explorer": {
     "en": "Workspace Files",
     "zh-CN": "工作区文件"

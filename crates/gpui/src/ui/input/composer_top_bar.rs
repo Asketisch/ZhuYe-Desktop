@@ -61,9 +61,19 @@ pub(crate) fn render_composer_top_bar(
                 .items_center()
                 .gap(px(6.0))
                 .child({
+                    let is_remote_ws = crate::ui::workspace_tokens::is_active_workspace_remote(cx);
                     let ws_pill = top_pill(
                         "top-ws-pill",
-                        IconName::Folder,
+                        if is_remote_ws {
+                            Icon::new(gpui_kit::assets::IconName::Server)
+                        } else {
+                            Icon::new(IconName::Folder)
+                        }
+                        .text_color(if is_remote_ws {
+                            t.accent
+                        } else {
+                            t.fg_3
+                        }),
                         if ws_name.is_empty() {
                             tr("composer.top.noWorkspace", cx)
                         } else {
@@ -85,7 +95,7 @@ pub(crate) fn render_composer_top_bar(
                 .when_some(branch_label, |row, br| {
                     let br_pill = top_pill(
                         "top-branch-pill",
-                        IconName::Frame,
+                        Icon::new(IconName::Frame).text_color(t.fg_3),
                         br,
                         st.active_picker == Some(ActivePicker::Branch),
                         t,
@@ -145,7 +155,7 @@ pub(crate) fn render_composer_top_bar(
 
 fn top_pill(
     id: &'static str,
-    icon: IconName,
+    icon: Icon,
     label: String,
     active: bool,
     t: &ZhuyeTheme,
@@ -172,6 +182,6 @@ fn top_pill(
         .text_color(fg)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .child(Icon::new(icon).size(px(11.0)).text_color(t.fg_3))
+        .child(icon.size(px(11.0)))
         .child(label)
 }

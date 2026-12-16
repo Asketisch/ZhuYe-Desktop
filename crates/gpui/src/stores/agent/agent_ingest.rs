@@ -62,7 +62,19 @@ impl AgentStore {
 
     /// 回到新建草稿首页 / 打开新目录进入新会话前：无损托管旧会话，并清空当前窗口状态与绑定。
     pub fn clear_to_home(&mut self, cx: &mut Context<Self>) {
+        self.clear_to_home_with_workspace(None, None, cx);
+    }
+
+    /// 清空当前会话绑定并保留目标远程工作区信息（供远程目录点击「新建会话」直达 Hero）。
+    pub fn clear_to_home_with_workspace(
+        &mut self,
+        remote_host: Option<String>,
+        remote_cwd: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.reset_current_for_transition(None, cx);
+        self.state.current.remote_host = remote_host;
+        self.state.current.workspace = remote_cwd;
         cx.notify();
     }
 
