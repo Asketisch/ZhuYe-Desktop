@@ -2,9 +2,10 @@
 # scripts/workflow.sh —— ZhuYe-Desktop 研发与发版交互总控入口（无需传参，按编号手动选方案并调用底层脚本）。
 #
 # 用法:
-#   ./scripts/workflow.sh          # 打开交互式方案菜单（推荐）
-#   ./scripts/workflow.sh --once   # 执行一次选定方案后退出（返回子脚本退出码，便于测试）
-#   ./scripts/workflow.sh -h       # 显示帮助
+#   ./scripts/workflow.sh                  # 打开交互式方案菜单（推荐）
+#   ./scripts/workflow.sh --once           # 执行一次选定方案后退出（返回子脚本退出码，便于测试）
+#   ./scripts/workflow.sh --all [参数...]  # 直接运行本地全链路顺序预检（透传给 verify_all.sh）
+#   ./scripts/workflow.sh -h               # 显示帮助
 
 set -euo pipefail
 
@@ -13,13 +14,14 @@ cd "$ROOT"
 ONCE=false
 
 usage() {
-    sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --once)    ONCE=true; shift ;;
+        --all)     shift; exec "$ROOT/scripts/verify_all.sh" "$@" ;;
         -h|--help) usage 0 ;;
         *)         echo "FAIL: 未知参数 ${1}（本脚本无需传参，直接运行 ./scripts/workflow.sh 即可）" >&2; exit 2 ;;
     esac
@@ -120,6 +122,7 @@ print_banner() {
     echo "  [5] 本机深度终检 / 容器打包校验    (本机 --standard/--full 或 docker_ci pkg)"
     echo "  [6] 清理 Rust 构建缓存             (修剪或删 target 卷，保留依赖与 sccache/CEF)"
     echo "  [7] Docker 镜像与容器运维          (build-image / shell / up / down)"
+    echo "  [8] 本地全链路顺序测试             (verify_all：9 阶段全检 / CI 对齐 / 断点续跑 / 预览)"
     echo "  [q] 退出"
     echo "───────────────────────────────────────────────────────────────"
 }
@@ -444,11 +447,45 @@ handle_docker_ops() {
     esac
 }
 
+handle_verify_all() {
+    local sub="" from_stage=""
+    echo ""
+    echo "── [8] 本地全链路顺序测试 (scripts/verify_all.sh) ──"
+    echo "  1) 完整本地全链路顺序测试（跑完汇总，含 macOS + Docker Linux 打包与性能）"
+    echo "  2) 快速全链路顺序测试（--fast-pkg，打包阶段走 release-fast，遇错即停）"
+    echo "  3) 多系统 CI 对齐快检（--ci-only，跳过重型打包与阶段 8，遇错即停）"
+    echo "  4) 断点续跑顺序测试（先列 9 个阶段，按起始编号或名称续跑）"
+    echo "  5) Dry-run 预览全部 9 个顺序阶段（只打印命令，不实际运行）"
+    echo "  6) Docker Linux ARM64 扩展全量检查（--only linux-arm64 --clean-after）"
+    echo "  b) 返回上级菜单"
+    prompt_input sub "请选择 [1-6/b]: " "" || return 0
+    [ "$sub" = "b" ] || [ "$sub" = "B" ] && return 0
+
+    case "$sub" in
+        1) run_action "完整本地全链路顺序测试（跑完汇总）" "$ROOT/scripts/verify_all.sh" --clean-after --keep-going ;;
+        2) run_action "快速全链路顺序测试（--fast-pkg）" "$ROOT/scripts/verify_all.sh" --fast-pkg --clean-after ;;
+        3) run_action "多系统 CI 对齐快检（--ci-only）" "$ROOT/scripts/verify_all.sh" --ci-only --clean-after ;;
+        4)
+            echo ""
+            "$ROOT/scripts/verify_all.sh" --list
+            echo "  b) 返回上级菜单"
+            prompt_input from_stage "  请输入起始阶段编号或名称 [1-9/b]: " "" || return 0
+            [ "$from_stage" = "b" ] || [ "$from_stage" = "B" ] && return 0
+            [ -n "$from_stage" ] || { echo "  ! 未输入阶段，已取消。"; return 2; }
+            run_action "从阶段 ${from_stage} 断点续跑（跑完汇总）" \
+                "$ROOT/scripts/verify_all.sh" --from "$from_stage" --clean-after --keep-going
+            ;;
+        5) run_action "Dry-run 预览全部 9 个顺序阶段" "$ROOT/scripts/verify_all.sh" --dry-run ;;
+        6) run_action "Docker Linux ARM64 扩展全量检查" "$ROOT/scripts/verify_all.sh" --only linux-arm64 --clean-after ;;
+        *) echo "  ! 无效选择: ${sub}"; return 2 ;;
+    esac
+}
+
 main_loop() {
     local choice="" next="" last_rc=0
     while true; do
         print_banner
-        if ! prompt_input choice "请选择方案 [1-7/q]: " ""; then
+        if ! prompt_input choice "请选择方案 [1-8/q]: " ""; then
             exit 0
         fi
         last_rc=0
@@ -460,6 +497,7 @@ main_loop() {
             5) handle_local_or_pkg || last_rc=$? ;;
             6) handle_gc || last_rc=$? ;;
             7) handle_docker_ops || last_rc=$? ;;
+            8) handle_verify_all || last_rc=$? ;;
             q|Q) echo "已退出。"; exit 0 ;;
             *) echo "  ! 无效选择: ${choice}" ; last_rc=2 ;;
         esac
