@@ -185,33 +185,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') }}
 
       - name: cargo clippy --locked (own crates)
-        shell: bash
-        # 临时诊断(windows clippy exit 1 排查):报错尾部写入 step summary 与注解,两者匿名可读。
-        # 诊断结束后还原为单行原命令:
-        #   run: cargo clippy --locked --target ${{ matrix.target }} -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
-        run: |
-          set +e
-          cargo clippy --locked --target ${{ matrix.target }} -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets > clippy-diag.log 2>&1
-          code=$?
-          if [ "$code" -eq 0 ]; then
-            exit 0
-          fi
-          {
-            echo "## windows clippy diag (exit $code)"
-            echo
-            echo '```text'
-            sed 's/\x1b\[[0-9;]*m//g' clippy-diag.log | grep -E '^error' | tail -n 8
-            echo '--- tail 150 ---'
-            sed 's/\x1b\[[0-9;]*m//g' clippy-diag.log | tail -n 150
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          # 注解经 check-runs annotations API 匿名可读;8 条不超单步 10 条上限
-          # (CARGO_TERM_COLOR=always 下错误行带 ANSI 前缀,先剥离再匹配)
-          sed 's/\x1b\[[0-9;]*m//g' clippy-diag.log | grep -E '^error' | tail -n 8 | while IFS= read -r line; do
-            printf '::error::%s\n' "$line"
-          done
-          printf '::error::clippy exit %s (详见 run summary)\n' "$code"
-          exit "$code"
+        run: cargo clippy --locked --target ${{ matrix.target }} -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
 
       - name: cargo test --locked (unified features + doc)
         env:

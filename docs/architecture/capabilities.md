@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（49 个只读上游 crate）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `bf2e0da`（上一审计 `caa3801`）。指针位于上游 `main`（`609b386`，`v0.1.27-5`）之上本地补丁分支 `desktop-patches`（`609b386..bf2e0da`）：**协议面扩容为 `Op` 39 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 49 crate（目录结构 `crates/<域>/<crate>`）、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**；`desktop-patches` 包含 13 文件本地补丁（重建 Goal 断点持久化恢复、`zhuye-rollout` 无损分片索引/写入器、`FullAccess` 裸执行模式下 `git push` 凭据环境变量与 `UntrustedGate` 放行、`AgentThread::has_active_turns` 活跃态查询及会话插件装配）。此前合入的 `cac2495`..`1f081e4` `v0.1.26` 及共享 CI/工作台批已在 `7c6bf59` 完成脚本对接。
+> 最近审计：submodule `454cc76`（上一审计 `bf2e0da`）。指针位于上游 `main`（`609b386`，`v0.1.27-5`）之上本地补丁分支 `desktop-patches`（`609b386..454cc76`）：**协议面扩容为 `Op` 39 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 49 crate（目录结构 `crates/<域>/<crate>`）、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**；`desktop-patches` 包含 13 文件本地补丁（重建 Goal 断点持久化恢复、`zhuye-rollout` 无损分片索引/写入器、`FullAccess` 裸执行模式下 `git push` 凭据环境变量与 `UntrustedGate` 放行、`AgentThread::has_active_turns` 活跃态查询及会话插件装配）。此前合入的 `cac2495`..`1f081e4` `v0.1.26` 及共享 CI/工作台批已在 `7c6bf59` 完成脚本对接。
 
 ## 阅读约定
 
