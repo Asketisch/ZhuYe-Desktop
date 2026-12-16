@@ -27,6 +27,24 @@
 
 ## 本地契约
 
+### 发布门禁（分层）
+
+全量分层门禁只在**发版前**执行；功能迭代不默认跑 `run_all.sh`，按根 [AGENTS.md](../AGENTS.md)「验证」只跑本次改动影响到的窄命令。
+
+`tests/run_all.sh` 是发布阶段的**唯一**功能审查入口。退出码 0 表示所选套件没有阻断项；部分运行或存在跳过时，不能单凭退出码认定完整门禁通过。
+
+| 层 | 命令 | 测什么 | 真实性 |
+|---|---|---|---|
+| L1 静态审查 | `bash tests/run_all.sh static` | `services` 全接线、`NavRoute` ↔ 视图、版本一致、文档新鲜度与链接/过期措辞卫生、仓库卫生、事件/操作契约三方奇偶、文件 ≤ 500 行棘轮、遗留栈退场 | 静态 |
+| L2 前端行为 | `bash tests/run_all.sh frontend` | `cargo check -p gpui --features test-support --all-targets` + `cargo test -p gpui --features test-support`（UI 行为 / 66 变体回放 / 帧预算 `perf_tests`） | 纯 Rust 无头 GPUI |
+| L3 真后端能力覆盖 | `bash tests/run_all.sh backend` | `cargo fmt` / `clippy` / `cargo test --workspace --all-targets`（含 `crates/desktop-host/tests/perf_budgets.rs`） | 真 Rust 宿主机 |
+| L4 发布产物 | `bash tests/run_all.sh artifact` | `.app` / `.dmg` / `.deb` / `.AppImage` / `.exe` / `.msi` 结构、版本、授权密封、无开发残留、启动冒烟 | 真产物 |
+| L5 原生窗口 e2e | `bash tests/run_all.sh e2e` | macOS `CGWindow` 探针+截图 / Linux `xvfb-run` / Windows 隔离 `USERPROFILE` 原生窗口启动稳定性 | 真 GPUI 窗口 |
+| L6 实模型演练 | `ZHUYE_LIVE=1 bash tests/run_all.sh live` | 无头 `desktop_ipc_bridge` + 真外部/免费模型 + 真 SSE 全链路 | 真模型（默认跳过） |
+
+- 非 GUI 离线网关全链路（12 组 / 36 场景，零 token、默认不进全量但独立 CI 门控）：`bash tests/run_all.sh e2e-gateway`（等价于 `bash tests/e2e_gateway/run.sh`）。
+- 日常发版预检可用 `bash scripts/build.sh --fast` 与 `bash tests/run_all.sh static frontend backend`（L1–L3）。
+
 ### 六层的实际口径
 
 - 层级名单以 `run_all.sh` 的 `ALL_SUITES=(static frontend backend artifact e2e live)` 为准，共 6 层；独立无头网关门禁为 `e2e-gateway`。
@@ -52,4 +70,4 @@
 - [README.md](README.md) —— 套件系统说明
 - [COVERAGE.md](COVERAGE.md) —— 能力 → 套件映射与显式排除理由
 - [RUNTIME_COVERAGE.md](RUNTIME_COVERAGE.md) —— 三证据清单
-- [../AGENTS.md](../AGENTS.md) —— 根契约：验证矩阵与门禁分层
+- [../AGENTS.md](../AGENTS.md) —— 根契约：常用命令与功能迭代验证口径

@@ -42,6 +42,7 @@
 
 ## 深入阅读
 
-- [../AGENTS.md](../AGENTS.md) —— 仓库根篇（分层体系导航、架构红线、开发流程检查表与发布门禁）
+- [../AGENTS.md](../AGENTS.md) —— 仓库根篇（分层体系导航、架构红线、开发流程检查表）
+- [../tests/AGENTS.md](../tests/AGENTS.md) —— 发布门禁分层与应用级测试
 - [../SUBMODULE.md](../SUBMODULE.md) —— `zhuye-agent` 核心子模块复用与升级机制
 - [../zhuye-agent/docs/AGENTS.md](../zhuye-agent/docs/AGENTS.md) —— 上游核心框架文档目录（只读镜像）
