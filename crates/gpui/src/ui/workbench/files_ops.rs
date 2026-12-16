@@ -19,7 +19,19 @@ impl FilesPageView {
             return;
         };
         let remote_mode = host.agent.is_foreground_remote();
+        let expected_ws = crate::ui::workspace_tokens::active_workspace_path(cx);
         self.remote_mode = remote_mode;
+        if expected_ws.is_none() {
+            self.entries.clear();
+            self.search_hits.clear();
+            self.lsp_status = None;
+            self.diagnostics.clear();
+            self.error = None;
+            self.loading = false;
+            self.loaded_once = true;
+            cx.notify();
+            return;
+        }
         self.loading = true;
         cx.notify();
         cx.spawn(async move |weak, cx| {
@@ -34,6 +46,11 @@ impl FilesPageView {
                     .await
             };
             let _ = weak.update(cx, |this, cx| {
+                if crate::ui::workspace_tokens::active_workspace_path(cx) != expected_ws {
+                    this.loading = false;
+                    cx.notify();
+                    return;
+                }
                 this.loading = false;
                 this.loaded_once = true;
                 this.remote_mode = remote_mode;

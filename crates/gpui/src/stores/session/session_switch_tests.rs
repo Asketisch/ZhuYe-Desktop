@@ -70,6 +70,8 @@ fn switching_away_and_back_preserves_pending_question_and_resets_error_and_sessi
                             approval_policy: ApprovalPolicy::Auto,
                             sandbox_policy: SandboxPolicy::WorkspaceOnly,
                             context_window_size: Some(64_000),
+                            protocol_version: 0,
+                            capabilities: Vec::new(),
                         }),
                     ),
                     Event::new(

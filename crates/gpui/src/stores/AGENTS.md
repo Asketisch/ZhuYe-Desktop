@@ -29,7 +29,7 @@
 | `preferences.rs` | 桌面 GPUI 前端偏好与布局状态的原子 JSON 持久化（`~/.zhuye/gpui-prefs.json`）。 |
 | `preferences_tests.rs` | `PreferencesStore` 单元测试：原子落盘、首页临时草稿隔离、旧版 Dock 迁移与下载加速偏好持久化。 |
 | `queue.rs` | 会话隔离发送队列与派生态选择器。 |
-| `reducer.rs` | 协议事件全覆盖状态归约器（穷举匹配 `zhuye_protocol::EventMsg` 全部 66 个变体）。 |
+| `reducer.rs` | 协议事件全覆盖状态归约器（穷举匹配 `zhuye_protocol::EventMsg` 全部 76 个变体）。 |
 | `shell_ui.rs` | Harness 桌面壳层 UI 状态管理。 |
 | `state_accessors.rs` | `AgentState` 只读访问器、轻量渲染投影与测试夹具注入接口。 |
 | `types.rs` | 纯 Rust 前端状态机核心领域类型。 |

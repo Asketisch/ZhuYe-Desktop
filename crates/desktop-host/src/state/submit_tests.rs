@@ -201,6 +201,19 @@ fn stamping_sandbox_preserves_independent_approval_policy() {
     );
     assert_eq!(
         thread_settings.sandbox_policy,
+        Some(zhuye_protocol::SandboxPolicy::FullAccess),
+        "FullAccess 回合在未锁定 protect_git 时应自动盖章为 SandboxPolicy::FullAccess 以支持 git push 等认证链路"
+    );
+
+    // 若配置显式锁定 [sandbox].protect_git = Some(true)，仍维持 OsSandbox。
+    let locked = stamp_sandbox_policy_inner(
+        true,
+        Some(zhuye_protocol::ApprovalPolicy::FullAccess),
+        Some(true),
+        user_input_submission(),
+    );
+    assert_eq!(
+        policy_of(&locked),
         Some(zhuye_protocol::SandboxPolicy::OsSandbox)
     );
 }

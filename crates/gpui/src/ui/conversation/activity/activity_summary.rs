@@ -56,12 +56,15 @@ pub(crate) fn format_activity_summary(
         }
     }
 
-    let running = active_tool.is_some() || thinking_running;
+    let running = active_tool.is_some() || thinking_running || turn_streaming;
     let label = if let Some(step) = active_tool {
         let work = format_active_tool_work(step);
         tr_vars("chat.activityGroup.running", &[("label", work)], cx)
     } else if thinking_running {
         let active = tr("chat.thinkingActive", cx);
+        tr_vars("chat.activityGroup.running", &[("label", active)], cx)
+    } else if turn_streaming {
+        let active = tr("chat.inProgress", cx);
         tr_vars("chat.activityGroup.running", &[("label", active)], cx)
     } else {
         format_completed_summary(tool_count, thinking_count, &unique_names, cx)
@@ -184,5 +187,42 @@ pub(crate) fn compact_args_preview(raw: &str) -> String {
         format!("{head}…")
     } else {
         single_line
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+    use crate::i18n::{I18nState, Locale};
+    use crate::stores::types::ToolCallStatus;
+
+    #[gpui_kit::test]
+    async fn format_activity_summary_stays_running_after_tool_done_while_turn_streams(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            cx.set_global(I18nState {
+                locale: Locale::ZhCn,
+            });
+            let sum = format_activity_summary(
+                &[ActivityEntry::Tool(ActivityStep {
+                    call_id: "c1".into(),
+                    tool_name: "bash".into(),
+                    args_summary: "ls".into(),
+                    output_text: None,
+                    diff: None,
+                    path: None,
+                    status: ToolCallStatus::Done,
+                    is_error: false,
+                    elapsed_ms: Some(4),
+                })],
+                true,
+                cx,
+            );
+            assert!(sum.running);
+            assert!(sum.label.contains("正在进行中"), "got: {}", sum.label);
+        });
     }
 }

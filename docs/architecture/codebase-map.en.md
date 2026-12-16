@@ -36,7 +36,7 @@ For end-to-end desktop feature work, follow the dependency flow top-to-bottom:
 |---|---|
 | Add a main navigation route / view page | `crates/gpui/src/ui/nav.rs`, `crates/gpui/src/ui/mod.rs` (`HarnessAppShell`), `crates/gpui/src/ui/<domain>/` |
 | Add or modify a host service interface (35 modules) | `crates/desktop-host/src/services/mod.rs`, `crates/desktop-host/src/services/<domain>.rs` (or its submodule folder) |
-| Add/modify `EventMsg` handling in UI (66 variants) | `crates/gpui/src/stores/reducer.rs`, `crates/gpui/src/stores/contract_tests.rs`, `tests/contracts/events.json` |
+| Add/modify `EventMsg` handling in UI (76 variants) | `crates/gpui/src/stores/reducer.rs`, `crates/gpui/src/stores/contract_tests.rs`, `tests/contracts/events.json` |
 | Modify Composer input & `/`/`@`/`!` popovers | `crates/gpui/src/ui/input/` (`composer.rs`, `submit/slash_popup.rs`, `pickers/picker_popups.rs`, `pickers/prompt_picker_popup.rs`, etc.) |
 | Modify chat rendering / thinking / tool groups / diff / turn deliverables | `crates/gpui/src/ui/conversation/` (`activity/mod.rs`, `messages/turn_changes.rs`), `crates/gpui/src/widgets/markdown/` |
 | Change workbench shell (titlebar / sidebar / BottomDock / Inspector / 3D Silicon Die context map) | `crates/gpui/src/ui/mod.rs`, `crates/gpui/src/ui/harness/` (`inspector.rs`, `inspector_ctx*.rs`, `leaderboards*.rs`, `todo_capsule*.rs`) |

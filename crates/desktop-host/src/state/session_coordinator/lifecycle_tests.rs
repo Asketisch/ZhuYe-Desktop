@@ -404,3 +404,69 @@ async fn remote_event_carries_session_scope_across_workspace_clear() {
     assert_eq!(first.session_id.as_deref(), Some(sid_r_str.as_str()));
     assert_eq!(second.session_id.as_deref(), Some(sid_r_str.as_str()));
 }
+
+#[tokio::test]
+async fn route_event_tracks_foreground_session_running_after_tool_end_until_turn_complete() {
+    let agent = MinimalAgent::new_empty_isolated();
+    agent.set_cfg_for_test(zhuye_config::ZhuyeConfig::default());
+    agent.install_agent_thread().await;
+    let sid = ThreadId::new();
+    agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
+    let thread = agent.sessions().current_thread().unwrap();
+    let turn_id = TurnId::new();
+
+    route_event(
+        &agent.inner.sessions,
+        &thread,
+        Some(sid),
+        Event::new(
+            "t1",
+            EventMsg::TurnStarted(zhuye_protocol::event_msg::TurnStartedEvent {
+                turn_id,
+                user_message_id: None,
+            }),
+        ),
+    );
+    assert!(agent.is_session_running(sid));
+
+    route_event(
+        &agent.inner.sessions,
+        &thread,
+        Some(sid),
+        Event::new(
+            "t1",
+            EventMsg::ToolCallEnd(zhuye_protocol::event_msg::ToolCallEndEvent {
+                call_id: "c1".into(),
+                output: zhuye_protocol::ToolOutput {
+                    content: vec![zhuye_protocol::ContentBlock::Text { text: "ok".into() }],
+                    is_error: false,
+                    metadata: serde_json::Value::Null,
+                    elapsed_ms: 1,
+                },
+                is_error: false,
+                elapsed_ms: 1,
+                child_id: None,
+                args: None,
+            }),
+        ),
+    );
+    assert!(
+        agent.is_session_running(sid),
+        "工具调用完成后、助手最终回复到达前仍须判定为运行中"
+    );
+
+    route_event(
+        &agent.inner.sessions,
+        &thread,
+        Some(sid),
+        Event::new(
+            "t1",
+            EventMsg::TurnComplete(zhuye_protocol::event_msg::TurnCompleteEvent {
+                turn_id,
+                usage: Default::default(),
+                status: zhuye_protocol::event_msg::TurnStatus::Success,
+            }),
+        ),
+    );
+    assert!(!agent.is_session_running(sid));
+}

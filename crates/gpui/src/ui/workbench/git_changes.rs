@@ -118,6 +118,32 @@ pub(super) fn render_git_changes_sidebar(
                             .text_size(px(t.fs_xs))
                             .child(badge_pill(&e.status, t.surface_2, t.accent, t))
                             .child(div().flex_1().truncate().text_color(t.fg_2).child(e.path))
+                            .when(e.added > 0 || e.removed > 0, |row| {
+                                row.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .child(
+                                            div()
+                                                .px(px(4.0))
+                                                .py(px(1.0))
+                                                .rounded(px(RADIUS_XS))
+                                                .bg(t.diff_add_bg)
+                                                .text_color(t.diff_add_fg)
+                                                .child(format!("+{}", e.added)),
+                                        )
+                                        .child(
+                                            div()
+                                                .px(px(4.0))
+                                                .py(px(1.0))
+                                                .rounded(px(RADIUS_XS))
+                                                .bg(t.diff_del_bg)
+                                                .text_color(t.diff_del_fg)
+                                                .child(format!("−{}", e.removed)),
+                                        ),
+                                )
+                            })
                     }))
                 })
                 .when(tab == GitViewTab::Log, |s| {

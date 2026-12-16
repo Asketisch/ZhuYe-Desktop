@@ -64,14 +64,8 @@ pub(super) fn unbind_foreground(
         return Ok(());
     }
 
-    let placeholder = construct_thread_with_restore(
-        agent,
-        None,
-        Vec::new(),
-        None::<PermissionMode>,
-        None,
-        None,
-    )?;
+    let placeholder =
+        construct_thread_with_restore(agent, None, Vec::new(), None::<PermissionMode>, None, None)?;
 
     let old_thread = {
         let mut slot = coord.thread.lock();

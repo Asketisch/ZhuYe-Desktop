@@ -190,11 +190,7 @@ pub async fn export_session_json(id: ThreadId) -> HostResult<String> {
 
 pub(super) fn move_session_tree(from: &Path, to: &Path, id: &ThreadId) -> HostResult<usize> {
     let mut sources = session_files(from, id)?;
-    for (dir, extension) in [
-        ("_names", "name"),
-        ("_titles", "title"),
-        ("_goals", "goal"),
-    ] {
+    for (dir, extension) in [("_names", "name"), ("_titles", "title"), ("_goals", "goal")] {
         let path = from.join(dir).join(format!("{id}.{extension}"));
         if path.exists() {
             sources.push(path);
@@ -286,11 +282,7 @@ pub(super) fn delete_session_paths(base: &Path, id: &ThreadId) -> HostResult<usi
         std::fs::remove_file(&path).map_err(HostError::from)?;
         removed += 1;
     }
-    for (dir, extension) in [
-        ("_names", "name"),
-        ("_titles", "title"),
-        ("_goals", "goal"),
-    ] {
+    for (dir, extension) in [("_names", "name"), ("_titles", "title"), ("_goals", "goal")] {
         let sidecar = base.join(dir).join(format!("{id}.{extension}"));
         if sidecar.exists() {
             std::fs::remove_file(&sidecar).map_err(HostError::from)?;

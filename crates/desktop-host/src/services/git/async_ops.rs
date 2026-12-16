@@ -1,9 +1,10 @@
 //! Git 与 Worktree 异步双模分发器（前景为远程 SSH 会话时透明代理至远端，否则在阻塞池跑本地 Git）。
 
 use super::{
-    BranchInfo, GhPullRequest, GitLogEntry, GitStatus, WorktreeInfo, create_worktree, gh_pr_list,
-    git_branches, git_checkout, git_commit, git_diff, git_log, git_stage, git_status, git_unstage,
-    list_worktrees, prune_worktrees, remote, remove_worktree,
+    BranchInfo, GhPullRequest, GitLogEntry, GitStatus, GitStatusEntry, WorktreeInfo,
+    create_worktree, gh_pr_list, git_branches, git_checkout, git_commit, git_diff, git_log,
+    git_stage, git_status, git_unstage, git_working_tree_diff, list_worktrees, prune_worktrees,
+    remote, remove_worktree,
 };
 use crate::error::{HostError, HostResult};
 use crate::state::MinimalAgent;
@@ -36,6 +37,19 @@ pub async fn git_diff_async(agent: &MinimalAgent, staged: Option<bool>) -> HostR
     }
     let a = agent.clone();
     spawn_local(move || git_diff(&a, staged)).await
+}
+
+/// 异步双模读取工作区完整变更 Diff（含已暂存、未暂存与本地未追踪文本文件）。
+pub async fn git_working_tree_diff_async(
+    agent: &MinimalAgent,
+    entries: &[GitStatusEntry],
+) -> HostResult<String> {
+    if let Some((host, pw, cwd)) = crate::state::remote::foreground_remote_target(agent).await {
+        return remote::remote_git_working_tree_diff(&host, pw.as_deref(), &cwd).await;
+    }
+    let a = agent.clone();
+    let owned = entries.to_vec();
+    spawn_local(move || git_working_tree_diff(&a, &owned)).await
 }
 
 /// 异步双模读取 Git 提交日志。

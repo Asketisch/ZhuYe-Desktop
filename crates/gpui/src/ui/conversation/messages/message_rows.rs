@@ -7,8 +7,9 @@ use gpui_kit::{
     img, prelude::FluentBuilder as _, px,
 };
 
-use crate::stores::types::UserAttachmentMeta;
+use crate::stores::types::{ToolCallStatus, UserAttachmentMeta};
 use crate::theme::tokens::{RADIUS_LG, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
+use crate::ui::conversation::activity::{ActivityEntry, GroupedTurnBlock};
 use crate::ui::conversation::message_list::TurnActionHandlers;
 use crate::ui::primitives::{badge_pill, mini_action_chip, named_debug_selector, status_dot, tr};
 use crate::widgets::markdown::{ImageLightbox, LightboxImage};
@@ -340,6 +341,76 @@ pub(crate) fn render_turn_actions(
                 ))
             })
         })
+}
+
+/// 判断块是否开启了一个新的主交互/回复阶段（用于决定早先 `ActivityGroup` 是否已结算）。
+pub(crate) fn block_starts_new_phase(block: &GroupedTurnBlock) -> bool {
+    match block {
+        GroupedTurnBlock::UserAttachments { .. }
+        | GroupedTurnBlock::UserText { .. }
+        | GroupedTurnBlock::Thinking { .. }
+        | GroupedTurnBlock::ActivityGroup { .. }
+        | GroupedTurnBlock::QuestionCard { .. } => true,
+        GroupedTurnBlock::AssistantMarkdown { text, .. } => !text.is_empty(),
+        GroupedTurnBlock::SubagentNote { .. }
+        | GroupedTurnBlock::SystemNote { .. }
+        | GroupedTurnBlock::Error { .. }
+        | GroupedTurnBlock::Compaction { .. }
+        | GroupedTurnBlock::PlanDraft { .. } => false,
+    }
+}
+
+/// 判断流式回合内是否已有活跃块正在展示「进行中」呼吸灯。
+pub(crate) fn turn_has_active_indicator(
+    blocks: &[GroupedTurnBlock],
+    changes_empty: bool,
+    is_streaming: bool,
+) -> bool {
+    if !is_streaming {
+        return false;
+    }
+    blocks.iter().enumerate().any(|(idx, b)| match b {
+        GroupedTurnBlock::Thinking { ended_at, .. } => ended_at.is_none(),
+        GroupedTurnBlock::AssistantMarkdown {
+            text, streaming, ..
+        } => *streaming && !text.is_empty(),
+        GroupedTurnBlock::ActivityGroup { entries, .. } => {
+            let is_frontier =
+                changes_empty && !blocks[idx + 1..].iter().any(block_starts_new_phase);
+            let has_running = entries.iter().any(|e| match e {
+                ActivityEntry::Tool(s) => s.status == ToolCallStatus::Running,
+                ActivityEntry::Thinking(th) => th.ended_at.is_none(),
+            });
+            is_frontier || has_running
+        }
+        _ => false,
+    })
+}
+
+/// 渲染流式回合尚无正在输出文本/工具时的底部「正在进行中…」呼吸提示行。
+pub(crate) fn render_turn_in_progress_row(
+    turn_id: &str,
+    t: &ZhuyeTheme,
+    cx: &App,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let id = gpui_kit::ElementId::from(format!("turn-in-progress-{turn_id}"));
+    let el = div()
+        .id(id.clone())
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .px(px(2.0))
+        .py(px(2.0))
+        .text_size(px(t.fs_xs))
+        .text_color(t.fg_3)
+        .child(status_dot(
+            format!("turn-in-progress-dot-{turn_id}"),
+            6.0,
+            t.accent,
+            true,
+        ))
+        .child(tr("chat.inProgress", cx));
+    named_debug_selector(el, &id)
 }
 
 /// 渲染回合在完成前中止的只读提示条（主会话与子代理只读查看共用，避免误判为正常完成）。

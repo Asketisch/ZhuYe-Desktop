@@ -176,6 +176,20 @@ pub(crate) fn finalize_replayed_turn(turn: &mut Turn) {
     }
 }
 
+/// 收尾整条重放回合列表：当宿主机确认该会话仍处于运行中（`live_running == true`）时，
+/// 保持尚未收到终止处置的最后一轮为 `TurnRunStatus::Streaming`（含 `bash` 等工具刚结束等待回复阶段）。
+pub(crate) fn finalize_replayed_turns(turns: &mut [Turn], live_running: bool) {
+    let len = turns.len();
+    for (idx, turn) in turns.iter_mut().enumerate() {
+        let is_live_tail = live_running && idx + 1 == len && turn.status == TurnRunStatus::Done;
+        if is_live_tail {
+            turn.status = TurnRunStatus::Streaming;
+        } else {
+            finalize_replayed_turn(turn);
+        }
+    }
+}
+
 /// 识别早期分片因旧版 3 分片上限被滚动淘汰的截断会话：
 /// 注：`zhuye-rollout::writer::rotate()` 会在保留的每个分片头部重写 `SessionMeta` /
 /// `PromptSelectionChanged` 供索引识别，因此不能以 `SessionMeta` 存在与否判断完整度，
@@ -194,9 +208,12 @@ pub(crate) fn detect_truncated_history(records: &[RolloutRecord], turns: &[Turn]
         )
     });
     let first_turn_has_user = turns.first().is_some_and(|t| {
-        t.items
-            .iter()
-            .any(|i| matches!(i, TurnItem::UserText { .. } | TurnItem::UserAttachments { .. }))
+        t.items.iter().any(|i| {
+            matches!(
+                i,
+                TurnItem::UserText { .. } | TurnItem::UserAttachments { .. }
+            )
+        })
     });
     let starts_before_user = matches!(
         first_turn_record,
@@ -209,4 +226,62 @@ pub(crate) fn detect_truncated_history(records: &[RolloutRecord], turns: &[Turn]
         )
     );
     !first_turn_has_user || starts_before_user
+}
+
+#[cfg(test)]
+mod tests {
+    use zhuye_protocol::{ContentBlock, MessageRole, RolloutRecord, ToolOutput, TurnId};
+
+    use crate::stores::replay::turns_from_rollout_with_live;
+    use crate::stores::types::{ToolCallStatus, TurnItem, TurnRunStatus};
+
+    #[test]
+    fn turns_from_rollout_with_live_keeps_post_tool_turn_streaming() {
+        let tid = TurnId::new();
+        let records = vec![
+            RolloutRecord::Message {
+                turn_id: tid,
+                role: MessageRole::User,
+                content: serde_json::json!([{ "type": "text", "text": "run test" }]),
+            },
+            RolloutRecord::Message {
+                turn_id: tid,
+                role: MessageRole::Assistant,
+                content: serde_json::to_value(vec![ContentBlock::ToolUse {
+                    id: "call-1".into(),
+                    name: "bash".into(),
+                    args: serde_json::json!({ "cmd": "echo ok" }),
+                }])
+                .unwrap(),
+            },
+            RolloutRecord::Message {
+                turn_id: tid,
+                role: MessageRole::Tool,
+                content: serde_json::to_value(vec![ContentBlock::ToolResult {
+                    call_id: "call-1".into(),
+                    output: ToolOutput {
+                        content: vec![ContentBlock::Text { text: "ok".into() }],
+                        is_error: false,
+                        metadata: serde_json::Value::Null,
+                        elapsed_ms: 12,
+                    },
+                }])
+                .unwrap(),
+            },
+        ];
+
+        let (live_turns, _) = turns_from_rollout_with_live(&records, true);
+        assert_eq!(live_turns.len(), 1);
+        assert_eq!(live_turns[0].status, TurnRunStatus::Streaming);
+        assert!(live_turns[0].items.iter().any(|it| matches!(
+            it,
+            TurnItem::ToolCall {
+                status: ToolCallStatus::Done,
+                ..
+            }
+        )));
+
+        let (idle_turns, _) = turns_from_rollout_with_live(&records, false);
+        assert_eq!(idle_turns[0].status, TurnRunStatus::Done);
+    }
 }

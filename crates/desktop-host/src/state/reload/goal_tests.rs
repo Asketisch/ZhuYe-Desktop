@@ -1,25 +1,29 @@
 use super::*;
 use crate::services;
 use crate::state::MinimalAgent;
-use zhuye_protocol::{AbortReason, Event, EventMsg, GoalStatus, ThreadId, TurnAbortedEvent, TurnId};
+use zhuye_protocol::{
+    AbortReason, Event, EventMsg, GoalStatus, ThreadId, TurnAbortedEvent, TurnId,
+};
 
 fn two_group_cfg(active: &str) -> zhuye_config::ZhuyeConfig {
     let mut cfg = zhuye_config::ZhuyeConfig::default();
     cfg.active.group = Some(active.into());
-    cfg.model_group.push(zhuye_config::schema::ModelGroupSection {
-        id: "g-free".into(),
-        endpoint: "openai".into(),
-        api_key: Some("sk-free-test".into()),
-        model: Some("free-model".into()),
-        ..Default::default()
-    });
-    cfg.model_group.push(zhuye_config::schema::ModelGroupSection {
-        id: "g-paid".into(),
-        endpoint: "openai".into(),
-        api_key: Some("sk-paid-test".into()),
-        model: Some("paid-model".into()),
-        ..Default::default()
-    });
+    cfg.model_group
+        .push(zhuye_config::schema::ModelGroupSection {
+            id: "g-free".into(),
+            endpoint: "openai".into(),
+            api_key: Some("sk-free-test".into()),
+            model: Some("free-model".into()),
+            ..Default::default()
+        });
+    cfg.model_group
+        .push(zhuye_config::schema::ModelGroupSection {
+            id: "g-paid".into(),
+            endpoint: "openai".into(),
+            api_key: Some("sk-paid-test".into()),
+            model: Some("paid-model".into()),
+            ..Default::default()
+        });
     cfg
 }
 

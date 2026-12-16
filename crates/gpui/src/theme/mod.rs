@@ -232,11 +232,13 @@ mod tests {
         assert_eq!(dark_mono.ok, rgb_hex(0x8c8a84));
         assert_eq!(dark_mono.warn, rgb_hex(0x8c8a84));
         assert_eq!(dark_mono.danger, rgb_hex(0x8c8a84));
-        assert_eq!(dark_mono.diff_add_fg, rgb_hex(0xa8a69f));
+        assert_eq!(dark_mono.diff_add_fg, rgb_hex(0x3fb950));
+        assert_eq!(dark_mono.diff_del_fg, rgb_hex(0xf85149));
 
         let light_mono = ZhuyeTheme::from_mode(false, false, &prefs);
         assert_eq!(light_mono.ok, rgb_hex(0x6d6b64));
-        assert_eq!(light_mono.diff_del_fg, rgb_hex(0x45433e));
+        assert_eq!(light_mono.diff_add_fg, rgb_hex(0x1a7f37));
+        assert_eq!(light_mono.diff_del_fg, rgb_hex(0xcf222e));
     }
 
     #[test]
@@ -265,7 +267,8 @@ mod tests {
 
             ThemeState::set_appearance(ThemePreference::Light, false, None, cx);
             assert_eq!(Theme::global(cx).background, rgb_hex(0xf2f1ee));
-            assert_eq!(Theme::global(cx).danger, rgb_hex(0x6d6b64));
+            assert_eq!(Theme::global(cx).danger, rgb_hex(0xcf222e));
+            assert_eq!(Theme::global(cx).success, rgb_hex(0x1a7f37));
         });
     }
 }

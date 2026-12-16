@@ -29,6 +29,15 @@
     "cancel_side_channel": {"type":"cancel_side_channel", "id":"channel-1"},
     "query_side_channels": {"type":"query_side_channels", "id":"channel-1"},
     "kill_background_task": {"type":"kill_background_task", "task_id":"bg-1"},
-    "query_plugins": {"type":"query_plugins"}
+    "query_plugins": {"type":"query_plugins"},
+    "rename_session": {"type":"rename_session", "title":"Renamed Session"},
+    "query_pending_interactions": {"type":"query_pending_interactions"},
+    "fork_at_turn": {"type":"fork_at_turn", "to_turn_id":"turn-1", "restore_files":false, "label":"exp"},
+    "unregister_tools": {"type":"unregister_tools", "names":["probe"]},
+    "tool_execution_output_delta": {"type":"tool_execution_output_delta", "call_id":"call-1", "stream":"stdout", "chunk":"ok\n"},
+    "register_hooks": {"type":"register_hooks", "hooks":[{"name":"remote-guard", "events":["PreToolUse"], "matcher":"bash"}]},
+    "unregister_hooks": {"type":"unregister_hooks", "names":["remote-guard"]},
+    "hook_invocation_response": {"type":"hook_invocation_response", "invocation_id":"inv-1", "decision":{"decision":"allow"}},
+    "custom": {"type":"custom", "kind":"ext.ping", "payload":{"ok":true}}
   }
 }

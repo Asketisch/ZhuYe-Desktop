@@ -246,8 +246,9 @@ pub(crate) fn render_chat_todo_popover(
     let todo_body = render_todo_items_list(state, t);
     let has_plan = is_plan_active(state);
     let has_goal = is_goal_active(state, goal_snapshot);
-    let recoverable_goal =
-        (!state.goal_active() && goal_snapshot.is_none()).then(|| state.recoverable_goal()).flatten();
+    let recoverable_goal = (!state.goal_active() && goal_snapshot.is_none())
+        .then(|| state.recoverable_goal())
+        .flatten();
     let effective_goal = goal_snapshot.or_else(|| recoverable_goal.map(|r| &r.state));
 
     let entries = collect_todo_entries(state);

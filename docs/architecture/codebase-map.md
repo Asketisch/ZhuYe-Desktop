@@ -36,7 +36,7 @@
 |---|---|
 | 新增主导航目标 / 视图页面 | `crates/gpui/src/ui/nav.rs`、`crates/gpui/src/ui/mod.rs`（`HarnessAppShell`）、`crates/gpui/src/ui/<domain>/` |
 | 新增或修改宿主服务接口（35 域） | `crates/desktop-host/src/services/mod.rs`、`crates/desktop-host/src/services/<domain>.rs`（或其子模块目录） |
-| 在 UI 中新增/修改 `EventMsg` 处理（66 变体） | `crates/gpui/src/stores/reducer.rs`、`crates/gpui/src/stores/contract_tests.rs`、`tests/contracts/events.json` |
+| 在 UI 中新增/修改 `EventMsg` 处理（76 变体） | `crates/gpui/src/stores/reducer.rs`、`crates/gpui/src/stores/contract_tests.rs`、`tests/contracts/events.json` |
 | 修改输入框（Composer）与 `/`/`@`/`!` 弹层 | `crates/gpui/src/ui/input/`（`composer.rs`、`submit/slash_popup.rs`、`pickers/picker_popups.rs`、`pickers/prompt_picker_popup.rs` 等） |
 | 修改聊天渲染 / 思考 / 工具分组 / Diff / 交付物摘要 | `crates/gpui/src/ui/conversation/`（含 `activity/mod.rs`、`messages/turn_changes.rs`）、`crates/gpui/src/widgets/markdown/` |
 | 更改工作台壳层（标题栏 / 侧栏 / BottomDock / Inspector / 上下文 3D 沙盘） | `crates/gpui/src/ui/mod.rs`、`crates/gpui/src/ui/harness/`（含 `inspector.rs`、`inspector_ctx*.rs`、`leaderboards*.rs`、`todo_capsule*.rs`） |

@@ -18,7 +18,7 @@ ZhuYe-Desktop/
 │   ├── gpui/                   # 纯 Rust GPUI 原生前端（gpui-kit + gpui-fast）
 │   │   └── src/
 │   │       ├── main.rs / app/    # 二进制入口、Tokio HostRuntime、GpuiPlatformSink
-│   │       ├── stores/           # AgentStore / BrowserStore + 66 变体详尽 reduce_event + 后台投影
+│   │       ├── stores/           # AgentStore / BrowserStore + 76 变体详尽 reduce_event + 后台投影
 │   │       ├── theme/ / i18n/    # ZhuyeTheme 暖石墨体系 + 内嵌 locales/strings.json（90 命名空间、3,254 条双语文案）
 │   │       ├── widgets/          # Markdown / VTE PTY / Browser / Code+Diff / 徽章控件
 │   │       ├── os/               # 原生菜单、托盘、热键、Dock 角标、文件框、更新检查、通知
@@ -73,7 +73,7 @@ ZhuYe-Desktop/
 │   ↑ cx.observe(&agent_store) / cx.notify()                             │
 │   │                                                                    │
 │ stores/agent/agent_store.rs（AgentStore）—— 唯一前台状态事实来源               │
-│   ├─ reducer.rs（详尽匹配 66 个 EventMsg 变体）                         │
+│   ├─ reducer.rs（详尽匹配 76 个 EventMsg 变体）                         │
 │   ├─ session/background_sessions.rs / replay/mod.rs / pending_gates.rs             │
 │   └─ 接收 HostRuntime 8ms/120Hz 批交付与 0ms 直通信号                   │
 └─────────────────────────┬──────────────────────────▲───────────────────┘
@@ -109,8 +109,8 @@ git add zhuye-agent && git commit -m "chore: bump zhuye-agent submodule"
 
 **协议不变量**：
 
-- `Event` / `Submission` 协议不变量由 `zhuye-protocol` 与 `tests/contracts/{events,ops}.json` 联合锁定（`Op` 30 变体、`EventMsg` 66 变体）。
-- `crates/gpui/src/stores/reducer.rs` 禁止 `_ =>` 通配符吞并未知事件，全部 66 个 `EventMsg` 变体显式匹配。
+- `Event` / `Submission` 协议不变量由 `zhuye-protocol` 与 `tests/contracts/{events,ops}.json` 联合锁定（`Op` 39 变体、`EventMsg` 76 变体）。
+- `crates/gpui/src/stores/reducer.rs` 禁止 `_ =>` 通配符吞并未知事件，全部 76 个 `EventMsg` 变体显式匹配。
 - `Submission.id` ↔ `Event.id` 配对用于流关联；`EVENT_ID_NONE = ""` 用于生命周期事件。
 
 **AgentThread 宿主状态不变量**：

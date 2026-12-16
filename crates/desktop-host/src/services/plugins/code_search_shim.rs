@@ -285,7 +285,7 @@ pub(super) fn stage_code_search_bundle(
         })?;
     } else {
         return Err(HostError {
-            msg: "未找到 zhuye-code-search-server 二进制且当前环境无 zhuye-agent 源码或桌面 CLI 入口；请先运行 zhuye-agent/scripts/build_code_search_plugin.sh 构建".into(),
+            msg: "未找到 zhuye-code-search-server 二进制且当前环境无 zhuye-agent 源码或桌面 CLI 入口；请先运行 zhuye-agent/scripts/plugins/build_code_search_plugin.sh 构建".into(),
         });
     }
 

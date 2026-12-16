@@ -237,22 +237,38 @@ fn stamp_sandbox_policy(
 ) -> zhuye_protocol::Submission {
     // load/save 两条路径都已把 os_level 归一成 Some(有效值);
     // unwrap_or(true) 兜底 = 核心基线(默认要求 OS sandbox)。
-    let cfg_os_level = agent.read_cfg(|c| c.sandbox.os_level.unwrap_or(true));
+    let (cfg_os_level, protect_git) =
+        agent.read_cfg(|c| (c.sandbox.os_level.unwrap_or(true), c.sandbox.protect_git));
     let enabled = super::sandbox::effective_os_sandbox_enabled(cfg_os_level);
-    stamp_sandbox_policy_with(enabled, submission)
+    let pinned = agent.effective_pinned_approval_policy(agent.bound_session_id());
+    stamp_sandbox_policy_inner(enabled, pinned, protect_git, submission)
 }
 
 /// 纯函数版:给定生效开关,盖上对应的协议策略。
+#[cfg(test)]
 fn stamp_sandbox_policy_with(
     enabled: bool,
     submission: zhuye_protocol::Submission,
 ) -> zhuye_protocol::Submission {
-    let policy = crate::domain::sandbox::sandbox_policy_for(enabled);
-    let mut submission = submission;
+    stamp_sandbox_policy_inner(enabled, None, None, submission)
+}
+
+fn stamp_sandbox_policy_inner(
+    enabled: bool,
+    pinned_approval: Option<zhuye_protocol::ApprovalPolicy>,
+    protect_git: Option<bool>,
+    mut submission: zhuye_protocol::Submission,
+) -> zhuye_protocol::Submission {
     if let zhuye_protocol::Op::UserInput {
         thread_settings, ..
     } = &mut submission.op
     {
+        let effective_approval = thread_settings.approval_policy.or(pinned_approval);
+        let policy = crate::domain::sandbox::sandbox_policy_for_turn(
+            enabled,
+            effective_approval,
+            protect_git,
+        );
         thread_settings.sandbox_policy = Some(policy);
     }
     submission

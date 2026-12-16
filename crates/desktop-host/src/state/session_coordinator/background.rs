@@ -26,6 +26,9 @@ pub(super) fn route_event(
     if !is_foreground && sid.is_none() {
         return;
     }
+    if is_foreground || sid.is_some_and(|s| contains_thread_for_session(coord, s, thread)) {
+        track_running(coord, sid, &event);
+    }
     coord.emit_scoped_thread_event(sid, is_foreground, event);
 }
 
@@ -247,6 +250,31 @@ pub(super) fn remove_background_for_deactivate(coord: &SessionCoordinator, sid: 
     }
 }
 
+/// 判断指定会话在宿主机前台或后台线程中是否仍处于运行中（含活跃回合或活跃后台命令）。
+pub(super) fn is_session_running(coord: &SessionCoordinator, sid: ThreadId) -> bool {
+    let fg_matches = *coord.bound_session_id.lock() == Some(sid);
+    let fg_thread = if fg_matches {
+        coord.thread.lock().clone()
+    } else {
+        None
+    };
+    let (active_flag, bg_thread) = {
+        let state = coord.bg_state.lock();
+        let active_flag = state.running.contains(&sid) || state.active_turns.contains(&sid);
+        let bg_thread = state
+            .threads
+            .iter()
+            .find(|(s, _)| *s == sid)
+            .map(|(_, t)| Arc::clone(t));
+        (active_flag, bg_thread)
+    };
+    if let Some(thread) = fg_thread.or(bg_thread) {
+        return !thread.cancel_token().is_cancelled()
+            && (active_flag || thread.has_active_turns() || has_live_background_tasks(&thread));
+    }
+    false
+}
+
 /// 返回后台表中当前仍在运行（活跃 Turn 或活跃后台进程）的会话 ID 集合。
 pub(super) fn live_background_session_ids(coord: &SessionCoordinator) -> HashSet<ThreadId> {
     let snapshot: Vec<(ThreadId, Arc<AgentThread>, bool)> = {
@@ -264,7 +292,7 @@ pub(super) fn live_background_session_ids(coord: &SessionCoordinator) -> HashSet
         .into_iter()
         .filter(|(_, thread, active_flag)| {
             !thread.cancel_token().is_cancelled()
-                && (*active_flag || has_live_background_tasks(thread))
+                && (*active_flag || thread.has_active_turns() || has_live_background_tasks(thread))
         })
         .map(|(sid, _, _)| sid)
         .collect()

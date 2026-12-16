@@ -154,11 +154,7 @@ mod tests {
                 provider: None,
                 at: Utc::now(),
             },
-            RolloutRecord::message(
-                t7,
-                MessageRole::User,
-                serde_json::json!("继续"),
-            ),
+            RolloutRecord::message(t7, MessageRole::User, serde_json::json!("继续")),
         ];
 
         let state = extract_legacy_goal_from_records(&records).expect("应提取出遗留目标");

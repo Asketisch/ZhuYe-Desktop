@@ -7,7 +7,7 @@
 > **Core wire format = `zhuye_protocol::Event` / `Submission` (shared with the CLI and headless `desktop_ipc_bridge`).**
 > The pure-Rust GPUI native frontend (`crates/gpui`) passes strongly-typed `Op` / `Event` values and invokes `zhuye_desktop_host::services::*` directly in-process via `HostRuntime` (zero JSON-IPC serialization overhead). The test-only headless bridge `crates/desktop-host/examples/desktop_ipc_bridge/` exposes the same service surface over JSONL envelopes for `tests/e2e_gateway/` and `tests/live/`.
 >
-> Reading order: §1 Envelope & channels → §2 Submissions & `Op` (30 variants) → §3 Events & `EventMsg` (66 variants) → §4 ID pairing → §5 Compatibility → §6 Host call surface & reducer pattern → §7 Troubleshooting.
+> Reading order: §1 Envelope & channels → §2 Submissions & `Op` (39 variants) → §3 Events & `EventMsg` (76 variants) → §4 ID pairing → §5 Compatibility → §6 Host call surface & reducer pattern → §7 Troubleshooting.
 
 ---
 
@@ -40,9 +40,9 @@ pub struct Event {
 
 ## 2. Submissions & `Op` (UI → Host)
 
-All **30** `Op` variants live in `zhuye-agent/crates/protocol/protocol/src/op.rs` and are locked by `tests/contracts/ops.json` (enforced by `op-parity.mjs`). Except for `UserInput`, which `services::agent::submit` / `submit_json` (bridge command `zhuye_submit`) takes as a complete `Submission`, every other `Op` is constructed inside its host service and delivered via `MinimalAgent::submit_op`, returning `submission.id`.
+All **39** `Op` variants live in `zhuye-agent/crates/protocol/protocol/src/op.rs` and are locked by `tests/contracts/ops.json` (enforced by `op-parity.mjs`). Except for `UserInput`, which `services::agent::submit` / `submit_json` (bridge command `zhuye_submit`) takes as a complete `Submission`, every other `Op` is constructed inside its host service and delivered via `MinimalAgent::submit_op`, returning `submission.id`.
 
-### 2.1 Protocol `Op` matrix (30 variants)
+### 2.1 Protocol `Op` matrix (39 variants)
 
 | `Op` variant (`snake_case`) | Host service entry | Headless bridge command (test-only) | Purpose |
 |---|---|---|---|
@@ -76,8 +76,9 @@ All **30** `Op` variants live in `zhuye-agent/crates/protocol/protocol/src/op.rs
 | `query_plugins` | `services::plugins::query_plugins` | — (via `plugin_capabilities_snapshot`) | Query active runtime plugins & `PluginProfile` snapshot |
 | `register_tools` | ⛔ **Intentionally unwired** | — | Reserved for SDK / `zhuye serve` remote tool bridges |
 | `tool_execution_response` | ⛔ **Intentionally unwired** | — | Reserved for SDK / `zhuye serve` remote tool execution responses |
+| `rename_session` / `query_pending_interactions` / `fork_at_turn` / `unregister_tools` / `tool_execution_output_delta` / `register_hooks` / `unregister_hooks` / `hook_invocation_response` / `custom` | 🟡 Upstream extension control plane (`RenameSession` / `ForkAtTurn` / remote hooks & custom surface) | — | Covered by `tests/contracts/ops.json` |
 
-> Total: 28 desktop-wired + 2 remote-tool-only = all 30 `Op` variants.
+> Total: 28 desktop-wired + 2 remote-tool-only + 9 extension ops = all 39 `Op` variants.
 
 ### 2.2 `Submission` & `UserInputItem`
 
@@ -106,7 +107,7 @@ Two security-critical policy layers in `Op::UserInput.thread_settings` are enfor
 
 ## 3. Events & `EventMsg` (Host → UI)
 
-All **66** `EventMsg` variants live in `zhuye-agent/crates/protocol/protocol/src/event_msg/mod.rs` and stay in three-way parity with `tests/contracts/events.json` and `crates/gpui/src/stores/reducer.rs`.
+All **76** `EventMsg` variants live in `zhuye-agent/crates/protocol/protocol/src/event_msg/mod.rs` and stay in three-way parity with `tests/contracts/events.json` and `crates/gpui/src/stores/reducer.rs`.
 
 ### 3.1 Lifecycle (7)
 
@@ -249,7 +250,17 @@ All **66** `EventMsg` variants live in `zhuye-agent/crates/protocol/protocol/src
 |---|---|
 | `background_task_updated` | `reducer/background.rs` updates `AgentState::background_tasks`; feeds bottom `BackgroundStrip`, sidebar breathing indicators, and idle `bg-wake-*` auto-wake turns |
 
-> Variant sum: `7 + 6 + 5 + 5 + 3 + 5 + 4 + 2 + 7 + 4 + 4 + 5 + 3 + 5 + 1 = 66`.
+### 3.16 Hooks / Steer / Fork & Custom extensions (10)
+
+| Variant | GPUI consumption |
+|---|---|
+| `hook_started` / `hook_finished` / `hook_invocation_request` | Hook lifecycle & remote invocation notifications (explicitly matched) |
+| `steer_queued` / `steer_drained` | Steering queue / drain notifications (explicitly matched) |
+| `session_title_updated` / `pending_interactions` / `session_forked` | Session title, pending interactions snapshot, and fork confirmation (explicitly matched) |
+| `tool_execution_cancel` | Resolves matching running `ToolCall` by `call_id` to `Error` |
+| `custom` | Open extension custom event (explicitly matched) |
+
+> Variant sum: `7 + 6 + 5 + 5 + 3 + 5 + 4 + 2 + 7 + 4 + 4 + 5 + 3 + 5 + 1 + 10 = 76`.
 
 ---
 
@@ -292,7 +303,7 @@ To test the full `services` + `AgentThread` + HTTP/SSE pipeline without spawning
 
 ### 6.3 GPUI reducer pattern
 
-1. `crates/gpui/src/stores/reducer.rs::reduce_event` exhaustively matches all 66 `EventMsg` variants, producing pure state updates and `ReduceEffects`.
+1. `crates/gpui/src/stores/reducer.rs::reduce_event` exhaustively matches all 76 `EventMsg` variants, producing pure state updates and `ReduceEffects`.
 2. `AgentStore::ingest_foreground_batch` drains batches and executes side effects (queue draining, auto-compact checks, cross-group failover, or replay convergence); `AgentStore::ingest_background_event` maintains background-session projections.
 3. Adding a new event requires updating three places in lockstep: `crates/gpui/src/stores/reducer.rs`, `crates/gpui/src/stores/contract_tests.rs`, and `tests/contracts/events.json`.
 

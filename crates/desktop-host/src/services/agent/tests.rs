@@ -247,6 +247,8 @@ async fn prepare_and_submit_turn_lazy_connects_unbound_remote_workspace() {
             approval_policy: ApprovalPolicy::Auto,
             sandbox_policy: zhuye_protocol::SandboxPolicy::WorkspaceOnly,
             context_window_size: None,
+            protocol_version: 0,
+            capabilities: Vec::new(),
         }),
     );
     let init_json = serde_json::to_string(&init_ev).unwrap();

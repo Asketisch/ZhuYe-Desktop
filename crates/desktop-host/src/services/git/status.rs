@@ -53,6 +53,8 @@ pub(crate) fn parse_status_z(
                 status: status.trim().to_string(),
                 staged: !is_worktree_only(status),
                 old_path,
+                added: 0,
+                removed: 0,
             });
         }
     }

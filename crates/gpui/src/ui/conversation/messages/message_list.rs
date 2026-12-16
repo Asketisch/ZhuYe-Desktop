@@ -15,14 +15,17 @@ use crate::stores::AgentStoreHandle;
 use crate::stores::types::Turn;
 use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::conversation::activity::GroupedTurnBlock;
-use crate::ui::conversation::message_items::{CachedTurnData, render_passive_turn_block, sync_turn_cache};
+use crate::ui::conversation::message_items::{
+    CachedTurnData, render_passive_turn_block, sync_turn_cache,
+};
 use crate::ui::conversation::message_notices::render_truncated_history_notice;
 use crate::ui::conversation::message_rows::{
-    ActivityGroupRenderOpts, ThinkingRenderOpts, TurnChangesCardCtx, render_aborted_turn_notice,
-    render_activity_group, render_thinking_block, render_turn_actions, render_turn_changes_card,
-    render_user_attachments, render_user_text_row,
+    ActivityGroupRenderOpts, ThinkingRenderOpts, TurnChangesCardCtx, block_starts_new_phase,
+    render_aborted_turn_notice, render_activity_group, render_thinking_block, render_turn_actions,
+    render_turn_changes_card, render_turn_in_progress_row, render_user_attachments,
+    render_user_text_row, turn_has_active_indicator,
 };
-use crate::ui::conversation::question_card::{QuestionCardViewProps, render_history_question_card};
+use crate::ui::conversation::question_card::render_history_question_card_for_block;
 use crate::ui::conversation::queue_strip::render_queued_strip;
 use crate::ui::conversation::scroll_follow::MessageScrollFollower;
 use crate::ui::primitives::{theme, tr};
@@ -119,7 +122,8 @@ impl MessageListView {
             return;
         }
         let empty = tr("git.clean", cx);
-        let viewer = cx.new(|cx| DiffViewerView::new(&diff, Some(&path), false, empty, cx));
+        let viewer =
+            cx.new(|cx| DiffViewerView::new_expanded_inline(&diff, Some(&path), false, empty, cx));
         self.active_diff = Some((key, viewer));
         cx.notify();
     }
@@ -163,7 +167,10 @@ impl MessageListView {
         let mut rendered_blocks = Vec::with_capacity(blocks.len());
         let read_only = self.override_turns.is_some();
 
-        for block in blocks.iter() {
+        let show_tail_in_progress =
+            is_streaming && !turn_has_active_indicator(blocks, changes.is_empty(), is_streaming);
+
+        for (idx, block) in blocks.iter().enumerate() {
             if let Some(el) = render_passive_turn_block(block, t, cx) {
                 rendered_blocks.push(el);
                 continue;
@@ -218,13 +225,15 @@ impl MessageListView {
                     ));
                 }
                 GroupedTurnBlock::ActivityGroup { key, entries } => {
+                    let is_frontier =
+                        changes.is_empty() && !blocks[idx + 1..].iter().any(block_starts_new_phase);
                     let weak = cx.entity().downgrade();
                     rendered_blocks.push(render_activity_group(
                         key.clone(),
                         entries,
                         ActivityGroupRenderOpts {
                             expanded_keys: &self.expanded_keys,
-                            turn_streaming: is_streaming,
+                            turn_streaming: is_streaming && is_frontier,
                             theme: t,
                             browser_preview: Some(&self.browser_preview),
                         },
@@ -245,28 +254,14 @@ impl MessageListView {
                         rendered_blocks.push(div().w_full().child(ent).into_any_element());
                     }
                 }
-                GroupedTurnBlock::QuestionCard {
-                    call_id,
-                    questions,
-                    status,
-                    answers,
-                    error_message,
-                    elapsed_ms,
-                } => {
+                GroupedTurnBlock::QuestionCard { call_id, .. } => {
                     let active_tab = self.question_card_tabs.get(call_id).copied().unwrap_or(0);
                     let cid_key = call_id.clone();
                     let weak = cx.entity().downgrade();
-                    rendered_blocks.push(render_history_question_card(
-                        QuestionCardViewProps {
-                            call_id,
-                            questions,
-                            status: *status,
-                            answers: answers.as_ref(),
-                            error_message: error_message.as_deref(),
-                            elapsed_ms: *elapsed_ms,
-                            active_tab,
-                            theme: t,
-                        },
+                    rendered_blocks.push(render_history_question_card_for_block(
+                        block,
+                        active_tab,
+                        t,
                         cx,
                         move |idx, _, cx| {
                             let cid = cid_key.clone();
@@ -318,6 +313,9 @@ impl MessageListView {
             .gap(px(8.0))
             .children(rendered_blocks)
             .when(!changes.is_empty(), |el| el.child(changes_card))
+            .when(show_tail_in_progress, |el| {
+                el.child(render_turn_in_progress_row(&tid_ch, t, cx))
+            })
             .when(is_aborted, |el| {
                 el.child(render_aborted_turn_notice(&tid_ch, t, cx))
             })

@@ -163,7 +163,6 @@ pub async fn stop_one_server(
     ownership.remove(tools, name)
 }
 
-/// 把 zhuye_mcp 的 transport kind 映射成 protocol 的 mirror 枚举。
 /// `[mcp_servers]` 配置段热重载：增量停止已删除/变更的服务并重启新增/变更服务。
 pub(crate) async fn reload_user_mcp(
     agent: &crate::state::MinimalAgent,
@@ -368,6 +367,10 @@ pub fn spawn_mcp_lifecycle_forwarder(
                 }
                 McpLifecycleEvent::ResourcesChanged { server } => {
                     tracing::debug!(server = %server, "MCP server resource list changed");
+                    continue;
+                }
+                McpLifecycleEvent::ResourceUpdated { server, uri } => {
+                    tracing::debug!(server = %server, uri = %uri, "MCP server resource updated");
                     continue;
                 }
                 McpLifecycleEvent::Disconnected { server, reason } => {

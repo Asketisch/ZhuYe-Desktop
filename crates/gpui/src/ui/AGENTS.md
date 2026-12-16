@@ -22,7 +22,7 @@
 
 ## 小域速览
 
-- **`workbench/`**：内置 `BrowserPanelView`（存在内置 CEF 或系统浏览器时隐藏 `br-cef-banner`，仅在裸开发构型且缺系统浏览器或出现运行时错误时显示可关闭提示条、展示可关闭 `br-error-bar` 导航错误条、含引擎切换/`DevTools` 入口） + `BrowserCanvasView`；`FilesPageView` 异步双模工作区/远端文件树・本地 LSP 诊断/远端显式停用提示・异步编辑器读写与 Diff Hunk 裁决；`GitPageView` + `GitWorktreeSection` 异步双模工作区/远端变更・分支・提交・Worktree 远程 `cwd` 切换 + PR 列表
+- **`workbench/`**：内置 `BrowserPanelView`（存在内置 CEF 或系统浏览器时隐藏 `br-cef-banner`，仅在裸开发构型且缺系统浏览器或出现运行时错误时显示可关闭提示条、展示可关闭 `br-error-bar` 导航错误条、含引擎切换/`DevTools` 入口） + `BrowserCanvasView`；`FilesPageView`（无打开工作区时保持空树）异步双模工作区/远端文件树・本地 LSP 诊断/远端显式停用提示・异步编辑器读写与 Diff Hunk 裁决；`GitPageView` + `GitWorktreeSection`（变更文件默认折叠、支持按文件展开红删绿增 Diff 与 `+added`/`−removed` 统计）异步双模工作区/远端变更・分支・提交・Worktree 远程 `cwd` 切换 + PR 列表
 - **`orchestration/`**：独立 `AgentsTabState` 与纯 `AutomationPageView` Tasks&Teams/Squad/Schedule/Autopilot/Discussion/Pipeline/SideChannel 与 `GoalsPageView`
 - **`connect/`**：`HooksPageView`；`SandboxPageView`（含 `os_level`、`allow_network`、`network_allowlist` 出站域名白名单与 `strict_network` 严格开关、`UntrustedGate` 模型命令门控诚实状态徽章与 `.git` 写保护状态，支持 `sbx-toggle-net` 即时放行/限制出站网络并热重绑、`sbx-save-net-policy` 保存域名策略及 `sbx-git-auto`/`sbx-git-lock`/`sbx-git-allow` 切换 `[sandbox].protect_git`）；独立 `KmsPanelView` 知识库；`SideChannelPanelView`（含侧通道・`/btw` 旁白问答・`arena_panel` 多模型盲测对比与胜率榜三标签页）；`RemotePageView`（`remote_page` + `remote_ssh` + `remote_actions` + `remote_history` + `known_hosts_dialog` + `remote_page_tests` + `remote_resume_tests`：掩码密码与同步本地模型组选项、自定义 ssh 路径、首次 `known_hosts` 公钥指纹确认/冲突告警弹窗、远端历史会话列表与 `--resume` 恢复、断线会话保留与 `Open Chat` 跳入对话）
 - **`telemetry/`**：`TracePageView` 新增 `TraceTab::Plugins` 渲染 `list_plugin_ui_hints` 与 `UsagePageView`（自动监听 `NavController` 与用量增量刷新）+ `usage_charts` KPI/趋势面积折线图/模型占比环形图/热力图/费率卡

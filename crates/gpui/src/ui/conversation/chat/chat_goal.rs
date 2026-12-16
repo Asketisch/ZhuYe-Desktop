@@ -118,10 +118,19 @@ pub(crate) fn goal_resume_meta_line(rec: &PersistedGoalRecord, cx: &App) -> Stri
         ],
         cx,
     );
-    match rec.stop_reason.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    match rec
+        .stop_reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(reason) => format!(
             "{meta} · {}",
-            tr_vars("chat.goalResume.stopReason", &[("reason", reason.to_string())], cx)
+            tr_vars(
+                "chat.goalResume.stopReason",
+                &[("reason", reason.to_string())],
+                cx
+            )
         ),
         None => meta,
     }

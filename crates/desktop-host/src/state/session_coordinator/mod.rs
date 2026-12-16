@@ -374,11 +374,7 @@ impl SessionCoordinator {
     }
 
     /// 检查给定 `thread` 是否仍归属于该会话当前的前台或后台保活线程。
-    pub(crate) fn owns_thread_for_session(
-        &self,
-        sid: ThreadId,
-        thread: &Arc<AgentThread>,
-    ) -> bool {
+    pub(crate) fn owns_thread_for_session(&self, sid: ThreadId, thread: &Arc<AgentThread>) -> bool {
         if self.bound_session_id() == Some(sid)
             && self
                 .thread
@@ -420,6 +416,11 @@ impl SessionCoordinator {
         background::live_background_session_ids(self)
     }
 
+    /// 判断指定会话（前/后台）在宿主机上是否仍处于未完成的运行状态。
+    pub(crate) fn is_session_running(&self, sid: ThreadId) -> bool {
+        background::is_session_running(self, sid)
+    }
+
     /// 清理持有旧配置快照的空闲后台暖线程。
     pub(crate) fn prune_idle_background(&self) {
         background::prune_idle_background(self);
@@ -446,5 +447,10 @@ impl MinimalAgent {
     /// 返回宿主机后台表中当前仍在运行的会话 ID 集合（供前端校准后台运行态徽标）。
     pub fn live_background_session_ids(&self) -> HashSet<ThreadId> {
         self.inner.sessions.live_background_session_ids()
+    }
+
+    /// 判断指定会话当前是否在宿主机前台或后台仍有活跃运行回合。
+    pub fn is_session_running(&self, sid: ThreadId) -> bool {
+        self.inner.sessions.is_session_running(sid)
     }
 }

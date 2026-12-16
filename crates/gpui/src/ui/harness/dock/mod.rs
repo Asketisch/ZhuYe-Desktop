@@ -6,6 +6,7 @@ pub mod dock_launcher;
 pub mod dock_launcher_items;
 #[cfg(all(test, feature = "test-support"))]
 mod dock_launcher_tests;
+mod dock_ops;
 pub mod dock_tabs;
 #[cfg(all(test, feature = "test-support"))]
 mod dock_ux_tests;
@@ -16,10 +17,8 @@ use gpui_kit::{
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::files::DirEntry;
 
-use crate::app::HostRuntime;
 use crate::stores::{
     AgentStoreHandle, BrowserStoreHandle, DockTabKind, ShellUiHandle, ShellUiStore,
 };
@@ -43,12 +42,12 @@ pub struct DockPanelView {
     browser: Entity<BrowserPanelView>,
     pub(crate) leaderboards: Entity<LeaderboardsView>,
     pub(crate) launcher: Entity<DockLauncherView>,
-    review_diff: Option<Entity<DiffViewerView>>,
+    pub(super) review_diff: Option<Entity<DiffViewerView>>,
     pub(crate) files_root: String,
     pub(crate) files_entries: Vec<DirEntry>,
-    files_loading: bool,
-    preview_path: Option<String>,
-    code_preview: Option<Entity<CodeViewerView>>,
+    pub(super) files_loading: bool,
+    pub(super) preview_path: Option<String>,
+    pub(super) code_preview: Option<Entity<CodeViewerView>>,
     last_workspace_rev: u64,
     files_dirty: bool,
     review_dirty: bool,
@@ -133,6 +132,12 @@ impl DockPanelView {
                 this.last_workspace_rev = rev;
                 this.files_dirty = true;
                 this.review_dirty = true;
+                // 工作区切换或清空（空白无归属会话）时立即淘汰旧文件与预览缓存，
+                // 防止 `DockLauncherView` 检索或文件树残留上一个目录条目。
+                this.files_root.clear();
+                this.files_entries.clear();
+                this.preview_path = None;
+                this.code_preview = None;
                 if dock_is_visible_tab(cx, DockTabKind::Files) {
                     this.files_dirty = false;
                     this.refresh_files(cx);
@@ -190,134 +195,6 @@ impl DockPanelView {
             this.refresh_review_diff(cx);
         }
         this
-    }
-
-    pub fn refresh_review_diff(&mut self, cx: &mut Context<Self>) {
-        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
-        };
-        cx.spawn(async move |weak, cx| {
-            let agent = host.agent.clone();
-            let diff = host
-                .spawn(async move {
-                    services::git::git_diff_async(&agent, Some(false))
-                        .await
-                        .unwrap_or_default()
-                })
-                .await
-                .unwrap_or_default();
-            let _ = weak.update(cx, |this, cx| {
-                let empty_msg = tr("git.clean", cx);
-                match &this.review_diff {
-                    Some(ent) => ent.update(cx, |v, cx| v.set_patch(&diff, None, cx)),
-                    None => {
-                        let ent =
-                            cx.new(|cx| DiffViewerView::new(&diff, None, false, empty_msg, cx));
-                        this.review_diff = Some(ent);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn refresh_files(&mut self, cx: &mut Context<Self>) {
-        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
-        };
-        self.files_loading = true;
-        cx.notify();
-        cx.spawn(async move |weak, cx| {
-            let listing = host
-                .spawn_agent(|agent| async move {
-                    services::files::list_dir_async(&agent, None, Some(4)).await
-                })
-                .await
-                .ok()
-                .and_then(|r| r.ok());
-            let _ = weak.update(cx, |this, cx| {
-                if let Some(l) = listing {
-                    this.files_root = l.root;
-                    this.files_entries = l.entries;
-                } else {
-                    this.files_root.clear();
-                    this.files_entries.clear();
-                }
-                this.files_loading = false;
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub(crate) fn open_file_preview(
-        &mut self,
-        path: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
-        };
-        let agent = host.agent.clone();
-        self.preview_path = Some(path.clone());
-        let window_handle = window.window_handle();
-        cx.notify();
-        cx.spawn(async move |weak, cx| {
-            let req_path = path.clone();
-            let file_res = if agent.is_foreground_remote() {
-                host.spawn(async move {
-                    services::files::read_file_async(&agent, &req_path)
-                        .await
-                        .ok()
-                })
-                .await
-                .ok()
-                .flatten()
-            } else {
-                cx.background_executor()
-                    .spawn(async move { services::files::read_file(&agent, &req_path).ok() })
-                    .await
-            };
-            let Some(file_res) = file_res else {
-                return;
-            };
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    if this.preview_path.as_deref() != Some(path.as_str()) {
-                        return;
-                    }
-                    let content = if file_res.binary {
-                        tr("files.binary", cx)
-                    } else {
-                        file_res.content
-                    };
-                    match &this.code_preview {
-                        Some(ent) => ent.update(cx, |v, cx| {
-                            v.set_document(path.clone(), &content, window, cx);
-                        }),
-                        None => {
-                            let ent = cx.new(|cx| {
-                                CodeViewerView::new(path.clone(), &content, true, window, cx)
-                            });
-                            this.code_preview = Some(ent);
-                        }
-                    }
-                    ShellActions::update_with_prefs(cx, |s, prefs, cx| {
-                        if s.dock_width < 600 {
-                            s.dock_width = 620;
-                            if let Some(p) = prefs {
-                                p.update(|d| d.shell_ui.dock_width = s.dock_width);
-                            }
-                            cx.notify();
-                        }
-                    });
-                    cx.notify();
-                });
-            });
-        })
-        .detach();
     }
 
     pub(crate) fn tab_title(kind: DockTabKind, custom: &str, cx: &App) -> String {

@@ -4,7 +4,7 @@
 
 ## 核心文件导航
 
-- `Inspector` 与 `inspector_ctx*`（`inspector_ctx` / `inspector_ctx_kpis` / `inspector_ctx_data` / `inspector_ctx_extract` / `inspector_ctx_turns` / `inspector_ctx_layout` / `inspector_ctx_map` / `inspector_ctx_die`・`inspector_ctx_die_data`・`inspector_ctx_die_math`・`inspector_ctx_die_paint`・`inspector_ctx_die_hud`・`inspector_ctx_die_tests` / `inspector_ctx_waffle` / `inspector_ctx_legend` / `inspector_ctx_contents` / `inspector_ctx_tests`，订阅 `AgentStoreHandle` 与 `ShellUiHandle` 并在变更处缓存 `CtxWindowData` 免去悬停全量克隆，提供「上下文窗口」交互式剖析卡片含已计数/估算/进行中状态、已用上下文与提示词缓存双 KPI、3D 硅晶核心体块沙盘（独立 `SiliconDieView` 实体隔离 120Hz 原生阻尼弹簧且静止 0 FPS 零功耗、合批纳米单元阵列、基板线性容量总线与 85% 警戒刻度、KV-Cache 前缀护盾光环、拖拽旋转与双向悬停抬升光束）+ 400 格华夫矩阵双视图切换、分类筛选明细与「本会话」火花折线图，以及溢出定位工件 `inspector.spillsTitle` 卡片（`list_session_spills`）、当前会话/模型用量摘要与 Todo 清单）
+- `Inspector` 与 `inspector_ctx*`（`inspector_ctx` / `inspector_ctx_kpis` / `inspector_ctx_data` / `inspector_ctx_extract` / `inspector_ctx_turns` / `inspector_ctx_layout` / `inspector_ctx_map` / `inspector_ctx_die`・`inspector_ctx_die_data`・`inspector_ctx_die_math`・`inspector_ctx_die_paint`・`inspector_ctx_die_hud`・`inspector_ctx_die_tests` / `inspector_ctx_waffle` / `inspector_ctx_legend` / `inspector_ctx_contents` / `inspector_ctx_tests`，订阅 `AgentStoreHandle` 与 `ShellUiHandle` 并在变更处缓存 `CtxWindowData` 免去悬停全量克隆，提供「上下文窗口」交互式剖析卡片含已计数/估算/进行中状态、已用上下文与提示词缓存双 KPI、3D 硅晶核心体块沙盘（独立 `SiliconDieView` 实体隔离 120Hz 原生阻尼弹簧且静止 0 FPS 零功耗、合批纳米单元阵列、基板线性容量总线与 85% 警戒刻度、KV-Cache 前缀护盾光环、拖拽旋转与双向悬停抬升光束）+ 400 格华夫矩阵双视图切换、分类筛选明细与「本会话」火花折线图，以及溢出定位工件 `inspector.spillsTitle` 卡片（`list_session_spills`）、当前会话/模型用量摘要与 Todo 清单）；`inspector_git` + `render` 在「变更」页签展示每文件 `+added`/`−removed` 红删绿增统计、默认全部折叠并支持单文件点击内联展开虚拟化 `Diff`（无工作区时保持为空）
 
 ## 本层契约
 
