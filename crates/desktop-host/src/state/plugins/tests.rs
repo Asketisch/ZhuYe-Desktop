@@ -342,3 +342,102 @@ async fn user_command_dirs_mounts_workspace_commands() {
     assert_eq!(first_text(&out), Some("Deploy prod cleanly."));
     assert_eq!(out.source_command.as_deref(), Some("ship"));
 }
+
+#[tokio::test]
+async fn desktop_deliverables_plugin_emits_workspace_changes_on_turn_settled() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut init = std::process::Command::new("git");
+    crate::win_process::apply_windows_no_window_std(&mut init);
+    let init_out = init
+        .args(["init"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(init_out.status.success());
+    std::fs::write(dir.path().join("hello.txt"), "line1\nline2\n").unwrap();
+
+    let tools = Arc::new(zhuye_tools::ToolRegistry::new());
+    let hooks = Arc::new(zhuye_hooks::HookEngine::new());
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    let mcp = Arc::new(zhuye_mcp::McpConnectionManager::new(tx));
+    let skills = Arc::new(zhuye_skills::SkillsCatalog::new());
+    let registry = Arc::new(zhuye_llm::ModelRegistry::new());
+    let sid = ThreadId::new();
+    let factory = Arc::new(zhuye_subagent::SubAgentFactory::new(
+        sid,
+        "anthropic/claude-sonnet-4",
+        registry.clone(),
+        None,
+        tools.clone(),
+        tokio_util::sync::CancellationToken::new(),
+        None,
+    ));
+    let _rt = zhuye_plugin::bootstrap_plugins_v2(
+        tools.clone(),
+        hooks.clone(),
+        mcp,
+        skills,
+        factory,
+        zhuye_plugin::PluginBootstrapOptions {
+            workspace: dir.path().to_path_buf(),
+            session_id: sid,
+            model_registry: registry,
+            enabled_plugins: Vec::new(),
+            disabled_plugins: Vec::new(),
+            plugin_configs: std::collections::HashMap::new(),
+            event_tx: None,
+            runtime_plugins: vec![Arc::new(
+                super::deliverables::DesktopDeliverablesPlugin::new(),
+            )],
+            prompt_sections_sink: None,
+            traffic_transforms_sink: None,
+            extra: Default::default(),
+        },
+    )
+    .await;
+
+    let present_tool = tools.get("present").expect("present tool");
+    present_tool
+        .execute(
+            zhuye_tools::ToolContext::for_workspace(dir.path().to_path_buf()),
+            serde_json::json!({"paths": ["./hello.txt"]}),
+        )
+        .await
+        .expect("present execute");
+
+    let tid = TurnId::new();
+    let decision = hooks
+        .dispatch(&HookEvent::TurnSettled {
+            turn_id: tid,
+            workspace: dir.path().to_path_buf(),
+            summary: "done".into(),
+            tool_calls: 1,
+            termination_reason: String::new(),
+            total_tokens: 0,
+            had_error: false,
+            final_assistant_text: String::new(),
+            executed_tools: Vec::new(),
+            ctx: HookContext {
+                session_id: sid,
+                turn_id: tid,
+                workspace: dir.path().to_path_buf(),
+                permission_mode: PermissionMode::Auto,
+                approval_policy: None,
+            },
+        })
+        .await;
+
+    let zhuye_hooks::HookDecision::EmitEvent(val) = decision else {
+        panic!("期望 EmitEvent(WorkspaceChanges)，实际 {decision:?}");
+    };
+    let parsed: zhuye_protocol::EventMsg = serde_json::from_value(val).unwrap();
+    let zhuye_protocol::EventMsg::WorkspaceChanges(ev) = parsed else {
+        panic!("期望 WorkspaceChanges 事件");
+    };
+    assert_eq!(ev.presented_files, vec!["hello.txt"]);
+    assert!(
+        ev.files
+            .iter()
+            .any(|f| f.path == "hello.txt" && f.presented)
+    );
+}
