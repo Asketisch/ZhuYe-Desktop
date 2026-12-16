@@ -200,13 +200,14 @@ jobs:
             echo "## windows clippy diag (exit $code)"
             echo
             echo '```text'
-            grep -E '^error' clippy-diag.log | tail -n 8
+            sed 's/\x1b\[[0-9;]*m//g' clippy-diag.log | grep -E '^error' | tail -n 8
             echo '--- tail 150 ---'
-            tail -n 150 clippy-diag.log
+            sed 's/\x1b\[[0-9;]*m//g' clippy-diag.log | tail -n 150
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           # 注解经 check-runs annotations API 匿名可读;8 条不超单步 10 条上限
-          grep -E '^error' clippy-diag.log | tail -n 8 | while IFS= read -r line; do
+          # (CARGO_TERM_COLOR=always 下错误行带 ANSI 前缀,先剥离再匹配)
+          sed 's/\x1b\[[0-9;]*m//g' clippy-diag.log | grep -E '^error' | tail -n 8 | while IFS= read -r line; do
             printf '::error::%s\n' "$line"
           done
           printf '::error::clippy exit %s (详见 run summary)\n' "$code"
