@@ -158,8 +158,15 @@ fn create_symlink_entry(_target: &Path, link_path: &Path) -> Result<(), String> 
     ))
 }
 
+/// 构造在 Windows 下隐藏控制台窗口的外部解包命令。
+fn no_window_std_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    crate::win_process::apply_windows_no_window_std(&mut cmd);
+    cmd
+}
+
 fn extract_tar_archive_with_bin(tar_bin: &Path, archive: &Path, dest: &Path) -> Result<(), String> {
-    let list = std::process::Command::new(tar_bin)
+    let list = no_window_std_command(tar_bin)
         .arg("-tvf")
         .arg(archive)
         .output()
@@ -171,7 +178,7 @@ fn extract_tar_archive_with_bin(tar_bin: &Path, archive: &Path, dest: &Path) -> 
         ));
     }
 
-    let names = std::process::Command::new(tar_bin)
+    let names = no_window_std_command(tar_bin)
         .arg("-tf")
         .arg(archive)
         .output()
@@ -205,7 +212,7 @@ fn extract_tar_archive_with_bin(tar_bin: &Path, archive: &Path, dest: &Path) -> 
         }
     }
 
-    let status = std::process::Command::new(tar_bin)
+    let status = no_window_std_command(tar_bin)
         .arg("-xf")
         .arg(archive)
         .arg("-C")
@@ -236,7 +243,7 @@ pub fn extract_zip_archive_safely(archive: &Path, dest: &Path) -> Result<(), Str
             }
         }
     }
-    let verbose = std::process::Command::new("unzip")
+    let verbose = no_window_std_command("unzip")
         .arg("-Z")
         .arg(archive)
         .output()
@@ -254,7 +261,7 @@ pub fn extract_zip_archive_safely(archive: &Path, dest: &Path) -> Result<(), Str
             return Err(format!("zip 归档包含链接条目（已拦截）: {line}"));
         }
     }
-    let list = std::process::Command::new("unzip")
+    let list = no_window_std_command("unzip")
         .arg("-Z")
         .arg("-1")
         .arg(archive)
@@ -271,7 +278,7 @@ pub fn extract_zip_archive_safely(archive: &Path, dest: &Path) -> Result<(), Str
             return Err(format!("zip 归档包含非法路径条目（已拦截）: {entry}"));
         }
     }
-    let status = std::process::Command::new("unzip")
+    let status = no_window_std_command("unzip")
         .arg("-q")
         .arg("-o")
         .arg(archive)

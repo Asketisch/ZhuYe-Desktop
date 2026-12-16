@@ -53,6 +53,7 @@ pub async fn probe_node_version() -> Result<String, String> {
         "未检测到 Node.js（需要 >= 20），请先安装 Node.js 或使用 Homebrew / nvm".to_string()
     })?;
     let mut cmd = Command::new(&node_bin);
+    crate::win_process::apply_windows_no_window_tokio(&mut cmd);
     cmd.arg("-v").stdin(Stdio::null()).kill_on_drop(true);
     let out = tokio::time::timeout(Duration::from_secs(5), cmd.output())
         .await
@@ -300,6 +301,7 @@ async fn run_npm_install(
 ) -> Result<(), String> {
     std::fs::create_dir_all(prefix).map_err(|e| format!("创建托管目录失败: {e}"))?;
     let mut cmd = Command::new(npm_bin);
+    crate::win_process::apply_windows_no_window_tokio(&mut cmd);
     cmd.arg("install")
         .arg("--prefix")
         .arg(prefix)
@@ -348,6 +350,7 @@ async fn run_install_browser(
     let mut last_err = String::new();
     for host in hosts {
         let mut cmd = Command::new(cli_bin);
+        crate::win_process::apply_windows_no_window_tokio(&mut cmd);
         cmd.arg("install-browser")
             .arg(browser)
             .env("NO_UPDATE_NOTIFIER", "1")

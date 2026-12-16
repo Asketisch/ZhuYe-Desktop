@@ -13,10 +13,8 @@ use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 
 use super::RemoteHost;
-use super::transport::{
-    SSH_BIN_ENV, apply_windows_no_window_tokio, ensure_known_hosts_file, known_hosts_path,
-    resolve_ssh_tool,
-};
+use super::transport::{SSH_BIN_ENV, ensure_known_hosts_file, known_hosts_path, resolve_ssh_tool};
+use crate::win_process::apply_windows_no_window_tokio;
 
 /// 单条探测到的远端 SSH 主机公钥与指纹。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

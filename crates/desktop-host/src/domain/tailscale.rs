@@ -91,7 +91,7 @@ async fn run_probe() -> std::result::Result<TailscaleStatus, String> {
         .arg("version")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    crate::state::remote::transport::apply_windows_no_window_tokio(&mut ver_cmd);
+    crate::win_process::apply_windows_no_window_tokio(&mut ver_cmd);
     let version_output = tokio::time::timeout(PROBE_TIMEOUT, ver_cmd.output())
         .await
         .map_err(|_| "tailscale version timed out".to_string())?
@@ -110,7 +110,7 @@ async fn run_probe() -> std::result::Result<TailscaleStatus, String> {
         .args(["status", "--json=true"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    crate::state::remote::transport::apply_windows_no_window_tokio(&mut st_cmd);
+    crate::win_process::apply_windows_no_window_tokio(&mut st_cmd);
     let status_output = tokio::time::timeout(PROBE_TIMEOUT, st_cmd.output())
         .await
         .map_err(|_| "tailscale status timed out".to_string())?
