@@ -355,3 +355,46 @@ fn browser_code_diff_markdown_and_emblem_entities_mount_cleanly(cx: &mut TestApp
     assert_eq!(language_from_path("Cargo.lock"), Some("json"));
     assert_eq!(clamp_code_preview("你好abc", 4), ("你", true));
 }
+
+#[gpui_kit::test]
+async fn emblem_animates_when_active_and_keeps_static_frame_when_paused_early(
+    cx: &mut TestAppContext,
+) {
+    // 1. 开启动效模式：run_until_parked 后应异步产生活动首帧，推进时钟应生成下一帧
+    let emblem = cx.new(|cx| ZhuyeEmblemView::new(px(180.0), false, cx));
+    cx.run_until_parked();
+    let ptr0 = emblem.read_with(cx, |v, _| {
+        assert!(!v.is_paused());
+        assert!(v.has_frame(), "开启动效时应在首轮调度后生成第 0 帧");
+        v.current_frame_ptr().expect("frame ptr 0")
+    });
+
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(30));
+    cx.run_until_parked();
+    let ptr1 = emblem.read_with(cx, |v, _| v.current_frame_ptr().expect("frame ptr 1"));
+    assert_ne!(ptr0, ptr1, "经过一帧周期后应合成新的动态帧");
+
+    // 2. 主动暂停后推进时钟应冻结在当前帧，不再产生新纹理分配
+    emblem.update(cx, |v, cx| v.set_paused(true, cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(30));
+    cx.run_until_parked();
+    let ptr2 = emblem.read_with(cx, |v, _| {
+        assert!(v.is_paused());
+        v.current_frame_ptr().expect("frame ptr 2")
+    });
+    assert_eq!(ptr1, ptr2, "暂停后应保持 0FPS 冻结帧");
+
+    // 3. 构造后首帧尚未就绪即调用 set_paused(true)：仍应补齐静态首帧而非永久空白
+    let early_paused = cx.new(|cx| ZhuyeEmblemView::new(px(180.0), false, cx));
+    early_paused.update(cx, |v, cx| v.set_paused(true, cx));
+    cx.run_until_parked();
+    early_paused.read_with(cx, |v, _| {
+        assert!(v.is_paused());
+        assert!(
+            v.has_frame(),
+            "首帧未就绪即暂停时仍应一次性补齐静态首帧，不能长期空白"
+        );
+    });
+}
