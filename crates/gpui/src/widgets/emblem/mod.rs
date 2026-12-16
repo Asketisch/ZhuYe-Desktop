@@ -56,14 +56,18 @@ impl ZhuyeEmblemView {
         this
     }
 
-    /// 切换暂停状态（切走页面 / 窗口失焦时降为 0FPS 零功耗）。
+    /// 切换暂停状态（切走页面 / 窗口失焦时降为 0FPS 零功耗；若尚未生成首帧则先补齐静态首帧）。
     pub fn set_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
         if self.paused == paused {
             return;
         }
         self.paused = paused;
         if paused || self.reduced_motion {
-            self._ticker = None;
+            if self.current_frame.is_none() && !self.reduced_motion {
+                self.spawn_static_frame(cx);
+            } else {
+                self._ticker = None;
+            }
         } else {
             self.start_ticker(cx);
         }
@@ -80,6 +84,57 @@ impl ZhuyeEmblemView {
     /// 返回当前徽记像素边长。
     pub fn size_px(&self) -> f32 {
         self.size.as_f32()
+    }
+
+    /// 返回当前是否处于暂停冻结状态。
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// 返回当前是否已生成至少一帧可渲染图像。
+    pub fn has_frame(&self) -> bool {
+        self.current_frame.is_some()
+    }
+
+    /// 返回当前帧纹理地址（供测试校验帧推进与静止冻结）。
+    #[cfg(test)]
+    pub(crate) fn current_frame_ptr(&self) -> Option<usize> {
+        self.current_frame
+            .as_ref()
+            .map(|frame| Arc::as_ptr(frame) as usize)
+    }
+
+    /// 返回当前帧图像句柄（供无头测试核验窗口图集上传状态）。
+    #[cfg(test)]
+    pub(crate) fn current_frame_image(&self) -> Option<Arc<RenderImage>> {
+        self.current_frame.clone()
+    }
+
+    /// 异步合成 `t = 0.0` 静态首帧，确保在尚未生成任何帧即被暂停时仍能展示静态徽记。
+    fn spawn_static_frame(&mut self, cx: &mut Context<Self>) {
+        let weak = cx.weak_entity();
+        self._ticker = Some(cx.spawn(async move |_, cx| {
+            let frame = cx
+                .background_executor()
+                .spawn(async move {
+                    let pixmap = render_emblem_pixmap_at(0.0);
+                    super::pixmap_to_render_image(&pixmap)
+                })
+                .await;
+            cx.update(|cx| {
+                if let Some(entity) = weak.upgrade() {
+                    entity.update(cx, |view, cx| {
+                        if view.current_frame.is_none() {
+                            view.current_frame = Some(frame);
+                            cx.notify();
+                        }
+                        if view.paused || view.reduced_motion {
+                            view._ticker = None;
+                        }
+                    });
+                }
+            });
+        }));
     }
 
     fn start_ticker(&mut self, cx: &mut Context<Self>) {
