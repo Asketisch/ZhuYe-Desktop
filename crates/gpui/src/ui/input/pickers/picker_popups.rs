@@ -274,11 +274,12 @@ pub(crate) fn render_picker_popup_body(
                                     s.refresh_all(cx);
                                 });
                                 NavController::notify_model_config_changed(cx);
-                                if let Ok(Err(e)) = res
-                                    && let Some(h) = cx.try_global::<AgentStoreHandle>().cloned()
-                                {
+                                if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                                     h.0.update(cx, |st, cx| {
-                                        st.push_toast(ToastKind::Error, e.msg, cx);
+                                        st.refresh_goal_from_host(&host.agent, cx);
+                                        if let Ok(Err(e)) = res {
+                                            st.push_toast(ToastKind::Error, e.msg, cx);
+                                        }
                                     });
                                 }
                             });

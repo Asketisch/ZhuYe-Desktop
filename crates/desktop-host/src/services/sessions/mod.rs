@@ -2,6 +2,7 @@
 
 mod bind;
 mod crud;
+pub mod goal_sidecar;
 pub mod import;
 mod list;
 mod name;
@@ -24,6 +25,10 @@ pub use bind::{
 pub use crud::{
     archive_session, delete_session, export_session_json, fork_session, replay_session_records,
     unarchive_session,
+};
+pub use goal_sidecar::{
+    PersistedGoalRecord, load_recoverable_goal, paused_record, read_goal_sidecar,
+    read_goal_sidecar_state, write_goal_sidecar,
 };
 pub use import::{
     discover_importable_sessions, discover_importable_sessions_scoped, import_sessions,

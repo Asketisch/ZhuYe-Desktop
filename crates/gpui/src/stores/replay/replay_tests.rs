@@ -431,3 +431,66 @@ fn replay_hides_goal_continuation_user_bubbles_for_wrapped_and_legacy_records() 
         )));
     }
 }
+
+#[test]
+fn detect_truncated_history_flags_missing_meta_with_mid_turn_start() {
+    use super::replay_reconcile::detect_truncated_history;
+
+    let tid = TurnId::new();
+    let sid = ThreadId::new();
+
+    // 1. 含 SessionMeta 的完整会话不误报。
+    let full = vec![
+        RolloutRecord::SessionMeta {
+            session_id: sid,
+            model: "m".into(),
+            started_at: chrono::Utc::now(),
+            workspace: None,
+            parent_session_id: None,
+        },
+        RolloutRecord::Message {
+            turn_id: tid,
+            role: MessageRole::User,
+            content: serde_json::json!("hello"),
+        },
+    ];
+    let (full_turns, _) = turns_from_rollout(&full);
+    assert!(!detect_truncated_history(&full, &full_turns));
+
+    // 2. 分片头部重写的 SessionMeta + PromptSelectionChanged 之后紧跟 ToolExecution（真实 5c363fcc 形态）。
+    let truncated = vec![
+        RolloutRecord::SessionMeta {
+            session_id: sid,
+            model: "m".into(),
+            started_at: chrono::Utc::now(),
+            workspace: None,
+            parent_session_id: None,
+        },
+        RolloutRecord::PromptSelectionChanged { selection: None },
+        RolloutRecord::ToolExecution {
+            session_id: sid,
+            turn_id: tid,
+            call_id: "c1".into(),
+            tool_name: "read_file".into(),
+            phase: ToolExecutionPhase::Started,
+            is_error: None,
+            at: chrono::Utc::now(),
+        },
+        RolloutRecord::Message {
+            turn_id: tid,
+            role: MessageRole::Assistant,
+            content: serde_json::json!("mid turn output"),
+        },
+    ];
+    let (truncated_turns, _) = turns_from_rollout(&truncated);
+    assert!(detect_truncated_history(&truncated, &truncated_turns));
+
+    // 3. 合成测试夹具（首条是完整 UserText，虽无 SessionMeta）不误报截断。
+    let synthetic = vec![RolloutRecord::Message {
+        turn_id: tid,
+        role: MessageRole::User,
+        content: serde_json::json!("normal user prompt"),
+    }];
+    let (syn_turns, _) = turns_from_rollout(&synthetic);
+    assert!(!detect_truncated_history(&synthetic, &syn_turns));
+}

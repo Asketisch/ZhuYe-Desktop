@@ -69,6 +69,7 @@ pub(super) fn start_forwarder(
         tracing::info!("[zhuye-gui] session forward task started");
         while let Some(event) = session_rx.recv().await {
             track_running(&inner.sessions, sid, &event);
+            crate::state::reload::goal::track_goal_event(&inner, &thread, sid, &event);
             // 对带 submission id 的同步应答（SideChannel / PluginState / Error /
             // PromptList / PromptSwitched），`state::submit` 已从 per-turn 通道转发；
             // 与上游 `exec/src/serve.rs` 同口径跳过广播副本，避免前端/测试收到双份事件。
@@ -276,4 +277,18 @@ fn has_live_background_tasks(thread: &AgentThread) -> bool {
             zhuye_core::BackgroundTaskStatus::Pending | zhuye_core::BackgroundTaskStatus::Running
         )
     })
+}
+
+/// 判断给定 `thread` 是否仍登记在 `sid` 的后台保活列表中。
+pub(super) fn contains_thread_for_session(
+    coord: &SessionCoordinator,
+    sid: ThreadId,
+    thread: &Arc<AgentThread>,
+) -> bool {
+    coord
+        .bg_state
+        .lock()
+        .threads
+        .iter()
+        .any(|(s, t)| *s == sid && Arc::ptr_eq(t, thread))
 }

@@ -12,6 +12,7 @@ use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
 use crate::ui::connect::known_hosts_dialog::{
     KnownHostsPrompt, PendingRemoteAction, render_known_hosts_modal,
 };
+use crate::ui::conversation::chat_goal::goal_resume_card_key;
 use crate::ui::conversation::chat_view::{ChatChromeKey, ChatView};
 use crate::ui::harness::todo_capsule::spawn_git_meta_refresh;
 use crate::ui::nav::{ChatViewMode, NavState};
@@ -40,6 +41,7 @@ pub(crate) fn compute_chat_chrome_key(
         extra,
         used,
         st.remote_status_rev(),
+        goal_resume_card_key(st.recoverable_goal()),
     )
 }
 

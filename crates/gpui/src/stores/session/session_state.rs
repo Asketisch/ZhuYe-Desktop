@@ -38,6 +38,11 @@ pub struct SessionState {
     pub(in crate::stores) last_error: Option<String>,
     pub(in crate::stores) worktree_intent: Option<WorktreeIntent>,
     pub(in crate::stores) goal_active: bool,
+    /// 旧版 3 分片上限导致早期记录被删除时为 `true`，供顶栏提示用户早期上下文已不可追溯。
+    pub(in crate::stores) history_truncated: bool,
+    /// 未自动挂载时供 UI 展示「恢复并继续」的断电/报错 Goal 断点记录。
+    pub(in crate::stores) recoverable_goal:
+        Option<zhuye_desktop_host::services::sessions::PersistedGoalRecord>,
     pub(in crate::stores) subagents: SubagentsState,
     pub(in crate::stores) background_tasks: Vec<BackgroundTaskMirror>,
     pub(in crate::stores) last_routing: Option<RoutingSnapshot>,
@@ -168,6 +173,12 @@ impl SessionState {
         }
         if self.remote_host.is_none() {
             self.remote_host = bg.remote_host;
+        }
+        if bg.history_truncated {
+            self.history_truncated = true;
+        }
+        if self.recoverable_goal.is_none() {
+            self.recoverable_goal = bg.recoverable_goal;
         }
     }
 }

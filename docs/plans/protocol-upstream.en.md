@@ -39,7 +39,7 @@
 - **Billing/exhaustion classification**: `zhuye-llm` classifies provider billing/quota exhaustion errors into `RetryAction::QuotaExhausted` and the `quota_exhausted` outcome code.
 - **Wallet & quota aggregation**: multi-provider wallet/plan quota polling aggregates via `QuotaSnapshot` in `services::quota` and renders balances and cooldown timers in Settings and Models views.
 - **Smart-switch orchestrator**: the gated bundled plugin `smart-switch` is enabled by default alongside `[[model_group]]` failover and `RoutingEventKind::group_drained`.
-- **Clean upstream alignment**: Desktop carries no un-upstreamed local patch fork against `zhuye-agent`; engine upgrades track the submodule strictly via [../development/submodule-sync.en.md](../development/submodule-sync.en.md) and [../../SUBMODULE.md](../../SUBMODULE.md).
+- **Upstream sync & temporary desktop patches**: Engine upgrades track the submodule via [../development/submodule-sync.en.md](../development/submodule-sync.en.md) and [../../SUBMODULE.md](../../SUBMODULE.md); `desktop-patches` (`77b98ed`) temporarily carries two non-protocol reliability fixes (`zhuye-rollout` lossless segment retention and `GoalController::from_state` / `GoalModePlugin::with_initial_state`) pending upstream PR merge.
 
 ## 4. Upstream Roadmap (Prioritized)
 

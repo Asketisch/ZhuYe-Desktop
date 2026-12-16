@@ -13,7 +13,7 @@ use super::SessionCoordinator;
 use super::background::{demote_background, start_forwarder};
 use crate::state::MinimalAgent;
 use crate::state::exec_tools::unwire_goal_queue;
-use crate::state::thread_factory::construct_thread_with_prompt;
+use crate::state::thread_factory::construct_thread_with_restore;
 
 /// 将当前前台会话退居后台并恢复到基于最新工作区的未绑定占位态。
 ///
@@ -64,8 +64,14 @@ pub(super) fn unbind_foreground(
         return Ok(());
     }
 
-    let placeholder =
-        construct_thread_with_prompt(agent, None, Vec::new(), None::<PermissionMode>, None)?;
+    let placeholder = construct_thread_with_restore(
+        agent,
+        None,
+        Vec::new(),
+        None::<PermissionMode>,
+        None,
+        None,
+    )?;
 
     let old_thread = {
         let mut slot = coord.thread.lock();

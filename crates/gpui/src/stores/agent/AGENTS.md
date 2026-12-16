@@ -8,8 +8,8 @@
 |---|---|
 | `agent_effects.rs` | `AgentStore` 副作用调度与通知/重同步辅助实现（保持主 store 文件 ≤ 500 行）。 |
 | `agent_ingest.rs` | 窗口-会话严格绑定（`WindowSessionBinding`）、`clear_to_home_with_workspace` 保留远端上下文回首页与 `ingest_scoped_batch` 单一作用域事件分流。 |
-| `agent_store.rs` | GPUI 前台核心 Agent 状态实体（整合后台切换、水合绑定含 `remote_host` 同步、队列、自动压缩与 Failover）。 |
-| `agent_store_actions.rs` | `AgentStore` 对外语义写操作收口（消除视图层对 `AgentState` 字段的直接写入）。 |
+| `agent_store.rs` | GPUI 前台核心 Agent 状态实体（整合后台切换、水合绑定含 `remote_host` / `history_truncated` / `recoverable_goal` 同步、队列、自动压缩与 Failover）。 |
+| `agent_store_actions.rs` | `AgentStore` 对外语义写操作收口（含 `refresh_goal_from_host` 与 `set_recoverable_goal`；消除视图层对 `AgentState` 字段的直接写入）。 |
 | `agent_store_ops.rs` | AgentStore 的交互回执响应、转向提交、未绑定远端工作区延迟 SSH 建连晋升 `promote_pending_remote_session` 与新会话偏好同步动作。 |
 | `agent_store_reads.rs` | `AgentStore` 只读投影与查询接口（含 `remote_host_by_session` 远程主机映射；与写变更/异步副作用隔离）。 |
 | `mod.rs` | agent 子域。 |

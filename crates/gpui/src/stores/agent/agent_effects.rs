@@ -181,7 +181,13 @@ impl AgentStore {
                     .await
                     .unwrap_or(false);
                 if ok {
-                    cx.update(NavController::notify_model_config_changed);
+                    cx.update(|cx| {
+                        NavController::notify_model_config_changed(cx);
+                        if let Some(h) = cx.try_global::<crate::stores::AgentStoreHandle>().cloned()
+                        {
+                            h.0.update(cx, |s, cx| s.refresh_goal_from_host(&host.agent, cx));
+                        }
+                    });
                 }
             })
             .detach();

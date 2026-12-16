@@ -10,7 +10,7 @@ use crate::session_replay::{replay_session, sessions_base};
 use crate::state::MinimalAgent;
 
 /// `bind_session` 的返回结构。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct BindSessionOutput {
     /// 绑定后线程的当前 PermissionMode（线格式字符串，如 `"plan"`）。
     pub permission_mode: String,
@@ -20,6 +20,9 @@ pub struct BindSessionOutput {
     /// 该会话的提示词选择 override（`None` = 跟随全局默认）。
     #[serde(default)]
     pub prompt_selection: Option<PromptSelection>,
+    /// 该会话可恢复的未完成/被中断目标快照（无或已终结时为 `None`）。
+    #[serde(default)]
+    pub recoverable_goal: Option<super::PersistedGoalRecord>,
 }
 
 /// 预分配一个新 session id（路由用，不在此落盘，避免空 JSONL）。
@@ -54,6 +57,7 @@ pub async fn bind_session_with_records(
                 permission_mode: mode,
                 pending_gates: Vec::new(),
                 prompt_selection: None,
+                recoverable_goal: None,
             },
             records,
         ));
@@ -130,11 +134,20 @@ pub async fn bind_session_with_records(
             _ => None,
         })
         .flatten();
+    let recoverable_goal = if let Some(live) = agent.goal_snapshot()
+        && live.status == zhuye_protocol::GoalStatus::Active
+    {
+        crate::state::reload::goal::record_entered_goal(agent, id);
+        None
+    } else {
+        super::goal_sidecar::load_recoverable_goal(&base, id, &records)
+    };
     Ok((
         BindSessionOutput {
             permission_mode: mode,
             pending_gates,
             prompt_selection,
+            recoverable_goal,
         },
         records,
     ))

@@ -158,6 +158,18 @@ impl AgentState {
         self.current.goal_active
     }
 
+    /// 历史早期分片因旧版滚动保留上限丢失时的截断提示标记。
+    pub fn history_truncated(&self) -> bool {
+        self.current.history_truncated
+    }
+
+    /// 未自动激活但可人工一键恢复的 Goal 断点状态（旧版回退提取或暂停/失败侧车）。
+    pub fn recoverable_goal(
+        &self,
+    ) -> Option<&zhuye_desktop_host::services::sessions::PersistedGoalRecord> {
+        self.current.recoverable_goal.as_ref()
+    }
+
     /// 当前会话子代理进度与状态总览。
     pub fn subagents(&self) -> &SubagentsState {
         &self.current.subagents
@@ -290,6 +302,8 @@ impl AgentState {
             last_error: self.current.last_error.clone(),
             worktree_intent: self.current.worktree_intent.clone(),
             goal_active: self.current.goal_active,
+            history_truncated: self.current.history_truncated,
+            recoverable_goal: self.current.recoverable_goal.clone(),
             subagents: self.current.subagents.clone(),
             background_tasks: self.current.background_tasks.clone(),
             last_routing: self.current.last_routing.clone(),

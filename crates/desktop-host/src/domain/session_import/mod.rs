@@ -1,5 +1,6 @@
 //! 外部 Agent 会话历史发现、解析、预演与导入领域模块（UI 无关）。
 
+pub mod goal_recovery;
 pub mod session_title;
 #[cfg(test)]
 mod session_title_tests;

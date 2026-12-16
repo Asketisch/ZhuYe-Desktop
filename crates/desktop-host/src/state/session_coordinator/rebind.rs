@@ -10,7 +10,7 @@ use zhuye_protocol::{PermissionMode, ThreadId};
 use super::SessionCoordinator;
 use super::background::{clear_background, demote_background, start_forwarder, take_background};
 use crate::state::MinimalAgent;
-use crate::state::thread_factory::construct_thread_with_prompt;
+use crate::state::thread_factory::construct_thread_with_restore;
 
 /// 把 `agent` 的当前线程换绑到指定 `sid`（带历史 preload 与可选权限模式）。
 pub(super) fn rebind_session(
@@ -41,7 +41,7 @@ pub(super) fn rebind_session_with_recovery(
         hydrated.initial_messages.clone(),
         initial_mode,
         false,
-        |a, s, p, m| construct_thread_with_prompt(a, s, p, m, initial_prompt),
+        |a, s, p, m| construct_thread_with_restore(a, s, p, m, initial_prompt.clone(), None),
         Some(hydrated),
     )
 }
@@ -57,14 +57,15 @@ pub(super) fn rebind_session_forced(
     rebind_session_inner(coord, agent, sid, preload, initial_mode, true)
 }
 
-/// 强制重绑当前会话并沿用旧线程上的显式提示词选择策略。
-pub(super) fn rebind_session_forced_with_prompt(
+/// 强制重绑当前会话并沿用旧线程上的提示词选择与需保活的 Goal 状态。
+pub(super) fn rebind_session_forced_with_restore(
     coord: &SessionCoordinator,
     agent: &MinimalAgent,
     sid: ThreadId,
     preload: Vec<ChatMessage>,
     initial_mode: Option<PermissionMode>,
     initial_prompt: Option<zhuye_protocol::PromptSelection>,
+    initial_goal: Option<(zhuye_protocol::GoalState, bool)>,
 ) -> anyhow::Result<()> {
     rebind_session_with(
         coord,
@@ -73,7 +74,16 @@ pub(super) fn rebind_session_forced_with_prompt(
         preload,
         initial_mode,
         true,
-        |a, s, p, m| construct_thread_with_prompt(a, s, p, m, initial_prompt),
+        |a, s, p, m| {
+            construct_thread_with_restore(
+                a,
+                s,
+                p,
+                m,
+                initial_prompt.clone(),
+                initial_goal.clone(),
+            )
+        },
         None,
     )
 }
@@ -99,7 +109,7 @@ fn rebind_session_inner(
             } else {
                 None
             };
-            construct_thread_with_prompt(a, s, p, m, initial_prompt)
+            construct_thread_with_restore(a, s, p, m, initial_prompt, None)
         },
         None,
     )

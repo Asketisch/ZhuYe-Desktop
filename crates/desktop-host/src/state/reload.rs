@@ -22,6 +22,7 @@ use tracing::{info, warn};
 use zhuye_config::{ConfigDiff, ConfigSection, ZhuyeConfig};
 
 use super::MinimalAgent;
+use goal::{capture_goal_reload_snapshot, sync_restored_goal_after_reload};
 pub(crate) use smart_prompt::read_smart_prompt_snapshot;
 use smart_prompt::{capture_prompt_reload_snapshot, maybe_switch_auto_prompt_after_model_change};
 
@@ -106,6 +107,7 @@ pub(crate) async fn hot_reload_provider_stack(
         let _ = agent.wait_for_plugins(&thread).await;
     }
     let prev_prompt_snapshot = capture_prompt_reload_snapshot(agent, old, &old_model_spec);
+    let prev_goal_snapshot = capture_goal_reload_snapshot(agent);
     let current_thread = agent.current_thread();
     let budget_update = (old.token_budget != new.token_budget).then(|| {
         zhuye_core::config::token_budget_from_env(
@@ -168,6 +170,9 @@ pub(crate) async fn hot_reload_provider_stack(
             goal_changed,
             sanitize_changed,
             preserved,
+            goal_changed
+                .then(|| prev_goal_snapshot.clone())
+                .flatten(),
         ))
         .await
         {
@@ -309,16 +314,18 @@ pub(crate) async fn hot_reload_provider_stack(
     let override_prompt = prev_prompt_snapshot
         .as_ref()
         .and_then(|snap| snap.override_sel.clone());
-    match agent.sessions().rebind_forced_with_prompt(
+    match agent.sessions().rebind_forced_with_restore(
         agent,
         sid,
         preload,
         current_mode,
         override_prompt,
+        prev_goal_snapshot,
     ) {
         Ok(()) => {
             if let Some(thread) = agent.current_thread() {
                 let _ = agent.wait_for_plugins(&thread).await;
+                sync_restored_goal_after_reload(agent, sid);
                 if model_changed {
                     maybe_switch_auto_prompt_after_model_change(
                         agent,
@@ -399,6 +406,9 @@ fn finish_reload(agent: &MinimalAgent, errors: Vec<String>) -> Option<String> {
     (!errors.is_empty()).then(|| errors.join("; "))
 }
 
+pub(crate) mod goal;
+#[cfg(test)]
+mod goal_tests;
 #[cfg(test)]
 mod prompt_switch_tests;
 mod smart_prompt;

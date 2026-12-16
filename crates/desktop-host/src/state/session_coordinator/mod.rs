@@ -352,23 +352,43 @@ impl SessionCoordinator {
         rebind::rebind_session_forced(self, agent, sid, preload, initial_mode)
     }
 
-    /// 强制重绑当前会话，同时把旧线程上的显式提示词选择注入新挂载的 `SmartPromptPlugin`。
-    pub(crate) fn rebind_forced_with_prompt(
+    /// 强制重绑当前会话，同时注入旧线程的提示词选择与需保活的 Goal 状态。
+    pub(crate) fn rebind_forced_with_restore(
         &self,
         agent: &MinimalAgent,
         sid: ThreadId,
         preload: Vec<ChatMessage>,
         initial_mode: Option<PermissionMode>,
         initial_prompt: Option<zhuye_protocol::PromptSelection>,
+        initial_goal: Option<(zhuye_protocol::GoalState, bool)>,
     ) -> anyhow::Result<()> {
-        rebind::rebind_session_forced_with_prompt(
+        rebind::rebind_session_forced_with_restore(
             self,
             agent,
             sid,
             preload,
             initial_mode,
             initial_prompt,
+            initial_goal,
         )
+    }
+
+    /// 检查给定 `thread` 是否仍归属于该会话当前的前台或后台保活线程。
+    pub(crate) fn owns_thread_for_session(
+        &self,
+        sid: ThreadId,
+        thread: &Arc<AgentThread>,
+    ) -> bool {
+        if self.bound_session_id() == Some(sid)
+            && self
+                .thread
+                .lock()
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, thread))
+        {
+            return true;
+        }
+        background::contains_thread_for_session(self, sid, thread)
     }
 
     /// 将当前前台会话退居后台保活并重建基于最新工作区的未绑定占位线程。

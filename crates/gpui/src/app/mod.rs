@@ -159,9 +159,10 @@ pub(crate) fn wire_menu_commands(cx: &mut App) {
                             NavController::notify_model_config_changed(cx);
                             let locale = I18nState::current_locale(cx);
                             let msg = t_vars("menu.modelCycled", locale, &[("group", &next_label)]);
-                            agent_store
-                                .0
-                                .update(cx, |s, cx| s.push_toast(ToastKind::Info, msg, cx));
+                            agent_store.0.update(cx, |s, cx| {
+                                s.refresh_goal_from_host(&host.agent, cx);
+                                s.push_toast(ToastKind::Info, msg, cx);
+                            });
                         }
                         Ok(Err(e)) => {
                             agent_store

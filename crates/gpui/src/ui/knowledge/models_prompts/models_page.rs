@@ -122,11 +122,12 @@ impl ModelsPageView {
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.switching = None;
-                if let Ok(Err(e)) = res
-                    && let Some(h) = cx.try_global::<AgentStoreHandle>().cloned()
-                {
+                if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                     h.0.update(cx, |s, cx| {
-                        s.push_toast(ToastKind::Error, e.msg, cx);
+                        s.refresh_goal_from_host(&host.agent, cx);
+                        if let Ok(Err(e)) = res {
+                            s.push_toast(ToastKind::Error, e.msg, cx);
+                        }
                     });
                 }
                 this.refresh(cx);

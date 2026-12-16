@@ -344,6 +344,7 @@ impl AgentStore {
                 Ok(Ok(turn_res)) => {
                     if had_goal {
                         this.state.current.goal_active = true;
+                        this.state.current.recoverable_goal = None;
                     }
                     if let Some(sid) = created_sid
                         && this.state.current.loaded_session_id.as_deref() == Some(sid.as_str())

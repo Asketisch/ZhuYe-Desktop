@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（49 个只读上游 crate）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `1f081e4`（上一审计 `cac2495`）。上游合入 `v0.1.26` 及共享 CI/工作台批（`cac2495`..`1f081e4`）：**协议枚举变体计数零变化（`Op` 30 / `EventMsg` 66）、workspace crate 清单保持 49 键且工作区外部依赖与 `zhuye-session` / `zhuye-config` 装配面零变化**；上游仅升级自身工作区版本号至 `0.1.26`、修复 `zhuye-shell` 增量读单测竞态，并新增三仓共享 Ubuntu 24.04 跨平台 Docker CI 容器底座（`docker/`）与两段式发版/派发脚本；桌面端已在 `7c6bf59` 通过 `scripts/{docker_ci,ci_dispatch,workflow,create_tag,release_preflight}.sh` 接入 `zhuye-agent/docker/` 底座，无需额外 Rust 代码或清单接线。
+> 最近审计：submodule `77b98ed`（上一审计 `1f081e4`）。桌面本地补丁分支 `desktop-patches`（`1f081e4`..`77b98ed`）：**协议枚举变体计数与 `zhuye-protocol` 契约零变化（`Op` 30 / `EventMsg` 66）、workspace crate 清单保持 49 键**；补丁聚焦引擎层两项可靠性增强——移除 `zhuye-rollout` 旧版 3 分片硬删上限以无损保留长会话全部滚动分片、以及新增 `GoalController::from_state` / `GoalModePlugin::with_initial_state`（含恢复基线 `turn_baseline` 与重挂指纹 `initial_restore_tag`）支撑切模型热重载与断点恢复（待提上游 PR 合入主线）。此前合入的 `cac2495`..`1f081e4` `v0.1.26` 及共享 CI/工作台批已在 `7c6bf59` 完成脚本对接。
 
 ## 阅读约定
 

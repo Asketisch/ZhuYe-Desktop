@@ -226,10 +226,27 @@ impl AgentStore {
             Some(snapshot) => {
                 self.state.current.goal_active = true;
                 self.goal_snapshot = Some(snapshot);
+                self.state.current.recoverable_goal = None;
             }
             None if should_refresh_goal || self.goal_snapshot.is_some() => {
                 self.state.current.goal_active = false;
                 self.goal_snapshot = None;
+                if let Some(bid) = agent.bound_session_id() {
+                    if let Some(sidecar) =
+                        zhuye_desktop_host::services::sessions::read_goal_sidecar_state(bid)
+                    {
+                        self.state.current.recoverable_goal = sidecar;
+                    } else if self
+                        .state
+                        .current
+                        .recoverable_goal
+                        .as_ref()
+                        .and_then(|r| r.stop_code.as_deref())
+                        != Some("legacy_interrupted")
+                    {
+                        self.state.current.recoverable_goal = None;
+                    }
+                }
             }
             None => {}
         }

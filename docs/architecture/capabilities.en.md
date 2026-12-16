@@ -10,7 +10,7 @@
 >
 > Audit scope: `zhuye-agent/crates/**` (49 read-only upstream crates) mapped against `crates/desktop-host/src/**` (pure-Rust host layer), `crates/gpui/src/**` (pure-Rust GPUI native frontend), and `crates/browser-{ipc,host}/` (browser IPC & CEF OSR Sidecar).
 
-> Latest audit: submodule `1f081e4` (previous audit `cac2495`). Upstream landed `v0.1.26` and the shared Docker/workflow batch (`cac2495`..`1f081e4`) with **zero changes to `Op` (30) / `EventMsg` (66) variant counts, workspace crates (49 keys), external dependencies, or `zhuye-session` / `zhuye-config` assembly**: upstream bumped its workspace version to `0.1.26`, stabilized a `zhuye-shell` unit-test polling loop, and added the shared Ubuntu 24.04 cross-platform Docker CI base (`docker/`) plus two-stage release/dispatch scripts; Desktop already wired `zhuye-agent/docker/` in `7c6bf59` via `scripts/{docker_ci,ci_dispatch,workflow,create_tag,release_preflight}.sh`, requiring no additional Rust or manifest wiring.
+> Latest audit: submodule `77b98ed` (previous audit `1f081e4`). Local `desktop-patches` branch (`1f081e4`..`77b98ed`) maintains **zero changes to `Op` (30) / `EventMsg` (66) variant counts, workspace crates (49 keys), or external dependency surfaces** while adding two reliability fixes in engine crates (pending upstream PR): removing `zhuye-rollout`'s old 3-segment deletion cap for lossless long-session history retention, and adding `GoalController::from_state` / `GoalModePlugin::with_initial_state` (with isolated resume `turn_baseline` and remount `initial_restore_tag`) for goal preservation across model switches and cold resume. The earlier `cac2495`..`1f081e4` `v0.1.26` / shared Docker batch remains wired since `7c6bf59`.
 
 ## Legend
 

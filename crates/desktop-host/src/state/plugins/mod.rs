@@ -106,8 +106,9 @@ pub fn build_runtime_plugins(
     thread: Option<&AgentThread>,
     memory_editor: Option<Arc<dyn zhuye_memory::storage::editor::MemoryEditor>>,
     initial_prompt_selection: Option<zhuye_protocol::PromptSelection>,
+    initial_goal_state: Option<(zhuye_protocol::GoalState, bool)>,
 ) -> Vec<Arc<dyn RuntimePlugin>> {
-    zhuye_session::default_runtime_plugins(zhuye_session::DefaultRuntimePluginContext {
+    let mut plugins = zhuye_session::default_runtime_plugins(zhuye_session::DefaultRuntimePluginContext {
         cfg,
         model: Some(model),
         quota_tracker,
@@ -120,7 +121,17 @@ pub fn build_runtime_plugins(
         nested_executor: thread.map(AgentThread::nested_tool_executor),
         memory_editor,
         initial_prompt_selection,
-    })
+    });
+    if initial_goal_state.is_some() {
+        let goal_plugin: Arc<dyn RuntimePlugin> =
+            Arc::new(zhuye_session::goal_mode_plugin_from_config(cfg, initial_goal_state));
+        if let Some(slot) = plugins.iter_mut().find(|p| p.name() == "goal-mode") {
+            *slot = goal_plugin;
+        } else {
+            plugins.push(goal_plugin);
+        }
+    }
+    plugins
 }
 
 /// 收集用户级 slash 命令扫描目录（`<workspace>/.zhuye/commands` 与 `$ZHUYE_HOME/commands`）。
@@ -171,6 +182,7 @@ pub(crate) fn empty_reload_options() -> PluginReloadOptions {
 
 /// 按受影响配置段增量同步 Plugin v2 运行时，按需保留会话级提示词选择并刷新 `GoalModePlugin`。
 /// 调用方持有 `plugin_mount_lock`。
+#[allow(clippy::too_many_arguments)]
 pub async fn reload_plugins_v2_with_scope(
     agent: &MinimalAgent,
     cfg: &zhuye_config::ZhuyeConfig,
@@ -179,6 +191,7 @@ pub async fn reload_plugins_v2_with_scope(
     goal_changed: bool,
     sanitize_changed: bool,
     preserved_prompt_selection: Option<zhuye_protocol::PromptSelection>,
+    preserved_goal_state: Option<(zhuye_protocol::GoalState, bool)>,
 ) -> anyhow::Result<()> {
     let enabled = canonical_enabled(&cfg.plugins.enabled_plugins);
     let context = agent.inner.plugin_runtime_context.lock().clone();
@@ -215,18 +228,11 @@ pub async fn reload_plugins_v2_with_scope(
                 .with_initial_selection(preserved_prompt_selection),
         ));
     }
-    if goal_changed {
-        let goal_sec = cfg.goal.as_ref();
-        updated_runtime_plugins.push(Arc::new(
-            zhuye_session::bundled_plugins::GoalModePlugin::new()
-                .with_default_max_turns(goal_sec.and_then(|g| g.max_turns))
-                .with_default_verification_model(
-                    goal_sec.and_then(|g| g.verification_model.clone()),
-                )
-                .with_default_verify_timeout_seconds(
-                    goal_sec.and_then(|g| g.verify_timeout_seconds),
-                ),
-        ));
+    if goal_changed || preserved_goal_state.is_some() {
+        updated_runtime_plugins.push(Arc::new(zhuye_session::goal_mode_plugin_from_config(
+            cfg,
+            preserved_goal_state,
+        )));
     }
     reload_plugins_v2(
         &shared,
@@ -277,6 +283,10 @@ pub async fn refresh_installed_plugins(agent: &MinimalAgent) -> anyhow::Result<(
         .as_deref()
         .and_then(crate::state::reload::read_smart_prompt_snapshot)
         .map(|snap| snap.selection);
+    let preserved_goal = owner_thread
+        .as_deref()
+        .and_then(crate::state::reload::goal::read_goal_snapshot)
+        .map(|snap| (snap, false));
     let sinks = owner_thread
         .as_deref()
         .map(zhuye_session::thread_plugin_sinks);
@@ -311,6 +321,7 @@ pub async fn refresh_installed_plugins(agent: &MinimalAgent) -> anyhow::Result<(
                 owner_thread.as_deref(),
                 context.memory_editor.clone(),
                 preserved_prompt,
+                preserved_goal,
             ),
             prompt_sections_sink: sinks.as_ref().map(|s| s.0.clone()),
             traffic_transforms_sink: sinks.as_ref().map(|s| s.1.clone()),
@@ -333,4 +344,33 @@ pub async fn refresh_installed_plugins(agent: &MinimalAgent) -> anyhow::Result<(
     }
     *shared.lock().await = runtime.lock().await.take();
     Ok(())
+}
+
+/// 在当前已挂载会话的原地热重装 `goal-mode` 插件以恢复指定 `GoalState`（保留累积轮次与 token）。
+pub(crate) async fn reload_goal_mode_plugin(
+    agent: &MinimalAgent,
+    state: zhuye_protocol::GoalState,
+    reset_stop_counters: bool,
+) -> anyhow::Result<()> {
+    if let Some(thread) = agent.current_thread() {
+        let _ = agent.wait_for_plugins(&thread).await;
+    }
+    let _mount = agent.inner.plugin_mount_lock.lock().await;
+    let cfg = agent.inner.cfg.read().clone();
+    let preserved_prompt = agent
+        .current_thread()
+        .as_deref()
+        .and_then(crate::state::reload::read_smart_prompt_snapshot)
+        .map(|snap| snap.selection);
+    reload_plugins_v2_with_scope(
+        agent,
+        &cfg,
+        false,
+        false,
+        true,
+        false,
+        preserved_prompt,
+        Some((state, reset_stop_counters)),
+    )
+    .await
 }
