@@ -355,7 +355,9 @@ impl Hook for DeliverablesTurnHook {
                 args.extend(diff_paths);
                 run_git_bounded(workspace, &args)
                     .await
-                    .map_or_default(|raw| split_batched_git_diff(&raw, self.cfg.max_preview_bytes))
+                    .map_or(HashMap::new(), |raw| {
+                        split_batched_git_diff(&raw, self.cfg.max_preview_bytes)
+                    })
             }
         } else {
             HashMap::new()
