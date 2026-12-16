@@ -57,9 +57,11 @@ except ImportError:
     print("提示: 未安装 actionlint 与 PyYAML，跳过 workflow YAML 语法解析（建议 brew install actionlint）")
     sys.exit(0)
 
-for wf in sorted(Path(".github/workflows").glob("*.yml")):
+files = sorted(Path(".github/workflows").glob("*.yml"))
+files += sorted(Path(".github/actions").glob("*/action.yml"))
+for wf in files:
     yaml.safe_load(wf.read_text(encoding="utf-8"))
-print("YAML 语法解析通过（提示: 建议再装 actionlint 检查表达式语义）")
+print(f"YAML 语法解析通过（共 {len(files)} 个文件；提示: 建议再装 actionlint 检查表达式语义）")
 PY
 }
 
@@ -76,6 +78,7 @@ RUNNER_TESTS=(
   tests.test_runner
   tests.test_performance
   tests.verification.test_select_reliability
+  tests.test_verify_scripts
 )
 # 单测调用 pre-push 门禁时跳过自我递归，避免嵌套无限重入。
 if [ "${ZHUYE_IN_RELEASE_GATE_TEST:-0}" != "1" ]; then
