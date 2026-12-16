@@ -397,4 +397,35 @@ async fn emblem_animates_when_active_and_keeps_static_frame_when_paused_early(
             "首帧未就绪即暂停时仍应一次性补齐静态首帧，不能长期空白"
         );
     });
+
+    // 多文件 DiffViewerView：全部变更文件默认折叠且精确统计红删绿增行数；点击单文件才展开，内联预览单文件模式则直展
+    let multi_patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,3 @@\n-old_a\n+new_a1\n+new_a2\n keep\ndiff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1,3 +1,2 @@\n-del_b1\n-del_b2\n+add_b\n keep\n";
+    let multi_view = cx.new(|cx| DiffViewerView::new(multi_patch, None, false, "empty", cx));
+    multi_view.update(cx, |view, cx| {
+        assert_eq!(view.file_count(cx), 2);
+        assert!(
+            !view.is_file_expanded("a.rs"),
+            "多文件 diff a.rs 应默认折叠"
+        );
+        assert!(
+            !view.is_file_expanded("b.rs"),
+            "多文件 diff b.rs 应默认折叠"
+        );
+        assert_eq!(view.file_stats(), vec![("a.rs", 2, 1), ("b.rs", 1, 2)]);
+        view.toggle_file("a.rs", cx);
+        assert!(view.is_file_expanded("a.rs"));
+        assert!(!view.is_file_expanded("b.rs"));
+    });
+    let inline_single = cx.new(|cx| {
+        DiffViewerView::new_expanded_inline(
+            "--- a/only.rs\n+++ b/only.rs\n@@ -1 +1 @@\n-a\n+b\n",
+            Some("only.rs"),
+            false,
+            "empty",
+            cx,
+        )
+    });
+    inline_single.read_with(cx, |view, _| {
+        assert!(view.is_file_expanded("only.rs"));
+    });
 }

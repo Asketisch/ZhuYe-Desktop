@@ -1,12 +1,14 @@
 //! Git 集成服务 —— status / diff / log / stage / unstage / commit / branches / worktrees / PR。
 
 mod async_ops;
+mod diff_stat;
 mod remote;
 mod status;
 
 use std::path::PathBuf;
 use std::process::Command as StdCommand;
 
+use diff_stat::populate_local_status_stats;
 use serde::{Deserialize, Serialize};
 use status::parse_status_z;
 
@@ -15,8 +17,10 @@ pub use crate::domain::worktree::WorktreeInfo;
 pub use async_ops::{
     create_worktree_async, gh_pr_list_async, git_branches_async, git_checkout_async,
     git_commit_async, git_diff_async, git_log_async, git_stage_async, git_status_async,
-    git_unstage_async, list_worktrees_async, prune_worktrees_async, remove_worktree_async,
+    git_unstage_async, git_working_tree_diff_async, list_worktrees_async, prune_worktrees_async,
+    remove_worktree_async,
 };
+pub use diff_stat::git_working_tree_diff;
 
 use crate::error::{HostError, HostResult};
 use crate::state::MinimalAgent;
@@ -27,6 +31,10 @@ pub struct GitStatusEntry {
     pub status: String,
     pub staged: bool,
     pub old_path: Option<String>,
+    #[serde(default)]
+    pub added: usize,
+    #[serde(default)]
+    pub removed: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -147,7 +155,8 @@ pub fn git_status(agent: &MinimalAgent) -> HostResult<GitStatus> {
             is_repo: false,
         });
     }
-    let (branch, upstream, ahead, behind, entries) = parse_status_z(&paths_out.stdout);
+    let (branch, upstream, ahead, behind, mut entries) = parse_status_z(&paths_out.stdout);
+    populate_local_status_stats(agent, &mut entries);
     let raw = String::from_utf8_lossy(&paths_out.stdout).replace('\0', "\n");
     Ok(GitStatus {
         branch,

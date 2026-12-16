@@ -1,5 +1,7 @@
 //! 检查器 `Render` 实现：顶部 Overview / Git 页签条与内容区切换。
 
+use std::rc::Rc;
+
 use gpui_kit::{
     Context, IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled,
     Window, div, px,
@@ -7,7 +9,9 @@ use gpui_kit::{
 
 use super::InspectorView;
 use crate::stores::{InspectorTab, ShellUiHandle};
-use crate::ui::harness::inspector_git::{render_inspector_git_panel, tab_chip};
+use crate::ui::harness::inspector_git::{
+    InspectorGitCallbacks, render_inspector_git_panel, tab_chip,
+};
 use crate::ui::nav::ShellActions;
 use crate::ui::primitives::{theme, tr};
 
@@ -58,17 +62,29 @@ impl Render for InspectorView {
                     ),
             )
             .child(div().flex_1().overflow_hidden().child(match tab {
-                InspectorTab::Changes => render_inspector_git_panel(
-                    self.git_status.as_ref(),
-                    &self.git_log,
-                    self.git_loading,
-                    self.git_error.as_deref(),
-                    &t,
-                    cx,
-                    move |_, cx| {
-                        let _ = weak.update(cx, |this, cx| this.refresh_git(cx));
-                    },
-                ),
+                InspectorTab::Changes => {
+                    let expanded_diffs = self.prepare_git_diff_states(cx);
+                    let w2 = cx.entity().downgrade();
+                    render_inspector_git_panel(
+                        self.git_status.as_ref(),
+                        &self.git_log,
+                        &self.git_diff_sections,
+                        &self.expanded_git_files,
+                        &expanded_diffs,
+                        self.git_loading,
+                        self.git_error.as_deref(),
+                        &t,
+                        cx,
+                        InspectorGitCallbacks {
+                            on_refresh: Box::new(move |_, cx| {
+                                let _ = weak.update(cx, |this, cx| this.refresh_git(cx));
+                            }),
+                            on_toggle_file: Rc::new(move |path, _, cx| {
+                                let _ = w2.update(cx, |this, cx| this.toggle_git_file(&path, cx));
+                            }),
+                        },
+                    )
+                }
                 InspectorTab::Overview => self.render_overview(&t, cx).into_any_element(),
             }))
     }

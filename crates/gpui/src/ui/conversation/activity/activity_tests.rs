@@ -458,3 +458,39 @@ async fn workspace_changes_event_marks_presented_deliverable_in_turn_changes(
         "展开交付物摘要卡后应出现 diff 按钮 rev-diff-turn-deliv-0"
     );
 }
+
+#[gpui_kit::test]
+async fn running_turn_after_tool_done_shows_in_progress_indicator(cx: &mut TestAppContext) {
+    let mut vcx = setup(cx);
+    let store = vcx.read(|cx| cx.global::<AgentStoreHandle>().0.clone());
+    vcx.update(|_, cx| {
+        store.update(cx, |s, cx| {
+            let st = s.state_mut_for_test();
+            st.set_loaded_session_id_for_test(Some("sess-post-tool".into()));
+            st.set_turns_for_test(vec![Turn {
+                id: "turn-post-tool".into(),
+                rollout_id: None,
+                status: TurnRunStatus::Streaming,
+                tokens: None,
+                duration_ms: None,
+                completed_at: None,
+                complete_status: None,
+                items: vec![
+                    TurnItem::UserText {
+                        text: "检查文件".into(),
+                    },
+                    tool_call_item("c1", "bash", "ls -la"),
+                    tool_out_item("c1", "ok"),
+                ],
+            }]);
+            cx.notify();
+        });
+    });
+    settle(&mut vcx);
+
+    assert!(
+        vcx.debug_bounds("act-dot-turn-post-tool:act:0-pulse")
+            .is_some(),
+        "bash 工具完成但尚未收到助手回复时，运行中的回合仍须显示正在进行中呼吸灯"
+    );
+}

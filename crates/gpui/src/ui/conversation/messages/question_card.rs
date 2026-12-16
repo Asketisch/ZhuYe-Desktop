@@ -3,12 +3,14 @@
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use zhuye_protocol::{Answer, AskUserAnswer, Question};
 
 use crate::stores::aux_types::QuestionCardStatus;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
+use crate::ui::conversation::activity::GroupedTurnBlock;
 use crate::ui::primitives::{badge_pill, named_debug_selector, pill_btn, tr};
 
 /// 历史问题选项卡渲染上下文。
@@ -294,4 +296,42 @@ where
         &card_id,
     )
     .into_any_element()
+}
+
+/// 从 `GroupedTurnBlock::QuestionCard` 直接渲染只读历史问答卡片。
+pub(crate) fn render_history_question_card_for_block<F>(
+    block: &GroupedTurnBlock,
+    active_tab: usize,
+    theme: &ZhuyeTheme,
+    cx: &App,
+    on_select_tab: F,
+) -> AnyElement
+where
+    F: Fn(usize, &mut Window, &mut App) + Clone + 'static,
+{
+    let GroupedTurnBlock::QuestionCard {
+        call_id,
+        questions,
+        status,
+        answers,
+        error_message,
+        elapsed_ms,
+    } = block
+    else {
+        return div().into_any_element();
+    };
+    render_history_question_card(
+        QuestionCardViewProps {
+            call_id,
+            questions,
+            status: *status,
+            answers: answers.as_ref(),
+            error_message: error_message.as_deref(),
+            elapsed_ms: *elapsed_ms,
+            active_tab,
+            theme,
+        },
+        cx,
+        on_select_tab,
+    )
 }

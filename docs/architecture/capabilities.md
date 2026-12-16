@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（49 个只读上游 crate）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `77b98ed`（上一审计 `1f081e4`）。桌面本地补丁分支 `desktop-patches`（`1f081e4`..`77b98ed`）：**协议枚举变体计数与 `zhuye-protocol` 契约零变化（`Op` 30 / `EventMsg` 66）、workspace crate 清单保持 49 键**；补丁聚焦引擎层两项可靠性增强——移除 `zhuye-rollout` 旧版 3 分片硬删上限以无损保留长会话全部滚动分片、以及新增 `GoalController::from_state` / `GoalModePlugin::with_initial_state`（含恢复基线 `turn_baseline` 与重挂指纹 `initial_restore_tag`）支撑切模型热重载与断点恢复（待提上游 PR 合入主线）。此前合入的 `cac2495`..`1f081e4` `v0.1.26` 及共享 CI/工作台批已在 `7c6bf59` 完成脚本对接。
+> 最近审计：submodule `caa3801`（上一审计 `609b386`）。指针位于上游 `main`（`609b386`，`v0.1.27-5`）之上本地补丁分支 `desktop-patches`（`609b386..caa3801`）：**协议面扩容为 `Op` 39 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 49 crate（目录结构 `crates/<域>/<crate>`）、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**；`desktop-patches` 包含 13 文件本地补丁（重建 Goal 断点持久化恢复、`zhuye-rollout` 无损分片索引/写入器、`FullAccess` 裸执行模式下 `git push` 凭据环境变量与 `UntrustedGate` 放行、`AgentThread::has_active_turns` 活跃态查询及会话插件装配）。此前合入的 `cac2495`..`1f081e4` `v0.1.26` 及共享 CI/工作台批已在 `7c6bf59` 完成脚本对接。
 
 ## 阅读约定
 
@@ -27,7 +27,7 @@
 
 | 能力族 | 核心 crate | 关键 API / 机制 | 桌面端状态 |
 |---|---|---|---|
-| 协议 `Op` / `EventMsg` | `protocol`（`zhuye-protocol`） | `Op`（30 变体含 `QueryPlugins`）/ `EventMsg`（66 变体含 `PluginsConfigured` / `PluginState` / `WorkspaceChanges`）/ `ReviewDecision::ApproveEdited` | 🟡 28 个 `Op` 已接入宿主机与 UI，2 个远程工具协议专用；66 个 `EventMsg` 由 `crates/gpui/src/stores/reducer.rs` 穷尽匹配并与 `tests/contracts/events.json` 保持三方奇偶；审批支持 JSON 参数修订提交（`TakeoversView`） |
+| 协议 `Op` / `EventMsg` | `protocol`（`zhuye-protocol`） | `Op`（39 变体含 `QueryPlugins`）/ `EventMsg`（76 变体含 `PluginsConfigured` / `PluginState` / `WorkspaceChanges`）/ `ReviewDecision::ApproveEdited` | 🟡 `Op` 经 `crates/desktop-host/src/services/` 封装接入宿主机与 UI（39 = Rust `Op` = `ops.json` 三方奇偶）；76 个 `EventMsg` 由 `crates/gpui/src/stores/reducer.rs` 穷尽匹配（无 `_ =>`）并与 `tests/contracts/events.json` 三方奇偶；审批支持 JSON 参数修订提交（`TakeoversView`） |
 | 线程运行时 | `core`（`zhuye-core`） | `AgentThread` / `AgentConfig` / `StateGraph` / `SessionLedger` / `PromptPrefixCache` | ✅ `MinimalAgent` 二段构造 + `HostRuntime` 120Hz 批交付与控制流 0ms 直通；切走保活进 `BackgroundSessions`、切回 `promote` 复用或 `SessionLedger` 单源水合；固定每会话 `ApprovalPolicy` 与 `/goal`、后台唤醒继承一致 |
 | 会话级装配 | `session`（`zhuye-session`） | `bootstrap_m4` / `apply_zhuye_config` / `default_runtime_plugins` / `start_queue_driver` | ✅ 桌面 `state/{session_deps,thread_factory,exec_tools}.rs` 直连单源装配（`memory`/`preference`/`cron`/`queue` 接线与 `GoalModePlugin`/`PlanModePlugin`/`SmartPromptPlugin` 托管） |
 | LLM / Provider | `llm`（`zhuye-llm`） | `ModelRegistry` / `CredentialAuthResolver` / `ProviderCircuitRegistry` / `models_dev` / `pricing_table` / `CursorClient` | ✅ 模型组 `[[model_group]]` 18 品牌家族预设与 OAuth/PKCE/Device Flow；4 维能力（窗口/输出/视觉/思考）目录补缺与发送前视觉门；`RateCard` 直读公开费率表；熔断诊断与手动复位；`quota-state.json` 跨重启恢复 |

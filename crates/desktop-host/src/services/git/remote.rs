@@ -5,6 +5,7 @@ use std::time::Duration;
 use crate::domain::git_branch::{BranchInfo, parse_branch_list_raw, validate_branch_name};
 use crate::domain::worktree::{WorktreeInfo, parse_worktree_porcelain_raw, validate_worktree_name};
 use crate::error::{HostError, HostResult};
+use crate::services::git::diff_stat::{merge_numstats, parse_numstat_z, populate_entry_stats};
 use crate::services::git::{
     GhPullRequest, GitLogEntry, GitStatus, parse_gh_pr_json, parse_git_log_output, parse_status_z,
 };
@@ -63,7 +64,47 @@ pub(crate) async fn remote_git_status(
             is_repo: false,
         });
     }
-    let (branch, upstream, ahead, behind, entries) = parse_status_z(&out.stdout);
+    let (branch, upstream, ahead, behind, mut entries) = parse_status_z(&out.stdout);
+    if entries.iter().any(|e| e.status != "??") {
+        let need_staged = entries.iter().any(|e| e.staged);
+        let (unstaged, staged) = tokio::join!(
+            run_remote_git(
+                host,
+                password,
+                cwd,
+                "git -c core.quotepath=off diff --numstat -z",
+                None
+            ),
+            async {
+                if need_staged {
+                    Some(
+                        run_remote_git(
+                            host,
+                            password,
+                            cwd,
+                            "git -c core.quotepath=off diff --numstat --cached -z",
+                            None,
+                        )
+                        .await,
+                    )
+                } else {
+                    None
+                }
+            }
+        );
+        let mut stats = std::collections::HashMap::new();
+        if let Ok(u) = unstaged
+            && u.success
+        {
+            stats = merge_numstats(stats, parse_numstat_z(&u.stdout));
+        }
+        if let Some(Ok(s)) = staged
+            && s.success
+        {
+            stats = merge_numstats(stats, parse_numstat_z(&s.stdout));
+        }
+        populate_entry_stats(&mut entries, &stats, None);
+    }
     let raw = String::from_utf8_lossy(&out.stdout).replace('\0', "\n");
     Ok(GitStatus {
         branch,
@@ -74,6 +115,16 @@ pub(crate) async fn remote_git_status(
         raw,
         is_repo: true,
     })
+}
+
+pub(crate) async fn remote_git_working_tree_diff(
+    host: &RemoteHost,
+    password: Option<&str>,
+    cwd: &str,
+) -> HostResult<String> {
+    let cmd = "git -c core.quotepath=off diff --no-color HEAD 2>/dev/null || { git -c core.quotepath=off diff --no-color --cached; git -c core.quotepath=off diff --no-color; }";
+    let out = run_remote_git(host, password, cwd, cmd, None).await?;
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
 pub(crate) async fn remote_git_diff(

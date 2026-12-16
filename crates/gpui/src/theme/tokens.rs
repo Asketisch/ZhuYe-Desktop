@@ -249,10 +249,10 @@ impl ZhuyeTheme {
                 warn_bg: rgb_hex(0x352519),
                 danger: rgb_hex(0xb77e78),
                 danger_bg: rgb_hex(0x342423),
-                diff_add_fg: rgb_hex(0xa9bda2),
-                diff_del_fg: rgb_hex(0xc9948d),
-                diff_add_bg: rgba_u8(154, 170, 147, 0.08),
-                diff_del_bg: rgba_u8(183, 126, 120, 0.08),
+                diff_add_fg: rgb_hex(0x3fb950),
+                diff_del_fg: rgb_hex(0xf85149),
+                diff_add_bg: rgba_u8(63, 185, 80, 0.14),
+                diff_del_bg: rgba_u8(248, 81, 73, 0.14),
                 term_bg: rgb_hex(0x191918),
                 term_fg: rgb_hex(0xd6d3cc),
                 term_line: rgb_hex(0x2d2d2b),
@@ -299,10 +299,10 @@ impl ZhuyeTheme {
                 warn_bg: rgba_u8(176, 106, 36, 0.12),
                 danger: rgb_hex(0x9c5a53),
                 danger_bg: rgba_u8(156, 90, 83, 0.12),
-                diff_add_fg: rgb_hex(0x3f5c43),
-                diff_del_fg: rgb_hex(0x8a4f49),
-                diff_add_bg: rgba_u8(85, 118, 90, 0.12),
-                diff_del_bg: rgba_u8(156, 90, 83, 0.12),
+                diff_add_fg: rgb_hex(0x1a7f37),
+                diff_del_fg: rgb_hex(0xcf222e),
+                diff_add_bg: rgba_u8(26, 127, 55, 0.12),
+                diff_del_bg: rgba_u8(207, 34, 46, 0.12),
                 term_bg: rgb_hex(0xebebe6),
                 term_fg: rgb_hex(0x26251f),
                 term_line: rgb_hex(0xd4d2ca),
@@ -325,22 +325,12 @@ impl ZhuyeTheme {
         theme
     }
 
-    /// 将多语义色（ok / warn / danger / diff）统一收敛为暖灰单色梯度。
+    /// 将常规语义色（ok / warn / danger）收敛为暖灰单色梯度，Diff 保持标准红删绿增。
     fn apply_monochrome_override(theme: &mut Self, is_dark: bool) {
-        let (mono, mono_fg, bg_alpha, diff_alpha) = if is_dark {
-            (
-                rgb_hex(0x8c8a84),
-                rgb_hex(0xa8a69f),
-                rgba_u8(140, 138, 132, 0.12),
-                rgba_u8(140, 138, 132, 0.08),
-            )
+        let (mono, bg_alpha) = if is_dark {
+            (rgb_hex(0x8c8a84), rgba_u8(140, 138, 132, 0.12))
         } else {
-            (
-                rgb_hex(0x6d6b64),
-                rgb_hex(0x45433e),
-                rgba_u8(109, 107, 100, 0.10),
-                rgba_u8(109, 107, 100, 0.08),
-            )
+            (rgb_hex(0x6d6b64), rgba_u8(109, 107, 100, 0.10))
         };
         theme.ok = mono;
         theme.warn = mono;
@@ -348,10 +338,6 @@ impl ZhuyeTheme {
         theme.ok_bg = bg_alpha;
         theme.warn_bg = bg_alpha;
         theme.danger_bg = bg_alpha;
-        theme.diff_add_fg = mono_fg;
-        theme.diff_del_fg = mono_fg;
-        theme.diff_add_bg = diff_alpha;
-        theme.diff_del_bg = diff_alpha;
     }
 
     /// 将烛夜 Warm Graphite 调色盘写入 `gpui-component` 的 `ThemeColor`。
@@ -445,13 +431,13 @@ impl ZhuyeTheme {
         c.scrollbar_thumb = self.line_2;
         c.scrollbar_thumb_hover = self.line_3;
 
-        c.danger = self.danger;
-        c.danger_hover = self.danger;
-        c.danger_active = self.danger;
+        c.danger = self.diff_del_fg;
+        c.danger_hover = self.diff_del_fg;
+        c.danger_active = self.diff_del_fg;
         c.danger_foreground = self.white;
-        c.success = self.ok;
-        c.success_hover = self.ok;
-        c.success_active = self.ok;
+        c.success = self.diff_add_fg;
+        c.success_hover = self.diff_add_fg;
+        c.success_active = self.diff_add_fg;
         c.success_foreground = self.on_white;
         c.warning = self.warn;
         c.warning_hover = self.warn;

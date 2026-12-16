@@ -120,11 +120,22 @@ async fn right_dock_leaderboards_renders_chart_and_strict_top50_with_interaction
     });
     settle(&mut vcx);
 
-    // 1. 通过 Dock 顶栏快捷按钮一键切换到「模型榜单」标签页。
-    let quick_btn = vcx
-        .debug_bounds("dock-quick-leaderboards")
-        .expect("右侧 Dock 顶栏应显示模型榜单快捷入口");
-    vcx.simulate_click(quick_btn.center(), Modifiers::default());
+    // 1. 次右上角 Dock 顶栏已移除浏览器与模型榜单快捷小按钮，改经「新标签页」启动器进入「模型榜单」。
+    assert!(
+        vcx.debug_bounds("dock-quick-leaderboards").is_none(),
+        "右侧 Dock 顶栏不应保留模型榜单快捷小按钮"
+    );
+    assert!(
+        vcx.debug_bounds("dock-quick-browser").is_none(),
+        "右侧 Dock 顶栏不应保留浏览器快捷小按钮"
+    );
+    let add_tab = vcx.debug_bounds("dock-new-tab").expect("dock-new-tab");
+    vcx.simulate_click(add_tab.center(), Modifiers::default());
+    settle(&mut vcx);
+    let launcher_btn = vcx
+        .debug_bounds("launcher-leaderboards")
+        .expect("右侧启动器应保留模型榜单卡片");
+    vcx.simulate_click(launcher_btn.center(), Modifiers::default());
     settle(&mut vcx);
 
     vcx.read(|cx| {

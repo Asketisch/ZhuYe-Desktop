@@ -12,10 +12,10 @@ use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::nav::ShellActions;
 use crate::ui::primitives::{icon_btn_tip, tr};
 
-/// 渲染右侧 Dock 顶部标签条、新建页签按钮及右侧快捷动作区（恢复关闭/浏览器/模型榜单/加宽/全屏）。
+/// 渲染右侧 Dock 顶部标签条、新建页签按钮及右侧快捷动作区（恢复关闭/加宽/全屏）。
 pub(super) fn render_dock_header(
     shell: &ShellUiStore,
-    active_kind: DockTabKind,
+    _active_kind: DockTabKind,
     active_id: String,
     t: &ZhuyeTheme,
     cx: &App,
@@ -132,30 +132,6 @@ pub(super) fn render_dock_header(
                         }),
                     )
                 })
-                .child(
-                    icon_btn_tip(
-                        "dock-quick-leaderboards",
-                        IconName::ChartPie,
-                        active_kind == DockTabKind::Leaderboards,
-                        tr("leaderboards.tabTitle", cx),
-                        t,
-                    )
-                    .on_click(|_, _, cx| {
-                        ShellActions::open_dock_tab(DockTabKind::Leaderboards, cx);
-                    }),
-                )
-                .child(
-                    icon_btn_tip(
-                        "dock-quick-browser",
-                        IconName::Globe,
-                        active_kind == DockTabKind::Browser,
-                        tr("harness.dock.browser", cx),
-                        t,
-                    )
-                    .on_click(|_, _, cx| {
-                        ShellActions::open_dock_tab(DockTabKind::Browser, cx);
-                    }),
-                )
                 .child(
                     icon_btn_tip(
                         "dock-wide",

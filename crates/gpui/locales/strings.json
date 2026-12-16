@@ -13366,5 +13366,9 @@
   "goals.recoverableHeading": {
     "en": "Paused Goal Checkpoint",
     "zh-CN": "可恢复的历史 Goal 断点"
+  },
+  "chat.inProgress": {
+    "en": "In progress…",
+    "zh-CN": "正在进行中…"
   }
 }

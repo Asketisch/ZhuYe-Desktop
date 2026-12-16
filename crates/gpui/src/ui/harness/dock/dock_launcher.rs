@@ -117,7 +117,6 @@ impl DockLauncherView {
         self.clear_search(window, cx);
         match action {
             LauncherAction::OpenTab(kind) => ShellActions::open_dock_tab(kind, cx),
-            LauncherAction::OpenTerminal => ShellActions::open_term(cx),
         }
     }
 
@@ -132,7 +131,6 @@ impl DockLauncherView {
                 if let Some(entry) = launcher_entries().get(entry_idx) {
                     match entry.action {
                         LauncherAction::OpenTab(kind) => ShellActions::open_dock_tab(kind, cx),
-                        LauncherAction::OpenTerminal => ShellActions::open_term(cx),
                     }
                 }
             }

@@ -300,10 +300,12 @@ impl Render for GoalsPageView {
                                                 true,
                                                 &t,
                                             )
-                                            .on_click(move |_, _, cx| {
-                                                trigger_resume_goal(st_cont.clone(), true, cx);
-                                                NavController::go_chat(cx);
-                                            }),
+                                            .on_click(
+                                                move |_, _, cx| {
+                                                    trigger_resume_goal(st_cont.clone(), true, cx);
+                                                    NavController::go_chat(cx);
+                                                },
+                                            ),
                                         )
                                         .child(
                                             pill_btn(
@@ -312,9 +314,11 @@ impl Render for GoalsPageView {
                                                 false,
                                                 &t,
                                             )
-                                            .on_click(move |_, _, cx| {
-                                                trigger_resume_goal(st_only.clone(), false, cx);
-                                            }),
+                                            .on_click(
+                                                move |_, _, cx| {
+                                                    trigger_resume_goal(st_only.clone(), false, cx);
+                                                },
+                                            ),
                                         )
                                         .child(
                                             pill_btn(
@@ -323,9 +327,11 @@ impl Render for GoalsPageView {
                                                 false,
                                                 &t,
                                             )
-                                            .on_click(move |_, _, cx| {
-                                                trigger_dismiss_goal(st_dismiss.clone(), cx);
-                                            }),
+                                            .on_click(
+                                                move |_, _, cx| {
+                                                    trigger_dismiss_goal(st_dismiss.clone(), cx);
+                                                },
+                                            ),
                                         ),
                                 ),
                         )

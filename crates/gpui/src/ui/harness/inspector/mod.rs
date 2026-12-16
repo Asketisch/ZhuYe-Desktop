@@ -24,12 +24,13 @@ pub mod inspector_ctx_waffle;
 pub mod inspector_git;
 mod render;
 
+use std::collections::{HashMap, HashSet};
+
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
-use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::git::{GitLogEntry, GitStatus};
 
 use crate::app::HostRuntime;
@@ -42,17 +43,22 @@ use crate::ui::harness::inspector_ctx_data::CtxWindowData;
 use crate::ui::harness::inspector_ctx_die::SiliconDieView;
 use crate::ui::harness::inspector_ctx_extract::{CtxSyncSig, build_context_window_data};
 use crate::ui::harness::inspector_ctx_map::InspectorCtxUiState;
-use crate::ui::harness::inspector_git::{inspector_card, server_row};
+use crate::ui::harness::inspector_git::{
+    inspector_card, prepare_expanded_diffs, server_row, spawn_refresh_git,
+};
 use crate::ui::harness::todo_capsule::render_todo_items_list;
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{badge_pill, pill_btn, tr, tr_vars};
+use crate::widgets::code_diff::DiffFileSection;
 
 /// 检查器标签页视图（概览 + Git 独有摘要）。
 pub struct InspectorView {
-    git_status: Option<GitStatus>,
-    git_log: Vec<GitLogEntry>,
-    git_loading: bool,
-    git_error: Option<String>,
+    pub(crate) git_status: Option<GitStatus>,
+    pub(crate) git_log: Vec<GitLogEntry>,
+    pub(crate) git_diff_sections: HashMap<String, DiffFileSection>,
+    pub(crate) expanded_git_files: HashSet<String>,
+    pub(crate) git_loading: bool,
+    pub(crate) git_error: Option<String>,
     pub(crate) show_compaction_detail: bool,
     pub(crate) ctx_ui: InspectorCtxUiState,
     pub(crate) die_view: Entity<SiliconDieView>,
@@ -143,6 +149,11 @@ impl InspectorView {
                 return;
             }
             this.last_workspace_rev = rev;
+            this.git_status = None;
+            this.git_log.clear();
+            this.git_diff_sections.clear();
+            this.expanded_git_files.clear();
+            this.git_error = None;
             this.git_loaded = is_inspector_visible(cx);
             if this.git_loaded {
                 this.refresh_git(cx);
@@ -156,6 +167,8 @@ impl InspectorView {
         let mut this = Self {
             git_status: None,
             git_log: Vec::new(),
+            git_diff_sections: HashMap::new(),
+            expanded_git_files: HashSet::new(),
             git_loading: false,
             git_error: None,
             show_compaction_detail: false,
@@ -228,42 +241,22 @@ impl InspectorView {
         });
     }
 
-    pub fn refresh_git(&mut self, cx: &mut Context<Self>) {
-        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
-        };
-        self.git_loading = true;
+    pub fn toggle_git_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        if !self.expanded_git_files.remove(path) {
+            self.expanded_git_files.insert(path.to_string());
+        }
         cx.notify();
-        cx.spawn(async move |weak, cx| {
-            let agent = host.agent.clone();
-            let res = host
-                .spawn(async move {
-                    let status = services::git::git_status_async(&agent).await?;
-                    let log = if status.is_repo {
-                        services::git::git_log_async(&agent, Some(10))
-                            .await
-                            .unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    };
-                    Ok::<_, zhuye_desktop_host::error::HostError>((status, log))
-                })
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                this.git_loading = false;
-                match res {
-                    Ok(Ok((status, log))) => {
-                        this.git_status = Some(status);
-                        this.git_log = log;
-                        this.git_error = None;
-                    }
-                    Ok(Err(e)) => this.git_error = Some(e.msg),
-                    Err(e) => this.git_error = Some(e.to_string()),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+    }
+
+    pub(crate) fn prepare_git_diff_states(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> HashMap<String, (gpui_kit::Entity<gpui_kit::component::diff::DiffState>, f32)> {
+        prepare_expanded_diffs(&mut self.git_diff_sections, &self.expanded_git_files, cx)
+    }
+
+    pub fn refresh_git(&mut self, cx: &mut Context<Self>) {
+        spawn_refresh_git(self, cx);
     }
 
     fn render_overview(&mut self, t: &ZhuyeTheme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -334,7 +327,7 @@ impl InspectorView {
 
         let spills = cx
             .try_global::<HostRuntime>()
-            .map(|h| services::plugins::list_session_spills(&h.agent))
+            .map(|h| zhuye_desktop_host::services::plugins::list_session_spills(&h.agent))
             .unwrap_or_default();
         div()
             .id("insp-overview-scroll")

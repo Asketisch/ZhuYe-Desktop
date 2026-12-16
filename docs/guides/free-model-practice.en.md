@@ -16,7 +16,7 @@ Each desktop test layer (see [tests/AGENTS.md](../../tests/AGENTS.md)) covers a 
 
 | Layer / Suite | Host / UI | Model backend | Purpose |
 |---|---|---|---|
-| **L2** (`tests/frontend/`) | Headless GPUI (`HostRuntime::boot_for_test`) | None (no network) | Verifies GPUI UI interactions, 66-variant reducer parity, routes, and frame budgets |
+| **L2** (`tests/frontend/`) | Headless GPUI (`HostRuntime::boot_for_test`) | None (no network) | Verifies GPUI UI interactions, 76-variant reducer parity, routes, and frame budgets |
 | **L3** (`tests/backend/`) | Real `desktop-host` + `gpui` | Local mock / `wiremock` | Verifies host services, concurrency, persistence, and capability coverage |
 | **`e2e-gateway`** (`tests/e2e_gateway/`) | Headless `desktop_ipc_bridge` (real host + `AgentThread`) | Upstream `ScriptedGateway` (offline deterministic HTTP/SSE) | Runs all 12 groups / 36 E2E scenarios in CI with zero tokens |
 | **L6** (`tests/live/`) | Headless `desktop_ipc_bridge` / native window | **Real free pool or local model** | Verifies real SSE chunks, reasoning fields, 429 handling, and real tool calling |

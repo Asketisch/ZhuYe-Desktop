@@ -339,7 +339,10 @@ mod tests {
         assert_eq!(cs.version, "0.1.0");
         assert_eq!(cs.capabilities, "MCP + Skill + /code-search");
         assert_eq!(cs.source_crate, "crates/integrations/code-search");
-        assert_eq!(cs.build_script, "scripts/build_code_search_plugin.sh");
+        assert_eq!(
+            cs.build_script,
+            "scripts/plugins/build_code_search_plugin.sh"
+        );
     }
 
     #[test]

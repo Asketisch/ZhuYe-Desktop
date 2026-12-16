@@ -36,7 +36,7 @@
 /// `""` / `0` / `false` / `no` / `off` → 关闭；其它 → 开启）。
 pub use zhuye_sandbox::os_sandbox::parse_env_os_level;
 
-use zhuye_protocol::SandboxPolicy;
+use zhuye_protocol::{ApprovalPolicy, SandboxPolicy};
 
 /// 把配置表态归一成**有效**的配置值（不含 env 覆盖）。
 ///
@@ -61,6 +61,22 @@ pub fn sandbox_policy_for(enabled: bool) -> SandboxPolicy {
         SandboxPolicy::OsSandbox
     } else {
         SandboxPolicy::WorkspaceOnly
+    }
+}
+
+/// 综合 OS 沙箱开关、本回合审批策略与 `[sandbox].protect_git` 推导最终协议策略。
+///
+/// 当且仅当 `ApprovalPolicy::FullAccess` 且未显式开启 `protect_git = Some(true)` 时，
+/// 签发 `SandboxPolicy::FullAccess` 以允许 `git push` 等认证与凭据辅助路径。
+pub fn sandbox_policy_for_turn(
+    os_level_enabled: bool,
+    approval_policy: Option<ApprovalPolicy>,
+    protect_git: Option<bool>,
+) -> SandboxPolicy {
+    if approval_policy == Some(ApprovalPolicy::FullAccess) && protect_git != Some(true) {
+        SandboxPolicy::FullAccess
+    } else {
+        sandbox_policy_for(os_level_enabled)
     }
 }
 
@@ -106,5 +122,17 @@ mod tests {
     fn policy_mapping() {
         assert_eq!(sandbox_policy_for(true), SandboxPolicy::OsSandbox);
         assert_eq!(sandbox_policy_for(false), SandboxPolicy::WorkspaceOnly);
+        assert_eq!(
+            sandbox_policy_for_turn(true, Some(ApprovalPolicy::FullAccess), None),
+            SandboxPolicy::FullAccess
+        );
+        assert_eq!(
+            sandbox_policy_for_turn(true, Some(ApprovalPolicy::FullAccess), Some(true)),
+            SandboxPolicy::OsSandbox
+        );
+        assert_eq!(
+            sandbox_policy_for_turn(true, Some(ApprovalPolicy::Auto), None),
+            SandboxPolicy::OsSandbox
+        );
     }
 }

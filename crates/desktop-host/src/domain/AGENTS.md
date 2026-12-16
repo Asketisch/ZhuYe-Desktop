@@ -22,7 +22,7 @@
 | `insights/stats.rs` | 会话统计只读查询（数据源 rollout JSONL） | |
 | `orchestration/discussion.rs`（+ `orchestration/discussion_events.rs`，`pub(crate)`） | 多 agent 讨论编排（GUI 对应 CLI `zhuye discussion`） | |
 | `tailscale.rs` | Tailscale 检测与远程主机建议 | |
-| `sandbox.rs` | OS 沙箱桌面侧胶水（解析已收编上游 `zhuye_sandbox`） | |
+| `sandbox.rs` | OS 沙箱桌面侧胶水（解析收编上游 `zhuye_sandbox`；`sandbox_policy_for_turn` 决定 `FullAccess` 且未锁 `protect_git` 时下发 `SandboxPolicy::FullAccess`） | |
 | `prompt_env.rs` | 内置上下文注入 hooks：`AgentsMdHook` + `EnvContextHook`；`state::thread_factory` 注册 | AGENTS.md 上限由桌面偏好 `agents_md_max_bytes` 注入 |
 | `recall_hook.rs` | `CrossSessionRecallHook`：每轮 `UserPromptSubmit` 按 BM25 召回其他会话笔记（sqlite 后端按工作区过滤） | 与 `zhuye-exec::builtin_hooks` 同源但剥离 CLI 依赖 |
 | `worktree.rs` | git worktree 域服务：`worktree_list/add/remove/prune` + `WorktreeInfo`，判脏复用 `zhuye_tools::worktree_dirty` | 由 `services::git` 调用 |

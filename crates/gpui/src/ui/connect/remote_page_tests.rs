@@ -219,6 +219,8 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
                     approval_policy: zhuye_protocol::ApprovalPolicy::Auto,
                     sandbox_policy: zhuye_protocol::SandboxPolicy::WorkspaceOnly,
                     context_window_size: None,
+                    protocol_version: 0,
+                    capabilities: Vec::new(),
                 },
             ),
         );

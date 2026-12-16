@@ -145,7 +145,8 @@ mod tests {
             (".1", "turn-5"),
             ("", "turn-6"),
         ] {
-            let rec = RolloutRecord::message(TurnId::new(), MessageRole::User, serde_json::json!(text));
+            let rec =
+                RolloutRecord::message(TurnId::new(), MessageRole::User, serde_json::json!(text));
             let line = format!("{}\n", serde_json::to_string(&rec).unwrap());
             std::fs::write(day.join(format!("{sid}{suffix}.jsonl")), line).unwrap();
         }

@@ -170,9 +170,7 @@ pub(crate) async fn hot_reload_provider_stack(
             goal_changed,
             sanitize_changed,
             preserved,
-            goal_changed
-                .then(|| prev_goal_snapshot.clone())
-                .flatten(),
+            goal_changed.then(|| prev_goal_snapshot.clone()).flatten(),
         ))
         .await
         {

@@ -1,4 +1,4 @@
-//! 协议事件全覆盖状态归约器（穷举匹配 `zhuye_protocol::EventMsg` 全部 66 个变体）。
+//! 协议事件全覆盖状态归约器（穷举匹配 `zhuye_protocol::EventMsg` 全部 76 个变体）。
 
 use zhuye_protocol::event_msg::{
     AbortReason, EventMsg, QuotaExhaustedEvent, RoutingEvent, TurnStatus,
@@ -12,6 +12,8 @@ mod helpers;
 mod prompts;
 mod todos;
 
+pub use self::diagnostics::push_toast;
+use self::diagnostics::{resolve_active_turn_id, resolve_existing_or_empty_turn, resolve_turn_key};
 pub(in crate::stores) use self::helpers::clear_turn_pending_interactions;
 pub(in crate::stores) use self::todos::{parse_todos_from_metadata, sync_plan_steps_from_markdown};
 
@@ -35,7 +37,7 @@ use crate::stores::turns::{
 };
 use crate::stores::types::{
     AgentState, ContextCompositionState, LoadedPluginInfo, McpInvocationEntry, SessionConfigMirror,
-    Toast, ToastKind, TurnItem, TurnRunStatus, now_ms,
+    ToastKind, TurnItem, TurnRunStatus, now_ms,
 };
 
 /// Reducer 在归约完一条事件后向外围控制器发出的纯粹副作用描述。
@@ -434,63 +436,18 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
         EventMsg::PluginsConfigured(ev) | EventMsg::PluginState(ev) => {
             state.current.plugin_capabilities = Some(ev.clone());
         }
+        EventMsg::ToolExecutionCancel(ev) => {
+            self::diagnostics::apply_tool_execution_cancel(state, ev);
+        }
+        EventMsg::HookStarted(_)
+        | EventMsg::HookFinished(_)
+        | EventMsg::HookInvocationRequest(_)
+        | EventMsg::SteerQueued(_)
+        | EventMsg::SteerDrained(_)
+        | EventMsg::SessionTitleUpdated(_)
+        | EventMsg::PendingInteractions(_)
+        | EventMsg::SessionForked(_)
+        | EventMsg::Custom(_) => {}
     }
     effects
-}
-
-fn resolve_turn_key(state: &AgentState, event_id: &str, rollout_id: Option<&str>) -> String {
-    if !event_id.is_empty() && state.current.turns.iter().any(|t| t.id == event_id) {
-        return event_id.to_string();
-    }
-    if let Some(rid) = rollout_id
-        && let Some(found) = state
-            .current
-            .turns
-            .iter()
-            .rev()
-            .find(|t| t.rollout_id.as_deref() == Some(rid) || t.id == rid)
-    {
-        return found.id.clone();
-    }
-    event_id.to_string()
-}
-
-fn resolve_active_turn_id(state: &AgentState, event_id: &str) -> String {
-    if !event_id.is_empty() && event_id != EVENT_ID_NONE {
-        return event_id.to_string();
-    }
-    state
-        .current
-        .turns
-        .last()
-        .map(|t| t.id.clone())
-        .unwrap_or_else(|| "__system__".to_string())
-}
-
-fn resolve_existing_or_empty_turn(state: &AgentState, event_id: &str) -> String {
-    if !event_id.is_empty() && event_id != EVENT_ID_NONE {
-        return event_id.to_string();
-    }
-    state
-        .current
-        .turns
-        .iter()
-        .rev()
-        .find(|t| t.status == TurnRunStatus::Streaming)
-        .map(|t| t.id.clone())
-        .unwrap_or_default()
-}
-
-/// 将收集到的 Toast 追加进状态（仅保留最近 5 条，避免瞬时堆叠溢出）。
-pub fn push_toast(state: &mut AgentState, kind: ToastKind, message: String) {
-    state.toasts.push(Toast {
-        id: uuid::Uuid::new_v4().to_string(),
-        kind,
-        message,
-        created_at: now_ms(),
-    });
-    if state.toasts.len() > 5 {
-        let excess = state.toasts.len() - 5;
-        state.toasts.drain(0..excess);
-    }
 }

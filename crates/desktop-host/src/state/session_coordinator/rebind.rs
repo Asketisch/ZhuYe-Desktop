@@ -75,14 +75,7 @@ pub(super) fn rebind_session_forced_with_restore(
         initial_mode,
         true,
         |a, s, p, m| {
-            construct_thread_with_restore(
-                a,
-                s,
-                p,
-                m,
-                initial_prompt.clone(),
-                initial_goal.clone(),
-            )
+            construct_thread_with_restore(a, s, p, m, initial_prompt.clone(), initial_goal.clone())
         },
         None,
     )

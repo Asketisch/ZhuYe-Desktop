@@ -7,7 +7,7 @@
 > **核心线格式 = `zhuye_protocol::Event` / `Submission`（与 CLI / 无头桥接器 `desktop_ipc_bridge` 共享）。**
 > 纯 Rust GPUI 原生前端（`crates/gpui`）通过 `HostRuntime` 在进程内直接传递强类型 `Op` / `Event` 与调用 `zhuye_desktop_host::services::*`（零 JSON-IPC 编解码开销）；测试专用的无头桥接器 `crates/desktop-host/examples/desktop_ipc_bridge/` 则以 JSONL 信封暴露同一套服务面供 `tests/e2e_gateway/` 与 `tests/live/` 消费。
 >
-> 阅读顺序：§1 信封与传输通道 → §2 提交与 `Op`（30 变体） → §3 事件与 `EventMsg`（66 变体） → §4 ID 配对 → §5 兼容性 → §6 宿主调用面与 Reducer 模式 → §7 故障排查。
+> 阅读顺序：§1 信封与传输通道 → §2 提交与 `Op`（39 变体） → §3 事件与 `EventMsg`（76 变体） → §4 ID 配对 → §5 兼容性 → §6 宿主调用面与 Reducer 模式 → §7 故障排查。
 
 ---
 
@@ -40,9 +40,9 @@ pub struct Event {
 
 ## 2. 提交与 `Op`（UI → 宿主机）
 
-`Op` 全集（共 **30** 个变体）定义于 `zhuye-agent/crates/protocol/protocol/src/op.rs` 并由 `tests/contracts/ops.json` 锁定（`op-parity.mjs` 校验一致）。除 `UserInput` 由 `services::agent::submit` / `submit_json`（无头桥接名 `zhuye_submit`）接收完整 `Submission` 外，其余 `Op` 在各自宿主机服务内部构造并经 `MinimalAgent::submit_op` 投递，返回 `submission.id`。
+`Op` 全集（共 **39** 个变体）定义于 `zhuye-agent/crates/protocol/protocol/src/op.rs` 并由 `tests/contracts/ops.json` 锁定（`op-parity.mjs` 校验一致）。除 `UserInput` 由 `services::agent::submit` / `submit_json`（无头桥接名 `zhuye_submit`）接收完整 `Submission` 外，其余 `Op` 在各自宿主机服务内部构造并经 `MinimalAgent::submit_op` 投递，返回 `submission.id`。
 
-### 2.1 协议 `Op` 对照表（30 变体）
+### 2.1 协议 `Op` 对照表（39 变体）
 
 | `Op` 变体（snake_case） | 宿主机服务接口 | 无头桥接命令（仅测试） | 说明 |
 |---|---|---|---|
@@ -76,8 +76,9 @@ pub struct Event {
 | `query_plugins` | `services::plugins::query_plugins` | —（经 `plugin_capabilities_snapshot`） | 查询当前生效插件与 `PluginProfile` 快照 |
 | `register_tools` | ⛔ **有意不接** | — | SDK / `zhuye serve` 远程工具注册协议专用 |
 | `tool_execution_response` | ⛔ **有意不接** | — | SDK / `zhuye serve` 远程工具回执专用 |
+| `rename_session` / `query_pending_interactions` / `fork_at_turn` / `unregister_tools` / `tool_execution_output_delta` / `register_hooks` / `unregister_hooks` / `hook_invocation_response` / `custom` | 🟡 上游扩展控制面（含 `Op::RenameSession` / `ForkAtTurn` / 远程 Hook & 定制面） | — | `tests/contracts/ops.json` 全量契约覆盖 |
 
-> 注：以上 28 项桌面直连 + 2 项远程工具专用 = `Op` 全部 30 变体。
+> 注：以上 28 项桌面直连 + 2 项远程工具专用 + 9 项扩展控制面 = `Op` 全部 39 变体。
 
 ### 2.2 `Submission` 与 `UserInputItem`
 
@@ -106,7 +107,7 @@ pub struct Submission {
 
 ## 3. 事件与 `EventMsg`（宿主机 → UI）
 
-`EventMsg` 全部 **66** 个变体定义于 `zhuye-agent/crates/protocol/protocol/src/event_msg/mod.rs`，并与 `tests/contracts/events.json` 及 `crates/gpui/src/stores/reducer.rs` 保持三方穷尽奇偶。
+`EventMsg` 全部 **76** 个变体定义于 `zhuye-agent/crates/protocol/protocol/src/event_msg/mod.rs`，并与 `tests/contracts/events.json` 及 `crates/gpui/src/stores/reducer.rs` 保持三方穷尽奇偶。
 
 ### 3.1 Lifecycle（7）
 
@@ -249,7 +250,17 @@ pub struct Submission {
 |---|---|
 | `background_task_updated` | `reducer/background.rs` 更新 `AgentState::background_tasks`；底栏 `BackgroundStrip` 与侧栏呼吸灯实时反映运行/终止状态，空闲自动唤醒创建 `bg-wake-*` 回合 |
 
-> 变体总计：`7 + 6 + 5 + 5 + 3 + 5 + 4 + 2 + 7 + 4 + 4 + 5 + 3 + 5 + 1 = 66`。
+### 3.16 Hooks / Steer / Fork & Custom extensions（10）
+
+| 变体 | GPUI 消费与渲染 |
+|---|---|
+| `hook_started` / `hook_finished` / `hook_invocation_request` | Hook 生命周期通知与远程钩子请求（显式匹配保穷尽） |
+| `steer_queued` / `steer_drained` | 转向队列入队/边界排空通知（显式匹配保穷尽） |
+| `session_title_updated` / `pending_interactions` / `session_forked` | 会话标题更新、挂起交互快照与分叉回执（显式匹配保穷尽） |
+| `tool_execution_cancel` | 按 `call_id` 收敛运行中远端/挂起工具状态为 `Error` |
+| `custom` | 开放定制扩展事件（显式匹配保穷尽） |
+
+> 变体总计：`7 + 6 + 5 + 5 + 3 + 5 + 4 + 2 + 7 + 4 + 4 + 5 + 3 + 5 + 1 + 10 = 76`。
 
 ---
 
@@ -292,7 +303,7 @@ pub struct Submission {
 
 ### 6.3 GPUI Reducer 模式
 
-1. `crates/gpui/src/stores/reducer.rs::reduce_event` 穷举匹配全部 66 个 `EventMsg` 变体，只产出纯状态更新与 `ReduceEffects` 副作用描述。
+1. `crates/gpui/src/stores/reducer.rs::reduce_event` 穷举匹配全部 76 个 `EventMsg` 变体，只产出纯状态更新与 `ReduceEffects` 副作用描述。
 2. `AgentStore::ingest_foreground_batch` 消化批交付事件并按 `ReduceEffects` 触发队列排空、自动压缩检查、跨组故障转移或重放收敛；`AgentStore::ingest_background_event` 更新非前台运行态投影。
 3. 新增事件变体需三方同步：`crates/gpui/src/stores/reducer.rs` + `crates/gpui/src/stores/contract_tests.rs` + `tests/contracts/events.json`。
 

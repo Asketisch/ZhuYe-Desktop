@@ -5,8 +5,8 @@
 ## 核心文件导航
 
 - 简洁 `HomeHeroView`（仅徽记・问候・工作区或无工作区提示，开屏主页不展示最近历史会话）
-- `MessageListView` + `message_rows` + `message_items`（拆分被动状态项渲染与图片灯箱瓦片并保持各文件 ≤ 400 行，`ThinkingDeltaKind::{Summary, Raw}` 徽章区分推理摘要与原始思维链，`TurnRunStatus::Aborted` 在只读/子代理视图同样显示中性中止提示条 `render_aborted_turn_notice`） + `scroll_follow`（无死区上滑与滚动条上拖即时让位、内容增高保活、排除 `goal-cont-*`/`bg-wake-*` 等内部回合抢底，并在离开底部后于输入框上方提供「回到底部」`chat-scroll-to-bottom` 一键置底浮钮）
-- `activity`・`activity_summary`・`activity_rows` 混合活动聚合（相邻/交替命令、子代理工具步骤与思考折叠为单一外层总览区，运行态外层展示当前正在执行的具体工作与完成进度、停歇时汇总命令/思考总数，展开后子命令与思考仍默认各自折叠） + 强调型 `TurnChangesCard` 本轮改动摘要卡（消费 `WorkspaceChangesEvent` 并标注 `presented` 核心交付物徽章） + 就地 Diff
+- `MessageListView` + `message_rows` + `message_items`（拆分被动状态项渲染与图片灯箱瓦片并保持各文件 ≤ 400 行，`ThinkingDeltaKind::{Summary, Raw}` 徽章区分推理摘要与原始思维链，运行中回合在工具完成尚未收到回复时通过 `turn_streaming` / `render_turn_in_progress_row` 持续显示「正在进行中」呼吸灯，`TurnRunStatus::Aborted` 在只读/子代理视图同样显示中性中止提示条 `render_aborted_turn_notice`） + `scroll_follow`（无死区上滑与滚动条上拖即时让位、内容增高保活、排除 `goal-cont-*`/`bg-wake-*` 等内部回合抢底，并在离开底部后于输入框上方提供「回到底部」`chat-scroll-to-bottom` 一键置底浮钮）
+- `activity`・`activity_summary`・`activity_rows` 混合活动聚合（相邻/交替命令、子代理工具步骤与思考折叠为单一外层总览区，运行态（含工具刚结束待回复期间）外层持续展示当前工作或「正在进行中…」呼吸灯、停歇时汇总命令/思考总数，展开后子命令与思考仍默认各自折叠） + 强调型 `TurnChangesCard` 本轮改动摘要卡（消费 `WorkspaceChangesEvent` 并标注 `presented` 核心交付物徽章） + 就地 Diff（`new_expanded_inline` 单文件点击直展）
 - `QuestionCard`（消息流只读持久化问答选项卡与历史回放）
 - `QueueStrip`
 - `TakeoverCard`（审批卡按需渲染子代理来源徽章并新增工具 JSON 参数内联编辑与 `ReviewDecision::ApproveEdited` 审批提交，`takeover_question` 单选选中自动跳下题、上下题按钮与未全选隐藏提交；`takeover_elicitation` 按 MCP 服务端 schema 逐字段渲染 Elicitation 面板并回 `{字段名: 值}` —— 文本 / 掩码 / 数值 / 布尔 / 单选与多选枚举，必填缺失与数值非法分型提示且不放行，URL 引导模式提供打开链接 / 完成 / 拒绝；输入框实体只在构造与状态库回调里按需创建）

@@ -76,7 +76,9 @@ fn setup_with_free_model(
 fn tall_turn(idx: usize) -> Turn {
     let body = (0..8)
         .map(|l| {
-            format!("第 {idx} 轮消息第 {l} 段正文：用于验证超长会话可无阻滞地从最底部滚回到最顶部。")
+            format!(
+                "第 {idx} 轮消息第 {l} 段正文：用于验证超长会话可无阻滞地从最底部滚回到最顶部。"
+            )
         })
         .collect::<Vec<_>>()
         .join("\n\n");
@@ -123,7 +125,10 @@ async fn tall_session_scrolls_to_exact_top_via_wheel_and_scrollbar_drag_without_
     let msgs = vcx.read(|cx| shell.read(cx).chat.read(cx).messages.clone());
     let (off0, max0) = vcx.read(|cx| {
         let m = msgs.read(cx);
-        (m.scroll_handle().offset().y, m.scroll_handle().max_offset().y)
+        (
+            m.scroll_handle().offset().y,
+            m.scroll_handle().max_offset().y,
+        )
     });
     assert!(max0 > px(1200.0), "超长会话 max_offset 应足够大: {max0:?}");
     assert!(off0 <= -max0 + px(1.0), "初始应停在最底部: {off0:?}");

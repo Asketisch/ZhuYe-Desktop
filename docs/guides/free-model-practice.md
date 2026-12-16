@@ -16,7 +16,7 @@
 
 | 层 / 套件 | 宿主机 / UI | 模型后端 | 用途 |
 |---|---|---|---|
-| **L2**（`tests/frontend/`） | GPUI 无头测试（`HostRuntime::boot_for_test`） | 无网络 | 验证 GPUI 交互、66 变体归约、路由与帧预算 |
+| **L2**（`tests/frontend/`） | GPUI 无头测试（`HostRuntime::boot_for_test`） | 无网络 | 验证 GPUI 交互、76 变体归约、路由与帧预算 |
 | **L3**（`tests/backend/`） | 真 `desktop-host` + `gpui` | 本地 mock / `wiremock` | 验证宿主机服务、并发、持久化与能力覆盖 |
 | **`e2e-gateway`**（`tests/e2e_gateway/`） | 无头 `desktop_ipc_bridge`（真服务 + `AgentThread`） | 上游 `ScriptedGateway`（离线确定性 HTTP/SSE） | 零 token 跑完 12 组 36 个端到端场景（进 CI） |
 | **L6**（`tests/live/`） | 无头 `desktop_ipc_bridge` / 真窗口 | **真实免费模型或本地模型** | 验证真实 SSE 分块、推理字段、429 限流与真实工具调用 |

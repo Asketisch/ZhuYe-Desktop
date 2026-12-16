@@ -15,7 +15,7 @@ use crate::stores::policy::{AutoCompactController, PlanFailoverController};
 use crate::stores::queue::select_is_turn_running;
 use crate::stores::reducer::reduce_event;
 use crate::stores::replay::{
-    plan_from_rollout, todos_from_rollout, tokens_from_rollout, turns_from_rollout,
+    plan_from_rollout, todos_from_rollout, tokens_from_rollout, turns_from_rollout_with_live,
 };
 use crate::stores::types::{AgentState, CompactionStats, Turn};
 
@@ -133,12 +133,14 @@ impl AgentStore {
         authoritative_perm_mode: Option<&str>,
         agent: &MinimalAgent,
     ) {
-        let (replayed_turns, compactions) = turns_from_rollout(records);
-        let history_truncated =
-            crate::stores::replay::replay_reconcile::detect_truncated_history(
-                records,
-                &replayed_turns,
-            );
+        let host_running = zhuye_protocol::ThreadId::parse_str(&session_id)
+            .ok()
+            .is_some_and(|tid| agent.is_session_running(tid));
+        let (replayed_turns, compactions) = turns_from_rollout_with_live(records, host_running);
+        let history_truncated = crate::stores::replay::replay_reconcile::detect_truncated_history(
+            records,
+            &replayed_turns,
+        );
         let plan = plan_from_rollout(records);
         let todos = todos_from_rollout(records);
         let tokens = tokens_from_rollout(records);
@@ -217,6 +219,18 @@ impl AgentStore {
 
         if let Some(bg) = bg_opt {
             cur.promote_background(bg);
+        }
+        let host_running = cur
+            .loaded_session_id
+            .as_deref()
+            .and_then(|s| zhuye_protocol::ThreadId::parse_str(s).ok())
+            .is_some_and(|tid| agent.is_session_running(tid));
+        if host_running
+            && !cur.is_session_active()
+            && let Some(last) = cur.turns.last_mut()
+            && last.status == crate::stores::types::TurnRunStatus::Done
+        {
+            last.status = crate::stores::types::TurnRunStatus::Streaming;
         }
         if let Some(mode) = authoritative_perm_mode {
             cur.permission_mode = mode.to_string();

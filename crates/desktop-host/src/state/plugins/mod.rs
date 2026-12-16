@@ -108,23 +108,25 @@ pub fn build_runtime_plugins(
     initial_prompt_selection: Option<zhuye_protocol::PromptSelection>,
     initial_goal_state: Option<(zhuye_protocol::GoalState, bool)>,
 ) -> Vec<Arc<dyn RuntimePlugin>> {
-    let mut plugins = zhuye_session::default_runtime_plugins(zhuye_session::DefaultRuntimePluginContext {
-        cfg,
-        model: Some(model),
-        quota_tracker,
-        enabled_plugins: &cfg.plugins.enabled_plugins,
-        background_watch_policy: thread.map(AgentThread::background_watch_policy),
-        side_channel_driver: thread
-            .and_then(|t| t.config().side_channel_driver.clone())
-            .map(Arc::new),
-        spill_registry: thread.map(AgentThread::spill_registry),
-        nested_executor: thread.map(AgentThread::nested_tool_executor),
-        memory_editor,
-        initial_prompt_selection,
-    });
+    let mut plugins =
+        zhuye_session::default_runtime_plugins(zhuye_session::DefaultRuntimePluginContext {
+            cfg,
+            model: Some(model),
+            quota_tracker,
+            enabled_plugins: &cfg.plugins.enabled_plugins,
+            background_watch_policy: thread.map(AgentThread::background_watch_policy),
+            side_channel_driver: thread
+                .and_then(|t| t.config().side_channel_driver.clone())
+                .map(Arc::new),
+            spill_registry: thread.map(AgentThread::spill_registry),
+            nested_executor: thread.map(AgentThread::nested_tool_executor),
+            memory_editor,
+            initial_prompt_selection,
+        });
     if initial_goal_state.is_some() {
-        let goal_plugin: Arc<dyn RuntimePlugin> =
-            Arc::new(zhuye_session::goal_mode_plugin_from_config(cfg, initial_goal_state));
+        let goal_plugin: Arc<dyn RuntimePlugin> = Arc::new(
+            zhuye_session::goal_mode_plugin_from_config(cfg, initial_goal_state),
+        );
         if let Some(slot) = plugins.iter_mut().find(|p| p.name() == "goal-mode") {
             *slot = goal_plugin;
         } else {

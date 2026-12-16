@@ -222,11 +222,16 @@ pub(super) fn render_goal_popover_section(
                 }),
             )
             .child(
-                pill_btn("todo-pop-dismiss-goal", tr("chat.goalResume.dismiss", cx), false, t)
-                    .on_click(move |_, _, cx| {
-                        trigger_dismiss_goal(st_dismiss.clone(), cx);
-                        set_capsule_open_with_prefs(&chat_dismiss, false, cx);
-                    }),
+                pill_btn(
+                    "todo-pop-dismiss-goal",
+                    tr("chat.goalResume.dismiss", cx),
+                    false,
+                    t,
+                )
+                .on_click(move |_, _, cx| {
+                    trigger_dismiss_goal(st_dismiss.clone(), cx);
+                    set_capsule_open_with_prefs(&chat_dismiss, false, cx);
+                }),
             )
     } else {
         div()

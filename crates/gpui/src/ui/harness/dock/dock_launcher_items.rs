@@ -13,7 +13,6 @@ use crate::ui::primitives::tr;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LauncherAction {
     OpenTab(DockTabKind),
-    OpenTerminal,
 }
 
 /// 启动器卡片静态元数据定义。
@@ -27,7 +26,7 @@ pub(crate) struct LauncherEntry {
     pub(crate) action: LauncherAction,
 }
 
-/// 启动器 8 项对称网格目录（7 个右侧栏面板 + 底部终端快捷入口）。
+/// 启动器 7 项网格目录（右侧栏核心面板；终端快捷入口已收口至窗口右上角标题栏）。
 pub(crate) fn launcher_entries() -> &'static [LauncherEntry] {
     &[
         LauncherEntry {
@@ -61,14 +60,6 @@ pub(crate) fn launcher_entries() -> &'static [LauncherEntry] {
             icon: IconName::FileText,
             keywords: &["review", "diff", "git", "changes"],
             action: LauncherAction::OpenTab(DockTabKind::Review),
-        },
-        LauncherEntry {
-            id: "terminal",
-            label_key: "bottom.terminal",
-            desc_key: "harness.launcher.terminalDesc",
-            icon: IconName::SquareTerminal,
-            keywords: &["terminal", "shell", "pty", "console", "cmd"],
-            action: LauncherAction::OpenTerminal,
         },
         LauncherEntry {
             id: "agents",

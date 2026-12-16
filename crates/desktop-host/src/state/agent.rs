@@ -112,8 +112,9 @@ pub(crate) struct MinimalAgentInner {
     /// 尚未绑定正式 `ThreadId` 前（首页新建会话前）用户选定的提示词选择占位。
     pub pending_unbound_prompt_selection: ParkingMutex<Option<zhuye_protocol::PromptSelection>>,
     /// 各会话最近一次观察到的活跃 Goal 快照（用于 `TurnAborted`/终态结算时留存可恢复断点）。
-    pub active_goal_cache:
-        ParkingMutex<std::collections::HashMap<zhuye_protocol::ThreadId, zhuye_protocol::GoalState>>,
+    pub active_goal_cache: ParkingMutex<
+        std::collections::HashMap<zhuye_protocol::ThreadId, zhuye_protocol::GoalState>,
+    >,
     /// 当轮 `TurnSettled` 已发射 `GOAL_*` 终止误差时暂存最近一次停止原因，供紧随其后的 `TurnComplete` 判定。
     pub recent_goal_stop_error:
         ParkingMutex<std::collections::HashMap<zhuye_protocol::ThreadId, (String, String)>>,

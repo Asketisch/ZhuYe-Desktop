@@ -135,7 +135,9 @@ mod tests {
         let legacy_records = vec![RolloutRecord::message(
             TurnId::new(),
             MessageRole::User,
-            serde_json::json!("<system-reminder>[goal continuation]\n\n<objective>修复 bug</objective></system-reminder>"),
+            serde_json::json!(
+                "<system-reminder>[goal continuation]\n\n<objective>修复 bug</objective></system-reminder>"
+            ),
         )];
 
         // 无侧车时：回退识别历史续跑目标。
@@ -152,7 +154,9 @@ mod tests {
         );
         write_goal_sidecar(base, id, &aborted).unwrap();
         let reloaded = load_recoverable_goal(base, id, &legacy_records).expect("saved sidecar");
-        assert!(is_transient_interruption_code(reloaded.stop_code.as_deref()));
+        assert!(is_transient_interruption_code(
+            reloaded.stop_code.as_deref()
+        ));
         assert_eq!(reloaded.stop_reason.as_deref(), Some("404 model removed"));
 
         // 用户显式放弃后（resumable = false）：不得再通过遗留提取复活。

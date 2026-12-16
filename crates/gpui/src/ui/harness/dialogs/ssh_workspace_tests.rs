@@ -166,6 +166,8 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
             approval_policy: zhuye_protocol::ApprovalPolicy::Auto,
             sandbox_policy: zhuye_protocol::SandboxPolicy::WorkspaceOnly,
             context_window_size: None,
+            protocol_version: 0,
+            capabilities: Vec::new(),
         }),
     );
     let init_json = serde_json::to_string(&init_ev).expect("serialize init event");
