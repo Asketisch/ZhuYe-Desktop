@@ -94,7 +94,7 @@ cargo run -p gpui --bin zhuye-desktop
 | Linux `x86_64` | ✅ 构建 + L4/L5（`xvfb-run`）门禁 |
 | Windows `x64` / `arm64` | ✅ 构建 + L4/L5 原生窗口（含 `windows-11-arm`）门禁 |
 
-门禁分层说明见 [../../AGENTS.md](../../AGENTS.md)「发布门禁」。
+门禁分层说明见 [../../tests/AGENTS.md](../../tests/AGENTS.md)。
 
 ## 8. 故障排查
 

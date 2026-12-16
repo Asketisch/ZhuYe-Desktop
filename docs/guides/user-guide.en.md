@@ -94,7 +94,7 @@ See [../architecture/capabilities.en.md](../architecture/capabilities.en.md) for
 | Linux `x86_64` | ✅ Build + L4/L5 (`xvfb-run`) release gates |
 | Windows `x64` / `arm64` | ✅ Build + L4/L5 native window (incl. `windows-11-arm`) release gates |
 
-Gate layers are detailed in [../../AGENTS.md](../../AGENTS.md).
+Gate layers are detailed in [../../tests/AGENTS.md](../../tests/AGENTS.md).
 
 ## 8. Troubleshooting
 

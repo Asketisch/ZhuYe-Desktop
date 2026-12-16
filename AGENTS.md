@@ -60,13 +60,9 @@ cargo test -p gpui --lib --features test-support
 # 定向测试与磁盘治理（迭代时优先 --lib 跳过 450MB 主二进制链接）
 cargo test -p gpui --features test-support perf_tests -- --nocapture
 bash scripts/gc.sh
-
-# 发布构建与门禁
-bash scripts/build.sh --fast
-bash tests/run_all.sh static frontend backend
 ```
 
-发布构建 / 图标再生成 / submodule 升级 / 磁盘治理等场景命令见 [docs/architecture/architecture.md](docs/architecture/architecture.md) §7；脚本契约见 [scripts/AGENTS.md](scripts/AGENTS.md)。
+发布构建 / 分层门禁见 [tests/AGENTS.md](tests/AGENTS.md)；图标再生成 / submodule 升级 / 磁盘治理等场景命令见 [docs/architecture/architecture.md](docs/architecture/architecture.md) §7；脚本契约见 [scripts/AGENTS.md](scripts/AGENTS.md)。
 
 ## 架构
 
@@ -129,34 +125,9 @@ bash tests/run_all.sh static frontend backend
 
 3. **设计系统规则** —— 所有 `crates/gpui/src/ui/` 视图必须消费 `theme::tokens::ZhuyeTheme` 与 `ui/primitives` 原语，禁止硬编码 `rgb(0x...)` / `rgba(0x...)`。
 
-4. **验证** —— 按下方「验证矩阵」跑对应命令，全绿再提交。
+4. **验证** —— 功能迭代不跑全量门禁；只跑本次改动影响到的命令。没改 GPUI 不跑 `gpui` 测试，没改宿主不跑 `desktop-host` 测试；只改文档或注释则不跑测试（链接与文档卫生由 CI `docs-gate` 覆盖）。命中行为时用上方「常用命令」中的窄命令（如 `cargo test -p gpui --lib --features test-support` / `cargo test -p desktop-host --lib`）。发版前才跑 `bash tests/run_all.sh`；分层命令与跳过口径见 [tests/AGENTS.md](tests/AGENTS.md)。
 
 5. **注释与提交信息** —— 注释一律中文；commit 用 `type(scope): 描述` conventional 风格。
-
-## 验证矩阵（按改动范围选跑）
-
-| 改动范围 | 必跑命令 |
-|---|---|
-| 任何 Rust 代码改动 | `cargo check --workspace --all-targets` + `cargo clippy -p desktop-host -p gpui --features gpui/test-support --all-targets` |
-| GPUI 前端 UI / Store / Widgets | `cargo test -p gpui --features test-support` |
-| 宿主机服务 / 领域核心 | `cargo test -p desktop-host` |
-| 文档 / 注释 | `bash tests/run_all.sh static` |
-| 发布前 | `bash tests/run_all.sh`（分层门禁） |
-
-### 发布门禁（分层）
-
-`tests/run_all.sh` 是发布阶段的**唯一**功能审查入口。退出码 0 表示所选套件没有阻断项；部分运行或存在跳过时，不能单凭退出码认定完整门禁通过。
-
-| 层 | 命令 | 测什么 | 真实性 |
-|---|---|---|---|
-| L1 静态审查 | `bash tests/run_all.sh static` | `services` 全接线、`NavRoute` ↔ 视图、版本一致、文档新鲜度与链接/过期措辞卫生、仓库卫生、事件/操作契约三方奇偶、文件 ≤ 500 行棘轮、遗留栈退场 | 静态 |
-| L2 前端行为 | `bash tests/run_all.sh frontend` | `cargo check -p gpui --features test-support --all-targets` + `cargo test -p gpui --features test-support`（UI 行为 / 66 变体回放 / 帧预算 `perf_tests`） | 纯 Rust 无头 GPUI |
-| L3 真后端能力覆盖 | `bash tests/run_all.sh backend` | `cargo fmt` / `clippy` / `cargo test --workspace --all-targets`（含 `crates/desktop-host/tests/perf_budgets.rs`） | 真 Rust 宿主机 |
-| L4 发布产物 | `bash tests/run_all.sh artifact` | `.app` / `.dmg` / `.deb` / `.AppImage` / `.exe` / `.msi` 结构、版本、授权密封、无开发残留、启动冒烟 | 真产物 |
-| L5 原生窗口 e2e | `bash tests/run_all.sh e2e` | macOS `CGWindow` 探针+截图 / Linux `xvfb-run` / Windows 隔离 `USERPROFILE` 原生窗口启动稳定性 | 真 GPUI 窗口 |
-| L6 实模型演练 | `ZHUYE_LIVE=1 bash tests/run_all.sh live` | 无头 `desktop_ipc_bridge` + 真外部/免费模型 + 真 SSE 全链路 | 真模型（默认跳过） |
-
-- 非 GUI 离线网关全链路（12 组 / 36 场景，零 token、默认不进全量但独立 CI 门控）：`bash tests/run_all.sh e2e-gateway`（等价于 `bash tests/e2e_gateway/run.sh`）。
 
 ## 约定
 
