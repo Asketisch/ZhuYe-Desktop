@@ -1,5 +1,9 @@
 //! 烛夜（ZhuYe）纯 Rust GPUI 桌面应用二进制入口。
 
+// Windows Release/release-fast 构建采用 GUI 子系统，避免打开应用时先弹出控制台黑窗；
+// 开发期 debug 构建保留控制台以方便查看本地日志。
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

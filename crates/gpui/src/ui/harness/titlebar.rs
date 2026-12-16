@@ -1,4 +1,4 @@
-//! 顶部窗口标题栏 —— 预留 macOS 红绿灯留白 + 侧栏/工作区/通知/终端/右栏/命令面板/配色开关。
+//! 顶部窗口标题栏 —— macOS 左侧红绿灯避让 / Windows 右上角系统三键 + 侧栏/工作区/通知/终端/右栏/命令面板/配色开关。
 
 use gpui_kit::component::IconName;
 use gpui_kit::{
@@ -13,7 +13,9 @@ use crate::theme::{ThemePreference, ThemeState};
 use crate::ui::nav::{NavController, NavRoute, ShellActions};
 use crate::ui::primitives::{badge_pill, icon_btn_tip, key_hint, theme, tr, with_tooltip};
 
-/// 响应系统标题栏拖拽区双击：macOS 遵循系统双击偏好；其它平台真实窗口最大化/还原，无头 TestWindow 回退空操作避免未实现 panic。
+/// 响应系统标题栏拖拽区双击：macOS 遵循系统双击偏好；Linux 与无头测试触发窗口缩放；
+/// Windows 真实运行时由 `WindowControlArea::Drag`（`HTCAPTION`）走系统原生双击最大化/还原。
+#[cfg(not(all(target_os = "windows", not(any(test, feature = "test-support")))))]
 fn handle_titlebar_double_click(ev: &gpui_kit::MouseDownEvent, window: &mut Window) {
     if ev.click_count != 2 {
         return;
@@ -26,20 +28,45 @@ fn handle_titlebar_double_click(ev: &gpui_kit::MouseDownEvent, window: &mut Wind
     window.titlebar_double_click();
 }
 
+/// 为拖拽区绑定非 Windows 平台（及测试期）的双击缩放监听。
+fn attach_drag_double_click(
+    el: gpui_kit::Stateful<gpui_kit::Div>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    #[cfg(all(target_os = "windows", not(any(test, feature = "test-support"))))]
+    {
+        el
+    }
+    #[cfg(not(all(target_os = "windows", not(any(test, feature = "test-support")))))]
+    {
+        el.on_mouse_down(gpui_kit::MouseButton::Left, |ev, window, _| {
+            handle_titlebar_double_click(ev, window);
+        })
+    }
+}
+
 /// 顶部窗口标题条视图（消费全局 `ShellUiStore` 与 `AgentStore`）。
 pub struct TitleBarView {
     last_ws_name: String,
     last_badge_count: usize,
+    last_maximized: bool,
 }
 
 impl TitleBarView {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let nav = NavController::entity(cx);
         cx.observe(&nav, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<ThemeState>(|_, cx| cx.notify())
             .detach();
         cx.observe_global::<crate::i18n::I18nState>(|_, cx| cx.notify())
             .detach();
+        cx.observe_window_bounds(window, |this, window, cx| {
+            let maximized = window.is_maximized();
+            if maximized != this.last_maximized {
+                this.last_maximized = maximized;
+                cx.notify();
+            }
+        })
+        .detach();
         if let Some(shell) = cx.try_global::<ShellUiHandle>().map(|h| h.0.clone()) {
             cx.observe(&shell, |_, _, cx| cx.notify()).detach();
         }
@@ -58,6 +85,7 @@ impl TitleBarView {
         Self {
             last_ws_name: Self::workspace_display_name(cx),
             last_badge_count: Self::unread_badge_count(cx),
+            last_maximized: window.is_maximized(),
         }
     }
 
@@ -78,7 +106,7 @@ impl TitleBarView {
 }
 
 impl Render for TitleBarView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let shell = cx
             .try_global::<ShellUiHandle>()
@@ -100,6 +128,7 @@ impl Render for TitleBarView {
         };
         let monochrome_active = !shell.semantic;
         let fill_hover = t.fill;
+        let show_window_controls = super::window_controls::should_render_window_controls(window);
         let gutter = if cfg!(target_os = "macos") {
             TRAFFIC_LIGHT_GUTTER
         } else {
@@ -114,7 +143,12 @@ impl Render for TitleBarView {
             .flex()
             .items_center()
             .justify_between()
-            .px(px(10.0))
+            .pl(px(10.0))
+            .pr(if show_window_controls {
+                px(0.0)
+            } else {
+                px(10.0)
+            })
             .bg(t.bg_2)
             .border_b_1()
             .border_color(t.line)
@@ -124,17 +158,14 @@ impl Render for TitleBarView {
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .child(
+                    .child(attach_drag_double_click(
                         div()
                             .id("titlebar-gutter-drag")
                             .debug_selector(|| "titlebar-gutter-drag".into())
                             .w(px(gutter))
                             .h(px(TITLEBAR_HEIGHT))
-                            .window_control_area(WindowControlArea::Drag)
-                            .on_mouse_down(gpui_kit::MouseButton::Left, |ev, window, _| {
-                                handle_titlebar_double_click(ev, window);
-                            }),
-                    )
+                            .window_control_area(WindowControlArea::Drag),
+                    ))
                     .child(
                         icon_btn_tip(
                             "titlebar-toggle-rail",
@@ -194,20 +225,18 @@ impl Render for TitleBarView {
                     ),
             )
             // 中间弹性拖拽区（保证系统标题栏随处可拖动，双击按系统习惯缩放/最大化窗口）
-            .child(
+            .child(attach_drag_double_click(
                 div()
                     .id("titlebar-center-drag")
                     .debug_selector(|| "titlebar-center-drag".into())
                     .flex_1()
                     .h(px(TITLEBAR_HEIGHT))
-                    .window_control_area(WindowControlArea::Drag)
-                    .on_mouse_down(gpui_kit::MouseButton::Left, |ev, window, _| {
-                        handle_titlebar_double_click(ev, window);
-                    }),
-            )
-            // 右簇：通知收件箱、底部终端、右检查器、命令面板 ⌘K、单色开关、主题循环
+                    .window_control_area(WindowControlArea::Drag),
+            ))
+            // 右簇：通知收件箱、底部终端、右检查器、命令面板 ⌘K、单色开关、主题循环、设置 + Windows/Linux 系统三键
             .child(
                 div()
+                    .h_full()
                     .flex()
                     .items_center()
                     .gap(px(4.0))
@@ -345,7 +374,15 @@ impl Render for TitleBarView {
                             &t,
                         )
                         .on_click(|_, _, cx| NavController::navigate(NavRoute::Settings, cx)),
-                    ),
+                    )
+                    .when(show_window_controls, |row| {
+                        row.child(
+                            div()
+                                .pl(px(4.0))
+                                .h_full()
+                                .child(super::window_controls::render_window_controls(window, &t)),
+                        )
+                    }),
             )
     }
 }

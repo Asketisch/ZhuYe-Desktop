@@ -12,29 +12,6 @@ pub const SSH_BIN_ENV: &str = "ZHUYE_REMOTE_SSH_BIN";
 pub const KNOWN_HOSTS_ENV: &str = "ZHUYE_REMOTE_KNOWN_HOSTS";
 /// 远端执行 `zhuye` 命令时统一注入的 PATH 前导：确保 `~/.local/bin` 等免 sudo 安装目录在 `sh -lc` 下始终可解析。
 pub const REMOTE_PATH_PRELUDE: &str = "PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/opt/homebrew/bin:$PATH\"; export PATH";
-/// Windows `CREATE_NO_WINDOW` 标志：防止 GUI 进程拉起 `ssh` / `ssh-keygen` / `tailscale` 时闪出黑窗。
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-/// 为 `tokio::process::Command` 在 Windows 注入 `CREATE_NO_WINDOW`。
-pub fn apply_windows_no_window_tokio(cmd: &mut tokio::process::Command) {
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    #[cfg(not(windows))]
-    let _ = cmd;
-}
-
-/// 为 `std::process::Command` 在 Windows 注入 `CREATE_NO_WINDOW`。
-#[allow(dead_code)]
-pub fn apply_windows_no_window_std(cmd: &mut std::process::Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    #[cfg(not(windows))]
-    let _ = cmd;
-}
 
 /// 校验 SSH 主机/用户目标参数，拒绝 `-` 前缀选项注入与空白/控制字符。
 pub fn validate_ssh_target(raw: &str) -> Result<&str, String> {
@@ -395,7 +372,7 @@ pub fn prepare_ssh_command_with_opts(
     if let Some(path) = crate::shell_env::effective_path() {
         command.env("PATH", path);
     }
-    apply_windows_no_window_tokio(&mut command);
+    crate::win_process::apply_windows_no_window_tokio(&mut command);
     command
         .args(&argv)
         .stdin(Stdio::piped())

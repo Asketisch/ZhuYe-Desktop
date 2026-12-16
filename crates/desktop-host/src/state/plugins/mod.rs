@@ -3,6 +3,8 @@
 //! 保留既有生命周期设计：挂载与线程同寿，rebind 时显式 `reload_plugins_v2` 清空旧 runtime；
 //! submit 边界通过 [`expand_submission`] 把 `/command` 展开为命令正文。
 
+#[cfg(any(windows, test))]
+mod deliverables;
 pub(crate) mod plugin_hooks;
 pub(crate) mod plugin_status;
 pub(crate) mod prompt_guard;
@@ -132,6 +134,10 @@ pub fn build_runtime_plugins(
         } else {
             plugins.push(goal_plugin);
         }
+    }
+    #[cfg(windows)]
+    if let Some(slot) = plugins.iter_mut().find(|p| p.name() == "deliverables") {
+        *slot = Arc::new(deliverables::DesktopDeliverablesPlugin::new());
     }
     plugins
 }

@@ -250,7 +250,8 @@ pub fn run() {
         .try_init()
         .ok();
 
-    let app = gpui_kit::application().with_assets(gpui_kit::assets::Assets);
+    // 注册完整图标资源集（含 list-chevrons-up-down / download / message-circle-plus 等 Lucide 扩展图标）。
+    let app = gpui_kit::application().with_assets(gpui_kit::assets::AllAssets);
     install_reopen_handler(&app);
 
     app.run(|cx| {
@@ -260,7 +261,9 @@ pub fn run() {
             titlebar: Some(TitlebarOptions {
                 title: Some("烛夜 ZhuYe".into()),
                 appears_transparent: true,
-                traffic_light_position: Some(point(px(14.0), px(12.0))),
+                // 仅 macOS 在左侧显示系统红绿灯；Windows/Linux 使用标题栏右侧窗口控制按钮。
+                traffic_light_position: cfg!(target_os = "macos")
+                    .then(|| point(px(14.0), px(12.0))),
             }),
             ..Default::default()
         };

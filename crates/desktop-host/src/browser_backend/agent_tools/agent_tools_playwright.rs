@@ -218,6 +218,7 @@ async fn run_cli_once(
     timeout_secs: u64,
 ) -> Result<String, String> {
     let mut cmd = Command::new(cli_bin);
+    crate::win_process::apply_windows_no_window_tokio(&mut cmd);
     cmd.args(args)
         .env("PLAYWRIGHT_MCP_OUTPUT_DIR", output_dir)
         .env("NO_UPDATE_NOTIFIER", "1")

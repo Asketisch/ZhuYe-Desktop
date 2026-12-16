@@ -25,7 +25,7 @@
 | `sandbox.rs` | OS 沙箱桌面侧胶水（解析收编上游 `zhuye_sandbox`；`sandbox_policy_for_turn` 决定 `FullAccess` 且未锁 `protect_git` 时下发 `SandboxPolicy::FullAccess`） | |
 | `prompt_env.rs` | 内置上下文注入 hooks：`AgentsMdHook` + `EnvContextHook`；`state::thread_factory` 注册 | AGENTS.md 上限由桌面偏好 `agents_md_max_bytes` 注入 |
 | `recall_hook.rs` | `CrossSessionRecallHook`：每轮 `UserPromptSubmit` 按 BM25 召回其他会话笔记（sqlite 后端按工作区过滤） | 与 `zhuye-exec::builtin_hooks` 同源但剥离 CLI 依赖 |
-| `worktree.rs` | git worktree 域服务：`worktree_list/add/remove/prune` + `WorktreeInfo`，判脏复用 `zhuye_tools::worktree_dirty` | 由 `services::git` 调用 |
+| `worktree.rs` | git worktree 域服务：`worktree_list/add/remove/prune` + `WorktreeInfo`，判脏经带 `CREATE_NO_WINDOW` 的 `run_git(..., &["status", "--porcelain"])` | 由 `services::git` 调用 |
 | `git_branch.rs` | git 本地分支域服务：`branch_list` + `branch_checkout` + `BranchInfo` | 由 `services::git` 调用 |
 | `insights/leaderboards.rs`（+ `insights/leaderboards_tests.rs`） | LLM 模型榜单纯领域计算：Top 50 截断、加权成本、`log(1+cost)` 坐标边界、Pareto 最优前沿、`unified_models`/`manifest` 字节解析校验与快照组装 `build_snapshot` | 由 `services::leaderboards` 暴露；对齐 `ZhuYe-Pages` / `LLMLeaderboards` |
 | `activity.rs` | activity 审计：实现已收编上游 `zhuye_telemetry`，本地仅留共享句柄与再导出 | |
