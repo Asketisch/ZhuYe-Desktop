@@ -12,9 +12,12 @@ pub mod palette_catalog;
 pub mod sidebar;
 pub mod status_bar;
 pub mod titlebar;
+#[cfg(all(test, feature = "test-support"))]
+mod titlebar_tests;
 pub mod todo_capsule;
 #[cfg(all(test, feature = "test-support"))]
 mod ux_polish_tests;
+pub mod window_controls;
 
 use leaderboards::{
     leaderboards_chart, leaderboards_chart_paint, leaderboards_derive, leaderboards_detail,
