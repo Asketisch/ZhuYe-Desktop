@@ -4,7 +4,7 @@
 
 ## 未发布
 
-(无)
+- **新增 Linux ARM64（`ubuntu-24.04-arm`）正式发布构建与 6 平台发布矩阵（`.github/` · `scripts/` · `tests/` · `docs/`）**：`.github/workflows/release.yml` 新增 `linux-arm64 (aarch64)` 构建腿（基于 `ubuntu-24.04-arm` 原生产出内置 CEF 158 `linuxarm64` OSR 的 `.deb` 与 `.AppImage` 并完成 L4 产物审计，不额外占用 `ci.yml` PR 耗时与缓存配额）；`.github/actions/setup-linux-gpui` 源守卫兼容 `ports.ubuntu.com`；`scripts/gen-latest-json.sh` 与 `scripts/gen-desktop-release-notes.py` 扩展为 6 平台 Fail-Closed 清单与下载矩阵（含 `linux-arm64` 与 `linux-aarch64` 兼容别名），并同步更新 `verify_all.sh` 干跑、`gen-latest-json.test.sh`、`release-workflows.test.sh`、`package-compression.test.sh` 及文档索引。
 
 ## 0.1.4 — 2026-12-21
 

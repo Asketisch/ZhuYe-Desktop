@@ -15,7 +15,7 @@ command -v python3 >/dev/null 2>&1 || {
 
 python3 -m py_compile "$GEN_NOTES"
 
-# ── 用例 1：一体化内置 CEF Release 契约、make_latest: 'true'、windows-11-arm 与退役扩展流水线断言 ──
+# ── 用例 1：一体化内置 CEF Release 契约、make_latest: 'true'、windows-11-arm / ubuntu-24.04-arm 与退役扩展流水线断言 ──
 grep -Fq "make_latest: 'true'" "$WF_MAIN"
 grep -Fq "gen-latest-json.sh" "$WF_MAIN"
 grep -Fq -- "--require-formats=dmg,deb,appimage,setup,msi" "$WF_MAIN"
@@ -24,6 +24,7 @@ grep -Fq -- "--mode desktop" "$WF_MAIN"
 grep -Fq "cef-sdk-158.0.7" "$WF_MAIN"
 grep -Fq "windows-11-arm" "$WF_CI"
 grep -Fq "windows-11-arm" "$WF_MAIN"
+grep -Fq "ubuntu-24.04-arm" "$WF_MAIN"
 for retired in \
   "${ROOT}/.github/workflows/browser-runtime.yml" \
   "${ROOT}/scripts/package-browser-runtime.sh" \
@@ -71,7 +72,9 @@ for name in \
   "ZhuYe_0.1.21_arm64-setup.exe" \
   "ZhuYe_0.1.21_arm64_en-US.msi" \
   "ZhuYe_0.1.21_x86_64.AppImage" \
-  "zhuye-desktop_0.1.21_amd64.deb"; do
+  "zhuye-desktop_0.1.21_amd64.deb" \
+  "ZhuYe_0.1.21_aarch64.AppImage" \
+  "zhuye-desktop_0.1.21_arm64.deb"; do
   printf 'stub-%s' "$name" > "${DESK}/${name}"
 done
 
@@ -89,8 +92,17 @@ python3 "$GEN_NOTES" \
 grep -Fq "https://github.com/Asketisch/ZhuYe-Desktop/releases/download/v0.1.21/ZhuYe_0.1.21_arm64.dmg" "${TMP}/desktop-body.md"
 grep -Fq "https://github.com/Asketisch/ZhuYe-Desktop/releases/download/v0.1.21/ZhuYe_0.1.21_x64-setup.exe" "${TMP}/desktop-body.md"
 grep -Fq "https://github.com/Asketisch/ZhuYe-Desktop/releases/download/v0.1.21/zhuye-desktop_0.1.21_amd64.deb" "${TMP}/desktop-body.md"
+grep -Fq "https://github.com/Asketisch/ZhuYe-Desktop/releases/download/v0.1.21/ZhuYe_0.1.21_aarch64.AppImage" "${TMP}/desktop-body.md"
+grep -Fq "https://github.com/Asketisch/ZhuYe-Desktop/releases/download/v0.1.21/zhuye-desktop_0.1.21_arm64.deb" "${TMP}/desktop-body.md"
 grep -Fq "CEF" "${TMP}/desktop-body.md"
 grep -Fq "<summary>SHA256SUMS.txt</summary>" "${TMP}/desktop-body.md"
+
+rm -f "${DESK}/zhuye-desktop_0.1.21_arm64.deb"
+if python3 "$GEN_NOTES" --mode desktop --tag v0.1.21 --assets-dir "$DESK" --out "${TMP}/fail-linux-arm.md" >/dev/null 2>&1; then
+  echo "FAIL: expected fail-closed error when linux-arm64 installer archive is missing" >&2
+  exit 1
+fi
+printf 'stub-%s' "zhuye-desktop_0.1.21_arm64.deb" > "${DESK}/zhuye-desktop_0.1.21_arm64.deb"
 
 rm -f "${DESK}/ZhuYe_0.1.21_arm64.dmg"
 if python3 "$GEN_NOTES" --mode desktop --tag v0.1.21 --assets-dir "$DESK" --out "${TMP}/fail-desktop.md" >/dev/null 2>&1; then

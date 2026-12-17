@@ -256,7 +256,7 @@ handle_ci_dispatch() {
     echo "  1) 当前分支 (${branch}) 触发 CI + docs-gate + audit 演练并等待全绿 (--watch)"
     echo "  2) develop 分支触发 CI + docs-gate + audit 演练并等待全绿 (--watch)"
     echo "  3) main 分支触发 CI + docs-gate + audit 演练并等待全绿 (--watch)"
-    echo "  4) main 分支触发完整 5 平台 release 演练并等待全绿 (--with-release --watch)"
+    echo "  4) main 分支触发完整 6 平台 release 演练并等待全绿 (--with-release --watch)"
     echo "  5) 仅 --dry-run 预览将执行的 gh 命令（不触发真实 Actions）"
     echo "  6) 当前分支 (${branch}) 仅触发不等待（后台运行）"
     echo "  b) 返回上级菜单"
@@ -277,7 +277,7 @@ handle_ci_dispatch() {
             run_action "触发 main 演练并等待完成" "$ROOT/scripts/ci_dispatch.sh" --ref main --watch
             ;;
         4)
-            confirm_y "确认向 GitHub Actions (main) 派发含 5 平台 release 的完整演练" || return 0
+            confirm_y "确认向 GitHub Actions (main) 派发含 6 平台 release 的完整演练" || return 0
             run_action "触发 main 完整发版演练并等待完成" "$ROOT/scripts/ci_dispatch.sh" --ref main --with-release --watch
             ;;
         5)
@@ -355,7 +355,7 @@ handle_create_tag() {
             ;;
         4)
             prompt_input ver "  输入打标版本号（回车使用 ${cur_ver}）: " "" || return 0
-            prompt_input rel_drill "  是否强校验 5 平台 release.yml 演练绿灯 (--require-release-drill)？[y/N]: " "n" || return 0
+            prompt_input rel_drill "  是否强校验 6 平台 release.yml 演练绿灯 (--require-release-drill)？[y/N]: " "n" || return 0
             prompt_input dry_ans "  是否仅演练 (--dry-run，不打真 tag/不推送)？[y/N]: " "n" || return 0
             args=("$ROOT/scripts/create_tag.sh" --tag)
             [ -n "$ver" ] && args+=("$ver")

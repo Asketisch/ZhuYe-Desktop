@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """为 ZhuYe-Desktop 生成结构化 GitHub Release 下载矩阵正文（Fail-Closed）。
 
-消费 `latest.json` 与 `release-assets/` 真实安装包，校验 5 大桌面目标产物齐备后生成多平台下载表
+消费 `latest.json` 与 `release-assets/` 真实安装包，校验 6 大桌面目标产物齐备后生成多平台下载表
 （各平台安装包已内置完整 CEF OSR 与 `zhuye-browser-host` Sidecar）。若任何预期归档缺失或文件名不匹配，
 立即以非零退出码阻断发布，避免发出带 404 链接的 Release。
 """
@@ -20,6 +20,7 @@ DESKTOP_PLATFORM_SPECS: list[tuple[str, str, str, tuple[str, ...]]] = [
     ("windows-x86_64", "Windows (`x64`)", "setup", ("msi", "exe")),
     ("windows-arm64", "Windows (`arm64`)", "setup", ("msi", "exe")),
     ("linux-x86_64", "Linux (`x86_64`)", "appimage", ("deb",)),
+    ("linux-arm64", "Linux (`arm64` / `aarch64`)", "appimage", ("deb",)),
 ]
 
 
@@ -78,7 +79,7 @@ def render_desktop_notes(
     latest_json_path: pathlib.Path,
     sha256sums_path: pathlib.Path | None,
 ) -> str:
-    """基于 `latest.json` 生成桌面客户端五平台下载矩阵，缺包 fail-closed。"""
+    """基于 `latest.json` 生成桌面客户端六平台下载矩阵，缺包 fail-closed。"""
     if not latest_json_path.is_file():
         raise RuntimeError(f"缺少桌面更新清单: {latest_json_path}")
 

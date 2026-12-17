@@ -21,7 +21,7 @@
 
 ### 预构建包
 
-从 [GitHub Releases](https://github.com/Asketisch/ZhuYe-Desktop/releases) 下载对应平台的安装包（macOS `arm64 (aarch64)` `_arm64.dmg` 与 Intel `_x86_64.dmg` / Linux `.deb`、`.AppImage` / Windows `x64`・`arm64` `-setup.exe` 安装向导与 `.msi`），按平台常规方式安装。
+从 [GitHub Releases](https://github.com/Asketisch/ZhuYe-Desktop/releases) 下载对应平台的安装包（macOS `arm64 (aarch64)` `_arm64.dmg` 与 Intel `_x86_64.dmg` / Linux `x86_64`・`arm64 (aarch64)` `.deb` 与 `.AppImage` / Windows `x64`・`arm64` `-setup.exe` 安装向导与 `.msi`），按平台常规方式安装。
 
 ### 从源码构建并安装
 
@@ -91,7 +91,7 @@ cargo run -p gpui --bin zhuye-desktop
 | 平台 | 状态 |
 |---|---|
 | macOS `arm64 (aarch64)` / `x86_64` | ✅ 构建 + L4/L5 门禁 |
-| Linux `x86_64` | ✅ 构建 + L4/L5（`xvfb-run`）门禁 |
+| Linux `x86_64` / `arm64 (aarch64)` | ✅ 构建 + L4/L5（`xvfb-run`）门禁（`arm64` 于 `ubuntu-24.04-arm` 发布流水线构建并完成 L4 审计） |
 | Windows `x64` / `arm64` | ✅ 构建 + L4/L5 原生窗口（含 `windows-11-arm`）门禁 |
 
 门禁分层说明见 [../../tests/AGENTS.md](../../tests/AGENTS.md)。

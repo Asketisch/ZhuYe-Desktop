@@ -81,7 +81,7 @@ runs:
         if [ -d /etc/apt/sources.list.d ]; then
           while IFS= read -r -d '' src; do
             if grep -q 'packages\.microsoft\.com' "$src" \
-              && ! grep -Eq 'archive\.ubuntu\.com|security\.ubuntu\.com' "$src"; then
+              && ! grep -Eq 'archive\.ubuntu\.com|security\.ubuntu\.com|ports\.ubuntu\.com' "$src"; then
               echo "移除无关 apt 源（packages.microsoft.com 间歇 403）: ${src}"
               sudo rm -f "$src"
             fi
