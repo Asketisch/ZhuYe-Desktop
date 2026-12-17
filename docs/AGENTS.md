@@ -30,7 +30,7 @@
 - **静态门禁（L1 / `docs-gate.yml`）**：
   - [../tests/static/doc-hygiene.mjs](../tests/static/doc-hygiene.mjs) 校验现状文档无已退役技术栈过期措辞、全部相对链接有效、`docs/AGENTS.md` 全量登记无孤儿文件、英文版互链规范；
   - [../tests/static/run.sh](../tests/static/run.sh) 校验 `architecture/capabilities.md` 头部 `> 最近审计：submodule \`<sha>\`` 与 `zhuye-agent` 指针一致、`development/changelog.md` 覆盖根 `Cargo.toml` 当前版本，以及核心文档齐备；
-  - [../.github/workflows/docs-gate.yml](../.github/workflows/docs-gate.yml) 在每次 push / PR 常驻运行 `bash tests/run_all.sh static`。
+  - [../.github/workflows/docs-gate.yml](../.github/workflows/docs-gate.yml) 仅在 main push 自动运行（其余分支与 PR 不自动触发，可经 `workflow_dispatch` 手动触发），常驻运行 `bash tests/run_all.sh static`。
 - **行号会漂移**：引用代码位置时优先写「文件路径 + 符号名」，少写硬编码行号。
 
 ## 禁止事项

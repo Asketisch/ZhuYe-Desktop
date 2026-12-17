@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- **CI 自动触发收敛为仅 main push + v* tag（`.github/workflows` · `scripts`）**：`ci.yml` / `audit.yml` / `docs-gate.yml` 的 `push` 触发收敛为 `[main]`，删除 `pull_request` 触发（含 dependabot PR，合入 main 后由 push 兜底检查）与定时任务（ci 每日 UTC 19:17 打包/perf/缓存保鲜 cron、audit 每周一漏洞扫描 cron），其余分支 push / PR 零 Actions 资源消耗；dev 缓存 `save-if` 同步收敛为仅 main push 写入、`package-and-perf-*` 门控去掉 schedule 项，正式发版仍由 `release.yml` 的 `v*` tag push 触发；`workflow_dispatch` 保留（不受分支过滤影响），`audit.yml` 补 `name: audit`；`scripts/ci_dispatch.sh` 默认预演集扩为 `ci` + `docs-gate` + `audit` 三件套（`--with-release` 仍可选发版演练），`scripts/workflow.sh` 菜单 [3] 文案同步。
 - **修复 macOS 仅装 Command Line Tools 时 CEF 编译报 `'atomic' file not found`（`scripts/`）**：AppleClang 在 Darwin 上只把「开发者目录」下的 `usr/include/c++/v1` 当作 C++ 标准库头搜索路径且不回退 SDK 内的副本，历史 Command Line Tools 反复升级/安装会把该目录覆盖成只含个位数残片的空壳（目录仍在 → clang 认为已定位标准库而不回退），致所有 C++ 目标找不到 `<atomic>` / `<map>` / `<cassert>` / `<type_traits>`，编译 CEF wrapper 首当其冲（与 CEF SDK 本身无关）；`build.sh` 新增工具链自愈 —— 平台识别后以标准头探针实测编译器能否解析标准库头，失败则在开发者目录与 `xcrun --show-sdk-path` 指向的 SDK 内定位完整 libc++ 头目录（以候选目录复探一次防假绿）并经 `CPLUS_INCLUDE_PATH` 注入，覆盖 cargo → cmake → ninja → c++ 全链路，**无需安装完整 Xcode**；两者皆不可用时 Fail-Closed 报错并给出重装 CLT / 手动设置 `CPLUS_INCLUDE_PATH` 的处置指引。
 
 ## 0.1.2 — 2026-12-17

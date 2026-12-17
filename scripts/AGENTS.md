@@ -17,7 +17,7 @@
 | `workflow.sh` | 零参数交互总控入口：展示仓库状态与方案菜单（日常轻检 / Docker 跨平台 / CI 演练 / 发版打 Tag / 本地全链路顺序测试 / 清缓存），回显等价命令并调用其余脚本 | 无参数（支持 `--once` / `--all [verify_all参数...]` / `-h`） |
 | `release_preflight.sh` | 发布前本地终检入口（平时不增负，仅发版准备/打 tag 前校验；含 `test_verify_scripts` 守卫，支持 `--docker` / `--docker-full` 联动跨平台容器检查） | `--fast` / `--standard` / `--full` / `--docker` / `--docker-full` |
 | `docker_ci.sh` | 优先复用 `zhuye-agent/docker/` 跨平台底座，在 Kiri Ubuntu 24.04 容器内跑本仓 Linux 与 Windows MSVC 交叉检查（含 `docker compose` / `buildx` 缺失插件时自动回退至 Kiri 随附或独立插件、`win-arm64` `ring` `/imsvc` 兼容修补、`</dev/null` + `exec_in_repo_stdin` 防假绿）、headless 门禁、打包审计与缓存清理 | `build-image` / `check`（`--with-pkg` / `--pkg-profile fast\|release` / `--fetch-audit`）/ `pkg` / `exec` / `shell` / `down` / `gc` |
-| `ci_dispatch.sh` | 手动触发本仓 GitHub Actions 预演（`ci.yml` / `docs-gate.yml` / 可选 `release.yml`）并等待全绿 | `--ref` / `--with-release` / `--watch` / `--timeout` / `--dry-run` |
+| `ci_dispatch.sh` | 手动触发本仓 GitHub Actions 预演（默认 `ci.yml` + `docs-gate.yml` + `audit.yml` 三件套，可选 `release.yml` 发版演练）并等待全绿（自动触发仅限 main push 与 v* tag，其余分支经本脚本 `workflow_dispatch` 任意分支演练） | `--ref` / `--with-release` / `--watch` / `--timeout` / `--dry-run` |
 | `check_release_ready.py` | 校验版本继承、CHANGELOG、父仓锁定 `zhuye-agent` 指针（合入上游 `main` 且上游 `CI`/`docs-gate` 绿灯）、本仓 `ci`/`docs-gate` 及按需 `release` 状态 | `--tag` / `--commit` / `--require-release-drill` / `--skip-release-drill` / `--skip-remote` / `--json` |
 | `git_pre_push_tag_gate.sh` | Git `pre-push` 发布 tag 专属守卫（普通分支零耗时放行，推 `v*` tag 自动拦截未演练提交；flags 数组以 `${arr[@]+...}` 安全展开，兼容系统 bash 3.2） | `--install` |
 | `gc.sh` | Cargo 1.100+ 智能缓存治理：按包/类型/目标保留最新 `GC_KEEP_HASHES` 份去重、清外部 `.rcgu.o`、裁剪非自有增量缓存与 `GC_INC_MAX_MB` 上限 | `bash scripts/gc.sh` / `--dry-run` / `status` / `gc-release-build` / `gc-deep` |
