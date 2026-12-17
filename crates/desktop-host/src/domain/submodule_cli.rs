@@ -217,7 +217,11 @@ impl CliTargetPlatform {
 
     /// 可执行文件名（Windows 为 `zhuye.exe`，Unix 为 `zhuye`）。
     pub fn binary_filename(&self) -> &'static str {
-        if self.is_windows { "zhuye.exe" } else { "zhuye" }
+        if self.is_windows {
+            "zhuye.exe"
+        } else {
+            "zhuye"
+        }
     }
 }
 
@@ -304,8 +308,7 @@ mod tests {
 
     #[test]
     fn embedded_submodule_version_matches_disk_cargo_toml() {
-        let disk_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../zhuye-agent/Cargo.toml");
+        let disk_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../zhuye-agent/Cargo.toml");
         let raw = std::fs::read_to_string(&disk_path).expect("读取 zhuye-agent/Cargo.toml");
         let disk_ver = parse_submodule_version_from_cargo_toml(&raw).expect("解析版本");
         assert_eq!(upstream_submodule_version(), disk_ver);
@@ -349,8 +352,7 @@ mod tests {
                 "zhuye-0.1.27-aarch64-pc-windows-msvc.zip",
             ),
         ] {
-            let (name, _, _) =
-                select_cli_asset_from_sums(sums, &plat).expect("应命中对应目标产物");
+            let (name, _, _) = select_cli_asset_from_sums(sums, &plat).expect("应命中对应目标产物");
             assert_eq!(name, expect_file);
         }
     }

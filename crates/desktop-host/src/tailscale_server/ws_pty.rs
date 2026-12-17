@@ -169,14 +169,14 @@ pub(crate) async fn handle_ws_pty(
                 break;
             }
             let data_b64 = base64_encode(&buf[..n]);
-            if out_tx.blocking_send(WsPtyFrame::Output { data_b64 }).is_err() {
+            if out_tx
+                .blocking_send(WsPtyFrame::Output { data_b64 })
+                .is_err()
+            {
                 break;
             }
         }
-        let code = child
-            .wait()
-            .ok()
-            .map(|status| status.exit_code() as i32);
+        let code = child.wait().ok().map(|status| status.exit_code() as i32);
         let _ = out_tx.blocking_send(WsPtyFrame::Exit { code });
     });
 

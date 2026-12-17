@@ -37,7 +37,10 @@ fn map_host_err<T>(res: Result<T, String>) -> HostResult<T> {
 
 async fn decode_response<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T, String> {
     let status = resp.status();
-    let text = resp.text().await.map_err(|e| format!("读取对端响应失败: {e}"))?;
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| format!("读取对端响应失败: {e}"))?;
     if !status.is_success() {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
             && let Some(msg) = v.get("error").and_then(|e| e.as_str())
@@ -49,7 +52,10 @@ async fn decode_response<T: DeserializeOwned>(resp: reqwest::Response) -> Result
     serde_json::from_str(&text).map_err(|e| format!("解析对端 JSON 失败: {e}"))
 }
 
-async fn get_json<T: DeserializeOwned>(ep: &TailscalePeerEndpoint, path: &str) -> Result<T, String> {
+async fn get_json<T: DeserializeOwned>(
+    ep: &TailscalePeerEndpoint,
+    path: &str,
+) -> Result<T, String> {
     let client = crate::http_client::quick_8s();
     let mut req = client.get(endpoint_url(ep, path));
     if let Some(tok) = ep.auth_token.as_deref().filter(|t| !t.trim().is_empty()) {
@@ -184,8 +190,18 @@ pub(crate) async fn search_files(
     )
 }
 
-pub(crate) async fn git_status(ep: &TailscalePeerEndpoint, workspace: &str) -> HostResult<GitStatus> {
-    map_host_err(post_json(ep, "/v1/git/status", &serde_json::json!({ "workspace": workspace })).await)
+pub(crate) async fn git_status(
+    ep: &TailscalePeerEndpoint,
+    workspace: &str,
+) -> HostResult<GitStatus> {
+    map_host_err(
+        post_json(
+            ep,
+            "/v1/git/status",
+            &serde_json::json!({ "workspace": workspace }),
+        )
+        .await,
+    )
 }
 
 pub(crate) async fn git_diff(

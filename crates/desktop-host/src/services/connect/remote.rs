@@ -419,7 +419,7 @@ pub async fn list_remote_sessions(agent: &MinimalAgent) -> Vec<RemoteSessionInfo
 /// 启动 HTTP / Tailscale P2P 服务，返回实际绑定端口。
 pub async fn status_server_start(agent: &MinimalAgent, port: Option<u16>) -> HostResult<u16> {
     let cfg = agent.remote_config();
-    let effective_port = port.unwrap_or_else(|| if cfg.port == 0 { 4732 } else { cfg.port });
+    let effective_port = port.unwrap_or(if cfg.port == 0 { 4732 } else { cfg.port });
     crate::status_server::start(agent.clone(), effective_port, cfg.auth_token)
         .await
         .map_err(|e| HostError {

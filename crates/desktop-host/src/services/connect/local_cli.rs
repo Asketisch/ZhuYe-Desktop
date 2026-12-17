@@ -163,24 +163,21 @@ pub async fn install_local_cli_with_options(
             msg: "无法定位数据目录以安装本机 zhuye CLI".to_string(),
         })?;
     let cache_dir = zhuye_config::paths::data_path_or_relative(&["cache", "remote-cli"]);
-    let (archive_path, used_mirror, kind) = download_cli_asset_with_policy(
-        UPSTREAM_CLI_REPO,
-        &plat,
-        accel,
-        &cache_dir,
-        pin_policy,
-    )
-    .await
-    .map_err(HostError::from)?;
+    let (archive_path, used_mirror, kind) =
+        download_cli_asset_with_policy(UPSTREAM_CLI_REPO, &plat, accel, &cache_dir, pin_policy)
+            .await
+            .map_err(HostError::from)?;
 
     let dest_clone = dest.clone();
     let is_win = plat.is_windows;
-    tokio::task::spawn_blocking(move || extract_cli_binary_to(&archive_path, kind, is_win, &dest_clone))
-        .await
-        .map_err(|e| HostError {
-            msg: format!("解压任务中断: {e}"),
-        })?
-        .map_err(HostError::from)?;
+    tokio::task::spawn_blocking(move || {
+        extract_cli_binary_to(&archive_path, kind, is_win, &dest_clone)
+    })
+    .await
+    .map_err(|e| HostError {
+        msg: format!("解压任务中断: {e}"),
+    })?
+    .map_err(HostError::from)?;
 
     let installed_version = probe_binary_version(&dest).await;
     let submodule_version = upstream_submodule_version().to_string();
@@ -307,7 +304,10 @@ mod tests {
             .await
             .expect("local cli install should pass");
         assert!(st.installed);
-        assert_eq!(st.binary_path.as_deref(), Some(dest.to_string_lossy().as_ref()));
+        assert_eq!(
+            st.binary_path.as_deref(),
+            Some(dest.to_string_lossy().as_ref())
+        );
         if !plat.is_windows {
             assert!(st.matches_submodule);
             assert_eq!(st.installed_version.as_deref(), Some(ver));

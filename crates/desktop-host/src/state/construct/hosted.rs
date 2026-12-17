@@ -15,9 +15,7 @@ use zhuye_protocol::{PermissionMode, ThreadId};
 use zhuye_tools::ToolRegistry;
 
 use super::install::{builtin_tool_registration_inputs, register_builtin_tools};
-use super::session_deps::{
-    bootstrap_session_m4, build_side_channel_driver, build_telemetry_sink,
-};
+use super::session_deps::{bootstrap_session_m4, build_side_channel_driver, build_telemetry_sink};
 use crate::state::MinimalAgent;
 use crate::state::sandbox_writable::merged_sandbox_writable;
 

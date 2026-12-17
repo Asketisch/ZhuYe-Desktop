@@ -62,7 +62,10 @@ fn save_persisted_peers(map: &HashMap<String, TailscalePeerEndpoint>) -> Result<
 pub async fn register_endpoint(agent: &MinimalAgent, endpoint: TailscalePeerEndpoint) -> String {
     let key = tailscale_peer_key(&endpoint.node_id);
     let mut manager = agent.inner.remote_manager.lock().await;
-    manager.tailscale.endpoints.insert(key.clone(), endpoint.clone());
+    manager
+        .tailscale
+        .endpoints
+        .insert(key.clone(), endpoint.clone());
     if !agent.inner.host_workspace.is_isolated() {
         let mut disk = load_persisted_peers();
         disk.insert(key.clone(), endpoint);
@@ -121,7 +124,8 @@ pub async fn connect_or_resume_with_progress(
     resume_sid: Option<&str>,
     progress_tx: Option<&mpsc::UnboundedSender<RemoteConnectStage>>,
 ) -> Result<String, String> {
-    let sid = ws_client::connect_or_resume_ws(agent, endpoint, cwd, resume_sid, progress_tx).await?;
+    let sid =
+        ws_client::connect_or_resume_ws(agent, endpoint, cwd, resume_sid, progress_tx).await?;
     let peer_key = tailscale_peer_key(&endpoint.node_id);
     agent
         .inner
@@ -150,7 +154,9 @@ pub async fn bind_foreground(agent: &MinimalAgent, sid: &str) -> bool {
     agent
         .sessions()
         .set_foreground_remote_target_ws(Some((host, cwd)));
-    agent.sessions().set_foreground_remote(Some(sid.to_string()));
+    agent
+        .sessions()
+        .set_foreground_remote(Some(sid.to_string()));
     true
 }
 
@@ -212,7 +218,9 @@ pub(crate) async fn submit_to_session(
     }?;
     let is_input = matches!(submission.op, zhuye_protocol::Op::UserInput { .. });
     let preview = is_input
-        .then(|| crate::state::session_coordinator::remote_meta::preview_title_from_op(&submission.op))
+        .then(|| {
+            crate::state::session_coordinator::remote_meta::preview_title_from_op(&submission.op)
+        })
         .flatten();
     let res = handle.send_submission(submission);
     if res.is_ok() && is_input {
@@ -229,7 +237,10 @@ pub(crate) async fn disconnect(agent: &MinimalAgent, sid: &str) -> Option<Result
         manager.tailscale.rollout_cache.remove(sid);
         manager.tailscale.sessions.remove(sid)
     }?;
-    let _ = handle.send_submission(Submission::with_id("ts-disconnect", zhuye_protocol::Op::Shutdown));
+    let _ = handle.send_submission(Submission::with_id(
+        "ts-disconnect",
+        zhuye_protocol::Op::Shutdown,
+    ));
     handle.cancel.cancel();
     agent.sessions().remove_remote_session_meta(sid);
     agent.sessions().set_foreground_remote_if(sid, None);

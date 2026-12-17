@@ -132,7 +132,11 @@ pub(crate) fn collect_shared_local_workspaces(agent: &MinimalAgent) -> Vec<Share
     } else {
         Some(agent.workspace())
     };
-    let history = agent.inner.host_workspace.list_history().unwrap_or_default();
+    let history = agent
+        .inner
+        .host_workspace
+        .list_history()
+        .unwrap_or_default();
     let mut out = Vec::new();
     for item in history {
         // 只共享本机真实目录；排除隐藏条目和来自其他远程主机的代理条目避免循环转包。
@@ -234,7 +238,11 @@ pub(crate) fn handle_fs_browse(
             }
         }
     }
-    dirs.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    dirs.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    });
     dirs.truncate(500);
     let parent_dir = canon.parent().map(|p| p.display().to_string());
     let listing = RemoteDirBrowseListing {
@@ -242,7 +250,11 @@ pub(crate) fn handle_fs_browse(
         parent_dir,
         dirs,
         zhuye_installed: Some(true),
-        remote_platform: Some(format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)),
+        remote_platform: Some(format!(
+            "{} {}",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        )),
         zhuye_version: Some(env!("CARGO_PKG_VERSION").to_string()),
         submodule_version: upstream_submodule_version().to_string(),
         needs_cli_upgrade: false,

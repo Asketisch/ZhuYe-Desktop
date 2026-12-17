@@ -123,10 +123,12 @@ impl Render for MirrorAccelBar {
                                     accel.mode == MirrorMode::AutoFailover,
                                     &t,
                                 )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let cur = this.custom_in.read(cx).value().to_string();
-                                    this.apply_accel(MirrorMode::AutoFailover, Some(cur), cx);
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        let cur = this.custom_in.read(cx).value().to_string();
+                                        this.apply_accel(MirrorMode::AutoFailover, Some(cur), cx);
+                                    },
+                                )),
                             )
                             .child(
                                 pill_btn(
@@ -135,10 +137,12 @@ impl Render for MirrorAccelBar {
                                     accel.mode == MirrorMode::DirectFirst,
                                     &t,
                                 )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let cur = this.custom_in.read(cx).value().to_string();
-                                    this.apply_accel(MirrorMode::DirectFirst, Some(cur), cx);
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        let cur = this.custom_in.read(cx).value().to_string();
+                                        this.apply_accel(MirrorMode::DirectFirst, Some(cur), cx);
+                                    },
+                                )),
                             ),
                     ),
             )
@@ -163,26 +167,21 @@ impl Render for MirrorAccelBar {
                         })),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(6.0))
-                    .children(PRESET_MIRRORS.into_iter().enumerate().map(|(idx, preset)| {
-                        let active = accel.custom_mirror.as_deref() == Some(preset);
-                        pill_btn(
-                            format!("{}-preset-{idx}", self.auto_id),
-                            preset,
-                            active,
-                            &t,
-                        )
-                        .on_click(cx.listener(move |this, _, window, cx| {
+            .child(div().flex().flex_row().flex_wrap().gap(px(6.0)).children(
+                PRESET_MIRRORS.into_iter().enumerate().map(|(idx, preset)| {
+                    let active = accel.custom_mirror.as_deref() == Some(preset);
+                    pill_btn(format!("{}-preset-{idx}", self.auto_id), preset, active, &t).on_click(
+                        cx.listener(move |this, _, window, cx| {
                             this.custom_in
                                 .update(cx, |st, cx| st.set_value(preset, window, cx));
-                            this.apply_accel(MirrorMode::AutoFailover, Some(preset.to_string()), cx);
-                        }))
-                    })),
-            )
+                            this.apply_accel(
+                                MirrorMode::AutoFailover,
+                                Some(preset.to_string()),
+                                cx,
+                            );
+                        }),
+                    )
+                }),
+            ))
     }
 }

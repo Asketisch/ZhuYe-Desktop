@@ -2,7 +2,7 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::{Disableable as _, Icon, IconName, WindowExt as _};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
@@ -14,6 +14,7 @@ use zhuye_desktop_host::services::connect::{
     DiscoveredTailscalePeer, RemoteDirBrowseListing, TailscalePeerEndpoint,
 };
 
+use super::tailscale_workspace_tabs::{render_browse_tab, render_peer_bar, render_shared_tab};
 use crate::app::HostRuntime;
 use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};
 use crate::ui::nav::NavController;
@@ -23,7 +24,7 @@ use crate::ui::primitives::{ToastDispatch, pill_btn, theme, tr, tr_vars};
 pub(crate) struct TailscaleWorkspaceDialogState {
     _win: AnyWindowHandle,
     focus_handle: FocusHandle,
-    endpoint: Option<TailscalePeerEndpoint>,
+    pub(super) endpoint: Option<TailscalePeerEndpoint>,
     peers: Vec<DiscoveredTailscalePeer>,
     tab_browse: bool,
     shared_paths: Vec<(String, String)>,
@@ -142,7 +143,12 @@ impl TailscaleWorkspaceDialogState {
         .detach();
     }
 
-    fn navigate_dir(&mut self, target: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn navigate_dir(
+        &mut self,
+        target: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(ep) = self.endpoint.clone() else {
             return;
         };
@@ -166,7 +172,8 @@ impl TailscaleWorkspaceDialogState {
                     Ok(Ok(l)) => {
                         let cur = l.current_dir.clone();
                         let _ = cx.update_window(win_h, |_, window, cx| {
-                            this.path_in.update(cx, |st, cx| st.set_value(cur, window, cx));
+                            this.path_in
+                                .update(cx, |st, cx| st.set_value(cur, window, cx));
                         });
                         this.listing = Some(l);
                     }
@@ -220,12 +227,11 @@ pub(crate) fn open_tailscale_workspace_dialog(
 
         let st_cancel = return_focus.clone();
         let st_btn_cancel = return_focus.clone();
-        let state_open = state.clone();
         let state_tab1 = state.clone();
         let state_tab2 = state.clone();
         let state_up = state.clone();
         let ep_for_open = ep.clone();
-        let sel_for_open = selected_dir.clone();
+        let sel_for_open = selected_dir;
 
         let peer_label = ep
             .as_ref()
@@ -246,7 +252,11 @@ pub(crate) fn open_tailscale_workspace_dialog(
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(Icon::new(IconName::FolderOpen).size(px(16.0)).text_color(t.accent))
+                    .child(
+                        Icon::new(IconName::FolderOpen)
+                            .size(px(16.0))
+                            .text_color(t.accent),
+                    )
                     .child(tr("tailscale.dialog.title", cx)),
             )
             .on_cancel(move |_, window, cx| {
@@ -270,34 +280,10 @@ pub(crate) fn open_tailscale_workspace_dialog(
                                 cx,
                             )),
                     )
-                    .when(peers.iter().filter(|p| p.service_reachable).count() > 1, |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .flex_wrap()
-                                .gap(px(6.0))
-                                .children(peers.into_iter().filter(|p| p.service_reachable).enumerate().map(
-                                    |(i, peer)| {
-                                        let active = ep.as_ref().is_some_and(|e| e.node_id == peer.node_id);
-                                        let st_sw = state.clone();
-                                        let p_label = peer.host_name.clone();
-                                        pill_btn(format!("ts-dlg-peer-{i}"), p_label, active, &t).on_click(
-                                            move |_, window, cx| {
-                                                let tok = cx
-                                                    .try_global::<HostRuntime>()
-                                                    .and_then(|h| h.agent.remote_config().auth_token);
-                                                let next_ep = peer.to_endpoint(tok);
-                                                st_sw.update(cx, |s, cx| {
-                                                    s.endpoint = Some(next_ep);
-                                                    s.navigate_dir(None, window, cx);
-                                                });
-                                            },
-                                        )
-                                    },
-                                )),
-                        )
-                    })
+                    .when(
+                        peers.iter().filter(|p| p.service_reachable).count() > 1,
+                        |d| d.child(render_peer_bar(&state, &peers, ep.as_ref(), &t)),
+                    )
                     .child(
                         div()
                             .flex()
@@ -352,98 +338,10 @@ pub(crate) fn open_tailscale_workspace_dialog(
                         )
                     })
                     .when(!tab_browse, |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(6.0))
-                                .max_h(px(260.0))
-                                .when(shared.is_empty(), |col| {
-                                    col.child(
-                                        div()
-                                            .text_size(px(t.fs_xs))
-                                            .text_color(t.fg_3)
-                                            .child(tr("remote.mesh.noSharedDirs", cx)),
-                                    )
-                                })
-                                .children(shared.into_iter().enumerate().map(|(i, (lbl, path))| {
-                                    let ep_c = ep.clone();
-                                    let p_c = path.clone();
-                                    pill_btn(
-                                        format!("ts-dlg-shared-{i}"),
-                                        format!("{lbl} · {path}"),
-                                        false,
-                                        &t,
-                                    )
-                                    .on_click(move |_, window, cx| {
-                                        if let Some(ep) = ep_c.clone() {
-                                            window.close_dialog(cx);
-                                            NavController::open_tailscale_workspace_new_chat(
-                                                ep,
-                                                p_c.clone(),
-                                                Some(true),
-                                                cx,
-                                            );
-                                        }
-                                    })
-                                })),
-                        )
+                        d.child(render_shared_tab(shared, ep.clone(), &t, cx))
                     })
                     .when(tab_browse, |d| {
-                        let parent = listing.as_ref().and_then(|l| l.parent_dir.clone());
-                        let dirs = listing.map(|l| l.dirs).unwrap_or_default();
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .when_some(parent, |row, p| {
-                                            row.child(pill_btn("ts-dlg-up", "..", false, &t).on_click(
-                                                move |_, window, cx| {
-                                                    state_up.update(cx, |s, cx| {
-                                                        s.navigate_dir(Some(p.clone()), window, cx);
-                                                    });
-                                                },
-                                            ))
-                                        })
-                                        .child(div().flex_1().child(Input::new(&path_in))),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .flex_wrap()
-                                        .gap(px(6.0))
-                                        .max_h(px(220.0))
-                                        .children(dirs.into_iter().take(40).enumerate().map(
-                                            |(i, entry)| {
-                                                let st_nav = state_open.clone();
-                                                let next = entry.path;
-                                                pill_btn(
-                                                    format!("ts-dlg-dir-{i}"),
-                                                    entry.name,
-                                                    false,
-                                                    &t,
-                                                )
-                                                .on_click(move |_, window, cx| {
-                                                    st_nav.update(cx, |s, cx| {
-                                                        s.navigate_dir(
-                                                            Some(next.clone()),
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    });
-                                                })
-                                            },
-                                        )),
-                                ),
-                        )
+                        d.child(render_browse_tab(&state_up, &path_in, listing, &t))
                     }),
             )
             .footer(

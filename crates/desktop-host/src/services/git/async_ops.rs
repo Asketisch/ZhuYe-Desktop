@@ -30,9 +30,11 @@ async fn remote_target(agent: &MinimalAgent) -> Option<RemoteTarget> {
 pub async fn git_status_async(agent: &MinimalAgent) -> HostResult<GitStatus> {
     if let Some(target) = remote_target(agent).await {
         return match target {
-            RemoteTarget::Ssh { host, password, cwd } => {
-                remote::remote_git_status(&host, password.as_deref(), &cwd).await
-            }
+            RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => remote::remote_git_status(&host, password.as_deref(), &cwd).await,
             RemoteTarget::TailscalePeer { endpoint, cwd } => {
                 ts_client::git_status(&endpoint, &cwd).await
             }
@@ -46,9 +48,11 @@ pub async fn git_status_async(agent: &MinimalAgent) -> HostResult<GitStatus> {
 pub async fn git_diff_async(agent: &MinimalAgent, staged: Option<bool>) -> HostResult<String> {
     if let Some(target) = remote_target(agent).await {
         return match target {
-            RemoteTarget::Ssh { host, password, cwd } => {
-                remote::remote_git_diff(&host, password.as_deref(), &cwd, staged).await
-            }
+            RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => remote::remote_git_diff(&host, password.as_deref(), &cwd, staged).await,
             RemoteTarget::TailscalePeer { endpoint, cwd } => {
                 ts_client::git_diff(&endpoint, &cwd, staged).await
             }
@@ -65,9 +69,11 @@ pub async fn git_working_tree_diff_async(
 ) -> HostResult<String> {
     if let Some(target) = remote_target(agent).await {
         return match target {
-            RemoteTarget::Ssh { host, password, cwd } => {
-                remote::remote_git_working_tree_diff(&host, password.as_deref(), &cwd).await
-            }
+            RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => remote::remote_git_working_tree_diff(&host, password.as_deref(), &cwd).await,
             RemoteTarget::TailscalePeer { endpoint, cwd } => {
                 ts_client::git_working_tree_diff(&endpoint, &cwd).await
             }
@@ -85,9 +91,11 @@ pub async fn git_log_async(
 ) -> HostResult<Vec<GitLogEntry>> {
     if let Some(target) = remote_target(agent).await {
         return match target {
-            RemoteTarget::Ssh { host, password, cwd } => {
-                remote::remote_git_log(&host, password.as_deref(), &cwd, limit).await
-            }
+            RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => remote::remote_git_log(&host, password.as_deref(), &cwd, limit).await,
             RemoteTarget::TailscalePeer { endpoint, cwd } => {
                 ts_client::git_log(&endpoint, &cwd, limit).await
             }
@@ -101,9 +109,11 @@ pub async fn git_log_async(
 pub async fn git_stage_async(agent: &MinimalAgent, paths: &[String]) -> HostResult<()> {
     if let Some(target) = remote_target(agent).await {
         return match target {
-            RemoteTarget::Ssh { host, password, cwd } => {
-                remote::remote_git_stage(&host, password.as_deref(), &cwd, paths).await
-            }
+            RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => remote::remote_git_stage(&host, password.as_deref(), &cwd, paths).await,
             RemoteTarget::TailscalePeer { endpoint, cwd } => {
                 ts_client::git_stage(&endpoint, &cwd, paths).await
             }
@@ -118,9 +128,11 @@ pub async fn git_stage_async(agent: &MinimalAgent, paths: &[String]) -> HostResu
 pub async fn git_unstage_async(agent: &MinimalAgent, paths: &[String]) -> HostResult<()> {
     if let Some(target) = remote_target(agent).await {
         return match target {
-            RemoteTarget::Ssh { host, password, cwd } => {
-                remote::remote_git_unstage(&host, password.as_deref(), &cwd, paths).await
-            }
+            RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => remote::remote_git_unstage(&host, password.as_deref(), &cwd, paths).await,
             RemoteTarget::TailscalePeer { endpoint, cwd } => {
                 ts_client::git_unstage(&endpoint, &cwd, paths).await
             }
@@ -135,9 +147,11 @@ pub async fn git_unstage_async(agent: &MinimalAgent, paths: &[String]) -> HostRe
 pub async fn git_commit_async(agent: &MinimalAgent, message: &str) -> HostResult<String> {
     if let Some(target) = remote_target(agent).await {
         return match target {
-            RemoteTarget::Ssh { host, password, cwd } => {
-                remote::remote_git_commit(&host, password.as_deref(), &cwd, message).await
-            }
+            RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => remote::remote_git_commit(&host, password.as_deref(), &cwd, message).await,
             RemoteTarget::TailscalePeer { endpoint, cwd } => {
                 ts_client::git_commit(&endpoint, &cwd, message).await
             }
@@ -152,9 +166,11 @@ pub async fn git_commit_async(agent: &MinimalAgent, message: &str) -> HostResult
 pub async fn git_branches_async(agent: &MinimalAgent) -> HostResult<Vec<BranchInfo>> {
     if let Some(target) = remote_target(agent).await {
         return match target {
-            RemoteTarget::Ssh { host, password, cwd } => {
-                remote::remote_git_branches(&host, password.as_deref(), &cwd).await
-            }
+            RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => remote::remote_git_branches(&host, password.as_deref(), &cwd).await,
             RemoteTarget::TailscalePeer { endpoint, cwd } => {
                 ts_client::git_branches(&endpoint, &cwd).await
             }
@@ -168,9 +184,11 @@ pub async fn git_branches_async(agent: &MinimalAgent) -> HostResult<Vec<BranchIn
 pub async fn git_checkout_async(agent: &MinimalAgent, branch: &str) -> HostResult<()> {
     if let Some(target) = remote_target(agent).await {
         return match target {
-            RemoteTarget::Ssh { host, password, cwd } => {
-                remote::remote_git_checkout(&host, password.as_deref(), &cwd, branch).await
-            }
+            RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => remote::remote_git_checkout(&host, password.as_deref(), &cwd, branch).await,
             RemoteTarget::TailscalePeer { endpoint, cwd } => {
                 ts_client::git_checkout(&endpoint, &cwd, branch).await
             }
@@ -185,9 +203,11 @@ pub async fn git_checkout_async(agent: &MinimalAgent, branch: &str) -> HostResul
 pub async fn list_worktrees_async(agent: &MinimalAgent) -> HostResult<Vec<WorktreeInfo>> {
     if let Some(target) = remote_target(agent).await {
         return match target {
-            RemoteTarget::Ssh { host, password, cwd } => {
-                remote::remote_list_worktrees(&host, password.as_deref(), &cwd).await
-            }
+            RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => remote::remote_list_worktrees(&host, password.as_deref(), &cwd).await,
             RemoteTarget::TailscalePeer { endpoint, cwd } => {
                 ts_client::git_list_worktrees(&endpoint, &cwd).await
             }
@@ -206,7 +226,11 @@ pub async fn create_worktree_async(
 ) -> HostResult<WorktreeInfo> {
     if let Some(target) = remote_target(agent).await {
         return match target {
-            RemoteTarget::Ssh { host, password, cwd } => {
+            RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => {
                 remote::remote_create_worktree(&host, password.as_deref(), &cwd, name, branch, path)
                     .await
             }
@@ -230,7 +254,11 @@ pub async fn remove_worktree_async(
 ) -> HostResult<()> {
     if let Some(target) = remote_target(agent).await {
         return match target {
-            RemoteTarget::Ssh { host, password, cwd } => {
+            RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => {
                 remote::remote_remove_worktree(&host, password.as_deref(), &cwd, path, force).await
             }
             RemoteTarget::TailscalePeer { endpoint, cwd } => {
@@ -247,9 +275,11 @@ pub async fn remove_worktree_async(
 pub async fn prune_worktrees_async(agent: &MinimalAgent) -> HostResult<()> {
     if let Some(target) = remote_target(agent).await {
         return match target {
-            RemoteTarget::Ssh { host, password, cwd } => {
-                remote::remote_prune_worktrees(&host, password.as_deref(), &cwd).await
-            }
+            RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => remote::remote_prune_worktrees(&host, password.as_deref(), &cwd).await,
             RemoteTarget::TailscalePeer { endpoint, cwd } => {
                 ts_client::git_prune_worktrees(&endpoint, &cwd).await
             }
@@ -266,9 +296,11 @@ pub async fn gh_pr_list_async(
 ) -> HostResult<Vec<GhPullRequest>> {
     if let Some(target) = remote_target(agent).await {
         return match target {
-            RemoteTarget::Ssh { host, password, cwd } => {
-                remote::remote_gh_pr_list(&host, password.as_deref(), &cwd, limit).await
-            }
+            RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => remote::remote_gh_pr_list(&host, password.as_deref(), &cwd, limit).await,
             RemoteTarget::TailscalePeer { endpoint, cwd } => {
                 ts_client::git_prs(&endpoint, &cwd, limit).await
             }

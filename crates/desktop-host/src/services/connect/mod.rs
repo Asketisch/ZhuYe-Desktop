@@ -31,14 +31,14 @@ pub use misc::{
 };
 pub use remote::{
     RemoteConfig, RemoteConfigSnapshot, RemoteConnectStage, RemoteHost, RemoteSessionInfo,
-    TailscalePeerDevice, TailscaleStatus, TailscaleTrustMode, TailscaleUserProfile, bootstrap_remote_host, bootstrap_remote_host_with_password,
+    TailscalePeerDevice, TailscaleStatus, TailscaleTrustMode, TailscaleUserProfile,
+    bootstrap_remote_host, bootstrap_remote_host_with_password,
     bootstrap_remote_host_with_progress, clear_foreground_remote, get_remote_config,
     list_remote_hosts, list_remote_sessions, remote_bind, remote_connect,
     remote_connect_with_password, remote_connect_with_progress, remote_disconnect,
     remove_remote_host, save_remote_host, save_remote_host_full, save_remote_host_with_password,
-    set_remote_config,
-    status_server_start, status_server_state, status_server_stop, tailscale_daemon_command,
-    tailscale_detect, test_remote_host, test_remote_host_with_password,
+    set_remote_config, status_server_start, status_server_state, status_server_stop,
+    tailscale_daemon_command, tailscale_detect, test_remote_host, test_remote_host_with_password,
 };
 pub use remote_ops::{
     HostKeyCheckOutcome, HostKeyFingerprint, RemoteDirBrowseListing, RemoteDirEntry,

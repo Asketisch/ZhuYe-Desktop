@@ -110,10 +110,16 @@ fn require_workspace(
 ) -> Result<PathBuf, (u16, String)> {
     let cfg = agent.remote_config();
     if !cfg.share_workspaces {
-        return Err(json_err(403, "workspace sharing is disabled on this device"));
+        return Err(json_err(
+            403,
+            "workspace sharing is disabled on this device",
+        ));
     }
     if require_write && !cfg.allow_remote_write {
-        return Err(json_err(403, "remote write operations are disabled by peer"));
+        return Err(json_err(
+            403,
+            "remote write operations are disabled by peer",
+        ));
     }
     let trimmed = raw_ws.trim();
     if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
@@ -121,7 +127,10 @@ fn require_workspace(
     }
     match std::fs::canonicalize(Path::new(trimmed)) {
         Ok(p) if p.is_dir() => Ok(p),
-        Ok(_) => Err(json_err(400, &format!("workspace is not a directory: {trimmed}"))),
+        Ok(_) => Err(json_err(
+            400,
+            &format!("workspace is not a directory: {trimmed}"),
+        )),
         Err(e) => Err(json_err(404, &format!("workspace not found: {e}"))),
     }
 }
@@ -150,7 +159,10 @@ pub(crate) async fn handle_workspace_route(
 ) -> Option<(u16, String)> {
     if method == "GET" && path == "/v1/sessions" {
         if !agent.remote_config().share_workspaces {
-            return Some(json_err(403, "workspace sharing is disabled on this device"));
+            return Some(json_err(
+                403,
+                "workspace sharing is disabled on this device",
+            ));
         }
         let ws = query
             .get("workspace")
@@ -165,7 +177,10 @@ pub(crate) async fn handle_workspace_route(
         && let Some(raw_sid) = rest.strip_suffix("/records")
     {
         if !agent.remote_config().share_workspaces {
-            return Some(json_err(403, "workspace sharing is disabled on this device"));
+            return Some(json_err(
+                403,
+                "workspace sharing is disabled on this device",
+            ));
         }
         let sid_str = percent_decode(raw_sid);
         let Ok(sid) = ThreadId::parse_str(&sid_str) else {
@@ -230,9 +245,7 @@ pub(crate) async fn handle_workspace_route(
                 req.rank,
             ))
         }
-        other if other.starts_with("/v1/git/") => {
-            handle_git_route(agent, other, body)
-        }
+        other if other.starts_with("/v1/git/") => handle_git_route(agent, other, body),
         _ => return None,
     })
 }

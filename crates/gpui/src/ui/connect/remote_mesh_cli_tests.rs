@@ -180,7 +180,8 @@ async fn tailscale_peer_dialog_and_sidebar_entries_open_ts_workspace(cx: &mut Te
         auth_token: Some("ui-ts-tok".to_string()),
     };
 
-    let dlg = vcx.update(|window, cx| open_tailscale_workspace_dialog(Some(ep.clone()), window, cx));
+    let dlg =
+        vcx.update(|window, cx| open_tailscale_workspace_dialog(Some(ep.clone()), window, cx));
     settle(&mut vcx);
 
     for _ in 0..80 {
@@ -194,7 +195,10 @@ async fn tailscale_peer_dialog_and_sidebar_entries_open_ts_workspace(cx: &mut Te
         vcx.read(|cx| dlg.read(cx).is_ready()),
         "Tailscale 对端目录浏览器应加载就绪"
     );
-    assert!(vcx.debug_bounds("ts-dlg-open").is_some(), "应展示 Tailscale 对端浏览打开按钮");
+    assert!(
+        vcx.debug_bounds("ts-dlg-open").is_some(),
+        "应展示 Tailscale 对端浏览打开按钮"
+    );
     click(&mut vcx, "ts-dlg-open");
 
     for _ in 0..80 {

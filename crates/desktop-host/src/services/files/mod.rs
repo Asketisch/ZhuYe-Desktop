@@ -90,9 +90,11 @@ pub async fn list_dir_async(
 ) -> HostResult<DirListing> {
     if let Some(target) = crate::state::remote::foreground_remote_target_kind(agent).await {
         return match target {
-            crate::state::RemoteTarget::Ssh { host, password, cwd } => {
-                remote::remote_list_dir(&host, password.as_deref(), &cwd, path, max_depth).await
-            }
+            crate::state::RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => remote::remote_list_dir(&host, password.as_deref(), &cwd, path, max_depth).await,
             crate::state::RemoteTarget::TailscalePeer { endpoint, cwd } => {
                 crate::state::tailscale_remote::client::fs_list(&endpoint, &cwd, path, max_depth)
                     .await
@@ -224,9 +226,11 @@ pub fn read_file_at(workspace: &Path, path: &str) -> HostResult<FileReadResult> 
 pub async fn read_file_async(agent: &MinimalAgent, path: &str) -> HostResult<FileReadResult> {
     if let Some(target) = crate::state::remote::foreground_remote_target_kind(agent).await {
         return match target {
-            crate::state::RemoteTarget::Ssh { host, password, cwd } => {
-                remote::remote_read_file(&host, password.as_deref(), &cwd, path).await
-            }
+            crate::state::RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => remote::remote_read_file(&host, password.as_deref(), &cwd, path).await,
             crate::state::RemoteTarget::TailscalePeer { endpoint, cwd } => {
                 crate::state::tailscale_remote::client::fs_read(&endpoint, &cwd, path).await
             }
@@ -291,9 +295,11 @@ pub async fn write_file_async(
 ) -> HostResult<String> {
     if let Some(target) = crate::state::remote::foreground_remote_target_kind(agent).await {
         return match target {
-            crate::state::RemoteTarget::Ssh { host, password, cwd } => {
-                remote::remote_write_file(&host, password.as_deref(), &cwd, path, content).await
-            }
+            crate::state::RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => remote::remote_write_file(&host, password.as_deref(), &cwd, path, content).await,
             crate::state::RemoteTarget::TailscalePeer { endpoint, cwd } => {
                 crate::state::tailscale_remote::client::fs_write(&endpoint, &cwd, path, content)
                     .await

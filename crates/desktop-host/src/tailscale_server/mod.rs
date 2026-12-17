@@ -107,7 +107,10 @@ pub(crate) async fn start_with_options(
     });
 
     tokio::spawn(async move {
-        tracing::info!(port = bound, "tailscale P2P + HTTP /status server listening");
+        tracing::info!(
+            port = bound,
+            "tailscale P2P + HTTP /status server listening"
+        );
         loop {
             tokio::select! {
                 _ = stop_rx.changed() => {
@@ -142,11 +145,7 @@ pub(crate) async fn start_with_options(
 }
 
 /// 启动 Tailscale P2P 与 HTTP 状态服务器（若已有运行实例则先停旧再启新）。
-pub async fn start(
-    agent: MinimalAgent,
-    port: u16,
-    token: Option<String>,
-) -> std::io::Result<u16> {
+pub async fn start(agent: MinimalAgent, port: u16, token: Option<String>) -> std::io::Result<u16> {
     let (bound, _) = start_with_options(agent, port, token, true).await?;
     Ok(bound)
 }
@@ -243,7 +242,8 @@ async fn handle_connection(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<Ser
         return;
     };
     let Some(parsed) = parse_http_headers(&peeked) else {
-        let _ = write_json_response(&mut stream, 400, json_err(400, "malformed http request").1).await;
+        let _ =
+            write_json_response(&mut stream, 400, json_err(400, "malformed http request").1).await;
         return;
     };
 
@@ -298,8 +298,8 @@ async fn handle_connection(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<Ser
     }
 
     if parsed.content_length > MAX_BODY_BYTES {
-        let _ = write_json_response(&mut stream, 413, json_err(413, "request body too large").1)
-            .await;
+        let _ =
+            write_json_response(&mut stream, 413, json_err(413, "request body too large").1).await;
         return;
     }
     let mut raw = vec![0u8; parsed.header_end + parsed.content_length];
@@ -336,7 +336,9 @@ async fn dispatch_http(
 
     match (method, path) {
         ("GET", "/status") => handle_status(&ctx.agent),
-        ("GET", "/v1/identity") => handle_identity(&ctx.agent, ctx.ts_cached.as_ref(), ctx.port).await,
+        ("GET", "/v1/identity") => {
+            handle_identity(&ctx.agent, ctx.ts_cached.as_ref(), ctx.port).await
+        }
         ("GET", "/v1/workspaces") => handle_workspaces(&ctx.agent),
         ("GET", "/v1/fs/browse") => handle_fs_browse(&ctx.agent, query),
         _ => {

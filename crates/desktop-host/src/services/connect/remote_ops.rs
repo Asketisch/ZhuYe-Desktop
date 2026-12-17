@@ -55,10 +55,7 @@ pub fn save_remote_host_options(
         None => None,
     };
     let mut hosts = crate::state::remote::load_hosts();
-    let existing_entry = hosts
-        .iter()
-        .find(|h| h.name == name_trimmed)
-        .cloned();
+    let existing_entry = hosts.iter().find(|h| h.name == name_trimmed).cloned();
     let existing_has_pw = existing_entry.as_ref().is_some_and(|h| h.has_password);
     let clean_pw = password
         .as_deref()

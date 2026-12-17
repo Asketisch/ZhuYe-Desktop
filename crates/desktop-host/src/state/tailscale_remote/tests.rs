@@ -62,9 +62,14 @@ async fn dual_minimal_agent_p2p_roundtrip_over_loopback() {
     assert!(browse.dirs.iter().any(|d| d.name == "src"));
 
     // 2. 在桌面端 A 打开对端 B 的目录作为 Tailscale 远程工作区
-    workspaces::set_tailscale_workspace(&agent_a, endpoint.clone(), shared_path.clone(), Some(true))
-        .await
-        .expect("set_tailscale_workspace");
+    workspaces::set_tailscale_workspace(
+        &agent_a,
+        endpoint.clone(),
+        shared_path.clone(),
+        Some(true),
+    )
+    .await
+    .expect("set_tailscale_workspace");
     assert!(agent_a.is_foreground_remote());
     assert_eq!(
         agent_a.foreground_remote_workspace(),

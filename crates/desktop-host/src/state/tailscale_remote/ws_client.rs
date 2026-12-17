@@ -59,7 +59,11 @@ impl TailscaleSessionHandle {
     }
 }
 
-fn to_ws_url(ep: &TailscalePeerEndpoint, cwd: &str, resume_sid: Option<&str>) -> Result<String, String> {
+fn to_ws_url(
+    ep: &TailscalePeerEndpoint,
+    cwd: &str,
+    resume_sid: Option<&str>,
+) -> Result<String, String> {
     let trimmed = ep.base_url.trim().trim_end_matches('/');
     let ws_base = if let Some(rest) = trimmed.strip_prefix("https://") {
         format!("wss://{rest}")
@@ -74,7 +78,12 @@ fn to_ws_url(ep: &TailscalePeerEndpoint, cwd: &str, resume_sid: Option<&str>) ->
     if let Some(sid) = resume_sid.map(str::trim).filter(|s| !s.is_empty()) {
         query.push(format!("session_id={}", encode_query_val(sid)));
     }
-    if let Some(tok) = ep.auth_token.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+    if let Some(tok) = ep
+        .auth_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
         query.push(format!("token={}", encode_query_val(tok)));
     }
     Ok(format!("{ws_base}/v1/ws/session?{}", query.join("&")))
@@ -111,8 +120,8 @@ pub(crate) async fn connect_or_resume_ws(
                 Message::Close(_) => return Err("对端在握手完成前关闭了会话".into()),
                 _ => continue,
             };
-            let ev: Event = serde_json::from_str(&txt)
-                .map_err(|e| format!("解析对端握手事件失败: {e}"))?;
+            let ev: Event =
+                serde_json::from_str(&txt).map_err(|e| format!("解析对端握手事件失败: {e}"))?;
             match &ev.msg {
                 EventMsg::SessionConfigured(sc) => {
                     let sid = sc.session_id.to_string();
@@ -177,13 +186,16 @@ pub(crate) async fn connect_or_resume_ws(
         let mut manager = agent.inner.remote_manager.lock().await;
         let ts_mgr: &mut TailscaleRemoteManager = &mut manager.tailscale;
         ts_mgr.endpoints.insert(peer_key.clone(), endpoint.clone());
-        ts_mgr.sessions.insert(configured_sid.clone(), handle.clone());
+        ts_mgr
+            .sessions
+            .insert(configured_sid.clone(), handle.clone());
         if let Some(recs) = records {
             ts_mgr.rollout_cache.insert(configured_sid.clone(), recs);
         }
     }
 
-    let is_fg = crate::state::remote::foreground_remote(agent).as_deref() == Some(configured_sid.as_str());
+    let is_fg =
+        crate::state::remote::foreground_remote(agent).as_deref() == Some(configured_sid.as_str());
     for ev in pre_events {
         agent
             .sessions()

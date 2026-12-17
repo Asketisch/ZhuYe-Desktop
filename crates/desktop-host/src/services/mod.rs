@@ -33,12 +33,12 @@ pub mod preview;
 pub mod prompts;
 pub mod pty;
 pub mod runtime_status;
-pub(crate) mod tailscale_pty;
 pub mod search;
 pub mod sessions;
 pub mod shell;
 pub mod skills;
 pub mod skills_accel;
+pub(crate) mod tailscale_pty;
 pub mod telemetry;
 pub mod workspaces;
 

@@ -32,8 +32,9 @@ pub struct TailscaleWhoisInfo {
     pub node_name: String,
 }
 
-static WHOIS_CACHE: LazyLock<Mutex<HashMap<(PathBuf, IpAddr), (Instant, TailscaleWhoisInfo)>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+type WhoisCache = HashMap<(PathBuf, IpAddr), (Instant, TailscaleWhoisInfo)>;
+
+static WHOIS_CACHE: LazyLock<Mutex<WhoisCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// 判断 IP 是否属于本机回环或 Tailscale 虚拟网段（`100.64.0.0/10` / `fd7a:115c:a1e0::/48`）。
 pub fn is_tailscale_or_loopback_ip(ip: IpAddr) -> bool {
@@ -57,8 +58,8 @@ pub fn is_tailscale_or_loopback_ip(ip: IpAddr) -> bool {
 
 /// 解析 `tailscale whois --json` 原始响应字节。
 pub fn parse_whois_json(bytes: &[u8]) -> Result<TailscaleWhoisInfo, String> {
-    let val: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|e| format!("解析 tailscale whois JSON 失败: {e}"))?;
+    let val: serde_json::Value = serde_json::from_slice(bytes)
+        .map_err(|e| format!("解析 tailscale whois JSON 失败: {e}"))?;
     let user_prof = val
         .get("UserProfile")
         .ok_or_else(|| "tailscale whois 响应缺少 UserProfile".to_string())?;
@@ -82,9 +83,11 @@ pub fn parse_whois_json(bytes: &[u8]) -> Result<TailscaleWhoisInfo, String> {
     let node = val.get("Node");
     let node_id = node
         .and_then(|n| {
-            n.get("StableID")
-                .or_else(|| n.get("ID"))
-                .and_then(|v| v.as_str().map(ToOwned::to_owned).or_else(|| v.as_i64().map(|x| x.to_string())))
+            n.get("StableID").or_else(|| n.get("ID")).and_then(|v| {
+                v.as_str()
+                    .map(ToOwned::to_owned)
+                    .or_else(|| v.as_i64().map(|x| x.to_string()))
+            })
         })
         .unwrap_or_default();
     let node_name = node
@@ -132,7 +135,9 @@ pub async fn whois_peer_ip(ip: IpAddr) -> Result<TailscaleWhoisInfo, String> {
         ));
     }
     let info = parse_whois_json(&out.stdout)?;
-    WHOIS_CACHE.lock().insert(cache_key, (Instant::now(), info.clone()));
+    WHOIS_CACHE
+        .lock()
+        .insert(cache_key, (Instant::now(), info.clone()));
     Ok(info)
 }
 

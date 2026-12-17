@@ -13,11 +13,7 @@ pub fn running_port() -> Option<u16> {
     crate::tailscale_server::running_port()
 }
 
-pub async fn start(
-    agent: MinimalAgent,
-    port: u16,
-    token: Option<String>,
-) -> std::io::Result<u16> {
+pub async fn start(agent: MinimalAgent, port: u16, token: Option<String>) -> std::io::Result<u16> {
     crate::tailscale_server::start(agent, port, token).await
 }
 
@@ -58,9 +54,7 @@ mod tests {
     async fn token_protects_endpoint() {
         let _guard = STATUS_TEST_LOCK.lock().await;
         let agent = MinimalAgent::new_empty_isolated();
-        let port = start(agent, 0, Some("sekrit".into()))
-            .await
-            .expect("start");
+        let port = start(agent, 0, Some("sekrit".into())).await.expect("start");
         let base = format!("http://127.0.0.1:{port}");
         let client = reqwest::Client::new();
 
