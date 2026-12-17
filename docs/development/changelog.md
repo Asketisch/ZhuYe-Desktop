@@ -4,7 +4,7 @@
 
 ## 未发布
 
-(无)
+- **修复 macOS 仅装 Command Line Tools 时 CEF 编译报 `'atomic' file not found`（`scripts/`）**：AppleClang 在 Darwin 上只把「开发者目录」下的 `usr/include/c++/v1` 当作 C++ 标准库头搜索路径且不回退 SDK 内的副本，历史 Command Line Tools 反复升级/安装会把该目录覆盖成只含个位数残片的空壳（目录仍在 → clang 认为已定位标准库而不回退），致所有 C++ 目标找不到 `<atomic>` / `<map>` / `<cassert>` / `<type_traits>`，编译 CEF wrapper 首当其冲（与 CEF SDK 本身无关）；`build.sh` 新增工具链自愈 —— 平台识别后以标准头探针实测编译器能否解析标准库头，失败则在开发者目录与 `xcrun --show-sdk-path` 指向的 SDK 内定位完整 libc++ 头目录（以候选目录复探一次防假绿）并经 `CPLUS_INCLUDE_PATH` 注入，覆盖 cargo → cmake → ninja → c++ 全链路，**无需安装完整 Xcode**；两者皆不可用时 Fail-Closed 报错并给出重装 CLT / 手动设置 `CPLUS_INCLUDE_PATH` 的处置指引。
 
 ## 0.1.2 — 2026-12-17
 
