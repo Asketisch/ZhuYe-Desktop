@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（49 个只读上游 crate）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `38269f1`（上一审计 `454cc76`）。本地补丁分支 `desktop-patches` 已快进合入上游 `main`（`609b386..38269f1`，`v0.1.27-9`）：**协议面扩容为 `Op` 39 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 49 crate（目录结构 `crates/<域>/<crate>`）、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**；`desktop-patches` 包含 14 文件本地补丁（重建 Goal 断点持久化恢复、`zhuye-rollout` 无损分片索引/写入器、`FullAccess` 裸执行模式下 `git push` 凭据环境变量与 `UntrustedGate` 放行、`AgentThread::has_active_turns` 活跃态查询及会话插件装配；`38269f1` 补入 goal_mode 主模型规格 `map_or` 化以修复上游 `clippy::map_unwrap_or`，行为等价）。此前合入的 `cac2495`..`1f081e4` `v0.1.26` 及共享 CI/工作台批已在 `7c6bf59` 完成脚本对接。
+> 最近审计：submodule `190fef4`（上一审计 `38269f1`）。`zhuye-agent` 已从临时分支 `desktop-patches` 正式切回并推进至上游 `main`（`38269f1..190fef4`，`v0.1.27-12`）：**协议面保持 `Op` 39 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 49 crate（目录结构 `crates/<域>/<crate>`）、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**；上游 `main` 已完成 `desktop-patches` 审计修复并删支归零（修正 `zhuye-rollout` 无损轮转过期测试/文档及损坏分片恢复容错、收敛 `FullAccess` 在 `protect_git=true` 与 `subagent_scope=true` 下的沙箱边界并收口 `collect_full_access_env` 前后台单源、补齐 `GoalController::from_state` / `GoalModePlugin::with_initial_state` / `AgentThread::has_active_turns` 测试覆盖）。此前合入的 `cac2495`..`1f081e4` `v0.1.26` 及共享 CI/工作台批已在 `7c6bf59` 完成脚本对接。
 
 ## 阅读约定
 

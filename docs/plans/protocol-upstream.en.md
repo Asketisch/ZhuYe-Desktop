@@ -39,7 +39,7 @@
 - **Billing/exhaustion classification**: `zhuye-llm` classifies provider billing/quota exhaustion errors into `RetryAction::QuotaExhausted` and the `quota_exhausted` outcome code.
 - **Wallet & quota aggregation**: multi-provider wallet/plan quota polling aggregates via `QuotaSnapshot` in `services::quota` and renders balances and cooldown timers in Settings and Models views.
 - **Smart-switch orchestrator**: the gated bundled plugin `smart-switch` is enabled by default alongside `[[model_group]]` failover and `RoutingEventKind::group_drained`.
-- **Upstream sync & temporary desktop patches**: Engine upgrades track the submodule via [../development/submodule-sync.en.md](../development/submodule-sync.en.md) and [../../SUBMODULE.md](../../SUBMODULE.md); `desktop-patches` (`77b98ed`) temporarily carries two non-protocol reliability fixes (`zhuye-rollout` lossless segment retention and `GoalController::from_state` / `GoalModePlugin::with_initial_state`) pending upstream PR merge.
+- **Upstream sync & patch closure**: Engine upgrades track the submodule via [../development/submodule-sync.en.md](../development/submodule-sync.en.md) and [../../SUBMODULE.md](../../SUBMODULE.md); the reliability and UX fixes previously held on `desktop-patches` (`zhuye-rollout` lossless segment retention, `GoalController::from_state` / `GoalModePlugin::with_initial_state` state restoration, `FullAccess` git push credential env handling, and `AgentThread::has_active_turns`) have been audited, fixed, and merged into upstream `main` (`190fef4`), and the `desktop-patches` branch has been retired.
 
 ## 4. Upstream Roadmap (Prioritized)
 
