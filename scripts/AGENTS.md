@@ -48,6 +48,7 @@
 - `gen-desktop-release-notes.py`：配合 `.github/workflows/release.yml`（`make_latest: 'true'`）产出结构化可点击下载矩阵、内置 CEF OSR 说明与折叠 SHA256SUMS，缺包时 Fail-Closed 报错阻断发布；门禁自测 `tests/static/release-workflows.test.sh`
 - 安装包压缩采用 macOS ULMO、Windows Setup LZMA2 ultra64、MSI high、Linux DEB xz 9 和 AppImage zstd 19。正式 CI 自动生成同输入压缩对照，未缩小时保留基线，本地可传 `--compare-compression`。macOS 保留全部 CEF 语言。
 - `--offline` 在启动 Cargo 前验证本地 CEF Minimal SDK 的版本、架构和必要文件，缺失即失败，避免构建脚本自行联网。
+- macOS 工具链自愈：AppleClang 在 Darwin 上只把「开发者目录」下的 `usr/include/c++/v1` 当作 C++ 标准库头搜索路径，且不会回退到 SDK 内的副本；历史 Command Line Tools 反复升级/安装可能把该目录覆盖成只含个位数残片的空壳（目录仍在 → clang 认为已定位标准库而不回退），导致所有 C++ 目标报 `'atomic' file not found`（编译 CEF wrapper 首当其冲，与 CEF SDK 本身无关）。`build.sh` 在平台识别后以 `<atomic>` / `<map>` / `<cassert>` / `<type_traits>` 探针实测编译器能否解析标准库头；失败时在开发者目录与 `xcrun --show-sdk-path` 指向的 SDK 内定位完整 libc++ 头目录、以候选目录复探一次防假绿，再经 `CPLUS_INCLUDE_PATH` 注入（clang 直接读取该环境变量，覆盖 cargo → cmake → ninja → c++ 全链路），因此**无需安装完整 Xcode**；两者皆不可用时 Fail-Closed 报错并提示重装 CLT 或手动设置 `CPLUS_INCLUDE_PATH`。
 - `--fast` 使用 `--profile release-fast`；`--offline` / `--locked` 透传 Cargo；`CARGO_BUILD_ARGS` 支持追加构建参数；`--universal`（仅 macOS）并行编译 arm64/x86_64（含双架构 CEF Slice）后 `lipo -create`；`--sync-app` 快速替换现有 `ZhuYe.app` 内的 `zhuye-desktop` 并保持/更新内置 `ZhuyeBrowserHost.app` 重签；`--dry-run` 打印执行计划不写入。
 
 ### `create_tag.sh` —— 两段式严谨发版与工作区版本同步契约

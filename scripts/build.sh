@@ -22,6 +22,7 @@
 #   SIGNING_IDENTITY   macOS 代码签名身份（默认：'-' ad-hoc 签名）
 #   CARGO_BUILD_ARGS   额外追加到 cargo build 的参数（空格分隔）
 #   ZHUYE_CEF_DIR / CEF_PATH   指定已预解压 CEF SDK 目录（默认自动复用用户级共享缓存目录，避免跨 profile 重复下载解压）
+#   CPLUS_INCLUDE_PATH 额外 C++ 标准库头搜索路径（macOS 工具链自愈会自动注入 SDK 内 libc++ 目录，通常无需手动设置）
 
 set -euo pipefail
 
@@ -62,6 +63,7 @@ Options:
 Env:
   SIGNING_IDENTITY     macOS codesign identity (default: '-' ad-hoc)
   CARGO_BUILD_ARGS     Extra whitespace-separated flags appended to cargo build
+  CPLUS_INCLUDE_PATH   Extra C++ stdlib include path (auto-injected on macOS when the toolchain's libc++ headers are broken)
 
 Per-OS defaults:
   macOS   → app,dmg
@@ -154,6 +156,59 @@ make_stage_dir() {
   printf -v "$1" '%s' "$d"
 }
 
+# ── macOS C++ 工具链自愈（AppleClang libc++ 标准头缺失） ──────────────────
+# 背景：AppleClang 在 Darwin 上只把「开发者目录」下的 usr/include/c++/v1 当作
+# C++ 标准库头搜索路径，并不会回退到 SDK 内的副本。历史 Command Line Tools
+# 反复升级/安装可能把该目录覆盖成只含个位数残片的空壳 —— 目录仍在，clang 便
+# 认为已定位标准库而不回退，于是任何 C++ 目标都会报 "'atomic' file not found"
+# （编译 CEF wrapper 时首当其冲，与 CEF SDK 本身无关）。
+# 策略：探测编译器能否解析标准库头；不可解析时定位 SDK 内完整的 libc++ 头目录
+# 并经 CPLUS_INCLUDE_PATH 注入 —— clang 直接读取该环境变量，与构建系统无关，
+# 覆盖 cargo → cmake → ninja → c++ 全链路，因此无需安装完整 Xcode。
+macos_cxx_stdlib_probe() {
+  local include_dir="${1:-}" probe_dir probe_src cxx_bin rc=0
+  cxx_bin="${CXX:-}"
+  if [ -z "$cxx_bin" ]; then
+    cxx_bin="c++"
+    [ -x /usr/bin/c++ ] && cxx_bin="/usr/bin/c++"
+  fi
+  make_stage_dir probe_dir
+  probe_src="$probe_dir/probe.cc"
+  printf '#include <atomic>\n#include <map>\n#include <cassert>\n#include <type_traits>\nint main(){std::atomic<int> c{0};std::map<int,int> m;m[c.load()]=1;return (int)m.size();}\n' > "$probe_src"
+  if [ -n "$include_dir" ]; then
+    CPLUS_INCLUDE_PATH="$include_dir" "$cxx_bin" -std=c++17 -x c++ -fsyntax-only "$probe_src" >/dev/null 2>&1 || rc=$?
+  else
+    "$cxx_bin" -std=c++17 -x c++ -fsyntax-only "$probe_src" >/dev/null 2>&1 || rc=$?
+  fi
+  rm -rf "$probe_dir"
+  return "$rc"
+}
+
+# 自愈入口：仅 macOS 生效；其它平台直接返回，不做任何探测。
+repair_macos_cxx_stdlib() {
+  [ "$PLATFORM" = "macos" ] || return 0
+  command -v c++ >/dev/null 2>&1 || return 0
+  if macos_cxx_stdlib_probe; then
+    return 0
+  fi
+  local dev sdk candidate
+  dev="$(xcode-select -p 2>/dev/null || true)"
+  sdk="$(xcrun --show-sdk-path 2>/dev/null || true)"
+  for candidate in "${dev:+$dev/usr/include/c++/v1}" "${sdk:+$sdk/usr/include/c++/v1}"; do
+    [ -n "$candidate" ] || continue
+    [ -f "$candidate/atomic" ] || continue
+    [ -f "$candidate/map" ] || continue
+    # 以候选目录复探一次，避免注入无效路径造成假绿。
+    macos_cxx_stdlib_probe "$candidate" || continue
+    echo "WARN: C++ 标准库头不可用（开发者目录 usr/include/c++/v1 残缺），已切换到 SDK 内 libc++：${candidate}" >&2
+    export CPLUS_INCLUDE_PATH="${candidate}${CPLUS_INCLUDE_PATH:+:${CPLUS_INCLUDE_PATH}}"
+    return 0
+  done
+  echo "ERROR: C++ 标准库头不可用且无法从 SDK 恢复（<atomic> 等标准头缺失）" >&2
+  echo "       处理方式：重装 Command Line Tools，或手动设置 CPLUS_INCLUDE_PATH=<SDK>/usr/include/c++/v1" >&2
+  exit 1
+}
+
 OS_NAME="$(uname -s)"
 HOST_ARCH="$(uname -m)"
 case "$OS_NAME" in
@@ -174,6 +229,10 @@ case "$OS_NAME" in
     exit 1
     ;;
 esac
+
+# macOS：探测并修复被 Command Line Tools 升级残留破坏的 C++ 标准库头，
+# 使 CEF wrapper 等 C++ 目标无需完整 Xcode 也能编译。
+repair_macos_cxx_stdlib
 
 if $UNIVERSAL && [ "$PLATFORM" != "macos" ]; then
   echo "WARN: --universal is macOS-only; ignoring on ${PLATFORM}" >&2

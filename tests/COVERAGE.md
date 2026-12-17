@@ -31,6 +31,8 @@
   - `op-parity.mjs`：30 个 `Op` 变体在 `zhuye-protocol` 与 `tests/contracts/ops.json` 双边一致；
   - `manifest-parity.mjs`：校验根目录 `Cargo.toml` 对 `zhuye-agent/Cargo.toml` 继承键的同步关系；
   - `doc-hygiene.mjs`：校验正式文档与 `tests/*.md` 的相对链接、`docs/AGENTS.md` 目录覆盖、双语配对与术语卫生。
+- **构建脚本契约（`tests/static/*.test.sh` 自测层）**：
+  - `build-toolchain-selfheal.test.sh`：抽取 `scripts/build.sh` 的 `macos_cxx_stdlib_probe` / `repair_macos_cxx_stdlib` 真实实现（不复制代码），校验 macOS 工具链自愈契约 —— 正常工具链下幂等空操作、标准库头不可用时经 `CPLUS_INCLUDE_PATH` 回退 SDK 内 libc++ 后 `<atomic>`/`<map>`/`<cassert>`/`<type_traits>` 必须可编译、无可用候选时 Fail-Closed（非零退出 + 处置指引），并禁止出现安装完整 Xcode 的动作。
 
 ---
 
