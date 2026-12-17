@@ -36,7 +36,7 @@ def _ensure_bridge_bin() -> str | None:
     if proc.returncode != 0:
         raise RuntimeError(f"编译 desktop_ipc_bridge 失败（退出码 {proc.returncode}）")
     subprocess.run(
-        ["cargo", "build", "-p", "desktop-host", "--bin", "zhuye-ssh-askpass"],
+        ["cargo", "build", "-p", "remote-host", "--bin", "zhuye-remote-host"],
         cwd=ROOT,
         check=True,
     )
@@ -120,6 +120,7 @@ def main() -> int:
     app = lib.DesktopApp(bridge_bin, env, gateway_mode=False)
     try:
         app.start()
+        app.invoke("zhuye_remote_connect_install_local", {"autoEnable": True})
         app.invoke(
             "zhuye_remote_host_save_options",
             {

@@ -286,10 +286,22 @@ def _run_remote_ssh_and_status_server(cx: lib.DesktopCtx) -> None:
     )
     app = cx.session(env)
 
+    # 先验证空白安装默认不启用扩展且不暴露远端状态，再通过本地产物安装并启用 remote-connect。
+    st_before = app.invoke("zhuye_remote_connect_status") or {}
+    assert not st_before.get("enabled"), f"clean install should not enable remote-connect: {st_before}"
+    app.invoke("zhuye_remote_connect_install_local", {"autoEnable": True})
+
     # 1) Host 选项保存 + known_hosts 预检/信任 + test + connect(模型同步) + 文件/Git 代理 + --resume
     app.invoke(
         "zhuye_remote_host_save_options",
-        {"name": "stub-box", "host": "stub.invalid", "port": 2222, "user": "e2e", "syncLocalModels": True},
+        {
+            "name": "stub-box",
+            "host": "stub.invalid",
+            "port": 2222,
+            "user": "e2e",
+            "syncLocalModels": True,
+            "autoUpgradeCli": False,
+        },
     )
     hosts = app.invoke("zhuye_remote_hosts")
     kh_res = True

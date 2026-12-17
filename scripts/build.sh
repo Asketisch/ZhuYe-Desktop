@@ -440,7 +440,6 @@ BIN_SUFFIX=""
 BIN_PATH="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/zhuye-desktop${BIN_SUFFIX}"
 SIDECAR_BIN_PATH="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/zhuye-browser-host${BIN_SUFFIX}"
 HELPER_BIN_PATH="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/zhuye-browser-helper"
-ASKPASS_BIN_PATH="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/zhuye-ssh-askpass${BIN_SUFFIX}"
 TARGET_BUILD_DIR="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/build"
 BUNDLE_ROOT="$REPO_ROOT/target/${TARGET_SUBDIR}${PROFILE_DIR}/bundle"
 
@@ -515,19 +514,6 @@ build_sidecar_args() {
   elif [ -z "${CEF_PATH:-}" ] && [ -z "${ZHUYE_CEF_DIR:-}" ] && ! $UNIVERSAL; then
     export CEF_PATH="$(default_cef_cache_dir "$(resolved_target_arch_key)")"
   fi
-}
-
-build_askpass_args() {
-  ASKPASS_FLAGS=(
-    build
-    --manifest-path "$REPO_ROOT/Cargo.toml"
-    -p desktop-host
-    --bin zhuye-ssh-askpass
-  )
-  if $FAST; then ASKPASS_FLAGS+=(--profile release-fast); else ASKPASS_FLAGS+=(--release); fi
-  $OFFLINE && ASKPASS_FLAGS+=(--offline)
-  $LOCKED && ASKPASS_FLAGS+=(--locked)
-  return 0
 }
 
 # Cargo 的 --offline 不约束 cef-dll-sys 的构建脚本，先锁定已解压 SDK。
@@ -618,20 +604,12 @@ build_binary() {
     fi
   elif [ -n "$TARGET_OVERRIDE" ]; then
     run_cmd cargo "${CARGO_FLAGS[@]}" --target "$TARGET_OVERRIDE"
-    if [ "$PLATFORM" = "windows" ]; then
-      build_askpass_args
-      run_cmd cargo "${ASKPASS_FLAGS[@]}" --target "$TARGET_OVERRIDE"
-    fi
     if $WITH_CEF; then
       build_sidecar_args
       run_cmd cargo "${SIDECAR_FLAGS[@]}" --target "$TARGET_OVERRIDE"
     fi
   else
     run_cmd cargo "${CARGO_FLAGS[@]}"
-    if [ "$PLATFORM" = "windows" ]; then
-      build_askpass_args
-      run_cmd cargo "${ASKPASS_FLAGS[@]}"
-    fi
     if $WITH_CEF; then
       build_sidecar_args
       run_cmd cargo "${SIDECAR_FLAGS[@]}"
@@ -995,17 +973,10 @@ Name: \"chinesesimplified\"; MessagesFile: \"compiler:Languages\\ChineseSimplifi
   stage_cef_flat_bundle "windows" "$SIDECAR_BIN_PATH" "$CEF_STAGED_SRC" \
     "$cef_stage" "${cef_stage}/cef" "$APP_VERSION" "$win_slug"
 
-  local extra_files_block=""
-  if [ -f "$ASKPASS_BIN_PATH" ]; then
-    local askpass_win
-    askpass_win="$(to_win_path "$ASKPASS_BIN_PATH")"
-    extra_files_block="Source: \"${askpass_win}\"; DestDir: \"{app}\"; DestName: \"zhuye-ssh-askpass.exe\"; Flags: ignoreversion"
-  fi
   local sidecar_win cef_win
   sidecar_win="$(to_win_path "${cef_stage}/zhuye-browser-host.exe")"
   cef_win="$(to_win_path "${cef_stage}/cef")"
-  extra_files_block="${extra_files_block:+${extra_files_block}
-}Source: \"${sidecar_win}\"; DestDir: \"{app}\"; DestName: \"zhuye-browser-host.exe\"; Flags: ignoreversion
+  local extra_files_block="Source: \"${sidecar_win}\"; DestDir: \"{app}\"; DestName: \"zhuye-browser-host.exe\"; Flags: ignoreversion
 Source: \"${cef_win}\\*\"; DestDir: \"{app}\\cef\"; Flags: ignoreversion recursesubdirs createallsubdirs"
 
   # 写入 UTF-8 BOM，确保 Inno Setup 6 在含非 ASCII 路径环境下也能正确读取脚本
@@ -1111,19 +1082,10 @@ assemble_windows_msi() {
   stage_cef_flat_bundle "windows" "$SIDECAR_BIN_PATH" "$CEF_STAGED_SRC" \
     "$cef_stage" "${cef_stage}/cef" "$APP_VERSION" "$win_slug"
 
-  local sidecar_wix_comp=""
-  if [ -f "$ASKPASS_BIN_PATH" ]; then
-    local askpass_win
-    askpass_win="$(to_win_path "$ASKPASS_BIN_PATH")"
-    sidecar_wix_comp="      <Component Id=\"SshAskpassExecutable\" Directory=\"INSTALLFOLDER\" Guid=\"*\">
-        <File Id=\"ZhuyeSshAskpassExe\" Name=\"zhuye-ssh-askpass.exe\" Source=\"${askpass_win}\" KeyPath=\"yes\" />
-      </Component>"
-  fi
   local sidecar_win cef_stage_win cef_dirs_xml cef_group_xml
   sidecar_win="$(to_win_path "${cef_stage}/zhuye-browser-host.exe")"
   cef_stage_win="$(to_win_path "${cef_stage}/cef")"
-  sidecar_wix_comp="${sidecar_wix_comp:+${sidecar_wix_comp}
-}      <Component Id=\"BrowserHostExecutable\" Directory=\"INSTALLFOLDER\" Guid=\"*\">
+  local sidecar_wix_comp="      <Component Id=\"BrowserHostExecutable\" Directory=\"INSTALLFOLDER\" Guid=\"*\">
         <File Id=\"ZhuyeBrowserHostExe\" Name=\"zhuye-browser-host.exe\" Source=\"${sidecar_win}\" KeyPath=\"yes\" />
       </Component>"
   emit_cef_wix_fragments "${cef_stage}/cef" "$cef_stage_win" "$wix_mode" \

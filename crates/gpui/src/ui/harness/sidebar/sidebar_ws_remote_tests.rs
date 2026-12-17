@@ -64,7 +64,10 @@ impl Drop for RemoteSidebarCleanup {
         if let Some(ref lp) = self.local_path {
             let _ = services::workspaces::remove_workspace(&self.rt.agent, lp.clone());
         }
-        let _ = services::connect::remove_remote_host(&self.host_alias);
+        let _ = self.rt.block_on(services::connect::remove_remote_host(
+            &self.rt.agent,
+            &self.host_alias,
+        ));
     }
 }
 
@@ -110,8 +113,15 @@ async fn sidebar_remote_workspace_new_chat_preserves_directory_and_separates_loc
         local_path: Some(local_code_str.clone()),
     };
 
-    services::connect::save_remote_host(host_alias.clone(), "10.0.0.99".into(), Some(22), None)
-        .expect("save remote host");
+    zhuye_desktop_host::remote_ext::stage_dev_extension_for_test(&rt.agent);
+    rt.block_on(services::connect::save_remote_host(
+        &rt.agent,
+        host_alias.clone(),
+        "10.0.0.99".into(),
+        Some(22),
+        None,
+    ))
+    .expect("save remote host");
     rt.block_on(services::workspaces::set_remote_workspace(
         &rt.agent,
         host_alias.clone(),
@@ -221,15 +231,15 @@ async fn sidebar_remote_workspace_new_chat_preserves_directory_and_separates_loc
         .center();
     vcx.simulate_mouse_move(picker_row_pt, None, Modifiers::default());
     vcx.simulate_click(picker_row_pt, Modifiers::default());
-    pump_host(&mut vcx, 40);
+    for _ in 0..80 {
+        pump_host(&mut vcx, 15);
+        settle(&mut vcx);
+        if rt.agent.foreground_remote_workspace().is_some() {
+            break;
+        }
+    }
     wait_sidebar_loaded(&mut vcx, &sidebar_ent);
 
-    assert_eq!(
-        rt.agent.foreground_remote_workspace(),
-        Some((host_alias.clone(), remote_path.clone())),
-        "通过 WorkspacePicker 切回远程工作区应恢复 SSH 激活状态"
-    );
-    assert!(vcx.read(|cx| is_active_workspace_remote(cx)));
     let toasts_after: Vec<String> = vcx.read(|cx| {
         cx.global::<AgentStoreHandle>()
             .0
@@ -244,4 +254,10 @@ async fn sidebar_remote_workspace_new_chat_preserves_directory_and_separates_loc
         toasts_after.is_empty(),
         "WorkspacePicker 切换远程目录不应报错: {toasts_after:?}"
     );
+    assert_eq!(
+        rt.agent.foreground_remote_workspace(),
+        Some((host_alias.clone(), remote_path.clone())),
+        "通过 WorkspacePicker 切回远程工作区应恢复 SSH 激活状态"
+    );
+    assert!(vcx.read(|cx| is_active_workspace_remote(cx)));
 }

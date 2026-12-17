@@ -231,7 +231,7 @@ impl HostRuntime {
 
         tokio_rt.spawn(async move {
             agent_for_install.install_agent_thread().await;
-            zhuye_desktop_host::services::connect::auto_start_tailscale_server_if_enabled(
+            zhuye_desktop_host::services::connect::sync_remote_extension_runtime(
                 &agent_for_install,
             )
             .await;

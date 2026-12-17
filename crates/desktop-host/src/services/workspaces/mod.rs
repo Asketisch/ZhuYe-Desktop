@@ -106,9 +106,14 @@ pub async fn set_remote_workspace(
             msg: format!("invalid remote workspace: {remote_host}:{path}"),
         });
     }
+    if !crate::remote_ext::is_remote_extension_ready(agent) {
+        return Err(HostError {
+            msg: "扩展「Remote Connect」未安装或未启用，请先在扩展中心安装启用".into(),
+        });
+    }
     let is_ts = crate::state::parse_tailscale_peer_key(&host_trimmed).is_some();
     if is_ts {
-        if crate::state::tailscale_remote::resolve_endpoint(agent, &host_trimmed)
+        if crate::services::connect::resolve_tailscale_endpoint(agent, &host_trimmed)
             .await
             .is_none()
         {
@@ -116,7 +121,8 @@ pub async fn set_remote_workspace(
                 msg: format!("Tailscale 节点端点未注册或不可达: {host_trimmed}"),
             });
         }
-    } else if !crate::state::remote::load_hosts()
+    } else if !crate::services::connect::list_remote_hosts(agent)
+        .await?
         .iter()
         .any(|h| h.name == host_trimmed)
     {
@@ -152,7 +158,19 @@ pub async fn set_tailscale_workspace(
     path: String,
     unhide: Option<bool>,
 ) -> HostResult<()> {
-    let key = crate::state::tailscale_remote::register_endpoint(agent, endpoint).await;
+    let key = match crate::remote_ext::call_sidecar(
+        agent,
+        zhuye_remote_ipc::SidecarRequest::RegisterPeerEndpoint { endpoint },
+    )
+    .await?
+    {
+        zhuye_remote_ipc::SidecarResponse::String(k) => k,
+        _ => {
+            return Err(HostError {
+                msg: "Sidecar 返回非预期 RegisterPeerEndpoint 响应".into(),
+            });
+        }
+    };
     set_remote_workspace(agent, key, path, unhide).await
 }
 

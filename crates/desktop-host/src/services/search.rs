@@ -87,34 +87,30 @@ pub async fn search_files_async(
     rank: Option<SearchRank>,
 ) -> HostResult<FileSearchResult> {
     if let Some(target) = crate::state::remote::foreground_remote_target_kind(agent).await {
-        return match target {
-            crate::state::RemoteTarget::Ssh {
-                host,
-                password,
-                cwd,
-            } => {
-                super::files::remote::remote_search_files(
-                    &host,
-                    password.as_deref(),
-                    &cwd,
-                    query,
-                    path,
+        return if target.is_tailscale {
+            crate::remote_ext::call_workspace_rpc(
+                agent,
+                &target.host_key,
+                &target.cwd,
+                zhuye_remote_ipc::WorkspaceRpcKind::Search {
+                    query: query.to_string(),
+                    path: path.map(ToOwned::to_owned),
                     max_results,
-                    rank,
-                )
-                .await
-            }
-            crate::state::RemoteTarget::TailscalePeer { endpoint, cwd } => {
-                crate::state::tailscale_remote::client::search_files(
-                    &endpoint,
-                    &cwd,
-                    query,
-                    path,
-                    max_results,
-                    rank,
-                )
-                .await
-            }
+                    rank: rank.and_then(|r| serde_json::to_value(r).ok()),
+                },
+            )
+            .await
+        } else {
+            super::files::remote::remote_search_files(
+                agent,
+                &target.host_key,
+                &target.cwd,
+                query,
+                path,
+                max_results,
+                rank,
+            )
+            .await
         };
     }
     let agent_c = agent.clone();

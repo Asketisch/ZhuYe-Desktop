@@ -1,24 +1,23 @@
 //! Tailscale 同账户设备工作区浏览与一键打开原生 Dialog。
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::{Disableable as _, Icon, IconName, WindowExt as _};
+use gpui_kit::component::{Icon, IconName, WindowExt as _};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled, Window,
-    div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::connect::{
     DiscoveredTailscalePeer, RemoteDirBrowseListing, TailscalePeerEndpoint,
 };
 
-use super::tailscale_workspace_tabs::{render_browse_tab, render_peer_bar, render_shared_tab};
+use super::tailscale_workspace_tabs::{
+    render_browse_tab, render_dialog_footer, render_manual_probe_bar, render_peer_bar,
+    render_shared_tab, render_tab_switcher,
+};
 use crate::app::HostRuntime;
 use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};
-use crate::ui::nav::NavController;
-use crate::ui::primitives::{ToastDispatch, pill_btn, theme, tr, tr_vars};
+use crate::ui::primitives::{theme, tr, tr_vars};
 
 /// Dialog 模态视图态：承载当前选中节点、共享目录列表与对端文件夹树状浏览。
 pub(crate) struct TailscaleWorkspaceDialogState {
@@ -26,11 +25,13 @@ pub(crate) struct TailscaleWorkspaceDialogState {
     focus_handle: FocusHandle,
     pub(super) endpoint: Option<TailscalePeerEndpoint>,
     peers: Vec<DiscoveredTailscalePeer>,
-    tab_browse: bool,
+    pub(super) tab_browse: bool,
     shared_paths: Vec<(String, String)>,
     listing: Option<RemoteDirBrowseListing>,
     path_in: Entity<InputState>,
+    manual_in: Entity<InputState>,
     loading: bool,
+    probing_manual: bool,
     error: Option<String>,
 }
 
@@ -46,6 +47,11 @@ impl TailscaleWorkspaceDialogState {
         !self.loading && self.listing.is_some()
     }
 
+    #[cfg(all(test, feature = "test-support"))]
+    pub(crate) fn error_text(&self) -> Option<String> {
+        self.error.clone()
+    }
+
     fn new(
         initial_endpoint: Option<TailscalePeerEndpoint>,
         win: AnyWindowHandle,
@@ -53,6 +59,8 @@ impl TailscaleWorkspaceDialogState {
         cx: &mut Context<Self>,
     ) -> Self {
         let path_in = cx.new(|cx| InputState::new(window, cx).placeholder("/Users/..."));
+        let manual_ph = tr("tailscale.dialog.manualPh", cx);
+        let manual_in = cx.new(|cx| InputState::new(window, cx).placeholder(manual_ph));
         let mut st = Self {
             _win: win,
             focus_handle: cx.focus_handle(),
@@ -62,7 +70,9 @@ impl TailscaleWorkspaceDialogState {
             shared_paths: Vec::new(),
             listing: None,
             path_in,
+            manual_in,
             loading: true,
+            probing_manual: false,
             error: None,
         };
         st.reload(cx);
@@ -84,9 +94,13 @@ impl TailscaleWorkspaceDialogState {
                         let browse_res = Some(
                             services::connect::browse_tailscale_peer_dirs(&agent, &ep, None).await,
                         );
-                        return (Vec::new(), Some(ep), browse_res);
+                        return Ok::<_, zhuye_desktop_host::error::HostError>((
+                            Vec::new(),
+                            Some(ep),
+                            browse_res,
+                        ));
                     }
-                    let mesh = services::connect::discover_tailscale_mesh(&agent).await;
+                    let mesh = services::connect::discover_tailscale_mesh(&agent).await?;
                     let chosen = mesh
                         .peers
                         .iter()
@@ -98,13 +112,13 @@ impl TailscaleWorkspaceDialogState {
                         ),
                         None => None,
                     };
-                    (mesh.peers, chosen, browse_res)
+                    Ok((mesh.peers, chosen, browse_res))
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.loading = false;
                 match joined {
-                    Ok((peers, chosen, browse_res)) => {
+                    Ok(Ok((peers, chosen, browse_res))) => {
                         this.peers = peers;
                         this.endpoint = chosen.clone();
                         if let Some(ep) = &chosen {
@@ -132,6 +146,9 @@ impl TailscaleWorkspaceDialogState {
                             }
                             None => {}
                         }
+                    }
+                    Ok(Err(e)) => {
+                        this.error = Some(e.msg);
                     }
                     Err(e) => {
                         this.error = Some(e.to_string());
@@ -189,6 +206,75 @@ impl TailscaleWorkspaceDialogState {
         })
         .detach();
     }
+
+    /// 手动输入 `IP[:port]` 直接探测并接入对端节点。
+    pub(super) fn probe_manual(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        let target = self.manual_in.read(cx).value().trim().to_string();
+        if target.is_empty() || self.probing_manual {
+            return;
+        }
+        self.probing_manual = true;
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        let win_h = window.window_handle();
+        cx.spawn(async move |weak, cx| {
+            let res = host
+                .spawn_agent(|agent| async move {
+                    let peer =
+                        services::connect::probe_manual_tailscale_peer(&agent, &target, None)
+                            .await?;
+                    let ep = peer.to_endpoint(agent.remote_config().auth_token);
+                    let listing =
+                        services::connect::browse_tailscale_peer_dirs(&agent, &ep, None).await;
+                    Ok::<_, zhuye_desktop_host::error::HostError>((peer, ep, listing))
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.probing_manual = false;
+                this.loading = false;
+                match res {
+                    Ok(Ok((peer, ep, listing))) => {
+                        this.shared_paths = peer
+                            .workspaces
+                            .iter()
+                            .map(|w| (w.label.clone(), w.path.clone()))
+                            .collect();
+                        if let Some(slot) =
+                            this.peers.iter_mut().find(|p| p.node_id == peer.node_id)
+                        {
+                            *slot = peer;
+                        } else {
+                            this.peers.push(peer);
+                        }
+                        this.endpoint = Some(ep);
+                        if this.shared_paths.is_empty() {
+                            this.tab_browse = true;
+                        }
+                        if let Ok(l) = listing {
+                            let cur = l.current_dir.clone();
+                            let _ = cx.update_window(win_h, |_, window, cx| {
+                                this.path_in
+                                    .update(cx, |st, cx| st.set_value(cur, window, cx));
+                            });
+                            this.listing = Some(l);
+                        }
+                    }
+                    Ok(Err(e)) => {
+                        this.error = Some(e.msg);
+                    }
+                    Err(e) => {
+                        this.error = Some(e.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 
 /// 打开 Tailscale 同账号设备工作区浏览器 Dialog（可预设具体设备，或自动挑选首台在线设备）。
@@ -218,6 +304,8 @@ pub(crate) fn open_tailscale_workspace_dialog(
         let shared = st.shared_paths.clone();
         let listing = st.listing.clone();
         let path_in = st.path_in.clone();
+        let manual_in = st.manual_in.clone();
+        let probing_manual = st.probing_manual;
         let typed_path = path_in.read(cx).value().trim().to_string();
         let selected_dir = if !typed_path.is_empty() {
             Some(typed_path)
@@ -227,8 +315,6 @@ pub(crate) fn open_tailscale_workspace_dialog(
 
         let st_cancel = return_focus.clone();
         let st_btn_cancel = return_focus.clone();
-        let state_tab1 = state.clone();
-        let state_tab2 = state.clone();
         let state_up = state.clone();
         let ep_for_open = ep.clone();
         let sel_for_open = selected_dir;
@@ -280,44 +366,18 @@ pub(crate) fn open_tailscale_workspace_dialog(
                                 cx,
                             )),
                     )
+                    .child(render_manual_probe_bar(
+                        &state,
+                        &manual_in,
+                        probing_manual,
+                        &t,
+                        cx,
+                    ))
                     .when(
                         peers.iter().filter(|p| p.service_reachable).count() > 1,
                         |d| d.child(render_peer_bar(&state, &peers, ep.as_ref(), &t)),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(6.0))
-                            .child(
-                                pill_btn(
-                                    "ts-dlg-tab-shared",
-                                    tr("tailscale.dialog.sharedTab", cx),
-                                    !tab_browse,
-                                    &t,
-                                )
-                                .on_click(move |_, _, cx| {
-                                    state_tab1.update(cx, |s, cx| {
-                                        s.tab_browse = false;
-                                        cx.notify();
-                                    });
-                                }),
-                            )
-                            .child(
-                                pill_btn(
-                                    "ts-dlg-tab-browse",
-                                    tr("tailscale.dialog.browseTab", cx),
-                                    tab_browse,
-                                    &t,
-                                )
-                                .on_click(move |_, _, cx| {
-                                    state_tab2.update(cx, |s, cx| {
-                                        s.tab_browse = true;
-                                        cx.notify();
-                                    });
-                                }),
-                            ),
-                    )
+                    .child(render_tab_switcher(&state, tab_browse, &t, cx))
                     .when_some(error, |d, err| {
                         d.child(
                             div()
@@ -344,46 +404,12 @@ pub(crate) fn open_tailscale_workspace_dialog(
                         d.child(render_browse_tab(&state_up, &path_in, listing, &t))
                     }),
             )
-            .footer(
-                DialogFooter::new()
-                    .w_full()
-                    .justify_end()
-                    .child(
-                        Button::new("ts-dlg-cancel")
-                            .ghost()
-                            .debug_selector(|| "ts-dlg-cancel".into())
-                            .label(tr("tailscale.dialog.cancel", cx))
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                if let Some(h) = &st_btn_cancel {
-                                    h.focus(window, cx);
-                                }
-                            }),
-                    )
-                    .child(
-                        Button::new("ts-dlg-open")
-                            .primary()
-                            .disabled(ep_for_open.is_none() || sel_for_open.is_none())
-                            .debug_selector(|| "ts-dlg-open".into())
-                            .label(tr("tailscale.dialog.openBtn", cx))
-                            .on_click(move |_, window, cx| {
-                                if let (Some(ep), Some(dir)) =
-                                    (ep_for_open.clone(), sel_for_open.clone())
-                                {
-                                    window.close_dialog(cx);
-                                    NavController::open_tailscale_workspace_new_chat(
-                                        ep,
-                                        dir,
-                                        Some(true),
-                                        cx,
-                                    );
-                                } else {
-                                    let msg = tr("remote.mesh.noPeers", cx);
-                                    ToastDispatch::warn(cx, msg);
-                                }
-                            }),
-                    ),
-            )
+            .footer(render_dialog_footer(
+                st_btn_cancel,
+                ep_for_open,
+                sel_for_open,
+                cx,
+            ))
     });
 
     ret

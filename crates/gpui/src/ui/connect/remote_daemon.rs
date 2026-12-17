@@ -42,17 +42,17 @@ impl RemotePageView {
     }
 
     fn toggle_status_server(&self, cx: &mut Context<Self>) {
-        let running =
-            self.status_port.is_some() || services::connect::status_server_state().is_some();
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
+        let running = self.status_port.is_some()
+            || services::connect::status_server_state(&host.agent).is_some();
         let port = self.config.as_ref().map(|c| c.port);
         cx.spawn(async move |weak, cx| {
             let next_port = host
                 .spawn_agent(|agent| async move {
                     if running {
-                        services::connect::status_server_stop().await;
+                        services::connect::status_server_stop(&agent).await;
                         Ok(None)
                     } else {
                         services::connect::status_server_start(&agent, port)

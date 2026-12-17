@@ -49,7 +49,10 @@ impl Drop for EnvGuard {
             &self.rt.agent,
             &self.sid,
         ));
-        let _ = services::connect::remove_remote_host(&self.host_name);
+        let _ = self.rt.block_on(services::connect::remove_remote_host(
+            &self.rt.agent,
+            &self.host_name,
+        ));
         unsafe {
             match &self.prev_ssh {
                 Some(v) => std::env::set_var("ZHUYE_REMOTE_SSH_BIN", v),
@@ -161,11 +164,13 @@ pub(super) fn verify_mismatch_and_disconnect_resume(
         std::env::set_var("ZHUYE_REMOTE_KNOWN_HOSTS", &kh_file);
     }
 
+    zhuye_desktop_host::remote_ext::stage_dev_extension_for_test(&rt.agent);
     // 1. Mismatch 主机密钥必须打开冲突警示弹窗且隐藏「信任并继续」按钮
     vcx.update(|_, cx| NavController::navigate(NavRoute::Remote, cx));
     settle(vcx);
     let remote_ent = vcx.read(|cx| shell.read(cx).remote_page.clone().expect("remote page"));
-    services::connect::save_remote_host_options(
+    rt.block_on(services::connect::save_remote_host_options(
+        &rt.agent,
         bad_alias.clone(),
         "mismatch.local".into(),
         Some(2222),
@@ -174,9 +179,10 @@ pub(super) fn verify_mismatch_and_disconnect_resume(
         false,
         None,
         None,
-    )
+    ))
     .expect("save bad host");
-    services::connect::save_remote_host_options(
+    rt.block_on(services::connect::save_remote_host_options(
+        &rt.agent,
         alias.clone(),
         "resume.local".into(),
         Some(2222),
@@ -185,13 +191,20 @@ pub(super) fn verify_mismatch_and_disconnect_resume(
         false,
         None,
         None,
-    )
+    ))
     .expect("save resume host");
     vcx.update(|_, cx| remote_ent.update(cx, |v, cx| v.refresh(cx)));
-    for _ in 0..40 {
+    for _ in 0..80 {
         rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(15)).await });
         settle(vcx);
-        if vcx.read(|cx| remote_ent.read(cx).tailscale.is_some()) {
+        if vcx.read(|cx| {
+            remote_ent.read(cx).tailscale.is_some()
+                && remote_ent
+                    .read(cx)
+                    .hosts
+                    .iter()
+                    .any(|h| h.name == bad_alias)
+        }) {
             break;
         }
     }
@@ -217,7 +230,7 @@ pub(super) fn verify_mismatch_and_disconnect_resume(
         "密钥冲突弹窗严禁展示信任按钮"
     );
     click(vcx, "kh-cancel");
-    let _ = services::connect::remove_remote_host(&bad_alias);
+    let _ = rt.block_on(services::connect::remove_remote_host(&rt.agent, &bad_alias));
 
     // 2. 已信任主机建连并进入 ChatView -> SSH 意外断线后保留会话并展示一键 --resume 横幅
     let good_con: &'static str = Box::leak(format!("ssh-con-{alias}").into_boxed_str());

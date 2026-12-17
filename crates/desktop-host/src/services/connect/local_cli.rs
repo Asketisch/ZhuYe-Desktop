@@ -16,9 +16,10 @@ use crate::domain::submodule_cli::{
     CliPinPolicy, CliTargetPlatform, UPSTREAM_CLI_REPO, is_cli_version_compatible,
     parse_cli_version_output, upstream_submodule_version,
 };
+use crate::domain::submodule_cli_archive::{
+    download_cli_asset_with_policy, extract_cli_binary_to, find_cached_submodule_archive,
+};
 use crate::error::{HostError, HostResult};
-use crate::state::remote::bootstrap_relay::download_cli_asset_with_policy;
-use crate::state::remote::cli_archive::{extract_cli_binary_to, find_cached_submodule_archive};
 
 /// 本机 submodule CLI 二进制安装与版本状态快照。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

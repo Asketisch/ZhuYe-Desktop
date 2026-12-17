@@ -10,6 +10,7 @@
 | `marketplace_ops.rs` | 扩展中心宿主异步操作（刷新列表、skills.sh 检索/安装/重扫、插件启停/卸载与 Marketplace 浏览安装）。 |
 | `marketplace_page.rs` | Skills / Plugins / Marketplace 统一扩展中心（支持独立 `/marketplace` 与设置内嵌 Tab）。 |
 | `marketplace_page_tabs.rs` | `MarketplacePageView` 「Plugins」与「Marketplaces」标签页组装渲染，维持主文件 <= 500 行。 |
+| `marketplace_plugin_cfg.rs` | 插件动态 `[plugins.config]` 表单展开、布尔草稿与保存热重载操作。 |
 | `marketplace_release_ops.rs` | 扩展中心官方插件下载加速、GGUF 模型下载、归档安装与 Marketplace 管理异步操作。 |
 | `marketplace_tab.rs` | 插件 Marketplace 浏览、添加/移除/刷新与 GitHub Topic 发现页签。 |
 | `mod.rs` | marketplace 子域。 |

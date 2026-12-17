@@ -38,8 +38,8 @@ pub(crate) struct MinimalAgentInner {
     pub shell_sessions: crate::shell_sessions::ShellSessions,
     /// 受控浏览器管理器（内部通过异步锁驱动 `BrowserActuator`）。
     pub browser: crate::browser_backend::BrowserManager,
-    /// SSH 远程会话管理器(state/remote.rs):活跃 serve 子进程表。
-    pub remote_manager: tokio::sync::Mutex<super::remote::RemoteManager>,
+    /// 可选 `remote-connect` Sidecar 扩展监督器（独立进程模式，未启用时零端口、零启动）。
+    pub remote_manager: Arc<crate::remote_ext::RemoteSupervisor>,
     pub memory_store: crate::memory_store::MemoryStore,
     pub hook_store: crate::hook_store::HookStore,
     /// Task/Team 管理器(供多 agent 命令面调用)。
@@ -217,10 +217,11 @@ fn build_empty_inner_with_config(
     );
     let cron_scheduler = parking_lot::RwLock::new(None);
     let side_channels = zhuye_core::side_channel::SideChannelRegistry::new();
-    let remote_config = parking_lot::RwLock::new(RemoteConfig::load_persisted(
-        host_workspace.remote_config_file().as_deref(),
-        !isolated_workspace_data,
-    ));
+    let remote_config =
+        parking_lot::RwLock::new(super::remote_config::load_persisted_remote_config(
+            host_workspace.remote_config_file().as_deref(),
+            !isolated_workspace_data,
+        ));
     let kms_manager = zhuye_kms::KnowledgeManager::with_default_home();
     let autopilot_manager = zhuye_stream::autopilot::AutopilotManager::new();
     // 隔离测试宿主使用纯内存 ActivityLog，避免并发测试通过进程级 Weak 单例或 $ZHUYE_HOME/activity 相互串扰。
@@ -246,7 +247,7 @@ fn build_empty_inner_with_config(
         pending_model_discovery_error: ParkingMutex::new(None),
         shell_sessions: crate::shell_sessions::ShellSessions::default(),
         browser: crate::browser_backend::BrowserManager::new(),
-        remote_manager: tokio::sync::Mutex::new(super::remote::RemoteManager::new()),
+        remote_manager: Arc::new(crate::remote_ext::RemoteSupervisor::new()),
         memory_store: crate::memory_store::MemoryStore,
         hook_store: crate::hook_store::HookStore::default(),
         task_manager,

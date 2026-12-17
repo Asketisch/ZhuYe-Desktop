@@ -16,6 +16,8 @@
 | `plugins_tab.rs` | 扩展中心「插件」页签渲染：内置门控插件（Bundled）+ 已安装磁盘插件 + `user_config` 表单。 |
 | `plugins_tests.rs` | 扩展中心「插件」页签（Bundled + `user_config` 表单）与斜杠命令整合无头 UI 测试。 |
 | `release_plugins_card.rs` | 扩展中心「官方二进制插件与端侧 GGUF 模型」下载及多路加速区（支持镜像切换、断点续传进度与 SHA-256 校验）。 |
+| `remote_connect_card.rs` | `remote-connect` 可选远程协同扩展卡片（Extension Center）与 GitHub Release / 本地构建安装、启停及卸载动作。 |
+| `remote_connect_card_tests.rs` | `remote_connect_card` 在未安装、已安装禁用、已安装启用运行中三种状态下的渲染回归测试。 |
 | `skills_tab.rs` | Skills / Market 扩展标签页渲染（从 `marketplace_page.rs` 拆出，守 500 行预算）。 |
 
 ## 本层契约

@@ -12,6 +12,7 @@
 |---|---|---|
 | `build.sh` | 按 OS 选默认打包目标且默认全量内置 CEF OSR 的纯 Rust GPUI 原生构建 | `--fast` / `--offline` / `--locked` / `--universal` / `--bundles=` / `--target=` / `--sync-app` / `--compare-compression` / `--dry-run` |
 | `stage-cef-bundle.sh` | 跨平台内置 CEF OSR Sidecar 定位、locale 裁剪、`runtime-meta.json` 写入、macOS Helper 签名与 WiX XML 装配助手（供 `build.sh` 调用） | `find_target_cef_dir` / `stage_cef_macos_bundle` / `merge_universal_macos_cef` / `stage_cef_flat_bundle` / `emit_cef_wix_fragments` |
+| `package-remote-plugin.sh` | 将独立远程扩展 `remote-connect` 与 `zhuye-remote-host[.exe]` 按目标三元组打成 `.tar.gz`/`.zip` 及 `.sha256` 发布归档 | `--target=` / `--out-dir=` / `--fast` / `--locked` / `--offline` / `--dry-run` |
 | `create_tag.sh` | 两段式严谨发版：`--prepare`（本地终检+bump/支持 `--allow-current`+CHANGELOG 转正+推 `main`）/ `--status` / `--tag`（智能免重复 CEF 重编，改过打包链再自动要求 `release` 演练；flags 数组以 `${arr[@]+...}` 安全展开，兼容 macOS 系统 bash 3.2 + `set -u`） | `--prepare` / `--status` / `--tag` / `--allow-current` / `--require-release-drill` / `--skip-release-drill` / `--full` / `--dispatch` / `--watch` / `--dry-run` / `--no-push` / `--yes` |
 | `verify_all.sh` | 9 阶段本地全链路顺序预检（除触发 GitHub Actions、远端下载与真模型外全覆盖：L1 静态 + 图标 + audit → 宿主 Rust L2/L3 → `e2e-gateway` + L5 窗口 → `macos-pkg` → Docker Linux x64 全量+打包 → Windows x64/ARM64 `xwin` → 可选 Linux ARM64 → `release-fast` 全量性能+矩阵干跑 → SHA256/工作区洁净守卫） | `--ci-only` / `--fast-pkg` / `--release-docker-pkg` / `--with-macos-x86-pkg` / `--with-linux-arm64` / `--skip-window-e2e` / `--fetch-audit` / `--from` / `--only` / `--skip` / `--clean-after` / `--keep-going` / `--list` / `--dry-run` |
 | `workflow.sh` | 零参数交互总控入口：展示仓库状态与方案菜单（日常轻检 / Docker 跨平台 / CI 演练 / 发版打 Tag / 本地全链路顺序测试 / 清缓存），回显等价命令并调用其余脚本 | 无参数（支持 `--once` / `--all [verify_all参数...]` / `-h`） |
@@ -53,7 +54,7 @@
 
 ### `create_tag.sh` —— 两段式严谨发版与工作区版本同步契约
 
-- 版本号唯一权威：`Cargo.toml` 的 `[workspace.package].version`（成员 `crates/browser-ipc`、`crates/browser-host`、`crates/desktop-host`、`crates/gpui` 均以 `version.workspace = true` 继承；`Cargo.lock` 由 `cargo check` 刷新）。
+- 版本号唯一权威：`Cargo.toml` 的 `[workspace.package].version`（成员 `crates/remote-ipc`、`crates/remote-host`、`crates/browser-ipc`、`crates/browser-host`、`crates/desktop-host`、`crates/gpui` 均以 `version.workspace = true` 继承，且 `plugins/remote-connect/plugin.toml` 同步匹配该版本；`Cargo.lock` 由 `cargo check` 刷新）。
 - 两段式流程（兼顾下游重型 CEF 桌面端特点，不强制每次双跑 5 平台全量打包）：
   1. `./scripts/create_tag.sh --prepare [ver] [--allow-current] [--full] [--dispatch]`：前置校验（`main` 分支 + 工作区干净 + 不落后远端 + 父仓锁定 `zhuye-agent` 指针已合入上游跟踪分支）→ 跑 `release_preflight.sh` → bump `[workspace.package].version` → CHANGELOG「未发布」段转正 → `tests/static/run.sh` → 提交并推送 `main`（不打 tag）；
   2. `./scripts/create_tag.sh --status [ver]`：通过 `check_release_ready.py` 核对上游 `zhuye-agent`（`CI` + `docs-gate`）与本仓 `ci`（含 `package-and-perf-*`）+ `docs-gate` 状态；**仅当自上个 `v*` tag 以来修改过 `release.yml` / `build.sh` / `stage-cef-bundle.sh` / `gen-latest-json.sh` / `gen-desktop-release-notes.py` 或显式传 `--require-release-drill` 时，才额外要求 `release` 演练绿灯**；
@@ -61,7 +62,7 @@
 
 ### `gc.sh` —— 磁盘治理契约
 
-- `gc`（默认，亦支持 `--dry-run` / `status` 预览）：按 Cargo 1.100+ `target/*/build/<pkg>/<hash>/` 布局对同一包、产物类型与目标名（`rlib` / `rmeta` / `script`）保留最新 `GC_KEEP_HASHES` 份（默认 `2`，同时兼顾 `check` 与 `clippy`/不同特征；大型 `bin` 测试可执行文件保留最新 `1` 份），仅对 `>= GC_MIN_DEDUP_MB`（默认 `80` MiB）的重型构建单元做同日去重（避免中小型公共依赖被删导致重编）；清理非自有 crate（`debug = 0`）在 `out/` 残留的 `*.rcgu.o`；清理 `llvm-cov-target/`、`tmp/`、`timings/`、`release-fast/incremental/` 与非自有 crate 的增量缓存，自有 4 crate 增量会话按 `GC_INC_DAYS`（默认 3 天）与 `GC_INC_MAX_MB`（默认 1600 MiB）LRU 限流，不触碰最新热 `.rlib`/`.rmeta` 与 `.fingerprint`。
+- `gc`（默认，亦支持 `--dry-run` / `status` 预览）：按 Cargo 1.100+ `target/*/build/<pkg>/<hash>/` 布局对同一包、产物类型与目标名（`rlib` / `rmeta` / `script`）保留最新 `GC_KEEP_HASHES` 份（默认 `2`，同时兼顾 `check` 与 `clippy`/不同特征；大型 `bin` 测试可执行文件保留最新 `1` 份），仅对 `>= GC_MIN_DEDUP_MB`（默认 `80` MiB）的重型构建单元做同日去重；清理非自有 crate（`debug = 0`）在 `out/` 残留的 `*.rcgu.o`；清理 `llvm-cov-target/`、`tmp/`、`timings/`、`release-fast/incremental/` 与非自有 crate 的增量缓存，自有 6 crate 增量会话按 `GC_INC_DAYS`（默认 3 天）与 `GC_INC_MAX_MB`（默认 1600 MiB）LRU 限流。
 - `gc-release-build`：在默认 `gc` 基础上额外清理 `{release,release-fast}/build` 中间目录，保留 `bundle/` 成品安装包与可执行文件。
 - `gc-deep`：清空全部 `target/*/build` 与 `incremental/`（配合全局 `sccache` 可快速回填；不再引用 Cargo v1 的 `target/debug/deps`）。
 

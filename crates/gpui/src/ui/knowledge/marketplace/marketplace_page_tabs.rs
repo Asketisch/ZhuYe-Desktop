@@ -22,6 +22,9 @@ use crate::ui::knowledge::plugins_tab::{PluginsTabHandlers, render_plugins_tab};
 use crate::ui::knowledge::release_plugins_card::{
     ReleasePluginsHandlers, render_release_plugins_card,
 };
+use crate::ui::knowledge::remote_connect_card::{
+    RemoteConnectCardHandlers, render_remote_connect_card,
+};
 
 impl MarketplacePageView {
     /// 组装「Plugins」页签内容：官方二进制发布下载 + 内嵌浏览器扩展 + 内置/本地插件列表 + UI 提示卡。
@@ -47,6 +50,14 @@ impl MarketplacePageView {
             cx.entity().downgrade(),
         );
         let (wc1, wc2, wc3, wc4) = (
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+        );
+        let (wrc1, wrc2, wrc3, wrc4, wrc5, wrc6) = (
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
             cx.entity().downgrade(),
             cx.entity().downgrade(),
             cx.entity().downgrade(),
@@ -148,6 +159,33 @@ impl MarketplacePageView {
                     }),
                     on_open_chat: Rc::new(move |_, cx| {
                         let _ = wc4.update(cx, |this, cx| this.open_code_search_chat(cx));
+                    }),
+                },
+            ))
+            .child(render_remote_connect_card(
+                &self.remote_connect,
+                self.installing_remote_connect,
+                t,
+                cx,
+                RemoteConnectCardHandlers {
+                    on_install_release: Rc::new(move |_, cx| {
+                        let _ = wrc1.update(cx, |this, cx| this.install_remote_connect_release(cx));
+                    }),
+                    on_install_local: Rc::new(move |_, cx| {
+                        let _ =
+                            wrc2.update(cx, |this, cx| this.install_remote_connect_local_ext(cx));
+                    }),
+                    on_toggle_enable: Rc::new(move |_, cx| {
+                        let _ = wrc3.update(cx, |this, cx| this.toggle_remote_connect_ext(cx));
+                    }),
+                    on_configure: Rc::new(move |_, cx| {
+                        let _ = wrc4.update(cx, |this, cx| this.open_remote_connect_config(cx));
+                    }),
+                    on_open_panel: Rc::new(move |_, cx| {
+                        let _ = wrc5.update(cx, |this, cx| this.open_remote_connect_panel(cx));
+                    }),
+                    on_uninstall: Rc::new(move |_, cx| {
+                        let _ = wrc6.update(cx, |this, cx| this.uninstall_remote_connect_ext(cx));
                     }),
                 },
             ))

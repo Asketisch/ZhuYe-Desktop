@@ -1,9 +1,8 @@
 //! 扩展中心宿主异步操作（刷新列表、skills.sh 检索/安装/重扫、插件启停/卸载与 Marketplace 浏览安装）。
 
-use gpui_kit::component::input::InputState;
-use gpui_kit::{AppContext as _, Context, Window};
+use gpui_kit::Context;
 use zhuye_desktop_host::services;
-use zhuye_desktop_host::services::plugins::{PluginProfile, PluginScope, PluginUserConfigField};
+use zhuye_desktop_host::services::plugins::{PluginProfile, PluginScope};
 
 use crate::app::HostRuntime;
 use crate::os::dialogs::pick_directory;
@@ -33,25 +32,36 @@ impl MarketplacePageView {
                     let uh = services::plugins::list_plugin_ui_hints(&agent).await;
                     let dc = services::plugins::list_disk_plugin_configs(&agent);
                     let cs = services::plugins::code_search_status(&agent).await;
+                    let rc = services::plugins::remote_connect_status(&agent).await;
                     let mk = services::plugins::list_marketplaces(&agent);
                     let cef = services::browser::cef_runtime_status();
                     let pw = services::browser::playwright_cli_status(&agent).await;
                     let presets = services::plugins::list_lfm_model_presets();
                     let local_models = services::plugins::probe_local_models();
                     (
-                        (sk, cd, mk),
-                        (bp, pp, pc),
-                        (pl, uh, dc, cs),
-                        (cef, pw, presets, local_models),
+                        sk,
+                        cd,
+                        mk,
+                        bp,
+                        pp,
+                        pc,
+                        pl,
+                        uh,
+                        dc,
+                        cs,
+                        rc,
+                        cef,
+                        pw,
+                        presets,
+                        local_models,
                     )
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.busy = false;
                 this.loaded = true;
-                if let Ok(bundle) = res {
-                    let ((sk, cd, mk), (bp, pp, pc), (pl, uh, dc, cs), (cef, pw, presets, lm)) =
-                        bundle;
+                if let Ok((sk, cd, mk, bp, pp, pc, pl, uh, dc, cs, rc, cef, pw, presets, lm)) = res
+                {
                     this.cef_runtime = cef;
                     this.pw_status = pw;
                     this.release_state.lfm_presets = presets;
@@ -72,8 +82,10 @@ impl MarketplacePageView {
                     }
                     this.ui_hints = uh;
                     if let Ok(entries) = dc {
-                        let mut fields_map = std::collections::HashMap::new();
-                        let mut cur_map = std::collections::HashMap::new();
+                        let (mut fields_map, mut cur_map) = (
+                            std::collections::HashMap::new(),
+                            std::collections::HashMap::new(),
+                        );
                         for e in entries {
                             fields_map.insert(e.plugin_id.clone(), e.fields);
                             cur_map.insert(e.plugin_id, e.current_config);
@@ -82,6 +94,7 @@ impl MarketplacePageView {
                         this.disk_plugin_current_configs = cur_map;
                     }
                     this.code_search = cs;
+                    this.remote_connect = rc;
                     this.marketplaces = mk;
                     if this.release_state.catalog.is_none() {
                         this.refresh_official_plugins(cx);
@@ -358,136 +371,6 @@ impl MarketplacePageView {
                     this.error = Some(e.msg);
                 } else {
                     this.refresh(cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// 展开或收起指定插件的 `user_config` 表单，并按需创建受控输入框实体。
-    pub(in crate::ui::knowledge) fn toggle_plugin_cfg_panel(
-        &mut self,
-        id: String,
-        fields: Vec<PluginUserConfigField>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.expanded_plugin_cfg.insert(id.clone()) {
-            self.expanded_plugin_cfg.remove(&id);
-            cx.notify();
-            return;
-        }
-        for f in fields {
-            let key = (id.clone(), f.key.clone());
-            if f.field_type == "boolean" {
-                self.plugin_bool_drafts
-                    .insert(key, f.value.as_bool().unwrap_or(false));
-            } else {
-                let initial = match &f.value {
-                    serde_json::Value::Null => String::new(),
-                    serde_json::Value::String(s) => s.clone(),
-                    other => other.to_string(),
-                };
-                let masked = f.sensitive;
-                let ent = cx.new(|cx| {
-                    let mut st = InputState::new(window, cx).masked(masked);
-                    st.set_value(initial, window, cx);
-                    st
-                });
-                self.plugin_cfg_inputs.insert(key, ent);
-            }
-        }
-        cx.notify();
-    }
-
-    /// 切换配置表单中的布尔开关草稿值。
-    pub(in crate::ui::knowledge) fn set_plugin_bool_field(
-        &mut self,
-        id: String,
-        key: String,
-        val: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.plugin_bool_drafts.insert((id, key), val);
-        cx.notify();
-    }
-
-    /// 校验并持久化 `[plugins.config.<id>]` 至宿主，然后热重载 Plugin v2 运行时。
-    pub(in crate::ui::knowledge) fn save_plugin_cfg(
-        &mut self,
-        id: String,
-        fields: Vec<PluginUserConfigField>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
-        };
-        let mut obj = self
-            .bundled_plugins
-            .iter()
-            .find(|b| b.name == id)
-            .and_then(|b| b.current_config.as_object().cloned())
-            .or_else(|| {
-                self.disk_plugin_current_configs
-                    .get(&id)
-                    .and_then(|v| v.as_object().cloned())
-            })
-            .unwrap_or_default();
-        for f in &fields {
-            let key = (id.clone(), f.key.clone());
-            if f.field_type == "boolean" {
-                let val = self
-                    .plugin_bool_drafts
-                    .get(&key)
-                    .copied()
-                    .or_else(|| f.value.as_bool())
-                    .unwrap_or(false);
-                obj.insert(f.key.clone(), serde_json::Value::Bool(val));
-            } else if let Some(ent) = self.plugin_cfg_inputs.get(&key) {
-                let raw = ent.read(cx).value().trim().to_string();
-                if raw.is_empty() {
-                    obj.remove(&f.key);
-                } else if f.field_type == "number" {
-                    let num = if let Ok(i) = raw.parse::<i64>() {
-                        serde_json::json!(i)
-                    } else if let Ok(fl) = raw.parse::<f64>() {
-                        serde_json::json!(fl)
-                    } else {
-                        self.error = Some(format!("{}: expected number", f.key));
-                        cx.notify();
-                        return;
-                    };
-                    obj.insert(f.key.clone(), num);
-                } else {
-                    obj.insert(f.key.clone(), serde_json::Value::String(raw));
-                }
-            }
-        }
-        let values = serde_json::Value::Object(obj);
-        self.busy = true;
-        self.error = None;
-        cx.notify();
-        cx.spawn(async move |weak, cx| {
-            let res = host
-                .spawn_agent(|agent| async move {
-                    services::plugins::save_plugin_config(&agent, id, values).await
-                })
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                this.busy = false;
-                match res {
-                    Ok(Ok(())) => {
-                        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                            let msg = tr("marketplace.configSaved", cx);
-                            h.0.update(cx, |s, cx| {
-                                s.push_toast(ToastKind::Success, msg, cx);
-                            });
-                        }
-                        this.refresh(cx);
-                    }
-                    Ok(Err(e)) => this.error = Some(e.msg),
-                    Err(e) => this.error = Some(e.to_string()),
                 }
                 cx.notify();
             });

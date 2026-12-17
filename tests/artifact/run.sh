@@ -646,12 +646,6 @@ if [ -n "$SETUP_FILE" ]; then
                 rm -rf "$install_dir"
                 return 1
             fi
-            local installed_askpass="${install_dir}/zhuye-ssh-askpass.exe"
-            if ! verify_windows_bin_pe "$installed_askpass" "$win_arch" "$pkg_version"; then
-                rm -rf "$install_dir"
-                echo "setup 安装包缺失或受损: zhuye-ssh-askpass.exe"
-                return 1
-            fi
             local installed_sidecar="${install_dir}/zhuye-browser-host.exe"
             if ! verify_windows_bin_pe "$installed_sidecar" "$win_arch" ""; then
                 rm -rf "$install_dir"
@@ -765,7 +759,6 @@ $q2 = "SELECT FileName FROM File"
 $v2 = $db.GetType().InvokeMember('OpenView','InvokeMethod',$null,$db,@($q2))
 $v2.GetType().InvokeMember('Execute','InvokeMethod',$null,$v2,$null)
 $found = 0
-$askpass = 0
 $sidecar = 0
 $libcef = 0
 $icudtl = 0
@@ -775,15 +768,13 @@ while ($true) {
     if ($null -eq $row) { break }
     $raw = $row.GetType().InvokeMember('StringData','GetProperty',$null,$row,@(1))
     $n = ($raw -split '\|')[-1]
-    if ($n -eq 'zhuye-ssh-askpass.exe') { $askpass = 1; Write-Output ("ASKPASS=" + $n) }
     if ($n -eq 'zhuye-browser-host.exe') { $sidecar = 1; Write-Output ("SIDECAR=" + $n) }
     if ($n -eq 'libcef.dll') { $libcef = 1 }
     if ($n -eq 'icudtl.dat') { $icudtl = 1 }
     if ($n -eq 'runtime-meta.json') { $cefmeta = 1 }
-    if ($n -match '(zhuye|ZhuYe).*\.exe$' -and $n -ne 'zhuye-ssh-askpass.exe' -and $n -ne 'zhuye-browser-host.exe') { $found = 1; Write-Output ("EXE=" + $n) }
+    if ($n -match '(zhuye|ZhuYe).*\.exe$' -and $n -ne 'zhuye-browser-host.exe' -and $n -ne 'zhuye-remote-host.exe') { $found = 1; Write-Output ("EXE=" + $n) }
 }
 Write-Output ("EXE_FOUND=" + $found)
-Write-Output ("ASKPASS_FOUND=" + $askpass)
 Write-Output ("CEF_FOUND=" + [int]($sidecar -eq 1 -and $libcef -eq 1 -and $icudtl -eq 1 -and $cefmeta -eq 1))
 PSEOF
 )
@@ -792,15 +783,10 @@ PSEOF
         tpl_val=$(echo "$psout" | sed -n 's/^TEMPLATE=//p' | head -1)
         ver=$(echo "$psout" | sed -n 's/^VERSION=//p' | head -1)
         exe_found=$(echo "$psout" | sed -n 's/^EXE_FOUND=//p' | head -1)
-        local askpass_found cef_found
-        askpass_found=$(echo "$psout" | sed -n 's/^ASKPASS_FOUND=//p' | head -1)
+        local cef_found
         cef_found=$(echo "$psout" | sed -n 's/^CEF_FOUND=//p' | head -1)
         if [ "$exe_found" != "1" ]; then
             echo ".msi File 表中未找到主 exe(COM 只读路径)"
-            return 1
-        fi
-        if [ "$askpass_found" != "1" ]; then
-            echo ".msi File 表中未找到 zhuye-ssh-askpass.exe"
             return 1
         fi
         if [ "$cef_found" != "1" ]; then
@@ -825,20 +811,18 @@ PSEOF
             local started=$SECONDS
             if MSYS_NO_PATHCONV=1 run_with_timeout 180 msiexec /a "$msi_win" /qn TARGETDIR="$windir"; then
                 echo "MSI ${CEF_SMOKE_LABEL:-optimized} 解包耗时 $((SECONDS - started)) 秒" >> "$RESULT_DIR/package-timing.log"
-                local exe askpass_exe sidecar_exe libcef_dll icudtl_dat meta_json
+                local exe sidecar_exe libcef_dll icudtl_dat meta_json
                 exe=$(find "$dir" -name 'zhuye-desktop*.exe' -o -name 'ZhuYe*.exe' 2>/dev/null | head -1)
-                askpass_exe=$(find "$dir" -name 'zhuye-ssh-askpass.exe' 2>/dev/null | head -1)
                 sidecar_exe=$(find "$dir" -name 'zhuye-browser-host.exe' 2>/dev/null | head -1)
                 libcef_dll=$(find "$dir" -name 'libcef.dll' 2>/dev/null | head -1)
                 icudtl_dat=$(find "$dir" -name 'icudtl.dat' 2>/dev/null | head -1)
                 meta_json=$(find "$dir" -name 'runtime-meta.json' 2>/dev/null | head -1)
-                if [ -z "$exe" ] || [ -z "$askpass_exe" ] || [ -z "$sidecar_exe" ] || [ -z "$libcef_dll" ] || [ -z "$icudtl_dat" ] || [ -z "$meta_json" ]; then
+                if [ -z "$exe" ] || [ -z "$sidecar_exe" ] || [ -z "$libcef_dll" ] || [ -z "$icudtl_dat" ] || [ -z "$meta_json" ]; then
                     rm -rf "$dir"
-                    echo ".msi 解包后缺少主 exe、zhuye-ssh-askpass.exe 或内置 CEF 载荷"
+                    echo ".msi 解包后缺少主 exe 或内置 CEF 载荷"
                     return 1
                 fi
                 if ! verify_windows_bin_pe "$exe" "$win_arch" "$pkg_version" \
-                    || ! verify_windows_bin_pe "$askpass_exe" "$win_arch" "$pkg_version" \
                     || ! verify_windows_bin_pe "$sidecar_exe" "$win_arch" ""; then
                     rm -rf "$dir"
                     return 1

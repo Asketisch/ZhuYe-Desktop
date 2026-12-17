@@ -12,6 +12,9 @@ pub mod model_downloader;
 pub mod release_catalog;
 mod release_checksums;
 pub mod release_installer;
+pub mod remote_connect;
+#[cfg(test)]
+mod remote_connect_tests;
 pub mod ui_hints;
 mod upstream_catalog;
 pub use bundled::{
@@ -39,6 +42,10 @@ pub use release_catalog::{
 };
 pub use release_installer::{
     PluginInstallOutcome, PluginInstallRequest, download_and_install_release_plugin,
+};
+pub use remote_connect::{
+    RemoteConnectStatusSnapshot, download_and_install_remote_connect, install_remote_connect_local,
+    remote_connect_status,
 };
 pub use ui_hints::{
     PluginUiHintInfo, SpillArtifactInfo, ask_btw_side_question, list_plugin_ui_hints,
@@ -314,6 +321,12 @@ pub async fn toggle_plugin(agent: &MinimalAgent, id: String, enabled: bool) -> H
         },
     )
     .await?;
+    if bare_input == crate::remote_ext::REMOTE_PLUGIN_NAME {
+        if enabled {
+            remote_connect::sync_remote_connect_config_from_plugin(agent);
+        }
+        let _ = crate::remote_ext::sync_extension_state(agent).await;
+    }
     Ok(())
 }
 
@@ -326,23 +339,32 @@ pub async fn uninstall_plugin(
     let plugin_id = PluginId::parse_user_input(id).map_err(|e| HostError {
         msg: format!("invalid plugin id: {e}"),
     })?;
-    let _config_write = agent.inner.config_write_lock.lock().await;
-    let _mount = agent.inner.plugin_mount_lock.lock().await;
-    let _disk = plugin_disk_lock().await;
-    let mut manager = load_plugin_manager()?;
-    manager
-        .uninstall(&plugin_id, scope)
-        .map_err(|e| HostError {
-            msg: format!("uninstall plugin failed: {e}"),
+    let is_remote_ext = plugin_id.name() == crate::remote_ext::REMOTE_PLUGIN_NAME;
+    if is_remote_ext {
+        crate::remote_ext::stop_sidecar(agent).await;
+    }
+    {
+        let _config_write = agent.inner.config_write_lock.lock().await;
+        let _mount = agent.inner.plugin_mount_lock.lock().await;
+        let _disk = plugin_disk_lock().await;
+        let mut manager = load_plugin_manager()?;
+        manager
+            .uninstall(&plugin_id, scope)
+            .map_err(|e| HostError {
+                msg: format!("uninstall plugin failed: {e}"),
+            })?;
+        manager.save().map_err(|e| HostError {
+            msg: format!("save plugin state failed: {e}"),
         })?;
-    manager.save().map_err(|e| HostError {
-        msg: format!("save plugin state failed: {e}"),
-    })?;
-    crate::state::plugins::refresh_installed_plugins(agent)
-        .await
-        .map_err(|e| HostError {
-            msg: format!("plugin uninstalled, but runtime refresh failed: {e:#}"),
-        })?;
+        crate::state::plugins::refresh_installed_plugins(agent)
+            .await
+            .map_err(|e| HostError {
+                msg: format!("plugin uninstalled, but runtime refresh failed: {e:#}"),
+            })?;
+    }
+    if is_remote_ext {
+        let _ = toggle_plugin(agent, id.to_string(), false).await;
+    }
     Ok(())
 }
 

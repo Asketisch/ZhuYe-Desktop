@@ -89,16 +89,19 @@ pub async fn list_dir_async(
     max_depth: Option<usize>,
 ) -> HostResult<DirListing> {
     if let Some(target) = crate::state::remote::foreground_remote_target_kind(agent).await {
-        return match target {
-            crate::state::RemoteTarget::Ssh {
-                host,
-                password,
-                cwd,
-            } => remote::remote_list_dir(&host, password.as_deref(), &cwd, path, max_depth).await,
-            crate::state::RemoteTarget::TailscalePeer { endpoint, cwd } => {
-                crate::state::tailscale_remote::client::fs_list(&endpoint, &cwd, path, max_depth)
-                    .await
-            }
+        return if target.is_tailscale {
+            crate::remote_ext::call_workspace_rpc(
+                agent,
+                &target.host_key,
+                &target.cwd,
+                zhuye_remote_ipc::WorkspaceRpcKind::FsList {
+                    path: path.map(ToOwned::to_owned),
+                    max_depth,
+                },
+            )
+            .await
+        } else {
+            remote::remote_list_dir(agent, &target.host_key, &target.cwd, path, max_depth).await
         };
     }
     let agent_c = agent.clone();
@@ -225,15 +228,18 @@ pub fn read_file_at(workspace: &Path, path: &str) -> HostResult<FileReadResult> 
 /// 异步双模读取工作区文件（前景远程时自动经 SSH 或 Tailscale 读取并校验路径边界）。
 pub async fn read_file_async(agent: &MinimalAgent, path: &str) -> HostResult<FileReadResult> {
     if let Some(target) = crate::state::remote::foreground_remote_target_kind(agent).await {
-        return match target {
-            crate::state::RemoteTarget::Ssh {
-                host,
-                password,
-                cwd,
-            } => remote::remote_read_file(&host, password.as_deref(), &cwd, path).await,
-            crate::state::RemoteTarget::TailscalePeer { endpoint, cwd } => {
-                crate::state::tailscale_remote::client::fs_read(&endpoint, &cwd, path).await
-            }
+        return if target.is_tailscale {
+            crate::remote_ext::call_workspace_rpc(
+                agent,
+                &target.host_key,
+                &target.cwd,
+                zhuye_remote_ipc::WorkspaceRpcKind::FsRead {
+                    path: path.to_string(),
+                },
+            )
+            .await
+        } else {
+            remote::remote_read_file(agent, &target.host_key, &target.cwd, path).await
         };
     }
     let agent_c = agent.clone();
@@ -294,16 +300,19 @@ pub async fn write_file_async(
     content: &str,
 ) -> HostResult<String> {
     if let Some(target) = crate::state::remote::foreground_remote_target_kind(agent).await {
-        return match target {
-            crate::state::RemoteTarget::Ssh {
-                host,
-                password,
-                cwd,
-            } => remote::remote_write_file(&host, password.as_deref(), &cwd, path, content).await,
-            crate::state::RemoteTarget::TailscalePeer { endpoint, cwd } => {
-                crate::state::tailscale_remote::client::fs_write(&endpoint, &cwd, path, content)
-                    .await
-            }
+        return if target.is_tailscale {
+            crate::remote_ext::call_workspace_rpc(
+                agent,
+                &target.host_key,
+                &target.cwd,
+                zhuye_remote_ipc::WorkspaceRpcKind::FsWrite {
+                    path: path.to_string(),
+                    content: content.to_string(),
+                },
+            )
+            .await
+        } else {
+            remote::remote_write_file(agent, &target.host_key, &target.cwd, path, content).await
         };
     }
     let agent_c = agent.clone();

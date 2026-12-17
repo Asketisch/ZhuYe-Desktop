@@ -555,8 +555,8 @@ stage_static() {
         bash "$ROOT/tests/artifact/codesign-entitlements.test.sh"
     run_step "校验 GitHub Workflows 与 Actions YAML 语法" \
         check_yaml_syntax
-    run_step "自有 4 crate rustfmt 检查" \
-        cargo fmt -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check
+    run_step "自有 6 crate rustfmt 检查" \
+        cargo fmt -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check
     run_step "依赖安全漏洞扫描 (cargo-audit)" \
         run_cargo_audit
 }
@@ -582,7 +582,7 @@ stage_host_rust() {
         if $DRY_RUN || rustup target list --installed 2>/dev/null | grep -qx "x86_64-apple-darwin"; then
             run_step "macOS x86_64 全仓交叉检查 (x86_64-apple-darwin)" \
                 cargo check --locked --target x86_64-apple-darwin \
-                -p browser-ipc -p browser-host -p desktop-host -p gpui \
+                -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui \
                 --features gpui/test-support --all-targets
         else
             echo "  提示: 未安装 x86_64-apple-darwin rustup target，跳过 x86_64 交叉检查"
@@ -591,10 +591,10 @@ stage_host_rust() {
 }
 
 stage_host_e2e() {
-    run_step "构建调试二进制 (zhuye-desktop + desktop_ipc_bridge + zhuye-ssh-askpass)" \
+    run_step "构建调试二进制 (zhuye-desktop + desktop_ipc_bridge + zhuye-remote-host)" \
         cargo build --locked -p gpui --bin zhuye-desktop
-    run_step "构建无头桥接器与 SSH askpass 测试二进制" \
-        cargo build --locked -p desktop-host --example desktop_ipc_bridge --bin zhuye-ssh-askpass
+    run_step "构建无头桥接器与远程扩展 Sidecar 测试二进制" \
+        bash -c 'cargo build --locked -p desktop-host --example desktop_ipc_bridge && cargo build --locked -p remote-host --bin zhuye-remote-host'
     run_step "无头离线网关全链路 (e2e-gateway, 12 组 36 场景, 4 并发)" \
         env GATE_STRICT=1 ZHUYE_E2E_JOBS=4 ZHUYE_E2E_AUTO_BUILD=0 \
         ZHUYE_DESKTOP_IPC_BIN="$ROOT/target/debug/examples/desktop_ipc_bridge" \

@@ -23,6 +23,7 @@ mod remote_page_tests;
 mod remote_resume_tests;
 mod remote_ssh;
 mod remote_tailscale_mesh;
+mod remote_tailscale_peer;
 pub mod sandbox_page;
 #[cfg(all(test, feature = "test-support"))]
 mod sandbox_page_tests;

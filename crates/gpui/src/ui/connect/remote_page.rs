@@ -24,16 +24,22 @@ use super::mirror_accel_bar::MirrorAccelBar;
 
 use crate::app::HostRuntime;
 use crate::i18n::I18nState;
-use crate::ui::nav::NavController;
-use crate::ui::primitives::{icon_btn, pill_btn, theme, tr};
+use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
+use crate::ui::nav::{NavController, NavRoute};
+use crate::ui::primitives::{ToastDispatch, icon_btn, pill_btn, theme, tr};
 
 /// 远程接入与 SSH 开发控制页实体。
 pub struct RemotePageView {
     embedded: bool,
+    pub(super) remote_ext_ready: bool,
+    pub(super) remote_ext_installed: bool,
+    pub(super) remote_ext_installing: bool,
     pub(super) config: Option<RemoteConfigSnapshot>,
     pub(super) tailscale: Option<TailscaleStatus>,
     pub(super) mesh: Option<TailscaleMeshDiscovery>,
     pub(super) mesh_scanning: bool,
+    pub(super) manual_peer_in: Entity<InputState>,
+    pub(super) probing_manual: bool,
     pub(super) local_cli: Option<LocalCliStatus>,
     pub(super) cli_busy: bool,
     pub(super) share_workspaces: bool,
@@ -74,12 +80,18 @@ impl RemotePageView {
         let ph_pass = tr("remote.ssh.phPassword", cx);
         let ph_cwd = tr("remote.phCwd", cx);
         let ph_ssh_bin = tr("remote.ssh.phSshBin", cx);
+        let ph_manual = tr("remote.mesh.manualPh", cx);
         let mut this = Self {
             embedded,
+            remote_ext_ready: false,
+            remote_ext_installed: false,
+            remote_ext_installing: false,
             config: None,
             tailscale: None,
             mesh: None,
             mesh_scanning: false,
+            manual_peer_in: cx.new(|cx| InputState::new(window, cx).placeholder(ph_manual)),
+            probing_manual: false,
             local_cli: None,
             cli_busy: false,
             share_workspaces: true,
@@ -132,10 +144,13 @@ impl RemotePageView {
             let ph_pass = tr("remote.ssh.phPassword", cx);
             let ph_cwd = tr("remote.phCwd", cx);
             let ph_ssh_bin = tr("remote.ssh.phSshBin", cx);
+            let ph_manual = tr("remote.mesh.manualPh", cx);
             this.host_in
                 .update(cx, |st, cx| st.set_placeholder(ph_host, window, cx));
             this.token_in
                 .update(cx, |st, cx| st.set_placeholder(ph_tok, window, cx));
+            this.manual_peer_in
+                .update(cx, |st, cx| st.set_placeholder(ph_manual, window, cx));
             this.ssh_name_in
                 .update(cx, |st, cx| st.set_placeholder(ph_alias, window, cx));
             this.ssh_host_in
@@ -159,6 +174,10 @@ impl RemotePageView {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
+        self.remote_ext_installed =
+            zhuye_desktop_host::remote_ext::installed_remote_plugin_entry().is_some();
+        self.remote_ext_ready = services::connect::is_remote_extension_ready(&host.agent);
+
         let snap = services::connect::get_remote_config(&host.agent);
         self.share_workspaces = snap.share_workspaces;
         self.auto_start_daemon = snap.auto_start_daemon;
@@ -166,18 +185,34 @@ impl RemotePageView {
         self.trust_mode = snap.trust_mode;
         self.local_cli_pin_submodule = snap.local_cli_pin_submodule;
         self.config = Some(snap);
-        self.hosts = services::connect::list_remote_hosts();
-        self.status_port = services::connect::status_server_state();
+
+        if !self.remote_ext_ready {
+            // 扩展未安装或未启用：静默展示安装引导，不启动本地监听端口也不扫描 Tailscale/SSH。
+            self.hosts.clear();
+            self.sessions.clear();
+            self.tailscale = None;
+            self.mesh = None;
+            self.status_port = None;
+            cx.notify();
+            return;
+        }
+
+        self.status_port = services::connect::status_server_state(&host.agent);
         cx.notify();
         let host_fast = host.clone();
         cx.spawn(async move |weak, cx| {
-            let sess = host_fast
+            let res = host_fast
                 .spawn_agent(|agent| async move {
-                    services::connect::list_remote_sessions(&agent).await
+                    let hosts = services::connect::list_remote_hosts(&agent)
+                        .await
+                        .unwrap_or_default();
+                    let sess = services::connect::list_remote_sessions(&agent).await;
+                    (hosts, sess)
                 })
                 .await;
-            if let Ok(sess) = sess {
+            if let Ok((hosts, sess)) = res {
                 let _ = weak.update(cx, |this, cx| {
+                    this.hosts = hosts;
                     this.sessions = sess;
                     cx.notify();
                 });
@@ -187,8 +222,10 @@ impl RemotePageView {
         let host_cli = host.clone();
         cx.spawn(async move |weak, cx| {
             let res = host_cli
-                .spawn(async move {
-                    let cmd = services::connect::tailscale_daemon_command().await;
+                .spawn_agent(|agent| async move {
+                    let cmd = services::connect::tailscale_daemon_command(&agent)
+                        .await
+                        .unwrap_or_default();
                     let local_cli = services::connect::local_cli_status().await;
                     (cmd, local_cli)
                 })
@@ -208,7 +245,7 @@ impl RemotePageView {
                     services::connect::discover_tailscale_mesh(&agent).await
                 })
                 .await;
-            if let Ok(mesh) = mesh {
+            if let Ok(Ok(mesh)) = mesh {
                 let _ = weak.update(cx, |this, cx| {
                     this.tailscale = Some(mesh.local_status.clone());
                     this.status_port = mesh.local_server_port.or(this.status_port);
@@ -218,6 +255,129 @@ impl RemotePageView {
             }
         })
         .detach();
+    }
+
+    fn quick_install_or_enable(&mut self, cx: &mut Context<Self>) {
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        if self.remote_ext_installing {
+            return;
+        }
+        let installed = self.remote_ext_installed;
+        self.remote_ext_installing = true;
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let res = host
+                .spawn_agent(move |agent| async move {
+                    if installed {
+                        let snap = services::plugins::remote_connect_status(&agent).await;
+                        if let Some(id) = snap.installed_id {
+                            services::plugins::toggle_plugin(&agent, id, true).await?;
+                        }
+                        Ok::<_, zhuye_desktop_host::error::HostError>(())
+                    } else {
+                        let _ = services::plugins::download_and_install_remote_connect(
+                            &agent, None, None, None, None, true, None, None,
+                        )
+                        .await?;
+                        Ok(())
+                    }
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.remote_ext_installing = false;
+                match res {
+                    Ok(Ok(())) => {
+                        let key = if installed {
+                            "marketplace.rcToggledToast"
+                        } else {
+                            "marketplace.rcInstalledToast"
+                        };
+                        let msg = tr(key, cx);
+                        ToastDispatch::info(cx, msg);
+                        this.refresh(cx);
+                    }
+                    Ok(Err(e)) => ToastDispatch::error(cx, e.msg),
+                    Err(e) => ToastDispatch::error(cx, e.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn render_remote_ext_gate(
+        &self,
+        t: &ZhuyeTheme,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let desc = if self.remote_ext_installed {
+            tr("remote.ext.gateDescDisabled", cx)
+        } else {
+            tr("remote.ext.gateDescNotInstalled", cx)
+        };
+        let action_label = if self.remote_ext_installing {
+            tr("marketplace.rcInstallingBtn", cx)
+        } else if self.remote_ext_installed {
+            tr("marketplace.rcEnableBtn", cx)
+        } else {
+            tr("marketplace.rcInstallReleaseBtn", cx)
+        };
+        div()
+            .id("remote-ext-gate")
+            .debug_selector(|| "remote-ext-gate".into())
+            .p(px(16.0))
+            .rounded(px(RADIUS_MD))
+            .bg(t.surface)
+            .border_1()
+            .border_color(t.line)
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        Icon::new(IconName::Globe)
+                            .size(px(16.0))
+                            .text_color(t.accent),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(t.fs_md))
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(t.fg)
+                            .child(tr("remote.ext.gateTitle", cx)),
+                    ),
+            )
+            .child(div().text_size(px(t.fs_xs)).text_color(t.fg_3).child(desc))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .child(
+                        pill_btn(
+                            "remote-ext-open-marketplace",
+                            tr("remote.ext.openMarketplaceBtn", cx),
+                            false,
+                            t,
+                        )
+                        .on_click(|_, _, cx| {
+                            NavController::navigate(NavRoute::Marketplace, cx);
+                        }),
+                    )
+                    .child(
+                        pill_btn("remote-ext-quick-action", action_label, true, t).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.quick_install_or_enable(cx);
+                            }),
+                        ),
+                    ),
+            )
     }
 }
 
@@ -281,10 +441,15 @@ impl Render for RemotePageView {
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
-                    .child(self.render_ssh(&t, cx))
-                    .child(self.render_ios_and_tailscale(&t, cx))
-                    .child(self.render_local_cli_and_mirror(&t, cx))
-                    .child(self.render_tailscale_mesh(&t, cx)),
+                    .when(!self.remote_ext_ready, |d| {
+                        d.child(self.render_remote_ext_gate(&t, cx))
+                    })
+                    .when(self.remote_ext_ready, |d| {
+                        d.child(self.render_ssh(&t, cx))
+                            .child(self.render_ios_and_tailscale(&t, cx))
+                            .child(self.render_local_cli_and_mirror(&t, cx))
+                            .child(self.render_tailscale_mesh(&t, cx))
+                    }),
             )
             .when_some(self.kh_prompt.clone(), move |root, prompt| {
                 let ec = entity_cancel.clone();

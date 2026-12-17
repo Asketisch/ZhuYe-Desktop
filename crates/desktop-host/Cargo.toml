@@ -14,16 +14,13 @@ workspace = true
 name = "zhuye_desktop_host"
 path = "src/lib.rs"
 
-[[bin]]
-name = "zhuye-ssh-askpass"
-path = "src/bin/zhuye_ssh_askpass.rs"
-
 [features]
 default = []
 test-support = []
 
 [dependencies]
 zhuye-browser-ipc  = { workspace = true }
+zhuye-remote-ipc   = { workspace = true }
 zhuye-protocol     = { workspace = true }
 zhuye-core         = { workspace = true }
 zhuye-session      = { workspace = true }
@@ -90,6 +87,7 @@ tokio-tungstenite  = { workspace = true }
 memmap2            = { workspace = true }
 
 [dev-dependencies]
+zhuye-remote-host  = { workspace = true }
 tokio-util         = { workspace = true }
 chrono             = { workspace = true }
 wiremock           = { workspace = true }

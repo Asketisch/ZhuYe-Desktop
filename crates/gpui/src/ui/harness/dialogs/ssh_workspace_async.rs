@@ -24,6 +24,177 @@ pub(super) enum ConnectOutcome {
     Err(String),
 }
 
+/// 后台加载已保存的 SSH 主机列表并回填弹窗下拉选项。
+pub(super) fn spawn_load_hosts_task(
+    win_h: gpui_kit::AnyWindowHandle,
+    cx: &mut Context<SshWorkspaceDialogState>,
+) {
+    let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
+        return;
+    };
+    cx.spawn(async move |weak, cx| {
+        let hosts = rt
+            .spawn_agent(|agent| async move {
+                services::connect::list_remote_hosts(&agent)
+                    .await
+                    .unwrap_or_default()
+            })
+            .await
+            .unwrap_or_default();
+        let _ = win_h.update(cx, |_, window, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.apply_loaded_hosts(hosts, window, cx);
+            });
+        });
+    })
+    .detach();
+}
+
+/// 后台保存新主机配置并在需要时核验主机密钥、拉取远端目录树。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn spawn_save_and_browse_task(
+    state: &mut SshWorkspaceDialogState,
+    alias: String,
+    host_addr: String,
+    port: Option<u16>,
+    user: Option<String>,
+    password: Option<String>,
+    default_cwd: Option<String>,
+    resolved_cwd: String,
+    cx: &mut Context<SshWorkspaceDialogState>,
+) {
+    let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
+        return;
+    };
+    state.connecting = true;
+    state.connect_stage = Some(RemoteConnectStage::Connecting);
+    state.error = None;
+    state.kh_prompt = None;
+    let win_handle = state.window_handle;
+    cx.notify();
+
+    cx.spawn(async move |weak, cx| {
+        let save_res = rt
+            .spawn_agent(|agent| async move {
+                services::connect::save_remote_host_options(
+                    &agent,
+                    alias.clone(),
+                    host_addr,
+                    port,
+                    user,
+                    password.clone(),
+                    true,
+                    default_cwd,
+                    None,
+                )
+                .await
+                .map(|updated| (updated, alias, password))
+            })
+            .await;
+
+        let _ = win_handle.update(cx, |_, window, cx| {
+            let _ = weak.update(cx, |this, cx| match save_res {
+                Ok(Ok((updated, alias, password))) => {
+                    let target = updated.iter().find(|h| h.name == alias).cloned();
+                    this.hosts = updated;
+                    this.selected_host = Some(alias);
+                    this.creating_new = false;
+                    if let Some(host_cfg) = target {
+                        this.connecting = false;
+                        spawn_browse_task(this, host_cfg, resolved_cwd, password, true, cx);
+                    } else {
+                        this.connecting = false;
+                        this.connect_stage = None;
+                        cx.notify();
+                    }
+                }
+                Ok(Err(e)) => {
+                    this.connecting = false;
+                    this.connect_stage = None;
+                    this.error = Some(e.msg);
+                    cx.notify();
+                }
+                Err(e) => {
+                    this.connecting = false;
+                    this.connect_stage = None;
+                    this.error = Some(e.to_string());
+                    cx.notify();
+                }
+            });
+            let _ = window;
+        });
+    })
+    .detach();
+}
+
+/// 信任主机公钥后延续目录浏览的参数包。
+pub(super) struct TrustAndBrowseReq {
+    pub(super) host: String,
+    pub(super) port: u16,
+    pub(super) raw_lines: Vec<String>,
+    pub(super) host_cfg: RemoteHost,
+    pub(super) cwd: String,
+    pub(super) password: Option<String>,
+}
+
+/// 后台写入受信任的主机公钥指纹并继续浏览远端目录。
+pub(super) fn spawn_trust_and_browse_task(
+    state: &mut SshWorkspaceDialogState,
+    req: TrustAndBrowseReq,
+    cx: &mut Context<SshWorkspaceDialogState>,
+) {
+    let TrustAndBrowseReq {
+        host,
+        port,
+        raw_lines,
+        host_cfg,
+        cwd,
+        password,
+    } = req;
+    let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
+        return;
+    };
+    state.connecting = true;
+    state.error = None;
+    let win_handle = state.window_handle;
+    cx.notify();
+
+    cx.spawn(async move |weak, cx| {
+        let trust_res = rt
+            .spawn_agent(|agent| async move {
+                services::connect::trust_remote_host_key(&agent, host, Some(port), raw_lines).await
+            })
+            .await;
+
+        let _ = win_handle.update(cx, |_, window, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.connecting = false;
+                match trust_res {
+                    Ok(Ok(path)) => {
+                        let msg = crate::ui::primitives::tr_vars(
+                            "remote.ssh.keyTrusted",
+                            &[("path", path)],
+                            cx,
+                        );
+                        crate::ui::primitives::ToastDispatch::info(cx, msg);
+                        spawn_browse_task(this, host_cfg, cwd, password, false, cx);
+                    }
+                    Ok(Err(e)) => {
+                        this.error = Some(e.msg);
+                        cx.notify();
+                    }
+                    Err(e) => {
+                        this.error = Some(e.to_string());
+                        cx.notify();
+                    }
+                }
+            });
+            let _ = window;
+        });
+    })
+    .detach();
+}
+
 /// 后台执行主机密钥核验（可选）并拉取远端目录列表，回流到弹窗状态机。
 pub(super) fn spawn_browse_task(
     state: &mut SshWorkspaceDialogState,
@@ -44,9 +215,10 @@ pub(super) fn spawn_browse_task(
 
     cx.spawn(async move |weak, cx| {
         let outcome = rt
-            .spawn(async move {
+            .spawn_agent(|agent| async move {
                 if check_host_key {
                     match services::connect::inspect_remote_host_key(
+                        &agent,
                         Some(host_cfg.name.clone()),
                         host_cfg.host.clone(),
                         Some(host_cfg.port),
@@ -101,8 +273,13 @@ pub(super) fn spawn_browse_task(
                 }
 
                 let req = (!initial_path.trim().is_empty()).then_some(initial_path);
-                match services::connect::browse_remote_dirs(&host_cfg.name, req, password.clone())
-                    .await
+                match services::connect::browse_remote_dirs(
+                    &agent,
+                    &host_cfg.name,
+                    req,
+                    password.clone(),
+                )
+                .await
                 {
                     Ok(listing) => ConnectOutcome::Browsed {
                         host: host_cfg,
@@ -163,7 +340,9 @@ pub(super) fn spawn_open_workspace_task(
     cx.spawn(async move |weak, cx| {
         let outcome = rt
             .spawn_agent(|agent| async move {
-                let _ = services::connect::update_remote_host_default_cwd(&host_cfg.name, &cwd);
+                let _ =
+                    services::connect::update_remote_host_default_cwd(&agent, &host_cfg.name, &cwd)
+                        .await;
                 let sid = match services::connect::remote_connect_with_progress(
                     &agent,
                     &host_cfg.name,

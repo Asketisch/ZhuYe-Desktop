@@ -235,6 +235,7 @@ async fn prepare_and_submit_turn_lazy_connects_unbound_remote_workspace() {
     use zhuye_protocol::{ApprovalPolicy, ThreadSettingsOverrides};
 
     let agent = MinimalAgent::new_empty_isolated();
+    crate::remote_ext::stage_dev_extension_for_test(&agent);
     let tmp = tempfile::tempdir().unwrap();
     let ssh_stub = tmp.path().join("ssh");
     let sid = zhuye_protocol::ThreadId::parse_str("55555555-5555-4555-8555-555555555555").unwrap();
@@ -285,6 +286,7 @@ async fn prepare_and_submit_turn_lazy_connects_unbound_remote_workspace() {
             .as_nanos()
     );
     crate::services::connect::save_remote_host_options(
+        &agent,
         alias.clone(),
         "stub.remote.local".into(),
         Some(22),
@@ -294,6 +296,7 @@ async fn prepare_and_submit_turn_lazy_connects_unbound_remote_workspace() {
         None,
         Some(ssh_stub.to_string_lossy().into_owned()),
     )
+    .await
     .expect("save stub host");
     crate::services::workspaces::set_remote_workspace(
         &agent,
@@ -380,5 +383,5 @@ async fn prepare_and_submit_turn_lazy_connects_unbound_remote_workspace() {
     assert!(agent.is_foreground_remote());
 
     let _ = crate::services::connect::remote_disconnect(&agent, &sid.to_string()).await;
-    let _ = crate::services::connect::remove_remote_host(&alias);
+    let _ = crate::services::connect::remove_remote_host(&agent, &alias).await;
 }

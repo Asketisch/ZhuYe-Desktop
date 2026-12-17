@@ -1,6 +1,6 @@
 //! 远程会话元信息与未绑定活跃工作区状态辅助模块。
 
-use zhuye_protocol::{Event, EventMsg, Op, RolloutRecord, UserInputItem};
+use zhuye_protocol::{Op, UserInputItem};
 
 use super::SessionCoordinator;
 
@@ -23,17 +23,6 @@ pub struct RemoteSessionSummary {
     pub host: String,
 }
 
-/// 从 `pre_events` 中提取 `SessionConfigured` 携带的模型名称。
-pub(crate) fn extract_model_from_events(events: &[Event]) -> String {
-    events
-        .iter()
-        .find_map(|ev| match &ev.msg {
-            EventMsg::SessionConfigured(cfg) => Some(cfg.model.clone()),
-            _ => None,
-        })
-        .unwrap_or_default()
-}
-
 /// 从 `Op::UserInput` 中提取首条非空文本作为远端会话摘要标题（截断 80 字符）。
 pub(crate) fn preview_title_from_op(op: &Op) -> Option<String> {
     let Op::UserInput { items, .. } = op else {
@@ -44,63 +33,6 @@ pub(crate) fn preview_title_from_op(op: &Op) -> Option<String> {
         _ => None,
     })?;
     truncate_title(text)
-}
-
-/// 从远端回放记录解析出的轻量会话摘要。
-#[derive(Debug, Clone, Default)]
-pub(crate) struct RolloutMetaSummary {
-    pub(crate) message_count: usize,
-    pub(crate) title: Option<String>,
-    pub(crate) model: Option<String>,
-    pub(crate) started_at: Option<chrono::DateTime<chrono::Utc>>,
-    pub(crate) workspace: Option<String>,
-}
-
-/// 从远端回放记录中提取消息条数、首条标题与元数据（模型/时间/工作目录）。
-pub(crate) fn summary_from_rollout(records: &[RolloutRecord]) -> RolloutMetaSummary {
-    let mut out = RolloutMetaSummary::default();
-    for rec in records {
-        match rec {
-            RolloutRecord::SessionMeta {
-                model: m,
-                started_at: sa,
-                workspace: ws,
-                ..
-            } => {
-                if !m.trim().is_empty() {
-                    out.model = Some(m.clone());
-                }
-                out.started_at = Some(*sa);
-                if ws.as_deref().is_some_and(|w| !w.trim().is_empty()) {
-                    out.workspace = ws.clone();
-                }
-            }
-            RolloutRecord::Message { role, content, .. } => {
-                out.message_count = out.message_count.saturating_add(1);
-                if out.title.is_none()
-                    && matches!(role, zhuye_protocol::MessageRole::User)
-                    && let Some(t) = preview_rollout_content(content)
-                {
-                    out.title = truncate_title(&t);
-                }
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-fn preview_rollout_content(content: &serde_json::Value) -> Option<String> {
-    if let Some(s) = content.as_str() {
-        return Some(s.to_string());
-    }
-    let arr = content.as_array()?;
-    let joined = arr
-        .iter()
-        .filter_map(|item| item.get("text").and_then(|v| v.as_str()))
-        .collect::<Vec<_>>()
-        .join(" ");
-    (!joined.trim().is_empty()).then_some(joined)
 }
 
 fn truncate_title(raw: &str) -> Option<String> {

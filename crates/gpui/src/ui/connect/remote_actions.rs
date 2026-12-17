@@ -37,23 +37,47 @@ impl RemotePageView {
             cx.notify();
             return;
         }
+        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
         let raw_lines: Vec<String> = prompt
             .fingerprints
             .into_iter()
             .map(|f| f.raw_line)
             .collect();
-        match services::connect::trust_remote_host_key(prompt.host, Some(prompt.port), raw_lines) {
-            Ok(path) => {
-                let msg = tr_vars("remote.ssh.keyTrusted", &[("path", path)], cx);
-                ToastDispatch::info(cx, msg);
-                cx.notify();
-                self.dispatch_pending_action(prompt.action, false, cx);
-            }
-            Err(e) => {
-                ToastDispatch::error(cx, e.msg);
-                cx.notify();
-            }
-        }
+        let host_s = prompt.host.clone();
+        let port_v = prompt.port;
+        let action = prompt.action;
+        cx.spawn(async move |weak, cx| {
+            let res = rt
+                .spawn_agent(move |agent| async move {
+                    services::connect::trust_remote_host_key(
+                        &agent,
+                        host_s,
+                        Some(port_v),
+                        raw_lines,
+                    )
+                    .await
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| match res {
+                Ok(Ok(path)) => {
+                    let msg = tr_vars("remote.ssh.keyTrusted", &[("path", path)], cx);
+                    ToastDispatch::info(cx, msg);
+                    cx.notify();
+                    this.dispatch_pending_action(action, false, cx);
+                }
+                Ok(Err(e)) => {
+                    ToastDispatch::error(cx, e.msg);
+                    cx.notify();
+                }
+                Err(e) => {
+                    ToastDispatch::error(cx, e.to_string());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn dispatch_pending_action(
@@ -137,6 +161,7 @@ impl RemotePageView {
                         };
                         if !host.is_empty() {
                             match services::connect::inspect_remote_host_key(
+                                &agent,
                                 h_name,
                                 host.clone(),
                                 Some(port),
@@ -207,6 +232,7 @@ async fn run_action(
             password,
         } => {
             match services::connect::test_remote_host_with_password(
+                agent,
                 host_name,
                 host,
                 Some(port),
@@ -269,8 +295,13 @@ async fn run_action(
             host_name,
             password,
         } => {
-            match services::connect::list_remote_history_sessions(&host_name, Some(20), password)
-                .await
+            match services::connect::list_remote_history_sessions(
+                agent,
+                &host_name,
+                Some(20),
+                password,
+            )
+            .await
             {
                 Ok(list) => PreflightResult::ActionOk(ActionOutput::History(list)),
                 Err(e) => PreflightResult::ActionErr(e.msg),

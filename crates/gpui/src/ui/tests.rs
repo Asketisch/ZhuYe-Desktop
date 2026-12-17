@@ -31,6 +31,14 @@ pub(crate) static REMOTE_TEST_ENV_SEM: tokio::sync::Semaphore =
     tokio::sync::Semaphore::const_new(1);
 
 pub(crate) fn boot_ui_harness(cx: &mut TestAppContext) -> Entity<HarnessAppShell> {
+    static REMOTE_SIDECAR_TEST_INIT: std::sync::Once = std::sync::Once::new();
+    REMOTE_SIDECAR_TEST_INIT.call_once(|| {
+        zhuye_desktop_host::remote_ext::register_inprocess_test_spawner(|addr, token| {
+            Box::pin(async move {
+                zhuye_remote_host::ipc_client::run_sidecar_client(&addr, &token).await
+            })
+        });
+    });
     let _ = MinimalAgent::ensure_isolated_zhuye_home_for_test();
     cx.update(|cx| {
         gpui_kit::init(cx);

@@ -43,7 +43,7 @@ impl Drop for MeshUiCleanup {
         self.rt.block_on(async {
             let _ = services::sessions::unbind_foreground(&self.rt.agent).await;
             services::connect::clear_foreground_remote(&self.rt.agent);
-            services::connect::status_server_stop().await;
+            services::connect::status_server_stop(&self.rt.agent).await;
             services::connect::set_remote_config(&self.rt.agent, RemoteConfig::default());
         });
     }
@@ -66,6 +66,7 @@ async fn remote_page_mirror_presets_and_tailscale_trust_policy_persist(cx: &mut 
         .expect("acquire env permit");
     let _cleanup = MeshUiCleanup { rt: rt.clone() };
 
+    zhuye_desktop_host::remote_ext::stage_dev_extension_for_test(&rt.agent);
     vcx.update(|_, cx| NavController::navigate(NavRoute::Remote, cx));
     settle(&mut vcx);
 
@@ -142,7 +143,21 @@ async fn tailscale_peer_dialog_and_sidebar_entries_open_ts_workspace(cx: &mut Te
         .expect("acquire env permit");
     let _cleanup = MeshUiCleanup { rt: rt.clone() };
 
-    // 1. 验证侧栏 `+` 菜单与 Composer 工作区选择器均暴露 Tailscale 同账号设备入口
+    // 1. 验证未安装扩展时侧栏 `+` 菜单与 Composer 选择器均隐藏远程入口，安装后才暴露。
+    click(&mut vcx, "sb-ws-add");
+    assert!(
+        vcx.debug_bounds("sb-ws-add-ts").is_none(),
+        "未安装扩展时侧栏不得暴露 Tailscale 入口"
+    );
+    click(&mut vcx, "sb-ws-add");
+    click(&mut vcx, "top-ws-pill");
+    assert!(
+        vcx.debug_bounds("ws-__ts_peer__").is_none(),
+        "未安装扩展时工作区选择器不得暴露 Tailscale 入口"
+    );
+    click(&mut vcx, "top-ws-pill");
+
+    zhuye_desktop_host::remote_ext::stage_dev_extension_for_test(&rt.agent);
     click(&mut vcx, "sb-ws-add");
     assert!(
         vcx.debug_bounds("sb-ws-add-ts").is_some(),
@@ -161,8 +176,11 @@ async fn tailscale_peer_dialog_and_sidebar_entries_open_ts_workspace(cx: &mut Te
     let peer_ws = tempfile::tempdir().expect("peer ws");
     std::fs::create_dir_all(peer_ws.path().join("src")).unwrap();
     let peer_agent = MinimalAgent::new_empty_isolated();
+    zhuye_desktop_host::remote_ext::stage_dev_extension_for_test(&peer_agent);
     peer_agent.set_workspace(peer_ws.path().to_path_buf());
     peer_agent.set_remote_config(RemoteConfig {
+        port: 0,
+        auto_start_daemon: false,
         auth_token: Some("ui-ts-tok".into()),
         share_workspaces: true,
         allow_remote_write: true,
@@ -191,9 +209,10 @@ async fn tailscale_peer_dialog_and_sidebar_entries_open_ts_workspace(cx: &mut Te
             break;
         }
     }
+    let dlg_err = vcx.read(|cx| dlg.read(cx).error_text());
     assert!(
         vcx.read(|cx| dlg.read(cx).is_ready()),
-        "Tailscale 对端目录浏览器应加载就绪"
+        "Tailscale 对端目录浏览器应加载就绪 (err={dlg_err:?})"
     );
     assert!(
         vcx.debug_bounds("ts-dlg-open").is_some(),
@@ -213,5 +232,6 @@ async fn tailscale_peer_dialog_and_sidebar_entries_open_ts_workspace(cx: &mut Te
         matches!(fg.as_ref(), Some((host, _)) if host == "ts:node-ui-peer"),
         "点击打开后前台远程工作区应切换至 ts:node-ui-peer，实际: {fg:?}"
     );
+    rt.block_on(zhuye_desktop_host::remote_ext::stop_sidecar(&peer_agent));
     let _ = shell;
 }

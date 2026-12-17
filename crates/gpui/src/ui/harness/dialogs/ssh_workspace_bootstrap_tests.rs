@@ -49,7 +49,10 @@ mod unix_tests {
                 }
             }
             services::connect::clear_foreground_remote(&self.rt.agent);
-            let _ = services::connect::remove_remote_host(&self.host_name);
+            let _ = self.rt.block_on(services::connect::remove_remote_host(
+                &self.rt.agent,
+                &self.host_name,
+            ));
             unsafe {
                 match &self.prev_ssh {
                     Some(v) => std::env::set_var("ZHUYE_REMOTE_SSH_BIN", v),
@@ -84,6 +87,7 @@ mod unix_tests {
         let _env_permit = rt
             .block_on(crate::ui::tests::REMOTE_TEST_ENV_SEM.acquire())
             .expect("acquire remote test env semaphore");
+        zhuye_desktop_host::remote_ext::stage_dev_extension_for_test(&rt.agent);
 
         let host_alias = format!(
             "ssh-ws-boot-{}",
@@ -182,7 +186,8 @@ mod unix_tests {
             std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
 
-        services::connect::save_remote_host_options(
+        rt.block_on(services::connect::save_remote_host_options(
+            &rt.agent,
             host_alias.clone(),
             "spark.remote.local".into(),
             Some(22),
@@ -191,7 +196,7 @@ mod unix_tests {
             false,
             Some("/home/spark-ai/Code".into()),
             None,
-        )
+        ))
         .expect("save host");
 
         unsafe {
@@ -201,6 +206,15 @@ mod unix_tests {
 
         click(&mut vcx, "top-ws-pill");
         click(&mut vcx, "ws-__ssh_remote__");
+        let host_row_sel: &'static str =
+            Box::leak(format!("ssh-ws-host-{host_alias}").into_boxed_str());
+        for _ in 0..60 {
+            rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(15)).await });
+            settle(&mut vcx);
+            if vcx.debug_bounds(host_row_sel).is_some() {
+                break;
+            }
+        }
         click(&mut vcx, "ssh-ws-connect-btn");
 
         for _ in 0..160 {

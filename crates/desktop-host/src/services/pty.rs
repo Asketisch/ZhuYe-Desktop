@@ -7,23 +7,29 @@ use std::sync::{LazyLock, Mutex};
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use zhuye_remote_ipc::SidecarRequest;
 
+use crate::domain::codec::base64_encode;
 use crate::error::{HostError, HostResult};
+use crate::remote_ext;
 use crate::state::MinimalAgent;
-use crate::state::remote::RemoteHost;
-use crate::state::remote::askpass::AskpassGuard;
-use crate::state::remote::transport::{
-    format_ssh_path_option, resolve_ssh_tool, sh_quote, validate_ssh_target, validate_ssh_user,
-};
 
 struct Terminal {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
-    _askpass: Option<AskpassGuard>,
+}
+
+struct RemotePtyEntry {
+    agent: MinimalAgent,
+    tx: UnboundedSender<SidecarRequest>,
 }
 
 static TERMINALS: LazyLock<Mutex<HashMap<String, Terminal>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+static REMOTE_PTYS: LazyLock<Mutex<HashMap<String, RemotePtyEntry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// PTY 输出或退出事件。
@@ -75,93 +81,10 @@ where
     };
     let mut cmd = CommandBuilder::new(shell);
     cmd.cwd(workspace);
-    spawn_pty_cmd(cmd, id, cols, rows, None, on_event)
+    spawn_pty_cmd(cmd, id, cols, rows, on_event)
 }
 
-/// 组装远程 SSH 交互终端 PTY 的 CLI 参数列表（供执行与单测共用）。
-pub(crate) fn build_remote_pty_argv(
-    host: &RemoteHost,
-    use_password: bool,
-    remote_cwd: &str,
-    known_hosts_file: Option<&str>,
-) -> Result<Vec<String>, String> {
-    validate_ssh_target(&host.host)?;
-    if let Some(ref user) = host.user {
-        validate_ssh_user(user)?;
-    }
-    let bin = resolve_ssh_tool("ssh", host.ssh_bin.as_deref());
-    let mut argv = vec![bin, "-tt".to_string()];
-    if use_password {
-        argv.extend([
-            "-o".into(),
-            "NumberOfPasswordPrompts=1".into(),
-            "-o".into(),
-            "PreferredAuthentications=publickey,keyboard-interactive,password".into(),
-        ]);
-    }
-    argv.extend(["-o".into(), "ConnectTimeout=10".into()]);
-    if let Some(kh) = known_hosts_file {
-        argv.extend([
-            "-o".into(),
-            "StrictHostKeyChecking=yes".into(),
-            "-o".into(),
-            format_ssh_path_option("UserKnownHostsFile", kh),
-        ]);
-    }
-    if host.port != 22 {
-        argv.push("-p".into());
-        argv.push(host.port.to_string());
-    }
-    let target = match &host.user {
-        Some(user) => format!("{user}@{}", host.host),
-        None => host.host.clone(),
-    };
-    argv.push(target);
-    let cwd = remote_cwd.trim();
-    if !cwd.is_empty() {
-        if cwd.chars().any(|c| matches!(c, '\0' | '\n' | '\r')) {
-            return Err("远端工作目录包含非法控制字符".into());
-        }
-        let quoted_cwd = sh_quote(cwd);
-        let script = format!(
-            "cd -- {quoted_cwd} 2>/dev/null || printf 'warning: cannot enter %s\\n' {quoted_cwd} >&2; exec \"${{SHELL:-/bin/sh}}\" -l"
-        );
-        argv.push("--".into());
-        argv.push("sh".into());
-        argv.push("-lc".into());
-        argv.push(sh_quote(&script));
-    }
-    Ok(argv)
-}
-
-/// 构造远程 SSH 交互终端 PTY 的 `CommandBuilder` 与密码守护（由 UI/服务启动交互终端）。
-pub fn build_remote_pty_command(
-    host: &RemoteHost,
-    password: Option<&str>,
-    remote_cwd: &str,
-    known_hosts_file: Option<&str>,
-) -> Result<(CommandBuilder, Option<AskpassGuard>), String> {
-    let clean_pw = password
-        .map(|s| s.trim_end_matches(['\r', '\n']))
-        .filter(|s| !s.is_empty());
-    let argv = build_remote_pty_argv(host, clean_pw.is_some(), remote_cwd, known_hosts_file)?;
-    let mut cmd = CommandBuilder::new(&argv[0]);
-    for arg in &argv[1..] {
-        cmd.arg(arg);
-    }
-    let guard = if let Some(pw) = clean_pw {
-        let g = AskpassGuard::new(pw)?;
-        for (k, v) in g.env_pairs() {
-            cmd.env(k, v);
-        }
-        Some(g)
-    } else {
-        None
-    };
-    Ok((cmd, guard))
-}
-
-/// 为当前激活的前台远程会话启动交互式终端（支持 Tailscale WebSocket PTY 与 SSH PTY）。
+/// 为当前激活的前台远程会话启动交互式终端（通过 `remote-connect` Sidecar 代理 Tailscale WS 与 SSH PTY）。
 pub async fn pty_start_foreground_remote<F>(
     agent: &MinimalAgent,
     id: String,
@@ -175,27 +98,61 @@ where
     let Some(target) = crate::state::remote::foreground_remote_target_kind(agent).await else {
         return Err(error("当前未绑定活跃远程会话或工作区"));
     };
-    match target {
-        crate::state::RemoteTarget::TailscalePeer { endpoint, cwd } => {
-            crate::services::tailscale_pty::start_ws_pty(
-                agent, &endpoint, &cwd, id, cols, rows, on_event,
-            )
-            .await
-        }
-        crate::state::RemoteTarget::Ssh {
-            host,
-            password,
-            cwd,
-        } => {
-            let kh = crate::state::remote::known_hosts::ensure_host_trusted_for_cli(&host)
-                .await
-                .map_err(HostError::from)?;
-            let (cmd, guard) =
-                build_remote_pty_command(&host, password.as_deref(), &cwd, kh.as_deref())
-                    .map_err(error)?;
-            spawn_pty_cmd(cmd, id, cols, rows, guard, on_event)
+    {
+        let terminals = TERMINALS.lock().map_err(error)?;
+        let remote = REMOTE_PTYS.lock().map_err(error)?;
+        if terminals.contains_key(&id) || remote.contains_key(&id) {
+            return Err(error("terminal id already exists"));
         }
     }
+
+    let (tx, mut rx) = unbounded_channel::<SidecarRequest>();
+    let cb = std::sync::Arc::new(move |ev: PtyEvent| {
+        if let PtyEvent::Exit { ref id } = ev
+            && let Ok(mut guard) = REMOTE_PTYS.lock()
+        {
+            guard.remove(id);
+        }
+        on_event(ev);
+    });
+    remote_ext::register_pty_callback(agent, &id, cb);
+
+    if let Err(err) = remote_ext::call_sidecar(
+        agent,
+        SidecarRequest::PtyStart {
+            host_key: target.host_key,
+            cwd: target.cwd,
+            id: id.clone(),
+            cols,
+            rows,
+        },
+    )
+    .await
+    {
+        remote_ext::unregister_pty_callback(agent, &id);
+        return Err(err);
+    }
+
+    if let Ok(mut remote) = REMOTE_PTYS.lock() {
+        remote.insert(
+            id,
+            RemotePtyEntry {
+                agent: agent.clone(),
+                tx,
+            },
+        );
+    }
+    let agent_c = agent.clone();
+    agent.spawn_task(async move {
+        while let Some(req) = rx.recv().await {
+            let is_close = matches!(req, SidecarRequest::PtyClose { .. });
+            let _ = remote_ext::try_call_if_running(&agent_c, req).await;
+            if is_close {
+                break;
+            }
+        }
+    });
+    Ok(())
 }
 
 fn spawn_pty_cmd<F>(
@@ -203,7 +160,6 @@ fn spawn_pty_cmd<F>(
     id: String,
     cols: u16,
     rows: u16,
-    askpass: Option<AskpassGuard>,
     on_event: F,
 ) -> HostResult<()>
 where
@@ -235,7 +191,6 @@ where
             master: pair.master,
             writer,
             child,
-            _askpass: askpass,
         },
     );
     std::thread::spawn(move || {
@@ -259,8 +214,13 @@ where
 
 /// 向指定 PTY 写入原始输入字节。
 pub fn pty_write(id: &str, data: &[u8]) -> HostResult<()> {
-    if let Some(res) = crate::services::tailscale_pty::try_write(id, data) {
-        return res;
+    if let Some(tx) = remote_pty_sender(id) {
+        tx.send(SidecarRequest::PtyWrite {
+            id: id.to_string(),
+            data_b64: base64_encode(data),
+        })
+        .map_err(|_| error("远程终端发送通道已关闭"))?;
+        return Ok(());
     }
     let mut terminals = TERMINALS.lock().map_err(error)?;
     let terminal = terminals
@@ -271,8 +231,14 @@ pub fn pty_write(id: &str, data: &[u8]) -> HostResult<()> {
 
 /// 调整 PTY 行列尺寸。
 pub fn pty_resize(id: &str, cols: u16, rows: u16) -> HostResult<()> {
-    if let Some(res) = crate::services::tailscale_pty::try_resize(id, cols, rows) {
-        return res;
+    if let Some(tx) = remote_pty_sender(id) {
+        tx.send(SidecarRequest::PtyResize {
+            id: id.to_string(),
+            cols,
+            rows,
+        })
+        .map_err(|_| error("远程终端调整尺寸通道已关闭"))?;
+        return Ok(());
     }
     let terminals = TERMINALS.lock().map_err(error)?;
     let terminal = terminals
@@ -291,7 +257,11 @@ pub fn pty_resize(id: &str, cols: u16, rows: u16) -> HostResult<()> {
 
 /// 关闭 PTY 并终止子进程。
 pub fn pty_close(id: &str) -> HostResult<()> {
-    if crate::services::tailscale_pty::try_close(id) {
+    if let Some(entry) = REMOTE_PTYS.lock().ok().and_then(|mut g| g.remove(id)) {
+        remote_ext::unregister_pty_callback(&entry.agent, id);
+        let _ = entry
+            .tx
+            .send(SidecarRequest::PtyClose { id: id.to_string() });
         return Ok(());
     }
     let terminal = TERMINALS.lock().map_err(error)?.remove(id);
@@ -309,38 +279,20 @@ pub fn pty_close(id: &str) -> HostResult<()> {
     Ok(())
 }
 
+fn remote_pty_sender(id: &str) -> Option<UnboundedSender<SidecarRequest>> {
+    REMOTE_PTYS.lock().ok()?.get(id).map(|e| e.tx.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn remote_pty_argv_quotes_cwd_and_forces_tty() {
-        let host = RemoteHost {
-            name: "box".into(),
-            host: "dev.internal".into(),
-            port: 2222,
-            user: Some("alice".into()),
-            ..Default::default()
-        };
-        let argv = build_remote_pty_argv(&host, true, "/srv/my repo", Some("/tmp/kh")).unwrap();
-        assert_eq!(argv[1], "-tt");
-        assert!(argv.windows(2).any(|w| w == ["-p", "2222"]));
-        assert!(argv.contains(&"alice@dev.internal".to_string()));
-        let cmd_idx = argv.iter().position(|a| a == "-lc").unwrap();
-        let script = &argv[cmd_idx + 1];
-        assert!(
-            script.contains("/srv/my repo"),
-            "应包含目标工作区路径: {script}"
-        );
-        assert!(
-            script.contains("exec"),
-            "应 exec 启动远端交互 shell: {script}"
-        );
-
-        let bad_host = RemoteHost {
-            host: "-oProxyCommand=evil".into(),
-            ..Default::default()
-        };
-        assert!(build_remote_pty_argv(&bad_host, false, "", None).is_err());
+    #[tokio::test]
+    async fn pty_start_foreground_remote_without_target_returns_err() {
+        let agent = MinimalAgent::new_empty_isolated();
+        let err = pty_start_foreground_remote(&agent, "pty-none".into(), 80, 24, |_| {})
+            .await
+            .expect_err("未绑定远程目标应返回错误");
+        assert!(err.msg.contains("未绑定"));
     }
 }

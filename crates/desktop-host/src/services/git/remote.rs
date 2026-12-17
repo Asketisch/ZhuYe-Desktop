@@ -1,31 +1,51 @@
-//! SSH 远程工作区 Git / Worktree / PR 代理实现（复用本地解析器保证与 UI 契约完全同构）。
+//! SSH 远程工作区 Git / Worktree / PR 代理实现（命令经 `remote_ext::ssh_exec_raw` 转发至 Sidecar）。
 
 use std::time::Duration;
 
 use crate::domain::git_branch::{BranchInfo, parse_branch_list_raw, validate_branch_name};
 use crate::domain::worktree::{WorktreeInfo, parse_worktree_porcelain_raw, validate_worktree_name};
 use crate::error::{HostError, HostResult};
+use crate::remote_ext::{sh_quote, ssh_exec_raw, validate_remote_rel_path};
 use crate::services::git::diff_stat::{merge_numstats, parse_numstat_z, populate_entry_stats};
 use crate::services::git::{
     GhPullRequest, GitLogEntry, GitStatus, parse_gh_pr_json, parse_git_log_output, parse_status_z,
 };
-use crate::state::remote::RemoteHost;
-use crate::state::remote::transport::sh_quote;
-use crate::state::remote::workspace_proxy::{
-    RemoteCmdOutput, run_remote_ws_cmd, validate_remote_rel_path,
-};
+use crate::state::MinimalAgent;
 
 const REMOTE_GIT_TIMEOUT: Duration = Duration::from_secs(20);
 
+struct CmdOut {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    code: Option<i32>,
+    success: bool,
+}
+
+async fn run_ssh_script(
+    agent: &MinimalAgent,
+    host_name: &str,
+    script: &str,
+    stdin_bytes: Option<&[u8]>,
+) -> HostResult<CmdOut> {
+    let (code, success, stdout, stderr) =
+        ssh_exec_raw(agent, host_name, script, stdin_bytes, REMOTE_GIT_TIMEOUT).await?;
+    Ok(CmdOut {
+        stdout,
+        stderr,
+        code,
+        success,
+    })
+}
+
 async fn run_remote_git(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
     git_cmd: &str,
     stdin_bytes: Option<&[u8]>,
-) -> HostResult<RemoteCmdOutput> {
-    let trimmed = cwd.trim();
-    if trimmed.is_empty() {
+) -> HostResult<CmdOut> {
+    let clean = cwd.trim_matches(['\r', '\n', '\0']);
+    if clean.trim().is_empty() {
         return Err(HostError {
             msg: "远程会话工作目录为空".into(),
         });
@@ -33,21 +53,19 @@ async fn run_remote_git(
     let script = format!(
         "cd -P -- {} || {{ echo 'remote dir missing' >&2; exit 42; }}\n\
          GIT_LITERAL_PATHSPECS=1 {git_cmd}",
-        sh_quote(trimmed)
+        sh_quote(clean)
     );
-    run_remote_ws_cmd(host, password, &script, stdin_bytes, REMOTE_GIT_TIMEOUT)
-        .await
-        .map_err(HostError::from)
+    run_ssh_script(agent, host_name, &script, stdin_bytes).await
 }
 
 pub(crate) async fn remote_git_status(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
 ) -> HostResult<GitStatus> {
     let out = run_remote_git(
-        host,
-        password,
+        agent,
+        host_name,
         cwd,
         "git -c core.quotepath=off status --porcelain=v1 --branch -z",
         None,
@@ -69,8 +87,8 @@ pub(crate) async fn remote_git_status(
         let need_staged = entries.iter().any(|e| e.staged);
         let (unstaged, staged) = tokio::join!(
             run_remote_git(
-                host,
-                password,
+                agent,
+                host_name,
                 cwd,
                 "git -c core.quotepath=off diff --numstat -z",
                 None
@@ -79,8 +97,8 @@ pub(crate) async fn remote_git_status(
                 if need_staged {
                     Some(
                         run_remote_git(
-                            host,
-                            password,
+                            agent,
+                            host_name,
                             cwd,
                             "git -c core.quotepath=off diff --numstat --cached -z",
                             None,
@@ -118,18 +136,18 @@ pub(crate) async fn remote_git_status(
 }
 
 pub(crate) async fn remote_git_working_tree_diff(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
 ) -> HostResult<String> {
     let cmd = "git -c core.quotepath=off diff --no-color HEAD 2>/dev/null || { git -c core.quotepath=off diff --no-color --cached; git -c core.quotepath=off diff --no-color; }";
-    let out = run_remote_git(host, password, cwd, cmd, None).await?;
+    let out = run_remote_git(agent, host_name, cwd, cmd, None).await?;
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
 pub(crate) async fn remote_git_diff(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
     staged: Option<bool>,
 ) -> HostResult<String> {
@@ -138,7 +156,7 @@ pub(crate) async fn remote_git_diff(
     } else {
         "git -c core.quotepath=off diff --no-color"
     };
-    let out = run_remote_git(host, password, cwd, cmd, None).await?;
+    let out = run_remote_git(agent, host_name, cwd, cmd, None).await?;
     if !out.success {
         return Err(HostError {
             msg: format!("git diff failed: {}", String::from_utf8_lossy(&out.stderr)),
@@ -148,8 +166,8 @@ pub(crate) async fn remote_git_diff(
 }
 
 pub(crate) async fn remote_git_log(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
     limit: Option<usize>,
 ) -> HostResult<Vec<GitLogEntry>> {
@@ -157,7 +175,7 @@ pub(crate) async fn remote_git_log(
     let cmd = format!(
         "git -c core.quotepath=off log '--pretty=format:%H%x1f%h%x1f%an%x1f%at%x1f%s' -n {n}"
     );
-    let out = run_remote_git(host, password, cwd, &cmd, None).await?;
+    let out = run_remote_git(agent, host_name, cwd, &cmd, None).await?;
     if !out.success {
         return Err(HostError {
             msg: format!("git log failed: {}", String::from_utf8_lossy(&out.stderr)),
@@ -181,8 +199,8 @@ fn quote_path_args(paths: &[String]) -> HostResult<String> {
 }
 
 pub(crate) async fn remote_git_stage(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
     paths: &[String],
 ) -> HostResult<()> {
@@ -194,7 +212,7 @@ pub(crate) async fn remote_git_stage(
             quote_path_args(paths)?
         )
     };
-    let out = run_remote_git(host, password, cwd, &cmd, None).await?;
+    let out = run_remote_git(agent, host_name, cwd, &cmd, None).await?;
     if !out.success {
         return Err(HostError {
             msg: format!("git add failed: {}", String::from_utf8_lossy(&out.stderr)),
@@ -204,8 +222,8 @@ pub(crate) async fn remote_git_stage(
 }
 
 pub(crate) async fn remote_git_unstage(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
     paths: &[String],
 ) -> HostResult<()> {
@@ -217,7 +235,7 @@ pub(crate) async fn remote_git_unstage(
             quote_path_args(paths)?
         )
     };
-    let out = run_remote_git(host, password, cwd, &cmd, None).await?;
+    let out = run_remote_git(agent, host_name, cwd, &cmd, None).await?;
     if !out.success {
         return Err(HostError {
             msg: format!("git reset failed: {}", String::from_utf8_lossy(&out.stderr)),
@@ -227,8 +245,8 @@ pub(crate) async fn remote_git_unstage(
 }
 
 pub(crate) async fn remote_git_commit(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
     message: &str,
 ) -> HostResult<String> {
@@ -238,10 +256,9 @@ pub(crate) async fn remote_git_commit(
             msg: "commit message is empty".into(),
         });
     }
-    // 经 stdin (`-F -`) 传递提交信息，消除远端 shell 引号注入。
     let out = run_remote_git(
-        host,
-        password,
+        agent,
+        host_name,
         cwd,
         "git -c core.quotepath=off commit -F -",
         Some(trimmed.as_bytes()),
@@ -266,13 +283,13 @@ pub(crate) async fn remote_git_commit(
 }
 
 pub(crate) async fn remote_git_branches(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
 ) -> HostResult<Vec<BranchInfo>> {
     let out = run_remote_git(
-        host,
-        password,
+        agent,
+        host_name,
         cwd,
         "git -c core.quotepath=off for-each-ref refs/heads '--format=%(refname:short)%00%(HEAD)'",
         None,
@@ -290,19 +307,17 @@ pub(crate) async fn remote_git_branches(
 }
 
 pub(crate) async fn remote_git_checkout(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
     branch: &str,
 ) -> HostResult<()> {
-    validate_branch_name(branch).map_err(|e| HostError {
-        msg: format!("{e}"),
-    })?;
+    validate_branch_name(branch).map_err(|e| HostError { msg: e.to_string() })?;
     let cmd = format!(
         "git -c core.quotepath=off checkout -q -- {}",
         sh_quote(branch)
     );
-    let out = run_remote_git(host, password, cwd, &cmd, None).await?;
+    let out = run_remote_git(agent, host_name, cwd, &cmd, None).await?;
     if !out.success {
         return Err(HostError {
             msg: format!(
@@ -315,13 +330,13 @@ pub(crate) async fn remote_git_checkout(
 }
 
 pub(crate) async fn remote_list_worktrees(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
 ) -> HostResult<Vec<WorktreeInfo>> {
     let out = run_remote_git(
-        host,
-        password,
+        agent,
+        host_name,
         cwd,
         "git -c core.quotepath=off worktree list --porcelain",
         None,
@@ -333,7 +348,6 @@ pub(crate) async fn remote_list_worktrees(
         });
     }
     let mut list = parse_worktree_porcelain_raw(&String::from_utf8_lossy(&out.stdout), false);
-    // 并行/轻量检查各隔离 worktree 是否存在未提交改动以标注 stranded。
     if list.len() > 1 {
         let mut dirs = Vec::new();
         for w in &list {
@@ -346,8 +360,7 @@ pub(crate) async fn remote_list_worktrees(
              done",
             dirs.join(" ")
         );
-        if let Ok(dirty_out) =
-            run_remote_ws_cmd(host, password, &dirty_script, None, REMOTE_GIT_TIMEOUT).await
+        if let Ok(dirty_out) = run_ssh_script(agent, host_name, &dirty_script, None).await
             && dirty_out.success
         {
             for line in String::from_utf8_lossy(&dirty_out.stdout).lines() {
@@ -364,8 +377,8 @@ pub(crate) async fn remote_list_worktrees(
 }
 
 pub(crate) async fn remote_create_worktree(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
     name: &str,
     branch: Option<&str>,
@@ -382,10 +395,7 @@ pub(crate) async fn remote_create_worktree(
         validate_remote_rel_path(p).map_err(|msg| HostError { msg })?;
         sh_quote(p)
     } else {
-        format!(
-            "\"$(dirname \"$root\")/$(basename \"$root\")-worktrees/{}\"",
-            name
-        )
+        format!("\"$(dirname \"$root\")/$(basename \"$root\")-worktrees/{name}\"")
     };
     let script = format!(
         "root=$(cd -P -- {} && pwd -P) || exit 42\n\
@@ -397,15 +407,13 @@ pub(crate) async fn remote_create_worktree(
         sh_quote(branch_name),
         sh_quote(branch_name)
     );
-    let out = run_remote_ws_cmd(host, password, &script, None, REMOTE_GIT_TIMEOUT)
-        .await
-        .map_err(HostError::from)?;
+    let out = run_ssh_script(agent, host_name, &script, None).await?;
     if !out.success {
         return Err(HostError {
             msg: String::from_utf8_lossy(&out.stderr).trim().to_string(),
         });
     }
-    let all = remote_list_worktrees(host, password, cwd).await?;
+    let all = remote_list_worktrees(agent, host_name, cwd).await?;
     all.into_iter()
         .find(|w| w.branch == branch_name || w.path.ends_with(&format!("/{name}")))
         .ok_or_else(|| HostError {
@@ -414,15 +422,15 @@ pub(crate) async fn remote_create_worktree(
 }
 
 pub(crate) async fn remote_remove_worktree(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
     path: &str,
     force: bool,
 ) -> HostResult<()> {
     let flag = if force { "--force " } else { "" };
     let cmd = format!("git worktree remove {flag}-- {}", sh_quote(path.trim()));
-    let out = run_remote_git(host, password, cwd, &cmd, None).await?;
+    let out = run_remote_git(agent, host_name, cwd, &cmd, None).await?;
     if !out.success {
         return Err(HostError {
             msg: String::from_utf8_lossy(&out.stderr).trim().to_string(),
@@ -432,11 +440,11 @@ pub(crate) async fn remote_remove_worktree(
 }
 
 pub(crate) async fn remote_prune_worktrees(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
 ) -> HostResult<()> {
-    let out = run_remote_git(host, password, cwd, "git worktree prune", None).await?;
+    let out = run_remote_git(agent, host_name, cwd, "git worktree prune", None).await?;
     if !out.success {
         return Err(HostError {
             msg: String::from_utf8_lossy(&out.stderr).trim().to_string(),
@@ -446,8 +454,8 @@ pub(crate) async fn remote_prune_worktrees(
 }
 
 pub(crate) async fn remote_gh_pr_list(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
     limit: Option<usize>,
 ) -> HostResult<Vec<GhPullRequest>> {
@@ -455,7 +463,7 @@ pub(crate) async fn remote_gh_pr_list(
     let cmd = format!(
         "gh pr list --limit {n} --json number,title,headRefName,author,updatedAt,url,isDraft"
     );
-    let out = run_remote_git(host, password, cwd, &cmd, None).await?;
+    let out = run_remote_git(agent, host_name, cwd, &cmd, None).await?;
     if !out.success {
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(HostError {
