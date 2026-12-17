@@ -21,7 +21,7 @@
 #   --skip-remote-check        阶段二跳过远端 gh Actions 全绿校验（离线/应急用）
 #   --one-shot                 显式沿用旧版单步 bump+tag+push（必须配合 --skip-remote-check）
 #
-# ⚠️ 推送 v* tag 会触发 release.yml → 5 平台原生包 + latest.json + SHA256SUMS 发 GitHub Release(公开)。
+# ⚠️ 推送 v* tag 会触发 release.yml → 6 平台原生包 + latest.json + SHA256SUMS 发 GitHub Release(公开)。
 
 set -euo pipefail
 
@@ -184,7 +184,7 @@ PYEOF
 dispatch_rehearsal() {
   command -v gh >/dev/null 2>&1 || die "未检测到 gh CLI，无法自动触发演练（可手动在 GitHub Actions 触发 release.yml）。"
   echo
-  echo "── 触发远端 5 平台发布演练工作流 (release.yml, main 分支) ──"
+  echo "── 触发远端 6 平台发布演练工作流 (release.yml, main 分支) ──"
   gh workflow run release.yml --ref main
   echo "✓ 已触发 release.yml，ci.yml 与 docs-gate.yml 会由 main 推送自动触发。"
 }
@@ -467,7 +467,7 @@ if [ "$MODE" = "tag" ]; then
   fi
 
   echo
-  echo "⚠️  推送 v$TARGET 将触发正式发布：release.yml → 5 平台原生安装包发到 GitHub Release（公开）"
+  echo "⚠️  推送 v$TARGET 将触发正式发布：release.yml → 6 平台原生安装包发到 GitHub Release（公开）"
   if ! $ASSUME_YES; then
     read -r -p "确认推送 v${TARGET}？输入 yes 继续：" ans
     [ "$ans" = "yes" ] || { echo "已取消推送（tag v$TARGET 保留在本地）。"; exit 1; }

@@ -394,6 +394,8 @@ for rel in (
     "target/release-fast/bundle",
     "target/x86_64-apple-darwin/release/bundle",
     "target/x86_64-apple-darwin/release-fast/bundle",
+    "target/aarch64-unknown-linux-gnu/release/bundle",
+    "target/aarch64-unknown-linux-gnu/release-fast/bundle",
 ):
     bdir = root / rel
     if not bdir.is_dir():
@@ -420,6 +422,8 @@ with tempfile.TemporaryDirectory(prefix="zhuye-release-dry-") as tmp:
         f"ZhuYe_{ver_line}_x86_64.dmg",
         f"zhuye-desktop_{ver_line}_amd64.deb",
         f"ZhuYe_{ver_line}_x86_64.AppImage",
+        f"zhuye-desktop_{ver_line}_arm64.deb",
+        f"ZhuYe_{ver_line}_aarch64.AppImage",
         f"ZhuYe_{ver_line}_x64-setup.exe",
         f"ZhuYe_{ver_line}_x64_en-US.msi",
         f"ZhuYe_{ver_line}_arm64-setup.exe",
@@ -499,7 +503,9 @@ verify_dist_artifacts() {
         "$ROOT/target/release/bundle" \
         "$ROOT/target/release-fast/bundle" \
         "$ROOT/target/x86_64-apple-darwin/release/bundle" \
-        "$ROOT/target/x86_64-apple-darwin/release-fast/bundle"; do
+        "$ROOT/target/x86_64-apple-darwin/release-fast/bundle" \
+        "$ROOT/target/aarch64-unknown-linux-gnu/release/bundle" \
+        "$ROOT/target/aarch64-unknown-linux-gnu/release-fast/bundle"; do
         [ -d "$dir" ] || continue
         while IFS= read -r f; do
             [ -s "$f" ] || { echo "FAIL: 发现空打包产物: $f" >&2; return 1; }

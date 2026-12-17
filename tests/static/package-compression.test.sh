@@ -15,12 +15,14 @@ check_other_platforms_plan() {
     mkdir -p "$tmp/mock"
     cat > "$tmp/mock/uname" <<'MOCK'
 #!/usr/bin/env bash
-if [ "${1:-}" = -m ]; then echo x86_64; else echo "$PACKAGE_TEST_OS"; fi
+if [ "${1:-}" = -m ]; then echo "${PACKAGE_TEST_ARCH:-x86_64}"; else echo "$PACKAGE_TEST_OS"; fi
 MOCK
     chmod +x "$tmp/mock/uname"
     local output
     output=$(PACKAGE_TEST_OS=Linux PATH="$tmp/mock:$PATH" bash "$ROOT/scripts/build.sh" --dry-run --bundles=deb,appimage --compare-compression)
     [[ "$output" == *'dpkg-deb -Zxz -z9'* && "$output" == *'--mksquashfs-opt=19'* ]] || return 1
+    output=$(PACKAGE_TEST_OS=Linux PACKAGE_TEST_ARCH=aarch64 PATH="$tmp/mock:$PATH" bash "$ROOT/scripts/build.sh" --dry-run --bundles=deb,appimage --compare-compression)
+    [[ "$output" == *'_arm64.deb'* && "$output" == *'_aarch64.AppImage'* && "$output" == *'dpkg-deb -Zxz -z9'* && "$output" == *'--mksquashfs-opt=19'* ]] || return 1
     output=$(PACKAGE_TEST_OS=MINGW64_NT-10.0 PATH="$tmp/mock:$PATH" bash "$ROOT/scripts/build.sh" --dry-run --bundles=setup,msi --compare-compression)
     [[ "$output" == *'Compression=lzma2/ultra64'* && "$output" == *'CompressionLevel="high"'* ]]
 }
