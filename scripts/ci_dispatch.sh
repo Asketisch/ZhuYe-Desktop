@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# scripts/ci_dispatch.sh —— 触发 ZhuYe-Desktop GitHub Actions（develop 预演 / main 发版演练）并可选 --watch 等全绿。
+# scripts/ci_dispatch.sh —— 手动触发本仓 GitHub Actions 预演（ci / docs-gate / audit，可选 release 演练）并 --watch 等全绿。
+# 自动触发仅限 main push 与 v* tag;本脚本经 workflow_dispatch 派发任意分支（不受分支过滤影响）。
 #
 # 用法:
-#   ./scripts/ci_dispatch.sh [--ref develop|main] [--with-release] [--watch] [--timeout 3600] [--dry-run]
+#   ./scripts/ci_dispatch.sh [--ref <branch>] [--with-release] [--watch] [--timeout 3600] [--dry-run]
 
 set -euo pipefail
 
@@ -52,7 +53,8 @@ dispatch() {
 echo "── 触发远端演练: $SLUG (ref=$BRANCH) ──"
 dispatch "ci.yml"
 dispatch "docs-gate.yml"
-EXPECTED=("ci" "docs-gate")
+dispatch "audit.yml"
+EXPECTED=("ci" "docs-gate" "audit")
 if $WITH_RELEASE; then
     dispatch "release.yml"
     EXPECTED+=("release")

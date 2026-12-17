@@ -1,4 +1,5 @@
-# 常驻轻量文档与仓库状态门禁：不受任何 paths-ignore 影响,在每次 push/PR 上运行。
+# 常驻轻量文档与仓库状态门禁：不受任何 paths-ignore 影响,仅在 main push 上自动运行;
+# 其余分支与 PR 不自动触发,需要时经 scripts/ci_dispatch.sh 手动 workflow_dispatch。
 # 背景:L1 静态审查(static-audit job)原先挂在 ci.yml,而 ci.yml / audit.yml 对
 # docs-only 变更(仅 **.md 与 docs/**)现已加 paths-ignore 不再触发 —— 若不拆出,
 # 能力矩阵与 submodule 版本一致、文档新鲜度、契约三方奇偶、发布必备文档齐备这些
@@ -8,9 +9,7 @@ name: docs-gate
 
 on:
   push:
-    branches: [main, develop]
-  pull_request:
-    branches: [main, develop]
+    branches: [main]
   workflow_dispatch:
 
 permissions:

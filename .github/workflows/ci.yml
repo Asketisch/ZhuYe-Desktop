@@ -7,29 +7,25 @@
 #   - e2e-gateway：下载 linux 预构建 desktop_ipc_bridge，4 并发跑 12 组 36 离线网关场景（0 Rust 编译/缓存）
 #   - ssh-windows-e2e：下载 windows-x64 预构建二进制，走真实 OpenSSH / askpass 验证（0 Rust 编译/缓存）
 #   - e2e-native-ubuntu / e2e-native-windows：下载预构建 zhuye-desktop 跑原生窗口冒烟（0 Rust 编译/缓存）
-#   - package-and-perf-*（main push / 每日 schedule / 手动触发）：按平台独立解锁并行打包 + L4 产物审计 + 冷启动检查（Ubuntu 跑全量 release-fast 微基准）
+#   - package-and-perf-*（main push / 手动触发）：按平台独立解锁并行打包 + L4 产物审计 + 冷启动检查（Ubuntu 跑全量 release-fast 微基准）
+# 触发策略：自动触发仅限 main push（v* tag 走 release.yml 正式发版）；其余分支与 PR
+# 不再消耗 Actions 资源，需要时经 scripts/ci_dispatch.sh 手动 workflow_dispatch 任意分支。
 # 缓存策略：全库严格收拢为 4 个 dev 缓存 + 4 个 pkg 缓存（总量 < 9 GiB < GitHub 10 GiB 上限），
-# PR 仅只读恢复不写入（save-if 仅限 main/develop push），彻底消除缓存驱逐死循环；
+# 仅 main push 写入（save-if 仅限 main push），其余事件只读恢复，彻底消除缓存驱逐死循环；
 # macOS 容量策略：e2e-native-macos 直接合入 rust-macos 同机执行，不再二次申请稀缺 macOS runner。
 
 name: ci
 
 on:
   push:
-    # docs-only 变更(仅 **.md 与 docs/**)不触发本 workflow:L1 静态审查已拆分到
-    # docs-gate.yml 常驻运行,这里的重型编译矩阵不为文档改动空转。
-    branches: [main, develop]
+    # 自动触发收敛为仅 main push:正式发版由 v* tag 走 release.yml,其余分支与 PR
+    # 不再消耗 Actions 资源。docs-only 变更(仅 **.md 与 docs/**)仍不触发本
+    # workflow:L1 静态审查由 docs-gate.yml 常驻运行,重型编译矩阵不为文档改动空转。
+    branches: [main]
     paths-ignore:
       - '**.md'
       - 'docs/**'
-  pull_request:
-    branches: [main, develop]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-  schedule:
-    # 每日 UTC 19:17（北京时间 03:17）：低峰期跑全平台打包与性能基准并保鲜主干缓存
-    - cron: '17 19 * * *'
+  # 手动派发不受分支过滤影响:需要预演时经 scripts/ci_dispatch.sh 触发任意分支。
   workflow_dispatch:
 
 permissions:
@@ -37,7 +33,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -99,7 +95,7 @@ jobs:
           workspaces: '. -> target'
           prefix-key: 'v1-dev'
           shared-key: 'ubuntu-x64'
-          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Setup Linux GPUI system deps
         uses: ./.github/actions/setup-linux-gpui
@@ -182,7 +178,7 @@ jobs:
           workspaces: '. -> target'
           prefix-key: 'v1-dev'
           shared-key: ${{ matrix.target }}
-          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: cargo clippy --locked (own crates)
         run: cargo clippy --locked --target ${{ matrix.target }} -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
@@ -247,7 +243,7 @@ jobs:
           workspaces: '. -> target'
           prefix-key: 'v1-dev'
           shared-key: 'macos-arm64'
-          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: cargo clippy --locked (own crates)
         run: cargo clippy --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
@@ -541,11 +537,11 @@ jobs:
             .test-results/e2e-*.log
             .test-results/e2e-scenarios/
 
-  # 打包与 L4 产物审计 + 性能预算（按平台独立解锁，仅在 main push / schedule / 手动触发运行）
+  # 打包与 L4 产物审计 + 性能预算（按平台独立解锁，仅在 main push / 手动触发运行）
   package-and-perf-ubuntu:
     name: package audit & perf (ubuntu)
     needs: rust-linux
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout (with submodules)
@@ -621,7 +617,7 @@ jobs:
   package-and-perf-windows:
     name: package audit & perf (${{ matrix.os }})
     needs: rust-cross-os
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -730,7 +726,7 @@ jobs:
   package-and-perf-macos:
     name: package audit & perf (macos)
     needs: rust-macos
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: macos-latest
     steps:
       - name: Checkout (with submodules)
