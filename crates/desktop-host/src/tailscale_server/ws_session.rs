@@ -55,8 +55,7 @@ impl HostedSessionPool {
             return Ok(existing.clone());
         }
 
-        let (preload, initial_mode, hydrated) =
-            load_recovery_materials(agent, sid).await;
+        let (preload, initial_mode, hydrated) = load_recovery_materials(agent, sid).await;
         let thread = crate::state::construct::hosted::construct_hosted_thread(
             agent,
             workspace.clone(),
@@ -151,7 +150,10 @@ fn build_handshake_events(agent: &MinimalAgent, hosted: &HostedSession) -> (Even
     let provider = model
         .split_once('/')
         .map_or_else(|| "unknown".to_string(), |(p, _)| p.to_string());
-    let mut sc = hosted.thread.config().session_configured_event(model, provider);
+    let mut sc = hosted
+        .thread
+        .config()
+        .session_configured_event(model, provider);
     sc.session_id = hosted.sid;
     let _ = agent;
     let ev1 = Event {

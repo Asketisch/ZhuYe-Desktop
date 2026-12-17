@@ -20,12 +20,12 @@ pub use async_ops::{
 };
 pub use diff_stat::{git_working_tree_diff, git_working_tree_diff_at};
 pub(crate) use local_at::run_git_at;
-pub(crate) use status::parse_status_z;
 pub use local_at::{
     create_worktree_at, gh_pr_list_at, git_branches_at, git_checkout_at, git_commit_at,
     git_diff_at, git_full_working_tree_diff_at, git_log_at, git_stage_at, git_status_at,
     git_unstage_at, list_worktrees_at, prune_worktrees_at, remove_worktree_at,
 };
+pub(crate) use status::parse_status_z;
 
 use crate::error::{HostError, HostResult};
 use crate::state::MinimalAgent;

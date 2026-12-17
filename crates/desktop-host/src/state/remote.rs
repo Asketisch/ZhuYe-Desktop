@@ -433,7 +433,9 @@ pub async fn submit_to_session(
     sid: &str,
     submission: zhuye_protocol::Submission,
 ) -> anyhow::Result<()> {
-    if let Some(res) = super::tailscale_remote::submit_to_session(agent, sid, submission.clone()).await {
+    if let Some(res) =
+        super::tailscale_remote::submit_to_session(agent, sid, submission.clone()).await
+    {
         return res;
     }
     let handle = {

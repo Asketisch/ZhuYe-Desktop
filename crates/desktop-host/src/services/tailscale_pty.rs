@@ -25,7 +25,12 @@ struct WsPtyEntry {
 static TS_TERMINALS: LazyLock<Mutex<HashMap<String, WsPtyEntry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn build_ws_pty_url(ep: &TailscalePeerEndpoint, cwd: &str, cols: u16, rows: u16) -> Result<String, HostError> {
+fn build_ws_pty_url(
+    ep: &TailscalePeerEndpoint,
+    cwd: &str,
+    cols: u16,
+    rows: u16,
+) -> Result<String, HostError> {
     let trimmed = ep.base_url.trim().trim_end_matches('/');
     let ws_base = if let Some(rest) = trimmed.strip_prefix("https://") {
         format!("wss://{rest}")
@@ -41,7 +46,12 @@ fn build_ws_pty_url(ep: &TailscalePeerEndpoint, cwd: &str, cols: u16, rows: u16)
         format!("cols={cols}"),
         format!("rows={rows}"),
     ];
-    if let Some(tok) = ep.auth_token.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+    if let Some(tok) = ep
+        .auth_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
         parts.push(format!("token={}", encode_query_val(tok)));
     }
     Ok(format!("{ws_base}/v1/ws/pty?{}", parts.join("&")))
@@ -117,7 +127,9 @@ where
         on_event(PtyEvent::Exit { id: id_c });
     });
 
-    let mut guard = TS_TERMINALS.lock().map_err(|e| HostError { msg: e.to_string() })?;
+    let mut guard = TS_TERMINALS
+        .lock()
+        .map_err(|e| HostError { msg: e.to_string() })?;
     if guard.contains_key(&id) {
         cancel.cancel();
         return Err(HostError {

@@ -159,9 +159,7 @@ impl RemotePageView {
                                     .child(tr("remote.mesh.title", cx)),
                             )
                             .child(match &signed_in_line {
-                                Some(line) => {
-                                    badge_pill(line.clone(), t.ok_bg, t.ok, t)
-                                }
+                                Some(line) => badge_pill(line.clone(), t.ok_bg, t.ok, t),
                                 None => badge_pill(
                                     tr("remote.mesh.signedOut", cx),
                                     t.surface_2,
@@ -253,12 +251,14 @@ impl RemotePageView {
                                     self.trust_mode == TailscaleTrustMode::SameUserAuto,
                                     t,
                                 )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.update_sharing_policy(
-                                        |c| c.trust_mode = TailscaleTrustMode::SameUserAuto,
-                                        cx,
-                                    );
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.update_sharing_policy(
+                                            |c| c.trust_mode = TailscaleTrustMode::SameUserAuto,
+                                            cx,
+                                        );
+                                    },
+                                )),
                             )
                             .child(
                                 pill_btn(
@@ -267,12 +267,16 @@ impl RemotePageView {
                                     self.trust_mode == TailscaleTrustMode::SameUserPlusToken,
                                     t,
                                 )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.update_sharing_policy(
-                                        |c| c.trust_mode = TailscaleTrustMode::SameUserPlusToken,
-                                        cx,
-                                    );
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.update_sharing_policy(
+                                            |c| {
+                                                c.trust_mode = TailscaleTrustMode::SameUserPlusToken
+                                            },
+                                            cx,
+                                        );
+                                    },
+                                )),
                             )
                             .child(
                                 pill_btn(
@@ -281,12 +285,14 @@ impl RemotePageView {
                                     self.trust_mode == TailscaleTrustMode::TokenOnly,
                                     t,
                                 )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.update_sharing_policy(
-                                        |c| c.trust_mode = TailscaleTrustMode::TokenOnly,
-                                        cx,
-                                    );
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.update_sharing_policy(
+                                            |c| c.trust_mode = TailscaleTrustMode::TokenOnly,
+                                            cx,
+                                        );
+                                    },
+                                )),
                             ),
                     ),
             )
@@ -298,9 +304,12 @@ impl RemotePageView {
                         .child(tr("remote.mesh.noPeers", cx)),
                 )
             })
-            .children(peers.into_iter().enumerate().map(|(idx, peer)| {
-                self.render_peer_card(idx, peer, token.clone(), t, cx)
-            }))
+            .children(
+                peers
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, peer)| self.render_peer_card(idx, peer, token.clone(), t, cx)),
+            )
     }
 
     fn render_peer_card(
@@ -359,12 +368,7 @@ impl RemotePageView {
                                 ))
                             })
                             .child(if peer.service_reachable {
-                                badge_pill(
-                                    tr("remote.mesh.onlineBadge", cx),
-                                    t.ok_bg,
-                                    t.ok,
-                                    t,
-                                )
+                                badge_pill(tr("remote.mesh.onlineBadge", cx), t.ok_bg, t.ok, t)
                             } else {
                                 badge_pill(
                                     tr("remote.mesh.offlineServiceBadge", cx),
@@ -388,13 +392,15 @@ impl RemotePageView {
                                         true,
                                         t,
                                     )
-                                    .on_click(move |_, window: &mut Window, cx| {
-                                        open_tailscale_workspace_dialog(
-                                            ep_for_browse.clone(),
-                                            window,
-                                            cx,
-                                        );
-                                    }),
+                                    .on_click(
+                                        move |_, window: &mut Window, cx| {
+                                            open_tailscale_workspace_dialog(
+                                                ep_for_browse.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        },
+                                    ),
                                 )
                             })
                             .child(
@@ -404,9 +410,11 @@ impl RemotePageView {
                                     false,
                                     t,
                                 )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.add_peer_as_ssh_host(&peer_ssh, cx);
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.add_peer_as_ssh_host(&peer_ssh, cx);
+                                    },
+                                )),
                             ),
                     ),
             )
@@ -419,28 +427,23 @@ impl RemotePageView {
                 )
             })
             .when(!peer.workspaces.is_empty(), |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(px(6.0))
-                        .children(peer.workspaces.into_iter().enumerate().map(|(w_idx, ws)| {
-                            let ep_c = ep.clone();
-                            let ws_path = ws.path.clone();
-                            let ws_label = format!("{} ({})", ws.label, ws.path);
-                            pill_btn(format!("mesh-ws-{idx}-{w_idx}"), ws_label, false, t).on_click(
-                                move |_, _, cx| {
-                                    NavController::open_tailscale_workspace_new_chat(
-                                        ep_c.clone(),
-                                        ws_path.clone(),
-                                        Some(true),
-                                        cx,
-                                    );
-                                },
-                            )
-                        })),
-                )
+                d.child(div().flex().flex_row().flex_wrap().gap(px(6.0)).children(
+                    peer.workspaces.into_iter().enumerate().map(|(w_idx, ws)| {
+                        let ep_c = ep.clone();
+                        let ws_path = ws.path.clone();
+                        let ws_label = format!("{} ({})", ws.label, ws.path);
+                        pill_btn(format!("mesh-ws-{idx}-{w_idx}"), ws_label, false, t).on_click(
+                            move |_, _, cx| {
+                                NavController::open_tailscale_workspace_new_chat(
+                                    ep_c.clone(),
+                                    ws_path.clone(),
+                                    Some(true),
+                                    cx,
+                                );
+                            },
+                        )
+                    }),
+                ))
             })
     }
 }
@@ -458,10 +461,5 @@ fn switch_item(
         .items_center()
         .gap(px(6.0))
         .child(Switch::new(id).checked(checked).on_change(on_change))
-        .child(
-            div()
-                .text_size(px(t.fs_xs))
-                .text_color(t.fg_2)
-                .child(label),
-        )
+        .child(div().text_size(px(t.fs_xs)).text_color(t.fg_2).child(label))
 }

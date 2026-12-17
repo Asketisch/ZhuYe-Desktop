@@ -161,7 +161,9 @@ pub async fn authorize_request(
             if tokens_match(expected_token, provided_token) {
                 AuthOutcome::Allowed
             } else {
-                AuthOutcome::Unauthorized("tailscale user matched but bearer token missing or invalid")
+                AuthOutcome::Unauthorized(
+                    "tailscale user matched but bearer token missing or invalid",
+                )
             }
         }
     }
@@ -203,12 +205,25 @@ mod tests {
     async fn token_only_allows_valid_token_from_any_ip_and_rejects_empty() {
         let lan = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50));
         assert_eq!(
-            authorize_request(lan, TailscaleTrustMode::TokenOnly, Some("s3cr3t"), None, Some("s3cr3t"))
-                .await,
+            authorize_request(
+                lan,
+                TailscaleTrustMode::TokenOnly,
+                Some("s3cr3t"),
+                None,
+                Some("s3cr3t")
+            )
+            .await,
             AuthOutcome::Allowed
         );
         assert!(matches!(
-            authorize_request(lan, TailscaleTrustMode::TokenOnly, Some("s3cr3t"), None, None).await,
+            authorize_request(
+                lan,
+                TailscaleTrustMode::TokenOnly,
+                Some("s3cr3t"),
+                None,
+                None
+            )
+            .await,
             AuthOutcome::Unauthorized(_)
         ));
     }
@@ -217,8 +232,14 @@ mod tests {
     async fn loopback_with_token_requires_token_even_in_same_user_auto() {
         let lo = IpAddr::V4(Ipv4Addr::LOCALHOST);
         assert!(matches!(
-            authorize_request(lo, TailscaleTrustMode::SameUserAuto, Some("sekrit"), Some(7), None)
-                .await,
+            authorize_request(
+                lo,
+                TailscaleTrustMode::SameUserAuto,
+                Some("sekrit"),
+                Some(7),
+                None
+            )
+            .await,
             AuthOutcome::Unauthorized(_)
         ));
         assert_eq!(

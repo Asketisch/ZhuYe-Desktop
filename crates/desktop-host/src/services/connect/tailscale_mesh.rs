@@ -290,7 +290,10 @@ pub async fn auto_start_tailscale_server_if_enabled(agent: &MinimalAgent) {
     let port = if cfg.port == 0 { 4732 } else { cfg.port };
     match super::status_server_start(agent, Some(port)).await {
         Ok(bound) => {
-            tracing::info!(port = bound, "Tailscale 同账号 P2P 共享服务已随桌面自动启动");
+            tracing::info!(
+                port = bound,
+                "Tailscale 同账号 P2P 共享服务已随桌面自动启动"
+            );
         }
         Err(e) => {
             tracing::warn!(port, error = %e.msg, "自动启动 Tailscale P2P 共享服务失败");
@@ -303,8 +306,6 @@ pub async fn resolve_tailscale_endpoint(
     agent: &MinimalAgent,
     host_key: &str,
 ) -> Option<TailscalePeerEndpoint> {
-    if parse_tailscale_peer_key(host_key).is_none() {
-        return None;
-    }
+    parse_tailscale_peer_key(host_key)?;
     crate::state::tailscale_remote::resolve_endpoint(agent, host_key).await
 }

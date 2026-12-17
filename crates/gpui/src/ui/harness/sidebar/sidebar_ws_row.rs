@@ -101,7 +101,9 @@ impl SidebarView {
                         .when(is_remote, |row| {
                             let badge_txt = remote_host
                                 .as_deref()
-                                .filter(|h| zhuye_desktop_host::parse_tailscale_peer_key(h).is_some())
+                                .filter(|h| {
+                                    zhuye_desktop_host::parse_tailscale_peer_key(h).is_some()
+                                })
                                 .map(|_| "TS".to_string())
                                 .unwrap_or_else(|| tr("sidebar.group.sshBadge", cx));
                             row.child(

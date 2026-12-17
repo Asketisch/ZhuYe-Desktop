@@ -67,10 +67,7 @@ async fn identity_workspaces_and_fs_routes_enforce_permissions_and_sandbox() {
     );
 
     let browse: serde_json::Value = client
-        .get(format!(
-            "{base}/v1/fs/browse?path={}",
-            ws.path().display()
-        ))
+        .get(format!("{base}/v1/fs/browse?path={}", ws.path().display()))
         .bearer_auth("topsecret")
         .send()
         .await

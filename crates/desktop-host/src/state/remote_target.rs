@@ -73,7 +73,10 @@ pub fn tailscale_peer_key(node_id: &str) -> String {
 
 /// 从 `remote_host` 标识解析是否为 Tailscale P2P 对端键名。
 pub fn parse_tailscale_peer_key(remote_host: &str) -> Option<&str> {
-    remote_host.trim().strip_prefix("ts:").filter(|id| !id.is_empty())
+    remote_host
+        .trim()
+        .strip_prefix("ts:")
+        .filter(|id| !id.is_empty())
 }
 
 #[cfg(test)]

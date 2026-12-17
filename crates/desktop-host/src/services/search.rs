@@ -88,7 +88,11 @@ pub async fn search_files_async(
 ) -> HostResult<FileSearchResult> {
     if let Some(target) = crate::state::remote::foreground_remote_target_kind(agent).await {
         return match target {
-            crate::state::RemoteTarget::Ssh { host, password, cwd } => {
+            crate::state::RemoteTarget::Ssh {
+                host,
+                password,
+                cwd,
+            } => {
                 super::files::remote::remote_search_files(
                     &host,
                     password.as_deref(),

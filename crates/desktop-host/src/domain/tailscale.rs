@@ -208,7 +208,9 @@ pub fn parse_status_json(bytes: &[u8], version: Option<String>) -> Result<Tailsc
                 .map(ToOwned::to_owned)
         });
 
-    let self_uid = self_obj.and_then(|s| s.get("UserID")).and_then(|v| v.as_i64());
+    let self_uid = self_obj
+        .and_then(|s| s.get("UserID"))
+        .and_then(|v| v.as_i64());
     let user_map = parse_user_map(value.get("User"));
     let self_user = self_uid.and_then(|uid| user_map.get(&uid).cloned());
 

@@ -165,7 +165,11 @@ impl RemoteConfig {
     }
 
     /// 将非敏感配置原子写入 `remote.toml`，并将可选 `auth_token` 存入加密密库。
-    pub fn save_persisted(&self, toml_path: Option<&Path>, save_secret: bool) -> Result<(), String> {
+    pub fn save_persisted(
+        &self,
+        toml_path: Option<&Path>,
+        save_secret: bool,
+    ) -> Result<(), String> {
         if let Some(path) = toml_path {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| format!("创建配置目录失败: {e}"))?;

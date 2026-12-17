@@ -1,9 +1,7 @@
 //! 本机 `zhuye` CLI（锁定 submodule 版本）下载安装、校验与 `gh-proxy` 加速控制卡片。
 
 use gpui_kit::component::switch::Switch;
-use gpui_kit::{
-    Context, ParentElement as _, StatefulInteractiveElement as _, Styled, div, px,
-};
+use gpui_kit::{Context, ParentElement as _, StatefulInteractiveElement as _, Styled, div, px};
 use zhuye_desktop_host::error::HostError;
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::connect::{CliPinPolicy, upstream_submodule_version};
@@ -35,9 +33,7 @@ impl RemotePageView {
                 .await
             {
                 Ok(r) => r,
-                Err(e) => Err(HostError {
-                    msg: e.to_string(),
-                }),
+                Err(e) => Err(HostError { msg: e.to_string() }),
             };
             let _ = weak.update(cx, |this, cx| {
                 this.cli_busy = false;
@@ -48,20 +44,14 @@ impl RemotePageView {
                             .clone()
                             .unwrap_or_else(|| st.submodule_version.clone());
                         this.local_cli = Some(st);
-                        let msg = tr_vars(
-                            "remote.localCli.installedToast",
-                            &[("version", &ver)],
-                            cx,
-                        );
+                        let msg =
+                            tr_vars("remote.localCli.installedToast", &[("version", &ver)], cx);
                         ToastDispatch::info(cx, msg);
                     }
                     Err(e) => {
                         this.probe_msg = Some(e.msg.clone());
-                        let err_msg = tr_vars(
-                            "remote.localCli.installFailed",
-                            &[("message", &e.msg)],
-                            cx,
-                        );
+                        let err_msg =
+                            tr_vars("remote.localCli.installFailed", &[("message", &e.msg)], cx);
                         ToastDispatch::error(cx, err_msg);
                     }
                 }
@@ -83,9 +73,7 @@ impl RemotePageView {
                 .await
             {
                 Ok(r) => r,
-                Err(e) => Err(HostError {
-                    msg: e.to_string(),
-                }),
+                Err(e) => Err(HostError { msg: e.to_string() }),
             };
             let _ = weak.update(cx, |this, cx| {
                 match res {
@@ -224,22 +212,20 @@ impl RemotePageView {
                                                 this.set_local_cli_pin(*next, cx);
                                             })),
                                     )
-                                    .child(
-                                        div()
-                                            .text_size(px(t.fs_xs))
-                                            .text_color(t.fg_2)
-                                            .child(tr_vars(
-                                                "remote.localCli.pinToggle",
-                                                &[("version", sub_ver)],
-                                                cx,
-                                            )),
-                                    ),
+                                    .child(div().text_size(px(t.fs_xs)).text_color(t.fg_2).child(
+                                        tr_vars(
+                                            "remote.localCli.pinToggle",
+                                            &[("version", sub_ver)],
+                                            cx,
+                                        ),
+                                    )),
                             )
                             .child(
-                                pill_btn("local-cli-install-btn", install_label, true, t)
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                pill_btn("local-cli-install-btn", install_label, true, t).on_click(
+                                    cx.listener(|this, _, _, cx| {
                                         this.install_or_upgrade_local_cli(cx);
-                                    })),
+                                    }),
+                                ),
                             )
                             .child(
                                 pill_btn(
@@ -248,9 +234,11 @@ impl RemotePageView {
                                     false,
                                     t,
                                 )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.run_local_cli_version(cx);
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.run_local_cli_version(cx);
+                                    },
+                                )),
                             ),
                     ),
             )

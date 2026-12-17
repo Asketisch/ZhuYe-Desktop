@@ -11,17 +11,18 @@ fn script_covers_platform_detect_download_and_install() {
     assert!(script.contains("unsupported arch"));
     assert!(script.contains(&format!("PIN_TAG=\"{}\"", upstream_submodule_tag())));
     assert!(script.contains("https://github.com/Asketisch/ZhuYe/releases/latest"));
-    assert!(script.contains(
-        "https://github.com/Asketisch/ZhuYe/releases/latest/download/SHA256SUMS.txt"
-    ));
     assert!(
-        script.contains("https://github.com/Asketisch/ZhuYe/releases/download/$TAG/$ASSET")
+        script
+            .contains("https://github.com/Asketisch/ZhuYe/releases/latest/download/SHA256SUMS.txt")
     );
+    assert!(script.contains("https://github.com/Asketisch/ZhuYe/releases/download/$TAG/$ASSET"));
     assert!(script.contains("zhuye-$VER-$TRIPLE.tar.gz"));
     assert!(script.contains("zhuye-$VER-$DMG_ARCH-apple-darwin.dmg"));
-    assert!(script.contains(
-        r#"for P in "https://gh-proxy.com/" "https://gh-proxy.org/" "__DIRECT__"; do"#
-    ));
+    assert!(
+        script.contains(
+            r#"for P in "https://gh-proxy.com/" "https://gh-proxy.org/" "__DIRECT__"; do"#
+        )
+    );
     assert!(script.contains(
         r#"for P in "https://gh-proxy.com/" "https://gh-proxy.org/" "__DIRECT__" "https://ghfast.top/"; do"#
     ));

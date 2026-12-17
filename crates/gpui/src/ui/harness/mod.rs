@@ -26,9 +26,7 @@ use leaderboards::{
 
 pub use about_dialog::AboutDialog;
 pub use bottom_dock::BottomTerminalDock;
-pub use dialogs::{
-    about_dialog, import_dialog, ssh_workspace_dialog, tailscale_workspace_dialog,
-};
+pub use dialogs::{about_dialog, import_dialog, ssh_workspace_dialog, tailscale_workspace_dialog};
 use dialogs::{import_dialog_parts, import_dialog_state, ssh_workspace_dir, ssh_workspace_state};
 pub use dock::DockPanelView;
 use dock::dock_header;

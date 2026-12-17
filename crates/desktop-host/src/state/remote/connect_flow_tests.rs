@@ -23,18 +23,16 @@ async fn connect_auto_bootstraps_when_remote_zhuye_is_missing() {
     let sid = ThreadId::parse_str("44444444-4444-4444-8444-444444444444").unwrap();
     let init_ev = zhuye_protocol::Event::new(
         "",
-        zhuye_protocol::EventMsg::SessionConfigured(
-            zhuye_protocol::item::SessionConfiguredEvent {
-                session_id: sid,
-                model: "stub/model".into(),
-                provider: "stub".into(),
-                approval_policy: zhuye_protocol::ApprovalPolicy::Auto,
-                sandbox_policy: zhuye_protocol::SandboxPolicy::WorkspaceOnly,
-                context_window_size: None,
-                protocol_version: 0,
-                capabilities: Vec::new(),
-            },
-        ),
+        zhuye_protocol::EventMsg::SessionConfigured(zhuye_protocol::item::SessionConfiguredEvent {
+            session_id: sid,
+            model: "stub/model".into(),
+            provider: "stub".into(),
+            approval_policy: zhuye_protocol::ApprovalPolicy::Auto,
+            sandbox_policy: zhuye_protocol::SandboxPolicy::WorkspaceOnly,
+            context_window_size: None,
+            protocol_version: 0,
+            capabilities: Vec::new(),
+        }),
     );
     let init_json = serde_json::to_string(&init_ev).unwrap();
 
@@ -122,18 +120,16 @@ async fn connect_auto_upgrades_when_remote_zhuye_version_is_outdated() {
     let sid = ThreadId::parse_str("66666666-6666-4666-8666-666666666666").unwrap();
     let init_ev = zhuye_protocol::Event::new(
         "",
-        zhuye_protocol::EventMsg::SessionConfigured(
-            zhuye_protocol::item::SessionConfiguredEvent {
-                session_id: sid,
-                model: "stub/model".into(),
-                provider: "stub".into(),
-                approval_policy: zhuye_protocol::ApprovalPolicy::Auto,
-                sandbox_policy: zhuye_protocol::SandboxPolicy::WorkspaceOnly,
-                context_window_size: None,
-                protocol_version: 0,
-                capabilities: Vec::new(),
-            },
-        ),
+        zhuye_protocol::EventMsg::SessionConfigured(zhuye_protocol::item::SessionConfiguredEvent {
+            session_id: sid,
+            model: "stub/model".into(),
+            provider: "stub".into(),
+            approval_policy: zhuye_protocol::ApprovalPolicy::Auto,
+            sandbox_policy: zhuye_protocol::SandboxPolicy::WorkspaceOnly,
+            context_window_size: None,
+            protocol_version: 0,
+            capabilities: Vec::new(),
+        }),
     );
     let init_json = serde_json::to_string(&init_ev).unwrap();
     let expect_ver = crate::domain::submodule_cli::upstream_submodule_version();
