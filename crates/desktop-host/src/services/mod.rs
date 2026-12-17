@@ -33,6 +33,7 @@ pub mod preview;
 pub mod prompts;
 pub mod pty;
 pub mod runtime_status;
+pub(crate) mod tailscale_pty;
 pub mod search;
 pub mod sessions;
 pub mod shell;

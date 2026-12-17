@@ -13370,5 +13370,221 @@
   "chat.inProgress": {
     "en": "In progress…",
     "zh-CN": "正在进行中…"
+  },
+  "remote.localCli.title": {
+    "en": "Local CLI & Binary Mirror",
+    "zh-CN": "本机 CLI 与二进制镜像"
+  },
+  "remote.localCli.subtitle": {
+    "en": "Pin local zhuye CLI to submodule v{version}, downloaded & verified via gh-proxy.",
+    "zh-CN": "将本机 zhuye CLI 锁定为子模块 v{version}，经 gh-proxy 镜像加速下载并校验 SHA-256。"
+  },
+  "remote.localCli.installed": {
+    "en": "Installed: {version} ({path})",
+    "zh-CN": "已安装：{version}（{path}）"
+  },
+  "remote.localCli.missing": {
+    "en": "Not installed in ~/.zhuye/bin",
+    "zh-CN": "尚未安装到 ~/.zhuye/bin"
+  },
+  "remote.localCli.pinToggle": {
+    "en": "Pin submodule v{version}",
+    "zh-CN": "锁定子模块 v{version}"
+  },
+  "remote.localCli.installBtn": {
+    "en": "Install / Repair CLI",
+    "zh-CN": "安装 / 修复 CLI"
+  },
+  "remote.localCli.upgradeBtn": {
+    "en": "Upgrade to v{version}",
+    "zh-CN": "升级到 v{version}"
+  },
+  "remote.localCli.runVersionBtn": {
+    "en": "Run zhuye --version",
+    "zh-CN": "运行 zhuye --version"
+  },
+  "remote.localCli.running": {
+    "en": "Installing…",
+    "zh-CN": "正在下载安装…"
+  },
+  "remote.localCli.installedToast": {
+    "en": "Local zhuye CLI ready ({version})",
+    "zh-CN": "本机 zhuye CLI 已就绪（{version}）"
+  },
+  "remote.localCli.installFailed": {
+    "en": "Local CLI install failed: {message}",
+    "zh-CN": "本机 CLI 安装失败：{message}"
+  },
+  "remote.mesh.title": {
+    "en": "Tailscale Account & Shared Workspaces",
+    "zh-CN": "Tailscale 同账户设备网格与共享工作区"
+  },
+  "remote.mesh.signedIn": {
+    "en": "Signed in as {user} · {tailnet}",
+    "zh-CN": "已登录账号 {user} · {tailnet}"
+  },
+  "remote.mesh.signedOut": {
+    "en": "Tailscale offline or not signed in",
+    "zh-CN": "Tailscale 未运行或未登录"
+  },
+  "remote.mesh.refresh": {
+    "en": "Scan Peers",
+    "zh-CN": "扫描同账号设备"
+  },
+  "remote.mesh.scanning": {
+    "en": "Scanning…",
+    "zh-CN": "扫描中…"
+  },
+  "remote.mesh.shareWorkspaces": {
+    "en": "Share my open workspaces",
+    "zh-CN": "向同账号设备共享本机工作区"
+  },
+  "remote.mesh.autoStartDaemon": {
+    "en": "Auto-start P2P service on launch",
+    "zh-CN": "启动时自动开启 P2P 共享服务"
+  },
+  "remote.mesh.allowRemoteWrite": {
+    "en": "Allow peer file edits, Git writes & PTY",
+    "zh-CN": "允许同账号设备读写文件、Git 提交与终端"
+  },
+  "remote.mesh.trustLabel": {
+    "en": "Peer Trust Policy",
+    "zh-CN": "同账号设备鉴权策略"
+  },
+  "remote.mesh.trustSameUserAuto": {
+    "en": "Same Account (Auto)",
+    "zh-CN": "同账号免密自动互信"
+  },
+  "remote.mesh.trustSameUserToken": {
+    "en": "Same Account + Token",
+    "zh-CN": "同账号 + Bearer 口令"
+  },
+  "remote.mesh.trustTokenOnly": {
+    "en": "Bearer Token Only",
+    "zh-CN": "仅 Bearer 口令"
+  },
+  "remote.mesh.sameUserBadge": {
+    "en": "Same Account",
+    "zh-CN": "同账号"
+  },
+  "remote.mesh.onlineBadge": {
+    "en": "Online · P2P Ready",
+    "zh-CN": "在线 · P2P 就绪"
+  },
+  "remote.mesh.offlineServiceBadge": {
+    "en": "P2P Service Off",
+    "zh-CN": "未开 P2P 服务"
+  },
+  "remote.mesh.noPeers": {
+    "en": "No other devices found on your Tailscale account yet.",
+    "zh-CN": "当前 Tailscale 账号下暂无其他在线设备。"
+  },
+  "remote.mesh.noSharedDirs": {
+    "en": "No shared folders open on this device",
+    "zh-CN": "该设备暂无共享工作区"
+  },
+  "remote.mesh.openWorkspace": {
+    "en": "Open",
+    "zh-CN": "打开"
+  },
+  "remote.mesh.browsePeer": {
+    "en": "Browse Folders",
+    "zh-CN": "浏览目录"
+  },
+  "remote.mesh.addSshHost": {
+    "en": "Add as SSH Host",
+    "zh-CN": "添为 SSH 主机"
+  },
+  "remote.mesh.addedSshToast": {
+    "en": "Added {name} to SSH hosts",
+    "zh-CN": "已将 {name} 添加到 SSH 主机"
+  },
+  "mirror.accel.title": {
+    "en": "GitHub / gh-proxy Mirror Acceleration",
+    "zh-CN": "GitHub / gh-proxy 下载加速"
+  },
+  "mirror.accel.modeAuto": {
+    "en": "gh-proxy Auto Failover",
+    "zh-CN": "gh-proxy 镜像优先"
+  },
+  "mirror.accel.modeDirect": {
+    "en": "GitHub Direct First",
+    "zh-CN": "GitHub 直连优先"
+  },
+  "mirror.accel.customPlaceholder": {
+    "en": "Custom mirror prefix, e.g. https://gh-proxy.com/",
+    "zh-CN": "自定义镜像前缀，如 https://gh-proxy.com/"
+  },
+  "mirror.accel.saveCustom": {
+    "en": "Apply Mirror",
+    "zh-CN": "应用镜像"
+  },
+  "mirror.accel.savedToast": {
+    "en": "Mirror acceleration updated",
+    "zh-CN": "已更新 gh-proxy 加速源"
+  },
+  "remote.ssh.autoUpgradeCli": {
+    "en": "Auto-upgrade remote CLI to submodule v{version}",
+    "zh-CN": "自动升级远端 CLI 至子模块 v{version}"
+  },
+  "remote.ssh.strategyLabel": {
+    "en": "CLI Bootstrap Strategy",
+    "zh-CN": "CLI 安装引导策略"
+  },
+  "remote.ssh.strategyAuto": {
+    "en": "Auto",
+    "zh-CN": "自动竞速"
+  },
+  "remote.ssh.strategyRelayFirst": {
+    "en": "Desktop gh-proxy Relay First",
+    "zh-CN": "桌面 gh-proxy 中继优先"
+  },
+  "remote.ssh.strategyRemoteOnly": {
+    "en": "Remote Download Only",
+    "zh-CN": "仅远端直连下载"
+  },
+  "remote.ssh.versionMismatch": {
+    "en": "Remote zhuye {found} differs from submodule {expected}; upgrade recommended.",
+    "zh-CN": "远端 zhuye {found} 与子模块 {expected} 版本不一致，建议升级。"
+  },
+  "remote.ssh.upgradeNow": {
+    "en": "Upgrade Remote CLI",
+    "zh-CN": "升级远端 CLI"
+  },
+  "tailscale.dialog.title": {
+    "en": "Open Tailscale Peer Workspace",
+    "zh-CN": "打开同账号 Tailscale 设备目录"
+  },
+  "tailscale.dialog.subtitle": {
+    "en": "Connected to {peer} ({owner}) via direct Tailnet P2P",
+    "zh-CN": "已通过 Tailnet P2P 直连 {peer}（{owner}）"
+  },
+  "tailscale.dialog.sharedTab": {
+    "en": "Shared Workspaces",
+    "zh-CN": "对方已打开工作区"
+  },
+  "tailscale.dialog.browseTab": {
+    "en": "Browse Folders",
+    "zh-CN": "浏览对端文件系统"
+  },
+  "tailscale.dialog.openBtn": {
+    "en": "Open Workspace",
+    "zh-CN": "打开此目录"
+  },
+  "tailscale.dialog.cancel": {
+    "en": "Cancel",
+    "zh-CN": "取消"
+  },
+  "tailscale.dialog.loading": {
+    "en": "Loading peer directories…",
+    "zh-CN": "正在读取对端目录…"
+  },
+  "sidebar.ws.addTailscale": {
+    "en": "Browse Tailscale peer…",
+    "zh-CN": "打开 Tailscale 同账号设备目录…"
+  },
+  "chat.remote.badgeTailscale": {
+    "en": "Tailscale P2P · {peer} · {cwd}",
+    "zh-CN": "Tailscale P2P · {peer} · {cwd}"
   }
 }

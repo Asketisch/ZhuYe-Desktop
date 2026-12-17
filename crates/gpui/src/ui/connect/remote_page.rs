@@ -15,10 +15,12 @@ use gpui_kit::{
 };
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::connect::{
-    RemoteConfigSnapshot, RemoteHistorySession, RemoteHost, RemoteSessionInfo, TailscaleStatus,
+    BootstrapStrategy, LocalCliStatus, RemoteConfigSnapshot, RemoteHistorySession, RemoteHost,
+    RemoteSessionInfo, TailscaleMeshDiscovery, TailscaleStatus, TailscaleTrustMode,
 };
 
 use super::known_hosts_dialog::{KnownHostsPrompt, render_known_hosts_modal};
+use super::mirror_accel_bar::MirrorAccelBar;
 
 use crate::app::HostRuntime;
 use crate::i18n::I18nState;
@@ -30,6 +32,18 @@ pub struct RemotePageView {
     embedded: bool,
     pub(super) config: Option<RemoteConfigSnapshot>,
     pub(super) tailscale: Option<TailscaleStatus>,
+    pub(super) mesh: Option<TailscaleMeshDiscovery>,
+    pub(super) mesh_scanning: bool,
+    pub(super) local_cli: Option<LocalCliStatus>,
+    pub(super) cli_busy: bool,
+    pub(super) share_workspaces: bool,
+    pub(super) auto_start_daemon: bool,
+    pub(super) allow_remote_write: bool,
+    pub(super) trust_mode: TailscaleTrustMode,
+    pub(super) local_cli_pin_submodule: bool,
+    pub(super) ssh_auto_upgrade_cli: bool,
+    pub(super) ssh_bootstrap_strategy: BootstrapStrategy,
+    pub(super) mirror_accel_bar: Entity<MirrorAccelBar>,
     pub(super) daemon_cmd: String,
     pub(super) hosts: Vec<RemoteHost>,
     pub(super) sessions: Vec<RemoteSessionInfo>,
@@ -64,6 +78,20 @@ impl RemotePageView {
             embedded,
             config: None,
             tailscale: None,
+            mesh: None,
+            mesh_scanning: false,
+            local_cli: None,
+            cli_busy: false,
+            share_workspaces: true,
+            auto_start_daemon: true,
+            allow_remote_write: true,
+            trust_mode: TailscaleTrustMode::SameUserAuto,
+            local_cli_pin_submodule: true,
+            ssh_auto_upgrade_cli: true,
+            ssh_bootstrap_strategy: BootstrapStrategy::default(),
+            mirror_accel_bar: cx.new(|cx| {
+                MirrorAccelBar::new("remote-mirror-auto", "remote-mirror-direct", window, cx)
+            }),
             daemon_cmd: String::new(),
             hosts: Vec::new(),
             sessions: Vec::new(),
@@ -131,27 +159,63 @@ impl RemotePageView {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
-        self.config = Some(services::connect::get_remote_config(&host.agent));
+        let snap = services::connect::get_remote_config(&host.agent);
+        self.share_workspaces = snap.share_workspaces;
+        self.auto_start_daemon = snap.auto_start_daemon;
+        self.allow_remote_write = snap.allow_remote_write;
+        self.trust_mode = snap.trust_mode;
+        self.local_cli_pin_submodule = snap.local_cli_pin_submodule;
+        self.config = Some(snap);
         self.hosts = services::connect::list_remote_hosts();
         self.status_port = services::connect::status_server_state();
         cx.notify();
+        let host_fast = host.clone();
         cx.spawn(async move |weak, cx| {
-            let res = host
+            let sess = host_fast
                 .spawn_agent(|agent| async move {
-                    let ts = services::connect::tailscale_detect().await;
-                    let cmd = services::connect::tailscale_daemon_command().await;
-                    let sess = services::connect::list_remote_sessions(&agent).await;
-                    (ts, cmd, sess)
+                    services::connect::list_remote_sessions(&agent).await
                 })
                 .await;
-            let _ = weak.update(cx, |this, cx| {
-                if let Ok((ts, cmd, sess)) = res {
-                    this.tailscale = Some(ts);
-                    this.daemon_cmd = cmd;
+            if let Ok(sess) = sess {
+                let _ = weak.update(cx, |this, cx| {
                     this.sessions = sess;
                     cx.notify();
-                }
-            });
+                });
+            }
+        })
+        .detach();
+        let host_cli = host.clone();
+        cx.spawn(async move |weak, cx| {
+            let res = host_cli
+                .spawn(async move {
+                    let cmd = services::connect::tailscale_daemon_command().await;
+                    let local_cli = services::connect::local_cli_status().await;
+                    (cmd, local_cli)
+                })
+                .await;
+            if let Ok((cmd, local_cli)) = res {
+                let _ = weak.update(cx, |this, cx| {
+                    this.daemon_cmd = cmd;
+                    this.local_cli = Some(local_cli);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.spawn(async move |weak, cx| {
+            let mesh = host
+                .spawn_agent(|agent| async move {
+                    services::connect::discover_tailscale_mesh(&agent).await
+                })
+                .await;
+            if let Ok(mesh) = mesh {
+                let _ = weak.update(cx, |this, cx| {
+                    this.tailscale = Some(mesh.local_status.clone());
+                    this.status_port = mesh.local_server_port.or(this.status_port);
+                    this.mesh = Some(mesh);
+                    cx.notify();
+                });
+            }
         })
         .detach();
     }
@@ -217,8 +281,10 @@ impl Render for RemotePageView {
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
+                    .child(self.render_ssh(&t, cx))
                     .child(self.render_ios_and_tailscale(&t, cx))
-                    .child(self.render_ssh(&t, cx)),
+                    .child(self.render_local_cli_and_mirror(&t, cx))
+                    .child(self.render_tailscale_mesh(&t, cx)),
             )
             .when_some(self.kh_prompt.clone(), move |root, prompt| {
                 let ec = entity_cancel.clone();

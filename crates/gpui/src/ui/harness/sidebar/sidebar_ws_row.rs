@@ -99,6 +99,11 @@ impl SidebarView {
                                 .child(ws_label_s.clone()),
                         )
                         .when(is_remote, |row| {
+                            let badge_txt = remote_host
+                                .as_deref()
+                                .filter(|h| zhuye_desktop_host::parse_tailscale_peer_key(h).is_some())
+                                .map(|_| "TS".to_string())
+                                .unwrap_or_else(|| tr("sidebar.group.sshBadge", cx));
                             row.child(
                                 div()
                                     .flex_shrink_0()
@@ -111,7 +116,7 @@ impl SidebarView {
                                     .text_size(px(9.0))
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .text_color(t.accent)
-                                    .child(tr("sidebar.group.sshBadge", cx)),
+                                    .child(badge_txt),
                             )
                         })
                         .when(is_active, |row| {

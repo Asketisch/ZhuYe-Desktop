@@ -106,7 +106,17 @@ pub async fn set_remote_workspace(
             msg: format!("invalid remote workspace: {remote_host}:{path}"),
         });
     }
-    if !crate::state::remote::load_hosts()
+    let is_ts = crate::state::parse_tailscale_peer_key(&host_trimmed).is_some();
+    if is_ts {
+        if crate::state::tailscale_remote::resolve_endpoint(agent, &host_trimmed)
+            .await
+            .is_none()
+        {
+            return Err(HostError {
+                msg: format!("Tailscale 节点端点未注册或不可达: {host_trimmed}"),
+            });
+        }
+    } else if !crate::state::remote::load_hosts()
         .iter()
         .any(|h| h.name == host_trimmed)
     {
@@ -133,6 +143,17 @@ pub async fn set_remote_workspace(
             })?;
     }
     Ok(())
+}
+
+/// 登记对端 Tailscale P2P 端点并切换为当前激活远程工作区（零 SSH 密钥交互）。
+pub async fn set_tailscale_workspace(
+    agent: &MinimalAgent,
+    endpoint: crate::state::TailscalePeerEndpoint,
+    path: String,
+    unhide: Option<bool>,
+) -> HostResult<()> {
+    let key = crate::state::tailscale_remote::register_endpoint(agent, endpoint).await;
+    set_remote_workspace(agent, key, path, unhide).await
 }
 
 /// 从最近项目列表隐藏指定目录（保留磁盘文件与历史会话）。

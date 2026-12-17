@@ -7,7 +7,9 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
-use zhuye_desktop_host::services::connect::RemoteHost;
+use zhuye_desktop_host::services::connect::{
+    BootstrapStrategy, RemoteHost, upstream_submodule_version,
+};
 
 use super::known_hosts_dialog::PendingRemoteAction;
 use super::remote_page::RemotePageView;
@@ -35,16 +37,21 @@ impl RemotePageView {
         let user = self.ssh_user_in.read(cx).value().trim().to_string();
         let ssh_bin = self.ssh_bin_in.read(cx).value().trim().to_string();
         let password = self.current_password_opt(cx);
-        match services::connect::save_remote_host_options(
-            name,
-            host,
-            port,
-            (!user.is_empty()).then_some(user),
-            password,
-            self.sync_local_models,
-            None,
-            (!ssh_bin.is_empty()).then_some(ssh_bin),
-        ) {
+        let valid_name = name.trim().to_string();
+        let valid_host = host.trim().to_string();
+        let entry = RemoteHost {
+            name: valid_name,
+            host: valid_host,
+            port: port.unwrap_or(22),
+            user: (!user.is_empty()).then_some(user),
+            has_password: false,
+            sync_local_models: self.sync_local_models,
+            default_cwd: None,
+            ssh_bin: (!ssh_bin.is_empty()).then_some(ssh_bin),
+            auto_upgrade_cli: self.ssh_auto_upgrade_cli,
+            bootstrap_strategy: self.ssh_bootstrap_strategy,
+        };
+        match services::connect::save_remote_host_full(entry, password) {
             Ok(list) => {
                 self.hosts = list;
                 self.ssh_name_in
@@ -228,6 +235,72 @@ impl RemotePageView {
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.sync_local_models = !this.sync_local_models;
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        pill_btn(
+                            "ssh-auto-upgrade",
+                            crate::ui::primitives::tr_vars(
+                                "remote.ssh.autoUpgradeCli",
+                                &[("version", upstream_submodule_version())],
+                                cx,
+                            ),
+                            self.ssh_auto_upgrade_cli,
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.ssh_auto_upgrade_cli = !this.ssh_auto_upgrade_cli;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(t.fs_xs))
+                            .text_color(t.fg_3)
+                            .child(tr("remote.ssh.strategyLabel", cx)),
+                    )
+                    .child(
+                        pill_btn(
+                            "ssh-strategy-auto",
+                            tr("remote.ssh.strategyAuto", cx),
+                            self.ssh_bootstrap_strategy == BootstrapStrategy::Auto,
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.ssh_bootstrap_strategy = BootstrapStrategy::Auto;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        pill_btn(
+                            "ssh-strategy-relay",
+                            tr("remote.ssh.strategyRelayFirst", cx),
+                            self.ssh_bootstrap_strategy == BootstrapStrategy::DesktopRelayFirst,
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.ssh_bootstrap_strategy = BootstrapStrategy::DesktopRelayFirst;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        pill_btn(
+                            "ssh-strategy-remote",
+                            tr("remote.ssh.strategyRemoteOnly", cx),
+                            self.ssh_bootstrap_strategy == BootstrapStrategy::RemoteOnly,
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.ssh_bootstrap_strategy = BootstrapStrategy::RemoteOnly;
                             cx.notify();
                         })),
                     ),

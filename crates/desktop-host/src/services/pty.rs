@@ -161,7 +161,7 @@ pub fn build_remote_pty_command(
     Ok((cmd, guard))
 }
 
-/// 为当前激活的前台 SSH 会话启动交互式远程 PTY（自动落盘 `cd` 至对应远程目录并保留密码/公钥/HostKey 认证）。
+/// 为当前激活的前台远程会话启动交互式终端（支持 Tailscale WebSocket PTY 与 SSH PTY）。
 pub async fn pty_start_foreground_remote<F>(
     agent: &MinimalAgent,
     id: String,
@@ -172,15 +172,30 @@ pub async fn pty_start_foreground_remote<F>(
 where
     F: Fn(PtyEvent) + Send + Sync + 'static,
 {
-    let Some((host, pw, cwd)) = crate::state::remote::foreground_remote_target(agent).await else {
-        return Err(error("当前未绑定活跃 SSH 远程会话"));
+    let Some(target) = crate::state::remote::foreground_remote_target_kind(agent).await else {
+        return Err(error("当前未绑定活跃远程会话或工作区"));
     };
-    let kh = crate::state::remote::known_hosts::ensure_host_trusted_for_cli(&host)
-        .await
-        .map_err(HostError::from)?;
-    let (cmd, guard) =
-        build_remote_pty_command(&host, pw.as_deref(), &cwd, kh.as_deref()).map_err(error)?;
-    spawn_pty_cmd(cmd, id, cols, rows, guard, on_event)
+    match target {
+        crate::state::RemoteTarget::TailscalePeer { endpoint, cwd } => {
+            crate::services::tailscale_pty::start_ws_pty(
+                agent, &endpoint, &cwd, id, cols, rows, on_event,
+            )
+            .await
+        }
+        crate::state::RemoteTarget::Ssh {
+            host,
+            password,
+            cwd,
+        } => {
+            let kh = crate::state::remote::known_hosts::ensure_host_trusted_for_cli(&host)
+                .await
+                .map_err(HostError::from)?;
+            let (cmd, guard) =
+                build_remote_pty_command(&host, password.as_deref(), &cwd, kh.as_deref())
+                    .map_err(error)?;
+            spawn_pty_cmd(cmd, id, cols, rows, guard, on_event)
+        }
+    }
 }
 
 fn spawn_pty_cmd<F>(
@@ -244,6 +259,9 @@ where
 
 /// 向指定 PTY 写入原始输入字节。
 pub fn pty_write(id: &str, data: &[u8]) -> HostResult<()> {
+    if let Some(res) = crate::services::tailscale_pty::try_write(id, data) {
+        return res;
+    }
     let mut terminals = TERMINALS.lock().map_err(error)?;
     let terminal = terminals
         .get_mut(id)
@@ -253,6 +271,9 @@ pub fn pty_write(id: &str, data: &[u8]) -> HostResult<()> {
 
 /// 调整 PTY 行列尺寸。
 pub fn pty_resize(id: &str, cols: u16, rows: u16) -> HostResult<()> {
+    if let Some(res) = crate::services::tailscale_pty::try_resize(id, cols, rows) {
+        return res;
+    }
     let terminals = TERMINALS.lock().map_err(error)?;
     let terminal = terminals
         .get(id)
@@ -270,6 +291,9 @@ pub fn pty_resize(id: &str, cols: u16, rows: u16) -> HostResult<()> {
 
 /// 关闭 PTY 并终止子进程。
 pub fn pty_close(id: &str) -> HostResult<()> {
+    if crate::services::tailscale_pty::try_close(id) {
+        return Ok(());
+    }
     let terminal = TERMINALS.lock().map_err(error)?.remove(id);
     if let Some(mut terminal) = terminal {
         let _ = terminal.child.kill();

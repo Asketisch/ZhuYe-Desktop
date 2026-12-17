@@ -7,7 +7,7 @@
 | 子目录 | 职责 | 读哪篇 |
 |---|---|---|
 | `sidebar/` | 会话侧栏、工作区分组、会话实时同步 | [sidebar/AGENTS.md](sidebar/AGENTS.md) |
-| `dialogs/` | 关于弹窗、外部会话导入向导、SSH 远程工作区弹窗 | [dialogs/AGENTS.md](dialogs/AGENTS.md) |
+| `dialogs/` | 关于弹窗、外部会话导入向导、SSH 远程与 Tailscale 同账号设备工作区弹窗 | [dialogs/AGENTS.md](dialogs/AGENTS.md) |
 | `inspector/` | 检查器与上下文窗口剖析（KPI / 硅晶核心 / 华夫矩阵） | [inspector/AGENTS.md](inspector/AGENTS.md) |
 | `dock/` | 右侧 Dock 页签、启动器、计划页签、底部终端 | [dock/AGENTS.md](dock/AGENTS.md) |
 | `leaderboards/` | 右侧栏能力榜单页签 | [leaderboards/AGENTS.md](leaderboards/AGENTS.md) |

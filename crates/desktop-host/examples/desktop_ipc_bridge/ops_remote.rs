@@ -18,6 +18,7 @@ pub async fn try_dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
+            let prev = agent.remote_config();
             let next = RemoteConfig {
                 host: host.trim().to_string(),
                 port: opt_u16(args, "port", "port").unwrap_or(4732),
@@ -25,6 +26,7 @@ pub async fn try_dispatch(
                     .map(|t| t.trim().to_string())
                     .filter(|t| !t.is_empty()),
                 auto_connect: opt_bool(args, "autoConnect", "auto_connect").unwrap_or(false),
+                ..prev
             };
             ok_json(remote::set_remote_config(agent, next))
         }

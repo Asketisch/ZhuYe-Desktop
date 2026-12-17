@@ -28,7 +28,9 @@ pub mod prompt_env;
 pub mod recall_hook;
 pub mod sandbox;
 pub mod session_import;
+pub mod submodule_cli;
 pub mod tailscale;
+pub mod tailscale_whois;
 pub mod worktree;
 
 pub use insights::{leaderboards, stats, traces};

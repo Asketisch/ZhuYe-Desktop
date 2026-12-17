@@ -42,18 +42,29 @@ pub(super) fn render_dir_browser_step(
         Some(RemoteConnectStage::InstallingCli { relay: true }) if busy => {
             Some((tr("sshWorkspace.stageInstallingRelay", cx), false))
         }
-        _ => listing
-            .as_ref()
-            .filter(|l| l.zhuye_installed == Some(false))
-            .map(|l| {
+        _ => listing.as_ref().and_then(|l| {
+            if l.zhuye_installed == Some(false) {
                 let text = match l.remote_platform.as_ref() {
                     Some(plat) => {
                         tr_vars("sshWorkspace.zhuyeMissingHint", &[("platform", plat)], cx)
                     }
                     None => tr("sshWorkspace.zhuyeMissingHintGeneric", cx),
                 };
-                (text, true)
-            }),
+                Some((text, true))
+            } else if l.needs_cli_upgrade {
+                let found = l.zhuye_version.as_deref().unwrap_or("unknown");
+                Some((
+                    tr_vars(
+                        "remote.ssh.versionMismatch",
+                        &[("found", found), ("expected", &l.submodule_version)],
+                        cx,
+                    ),
+                    true,
+                ))
+            } else {
+                None
+            }
+        }),
     };
 
     let st_back = state.clone();

@@ -172,6 +172,7 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
     );
     let init_json = serde_json::to_string(&init_ev).expect("serialize init event");
 
+    let sub_ver = services::connect::upstream_submodule_version();
     #[cfg(unix)]
     let ssh_stub = {
         use std::os::unix::fs::PermissionsExt;
@@ -182,7 +183,6 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
             "#!/bin/sh\n\
              cmd=\"$*\"\n\
              case \"$cmd\" in\n\
-               *--version*) echo 'zhuye 0.1.24-e2e'; exit 0 ;;\n\
                *__ZHUYE_PWD__*)\n\
                  case \"$cmd\" in\n\
                    */srv/ssh-ws-demo/api*)\n\
@@ -196,6 +196,7 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
                      ;;\n\
                  esac\n\
                  exit 0 ;;\n\
+               *--version*) echo 'zhuye {sub_ver}'; exit 0 ;;\n\
                *pwd*) echo '/srv/ssh-ws-demo'; exit 0 ;;\n\
                *serve*) printf '%s\\n' '{init_json}'; sleep 5; exit 0 ;;\n\
                *) cat >/dev/null 2>&1 || true; exit 0 ;;\n\
@@ -230,7 +231,6 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
         let cmd_wrap = tmp_dir.path().join("ssh.cmd");
         let ps_body = format!(
             "$cmd = $args -join ' '\n\
-             if ($cmd -like '*--version*') {{ Write-Output 'zhuye 0.1.24-e2e'; exit 0 }}\n\
              if ($cmd -like '*__ZHUYE_PWD__*') {{\n\
                if ($cmd -like '*/srv/ssh-ws-demo/api*') {{\n\
                  Write-Output \"__ZHUYE_PWD__`t/srv/ssh-ws-demo/api\"\n\
@@ -242,10 +242,12 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
                }}\n\
                exit 0\n\
              }}\n\
+             if ($cmd -like '*--version*') {{ Write-Output 'zhuye {sub_ver}'; exit 0 }}\n\
              if ($cmd -like '*pwd*') {{ Write-Output '/srv/ssh-ws-demo'; exit 0 }}\n\
              if ($cmd -like '*serve*') {{ Write-Output '{init}'; Start-Sleep -Seconds 5; exit 0 }}\n\
              exit 0\n",
             init = init_json.replace('\'', "''"),
+            sub_ver = sub_ver,
         );
         std::fs::write(&ps1, ps_body).expect("write win ps1");
         std::fs::write(

@@ -54,8 +54,17 @@ pub fn list_dir(
     path: Option<&str>,
     max_depth: Option<usize>,
 ) -> HostResult<DirListing> {
+    list_dir_at(&agent.workspace(), path, max_depth)
+}
+
+/// 按显式工作区根目录列出目录内容（供 P2P 宿主机端在不切换本地前沿工作区的情况下服务同账户节点）。
+pub fn list_dir_at(
+    workspace: &Path,
+    path: Option<&str>,
+    max_depth: Option<usize>,
+) -> HostResult<DirListing> {
     let requested = path.unwrap_or("");
-    let root = resolve_under_workspace(&agent.workspace(), requested)?;
+    let root = resolve_under_workspace(workspace, requested)?;
     if !root.is_dir() {
         return Err(HostError {
             msg: format!("not a directory: {}", root.display()),
@@ -73,14 +82,22 @@ pub fn list_dir(
     })
 }
 
-/// 异步双模列出工作区目录（前景为远程 SSH 会话时透明代理至远端工作目录）。
+/// 异步双模列出工作区目录（前景为远程 SSH 或 Tailscale 会话时透明代理至远端工作目录）。
 pub async fn list_dir_async(
     agent: &MinimalAgent,
     path: Option<&str>,
     max_depth: Option<usize>,
 ) -> HostResult<DirListing> {
-    if let Some((host, pw, cwd)) = crate::state::remote::foreground_remote_target(agent).await {
-        return remote::remote_list_dir(&host, pw.as_deref(), &cwd, path, max_depth).await;
+    if let Some(target) = crate::state::remote::foreground_remote_target_kind(agent).await {
+        return match target {
+            crate::state::RemoteTarget::Ssh { host, password, cwd } => {
+                remote::remote_list_dir(&host, password.as_deref(), &cwd, path, max_depth).await
+            }
+            crate::state::RemoteTarget::TailscalePeer { endpoint, cwd } => {
+                crate::state::tailscale_remote::client::fs_list(&endpoint, &cwd, path, max_depth)
+                    .await
+            }
+        };
     }
     let agent_c = agent.clone();
     let path_owned = path.map(ToOwned::to_owned);
@@ -175,7 +192,12 @@ pub fn should_skip(name: &str) -> bool {
 
 /// 读取工作区沙盒内的文本文件（超过 1 MiB 截断；二进制拒绝有损解码）。
 pub fn read_file(agent: &MinimalAgent, path: &str) -> HostResult<FileReadResult> {
-    let resolved = resolve_under_workspace(&agent.workspace(), path)?;
+    read_file_at(&agent.workspace(), path)
+}
+
+/// 按显式工作区根目录读取工作区沙盒内的文本文件。
+pub fn read_file_at(workspace: &Path, path: &str) -> HostResult<FileReadResult> {
+    let resolved = resolve_under_workspace(workspace, path)?;
     let mut f = std::fs::File::open(&resolved).map_err(HostError::from)?;
     let meta = f.metadata().map_err(HostError::from)?;
     if !meta.is_file() {
@@ -198,10 +220,17 @@ pub fn read_file(agent: &MinimalAgent, path: &str) -> HostResult<FileReadResult>
     })
 }
 
-/// 异步双模读取工作区文件（前景远程时自动经 SSH 读取并校验路径边界）。
+/// 异步双模读取工作区文件（前景远程时自动经 SSH 或 Tailscale 读取并校验路径边界）。
 pub async fn read_file_async(agent: &MinimalAgent, path: &str) -> HostResult<FileReadResult> {
-    if let Some((host, pw, cwd)) = crate::state::remote::foreground_remote_target(agent).await {
-        return remote::remote_read_file(&host, pw.as_deref(), &cwd, path).await;
+    if let Some(target) = crate::state::remote::foreground_remote_target_kind(agent).await {
+        return match target {
+            crate::state::RemoteTarget::Ssh { host, password, cwd } => {
+                remote::remote_read_file(&host, password.as_deref(), &cwd, path).await
+            }
+            crate::state::RemoteTarget::TailscalePeer { endpoint, cwd } => {
+                crate::state::tailscale_remote::client::fs_read(&endpoint, &cwd, path).await
+            }
+        };
     }
     let agent_c = agent.clone();
     let path_owned = path.to_string();
@@ -240,7 +269,12 @@ pub(crate) fn decode_file_content(bytes: &[u8], truncated: bool) -> (String, boo
 
 /// 原子写回工作区沙盒内的文本文件（编辑器保存 / Reject 还原）。
 pub fn write_file(agent: &MinimalAgent, path: &str, content: &str) -> HostResult<String> {
-    let resolved = resolve_under_workspace(&agent.workspace(), path)?;
+    write_file_at(&agent.workspace(), path, content)
+}
+
+/// 按显式工作区根目录原子写回沙盒内的文本文件。
+pub fn write_file_at(workspace: &Path, path: &str, content: &str) -> HostResult<String> {
+    let resolved = resolve_under_workspace(workspace, path)?;
     if let Some(parent) = resolved.parent() {
         std::fs::create_dir_all(parent).map_err(HostError::from)?;
     }
@@ -249,14 +283,22 @@ pub fn write_file(agent: &MinimalAgent, path: &str, content: &str) -> HostResult
     Ok(resolved.display().to_string())
 }
 
-/// 异步双模原子写回工作区文本文件（前景远程时通过 stdin Base64 安全写回）。
+/// 异步双模原子写回工作区文本文件（前景远程时经 SSH 或 Tailscale 安全写回）。
 pub async fn write_file_async(
     agent: &MinimalAgent,
     path: &str,
     content: &str,
 ) -> HostResult<String> {
-    if let Some((host, pw, cwd)) = crate::state::remote::foreground_remote_target(agent).await {
-        return remote::remote_write_file(&host, pw.as_deref(), &cwd, path, content).await;
+    if let Some(target) = crate::state::remote::foreground_remote_target_kind(agent).await {
+        return match target {
+            crate::state::RemoteTarget::Ssh { host, password, cwd } => {
+                remote::remote_write_file(&host, password.as_deref(), &cwd, path, content).await
+            }
+            crate::state::RemoteTarget::TailscalePeer { endpoint, cwd } => {
+                crate::state::tailscale_remote::client::fs_write(&endpoint, &cwd, path, content)
+                    .await
+            }
+        };
     }
     let agent_c = agent.clone();
     let path_owned = path.to_string();

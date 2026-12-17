@@ -231,6 +231,10 @@ impl HostRuntime {
 
         tokio_rt.spawn(async move {
             agent_for_install.install_agent_thread().await;
+            zhuye_desktop_host::services::connect::auto_start_tailscale_server_if_enabled(
+                &agent_for_install,
+            )
+            .await;
         });
 
         spawn_scoped_event_pump(&tokio_rt, scoped_broadcast_rx, scoped_tx);
