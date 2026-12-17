@@ -18,6 +18,8 @@ use super::release_catalog::{
     SHA256SUMS_FILENAME, default_release_asset_name, effective_plugin_repo_and_tag, find_spec,
     is_prebuilt_target_supported, parse_sha256sums,
 };
+use super::release_checksums::resolve_live_plugin_entry;
+use super::upstream_catalog::hosts_allow_desktop;
 
 const SHA256SUMS_MAX_BYTES: usize = 512 * 1024;
 
@@ -61,10 +63,48 @@ pub async fn download_and_install_release_plugin(
     req: PluginInstallRequest,
     progress_tx: Option<&mpsc::UnboundedSender<DownloadProgress>>,
 ) -> HostResult<PluginInstallOutcome> {
-    let spec = find_spec(req.plugin_name.trim()).ok_or_else(|| HostError {
-        msg: format!("未知官方发布插件: {}", req.plugin_name),
-    })?;
+    let req_name = req.plugin_name.trim();
     let (repo, env_tag) = effective_plugin_repo_and_tag();
+    let mut spec = find_spec(req_name).cloned();
+    if req.release_tag.is_none()
+        && env_tag.is_none()
+        && let Some((ver, entry_tag, hosts, targets, has_zip, requires_model, short_zh)) =
+            resolve_live_plugin_entry(&repo, req_name, &req.accel).await
+    {
+        if !hosts.is_empty() && !hosts_allow_desktop(&hosts) {
+            return Err(HostError {
+                msg: format!("插件 {req_name} 仅适用于 {hosts:?} 端，不兼容桌面端安装"),
+            });
+        }
+        if let Some(s) = &mut spec {
+            s.fallback_version = ver;
+            s.release_tag = entry_tag;
+            if !targets.is_empty() {
+                s.targets = targets;
+            }
+            s.has_zip = has_zip;
+        } else {
+            spec = Some(super::upstream_catalog::UpstreamReleasePlugin {
+                name: req_name.to_string(),
+                fallback_version: ver,
+                release_tag: entry_tag,
+                summary: short_zh,
+                capabilities: super::upstream_catalog::capabilities_summary(req_name),
+                hosts,
+                targets,
+                has_zip,
+                requires_model,
+            });
+        }
+    }
+    let spec = spec.ok_or_else(|| HostError {
+        msg: format!("未知官方发布插件: {req_name}"),
+    })?;
+    if !hosts_allow_desktop(&spec.hosts) {
+        return Err(HostError {
+            msg: format!("插件 {} 不适用于当前桌面端宿主", spec.name),
+        });
+    }
     let tag = req
         .release_tag
         .as_deref()
@@ -82,8 +122,9 @@ pub async fn download_and_install_release_plugin(
             spec.targets.join(", ")
         ),
     })?;
+    let target_is_any = spec.targets.iter().any(|allowed| allowed == "any");
     let target_allowed = is_prebuilt_target_supported(Some(target_triple))
-        && spec.targets.iter().any(|allowed| allowed == target_triple);
+        && (target_is_any || spec.targets.iter().any(|allowed| allowed == target_triple));
     if !target_allowed {
         return Err(HostError {
             msg: format!(
@@ -100,7 +141,8 @@ pub async fn download_and_install_release_plugin(
             .as_deref()
             .filter(|s| !s.is_empty())
             .unwrap_or(spec.fallback_version.as_str());
-        default_release_asset_name(spec, ver, target_triple)
+        let asset_triple = if target_is_any { "any" } else { target_triple };
+        default_release_asset_name(&spec, ver, asset_triple)
     });
     if asset_name.is_empty()
         || asset_name == "."

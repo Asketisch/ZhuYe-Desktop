@@ -287,8 +287,8 @@ async fn marketplace_plugins_tab_renders_bundled_and_user_config_and_i18n(cx: &m
                 description: "Recommended balanced quantization".into(),
             }];
             v.release_state.catalog = Some(OfficialPluginCatalogSnapshot {
-                repo: "Asketisch/ZhuYe".into(),
-                release_tag: "latest".into(),
+                repo: "Asketisch/ZhuYe-Plugins".into(),
+                release_tag: "catalog".into(),
                 resolved_mirror: Some("direct".into()),
                 target_triple: Some("aarch64-pc-windows-msvc".into()),
                 remote_reachable: true,

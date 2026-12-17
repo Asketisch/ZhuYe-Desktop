@@ -247,17 +247,6 @@ jobs:
           set -euo pipefail
           bash tests/artifact/stage.sh "$BUNDLE_ROOT" "$BUNDLE_TYPES" artifacts
 
-      - name: Package remote-connect extension archive (standalone Sidecar)
-        shell: bash
-        env:
-          TARGET_TRIPLE: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          bash scripts/package-remote-plugin.sh \
-            --locked \
-            --out-dir=artifacts \
-            ${TARGET_TRIPLE:+--target="${TARGET_TRIPLE}"}
-
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:

@@ -1356,8 +1356,10 @@ def stage_repo_plugin(
     marketplace: str = "local",
     scope: str = "user",
 ) -> tuple[bool, str, str]:
-    """把上游 `zhuye-agent/plugins/<plugin_dir_name>` 拷入场景隔离目录并走 `zhuye_install_plugin` 安装。"""
-    src_dir = os.path.join(UPSTREAM_ROOT, "plugins", plugin_dir_name)
+    """把上游插件夹具 `zhuye-agent/tests/fixtures/plugins/<plugin_dir_name>`（或兼容 `plugins/`）拷入场景隔离目录并走 `zhuye_install_plugin` 安装。"""
+    src_dir = os.path.join(UPSTREAM_ROOT, "tests", "fixtures", "plugins", plugin_dir_name)
+    if not os.path.isdir(src_dir):
+        src_dir = os.path.join(UPSTREAM_ROOT, "plugins", plugin_dir_name)
     staged_dir = os.path.join(env.work, f"staged-{plugin_dir_name}")
     if os.path.exists(staged_dir):
         shutil.rmtree(staged_dir)

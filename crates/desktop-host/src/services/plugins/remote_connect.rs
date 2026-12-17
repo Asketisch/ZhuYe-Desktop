@@ -22,24 +22,26 @@ use super::code_search_shim::{copy_executable, exe_file_name};
 use super::load_plugin_manager;
 use super::marketplace_ops::install_plugin_archive;
 use super::release_catalog::is_prebuilt_target_supported;
+use super::release_checksums::resolve_live_plugin_entry;
 use super::release_installer::{
     PluginInstallOutcome, build_release_asset_candidates, resolve_asset_sha256,
 };
+use super::upstream_catalog::{DEFAULT_PLUGINS_GITHUB_REPO, upstream_catalog};
 
-pub const DEFAULT_REMOTE_PLUGIN_REPO: &str = "Asketisch/ZhuYe-Desktop";
+pub const DEFAULT_REMOTE_PLUGIN_REPO: &str = DEFAULT_PLUGINS_GITHUB_REPO;
 pub const REMOTE_PLUGIN_REPO_ENV: &str = "ZHUYE_REMOTE_PLUGIN_REPO";
 pub const REMOTE_PLUGIN_TAG_ENV: &str = "ZHUYE_REMOTE_PLUGIN_TAG";
 const SIDE_BIN_NAME: &str = "zhuye-remote-host";
 
 const EMBEDDED_PLUGIN_TOML: &str =
-    include_str!("../../../../../plugins/remote-connect/plugin.toml");
-const EMBEDDED_MCP_JSON: &str = include_str!("../../../../../plugins/remote-connect/.mcp.json");
+    include_str!("../../../assets/plugins/manifests/remote-connect/plugin.toml");
+const EMBEDDED_MCP_JSON: &str = include_str!("../../../assets/plugins/remote-connect/.mcp.json");
 const EMBEDDED_CMD_TAILSCALE: &str =
-    include_str!("../../../../../plugins/remote-connect/commands/tailscale.md");
+    include_str!("../../../assets/plugins/remote-connect/commands/tailscale.md");
 const EMBEDDED_CMD_REMOTE: &str =
-    include_str!("../../../../../plugins/remote-connect/commands/remote.md");
+    include_str!("../../../assets/plugins/remote-connect/commands/remote.md");
 const EMBEDDED_SKILL_MD: &str =
-    include_str!("../../../../../plugins/remote-connect/skills/remote-connect/SKILL.md");
+    include_str!("../../../assets/plugins/remote-connect/skills/remote-connect/SKILL.md");
 
 /// `remote-connect` 可选扩展的安装、启用与 Sidecar 运行态快照。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,23 +87,27 @@ fn manifest_meta() -> (String, String) {
         .unwrap_or_else(|_| (env!("CARGO_PKG_VERSION").to_string(), fallback_desc))
 }
 
-fn effective_remote_repo_and_tag(explicit_tag: Option<&str>) -> (String, String) {
-    let repo = std::env::var(REMOTE_PLUGIN_REPO_ENV)
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_REMOTE_PLUGIN_REPO.to_string());
+pub(crate) fn effective_remote_repo_and_tag(explicit_tag: Option<&str>) -> (String, String) {
+    let non_empty = |k: &str| {
+        std::env::var(k)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let repo =
+        non_empty(REMOTE_PLUGIN_REPO_ENV).unwrap_or_else(|| DEFAULT_REMOTE_PLUGIN_REPO.to_string());
     let tag = explicit_tag
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-        .or_else(|| {
-            std::env::var(REMOTE_PLUGIN_TAG_ENV)
-                .ok()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or_else(|| "latest".to_string());
+        .or_else(|| non_empty(REMOTE_PLUGIN_TAG_ENV))
+        .unwrap_or_else(|| {
+            upstream_catalog()
+                .remote_connect
+                .as_ref()
+                .map(|s| s.release_tag.clone())
+                .unwrap_or_else(|| format!("remote-connect-v{}", manifest_meta().0))
+        });
     (repo, tag)
 }
 
@@ -194,38 +200,8 @@ pub async fn remote_connect_status(agent: &MinimalAgent) -> RemoteConnectStatusS
     }
 }
 
-/// 校验 `[plugins.config.remote-connect]` 表单输入字段。
-pub(crate) fn validate_remote_connect_user_config(values: &Value) -> HostResult<Value> {
-    let mut normalized = values.clone();
-    let Some(obj) = normalized.as_object_mut() else {
-        return Err(host_err("remote-connect config must be a JSON object"));
-    };
-    if let Some(port_val) = obj.get("listen_port") {
-        let port = port_val
-            .as_u64()
-            .ok_or_else(|| host_err("listen_port 必须为整数"))?;
-        if !(1024..=65535).contains(&port) {
-            return Err(host_err("listen_port 必须在 1024..=65535 之间"));
-        }
-    }
-    if let Some(raw_mode) = obj.get("trust_mode").and_then(Value::as_str) {
-        let canonical = match raw_mode.trim().to_ascii_lowercase().as_str() {
-            "same-user-auto" | "same_user_auto" => "same-user-auto",
-            "same-user-plus-token" | "same_user_plus_token" => "same-user-plus-token",
-            "token-only" | "token_only" => "token-only",
-            other => {
-                return Err(host_err(format!(
-                    "无效的 trust_mode: {other}（支持 same-user-auto / same-user-plus-token / token-only）"
-                )));
-            }
-        };
-        obj.insert("trust_mode".into(), Value::String(canonical.into()));
-    }
-    if let Some(peers) = obj.get("manual_peers").and_then(Value::as_str) {
-        obj.insert("manual_peers".into(), Value::String(peers.trim().into()));
-    }
-    Ok(normalized)
-}
+#[allow(unused_imports)]
+pub(crate) use super::bundled_catalog::validate_remote_connect_user_config;
 
 /// 将 `user_config` JSON 字段叠加同步到 `RemoteConfig` 并落盘 `$ZHUYE_HOME/remote.toml`。
 pub(crate) fn sync_remote_config_from_plugin_values(agent: &MinimalAgent, values: &Value) {
@@ -291,8 +267,19 @@ pub async fn download_and_install_remote_connect(
     progress_tx: Option<&mpsc::UnboundedSender<DownloadProgress>>,
 ) -> HostResult<PluginInstallOutcome> {
     let (default_ver, _) = manifest_meta();
-    let (repo, tag) = effective_remote_repo_and_tag(release_tag_opt.as_deref());
+    let (repo, mut tag) = effective_remote_repo_and_tag(release_tag_opt.as_deref());
     let accel = accel_opt.unwrap_or_else(global_accel_options);
+    let mut live_ver = None;
+    let env_tag_set = std::env::var(REMOTE_PLUGIN_TAG_ENV).is_ok_and(|s| !s.trim().is_empty());
+    if release_tag_opt
+        .as_deref()
+        .is_none_or(|s| s.trim().is_empty())
+        && !env_tag_set
+        && let Some((ver, entry_tag, ..)) =
+            resolve_live_plugin_entry(&repo, REMOTE_PLUGIN_NAME, &accel).await
+    {
+        (live_ver, tag) = (Some(ver), entry_tag);
+    }
     let target_triple = current_plugin_target_triple().ok_or_else(|| {
         host_err(format!(
             "当前系统架构 ({}/{}) 暂不提供官方预编 remote-connect 扩展，请从源码构建安装",
@@ -310,6 +297,7 @@ pub async fn download_and_install_remote_connect(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .or(live_ver.as_deref())
         .unwrap_or(&default_ver);
     let asset_name = asset_name_opt
         .map(|s| s.trim().to_string())

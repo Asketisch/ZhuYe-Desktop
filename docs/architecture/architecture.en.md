@@ -14,7 +14,7 @@
 ZhuYe-Desktop/
 ├── zhuye-agent/                  # git submodule: ZhuYe agent engine (package dirs drop zhuye- prefix; lib names & Cargo aliases stay zhuye-*; see SUBMODULE.md)
 ├── crates/
-│   ├── desktop-host/           # Pure-Rust desktop host runtime, services/ (35 modules) and domain/ layer (MinimalAgent + examples/desktop_ipc_bridge)
+│   ├── desktop-host/           # Pure-Rust desktop host runtime, services/ (35 modules), domain/ layer, and embedded assets/plugins/ snapshot synced from ZhuYe-Plugins
 │   ├── gpui/                   # Pure-Rust GPUI native frontend (gpui-kit + gpui-fast)
 │   │   └── src/
 │   │       ├── main.rs / app/    # Binary entry point, Tokio HostRuntime, GpuiPlatformSink
@@ -27,7 +27,6 @@ ZhuYe-Desktop/
 │   ├── remote-host/            # Optional remote-connect extension Sidecar (SSH/Askpass/Tailscale/P2P server & --mcp)
 │   ├── browser-ipc/            # Host ↔ Sidecar IPC protocol & shared-memory triple buffer ring
 │   └── browser-host/           # Standalone CEF OSR / SHM browser rendering Sidecar
-├── plugins/                    # Standalone extension manifests (e.g., remote-connect/ plugin.toml, .mcp.json, commands/, skills/)
 ├── assets/                       # App icons (icons/), macOS Entitlements.plist, Windows manifests
 ├── docs/                         # Architecture / protocol / capability matrix / codebase map / guides / development / plans (docs/AGENTS.md)
 ├── tests/                        # Layered release gate L1–L6 + headless e2e-gateway + unified runner (tests/AGENTS.md)
@@ -64,8 +63,8 @@ The wire format follows `zhuye_protocol::Event` / `Submission` directly (see [pr
 
 ### Plugin SSOT & multi-release isolation
 
-- **Plugin metadata SSOT**: official standalone prebuilt plugins and bundled-gate descriptions are parsed at compile time by `desktop-host` (`zhuye_desktop_host::services::plugins::upstream_catalog`) from `zhuye-agent/plugins/catalog.toml` and each `plugin.toml`, supporting per-plugin hotfix `release_tag` overrides and `<asset>.sha256` sidecar verification (missing checksums fail closed).
-- **Unified main release packaging**: only main desktop releases (`.github/workflows/release.yml` on `v*` tags) set `make_latest: 'true'`, compiling the real `--features cef-osr` Sidecar (`zhuye-browser-host`) and trimmed CEF 158 runtime directly into all 5 desktop installer targets (macOS arm64/x86_64, Linux x86_64, Windows x64/arm64 — `.dmg` / `.deb` / `.AppImage` / `-setup.exe` / `.msi`), while publishing optional downloadable `remote-connect` archives (`zhuye-remote-host-v<semver>-<target>.{tar.gz,zip}` for on-demand SSH & Tailscale installation via `gh-proxy.com`), and generating structured download matrices (documenting built-in CEF OSR), `latest.json`, and `SHA256SUMS.txt` via `scripts/gen-desktop-release-notes.py` and `scripts/gen-latest-json.sh` (failing closed on missing artifacts).
+- **Plugin SSOT & independent release distribution (`Asketisch/ZhuYe-Plugins`)**: standalone plugins (cross-host bundles plus Desktop-only `remote-connect`) are built and released independently per `<plugin>-v<version>` tag in [**Asketisch/ZhuYe-Plugins**](https://github.com/Asketisch/ZhuYe-Plugins) with live discovery via the floating `catalog` release (`plugins-index.json`, filtering out CLI-only plugins such as `browser` by `hosts`); `desktop-host` embeds an offline fallback snapshot under `crates/desktop-host/assets/plugins/{catalog.toml,manifests/,code-search/,remote-connect/}` and verifies `SHA256SUMS.txt` / `<asset>.sha256` fail-closed.
+- **Unified main release packaging**: main desktop releases (`.github/workflows/release.yml` on `v*` tags) set `make_latest: 'true'`, compiling the real `--features cef-osr` Sidecar (`zhuye-browser-host`) and trimmed CEF 158 runtime into all 5 desktop installer targets (macOS arm64/x86_64, Linux x86_64, Windows x64/arm64 — `.dmg` / `.deb` / `.AppImage` / `-setup.exe` / `.msi`) and generating download matrices, `latest.json`, and `SHA256SUMS.txt` via `scripts/gen-desktop-release-notes.py` and `scripts/gen-latest-json.sh` without rebuilding standalone plugin archives on every app release.
 
 ## 4. State flow
 

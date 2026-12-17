@@ -17,15 +17,14 @@ use crate::error::{HostError, HostResult};
 use crate::state::MinimalAgent;
 
 pub(super) const EMBEDDED_PLUGIN_TOML: &str =
-    include_str!("../../../../../zhuye-agent/plugins/code-search/plugin.toml");
-const EMBEDDED_MCP_JSON: &str =
-    include_str!("../../../../../zhuye-agent/plugins/code-search/.mcp.json");
+    include_str!("../../../assets/plugins/manifests/code-search/plugin.toml");
+const EMBEDDED_MCP_JSON: &str = include_str!("../../../assets/plugins/code-search/.mcp.json");
 const EMBEDDED_CMD_SEARCH: &str =
-    include_str!("../../../../../zhuye-agent/plugins/code-search/commands/code-search.md");
+    include_str!("../../../assets/plugins/code-search/commands/code-search.md");
 const EMBEDDED_CMD_INDEX: &str =
-    include_str!("../../../../../zhuye-agent/plugins/code-search/commands/code-index.md");
+    include_str!("../../../assets/plugins/code-search/commands/code-index.md");
 const EMBEDDED_SKILL_MD: &str =
-    include_str!("../../../../../zhuye-agent/plugins/code-search/skills/code-search/SKILL.md");
+    include_str!("../../../assets/plugins/code-search/skills/code-search/SKILL.md");
 
 pub(super) const SHIM_BIN_NAME: &str = "zhuye-code-search-server";
 pub(super) const COIDX_BUILD_BIN: &str = "coidx-build-index";
@@ -98,12 +97,6 @@ pub(super) fn discover_prebuilt_shim(
     {
         if let Some(t) = triple {
             dirs.push(sub_root.join("plugins/code-search/bin").join(t));
-        }
-        dirs.push(sub_root.join("plugins/code-search/bin"));
-        if let Some(repo_root) = sub_root.parent() {
-            for prof in ["release", "release-fast", "debug"] {
-                dirs.push(repo_root.join("target").join(prof));
-            }
         }
         for prof in ["release", "release-fast", "debug"] {
             dirs.push(sub_root.join("target").join(prof));
@@ -287,7 +280,7 @@ pub(super) fn stage_code_search_bundle(
         })?;
     } else {
         return Err(HostError {
-            msg: "未找到 zhuye-code-search-server 二进制且当前环境无 zhuye-agent 源码或桌面 CLI 入口；请先运行 zhuye-agent/scripts/plugins/build_code_search_plugin.sh 构建".into(),
+            msg: "未找到 zhuye-code-search-server 二进制且当前环境无 zhuye-agent 源码或桌面 CLI 入口；可从 Asketisch/ZhuYe-Plugins 获取 code-search 或在 zhuye-agent 执行 cargo build --release -p zhuye-code-search".into(),
         });
     }
 

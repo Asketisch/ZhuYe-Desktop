@@ -14,7 +14,7 @@
 ZhuYe-Desktop/
 ├── zhuye-agent/                  # git submodule：烛夜 agent 引擎（zhuye-* crate，只读镜像；见 SUBMODULE.md）
 ├── crates/
-│   ├── desktop-host/           # 纯 Rust 桌面宿主运行时、services/（35 域）与 domain/ 领域层（MinimalAgent + examples/desktop_ipc_bridge）
+│   ├── desktop-host/           # 纯 Rust 桌面宿主运行时、services/（35 域）、domain/ 领域层与 assets/plugins/（同步自 ZhuYe-Plugins 的插件目录快照）
 │   ├── gpui/                   # 纯 Rust GPUI 原生前端（gpui-kit + gpui-fast）
 │   │   └── src/
 │   │       ├── main.rs / app/    # 二进制入口、Tokio HostRuntime、GpuiPlatformSink
@@ -27,7 +27,6 @@ ZhuYe-Desktop/
 │   ├── remote-host/            # 可选 remote-connect 扩展 Sidecar（SSH/Askpass/Tailscale/P2P 服务端与 --mcp）
 │   ├── browser-ipc/            # 宿主 ↔ Sidecar IPC 协议与共享内存三缓冲环
 │   └── browser-host/           # 独立 CEF OSR / SHM 浏览器渲染 Sidecar
-├── plugins/                    # 独立扩展清单模板（如 remote-connect/ plugin.toml、.mcp.json、commands/、skills/）
 ├── assets/                       # 应用图标（icons/）、macOS Entitlements.plist、Windows 清单
 ├── docs/                         # 架构 / 协议 / 能力矩阵 / 代码地图 / 指南 / 开发 / 规划（docs/AGENTS.md）
 ├── tests/                        # 分层发布门禁 L1–L6 + 无头 e2e-gateway + 统一调度器（tests/AGENTS.md）
@@ -64,8 +63,8 @@ ZhuYe-Desktop/
 
 ### 插件 SSOT 与多 Release 分发隔离约定
 
-- **插件元数据唯一事实源（SSOT）**：官方独立预编译插件与门控描述由 `desktop-host`（`zhuye_desktop_host::services::plugins::upstream_catalog`）编译期嵌入解析 `zhuye-agent/plugins/catalog.toml` 与对应 `plugin.toml`，兼容单插件热修 `release_tag` 覆写与单包 `<asset>.sha256` 边车校验（缺校验拒绝安装 Fail-Closed）。
-- **一体化主发布分发**：仅主客户端（`.github/workflows/release.yml` `v*`）设置 `make_latest: 'true'`，通过全 5 平台矩阵（macOS arm64/x86_64、Linux x86_64、Windows x64/arm64）直接将真实 `--features cef-osr` Sidecar（`zhuye-browser-host`）与裁剪后 CEF 158 运行时一并内置打入主安装包（`.dmg` / `.deb` / `.AppImage` / `-setup.exe` / `.msi`）；同时按平台同步构建可选扩展包 `zhuye-remote-host-v<semver>-<target>.{tar.gz,zip}`（`remote-connect`，供用户按需 via `gh-proxy.com` 下载启用远程 SSH / Tailscale 能力），并由 `scripts/gen-desktop-release-notes.py` 与 `scripts/gen-latest-json.sh` 生成结构化下载矩阵、内置 CEF OSR 说明与 `SHA256SUMS.txt`，缺包时 Fail-Closed 阻断发布。
+- **插件 SSOT 与独立发布分发（`Asketisch/ZhuYe-Plugins`）**：全部独立插件（含跨端插件及桌面专属 `remote-connect`）均在 [**Asketisch/ZhuYe-Plugins**](https://github.com/Asketisch/ZhuYe-Plugins) 按 `<plugin>-v<version>` 独立构建发布，并通过 `catalog` Release 的 `plugins-index.json`（含 `hosts` 端侧区分，过滤仅 CLI 的 `browser` shim）提供在线发现；`desktop-host` 内嵌 `crates/desktop-host/assets/plugins/{catalog.toml,manifests/,code-search/,remote-connect/}` 作为离线回退快照，严格执行 `SHA256SUMS.txt` / `<asset>.sha256` 校验 Fail-Closed。
+- **一体化主发布分发**：主客户端（`.github/workflows/release.yml` `v*`）设置 `make_latest: 'true'`，通过全 5 平台矩阵（macOS arm64/x86_64、Linux x86_64、Windows x64/arm64）将真实 `--features cef-osr` Sidecar（`zhuye-browser-host`）与裁剪后 CEF 158 运行时内置打入主安装包（`.dmg` / `.deb` / `.AppImage` / `-setup.exe` / `.msi`），并由 `scripts/gen-desktop-release-notes.py` 与 `scripts/gen-latest-json.sh` 生成结构化下载矩阵、内置 CEF OSR 说明与 `SHA256SUMS.txt`，缺包时 Fail-Closed 阻断发布（不再随主发布构建插件压缩包）。
 
 ## 4. 状态流转
 

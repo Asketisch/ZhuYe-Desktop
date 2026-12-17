@@ -4,13 +4,13 @@
   <a href="remote-daemon.md">中文</a> · <b>English</b>
 </p>
 
-> **Status**: **Same-user Tailscale identity verification (multi-path CLI probe + WHOIS), manual peer IP/host probing, persistent config/secrets (`remote.toml` + `zhuye-secrets`), the multi-route P2P HTTP/WebSocket server (default port `4732`), and cross-desktop shared workspace UI are implemented inside the optional `remote-connect` Sidecar extension (`crates/remote-ipc/` + `crates/remote-host/` + `plugins/remote-connect/`) — clean desktop installs bind zero ports and run zero probes until installed & enabled; standalone OS background service wrappers and native mobile apps remain planned work.**
+> **Status**: **Same-user Tailscale identity verification (multi-path CLI probe + WHOIS), manual peer IP/host probing, persistent config/secrets (`remote.toml` + `zhuye-secrets`), the multi-route P2P HTTP/WebSocket server (default port `4732`), and cross-desktop shared workspace UI are implemented inside the optional `remote-connect` Sidecar extension (`crates/remote-ipc/` + `crates/remote-host/` + standalone package in `Asketisch/ZhuYe-Plugins`) — clean desktop installs bind zero ports and run zero probes until installed & enabled; standalone OS background service wrappers and native mobile apps remain planned work.**
 > **Scope**: Documents the shipped Tailscale Desktop-to-Desktop shared workspace architecture alongside future OS daemon packaging and mobile companion plans.
 > **Related**: [ssh-remote.en.md](ssh-remote.en.md) (SSH remote sessions & `gh-proxy` CLI provisioning); [../architecture/capabilities.en.md](../architecture/capabilities.en.md) §1/§2.
 
 ## 1. Shipped Foundation (Code Facts)
 
-The following components are decoupled into the standalone `remote-connect` Sidecar extension (`crates/remote-ipc/`, `crates/remote-host/` / `zhuye-remote-host[.exe]`, and `plugins/remote-connect/`), managed lazily by `crates/desktop-host/src/{remote_ext,services/plugins/remote_connect}.rs`. When installed and enabled, they surface in `RemotePageView` (`NavRoute::Remote`), the sidebar `+` / `WorkspacePicker` menus, the Tailscale Peer Browser dialog, and `ChatView` (while clean installs expose only `RemoteConnectCard` inside the Extension Center):
+The following components are decoupled into the standalone `remote-connect` Sidecar extension (`crates/remote-ipc/`, `crates/remote-host/` / `zhuye-remote-host[.exe]`, and `remote-connect` in `Asketisch/ZhuYe-Plugins`), managed lazily by `crates/desktop-host/src/{remote_ext,services/plugins/remote_connect}.rs`. When installed and enabled, they surface in `RemotePageView` (`NavRoute::Remote`), the sidebar `+` / `WorkspacePicker` menus, the Tailscale Peer Browser dialog, and `ChatView` (while clean installs expose only `RemoteConnectCard` inside the Extension Center):
 
 | Component | Location & Responsibility | Current Scope / Limits |
 |---|---|---|

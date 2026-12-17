@@ -56,15 +56,6 @@ check_versions() {
             return 1
         fi
     done
-    local rc_manifest="$ROOT/plugins/remote-connect/plugin.toml"
-    if [ -f "$rc_manifest" ]; then
-        local rc_ver
-        rc_ver=$(awk '/^version = /{print; exit}' "$rc_manifest" | cut -d'"' -f2)
-        if [ "$rc_ver" != "$cargo_root" ]; then
-            echo "plugins/remote-connect/plugin.toml 版本($rc_ver) != 根版本号 $cargo_root"
-            return 1
-        fi
-    fi
     echo "工作区成员版本一致:$cargo_root (Cargo.toml / remote-ipc / remote-host / browser-ipc / browser-host / desktop-host / gpui)"
     return 0
 }

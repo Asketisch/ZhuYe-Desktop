@@ -40,10 +40,8 @@ RELEASE_PIPELINE_PATHS = (
     ".github/actions/",
     "scripts/build.sh",
     "scripts/stage-cef-bundle.sh",
-    "scripts/package-remote-plugin.sh",
     "scripts/gen-latest-json.sh",
     "scripts/gen-desktop-release-notes.py",
-    "plugins/remote-connect/",
 )
 
 

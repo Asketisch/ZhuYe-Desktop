@@ -414,3 +414,42 @@ fn validate_goal_mode(values: &Value) -> HostResult<Value> {
     }
     Ok(values.clone())
 }
+
+/// 校验 `[plugins.config.remote-connect]` 表单输入字段。
+pub(crate) fn validate_remote_connect_user_config(values: &Value) -> HostResult<Value> {
+    let mut normalized = values.clone();
+    let Some(obj) = normalized.as_object_mut() else {
+        return Err(HostError {
+            msg: "remote-connect config must be a JSON object".into(),
+        });
+    };
+    if let Some(port_val) = obj.get("listen_port") {
+        let port = port_val.as_u64().ok_or_else(|| HostError {
+            msg: "listen_port 必须为整数".into(),
+        })?;
+        if !(1024..=65535).contains(&port) {
+            return Err(HostError {
+                msg: "listen_port 必须在 1024..=65535 之间".into(),
+            });
+        }
+    }
+    if let Some(raw_mode) = obj.get("trust_mode").and_then(Value::as_str) {
+        let canonical = match raw_mode.trim().to_ascii_lowercase().as_str() {
+            "same-user-auto" | "same_user_auto" => "same-user-auto",
+            "same-user-plus-token" | "same_user_plus_token" => "same-user-plus-token",
+            "token-only" | "token_only" => "token-only",
+            other => {
+                return Err(HostError {
+                    msg: format!(
+                        "无效的 trust_mode: {other}（支持 same-user-auto / same-user-plus-token / token-only）"
+                    ),
+                });
+            }
+        };
+        obj.insert("trust_mode".into(), Value::String(canonical.into()));
+    }
+    if let Some(peers) = obj.get("manual_peers").and_then(Value::as_str) {
+        obj.insert("manual_peers".into(), Value::String(peers.trim().into()));
+    }
+    Ok(normalized)
+}

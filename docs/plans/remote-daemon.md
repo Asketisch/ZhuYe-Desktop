@@ -4,13 +4,13 @@
   <b>中文</b> · <a href="remote-daemon.en.md">English</a>
 </p>
 
-> **状态**：**Tailscale 同账号身份认证（多策略 CLI 探测 + WHOIS）、手动远端 IP/候选地址探测、配置与凭据持久化（`remote.toml` + `zhuye-secrets`）、完整多路由 P2P HTTP/WebSocket 服务端（默认端口 `4732`）及跨桌面共享工作区 UI 已作为可选扩展 `remote-connect`（`crates/remote-ipc/` + `crates/remote-host/` + `plugins/remote-connect/`）落地，洁净安装包默认零端口监听与零启动探测；独立 OS 后台守护进程包装与移动端原生 App 仍在规划中。**
+> **状态**：**Tailscale 同账号身份认证（多策略 CLI 探测 + WHOIS）、手动远端 IP/候选地址探测、配置与凭据持久化（`remote.toml` + `zhuye-secrets`）、完整多路由 P2P HTTP/WebSocket 服务端（默认端口 `4732`）及跨桌面共享工作区 UI 已作为可选扩展 `remote-connect`（`crates/remote-ipc/` + `crates/remote-host/` + `Asketisch/ZhuYe-Plugins` `remote-connect` 独立发布包）落地，洁净安装包默认零端口监听与零启动探测；独立 OS 后台守护进程包装与移动端原生 App 仍在规划中。**
 > **定位**：汇总 Tailscale 桌面端 P2P 共享工作区架构与未来常驻守护 / 移动端扩展蓝图，严格区分「仓库已落地的代码事实」与「待立项实现项」。
 > **关联**：[ssh-remote.md](ssh-remote.md)（SSH 远程驱动与 `gh-proxy` 本机/远端 CLI 引导）；[../architecture/capabilities.md](../architecture/capabilities.md) §1/§2。
 
 ## 1. 仓库已实现地基（代码事实）
 
-以下模块已收拢为独立 `remote-connect` Sidecar 扩展（`crates/remote-ipc/`、`crates/remote-host/` / `zhuye-remote-host[.exe]` 与 `plugins/remote-connect/`），由桌面宿主机 `crates/desktop-host/src/{remote_ext,services/plugins/remote_connect}.rs` 按需启停；安装并启用后激活 `RemotePageView`（`NavRoute::Remote`）、侧栏 `+` / `WorkspacePicker`、Tailscale 节点浏览 Dialog 与 `ChatView`（未安装时仅在 Extension Center 展示 `RemoteConnectCard`）：
+以下模块已收拢为独立 `remote-connect` Sidecar 扩展（`crates/remote-ipc/`、`crates/remote-host/` / `zhuye-remote-host[.exe]` 与 `Asketisch/ZhuYe-Plugins` `remote-connect` 清单），由桌面宿主机 `crates/desktop-host/src/{remote_ext,services/plugins/remote_connect}.rs` 按需启停；安装并启用后激活 `RemotePageView`（`NavRoute::Remote`）、侧栏 `+` / `WorkspacePicker`、Tailscale 节点浏览 Dialog 与 `ChatView`（未安装时仅在 Extension Center 展示 `RemoteConnectCard`）：
 
 | 组件 | 位置与职责 | 当前限制 / 事实边界 |
 |---|---|---|

@@ -1,46 +1,56 @@
-//! 上游 `zhuye-agent/plugins/catalog.toml` 单一事实源（SSOT）解析器。
+//! 插件目录单一事实源（SSOT）解析器（内嵌自 `Asketisch/ZhuYe-Plugins` 同步快照）。
 //!
-//! 统一为桌面端官方预编译插件目录（`release_catalog` / `release_installer`）与
-//! 内置门控插件说明（`bundled_catalog`）提供版本、默认发布 tag、目标架构与描述信息，
-//! 消除上游与桌面宿主机双写元数据带来的漂移。
+//! 统一为桌面端官方预编译插件目录（`release_catalog` / `release_installer`）、
+//! `remote-connect` 与内置门控插件说明（`bundled_catalog`）提供版本、发布 tag、宿主域（`hosts`）
+//! 与目标架构信息；在线时还会由 `release_catalog` / `remote_connect` 拉取 `ZhuYe-Plugins`
+//! 浮动 `catalog` Release 中的 `plugins-index.json` 自动发现新增或升级的插件。
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-/// 编译期嵌入上游 `zhuye-agent/plugins/catalog.toml`。
-const RAW_CATALOG_TOML: &str = include_str!("../../../../../zhuye-agent/plugins/catalog.toml");
+/// 默认插件发布仓（与 CLI 共享 `Asketisch/ZhuYe-Plugins`，仅按 `hosts` 区分端侧）。
+pub const DEFAULT_PLUGINS_GITHUB_REPO: &str = "Asketisch/ZhuYe-Plugins";
+
+/// 编译期嵌入同步自 `ZhuYe-Plugins` 的 `catalog.toml` 快照。
+const RAW_CATALOG_TOML: &str = include_str!("../../../assets/plugins/catalog.toml");
 
 /// 编译期嵌入预编译插件的 `plugin.toml`（版本以各清单文件为唯一来源）。
 const EMBEDDED_RELEASE_MANIFESTS: &[(&str, &str)] = &[
     (
         "kms",
-        include_str!("../../../../../zhuye-agent/plugins/kms/plugin.toml"),
+        include_str!("../../../assets/plugins/manifests/kms/plugin.toml"),
     ),
     (
         "shell",
-        include_str!("../../../../../zhuye-agent/plugins/shell/plugin.toml"),
+        include_str!("../../../assets/plugins/manifests/shell/plugin.toml"),
     ),
     (
         "git-tools",
-        include_str!("../../../../../zhuye-agent/plugins/git-tools/plugin.toml"),
+        include_str!("../../../assets/plugins/manifests/git-tools/plugin.toml"),
     ),
     (
         "computer-use",
-        include_str!("../../../../../zhuye-agent/plugins/computer-use/plugin.toml"),
+        include_str!("../../../assets/plugins/manifests/computer-use/plugin.toml"),
     ),
     (
         "memory-distill",
-        include_str!("../../../../../zhuye-agent/plugins/memory-distill/plugin.toml"),
+        include_str!("../../../assets/plugins/manifests/memory-distill/plugin.toml"),
     ),
 ];
 
-/// 编译期嵌入本地集成插件的 `plugin.toml`。
-const EMBEDDED_LOCAL_MANIFESTS: &[(&str, &str)] = &[(
-    "code-search",
-    include_str!("../../../../../zhuye-agent/plugins/code-search/plugin.toml"),
-)];
+/// 编译期嵌入本地集成 / 专用卡片插件的 `plugin.toml`。
+const EMBEDDED_LOCAL_MANIFESTS: &[(&str, &str)] = &[
+    (
+        "code-search",
+        include_str!("../../../assets/plugins/manifests/code-search/plugin.toml"),
+    ),
+    (
+        "remote-connect",
+        include_str!("../../../assets/plugins/manifests/remote-connect/plugin.toml"),
+    ),
+];
 
 #[derive(Debug, Deserialize)]
 struct RawCatalog {
@@ -69,7 +79,11 @@ struct RawCatalogEntry {
     #[serde(default)]
     targets: Vec<String>,
     #[serde(default)]
+    hosts: Vec<String>,
+    #[serde(default)]
     has_zip: Option<bool>,
+    #[serde(default)]
+    requires_model: Option<bool>,
     #[serde(default)]
     short_zh: Option<String>,
     #[serde(default)]
@@ -83,7 +97,7 @@ struct RawPluginManifest {
     version: Option<String>,
 }
 
-/// 来自上游 `catalog.toml` + `plugin.toml` 的预编译官方插件规格。
+/// 来自 `catalog.toml` / `plugins-index.json` 的桌面可用预编译插件规格。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UpstreamReleasePlugin {
     pub name: String,
@@ -91,6 +105,7 @@ pub(crate) struct UpstreamReleasePlugin {
     pub release_tag: String,
     pub summary: String,
     pub capabilities: String,
+    pub hosts: Vec<String>,
     pub targets: Vec<String>,
     pub has_zip: bool,
     pub requires_model: bool,
@@ -107,16 +122,17 @@ pub(crate) struct UpstreamLocalPlugin {
     pub build_script: String,
 }
 
-/// 解析后的上游插件目录快照。
+/// 解析后的插件目录快照（已按 `hosts` 过滤仅属于 CLI 的插件）。
 #[derive(Debug, Clone)]
 pub(crate) struct UpstreamCatalogSnapshot {
     pub repo: String,
     pub binary_release: Vec<UpstreamReleasePlugin>,
     pub binary_local: Vec<UpstreamLocalPlugin>,
+    pub remote_connect: Option<UpstreamReleasePlugin>,
     pub descriptions: HashMap<String, String>,
 }
 
-fn capabilities_summary(dir: &str) -> String {
+pub(crate) fn capabilities_summary(dir: &str) -> String {
     match dir {
         "kms" => "MCP + /kms".to_string(),
         "shell" => "MCP + /shell".to_string(),
@@ -124,8 +140,17 @@ fn capabilities_summary(dir: &str) -> String {
         "computer-use" => "MCP + /computer-use".to_string(),
         "memory-distill" => "MCP + TurnSettled + /memory-review".to_string(),
         "code-search" => "MCP + Skill + /code-search".to_string(),
+        "remote-connect" => "MCP + Sidecar + /remote + /tailscale".to_string(),
         other => format!("MCP + /{other}"),
     }
+}
+
+pub(crate) fn hosts_allow_desktop(hosts: &[String]) -> bool {
+    hosts.is_empty() || hosts.iter().any(|h| h.eq_ignore_ascii_case("desktop"))
+}
+
+fn default_desktop_hosts() -> Vec<String> {
+    vec!["cli".to_string(), "desktop".to_string()]
 }
 
 fn clean_catalog_summary(raw: &str) -> String {
@@ -162,6 +187,7 @@ pub(crate) fn parse_upstream_catalog_with_local(
 
     let mut binary_release = Vec::new();
     let mut binary_local = Vec::new();
+    let mut remote_connect = None;
     let mut descriptions = HashMap::new();
 
     for entry in parsed.plugins {
@@ -173,8 +199,36 @@ pub(crate) fn parse_upstream_catalog_with_local(
             .or(entry.summary_zh.as_deref())
             .unwrap_or("");
         let clean_summary = clean_catalog_summary(summary_raw);
+        let hosts = if entry.hosts.is_empty() {
+            default_desktop_hosts()
+        } else {
+            entry.hosts
+        };
 
-        if entry.kind == "binary-release" {
+        if !hosts_allow_desktop(&hosts) {
+            if !clean_summary.is_empty() {
+                descriptions.insert(dir, clean_summary);
+            }
+            continue;
+        }
+
+        if dir == "code-search" {
+            if !clean_summary.is_empty() {
+                descriptions.insert(dir.clone(), clean_summary.clone());
+            }
+            if let Some((manifest_name, ver)) = manifest_meta.get(dir.as_str()).cloned() {
+                let capabilities = capabilities_summary(&dir);
+                descriptions.insert(manifest_name.clone(), clean_summary.clone());
+                binary_local.push(UpstreamLocalPlugin {
+                    name: manifest_name,
+                    version: ver,
+                    summary: clean_summary,
+                    capabilities,
+                    source_crate: entry.source_crate.unwrap_or_default(),
+                    build_script: entry.build_script.unwrap_or_default(),
+                });
+            }
+        } else if entry.kind == "binary-release" {
             let (manifest_name, ver) = manifest_meta
                 .get(dir.as_str())
                 .cloned()
@@ -184,22 +238,30 @@ pub(crate) fn parse_upstream_catalog_with_local(
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or("latest")
-                .to_string();
-            let requires_model = dir == "memory-distill";
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{dir}-v{ver}"));
+            let requires_model = entry
+                .requires_model
+                .unwrap_or_else(|| dir == "memory-distill");
             let has_zip = entry.has_zip.unwrap_or(true);
             let capabilities = capabilities_summary(&dir);
             descriptions.insert(manifest_name.clone(), clean_summary.clone());
-            binary_release.push(UpstreamReleasePlugin {
+            let spec = UpstreamReleasePlugin {
                 name: manifest_name,
                 fallback_version: ver,
                 release_tag,
                 summary: clean_summary,
                 capabilities,
+                hosts,
                 targets: entry.targets,
                 has_zip,
                 requires_model,
-            });
+            };
+            if dir == "remote-connect" {
+                remote_connect = Some(spec);
+            } else {
+                binary_release.push(spec);
+            }
         } else if entry.kind == "binary-local" {
             if !clean_summary.is_empty() {
                 descriptions.insert(dir.clone(), clean_summary.clone());
@@ -224,17 +286,18 @@ pub(crate) fn parse_upstream_catalog_with_local(
     let repo = parsed.repo.github.trim().to_string();
     Ok(UpstreamCatalogSnapshot {
         repo: if repo.is_empty() {
-            "Asketisch/ZhuYe".to_string()
+            DEFAULT_PLUGINS_GITHUB_REPO.to_string()
         } else {
             repo
         },
         binary_release,
         binary_local,
+        remote_connect,
         descriptions,
     })
 }
 
-/// 返回嵌入并解析后的上游插件目录单一事实源快照。
+/// 返回嵌入并解析后的插件目录单一事实源快照。
 pub(crate) fn upstream_catalog() -> &'static UpstreamCatalogSnapshot {
     static SNAPSHOT: OnceLock<UpstreamCatalogSnapshot> = OnceLock::new();
     SNAPSHOT.get_or_init(|| {
@@ -243,7 +306,7 @@ pub(crate) fn upstream_catalog() -> &'static UpstreamCatalogSnapshot {
             EMBEDDED_RELEASE_MANIFESTS,
             EMBEDDED_LOCAL_MANIFESTS,
         )
-        .expect("嵌入的上游 zhuye-agent/plugins/catalog.toml 必须合法")
+        .expect("嵌入的 assets/plugins/catalog.toml 必须合法")
     })
 }
 
@@ -296,7 +359,7 @@ mod tests {
     #[test]
     fn embedded_catalog_covers_all_upstream_binary_release_plugins_on_disk() {
         let snap = upstream_catalog();
-        assert_eq!(snap.repo, "Asketisch/ZhuYe");
+        assert_eq!(snap.repo, "Asketisch/ZhuYe-Plugins");
         let names: Vec<&str> = snap
             .binary_release
             .iter()
@@ -312,21 +375,32 @@ mod tests {
                 "memory-distill"
             ]
         );
+        assert!(
+            !names.contains(&"browser"),
+            "CLI 专用 browser 不应进入桌面下载列表"
+        );
+        let rc = snap
+            .remote_connect
+            .as_ref()
+            .expect("remote_connect 应绑定至 Desktop 专属规格");
+        assert_eq!(rc.name, "remote-connect");
+        assert_eq!(rc.hosts, vec!["desktop".to_string()]);
+        assert_eq!(rc.release_tag, "remote-connect-v0.1.2");
 
         let disk_catalog =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../zhuye-agent/plugins/catalog.toml");
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/plugins/catalog.toml");
         let raw_disk = std::fs::read_to_string(&disk_catalog).expect("catalog.toml exists");
         let parsed: RawCatalog = toml::from_str(&raw_disk).expect("parse catalog");
-        for entry in parsed
-            .plugins
-            .into_iter()
-            .filter(|e| e.kind == "binary-release")
-        {
+        for entry in parsed.plugins.into_iter().filter(|e| {
+            e.kind == "binary-release"
+                && hosts_allow_desktop(&e.hosts)
+                && !matches!(e.dir.as_str(), "code-search" | "remote-connect")
+        }) {
             assert!(
                 EMBEDDED_RELEASE_MANIFESTS
                     .iter()
                     .any(|(d, _)| *d == entry.dir),
-                "上游新增了 binary-release 插件 `{}`，请同步添加到 EMBEDDED_RELEASE_MANIFESTS",
+                "新增了桌面 binary-release 插件 `{}`，请同步添加到 EMBEDDED_RELEASE_MANIFESTS",
                 entry.dir
             );
         }
@@ -338,11 +412,8 @@ mod tests {
             .expect("binary_local 应包含 code-search");
         assert_eq!(cs.version, "0.1.0");
         assert_eq!(cs.capabilities, "MCP + Skill + /code-search");
-        assert_eq!(cs.source_crate, "crates/integrations/code-search");
-        assert_eq!(
-            cs.build_script,
-            "scripts/plugins/build_code_search_plugin.sh"
-        );
+        assert_eq!(cs.source_crate, "crates/code-search");
+        assert_eq!(cs.build_script, "scripts/build_code_search_plugin.sh");
     }
 
     #[test]

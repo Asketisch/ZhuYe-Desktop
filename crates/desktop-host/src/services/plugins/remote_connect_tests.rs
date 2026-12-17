@@ -47,27 +47,27 @@ fn make_remote_connect_archive(dir: &Path, triple: &str) -> (String, Vec<u8>, St
     fs::create_dir_all(stage.join("skills/remote-connect")).unwrap();
     fs::write(
         stage.join("plugin.toml"),
-        include_str!("../../../../../plugins/remote-connect/plugin.toml"),
+        include_str!("../../../assets/plugins/manifests/remote-connect/plugin.toml"),
     )
     .unwrap();
     fs::write(
         stage.join(".mcp.json"),
-        include_str!("../../../../../plugins/remote-connect/.mcp.json"),
+        include_str!("../../../assets/plugins/remote-connect/.mcp.json"),
     )
     .unwrap();
     fs::write(
         stage.join("commands/tailscale.md"),
-        include_str!("../../../../../plugins/remote-connect/commands/tailscale.md"),
+        include_str!("../../../assets/plugins/remote-connect/commands/tailscale.md"),
     )
     .unwrap();
     fs::write(
         stage.join("commands/remote.md"),
-        include_str!("../../../../../plugins/remote-connect/commands/remote.md"),
+        include_str!("../../../assets/plugins/remote-connect/commands/remote.md"),
     )
     .unwrap();
     fs::write(
         stage.join("skills/remote-connect/SKILL.md"),
-        include_str!("../../../../../plugins/remote-connect/skills/remote-connect/SKILL.md"),
+        include_str!("../../../assets/plugins/remote-connect/skills/remote-connect/SKILL.md"),
     )
     .unwrap();
     write_fake_sidecar(
@@ -207,4 +207,11 @@ async fn local_binary_install_stages_plugin_and_enables() {
     uninstall_plugin(&agent, &id, PluginScope::User)
         .await
         .expect("uninstall remote-connect");
+}
+
+#[test]
+fn remote_connect_defaults_to_zhuye_plugins_repo_and_independent_tag() {
+    let (repo, tag) = super::remote_connect::effective_remote_repo_and_tag(None);
+    assert_eq!(repo, "Asketisch/ZhuYe-Plugins");
+    assert_eq!(tag, "remote-connect-v0.1.2");
 }

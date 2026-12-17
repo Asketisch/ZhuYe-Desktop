@@ -65,14 +65,22 @@ fn assemble_entries_marks_missing_in_release_without_faking_url() {
 9c2d5a84b76e9a4e154f93e50455cc7e6e4fd4c2f92aa6d5e677fcbfca7aa222  zhuye-plugin-shell-0.1.0-aarch64-pc-windows-msvc.zip\n\
 aa1d5a84b76e9a4e154f93e50455cc7e6e4fd4c2f92aa6d5e677fcbfca7aa333  zhuye-plugin-memory-distill-0.1.0-x86_64-pc-windows-msvc.zip\n";
     let mut sums_by_tag = HashMap::new();
-    sums_by_tag.insert(
-        "latest".to_string(),
-        TagSumsState {
-            resolved_tag: "latest".to_string(),
-            fetched: true,
-            by_plugin: group_assets_by_plugin(&parse_sha256sums(sample)),
-        },
-    );
+    for tag in [
+        "kms-v0.1.0",
+        "shell-v0.1.0",
+        "git-tools-v0.1.0",
+        "computer-use-v0.1.0",
+        "memory-distill-v0.1.0",
+    ] {
+        sums_by_tag.insert(
+            tag.to_string(),
+            TagSumsState {
+                resolved_tag: tag.to_string(),
+                fetched: true,
+                by_plugin: group_assets_by_plugin(&parse_sha256sums(sample)),
+            },
+        );
+    }
 
     let items = assemble_official_entries(
         specs,
@@ -113,14 +121,22 @@ aa1d5a84b76e9a4e154f93e50455cc7e6e4fd4c2f92aa6d5e677fcbfca7aa333  zhuye-plugin-m
 fn assemble_entries_uses_offline_candidate_only_when_unfetched() {
     let specs = &upstream_catalog().binary_release;
     let mut sums_by_tag = HashMap::new();
-    sums_by_tag.insert(
-        "latest".to_string(),
-        TagSumsState {
-            resolved_tag: "latest".to_string(),
-            fetched: false,
-            by_plugin: HashMap::new(),
-        },
-    );
+    for tag in [
+        "kms-v0.1.0",
+        "shell-v0.1.0",
+        "git-tools-v0.1.0",
+        "computer-use-v0.1.0",
+        "memory-distill-v0.1.0",
+    ] {
+        sums_by_tag.insert(
+            tag.to_string(),
+            TagSumsState {
+                resolved_tag: tag.to_string(),
+                fetched: false,
+                by_plugin: HashMap::new(),
+            },
+        );
+    }
 
     let items = assemble_official_entries(
         specs,
@@ -141,4 +157,51 @@ fn assemble_entries_uses_offline_candidate_only_when_unfetched() {
             .as_deref()
             .is_some_and(|a| a.ends_with("-aarch64-pc-windows-msvc.zip"))
     );
+}
+
+#[test]
+fn live_plugins_index_filters_cli_only_and_updates_release_tags() {
+    let mut specs = upstream_catalog().binary_release.clone();
+    let json = serde_json::json!({
+        "plugins": [
+            {
+                "dir": "browser",
+                "name": "browser",
+                "version": "0.2.0",
+                "kind": "binary-release",
+                "hosts": ["cli"],
+                "release_tag": "browser-v0.2.0",
+                "targets": ["aarch64-apple-darwin"],
+                "has_zip": true
+            },
+            {
+                "dir": "kms",
+                "name": "kms",
+                "version": "0.1.9",
+                "kind": "binary-release",
+                "hosts": ["cli", "desktop"],
+                "release_tag": "kms-v0.1.9",
+                "targets": ["aarch64-apple-darwin"],
+                "has_zip": true
+            },
+            {
+                "dir": "remote-connect",
+                "name": "remote-connect",
+                "version": "0.1.2",
+                "kind": "binary-release",
+                "hosts": ["desktop"],
+                "release_tag": "remote-connect-v0.1.2",
+                "targets": ["aarch64-apple-darwin"],
+                "has_zip": true
+            }
+        ]
+    });
+    let doc: crate::services::plugins::release_checksums::PluginsIndexDocument =
+        serde_json::from_value(json).unwrap();
+    crate::services::plugins::release_checksums::apply_live_index_to_specs(&mut specs, &doc);
+    assert!(!specs.iter().any(|s| s.name == "browser"));
+    assert!(!specs.iter().any(|s| s.name == "remote-connect"));
+    let kms = specs.iter().find(|s| s.name == "kms").unwrap();
+    assert_eq!(kms.fallback_version, "0.1.9");
+    assert_eq!(kms.release_tag, "kms-v0.1.9");
 }
