@@ -4,7 +4,7 @@
   <b>中文</b> · <a href="ssh-remote.en.md">English</a>
 </p>
 
-> **状态**：v2 全能力（含 submodule 版本锁定与同源 `gh-proxy` 本机/远端 CLI 引导）已在纯 Rust `desktop-host` 与 `gpui` 落地（**上游 `zhuye-agent` submodule 版本 SSOT 锁定与 `CliPinPolicy`**、**全量本地 `[[model_group]]` 与加密凭据自动同步**至远端 `~/.zhuye/`、**首次 `known_hosts` 公钥指纹核验/冲突阻断弹窗**、**`zhuye serve --resume` 断线会话保留/远端历史读取与一键重连**、**工作区 Files / Search / Git / Worktree / Dock / Inspector / `@` 文件补全异步双模远端代理**、**本机 `$ZHUYE_HOME/bin/zhuye` 与 SSH 远端版本不匹配自动升级 / `DesktopRelayFirst` 中继下发**、以及 **Windows -> Linux 跨平台加固**）。已在 `macOS -> Linux` 实机走通 v2 全链路验收，并在 GitHub Actions 增加 `ssh-windows-e2e`（`windows-latest` 安装上游 Release 后真实 `sshd` / `ssh.exe` 闭环）。
+> **状态**：v2 全能力（含 submodule 版本锁定与同源 `gh-proxy` 本机/远端 CLI 引导）已解耦封装至可选 `remote-connect` Sidecar 扩展（`crates/remote-ipc/` + `crates/remote-host/` / `zhuye-remote-host[.exe]` + `plugins/remote-connect/`，宿主机经 `crates/desktop-host/src/remote_ext/` 按需拉起，洁净安装包默认零启动探测、零端口监听，旧独立 `zhuye-ssh-askpass` 二进制已并入扩展自举）。扩展启用后支持 **上游 `zhuye-agent` submodule 版本 SSOT 锁定与 `CliPinPolicy`**、**全量本地 `[[model_group]]` 与加密凭据自动同步**至远端 `~/.zhuye/`、**首次 `known_hosts` 公钥指纹核验/冲突阻断弹窗**、**`zhuye serve --resume` 断线会话保留/远端历史读取与一键重连**、**工作区 Files / Search / Git / Worktree / Dock / Inspector / `@` 文件补全异步双模远端代理**、**本机 `$ZHUYE_HOME/bin/zhuye` 与 SSH 远端版本不匹配自动升级 / `DesktopRelayFirst` 中继下发**、以及 **Windows -> Linux 跨平台加固**。已在 `macOS -> Linux` 实机走通 v2 全链路验收，并在 GitHub Actions 增加 `ssh-windows-e2e`（`windows-latest` 安装上游 Release 与扩展后真实 `sshd` / `ssh.exe` 闭环）。
 > **待办**：物理 `Windows -> Linux` 双机实机硬件运行验收、物理 `Windows` 远端 `OpenSSH` bootstrap 实机验证及反向 `RemoteTool` 注册（`Op::RegisterTools`）。
 > **目标**：桌面端经 SSH 连接远端主机，Agent 会话在远端运行（远端 `cwd`、远端工具执行、远端 rollout 持久化），桌面端 GPUI 原生界面无差别消费事件流。
 > **关联**：[remote-daemon.md](remote-daemon.md)（同构形态的常驻守护与 TCP/Tailscale 蓝图）；[../architecture/capabilities.md](../architecture/capabilities.md) §1/§2；[../architecture/protocol-bridge.md](../architecture/protocol-bridge.md)。
@@ -25,7 +25,7 @@
 | 桌面端 → 远端 | 状态 | 说明 |
 |---|---|---|
 | macOS → Linux | ✅ v2 实机已验收 | 系统 OpenSSH + ControlMaster 短路径；`known_hosts` 首次弹窗、`[[model_group]]` 全量同步、远端文件/Git 代理与 `--resume` 实机全链路通过 |
-| Windows → Linux | ✅ 工程与 CI 闭环，待物理双机终验 | 自研 `zhuye-ssh-askpass.exe` + `ZHUYE_ASKPASS_SELF` + `CREATE_NO_WINDOW` + 系统 OpenSSH / Git Bash 自动发现；`windows-latest` CI 安装上游 CLI 并以公钥 BatchMode 走真实 `ssh.exe` 闭环（Server 2025 镜像 sshd 密码路径缺陷，见 §5），`windows_ssh_acceptance.py` 供双机直验 |
+| Windows → Linux | ✅ 工程与 CI 闭环，待物理双机终验 | 扩展自研 `zhuye-remote-host.exe` 内置 `ZHUYE_ASKPASS_SELF` + `CREATE_NO_WINDOW` + 系统 OpenSSH / Git Bash 自动发现（不再单独分发独立 askpass 二进制）；`windows-latest` CI 安装上游 CLI 与本地扩展后以公钥 BatchMode 走真实 `ssh.exe` 闭环（Server 2025 镜像 sshd 密码路径缺陷，见 §5），`windows_ssh_acceptance.py` 供双机直验 |
 | macOS/Windows → macOS 远端 | 🟡 理论可行，待实机验证 | 上游发布 Darwin 产物，bootstrap 与 POSIX 代理流程同样适用 |
 | 任意 → Windows 远端 | ⛔ 非目标场景 | 远端代理假设 POSIX shell 与 `zhuye serve` 目标 |
 
@@ -34,14 +34,15 @@
 
 ## 3. 现已实现的代码架构
 
-1. **宿主机状态与传输**（`crates/desktop-host/src/state/remote.rs`、`crates/desktop-host/src/state/remote/`）：
-   - 拆分子模块：`transport`、`askpass`、`known_hosts`、`config_sync`、`sessions`、`pump`、`workspace_proxy`、`cli_archive`（`.tar.gz` / `.zip` / `.dmg` 解压与缓存复用）、`bootstrap`、`bootstrap_win`（Windows SSH / PowerShell 远端引导与升级脚本）、`bootstrap_relay`（锁定 submodule 版本的 `gh-proxy` 下载与 SSH stdin 中继）及 `connect_flow`（版本校验与 `DesktopRelayFirst` 自动重试）。
+1. **扩展协议、Sidecar 与宿主机桥接**（`crates/remote-ipc/`、`crates/remote-host/`、`crates/desktop-host/src/{remote_ext,state/remote.rs}`）：
+   - `crates/remote-host/src/ssh/` 承载 `transport`、`askpass`（`ZHUYE_ASKPASS_SELF`）、`known_hosts`、`config_sync`、`sessions`、`pump`、`workspace_proxy`、`cli_archive`（`.tar.gz` / `.zip` / `.dmg` 解压与缓存复用）、`bootstrap`、`bootstrap_win`、`bootstrap_relay` 与 `connect_flow`（版本校验与 `DesktopRelayFirst` 自动重试）；宿主机仅保留轻量 `remote.rs` 目标槽，通过 `remote_ext/` 与扩展进程长度前缀 JSON IPC 通信。
    - 前台插槽 `foreground_remote` 置位后，断开态拒绝静默回落本地；`ZHUYE_REMOTE_SSH_BIN` 与 `ZHUYE_REMOTE_KNOWN_HOSTS` 供自动化测试隔离使用。
-2. **宿主服务面**（`crates/desktop-host/src/services/{connect/{local_cli,remote,remote_ops},files,search,git}/`）：
-   - 连接服务涵盖 `local_cli_status` / `install_local_cli*` / `run_local_cli_command`、`save_remote_host_full`（含 `auto_upgrade_cli` 与 `bootstrap_strategy`）、`inspect_remote_host_key`、`trust_remote_host_key`、`remote_resume_with_password`、`list_remote_history_sessions`、`remote_switch_cwd` 与 `clear_foreground_remote`。
-   - `files` / `search` / `git` 全量提供 `*_async` 异步双模入口，检测 `RemoteTarget::{Ssh, TailscalePeer}` 后透明路由至对应远端执行器。
-3. **GPUI 控制视图与工作台**（`crates/gpui/src/ui/{connect,conversation,settings,workbench,harness,input}/`）：
-   - `RemotePageView`（`mirror_accel_bar`、`remote_local_cli`、`known_hosts_dialog`、`remote_actions`、`remote_history`、`remote_ssh`）：提供本机 CLI 版本卡片、`gh-proxy` 加速前缀切换（同步于设置页 `Settings`）、模型同步、自定义 `ssh` 路径、首次指纹核验弹窗、历史列表与 `--resume` 恢复；`ssh_workspace_dir` 对话框展示远端 CLI 版本不一致警告。
+2. **宿主服务面**（`crates/desktop-host/src/services/{plugins/remote_connect,connect/{local_cli,remote,remote_ops},files,search,git}/`）：
+   - 插件管理提供 `remote_connect_status` / `install_remote_connect_via_mirror`（`gh-proxy.com` + `SHA256SUMS.txt`） / `install_remote_connect_local` / `toggle` / `uninstall`；连接服务暴露 `local_cli_status` / `install_local_cli*` / `run_local_cli_command`、`save_remote_host_full`、`inspect_remote_host_key`、`trust_remote_host_key`、`remote_resume_with_password`、`list_remote_history_sessions`、`remote_switch_cwd` 与 `clear_foreground_remote`。
+   - `files` / `search` / `git` 全量提供 `*_async` 异步双模入口，检测 `RemoteTarget::{Ssh, TailscalePeer}` 后透明路由至扩展侧执行器。
+3. **GPUI 控制视图与工作台**（`crates/gpui/src/ui/{knowledge/extensions,connect,conversation,settings,workbench,harness,input}/`）：
+   - 未安装或停用 `remote-connect` 时，Sidebar `+` / `⋯` 与 `WorkspacePicker` 隐藏 SSH / Tailscale 入口，`RemotePageView` 与面板提示引导至 Extension Center 的 `RemoteConnectCard` 一键安装启用。
+   - 启用后，`RemotePageView`（`mirror_accel_bar`、`remote_local_cli`、`known_hosts_dialog`、`remote_actions`、`remote_history`、`remote_ssh`）提供本机 CLI 版本卡片、`gh-proxy` 加速前缀切换（同步于设置页 `Settings`）、模型同步、自定义 `ssh` 路径、首次指纹核验弹窗、历史列表与 `--resume` 恢复；`ssh_workspace_dir` 对话框展示远端 CLI 版本不一致警告。
    - `ChatView`（`chat_remote` / `chat_header`）：顶栏展示 `SSH · host · cwd` 徽章，断线时展示阻塞回落告警横幅与一键 `--resume` 重连按钮（并支持 `known_hosts` 弹窗）。
    - `FilesPageView` / `GitPageView` / `GitWorktreeSection` / `Dock` / `Inspector` / Composer `@` & 分支选择器全量迁移至异步双模 API；远端文件页显式标识「本地 LSP 停用」，远端 Worktree 打开操作切换远端会话 `cwd`。
 

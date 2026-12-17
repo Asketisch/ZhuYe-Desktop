@@ -115,29 +115,34 @@ where
         }),
     ));
 
-    let ent_ssh = ent.clone();
-    rows.push(picker_row(
-        "ws-__ssh_remote__".to_string(),
-        Some((Icon::new(gpui_kit::assets::IconName::Server), true)),
-        tr("workspace.connectSsh", cx),
-        t,
-        Box::new(move |window, cx| {
-            ent_ssh.update(cx, |s, cx| s.close(cx));
-            open_ssh_workspace_dialog(window, cx);
-        }),
-    ));
+    if cx
+        .try_global::<crate::app::HostRuntime>()
+        .is_some_and(|rt| services::connect::is_remote_extension_ready(&rt.agent))
+    {
+        let ent_ssh = ent.clone();
+        rows.push(picker_row(
+            "ws-__ssh_remote__".to_string(),
+            Some((Icon::new(gpui_kit::assets::IconName::Server), true)),
+            tr("workspace.connectSsh", cx),
+            t,
+            Box::new(move |window, cx| {
+                ent_ssh.update(cx, |s, cx| s.close(cx));
+                open_ssh_workspace_dialog(window, cx);
+            }),
+        ));
 
-    let ent_ts = ent.clone();
-    rows.push(picker_row(
-        "ws-__ts_peer__".to_string(),
-        Some((Icon::new(IconName::FolderOpen), true)),
-        tr("sidebar.ws.addTailscale", cx),
-        t,
-        Box::new(move |window, cx| {
-            ent_ts.update(cx, |s, cx| s.close(cx));
-            open_tailscale_workspace_dialog(None, window, cx);
-        }),
-    ));
+        let ent_ts = ent.clone();
+        rows.push(picker_row(
+            "ws-__ts_peer__".to_string(),
+            Some((Icon::new(IconName::FolderOpen), true)),
+            tr("sidebar.ws.addTailscale", cx),
+            t,
+            Box::new(move |window, cx| {
+                ent_ts.update(cx, |s, cx| s.close(cx));
+                open_tailscale_workspace_dialog(None, window, cx);
+            }),
+        ));
+    }
 
     rows
 }

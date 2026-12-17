@@ -206,6 +206,9 @@ pub async fn save_plugin_config(
         });
     }
     let normalized_values = validate_plugin_config(&key, values)?;
+    let sync_remote_values = (key.split('@').next().unwrap_or(&key)
+        == crate::remote_ext::REMOTE_PLUGIN_NAME)
+        .then(|| normalized_values.clone());
     crate::state::config_tx::mutate_config(
         agent,
         crate::state::config_tx::ReloadMode::Strict,
@@ -221,6 +224,10 @@ pub async fn save_plugin_config(
         },
     )
     .await?;
+    if let Some(val) = sync_remote_values {
+        super::remote_connect::sync_remote_config_from_plugin_values(agent, &val);
+        let _ = crate::remote_ext::sync_extension_state(agent).await;
+    }
     Ok(())
 }
 
@@ -236,6 +243,8 @@ fn validate_plugin_config(key: &str, values: serde_json::Value) -> HostResult<se
     }
     let checked = if bare == "code-search" {
         super::code_search::validate_code_search_user_config(&values)?
+    } else if bare == crate::remote_ext::REMOTE_PLUGIN_NAME {
+        super::remote_connect::validate_remote_connect_user_config(&values)?
     } else {
         values
     };

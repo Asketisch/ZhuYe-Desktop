@@ -10,6 +10,8 @@
 | `perf_budgets` | 集成测试 | `crates/desktop-host/tests/perf_budgets.rs` | 500 条 Rollout 索引与 5k 行回放水合延迟上限 |
 | `browser-ipc` | `--lib` 单元测试 | `crates/browser-ipc/src/` | 长度前缀 JSON IPC 协议（`IPC_PROTOCOL_VERSION`）与 SHM 三缓冲环（含超过 4K 帧的动态代际 `.g{N}.shm` 扩容） |
 | `browser-host` | `--lib` + 集成测试 | `crates/browser-host/tests/ipc_shm.rs` | 独立进程 IPC 握手、测试帧推送、SHM 零拷贝读回与内部 CDP 请求 ID 过滤 |
+| `remote-ipc` | `--lib` 单元测试 | `crates/remote-ipc/src/` | 远程 Sidecar 长度前缀 JSON IPC 协议帧、请求/响应编解码与 MCP 契约类型 |
+| `remote-host` | `--lib` + 集成测试 | `crates/remote-host/src/` · `crates/remote-host/tests/ssh_askpass_exec.rs` | `zhuye-remote-host`（SSH/Askpass/Bootstrap/known_hosts、Tailscale 拓扑/WHOIS 鉴权/P2P HTTP+WS 服务端、`--mcp` 工具与双 Sidecar 隔离、跨平台特殊字符密码无损回传） |
 | `gpui` | `--lib --features test-support` | `crates/gpui/src/` | 66 变体 `reduce_event` 全量回放、Store/控制器与 UI 行为端到端测试、帧预算 `perf_tests` |
 
 ---

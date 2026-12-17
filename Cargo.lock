@@ -2492,6 +2492,8 @@ dependencies = [
  "prompt",
  "proptest",
  "protocol",
+ "remote-host",
+ "remote-ipc",
  "reqwest",
  "rmcp",
  "rollout",
@@ -3786,6 +3788,7 @@ dependencies = [
  "protocol",
  "pulldown-cmark",
  "regex",
+ "remote-host",
  "reqwest",
  "resvg",
  "secrets",
@@ -8792,6 +8795,41 @@ name = "regex-syntax"
 version = "0.8.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
+
+[[package]]
+name = "remote-host"
+version = "0.1.2"
+dependencies = [
+ "chrono",
+ "dirs 5.0.1",
+ "futures-util",
+ "mimalloc",
+ "parking_lot",
+ "portable-pty",
+ "protocol",
+ "remote-ipc",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "remote-ipc"
+version = "0.1.2"
+dependencies = [
+ "protocol",
+ "serde",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "renderdoc-sys"

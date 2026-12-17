@@ -31,6 +31,9 @@ impl RemotePageView {
     }
 
     fn add_ssh_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
         let name = self.ssh_name_in.read(cx).value().trim().to_string();
         let host = self.ssh_host_in.read(cx).value().trim().to_string();
         let port = self.ssh_port_in.read(cx).value().trim().parse::<u16>().ok();
@@ -51,21 +54,55 @@ impl RemotePageView {
             auto_upgrade_cli: self.ssh_auto_upgrade_cli,
             bootstrap_strategy: self.ssh_bootstrap_strategy,
         };
-        match services::connect::save_remote_host_full(entry, password) {
-            Ok(list) => {
-                self.hosts = list;
-                self.ssh_name_in
-                    .update(cx, |s, cx| s.set_value("", window, cx));
-                self.ssh_host_in
-                    .update(cx, |s, cx| s.set_value("", window, cx));
-                self.ssh_pass_in
-                    .update(cx, |s, cx| s.set_value("", window, cx));
-                self.ssh_bin_in
-                    .update(cx, |s, cx| s.set_value("", window, cx));
-                cx.notify();
-            }
-            Err(e) => ToastDispatch::error(cx, e.msg),
-        }
+        let win_h = window.window_handle();
+        cx.spawn(async move |weak, cx| {
+            let res = rt
+                .spawn_agent(move |agent| async move {
+                    services::connect::save_remote_host_full(&agent, entry, password).await
+                })
+                .await;
+            let _ = win_h.update(cx, |_, window, cx| {
+                let _ = weak.update(cx, |this, cx| match res {
+                    Ok(Ok(list)) => {
+                        this.hosts = list;
+                        this.ssh_name_in
+                            .update(cx, |s, cx| s.set_value("", window, cx));
+                        this.ssh_host_in
+                            .update(cx, |s, cx| s.set_value("", window, cx));
+                        this.ssh_pass_in
+                            .update(cx, |s, cx| s.set_value("", window, cx));
+                        this.ssh_bin_in
+                            .update(cx, |s, cx| s.set_value("", window, cx));
+                        cx.notify();
+                    }
+                    Ok(Err(e)) => ToastDispatch::error(cx, e.msg),
+                    Err(e) => ToastDispatch::error(cx, e.to_string()),
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn remove_ssh_host(&self, host_name: String, cx: &mut Context<Self>) {
+        let Some(rt) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        cx.spawn(async move |weak, cx| {
+            let res = rt
+                .spawn_agent(move |agent| async move {
+                    services::connect::remove_remote_host(&agent, &host_name).await
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| match res {
+                Ok(Ok(list)) => {
+                    this.hosts = list;
+                    cx.notify();
+                }
+                Ok(Err(e)) => ToastDispatch::error(cx, e.msg),
+                Err(e) => ToastDispatch::error(cx, e.to_string()),
+            });
+        })
+        .detach();
     }
 
     fn test_ssh_host(&self, host: RemoteHost, cx: &mut Context<Self>) {
@@ -440,10 +477,7 @@ impl RemotePageView {
                             t,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Ok(list) = services::connect::remove_remote_host(&h_del) {
-                                this.hosts = list;
-                                cx.notify();
-                            }
+                            this.remove_ssh_host(h_del.clone(), cx);
                         })),
                     ),
             )

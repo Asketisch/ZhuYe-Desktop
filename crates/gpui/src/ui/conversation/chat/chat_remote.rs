@@ -210,22 +210,43 @@ impl ChatView {
             cx.notify();
             return;
         }
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
         let raw_lines: Vec<String> = prompt
             .fingerprints
             .into_iter()
             .map(|f| f.raw_line)
             .collect();
-        match services::connect::trust_remote_host_key(prompt.host, Some(prompt.port), raw_lines) {
-            Ok(path) => {
-                let msg = tr_vars("remote.ssh.keyTrusted", &[("path", path)], cx);
-                ToastDispatch::info(cx, msg);
-                self.reconnect_remote_session(false, cx);
-            }
-            Err(e) => {
-                ToastDispatch::error(cx, e.msg);
-                cx.notify();
-            }
-        }
+        cx.spawn(async move |weak, cx| {
+            let res = host
+                .spawn_agent(|agent| async move {
+                    services::connect::trust_remote_host_key(
+                        &agent,
+                        prompt.host,
+                        Some(prompt.port),
+                        raw_lines,
+                    )
+                    .await
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| match res {
+                Ok(Ok(path)) => {
+                    let msg = tr_vars("remote.ssh.keyTrusted", &[("path", path)], cx);
+                    ToastDispatch::info(cx, msg);
+                    this.reconnect_remote_session(false, cx);
+                }
+                Ok(Err(e)) => {
+                    ToastDispatch::error(cx, e.msg);
+                    cx.notify();
+                }
+                Err(e) => {
+                    ToastDispatch::error(cx, e.to_string());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn reconnect_remote_session(&mut self, check_host_key: bool, cx: &mut Context<Self>) {
@@ -241,11 +262,14 @@ impl ChatView {
             let outcome = host
                 .spawn_agent(|agent| async move {
                     if check_host_key
-                        && let Some(saved) = services::connect::list_remote_hosts()
+                        && let Some(saved) = services::connect::list_remote_hosts(&agent)
+                            .await
+                            .unwrap_or_default()
                             .into_iter()
                             .find(|h| h.name == rs.host)
                     {
                         match services::connect::inspect_remote_host_key(
+                            &agent,
                             Some(saved.name.clone()),
                             saved.host.clone(),
                             Some(saved.port),

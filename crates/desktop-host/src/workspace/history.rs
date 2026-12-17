@@ -27,16 +27,19 @@ pub struct WorkspaceInfo {
     pub remote_host: Option<String>,
 }
 
-/// 归一化 POSIX 远端路径（去重前导双斜杠与尾随 `/`，根目录保持 `"/"`）。
+/// 归一化 POSIX 远端路径（去重前导双斜杠与尾随 `/`，根目录保持 `"/"`，保留含真实空格的路径名）。
 pub fn normalize_remote_path(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed == "/" {
+    let cleaned = raw.trim_matches(['\r', '\n', '\0']);
+    if cleaned.trim().is_empty() {
+        return String::new();
+    }
+    if cleaned.trim() == "/" {
         return "/".to_string();
     }
-    let collapsed = if let Some(rest) = trimmed.strip_prefix("//") {
+    let collapsed = if let Some(rest) = cleaned.strip_prefix("//") {
         format!("/{}", rest.trim_start_matches('/'))
     } else {
-        trimmed.to_string()
+        cleaned.to_string()
     };
     let no_trail = collapsed.trim_end_matches('/');
     if no_trail.is_empty() && collapsed.starts_with('/') {

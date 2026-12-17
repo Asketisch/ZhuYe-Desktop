@@ -5,7 +5,6 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Window,
 };
-use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::connect::{
     RemoteConnectStage, RemoteDirBrowseListing, RemoteHost,
 };
@@ -71,14 +70,6 @@ impl SshWorkspaceDialogState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let hosts = services::connect::list_remote_hosts();
-        let selected_host = hosts.first().map(|h| h.name.clone());
-        let creating_new = hosts.is_empty();
-        let initial_cwd = hosts
-            .first()
-            .and_then(|h| h.default_cwd.clone())
-            .unwrap_or_default();
-
         let ph_name = tr("remote.ssh.namePlaceholder", cx);
         let ph_host = tr("remote.ssh.hostPlaceholder", cx);
         let ph_port = tr("remote.ssh.portPlaceholder", cx);
@@ -94,13 +85,7 @@ impl SshWorkspaceDialogState {
             st
         });
         let in_user = cx.new(|cx| InputState::new(window, cx).placeholder(ph_user));
-        let in_cwd = cx.new(|cx| {
-            let mut st = InputState::new(window, cx).placeholder(ph_cwd);
-            if !initial_cwd.is_empty() {
-                st.set_value(initial_cwd, window, cx);
-            }
-            st
-        });
+        let in_cwd = cx.new(|cx| InputState::new(window, cx).placeholder(ph_cwd));
         let in_password = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(ph_pwd));
         let ph_browse = tr("sshWorkspace.browsePathPlaceholder", cx);
         let in_browse_path = cx.new(|cx| InputState::new(window, cx).placeholder(ph_browse));
@@ -115,13 +100,15 @@ impl SshWorkspaceDialogState {
         )
         .detach();
 
+        ssh_workspace_async::spawn_load_hosts_task(window_handle, cx);
+
         Self {
             window_handle,
             return_focus,
             step: SshDialogStep::HostConfig,
-            hosts,
-            selected_host,
-            creating_new,
+            hosts: Vec::new(),
+            selected_host: None,
+            creating_new: true,
             in_name,
             in_host,
             in_port,
@@ -140,6 +127,27 @@ impl SshWorkspaceDialogState {
             kh_prompt: None,
             focus_handle: cx.focus_handle(),
         }
+    }
+
+    pub(super) fn apply_loaded_hosts(
+        &mut self,
+        hosts: Vec<RemoteHost>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected_host = hosts.first().map(|h| h.name.clone());
+        self.creating_new = hosts.is_empty();
+        let initial_cwd = hosts
+            .first()
+            .and_then(|h| h.default_cwd.clone())
+            .unwrap_or_default();
+        self.hosts = hosts;
+        if !initial_cwd.is_empty() && self.in_cwd.read(cx).value().trim().is_empty() {
+            self.in_cwd
+                .update(cx, |s, cx| s.set_value(initial_cwd, window, cx));
+        }
+        cx.notify();
+        cx.refresh_windows();
     }
 
     /// 切换选中的已保存 SSH 主机并回填默认远端工作目录。
@@ -261,7 +269,7 @@ impl SshWorkspaceDialogState {
         let password_raw = self.in_password.read(cx).value().trim().to_string();
         let password = (!password_raw.is_empty()).then_some(password_raw);
 
-        let target = if self.creating_new {
+        if self.creating_new {
             let host_addr = self.in_host.read(cx).value().trim().to_string();
             if host_addr.is_empty() {
                 self.error = Some(tr("sshWorkspace.errHostRequired", cx));
@@ -278,33 +286,24 @@ impl SshWorkspaceDialogState {
             let user_raw = self.in_user.read(cx).value().trim().to_string();
             let user = (!user_raw.is_empty()).then_some(user_raw);
             let default_cwd = (!cwd.is_empty()).then_some(cwd.clone());
-            match services::connect::save_remote_host_options(
-                alias.clone(),
+            ssh_workspace_async::spawn_save_and_browse_task(
+                self,
+                alias,
                 host_addr,
                 port,
                 user,
-                password.clone(),
-                true,
+                password,
                 default_cwd,
-                None,
-            ) {
-                Ok(updated) => {
-                    self.hosts = updated;
-                    self.selected_host = Some(alias.clone());
-                    self.creating_new = false;
-                    self.hosts.iter().find(|h| h.name == alias).cloned()
-                }
-                Err(e) => {
-                    self.error = Some(e.msg);
-                    cx.notify();
-                    return;
-                }
-            }
-        } else {
-            self.selected_host
-                .as_deref()
-                .and_then(|sel| self.hosts.iter().find(|h| h.name == sel).cloned())
-        };
+                cwd,
+                cx,
+            );
+            return;
+        }
+
+        let target = self
+            .selected_host
+            .as_deref()
+            .and_then(|sel| self.hosts.iter().find(|h| h.name == sel).cloned());
 
         let Some(host_cfg) = target else {
             self.error = Some(tr("sshWorkspace.errSelectHost", cx));
@@ -335,17 +334,6 @@ impl SshWorkspaceDialogState {
             .into_iter()
             .map(|f| f.raw_line)
             .collect();
-        match services::connect::trust_remote_host_key(prompt.host, Some(prompt.port), raw_lines) {
-            Ok(path) => {
-                let msg = tr_vars("remote.ssh.keyTrusted", &[("path", path)], cx);
-                ToastDispatch::info(cx, msg);
-            }
-            Err(e) => {
-                self.error = Some(e.msg);
-                cx.notify();
-                return;
-            }
-        }
         let PendingRemoteAction::Connect {
             host_name,
             cwd,
@@ -359,7 +347,18 @@ impl SshWorkspaceDialogState {
             cx.notify();
             return;
         };
-        self.launch_browse(host_cfg, cwd, password, false, cx);
+        ssh_workspace_async::spawn_trust_and_browse_task(
+            self,
+            ssh_workspace_async::TrustAndBrowseReq {
+                host: prompt.host,
+                port: prompt.port,
+                raw_lines,
+                host_cfg,
+                cwd,
+                password,
+            },
+            cx,
+        );
     }
 
     fn launch_browse(

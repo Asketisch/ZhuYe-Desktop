@@ -12,7 +12,8 @@ mod mirror_prefs_tests;
 
 pub use extensions::{
     browser_runtime_card, code_search_card, distill_model_box, playwright_cli_card,
-    plugin_config_form, plugin_profile_card, plugins_tab, release_plugins_card, skills_tab,
+    plugin_config_form, plugin_profile_card, plugins_tab, release_plugins_card,
+    remote_connect_card, skills_tab,
 };
 pub use marketplace::{
     marketplace_candidates, marketplace_ops, marketplace_page, marketplace_page_tabs,

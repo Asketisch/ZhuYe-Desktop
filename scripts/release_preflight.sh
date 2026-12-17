@@ -2,7 +2,7 @@
 # scripts/release_preflight.sh —— ZhuYe-Desktop 发布前本地终检门禁（仅严谨发版时执行，平时不增负）。
 #
 # 用法:
-#   ./scripts/release_preflight.sh             # 标准发版终检:静态层 + runner 自测 + YAML + fmt + 4 crate clippy
+#   ./scripts/release_preflight.sh             # 标准发版终检:静态层 + runner 自测 + YAML + fmt + 6 crate clippy
 #   ./scripts/release_preflight.sh --fast      # 秒级纯静态终检:tests/static/run.sh + runner 自测 + YAML + fmt
 #   ./scripts/release_preflight.sh --full      # 全量深度终检:标准 + static/frontend/backend + e2e-gateway + build --dry-run
 #
@@ -86,9 +86,9 @@ if [ "${ZHUYE_IN_RELEASE_GATE_TEST:-0}" != "1" ]; then
 fi
 python3 -m unittest -v "${RUNNER_TESTS[@]}"
 
-step "3/3 Workflow YAML 与自有 4 crate 格式检查"
+step "3/3 Workflow YAML 与自有 6 crate 格式检查"
 check_yaml_syntax
-cargo fmt -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check
+cargo fmt -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check
 
 if [ "$MODE" = "fast" ]; then
   if [ -n "$DOCKER_MODE" ]; then
@@ -105,7 +105,7 @@ fi
 # ── 2. 标准发版终检：CI 同口径自有 crate Clippy（不设全局 RUSTFLAGS=-D warnings，遵循 Cargo.toml 契约）──
 step "4/4 CI 同口径自有 crate Clippy 检查"
 CARGO_INCREMENTAL=0 \
-  cargo clippy --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
+  cargo clippy --locked -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
 
 if [ "$MODE" != "full" ]; then
   if [ -n "$DOCKER_MODE" ]; then

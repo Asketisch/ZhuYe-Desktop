@@ -1,0 +1,350 @@
+//! `remote-connect` Sidecar 进程拉起、TCP 握手、读写循环与推送事件分发。
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use parking_lot::Mutex as ParkingMutex;
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpListener;
+use tokio::sync::{Mutex, mpsc};
+use tokio_util::sync::CancellationToken;
+use zhuye_remote_ipc::{
+    HostToRemoteMsg, PtyEventDto, REMOTE_IPC_PROTOCOL_VERSION, RemoteStatus, RemoteToHostMsg,
+    SidecarPushEvent, read_frame,
+};
+
+use super::hosted_pool::{HostedPtyPool, HostedSessionPool};
+use super::reverse_rpc::handle_reverse_request;
+#[cfg(any(test, feature = "test-support"))]
+use super::supervisor::INPROCESS_TEST_SPAWNER;
+use super::supervisor::{
+    ActiveSidecar, RemoteSupervisor, resolve_sidecar_bin_for_agent, snapshot_download_accel,
+};
+use crate::domain::codec::base64_decode;
+use crate::domain::submodule_cli::upstream_submodule_version;
+use crate::services::pty::PtyEvent;
+use crate::services::shell::ShellOutputChunk;
+use crate::state::MinimalAgent;
+
+#[cfg(test)]
+fn inprocess_fallback_client(
+    addr: String,
+    token: String,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>> {
+    Box::pin(async move { zhuye_remote_host::ipc_client::run_sidecar_client(&addr, &token).await })
+}
+
+fn current_zhuye_home_str(agent: &MinimalAgent) -> Option<String> {
+    if agent.inner.host_workspace.is_isolated()
+        && let Some(p) = agent.inner.host_workspace.remote_config_file()
+        && let Some(dir) = p.parent()
+    {
+        return Some(dir.display().to_string());
+    }
+    std::env::var("ZHUYE_HOME")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+}
+
+pub(super) async fn spawn_and_handshake(
+    agent: &MinimalAgent,
+    sup: &RemoteSupervisor,
+) -> Result<Arc<ActiveSidecar>, String> {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| format!("绑定 remote-host IPC 监听失败: {e}"))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let token = uuid::Uuid::new_v4().to_string();
+    let addr = format!("127.0.0.1:{port}");
+
+    let bin_opt: Option<PathBuf> = resolve_sidecar_bin_for_agent(agent);
+    let mut child = if let Some(ref bin_path) = bin_opt {
+        let mut cmd = Command::new(bin_path);
+        cmd.arg("--connect")
+            .arg(&addr)
+            .env("ZHUYE_SIDECAR_TOKEN", &token)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit());
+        crate::win_process::apply_windows_no_window_std(&mut cmd);
+        let c = cmd
+            .spawn()
+            .map_err(|e| format!("启动 {} 失败: {e}", bin_path.display()))?;
+        Some(c)
+    } else {
+        #[cfg(test)]
+        {
+            let spawner = INPROCESS_TEST_SPAWNER
+                .get()
+                .copied()
+                .unwrap_or(inprocess_fallback_client);
+            let a_c = addr.clone();
+            let t_c = token.clone();
+            agent.spawn_task(async move {
+                if let Err(e) = spawner(a_c, t_c).await {
+                    tracing::debug!(target: "zhuye_remote", "in-process sidecar exited: {e}");
+                }
+            });
+            None
+        }
+        #[cfg(all(not(test), feature = "test-support"))]
+        {
+            let Some(&spawner) = INPROCESS_TEST_SPAWNER.get() else {
+                return Err(
+                    "未找到 zhuye-remote-host 可执行文件，请先在扩展中心下载或重装扩展".to_string(),
+                );
+            };
+            let a_c = addr.clone();
+            let t_c = token.clone();
+            agent.spawn_task(async move {
+                if let Err(e) = spawner(a_c, t_c).await {
+                    tracing::debug!(target: "zhuye_remote", "in-process sidecar exited: {e}");
+                }
+            });
+            None
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        {
+            return Err(
+                "未找到 zhuye-remote-host 可执行文件，请先在扩展中心下载安装「Remote Connect」"
+                    .to_string(),
+            );
+        }
+    };
+
+    let stream = accept_or_child_exit(&listener, &mut child).await?;
+    let _ = stream.set_nodelay(true);
+    let (mut reader, mut writer) = stream.into_split();
+
+    zhuye_remote_ipc::write_frame(
+        &mut writer,
+        &HostToRemoteMsg::Hello {
+            token,
+            protocol_version: REMOTE_IPC_PROTOCOL_VERSION,
+            submodule_version: upstream_submodule_version().to_string(),
+            zhuye_home: current_zhuye_home_str(agent),
+            is_isolated: agent.inner.host_workspace.is_isolated(),
+            config: agent.remote_config(),
+            download_accel: snapshot_download_accel(),
+        },
+    )
+    .await?;
+
+    let ready: RemoteToHostMsg =
+        tokio::time::timeout(Duration::from_secs(10), read_frame(&mut reader))
+            .await
+            .map_err(|_| "等待 remote-host Ready 响应超时".to_string())??;
+    let (sidecar_version, status_port) = match ready {
+        RemoteToHostMsg::Ready {
+            protocol_version,
+            sidecar_version,
+            status_port,
+        } => {
+            if protocol_version != REMOTE_IPC_PROTOCOL_VERSION {
+                return Err(format!("remote-host 协议版本不兼容: {protocol_version}"));
+            }
+            (sidecar_version, status_port)
+        }
+        _ => return Err("remote-host 首帧应为 Ready".to_string()),
+    };
+
+    sup.status_port
+        .store(status_port.unwrap_or(0), Ordering::Release);
+    *sup.remote_status.write() = RemoteStatus {
+        state: "connected".to_string(),
+        message: status_port.map(|p| format!("P2P/状态服务已监听 :{p}")),
+        endpoint: status_port.map(|p| format!("0.0.0.0:{p}")),
+        since_ms: Some(chrono::Utc::now().timestamp_millis()),
+    };
+
+    let (write_tx, mut write_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let cancel = CancellationToken::new();
+    let active = Arc::new(ActiveSidecar {
+        write_tx: write_tx.clone(),
+        cancel: cancel.clone(),
+        child: ParkingMutex::new(child),
+        hosted_sessions: Arc::new(HostedSessionPool::new()),
+        hosted_pty: Arc::new(HostedPtyPool::new()),
+        pending: Arc::new(Mutex::new(HashMap::new())),
+        sidecar_version,
+        bin_path: bin_opt,
+    });
+
+    let cancel_w = cancel.clone();
+    agent.spawn_task(async move {
+        loop {
+            tokio::select! {
+                _ = cancel_w.cancelled() => break,
+                maybe_bytes = write_rx.recv() => match maybe_bytes {
+                    Some(bytes) => {
+                        if writer.write_all(&bytes).await.is_err() || writer.flush().await.is_err() {
+                            break;
+                        }
+                    }
+                    None => break,
+                }
+            }
+        }
+    });
+
+    let agent_r = agent.clone();
+    let active_r = active.clone();
+    agent.spawn_task(async move {
+        loop {
+            let msg: RemoteToHostMsg = tokio::select! {
+                _ = active_r.cancel.cancelled() => break,
+                res = read_frame(&mut reader) => match res {
+                    Ok(m) => m,
+                    Err(_) => break,
+                }
+            };
+            match msg {
+                RemoteToHostMsg::Ready { .. } => {}
+                RemoteToHostMsg::Response { req_id, result } => {
+                    if let Some(tx) = active_r.pending.lock().await.remove(&req_id) {
+                        let _ = tx.send(result);
+                    }
+                }
+                RemoteToHostMsg::ReverseRequest { rev_id, req } => {
+                    let a_c = agent_r.clone();
+                    let s_c = active_r.clone();
+                    let tx_c = write_tx.clone();
+                    tokio::spawn(async move {
+                        let result = handle_reverse_request(
+                            &a_c,
+                            &s_c.hosted_sessions,
+                            &s_c.hosted_pty,
+                            &tx_c,
+                            req,
+                        )
+                        .await;
+                        let encoded =
+                            zhuye_remote_ipc::encode_frame(&HostToRemoteMsg::ReverseResponse {
+                                rev_id,
+                                result,
+                            })
+                            .or_else(|err| {
+                                zhuye_remote_ipc::encode_frame(&HostToRemoteMsg::ReverseResponse {
+                                    rev_id,
+                                    result: Err(format!("宿主反向响应编码失败: {err}")),
+                                })
+                            });
+                        if let Ok(bytes) = encoded {
+                            let _ = tx_c.send(bytes);
+                        }
+                    });
+                }
+                RemoteToHostMsg::Push { event } => {
+                    dispatch_sidecar_push(&agent_r, event);
+                }
+            }
+        }
+        active_r.cancel.cancel();
+        let sup_ref = &agent_r.inner.remote_manager;
+        sup_ref.status_port.store(0, Ordering::Release);
+        *sup_ref.remote_status.write() = RemoteStatus::disconnected("Sidecar 连接已关闭");
+        let mut pending = active_r.pending.lock().await;
+        for (_, tx) in pending.drain() {
+            let _ = tx.send(Err("remote-host Sidecar 进程意外退出".to_string()));
+        }
+    });
+
+    Ok(active)
+}
+
+fn dispatch_sidecar_push(agent: &MinimalAgent, event: SidecarPushEvent) {
+    let sup = &agent.inner.remote_manager;
+    match event {
+        SidecarPushEvent::ConnectProgress { op_id, stage } => {
+            let _ = sup.progress_tx.send((op_id, stage));
+        }
+        SidecarPushEvent::ScopedRemoteEvent { sid, event } => {
+            let is_fg = agent.foreground_remote_session().as_deref() == Some(sid.as_str());
+            agent
+                .sessions()
+                .emit_scoped_remote_event(&sid, is_fg, *event);
+        }
+        SidecarPushEvent::PtyEvent(dto) => match dto {
+            PtyEventDto::Output { id, data_b64 } => {
+                if let Some(cb) = sup.pty_callbacks.lock().get(&id).cloned()
+                    && let Some(data) = base64_decode(&data_b64)
+                {
+                    cb(PtyEvent::Output { id, data });
+                }
+            }
+            PtyEventDto::Exit { id, .. } => {
+                if let Some(cb) = sup.pty_callbacks.lock().remove(&id) {
+                    cb(PtyEvent::Exit { id });
+                }
+            }
+        },
+        SidecarPushEvent::StatusServerStateChanged { port } => {
+            sup.status_port.store(port.unwrap_or(0), Ordering::Release);
+            *sup.remote_status.write() = match port {
+                Some(p) => RemoteStatus {
+                    state: "connected".into(),
+                    message: Some(format!("P2P/状态服务已监听 :{p}")),
+                    endpoint: Some(format!("0.0.0.0:{p}")),
+                    since_ms: Some(chrono::Utc::now().timestamp_millis()),
+                },
+                None => RemoteStatus::disconnected("P2P/状态服务已停止"),
+            };
+        }
+        SidecarPushEvent::SshShellOutput { id, stream, data } => {
+            if let Some((seq_lock, cb)) = sup.shell_callbacks.lock().get(&id).cloned() {
+                let mut seq = seq_lock.lock();
+                *seq = seq.saturating_add(1);
+                cb(ShellOutputChunk {
+                    session_id: id,
+                    stream,
+                    data,
+                    seq: *seq,
+                });
+            }
+        }
+        SidecarPushEvent::SshShellExited { id, data } => {
+            if let Some((seq_lock, cb)) = sup.shell_callbacks.lock().remove(&id) {
+                let mut seq = seq_lock.lock();
+                *seq = seq.saturating_add(1);
+                cb(ShellOutputChunk {
+                    session_id: id,
+                    stream: "exit".into(),
+                    data,
+                    seq: *seq,
+                });
+            }
+        }
+    }
+}
+
+async fn accept_or_child_exit(
+    listener: &TcpListener,
+    child: &mut Option<std::process::Child>,
+) -> Result<tokio::net::TcpStream, String> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(c) = child.as_mut()
+            && let Ok(Some(st)) = c.try_wait()
+        {
+            return Err(format!(
+                "zhuye-remote-host Sidecar 在建立握手前已提前退出（{st}）"
+            ));
+        }
+        let step = tokio::time::Instant::now() + Duration::from_millis(50);
+        let remain = step
+            .min(deadline)
+            .saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remain, listener.accept()).await {
+            Ok(Ok((stream, _))) => return Ok(stream),
+            Ok(Err(e)) => return Err(format!("接收 remote-host 连接失败: {e}")),
+            Err(_) if tokio::time::Instant::now() >= deadline => {
+                return Err("等待 zhuye-remote-host Sidecar 握手连接超时".to_string());
+            }
+            Err(_) => continue,
+        }
+    }
+}

@@ -154,7 +154,7 @@ pub async fn download_and_install_release_plugin(
     })
 }
 
-async fn resolve_asset_sha256(
+pub(super) async fn resolve_asset_sha256(
     client: &reqwest::Client,
     repo: &str,
     tag: &str,

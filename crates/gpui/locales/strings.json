@@ -12603,10 +12603,6 @@
     "en": "Arena Leaderboard",
     "zh-CN": "盲测胜率榜"
   },
-  "settings.models.freeBadge": {
-    "en": "Free",
-    "zh-CN": "免费"
-  },
   "settings.models.tosSensitiveBadge": {
     "en": "ToS Risk",
     "zh-CN": "训练条款提示"
@@ -13586,5 +13582,121 @@
   "chat.remote.badgeTailscale": {
     "en": "Tailscale P2P · {peer} · {cwd}",
     "zh-CN": "Tailscale P2P · {peer} · {cwd}"
+  },
+  "marketplace.rcTitle": {
+    "en": "Remote Connect (remote-connect)",
+    "zh-CN": "远程协同扩展 (remote-connect)"
+  },
+  "marketplace.rcDesc": {
+    "en": "Optional standalone Sidecar enabling Tailscale P2P same-account shared workspaces & SSH remote development. Zero open ports until installed and enabled.",
+    "zh-CN": "可选独立扩展进程：提供 Tailscale P2P 同账号工作区协同与 SSH 远程开发能力；默认不安装、零后台进程且零端口监听。"
+  },
+  "marketplace.rcInstallReleaseBtn": {
+    "en": "Download & Enable (gh-proxy)",
+    "zh-CN": "加速下载并启用 (gh-proxy)"
+  },
+  "marketplace.rcReinstallBtn": {
+    "en": "Reinstall",
+    "zh-CN": "重新下载"
+  },
+  "marketplace.rcInstallLocalBtn": {
+    "en": "Install Local Build",
+    "zh-CN": "本机产物安装"
+  },
+  "marketplace.rcEnableBtn": {
+    "en": "Enable",
+    "zh-CN": "启用扩展"
+  },
+  "marketplace.rcDisableBtn": {
+    "en": "Disable",
+    "zh-CN": "停用扩展"
+  },
+  "marketplace.rcUninstallBtn": {
+    "en": "Uninstall",
+    "zh-CN": "卸载"
+  },
+  "marketplace.rcOpenPanelBtn": {
+    "en": "Open Remote Panel",
+    "zh-CN": "打开远程面板"
+  },
+  "marketplace.rcInstallingBtn": {
+    "en": "Installing…",
+    "zh-CN": "正在安装…"
+  },
+  "marketplace.rcNotInstalled": {
+    "en": "Not Installed (Zero-Port)",
+    "zh-CN": "未安装（零端口纯净态）"
+  },
+  "marketplace.rcSidecarRunning": {
+    "en": "Sidecar Active",
+    "zh-CN": "Sidecar 运行中"
+  },
+  "marketplace.rcSidecarStopped": {
+    "en": "Sidecar Standby",
+    "zh-CN": "Sidecar 待机"
+  },
+  "marketplace.rcSidecarPort": {
+    "en": "Sidecar Active · P2P :{port}",
+    "zh-CN": "Sidecar 运行中 · P2P :{port}"
+  },
+  "marketplace.rcInstalledToast": {
+    "en": "remote-connect extension installed and enabled",
+    "zh-CN": "remote-connect 扩展已安装并启用"
+  },
+  "marketplace.rcToggledToast": {
+    "en": "remote-connect extension state updated",
+    "zh-CN": "remote-connect 扩展状态已更新"
+  },
+  "marketplace.rcUninstalledToast": {
+    "en": "remote-connect extension uninstalled",
+    "zh-CN": "remote-connect 扩展已卸载"
+  },
+  "remote.ext.gateTitle": {
+    "en": "Remote Connect Extension Required",
+    "zh-CN": "远程协同扩展尚未就绪"
+  },
+  "remote.ext.gateDescNotInstalled": {
+    "en": "Install the optional remote-connect extension to unlock Tailscale P2P shared workspaces and SSH remote sessions. Clean installs keep port 4732 closed.",
+    "zh-CN": "为保持桌面端轻量纯净，Tailscale P2P 与 SSH 远程能力以可选扩展提供（未安装时不启动 Sidecar 也不监听 4732 端口）。"
+  },
+  "remote.ext.gateDescDisabled": {
+    "en": "remote-connect is installed but currently disabled. Enable it to start Sidecar and Tailscale/SSH features.",
+    "zh-CN": "已安装 remote-connect 扩展但当前处于停用状态，启用后即可拉起 Sidecar 并使用 Tailscale / SSH 功能。"
+  },
+  "remote.ext.openMarketplaceBtn": {
+    "en": "Open Extension Center",
+    "zh-CN": "前往扩展中心"
+  },
+  "remote.mesh.manualPh": {
+    "en": "Direct Peer IP / IP:port (e.g. 100.107.6.115:4732)",
+    "zh-CN": "手动输入对端 IP[:port]（如 100.107.6.115:4732）"
+  },
+  "remote.mesh.manualProbeBtn": {
+    "en": "Direct Probe",
+    "zh-CN": "手动直连探测"
+  },
+  "remote.mesh.probing": {
+    "en": "Probing…",
+    "zh-CN": "探测中…"
+  },
+  "remote.mesh.localIpsLabel": {
+    "en": "Local IPs: {ips}",
+    "zh-CN": "本机 Tailscale IP: {ips}"
+  },
+  "remote.mesh.cliNotRunning": {
+    "en": "Tailscale CLI inactive or unreachable (direct IP[:port] probe still works)",
+    "zh-CN": "本机 Tailscale CLI 未运行或不可用（仍可输入对端 IP[:port] 手动直连）"
+  },
+  "remote.mesh.probeManualOk": {
+    "en": "Connected to peer {name}",
+    "zh-CN": "已连上对端节点 {name}"
+  },
+  "tailscale.dialog.manualPh": {
+    "en": "Manual peer IP[:port] (e.g. 100.107.6.115:4732)",
+    "zh-CN": "手动直连节点 IP[:port]（如 100.107.6.115:4732）"
+  },
+  "tailscale.dialog.probeBtn": {
+    "en": "Probe IP",
+    "zh-CN": "直连探测"
   }
 }

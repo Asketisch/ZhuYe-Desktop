@@ -10,4 +10,7 @@ pub mod plugins_tab;
 #[cfg(all(test, feature = "test-support"))]
 mod plugins_tests;
 pub mod release_plugins_card;
+pub mod remote_connect_card;
+#[cfg(all(test, feature = "test-support"))]
+mod remote_connect_card_tests;
 pub mod skills_tab;

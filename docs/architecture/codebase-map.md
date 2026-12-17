@@ -24,7 +24,7 @@
 1. 上游引擎 / 协议类型：`zhuye-agent/crates/protocol/protocol/src/{event.rs,event_msg/mod.rs,op.rs,item.rs,submission.rs}` 或 `zhuye-*` 核心 crate（在 ZhuYe 上游仓库修改后升级 submodule，见 [../development/submodule-sync.md](../development/submodule-sync.md)）
 2. 跨运行时 UI 无关领域逻辑与宿主机服务：`crates/desktop-host/src/domain/<domain>.rs` → `crates/desktop-host/src/services/<domain>`（+ `crates/desktop-host/src/state/`）
 3. 无头桥接测试面（如向 CLI/网关全链路暴露）：`crates/desktop-host/examples/desktop_ipc_bridge/`
-4. 嵌入式浏览器协议与独立 Sidecar（如涉及浏览器能力）：`crates/browser-ipc/` 与 `crates/browser-host/`
+4. 嵌入式浏览器与远程扩展协议与 Sidecar：`crates/browser-ipc/`、`crates/browser-host/`、`crates/remote-ipc/`、`crates/remote-host/` 与 `plugins/remote-connect/`
 5. 纯 Rust GPUI 状态与事件归约：`crates/gpui/src/stores/{agent_store,agent_effects,reducer,background_sessions}.rs` + `crates/gpui/src/app/runtime.rs`
 6. 纯 Rust GPUI 原生视图与控件：`crates/gpui/src/ui/<domain>/` 与 `crates/gpui/src/widgets/`
 
@@ -55,7 +55,7 @@
 | 更改运行时内置扩展工具接线（`memory` / `preference` / `cron` / `queue`） | `crates/desktop-host/src/state/construct/exec_tools.rs`（逻辑单源在 `zhuye-agent/crates/runtime/session/`，不复制）、`crates/gpui/src/ui/knowledge/memory/memory_preferences.rs` |
 | 更改偏好审批（接受 / 拒绝 / 忘记） | `crates/desktop-host/src/services/preference.rs`、`crates/gpui/src/ui/knowledge/memory/{memory_preferences,memory_page}.rs` |
 | 更改 OS 沙箱开关、出站域名白名单与 `.git` 写保护 | `crates/desktop-host/src/domain/sandbox.rs`、`crates/desktop-host/src/state/governance/{sandbox,sandbox_writable}.rs`、`crates/desktop-host/src/state/submit.rs`、`crates/desktop-host/src/services/connect/sandbox.rs`、`crates/gpui/src/ui/connect/sandbox_page.rs` |
-| 更改 SSH 远程接入与 Tailscale 状态探测 | `crates/desktop-host/src/state/{remote,remote_config}.rs`、`crates/desktop-host/src/services/connect/remote.rs`、`crates/desktop-host/src/domain/tailscale.rs`、`crates/gpui/src/ui/connect/{remote_page,remote_ssh,remote_daemon}.rs` |
+| 更改 SSH 远程接入、Tailscale 局域组网与 `remote-connect` 可选扩展 | `crates/remote-ipc/`、`crates/remote-host/`、`plugins/remote-connect/`、`crates/desktop-host/src/remote_ext/`、`crates/desktop-host/src/services/{plugins/remote_connect,connect/remote,connect/tailscale_mesh}.rs`、`crates/gpui/src/ui/knowledge/extensions/remote_connect_card.rs`、`crates/gpui/src/ui/connect/{remote_page,remote_ssh,remote_daemon,remote_tailscale_mesh,remote_tailscale_peer}.rs`、`crates/gpui/src/ui/harness/dialogs/{ssh_workspace*,tailscale_workspace*}.rs` |
 | 增删命令面板条目 | `crates/gpui/src/ui/harness/{palette,palette_catalog}.rs` |
 | 改动任务板 / Subagents / Automation / Pipeline / Goals | `crates/gpui/src/ui/orchestration/`、`crates/desktop-host/src/services/orchestration/` |
 | 更改主题 / 设计令牌 | `crates/gpui/src/theme/{mod,tokens,ctx_palette}.rs`、`crates/gpui/src/ui/primitives.rs` |

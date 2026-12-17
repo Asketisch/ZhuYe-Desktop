@@ -1,13 +1,20 @@
-//! 远程设备接入（iOS daemon 配置 / Tailscale 探测 / SSH 远程开发会话 / 只读状态服务器）宿主服务。
+//! `remote-connect` 扩展状态查询、Tailscale P2P 网格发现、统一远程会话与 HTTP 服务控制。
 
-pub use crate::domain::tailscale::{TailscalePeerDevice, TailscaleStatus, TailscaleUserProfile};
 use serde::Serialize;
+use tokio::sync::mpsc::UnboundedSender;
+use zhuye_protocol::SessionInfo;
+pub use zhuye_remote_ipc::{
+    DiscoveredTailscalePeer, RemoteConfig, RemoteConnectStage, RemoteDirBrowseListing,
+    RemoteExtensionHealth, RemoteHost, RemoteSessionInfo, SidecarRequest, SidecarResponse,
+    TailscaleMeshDiscovery, TailscalePeerDevice, TailscalePeerEndpoint, TailscaleStatus,
+    TailscaleTrustMode, TailscaleUserProfile,
+};
 
 use crate::error::{HostError, HostResult};
-pub use crate::state::remote::{RemoteConnectStage, RemoteHost};
-pub use crate::state::{MinimalAgent, RemoteConfig, TailscaleTrustMode};
+use crate::remote_ext;
+use crate::state::MinimalAgent;
 
-/// 远程配置的脱敏快照（不外泄完整 auth_token，仅汇报就绪状态）。
+/// 远程配置的脱敏快照（不外泄完整 auth_token）。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteConfigSnapshot {
@@ -22,6 +29,7 @@ pub struct RemoteConfigSnapshot {
     pub trust_mode: TailscaleTrustMode,
     pub allow_remote_write: bool,
     pub local_cli_pin_submodule: bool,
+    pub manual_peers: String,
 }
 
 impl From<&RemoteConfig> for RemoteConfigSnapshot {
@@ -38,21 +46,26 @@ impl From<&RemoteConfig> for RemoteConfigSnapshot {
             trust_mode: cfg.trust_mode,
             allow_remote_write: cfg.allow_remote_write,
             local_cli_pin_submodule: cfg.local_cli_pin_submodule,
+            manual_peers: cfg.manual_peers.clone(),
         }
     }
 }
 
-/// 活跃或断线可恢复 SSH 远程会话信息。
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteSessionInfo {
-    pub sid: String,
-    pub host: String,
-    pub cwd: String,
-    pub is_foreground: bool,
-    pub connected: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub disconnect_reason: Option<String>,
+/// 扩展是否已安装且在配置中启用。
+pub fn is_remote_extension_ready(agent: &MinimalAgent) -> bool {
+    remote_ext::is_remote_extension_ready(agent)
+}
+
+/// 查询 `remote-connect` 扩展安装/启用/Sidecar 健康状态。
+pub async fn remote_extension_health(agent: &MinimalAgent) -> RemoteExtensionHealth {
+    remote_ext::extension_health(agent).await
+}
+
+/// 按当前扩展启用与配置状态同步拉起、更新或停止 Sidecar（仅当已安装且启用时启动）。
+pub async fn sync_remote_extension_runtime(agent: &MinimalAgent) {
+    if let Err(err) = remote_ext::sync_extension_state(agent).await {
+        tracing::warn!(target: "zhuye_remote", %err, "同步 remote-connect Sidecar 状态失败");
+    }
 }
 
 /// 读取当前远程配置快照。
@@ -60,270 +73,251 @@ pub fn get_remote_config(agent: &MinimalAgent) -> RemoteConfigSnapshot {
     RemoteConfigSnapshot::from(&agent.remote_config())
 }
 
-/// 更新进程内远程配置并返回最新快照。
+/// 写入进程内远程配置并持久化至 `$ZHUYE_HOME/remote.toml`，同时异步通知运行中的 Sidecar 热更新。
 pub fn set_remote_config(agent: &MinimalAgent, cfg: RemoteConfig) -> RemoteConfigSnapshot {
-    agent.set_remote_config(cfg);
-    get_remote_config(agent)
+    let saved = agent.set_remote_config(cfg);
+    let agent_c = agent.clone();
+    agent.spawn_task(async move {
+        let _ = remote_ext::sync_extension_state(&agent_c).await;
+    });
+    RemoteConfigSnapshot::from(&saved)
+}
+
+/// 带建连阶段进度实时转发的 Sidecar RPC 调用辅助。
+pub(super) async fn call_with_progress<F, T>(
+    agent: &MinimalAgent,
+    progress_tx: Option<&UnboundedSender<RemoteConnectStage>>,
+    req: SidecarRequest,
+    extract: F,
+) -> HostResult<T>
+where
+    F: FnOnce(SidecarResponse) -> HostResult<T>,
+{
+    let op_id = progress_tx.map(|_| uuid::Uuid::new_v4().to_string());
+    let forward_task = progress_tx.and_then(|tx| {
+        let id = op_id.clone()?;
+        let mut rx = remote_ext::subscribe_progress(agent);
+        let tx_c = tx.clone();
+        Some(tokio::spawn(async move {
+            while let Ok((ev_id, stage)) = rx.recv().await {
+                if ev_id == id {
+                    let _ = tx_c.send(stage);
+                }
+            }
+        }))
+    });
+    let req_with_op = inject_op_id(req, op_id);
+    let res = remote_ext::call_sidecar(agent, req_with_op).await;
+    if let Some(handle) = forward_task {
+        handle.abort();
+    }
+    extract(res?)
+}
+
+fn inject_op_id(req: SidecarRequest, op_id: Option<String>) -> SidecarRequest {
+    match req {
+        SidecarRequest::PeerResumeSession {
+            endpoint,
+            cwd,
+            sid,
+            unhide,
+            ..
+        } => SidecarRequest::PeerResumeSession {
+            op_id,
+            endpoint,
+            cwd,
+            sid,
+            unhide,
+        },
+        SidecarRequest::SshBootstrap {
+            host_name,
+            password,
+            ..
+        } => SidecarRequest::SshBootstrap {
+            op_id,
+            host_name,
+            password,
+        },
+        SidecarRequest::SshConnect {
+            host_name,
+            cwd,
+            password,
+            resume_sid,
+            ..
+        } => SidecarRequest::SshConnect {
+            op_id,
+            host_name,
+            cwd,
+            password,
+            resume_sid,
+        },
+        other => other,
+    }
 }
 
 /// 探测本机 Tailscale 运行状态。
-pub async fn tailscale_detect() -> TailscaleStatus {
-    crate::domain::tailscale::detect().await
-}
-
-/// 返回 Tailscale daemon 命令提示。
-pub async fn tailscale_daemon_command() -> String {
-    crate::domain::tailscale::daemon_command_preview().await
-}
-
-/// 列出已保存的 SSH 远程主机。
-pub fn list_remote_hosts() -> Vec<RemoteHost> {
-    crate::state::remote::load_hosts()
-}
-
-/// 新增或按名称覆盖保存一台远程主机（仅密钥模式）。
-pub fn save_remote_host(
-    name: String,
-    host: String,
-    port: Option<u16>,
-    user: Option<String>,
-) -> HostResult<Vec<RemoteHost>> {
-    save_remote_host_with_password(name, host, port, user, None)
-}
-
-/// 新增或更新远程主机；传入非空密码时加密保存至 `zhuye-secrets`（`None` 时保留既有密钥标志或无密码）。
-pub fn save_remote_host_with_password(
-    name: String,
-    host: String,
-    port: Option<u16>,
-    user: Option<String>,
-    password: Option<String>,
-) -> HostResult<Vec<RemoteHost>> {
-    let name = name.trim().to_string();
-    let host = crate::state::remote::validate_ssh_target(&host)
-        .map_err(|msg| HostError { msg })?
-        .to_string();
-    if name.is_empty() {
-        return Err(HostError {
-            msg: "name 与 host 不能为空".into(),
-        });
+pub async fn tailscale_detect(agent: &MinimalAgent) -> HostResult<TailscaleStatus> {
+    match remote_ext::call_sidecar(agent, SidecarRequest::TailscaleDetect).await? {
+        SidecarResponse::TailscaleStatus(st) => Ok(*st),
+        _ => Err(HostError {
+            msg: "Sidecar 返回非预期 TailscaleDetect 响应".into(),
+        }),
     }
-    let clean_user = match user.map(|u| u.trim().to_string()).filter(|u| !u.is_empty()) {
-        Some(u) => Some(
-            crate::state::remote::validate_ssh_user(&u)
-                .map_err(|msg| HostError { msg })?
-                .to_string(),
-        ),
-        None => None,
-    };
-    let mut hosts = crate::state::remote::load_hosts();
-    let existing = hosts.iter().find(|h| h.name == name).cloned();
-    let existing_has_pw = existing.as_ref().is_some_and(|h| h.has_password);
-    let clean_pw = password
-        .as_deref()
-        .map(|s| s.trim_end_matches(['\r', '\n']))
-        .filter(|s| !s.is_empty());
-    let has_password = if let Some(pw) = clean_pw {
-        crate::state::remote::askpass::store_ssh_password(&name, pw).map_err(HostError::from)?;
-        true
-    } else {
-        existing_has_pw
-    };
-    let entry = RemoteHost {
-        name,
-        host,
-        port: port.unwrap_or(22),
-        user: clean_user,
-        has_password,
-        sync_local_models: existing.as_ref().is_none_or(|h| h.sync_local_models),
-        default_cwd: existing.as_ref().and_then(|h| h.default_cwd.clone()),
-        ssh_bin: existing.as_ref().and_then(|h| h.ssh_bin.clone()),
-        auto_upgrade_cli: existing.as_ref().is_none_or(|h| h.auto_upgrade_cli),
-        bootstrap_strategy: existing
-            .as_ref()
-            .map(|h| h.bootstrap_strategy)
-            .unwrap_or_default(),
-    };
-    match hosts.iter_mut().find(|h| h.name == entry.name) {
-        Some(slot) => *slot = entry,
-        None => hosts.push(entry),
+}
+
+/// 返回 Tailscale daemon 启动建议命令。
+pub async fn tailscale_daemon_command(agent: &MinimalAgent) -> HostResult<String> {
+    match remote_ext::call_sidecar(agent, SidecarRequest::TailscaleDaemonCommand).await? {
+        SidecarResponse::String(s) => Ok(s),
+        _ => Err(HostError {
+            msg: "Sidecar 返回非预期 TailscaleDaemonCommand 响应".into(),
+        }),
     }
-    crate::state::remote::save_hosts(&hosts).map_err(HostError::from)?;
-    Ok(hosts)
 }
 
-/// 完整保存或更新远程主机配置（包含自动升级开关与 bootstrap 策略）。
-pub fn save_remote_host_full(
-    mut entry: RemoteHost,
-    password: Option<String>,
-) -> HostResult<Vec<RemoteHost>> {
-    entry.name = entry.name.trim().to_string();
-    entry.host = crate::state::remote::validate_ssh_target(&entry.host)
-        .map_err(|msg| HostError { msg })?
-        .to_string();
-    if entry.name.is_empty() {
-        return Err(HostError {
-            msg: "name 与 host 不能为空".into(),
-        });
-    }
-    entry.user = match entry
-        .user
-        .map(|u| u.trim().to_string())
-        .filter(|u| !u.is_empty())
-    {
-        Some(u) => Some(
-            crate::state::remote::validate_ssh_user(&u)
-                .map_err(|msg| HostError { msg })?
-                .to_string(),
-        ),
-        None => None,
-    };
-    let mut hosts = crate::state::remote::load_hosts();
-    let existing_has_pw = hosts
-        .iter()
-        .find(|h| h.name == entry.name)
-        .is_some_and(|h| h.has_password);
-    let clean_pw = password
-        .as_deref()
-        .map(|s| s.trim_end_matches(['\r', '\n']))
-        .filter(|s| !s.is_empty());
-    entry.has_password = if let Some(pw) = clean_pw {
-        crate::state::remote::askpass::store_ssh_password(&entry.name, pw)
-            .map_err(HostError::from)?;
-        true
-    } else {
-        existing_has_pw
-    };
-    match hosts.iter_mut().find(|h| h.name == entry.name) {
-        Some(slot) => *slot = entry,
-        None => hosts.push(entry),
-    }
-    crate::state::remote::save_hosts(&hosts).map_err(HostError::from)?;
-    Ok(hosts)
-}
-
-/// 移除指定远程主机。
-pub fn remove_remote_host(name: &str) -> HostResult<Vec<RemoteHost>> {
-    let mut hosts = crate::state::remote::load_hosts();
-    hosts.retain(|h| h.name != name);
-    crate::state::remote::save_hosts(&hosts).map_err(HostError::from)?;
-    crate::state::remote::askpass::delete_ssh_password(name);
-    Ok(hosts)
-}
-
-/// 探测远端 SSH 连通性与 `zhuye --version`。
-pub async fn test_remote_host(
-    host: String,
-    port: Option<u16>,
-    user: Option<String>,
-) -> HostResult<String> {
-    test_remote_host_with_password(None, host, port, user, None).await
-}
-
-fn resolve_effective_password(
-    host_name: Option<&str>,
-    has_password: bool,
-    explicit: Option<String>,
-) -> Option<String> {
-    if let Some(pw) = explicit.filter(|s| !s.trim_end_matches(['\r', '\n']).is_empty()) {
-        return Some(pw);
-    }
-    if has_password && let Some(name) = host_name {
-        return crate::state::remote::askpass::load_ssh_password(name);
-    }
-    None
-}
-
-/// 同 [`test_remote_host`]，支持显式或从加密密库读取已保存 SSH 密码。
-pub async fn test_remote_host_with_password(
-    host_name: Option<String>,
-    host: String,
-    port: Option<u16>,
-    user: Option<String>,
-    password: Option<String>,
-) -> HostResult<String> {
-    let valid_host = crate::state::remote::validate_ssh_target(&host)
-        .map_err(|msg| HostError { msg })?
-        .to_string();
-    let valid_user = match user.filter(|u| !u.trim().is_empty()) {
-        Some(u) => Some(
-            crate::state::remote::validate_ssh_user(&u)
-                .map_err(|msg| HostError { msg })?
-                .to_string(),
-        ),
-        None => None,
-    };
-    let saved_entry = host_name.as_deref().and_then(|n| {
-        crate::state::remote::load_hosts()
-            .into_iter()
-            .find(|h| h.name == n)
-    });
-    let saved_has_pw = saved_entry.as_ref().is_some_and(|h| h.has_password);
-    let effective_pw = resolve_effective_password(host_name.as_deref(), saved_has_pw, password);
-    let entry = RemoteHost {
-        name: host_name.unwrap_or_else(|| "probe".into()),
-        host: valid_host,
-        port: port.unwrap_or(22),
-        user: valid_user,
-        has_password: effective_pw.is_some(),
-        sync_local_models: saved_entry.as_ref().is_none_or(|h| h.sync_local_models),
-        default_cwd: saved_entry.as_ref().and_then(|h| h.default_cwd.clone()),
-        ssh_bin: saved_entry.as_ref().and_then(|h| h.ssh_bin.clone()),
-        auto_upgrade_cli: saved_entry.as_ref().is_none_or(|h| h.auto_upgrade_cli),
-        bootstrap_strategy: saved_entry
-            .as_ref()
-            .map(|h| h.bootstrap_strategy)
-            .unwrap_or_default(),
-    };
-    crate::state::remote::probe_host_with_password(&entry, effective_pw.as_deref())
-        .await
-        .map_err(HostError::from)
-}
-
-/// 在远端主机免 sudo 安装/引导 `zhuye` CLI。
-pub async fn bootstrap_remote_host(agent: &MinimalAgent, host: &str) -> HostResult<String> {
-    bootstrap_remote_host_with_password(agent, host, None).await
-}
-
-/// 同 [`bootstrap_remote_host`]，支持可选显式或已保存 SSH 密码。
-pub async fn bootstrap_remote_host_with_password(
-    agent: &MinimalAgent,
-    host: &str,
-    password: Option<String>,
-) -> HostResult<String> {
-    bootstrap_remote_host_with_progress(agent, host, password, None).await
-}
-
-/// 同 [`bootstrap_remote_host_with_password`]，支持推送安装阶段进度（含桌面端中继切换）。
-pub async fn bootstrap_remote_host_with_progress(
-    agent: &MinimalAgent,
-    host: &str,
-    password: Option<String>,
-    progress_tx: Option<&tokio::sync::mpsc::UnboundedSender<RemoteConnectStage>>,
-) -> HostResult<String> {
-    let entry = crate::state::remote::load_hosts()
-        .into_iter()
-        .find(|h| h.name == host)
-        .ok_or_else(|| HostError {
-            msg: format!("远程主机不存在: {host}"),
-        })?;
-    let effective_pw = resolve_effective_password(Some(&entry.name), entry.has_password, password);
-    crate::state::remote::bootstrap::run_with_password_and_progress(
+/// 扫描并探测本机及同 Tailscale 账号在线桌面节点。
+pub async fn discover_tailscale_mesh(agent: &MinimalAgent) -> HostResult<TailscaleMeshDiscovery> {
+    match remote_ext::call_sidecar(
         agent,
-        &entry,
-        effective_pw.as_deref(),
+        SidecarRequest::DiscoverMesh {
+            extra_manual_targets: Vec::new(),
+        },
+    )
+    .await?
+    {
+        SidecarResponse::MeshDiscovery(snap) => Ok(*snap),
+        _ => Err(HostError {
+            msg: "Sidecar 返回非预期 DiscoverMesh 响应".into(),
+        }),
+    }
+}
+
+/// 通过手动 `IP` / `IP:port` / `URL` 直接探测对端节点。
+pub async fn probe_manual_tailscale_peer(
+    agent: &MinimalAgent,
+    target: &str,
+    port_override: Option<u16>,
+) -> HostResult<DiscoveredTailscalePeer> {
+    match remote_ext::call_sidecar(
+        agent,
+        SidecarRequest::ProbeManualPeer {
+            target: target.to_string(),
+            port_override,
+        },
+    )
+    .await?
+    {
+        SidecarResponse::DiscoveredPeer(peer) => Ok(*peer),
+        _ => Err(HostError {
+            msg: "Sidecar 返回非预期 ProbeManualPeer 响应".into(),
+        }),
+    }
+}
+
+/// 浏览指定 Tailscale 节点上的目录树。
+pub async fn browse_tailscale_peer_dirs(
+    agent: &MinimalAgent,
+    endpoint: &TailscalePeerEndpoint,
+    path: Option<&str>,
+) -> HostResult<RemoteDirBrowseListing> {
+    match remote_ext::call_sidecar(
+        agent,
+        SidecarRequest::BrowsePeerDirs {
+            endpoint: endpoint.clone(),
+            path: path.map(ToOwned::to_owned),
+        },
+    )
+    .await?
+    {
+        SidecarResponse::DirListing(l) => Ok(l),
+        _ => Err(HostError {
+            msg: "Sidecar 返回非预期 BrowsePeerDirs 响应".into(),
+        }),
+    }
+}
+
+/// 拉取同账户 Tailscale 节点上的历史会话清单。
+pub async fn list_tailscale_peer_sessions(
+    agent: &MinimalAgent,
+    endpoint: &TailscalePeerEndpoint,
+    workspace: Option<&str>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+) -> HostResult<Vec<SessionInfo>> {
+    match remote_ext::call_sidecar(
+        agent,
+        SidecarRequest::ListPeerSessions {
+            endpoint: endpoint.clone(),
+            workspace: workspace.map(ToOwned::to_owned),
+            limit,
+            offset,
+        },
+    )
+    .await?
+    {
+        SidecarResponse::PeerSessions(list) => Ok(list),
+        _ => Err(HostError {
+            msg: "Sidecar 返回非预期 ListPeerSessions 响应".into(),
+        }),
+    }
+}
+
+/// 连接或恢复 Tailscale P2P 对端会话并绑定到本机前台。
+pub async fn tailscale_resume_session(
+    agent: &MinimalAgent,
+    endpoint: &TailscalePeerEndpoint,
+    cwd: &str,
+    sid: Option<&str>,
+    unhide: bool,
+    progress_tx: Option<&UnboundedSender<RemoteConnectStage>>,
+) -> HostResult<String> {
+    let dto = call_with_progress(
+        agent,
         progress_tx,
+        SidecarRequest::PeerResumeSession {
+            op_id: None,
+            endpoint: endpoint.clone(),
+            cwd: cwd.to_string(),
+            sid: sid.map(ToOwned::to_owned),
+            unhide,
+        },
+        |resp| match resp {
+            SidecarResponse::ConnectedSession(d) => Ok(d),
+            _ => Err(HostError {
+                msg: "Sidecar 返回非预期 PeerResumeSession 响应".into(),
+            }),
+        },
+    )
+    .await?;
+    crate::state::remote::record_connected_remote_session(agent, &dto, unhide);
+    crate::state::remote::bind_foreground_remote(agent, &dto.sid).await;
+    Ok(dto.sid)
+}
+
+/// 解析已保存/缓存的 `ts:<node_id>` 对端端点。
+pub async fn resolve_tailscale_endpoint(
+    agent: &MinimalAgent,
+    host_key: &str,
+) -> Option<TailscalePeerEndpoint> {
+    match remote_ext::call_sidecar(
+        agent,
+        SidecarRequest::ResolvePeerEndpoint {
+            host_key: host_key.to_string(),
+        },
     )
     .await
-    .map_err(HostError::from)
+    .ok()?
+    {
+        SidecarResponse::OptionalEndpoint(ep) => ep,
+        _ => None,
+    }
 }
 
-/// 通过 SSH 连接远端 `zhuye serve`，返回会话 id（缺失 `zhuye` 时自动经 `gh-proxy.com` 安装）。
+/// 统一建连（支持 SSH host 名称或 `ts:<node_id>` Tailscale 节点）。
 pub async fn remote_connect(agent: &MinimalAgent, host: &str, cwd: &str) -> HostResult<String> {
     remote_connect_with_password(agent, host, cwd, None).await
 }
 
-/// 同 [`remote_connect`]，支持可选显式或已保存 SSH 密码（空目录自动解析远端 `$HOME`）。
 pub async fn remote_connect_with_password(
     agent: &MinimalAgent,
     host: &str,
@@ -333,47 +327,41 @@ pub async fn remote_connect_with_password(
     remote_connect_with_progress(agent, host, cwd, password, None).await
 }
 
-/// 同 [`remote_connect_with_password`]，支持接收自动安装、配置同步与服务启动阶段进度（同时兼容 `ts:<node_id>` Tailscale P2P）。
 pub async fn remote_connect_with_progress(
     agent: &MinimalAgent,
     host: &str,
     cwd: &str,
     password: Option<String>,
-    progress_tx: Option<&tokio::sync::mpsc::UnboundedSender<RemoteConnectStage>>,
+    progress_tx: Option<&UnboundedSender<RemoteConnectStage>>,
 ) -> HostResult<String> {
     if crate::state::parse_tailscale_peer_key(host).is_some() {
-        let endpoint = crate::state::tailscale_remote::resolve_endpoint(agent, host)
+        let ep = resolve_tailscale_endpoint(agent, host)
             .await
             .ok_or_else(|| HostError {
                 msg: format!("Tailscale 节点端点未找到或已离线: {host}"),
             })?;
-        return crate::state::tailscale_remote::connect_or_resume_with_progress(
-            agent,
-            &endpoint,
-            cwd.trim(),
-            None,
-            progress_tx,
-        )
-        .await
-        .map_err(HostError::from);
+        return tailscale_resume_session(agent, &ep, cwd, None, true, progress_tx).await;
     }
-    let entry = crate::state::remote::load_hosts()
-        .into_iter()
-        .find(|h| h.name == host)
-        .ok_or_else(|| HostError {
-            msg: format!("远程主机不存在: {host}"),
-        })?;
-    let effective_pw = resolve_effective_password(Some(&entry.name), entry.has_password, password);
-    crate::state::remote::connect_or_resume_with_progress(
+    let dto = call_with_progress(
         agent,
-        &entry,
-        cwd.trim(),
-        effective_pw.as_deref(),
-        None,
         progress_tx,
+        SidecarRequest::SshConnect {
+            op_id: None,
+            host_name: host.to_string(),
+            cwd: cwd.to_string(),
+            password,
+            resume_sid: None,
+        },
+        |resp| match resp {
+            SidecarResponse::ConnectedSession(d) => Ok(d),
+            _ => Err(HostError {
+                msg: "Sidecar 返回非预期 SshConnect 响应".into(),
+            }),
+        },
     )
-    .await
-    .map_err(HostError::from)
+    .await?;
+    crate::state::remote::record_connected_remote_session(agent, &dto, true);
+    Ok(dto.sid)
 }
 
 /// 将指定远程会话设为前台会话。
@@ -387,7 +375,7 @@ pub async fn remote_bind(agent: &MinimalAgent, sid: &str) -> HostResult<()> {
     Ok(())
 }
 
-/// 清除当前远程前台绑定（返回首页或新建本地会话时调用）。
+/// 清除当前远程前台绑定。
 pub fn clear_foreground_remote(agent: &MinimalAgent) {
     crate::state::remote::set_foreground_remote(agent, None);
 }
@@ -399,42 +387,32 @@ pub async fn remote_disconnect(agent: &MinimalAgent, sid: &str) -> HostResult<()
         .map_err(HostError::from)
 }
 
-/// 列出全部已知远程会话（含活跃与断线可恢复会话）。
+/// 列出全部已知远程会话（含 Tailscale P2P 与 SSH）。
 pub async fn list_remote_sessions(agent: &MinimalAgent) -> Vec<RemoteSessionInfo> {
-    let foreground = crate::state::remote::foreground_remote(agent);
-    crate::state::remote::active_sessions(agent)
-        .await
-        .into_iter()
-        .map(|rec| RemoteSessionInfo {
-            is_foreground: foreground.as_deref() == Some(rec.sid.as_str()),
-            sid: rec.sid,
-            host: rec.host,
-            cwd: rec.cwd,
-            connected: rec.connected,
-            disconnect_reason: rec.disconnect_reason,
-        })
-        .collect()
+    crate::state::remote::active_sessions(agent).await
 }
 
-/// 启动 HTTP / Tailscale P2P 服务，返回实际绑定端口。
+/// 启动 HTTP / Tailscale P2P 服务端并返回实际绑定端口。
 pub async fn status_server_start(agent: &MinimalAgent, port: Option<u16>) -> HostResult<u16> {
-    let cfg = agent.remote_config();
-    let effective_port = port.unwrap_or(if cfg.port == 0 { 4732 } else { cfg.port });
-    crate::status_server::start(agent.clone(), effective_port, cfg.auth_token)
-        .await
-        .map_err(|e| HostError {
-            msg: format!("bind status server failed: {e}"),
-        })
+    match remote_ext::call_sidecar(agent, SidecarRequest::StatusServerStart { port }).await? {
+        SidecarResponse::OptionalU16(Some(p)) => Ok(p),
+        SidecarResponse::OptionalU16(None) => Err(HostError {
+            msg: "status server 未返回绑定端口".into(),
+        }),
+        _ => Err(HostError {
+            msg: "Sidecar 返回非预期 StatusServerStart 响应".into(),
+        }),
+    }
 }
 
-/// 停止只读状态服务器。
-pub async fn status_server_stop() {
-    crate::status_server::stop().await;
+/// 停止 HTTP / Tailscale P2P 服务端。
+pub async fn status_server_stop(agent: &MinimalAgent) {
+    let _ = remote_ext::try_call_if_running(agent, SidecarRequest::StatusServerStop).await;
 }
 
-/// 查询只读状态服务器当前绑定端口。
-pub fn status_server_state() -> Option<u16> {
-    crate::status_server::running_port()
+/// 查询当前已绑定的本地监听端口。
+pub fn status_server_state(agent: &MinimalAgent) -> Option<u16> {
+    remote_ext::status_server_port(agent)
 }
 
 #[cfg(test)]

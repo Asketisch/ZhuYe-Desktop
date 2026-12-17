@@ -83,7 +83,7 @@ tcase_log "cargo metadata(submodule 跨 workspace 解析)" \
 if [ "${BACKEND_SKIP_FMT:-0}" != "1" ]; then
     tcase_log "cargo fmt --check(自有 crate)" \
         "$RESULT_DIR/backend-fmt.log" \
-        cargo fmt -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check
+        cargo fmt -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check
 fi
 
 LOCK_ARGS=()
@@ -94,20 +94,20 @@ fi
 # ── 2. clippy（统一 --features gpui/test-support，与下方 test/doctest 共用同一特征依赖树）──
 tcase_log "cargo clippy(自有 crate --all-targets)" \
     "$RESULT_DIR/backend-clippy.log" \
-    cargo clippy ${LOCK_ARGS[@]+"${LOCK_ARGS[@]}"} -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
+    cargo clippy ${LOCK_ARGS[@]+"${LOCK_ARGS[@]}"} -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
 
 # ── 3. 测试(单元 + 能力覆盖层，先于 --doc 以统一特征编译产物)───────────────
 # 仅跑本仓库自有 crate，上游 zhuye-agent submodule 的 crate 由上游 CI 独立测试；--no-fail-fast 保留全貌。
 tcase_log "cargo test(自有 crate 单元 + 集成测试)" \
     "$RESULT_DIR/backend-test.log" \
-    run_isolated_cargo test ${LOCK_ARGS[@]+"${LOCK_ARGS[@]}"} --manifest-path "$ROOT/Cargo.toml" -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --no-fail-fast
+    run_isolated_cargo test ${LOCK_ARGS[@]+"${LOCK_ARGS[@]}"} --manifest-path "$ROOT/Cargo.toml" -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --no-fail-fast
 
 # ── 4. 文档测试(rust-testing 技能:Testing Commands)─────────────────────
 # `--all-targets` 不含 doctest(cargo 行为)—— 放在全目标测试之后并对齐相同特征，
 # 直接复用已编译 .rlib，秒级验证自有 crate 的 `///` 示例。
 tcase_log "cargo doc-test(/// 示例可编译可运行)" \
     "$RESULT_DIR/backend-doctest.log" \
-    run_isolated_cargo test ${LOCK_ARGS[@]+"${LOCK_ARGS[@]}"} --manifest-path "$ROOT/Cargo.toml" -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --doc
+    run_isolated_cargo test ${LOCK_ARGS[@]+"${LOCK_ARGS[@]}"} --manifest-path "$ROOT/Cargo.toml" -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --doc
 
 # cargo 在部分 CI 环境下强制带色输出(CARGO_TERM_COLOR / TTY 探测),下游
 # 纯文本解析器都会被 ANSI 序列打断:ignored.awk 的 `/^Running /` 行首锚定
@@ -133,7 +133,7 @@ fi
 # Cargo 找不到测试目标时也可能成功退出；自有 crate 单元与集成测试目标必须实际运行。
 check_integration_targets() {
     local missing="" target bin count=0
-    for bin in zhuye_browser_ipc zhuye_browser_host zhuye_desktop_host zhuye_gpui; do
+    for bin in zhuye_remote_ipc zhuye_remote_host zhuye_browser_ipc zhuye_browser_host zhuye_desktop_host zhuye_gpui; do
         if grep -q "Running .*${bin}-" "$RESULT_DIR/backend-test.log"; then
             count=$((count + 1))
         else
@@ -175,7 +175,7 @@ if [ "${BACKEND_COVERAGE:-1}" = 0 ]; then
 elif command -v cargo-llvm-cov >/dev/null 2>&1; then
     tcase_log "cargo llvm-cov 行覆盖报告(报告型,无门槛)" \
         "$RESULT_DIR/backend-coverage.log" \
-        run_isolated_cargo llvm-cov --manifest-path "$ROOT/Cargo.toml" -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --summary-only
+        run_isolated_cargo llvm-cov --manifest-path "$ROOT/Cargo.toml" -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --summary-only
 else
     # 可选报告不是发布检查项，不计入门禁跳过；严格模式只针对实际要求的检查。
     echo "  [INFO] 未安装 cargo-llvm-cov，未生成可选覆盖率报告"

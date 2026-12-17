@@ -48,6 +48,8 @@ const isRustTestFile = (p) =>
   p.endsWith('tests.rs') || p.includes('/tests/') || p.endsWith('_tests.rs');
 
 const prodRustFiles = [
+  ...walk('crates/remote-ipc/src', (p) => p.endsWith('.rs')),
+  ...walk('crates/remote-host/src', (p) => p.endsWith('.rs')),
   ...walk('crates/browser-ipc/src', (p) => p.endsWith('.rs')),
   ...walk('crates/browser-host/src', (p) => p.endsWith('.rs')),
   ...walk('crates/desktop-host/src', (p) => p.endsWith('.rs')),
@@ -96,7 +98,11 @@ const MAX_LINES = 500;
 const baseline = existsSync(BASELINE_PATH) ? JSON.parse(read('tests/static/baseline.json')) : {};
 const knownOversized = new Set(baseline['file-size-budget'] ?? []);
 const allOwnRs = [
+  ...walk('crates/remote-ipc/src', (p) => p.endsWith('.rs')),
+  ...walk('crates/remote-host/src', (p) => p.endsWith('.rs')),
+  ...walk('crates/remote-host/tests', (p) => p.endsWith('.rs')),
   ...walk('crates/browser-ipc/src', (p) => p.endsWith('.rs')),
+  ...walk('crates/browser-ipc/src', (p) => false),
   ...walk('crates/browser-host/src', (p) => p.endsWith('.rs')),
   ...walk('crates/browser-host/tests', (p) => p.endsWith('.rs')),
   ...walk('crates/desktop-host/src', (p) => p.endsWith('.rs')),

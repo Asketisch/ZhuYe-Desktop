@@ -302,10 +302,10 @@ run_check() {
             "ZHUYE_PKG_PROFILE=$pkg_profile" \
             "ZHUYE_FETCH_AUDIT=$fetch_audit" <<'EOF'
 set -euo pipefail
-echo "── [desktop/linux] metadata + fmt + clippy (4 crates + gpui/test-support) ──"
+echo "── [desktop/linux] metadata + fmt + clippy (6 crates + gpui/test-support) ──"
 cargo metadata --no-deps --format-version 1 --quiet >/dev/null
-cargo fmt -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check
-cargo clippy --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
+cargo fmt -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check
+cargo clippy --locked -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
 
 if [ "$ZHUYE_MODE" = "full" ]; then
     echo "── [desktop/linux-full] 全量顺序检查（单步失败不中断后续验证，末位统一汇总非零退出） ──"
@@ -435,7 +435,7 @@ EOF
         exec_in_repo_stdin "$arch" <<'EOF'
 set -euo pipefail
 echo "── [desktop/win-x64] cargo xwin check (x86_64-pc-windows-msvc) ──"
-cargo xwin check --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --target x86_64-pc-windows-msvc
+cargo xwin check --locked -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --target x86_64-pc-windows-msvc
 EOF
     fi
     if has_target "$targets" "win-arm64"; then
@@ -448,7 +448,7 @@ echo "── [desktop/win-arm64] cargo xwin check (aarch64-pc-windows-msvc) ─�
     eval "$(cargo xwin env --target aarch64-pc-windows-msvc 2>/dev/null | grep -v '^unset')"
     export CFLAGS_aarch64_pc_windows_msvc="${CFLAGS_aarch64_pc_windows_msvc//\/imsvc /-Xclang -internal-isystem -Xclang }"
     export CXXFLAGS_aarch64_pc_windows_msvc="${CXXFLAGS_aarch64_pc_windows_msvc//\/imsvc /-Xclang -internal-isystem -Xclang }"
-    cargo check --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --target aarch64-pc-windows-msvc
+    cargo check --locked -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --target aarch64-pc-windows-msvc
 )
 EOF
     fi

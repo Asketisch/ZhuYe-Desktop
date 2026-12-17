@@ -205,7 +205,7 @@ pub(super) async fn build_shim_from_submodule(manifest_path: &Path) -> HostResul
         })
 }
 
-fn copy_executable(src: &Path, dst: &Path) -> HostResult<()> {
+pub(super) fn copy_executable(src: &Path, dst: &Path) -> HostResult<()> {
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent).map_err(|e| HostError {
             msg: format!("创建目录失败: {e}"),

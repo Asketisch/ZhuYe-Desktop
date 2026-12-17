@@ -23,13 +23,16 @@ ZhuYe-Desktop/
 │   │       ├── widgets/          # Markdown / VTE PTY / Browser / Code+Diff / emblem controls
 │   │       ├── os/               # Native menu, tray, hotkeys, Dock badge, file pickers, update check, notifications
 │   │       └── ui/               # harness / conversation / input / workbench / knowledge / settings / orchestration / connect / telemetry (18 NavRoute variants)
+│   ├── remote-ipc/             # Remote extension Sidecar length-prefixed JSON IPC protocol & MCP contract types
+│   ├── remote-host/            # Optional remote-connect extension Sidecar (SSH/Askpass/Tailscale/P2P server & --mcp)
 │   ├── browser-ipc/            # Host ↔ Sidecar IPC protocol & shared-memory triple buffer ring
 │   └── browser-host/           # Standalone CEF OSR / SHM browser rendering Sidecar
+├── plugins/                    # Standalone extension manifests (e.g., remote-connect/ plugin.toml, .mcp.json, commands/, skills/)
 ├── assets/                       # App icons (icons/), macOS Entitlements.plist, Windows manifests
 ├── docs/                         # Architecture / protocol / capability matrix / codebase map / guides / development / plans (docs/AGENTS.md)
 ├── tests/                        # Layered release gate L1–L6 + headless e2e-gateway + unified runner (tests/AGENTS.md)
 ├── scripts/                      # Native build / release / icon / install / target-governance scripts (scripts/AGENTS.md)
-├── Cargo.toml                    # Workspace root (desktop-host + gpui + browser-ipc + browser-host)
+├── Cargo.toml                    # Workspace root (desktop-host + gpui + browser-ipc + browser-host + remote-ipc + remote-host)
 └── Cargo.lock
 ```
 
@@ -62,7 +65,7 @@ The wire format follows `zhuye_protocol::Event` / `Submission` directly (see [pr
 ### Plugin SSOT & multi-release isolation
 
 - **Plugin metadata SSOT**: official standalone prebuilt plugins and bundled-gate descriptions are parsed at compile time by `desktop-host` (`zhuye_desktop_host::services::plugins::upstream_catalog`) from `zhuye-agent/plugins/catalog.toml` and each `plugin.toml`, supporting per-plugin hotfix `release_tag` overrides and `<asset>.sha256` sidecar verification (missing checksums fail closed).
-- **Unified main release packaging**: only main desktop releases (`.github/workflows/release.yml` on `v*` tags) set `make_latest: 'true'`, compiling the real `--features cef-osr` Sidecar (`zhuye-browser-host`) and trimmed CEF 158 runtime directly into all 5 desktop installer targets (macOS arm64/x86_64, Linux x86_64, Windows x64/arm64 — `.dmg` / `.deb` / `.AppImage` / `-setup.exe` / `.msi`), and generating structured download matrices (documenting built-in CEF OSR), `latest.json`, and `SHA256SUMS.txt` via `scripts/gen-desktop-release-notes.py` and `scripts/gen-latest-json.sh` (failing closed on missing artifacts).
+- **Unified main release packaging**: only main desktop releases (`.github/workflows/release.yml` on `v*` tags) set `make_latest: 'true'`, compiling the real `--features cef-osr` Sidecar (`zhuye-browser-host`) and trimmed CEF 158 runtime directly into all 5 desktop installer targets (macOS arm64/x86_64, Linux x86_64, Windows x64/arm64 — `.dmg` / `.deb` / `.AppImage` / `-setup.exe` / `.msi`), while publishing optional downloadable `remote-connect` archives (`zhuye-remote-host-v<semver>-<target>.{tar.gz,zip}` for on-demand SSH & Tailscale installation via `gh-proxy.com`), and generating structured download matrices (documenting built-in CEF OSR), `latest.json`, and `SHA256SUMS.txt` via `scripts/gen-desktop-release-notes.py` and `scripts/gen-latest-json.sh` (failing closed on missing artifacts).
 
 ## 4. State flow
 

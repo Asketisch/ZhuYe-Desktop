@@ -49,7 +49,10 @@ impl Drop for SshWsTestGuard {
             }
         }
         services::connect::clear_foreground_remote(&self.rt.agent);
-        let _ = services::connect::remove_remote_host(&self.host_name);
+        let _ = self.rt.block_on(services::connect::remove_remote_host(
+            &self.rt.agent,
+            &self.host_name,
+        ));
         unsafe {
             match &self.prev_ssh {
                 Some(v) => std::env::set_var("ZHUYE_REMOTE_SSH_BIN", v),
@@ -80,6 +83,7 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
     let _env_permit = rt
         .block_on(crate::ui::tests::REMOTE_TEST_ENV_SEM.acquire())
         .expect("acquire remote test env semaphore");
+    zhuye_desktop_host::remote_ext::stage_dev_extension_for_test(&rt.agent);
     let sidebar_ent = vcx.read(|cx| shell.read(cx).sidebar.clone());
 
     // 注入合成工作区与会话，确保侧栏展示 `⋯` 菜单且不污染用户真实 workspaces.json。
@@ -258,7 +262,8 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
         cmd_wrap
     };
 
-    services::connect::save_remote_host_options(
+    rt.block_on(services::connect::save_remote_host_options(
+        &rt.agent,
         host_alias.clone(),
         "ssh-ws.remote.local".into(),
         Some(2222),
@@ -267,7 +272,7 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
         false,
         Some("/srv/ssh-ws-demo".into()),
         None,
-    )
+    ))
     .expect("save remote host");
 
     unsafe {
@@ -284,6 +289,13 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
 
     let host_row_sel: &'static str =
         Box::leak(format!("ssh-ws-host-{host_alias}").into_boxed_str());
+    for _ in 0..60 {
+        rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(15)).await });
+        settle(&mut vcx);
+        if vcx.debug_bounds(host_row_sel).is_some() {
+            break;
+        }
+    }
     assert!(
         vcx.debug_bounds(host_row_sel).is_some(),
         "SSH 弹窗应列出已保存主机"

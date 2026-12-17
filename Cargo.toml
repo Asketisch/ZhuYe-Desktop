@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "crates/browser-ipc",
     "crates/browser-host",
+    "crates/remote-ipc",
+    "crates/remote-host",
     "crates/desktop-host",
     "crates/gpui",
 ]
@@ -167,6 +169,8 @@ facade        = { path = "zhuye-agent/crates/runtime/facade" }
 
 # Desktop 自有宿主协调与领域层路径别名
 zhuye-browser-ipc  = { package = "browser-ipc", path = "crates/browser-ipc" }
+zhuye-remote-ipc   = { package = "remote-ipc", path = "crates/remote-ipc" }
+zhuye-remote-host  = { package = "remote-host", path = "crates/remote-host" }
 zhuye-desktop-host = { package = "desktop-host", path = "crates/desktop-host" }
 fs2                = "0.4"
 tempfile           = "3"

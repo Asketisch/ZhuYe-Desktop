@@ -4,7 +4,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
     App, AppContext as _, Context, ElementId, InteractiveElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled, Window, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
 
@@ -285,20 +286,22 @@ pub(crate) fn render_workspace_menu(
                 let _ = w5.update(cx, |this, cx| this.manage_projects_pick(cx));
             },
         ))
-        .child(ws_menu_item(
-            "sb-ws-act-ssh",
-            Icon::new(gpui_kit::assets::IconName::Server),
-            tr("workspace.connectSsh", cx),
-            false,
-            t,
-            move |_, window, cx| {
-                let _ = w6.update(cx, |this, cx| {
-                    this.menu_workspace_path = None;
-                    cx.notify();
-                });
-                open_ssh_workspace_dialog(window, cx);
-            },
-        ))
+        .when(remote_extension_ready(cx), |m| {
+            m.child(ws_menu_item(
+                "sb-ws-act-ssh",
+                Icon::new(gpui_kit::assets::IconName::Server),
+                tr("workspace.connectSsh", cx),
+                false,
+                t,
+                move |_, window, cx| {
+                    let _ = w6.update(cx, |this, cx| {
+                        this.menu_workspace_path = None;
+                        cx.notify();
+                    });
+                    open_ssh_workspace_dialog(window, cx);
+                },
+            ))
+        })
 }
 
 /// 渲染侧栏 `+` 添加工作区弹出菜单（本地文件夹 / 连接 SSH 远程工作区）。
@@ -336,34 +339,41 @@ pub(crate) fn render_add_workspace_menu(
                 });
             },
         ))
-        .child(ws_menu_item(
-            "sb-ws-add-ssh",
-            Icon::new(gpui_kit::assets::IconName::Server),
-            tr("workspace.connectSsh", cx),
-            false,
-            t,
-            move |_, window, cx| {
-                let _ = w_ssh.update(cx, |this, cx| {
-                    this.add_ws_menu_open = false;
-                    cx.notify();
-                });
-                open_ssh_workspace_dialog(window, cx);
-            },
-        ))
-        .child(ws_menu_item(
-            "sb-ws-add-ts",
-            Icon::new(IconName::FolderOpen),
-            tr("sidebar.ws.addTailscale", cx),
-            false,
-            t,
-            move |_, window, cx| {
-                let _ = w_ts.update(cx, |this, cx| {
-                    this.add_ws_menu_open = false;
-                    cx.notify();
-                });
-                open_tailscale_workspace_dialog(None, window, cx);
-            },
-        ))
+        .when(remote_extension_ready(cx), |m| {
+            m.child(ws_menu_item(
+                "sb-ws-add-ssh",
+                Icon::new(gpui_kit::assets::IconName::Server),
+                tr("workspace.connectSsh", cx),
+                false,
+                t,
+                move |_, window, cx| {
+                    let _ = w_ssh.update(cx, |this, cx| {
+                        this.add_ws_menu_open = false;
+                        cx.notify();
+                    });
+                    open_ssh_workspace_dialog(window, cx);
+                },
+            ))
+            .child(ws_menu_item(
+                "sb-ws-add-ts",
+                Icon::new(IconName::FolderOpen),
+                tr("sidebar.ws.addTailscale", cx),
+                false,
+                t,
+                move |_, window, cx| {
+                    let _ = w_ts.update(cx, |this, cx| {
+                        this.add_ws_menu_open = false;
+                        cx.notify();
+                    });
+                    open_tailscale_workspace_dialog(None, window, cx);
+                },
+            ))
+        })
+}
+
+fn remote_extension_ready(cx: &App) -> bool {
+    cx.try_global::<HostRuntime>()
+        .is_some_and(|rt| services::connect::is_remote_extension_ready(&rt.agent))
 }
 
 fn ws_menu_item<F>(

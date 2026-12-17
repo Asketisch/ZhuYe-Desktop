@@ -36,8 +36,12 @@ struct RemoteTestGuard {
 
 impl Drop for RemoteTestGuard {
     fn drop(&mut self) {
-        self.rt.block_on(services::connect::status_server_stop());
-        let _ = services::connect::remove_remote_host(&self.host_name);
+        self.rt
+            .block_on(services::connect::status_server_stop(&self.rt.agent));
+        let _ = self.rt.block_on(services::connect::remove_remote_host(
+            &self.rt.agent,
+            &self.host_name,
+        ));
         // 测试隔离恢复 env（本测试集在单进程沙箱运行）。
         unsafe {
             match &self.prev_ssh {
@@ -78,9 +82,20 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
         rt: rt.clone(),
     };
 
+    // 初始未安装 `remote-connect` 扩展时，RemotePage 应显示扩展安装引导而不得暴露远端控制卡片。
     vcx.update(|_, cx| NavController::navigate(NavRoute::Remote, cx));
     settle(&mut vcx);
+    assert!(
+        vcx.debug_bounds("remote-ext-gate").is_some(),
+        "未安装扩展前应展示安装引导卡"
+    );
+    assert!(
+        vcx.debug_bounds("rem-stat-toggle").is_none(),
+        "未安装扩展前不得启动或暴露远端控制面板"
+    );
 
+    // 挂载测试用 Sidecar 后刷新页面，进入完整远端控制台回归测试。
+    zhuye_desktop_host::remote_ext::stage_dev_extension_for_test(&rt.agent);
     let remote_ent = vcx.read(|cx| {
         shell
             .read(cx)
@@ -88,8 +103,10 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
             .clone()
             .expect("remote_page mounted")
     });
+    vcx.update(|_, cx| remote_ent.update(cx, |v, cx| v.refresh(cx)));
+    settle(&mut vcx);
     // 等待异步 refresh 中的 Tailscale 探测完成并排版落位，避免后续点击期间列表纵向跳位。
-    for _ in 0..60 {
+    for _ in 0..80 {
         rt.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(15)).await;
         });
@@ -123,11 +140,11 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
         });
         settle(&mut vcx);
         let ui_ready = vcx.read(|cx| remote_ent.read(cx).status_port.is_some());
-        if ui_ready && services::connect::status_server_state().is_some() {
+        if ui_ready && services::connect::status_server_state(&rt.agent).is_some() {
             break;
         }
     }
-    let port = services::connect::status_server_state().expect("HTTP /status 应已启动");
+    let port = services::connect::status_server_state(&rt.agent).expect("HTTP /status 应已启动");
     let (unauth_code, auth_code, body) = rt.block_on(async move {
         let client = reqwest::Client::builder()
             .pool_max_idle_per_host(0)
@@ -166,11 +183,11 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
         });
         settle(&mut vcx);
         let ui_stopped = vcx.read(|cx| remote_ent.read(cx).status_port.is_none());
-        if ui_stopped && services::connect::status_server_state().is_none() {
+        if ui_stopped && services::connect::status_server_state(&rt.agent).is_none() {
             break;
         }
     }
-    assert!(services::connect::status_server_state().is_none());
+    assert!(services::connect::status_server_state(&rt.agent).is_none());
 
     // 2. SSH 远程主机添加、stub-ssh 探测（含 known_hosts 弹窗信任）、建连（空 cwd 默认 $HOME）、设前台与断开全链路
     vcx.update(|window, cx| {
@@ -189,8 +206,23 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
     });
     settle(&mut vcx);
     click(&mut vcx, "ssh-add");
+    for _ in 0..60 {
+        rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(15)).await });
+        settle(&mut vcx);
+        if vcx.read(|cx| {
+            remote_ent
+                .read(cx)
+                .hosts
+                .iter()
+                .any(|h| h.name == host_alias)
+        }) {
+            break;
+        }
+    }
 
-    let saved_hosts = services::connect::list_remote_hosts();
+    let saved_hosts = rt
+        .block_on(services::connect::list_remote_hosts(&rt.agent))
+        .expect("list remote hosts");
     assert!(
         saved_hosts
             .iter()
@@ -315,12 +347,6 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
                 "首次探测应展示 known_hosts 信任按钮"
             );
             click(&mut vcx, "kh-trust");
-            assert!(
-                std::fs::read_to_string(&kh_file)
-                    .unwrap_or_default()
-                    .contains("[stub.remote.local]:2222"),
-                "点击信任并继续应写入 known_hosts"
-            );
             for _ in 0..80 {
                 rt.block_on(async {
                     tokio::time::sleep(std::time::Duration::from_millis(15)).await;
@@ -330,6 +356,12 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
                     break;
                 }
             }
+            assert!(
+                std::fs::read_to_string(&kh_file)
+                    .unwrap_or_default()
+                    .contains("[stub.remote.local]:2222"),
+                "点击信任并继续应写入 known_hosts"
+            );
         }
         vcx.read(|cx| {
             let msg = remote_ent.read(cx).probe_msg.as_deref().unwrap_or("");
@@ -440,8 +472,21 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
 
     let rm_id: &'static str = Box::leak(format!("ssh-rm-{host_alias}").into_boxed_str());
     click(&mut vcx, rm_id);
+    for _ in 0..60 {
+        rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(15)).await });
+        settle(&mut vcx);
+        if !rt
+            .block_on(services::connect::list_remote_hosts(&rt.agent))
+            .unwrap_or_default()
+            .iter()
+            .any(|h| h.name == host_alias)
+        {
+            break;
+        }
+    }
     assert!(
-        !services::connect::list_remote_hosts()
+        !rt.block_on(services::connect::list_remote_hosts(&rt.agent))
+            .unwrap_or_default()
             .iter()
             .any(|h| h.name == host_alias),
         "删除后主机注册表应移除目标条目"

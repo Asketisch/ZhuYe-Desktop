@@ -372,7 +372,7 @@ async fn remote_event_carries_session_scope_across_workspace_clear() {
         .sessions()
         .set_foreground_remote(Some(sid_r_str.clone()));
 
-    crate::state::remote::pump::route_remote_event(
+    crate::state::remote::route_remote_event(
         &agent,
         &sid_r_str,
         Event::new(
@@ -388,7 +388,7 @@ async fn remote_event_carries_session_scope_across_workspace_clear() {
         .expect("clear_workspace should succeed");
     assert!(!agent.is_foreground_remote());
 
-    crate::state::remote::pump::route_remote_event(
+    crate::state::remote::route_remote_event(
         &agent,
         &sid_r_str,
         Event::new(

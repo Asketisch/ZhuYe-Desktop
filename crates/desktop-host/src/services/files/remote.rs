@@ -1,18 +1,70 @@
-//! SSH 远程工作区文件浏览、检索与读写代理实现（与本地 `services::{files, search}` 同构返回）。
+//! SSH 远程工作区文件浏览、检索与读写代理实现（命令经 `remote_ext::ssh_exec_raw` 转发至 Sidecar）。
 
 use std::time::Duration;
 
 use crate::error::{HostError, HostResult};
+use crate::remote_ext::{sh_quote, ssh_exec_raw, validate_remote_rel_path};
 use crate::services::agent::{base64_decode, base64_encode};
 use crate::services::files::{
     DirEntry, DirListing, FILE_READ_MAX, FileReadResult, decode_file_content, should_skip,
 };
 use crate::services::search::{FileSearchHit, FileSearchResult, SearchRank};
-use crate::state::remote::RemoteHost;
-use crate::state::remote::transport::sh_quote;
-use crate::state::remote::workspace_proxy::{remote_target_guard_script, run_remote_ws_cmd};
+use crate::state::MinimalAgent;
 
 const REMOTE_WS_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// 构造 POSIX sh 路径沙盒解析前导：定界 `$root` 并将 `$target` 约束在 `$root` 内。
+fn remote_target_guard_script(
+    cwd: &str,
+    rel_or_abs: Option<&str>,
+    allow_missing_leaf: bool,
+) -> Result<String, String> {
+    let trimmed_cwd = cwd.trim_matches(['\r', '\n', '\0']);
+    if trimmed_cwd.trim().is_empty() {
+        return Err("远程会话尚未确定工作目录".into());
+    }
+    let req = rel_or_abs
+        .map(|s| s.trim_matches(['\r', '\n', '\0']))
+        .unwrap_or("");
+    if !req.trim().is_empty() {
+        validate_remote_rel_path(req)?;
+    }
+    let allow_flag = if allow_missing_leaf { "1" } else { "0" };
+    Ok(format!(
+        "_canon_dir() {{ (cd -P -- \"$1\" 2>/dev/null && pwd -P); }}\n\
+         root=$(_canon_dir {}) || {{ echo 'remote workspace not accessible' >&2; exit 42; }}\n\
+         req={}\n\
+         if [ -z \"$req\" ]; then\n\
+           raw=\"$root\"\n\
+         else\n\
+           case \"$req\" in\n\
+             /*) raw=\"$req\" ;;\n\
+             *) raw=\"$root/$req\" ;;\n\
+           esac\n\
+         fi\n\
+         if [ -d \"$raw\" ]; then\n\
+           target=$(_canon_dir \"$raw\") || {{ echo 'cannot resolve dir' >&2; exit 43; }}\n\
+         elif [ -e \"$raw\" ] || [ \"{allow_flag}\" = \"1\" ]; then\n\
+           pdir=$(dirname -- \"$raw\")\n\
+           if [ \"{allow_flag}\" = \"1\" ] && [ ! -d \"$pdir\" ]; then mkdir -p -- \"$pdir\" || exit 43; fi\n\
+           pcanon=$(_canon_dir \"$pdir\") || {{ echo 'parent dir outside workspace' >&2; exit 43; }}\n\
+           base=$(basename -- \"$raw\")\n\
+           target=\"$pcanon/$base\"\n\
+           if [ -L \"$raw\" ]; then\n\
+             if [ -d \"$raw\" ]; then lcanon=$(_canon_dir \"$raw\"); else ldir=$(dirname -- \"$(readlink \"$raw\" 2>/dev/null || echo \"$pcanon\")\"); case \"$ldir\" in /*) ;; *) ldir=\"$pcanon/$ldir\" ;; esac; lcanon=$(_canon_dir \"$ldir\"); fi\n\
+             case \"$lcanon\" in \"$root\"|\"$root\"/*) ;; *) echo 'symlink escapes workspace' >&2; exit 43 ;; esac\n\
+           fi\n\
+         else\n\
+           echo \"path not found: $raw\" >&2; exit 44;\n\
+         fi\n\
+         case \"$target\" in\n\
+           \"$root\"|\"$root\"/*) ;;\n\
+           *) echo \"path escapes remote workspace: $target\" >&2; exit 43 ;;\n\
+         esac\n",
+        sh_quote(trimmed_cwd),
+        sh_quote(req)
+    ))
+}
 
 /// 解析远端 `find` 树并按与本地 `walk_dir` 同口径的「目录优先、名称不区分大小写」层级排序。
 pub(super) fn parse_remote_dir_listing(root: &str, stdout: &str, cap: usize) -> DirListing {
@@ -32,10 +84,7 @@ pub(super) fn parse_remote_dir_listing(root: &str, stdout: &str, cap: usize) -> 
         let size: u64 = parts[1].trim().parse().unwrap_or(0);
         let mtime: i64 = parts[2].trim().parse().unwrap_or(0);
         let rel = parts[3].trim().trim_start_matches("./");
-        if rel.is_empty() || rel == "." {
-            continue;
-        }
-        if rel.split('/').any(should_skip) {
+        if rel.is_empty() || rel == "." || rel.split('/').any(should_skip) {
             continue;
         }
         if entries.len() >= cap {
@@ -76,8 +125,8 @@ pub(super) fn parse_remote_dir_listing(root: &str, stdout: &str, cap: usize) -> 
 
 /// 列出 SSH 远端工作区目录树。
 pub(crate) async fn remote_list_dir(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
     path: Option<&str>,
     max_depth: Option<usize>,
@@ -98,15 +147,14 @@ pub(crate) async fn remote_list_dir(
            printf '%s\\t%s\\t%s\\t%s\\n' \"$k\" \"${{sz:-0}}\" \"${{mt:-0}}\" \"$p\"\n\
          done"
     );
-    let out = run_remote_ws_cmd(host, password, &script, None, REMOTE_WS_TIMEOUT)
-        .await
-        .map_err(HostError::from)?;
-    if !out.success {
+    let (_, success, stdout, stderr) =
+        ssh_exec_raw(agent, host_name, &script, None, REMOTE_WS_TIMEOUT).await?;
+    if !success {
         return Err(HostError {
-            msg: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            msg: String::from_utf8_lossy(&stderr).trim().to_string(),
         });
     }
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&stdout);
     let mut lines = text.lines();
     let root = lines
         .next()
@@ -117,10 +165,10 @@ pub(crate) async fn remote_list_dir(
     Ok(parse_remote_dir_listing(&root, &body, 2_000))
 }
 
-/// 读取 SSH 远端工作区文件内容（上限 1 MiB + Base64 传输保证二进制零破坏）。
+/// 读取 SSH 远端工作区文件内容。
 pub(crate) async fn remote_read_file(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
     path: &str,
 ) -> HostResult<FileReadResult> {
@@ -134,16 +182,15 @@ pub(crate) async fn remote_read_file(
          printf '__HDR__\\t%s\\t%s\\n' \"${{sz:-0}}\" \"$target\"\n\
          head -c {max_read} \"$target\" | base64 | tr -d '\\r\\n'"
     );
-    let out = run_remote_ws_cmd(host, password, &script, None, REMOTE_WS_TIMEOUT)
-        .await
-        .map_err(HostError::from)?;
-    if !out.success {
+    let (_, success, stdout, stderr) =
+        ssh_exec_raw(agent, host_name, &script, None, REMOTE_WS_TIMEOUT).await?;
+    if !success {
         return Err(HostError {
-            msg: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            msg: String::from_utf8_lossy(&stderr).trim().to_string(),
         });
     }
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let mut lines = stdout.lines();
+    let stdout_s = String::from_utf8_lossy(&stdout);
+    let mut lines = stdout_s.lines();
     let hdr = lines.next().unwrap_or("");
     let (size, target_path) = if let Some(rest) = hdr.strip_prefix("__HDR__\t") {
         let mut p = rest.splitn(2, '\t');
@@ -167,10 +214,10 @@ pub(crate) async fn remote_read_file(
     })
 }
 
-/// 原子写回 SSH 远端文本文件（内容通过 Base64 + stdin 传输，零 shell 注入）。
+/// 原子写回 SSH 远端文本文件。
 pub(crate) async fn remote_write_file(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
     path: &str,
     content: &str,
@@ -185,27 +232,26 @@ pub(crate) async fn remote_write_file(
          mv -f -- \"$tmp\" \"$target\" || {{ rm -f -- \"$tmp\"; exit 45; }}\n\
          printf '%s' \"$target\""
     );
-    let out = run_remote_ws_cmd(
-        host,
-        password,
+    let (_, success, stdout, stderr) = ssh_exec_raw(
+        agent,
+        host_name,
         &script,
         Some(encoded.as_bytes()),
         REMOTE_WS_TIMEOUT,
     )
-    .await
-    .map_err(HostError::from)?;
-    if !out.success {
+    .await?;
+    if !success {
         return Err(HostError {
-            msg: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            msg: String::from_utf8_lossy(&stderr).trim().to_string(),
         });
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    Ok(String::from_utf8_lossy(&stdout).trim().to_string())
 }
 
-/// 在 SSH 远端工作区按子串（或本地 BM25 二次排序）搜索文件内容。
+/// 在 SSH 远端工作区按子串或 BM25 二次排序搜索文件内容。
 pub(crate) async fn remote_search_files(
-    host: &RemoteHost,
-    password: Option<&str>,
+    agent: &MinimalAgent,
+    host_name: &str,
     cwd: &str,
     query: &str,
     path: Option<&str>,
@@ -234,15 +280,14 @@ pub(crate) async fn remote_search_files(
            grep -rnF --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=target --exclude-dir=dist --exclude-dir=build -- {q_quoted} \"$target\" 2>/dev/null | head -n {cap_plus_one} || true\n\
          fi"
     );
-    let out = run_remote_ws_cmd(host, password, &script, None, REMOTE_WS_TIMEOUT)
-        .await
-        .map_err(HostError::from)?;
-    if !out.success && out.stdout.is_empty() {
+    let (_, success, stdout, stderr) =
+        ssh_exec_raw(agent, host_name, &script, None, REMOTE_WS_TIMEOUT).await?;
+    if !success && stdout.is_empty() {
         return Err(HostError {
-            msg: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            msg: String::from_utf8_lossy(&stderr).trim().to_string(),
         });
     }
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&stdout);
     let mut lines = text.lines();
     let root = lines
         .next()

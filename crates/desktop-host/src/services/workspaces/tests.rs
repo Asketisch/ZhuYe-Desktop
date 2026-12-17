@@ -235,6 +235,7 @@ fn register_imported_workspaces_adds_existing_and_unhides_variants_without_steal
 #[tokio::test]
 async fn set_remote_workspace_skips_local_check_and_unbind_preserves_target_ws() {
     let agent = crate::state::MinimalAgent::new_empty_isolated();
+    crate::remote_ext::stage_dev_extension_for_test(&agent);
     let alias = format!(
         "ws-remote-unit-{}",
         std::time::SystemTime::now()
@@ -242,8 +243,15 @@ async fn set_remote_workspace_skips_local_check_and_unbind_preserves_target_ws()
             .unwrap_or_default()
             .as_nanos()
     );
-    crate::services::connect::save_remote_host(alias.clone(), "10.0.0.42".into(), Some(22), None)
-        .expect("save remote host");
+    crate::services::connect::save_remote_host(
+        &agent,
+        alias.clone(),
+        "10.0.0.42".into(),
+        Some(22),
+        None,
+    )
+    .await
+    .expect("save remote host");
 
     let missing_host = set_remote_workspace(
         &agent,
@@ -300,5 +308,5 @@ async fn set_remote_workspace_skips_local_check_and_unbind_preserves_target_ws()
             .find(|w| w.remote_host.as_deref() == Some(alias.as_str()))
             .is_some_and(|w| w.hidden)
     );
-    let _ = crate::services::connect::remove_remote_host(&alias);
+    let _ = crate::services::connect::remove_remote_host(&agent, &alias).await;
 }

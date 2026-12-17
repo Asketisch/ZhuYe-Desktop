@@ -1,14 +1,14 @@
 //! 连接与控制面板宿主服务总成。
 //!
-//! 拆分为 `remote`（SSH 远程 / Tailscale / 只读状态服务器）、`misc`（Hooks / KMS / SideChannel）
-//! 与 `sandbox`（OS 沙箱诊断与策略切换）。
+//! 拆分为 `remote`（远程扩展门控 / Config / Tailscale P2P / 统一会话 / 状态服务）、
+//! `remote_ssh`（SSH 主机注册表 / 指纹核验 / 目录浏览 / bootstrap / `--resume`）、
+//! `local_cli`（本机 CLI 安装运行）、`misc` 与 `sandbox`。
 
 pub mod local_cli;
 pub mod misc;
 pub mod remote;
-pub mod remote_ops;
+pub mod remote_ssh;
 pub mod sandbox;
-pub mod tailscale_mesh;
 
 pub use crate::domain::submodule_cli::{
     BootstrapStrategy, CliPinPolicy, upstream_submodule_version,
@@ -17,12 +17,6 @@ pub use crate::state::{RemoteTransportKind, TailscalePeerEndpoint};
 pub use local_cli::{
     LocalCliRunResult, LocalCliStatus, install_local_cli, local_cli_status, run_local_cli_command,
 };
-pub use tailscale_mesh::{
-    DiscoveredTailscalePeer, TailscaleMeshDiscovery, auto_start_tailscale_server_if_enabled,
-    browse_tailscale_peer_dirs, discover_tailscale_mesh, list_tailscale_peer_sessions,
-    resolve_tailscale_endpoint, tailscale_resume_session,
-};
-
 pub use misc::{
     DreamResult, HookEventInfo, HookInfo, Page, SearchResult, SideChannelInfo,
     StartSideChannelResult, WikiInfo, cancel_side_channel, create_wiki, delete_wiki, get_page,
@@ -30,21 +24,25 @@ pub use misc::{
     list_side_channels, list_wikis, save_page, start_side_channel, toggle_hook,
 };
 pub use remote::{
-    RemoteConfig, RemoteConfigSnapshot, RemoteConnectStage, RemoteHost, RemoteSessionInfo,
+    DiscoveredTailscalePeer, RemoteConfig, RemoteConfigSnapshot, RemoteConnectStage,
+    RemoteExtensionHealth, RemoteHost, RemoteSessionInfo, TailscaleMeshDiscovery,
     TailscalePeerDevice, TailscaleStatus, TailscaleTrustMode, TailscaleUserProfile,
-    bootstrap_remote_host, bootstrap_remote_host_with_password,
-    bootstrap_remote_host_with_progress, clear_foreground_remote, get_remote_config,
-    list_remote_hosts, list_remote_sessions, remote_bind, remote_connect,
+    browse_tailscale_peer_dirs, clear_foreground_remote, discover_tailscale_mesh,
+    get_remote_config, is_remote_extension_ready, list_remote_sessions,
+    list_tailscale_peer_sessions, probe_manual_tailscale_peer, remote_bind, remote_connect,
     remote_connect_with_password, remote_connect_with_progress, remote_disconnect,
-    remove_remote_host, save_remote_host, save_remote_host_full, save_remote_host_with_password,
-    set_remote_config, status_server_start, status_server_state, status_server_stop,
-    tailscale_daemon_command, tailscale_detect, test_remote_host, test_remote_host_with_password,
+    remote_extension_health, resolve_tailscale_endpoint, set_remote_config, status_server_start,
+    status_server_state, status_server_stop, sync_remote_extension_runtime,
+    tailscale_daemon_command, tailscale_detect, tailscale_resume_session,
 };
-pub use remote_ops::{
+pub use remote_ssh::{
     HostKeyCheckOutcome, HostKeyFingerprint, RemoteDirBrowseListing, RemoteDirEntry,
-    RemoteHistorySession, browse_remote_dirs, inspect_remote_host_key,
-    list_remote_history_sessions, remote_resume_with_password, remote_resume_with_progress,
-    remote_switch_cwd, save_remote_host_options, trust_remote_host_key,
+    RemoteHistorySession, bootstrap_remote_host, bootstrap_remote_host_with_password,
+    bootstrap_remote_host_with_progress, browse_remote_dirs, inspect_remote_host_key,
+    list_remote_history_sessions, list_remote_hosts, remote_resume_with_password,
+    remote_resume_with_progress, remote_switch_cwd, remove_remote_host, save_remote_host,
+    save_remote_host_full, save_remote_host_options, save_remote_host_with_password,
+    test_remote_host, test_remote_host_with_password, trust_remote_host_key,
     update_remote_host_default_cwd,
 };
 pub use sandbox::{

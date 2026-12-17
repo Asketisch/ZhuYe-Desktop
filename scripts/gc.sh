@@ -11,7 +11,7 @@
 # 本脚本默认档（`gc`）为「零痛感热缓存保护」模式：
 #   - 仅对 >= GC_MIN_DEDUP_MB（默认 80 MiB）的重型构建单元做同日去重（避免误清中小型/双特征公共依赖触发整树重编）；
 #   - `rlib`/`rmeta`/`script` 保留最新 GC_KEEP_HASHES 份（默认 2，同时保住 check 与 clippy/test 热缓存），大型 `bin` 测试可执行文件保留最新 1 份；
-#   - 仅保留自有 4 个 crate（gpui / desktop-host / browser-host / browser-ipc）的近期增量缓存并设体积上限；
+#   - 仅保留自有 6 个 crate（gpui / desktop-host / browser-host / browser-ipc / remote-host / remote-ipc）的近期增量缓存并设体积上限；
 #   - 清理非自有 crate（debug = 0）在 out/ 中冗余的 *.rcgu.o（不触碰 .rlib/.rmeta 与 .fingerprint，不触发重编）；
 #   - 不删除正在使用的最新热单元，保证下次 cargo check/clippy/test 零全量重编。
 #
@@ -88,8 +88,8 @@ inc_days = max(1, int(os.environ["GC_INC_DAYS"]))
 inc_max_bytes = max(128, int(os.environ["GC_INC_MAX_MB"])) * 1024 * 1024
 now = time.time()
 
-OWN_PKGS = {"gpui", "desktop-host", "browser-host", "browser-ipc"}
-OWN_INC_PREFIXES = ("zhuye_gpui-", "zhuye_desktop_host-", "zhuye_desktop-", "zhuye_browser_host-", "zhuye_browser_ipc-")
+OWN_PKGS = {"gpui", "desktop-host", "browser-host", "browser-ipc", "remote-host", "remote-ipc"}
+OWN_INC_PREFIXES = ("zhuye_gpui-", "zhuye_desktop_host-", "zhuye_desktop-", "zhuye_browser_host-", "zhuye_browser_ipc-", "zhuye_remote_host-", "zhuye_remote_ipc-")
 
 reclaimed = defaultdict(int)
 

@@ -325,7 +325,7 @@ pub struct Submission {
 
 - 上游协议真相源：`zhuye-agent/crates/protocol/protocol/src/{event.rs,event_msg/mod.rs,op.rs,item.rs,submission.rs}`
 - 宿主机服务层：`crates/desktop-host/src/services/`（35 域模块）与 `crates/desktop-host/src/domain/`
-- 嵌入式浏览器协议与 Sidecar：`crates/browser-ipc/`、`crates/browser-host/`
+- 嵌入式浏览器与远程扩展协议与 Sidecar：`crates/browser-ipc/`、`crates/browser-host/`、`crates/remote-ipc/`、`crates/remote-host/`、`crates/desktop-host/src/remote_ext/`
 - 无头桥接器（仅测试）：`crates/desktop-host/examples/desktop_ipc_bridge/`
 - GPUI 事件归约与运行时：`crates/gpui/src/stores/reducer.rs`、`crates/gpui/src/app/runtime.rs`
 - 契约样本与奇偶脚本：`tests/contracts/{events,ops,payloads,roundtrips}.json`、`tests/static/{event,op}-parity.mjs`

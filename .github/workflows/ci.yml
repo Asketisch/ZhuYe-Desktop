@@ -2,7 +2,7 @@
 #
 # 触发与分层覆盖：
 #   - runner-tests / fmt：Python 调度器与可靠性选择器自测、rustfmt（L1 静态审查已拆分至常驻 docs-gate.yml,不受 paths-ignore 影响）
-#   - rust-linux：L2+L3（backend 内统一执行全部 gpui/desktop-host/browser-ipc/browser-host 测试 + clippy + metadata + ignored.awk）+ 产出无头 E2E 二进制
+#   - rust-linux：L2+L3（backend 内统一执行全部 gpui/desktop-host/browser-ipc/browser-host/remote-ipc/remote-host 测试 + clippy + metadata + ignored.awk）+ 产出无头 E2E 二进制
 #   - rust-cross-os（Windows x64/arm64）/ rust-macos（macOS + 同机原生窗口 E2E）：合并特征单次编译 clippy + test + doctest + 产出下游 E2E 二进制
 #   - e2e-gateway：下载 linux 预构建 desktop_ipc_bridge，4 并发跑 12 组 36 离线网关场景（0 Rust 编译/缓存）
 #   - ssh-windows-e2e：下载 windows-x64 预构建二进制，走真实 OpenSSH / askpass 验证（0 Rust 编译/缓存）
@@ -72,7 +72,7 @@ jobs:
           components: rustfmt
 
       - name: cargo fmt --check (own crates)
-        run: cargo fmt -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check
+        run: cargo fmt -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check
 
   rust-linux:
     name: rust L2+L3 gates (ubuntu)
@@ -100,7 +100,7 @@ jobs:
       - name: Setup Linux GPUI system deps
         uses: ./.github/actions/setup-linux-gpui
 
-      - name: Run L2+L3 gates (backend covers all 4 workspace crates incl. gpui)
+      - name: Run L2+L3 gates (backend covers all 6 workspace crates incl. gpui)
         env:
           GATE_STRICT: '1'
           BACKEND_COVERAGE: '0'
@@ -112,9 +112,11 @@ jobs:
         run: |
           cargo build --locked -p gpui --bin zhuye-desktop
           cargo build --locked -p desktop-host --example desktop_ipc_bridge
+          cargo build --locked -p remote-host --bin zhuye-remote-host
           mkdir -p .ci-e2e-bins
           cp target/debug/zhuye-desktop .ci-e2e-bins/
           cp target/debug/examples/desktop_ipc_bridge .ci-e2e-bins/
+          cp target/debug/zhuye-remote-host .ci-e2e-bins/
 
       - name: Upload Ubuntu E2E binaries
         uses: actions/upload-artifact@v7
@@ -181,14 +183,14 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: cargo clippy --locked (own crates)
-        run: cargo clippy --locked --target ${{ matrix.target }} -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
+        run: cargo clippy --locked --target ${{ matrix.target }} -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
 
       - name: cargo test --locked (unified features + doc)
         env:
           RUST_TEST_THREADS: '4'
         run: |
-          cargo test --locked --target ${{ matrix.target }} -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --no-fail-fast
-          cargo test --locked --target ${{ matrix.target }} -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --doc
+          cargo test --locked --target ${{ matrix.target }} -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --no-fail-fast
+          cargo test --locked --target ${{ matrix.target }} -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --doc
 
       - name: Build debug binaries for downstream E2E
         shell: bash
@@ -201,9 +203,10 @@ jobs:
           mkdir -p .ci-e2e-bins
           cp "target/${TARGET_TRIPLE}/debug/zhuye-desktop.exe" .ci-e2e-bins/
           if [ "$IS_X64" = "true" ]; then
-            cargo build --locked --target "$TARGET_TRIPLE" -p desktop-host --example desktop_ipc_bridge --bin zhuye-ssh-askpass
+            cargo build --locked --target "$TARGET_TRIPLE" -p desktop-host --example desktop_ipc_bridge
+            cargo build --locked --target "$TARGET_TRIPLE" -p remote-host --bin zhuye-remote-host
             cp "target/${TARGET_TRIPLE}/debug/examples/desktop_ipc_bridge.exe" .ci-e2e-bins/
-            cp "target/${TARGET_TRIPLE}/debug/zhuye-ssh-askpass.exe" .ci-e2e-bins/
+            cp "target/${TARGET_TRIPLE}/debug/zhuye-remote-host.exe" .ci-e2e-bins/
           fi
 
       - name: Upload Windows E2E binaries
@@ -246,12 +249,12 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: cargo clippy --locked (own crates)
-        run: cargo clippy --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
+        run: cargo clippy --locked -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
 
       - name: cargo test --locked (unified features + doc)
         run: |
-          cargo test --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --no-fail-fast
-          cargo test --locked -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --doc
+          cargo test --locked -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --no-fail-fast
+          cargo test --locked -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --doc
 
       - name: Test native e2e harness
         shell: bash
@@ -318,6 +321,10 @@ jobs:
           ZHUYE_E2E_AUTO_BUILD: '0'
         run: |
           chmod +x .ci-e2e-bins/desktop_ipc_bridge
+          if [ -f .ci-e2e-bins/zhuye-remote-host ]; then
+            chmod +x .ci-e2e-bins/zhuye-remote-host
+            export ZHUYE_REMOTE_HOST_BIN="$(pwd)/.ci-e2e-bins/zhuye-remote-host"
+          fi
           export ZHUYE_DESKTOP_IPC_BIN="$(pwd)/.ci-e2e-bins/desktop_ipc_bridge"
           bash tests/run_all.sh e2e-gateway
 
@@ -332,7 +339,7 @@ jobs:
             .test-results/release-review.md
             .test-results/e2e-gateway.*
 
-  # Windows -> OpenSSH E2E 门禁: 下载预构建桥接与 askpass，安装上游 zhuye CLI 并走真实 OpenSSH 验证
+  # Windows -> OpenSSH E2E 门禁: 下载预构建桥接与 remote-host Sidecar，安装上游 zhuye CLI 并走真实 OpenSSH 验证
   ssh-windows-e2e:
     name: ssh remote e2e (windows-latest)
     needs: rust-cross-os
@@ -410,7 +417,7 @@ jobs:
         shell: pwsh
         env:
           ZHUYE_BRIDGE_BIN: ${{ github.workspace }}\.ci-e2e-bins\desktop_ipc_bridge.exe
-          ZHUYE_SSH_ASKPASS_BIN: ${{ github.workspace }}\.ci-e2e-bins\zhuye-ssh-askpass.exe
+          ZHUYE_REMOTE_HOST_BIN: ${{ github.workspace }}\.ci-e2e-bins\zhuye-remote-host.exe
           # bridge → ssh 需要 agent 管道完成公钥认证（验收脚本 proc_env 透传非 ZHUYE_* 变量）
           SSH_AUTH_SOCK: '\\.\pipe\openssh-ssh-agent'
         run: |

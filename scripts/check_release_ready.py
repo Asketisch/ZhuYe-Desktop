@@ -28,6 +28,8 @@ from typing import Iterable
 ROOT = Path(__file__).resolve().parents[1]
 SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$")
 WORKSPACE_MEMBER_MANIFESTS = (
+    "crates/remote-ipc/Cargo.toml",
+    "crates/remote-host/Cargo.toml",
     "crates/browser-ipc/Cargo.toml",
     "crates/browser-host/Cargo.toml",
     "crates/desktop-host/Cargo.toml",
@@ -38,8 +40,10 @@ RELEASE_PIPELINE_PATHS = (
     ".github/actions/",
     "scripts/build.sh",
     "scripts/stage-cef-bundle.sh",
+    "scripts/package-remote-plugin.sh",
     "scripts/gen-latest-json.sh",
     "scripts/gen-desktop-release-notes.py",
+    "plugins/remote-connect/",
 )
 
 

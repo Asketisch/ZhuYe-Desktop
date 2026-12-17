@@ -8,7 +8,7 @@
 |---|---|---|---|---|
 | L1 `static` | `tests/static/run.sh` | 宿主机 `services` 全接线、18 个 GPUI `NavRoute` 路由全接线、自有 `.rs` ≤ 500 行棘轮、i18n 字典与生产字面量键、66 变体 `EventMsg` / 30 变体 `Op` 契约奇偶、`ZhuyeTheme` 令牌纪律、文档卫生、工作区版本一致 | 静态源码审查 | 任一检查项 FAIL 或门禁自测失败 |
 | L2 `frontend` | `tests/frontend/run.sh` | `cargo check -p gpui --all-targets` + `cargo test -p gpui --features test-support --all-targets` | 纯 Rust 无头 GPUI（真实组件 + Store + Reducer） | 任一用例失败（含 `contract_tests` 与 `perf_tests`） |
-| L3 `backend` | `tests/backend/run.sh` | `cargo fmt --check`、`clippy`、`cargo test`（`-p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets` + 同特征 `--doc`）、`ignored.awk` + 集成目标完整性 | 真实 Rust 宿主机 + `MinimalAgent` 隔离实例 | fmt/clippy/test 失败、未登记 ignored、缺失集成目标 |
+| L3 `backend` | `tests/backend/run.sh` | `cargo fmt --check`、`clippy`、`cargo test`（`-p browser-ipc -p browser-host -p remote-ipc -p remote-host -p desktop-host -p gpui --features gpui/test-support --all-targets` + 同特征 `--doc`）、`ignored.awk` + 集成目标完整性 | 真实 Rust 宿主机 + 远程/浏览器 Sidecar + `MinimalAgent` 隔离实例 | fmt/clippy/test 失败、未登记 ignored、缺失集成目标 |
 | L4 `artifact` | `tests/artifact/run.sh` | `.app` / `.dmg` / `.deb` / `.AppImage` / `.exe` / `.msi` 目录结构、`Cargo.toml` 版本一致、签名与授权密封、安装升级卸载冒烟、内置 CEF 本地页面首帧与 CDP、启动冒烟 | 真实发布包体 | `ARTIFACT_REQUIRED=1` 时缺包即败；包内结构/签名/启动失败 |
 | L5 `e2e` | `tests/e2e/run.sh` | macOS `CGWindow` 探针与截图 / Linux `xvfb-run` / Windows 隔离 `USERPROFILE` 启动与原生窗口交互 | 真实 GPUI 原生窗口 | 崩溃、窗口未就绪；`E2E_REQUIRED=1` 时缺依赖按失败算 |
 | L6 `live` | `tests/live/run.sh` | `desktop_ipc_bridge` + 真实免费/外部模型 + 真实 SSE 全链路（默认跳过，需 `ZHUYE_LIVE=1`） | 真实外部模型与网络 | 显式启用下场景超时或断言失败 |
@@ -22,10 +22,10 @@
   - 校验 `crates/desktop-host/src/services/mod.rs` 声明的 35 个宿主服务模块均存在对应 `.rs` 实现；
   - 校验 `crates/gpui/src/ui/nav.rs` 中的 18 个 `NavRoute` 变体在 `crates/gpui/src/ui/mod.rs` 均有消费视图且无占位存根。
 - **代码规模与纪律**：
-  - 校验 `crates/{browser-ipc,browser-host,desktop-host,gpui}` 下所有自有生产、测试与示例 `.rs` 文件均 ≤ 500 行（`tests/static/baseline.json` 中 `file-size-budget` 为空数组 `[]`）；
+  - 校验 `crates/{browser-ipc,browser-host,remote-ipc,remote-host,desktop-host,gpui}` 下所有自有生产、测试与示例 `.rs` 文件均 ≤ 500 行（`tests/static/baseline.json` 中 `file-size-budget` 为空数组 `[]`）；
   - 校验 `crates/gpui/src/ui/` 严格消费 `ZhuyeTheme` 与 `ui/primitives`，禁止硬编码十六进制颜色 `rgb(0x...)` / `rgba(0x...)`；
   - 校验 `crates/gpui/locales/strings.json` 中英映射完整性，以及生产源码中 `tr` / `tr_vars` / `i18n::t` / `PendingToast::key` 字面量键均在词典有定义；
-  - 校验生产代码无 `dbg!` / `todo!` / `unimplemented!` 与硬编码密钥，且工作区 5 个成员清单版本统一。
+  - 校验生产代码无 `dbg!` / `todo!` / `unimplemented!` 与硬编码密钥，且工作区成员清单与 `plugins/remote-connect/plugin.toml` 版本统一。
 - **跨运行时契约奇偶**：
   - `event-parity.mjs`：66 个 `EventMsg` 变体在 `zhuye-protocol`、`crates/gpui/src/stores/reducer.rs`（穷尽无 `_ =>`）与 `tests/contracts/events.json` 三方一致；
   - `op-parity.mjs`：30 个 `Op` 变体在 `zhuye-protocol` 与 `tests/contracts/ops.json` 双边一致；
@@ -51,7 +51,7 @@ L2 运行 `cargo test -p gpui --features test-support --all-targets`，主要覆
 
 - **L3 真实宿主隔离**：所有 `desktop-host` 单元测试通过 `MinimalAgent::new_empty_isolated()` 隔离进程级 `$ZHUYE_HOME`、工作区目录与纯内存 `ActivityLog`，覆盖配置差异热重载、MCP/LSP 增量重载、插件 `PluginProfile`、PKCE OAuth、Rollout 索引与水合、配额追踪、SemVer 升级探测、受控浏览器 sidecar IPC 与共享内存三缓冲环（含动态 4K+ 扩容及内部 CDP 请求过滤）；
 - **大数据性能预算**：`crates/desktop-host/tests/perf_budgets.rs` 校验证据化 500 会话索引与 5,000 行回放水合上限；
-- **SSH 远程覆盖**：`NavRoute::Remote` 与 SSH Remote v2 全能力已接入 L2（`remote_page_tests` + `remote_resume_tests` 跨平台覆盖 `known_hosts` 首连信任/冲突拦截、断线保留与 `chat-remote-resume` `--resume` 重连）、L3（`state::remote` + `ssh_askpass_exec` 纯二进制特殊字符无损传递）、`e2e-gateway`（`sc_obs_remote.py` 模型同步、真实 Git 工作区文件/Git 代理与 `--resume`），以及 `macOS -> Linux` 实机（`windows_ssh_acceptance.py`）和 CI `ssh-windows-e2e`（`windows-latest` 安装上游 CLI 后走真 OpenSSH 服务闭环；待补充物理双机 `Windows -> Linux` 实机硬件跑批）；
+- **SSH 与 Tailscale 远程扩展覆盖**：`remote-connect` 已解耦为按需下载插件（默认洁净安装零监听、无自启探测）；已启用扩展后，L2（`remote_connect_card_tests` + `remote_page_tests` + `remote_mesh_cli_tests` + `remote_resume_tests` + `ssh_workspace_*_tests` + `sidebar_ws_remote_tests`）覆盖安装卡片/门控切换/`known_hosts` 首连信任与冲突拦截/断线保留/`chat-remote-resume` `--resume` 重连与 Tailscale 手动 IP 探测；L3（`remote-ipc` / `remote-host` / `desktop-host::{remote_ext,services::plugins::remote_connect}` + `crates/remote-host/tests/ssh_askpass_exec.rs` `ZHUYE_ASKPASS_SELF` 纯二进制特殊字符无损传递）+ `e2e-gateway`（`sc_obs_remote.py` 先断言未安装门控态再经 `desktop_ipc_bridge` 本地安装扩展并跑模型同步、真实 Git 工作区文件/Git 代理与 `--resume`），以及 `macOS -> Linux` 实机（`windows_ssh_acceptance.py`）和 CI `ssh-windows-e2e`（`windows-latest` 安装上游 CLI + `zhuye-remote-host.exe` 扩展后走真 OpenSSH 服务闭环）。
 - **待持续扩展项**：跨平台 DPI 缩放细节、`zhuye_desktop` 系统屏幕阅读器（D-P14）自动化断言及更多真实硬件窗口交互。
 
 相关文档：[AGENTS.md](AGENTS.md) · [PLAN.md](PLAN.md) · [RUNTIME_COVERAGE.md](RUNTIME_COVERAGE.md) · [能力对照矩阵](../docs/architecture/capabilities.md)

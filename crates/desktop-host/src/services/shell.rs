@@ -70,26 +70,18 @@ pub fn strip_exit_marker(buffer: &str) -> &str {
     }
 }
 
-/// SSH 远端执行参数拼装（禁用交互提示并限制连接超时，复用跨平台 ssh 探测）。
-pub fn ssh_argv(host: &str, cmd: &str) -> Vec<String> {
-    let bin = crate::state::remote::transport::resolve_ssh_tool("ssh", None);
-    let mut argv = vec![
-        bin,
-        "-o".to_string(),
-        "BatchMode=yes".to_string(),
-        "-o".to_string(),
-        "ConnectTimeout=10".to_string(),
-    ];
-    if let Some(kh) = crate::state::remote::transport::known_hosts_path() {
-        argv.push("-o".to_string());
-        argv.push(crate::state::remote::transport::format_ssh_path_option(
-            "UserKnownHostsFile",
-            &kh.display().to_string(),
-        ));
+/// 校验 SSH 主机参数，防止前置 `-` 触发选项注入或嵌入控制字符。
+fn validate_ssh_host_arg(raw: &str) -> HostResult<&str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(HostError {
+            msg: format!("非法的 SSH 主机标识: {raw}"),
+        });
     }
-    argv.push(host.trim().to_string());
-    argv.push(cmd.to_string());
-    argv
+    Ok(trimmed)
 }
 
 /// 启动本地或 SSH 远端 shell 命令，通过 `on_chunk` 持续推送逐行输出与退出状态。
@@ -101,18 +93,38 @@ pub fn run_shell(
 ) -> HostResult<ShellSession> {
     let workdir = agent.workspace();
     if let Some(host) = ssh_host.filter(|h| !h.trim().is_empty()) {
-        let host =
-            crate::state::remote::validate_ssh_target(host).map_err(|msg| HostError { msg })?;
-        let argv = ssh_argv(host, cmd);
-        let session = agent
-            .inner
-            .shell_sessions
-            .run(argv, &workdir, false)
-            .map_err(|e| HostError {
-                msg: format!("ssh spawn failed: {e}"),
-            })?;
-        let id = session.id.clone();
-        spawn_output_pump(agent, &session, id.clone(), on_chunk);
+        let host = validate_ssh_host_arg(host)?.to_string();
+        let id = format!("ssh-sh-{}", uuid::Uuid::new_v4());
+        crate::remote_ext::register_shell_callback(agent, &id, Arc::clone(&on_chunk));
+        let agent_c = agent.clone();
+        let id_c = id.clone();
+        let host_c = host.clone();
+        let cmd_c = cmd.to_string();
+        agent.spawn_task(async move {
+            if let Err(err) = crate::remote_ext::call_sidecar(
+                &agent_c,
+                zhuye_remote_ipc::SidecarRequest::SshShellStart {
+                    id: id_c.clone(),
+                    host: host_c,
+                    cmd: cmd_c,
+                },
+            )
+            .await
+            {
+                on_chunk(ShellOutputChunk {
+                    session_id: id_c.clone(),
+                    stream: "error".into(),
+                    data: err.msg,
+                    seq: 1,
+                });
+                on_chunk(ShellOutputChunk {
+                    session_id: id_c,
+                    stream: "exit".into(),
+                    data: String::new(),
+                    seq: 2,
+                });
+            }
+        });
         return Ok(ShellSession {
             id,
             command: cmd.to_string(),
@@ -233,6 +245,14 @@ fn windows_shell_argv(cmd: &str) -> Vec<String> {
 pub async fn kill_shell(agent: &MinimalAgent, session_id: &str) {
     if let Some(session) = agent.inner.shell_sessions.get(session_id) {
         session.kill().await;
+    } else if session_id.starts_with("ssh-sh-") {
+        let _ = crate::remote_ext::try_call_if_running(
+            agent,
+            zhuye_remote_ipc::SidecarRequest::SshShellKill {
+                id: session_id.to_string(),
+            },
+        )
+        .await;
     }
 }
 
@@ -262,32 +282,11 @@ mod tests {
     }
 
     #[test]
-    fn ssh_argv_含免交互与超时选项且顺序稳定() {
-        let argv = ssh_argv("mac-mini", "uptime");
-        assert!(argv[0].ends_with("ssh") || argv[0].ends_with("ssh.exe"));
-        assert_eq!(
-            &argv[1..5],
-            &["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
-        );
-        let tail = &argv[argv.len() - 2..];
-        assert_eq!(tail, &["mac-mini", "uptime"]);
-        if let Some(kh) = crate::state::remote::transport::known_hosts_path() {
-            let expected = format!("UserKnownHostsFile={}", kh.display());
-            assert!(argv.windows(2).any(|w| w[0] == "-o" && w[1] == expected));
-        }
-    }
-
-    #[test]
-    fn ssh_argv_容忍host前后空白() {
-        let argv = ssh_argv("  mac-mini\t", "uptime");
-        assert_eq!(argv[argv.len() - 2], "mac-mini");
-    }
-
-    #[test]
-    fn ssh_argv_命令整体作为单参数() {
-        let argv = ssh_argv("h", "git status --short");
-        assert_eq!(argv[argv.len() - 1], "git status --short");
-        assert_eq!(argv[argv.len() - 2], "h");
+    fn validate_ssh_host_arg_拦截选项注入与空白() {
+        assert_eq!(validate_ssh_host_arg("  mac-mini\t").unwrap(), "mac-mini");
+        assert!(validate_ssh_host_arg("-oProxyCommand=evil").is_err());
+        assert!(validate_ssh_host_arg("bad host").is_err());
+        assert!(validate_ssh_host_arg("").is_err());
     }
 
     proptest::proptest! {

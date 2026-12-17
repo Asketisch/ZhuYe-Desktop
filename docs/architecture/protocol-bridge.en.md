@@ -325,7 +325,7 @@ To test the full `services` + `AgentThread` + HTTP/SSE pipeline without spawning
 
 - Upstream protocol SSOT: `zhuye-agent/crates/protocol/protocol/src/{event.rs,event_msg/mod.rs,op.rs,item.rs,submission.rs}`
 - Host service & domain layers: `crates/desktop-host/src/services/` (35 modules) and `crates/desktop-host/src/domain/`
-- Embedded browser IPC & Sidecar: `crates/browser-ipc/`, `crates/browser-host/`
+- Embedded browser & remote extension IPC and Sidecars: `crates/browser-ipc/`, `crates/browser-host/`, `crates/remote-ipc/`, `crates/remote-host/`, `crates/desktop-host/src/remote_ext/`
 - Headless bridge (test-only): `crates/desktop-host/examples/desktop_ipc_bridge/`
 - GPUI reducer & runtime: `crates/gpui/src/stores/reducer.rs`, `crates/gpui/src/app/runtime.rs`
 - Contract fixtures & parity checks: `tests/contracts/{events,ops,payloads,roundtrips}.json`, `tests/static/{event,op}-parity.mjs`
