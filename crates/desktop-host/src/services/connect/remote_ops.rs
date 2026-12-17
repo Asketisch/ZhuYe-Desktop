@@ -55,10 +55,11 @@ pub fn save_remote_host_options(
         None => None,
     };
     let mut hosts = crate::state::remote::load_hosts();
-    let existing_has_pw = hosts
+    let existing_entry = hosts
         .iter()
         .find(|h| h.name == name_trimmed)
-        .is_some_and(|h| h.has_password);
+        .cloned();
+    let existing_has_pw = existing_entry.as_ref().is_some_and(|h| h.has_password);
     let clean_pw = password
         .as_deref()
         .map(|s| s.trim_end_matches(['\r', '\n']))
@@ -83,6 +84,11 @@ pub fn save_remote_host_options(
         ssh_bin: ssh_bin
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
+        auto_upgrade_cli: existing_entry.as_ref().is_none_or(|h| h.auto_upgrade_cli),
+        bootstrap_strategy: existing_entry
+            .as_ref()
+            .map(|h| h.bootstrap_strategy)
+            .unwrap_or_default(),
     };
     match hosts.iter_mut().find(|h| h.name == entry.name) {
         Some(slot) => *slot = entry,
@@ -156,8 +162,6 @@ pub async fn remote_resume_with_progress(
     password: Option<String>,
     progress_tx: Option<&tokio::sync::mpsc::UnboundedSender<RemoteConnectStage>>,
 ) -> HostResult<String> {
-    let entry = find_host(&host_name)?;
-    let pw = load_pw(&entry, password);
     let existing_cwd = crate::state::remote::active_sessions(agent)
         .await
         .into_iter()
@@ -170,6 +174,26 @@ pub async fn remote_resume_with_progress(
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
         .unwrap_or(existing_cwd);
+    if crate::state::parse_tailscale_peer_key(&host_name).is_some() {
+        let ep = crate::state::tailscale_remote::resolve_endpoint(agent, &host_name)
+            .await
+            .ok_or_else(|| HostError {
+                msg: format!("Tailscale 节点端点未找到或已离线: {host_name}"),
+            })?;
+        let resumed = crate::state::tailscale_remote::connect_or_resume_with_progress(
+            agent,
+            &ep,
+            &target_cwd,
+            Some(&sid),
+            progress_tx,
+        )
+        .await
+        .map_err(HostError::from)?;
+        crate::state::remote::bind_foreground_remote(agent, &resumed).await;
+        return Ok(resumed);
+    }
+    let entry = find_host(&host_name)?;
+    let pw = load_pw(&entry, password);
     let resumed_sid = crate::state::remote::connect_or_resume_with_progress(
         agent,
         &entry,
@@ -223,7 +247,7 @@ pub async fn remote_switch_cwd(agent: &MinimalAgent, sid: &str, new_cwd: String)
 }
 
 /// 远端目录列表单条子目录项（供 SSH 连接后工作区目录选择器展示）。
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDirEntry {
     pub name: String,
@@ -231,7 +255,7 @@ pub struct RemoteDirEntry {
 }
 
 /// 远端目录浏览结果（含规范化当前路径、上级目录、排序子目录清单与远端 `zhuye` 状态探测）。
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDirBrowseListing {
     pub current_dir: String,
@@ -243,6 +267,13 @@ pub struct RemoteDirBrowseListing {
     /// 远端 OS 与架构摘要（如 `"Linux aarch64"`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_platform: Option<String>,
+    /// 远端已安装的 `zhuye` 版本号。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zhuye_version: Option<String>,
+    /// 桌面侧 submodule 预期 `zhuye` 版本号。
+    pub submodule_version: String,
+    /// 远端已有 `zhuye` 但与 submodule 版本不匹配（建议升级）。
+    pub needs_cli_upgrade: bool,
 }
 
 fn normalize_posix_path(raw: &str) -> String {
@@ -284,6 +315,7 @@ pub(crate) fn parse_remote_browse_output(stdout: &str) -> Result<RemoteDirBrowse
     let mut dirs = Vec::new();
     let mut zhuye_installed = None;
     let mut remote_platform = None;
+    let mut zhuye_version = None;
     for line in stdout.lines() {
         let trimmed = line.trim_end_matches('\r');
         if let Some(pwd) = trimmed.strip_prefix("__ZHUYE_PWD__\t") {
@@ -299,6 +331,10 @@ pub(crate) fn parse_remote_browse_output(stdout: &str) -> Result<RemoteDirBrowse
                 "0" => Some(false),
                 _ => zhuye_installed,
             };
+            continue;
+        }
+        if let Some(ver_raw) = trimmed.strip_prefix("__ZHUYE_CLI_VER__\t") {
+            zhuye_version = crate::domain::submodule_cli::parse_cli_version_output(ver_raw);
             continue;
         }
         if let Some(sys_raw) = trimmed.strip_prefix("__ZHUYE_SYS__\t") {
@@ -344,12 +380,20 @@ pub(crate) fn parse_remote_browse_output(stdout: &str) -> Result<RemoteDirBrowse
             .then_with(|| a.name.cmp(&b.name))
     });
     let parent_dir = compute_parent_dir(&current_dir);
+    let submodule_version = crate::domain::submodule_cli::upstream_submodule_version().to_string();
+    let needs_cli_upgrade = zhuye_installed == Some(true)
+        && zhuye_version.as_deref().is_some_and(|v| {
+            !crate::domain::submodule_cli::is_cli_version_compatible(v, &submodule_version)
+        });
     Ok(RemoteDirBrowseListing {
         current_dir,
         parent_dir,
         dirs,
         zhuye_installed,
         remote_platform,
+        zhuye_version,
+        submodule_version,
+        needs_cli_upgrade,
     })
 }
 
@@ -386,7 +430,7 @@ pub async fn browse_remote_dirs(
            printf '__ZHUYE_DIR__\\t%s\\t%s\\n' \"$name\" \"$d\"\n\
          done | head -n 300\n\
          {}\n\
-         if command -v zhuye >/dev/null 2>&1; then printf '__ZHUYE_CLI__\\t1\\n'; else printf '__ZHUYE_CLI__\\t0\\n'; fi\n\
+         if command -v zhuye >/dev/null 2>&1; then printf '__ZHUYE_CLI__\\t1\\n'; v=$(zhuye --version 2>/dev/null | head -n 1 || true); [ -n \"$v\" ] && printf '__ZHUYE_CLI_VER__\\t%s\\n' \"$v\"; else printf '__ZHUYE_CLI__\\t0\\n'; fi\n\
          printf '__ZHUYE_SYS__\\t%s\\t%s\\n' \"$(uname -s 2>/dev/null || echo unknown)\" \"$(uname -m 2>/dev/null || echo unknown)\"\n",
         crate::state::remote::sh_quote(req),
         crate::state::remote::REMOTE_PATH_PRELUDE,
@@ -429,45 +473,5 @@ pub fn update_remote_host_default_cwd(host_name: &str, cwd: &str) -> HostResult<
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn browse_output_parser_sorts_dirs_and_derives_parent() {
-        let out = "__ZHUYE_PWD__\t/srv/projects/\n\
-                   __ZHUYE_DIR__\t.git\t/srv/projects/.git\n\
-                   __ZHUYE_DIR__\tzebra\t/srv/projects/zebra\n\
-                   __ZHUYE_DIR__\tAlpha\t/srv/projects/Alpha\n\
-                   __ZHUYE_DIR__\t.\t/srv/projects/.\n\
-                   __ZHUYE_DIR__\t..\t/srv/projects/..\n";
-        let parsed = parse_remote_browse_output(out).unwrap();
-        assert_eq!(parsed.current_dir, "/srv/projects");
-        assert_eq!(parsed.parent_dir.as_deref(), Some("/srv"));
-        let names: Vec<&str> = parsed.dirs.iter().map(|d| d.name.as_str()).collect();
-        assert_eq!(names, vec!["Alpha", "zebra", ".git"]);
-
-        let root =
-            parse_remote_browse_output("__ZHUYE_PWD__\t/\n__ZHUYE_DIR__\tetc\t//etc\n").unwrap();
-        assert_eq!(root.current_dir, "/");
-        assert_eq!(root.parent_dir, None);
-        assert_eq!(root.dirs[0].path, "/etc");
-        assert_eq!(root.zhuye_installed, None);
-        assert_eq!(root.remote_platform, None);
-
-        let with_cli = parse_remote_browse_output(
-            "__ZHUYE_PWD__\t/home/spark-ai\n__ZHUYE_CLI__\t0\n__ZHUYE_SYS__\tLinux\taarch64\n",
-        )
-        .unwrap();
-        assert_eq!(with_cli.zhuye_installed, Some(false));
-        assert_eq!(with_cli.remote_platform.as_deref(), Some("Linux aarch64"));
-    }
-
-    #[tokio::test]
-    async fn browse_remote_dirs_rejects_control_chars() {
-        let _ = crate::state::MinimalAgent::ensure_isolated_zhuye_home_for_test();
-        let err = browse_remote_dirs("demo", Some("/srv\nbad".into()), None)
-            .await
-            .unwrap_err();
-        assert!(err.msg.contains("非法控制字符"));
-    }
-}
+#[path = "remote_ops_tests.rs"]
+mod tests;

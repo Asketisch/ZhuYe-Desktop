@@ -8,10 +8,11 @@ use crate::os::dialogs::pick_directory;
 use crate::stores::AgentStoreHandle;
 use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::harness::ssh_workspace_dialog::open_ssh_workspace_dialog;
+use crate::ui::harness::tailscale_workspace_dialog::open_tailscale_workspace_dialog;
 use crate::ui::input::pickers::ComposerPickersState;
 use crate::ui::nav::NavController;
 use crate::ui::primitives::tr;
-use crate::ui::workspace_tokens::workspace_group_key;
+use crate::ui::workspace_tokens::{format_remote_workspace_badge, workspace_group_key};
 
 /// 构建 `ActivePicker::Workspace` 弹出菜单的条目列表（含本地与 SSH 远程工作区入口）。
 pub(in crate::ui::input) fn build_workspace_picker_rows<F>(
@@ -60,7 +61,8 @@ where
             workspace_group_key(&ws.path, ws.remote_host.as_deref())
         );
         if let Some(rhost) = ws.remote_host.clone() {
-            let label = format!("SSH · {} ({} · {})", ws.label, rhost, ws.path);
+            let badge = format_remote_workspace_badge(&rhost);
+            let label = format!("{badge} · {} ({})", ws.label, ws.path);
             rows.push(picker_row(
                 row_id,
                 Some((Icon::new(gpui_kit::assets::IconName::Server), true)),
@@ -122,6 +124,18 @@ where
         Box::new(move |window, cx| {
             ent_ssh.update(cx, |s, cx| s.close(cx));
             open_ssh_workspace_dialog(window, cx);
+        }),
+    ));
+
+    let ent_ts = ent.clone();
+    rows.push(picker_row(
+        "ws-__ts_peer__".to_string(),
+        Some((Icon::new(IconName::FolderOpen), true)),
+        tr("sidebar.ws.addTailscale", cx),
+        t,
+        Box::new(move |window, cx| {
+            ent_ts.update(cx, |s, cx| s.close(cx));
+            open_tailscale_workspace_dialog(None, window, cx);
         }),
     ));
 

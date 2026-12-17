@@ -1,5 +1,6 @@
-//! SSH 远程 `zhuye serve` 建连与 `--resume` 恢复流程（含缺失自动 bootstrap 与实时阶段推送）。
+//! SSH 远程 `zhuye serve` 建连与 `--resume` 恢复流程（含缺失安装、submodule 版本自动升级与阶段推送）。
 
+use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,6 +10,10 @@ use tokio::sync::Mutex;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 use zhuye_protocol::ThreadId;
+
+use crate::domain::submodule_cli::{
+    is_cli_version_compatible, parse_cli_version_output, upstream_submodule_version,
+};
 
 use super::bootstrap;
 use super::bootstrap_relay::{RemoteConnectStage, is_zhuye_not_found_error};
@@ -61,7 +66,39 @@ fn should_auto_bootstrap(err: &str, exit_code: Option<i32>) -> bool {
         && !lower.contains("authentication failed")
 }
 
-/// 建连或 `--resume` 恢复远程会话；若远端缺失 `zhuye`，自动经 `gh-proxy.com` 下载安装后重试。
+/// 探测远端已安装的 `zhuye --version`（若远端为占位 stub 无输出则返回 `Ok(None)`，缺失则返回缺失标志）。
+async fn probe_remote_cli_version_if_present(
+    host: &RemoteHost,
+    password: Option<&str>,
+    kh: Option<String>,
+) -> Result<Option<String>, String> {
+    let opts = SshCommandOpts {
+        known_hosts_file: kh.clone(),
+        strict_host_key: kh.as_ref().map(|_| "yes"),
+        control_path: super::transport::unix_control_path(),
+        ..Default::default()
+    };
+    let script = format!("{REMOTE_PATH_PRELUDE}; zhuye --version");
+    let (mut cmd, bin, guard) = prepare_ssh_command_with_opts(host, &script, password, opts)?;
+    cmd.stdin(Stdio::null());
+    let Ok(out_res) = tokio::time::timeout(Duration::from_secs(10), cmd.output()).await else {
+        drop(guard);
+        return Ok(None);
+    };
+    drop(guard);
+    let out = out_res.map_err(|e| spawn_error_message(&bin, e))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if out.status.code() == Some(127) || is_zhuye_not_found_error(&stderr) {
+            return Err("zhuye: not found".to_string());
+        }
+        return Ok(None);
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    Ok(parse_cli_version_output(&stdout))
+}
+
+/// 建连或 `--resume` 恢复远程会话；远端缺失或版本与 submodule 不一致时自动经 `gh-proxy` 安装升级后重试。
 pub async fn connect_or_resume_with_progress(
     agent: &MinimalAgent,
     host: &RemoteHost,
@@ -83,12 +120,56 @@ pub async fn connect_or_resume_with_progress(
     };
 
     let mut bootstrapped = false;
+    if host.auto_upgrade_cli {
+        let expected_ver = upstream_submodule_version();
+        match probe_remote_cli_version_if_present(host, password, kh.clone()).await {
+            Ok(Some(remote_ver)) if !is_cli_version_compatible(&remote_ver, expected_ver) => {
+                tracing::info!(
+                    target: "zhuye_remote",
+                    host = %host.name,
+                    %remote_ver,
+                    %expected_ver,
+                    "远端 zhuye CLI 与 submodule 版本不一致，触发自动升级"
+                );
+                let upgraded_ver = bootstrap::run_upgrade_with_progress(
+                    agent,
+                    host,
+                    password,
+                    &remote_ver,
+                    expected_ver,
+                    progress_tx,
+                )
+                .await?;
+                bootstrapped = true;
+                emit_stage(
+                    progress_tx,
+                    RemoteConnectStage::InstalledCli {
+                        version: upgraded_ver,
+                    },
+                );
+            }
+            Err(missing_err) if is_zhuye_not_found_error(&missing_err) => {
+                let installed_ver =
+                    bootstrap::run_with_password_and_progress(agent, host, password, progress_tx)
+                        .await?;
+                bootstrapped = true;
+                emit_stage(
+                    progress_tx,
+                    RemoteConnectStage::InstalledCli {
+                        version: installed_ver,
+                    },
+                );
+            }
+            _ => {}
+        }
+    }
+
     // 建连前同步全量本地模型组与加密凭据至远端 `$HOME/.zhuye/`。
     emit_stage(progress_tx, RemoteConnectStage::SyncingConfig);
     if let Err(err) =
         config_sync::sync_local_models_to_remote(agent, host, password, kh.clone()).await
     {
-        if is_zhuye_not_found_error(&err) {
+        if !bootstrapped && is_zhuye_not_found_error(&err) {
             let installed_ver =
                 bootstrap::run_with_password_and_progress(agent, host, password, progress_tx)
                     .await?;
@@ -279,207 +360,5 @@ pub async fn connect_or_resume_with_progress(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn serve_script_includes_local_bin_path_prelude() {
-        let script = build_serve_script("/home/spark-ai/Code", None);
-        assert!(script.contains("$HOME/.local/bin"));
-        assert!(script.contains("exec zhuye serve --cwd '/home/spark-ai/Code'"));
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn connect_auto_bootstraps_when_remote_zhuye_is_missing() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let agent = MinimalAgent::new_empty_isolated();
-        let tmp = tempfile::tempdir().unwrap();
-        let installed_flag = tmp.path().join("zhuye_installed");
-        let saw_gh_proxy_flag = tmp.path().join("saw_gh_proxy");
-        let ssh_stub = tmp.path().join("ssh");
-
-        let sid = ThreadId::parse_str("44444444-4444-4444-8444-444444444444").unwrap();
-        let init_ev = zhuye_protocol::Event::new(
-            "",
-            zhuye_protocol::EventMsg::SessionConfigured(
-                zhuye_protocol::item::SessionConfiguredEvent {
-                    session_id: sid,
-                    model: "stub/model".into(),
-                    provider: "stub".into(),
-                    approval_policy: zhuye_protocol::ApprovalPolicy::Auto,
-                    sandbox_policy: zhuye_protocol::SandboxPolicy::WorkspaceOnly,
-                    context_window_size: None,
-                    protocol_version: 0,
-                    capabilities: Vec::new(),
-                },
-            ),
-        );
-        let init_json = serde_json::to_string(&init_ev).unwrap();
-
-        std::fs::write(
-            &ssh_stub,
-            format!(
-                "#!/bin/sh\n\
-                 cmd=\"$*\"\n\
-                 case \"$cmd\" in\n\
-                   *'exec sh'*)\n\
-                     payload=$(cat)\n\
-                     case \"$payload\" in *gh-proxy.com*) touch '{proxy_flag}' ;; esac\n\
-                     touch '{inst_flag}'\n\
-                     echo 'zhuye 0.1.27'\n\
-                     exit 0 ;;\n\
-                   *serve*)\n\
-                     if [ ! -f '{inst_flag}' ]; then\n\
-                       echo 'sh: 1: exec: zhuye: not found' >&2\n\
-                       exit 127\n\
-                     fi\n\
-                     printf '%s\\n' '{init_json}'\n\
-                     sleep 3\n\
-                     exit 0 ;;\n\
-                   *) exit 0 ;;\n\
-                 esac\n",
-                proxy_flag = saw_gh_proxy_flag.display(),
-                inst_flag = installed_flag.display(),
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&ssh_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        let host = RemoteHost {
-            name: "auto-boot-box".into(),
-            host: "stub.auto.local".into(),
-            port: 22,
-            sync_local_models: false,
-            ssh_bin: Some(ssh_stub.to_string_lossy().into_owned()),
-            ..Default::default()
-        };
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let got_sid = connect_or_resume_with_progress(
-            &agent,
-            &host,
-            "/home/spark-ai/Code",
-            None,
-            None,
-            Some(&tx),
-        )
-        .await
-        .expect("missing zhuye should auto-bootstrap and connect");
-        assert_eq!(got_sid, sid.to_string());
-        assert!(installed_flag.exists(), "应自动执行远端安装");
-        assert!(saw_gh_proxy_flag.exists(), "安装脚本应包含 gh-proxy.com");
-
-        let mut stages = Vec::new();
-        while let Ok(st) = rx.try_recv() {
-            stages.push(st);
-        }
-        assert!(
-            stages
-                .iter()
-                .any(|s| matches!(s, RemoteConnectStage::InstallingCli { relay: false })),
-            "应广播 InstallingCli 进度阶段: {stages:?}"
-        );
-        assert!(
-            stages
-                .iter()
-                .any(|s| matches!(s, RemoteConnectStage::InstalledCli { version } if version.contains("0.1.27"))),
-            "应广播 InstalledCli 阶段: {stages:?}"
-        );
-
-        let _ = super::super::disconnect(&agent, &got_sid).await;
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn bootstrap_falls_back_to_desktop_relay_when_remote_exits_6() {
-        use sha2::{Digest, Sha256};
-        use std::os::unix::fs::PermissionsExt;
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let agent = MinimalAgent::new_empty_isolated();
-        let tmp = tempfile::tempdir().unwrap();
-        let pkg_dir = tmp.path().join("zhuye-0.1.27-x86_64-unknown-linux-gnu");
-        std::fs::create_dir_all(&pkg_dir).unwrap();
-        std::fs::write(
-            pkg_dir.join("zhuye"),
-            b"#!/bin/sh\necho 'zhuye 0.1.27-relay'\n",
-        )
-        .unwrap();
-        let archive = tmp.path().join("relay.tar.gz");
-        assert!(
-            std::process::Command::new("tar")
-                .args(["-czf"])
-                .arg(&archive)
-                .arg("-C")
-                .arg(tmp.path())
-                .arg("zhuye-0.1.27-x86_64-unknown-linux-gnu")
-                .status()
-                .unwrap()
-                .success()
-        );
-        let bytes = std::fs::read(&archive).unwrap();
-        let sha: String = Sha256::digest(&bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let asset = "zhuye-0.1.27-x86_64-unknown-linux-gnu.tar.gz";
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/SHA256SUMS.txt"))
-            .respond_with(ResponseTemplate::new(200).set_body_string(format!("{sha}  {asset}\n")))
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path(format!("/{asset}")))
-            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
-            .mount(&server)
-            .await;
-
-        let relayed_pkg = tmp.path().join("relayed.tar.gz");
-        let ssh_stub = tmp.path().join("ssh");
-        std::fs::write(
-            &ssh_stub,
-            format!(
-                "#!/bin/sh\n\
-                 cmd=\"$*\"\n\
-                 case \"$cmd\" in\n\
-                   *'exec sh'*) cat >/dev/null; echo 'offline' >&2; exit 6 ;;\n\
-                   *'uname -s'*) printf 'Linux\\nx86_64\\n'; exit 0 ;;\n\
-                   *'zhuye-relay'*) cat > '{out}'; echo 'zhuye 0.1.27-relay'; exit 0 ;;\n\
-                   *) exit 0 ;;\n\
-                 esac\n",
-                out = relayed_pkg.display(),
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&ssh_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        let host = RemoteHost {
-            name: "relay-box".into(),
-            host: "stub.relay.local".into(),
-            port: 22,
-            ssh_bin: Some(ssh_stub.to_string_lossy().into_owned()),
-            ..Default::default()
-        };
-        let accel = crate::domain::download_mirrors::DownloadAccelerationOptions {
-            mode: crate::domain::download_mirrors::MirrorMode::CustomOnly,
-            custom_mirror: Some(server.uri()),
-        };
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let ver = bootstrap::run_with_accel_and_progress(&agent, &host, None, &accel, Some(&tx))
-            .await
-            .expect("relay fallback should succeed when remote exits 6");
-        assert_eq!(ver, "zhuye 0.1.27-relay");
-        assert!(relayed_pkg.is_file() && std::fs::metadata(&relayed_pkg).unwrap().len() > 0);
-        let mut saw_relay = false;
-        while let Ok(st) = rx.try_recv() {
-            if matches!(st, RemoteConnectStage::InstallingCli { relay: true }) {
-                saw_relay = true;
-            }
-        }
-        assert!(saw_relay, "应切换到 InstallingCli {{ relay: true }} 阶段");
-    }
-}
+#[path = "connect_flow_tests.rs"]
+mod tests;

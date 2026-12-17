@@ -217,7 +217,10 @@ fn build_empty_inner_with_config(
     );
     let cron_scheduler = parking_lot::RwLock::new(None);
     let side_channels = zhuye_core::side_channel::SideChannelRegistry::new();
-    let remote_config = parking_lot::RwLock::new(RemoteConfig::default());
+    let remote_config = parking_lot::RwLock::new(RemoteConfig::load_persisted(
+        host_workspace.remote_config_file().as_deref(),
+        !isolated_workspace_data,
+    ));
     let kms_manager = zhuye_kms::KnowledgeManager::with_default_home();
     let autopilot_manager = zhuye_stream::autopilot::AutopilotManager::new();
     // 隔离测试宿主使用纯内存 ActivityLog，避免并发测试通过进程级 Weak 单例或 $ZHUYE_HOME/activity 相互串扰。

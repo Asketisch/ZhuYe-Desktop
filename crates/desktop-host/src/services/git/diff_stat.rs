@@ -5,9 +5,8 @@ use std::fs::File;
 use std::io::Read as _;
 use std::path::Path;
 
-use super::{GitStatusEntry, run_git};
+use super::{GitStatusEntry, run_git_at};
 use crate::error::HostResult;
-use crate::state::MinimalAgent;
 
 const MAX_UNTRACKED_STAT_BYTES: usize = 512 * 1024;
 const MAX_UNTRACKED_PATCH_FILE_BYTES: usize = 256 * 1024;
@@ -119,28 +118,27 @@ pub(super) fn populate_entry_stats(
     }
 }
 
-/// 采集本地仓库工作区 + 暂存区的 `git diff --numstat -z` 并写回条目统计。
-pub(super) fn populate_local_status_stats(agent: &MinimalAgent, entries: &mut [GitStatusEntry]) {
+/// 采集指定本地仓库工作区 + 暂存区的 `git diff --numstat -z` 并写回条目统计。
+pub(super) fn populate_local_status_stats_at(repo: &Path, entries: &mut [GitStatusEntry]) {
     if entries.is_empty() {
         return;
     }
     let has_tracked = entries.iter().any(|e| e.status != "??");
     let mut stats = HashMap::new();
     if has_tracked {
-        if let Ok(out) = run_git(agent, &["diff", "--numstat", "-z"])
+        if let Ok(out) = run_git_at(repo, &["diff", "--numstat", "-z"])
             && out.status.success()
         {
             stats = merge_numstats(stats, parse_numstat_z(&out.stdout));
         }
         if entries.iter().any(|e| e.staged)
-            && let Ok(out) = run_git(agent, &["diff", "--numstat", "--cached", "-z"])
+            && let Ok(out) = run_git_at(repo, &["diff", "--numstat", "--cached", "-z"])
             && out.status.success()
         {
             stats = merge_numstats(stats, parse_numstat_z(&out.stdout));
         }
     }
-    let ws = agent.workspace();
-    populate_entry_stats(entries, &stats, Some(&ws));
+    populate_entry_stats(entries, &stats, Some(repo));
 }
 
 /// 为未追踪文本文件合成统一 Diff 片段，便于在变更列表中内联展开审阅。
@@ -186,23 +184,20 @@ pub(super) fn build_untracked_patch(workspace: &Path, entries: &[GitStatusEntry]
     out
 }
 
-/// 读取当前本地工作区完整变更 Unified Diff（含已暂存、未暂存与未追踪文本文件）。
-pub fn git_working_tree_diff(
-    agent: &MinimalAgent,
-    entries: &[GitStatusEntry],
-) -> HostResult<String> {
+/// 按显式本地仓库目录读取完整变更 Unified Diff。
+pub fn git_working_tree_diff_at(repo: &Path, entries: &[GitStatusEntry]) -> HostResult<String> {
     let mut combined = String::new();
-    let head_diff = run_git(agent, &["diff", "--no-color", "HEAD"])?;
+    let head_diff = run_git_at(repo, &["diff", "--no-color", "HEAD"])?;
     if head_diff.status.success() {
         combined.push_str(&String::from_utf8_lossy(&head_diff.stdout));
     } else {
         // 无 HEAD（首次提交前）分别读取暂存区与工作区。
-        if let Ok(staged) = run_git(agent, &["diff", "--no-color", "--cached"])
+        if let Ok(staged) = run_git_at(repo, &["diff", "--no-color", "--cached"])
             && staged.status.success()
         {
             combined.push_str(&String::from_utf8_lossy(&staged.stdout));
         }
-        if let Ok(unstaged) = run_git(agent, &["diff", "--no-color"])
+        if let Ok(unstaged) = run_git_at(repo, &["diff", "--no-color"])
             && unstaged.status.success()
         {
             if !combined.is_empty() && !combined.ends_with('\n') {
@@ -211,7 +206,7 @@ pub fn git_working_tree_diff(
             combined.push_str(&String::from_utf8_lossy(&unstaged.stdout));
         }
     }
-    let untracked = build_untracked_patch(&agent.workspace(), entries);
+    let untracked = build_untracked_patch(repo, entries);
     if !untracked.is_empty() {
         if !combined.is_empty() && !combined.ends_with('\n') {
             combined.push('\n');
@@ -219,6 +214,14 @@ pub fn git_working_tree_diff(
         combined.push_str(&untracked);
     }
     Ok(combined)
+}
+
+/// 读取当前本地工作区完整变更 Unified Diff（含已暂存、未暂存与未追踪文本文件）。
+pub fn git_working_tree_diff(
+    agent: &crate::state::MinimalAgent,
+    entries: &[GitStatusEntry],
+) -> HostResult<String> {
+    git_working_tree_diff_at(&agent.workspace(), entries)
 }
 
 #[cfg(test)]

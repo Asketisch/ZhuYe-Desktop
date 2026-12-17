@@ -2,15 +2,13 @@
 
 mod async_ops;
 mod diff_stat;
+pub(crate) mod local_at;
 mod remote;
 mod status;
 
 use std::path::PathBuf;
-use std::process::Command as StdCommand;
 
-use diff_stat::populate_local_status_stats;
 use serde::{Deserialize, Serialize};
-use status::parse_status_z;
 
 pub use crate::domain::git_branch::BranchInfo;
 pub use crate::domain::worktree::WorktreeInfo;
@@ -20,7 +18,14 @@ pub use async_ops::{
     git_unstage_async, git_working_tree_diff_async, list_worktrees_async, prune_worktrees_async,
     remove_worktree_async,
 };
-pub use diff_stat::git_working_tree_diff;
+pub use diff_stat::{git_working_tree_diff, git_working_tree_diff_at};
+pub(crate) use local_at::run_git_at;
+pub(crate) use status::parse_status_z;
+pub use local_at::{
+    create_worktree_at, gh_pr_list_at, git_branches_at, git_checkout_at, git_commit_at,
+    git_diff_at, git_full_working_tree_diff_at, git_log_at, git_stage_at, git_status_at,
+    git_unstage_at, list_worktrees_at, prune_worktrees_at, remove_worktree_at,
+};
 
 use crate::error::{HostError, HostResult};
 use crate::state::MinimalAgent;
@@ -57,7 +62,7 @@ pub struct GitLogEntry {
     pub subject: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GhPullRequest {
     pub number: u64,
     pub title: String,
@@ -72,18 +77,10 @@ fn worktree_repo(agent: &MinimalAgent) -> HostResult<PathBuf> {
     Ok(agent.workspace())
 }
 
-fn same_worktree_path(a: &str, b: &std::path::Path) -> bool {
-    let a_path = std::path::Path::new(a);
-    match (std::fs::canonicalize(a_path), std::fs::canonicalize(b)) {
-        (Ok(x), Ok(y)) => x == y,
-        _ => a_path == b,
-    }
-}
-
 /// 列出仓库的 linked worktrees。
 pub fn list_worktrees(agent: &MinimalAgent) -> HostResult<Vec<WorktreeInfo>> {
     let repo = worktree_repo(agent)?;
-    Ok(crate::domain::worktree::worktree_list(&repo).unwrap_or_default())
+    list_worktrees_at(&repo)
 }
 
 /// 创建 linked worktree。
@@ -94,96 +91,29 @@ pub fn create_worktree(
     path: Option<&str>,
 ) -> HostResult<WorktreeInfo> {
     let repo = worktree_repo(agent)?;
-    let created =
-        crate::domain::worktree::worktree_add(&repo, name, branch, path.map(std::path::Path::new))
-            .map_err(|e| HostError {
-                msg: format!("{e}"),
-            })?;
-    let list = crate::domain::worktree::worktree_list(&repo).map_err(|e| HostError {
-        msg: format!("{e}"),
-    })?;
-    list.into_iter()
-        .find(|w| same_worktree_path(&w.path, &created))
-        .ok_or_else(|| HostError {
-            msg: format!("worktree 已创建但未出现在列表: {}", created.display()),
-        })
+    create_worktree_at(&repo, name, branch, path)
 }
 
 /// 删除 linked worktree。
 pub fn remove_worktree(agent: &MinimalAgent, path: &str, force: bool) -> HostResult<()> {
     let repo = worktree_repo(agent)?;
-    crate::domain::worktree::worktree_remove(&repo, std::path::Path::new(path), force).map_err(
-        |e| HostError {
-            msg: format!("{e}"),
-        },
-    )
+    remove_worktree_at(&repo, path, force)
 }
 
 /// 清理失效的 worktree 行政登记。
 pub fn prune_worktrees(agent: &MinimalAgent) -> HostResult<()> {
     let repo = worktree_repo(agent)?;
-    crate::domain::worktree::worktree_prune(&repo).map_err(|e| HostError {
-        msg: format!("{e}"),
-    })
-}
-
-fn run_git(agent: &MinimalAgent, args: &[&str]) -> HostResult<std::process::Output> {
-    let cwd = agent.workspace();
-    let mut cmd = StdCommand::new("git");
-    crate::win_process::apply_windows_no_window_std(&mut cmd);
-    cmd.current_dir(&cwd)
-        .env("GIT_LITERAL_PATHSPECS", "1")
-        .args(["-c", "core.quotepath=off"])
-        .args(args)
-        .output()
-        .map_err(|e| HostError {
-            msg: format!("spawn git: {e}"),
-        })
+    prune_worktrees_at(&repo)
 }
 
 /// 查询当前工作区的 `git status`。
 pub fn git_status(agent: &MinimalAgent) -> HostResult<GitStatus> {
-    // 合并原先三次串行子进程调用（rev-parse + status + status -z）为单次 porcelain-z 查询。
-    let paths_out = run_git(agent, &["status", "--porcelain=v1", "--branch", "-z"])?;
-    if !paths_out.status.success() {
-        return Ok(GitStatus {
-            branch: None,
-            upstream: None,
-            ahead: 0,
-            behind: 0,
-            entries: Vec::new(),
-            raw: String::new(),
-            is_repo: false,
-        });
-    }
-    let (branch, upstream, ahead, behind, mut entries) = parse_status_z(&paths_out.stdout);
-    populate_local_status_stats(agent, &mut entries);
-    let raw = String::from_utf8_lossy(&paths_out.stdout).replace('\0', "\n");
-    Ok(GitStatus {
-        branch,
-        upstream,
-        ahead,
-        behind,
-        entries,
-        raw,
-        is_repo: true,
-    })
+    git_status_at(&agent.workspace())
 }
 
 /// 读取当前工作区 unified diff 文本。
 pub fn git_diff(agent: &MinimalAgent, staged: Option<bool>) -> HostResult<String> {
-    let args: Vec<&str> = if staged.unwrap_or(false) {
-        vec!["diff", "--no-color", "--staged"]
-    } else {
-        vec!["diff", "--no-color"]
-    };
-    let out = run_git(agent, &args)?;
-    if !out.status.success() {
-        return Err(HostError {
-            msg: format!("git diff failed: {}", String::from_utf8_lossy(&out.stderr)),
-        });
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    git_diff_at(&agent.workspace(), staged)
 }
 
 pub(crate) fn parse_git_log_output(stdout: &str) -> Vec<GitLogEntry> {
@@ -207,99 +137,34 @@ pub(crate) fn parse_git_log_output(stdout: &str) -> Vec<GitLogEntry> {
 
 /// 读取最近 N 条 git 提交日志。
 pub fn git_log(agent: &MinimalAgent, limit: Option<usize>) -> HostResult<Vec<GitLogEntry>> {
-    let n = limit.unwrap_or(20).to_string();
-    let fmt = "%H%x1f%h%x1f%an%x1f%at%x1f%s";
-    let out = run_git(agent, &["log", &format!("--pretty=format:{fmt}"), "-n", &n])?;
-    if !out.status.success() {
-        return Err(HostError {
-            msg: format!("git log failed: {}", String::from_utf8_lossy(&out.stderr)),
-        });
-    }
-    Ok(parse_git_log_output(&String::from_utf8_lossy(&out.stdout)))
+    git_log_at(&agent.workspace(), limit)
 }
 
 /// stage 文件；`paths` 为空时相当于 `git add --all`。
 pub fn git_stage(agent: &MinimalAgent, paths: &[String]) -> HostResult<()> {
-    let output = if paths.is_empty() {
-        run_git(agent, &["add", "--all"])
-    } else {
-        let mut args: Vec<&str> = vec!["add", "--"];
-        args.extend(paths.iter().map(String::as_str));
-        run_git(agent, &args)
-    }?;
-    if !output.status.success() {
-        return Err(HostError {
-            msg: format!(
-                "git add failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ),
-        });
-    }
-    Ok(())
+    git_stage_at(&agent.workspace(), paths)
 }
 
 /// unstage 文件；`paths` 为空时相当于全量 `git reset HEAD`。
 pub fn git_unstage(agent: &MinimalAgent, paths: &[String]) -> HostResult<()> {
-    let output = if paths.is_empty() {
-        run_git(agent, &["reset", "HEAD"])
-    } else {
-        let mut args: Vec<&str> = vec!["reset", "HEAD", "--"];
-        args.extend(paths.iter().map(String::as_str));
-        run_git(agent, &args)
-    }?;
-    if !output.status.success() {
-        return Err(HostError {
-            msg: format!(
-                "git reset failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ),
-        });
-    }
-    Ok(())
+    git_unstage_at(&agent.workspace(), paths)
 }
 
 /// 执行 `git commit -m <message>`，返回短 hash。
 pub fn git_commit(agent: &MinimalAgent, message: &str) -> HostResult<String> {
-    let trimmed = message.trim();
-    if trimmed.is_empty() {
-        return Err(HostError {
-            msg: "commit message is empty".into(),
-        });
-    }
-    let output = run_git(agent, &["commit", "-m", trimmed])?;
-    if !output.status.success() {
-        return Err(HostError {
-            msg: format!(
-                "git commit failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ),
-        });
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let short = stdout
-        .split('[')
-        .nth(1)
-        .and_then(|rest| rest.split(']').next())
-        .and_then(|head| head.split_whitespace().nth(1))
-        .unwrap_or("ok")
-        .to_string();
-    Ok(short)
+    git_commit_at(&agent.workspace(), message)
 }
 
 /// 列出仓库本地分支。
 pub fn git_branches(agent: &MinimalAgent) -> HostResult<Vec<BranchInfo>> {
     let repo = worktree_repo(agent)?;
-    crate::domain::git_branch::branch_list(&repo).map_err(|e| HostError {
-        msg: format!("{e}"),
-    })
+    git_branches_at(&repo)
 }
 
 /// 切换当前检出的分支。
 pub fn git_checkout(agent: &MinimalAgent, branch: &str) -> HostResult<()> {
     let repo = worktree_repo(agent)?;
-    crate::domain::git_branch::branch_checkout(&repo, branch).map_err(|e| HostError {
-        msg: format!("{e}"),
-    })
+    git_checkout_at(&repo, branch)
 }
 
 pub(crate) fn parse_gh_pr_json(stdout: &[u8]) -> HostResult<Vec<GhPullRequest>> {
@@ -337,33 +202,6 @@ pub(crate) fn parse_gh_pr_json(stdout: &[u8]) -> HostResult<Vec<GhPullRequest>> 
 
 /// 调用 `gh pr list` 列出当前仓库打开中的 GitHub PR。
 pub fn gh_pr_list(agent: &MinimalAgent, limit: Option<usize>) -> HostResult<Vec<GhPullRequest>> {
-    let limit = limit.unwrap_or(20).clamp(1, 50);
     let cwd = worktree_repo(agent)?;
-    let mut cmd = StdCommand::new("gh");
-    crate::win_process::apply_windows_no_window_std(&mut cmd);
-    let output = cmd
-        .current_dir(&cwd)
-        .args([
-            "pr",
-            "list",
-            "--limit",
-            &limit.to_string(),
-            "--json",
-            "number,title,headRefName,author,updatedAt,url,isDraft",
-        ])
-        .output()
-        .map_err(|e| HostError {
-            msg: if e.kind() == std::io::ErrorKind::NotFound {
-                "gh CLI not found — install GitHub CLI to list pull requests".into()
-            } else {
-                format!("spawn gh: {e}")
-            },
-        })?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(HostError {
-            msg: stderr.trim().to_string(),
-        });
-    }
-    parse_gh_pr_json(&output.stdout)
+    gh_pr_list_at(&cwd, limit)
 }

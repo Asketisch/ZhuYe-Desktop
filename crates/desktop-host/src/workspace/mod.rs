@@ -89,6 +89,16 @@ impl HostWorkspace {
         self.data_dir.resolve("desktop.json")
     }
 
+    /// 返回当前实例的 `remote.toml` 路径（隔离测试落实例 `TempDir`）。
+    pub(crate) fn remote_config_file(&self) -> Option<PathBuf> {
+        self.data_dir.resolve("remote.toml")
+    }
+
+    /// 当前工作区数据是否处于隔离测试临时目录。
+    pub(crate) fn is_isolated(&self) -> bool {
+        matches!(self.data_dir, WorkspaceDataDir::Isolated(_))
+    }
+
     /// 返回当前实例的 `config.toml` 路径（隔离测试落实例 `TempDir`）。
     pub(crate) fn config_file_path(&self) -> Option<PathBuf> {
         match &self.data_dir {

@@ -227,6 +227,35 @@ where
                                         cx.refresh_windows();
                                     }
                                 }),
+                            )
+                            .children(
+                                [
+                                    "https://gh-proxy.com/",
+                                    "https://gh-proxy.org/",
+                                    "https://ghfast.top/",
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                .map(|(idx, preset)| {
+                                    let active = accel.custom_mirror.as_deref() == Some(preset);
+                                    pill_btn(
+                                        format!("set-upd-mirror-preset-{idx}"),
+                                        preset,
+                                        active,
+                                        t,
+                                    )
+                                    .on_click(move |_, _, cx| {
+                                        if let Some(p) = cx.try_global::<PreferencesStore>() {
+                                            p.set_download_accel(
+                                                zhuye_desktop_host::domain::download_mirrors::DownloadAccelerationOptions {
+                                                    mode: MirrorMode::AutoFailover,
+                                                    custom_mirror: Some(preset.to_string()),
+                                                },
+                                            );
+                                            cx.refresh_windows();
+                                        }
+                                    })
+                                }),
                             ),
                         t,
                     )

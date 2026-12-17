@@ -14,6 +14,7 @@ use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::harness::sidebar::SidebarView;
 use crate::ui::harness::ssh_workspace_dialog::open_ssh_workspace_dialog;
+use crate::ui::harness::tailscale_workspace_dialog::open_tailscale_workspace_dialog;
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{named_debug_selector, tr};
 use crate::ui::settings::provider_icons::ui_icon_pencil;
@@ -308,6 +309,7 @@ pub(crate) fn render_add_workspace_menu(
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let w_local = weak_sb.clone();
     let w_ssh = weak_sb.clone();
+    let w_ts = weak_sb.clone();
     div()
         .id("sb-ws-add-menu")
         .debug_selector(|| "sb-ws-add-menu".into())
@@ -346,6 +348,20 @@ pub(crate) fn render_add_workspace_menu(
                     cx.notify();
                 });
                 open_ssh_workspace_dialog(window, cx);
+            },
+        ))
+        .child(ws_menu_item(
+            "sb-ws-add-ts",
+            Icon::new(IconName::FolderOpen),
+            tr("sidebar.ws.addTailscale", cx),
+            false,
+            t,
+            move |_, window, cx| {
+                let _ = w_ts.update(cx, |this, cx| {
+                    this.add_ws_menu_open = false;
+                    cx.notify();
+                });
+                open_tailscale_workspace_dialog(None, window, cx);
             },
         ))
 }

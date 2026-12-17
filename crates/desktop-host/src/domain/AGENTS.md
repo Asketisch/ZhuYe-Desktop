@@ -21,7 +21,9 @@
 | `insights/traces.rs`（+ `insights/traces_tests.rs`） | LLM 调用记录只读查询（数据源 telemetry model-io JSONL） | |
 | `insights/stats.rs` | 会话统计只读查询（数据源 rollout JSONL） | |
 | `orchestration/discussion.rs`（+ `orchestration/discussion_events.rs`，`pub(crate)`） | 多 agent 讨论编排（GUI 对应 CLI `zhuye discussion`） | |
-| `tailscale.rs` | Tailscale 检测与远程主机建议 | |
+| `submodule_cli.rs` | 编译期嵌入 `zhuye-agent/Cargo.toml` 版本 SSOT（`upstream_submodule_version`）、6 大系统架构产物 triple 映射、`--version` 兼容性解析、`CliPinPolicy` 与 `BootstrapStrategy` | 供 `state::remote`、`services::connect::local_cli` 与 UI 消费 |
+| `tailscale.rs`（+ `tailscale_tests.rs`） | 解析 `tailscale status --json=true` 完整拓扑（`Self.UserID`、`User` 档案映射与 `Peer` 设备清单），生成直连 URL 与节点摘要 | 与 `tailscale_whois.rs` 协同 |
+| `tailscale_whois.rs` | Tailnet 网段（`100.64.0.0/10` / `fd7a:115c:a1e0::/48` / 回环）IP 门禁与 `tailscale whois --json` 对端身份核验，`TailscaleTrustMode::{SameUserAuto, SameUserPlusToken, TokenOnly}` 策略判定 | 供 `tailscale_server::auth` 鉴权 |
 | `sandbox.rs` | OS 沙箱桌面侧胶水（解析收编上游 `zhuye_sandbox`；`sandbox_policy_for_turn` 决定 `FullAccess` 且未锁 `protect_git` 时下发 `SandboxPolicy::FullAccess`） | |
 | `prompt_env.rs` | 内置上下文注入 hooks：`AgentsMdHook` + `EnvContextHook`；`state::thread_factory` 注册 | AGENTS.md 上限由桌面偏好 `agents_md_max_bytes` 注入 |
 | `recall_hook.rs` | `CrossSessionRecallHook`：每轮 `UserPromptSubmit` 按 BM25 召回其他会话笔记（sqlite 后端按工作区过滤） | 与 `zhuye-exec::builtin_hooks` 同源但剥离 CLI 依赖 |

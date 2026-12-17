@@ -4,7 +4,7 @@
 
 ## 核心文件导航
 
-- `sections`（分区卡片与 `serialize_and_validate_cfg` 序列化校验入口）・`sections_agent`（Agent / 行为分区）・`sections_ast`（Tree-sitter 24 语言卡片，细节见上级篇 `SettingsView` 条目）
+- `sections`（分区卡片、更新与 `gh-proxy` 镜像加速预设及 `serialize_and_validate_cfg` 序列化校验入口）・`sections_agent`（Agent / 行为分区）・`sections_ast`（Tree-sitter 24 语言卡片，细节见上级篇 `SettingsView` 条目）
 
 ## 本层契约
 

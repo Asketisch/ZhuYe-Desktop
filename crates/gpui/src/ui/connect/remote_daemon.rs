@@ -27,11 +27,13 @@ impl RemotePageView {
             .parse::<u16>()
             .unwrap_or(4732);
         let tok = self.token_in.read(cx).value().trim().to_string();
+        let prev = host_rt.agent.remote_config();
         let cfg = RemoteConfig {
             host,
             port,
             auth_token: (!tok.is_empty()).then_some(tok),
             auto_connect: false,
+            ..prev
         };
         self.config = Some(services::connect::set_remote_config(&host_rt.agent, cfg));
         let msg = tr("remote.daemonUpdated", cx);

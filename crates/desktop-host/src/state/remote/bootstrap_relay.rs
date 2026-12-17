@@ -1,8 +1,8 @@
-//! 远端 `zhuye` 安装桌面端 `gh-proxy.com` 中继兜底与建连阶段辅助工具。
+//! 远端 `zhuye` 安装桌面端 `gh-proxy.com` 中继兜底与 submodule 版本锁定资产解析。
 //!
-//! 当远端主机处于受限内网无法直连 `gh-proxy.com` / GitHub，或缺少 `curl`/`wget` 时，
-//! 由桌面宿主机经 `gh-proxy.com`（遵循 `global_accel_options()`）下载并校验 SHA-256，
-//! 再通过 SSH `stdin` 管道流式推送至远端解压并安装到 `$HOME/.local/bin/zhuye`。
+//! 优先按 `zhuye-agent/Cargo.toml` 锁定的标签（如 `v0.1.27`）经 `gh-proxy.com`
+//! 下载并校验 SHA-256，在标签尚未发布时回退 `releases/latest`；支持 Linux `.tar.gz`、
+//! macOS `.dmg`（桌面端为 macOS 时预打包为 `.tar.gz` 免远端挂载）与 Windows `.zip`。
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -14,23 +14,31 @@ use crate::domain::download_mirrors::{
     DownloadAccelerationOptions, github_latest_asset_url, github_release_asset_url,
     resolve_github_api_candidates_with_mode, resolve_github_candidates_with_mode,
 };
+use crate::domain::submodule_cli::{
+    CliArchiveKind, CliPinPolicy, CliTargetPlatform, UPSTREAM_CLI_REPO as SUBMODULE_REPO,
+    select_cli_asset_from_sums, upstream_submodule_tag, upstream_submodule_version,
+};
 use crate::services::download::{
     build_download_client, download_verified_file, fetch_text_with_failover, sha256_file,
 };
 use crate::services::plugins::release_catalog::parse_sha256sums;
 
 use super::RemoteHost;
-use super::bootstrap::exit_message;
+use super::bootstrap_win::{probe_windows_remote_platform, stream_windows_zip_over_ssh};
+use super::cli_archive::maybe_repack_darwin_dmg_to_targz;
 use super::known_hosts::ensure_host_trusted_for_cli;
 use super::transport::{SshCommandOpts, prepare_ssh_command_with_opts, spawn_error_message};
 
 /// 上游 ZhuYe CLI GitHub 仓库。
-pub const UPSTREAM_CLI_REPO: &str = "Asketisch/ZhuYe";
+pub const UPSTREAM_CLI_REPO: &str = SUBMODULE_REPO;
 const SHA256SUMS_FILE: &str = "SHA256SUMS.txt";
 const SHA256SUMS_MAX_BYTES: usize = 512 * 1024;
 const API_MAX_BYTES: usize = 512 * 1024;
 
-/// SSH 远程会话建连阶段状态（供弹窗与控制页实时展示自动安装与配置同步进度）。
+/// 归一化后的远端平台与架构描述（复用 `domain::submodule_cli::CliTargetPlatform`）。
+pub type RemotePlatform = CliTargetPlatform;
+
+/// SSH 远程会话建连阶段状态（供弹窗与控制页实时展示自动安装、版本升级与配置同步进度）。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "stage", rename_all = "camelCase")]
 pub enum RemoteConnectStage {
@@ -38,22 +46,18 @@ pub enum RemoteConnectStage {
     Connecting,
     /// 远端未找到 `zhuye`，正在通过 `gh-proxy.com` 加速下载并安装。
     InstallingCli { relay: bool },
-    /// 远端 `zhuye` 安装完成。
+    /// 远端 `zhuye` 版本与 submodule 不一致，正在通过 `gh-proxy.com` 自动升级。
+    UpgradingCli {
+        from_version: String,
+        to_version: String,
+        relay: bool,
+    },
+    /// 远端 `zhuye` 安装或升级完成。
     InstalledCli { version: String },
     /// 正在同步本地模型组与加密凭据。
     SyncingConfig,
     /// 正在远端启动 `zhuye serve` 并等待握手。
     StartingServe,
-}
-
-/// 归一化后的远端平台与架构描述。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemotePlatform {
-    pub os: &'static str,
-    pub arch: &'static str,
-    pub triple: String,
-    pub dmg_arch: &'static str,
-    pub is_darwin: bool,
 }
 
 /// 解析 `uname -s; uname -m` 输出为受支持的目标平台；不支持时返回约定退出码 `4`/`5`。
@@ -64,28 +68,7 @@ pub fn parse_remote_platform(stdout: &str) -> Result<RemotePlatform, (Option<i32
         .filter(|line| !line.is_empty());
     let os_raw = lines.next().unwrap_or("");
     let arch_raw = lines.next().unwrap_or("");
-    let arch = match arch_raw {
-        "x86_64" | "amd64" => "x86_64",
-        "aarch64" | "arm64" => "aarch64",
-        _ => return Err((Some(5), exit_message(Some(5), arch_raw))),
-    };
-    match os_raw {
-        "Linux" => Ok(RemotePlatform {
-            os: "Linux",
-            arch,
-            triple: format!("{arch}-unknown-linux-gnu"),
-            dmg_arch: if arch == "aarch64" { "arm64" } else { "x86_64" },
-            is_darwin: false,
-        }),
-        "Darwin" => Ok(RemotePlatform {
-            os: "Darwin",
-            arch,
-            triple: format!("{arch}-apple-darwin"),
-            dmg_arch: if arch == "aarch64" { "arm64" } else { "x86_64" },
-            is_darwin: true,
-        }),
-        _ => Err((Some(4), exit_message(Some(4), os_raw))),
-    }
+    CliTargetPlatform::from_uname(os_raw, arch_raw)
 }
 
 /// 判定建连/同步错误信息是否源自远端缺失 `zhuye` 可执行文件。
@@ -106,7 +89,8 @@ pub fn is_zhuye_not_found_error(err: &str) -> bool {
             && (lower.contains("not found")
                 || lower.contains("no such file")
                 || lower.contains("未找到命令")
-                || lower.contains("找不到文件")))
+                || lower.contains("找不到文件")
+                || lower.contains("is not recognized")))
         || lower.contains("退出码 some(127)")
         || lower.contains("exit code 127")
 }
@@ -117,31 +101,41 @@ pub fn parse_cli_asset_from_sha256sums(
     platform: &RemotePlatform,
 ) -> Option<(String, String)> {
     let parsed = parse_sha256sums(sums_text);
-    let mut entries: Vec<(String, String)> = parsed
-        .into_iter()
-        .filter(|(name, _)| name.starts_with("zhuye-") && !name.starts_with("zhuye-plugin-"))
-        .collect();
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-    let tar_suffix = format!("-{}.tar.gz", platform.triple);
-    if let Some(hit) = entries.iter().find(|(name, _)| name.ends_with(&tar_suffix)) {
-        return Some(hit.clone());
-    }
-    if platform.is_darwin {
-        let dmg_suffix = format!("-{}-apple-darwin.dmg", platform.dmg_arch);
-        if let Some(hit) = entries.iter().find(|(name, _)| name.ends_with(&dmg_suffix)) {
-            return Some(hit.clone());
-        }
-    }
-    None
+    select_cli_asset_from_sums(
+        parsed.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+        platform,
+    )
+    .map(|(name, sha, _)| (name, sha))
 }
 
-/// 解析待下载的上游 CLI 资产名称、可选 tag 与 SHA-256 校验和（优先经 `gh-proxy.com` 拉取 `SHA256SUMS.txt`）。
-pub async fn resolve_remote_cli_asset(
+/// 按版本锁定策略解析待下载的上游 CLI 资产 `(filename, tag_opt, expected_sha)`。
+pub async fn resolve_remote_cli_asset_with_policy(
     client: &reqwest::Client,
     repo: &str,
     platform: &RemotePlatform,
     accel: &DownloadAccelerationOptions,
+    pin_policy: CliPinPolicy,
 ) -> Result<(String, Option<String>, Option<String>), String> {
+    let pinned_tag = upstream_submodule_tag();
+    if matches!(
+        pin_policy,
+        CliPinPolicy::SubmodulePinned | CliPinPolicy::SubmoduleStrict
+    ) {
+        let tag_sums_url = github_release_asset_url(repo, pinned_tag, SHA256SUMS_FILE);
+        let tag_cands =
+            resolve_github_candidates_with_mode(&tag_sums_url, SHA256SUMS_FILE, None, accel);
+        if let Ok((text, _)) =
+            fetch_text_with_failover(client, &tag_cands, SHA256SUMS_MAX_BYTES).await
+            && let Some((asset, sha)) = parse_cli_asset_from_sha256sums(&text, platform)
+        {
+            return Ok((asset, Some(pinned_tag.to_string()), Some(sha)));
+        }
+        if pin_policy == CliPinPolicy::SubmoduleStrict {
+            let asset = platform.default_asset_name(upstream_submodule_version());
+            return Ok((asset, Some(pinned_tag.to_string()), None));
+        }
+    }
+
     let sums_url = github_latest_asset_url(repo, SHA256SUMS_FILE);
     let sums_cands = resolve_github_candidates_with_mode(&sums_url, SHA256SUMS_FILE, None, accel);
     if let Ok((text, _)) = fetch_text_with_failover(client, &sums_cands, SHA256SUMS_MAX_BYTES).await
@@ -167,33 +161,54 @@ pub async fn resolve_remote_cli_asset(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "上游 Release JSON 缺少 tag_name 字段".to_string())?
         .to_string();
-    let ver = tag.trim_start_matches(['v', 'V']);
-    let asset = if platform.is_darwin {
-        format!("zhuye-{ver}-{}-apple-darwin.dmg", platform.dmg_arch)
-    } else {
-        format!("zhuye-{ver}-{}.tar.gz", platform.triple)
-    };
+    let asset = platform.default_asset_name(&tag);
     Ok((asset, Some(tag), None))
 }
 
-/// 在桌面宿主机经 `gh-proxy.com`（遵循 `accel`）下载并校验目标平台 CLI 包，返回本地缓存路径与命中源。
+/// 在桌面宿主机经 `gh-proxy.com`（遵循 `accel`）下载并校验目标平台 CLI 包，返回本地缓存路径、命中源与是否 DMG。
+#[cfg(test)]
 pub async fn download_cli_asset_with_cache(
     repo: &str,
     platform: &RemotePlatform,
     accel: &DownloadAccelerationOptions,
     cache_dir: &Path,
 ) -> Result<(PathBuf, String, bool), String> {
+    let (path, mirror, kind) = download_cli_asset_with_policy(
+        repo,
+        platform,
+        accel,
+        cache_dir,
+        CliPinPolicy::SubmodulePinned,
+    )
+    .await?;
+    Ok((path, mirror, kind == CliArchiveKind::Dmg))
+}
+
+/// 按版本策略在桌面宿主机下载校验目标平台 CLI 包，返回 `(archive_path, mirror_label, archive_kind)`。
+pub async fn download_cli_asset_with_policy(
+    repo: &str,
+    platform: &RemotePlatform,
+    accel: &DownloadAccelerationOptions,
+    cache_dir: &Path,
+    pin_policy: CliPinPolicy,
+) -> Result<(PathBuf, String, CliArchiveKind), String> {
     let client = build_download_client()?;
     let (asset, tag_opt, expected_sha) =
-        resolve_remote_cli_asset(&client, repo, platform, accel).await?;
-    let is_dmg = asset.ends_with(".dmg");
+        resolve_remote_cli_asset_with_policy(&client, repo, platform, accel, pin_policy).await?;
+    let kind = if asset.ends_with(".dmg") {
+        CliArchiveKind::Dmg
+    } else if asset.ends_with(".zip") {
+        CliArchiveKind::Zip
+    } else {
+        CliArchiveKind::TarGz
+    };
     let dest_file = cache_dir.join(&asset);
 
     if let Some(exp) = expected_sha.as_deref()
         && dest_file.is_file()
         && sha256_file(&dest_file).is_ok_and(|got| got.eq_ignore_ascii_case(exp))
     {
-        return Ok((dest_file, "本地缓存（已校验 SHA-256）".to_string(), is_dmg));
+        return Ok((dest_file, "本地缓存（已校验 SHA-256）".to_string(), kind));
     }
 
     let gh_url = match tag_opt.as_deref() {
@@ -211,11 +226,11 @@ pub async fn download_cli_asset_with_cache(
         None,
     )
     .await?;
-    Ok((dest_file, used_mirror, is_dmg))
+    Ok((dest_file, used_mirror, kind))
 }
 
-/// 探测远端主机 OS 与 CPU 架构（独立于 `curl`/`wget`）。
-async fn probe_remote_platform_over_ssh(
+/// 探测远端主机 OS 与 CPU 架构（先尝试 POSIX `uname`，若失败回退 Windows PowerShell 探测）。
+pub async fn probe_remote_platform_over_ssh(
     host: &RemoteHost,
     password: Option<&str>,
     kh: Option<String>,
@@ -233,16 +248,21 @@ async fn probe_remote_platform_over_ssh(
         .map_err(|_| "探测远端平台架构超时".to_string())?
         .map_err(|e| spawn_error_message(&bin, e))?;
     drop(guard);
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(format!(
-            "探测远端平台失败(退出码 {:?}): {}",
-            out.status.code(),
-            stderr.trim()
-        ));
+    if out.status.success() {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        if let Ok(plat) = parse_remote_platform(&stdout) {
+            return Ok(plat);
+        }
     }
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    parse_remote_platform(&stdout).map_err(|(_, msg)| msg)
+    if let Ok(win_plat) = probe_windows_remote_platform(host, password, kh).await {
+        return Ok(win_plat);
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    Err(format!(
+        "探测远端平台失败(退出码 {:?}): {}",
+        out.status.code(),
+        stderr.trim()
+    ))
 }
 
 /// 通过 SSH `stdin` 将桌面端已下载并校验的归档流式写入远端解压安装。
@@ -251,9 +271,12 @@ async fn stream_archive_install_over_ssh(
     password: Option<&str>,
     kh: Option<String>,
     archive_path: &Path,
-    is_dmg: bool,
+    kind: CliArchiveKind,
 ) -> Result<String, String> {
-    let remote_script = if is_dmg {
+    if kind == CliArchiveKind::Zip {
+        return stream_windows_zip_over_ssh(host, password, kh, archive_path).await;
+    }
+    let remote_script = if kind == CliArchiveKind::Dmg {
         r#"set -eu
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/zhuye-relay.XXXXXX")
 cleanup() {
@@ -338,122 +361,31 @@ pub async fn install_via_desktop_relay_with_accel(
     let kh = ensure_host_trusted_for_cli(host).await?;
     let platform = probe_remote_platform_over_ssh(host, password, kh.clone()).await?;
     let cache_dir = zhuye_config::paths::data_path_or_relative(&["cache", "remote-cli"]);
-    let (archive_path, used_mirror, is_dmg) =
-        download_cli_asset_with_cache(UPSTREAM_CLI_REPO, &platform, accel, &cache_dir).await?;
+    let (archive_path, used_mirror, kind) = download_cli_asset_with_policy(
+        UPSTREAM_CLI_REPO,
+        &platform,
+        accel,
+        &cache_dir,
+        CliPinPolicy::SubmodulePinned,
+    )
+    .await?;
+    let (effective_path, effective_kind) = if kind == CliArchiveKind::Dmg {
+        match maybe_repack_darwin_dmg_to_targz(&archive_path, &cache_dir, &platform) {
+            Some(repacked) => (repacked, CliArchiveKind::TarGz),
+            None => (archive_path, kind),
+        }
+    } else {
+        (archive_path, kind)
+    };
     tracing::info!(
         target: "zhuye_remote",
         mirror = %used_mirror,
         triple = %platform.triple,
         "桌面端已完成远端 CLI 包下载，准备经 SSH 推送安装"
     );
-    stream_archive_install_over_ssh(host, password, kh, &archive_path, is_dmg).await
+    stream_archive_install_over_ssh(host, password, kh, &effective_path, effective_kind).await
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::domain::download_mirrors::MirrorMode;
-    use sha2::{Digest, Sha256};
-    use wiremock::matchers::{method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    #[test]
-    fn not_found_detector_matches_common_posix_shells_only() {
-        assert!(is_zhuye_not_found_error(
-            "SSH/远端 serve 提前退出: sh: 1: exec: zhuye: not found"
-        ));
-        assert!(is_zhuye_not_found_error(
-            "bash: line 1: zhuye: command not found"
-        ));
-        assert!(is_zhuye_not_found_error("zsh:1: command not found: zhuye"));
-        assert!(is_zhuye_not_found_error(
-            "远端同步失败(退出码 Some(127)): sh: 1: exec: zhuye: not found"
-        ));
-        assert!(!is_zhuye_not_found_error(
-            "SSH/远端 serve 提前退出: Permission denied (publickey,password)."
-        ));
-        assert!(!is_zhuye_not_found_error(
-            "远端 serve 报错: missing active model group"
-        ));
-    }
-
-    #[test]
-    fn sha256sums_parser_selects_linux_targz_and_darwin_dmg() {
-        let sums = "\
-1111111111111111111111111111111111111111111111111111111111111111  zhuye-plugin-kms-0.1.0-aarch64-unknown-linux-gnu.tar.gz
-2222222222222222222222222222222222222222222222222222222222222222  zhuye-0.1.27-aarch64-unknown-linux-gnu.tar.gz
-3333333333333333333333333333333333333333333333333333333333333333  zhuye-0.1.27-arm64-apple-darwin.dmg
-";
-        let linux_arm = parse_remote_platform("Linux\naarch64\n").unwrap();
-        let (f1, s1) = parse_cli_asset_from_sha256sums(sums, &linux_arm).unwrap();
-        assert_eq!(f1, "zhuye-0.1.27-aarch64-unknown-linux-gnu.tar.gz");
-        assert_eq!(
-            s1,
-            "2222222222222222222222222222222222222222222222222222222222222222"
-        );
-
-        let mac_arm = parse_remote_platform("Darwin\narm64\n").unwrap();
-        let (f2, s2) = parse_cli_asset_from_sha256sums(sums, &mac_arm).unwrap();
-        assert_eq!(f2, "zhuye-0.1.27-arm64-apple-darwin.dmg");
-        assert_eq!(
-            s2,
-            "3333333333333333333333333333333333333333333333333333333333333333"
-        );
-    }
-
-    #[tokio::test]
-    async fn download_cli_asset_uses_mirror_verifies_sha256_and_hits_cache() {
-        let work = tempfile::tempdir().unwrap();
-        let pkg_dir = work.path().join("zhuye-0.1.27-aarch64-unknown-linux-gnu");
-        std::fs::create_dir_all(&pkg_dir).unwrap();
-        std::fs::write(pkg_dir.join("zhuye"), b"stub-zhuye-bin").unwrap();
-        let archive = work.path().join("sample.tar.gz");
-        let status = std::process::Command::new("tar")
-            .args(["-czf"])
-            .arg(&archive)
-            .arg("-C")
-            .arg(work.path())
-            .arg("zhuye-0.1.27-aarch64-unknown-linux-gnu")
-            .status()
-            .unwrap();
-        assert!(status.success());
-        let bytes = std::fs::read(&archive).unwrap();
-        let sha: String = Sha256::digest(&bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let asset = "zhuye-0.1.27-aarch64-unknown-linux-gnu.tar.gz";
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/SHA256SUMS.txt"))
-            .respond_with(ResponseTemplate::new(200).set_body_string(format!("{sha}  {asset}\n")))
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path(format!("/{asset}")))
-            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.clone()))
-            .mount(&server)
-            .await;
-
-        let plat = parse_remote_platform("Linux\naarch64\n").unwrap();
-        let cache = work.path().join("cache");
-        let accel = DownloadAccelerationOptions {
-            mode: MirrorMode::CustomOnly,
-            custom_mirror: Some(server.uri()),
-        };
-        let (path1, _, is_dmg) =
-            download_cli_asset_with_cache(UPSTREAM_CLI_REPO, &plat, &accel, &cache)
-                .await
-                .expect("relay download should pass");
-        assert!(!is_dmg);
-        assert_eq!(std::fs::read(&path1).unwrap(), bytes);
-
-        // 第二次应直接命中已校验缓存
-        let (_path2, mirror2, _) =
-            download_cli_asset_with_cache(UPSTREAM_CLI_REPO, &plat, &accel, &cache)
-                .await
-                .expect("cache hit should pass");
-        assert!(mirror2.contains("缓存"));
-    }
-}
+#[path = "bootstrap_relay_tests.rs"]
+mod tests;

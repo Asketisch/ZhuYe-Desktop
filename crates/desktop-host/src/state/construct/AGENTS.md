@@ -7,6 +7,7 @@
 | 文件 | 职责（取自文件首行文档注释） |
 |---|---|
 | `exec_tools.rs` | exec 专属工具的桌面注册 —— `memory` / `preference` / `cron` / `queue` / `goal`。 |
+| `hosted.rs` | `construct_hosted_thread` —— 为 Tailscale P2P `ws_session` 构造完全隔离宿主托管 `AgentThread`。 |
 | `install.rs` | `install_agent_thread` —— 二段构造的第二阶段。 |
 | `memory_consolidation.rs` | 后台记忆整理 —— 定期把 MEMORY.md 的同名条目合并、剔除空条目。 |
 | `mod.rs` | construct 子域。 |

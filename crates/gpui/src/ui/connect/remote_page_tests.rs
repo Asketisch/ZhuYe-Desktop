@@ -227,6 +227,7 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
         let pre_json = serde_json::to_string(&pre_ev).expect("serialize pre event");
         let init_json = serde_json::to_string(&init_ev).expect("serialize init event");
 
+        let sub_ver = services::connect::upstream_submodule_version();
         #[cfg(unix)]
         let ssh_stub = {
             use std::os::unix::fs::PermissionsExt;
@@ -237,7 +238,7 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
                 "#!/bin/sh\n\
                  cmd=\"$*\"\n\
                  case \"$cmd\" in\n\
-                   *--version*) [ \"$ZHUYE_SSH_ASKPASS_SECRET\" = \"e2e-ssh-secret\" ] || exit 9; echo 'zhuye 0.1.24-e2e'; exit 0 ;;\n\
+                   *--version*) [ \"$ZHUYE_SSH_ASKPASS_SECRET\" = \"e2e-ssh-secret\" ] || exit 9; echo 'zhuye {sub_ver}'; exit 0 ;;\n\
                    *pwd*) echo '/tmp'; exit 0 ;;\n\
                    *serve*) [ \"$ZHUYE_SSH_ASKPASS_SECRET\" = \"e2e-ssh-secret\" ] || exit 9; printf '%s\\n%s\\n' '{pre_json}' '{init_json}'; sleep 5; exit 0 ;;\n\
                    *) cat >/dev/null 2>&1 || true; exit 0 ;;\n\
@@ -272,12 +273,13 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
             let cmd_wrap = tmp_bin_dir.path().join("ssh.cmd");
             let ps_body = format!(
                 "$cmd = $args -join ' '\n\
-                 if ($cmd -like '*--version*') {{ if ($env:ZHUYE_SSH_ASKPASS_SECRET -ne 'e2e-ssh-secret') {{ exit 9 }}; Write-Output 'zhuye 0.1.24-e2e'; exit 0 }}\n\
+                 if ($cmd -like '*--version*') {{ if ($env:ZHUYE_SSH_ASKPASS_SECRET -ne 'e2e-ssh-secret') {{ exit 9 }}; Write-Output 'zhuye {sub_ver}'; exit 0 }}\n\
                  if ($cmd -like '*pwd*') {{ Write-Output '/tmp'; exit 0 }}\n\
                  if ($cmd -like '*serve*') {{ if ($env:ZHUYE_SSH_ASKPASS_SECRET -ne 'e2e-ssh-secret') {{ exit 9 }}; Write-Output '{pre}'; Write-Output '{init}'; Start-Sleep -Seconds 5; exit 0 }}\n\
                  exit 0\n",
                 pre = pre_json.replace('\'', "''"),
                 init = init_json.replace('\'', "''"),
+                sub_ver = sub_ver,
             );
             std::fs::write(&ps1, ps_body).expect("write win ps1 stub");
             std::fs::write(
@@ -331,7 +333,7 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
         }
         vcx.read(|cx| {
             let msg = remote_ent.read(cx).probe_msg.as_deref().unwrap_or("");
-            assert!(msg.contains("0.1.24-e2e"), "探测应返回 stub 版本号: {msg}");
+            assert!(msg.contains(sub_ver), "探测应返回 stub 版本号: {msg}");
         });
 
         let con_id: &'static str = Box::leak(format!("ssh-con-{host_alias}").into_boxed_str());

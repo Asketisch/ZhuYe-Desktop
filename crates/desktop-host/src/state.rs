@@ -13,7 +13,11 @@ pub(crate) use orchestration::{
     activity, autopilot, discussion, side_channel_forwarder, subagents, task_hooks,
 };
 pub(crate) use plugins::{plugin_hooks, plugin_status, prompt_guard, web_search};
-pub use remote_config::{RemoteConfig, RemoteStatus};
+pub use remote_config::{RemoteConfig, RemoteStatus, TailscaleTrustMode};
+pub use remote_target::{
+    RemoteTarget, RemoteTransportKind, TailscalePeerEndpoint, parse_tailscale_peer_key,
+    tailscale_peer_key,
+};
 
 pub(crate) mod agent;
 pub(crate) mod config_tx;
@@ -25,8 +29,10 @@ pub(crate) mod quota;
 pub(crate) mod reload;
 pub(crate) mod remote;
 pub(crate) mod remote_config;
+pub(crate) mod remote_target;
 pub(crate) mod session_coordinator;
 pub(crate) mod submit;
+pub(crate) mod tailscale_remote;
 
 pub use agent::AgentStatus;
 pub use autopilot::AutopilotDriverHandle;
@@ -335,8 +341,13 @@ impl MinimalAgent {
         self.inner.remote_config.read().clone()
     }
 
-    /// 写入远程配置(覆盖式)。返回更新后的 snapshot。
+    /// 写入远程配置（覆盖式并持久化至 `remote.toml` / 密库）。返回更新后的配置。
     pub fn set_remote_config(&self, cfg: RemoteConfig) -> RemoteConfig {
+        let path = self.inner.host_workspace.remote_config_file();
+        let save_secret = !self.inner.host_workspace.is_isolated();
+        if let Err(err) = cfg.save_persisted(path.as_deref(), save_secret) {
+            tracing::warn!(error = %err, "持久化 remote.toml 失败");
+        }
         *self.inner.remote_config.write() = cfg.clone();
         cfg
     }

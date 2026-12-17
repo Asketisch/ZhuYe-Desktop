@@ -16,3 +16,4 @@ pub(super) mod ssh_workspace_dir;
 pub(super) mod ssh_workspace_state;
 #[cfg(all(test, feature = "test-support"))]
 mod ssh_workspace_tests;
+pub mod tailscale_workspace_dialog;

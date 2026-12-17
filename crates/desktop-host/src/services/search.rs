@@ -46,7 +46,18 @@ pub fn search_files(
     max_results: Option<usize>,
     rank: Option<SearchRank>,
 ) -> HostResult<FileSearchResult> {
-    let root = resolve_under_workspace(&agent.workspace(), path.unwrap_or(""))?;
+    search_files_at(&agent.workspace(), query, path, max_results, rank)
+}
+
+/// 按显式工作区根目录检索工作区沙盒内文件内容。
+pub fn search_files_at(
+    workspace: &Path,
+    query: &str,
+    path: Option<&str>,
+    max_results: Option<usize>,
+    rank: Option<SearchRank>,
+) -> HostResult<FileSearchResult> {
+    let root = resolve_under_workspace(workspace, path.unwrap_or(""))?;
     if !root.is_dir() {
         return Err(HostError {
             msg: format!("not a directory: {}", root.display()),
@@ -67,7 +78,7 @@ pub fn search_files(
     })
 }
 
-/// 异步双模工作区源码搜索（前景为远程会话时自动切换 SSH 远端 grep/rg 检索）。
+/// 异步双模工作区源码搜索（前景为远程会话时自动切换 SSH 或 Tailscale 检索）。
 pub async fn search_files_async(
     agent: &MinimalAgent,
     query: &str,
@@ -75,17 +86,32 @@ pub async fn search_files_async(
     max_results: Option<usize>,
     rank: Option<SearchRank>,
 ) -> HostResult<FileSearchResult> {
-    if let Some((host, pw, cwd)) = crate::state::remote::foreground_remote_target(agent).await {
-        return super::files::remote::remote_search_files(
-            &host,
-            pw.as_deref(),
-            &cwd,
-            query,
-            path,
-            max_results,
-            rank,
-        )
-        .await;
+    if let Some(target) = crate::state::remote::foreground_remote_target_kind(agent).await {
+        return match target {
+            crate::state::RemoteTarget::Ssh { host, password, cwd } => {
+                super::files::remote::remote_search_files(
+                    &host,
+                    password.as_deref(),
+                    &cwd,
+                    query,
+                    path,
+                    max_results,
+                    rank,
+                )
+                .await
+            }
+            crate::state::RemoteTarget::TailscalePeer { endpoint, cwd } => {
+                crate::state::tailscale_remote::client::search_files(
+                    &endpoint,
+                    &cwd,
+                    query,
+                    path,
+                    max_results,
+                    rank,
+                )
+                .await
+            }
+        };
     }
     let agent_c = agent.clone();
     let q_owned = query.to_string();

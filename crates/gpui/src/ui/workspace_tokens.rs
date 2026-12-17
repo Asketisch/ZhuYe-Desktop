@@ -60,18 +60,34 @@ pub(crate) fn active_workspace_name(cx: &App) -> Option<String> {
 }
 
 /// 计算工作区分组唯一键：本地工作区保持规范路径本身（兼容已有测试选择器），
-/// SSH 远程工作区使用 `ssh://{host}{path}` 以隔离同名本机路径与多台远端主机。
+/// SSH 远程工作区使用 `ssh://{host}{path}`，Tailscale 同账号 P2P 对端使用 `ts://{node_id}{path}`。
 pub(crate) fn workspace_group_key(path: &str, remote_host: Option<&str>) -> String {
     let trimmed = path.trim();
     if let Some(host) = remote_host.map(str::trim).filter(|h| !h.is_empty()) {
         let norm = zhuye_desktop_host::services::workspaces::normalize_remote_path(trimmed);
-        if norm.starts_with('/') {
+        if let Some(node_id) = zhuye_desktop_host::parse_tailscale_peer_key(host) {
+            if norm.starts_with('/') {
+                format!("ts://{node_id}{norm}")
+            } else {
+                format!("ts://{node_id}/{norm}")
+            }
+        } else if norm.starts_with('/') {
             format!("ssh://{host}{norm}")
         } else {
             format!("ssh://{host}/{norm}")
         }
     } else {
         trimmed.to_string()
+    }
+}
+
+/// 生成工作区胶囊徽章文案：`ts:<node_id>` → `TS · <short>`，其余 → `SSH · <host>`。
+pub(crate) fn format_remote_workspace_badge(remote_host: &str) -> String {
+    if let Some(node_id) = zhuye_desktop_host::parse_tailscale_peer_key(remote_host) {
+        let short: String = node_id.chars().take(12).collect();
+        format!("TS · {short}")
+    } else {
+        format!("SSH · {remote_host}")
     }
 }
 

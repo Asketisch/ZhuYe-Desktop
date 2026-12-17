@@ -5,9 +5,10 @@
 
 use serde::{Deserialize, Serialize};
 
-/// 内置 GitHub Releases / Raw 加速代理列表（面向全球及中国大陆：`gh-proxy.com` 首选，资产链路含 `ghfast.top` 备用）。
+/// 内置 GitHub Releases / Raw 加速代理列表（面向全球及中国大陆：`gh-proxy.com` 首选，含 `gh-proxy.org` 与 `ghfast.top` 备用）。
 pub const BUILTIN_GITHUB_PROXIES: &[(&str, &str)] = &[
     ("gh-proxy.com", "https://gh-proxy.com/"),
+    ("gh-proxy.org", "https://gh-proxy.org/"),
     ("ghfast.top", "https://ghfast.top/"),
 ];
 
@@ -109,7 +110,9 @@ pub fn resolve_github_api_candidates_with_mode(
     };
     let push_builtin = |list: &mut Vec<MirrorCandidate>| {
         for (label, prefix) in BUILTIN_GITHUB_PROXIES {
-            if github_url_requires_full_proxy(api_url) && *label != "gh-proxy.com" {
+            if github_url_requires_full_proxy(api_url)
+                && !matches!(*label, "gh-proxy.com" | "gh-proxy.org")
+            {
                 continue;
             }
             let base = prefix.trim_end_matches('/');
@@ -191,7 +194,7 @@ pub fn resolve_github_candidates_with_mode(
     let push_builtin = |list: &mut Vec<MirrorCandidate>| {
         let full_proxy_only = github_url_requires_full_proxy(github_url);
         for (label, prefix) in BUILTIN_GITHUB_PROXIES {
-            if full_proxy_only && *label != "gh-proxy.com" {
+            if full_proxy_only && !matches!(*label, "gh-proxy.com" | "gh-proxy.org") {
                 continue;
             }
             let base = prefix.trim_end_matches('/');

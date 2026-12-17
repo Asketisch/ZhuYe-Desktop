@@ -87,16 +87,21 @@ impl ChatView {
         let rs = self.remote_session.as_ref()?;
         if rs.connected {
             let cwd = if rs.cwd.is_empty() { "~" } else { &rs.cwd };
-            Some(badge_pill(
+            let badge_text = if let Some(node_id) = zhuye_desktop_host::parse_tailscale_peer_key(&rs.host) {
+                let short: String = node_id.chars().take(16).collect();
+                tr_vars(
+                    "chat.remote.badgeTailscale",
+                    &[("peer", short), ("cwd", cwd.to_string())],
+                    cx,
+                )
+            } else {
                 tr_vars(
                     "chat.remoteConnected",
                     &[("host", rs.host.clone()), ("cwd", cwd.to_string())],
                     cx,
-                ),
-                t.accent_soft,
-                t.accent,
-                t,
-            ))
+                )
+            };
+            Some(badge_pill(badge_text, t.accent_soft, t.accent, t))
         } else {
             Some(badge_pill(
                 tr("remote.ssh.disconnectedBadge", cx),

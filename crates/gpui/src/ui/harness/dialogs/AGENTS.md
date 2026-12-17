@@ -4,7 +4,8 @@
 
 ## 核心文件导航
 
-- `ssh_workspace_dialog`・`ssh_workspace_dir`・`ssh_workspace_state`・`ssh_workspace_async`・`ssh_workspace_tests`・`ssh_workspace_bootstrap_tests`（侧栏 `+` / 菜单与 Composer 选择器统一唤起的两步式 SSH 远程工作区建连与目录挑选弹窗：先选择已保存主机或快捷新建并完成 `known_hosts` 核验，随后交互浏览并探测远端 `zhuye` 状态，打开工作区若缺失 `zhuye` 则实时推送阶段状态并自动经 `gh-proxy.com` 安装后完成绑定打开）
+- `ssh_workspace_dialog`・`ssh_workspace_dir`・`ssh_workspace_state`・`ssh_workspace_async`・`ssh_workspace_tests`・`ssh_workspace_bootstrap_tests`（侧栏 `+` / 菜单与 Composer 选择器统一唤起的两步式 SSH 远程工作区建连与目录挑选弹窗：先选择已保存主机或快捷新建并完成 `known_hosts` 核验，随后交互浏览并探测远端 `zhuye` 版本与状态；若缺失或版本不匹配submodule 则实时推送阶段状态并自动经 `gh-proxy.com` 安装/升级后完成绑定打开）
+- `tailscale_workspace_dialog`（同 Tailscale 账号跨桌面 P2P 设备目录浏览器：支持切换同账号在线节点、查看对端当前共享工作区或浏览文件系统目录，点击即可经 `/v1/ws/session` 无密码互信挂载打开）
 - `import_dialog`・`import_dialog_parts`・`import_dialog_state`・`import_dialog_tests`（`import_dialog_fixtures` 测试专用 serde_json 转义 JSONL fixture）外部会话发现・筛选・预演・批量导入向导弹窗与一键跳转
 - `about_dialog`（`AboutDialog` 关于弹窗，由 `nav_shell_actions` 唤起）
 

@@ -1,11 +1,11 @@
 //! 远程设备接入（iOS daemon 配置 / Tailscale 探测 / SSH 远程开发会话 / 只读状态服务器）宿主服务。
 
-pub use crate::domain::tailscale::TailscaleStatus;
+pub use crate::domain::tailscale::{TailscalePeerDevice, TailscaleStatus, TailscaleUserProfile};
 use serde::Serialize;
 
 use crate::error::{HostError, HostResult};
 pub use crate::state::remote::{RemoteConnectStage, RemoteHost};
-pub use crate::state::{MinimalAgent, RemoteConfig};
+pub use crate::state::{MinimalAgent, RemoteConfig, TailscaleTrustMode};
 
 /// 远程配置的脱敏快照（不外泄完整 auth_token，仅汇报就绪状态）。
 #[derive(Debug, Clone, Serialize)]
@@ -17,6 +17,11 @@ pub struct RemoteConfigSnapshot {
     pub auto_connect: bool,
     pub endpoint: String,
     pub is_ready: bool,
+    pub share_workspaces: bool,
+    pub auto_start_daemon: bool,
+    pub trust_mode: TailscaleTrustMode,
+    pub allow_remote_write: bool,
+    pub local_cli_pin_submodule: bool,
 }
 
 impl From<&RemoteConfig> for RemoteConfigSnapshot {
@@ -28,6 +33,11 @@ impl From<&RemoteConfig> for RemoteConfigSnapshot {
             auto_connect: cfg.auto_connect,
             endpoint: cfg.endpoint(),
             is_ready: cfg.is_ready(),
+            share_workspaces: cfg.share_workspaces,
+            auto_start_daemon: cfg.auto_start_daemon,
+            trust_mode: cfg.trust_mode,
+            allow_remote_write: cfg.allow_remote_write,
+            local_cli_pin_submodule: cfg.local_cli_pin_submodule,
         }
     }
 }
@@ -128,6 +138,61 @@ pub fn save_remote_host_with_password(
         sync_local_models: existing.as_ref().is_none_or(|h| h.sync_local_models),
         default_cwd: existing.as_ref().and_then(|h| h.default_cwd.clone()),
         ssh_bin: existing.as_ref().and_then(|h| h.ssh_bin.clone()),
+        auto_upgrade_cli: existing.as_ref().is_none_or(|h| h.auto_upgrade_cli),
+        bootstrap_strategy: existing
+            .as_ref()
+            .map(|h| h.bootstrap_strategy)
+            .unwrap_or_default(),
+    };
+    match hosts.iter_mut().find(|h| h.name == entry.name) {
+        Some(slot) => *slot = entry,
+        None => hosts.push(entry),
+    }
+    crate::state::remote::save_hosts(&hosts).map_err(HostError::from)?;
+    Ok(hosts)
+}
+
+/// 完整保存或更新远程主机配置（包含自动升级开关与 bootstrap 策略）。
+pub fn save_remote_host_full(
+    mut entry: RemoteHost,
+    password: Option<String>,
+) -> HostResult<Vec<RemoteHost>> {
+    entry.name = entry.name.trim().to_string();
+    entry.host = crate::state::remote::validate_ssh_target(&entry.host)
+        .map_err(|msg| HostError { msg })?
+        .to_string();
+    if entry.name.is_empty() {
+        return Err(HostError {
+            msg: "name 与 host 不能为空".into(),
+        });
+    }
+    entry.user = match entry
+        .user
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty())
+    {
+        Some(u) => Some(
+            crate::state::remote::validate_ssh_user(&u)
+                .map_err(|msg| HostError { msg })?
+                .to_string(),
+        ),
+        None => None,
+    };
+    let mut hosts = crate::state::remote::load_hosts();
+    let existing_has_pw = hosts
+        .iter()
+        .find(|h| h.name == entry.name)
+        .is_some_and(|h| h.has_password);
+    let clean_pw = password
+        .as_deref()
+        .map(|s| s.trim_end_matches(['\r', '\n']))
+        .filter(|s| !s.is_empty());
+    entry.has_password = if let Some(pw) = clean_pw {
+        crate::state::remote::askpass::store_ssh_password(&entry.name, pw)
+            .map_err(HostError::from)?;
+        true
+    } else {
+        existing_has_pw
     };
     match hosts.iter_mut().find(|h| h.name == entry.name) {
         Some(slot) => *slot = entry,
@@ -204,6 +269,11 @@ pub async fn test_remote_host_with_password(
         sync_local_models: saved_entry.as_ref().is_none_or(|h| h.sync_local_models),
         default_cwd: saved_entry.as_ref().and_then(|h| h.default_cwd.clone()),
         ssh_bin: saved_entry.as_ref().and_then(|h| h.ssh_bin.clone()),
+        auto_upgrade_cli: saved_entry.as_ref().is_none_or(|h| h.auto_upgrade_cli),
+        bootstrap_strategy: saved_entry
+            .as_ref()
+            .map(|h| h.bootstrap_strategy)
+            .unwrap_or_default(),
     };
     crate::state::remote::probe_host_with_password(&entry, effective_pw.as_deref())
         .await
@@ -263,7 +333,7 @@ pub async fn remote_connect_with_password(
     remote_connect_with_progress(agent, host, cwd, password, None).await
 }
 
-/// 同 [`remote_connect_with_password`]，支持接收自动安装、配置同步与服务启动阶段进度。
+/// 同 [`remote_connect_with_password`]，支持接收自动安装、配置同步与服务启动阶段进度（同时兼容 `ts:<node_id>` Tailscale P2P）。
 pub async fn remote_connect_with_progress(
     agent: &MinimalAgent,
     host: &str,
@@ -271,6 +341,22 @@ pub async fn remote_connect_with_progress(
     password: Option<String>,
     progress_tx: Option<&tokio::sync::mpsc::UnboundedSender<RemoteConnectStage>>,
 ) -> HostResult<String> {
+    if crate::state::parse_tailscale_peer_key(host).is_some() {
+        let endpoint = crate::state::tailscale_remote::resolve_endpoint(agent, host)
+            .await
+            .ok_or_else(|| HostError {
+                msg: format!("Tailscale 节点端点未找到或已离线: {host}"),
+            })?;
+        return crate::state::tailscale_remote::connect_or_resume_with_progress(
+            agent,
+            &endpoint,
+            cwd.trim(),
+            None,
+            progress_tx,
+        )
+        .await
+        .map_err(HostError::from);
+    }
     let entry = crate::state::remote::load_hosts()
         .into_iter()
         .find(|h| h.name == host)
@@ -330,10 +416,11 @@ pub async fn list_remote_sessions(agent: &MinimalAgent) -> Vec<RemoteSessionInfo
         .collect()
 }
 
-/// 启动只读 HTTP 状态服务器，返回监听端口。
+/// 启动 HTTP / Tailscale P2P 服务，返回实际绑定端口。
 pub async fn status_server_start(agent: &MinimalAgent, port: Option<u16>) -> HostResult<u16> {
-    let token = agent.remote_config().auth_token;
-    crate::status_server::start(agent.clone(), port.unwrap_or(4732), token)
+    let cfg = agent.remote_config();
+    let effective_port = port.unwrap_or_else(|| if cfg.port == 0 { 4732 } else { cfg.port });
+    crate::status_server::start(agent.clone(), effective_port, cfg.auth_token)
         .await
         .map_err(|e| HostError {
             msg: format!("bind status server failed: {e}"),
@@ -361,6 +448,7 @@ mod tests {
             port: 4732,
             auth_token: Some("tok".into()),
             auto_connect: true,
+            ..Default::default()
         };
         let snap = RemoteConfigSnapshot::from(&cfg);
         assert_eq!(snap.endpoint, "mac.tailnet.ts.net:4732");

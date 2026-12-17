@@ -9,15 +9,20 @@ pub mod arena_panel;
 pub mod hooks_page;
 pub mod kms_panel;
 pub(crate) mod known_hosts_dialog;
+mod mirror_accel_bar;
 mod remote_actions;
 mod remote_daemon;
 mod remote_history;
+mod remote_local_cli;
 pub mod remote_page;
+#[cfg(all(test, feature = "test-support"))]
+mod remote_mesh_cli_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod remote_page_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod remote_resume_tests;
 mod remote_ssh;
+mod remote_tailscale_mesh;
 pub mod sandbox_page;
 #[cfg(all(test, feature = "test-support"))]
 mod sandbox_page_tests;

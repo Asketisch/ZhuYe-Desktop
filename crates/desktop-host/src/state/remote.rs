@@ -17,6 +17,10 @@ pub mod askpass;
 pub mod bootstrap;
 /// 远端缺失 `zhuye` 时桌面端经 `gh-proxy.com` 下载并经 SSH 推送中继与建连阶段类型。
 pub mod bootstrap_relay;
+/// Windows OpenSSH 远端平台探测与 `.zip` PowerShell 推送安装辅助。
+pub(crate) mod bootstrap_win;
+/// 上游 CLI 归档校验、本机解包与 macOS DMG 预打包辅助。
+pub mod cli_archive;
 /// 全量本地模型组与 `secret://` 加密凭据向远端的安全同步。
 pub mod config_sync;
 /// SSH 远程 `zhuye serve` 建连/重连与缺失自动安装协调流。
@@ -82,6 +86,12 @@ pub struct RemoteHost {
     /// 可选自定义本机 `ssh` 可执行路径覆盖。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_bin: Option<String>,
+    /// 远端 `zhuye` 版本与桌面 submodule 不一致时是否自动经 `gh-proxy` 升级。
+    #[serde(default = "default_true")]
+    pub auto_upgrade_cli: bool,
+    /// 远端缺失或升级 `zhuye` 时的引导策略（Auto / DesktopRelayFirst / RemoteOnly）。
+    #[serde(default)]
+    pub bootstrap_strategy: crate::domain::submodule_cli::BootstrapStrategy,
 }
 
 impl Default for RemoteHost {
@@ -95,6 +105,8 @@ impl Default for RemoteHost {
             sync_local_models: true,
             default_cwd: None,
             ssh_bin: None,
+            auto_upgrade_cli: true,
+            bootstrap_strategy: crate::domain::submodule_cli::BootstrapStrategy::default(),
         }
     }
 }
@@ -106,6 +118,8 @@ pub struct RemoteManager {
     sessions: HashMap<String, Arc<RemoteSessionHandle>>,
     /// 已预拉取的远端 Rollout 回放记录缓存（用于冷打开/切回 `--resume` 复原气泡）。
     rollout_cache: HashMap<String, Vec<RolloutRecord>>,
+    /// Tailscale P2P 跨桌面节点连接与会话状态。
+    pub(crate) tailscale: super::tailscale_remote::TailscaleRemoteManager,
 }
 
 impl RemoteManager {
@@ -155,6 +169,9 @@ pub fn set_foreground_remote(agent: &MinimalAgent, sid: Option<String>) {
 
 /// 绑定前台远程会话 `sid`，并把其 `(host, cwd)` 写入同步状态槽供标题栏与终端读取。
 pub async fn bind_foreground_remote(agent: &MinimalAgent, sid: &str) {
+    if super::tailscale_remote::bind_foreground(agent, sid).await {
+        return;
+    }
     let ws = {
         let manager = agent.inner.remote_manager.lock().await;
         manager
@@ -174,9 +191,24 @@ pub async fn bind_foreground_remote(agent: &MinimalAgent, sid: &str) {
         .set_foreground_remote(Some(sid.to_string()));
 }
 
-/// 读取当前前景远程会话目标 `(RemoteHost, Option<password>, remote_cwd)` 供文件/Git 双模代理使用。
+/// 读取当前前景远程目标，统一区分 SSH 远程主机与 Tailscale P2P 对端节点。
+pub async fn foreground_remote_target_kind(
+    agent: &MinimalAgent,
+) -> Option<super::remote_target::RemoteTarget> {
+    if let Some((endpoint, cwd)) = super::tailscale_remote::foreground_target(agent).await {
+        return Some(super::remote_target::RemoteTarget::TailscalePeer { endpoint, cwd });
+    }
+    let (host, pw, cwd) = foreground_remote_target(agent).await?;
+    Some(super::remote_target::RemoteTarget::Ssh {
+        host: Box::new(host),
+        password: pw,
+        cwd,
+    })
+}
+
+/// 读取当前前景 SSH 远程会话目标 `(RemoteHost, Option<password>, remote_cwd)` 供文件/Git 双模代理使用。
 ///
-/// 若当前仅激活未绑定远端工作区，则从已保存主机注册表中按主机名解析配置。
+/// 若当前仅激活未绑定 SSH 远端工作区，则从已保存主机注册表中按主机名解析配置。
 pub async fn foreground_remote_target(
     agent: &MinimalAgent,
 ) -> Option<(RemoteHost, Option<String>, String)> {
@@ -185,6 +217,9 @@ pub async fn foreground_remote_target(
         let h = manager.sessions.get(&sid)?;
         (h.host_config.clone(), h.current_cwd())
     } else if let Some((host_name, remote_cwd)) = agent.foreground_remote_workspace() {
+        if super::remote_target::parse_tailscale_peer_key(&host_name).is_some() {
+            return None;
+        }
         let host_cfg = load_hosts().into_iter().find(|h| h.name == host_name)?;
         (host_cfg, remote_cwd)
     } else {
@@ -258,8 +293,11 @@ fn set_foreground_remote_if(agent: &MinimalAgent, sid: &str, value: Option<Strin
     agent.sessions().set_foreground_remote_if(sid, value);
 }
 
-/// 断开并销毁远程会话记录。
+/// 断开并销毁远程会话记录（同时覆盖 Tailscale P2P 与 SSH）。
 pub async fn disconnect(agent: &MinimalAgent, sid: &str) -> Result<(), String> {
+    if let Some(res) = super::tailscale_remote::disconnect(agent, sid).await {
+        return res;
+    }
     let handle = {
         let mut manager = agent.inner.remote_manager.lock().await;
         manager.rollout_cache.remove(sid);
@@ -278,6 +316,9 @@ pub async fn disconnect(agent: &MinimalAgent, sid: &str) -> Result<(), String> {
 
 /// 读取远端会话已缓存或现场拉取的 Rollout 回放记录。
 pub async fn take_or_fetch_remote_records(agent: &MinimalAgent, sid: &str) -> Vec<RolloutRecord> {
+    if let Some(records) = super::tailscale_remote::take_or_fetch_records(agent, sid).await {
+        return records;
+    }
     let (cached, host_and_cwd) = {
         let mut manager = agent.inner.remote_manager.lock().await;
         let cached = manager.rollout_cache.remove(sid);
@@ -332,6 +373,9 @@ pub async fn take_or_fetch_remote_records(agent: &MinimalAgent, sid: &str) -> Ve
 
 /// 切换活跃远程会话记录的工作目录（供远端 Worktree / 目录切换与下次重连沿用）。
 pub async fn update_session_cwd(agent: &MinimalAgent, sid: &str, new_cwd: String) -> bool {
+    if super::tailscale_remote::update_session_cwd(agent, sid, &new_cwd).await {
+        return true;
+    }
     let norm = crate::workspace::normalize_remote_path(&new_cwd);
     let host_opt = {
         let manager = agent.inner.remote_manager.lock().await;
@@ -360,34 +404,38 @@ pub async fn update_session_cwd(agent: &MinimalAgent, sid: &str, new_cwd: String
     true
 }
 
-/// 列出进程内全部已知远程会话（含活跃与断线可恢复）。
+/// 列出进程内全部已知远程会话（含 Tailscale P2P 与 SSH）。
 pub async fn active_sessions(agent: &MinimalAgent) -> Vec<RemoteSessionRecord> {
+    let mut list = super::tailscale_remote::active_sessions(agent).await;
     let manager = agent.inner.remote_manager.lock().await;
-    manager
-        .sessions
-        .iter()
-        .map(|(sid, h)| RemoteSessionRecord {
-            sid: sid.clone(),
-            host: h.host.clone(),
-            cwd: h.current_cwd(),
-            connected: h.is_connected(),
-            disconnect_reason: h.disconnect_reason(),
-        })
-        .collect()
+    list.extend(manager.sessions.iter().map(|(sid, h)| RemoteSessionRecord {
+        sid: sid.clone(),
+        host: h.host.clone(),
+        cwd: h.current_cwd(),
+        connected: h.is_connected(),
+        disconnect_reason: h.disconnect_reason(),
+    }));
+    list
 }
 
 /// sid 是否为已知远程会话（含已断开但未手动销毁的会话，防止提交误落本地）。
 pub async fn is_remote_session(agent: &MinimalAgent, sid: &str) -> bool {
+    if super::tailscale_remote::is_session(agent, sid).await {
+        return true;
+    }
     let manager = agent.inner.remote_manager.lock().await;
     manager.sessions.contains_key(sid)
 }
 
-/// 把 Submission 写远端 stdin（断开态拒绝回落本地，返回明确重连指引）。
+/// 把 Submission 写入远程目标（Tailscale WebSocket 或 SSH stdin；断开态拒绝回落本地）。
 pub async fn submit_to_session(
     agent: &MinimalAgent,
     sid: &str,
     submission: zhuye_protocol::Submission,
 ) -> anyhow::Result<()> {
+    if let Some(res) = super::tailscale_remote::submit_to_session(agent, sid, submission.clone()).await {
+        return res;
+    }
     let handle = {
         let manager = agent.inner.remote_manager.lock().await;
         manager.sessions.get(sid).cloned()

@@ -80,6 +80,39 @@ impl NavController {
         .detach();
     }
 
+    /// 打开同账户 Tailscale P2P 设备上的远程工作区并新建空闲会话视图。
+    pub fn open_tailscale_workspace_new_chat(
+        endpoint: zhuye_desktop_host::TailscalePeerEndpoint,
+        ws_path: String,
+        unhide: Option<bool>,
+        cx: &mut App,
+    ) {
+        let peer_key = zhuye_desktop_host::tailscale_peer_key(&endpoint.node_id);
+        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+            let h_clone = peer_key.clone();
+            let p_clone = ws_path.clone();
+            h.0.update(cx, |s, cx| {
+                s.clear_to_home_with_workspace(Some(h_clone), Some(p_clone), cx);
+            });
+        }
+        Self::go_home_with_remote_policy(true, cx);
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            Self::refresh_sessions_and_workspaces(cx);
+            return;
+        };
+        let agent = host.agent.clone();
+        cx.spawn(async move |cx| {
+            let res = host
+                .spawn_transition(async move {
+                    services::workspaces::set_tailscale_workspace(&agent, endpoint, ws_path, unhide)
+                        .await
+                })
+                .await;
+            cx.update(|cx| Self::finish_workspace_switch_result(res, cx));
+        })
+        .detach();
+    }
+
     /// 切换或打开 SSH 远程工作区并开启新会话（不校验本机路径，保留 `foreground_remote_ws` 等待首轮懒建连）。
     pub fn open_remote_workspace_new_chat(
         remote_host: String,

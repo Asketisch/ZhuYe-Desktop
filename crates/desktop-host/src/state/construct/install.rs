@@ -202,7 +202,7 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
 
 /// 与上游运行时共用内置工具清单，AST 实现由桌面侧注入。
 /// `gates` 为门控型 bundled 插件工具门(默认全开,见 `BundledToolGates::all_on`)。
-fn register_builtin_tools(
+pub(crate) fn register_builtin_tools(
     tools: &Arc<ToolRegistry>,
     max_questions: Option<u32>,
     max_options: Option<u8>,
@@ -228,7 +228,7 @@ fn register_builtin_tools(
 /// `zhuye_plugin::bundled_tool_gates`,关闭走 `[plugins].disabled_plugins`;
 /// web_search 额外按 API key 门控：没有 `[web_search].api_key`（且进程
 /// `BRAVE_API_KEY` 也缺）时不注册，避免模型看到不可用的工具）。
-fn builtin_tool_registration_inputs(
+pub(crate) fn builtin_tool_registration_inputs(
     cfg_snapshot: &zhuye_config::ZhuyeConfig,
 ) -> (Option<u32>, Option<u8>, zhuye_tools::BundledToolGates) {
     let resolved_uq = cfg_snapshot

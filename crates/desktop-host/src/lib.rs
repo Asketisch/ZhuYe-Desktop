@@ -23,6 +23,7 @@ pub(crate) mod shell_env;
 pub(crate) mod shell_sessions;
 pub mod state;
 pub(crate) mod status_server;
+pub(crate) mod tailscale_server;
 pub(crate) mod win_process;
 pub(crate) mod workspace;
 
@@ -30,4 +31,7 @@ pub use error::{HostError, HostResult};
 pub use persistence::write_atomic;
 pub use runtime::{BoxFuture, HostPlatformSink};
 pub use shell_env::fix_process_path;
-pub use state::{AgentStatus, MinimalAgent, RemoteConfig, RemoteStatus, ScopedSessionEvent};
+pub use state::{
+    AgentStatus, MinimalAgent, RemoteConfig, RemoteStatus, RemoteTransportKind, ScopedSessionEvent,
+    TailscalePeerEndpoint, TailscaleTrustMode, parse_tailscale_peer_key, tailscale_peer_key,
+};
