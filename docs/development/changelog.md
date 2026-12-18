@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **修复 Windows 打包腿 Python 中文输出触发 `UnicodeEncodeError`（`scripts` · `tests/performance.py`）**：`package audit & perf (windows-*)` 首次执行（此前被 clippy 失败连锁 skip）即在 `Build fast native bundles` 步骤崩掉——`fetch-builtin-plugins.sh` 内嵌 Python 在空清单分支打印中文提示，Windows runner（en-US）的 Python stdout/stderr 默认 cp1252 编码，`print` 抛 `UnicodeEncodeError` 且被 `set -e` 放大为整包构建失败；Ubuntu/macOS 为 UTF-8 locale 故无感。为 `fetch-builtin-plugins.sh` 主 Python、`build.sh` 离线 CEF 校验片段（失败分支中文 `SystemExit`）与 `tests/performance.py` 统一加 `sys.stdout/stderr.reconfigure(encoding="utf-8")` 自愈（`PYTHONIOENCODING=cp1252` 本地复现验证修复）。
+
 - **修复 Windows `cargo clippy` 在 `shell_sessions` 上的 unix 专属使用告警（`desktop-host`）**：`a580d275` 将会话池自宿主进 `desktop-host` 后，`tests.rs` 无条件导入的 `super::ShellSession` 在 Windows 上仅被 `#[cfg(unix)]` 测试引用（`unused_imports`），`mod.rs` 的 `with_max_sessions` / `shutdown` 亦仅被 `#[cfg(unix)]` 会话池测试调用，而本模块是 `pub(crate)`、`pub` 方法对 Windows 不可达（`dead_code`）；`warnings = "deny"` 使两个 Windows 目标在 `cargo clippy --locked --all-targets` 失败。三处全部改为 `#[cfg(unix)]`（方法用 `#[cfg(all(test, unix))]`）门控；Ubuntu/macOS 编译面不变。
 - **预防性补齐 `windows-sys` `Win32_Security` feature（`desktop-host`）**：`shell_sessions` 的 Job Object 整树终止调用 `CreateJobObjectW`，该符号自 `windows-sys` 0.59 起被 `Win32_Security` 门控；当前 `Cargo.lock` 里 `mio` / `miow` 已为全图统一启用该 feature（显式声明后本 crate 不再隐式依赖他包的 feature 传播，锁文件变动不再影响 Windows 编译）。
 - **修复无头 e2e 网关在裸检出下找不到 `plugin-demo`（`tests/live` · `tests/static`）**：上游 `c3972f9` 将样例插件从 `zhuye-agent/plugins/` 收进 submodule 的 `tests/fixtures/plugins/`，桌面 `_resolve_repo_plugin_dir` 仍只认旧路径与同级 `../ZhuYe-Plugins`。本机因存在兄弟插件仓而通过，CI 裸检出在 `skills_and_plugins` 场景抛 `FileNotFoundError` 并被 `GATE_STRICT=1` 判红。解析顺序改为覆盖目录、上游夹具、兄弟插件仓，并新增 `e2e-plugin-fixture.test.sh`（在屏蔽兄弟仓的布局下断言夹具路径）。

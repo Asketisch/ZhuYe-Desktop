@@ -552,6 +552,13 @@ require_offline_cef() {
   fi
   python3 - "$python_candidate" "$slug" "$PINNED_CEF_VERSION_DEFAULT" <<'PYCHECK' || return 1
 import json, pathlib, sys
+
+# Windows 控制台默认 cp1252/cp936，失败分支的中文 SystemExit 消息会触发
+# UnicodeEncodeError 掩盖真实报错；重配为 UTF-8（成功路径无输出不受影响）。
+try:
+    sys.stderr.reconfigure(encoding="utf-8")
+except (AttributeError, ValueError):
+    pass
 root, slug, version = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 try:
     manifest = json.loads((root / "archive.json").read_text())
