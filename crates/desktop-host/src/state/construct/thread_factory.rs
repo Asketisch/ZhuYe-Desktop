@@ -144,32 +144,15 @@ pub fn construct_thread_with_restore(
     agent.inner.hook_store.apply_disabled(&hook_engine)?;
     // PlanModeGate 已收敛至上游 `plan-mode` 内嵌插件（挂载期注入），此处不再硬编码注册。
 
-    // v1.x:首轮上下文注入(环境块 + AGENTS.md)—— 修复此前「headless CLI
-    // 注册而 GUI 从不注册」的半接线(exec 侧 builtin_hooks.rs 头注释声称
-    // 桌面已注册,与实际不符)。实现住在 `crate::domain::prompt_env`(exec crate
-    // 拖 clap/opentelemetry,不适合 GUI 依赖)。注入通道 UserPromptSubmit
-    // 首轮 InjectMessage,引擎循环零触碰;hook 实例随 thread 生命周期,
-    // 每会话只注一次。AGENTS.md 挂 `[active] agents_md` 开关(缺省开,
-    // 与 headless.rs 同口径);环境块恒开(主流 agent 均默认注入)。
-    // 字节上限读桌面偏好 `agents_md_max_bytes`(缺省 None = 不截断,
-    // 完整注入;设置后超限字符边界截断并附提示)。
-    if cfg_snapshot.active.agents_md.unwrap_or(true) {
-        let user_data_dir = zhuye_config::data_path_or_relative(&[]);
-        hook_engine.register(crate::domain::prompt_env::AgentsMdHook::new(
-            agent.workspace(),
-            Some(user_data_dir),
-            agent.agents_md_max_bytes(),
-        ));
-    }
-    hook_engine.register(crate::domain::prompt_env::EnvContextHook::new(
-        agent.workspace(),
-    ));
+    // v1.x:首轮上下文注入(环境块 + AGENTS.md + notes-recall 跨会话笔记召回)。
     let recall_sid = sid.map_or_else(String::new, |s| s.to_string());
-    let mut recall_hook = crate::domain::recall_hook::CrossSessionRecallHook::new(recall_sid);
-    if zhuye_memory::backend_from_env() == zhuye_memory::MemoryBackend::Sqlite {
-        recall_hook = recall_hook.with_workspace_filter(agent.workspace().display().to_string());
-    }
-    hook_engine.register(recall_hook);
+    super::register_context_hooks(
+        &hook_engine,
+        &cfg_snapshot,
+        &agent.workspace(),
+        &recall_sid,
+        agent.agents_md_max_bytes(),
+    );
 
     // 持久化:仅在 sid = Some 时挂 recorder + 固定 id。bind 命令前不挂,
     // 避免随机 id 产生空文件污染 `~/.zhuye/sessions/`。

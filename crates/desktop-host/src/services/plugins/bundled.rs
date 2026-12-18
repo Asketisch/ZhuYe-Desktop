@@ -387,7 +387,7 @@ mod tests {
     async fn bundled_validates_default_plugins_and_schema() {
         let agent = MinimalAgent::new_empty_isolated();
         let bundled = list_bundled_plugins(&agent).await;
-        assert_eq!(bundled.len(), 23, "应包含 23 个默认内置插件");
+        assert_eq!(bundled.len(), 24, "应包含 24 个默认内置插件");
         for name in [
             "plan-mode",
             "goal-mode",
@@ -400,6 +400,7 @@ mod tests {
             "arena",
             "spill-locator",
             "memory-curator",
+            "notes-recall",
             "skill-curator",
             "code-mode",
             "workflow-dag",

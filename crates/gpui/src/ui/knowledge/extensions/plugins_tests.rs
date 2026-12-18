@@ -210,14 +210,14 @@ async fn marketplace_plugins_tab_renders_bundled_and_user_config_and_i18n(cx: &m
             );
             assert_eq!(
                 v.bundled_plugins.len(),
-                23,
-                "Plugins 页应加载全部 23 个客户端内置门控与运行时插件，actual={:?}",
+                24,
+                "Plugins 页应加载全部 24 个客户端内置门控与运行时插件，actual={:?}",
                 v.bundled_plugins
                     .iter()
                     .map(|b| b.name.as_str())
                     .collect::<Vec<_>>()
             );
-            for expected in ["plan-mode", "goal-mode", "smart-prompt"] {
+            for expected in ["plan-mode", "goal-mode", "smart-prompt", "notes-recall"] {
                 assert!(
                     v.bundled_plugins
                         .iter()

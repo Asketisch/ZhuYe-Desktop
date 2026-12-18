@@ -1,4 +1,4 @@
-//! 默认内置插件的说明目录、参数表单架构与保存前校验（覆盖 23 项门控与运行时插件）。
+//! 默认内置插件的说明目录、参数表单架构与保存前校验（覆盖 24 项门控与运行时插件）。
 
 use std::collections::HashMap;
 
@@ -25,6 +25,9 @@ pub(super) fn bundled_description(name: &str) -> String {
         "arena" => "启用多模型并行盲测对比与胜率榜（arena_compare / arena_vote）",
         "spill-locator" => "超长工具输出落盘后保留分页定位符，支持按需分段检索而不撑爆上下文",
         "memory-curator" => "提供记忆溯源统计、巩固整并与冲突合并策展工具",
+        "notes-recall" => {
+            "启用跨会话笔记召回注入（首轮 UserPromptSubmit 时按 BM25 召回其他会话相关笔记）"
+        }
         "skill-curator" => "严格隔离 .zhuye/skills-candidates/ 候选技能区与人工审批晋升流",
         "turn-meter" => "监测单回合上下文预算水位并向 UI 提示接近阈值信号",
         "harness-profile" => "提供 balanced / minimal / strict 三档运行时护栏档位切换与提示注入",

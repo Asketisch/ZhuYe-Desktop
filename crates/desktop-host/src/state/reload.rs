@@ -45,7 +45,7 @@ fn provider_stack_changed(diff: &ConfigDiff) -> bool {
 /// 沙箱、治理参数、脱敏、压缩、提示词默认方案、子代理模型与 spec、
 /// coordinator、web_search key、权限规则与 telemetry 均随重绑对当前会话
 /// 生效。`active.agents_md` 已随 `active` 段计入接入栈;门控标志
-/// (verify-hooks / tool-defer)由 `plugins` 段派生。
+/// (`verify-hooks` / `tool-defer` / `notes-recall`)由 `plugins` 段派生。
 fn thread_snapshot_changed(diff: &ConfigDiff, old: &ZhuyeConfig, new: &ZhuyeConfig) -> bool {
     if diff.any(&[
         ConfigSection::Compact,
@@ -75,15 +75,17 @@ fn thread_snapshot_changed(diff: &ConfigDiff, old: &ZhuyeConfig, new: &ZhuyeConf
             &cfg.plugins.disabled_plugins,
         )
     };
-    let verify_hooks = |cfg: &ZhuyeConfig| {
+    let gate_enabled = |name: &str, cfg: &ZhuyeConfig| {
         zhuye_plugin::bundled_plugin_enabled_with_profile(
-            "verify-hooks",
+            name,
             cfg.plugins.profile,
             &cfg.plugins.enabled_plugins,
             &cfg.plugins.disabled_plugins,
         )
     };
-    gates(old).tool_defer != gates(new).tool_defer || verify_hooks(old) != verify_hooks(new)
+    gates(old).tool_defer != gates(new).tool_defer
+        || gate_enabled("verify-hooks", old) != gate_enabled("verify-hooks", new)
+        || gate_enabled("notes-recall", old) != gate_enabled("notes-recall", new)
 }
 
 /// 保存配置后的模型接入栈热重载(见模块文档)。
