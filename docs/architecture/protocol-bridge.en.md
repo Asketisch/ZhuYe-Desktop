@@ -294,7 +294,7 @@ All UI-agnostic desktop logic lives in `crates/desktop-host/src/services/` (35 p
 
 - **Agent & sessions**: `agent` (`turn_prep`, `kill_background_task`, `set_approval_policy`), `sessions` (indexing, O(1) title scan, fork, archive, export, external session import, `bind_session_with_records`), `workspaces`, `export`, `preference`, `memory`, `notes`;
 - **Models, config & auth**: `config`, `models` (18 brand families, OAuth/provider probes, routing/circuit-breaker management, models.dev capability table), `auth` (browser PKCE / Device Flow), `effort`, `prompts`, `permissions`, `runtime_status`;
-- **Plugins & extensions**: `plugins` (23 bundled entries, SSOT release downloads, `LFM2.5-350M-GGUF` local model, plugin visibility detection, `/btw` & `Arena`, `spill-locator`), `skills`, `skills_accel`, `mcp`, `mcp_oauth`, `lsp`, `download`;
+- **Plugins & extensions**: `plugins` (24 bundled entries, SSOT release downloads, `LFM2.5-350M-GGUF` local model, plugin visibility detection, `/btw` & `Arena`, `spill-locator`), `skills`, `skills_accel`, `mcp`, `mcp_oauth`, `lsp`, `download`;
 - **Workspace, connectivity & telemetry**: `files`, `search` (BM25), `git`, `shell`, `pty`, `browser`, `preview`, `orchestration`, `connect` (`remote` / `sandbox` / `misc`), `telemetry`, `leaderboards`, `maintenance`, `health`.
 
 ### 6.2 Headless bridge (`crates/desktop-host/examples/desktop_ipc_bridge/`, test-only)

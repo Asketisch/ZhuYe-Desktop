@@ -13056,7 +13056,7 @@
     "zh-CN": "插件装配预设"
   },
   "marketplace.pluginProfileDesc": {
-    "en": "Switch between Standard (23 bundled defaults active) and Pure (minimal base, allowlist only).",
+    "en": "Switch between Standard (24 bundled defaults active) and Pure (minimal base, allowlist only).",
     "zh-CN": "在标准模式（默认开启内置扩展套件）与纯净基座（仅放行显式白名单）间切换。"
   },
   "marketplace.profileStandard": {

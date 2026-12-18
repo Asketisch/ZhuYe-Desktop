@@ -63,22 +63,13 @@ pub(crate) fn construct_hosted_thread(
     hook_engine.register(rbe_hook);
     let _ = agent.inner.hook_store.apply_disabled(&hook_engine);
 
-    if cfg_snapshot.active.agents_md.unwrap_or(true) {
-        let user_data_dir = zhuye_config::data_path_or_relative(&[]);
-        hook_engine.register(crate::domain::prompt_env::AgentsMdHook::new(
-            workspace.clone(),
-            Some(user_data_dir),
-            agent.agents_md_max_bytes(),
-        ));
-    }
-    hook_engine.register(crate::domain::prompt_env::EnvContextHook::new(
-        workspace.clone(),
-    ));
-    let mut recall_hook = crate::domain::recall_hook::CrossSessionRecallHook::new(sid.to_string());
-    if zhuye_memory::backend_from_env() == zhuye_memory::MemoryBackend::Sqlite {
-        recall_hook = recall_hook.with_workspace_filter(workspace.display().to_string());
-    }
-    hook_engine.register(recall_hook);
+    super::register_context_hooks(
+        &hook_engine,
+        &cfg_snapshot,
+        &workspace,
+        &sid.to_string(),
+        agent.agents_md_max_bytes(),
+    );
 
     let mut cfg = AgentConfig::new(model_spec.clone(), workspace.clone())
         .with_approvals(true)

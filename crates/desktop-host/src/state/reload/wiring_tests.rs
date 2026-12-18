@@ -301,3 +301,41 @@ async fn hot_reload_surfaces_invalid_mcp_config_error() {
         "无效 MCP server 配置热重载必须暴露错误诊断: {err:?}"
     );
 }
+
+/// `notes-recall` 开关切换与 `Pure` 档位会触发线程快照重绑，且直接控制
+/// `CrossSessionRecallHook` 是否挂载到新建 `HookEngine`。
+#[test]
+fn notes_recall_gate_triggers_rebind_and_controls_recall_hook() {
+    let base = cfg("");
+    let disabled = cfg("[plugins]\ndisabled_plugins = [\"notes-recall\"]\n");
+    let pure = cfg("[plugins]\nprofile = \"pure\"\n");
+    assert!(
+        thread_snapshot_changed(&base.diff(&disabled), &base, &disabled),
+        "显式禁用 notes-recall 必须触发重绑"
+    );
+    assert!(
+        thread_snapshot_changed(&base.diff(&pure), &base, &pure),
+        "切换至 Pure 档位关闭默认 notes-recall 时必须触发重绑"
+    );
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let default_engine = zhuye_hooks::HookEngine::new();
+    crate::state::construct::register_context_hooks(&default_engine, &base, tmp.path(), "s1", None);
+    assert!(
+        default_engine.has_active_hook("cross-session-recall"),
+        "Standard 默认态应挂载跨会话笔记召回钩子"
+    );
+
+    let gated_engine = zhuye_hooks::HookEngine::new();
+    crate::state::construct::register_context_hooks(
+        &gated_engine,
+        &disabled,
+        tmp.path(),
+        "s1",
+        None,
+    );
+    assert!(
+        !gated_engine.has_active_hook("cross-session-recall"),
+        "禁用 notes-recall 后不得静默挂载跨会话笔记召回钩子"
+    );
+}

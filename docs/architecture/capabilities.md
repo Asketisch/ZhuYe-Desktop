@@ -8,9 +8,9 @@
 > 1. 引擎提供了哪些能力，桌面端是否已接入、在 UI 中可用？
 > 2. 哪些能力未接入或有意不接，原因与当前落点是什么？
 >
-> 审计范围：`zhuye-agent/crates/**`（49 个只读上游 crate）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
+> 审计范围：`zhuye-agent/crates/**`（42 个只读上游 crate，独立插件已迁出至 `Asketisch/ZhuYe-Plugins`）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `190fef4`（上一审计 `38269f1`）。`zhuye-agent` 已从临时分支 `desktop-patches` 正式切回并推进至上游 `main`（`38269f1..190fef4`，`v0.1.27-12`）：**协议面保持 `Op` 39 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 49 crate（目录结构 `crates/<域>/<crate>`）、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**；上游 `main` 已完成 `desktop-patches` 审计修复并删支归零（修正 `zhuye-rollout` 无损轮转过期测试/文档及损坏分片恢复容错、收敛 `FullAccess` 在 `protect_git=true` 与 `subagent_scope=true` 下的沙箱边界并收口 `collect_full_access_env` 前后台单源、补齐 `GoalController::from_state` / `GoalModePlugin::with_initial_state` / `AgentThread::has_active_turns` 测试覆盖）。此前合入的 `cac2495`..`1f081e4` `v0.1.26` 及共享 CI/工作台批已在 `7c6bf59` 完成脚本对接。
+> 最近审计：submodule `c3972f9`（上一审计 `190fef4`）。`zhuye-agent` 已合入插件仓外迁移分支并推进至上游 `main`（`190fef4..c3972f9`）：**协议面保持 `Op` 39 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单收口至 42 crate（`crates/<域>/<crate>`，`crates/integrations/{browser,code-search,computer-use,git-tools,kms,memory-distill,shell}` 与顶层 `plugins/` 已剥离至独立仓 `Asketisch/ZhuYe-Plugins`）、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**；上游新增 `notes-recall` 默认开启门控插件（默认内置插件扩充至 24 项，桌面侧 `construct::register_context_hooks` 与 `reload::thread_snapshot_changed` 已同步受其门控）与 `zhuye_plugin::release` `plugins-index.json` 目录解析测试桩。
 
 ## 阅读约定
 
@@ -23,7 +23,7 @@
 
 ---
 
-## 1. 能力总览（49 上游 Crate 全覆盖对照）
+## 1. 能力总览（42 上游 Crate 全覆盖对照）
 
 | 能力族 | 核心 crate | 关键 API / 机制 | 桌面端状态 |
 |---|---|---|---|
@@ -54,7 +54,7 @@
 | Rollout 与会话 | `rollout`（`zhuye-rollout`） | JSONL 持久化 / `replay` / `fork_with_history` / `session_stats` / `to_markdown` | ✅ 全树时间序回放、O(1) 标题扫描、跨切片回退对账、AI 标题生成、归档搬移、Markdown/JSONL 导出、跨会话全文检索与外部会话导入（`domain::session_import`） |
 | Telemetry | `telemetry`（`zhuye-telemetry`） | `model-io` / `span` 日志 / `activity` / `PluginUiHints` | ✅ `TracePageView`（已接入 Settings 行为页与命令面板快捷直达）展示 `model-io`、Span 父子树与 `Plugins` 提示页签；`UsagePageView` 展示 KPI、趋势图、环形占比、热力图与费率卡；`ActivityTab` 展示审计事件 |
 | 子代理与编排 | `subagent` / `agent-def` / `task` / `discussion` / `pipeline` / `goal` | 异步派发 / 续派 / `ApprovalContext` 共享 / `GoalModePlugin` / DAG / 讨论 | ✅ 全部五大编排原语接线完成：工作区胶囊与底栏子代理计数、父子共享审批与来源徽章、同步 900s/异步挂起激活、`ActiveAgent` 切换、`TodoWrite` 清单、`AutomationPageView` 全流程与 `GoalsPageView` |
-| 插件生态与 WASM | `plugin` / `wasm` / `ZhuYe-Plugins` | 23 项内置门控插件 / `PluginProfile::{Standard, Pure}` / `plugins-index.json` 动态市场 / 构建期 `builtin-plugins.toml` / 插件按需显隐 UI / WASM | ✅ Marketplace 提供 `Standard`/`Pure` 预设切换卡与实时能力摘要、运行时动态拉取 `Asketisch/ZhuYe-Plugins` 目录并支持多目标校验下载（含通用 `[user_config]` 表单管理的 `code-search`）与端侧 `LFM2.5-350M-GGUF` 模型绑定、支持 `plugins/builtin-plugins.toml` + `scripts/fetch-builtin-plugins.sh` 构建期随包预置及首次启动幂等种子化；Settings 左栏与命令面板按 `is_plugin_active` 动态显隐插件入口；支持本地归档/目录导入、GitHub Topic 市场发现与动态 `[plugins.config]` 表单 |
+| 插件生态与 WASM | `plugin` / `wasm` / `ZhuYe-Plugins` | 24 项内置门控插件（含 `notes-recall`）/ `PluginProfile::{Standard, Pure}` / `plugins-index.json` 动态市场 / 构建期 `builtin-plugins.toml` / 插件按需显隐 UI / WASM | ✅ Marketplace 提供 `Standard`/`Pure` 预设切换卡与实时能力摘要、运行时动态拉取 `Asketisch/ZhuYe-Plugins` 目录并支持多目标校验下载（含通用 `[user_config]` 表单管理的 `code-search`）与端侧 `LFM2.5-350M-GGUF` 模型绑定、支持 `plugins/builtin-plugins.toml` + `scripts/fetch-builtin-plugins.sh` 构建期随包预置及首次启动幂等种子化；Settings 左栏与命令面板按 `is_plugin_active` 动态显隐插件入口；支持本地归档/目录导入、GitHub Topic 市场发现与动态 `[plugins.config]` 表单 |
 | 沙箱 | `sandbox`（`zhuye-sandbox`） | Seatbelt / Landlock + seccomp / `network_allowlist` / `strict_network` / `protect_git` | ✅ `SandboxPageView`（已接入 Settings 行为页与命令面板直达）与设置行为页完整控制：`os_level` 每轮盖章、出站域名白名单与严格模式、`.git` 写保护三态开关、`UntrustedGate` 门控状态如实展示及可操作 Toast 引导 |
 | BM25 | `bm25`（`zhuye-bm25`） | `rank_lines` / `tokenize` | ✅ `services::search`（`rank=bm25`）与工作区检索界面使用与引擎 `grep` 同口径的相关性排序 |
 | AST | `ast`（`zhuye-ast`，`lang-all`） | Tree-sitter 24 种语言网格 | ✅ 开启 `lang-all`，`services::runtime_status::list_ast_languages` 暴露并在设置「行为」页展示；AST 符号搜索/重构工具当前由引擎内置 `ast` 工具承载 |
