@@ -46,4 +46,4 @@ macOS 安装包采用 ULMO 压缩并保留完整 CEF 语言资源。Linux 和 Wi
 
 ## 4. 旁路兼容
 
-按引擎隔离 Profile 目录，避免并发或多版本切换时出现文件锁与 Keychain 冲突：本机 Chrome CDP 沿用 `$ZHUYE_HOME/browser-profile`（`DevToolsActivePort`），内嵌 CEF OSR 使用 `$ZHUYE_HOME/cef-profile`（`DevToolsActivePort`）。`devtools_inspect_url` 与 `browser_playwright`（`attach_current_browser: true`）按当前运行引擎路由端口，现有 `zhuye-agent/plugins/browser`（`agent-browser`）与 `chrome-devtools-mcp` 可继续作为只读/DevTools 旁路互操作。
+按引擎隔离 Profile 目录，避免并发或多版本切换时出现文件锁与 Keychain 冲突：本机 Chrome CDP 沿用 `$ZHUYE_HOME/browser-profile`（`DevToolsActivePort`），内嵌 CEF OSR 使用 `$ZHUYE_HOME/cef-profile`（`DevToolsActivePort`）。`devtools_inspect_url` 与 `browser_playwright`（`attach_current_browser: true`）按当前运行引擎路由端口，外挂 `browser` 插件（`ZhuYe-Plugins/plugins/browser` / `agent-browser`）与 `chrome-devtools-mcp` 可继续作为只读/DevTools 旁路互操作。

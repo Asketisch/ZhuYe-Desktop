@@ -20,7 +20,7 @@ use crate::ui::orchestration::AutomationPageView;
 use crate::ui::orchestration::agents_tab::AgentsTabState;
 use crate::ui::primitives::{theme, tr};
 use crate::ui::settings::groups_section::GroupsSectionView;
-use crate::ui::settings::nav_sidebar::render_settings_nav;
+use crate::ui::settings::nav_sidebar::{is_settings_section_visible, render_settings_nav};
 use crate::ui::settings::prompts_preview::PromptsPreviewView;
 use crate::ui::settings::sections::{
     SettingsSectionState, render_advanced_section, render_appearance_section,
@@ -76,6 +76,9 @@ impl SettingsView {
             cx.new(|cx| MarketplacePageView::new(true, MarketplaceTab::Plugins, window, cx));
         let skills =
             cx.new(|cx| MarketplacePageView::new(true, MarketplaceTab::Skills, window, cx));
+        if let Some(shell) = cx.try_global::<ShellUiHandle>().map(|h| h.0.clone()) {
+            cx.observe(&shell, |_, _, cx| cx.notify()).detach();
+        }
 
         Self {
             active_section: "general".into(),
@@ -267,6 +270,20 @@ impl Render for SettingsView {
             if let Some(h) = cx.try_global::<ShellUiHandle>().cloned() {
                 h.0.update(cx, |s, _| s.settings_tab = None);
             }
+        }
+        // 插件被停用/卸载或深链接命中未启用插件分区时安全退回「通用」，绝不挂载对应面板。
+        let active_plugins = cx
+            .try_global::<ShellUiHandle>()
+            .map(|h| h.0.read(cx).active_plugins.clone())
+            .unwrap_or_default();
+        if !is_settings_section_visible(&self.active_section, &active_plugins) {
+            self.active_section = "general".into();
+        }
+        if !active_plugins.contains("kms") {
+            self.kms = None;
+        }
+        if !active_plugins.contains("remote-connect") {
+            self.remote = None;
         }
         let t = theme(cx);
         let nav = render_settings_nav(&self.active_section, &self.search_input, &t, cx);

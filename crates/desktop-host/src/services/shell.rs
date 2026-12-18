@@ -163,7 +163,7 @@ pub fn run_shell(
 
 fn spawn_output_pump(
     agent: &MinimalAgent,
-    session: &Arc<zhuye_shell::ShellSession>,
+    session: &Arc<crate::shell_sessions::ShellSession>,
     id: String,
     on_chunk: ShellOutputCallback,
 ) {

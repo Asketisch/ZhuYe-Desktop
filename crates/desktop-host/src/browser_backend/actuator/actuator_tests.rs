@@ -327,7 +327,7 @@ impl Drop for ActiveProfileResetGuard {
 #[test]
 fn cef_profile_is_isolated_from_chrome_and_devtools_routes_by_active_engine() {
     let cef_default = crate::browser_backend::cef_profile_dir();
-    let chrome_default = zhuye_browser::chrome::profile_dir();
+    let chrome_default = crate::browser_backend::chrome::profile_dir();
     assert_ne!(cef_default, chrome_default);
     assert_eq!(
         cef_default.file_name().and_then(|n| n.to_str()),

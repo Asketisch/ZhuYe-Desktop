@@ -43,6 +43,10 @@ pub struct ShellUiStore {
     pub auto_dock_collapsed: bool,
     /// 请求底部终端自动聚焦的递增信号（仅内存，不落盘）。
     pub focus_term_seq: u64,
+    /// 当前已安装并启用的外部插件裸名集合（仅内存，驱动设置导航/命令面板等按插件显隐 UI）。
+    pub active_plugins: std::collections::BTreeSet<String>,
+    /// 插件安装/启停/卸载变更版本号，递增时通知所有订阅视图重绘可见入口。
+    pub plugin_ui_rev: u64,
 }
 
 impl ShellUiStore {
@@ -110,6 +114,8 @@ impl ShellUiStore {
             auto_rail_collapsed: false,
             auto_dock_collapsed: false,
             focus_term_seq: 0,
+            active_plugins: std::collections::BTreeSet::new(),
+            plugin_ui_rev: 0,
         }
     }
 
@@ -345,6 +351,24 @@ impl ShellUiStore {
     pub fn toggle_palette(&mut self, open: Option<bool>, cx: &mut Context<Self>) {
         self.palette_open = open.unwrap_or(!self.palette_open);
         cx.notify();
+    }
+
+    /// 同步当前已安装并启用的插件集合（仅当集合变化时递增 `plugin_ui_rev` 并通知重绘）。
+    pub fn set_active_plugins(
+        &mut self,
+        active: std::collections::BTreeSet<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_plugins != active {
+            self.active_plugins = active;
+            self.plugin_ui_rev = self.plugin_ui_rev.saturating_add(1);
+            cx.notify();
+        }
+    }
+
+    /// 判断指定插件（裸名）当前是否应显示其桌面 UI 入口。
+    pub fn is_plugin_active(&self, name: &str) -> bool {
+        self.active_plugins.contains(name)
     }
 
     /// 窗口宽度自适应折起逻辑（窄窗自动收起 Dock/侧栏，拉宽后自动恢复）。

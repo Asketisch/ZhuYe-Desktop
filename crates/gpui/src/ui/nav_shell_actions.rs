@@ -120,15 +120,45 @@ impl ShellActions {
         let Some(handle) = cx.try_global::<ShellUiHandle>().cloned() else {
             return;
         };
+        let will_open = open.unwrap_or_else(|| !handle.0.read(cx).palette_open);
+        if will_open {
+            Self::sync_active_plugins(cx);
+        }
         handle.0.update(cx, |s, cx| s.toggle_palette(open, cx));
     }
 
     pub fn open_settings(tab: Option<&str>, cx: &mut App) {
+        Self::sync_active_plugins(cx);
         let Some(handle) = cx.try_global::<ShellUiHandle>().cloned() else {
             return;
         };
         let tab_owned = tab.map(str::to_string);
         handle.0.update(cx, |s, cx| s.open_settings(tab_owned, cx));
+    }
+
+    /// 同步宿主当前已安装并启用的插件集合到 `ShellUiStore`，触发设置与面板按插件刷新显隐。
+    pub fn set_active_plugins(active: std::collections::BTreeSet<String>, cx: &mut App) {
+        let Some(handle) = cx.try_global::<ShellUiHandle>().cloned() else {
+            return;
+        };
+        handle
+            .0
+            .update(cx, |s, cx| s.set_active_plugins(active, cx));
+    }
+
+    /// 从当前 `HostRuntime` 读取已安装且启用的插件并更新 UI 显隐缓存。
+    pub fn sync_active_plugins(cx: &mut App) {
+        let Some(host) = cx.try_global::<crate::app::HostRuntime>().cloned() else {
+            return;
+        };
+        let active = zhuye_desktop_host::services::plugins::list_active_plugin_names(&host.agent);
+        Self::set_active_plugins(active, cx);
+    }
+
+    /// 检查指定插件（裸名）当前在 UI 中是否处于已安装且启用状态。
+    pub fn is_plugin_visible(name: &str, cx: &App) -> bool {
+        cx.try_global::<ShellUiHandle>()
+            .is_some_and(|h| h.0.read(cx).is_plugin_active(name))
     }
 
     pub fn open_dock_tab(kind: DockTabKind, cx: &mut App) {

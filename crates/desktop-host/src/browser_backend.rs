@@ -10,13 +10,13 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::{Value, json};
-use zhuye_browser::chrome;
 use zhuye_browser_ipc::{BrowserEngineKind, BrowserTabId, BrowserTabSnapshot};
 
 pub mod actuator;
 pub mod agent_tools;
 mod cdp;
 pub mod cef;
+pub(crate) mod chrome;
 pub mod driver;
 pub mod engine;
 pub mod external_engine;

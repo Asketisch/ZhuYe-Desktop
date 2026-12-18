@@ -457,6 +457,34 @@ fn is_symlink(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
+pub(super) fn exe_file_name(base: &str) -> String {
+    if cfg!(windows) {
+        format!("{base}.exe")
+    } else {
+        base.to_string()
+    }
+}
+
+pub(super) fn copy_executable(src: &Path, dst: &Path) -> HostResult<()> {
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| HostError {
+            msg: format!("创建目录失败: {e}"),
+        })?;
+    }
+    let tmp = dst.with_extension("tmp");
+    std::fs::copy(src, &tmp).map_err(|e| HostError {
+        msg: format!("复制二进制 {} 失败: {e}", src.display()),
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+    }
+    std::fs::rename(&tmp, dst).map_err(|e| HostError {
+        msg: format!("落盘二进制 {} 失败: {e}", dst.display()),
+    })
+}
+
 #[cfg(test)]
 #[path = "marketplace_ops_tests.rs"]
 mod tests;

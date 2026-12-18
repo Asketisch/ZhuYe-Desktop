@@ -33,8 +33,6 @@ zhuye-notes        = { workspace = true }
 zhuye-sandbox      = { workspace = true }
 zhuye-prompt       = { workspace = true }
 zhuye-memory       = { workspace = true }
-zhuye-kms          = { workspace = true }
-zhuye-shell        = { workspace = true }
 zhuye-permissions  = { workspace = true }
 zhuye-tools        = { workspace = true }
 zhuye-ast          = { workspace = true, features = ["lang-all"] }
@@ -50,8 +48,6 @@ zhuye-agent-def    = { workspace = true }
 zhuye-plugin       = { workspace = true }
 zhuye-model-routing = { workspace = true }
 zhuye-subagent     = { workspace = true }
-zhuye-browser      = { workspace = true }
-zhuye-code-search  = { workspace = true }
 zhuye-integration  = { workspace = true }
 rmcp               = { workspace = true }
 zhuye-discussion   = { workspace = true }
@@ -86,7 +82,16 @@ portable-pty       = { workspace = true }
 tokio-tungstenite  = { workspace = true }
 memmap2            = { workspace = true }
 
+# 内联原 zhuye-kms 路径护栏与 zhuye-shell 常驻会话进程组收割所需的平台原语
+[target.'cfg(unix)'.dependencies]
+libc   = "0.2"
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
 [dev-dependencies]
+regex              = { workspace = true }
 zhuye-remote-host  = { workspace = true }
 tokio-util         = { workspace = true }
 chrono             = { workspace = true }

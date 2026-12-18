@@ -229,12 +229,14 @@ impl HostRuntime {
         let agent_for_install = agent.clone();
         agent_for_install.mark_install_started();
 
+        let scoped_tx_install = scoped_tx.clone();
         tokio_rt.spawn(async move {
             agent_for_install.install_agent_thread().await;
             zhuye_desktop_host::services::connect::sync_remote_extension_runtime(
                 &agent_for_install,
             )
             .await;
+            let _ = scoped_tx_install.unbounded_send(ScopedSignal::SyncPlugins);
         });
 
         spawn_scoped_event_pump(&tokio_rt, scoped_broadcast_rx, scoped_tx);

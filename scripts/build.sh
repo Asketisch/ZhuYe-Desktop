@@ -14,6 +14,8 @@
 #   bash scripts/build.sh --universal                    # macOS arm64 + x86_64
 #   bash scripts/build.sh --bundles=app,dmg              # 覆盖打包目标清单（Windows 支持 setup,msi,exe）
 #   bash scripts/build.sh --target=x86_64-apple-darwin   # 指定 rustc 目标三元组
+#   bash scripts/build.sh --builtin-plugins=kms,shell    # 构建期下载并随包内置指定插件（none 表示清空）
+#   bash scripts/build.sh --builtin-plugins-dir=DIR      # 直接复用已预准备的内置插件目录
 #   bash scripts/build.sh --sync-app                     # macOS 快速替换 .app 主程序（保留内置 CEF 若已就绪）并重签
 #   bash scripts/build.sh --dry-run                      # 仅打印命令不执行
 #   bash scripts/build.sh --help
@@ -43,6 +45,10 @@ TARGET_OVERRIDE=""
 SIGNING_IDENTITY="${SIGNING_IDENTITY:--}"
 STAGE_DIRS=()
 COMPARE_COMPRESSION=false
+BUILTIN_PLUGINS_OVERRIDE="${ZHUYE_BUILTIN_PLUGINS:-}"
+BUILTIN_PLUGINS_DIR="${ZHUYE_BUILTIN_PLUGINS_DIR:-}"
+BUILTIN_PLUGINS_STAGE=""
+BUILTIN_PLUGINS_STAGE_READY=false
 
 usage() {
   cat <<EOF
@@ -54,16 +60,20 @@ Options:
   --compare-compression  Build matching reference packages for the artifact gate
   --locked             Pass --locked to cargo build
   --universal          macOS only: build universal arm64+x86_64 binary
-  --bundles=LIST       Override bundle list (macOS: app,dmg | Linux: deb,appimage | Windows: setup,msi,exe)
-  --target=TRIPLE      Pass explicit rustc target triple to cargo build
-  --sync-app           macOS only: rebuild binary into existing ZhuYe.app & re-sign
+  --bundles=LIST             Override bundle list (macOS: app,dmg | Linux: deb,appimage | Windows: setup,msi,exe)
+  --target=TRIPLE            Pass explicit rustc target triple to cargo build
+  --builtin-plugins=LIST     Bundle comma-separated plugins from ZhuYe-Plugins ('none' to skip)
+  --builtin-plugins-dir=DIR  Stage pre-downloaded plugins from DIR instead of fetching
+  --sync-app                 macOS only: rebuild binary into existing ZhuYe.app & re-sign
   --dry-run            Print commands without executing
   -h, --help           Show this help
 
 Env:
-  SIGNING_IDENTITY     macOS codesign identity (default: '-' ad-hoc)
-  CARGO_BUILD_ARGS     Extra whitespace-separated flags appended to cargo build
-  CPLUS_INCLUDE_PATH   Extra C++ stdlib include path (auto-injected on macOS when the toolchain's libc++ headers are broken)
+  SIGNING_IDENTITY          macOS codesign identity (default: '-' ad-hoc)
+  CARGO_BUILD_ARGS          Extra whitespace-separated flags appended to cargo build
+  ZHUYE_BUILTIN_PLUGINS     Comma-separated built-in plugins override (mirrors --builtin-plugins)
+  ZHUYE_BUILTIN_PLUGINS_DIR Pre-fetched built-in plugins dir override (mirrors --builtin-plugins-dir)
+  CPLUS_INCLUDE_PATH        Extra C++ stdlib include path (auto-injected on macOS when the toolchain's libc++ headers are broken)
 
 Per-OS defaults:
   macOS   → app,dmg
@@ -86,9 +96,13 @@ while [ $# -gt 0 ]; do
     --no-frontend) echo "NOTE: --no-frontend 已无需使用（纯 Rust GPUI 随 Cargo 编译）" >&2 ;;
     --bundles)     BUNDLES_OVERRIDE="${2:?--bundles requires a value}"; shift ;;
     --bundles=*)   BUNDLES_OVERRIDE="${arg#--bundles=}" ;;
-    --target)      TARGET_OVERRIDE="${2:?--target requires a value}"; shift ;;
-    --target=*)    TARGET_OVERRIDE="${arg#--target=}" ;;
-    -h|--help)     usage; exit 0 ;;
+    --target)              TARGET_OVERRIDE="${2:?--target requires a value}"; shift ;;
+    --target=*)            TARGET_OVERRIDE="${arg#--target=}" ;;
+    --builtin-plugins)     BUILTIN_PLUGINS_OVERRIDE="${2:?--builtin-plugins requires a value}"; shift ;;
+    --builtin-plugins=*)   BUILTIN_PLUGINS_OVERRIDE="${arg#--builtin-plugins=}" ;;
+    --builtin-plugins-dir) BUILTIN_PLUGINS_DIR="${2:?--builtin-plugins-dir requires a value}"; shift ;;
+    --builtin-plugins-dir=*) BUILTIN_PLUGINS_DIR="${arg#--builtin-plugins-dir=}" ;;
+    -h|--help)             usage; exit 0 ;;
     *)
       echo "unknown arg: $arg (use --help)" >&2
       exit 1
@@ -452,6 +466,7 @@ echo "profile:       ${PROFILE_DIR}"
 echo "universal:     ${UNIVERSAL}"
 echo "target:        ${TARGET_OVERRIDE:-<host>}"
 echo "offline/lock:  ${OFFLINE}/${LOCKED}"
+echo "plugins:       ${BUILTIN_PLUGINS_DIR:-${BUILTIN_PLUGINS_OVERRIDE:-<manifest>}}"
 echo "dry-run:       ${DRY_RUN}"
 echo "───────────────────────────────────────────────────────────"
 
@@ -646,9 +661,168 @@ resolve_cef_src_dir() {
   fi
 }
 
+resolve_rust_target_triple() {
+  if [ -n "$TARGET_OVERRIDE" ]; then
+    echo "$TARGET_OVERRIDE"
+    return 0
+  fi
+  case "$PLATFORM" in
+    macos)
+      case "$HOST_ARCH" in
+        arm64|aarch64) echo "aarch64-apple-darwin" ;;
+        *)             echo "x86_64-apple-darwin" ;;
+      esac
+      ;;
+    linux)
+      case "$HOST_ARCH" in
+        arm64|aarch64) echo "aarch64-unknown-linux-gnu" ;;
+        *)             echo "x86_64-unknown-linux-gnu" ;;
+      esac
+      ;;
+    windows)
+      if [ "$(windows_target_arch)" = "arm64" ]; then
+        echo "aarch64-pc-windows-msvc"
+      else
+        echo "x86_64-pc-windows-msvc"
+      fi
+      ;;
+  esac
+}
+
+stage_has_plugins() {
+  local dir="$1"
+  [ -n "$dir" ] && [ -d "$dir" ] || return 1
+  local p
+  for p in "$dir"/*; do
+    if [ -d "$p" ] && [ -f "${p}/plugin.toml" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+merge_universal_plugins() {
+  local arm_dir="$1" x64_dir="$2" out_dir="$3"
+  stage_has_plugins "$arm_dir" || return 0
+  mkdir -p "$out_dir"
+  local arm_p name x64_p
+  for arm_p in "$arm_dir"/*; do
+    [ -d "$arm_p" ] && [ -f "${arm_p}/plugin.toml" ] || continue
+    name="$(basename "$arm_p")"
+    cp -a "$arm_p" "${out_dir}/${name}"
+    x64_p="${x64_dir}/${name}"
+    if [ -d "${x64_p}/bin/x86_64-apple-darwin" ]; then
+      mkdir -p "${out_dir}/${name}/bin"
+      rm -rf "${out_dir}/${name}/bin/x86_64-apple-darwin"
+      cp -a "${x64_p}/bin/x86_64-apple-darwin" "${out_dir}/${name}/bin/x86_64-apple-darwin"
+    elif [ -d "${x64_p}/bin" ]; then
+      # 兼容仅含扁平 bin/<exe> 的插件：尝试 lipo 合成为通用 Mach-O
+      local f rel other
+      for f in "${out_dir}/${name}/bin/"*; do
+        [ -f "$f" ] || continue
+        rel="$(basename "$f")"
+        other="${x64_p}/bin/${rel}"
+        if [ -f "$other" ] && file -b "$f" 2>/dev/null | grep -q "Mach-O" && file -b "$other" 2>/dev/null | grep -q "Mach-O"; then
+          lipo -create "$f" "$other" -output "${f}.uni" && mv -f "${f}.uni" "$f"
+        fi
+      done
+    fi
+  done
+}
+
+prepare_builtin_plugins_stage() {
+  $BUILTIN_PLUGINS_STAGE_READY && return 0
+  BUILTIN_PLUGINS_STAGE_READY=true
+
+  if [ -n "$BUILTIN_PLUGINS_DIR" ]; then
+    if ! $DRY_RUN && [ ! -d "$BUILTIN_PLUGINS_DIR" ]; then
+      echo "ERROR: --builtin-plugins-dir 指向的目录不存在: ${BUILTIN_PLUGINS_DIR}" >&2
+      exit 1
+    fi
+    if $DRY_RUN; then
+      echo "+ reuse builtin plugins dir -> ${BUILTIN_PLUGINS_DIR}"
+      BUILTIN_PLUGINS_STAGE="$BUILTIN_PLUGINS_DIR"
+      return 0
+    fi
+    local staged_dir p
+    make_stage_dir staged_dir
+    for p in "$BUILTIN_PLUGINS_DIR"/*; do
+      if [ -d "$p" ] && [ -f "${p}/plugin.toml" ]; then
+        cp -a "$p" "${staged_dir}/$(basename "$p")"
+      fi
+    done
+    if stage_has_plugins "$staged_dir"; then
+      BUILTIN_PLUGINS_STAGE="$staged_dir"
+    fi
+    return 0
+  fi
+
+  local fetch_script="${REPO_ROOT}/scripts/fetch-builtin-plugins.sh"
+  [ -f "$fetch_script" ] || return 0
+  local common_flags=()
+  [ -n "$BUILTIN_PLUGINS_OVERRIDE" ] && common_flags+=(--plugins "$BUILTIN_PLUGINS_OVERRIDE")
+  $OFFLINE && common_flags+=(--offline)
+  $DRY_RUN && common_flags+=(--dry-run)
+
+  if $UNIVERSAL; then
+    if $DRY_RUN; then
+      bash "$fetch_script" --target "aarch64-apple-darwin" "${common_flags[@]+"${common_flags[@]}"}"
+      bash "$fetch_script" --target "x86_64-apple-darwin" "${common_flags[@]+"${common_flags[@]}"}"
+      return 0
+    fi
+    local arm_stage x64_stage uni_plugins
+    make_stage_dir arm_stage
+    make_stage_dir x64_stage
+    make_stage_dir uni_plugins
+    bash "$fetch_script" --target "aarch64-apple-darwin" --out-dir "$arm_stage" "${common_flags[@]+"${common_flags[@]}"}"
+    bash "$fetch_script" --target "x86_64-apple-darwin" --out-dir "$x64_stage" "${common_flags[@]+"${common_flags[@]}"}"
+    merge_universal_plugins "$arm_stage" "$x64_stage" "$uni_plugins"
+    if stage_has_plugins "$uni_plugins"; then
+      BUILTIN_PLUGINS_STAGE="$uni_plugins"
+    fi
+    return 0
+  fi
+
+  local target_triple
+  target_triple="$(resolve_rust_target_triple)"
+  if $DRY_RUN; then
+    bash "$fetch_script" --target "$target_triple" "${common_flags[@]+"${common_flags[@]}"}"
+    return 0
+  fi
+  local single_stage
+  make_stage_dir single_stage
+  bash "$fetch_script" --target "$target_triple" --out-dir "$single_stage" "${common_flags[@]+"${common_flags[@]}"}"
+  if stage_has_plugins "$single_stage"; then
+    BUILTIN_PLUGINS_STAGE="$single_stage"
+  fi
+}
+
+copy_builtin_plugins_tree() {
+  local dest_dir="$1"
+  if stage_has_plugins "$BUILTIN_PLUGINS_STAGE"; then
+    rm -rf "$dest_dir"
+    mkdir -p "$dest_dir"
+    local p
+    for p in "$BUILTIN_PLUGINS_STAGE"/*; do
+      [ -d "$p" ] && [ -f "${p}/plugin.toml" ] || continue
+      cp -a "$p" "${dest_dir}/$(basename "$p")"
+    done
+  elif $DRY_RUN && { [ -n "$BUILTIN_PLUGINS_DIR" ] || [ -n "$BUILTIN_PLUGINS_OVERRIDE" ]; }; then
+    echo "+ stage builtin plugins -> ${dest_dir}"
+  fi
+}
+
 codesign_app_bundle() {
   local app="$1"
   command -v codesign >/dev/null 2>&1 || return 0
+  if ! $DRY_RUN && [ -d "${app}/Contents/Resources/plugins" ]; then
+    local bin_file
+    while IFS= read -r -d '' bin_file; do
+      if file -b "$bin_file" 2>/dev/null | grep -q "Mach-O"; then
+        codesign --force --sign "$SIGNING_IDENTITY" "$bin_file"
+      fi
+    done < <(find "${app}/Contents/Resources/plugins" -type f -print0)
+  fi
   local sign_args=(--force --deep --sign "$SIGNING_IDENTITY")
   if [ -f "$REPO_ROOT/assets/macos/Entitlements.plist" ]; then
     sign_args+=(--entitlements "$REPO_ROOT/assets/macos/Entitlements.plist")
@@ -664,6 +838,7 @@ codesign_app_bundle() {
 
 if $SYNC_APP; then
   APP_BUNDLE="${BUNDLE_ROOT}/macos/ZhuYe.app"
+  prepare_builtin_plugins_stage
   build_binary
   if ! $DRY_RUN && [ ! -d "$APP_BUNDLE" ]; then
     echo "ERROR: 未找到 ${APP_BUNDLE} —— 请先执行完整构建：bash scripts/build.sh" >&2
@@ -677,11 +852,13 @@ if $SYNC_APP; then
     stage_cef_macos_bundle "$SIDECAR_BIN_PATH" "$HELPER_BIN_PATH" "$CEF_STAGED_SRC" \
       "${APP_BUNDLE}/Contents/Frameworks" "$APP_VERSION" "$local_arch" "$SIGNING_IDENTITY"
   fi
+  copy_builtin_plugins_tree "${APP_BUNDLE}/Contents/Resources/plugins"
   codesign_app_bundle "$APP_BUNDLE"
   echo "sync-app 完成：${APP_BUNDLE}"
   exit 0
 fi
 
+prepare_builtin_plugins_stage
 build_binary
 
 has_bundle() {
@@ -712,6 +889,7 @@ assemble_macos_app() {
   else
     echo "WARN: 缺少 assets/icons/icon.icns" >&2
   fi
+  copy_builtin_plugins_tree "${app}/Contents/Resources/plugins"
   if ! $DRY_RUN; then
     cat > "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -832,6 +1010,7 @@ assemble_linux_deb() {
   install -m 0755 "$BIN_PATH" "${stage}/usr/bin/zhuye-desktop"
   stage_cef_flat_bundle "linux" "$SIDECAR_BIN_PATH" "$CEF_STAGED_SRC" \
     "${stage}/usr/bin" "${stage}/usr/bin/cef" "$APP_VERSION" "$arch_slug"
+  copy_builtin_plugins_tree "${stage}/usr/share/zhuye-desktop/plugins"
   install_linux_icons "$stage"
   write_linux_desktop_entry "${stage}/usr/share/applications/zhuye-desktop.desktop"
   installed_kb="$(du -sk "${stage}/usr" | cut -f1)"
@@ -877,6 +1056,7 @@ assemble_linux_appimage() {
   install -m 0755 "$BIN_PATH" "${appdir}/usr/bin/zhuye-desktop"
   stage_cef_flat_bundle "linux" "$SIDECAR_BIN_PATH" "$CEF_STAGED_SRC" \
     "${appdir}/usr/bin" "${appdir}/usr/bin/cef" "$APP_VERSION" "$arch_slug"
+  copy_builtin_plugins_tree "${appdir}/usr/share/zhuye-desktop/plugins"
   install_linux_icons "$appdir"
   write_linux_desktop_entry "${appdir}/zhuye-desktop.desktop"
   [ -f "$REPO_ROOT/assets/icons/icon.png" ] && {
@@ -978,6 +1158,13 @@ Name: \"chinesesimplified\"; MessagesFile: \"compiler:Languages\\ChineseSimplifi
   cef_win="$(to_win_path "${cef_stage}/cef")"
   local extra_files_block="Source: \"${sidecar_win}\"; DestDir: \"{app}\"; DestName: \"zhuye-browser-host.exe\"; Flags: ignoreversion
 Source: \"${cef_win}\\*\"; DestDir: \"{app}\\cef\"; Flags: ignoreversion recursesubdirs createallsubdirs"
+  if stage_has_plugins "$BUILTIN_PLUGINS_STAGE"; then
+    copy_builtin_plugins_tree "${cef_stage}/plugins"
+    local plugins_win
+    plugins_win="$(to_win_path "${cef_stage}/plugins")"
+    extra_files_block="${extra_files_block}
+Source: \"${plugins_win}\\*\"; DestDir: \"{app}\\plugins\"; Flags: ignoreversion recursesubdirs createallsubdirs"
+  fi
 
   # 写入 UTF-8 BOM，确保 Inno Setup 6 在含非 ASCII 路径环境下也能正确读取脚本
   printf '\xef\xbb\xbf' > "$iss_path"
@@ -1092,6 +1279,18 @@ assemble_windows_msi() {
     "${stage}/cef_dirs.xml" "${stage}/cef_group.xml"
   cef_dirs_xml="$(cat "${stage}/cef_dirs.xml")"
   cef_group_xml="$(cat "${stage}/cef_group.xml")"
+  local plugins_dirs_xml="" plugins_group_xml="" plugins_group_ref=""
+  if stage_has_plugins "$BUILTIN_PLUGINS_STAGE"; then
+    copy_builtin_plugins_tree "${cef_stage}/plugins"
+    local plugins_stage_win
+    plugins_stage_win="$(to_win_path "${cef_stage}/plugins")"
+    emit_tree_wix_fragments "${cef_stage}/plugins" "$plugins_stage_win" "$wix_mode" \
+      "PLUGINSDIR" "plugins" "BuiltinPluginsComponents" "Plugin" \
+      "${stage}/plugins_dirs.xml" "${stage}/plugins_group.xml"
+    plugins_dirs_xml=$'\n'"$(cat "${stage}/plugins_dirs.xml")"
+    plugins_group_xml=$'\n'"$(cat "${stage}/plugins_group.xml")"
+    plugins_group_ref=$'\n      <ComponentGroupRef Id="BuiltinPluginsComponents" />'
+  fi
 
   if [ "$wix_mode" = "v3" ]; then
     local installer_ver="200"
@@ -1107,7 +1306,7 @@ ${icon_block}
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="${pf_id}">
         <Directory Id="INSTALLFOLDER" Name="ZhuYe">
-${cef_dirs_xml}
+${cef_dirs_xml}${plugins_dirs_xml}
         </Directory>
       </Directory>
       <Directory Id="ProgramMenuFolder">
@@ -1129,10 +1328,10 @@ ${sidecar_wix_comp}
         <RegistryValue Root="HKCU" Key="Software\\ZhuYe\\ZhuYeDesktop" Name="installed" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </ComponentGroup>
-${cef_group_xml}
+${cef_group_xml}${plugins_group_xml}
     <Feature Id="ProductFeature" Title="ZhuYe" Level="1">
       <ComponentGroupRef Id="ProductComponents" />
-      <ComponentGroupRef Id="CefComponents" />
+      <ComponentGroupRef Id="CefComponents" />${plugins_group_ref}
     </Feature>
   </Product>
 </Wix>
@@ -1159,7 +1358,7 @@ WXS
 ${icon_block}
     <StandardDirectory Id="${std_pf}">
       <Directory Id="INSTALLFOLDER" Name="ZhuYe">
-${cef_dirs_xml}
+${cef_dirs_xml}${plugins_dirs_xml}
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder">
@@ -1179,9 +1378,9 @@ ${sidecar_wix_comp}
         <RemoveFolder Id="CleanUpShortCut" Directory="ApplicationProgramsFolder" On="uninstall" />
         <RegistryValue Root="HKCU" Key="Software\\ZhuYe\\ZhuYeDesktop" Name="installed" Type="integer" Value="1" KeyPath="yes" />
       </Component>
-      <ComponentGroupRef Id="CefComponents" />
+      <ComponentGroupRef Id="CefComponents" />${plugins_group_ref}
     </Feature>
-${cef_group_xml}
+${cef_group_xml}${plugins_group_xml}
   </Package>
 </Wix>
 WXS

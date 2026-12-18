@@ -55,7 +55,7 @@ pub(crate) struct MinimalAgentInner {
     /// Remote mode config:iOS / 远端 daemon 连接的目标。
     pub remote_config: parking_lot::RwLock<RemoteConfig>,
     /// KMS 知识库管理器:grep-based wiki + /dream。
-    pub kms_manager: zhuye_kms::KnowledgeManager,
+    pub kms_manager: crate::domain::kms::KnowledgeManager,
     /// Autopilot 管理器:自动任务调度。
     pub autopilot_manager: zhuye_stream::autopilot::AutopilotManager,
     /// 跨桌面进程的 Autopilot 独占租约，跨会话重绑定保留。
@@ -222,7 +222,7 @@ fn build_empty_inner_with_config(
             host_workspace.remote_config_file().as_deref(),
             !isolated_workspace_data,
         ));
-    let kms_manager = zhuye_kms::KnowledgeManager::with_default_home();
+    let kms_manager = crate::domain::kms::KnowledgeManager::with_default_home();
     let autopilot_manager = zhuye_stream::autopilot::AutopilotManager::new();
     // 隔离测试宿主使用纯内存 ActivityLog，避免并发测试通过进程级 Weak 单例或 $ZHUYE_HOME/activity 相互串扰。
     let activity_log = if isolated_workspace_data {

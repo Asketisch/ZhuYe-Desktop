@@ -25,6 +25,7 @@ const MAX_BATCH_SIZE: usize = 256;
 pub enum ScopedSignal {
     Event(Box<ScopedSessionEvent>),
     LagGap(u64),
+    SyncPlugins,
 }
 
 /// 浏览器引擎实时推送消息（零 Base64 帧流 + 多标签/接管快照）。
@@ -89,9 +90,11 @@ pub(super) fn spawn_gpui_scoped_consumer(
 
             let mut events = Vec::with_capacity(16);
             let mut had_gap = false;
+            let mut sync_plugins = false;
             match first {
                 ScopedSignal::Event(scoped) => events.push(*scoped),
                 ScopedSignal::LagGap(_) => had_gap = true,
+                ScopedSignal::SyncPlugins => sync_plugins = true,
             }
             while events.len() < MAX_BATCH_SIZE
                 && let Ok(next) = rx.try_recv()
@@ -99,7 +102,20 @@ pub(super) fn spawn_gpui_scoped_consumer(
                 match next {
                     ScopedSignal::Event(scoped) => events.push(*scoped),
                     ScopedSignal::LagGap(_) => had_gap = true,
+                    ScopedSignal::SyncPlugins => sync_plugins = true,
                 }
+            }
+            if !sync_plugins {
+                sync_plugins = events.iter().any(|s| {
+                    matches!(
+                        &s.event.msg,
+                        EventMsg::PluginLoaded(_)
+                            | EventMsg::PluginsConfigured(_)
+                            | EventMsg::PluginState(_)
+                            | EventMsg::ConfigReloaded(_)
+                            | EventMsg::ExtensionsRescanned(_)
+                    )
+                });
             }
 
             cx.update(|cx| {
@@ -107,6 +123,9 @@ pub(super) fn spawn_gpui_scoped_consumer(
                     handle.0.update(cx, |store, cx| {
                         store.ingest_scoped_batch(&events, had_gap, &agent, cx);
                     });
+                }
+                if sync_plugins {
+                    crate::ui::nav::ShellActions::sync_active_plugins(cx);
                 }
             });
         }

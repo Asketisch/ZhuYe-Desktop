@@ -168,6 +168,9 @@ impl NavController {
 
     /// 切换主区路线。
     pub fn navigate(route: NavRoute, cx: &mut App) {
+        if matches!(route, NavRoute::Settings | NavRoute::Marketplace) {
+            ShellActions::sync_active_plugins(cx);
+        }
         let entity = Self::entity(cx);
         entity.update(cx, |s, cx| {
             s.route = route;

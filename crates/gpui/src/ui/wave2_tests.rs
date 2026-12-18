@@ -284,7 +284,70 @@ async fn settings_memory_tab_refreshes_without_tokio_panic(cx: &mut TestAppConte
     vcx.simulate_click(add_btn.center(), Modifiers::default());
     draw_and_settle(&mut vcx);
 
-    // 确认独立拆分后的「子智能体 / 自动化 / 知识库」及已开放的「远程接入」入口均在设置导航中。
+    // 确认独立拆分后的「子智能体 / 自动化」始终展示，而插件专属的「知识库 / 远程接入」在未安装启用前默认隐藏。
+    for expected_nav in ["set-nav-agents", "set-nav-automation"] {
+        assert!(
+            vcx.debug_bounds(expected_nav).is_some(),
+            "设置左侧栏应包含独立导航项 {expected_nav}"
+        );
+    }
+    for hidden_nav in ["set-nav-kms", "set-nav-remote"] {
+        assert!(
+            vcx.debug_bounds(hidden_nav).is_none(),
+            "未安装启用对应插件时设置左侧栏不应展示 {hidden_nav}"
+        );
+    }
+
+    // 启用 kms 与 remote-connect 插件后，验证两项设置导航显现且全部右侧分页（含 kms-scroll）占满底边。
+    let _plugin_permit = host
+        .block_on(crate::ui::tests::REMOTE_TEST_ENV_SEM.acquire())
+        .expect("acquire plugin env permit");
+    let kms_tmp = tempfile::tempdir().unwrap();
+    let kms_src = kms_tmp.path().join("kms");
+    std::fs::create_dir_all(&kms_src).unwrap();
+    std::fs::write(
+        kms_src.join("plugin.toml"),
+        "name = \"kms\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    struct Wave2KmsCleanup(
+        crate::app::HostRuntime,
+        #[allow(dead_code)] tempfile::TempDir,
+    );
+    impl Drop for Wave2KmsCleanup {
+        fn drop(&mut self) {
+            let a = self.0.agent.clone();
+            self.0.block_on(async move {
+                let _ = zhuye_desktop_host::services::plugins::toggle_plugin(
+                    &a,
+                    "kms@inline".into(),
+                    false,
+                )
+                .await;
+                let _ = zhuye_desktop_host::services::plugins::uninstall_plugin(
+                    &a,
+                    "kms@inline",
+                    zhuye_desktop_host::services::plugins::PluginScope::User,
+                )
+                .await;
+            });
+        }
+    }
+    let _kms_cleanup = Wave2KmsCleanup(host.clone(), kms_tmp);
+    host.block_on(
+        zhuye_desktop_host::services::plugins::install_plugin_archive(
+            &host.agent,
+            &kms_src,
+            "inline",
+            zhuye_desktop_host::services::plugins::PluginScope::User,
+            true,
+        ),
+    )
+    .expect("install and enable kms plugin");
+    zhuye_desktop_host::remote_ext::stage_dev_extension_for_test(&host.agent);
+    vcx.update(|_, cx| crate::ui::nav::ShellActions::sync_active_plugins(cx));
+    draw_and_settle(&mut vcx);
+
     for expected_nav in [
         "set-nav-agents",
         "set-nav-automation",
@@ -293,7 +356,7 @@ async fn settings_memory_tab_refreshes_without_tokio_panic(cx: &mut TestAppConte
     ] {
         assert!(
             vcx.debug_bounds(expected_nav).is_some(),
-            "设置左侧栏应包含独立导航项 {expected_nav}"
+            "启用对应插件后设置左侧栏应包含导航项 {expected_nav}"
         );
     }
 

@@ -83,6 +83,7 @@ impl SettingsView {
                         });
                     }
                     crate::ui::nav::NavController::notify_model_config_changed(cx);
+                    crate::ui::nav::ShellActions::sync_active_plugins(cx);
                 }
                 cx.notify();
             });

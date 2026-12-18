@@ -12,7 +12,9 @@ use crate::i18n::{I18nState, Locale, t as t_static};
 use crate::stores::ShellUiHandle;
 use crate::theme::tokens::{RADIUS_LG, RADIUS_SM};
 use crate::ui::fuzzy::{best_fuzzy_score, fuzzy_rank};
-use crate::ui::harness::palette_catalog::{PaletteItem, execute_palette_action, palette_catalog};
+use crate::ui::harness::palette_catalog::{
+    PaletteItem, execute_palette_action, visible_palette_catalog,
+};
 use crate::ui::nav::ShellActions;
 use crate::ui::primitives::{badge_pill, key_hint, theme, tr};
 
@@ -55,7 +57,7 @@ impl CommandPaletteView {
 
     fn filtered(&self, cx: &App) -> Vec<(PaletteItem, String)> {
         let query = self.input.read(cx).value().to_string();
-        let items = palette_catalog().into_iter().map(|item| {
+        let items = visible_palette_catalog(cx).into_iter().map(|item| {
             let label = tr(item.label_key, cx);
             (item, label)
         });

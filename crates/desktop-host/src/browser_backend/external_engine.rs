@@ -1,6 +1,6 @@
 //! 外部本机 Chrome / Edge / Chromium 降级执行引擎（实现 [`BrowserEngine`]）。
 //!
-//! 与上游 `zhuye-browser` 共用 `$ZHUYE_HOME/browser-profile/DevToolsActivePort` 发现契约：
+//! 与内建 [`super::chrome`] 共用 `$ZHUYE_HOME/browser-profile/DevToolsActivePort` 发现契约：
 //! - 若本机或插件已启动隔离实例则直接 attach；否则拉起 headless 新实例；
 //! - 支持多标签页（首 Tab 复用默认 page target，后续 Tab 通过 `Target.createTarget` 创建）；
 //! - 每个 Tab 持有各自一条持久多路复用 [`page::run_page_session`] 会话。
@@ -9,11 +9,11 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use super::chrome;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
-use zhuye_browser::chrome;
 use zhuye_browser_ipc::{BrowserEngineKind, BrowserTabId};
 
 use super::cdp::CdpConnection;

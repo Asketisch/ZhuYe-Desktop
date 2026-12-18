@@ -64,7 +64,7 @@ ZhuYe-Desktop/
 
 ### 插件 SSOT 与多 Release 分发隔离约定
 
-- **插件元数据唯一事实源（SSOT）**：官方独立预编译插件与门控描述由 `desktop-host`（`zhuye_desktop_host::services::plugins::upstream_catalog`）编译期嵌入解析 `zhuye-agent/plugins/catalog.toml` 与对应 `plugin.toml`，兼容单插件热修 `release_tag` 覆写与单包 `<asset>.sha256` 边车校验（缺校验拒绝安装 Fail-Closed）。
+- **插件元数据与独立分发仓解耦（ZhuYe-Plugins）**：官方独立插件由独立仓库 [ZhuYe-Plugins](https://github.com/Asketisch/ZhuYe-Plugins) 发布；桌面运行时通过 `desktop-host`（`zhuye_desktop_host::services::plugins::{upstream_catalog, release_catalog, release_checksums}`）动态拉取 `catalog` Release 内的 `plugins-index.json`（校验 `SHA256SUMS.txt` 并缓存至 `$ZHUYE_HOME/cache/plugin-catalog/plugins-index.json`，按 `hosts` 含 `"desktop"` 自动发现新插件并回落纯静态策展基线），按每款插件独立 `release_tag` 下载并用 `SHA256SUMS.txt` / `<asset>.sha256` 核验后安装（缺校验 Fail-Closed）。同时支持 via `plugins/builtin-plugins.toml` + `scripts/fetch-builtin-plugins.sh` 在构建期按三元组拉取指定内置插件打入安装包，并于首次启动经 `builtin_seed` 做一次性幂等预装（不覆盖用户后续升级、停用或卸载）。
 - **一体化主发布分发**：仅主客户端（`.github/workflows/release.yml` `v*`）设置 `make_latest: 'true'`，通过全 5 平台矩阵（macOS arm64/x86_64、Linux x86_64、Windows x64/arm64）直接将真实 `--features cef-osr` Sidecar（`zhuye-browser-host`）与裁剪后 CEF 158 运行时一并内置打入主安装包（`.dmg` / `.deb` / `.AppImage` / `-setup.exe` / `.msi`）；同时按平台同步构建可选扩展包 `zhuye-remote-host-v<semver>-<target>.{tar.gz,zip}`（`remote-connect`，供用户按需 via `gh-proxy.com` 下载启用远程 SSH / Tailscale 能力），并由 `scripts/gen-desktop-release-notes.py` 与 `scripts/gen-latest-json.sh` 生成结构化下载矩阵、内置 CEF OSR 说明与 `SHA256SUMS.txt`，缺包时 Fail-Closed 阻断发布。
 
 ## 4. 状态流转

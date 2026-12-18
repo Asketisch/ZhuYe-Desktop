@@ -18,9 +18,8 @@ use crate::services::download::{
 use crate::state::MinimalAgent;
 
 use super::bundled_catalog::lookup_plugin_config_value;
-use super::code_search_shim::{copy_executable, exe_file_name};
 use super::load_plugin_manager;
-use super::marketplace_ops::install_plugin_archive;
+use super::marketplace_ops::{copy_executable, exe_file_name, install_plugin_archive};
 use super::release_catalog::is_prebuilt_target_supported;
 use super::release_installer::{
     PluginInstallOutcome, build_release_asset_candidates, resolve_asset_sha256,

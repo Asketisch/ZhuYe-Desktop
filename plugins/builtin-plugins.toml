@@ -1,0 +1,20 @@
+# 烛夜桌面端（ZhuYe Desktop）构建期默认内置插件声明清单
+#
+# 默认 `plugins = []`，保证离线环境及不启用内置插件的构建可零网络直接通过；
+# 当列表非空（或构建时传入 `--builtin-plugins=kms,shell` / `ZHUYE_BUILTIN_PLUGINS=kms,shell`）时，
+# `scripts/build.sh` 会自动调用 `scripts/fetch-builtin-plugins.sh` 从官方独立插件仓库
+# 拉取对应目标三元组的预编译发布包、校验 SHA-256 并随桌面安装包一并分发。
+# 首次启动时，桌面宿主仅做一次性幂等预装，绝不覆盖用户后续的升级、停用或卸载操作。
+
+[source]
+repo = "Asketisch/ZhuYe-Plugins"
+catalog_tag = "catalog"
+
+# 按插件目录名（即 `plugins-index.json` 中的 `dir` / `name`）填写，例如：
+# plugins = ["kms", "shell"]
+plugins = []
+
+# 可选按插件固定版本与发布 tag（留空则自动追踪 `plugins-index.json` 最新版本）：
+# [overrides.kms]
+# version = "0.1.0"
+# release_tag = "kms-v0.1.0"

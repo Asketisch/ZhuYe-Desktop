@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
+pub use crate::domain::kms::{DreamResult, Page, SearchResult, WikiInfo};
 use serde::Serialize;
-pub use zhuye_kms::{DreamResult, Page, SearchResult, WikiInfo};
 pub use zhuye_protocol::SideChannelInfo;
 use zhuye_protocol::{Event, EventMsg, Op, SideChannelEvent};
 

@@ -294,7 +294,7 @@ pub struct Submission {
 
 - **Agent 与会话**：`agent`（含 `turn_prep`、`kill_background_task`、`set_approval_policy`）、`sessions`（索引、O(1) 标题扫描、fork、归档、导出、外部会话导入、`bind_session_with_records`）、`workspaces`、`export`、`preference`、`memory`、`notes`；
 - **模型、配置与授权**：`config`、`models`（18 组品牌家族、OAuth/特殊端点探测、路由/熔断管理、models.dev 能力表）、`auth`（浏览器 PKCE / Device Flow）、`effort`、`prompts`、`permissions`、`runtime_status`；
-- **插件与扩展生态**：`plugins`（23 项内置目录、SSOT Release 下载、`LFM2.5-350M-GGUF` 端侧模型、`code-search`、`/btw` & `Arena`、`spill-locator`）、`skills`、`skills_accel`、`mcp`、`mcp_oauth`、`lsp`、`download`；
+- **插件与扩展生态**：`plugins`（23 项内置目录、SSOT Release 下载、`LFM2.5-350M-GGUF` 端侧模型、插件安装启用状态探测、`/btw` & `Arena`、`spill-locator`）、`skills`、`skills_accel`、`mcp`、`mcp_oauth`、`lsp`、`download`；
 - **工作区、连接与观测**：`files`、`search`（BM25）、`git`、`shell`、`pty`、`browser`、`preview`、`orchestration`、`connect`（`remote` / `sandbox` / `misc`）、`telemetry`、`leaderboards`、`maintenance`、`health`。
 
 ### 6.2 无头桥接器（`crates/desktop-host/examples/desktop_ipc_bridge/`，仅测试）

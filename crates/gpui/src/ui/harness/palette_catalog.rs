@@ -36,6 +36,27 @@ pub(crate) struct PaletteItem {
     pub(crate) action: PaletteAction,
 }
 
+impl PaletteItem {
+    /// 若该命令隶属可选插件，返回所依赖的插件裸名；核心内建命令返回 `None`。
+    pub(crate) const fn required_plugin(&self) -> Option<&'static str> {
+        match self.action {
+            PaletteAction::Navigate(NavRoute::Remote) => Some("remote-connect"),
+            _ => None,
+        }
+    }
+}
+
+/// 按当前活跃插件过滤命令面板目录（未安装或未启用插件不显现对应导航入口）。
+pub(crate) fn visible_palette_catalog(cx: &App) -> Vec<PaletteItem> {
+    palette_catalog()
+        .into_iter()
+        .filter(|item| {
+            item.required_plugin()
+                .is_none_or(|req| ShellActions::is_plugin_visible(req, cx))
+        })
+        .collect()
+}
+
 /// 返回全局命令面板全量命令目录。
 pub(crate) fn palette_catalog() -> Vec<PaletteItem> {
     vec![

@@ -1347,6 +1347,26 @@ def find_upstream_helper_bin(name: str) -> str:
     raise FileNotFoundError(f"未找到可执行二进制 {name}(已检查 {candidates})")
 
 
+def _resolve_repo_plugin_dir(plugin_dir_name: str) -> str:
+    """按 ZHUYE_PLUGINS_DIR → 同级 ../ZhuYe-Plugins → 过渡期 zhuye-agent/plugins 解析插件源码目录。"""
+    candidates = []
+    override = os.environ.get("ZHUYE_PLUGINS_DIR", "").strip()
+    if override:
+        candidates.extend([
+            os.path.join(override, "plugins", plugin_dir_name),
+            os.path.join(override, plugin_dir_name),
+        ])
+    sibling_repo = os.path.join(os.path.dirname(REPO_ROOT), "ZhuYe-Plugins", "plugins", plugin_dir_name)
+    candidates.append(sibling_repo)
+    candidates.append(os.path.join(UPSTREAM_ROOT, "plugins", plugin_dir_name))
+    for cand in candidates:
+        if os.path.isdir(cand):
+            return cand
+    raise FileNotFoundError(
+        f"未找到插件目录 {plugin_dir_name}（已查找: {candidates}；可设置 ZHUYE_PLUGINS_DIR 指向 ZhuYe-Plugins）"
+    )
+
+
 def stage_repo_plugin(
     app: DesktopApp,
     env: DesktopEnv,
@@ -1356,8 +1376,8 @@ def stage_repo_plugin(
     marketplace: str = "local",
     scope: str = "user",
 ) -> tuple[bool, str, str]:
-    """把上游 `zhuye-agent/plugins/<plugin_dir_name>` 拷入场景隔离目录并走 `zhuye_install_plugin` 安装。"""
-    src_dir = os.path.join(UPSTREAM_ROOT, "plugins", plugin_dir_name)
+    """把独立插件仓（ZhuYe-Plugins 或兼容路径）中的 `<plugin_dir_name>` 拷入隔离目录并安装。"""
+    src_dir = _resolve_repo_plugin_dir(plugin_dir_name)
     staged_dir = os.path.join(env.work, f"staged-{plugin_dir_name}")
     if os.path.exists(staged_dir):
         shutil.rmtree(staged_dir)

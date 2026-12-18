@@ -1,6 +1,9 @@
-//! 官方二进制插件发布校验清单（`SHA256SUMS.txt` 与单包 `.sha256`）拉取与资产文件名解析。
+//! 官方二进制插件发布索引（`plugins-index.json`）与校验清单（`SHA256SUMS.txt` / `.sha256`）拉取与解析。
 
 use std::collections::HashMap;
+use std::path::Path;
+
+use sha2::{Digest, Sha256};
 
 use crate::domain::download_mirrors::{
     DownloadAccelerationOptions, github_latest_asset_url, github_release_asset_url,
@@ -8,13 +11,20 @@ use crate::domain::download_mirrors::{
 };
 use crate::services::download::{build_download_client, fetch_text_with_failover};
 
-use super::upstream_catalog::{UpstreamReleasePlugin, upstream_catalog};
+use super::upstream_catalog::{
+    DEFAULT_CATALOG_RELEASE_TAG, PLUGINS_INDEX_FILENAME, SUPPORTED_PLUGIN_TARGETS,
+    UpstreamCatalogSnapshot, UpstreamReleasePlugin, curated_offline_catalog, load_cached_catalog,
+    parse_plugins_index_json, save_catalog_cache,
+};
 
-/// 默认追踪的官方插件发布通道（跟随最新上游 Release）。
+/// Catalog Release Tag 覆盖环境变量。
+pub const PLUGIN_CATALOG_TAG_ENV: &str = "ZHUYE_PLUGIN_CATALOG_TAG";
+/// 默认追踪的官方插件发布通道。
 pub const DEFAULT_PLUGIN_RELEASE_TAG: &str = "latest";
 /// 统一校验和清单文件名。
 pub const SHA256SUMS_FILENAME: &str = "SHA256SUMS.txt";
 pub(crate) const SHA256SUMS_MAX_BYTES: usize = 512 * 1024;
+pub(crate) const CATALOG_INDEX_MAX_BYTES: usize = 2 * 1024 * 1024;
 
 /// 按目标 `(target, ext)` 映射 `(filename, sha256)`。
 pub(crate) type TargetExtAssets = HashMap<(String, String), (String, String)>;
@@ -26,27 +36,38 @@ pub(crate) struct TagSumsState {
     pub by_plugin: HashMap<String, (String, TargetExtAssets)>,
 }
 
-/// 解析官方 Release 资产文件名：`zhuye-plugin-<name>-<ver>-<triple>.<ext>`（拒绝旧 `-universal`）。
+/// 通用解析官方 Release 资产文件名：`zhuye-plugin-<name>-<ver>-<triple>.<ext>`（拒绝旧 `-universal`）。
+///
+/// 不依赖写死的本地插件名列表，可自动识别从 `plugins-index.json` 动态发现的新插件资产。
 pub fn parse_plugin_asset_name(filename: &str) -> Option<(&str, &str, &str, &str)> {
     let rest = filename.strip_prefix("zhuye-plugin-")?;
-    for spec in &upstream_catalog().binary_release {
-        let prefix = format!("{}-", spec.name);
-        if let Some(after_name) = rest.strip_prefix(&prefix) {
-            let (stem, ext) = if let Some(s) = after_name.strip_suffix(".tar.gz") {
-                (s, "tar.gz")
-            } else if let Some(s) = after_name.strip_suffix(".zip") {
-                (s, "zip")
-            } else {
-                continue;
-            };
-            let (ver, target) = stem.split_once('-')?;
-            if ver.is_empty() || target.is_empty() || !target.contains('-') {
-                continue;
-            }
-            return Some((spec.name.as_str(), ver, target, ext));
-        }
+    let (stem, ext) = if let Some(s) = rest.strip_suffix(".tar.gz") {
+        (s, "tar.gz")
+    } else {
+        (rest.strip_suffix(".zip")?, "zip")
+    };
+    let target = SUPPORTED_PLUGIN_TARGETS.iter().copied().find(|t| {
+        stem.len() > t.len() + 1
+            && stem.ends_with(t)
+            && stem.as_bytes()[stem.len() - t.len() - 1] == b'-'
+    })?;
+    let name_and_ver = &stem[..stem.len() - target.len() - 1];
+    let bytes = name_and_ver.as_bytes();
+    // 优先匹配含点号语义版本边界（如 `tool-2-0.1.0`），退化再匹配首个 `-<digit>`。
+    let split_pos = (1..name_and_ver.len().saturating_sub(1))
+        .find(|&i| {
+            bytes[i] == b'-' && bytes[i + 1].is_ascii_digit() && name_and_ver[i + 1..].contains('.')
+        })
+        .or_else(|| {
+            (1..name_and_ver.len().saturating_sub(1))
+                .find(|&i| bytes[i] == b'-' && bytes[i + 1].is_ascii_digit())
+        })?;
+    let name = &name_and_ver[..split_pos];
+    let ver = &name_and_ver[split_pos + 1..];
+    if name.is_empty() || ver.is_empty() {
+        return None;
     }
-    None
+    Some((name, ver, target, ext))
 }
 
 /// 解析标准 `SHA256SUMS.txt` 文本：返回 `(asset_filename, lowercase_hex_sha256)`。
@@ -73,6 +94,13 @@ pub fn parse_sha256sums(text: &str) -> HashMap<String, String> {
     map
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 pub(crate) fn group_assets_by_plugin(
     sums: &HashMap<String, String>,
 ) -> HashMap<String, (String, TargetExtAssets)> {
@@ -90,6 +118,83 @@ pub(crate) fn group_assets_by_plugin(
         }
     }
     by_plugin
+}
+
+pub(crate) async fn fetch_catalog_index_with_fallback(
+    cache_path: Option<&Path>,
+    repo: &str,
+    catalog_tag_override: Option<&str>,
+    accel: &DownloadAccelerationOptions,
+) -> (
+    UpstreamCatalogSnapshot,
+    Option<String>,
+    bool,
+    Option<String>,
+) {
+    let env_catalog_tag = std::env::var(PLUGIN_CATALOG_TAG_ENV)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let catalog_tag = catalog_tag_override
+        .map(str::to_string)
+        .or(env_catalog_tag)
+        .unwrap_or_else(|| DEFAULT_CATALOG_RELEASE_TAG.to_string());
+
+    let fallback = || match cache_path.and_then(load_cached_catalog) {
+        Some(cached) => cached,
+        None => curated_offline_catalog().clone(),
+    };
+
+    let client = match build_download_client() {
+        Ok(c) => c,
+        Err(e) => return (fallback(), None, false, Some(e)),
+    };
+
+    let idx_url = github_release_asset_url(repo, &catalog_tag, PLUGINS_INDEX_FILENAME);
+    let idx_cands =
+        resolve_github_candidates_with_mode(&idx_url, PLUGINS_INDEX_FILENAME, None, accel);
+    let sums_url = github_release_asset_url(repo, &catalog_tag, SHA256SUMS_FILENAME);
+    let sums_cands =
+        resolve_github_candidates_with_mode(&sums_url, SHA256SUMS_FILENAME, None, accel);
+
+    let (idx_res, sums_res) = tokio::join!(
+        fetch_text_with_failover(&client, &idx_cands, CATALOG_INDEX_MAX_BYTES),
+        fetch_text_with_failover(&client, &sums_cands, SHA256SUMS_MAX_BYTES),
+    );
+
+    match idx_res {
+        Ok((json_str, mirror)) => {
+            if let Ok((sums_text, _)) = sums_res {
+                let sums = parse_sha256sums(&sums_text);
+                if let Some(expected_sha) = sums.get(PLUGINS_INDEX_FILENAME) {
+                    let actual_sha = sha256_hex(json_str.as_bytes());
+                    if &actual_sha != expected_sha {
+                        tracing::warn!(
+                            expected = %expected_sha,
+                            actual = %actual_sha,
+                            "plugins-index.json SHA-256 校验不匹配，拒绝应用并回退本地缓存"
+                        );
+                        return (
+                            fallback(),
+                            None,
+                            false,
+                            Some("plugins-index.json SHA-256 校验失败".to_string()),
+                        );
+                    }
+                }
+            }
+            match parse_plugins_index_json(&json_str) {
+                Ok(snap) => {
+                    if let Some(path) = cache_path {
+                        save_catalog_cache(path, &json_str);
+                    }
+                    (snap, Some(mirror), true, None)
+                }
+                Err(err) => (fallback(), None, false, Some(err)),
+            }
+        }
+        Err(err) => (fallback(), None, false, Some(err)),
+    }
 }
 
 pub(crate) async fn fetch_single_plugin_sidecar_sums(

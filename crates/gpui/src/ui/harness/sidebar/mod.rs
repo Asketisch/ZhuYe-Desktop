@@ -34,7 +34,7 @@ use zhuye_protocol::SessionInfo;
 
 use crate::app::HostRuntime;
 use crate::i18n::I18nState;
-use crate::stores::{AgentStoreHandle, PreferencesStore};
+use crate::stores::{AgentStoreHandle, PreferencesStore, ShellUiHandle};
 use crate::theme::tokens::{RADIUS_XS, SIDEBAR_WIDTH, ZhuyeTheme};
 use crate::ui::harness::sidebar_sections::SidebarGroups;
 use crate::ui::harness::sidebar_ws::WS_SESSION_FOLD_LIMIT;
@@ -70,6 +70,7 @@ pub struct SidebarView {
     pub(crate) last_reload_seq: u64,
     pub(crate) last_activation_refresh_at: Option<std::time::Instant>,
     pub(crate) last_live_key: SidebarLiveKey,
+    pub(crate) last_plugin_ui_rev: u64,
     pub(crate) workspaces_section_collapsed: bool,
     pub(crate) workspaces_expanded: bool,
     pub(crate) sessions_section_collapsed: bool,
@@ -136,6 +137,22 @@ impl SidebarView {
                 (None, false, false, Vec::new(), 0, 0)
             };
 
+        let last_plugin_ui_rev =
+            if let Some(shell) = cx.try_global::<ShellUiHandle>().map(|h| h.0.clone()) {
+                let init_rev = shell.read(cx).plugin_ui_rev;
+                cx.observe(&shell, |this, ent, cx| {
+                    let rev = ent.read(cx).plugin_ui_rev;
+                    if this.last_plugin_ui_rev != rev {
+                        this.last_plugin_ui_rev = rev;
+                        cx.notify();
+                    }
+                })
+                .detach();
+                init_rev
+            } else {
+                0
+            };
+
         let mut this = Self {
             search_input,
             pending_only: false,
@@ -145,6 +162,7 @@ impl SidebarView {
             last_reload_seq: initial_reload_seq,
             last_activation_refresh_at: Some(std::time::Instant::now()),
             last_live_key,
+            last_plugin_ui_rev,
             workspaces_section_collapsed: false,
             workspaces_expanded: false,
             sessions_section_collapsed: false,
