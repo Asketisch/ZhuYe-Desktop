@@ -1348,7 +1348,12 @@ def find_upstream_helper_bin(name: str) -> str:
 
 
 def _resolve_repo_plugin_dir(plugin_dir_name: str) -> str:
-    """按 ZHUYE_PLUGINS_DIR → 同级 ../ZhuYe-Plugins → 过渡期 zhuye-agent/plugins 解析插件源码目录。"""
+    """按 ZHUYE_PLUGINS_DIR → 上游 submodule 测试夹具 → 同级 ../ZhuYe-Plugins 解析插件源码目录。
+
+    样例插件（`plugin-demo` 等）自上游 c3972f9 起不再放在 `zhuye-agent/plugins/`，而是作为
+    夹具随 submodule 入库于 `tests/fixtures/plugins/`；夹具优先于兄弟插件仓，保证本机与 CI
+    取同一份源码（与上游 `tests/live/cli_e2e_lib.py` 的 `stage_repo_plugin` 同源）。
+    """
     candidates = []
     override = os.environ.get("ZHUYE_PLUGINS_DIR", "").strip()
     if override:
@@ -1356,9 +1361,8 @@ def _resolve_repo_plugin_dir(plugin_dir_name: str) -> str:
             os.path.join(override, "plugins", plugin_dir_name),
             os.path.join(override, plugin_dir_name),
         ])
-    sibling_repo = os.path.join(os.path.dirname(REPO_ROOT), "ZhuYe-Plugins", "plugins", plugin_dir_name)
-    candidates.append(sibling_repo)
-    candidates.append(os.path.join(UPSTREAM_ROOT, "plugins", plugin_dir_name))
+    candidates.append(os.path.join(UPSTREAM_ROOT, "tests", "fixtures", "plugins", plugin_dir_name))
+    candidates.append(os.path.join(os.path.dirname(REPO_ROOT), "ZhuYe-Plugins", "plugins", plugin_dir_name))
     for cand in candidates:
         if os.path.isdir(cand):
             return cand
@@ -1376,7 +1380,7 @@ def stage_repo_plugin(
     marketplace: str = "local",
     scope: str = "user",
 ) -> tuple[bool, str, str]:
-    """把独立插件仓（ZhuYe-Plugins 或兼容路径）中的 `<plugin_dir_name>` 拷入隔离目录并安装。"""
+    """把上游 submodule 夹具（或 ZhuYe-Plugins）中的 `<plugin_dir_name>` 拷入隔离目录并安装。"""
     src_dir = _resolve_repo_plugin_dir(plugin_dir_name)
     staged_dir = os.path.join(env.work, f"staged-{plugin_dir_name}")
     if os.path.exists(staged_dir):
