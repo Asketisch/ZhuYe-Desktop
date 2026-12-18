@@ -189,10 +189,11 @@ mod imp {
                 if toggle_hotkey.is_some() {
                     tracing::info!("[zhuye-gpui] registered global hotkey Cmd+Shift+Space");
                 }
-                MenuEvent::set_event_handler(Some(|ev| {
+                // muda 0.22 起事件处理器为 `Arc<dyn Fn(MenuEvent) + Send + Sync>`。
+                MenuEvent::set_event_handler(Some(std::sync::Arc::new(|ev: MenuEvent| {
                     MENU_QUEUE.lock().push(ev);
                     super::TRAY_WAKE.notify_one();
-                }));
+                })));
                 GlobalHotKeyEvent::set_event_handler(Some(|ev| {
                     HOTKEY_QUEUE.lock().push(ev);
                     super::TRAY_WAKE.notify_one();

@@ -23,7 +23,7 @@
 - 全部生产与测试 `.rs` 文件严格控制在 ≤ 500 行内（UI 模块亦遵循单文件 ≤ 500 行拆分）；注释一律使用中文。
 - 所有状态机归约（`stores::reducer`）必须详尽匹配全部 76 个 `EventMsg` 变体（禁止 `_ =>` 通配），并在 `src/stores/contract_tests.rs` 中用 `#[gpui_kit::test]` 与 `tests/contracts/events.json` 锁定行为不变量；渲染/解析性能由 `src/perf_tests.rs` 守护。
 - 测试隔离契约：`#[gpui_kit::test]` 使用 `TestScheduler`（`LocalExecutor`），禁止在测试期另起跨线程 Tokio 后台泵向 futures channel 推送唤醒；单测一律通过 `HostRuntime::boot_for_test` + `AgentStore::ingest_foreground_batch` 驱动。每个 `MinimalAgent::new_empty_isolated()` 实例各自拥有独立工作区状态与临时 `workspaces.json`/`desktop.json` 目录，无需进程级工作区测试互斥锁。
-- 依赖约束：macOS 原生桥统一使用 `objc2` 0.6 系（`objc2-app-kit` / `objc2-foundation` 0.3.x，`MainThreadMarker` 取自 `objc2`，`msg_send!` 直接返回 `Option<Retained<_>>`，不再使用 `msg_send_id!`）；`tray-icon` 与 `global-hotkey` 仅置于 `[target.'cfg(target_os = "macos")'.dependencies]` 且 `tray-icon` 保留 `default-features = false`，避免 Linux 编译未启后端的 `muda` 失败及非 macOS 平台未使用依赖告警。
+- 依赖约束：macOS 原生桥统一使用 `objc2` 0.6 系（`objc2-app-kit` / `objc2-foundation` 0.3.x，`MainThreadMarker` 取自 `objc2`，`msg_send!` 直接返回 `Option<Retained<_>>`，不再使用 `msg_send_id!`）；`tray-icon` 与 `global-hotkey` 仅置于 `[target.'cfg(target_os = "macos")'.dependencies]` 且 `tray-icon` 保留 `default-features = false`，避免 Linux 编译未启后端的 `muda` 失败及非 macOS 平台未使用依赖告警；随 tray-icon 0.28 / muda 0.22，`MenuEvent::set_event_handler` 接收 `Arc<dyn Fn(MenuEvent) + Send + Sync>`，`os/tray.rs` 的菜单事件闭包以 `Arc::new` 包裹。
 
 ## 深入阅读
 
