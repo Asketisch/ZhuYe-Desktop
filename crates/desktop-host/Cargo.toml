@@ -88,7 +88,15 @@ libc   = "0.2"
 rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading"] }
+# CreateJobObjectW 自 windows-sys 0.59 起由 Win32_Security 门控（参数类型是
+# SECURITY_ATTRIBUTES）。缺该 feature 时，仅 Windows 目标编译的
+# shell_sessions::JobHandle 报找不到 CreateJobObjectW。
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 regex              = { workspace = true }

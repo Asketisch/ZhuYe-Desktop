@@ -229,11 +229,15 @@ hkdf               = "0.13"
 # 宿主与社区组件的 wasi 小版本必须一致。
 # 36.0.24:RUSTSEC-2026-0569/0566/0571/0587 与 RUSTSEC-2026-0633/0634/
 # 0637-0640/0642/0646/0648(Caller panic / wasi 内存增长 / http h2 堆用量 /
-# Windows 沙箱逃逸等)的修复版本，与 zhuye-agent/Cargo.toml 对齐。
-wasmtime           = { version = "=36.0.24", default-features = false, features = [
+# Windows 沙箱逃逸等)的修复版本。
+# 36.0.25:RUSTSEC-2026-0691 / 0693(async fiber 嵌套 Wasm 入口重置栈上限
+# 致宿主 abort / 他线程 GC 漏扫 Wasm 栈根致堆损坏)的修复版本。桌面根先行
+# 于上游 zhuye-agent/Cargo.toml(仍 =36.0.24)升级以过 cargo-audit 门禁;
+# 上游同步到 36.0.25 后此处与上游恢复「同名同版本镜像」。
+wasmtime           = { version = "=36.0.25", default-features = false, features = [
     "async", "cranelift", "component-model", "runtime",
 ] }
-wasmtime-wasi      = { version = "=36.0.24", default-features = false }
+wasmtime-wasi      = { version = "=36.0.25", default-features = false }
 filetime           = "0.2"
 lsp-types          = { version = "=0.97", default-features = false }
 rmcp               = { version = "=3.10.0", features = [
