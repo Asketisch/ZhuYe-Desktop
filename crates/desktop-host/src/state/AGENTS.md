@@ -52,7 +52,7 @@
 ## 注意事项
 
 - `agent.rs` 逼近 500 行生产文件预算（`construct/thread_factory.rs` 侧通道装配外移 `construct/session_deps.rs` 后 ~440 行；`state.rs` 收敛至 ~427 行） —— 新增代码优先拆子模块（全部 `.rs` ≤ 500 行；`plugins/`、`quota/`、`reload/` 已拆目录），`state.rs` 只放 `mod` 布线与 thin 委托。
-- `shell_sessions/`（`crates/desktop-host/src/shell_sessions/`）承载常驻 Shell 会话池自宿主实现（拆分为 `mod` / `session` / `output` / `tests`，各文件 ≤ 500 行）。
+- `shell_sessions/`（`crates/desktop-host/src/shell_sessions/`）承载常驻 Shell 会话池自宿主实现（拆分为 `mod` / `session` / `output` / `tests`，各文件 ≤ 500 行）。本模块是 `pub(crate)`：仅 `#[cfg(unix)]` 测试使用的辅助项（`ShellSession` 测试导入、`with_max_sessions` / `shutdown`）必须显式 `#[cfg(unix)]`（方法用 `#[cfg(all(test, unix))]`）门控，否则 Windows 上 `warnings = "deny"` 判 unused_imports / dead_code。
 
 ## 子目录路由
 
