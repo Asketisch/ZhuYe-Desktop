@@ -194,7 +194,8 @@ pub(super) fn verify_mismatch_and_disconnect_resume(
     ))
     .expect("save resume host");
     vcx.update(|_, cx| remote_ent.update(cx, |v, cx| v.refresh(cx)));
-    for _ in 0..80 {
+    // 修复原因/依据：并发全量 UI 测试下 current_thread Tokio 调度与 tailscale/ssh 子进程受负载延迟，放宽轮询上限并保持就绪即退。
+    for _ in 0..200 {
         rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(15)).await });
         settle(vcx);
         if vcx.read(|cx| {
@@ -210,7 +211,7 @@ pub(super) fn verify_mismatch_and_disconnect_resume(
     }
     let bad_tst: &'static str = Box::leak(format!("ssh-tst-{bad_alias}").into_boxed_str());
     click(vcx, bad_tst);
-    for _ in 0..120 {
+    for _ in 0..400 {
         rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(15)).await });
         settle(vcx);
         if vcx.read(|cx| remote_ent.read(cx).kh_prompt.is_some()) {
@@ -235,7 +236,7 @@ pub(super) fn verify_mismatch_and_disconnect_resume(
     // 2. 已信任主机建连并进入 ChatView -> SSH 意外断线后保留会话并展示一键 --resume 横幅
     let good_con: &'static str = Box::leak(format!("ssh-con-{alias}").into_boxed_str());
     click(vcx, good_con);
-    for _ in 0..80 {
+    for _ in 0..400 {
         rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(20)).await });
         settle(vcx);
         if !rt
@@ -258,7 +259,7 @@ pub(super) fn verify_mismatch_and_disconnect_resume(
     });
     let chat_btn: &'static str = Box::leak(format!("rs-chat-{sid_str}").into_boxed_str());
     click(vcx, chat_btn);
-    for _ in 0..80 {
+    for _ in 0..200 {
         rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(20)).await });
         settle(vcx);
         if vcx.debug_bounds("chat-remote-resume").is_some() {
@@ -272,7 +273,7 @@ pub(super) fn verify_mismatch_and_disconnect_resume(
 
     // 3. 点击重连按钮 -> 拉起 `zhuye serve --resume <sid>` 并消除断线横幅
     click(vcx, "chat-remote-resume");
-    for _ in 0..80 {
+    for _ in 0..400 {
         rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(20)).await });
         settle(vcx);
         if resumed_flag.exists() && vcx.debug_bounds("chat-remote-resume").is_none() {

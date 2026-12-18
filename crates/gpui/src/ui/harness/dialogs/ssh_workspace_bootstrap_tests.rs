@@ -208,7 +208,8 @@ mod unix_tests {
         click(&mut vcx, "ws-__ssh_remote__");
         let host_row_sel: &'static str =
             Box::leak(format!("ssh-ws-host-{host_alias}").into_boxed_str());
-        for _ in 0..60 {
+        // 修复原因/依据：全量并发跑 `-p gpui --lib` 时 current_thread Tokio 调度受 CPU 争抢影响，放宽轮询上限至 200/400 tick（6s），就绪即提前跳出。
+        for _ in 0..200 {
             rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(15)).await });
             settle(&mut vcx);
             if vcx.debug_bounds(host_row_sel).is_some() {
@@ -217,7 +218,7 @@ mod unix_tests {
         }
         click(&mut vcx, "ssh-ws-connect-btn");
 
-        for _ in 0..160 {
+        for _ in 0..400 {
             rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(15)).await });
             settle(&mut vcx);
             if vcx.debug_bounds("ssh-ws-dir-browser").is_some() {
@@ -225,12 +226,16 @@ mod unix_tests {
             }
         }
         assert!(
+            vcx.debug_bounds("ssh-ws-dir-browser").is_some(),
+            "应已进入 SSH 目录选择页"
+        );
+        assert!(
             vcx.debug_bounds("ssh-ws-cli-notice").is_some(),
             "远端返回 __ZHUYE_CLI__=0 时，目录选择页应显示自动经 gh-proxy.com 安装的提示横幅"
         );
 
         click(&mut vcx, "ssh-ws-connect-btn");
-        for _ in 0..160 {
+        for _ in 0..400 {
             rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(15)).await });
             settle(&mut vcx);
             if rt.agent.is_foreground_remote() && vcx.debug_bounds("ssh-ws-dlg-root").is_none() {

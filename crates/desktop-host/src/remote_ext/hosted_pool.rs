@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -344,7 +343,6 @@ fn resolve_pty_shell() -> String {
     }
     #[cfg(not(windows))]
     {
-        let _ = PathBuf::new();
         std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string())
     }
 }

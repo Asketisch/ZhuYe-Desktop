@@ -251,7 +251,12 @@ impl RemotePageView {
                     .flex_row()
                     .items_center()
                     .gap(px(8.0))
-                    .child(div().flex_1().child(Input::new(&self.manual_peer_in)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(Input::new(&self.manual_peer_in)),
+                    )
                     .child(
                         pill_btn(
                             "rem-manual-probe",

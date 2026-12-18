@@ -23,7 +23,7 @@ pub(crate) mod workspace_tokens;
 
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Render, Styled, Window, div, prelude::FluentBuilder as _,
+    ParentElement as _, Render, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
 
@@ -393,7 +393,15 @@ impl Render for HarnessAppShell {
                     .child(div().flex_1().overflow_hidden().child(self.chat.clone()))
                     .child(self.bottom_dock.clone())
                     .into_any_element(),
-                other => self.render_secondary_route(other, &t, window, cx),
+                // 修复原因/依据：主工作台为横向 Flex，次级路由需显式占满剩余宽度并允许收缩（min_w(0)），
+                // 避免侧栏展开时子页内容（如 RemotePageView）撑破窗口右边界导致按钮坐标越界。
+                other => div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .overflow_hidden()
+                    .child(self.render_secondary_route(other, &t, window, cx))
+                    .into_any_element(),
             };
             div()
                 .flex_1()
