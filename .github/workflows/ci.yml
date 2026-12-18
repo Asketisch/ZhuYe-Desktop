@@ -579,7 +579,7 @@ jobs:
           cef: 'true'
 
       - name: Cache CEF SDK binaries
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cef-cache
           key: cef-sdk-158.0.7-ubuntu-x64
@@ -689,7 +689,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Cache CEF SDK binaries
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cef-cache
           key: cef-sdk-158.0.7-${{ matrix.os }}
@@ -760,7 +760,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Cache CEF SDK binaries
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cef-cache
           key: cef-sdk-158.0.7-macos-arm64

@@ -207,7 +207,7 @@ jobs:
           save-if: false
 
       - name: Cache CEF SDK binaries
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cef-cache
           key: cef-sdk-158.0.7-${{ matrix.os }}
