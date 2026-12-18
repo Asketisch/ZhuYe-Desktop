@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- **GitHub Actions `actions/cache` v4 → v6（`.github/workflows`）**：随 Dependabot #26 把四处 CEF SDK 二进制缓存步骤（`ci.yml` ×3、`release.yml` ×1）升级到 v6；v5 起运行于 Node 24（要求 runner ≥ 2.327.1），v6.0.0 迁移到 ESM，`path` / `key` 输入不变。
 - **同步 `zhuye-agent` 子模块至上游 `main`（`c3972f9`）并接入 `notes-recall` 门控（`zhuye-agent` · `desktop-host` · `gpui` · `docs`）**：随上游 `ZhuYe` 合入 `feat/migrate-plugins-to-zhuye-plugins`（独立插件 crate 与 `plugins/` 迁出至 `ZhuYe-Plugins`，工作区收口为 42 crate，新增 `notes-recall` 门控插件使内置条目增至 24 项）前移子模块指针；桌面端提取共享 `construct::register_context_hooks` 受 `notes-recall` 门控控制 `CrossSessionRecallHook` 并在 `reload::thread_snapshot_changed` 同步触发重绑，更新 `bundled_catalog` 中文说明、单测与能力矩阵审计。
 - **外置插件仓 `ZhuYe-Plugins` 解耦与构建期内置插件分发管线（`Cargo.toml` · `desktop-host` · `gpui` · `plugins/` · `scripts/` · `tests/` · `docs/`）**：
   1. **剥离编译期外置插件依赖与自宿主领域实现**：从 workspace 移除 `zhuye-{kms,shell,browser,code-search,computer-use,git-tools}` 路径依赖与全部 `zhuye-agent/plugins/` `include_str!`；将桌面运行时直接消费的能力自宿主于 `desktop-host`（`domain/kms/` + `shell_sessions/` + `browser_backend/chrome.rs`），移除 `zhuye-desktop --mcp-code-search`、`cargo build zhuye-code-search` 及 `code-search` 桌面专属模块与定制卡 `CodeSearchCard`（全由官方市场通用下载与 `[user_config.*]` 表单承载）。
