@@ -27,6 +27,24 @@ fn click(vcx: &mut VisualTestContext, id: &'static str) {
     settle(vcx);
 }
 
+fn wait_until(
+    vcx: &mut VisualTestContext,
+    rt: &HostRuntime,
+    ticks: usize,
+    ms: u64,
+    mut pred: impl FnMut(&mut VisualTestContext) -> bool,
+) {
+    for _ in 0..ticks {
+        rt.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        });
+        settle(vcx);
+        if pred(vcx) {
+            break;
+        }
+    }
+}
+
 struct RemoteTestGuard {
     prev_ssh: Option<std::ffi::OsString>,
     prev_kh: Option<std::ffi::OsString>,
@@ -94,6 +112,13 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
         "未安装扩展前不得启动或暴露远端控制面板"
     );
 
+    // 修复原因/依据：关闭默认 auto_start_daemon，避免测试期 Sidecar 首次拉起或保存配置时自动占绑
+    // 4732 并发碰撞，并确保 HTTP /status 仅由测试显式点击 `rem-stat-toggle` 启停。
+    rt.agent
+        .set_remote_config(zhuye_desktop_host::state::RemoteConfig {
+            auto_start_daemon: false,
+            ..Default::default()
+        });
     // 挂载测试用 Sidecar 后刷新页面，进入完整远端控制台回归测试。
     zhuye_desktop_host::remote_ext::stage_dev_extension_for_test(&rt.agent);
     let remote_ent = vcx.read(|cx| {
@@ -105,16 +130,13 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
     });
     vcx.update(|_, cx| remote_ent.update(cx, |v, cx| v.refresh(cx)));
     settle(&mut vcx);
-    // 等待异步 refresh 中的 Tailscale 探测完成并排版落位，避免后续点击期间列表纵向跳位。
-    for _ in 0..80 {
-        rt.block_on(async {
-            tokio::time::sleep(std::time::Duration::from_millis(15)).await;
-        });
-        settle(&mut vcx);
-        if vcx.read(|cx| remote_ent.read(cx).tailscale.is_some()) {
-            break;
-        }
-    }
+    // 等待异步 refresh 中的 Tailscale 与 Local CLI 探测完成并排版落位，避免后续点击期间列表纵向跳位。
+    wait_until(&mut vcx, &rt, 300, 15, |vcx| {
+        vcx.read(|cx| {
+            let v = remote_ent.read(cx);
+            v.tailscale.is_some() && v.local_cli.is_some()
+        })
+    });
 
     // 1. 保存 Remote Daemon 配置并启停真实 HTTP `/status` 服务器（401 未鉴权 / 200 带 Token）
     vcx.update(|window, cx| {
@@ -134,16 +156,11 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
     assert!(snap.has_auth_token);
 
     click(&mut vcx, "rem-stat-toggle");
-    for _ in 0..40 {
-        rt.block_on(async {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        });
-        settle(&mut vcx);
-        let ui_ready = vcx.read(|cx| remote_ent.read(cx).status_port.is_some());
-        if ui_ready && services::connect::status_server_state(&rt.agent).is_some() {
-            break;
-        }
-    }
+    // CI 慢机上真实 TCP 服务器启动可能显著慢于本地，轮询窗口放宽到约 3s，就绪即 break。
+    wait_until(&mut vcx, &rt, 300, 10, |vcx| {
+        vcx.read(|cx| remote_ent.read(cx).status_port.is_some())
+            && services::connect::status_server_state(&rt.agent).is_some()
+    });
     let port = services::connect::status_server_state(&rt.agent).expect("HTTP /status 应已启动");
     let (unauth_code, auth_code, body) = rt.block_on(async move {
         let client = reqwest::Client::builder()
@@ -177,16 +194,11 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
     assert!(body.contains("model"), "/status 响应应包含诊断字段");
 
     click(&mut vcx, "rem-stat-toggle");
-    for _ in 0..60 {
-        rt.block_on(async {
-            tokio::time::sleep(std::time::Duration::from_millis(15)).await;
-        });
-        settle(&mut vcx);
+    // 修复原因/依据：并发全量跑 `-p gpui --lib` 时 current_thread 运行时轮转变慢，放宽等待并复用 wait_until 提前退出。
+    wait_until(&mut vcx, &rt, 400, 15, |vcx| {
         let ui_stopped = vcx.read(|cx| remote_ent.read(cx).status_port.is_none());
-        if ui_stopped && services::connect::status_server_state(&rt.agent).is_none() {
-            break;
-        }
-    }
+        ui_stopped && services::connect::status_server_state(&rt.agent).is_none()
+    });
     assert!(services::connect::status_server_state(&rt.agent).is_none());
 
     // 2. SSH 远程主机添加、stub-ssh 探测（含 known_hosts 弹窗信任）、建连（空 cwd 默认 $HOME）、设前台与断开全链路
@@ -206,19 +218,15 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
     });
     settle(&mut vcx);
     click(&mut vcx, "ssh-add");
-    for _ in 0..60 {
-        rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(15)).await });
-        settle(&mut vcx);
-        if vcx.read(|cx| {
+    wait_until(&mut vcx, &rt, 60, 15, |vcx| {
+        vcx.read(|cx| {
             remote_ent
                 .read(cx)
                 .hosts
                 .iter()
                 .any(|h| h.name == host_alias)
-        }) {
-            break;
-        }
-    }
+        })
+    });
 
     let saved_hosts = rt
         .block_on(services::connect::list_remote_hosts(&rt.agent))
@@ -329,33 +337,21 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
 
         let tst_id: &'static str = Box::leak(format!("ssh-tst-{host_alias}").into_boxed_str());
         click(&mut vcx, tst_id);
-        for _ in 0..80 {
-            rt.block_on(async {
-                tokio::time::sleep(std::time::Duration::from_millis(15)).await;
-            });
-            settle(&mut vcx);
-            let done = vcx.read(|cx| {
+        // 修复原因/依据：并发跑全量 UI 测试时 current_thread Tokio 调度受 CPU 争抢影响，400*15ms=6s 上限可避免 ssh-keyscan/stub 子进程未完成即超时。
+        wait_until(&mut vcx, &rt, 400, 15, |vcx| {
+            vcx.read(|cx| {
                 remote_ent.read(cx).kh_prompt.is_some() || remote_ent.read(cx).probe_msg.is_some()
-            });
-            if done {
-                break;
-            }
-        }
+            })
+        });
         if vcx.read(|cx| remote_ent.read(cx).kh_prompt.is_some()) {
             assert!(
                 vcx.debug_bounds("kh-trust").is_some(),
                 "首次探测应展示 known_hosts 信任按钮"
             );
             click(&mut vcx, "kh-trust");
-            for _ in 0..80 {
-                rt.block_on(async {
-                    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
-                });
-                settle(&mut vcx);
-                if vcx.read(|cx| remote_ent.read(cx).probe_msg.is_some()) {
-                    break;
-                }
-            }
+            wait_until(&mut vcx, &rt, 400, 15, |vcx| {
+                vcx.read(|cx| remote_ent.read(cx).probe_msg.is_some())
+            });
             assert!(
                 std::fs::read_to_string(&kh_file)
                     .unwrap_or_default()
@@ -370,32 +366,22 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
 
         let con_id: &'static str = Box::leak(format!("ssh-con-{host_alias}").into_boxed_str());
         click(&mut vcx, con_id);
-        for _ in 0..60 {
-            rt.block_on(async {
-                tokio::time::sleep(std::time::Duration::from_millis(15)).await;
-            });
-            settle(&mut vcx);
+        wait_until(&mut vcx, &rt, 400, 15, |vcx| {
             let has_sess = rt.block_on(async {
                 !services::connect::list_remote_sessions(&rt.agent)
                     .await
                     .is_empty()
             });
             let ui_has_sess = vcx.read(|cx| !remote_ent.read(cx).sessions.is_empty());
-            if has_sess && ui_has_sess {
-                break;
-            }
-        }
+            has_sess && ui_has_sess
+        });
         let sessions = rt.block_on(services::connect::list_remote_sessions(&rt.agent));
         assert_eq!(sessions.len(), 1, "连接后应登记 1 条活跃 SSH 远程会话");
         let rsid = sessions[0].sid.clone();
 
         let bind_id: &'static str = Box::leak(format!("rs-bind-{rsid}").into_boxed_str());
         click(&mut vcx, bind_id);
-        for _ in 0..60 {
-            rt.block_on(async {
-                tokio::time::sleep(std::time::Duration::from_millis(15)).await;
-            });
-            settle(&mut vcx);
+        wait_until(&mut vcx, &rt, 200, 15, |vcx| {
             let fg = rt.block_on(services::connect::list_remote_sessions(&rt.agent));
             let ui_fg = vcx.read(|cx| {
                 remote_ent
@@ -404,10 +390,8 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
                     .first()
                     .is_some_and(|s| s.is_foreground)
             });
-            if fg.first().is_some_and(|s| s.is_foreground) && ui_fg {
-                break;
-            }
-        }
+            fg.first().is_some_and(|s| s.is_foreground) && ui_fg
+        });
         assert!(
             rt.block_on(services::connect::list_remote_sessions(&rt.agent))
                 .first()
@@ -418,20 +402,13 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
         let nav_ent = vcx.update(|_, cx| NavController::entity(cx));
         let chat_id: &'static str = Box::leak(format!("rs-chat-{rsid}").into_boxed_str());
         click(&mut vcx, chat_id);
-        for _ in 0..60 {
-            rt.block_on(async {
-                tokio::time::sleep(std::time::Duration::from_millis(15)).await;
-            });
-            settle(&mut vcx);
-            let done = vcx.read(|cx| {
+        wait_until(&mut vcx, &rt, 200, 15, |vcx| {
+            vcx.read(|cx| {
                 let nav = nav_ent.read(cx);
                 nav.route == NavRoute::Chat
                     && nav.active_session_id.as_deref() == Some(rsid.as_str())
-            });
-            if done {
-                break;
-            }
-        }
+            })
+        });
         vcx.read(|cx| {
             let nav = nav_ent.read(cx);
             assert_eq!(nav.route, NavRoute::Chat, "点击打开对话应切换至 Chat 视图");
@@ -450,19 +427,13 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
 
         let disc_id: &'static str = Box::leak(format!("rs-disc-{rsid}").into_boxed_str());
         click(&mut vcx, disc_id);
-        for _ in 0..60 {
-            rt.block_on(async {
-                tokio::time::sleep(std::time::Duration::from_millis(15)).await;
-            });
-            settle(&mut vcx);
+        wait_until(&mut vcx, &rt, 200, 15, |vcx| {
             let empty = rt
                 .block_on(services::connect::list_remote_sessions(&rt.agent))
                 .is_empty();
             let ui_empty = vcx.read(|cx| remote_ent.read(cx).sessions.is_empty());
-            if empty && ui_empty {
-                break;
-            }
-        }
+            empty && ui_empty
+        });
         assert!(
             rt.block_on(services::connect::list_remote_sessions(&rt.agent))
                 .is_empty(),
@@ -472,25 +443,14 @@ async fn remote_page_daemon_status_server_and_ssh_host_lifecycle_end_to_end(
 
     let rm_id: &'static str = Box::leak(format!("ssh-rm-{host_alias}").into_boxed_str());
     click(&mut vcx, rm_id);
-    for _ in 0..60 {
-        rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(15)).await });
-        settle(&mut vcx);
-        if !rt
-            .block_on(services::connect::list_remote_hosts(&rt.agent))
-            .unwrap_or_default()
-            .iter()
-            .any(|h| h.name == host_alias)
-        {
-            break;
-        }
-    }
-    assert!(
+    let host_missing = || {
         !rt.block_on(services::connect::list_remote_hosts(&rt.agent))
             .unwrap_or_default()
             .iter()
-            .any(|h| h.name == host_alias),
-        "删除后主机注册表应移除目标条目"
-    );
+            .any(|h| h.name == host_alias)
+    };
+    wait_until(&mut vcx, &rt, 60, 15, |_| host_missing());
+    assert!(host_missing(), "删除后主机注册表应移除目标条目");
 
     super::remote_resume_tests::verify_mismatch_and_disconnect_resume(&mut vcx, &rt, &shell);
 }

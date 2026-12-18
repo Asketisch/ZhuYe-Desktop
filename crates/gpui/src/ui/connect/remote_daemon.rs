@@ -122,9 +122,19 @@ impl RemotePageView {
                             .flex()
                             .gap(px(6.0))
                             .flex_wrap()
-                            .child(div().flex_1().child(Input::new(&self.host_in)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .child(Input::new(&self.host_in)),
+                            )
                             .child(div().w(px(88.0)).child(Input::new(&self.port_in)))
-                            .child(div().flex_1().child(Input::new(&self.token_in)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .child(Input::new(&self.token_in)),
+                            )
                             .child(
                                 pill_btn("rem-save", tr("common.save", cx), true, t).on_click(
                                     cx.listener(|this, _, _, cx| this.save_daemon_cfg(cx)),

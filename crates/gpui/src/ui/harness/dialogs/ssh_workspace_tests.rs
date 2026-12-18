@@ -289,7 +289,8 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
 
     let host_row_sel: &'static str =
         Box::leak(format!("ssh-ws-host-{host_alias}").into_boxed_str());
-    for _ in 0..60 {
+    // 修复原因/依据：并发全量 UI 测试下 current_thread Tokio 与 ssh 子进程调度受压，放宽轮询上限至 >=4.5s/6s 并提前退出。
+    for _ in 0..200 {
         rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(15)).await });
         settle(&mut vcx);
         if vcx.debug_bounds(host_row_sel).is_some() {
@@ -303,7 +304,7 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
     click(&mut vcx, "ssh-ws-connect-btn");
 
     // 首次建连应弹出 known_hosts 指纹确认，信任后进入第二步远端目录浏览器
-    for _ in 0..160 {
+    for _ in 0..400 {
         rt.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(15)).await;
         });
@@ -318,7 +319,7 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
         click(&mut vcx, "kh-trust");
     }
 
-    for _ in 0..160 {
+    for _ in 0..400 {
         rt.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(15)).await;
         });
@@ -341,7 +342,7 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
 
     // 4. 在目录浏览器中进入 `/srv/ssh-ws-demo/api` 并选中作为工作区打开
     click(&mut vcx, "ssh-ws-dir-enter-0");
-    for _ in 0..80 {
+    for _ in 0..300 {
         rt.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(15)).await;
         });
@@ -357,7 +358,7 @@ async fn workspace_add_menu_and_picker_expose_ssh_and_connect_end_to_end(cx: &mu
     );
     click(&mut vcx, "ssh-ws-connect-btn");
 
-    for _ in 0..100 {
+    for _ in 0..300 {
         rt.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         });

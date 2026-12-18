@@ -141,6 +141,7 @@ pub fn maybe_repack_darwin_dmg_to_targz(
     Some(repack_path)
 }
 
+/// 非 macOS 平台不支持本机 `.dmg` 重打包，恒返回 `None` 并回退到上游发布的 `.tar.gz` 归档。
 #[cfg(not(target_os = "macos"))]
 pub fn maybe_repack_darwin_dmg_to_targz(
     _dmg_path: &Path,

@@ -195,18 +195,25 @@ async fn sidebar_remote_workspace_new_chat_preserves_directory_and_separates_loc
     assert!(vcx.debug_bounds(remote_row_sel).is_some());
 
     // 3. 切换到同名本机目录 `.../Code`：本地与远程两组必须各自独立展示，且清掉前台远程标记
+    let local_row_sel: &'static str = Box::leak(format!("sb-ws-{local_code_str}").into_boxed_str());
     vcx.update(|_, cx| {
         NavController::open_workspace_new_chat(local_code_str.clone(), Some(true), cx);
     });
-    pump_host(&mut vcx, 40);
-    wait_sidebar_loaded(&mut vcx, &sidebar_ent);
+    // 修复原因/依据：open_workspace_new_chat 在后台 transition 完成后才触发第二次侧栏重载；
+    // 单次 40ms pump 后若 loading 尚未置 true，wait_sidebar_loaded 会提前返回，并发压测下需轮询至目标行可见。
+    for _ in 0..400 {
+        pump_host(&mut vcx, 15);
+        wait_sidebar_loaded(&mut vcx, &sidebar_ent);
+        if vcx.debug_bounds(local_row_sel).is_some() {
+            break;
+        }
+    }
 
     assert!(
         rt.agent.foreground_remote_workspace().is_none(),
         "切换到本地目录后必须清空前台远程状态"
     );
     assert!(!vcx.read(|cx| is_active_workspace_remote(cx)));
-    let local_row_sel: &'static str = Box::leak(format!("sb-ws-{local_code_str}").into_boxed_str());
     assert!(
         vcx.debug_bounds(local_row_sel).is_some(),
         "本地同名工作区组应可见: {local_row_sel}"
@@ -231,7 +238,7 @@ async fn sidebar_remote_workspace_new_chat_preserves_directory_and_separates_loc
         .center();
     vcx.simulate_mouse_move(picker_row_pt, None, Modifiers::default());
     vcx.simulate_click(picker_row_pt, Modifiers::default());
-    for _ in 0..80 {
+    for _ in 0..400 {
         pump_host(&mut vcx, 15);
         settle(&mut vcx);
         if rt.agent.foreground_remote_workspace().is_some() {
