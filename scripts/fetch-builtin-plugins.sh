@@ -107,6 +107,14 @@ import urllib.error
 import urllib.request
 import zipfile
 
+# Windows 控制台默认 cp1252/cp936 编码，直接 print 中文会抛 UnicodeEncodeError；
+# 统一把 stdout/stderr 重配为 UTF-8，保证 runners（en-US 为 cp1252）上可正常输出。
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+except (AttributeError, ValueError):
+    pass
+
 (
     manifest_path_raw,
     out_dir_raw,
