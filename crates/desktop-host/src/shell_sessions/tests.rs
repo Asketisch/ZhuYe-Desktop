@@ -5,8 +5,12 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use tokio::sync::watch;
 
+use super::ShellSessions;
 use super::output::{MAX_BUFFER_BYTES, OutputBuffer, append_bounded, pump_stream};
-use super::{ShellSession, ShellSessions};
+// 仅 `drop_terminates_running_process_group_on_unix`（cfg(unix)）直接命名该类型；
+// 无条件导入在 Windows 上是未使用导入（`warnings = "deny"`）。
+#[cfg(unix)]
+use super::ShellSession;
 
 #[test]
 fn buffer_is_bounded_and_counts_discarded_utf8() {

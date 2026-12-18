@@ -38,7 +38,10 @@ impl Default for ShellSessions {
 
 impl ShellSessions {
     /// 构造指定并发会话上限的会话池（下限为 1，便于测试与配额控制）。
-    #[cfg(test)]
+    ///
+    /// 仅 `cfg(unix)` 的会话池测试调用；Windows 上若无条件编译即为死代码
+    /// （本模块是 `pub(crate)`，`pub` 方法不对外可达，`warnings = "deny"` 会判错）。
+    #[cfg(all(test, unix))]
     pub fn with_max_sessions(max_sessions: usize) -> Self {
         Self {
             max_sessions: max_sessions.max(1),
@@ -106,7 +109,9 @@ impl ShellSessions {
     }
 
     /// 关闭全部仍在池中的会话并终止其进程树。
-    #[cfg(test)]
+    ///
+    /// 调用方同 `with_max_sessions`：仅 `cfg(unix)` 测试，故同样只在 unix 的测试构建中编译。
+    #[cfg(all(test, unix))]
     pub async fn shutdown(&self) {
         let sessions: Vec<Arc<ShellSession>> = {
             let mut map = self.processes.lock();
