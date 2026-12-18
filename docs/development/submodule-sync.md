@@ -43,7 +43,7 @@ git submodule update --remote zhuye-agent
 
 # 2. 审查上游改动（重点看 Cargo.toml、protocol 与 zhuye-session）
 git diff --submodule zhuye-agent
-git -C zhuye-agent diff --stat HEAD@{1}..HEAD -- Cargo.toml crates/protocol/ crates/runtime/session/ plugins/catalog.toml
+git -C zhuye-agent diff --stat HEAD@{1}..HEAD -- Cargo.toml crates/protocol/ crates/runtime/session/
 
 # 3. 校验跨 workspace 依赖与继承键奇偶
 node tests/static/manifest-parity.mjs zhuye-agent/Cargo.toml Cargo.toml
@@ -72,8 +72,8 @@ bash tests/run_all.sh static frontend backend
 3. **会话装配与配置热重载（最易静默漂移）**：
    - 对照 `zhuye_session::{bootstrap_m4, apply_zhuye_config, apply_coordinator_from_config, default_runtime_plugins}` 与 `crates/desktop-host/src/state/{session_deps,thread_factory,exec_tools,plugins/}.rs`。
    - 上游新增 `ConfigSection` 或线程构造期读取的新配置段时，同步登记进 `crates/desktop-host/src/state/reload.rs` 的 `thread_snapshot_changed` 或热重载分派。
-4. **插件目录与资源**：
-   - 上游修改 `plugins/catalog.toml` 或 `res/{logo,clear-logo}.png` 时，运行 `bash scripts/gen-icons.sh --check` 检查图标新鲜度（必要时重跑 `bash scripts/gen-icons.sh`），并复核 `services::plugins::upstream_catalog`。
+4. **品牌资源检查**：
+   - 上游修改 `res/{logo,clear-logo}.png` 时，运行 `bash scripts/gen-icons.sh --check` 检查图标新鲜度（必要时重跑 `bash scripts/gen-icons.sh`）；插件目录已独立迁至 `Asketisch/ZhuYe-Plugins` 运行时拉取，无需随 submodule 耦合检查。
 5. **文档与审计锚更新**：
    - 同步更新 [../architecture/capabilities.md](../architecture/capabilities.md) 顶部的 `> 最近审计：submodule \`<sha>\`` 锚行（及英文版 [../architecture/capabilities.en.md](../architecture/capabilities.en.md)）；
    - 如有协议或服务接口变化，同步更新 [../architecture/protocol-bridge.md](../architecture/protocol-bridge.md)（及 `.en.md`）、[../architecture/codebase-map.md](../architecture/codebase-map.md)（及 `.en.md`）与 [changelog.md](changelog.md)「未发布」段；

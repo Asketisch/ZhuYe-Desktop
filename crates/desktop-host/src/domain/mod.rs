@@ -8,10 +8,11 @@
 //! - 仅依赖 UI 无关的 `zhuye-*` crate（`protocol` / `task` / `discussion` 等）
 //!
 //! 重叠收敛（v0.2）：上游把 `actor` / `squad` / `autopilot` / `activity` /
-//! `side-channel` / `pricing` / `kms` / `paths` / `sandbox` 解析 / `rollout` 导出
-//! 并入框架本体后，本层对应实现已删除，直接消费 submodule crate（`zhuye_task` /
-//! `zhuye_stream` / `zhuye_telemetry` / `zhuye_core` / `zhuye_llm` / `zhuye_kms` /
-//! `zhuye_config::paths` / `zhuye_sandbox`）。此处保留桌面侧装配与查询领域实现。
+//! `side-channel` / `pricing` / `paths` / `sandbox` 解析 / `rollout` 导出
+//! 并入框架本体后，本层对应实现已消费 submodule crate（`zhuye_task` /
+//! `zhuye_stream` / `zhuye_telemetry` / `zhuye_core` / `zhuye_llm` /
+//! `zhuye_config::paths` / `zhuye_sandbox`）；KMS 从可插拔插件剥离后自宿主在
+//! [`kms`] 模块，此处保留桌面侧装配与查询领域实现。
 
 #![deny(missing_docs)]
 
@@ -22,6 +23,7 @@ pub mod config_health;
 pub mod download_mirrors;
 pub mod git_branch;
 pub mod insights;
+pub mod kms;
 pub mod media;
 pub mod orchestration;
 pub mod prompt_env;

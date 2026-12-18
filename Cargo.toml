@@ -93,9 +93,6 @@ zhuye-notes     = { package = "notes", path = "zhuye-agent/crates/abilities/note
 notes           = { path = "zhuye-agent/crates/abilities/notes" }
 zhuye-sanitize  = { package = "sanitize", path = "zhuye-agent/crates/abilities/sanitize" }
 sanitize        = { path = "zhuye-agent/crates/abilities/sanitize" }
-# kms 已归位到 integrations(plugins/kms 能力本体,与 computer-use/shell 同款)
-zhuye-kms = { package = "kms", path = "zhuye-agent/crates/integrations/kms" }
-kms       = { path = "zhuye-agent/crates/integrations/kms" }
 # resources 层
 zhuye-config      = { package = "config", path = "zhuye-agent/crates/resources/config" }
 config            = { path = "zhuye-agent/crates/resources/config" }
@@ -143,16 +140,6 @@ zhuye-stream        = { package = "stream", path = "zhuye-agent/crates/integrati
 stream              = { path = "zhuye-agent/crates/integrations/stream" }
 zhuye-model-routing = { package = "model-routing", path = "zhuye-agent/crates/integrations/model-routing" }
 model-routing       = { path = "zhuye-agent/crates/integrations/model-routing" }
-zhuye-computer-use  = { package = "computer-use", path = "zhuye-agent/crates/integrations/computer-use" }
-computer-use        = { path = "zhuye-agent/crates/integrations/computer-use" }
-zhuye-shell         = { package = "shell", path = "zhuye-agent/crates/integrations/shell" }
-shell               = { path = "zhuye-agent/crates/integrations/shell" }
-zhuye-git-tools     = { package = "git-tools", path = "zhuye-agent/crates/integrations/git-tools" }
-git-tools           = { path = "zhuye-agent/crates/integrations/git-tools" }
-zhuye-browser       = { package = "browser", path = "zhuye-agent/crates/integrations/browser" }
-browser             = { path = "zhuye-agent/crates/integrations/browser" }
-zhuye-code-search   = { package = "code-search", path = "zhuye-agent/crates/integrations/code-search" }
-code-search         = { path = "zhuye-agent/crates/integrations/code-search" }
 # runtime 层
 zhuye-core    = { package = "core", path = "zhuye-agent/crates/runtime/core" }
 core          = { path = "zhuye-agent/crates/runtime/core" }
@@ -180,8 +167,7 @@ libloading         = "0.8"
 # ── 通用外部依赖(需与核心 workspace 对齐版本,核心 crate 的 workspace=true 会解析到这里)──
 tokio              = { version = "1", features = ["full"] }
 tokio-util         = "0.7"
-# 浏览器面板 screencast(CDP Page.startScreencast 事件流)+ submodule
-# zhuye-browser real feature 同版本。
+# 浏览器面板 screencast(CDP Page.startScreencast 事件流)
 tokio-tungstenite  = "0.30"
 futures-util       = "0.3"
 serde              = { version = "1", features = ["derive"] }

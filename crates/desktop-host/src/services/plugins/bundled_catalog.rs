@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use serde_json::{Map, Value};
 
 use super::PluginUserConfigField;
-use super::upstream_catalog::upstream_catalog;
+use super::upstream_catalog::curated_offline_catalog;
 use crate::error::{HostError, HostResult};
 
-/// 内置插件中文描述清单（优先复用上游 `catalog.toml` SSOT，补充其余纯进程内默认插件）。
+/// 内置插件中文描述清单（优先复用离线策展描述，补充其余纯进程内默认插件）。
 pub(super) fn bundled_description(name: &str) -> String {
-    if let Some(desc) = upstream_catalog().descriptions.get(name) {
+    if let Some(desc) = curated_offline_catalog().descriptions.get(name) {
         return desc.clone();
     }
     match name {

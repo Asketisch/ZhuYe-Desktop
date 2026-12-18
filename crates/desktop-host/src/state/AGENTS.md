@@ -52,7 +52,7 @@
 ## 注意事项
 
 - `agent.rs` 逼近 500 行生产文件预算（`construct/thread_factory.rs` 侧通道装配外移 `construct/session_deps.rs` 后 ~440 行；`state.rs` 收敛至 ~427 行） —— 新增代码优先拆子模块（全部 `.rs` ≤ 500 行；`plugins/`、`quota/`、`reload/` 已拆目录），`state.rs` 只放 `mod` 布线与 thin 委托。
-- `shell_sessions.rs`（本目录之外的同名顶层文件）仅剩类型锚点，实现已收编上游 `zhuye_shell`——别往里回填逻辑。
+- `shell_sessions/`（`crates/desktop-host/src/shell_sessions/`）承载常驻 Shell 会话池自宿主实现（拆分为 `mod` / `session` / `output` / `tests`，各文件 ≤ 500 行）。
 
 ## 子目录路由
 

@@ -241,9 +241,7 @@ fn validate_plugin_config(key: &str, values: serde_json::Value) -> HostResult<se
     if let Some(res) = validate_bundled_plugin_config(bare, &values) {
         return res;
     }
-    let checked = if bare == "code-search" {
-        super::code_search::validate_code_search_user_config(&values)?
-    } else if bare == crate::remote_ext::REMOTE_PLUGIN_NAME {
+    let checked = if bare == crate::remote_ext::REMOTE_PLUGIN_NAME {
         super::remote_connect::validate_remote_connect_user_config(&values)?
     } else {
         values

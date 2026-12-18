@@ -296,6 +296,7 @@ impl RemotePageView {
                         };
                         let msg = tr(key, cx);
                         ToastDispatch::info(cx, msg);
+                        crate::ui::nav::ShellActions::sync_active_plugins(cx);
                         this.refresh(cx);
                     }
                     Ok(Err(e)) => ToastDispatch::error(cx, e.msg),

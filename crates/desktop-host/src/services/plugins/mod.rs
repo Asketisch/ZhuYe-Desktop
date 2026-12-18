@@ -1,11 +1,8 @@
 //! 插件斜杠命令、已安装插件启停/卸载/安装、内置门控插件与插件市场目录服务（UI 无关）。
 
+pub mod builtin_seed;
 pub mod bundled;
 mod bundled_catalog;
-pub mod code_search;
-mod code_search_shim;
-#[cfg(test)]
-mod code_search_tests;
 pub mod marketplace_discover;
 pub mod marketplace_ops;
 pub mod model_downloader;
@@ -17,16 +14,14 @@ pub mod remote_connect;
 mod remote_connect_tests;
 pub mod ui_hints;
 mod upstream_catalog;
+pub mod visibility;
+pub use builtin_seed::{BUNDLED_PLUGINS_DIR_ENV, SeedOutcome, seed_bundled_plugins_for_agent};
 pub use bundled::{
     BundledPluginInfo, DiskPluginConfigEntry, ModelRoutingConfig, PluginProfile,
     PluginUserConfigField, PluginsConfiguredEvent, TierBindingsConfig, bundled_plugin_default_on,
     bundled_plugin_enabled, bundled_plugin_enabled_with_profile, get_plugin_profile,
     list_bundled_plugins, list_disk_plugin_configs, plugin_capabilities_snapshot, query_plugins,
     save_plugin_config, set_plugin_profile,
-};
-pub use code_search::{
-    CodeSearchStatusSnapshot, bind_coidx_bin_dir, code_search_status, install_code_search_plugin,
-    run_code_search_stdio_shim,
 };
 pub use marketplace_discover::{DiscoveredMarketplaceInfo, discover_plugin_marketplaces};
 pub use marketplace_ops::{
@@ -51,6 +46,7 @@ pub use ui_hints::{
     PluginUiHintInfo, SpillArtifactInfo, ask_btw_side_question, list_plugin_ui_hints,
     list_session_spills, run_arena_compare, submit_arena_vote,
 };
+pub use visibility::{is_plugin_active, list_active_plugin_names};
 
 use serde::{Deserialize, Serialize};
 pub use zhuye_plugin::PluginScope;

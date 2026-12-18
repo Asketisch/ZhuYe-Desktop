@@ -74,8 +74,8 @@ impl From<crate::domain::discussion::DiscussionError> for HostError {
     }
 }
 
-impl From<zhuye_kms::KmsError> for HostError {
-    fn from(e: zhuye_kms::KmsError) -> Self {
+impl From<crate::domain::kms::KmsError> for HostError {
+    fn from(e: crate::domain::kms::KmsError) -> Self {
         Self { msg: e.to_string() }
     }
 }

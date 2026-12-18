@@ -308,23 +308,27 @@ stage_cef_flat_bundle() {
     "$app_version" "$cef_version" "$ipc_proto" "$arch_slug" "$bin_name" "cef"
 }
 
-# 为 Windows WiX (.msi v3/v4) 生成 `<Directory>` 与 `<ComponentGroup Id="CefComponents">` XML 片段，
-# 保证 `.msi` 同样完整打包 `cef\` 及 `locales\` 运行时文件。
-emit_cef_wix_fragments() {
-  local cef_stage_dir="$1" win_cef_root="$2" mode="${3:-v3}" out_dir_xml="$4" out_group_xml="$5"
-  python3 - "$cef_stage_dir" "$win_cef_root" "$mode" "$out_dir_xml" "$out_group_xml" <<'PY'
+# 为 Windows WiX (.msi v3/v4) 生成任意目录树的 `<Directory>` 与 `<ComponentGroup>` XML 片段，
+# 保证 `.msi` 完整打包 `cef\` 与可选内置 `plugins\` 子树。
+emit_tree_wix_fragments() {
+  local src_stage_dir="$1" win_root="$2" mode="${3:-v3}" root_dir_id="$4" dir_name="$5" comp_group_id="$6" id_prefix="$7" out_dir_xml="$8" out_group_xml="$9"
+  python3 - "$src_stage_dir" "$win_root" "$mode" "$root_dir_id" "$dir_name" "$comp_group_id" "$id_prefix" "$out_dir_xml" "$out_group_xml" <<'PY'
 import hashlib, pathlib, sys
 from xml.sax.saxutils import escape
 
 root = pathlib.Path(sys.argv[1])
 win_root = sys.argv[2].rstrip("\\/")
 mode = sys.argv[3]
-out_dir_xml = pathlib.Path(sys.argv[4])
-out_group_xml = pathlib.Path(sys.argv[5])
+root_dir_id = sys.argv[4]
+dir_name = sys.argv[5]
+comp_group_id = sys.argv[6]
+id_prefix = sys.argv[7]
+out_dir_xml = pathlib.Path(sys.argv[8])
+out_group_xml = pathlib.Path(sys.argv[9])
 
-dir_ids: dict[tuple[str, ...], str] = {(): "CEFDIR"}
+dir_ids: dict[tuple[str, ...], str] = {(): root_dir_id}
 subdirs: set[tuple[str, ...]] = set()
-comp_lines: list[str] = ['    <ComponentGroup Id="CefComponents">']
+comp_lines: list[str] = [f'    <ComponentGroup Id="{escape(comp_group_id)}">']
 
 for idx, p in enumerate(sorted(root.rglob("*"))):
     if not p.is_file():
@@ -336,10 +340,10 @@ for idx, p in enumerate(sorted(root.rglob("*"))):
         subdirs.add(sub)
         if sub not in dir_ids:
             h = hashlib.sha1("/".join(sub).encode("utf-8")).hexdigest()[:8]
-            dir_ids[sub] = f"CefSubDir_{h}"
+            dir_ids[sub] = f"{id_prefix}SubDir_{h}"
     digest = hashlib.sha1(rel.as_posix().encode("utf-8")).hexdigest()[:8]
-    cid = f"CefComp_{idx}_{digest}"
-    fid = f"CefFile_{idx}_{digest}"
+    cid = f"{id_prefix}Comp_{idx}_{digest}"
+    fid = f"{id_prefix}File_{idx}_{digest}"
     did = dir_ids[parent]
     win_src = escape(win_root + "\\" + "\\".join(rel.parts))
     win_name = escape(p.name)
@@ -349,28 +353,27 @@ for idx, p in enumerate(sorted(root.rglob("*"))):
 
 comp_lines.append('    </ComponentGroup>')
 
-dir_lines = ['        <Directory Id="CEFDIR" Name="cef">']
-for sub in sorted(subdirs):
-    if len(sub) == 1:
-        dir_lines.append(f'          <Directory Id="{dir_ids[sub]}" Name="{escape(sub[0])}" />')
-dir_lines.append('        </Directory>')
-# 若存在超过一层的子目录，展开到父目录内部（当前 CEF 仅有 locales/ 一层）
-if any(len(s) > 1 for s in subdirs):
-    def render_tree(prefix: tuple[str, ...], indent: str) -> list[str]:
-        children = sorted(s for s in subdirs if len(s) == len(prefix) + 1 and s[:-1] == prefix)
-        res = []
-        for ch in children:
-            sub_children = render_tree(ch, indent + "  ")
-            if sub_children:
-                res.append(f'{indent}<Directory Id="{dir_ids[ch]}" Name="{escape(ch[-1])}">')
-                res.extend(sub_children)
-                res.append(f'{indent}</Directory>')
-            else:
-                res.append(f'{indent}<Directory Id="{dir_ids[ch]}" Name="{escape(ch[-1])}" />')
-        return res
-    dir_lines = ['        <Directory Id="CEFDIR" Name="cef">'] + render_tree((), "          ") + ['        </Directory>']
+def render_tree(prefix: tuple[str, ...], indent: str) -> list[str]:
+    children = sorted(s for s in subdirs if len(s) == len(prefix) + 1 and s[:-1] == prefix)
+    res = []
+    for ch in children:
+        sub_children = render_tree(ch, indent + "  ")
+        if sub_children:
+            res.append(f'{indent}<Directory Id="{dir_ids[ch]}" Name="{escape(ch[-1])}">')
+            res.extend(sub_children)
+            res.append(f'{indent}</Directory>')
+        else:
+            res.append(f'{indent}<Directory Id="{dir_ids[ch]}" Name="{escape(ch[-1])}" />')
+    return res
+
+dir_lines = [f'        <Directory Id="{escape(root_dir_id)}" Name="{escape(dir_name)}">'] + render_tree((), "          ") + ['        </Directory>']
 
 out_dir_xml.write_text("\n".join(dir_lines) + "\n", encoding="utf-8")
 out_group_xml.write_text("\n".join(comp_lines) + "\n", encoding="utf-8")
 PY
+}
+
+# 兼容包装：为 CEF 运行时目录生成 WiX `CEFDIR` 与 `CefComponents` 片段。
+emit_cef_wix_fragments() {
+  emit_tree_wix_fragments "$1" "$2" "${3:-v3}" "CEFDIR" "cef" "CefComponents" "Cef" "$4" "$5"
 }

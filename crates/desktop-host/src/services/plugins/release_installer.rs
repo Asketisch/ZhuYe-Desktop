@@ -15,8 +15,13 @@ use crate::state::MinimalAgent;
 
 use super::marketplace_ops::install_plugin_archive;
 use super::release_catalog::{
-    SHA256SUMS_FILENAME, default_release_asset_name, effective_plugin_repo_and_tag, find_spec,
-    is_prebuilt_target_supported, parse_sha256sums,
+    SHA256SUMS_FILENAME, default_release_asset_name, effective_plugin_repo_and_tag,
+    find_curated_spec, is_prebuilt_target_supported, parse_sha256sums,
+};
+use super::release_checksums::fetch_catalog_index_with_fallback;
+use super::upstream_catalog::{
+    SUPPORTED_PLUGIN_TARGETS, UpstreamReleasePlugin, default_catalog_cache_path,
+    load_cached_catalog,
 };
 
 const SHA256SUMS_MAX_BYTES: usize = 512 * 1024;
@@ -55,16 +60,56 @@ pub struct PluginInstallOutcome {
     pub enabled: bool,
 }
 
+async fn resolve_spec_for_install(
+    name: &str,
+    repo: &str,
+    req: &PluginInstallRequest,
+) -> HostResult<UpstreamReleasePlugin> {
+    let cache_path = default_catalog_cache_path();
+    if let Some(cached) = load_cached_catalog(&cache_path)
+        && let Some(found) = cached.binary_release.into_iter().find(|p| p.name == name)
+    {
+        return Ok(found);
+    }
+    if req.release_tag.is_some() && req.asset_name.is_some() {
+        return Ok(UpstreamReleasePlugin {
+            name: name.to_string(),
+            fallback_version: req.version.clone().unwrap_or_else(|| "0.1.0".to_string()),
+            release_tag: req.release_tag.clone().unwrap_or_default(),
+            summary: String::new(),
+            capabilities: String::new(),
+            targets: SUPPORTED_PLUGIN_TARGETS
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            has_zip: true,
+            requires_model: name == "memory-distill",
+        });
+    }
+    let (remote_cat, _, reachable, _) =
+        fetch_catalog_index_with_fallback(Some(&cache_path), repo, None, &req.accel).await;
+    if reachable
+        && let Some(found) = remote_cat
+            .binary_release
+            .into_iter()
+            .find(|p| p.name == name)
+    {
+        return Ok(found);
+    }
+    find_curated_spec(name).cloned().ok_or_else(|| HostError {
+        msg: format!("未知官方发布插件: {name}"),
+    })
+}
+
 /// 从 GitHub Releases（自动走镜像故障转移链）下载、校验并安装指定官方插件。
 pub async fn download_and_install_release_plugin(
     agent: &MinimalAgent,
     req: PluginInstallRequest,
     progress_tx: Option<&mpsc::UnboundedSender<DownloadProgress>>,
 ) -> HostResult<PluginInstallOutcome> {
-    let spec = find_spec(req.plugin_name.trim()).ok_or_else(|| HostError {
-        msg: format!("未知官方发布插件: {}", req.plugin_name),
-    })?;
+    let plugin_name = req.plugin_name.trim();
     let (repo, env_tag) = effective_plugin_repo_and_tag();
+    let spec = resolve_spec_for_install(plugin_name, &repo, &req).await?;
     let tag = req
         .release_tag
         .as_deref()
@@ -76,7 +121,7 @@ pub async fn download_and_install_release_plugin(
 
     let target_triple = current_plugin_target_triple().ok_or_else(|| HostError {
         msg: format!(
-            "当前系统架构 ({}/{}) 暂不提供官方预编插件（支持：{}），请从源码构建",
+            "当前系统架构 ({}/{}) 暂不提供官方预编插件（支持：{}）",
             std::env::consts::OS,
             std::env::consts::ARCH,
             spec.targets.join(", ")
@@ -87,7 +132,7 @@ pub async fn download_and_install_release_plugin(
     if !target_allowed {
         return Err(HostError {
             msg: format!(
-                "当前平台 ({target_triple}) 暂不支持 {} 预编插件（支持：{}），请按文档从源码构建",
+                "当前平台 ({target_triple}) 暂不支持 {} 预编插件（支持：{}）",
                 spec.name,
                 spec.targets.join(", ")
             ),
@@ -98,33 +143,32 @@ pub async fn download_and_install_release_plugin(
         let ver = req
             .version
             .as_deref()
+            .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or(spec.fallback_version.as_str());
-        default_release_asset_name(spec, ver, target_triple)
+            .unwrap_or(&spec.fallback_version);
+        default_release_asset_name(&spec, ver, target_triple)
     });
-    if asset_name.is_empty()
-        || asset_name == "."
-        || asset_name == ".."
-        || asset_name.contains(['/', '\\', '\0'])
-    {
-        return Err(HostError {
-            msg: format!("非法的插件归档文件名: {asset_name:?}"),
-        });
-    }
 
     let client = build_download_client().map_err(|msg| HostError { msg })?;
-    let expected_sha = match req.expected_sha256.filter(|s| s.len() == 64) {
-        Some(s) => s,
+    let expected_sha = match req
+        .expected_sha256
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(hex) => hex.to_ascii_lowercase(),
         None => resolve_asset_sha256(&client, &repo, &tag, &asset_name, &req.accel).await?,
     };
 
-    let cands = build_release_asset_candidates(&repo, &tag, &asset_name, &req.accel);
-    let download_dir = zhuye_config::paths::data_path_or_relative(&["cache", "plugin-downloads"]);
-    let dest_archive = download_dir.join(&asset_name);
+    let stage_dir = std::env::temp_dir().join("zhuye-plugin-downloads");
+    let _ = std::fs::create_dir_all(&stage_dir);
+    let dest_archive = stage_dir.join(&asset_name);
+    let _ = std::fs::remove_file(&dest_archive);
+    let candidates = build_release_asset_candidates(&repo, &tag, &asset_name, &req.accel);
 
     let (used_mirror, actual_sha) = download_verified_file(
         &client,
-        &cands,
+        &candidates,
         &dest_archive,
         Some(&expected_sha),
         None,
@@ -173,7 +217,7 @@ pub(super) async fn resolve_asset_sha256(
         return Ok(hex);
     }
 
-    // 单插件独立热修发布（`plugin-<name>-v*`）附加 `<asset>.sha256` 单文件而非 `SHA256SUMS.txt`
+    // 单插件独立热修发布附加 `<asset>.sha256` 单文件而非 `SHA256SUMS.txt` 时回退读取。
     let sidecar_name = format!("{asset_name}.sha256");
     let sidecar_url = if tag == "latest" {
         github_latest_asset_url(repo, &sidecar_name)
@@ -271,7 +315,7 @@ mod tests {
             PluginInstallRequest {
                 plugin_name: "kms".into(),
                 version: Some("0.1.0".into()),
-                release_tag: Some("v0.1.21".into()),
+                release_tag: Some("kms-v0.1.0".into()),
                 asset_name: Some(asset.clone()),
                 expected_sha256: None,
                 auto_enable: true,
@@ -330,7 +374,7 @@ mod tests {
             PluginInstallRequest {
                 plugin_name: "shell".into(),
                 version: Some("0.1.0".into()),
-                release_tag: Some("plugin-shell-v0.1.0".into()),
+                release_tag: Some("shell-v0.1.0".into()),
                 asset_name: Some(asset.clone()),
                 expected_sha256: None,
                 auto_enable: false,
@@ -356,20 +400,82 @@ mod tests {
         .await;
     }
 
-    #[test]
-    fn build_release_asset_candidates_uses_latest_without_stale_pin() {
-        let cands = build_release_asset_candidates(
-            "Asketisch/ZhuYe",
-            "latest",
-            "zhuye-plugin-kms-0.1.0-aarch64-pc-windows-msvc.zip",
-            &DownloadAccelerationOptions::default(),
+    #[tokio::test]
+    async fn installs_dynamically_discovered_plugin_from_remote_index() {
+        let Some(host_triple) = current_plugin_target_triple() else {
+            return;
+        };
+        let agent = MinimalAgent::new_empty_isolated();
+        let work = tempfile::tempdir().unwrap();
+        let (bytes, sha) = make_valid_plugin_tar_gz(work.path(), "dynamic-ext");
+        let ext = if host_triple.contains("windows") {
+            "zip"
+        } else {
+            "tar.gz"
+        };
+        let asset = format!("zhuye-plugin-dynamic-ext-0.2.0-{host_triple}.{ext}");
+        let index_json = format!(
+            r#"{{
+                "schema_version": 1,
+                "repo": "Asketisch/ZhuYe-Plugins",
+                "catalog_release_tag": "catalog",
+                "plugins": [{{
+                    "dir": "dynamic-ext",
+                    "name": "dynamic-ext",
+                    "version": "0.2.0",
+                    "kind": "binary-release",
+                    "hosts": ["desktop"],
+                    "short_zh": "动态插件",
+                    "release_tag": "dynamic-ext-v0.2.0",
+                    "targets": ["{host_triple}"],
+                    "has_zip": true
+                }}]
+            }}"#
         );
-        assert!(!cands.is_empty());
-        assert!(
-            cands
-                .iter()
-                .all(|c| !c.label.contains("(pinned)") && !c.url.contains("v0.1.21")),
-            "latest 通道不应回退已淘汰的固定 tag: {cands:?}"
-        );
+        let sums = format!("{sha}  {asset}\n");
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/plugins-index.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(index_json))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/{SHA256SUMS_FILENAME}")))
+            .respond_with(ResponseTemplate::new(200).set_body_string(sums))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/{asset}")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+            .mount(&server)
+            .await;
+
+        let outcome = download_and_install_release_plugin(
+            &agent,
+            PluginInstallRequest {
+                plugin_name: "dynamic-ext".into(),
+                version: None,
+                release_tag: None,
+                asset_name: None,
+                expected_sha256: None,
+                auto_enable: true,
+                accel: DownloadAccelerationOptions {
+                    mode: crate::domain::download_mirrors::MirrorMode::CustomOnly,
+                    custom_mirror: Some(server.uri()),
+                },
+            },
+            None,
+        )
+        .await
+        .expect("dynamic plugin from plugins-index.json should install");
+
+        assert_eq!(outcome.plugin_id, "dynamic-ext@inline");
+        let _ = crate::services::plugins::uninstall_plugin(
+            &agent,
+            "dynamic-ext@inline",
+            zhuye_plugin::PluginScope::User,
+        )
+        .await;
     }
 }

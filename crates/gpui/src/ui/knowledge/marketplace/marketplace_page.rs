@@ -66,9 +66,6 @@ pub struct MarketplacePageView {
     pub(in crate::ui::knowledge) release_state: ReleasePluginsUiState,
     pub(in crate::ui::knowledge) cef_runtime: CefRuntimeStatus,
     pub(in crate::ui::knowledge) pw_status: PlaywrightCliStatus,
-    pub(in crate::ui::knowledge) code_search:
-        zhuye_desktop_host::services::plugins::CodeSearchStatusSnapshot,
-    pub(in crate::ui::knowledge) installing_code_search: bool,
     pub(in crate::ui::knowledge) remote_connect:
         zhuye_desktop_host::services::plugins::RemoteConnectStatusSnapshot,
     pub(in crate::ui::knowledge) installing_remote_connect: bool,
@@ -181,8 +178,6 @@ impl MarketplacePageView {
             release_state: ReleasePluginsUiState::default(),
             cef_runtime: CefRuntimeStatus::default(),
             pw_status: PlaywrightCliStatus::default(),
-            code_search: zhuye_desktop_host::services::plugins::CodeSearchStatusSnapshot::default(),
-            installing_code_search: false,
             remote_connect: zhuye_desktop_host::services::plugins::RemoteConnectStatusSnapshot {
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 description: String::new(),

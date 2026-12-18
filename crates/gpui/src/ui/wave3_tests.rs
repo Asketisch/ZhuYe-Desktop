@@ -43,16 +43,7 @@ async fn wave3_routes_render_and_settings_tabs_mount(cx: &mut TestAppContext) {
         });
     }
 
-    for tab in [
-        "agents",
-        "automation",
-        "kms",
-        "hooks",
-        "sandbox",
-        "remote",
-        "usage",
-        "trace",
-    ] {
+    for tab in ["agents", "automation", "hooks", "sandbox", "usage", "trace"] {
         vcx.update(|_, cx| {
             NavController::open_settings_tab(tab, cx);
             assert_eq!(
@@ -70,9 +61,17 @@ async fn wave3_routes_render_and_settings_tabs_mount(cx: &mut TestAppContext) {
         });
     }
 
-    vcx.update(|_, _cx| {
+    assert!(vcx.debug_bounds("set-nav-kms").is_none());
+    assert!(vcx.debug_bounds("set-nav-remote").is_none());
+    vcx.update(|_, cx| {
         assert_eq!(services::telemetry::daily_activity_buckets().len(), 91);
         assert!(services::connect::list_hook_events().len() >= 12);
+        let visible_ids: Vec<&str> =
+            crate::ui::harness::palette_catalog::visible_palette_catalog(cx)
+                .iter()
+                .map(|p| p.id)
+                .collect();
+        assert!(!visible_ids.contains(&"nav.remote"));
         let ids: Vec<&str> = palette_catalog().iter().map(|p| p.id).collect();
         for required in [
             "nav.trace",

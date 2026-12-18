@@ -51,6 +51,7 @@ pub fn bootstrap_app_state(window: Option<&mut Window>, cx: &mut App) -> HostRun
     cx.set_global(BrowserStoreHandle(browser_store));
 
     let runtime = HostRuntime::boot(cx).expect("zhuye host runtime failed to start");
+    crate::ui::nav::ShellActions::sync_active_plugins(cx);
 
     install_os_integration(locale, cx);
     wire_menu_commands(cx);

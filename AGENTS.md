@@ -78,7 +78,7 @@ bash scripts/gc.sh
 | 远程协同扩展与 IPC | `crates/remote-ipc/` · `crates/remote-host/` | 可选下载式 `remote-connect` 扩展 Sidecar（`zhuye-remote-host`）：Tailscale 同账号 P2P、HTTP `/status`、SSH 会话与 MCP 服务（未安装/未启用时零端口监听） |
 | 引擎 | `zhuye-agent/` | submodule 只读镜像：烛夜 agent 引擎 `zhuye-*` crate（协议 / 能力 / 资源 / 编排 / 集成 / 运行时） |
 
-与 submodule 重叠的实现已收敛到上游：actor / squad → `zhuye-task`，autopilot → `zhuye-stream`，kms → `zhuye-kms`，pricing → `zhuye-llm`，activity 实体 → `zhuye-telemetry`，side-channel → `zhuye-core`，paths → `zhuye-config::paths`，会话级装配（`M4Deps` / 脱敏器 / coordinator）→ `zhuye-session`，配额 tracker 构建与配置热重载差异判定 → `zhuye-config`（`ZhuyeConfig::build_quota_tracker` / `ZhuyeConfig::diff`）（收敛判定见 [crates/desktop-host/src/domain/AGENTS.md](crates/desktop-host/src/domain/AGENTS.md)）。
+与 submodule 重叠的实现已收敛到上游：actor / squad → `zhuye-task`，autopilot → `zhuye-stream`，pricing → `zhuye-llm`，activity 实体 → `zhuye-telemetry`，side-channel → `zhuye-core`，paths → `zhuye-config::paths`，会话级装配（`M4Deps` / 脱敏器 / coordinator）→ `zhuye-session`，配额 tracker 构建与配置热重载差异判定 → `zhuye-config`（`ZhuyeConfig::build_quota_tracker` / `ZhuyeConfig::diff`）；原独立插件所需宿主能力（`kms` / `shell_sessions` / Chrome CDP 探测）已自宿主于 `crates/desktop-host/`（收敛判定见 [crates/desktop-host/src/domain/AGENTS.md](crates/desktop-host/src/domain/AGENTS.md)）。
 
 ### 核心数据流
 

@@ -32,6 +32,11 @@ pub async fn install_agent_thread(agent: &MinimalAgent) {
     }
     let _install_done_guard = InstallDoneGuard(agent);
 
+    // 0. 启动首轮幂等预装随安装包分发的内置插件（存在时才写入，不覆盖用户后续升降级或卸载）。
+    if let Err(err) = crate::services::plugins::seed_bundled_plugins_for_agent(agent).await {
+        tracing::warn!(error = %err.msg, "随包内置插件首次启动预装失败（跳过不阻塞启动）");
+    }
+
     // 1. 读 cfg 快照。
     let cfg_snapshot = agent.inner.cfg.read().clone();
     let workspace = agent.workspace();

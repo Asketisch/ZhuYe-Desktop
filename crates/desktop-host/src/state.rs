@@ -354,7 +354,7 @@ impl MinimalAgent {
     }
 
     /// KMS 知识库管理器。
-    pub fn kms_manager(&self) -> &zhuye_kms::KnowledgeManager {
+    pub fn kms_manager(&self) -> &crate::domain::kms::KnowledgeManager {
         &self.inner.kms_manager
     }
 

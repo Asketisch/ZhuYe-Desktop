@@ -41,9 +41,9 @@
 # 1. Pull latest upstream pointer
 git submodule update --remote zhuye-agent
 
-# 2. Review upstream diffs (focus on Cargo.toml, protocol, session, catalog.toml)
+# 2. Review upstream diffs (focus on Cargo.toml, protocol, session)
 git diff --submodule zhuye-agent
-git -C zhuye-agent diff --stat HEAD@{1}..HEAD -- Cargo.toml crates/protocol/ crates/runtime/session/ plugins/catalog.toml
+git -C zhuye-agent diff --stat HEAD@{1}..HEAD -- Cargo.toml crates/protocol/ crates/runtime/session/
 
 # 3. Verify workspace dependency key parity
 node tests/static/manifest-parity.mjs zhuye-agent/Cargo.toml Cargo.toml
@@ -70,8 +70,8 @@ bash tests/run_all.sh static frontend backend
 3. **Session assembly & hot-reload diff**:
    - Compare `zhuye_session::{bootstrap_m4, apply_zhuye_config, apply_coordinator_from_config, default_runtime_plugins}` against `crates/desktop-host/src/state/{session_deps,thread_factory,exec_tools,plugins/}.rs`.
    - Register any newly read thread-startup config sections in `crates/desktop-host/src/state/reload.rs` (`thread_snapshot_changed`).
-4. **Plugin catalog & brand assets**:
-   - When `plugins/catalog.toml` or `res/{logo,clear-logo}.png` changes, run `bash scripts/gen-icons.sh --check` (regenerate with `bash scripts/gen-icons.sh` if stale) and check `services::plugins::upstream_catalog`.
+4. **Brand assets check**:
+   - When `res/{logo,clear-logo}.png` changes, run `bash scripts/gen-icons.sh --check` (regenerate with `bash scripts/gen-icons.sh` if stale); plugin metadata is fetched dynamically from `Asketisch/ZhuYe-Plugins` at runtime.
 5. **Docs & audit anchor**:
    - Update the `> 最近审计：submodule \`<sha>\`` anchor in `docs/architecture/capabilities.md` (checked by `tests/static/run.sh`) and keep [../architecture/capabilities.en.md](../architecture/capabilities.en.md) in sync.
    - Update [../architecture/protocol-bridge.en.md](../architecture/protocol-bridge.en.md), [../architecture/codebase-map.en.md](../architecture/codebase-map.en.md), and [changelog.md](changelog.md) (`## 未发布`) when contracts or capabilities change.

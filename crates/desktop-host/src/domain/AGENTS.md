@@ -18,8 +18,8 @@
 | `session_import/session_title.rs`（+ `session_import/session_title_tests.rs`） | `RolloutRecord` 流式标题状态机 `TitleScanState`（支持首条有效 user 消息即提前终止扫描与唯一 turn 计数）、`<thinking>`/`<system-reminder>` 与历史 `/goal` 自动续跑文本剥离/`is_legacy_goal_continuation` 判定、及 `collapse_and_truncate` 文本折叠截断 | 统一 `services::sessions::titles`、`session_import::convert` 与前端 `replay` 过滤语义 |
 | `media.rs`（+ `media_tests.rs`） | Media Studio / Computer Use 的 trait + enum 抽象层 | 真实实现落 `crate::media_backend` |
 | `orchestration/pipeline.rs` | DAG 流水线（GUI 对应 CLI `zhuye pipeline`） | |
-| `insights/traces.rs`（+ `insights/traces_tests.rs`） | LLM 调用记录只读查询（数据源 telemetry model-io JSONL） | |
-| `insights/stats.rs` | 会话统计只读查询（数据源 rollout JSONL） | |
+| `insights/`（`traces.rs` / `stats.rs` / `leaderboards.rs`） | LLM 调用记录、会话统计与模型榜单领域计算 | [insights/AGENTS.md](insights/AGENTS.md) |
+| `kms/` | 本地知识库自宿主领域核心（`WikiInfo` / `Page` / `SearchResult` / `DreamResult` / `KmsError` / `KnowledgeManager`，Unix `rustix` openat 路径守卫与 Windows 重解析点守护） | — |
 | `orchestration/discussion.rs`（+ `orchestration/discussion_events.rs`，`pub(crate)`） | 多 agent 讨论编排（GUI 对应 CLI `zhuye discussion`） | |
 | `submodule_cli.rs` | 编译期嵌入 `zhuye-agent/Cargo.toml` 版本 SSOT（`upstream_submodule_version`）、6 大系统架构产物 triple 映射、`--version` 兼容性解析、`CliPinPolicy` 与 `BootstrapStrategy` | 供 `state::remote`、`services::connect::local_cli` 与 UI 消费 |
 | `tailscale_tests.rs` | Tailscale 扩展契约与 IP/拓扑解析回归测试（运行期 Tailscale CLI / WHOIS / P2P 鉴权实现已迁出至独立扩展 `crates/remote-host/`） | 与 `remote_ext/` 契约对齐 |
@@ -34,7 +34,7 @@
 
 ## 层通用规则
 
-1. **重叠收敛判定（本篇独有）**：动笔前先查上游是否已有同类能力——已收敛对应关系：`actor` / `squad` → `zhuye-task`、`autopilot` → `zhuye-stream`、`kms` → `zhuye-kms`、`pricing` → `zhuye-llm`、`activity` 实体 → `zhuye-telemetry`、`side-channel` → `zhuye-core`、`paths` → `zhuye-config::paths`、`sandbox` 解析 → `zhuye-sandbox`、会话级装配（`M4Deps` / 脱敏器 / coordinator）→ `zhuye-session`、配额 tracker 构建与配置差异判定 → `zhuye-config`（`ZhuyeConfig::build_quota_tracker` / `ZhuyeConfig::diff`）。上游已有的，本目录只保留桌面装配胶水，不复制实现。
+1. **重叠收敛判定（本篇独有）**：动笔前先查上游是否已有同类能力——已收敛对应关系：`actor` / `squad` → `zhuye-task`、`autopilot` → `zhuye-stream`、`pricing` → `zhuye-llm`、`activity` 实体 → `zhuye-telemetry`、`side-channel` → `zhuye-core`、`paths` → `zhuye-config::paths`、`sandbox` 解析 → `zhuye-sandbox`、会话级装配（`M4Deps` / 脱敏器 / coordinator）→ `zhuye-session`、配额 tracker 构建与配置差异判定 → `zhuye-config`（`ZhuyeConfig::build_quota_tracker` / `ZhuyeConfig::diff`）。`kms` 已自宿主于 `domain/kms/`（仅保留 `desktop-host` 内核实现）。上游仍保留的，本目录只放桌面装配胶水。
 2. **新增领域服务三段落点**：`crates/desktop-host/src/domain/<domain>.rs` → `crates/desktop-host/src/services/<domain>.rs`（公开托管函数） → `crates/gpui/src/ui/` 或 `stores/` 消费；完整同步链按根 [../../../../AGENTS.md](../../../../AGENTS.md)「开发流程检查表」执行。
 3. 本目录不反向依赖 `crate::state`、`crate::services` 或任何 GUI 框架（`gpui` / `gpui-kit`）；公开项必须有 doc 注释（`deny(missing_docs)`）。
 4. 上游能力缺口先补 ZhuYe 仓库再升 submodule，不在本目录造平行实现。

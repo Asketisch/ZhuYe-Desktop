@@ -31,7 +31,7 @@ impl MarketplacePageView {
                     let pl = services::plugins::list_plugins(&agent).await;
                     let uh = services::plugins::list_plugin_ui_hints(&agent).await;
                     let dc = services::plugins::list_disk_plugin_configs(&agent);
-                    let cs = services::plugins::code_search_status(&agent).await;
+                    let active_plugins = services::plugins::list_active_plugin_names(&agent);
                     let rc = services::plugins::remote_connect_status(&agent).await;
                     let mk = services::plugins::list_marketplaces(&agent);
                     let cef = services::browser::cef_runtime_status();
@@ -48,7 +48,7 @@ impl MarketplacePageView {
                         pl,
                         uh,
                         dc,
-                        cs,
+                        active_plugins,
                         rc,
                         cef,
                         pw,
@@ -60,7 +60,23 @@ impl MarketplacePageView {
             let _ = weak.update(cx, |this, cx| {
                 this.busy = false;
                 this.loaded = true;
-                if let Ok((sk, cd, mk, bp, pp, pc, pl, uh, dc, cs, rc, cef, pw, presets, lm)) = res
+                if let Ok((
+                    sk,
+                    cd,
+                    mk,
+                    bp,
+                    pp,
+                    pc,
+                    pl,
+                    uh,
+                    dc,
+                    active_plugins,
+                    rc,
+                    cef,
+                    pw,
+                    presets,
+                    lm,
+                )) = res
                 {
                     this.cef_runtime = cef;
                     this.pw_status = pw;
@@ -93,9 +109,9 @@ impl MarketplacePageView {
                         this.disk_plugin_configs = fields_map;
                         this.disk_plugin_current_configs = cur_map;
                     }
-                    this.code_search = cs;
                     this.remote_connect = rc;
                     this.marketplaces = mk;
+                    crate::ui::nav::ShellActions::set_active_plugins(active_plugins, cx);
                     if this.release_state.catalog.is_none() {
                         this.refresh_official_plugins(cx);
                     }
