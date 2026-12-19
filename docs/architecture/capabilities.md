@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（42 个只读上游 crate，独立插件已迁出至 `Asketisch/ZhuYe-Plugins`）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `c3972f9`（上一审计 `190fef4`）。`zhuye-agent` 已合入插件仓外迁移分支并推进至上游 `main`（`190fef4..c3972f9`）：**协议面保持 `Op` 39 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单收口至 42 crate（`crates/<域>/<crate>`，`crates/integrations/{browser,code-search,computer-use,git-tools,kms,memory-distill,shell}` 与顶层 `plugins/` 已剥离至独立仓 `Asketisch/ZhuYe-Plugins`）、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**；上游新增 `notes-recall` 默认开启门控插件（默认内置插件扩充至 24 项，桌面侧 `construct::register_context_hooks` 与 `reload::thread_snapshot_changed` 已同步受其门控）与 `zhuye_plugin::release` `plugins-index.json` 目录解析测试桩。
+> 最近审计：submodule `0193235`（上一审计 `c3972f9`）。轻量前移至上游 `main`（`c3972f9..0193235`）：上游仅版本 bump 0.1.28、`Cargo.lock` 刷新与 SDK（vite/vitest 漏洞修复）/CI/发布门禁修正，`crates/**` 无源码变更；**协议面保持 `Op` 39 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
 
 ## 阅读约定
 
