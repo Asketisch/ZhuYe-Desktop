@@ -112,6 +112,14 @@ jobs:
       - name: Setup Linux GPUI system deps
         uses: ./.github/actions/setup-linux-gpui
 
+      # remote_ssh_and_status_server 场景的 zhuye_remote_connect_install_local
+      # 需要现成 zhuye-remote-host（与 ci.yml e2e-bins artifact 同口径，debug 构建）；
+      # 缺失时会退化到 cargo build --release，远超 60s IPC 等待必超时。
+      - name: Build zhuye-remote-host for install_local scenario
+        run: |
+          cargo build --locked -p remote-host --bin zhuye-remote-host
+          echo "ZHUYE_REMOTE_HOST_BIN=$(pwd)/target/debug/zhuye-remote-host" >> "$GITHUB_ENV"
+
       - name: Run headless desktop e2e gateway suite
         env:
           GATE_STRICT: '1'
