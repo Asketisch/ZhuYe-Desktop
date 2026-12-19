@@ -28,6 +28,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CARGO_TOML="$ROOT/Cargo.toml"
 CHANGELOG="$ROOT/docs/development/changelog.md"
+PLUGIN_TOML="$ROOT/plugins/remote-connect/plugin.toml"
 SUBMODULE="$ROOT/zhuye-agent"
 
 die() { echo "FAIL: $*" >&2; exit 1; }
@@ -143,10 +144,10 @@ PYEOF
 
 bump_promote_and_refresh_lock() {
   local old="$1" new="$2"
-  python3 - "$CARGO_TOML" "$CHANGELOG" "$old" "$new" "$(date +%F)" <<'PYEOF'
+  python3 - "$CARGO_TOML" "$CHANGELOG" "$PLUGIN_TOML" "$old" "$new" "$(date +%F)" <<'PYEOF'
 import pathlib, sys
 
-cargo, changelog, old, new, today = sys.argv[1:6]
+cargo, changelog, plugin_toml, old, new, today = sys.argv[1:7]
 
 if old != new:
     p = pathlib.Path(cargo)
@@ -159,6 +160,13 @@ if old != new:
         out.append(ln)
     assert done, f"{cargo} 的 [workspace.package] 段中未找到 version = \"{old}\""
     p.write_text("".join(out), encoding="utf-8")
+
+    # remote-connect 扩展插件版本与根版本同步（tests/static 门禁强制一致）
+    q = pathlib.Path(plugin_toml)
+    text = q.read_text(encoding="utf-8")
+    marker = f'version = "{old}"'
+    assert marker in text, f"{plugin_toml} 中未找到 {marker} —— 请核对插件版本与根版本一致。"
+    q.write_text(text.replace(marker, f'version = "{new}"', 1), encoding="utf-8")
 
 p = pathlib.Path(changelog)
 text = p.read_text(encoding="utf-8")
