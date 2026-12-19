@@ -952,7 +952,20 @@ assemble_macos_dmg() {
   cp -R "$app" "${stage}/ZhuYe.app"
   ln -s /Applications "${stage}/Applications"
   rm -f "$dmg"
-  hdiutil create -volname "ZhuYe" -srcfolder "$stage" -ov -format "$format" "$dmg" >/dev/null
+  # macOS 共享 runner 上 hdiutil 偶发 "Resource busy"（前序卷宗未完全释放 / Spotlight 索引抢占），
+  # 有限重试 + 退避，避免瞬时抖动放大为整包构建失败。
+  local attempt
+  for attempt in 1 2 3; do
+    if hdiutil create -volname "ZhuYe" -srcfolder "$stage" -ov -format "$format" "$dmg" >/dev/null; then
+      break
+    fi
+    if [ "$attempt" = 3 ]; then
+      echo "hdiutil create 连续 3 次失败: $dmg" >&2
+      return 1
+    fi
+    echo "hdiutil create 第 ${attempt} 次失败（多为瞬时 Resource busy），10s 后重试…" >&2
+    sleep 10
+  done
 }
 
 linux_target_arch() {
