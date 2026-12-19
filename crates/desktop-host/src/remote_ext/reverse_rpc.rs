@@ -45,6 +45,14 @@ pub(crate) async fn handle_reverse_request(
         HostReverseReq::ListLocalSharedWorkspaces => Ok(HostReverseResp::SharedWorkspaces(
             collect_shared_local_workspaces(agent),
         )),
+        HostReverseReq::ListLiveSessions => Ok(HostReverseResp::LiveSessions(
+            super::live_sessions::list_live_sessions(agent, hosted_sessions).await,
+        )),
+        HostReverseReq::GetSessionSnapshot { sid, workspace } => {
+            let snap = super::live_sessions::session_snapshot(agent, &sid, workspace.as_deref())
+                .await?;
+            Ok(HostReverseResp::Json(snap))
+        }
         HostReverseReq::GetSshSecret { host_name } => {
             let store = SecretStore::open(zhuye_config::default_secrets_dir())
                 .map_err(|e| format!("打开密钥库失败: {e}"))?;

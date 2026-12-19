@@ -125,6 +125,8 @@ pub(crate) struct SessionCoordinator {
     pub(super) foreground_remote: ParkingMutex<Option<String>>,
     pub(super) foreground_remote_ws: ParkingMutex<Option<(String, String)>>,
     pub(super) remote_sessions_meta: ParkingMutex<HashMap<String, RemoteSessionSummary>>,
+    pub(super) live_previews:
+        ParkingMutex<HashMap<ThreadId, crate::remote_ext::live_preview::InFlightTurnPreview>>,
     pub(super) session_tx: broadcast::Sender<Event>,
     pub(super) background_tx: broadcast::Sender<(ThreadId, Event)>,
     pub(super) scoped_tx: broadcast::Sender<ScopedSessionEvent>,
@@ -148,6 +150,7 @@ impl SessionCoordinator {
             foreground_remote: ParkingMutex::new(None),
             foreground_remote_ws: ParkingMutex::new(None),
             remote_sessions_meta: ParkingMutex::new(HashMap::new()),
+            live_previews: ParkingMutex::new(HashMap::new()),
             session_tx,
             background_tx,
             scoped_tx,
@@ -411,6 +414,43 @@ impl SessionCoordinator {
         background::route_event(self, thread, sid, event);
     }
 
+    /// 查找后台保活表中指定的会话线程句柄（供移动端 Web 实时挂载，不摘除后台表）。
+    pub(crate) fn find_background_thread(&self, sid: ThreadId) -> Option<Arc<AgentThread>> {
+        self.bg_state
+            .lock()
+            .threads
+            .iter()
+            .find(|(s, _)| *s == sid)
+            .map(|(_, t)| Arc::clone(t))
+    }
+
+    /// 列出后台保活表中全部 `(ThreadId, Arc<AgentThread>)` 快照。
+    pub(crate) fn list_background_threads(&self) -> Vec<(ThreadId, Arc<AgentThread>)> {
+        self.bg_state
+            .lock()
+            .threads
+            .iter()
+            .map(|(s, t)| (*s, Arc::clone(t)))
+            .collect()
+    }
+
+    /// 读取指定会话的在途 Turn 内存预览快照。
+    pub(crate) fn live_preview_snapshot(
+        &self,
+        sid: ThreadId,
+    ) -> Option<crate::remote_ext::live_preview::InFlightTurnPreview> {
+        self.live_previews.lock().get(&sid).cloned()
+    }
+
+    /// 归属到指定会话时更新在途预览缓冲（供移动端中途接入立即可见流式状态）。
+    pub(crate) fn observe_live_preview(&self, sid: ThreadId, event: &Event) {
+        crate::remote_ext::live_preview::observe_preview_event(
+            &mut self.live_previews.lock(),
+            sid,
+            event,
+        );
+    }
+
     /// 返回后台表中当前仍在运行的会话 ID 集合。
     pub(crate) fn live_background_session_ids(&self) -> HashSet<ThreadId> {
         background::live_background_session_ids(self)
@@ -440,6 +480,12 @@ impl SessionCoordinator {
         *self.bound_session_id.lock() = None;
         *self.thread.lock() = None;
         background::demote_background(self, sid, thread);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bind_foreground_for_test(&self, sid: ThreadId, thread: Arc<AgentThread>) {
+        *self.bound_session_id.lock() = Some(sid);
+        *self.thread.lock() = Some(thread);
     }
 }
 

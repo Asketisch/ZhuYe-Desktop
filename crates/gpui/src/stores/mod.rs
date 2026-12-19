@@ -12,6 +12,8 @@ pub mod policy;
 pub mod preferences;
 pub mod queue;
 pub mod reducer;
+#[cfg(test)]
+mod reducer_mobile_tests;
 pub mod replay;
 pub mod session;
 pub mod shell_ui;

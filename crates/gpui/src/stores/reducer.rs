@@ -439,6 +439,45 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
         EventMsg::ToolExecutionCancel(ev) => {
             self::diagnostics::apply_tool_execution_cancel(state, ev);
         }
+        EventMsg::Custom(ev) if ev.kind == "zhuye.remote_user_input" => {
+            if let Some(text) = ev
+                .payload
+                .get("text")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let sub_id = ev
+                    .payload
+                    .get("submission_id")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(event_id);
+                let is_steer = ev
+                    .payload
+                    .get("is_steer")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let label = if is_steer {
+                    format!("[移动端引导] {text}")
+                } else {
+                    text.to_string()
+                };
+                let already_has = state
+                    .current
+                    .turns
+                    .iter()
+                    .find(|t| t.id == sub_id)
+                    .is_some_and(|t| t.items.iter().any(|it| matches!(it, TurnItem::UserText { .. })));
+                if !already_has && !sub_id.is_empty() && sub_id != EVENT_ID_NONE {
+                    append_item(
+                        &mut state.current.turns,
+                        sub_id,
+                        TurnItem::UserText { text: label },
+                    );
+                }
+            }
+        }
         EventMsg::HookStarted(_)
         | EventMsg::HookFinished(_)
         | EventMsg::HookInvocationRequest(_)

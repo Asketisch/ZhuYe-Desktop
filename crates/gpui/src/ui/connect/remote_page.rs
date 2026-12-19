@@ -44,6 +44,8 @@ pub struct RemotePageView {
     pub(super) cli_busy: bool,
     pub(super) share_workspaces: bool,
     pub(super) auto_start_daemon: bool,
+    pub(super) enable_mobile_web: bool,
+    pub(super) qr_include_token: bool,
     pub(super) allow_remote_write: bool,
     pub(super) trust_mode: TailscaleTrustMode,
     pub(super) local_cli_pin_submodule: bool,
@@ -96,6 +98,8 @@ impl RemotePageView {
             cli_busy: false,
             share_workspaces: true,
             auto_start_daemon: true,
+            enable_mobile_web: true,
+            qr_include_token: false,
             allow_remote_write: true,
             trust_mode: TailscaleTrustMode::SameUserAuto,
             local_cli_pin_submodule: true,
@@ -181,6 +185,7 @@ impl RemotePageView {
         let snap = services::connect::get_remote_config(&host.agent);
         self.share_workspaces = snap.share_workspaces;
         self.auto_start_daemon = snap.auto_start_daemon;
+        self.enable_mobile_web = snap.enable_mobile_web;
         self.allow_remote_write = snap.allow_remote_write;
         self.trust_mode = snap.trust_mode;
         self.local_cli_pin_submodule = snap.local_cli_pin_submodule;
@@ -449,7 +454,8 @@ impl Render for RemotePageView {
                         d.child(self.render_remote_ext_gate(&t, cx))
                     })
                     .when(self.remote_ext_ready, |d| {
-                        d.child(self.render_ssh(&t, cx))
+                        d.child(self.render_mobile_web_card(&t, cx))
+                            .child(self.render_ssh(&t, cx))
                             .child(self.render_ios_and_tailscale(&t, cx))
                             .child(self.render_local_cli_and_mirror(&t, cx))
                             .child(self.render_tailscale_mesh(&t, cx))

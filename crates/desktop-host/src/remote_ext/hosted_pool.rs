@@ -1,4 +1,9 @@
-//! 入站 P2P `/v1/ws/session` 托管线程与 `/v1/ws/pty` 本地终端池（不干扰本机 GUI 前台）。
+//! 入站 P2P `/v1/ws/session` 托管线程/实时附加与 `/v1/ws/pty` 本地终端池。
+//!
+//! 生命周期隔离原则：
+//! - `LiveAttached`（命中 Desktop 当前前台/后台保活 `AgentThread`）：仅附加订阅与提交，
+//!   WebSocket 断开或收到 `Op::Shutdown` 时绝不取消/销毁桌面端主会话；
+//! - `IsolatedHosted`（历史或新建工作区独立线程）：完全独立于 GUI 前台，断开即关闭。
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -8,32 +13,68 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use tokio::sync::{Mutex, mpsc};
 use zhuye_core::AgentThread;
 use zhuye_protocol::{
-    EVENT_ID_NONE, Event, EventMsg, Op, PermissionMode, PluginsConfiguredEvent, RolloutRecord,
-    Submission, ThreadId,
+    CustomEvent, EVENT_ID_NONE, Event, EventMsg, Op, PermissionMode, PluginsConfiguredEvent,
+    RolloutRecord, Submission, ThreadId,
 };
 use zhuye_remote_ipc::{HostPushEvent, HostToRemoteMsg, encode_frame};
 
+use super::live_preview::extract_op_user_text;
 use super::local_http_rpc::resolve_exact_existing_dir;
-use crate::domain::codec::base64_decode;
-use crate::domain::codec::base64_encode;
+use crate::domain::codec::{base64_decode, base64_encode};
 use crate::state::MinimalAgent;
 
 pub type SidecarFrameTx = mpsc::UnboundedSender<Vec<u8>>;
 
-struct HostedStreamEntry {
-    sid: ThreadId,
-    thread: Arc<AgentThread>,
+enum StreamBacking {
+    LiveAttached {
+        sid: ThreadId,
+        thread: Arc<AgentThread>,
+        forward_abort: tokio::task::AbortHandle,
+    },
+    IsolatedHosted {
+        sid: ThreadId,
+        thread: Arc<AgentThread>,
+    },
 }
 
-/// Sidecar 入站 P2P 会话托管池。
+impl StreamBacking {
+    fn sid(&self) -> ThreadId {
+        match self { Self::LiveAttached { sid, .. } | Self::IsolatedHosted { sid, .. } => *sid }
+    }
+    fn thread(&self) -> &Arc<AgentThread> {
+        match self { Self::LiveAttached { thread, .. } | Self::IsolatedHosted { thread, .. } => thread }
+    }
+    fn is_live(&self) -> bool {
+        matches!(self, Self::LiveAttached { .. })
+    }
+}
+
+/// Sidecar 入站 P2P 与移动端 Web 会话托管池。
 #[derive(Default)]
 pub(crate) struct HostedSessionPool {
-    streams: Mutex<HashMap<u64, Arc<HostedStreamEntry>>>,
+    streams: Mutex<HashMap<u64, Arc<StreamBacking>>>,
 }
 
 impl HostedSessionPool {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) async fn active_hosted_summaries(
+        &self,
+        agent: &MinimalAgent,
+    ) -> Vec<(ThreadId, Arc<AgentThread>)> {
+        let mut out = Vec::new();
+        let fg = agent.bound_session_id();
+        for entry in self.streams.lock().await.values() {
+            if !entry.is_live() {
+                let sid = entry.sid();
+                if fg != Some(sid) && !out.iter().any(|(s, _)| *s == sid) {
+                    out.push((sid, Arc::clone(entry.thread())));
+                }
+            }
+        }
+        out
     }
 
     pub(crate) async fn open_stream(
@@ -44,12 +85,22 @@ impl HostedSessionPool {
         workspace: &str,
         sid_opt: Option<&str>,
     ) -> Result<(String, Event, Event), String> {
-        let ws_path = resolve_exact_existing_dir(workspace).map_err(|(_, msg)| msg)?;
-        let sid = sid_opt
+        let requested_sid = sid_opt
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .and_then(|s| ThreadId::parse_str(s).ok())
-            .unwrap_or_default();
+            .and_then(|s| ThreadId::parse_str(s).ok());
+
+        // 优先尝试附加到 Desktop 当前存活的前台/后台会话，杜绝重复 AgentThread 双写 rollout。
+        if let Some(sid) = requested_sid
+            && let Some(live_thread) = find_live_thread(agent, sid)
+        {
+            return self
+                .attach_live_stream(agent, sidecar_tx, stream_id, sid, live_thread)
+                .await;
+        }
+
+        let ws_path = resolve_exact_existing_dir(workspace).map_err(|(_, msg)| msg)?;
+        let sid = requested_sid.unwrap_or_default();
         let (preload, initial_mode, hydrated) = load_recovery_materials(agent, sid).await;
         let thread = crate::state::construct::hosted::construct_hosted_thread(
             agent,
@@ -75,24 +126,42 @@ impl HostedSessionPool {
             }
         });
 
-        let model = thread.config().current_model();
-        let provider = model
-            .split_once('/')
-            .map_or_else(|| "unknown".to_string(), |(p, _)| p.to_string());
-        let mut sc = thread.config().session_configured_event(model, provider);
-        sc.session_id = sid;
-        let plugins_ev = Event {
-            id: EVENT_ID_NONE.to_string(),
-            seq: 0,
-            msg: EventMsg::PluginsConfigured(PluginsConfiguredEvent::default()),
-        };
-        let session_ev = Event {
-            id: EVENT_ID_NONE.to_string(),
-            seq: 1,
-            msg: EventMsg::SessionConfigured(sc),
-        };
+        let (plugins_ev, session_ev) = configured_events(&thread, sid);
+        let entry = Arc::new(StreamBacking::IsolatedHosted { sid, thread });
+        self.streams.lock().await.insert(stream_id, entry);
+        Ok((sid.to_string(), plugins_ev, session_ev))
+    }
 
-        let entry = Arc::new(HostedStreamEntry { sid, thread });
+    async fn attach_live_stream(
+        &self,
+        agent: &MinimalAgent,
+        sidecar_tx: &SidecarFrameTx,
+        stream_id: u64,
+        sid: ThreadId,
+        thread: Arc<AgentThread>,
+    ) -> Result<(String, Event, Event), String> {
+        let sid_str = sid.to_string();
+        let mut scoped_rx = agent.inner.sessions.subscribe_scoped_events();
+        let tx_c = sidecar_tx.clone();
+        let handle = tokio::spawn(async move {
+            loop {
+                match scoped_rx.recv().await {
+                    Ok(env) if env.session_id.as_deref() == Some(sid_str.as_str()) => {
+                        push_session_event(&tx_c, stream_id, env.event);
+                    }
+                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+        let forward_abort = handle.abort_handle();
+        let (plugins_ev, session_ev) = configured_events(&thread, sid);
+        let entry = Arc::new(StreamBacking::LiveAttached {
+            sid,
+            thread,
+            forward_abort,
+        });
         self.streams.lock().await.insert(stream_id, entry);
         Ok((sid.to_string(), plugins_ev, session_ev))
     }
@@ -112,35 +181,110 @@ impl HostedSessionPool {
             .cloned()
             .ok_or_else(|| format!("hosted stream not found: {stream_id}"))?;
         let is_shutdown = matches!(submission.op, Op::Shutdown);
-        let mut handle = entry.thread.submit(submission).await;
+        if entry.is_live() && is_shutdown {
+            return Err("禁止从远程/移动端关闭桌面端活跃会话".to_string());
+        }
+
+        // 若从移动端向活跃会话投递 UserInput/Steer，先经 scoped_tx 广播回显事件以便 Desktop GUI 同步渲染气泡。
+        if entry.is_live()
+            && let Some(text) = extract_op_user_text(&submission.op)
+        {
+            let sid = entry.sid();
+            let is_fg = agent.bound_session_id() == Some(sid);
+            let is_steer = matches!(submission.op, Op::Steer { .. });
+            let echo = Event::new(
+                submission.id.clone(),
+                EventMsg::Custom(CustomEvent {
+                    kind: "zhuye.remote_user_input".to_string(),
+                    payload: serde_json::json!({
+                        "submission_id": submission.id,
+                        "text": text,
+                        "is_steer": is_steer,
+                        "source": "mobile-web",
+                    }),
+                }),
+            );
+            agent.inner.sessions.observe_live_preview(sid, &echo);
+            agent
+                .inner
+                .sessions
+                .emit_scoped_thread_event(Some(sid), is_fg, echo);
+        }
+
+        let mut handle = entry.thread().submit(submission).await;
         if is_shutdown {
-            entry.thread.cancel_token().cancel();
+            entry.thread().cancel_token().cancel();
             self.streams.lock().await.remove(&stream_id);
             return Ok(());
         }
+
         let tx_c = sidecar_tx.clone();
+        let live_sid = entry.is_live().then_some(entry.sid());
+        let agent_c = agent.clone();
         agent.spawn_task(async move {
             while let Some(ev) = handle.next().await {
                 if is_turn_only_response(&ev) {
-                    push_session_event(&tx_c, stream_id, ev);
+                    push_session_event(&tx_c, stream_id, ev.clone());
+                    if let Some(sid) = live_sid {
+                        let is_fg = agent_c.bound_session_id() == Some(sid);
+                        agent_c
+                            .inner
+                            .sessions
+                            .emit_scoped_thread_event(Some(sid), is_fg, ev);
+                    }
                 }
             }
         });
-        let _ = entry.sid;
         Ok(())
     }
 
     pub(crate) async fn close_stream(&self, stream_id: u64) {
         if let Some(entry) = self.streams.lock().await.remove(&stream_id) {
-            entry.thread.cancel_token().cancel();
+            release_stream(&entry);
         }
     }
 
     pub(crate) async fn shutdown_all(&self) {
         for (_, entry) in self.streams.lock().await.drain() {
-            entry.thread.cancel_token().cancel();
+            release_stream(&entry);
         }
     }
+}
+
+fn release_stream(entry: &StreamBacking) {
+    match entry {
+        StreamBacking::LiveAttached { forward_abort, .. } => forward_abort.abort(),
+        StreamBacking::IsolatedHosted { thread, .. } => thread.cancel_token().cancel(),
+    }
+}
+
+pub(crate) fn find_live_thread(agent: &MinimalAgent, sid: ThreadId) -> Option<Arc<AgentThread>> {
+    if agent.bound_session_id() == Some(sid)
+        && let Some(t) = agent.current_thread()
+    {
+        return Some(t);
+    }
+    agent.inner.sessions.find_background_thread(sid)
+}
+
+fn configured_events(thread: &Arc<AgentThread>, sid: ThreadId) -> (Event, Event) {
+    let model = thread.config().current_model();
+    let provider = model
+        .split_once('/')
+        .map_or_else(|| "unknown".to_string(), |(p, _)| p.to_string());
+    let mut sc = thread.config().session_configured_event(model, provider);
+    sc.session_id = sid;
+    let plugins_ev = Event {
+        id: EVENT_ID_NONE.to_string(),
+        seq: 0,
+        msg: EventMsg::PluginsConfigured(PluginsConfiguredEvent::default()),
+    };
+    let session_ev = Event {
+        id: EVENT_ID_NONE.to_string(),
+        seq: 1,
+        msg: EventMsg::SessionConfigured(sc),
+    };
+    (plugins_ev, session_ev)
 }
 
 fn push_session_event(tx: &SidecarFrameTx, stream_id: u64, event: Event) {

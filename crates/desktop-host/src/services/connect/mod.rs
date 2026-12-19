@@ -24,10 +24,10 @@ pub use misc::{
     list_side_channels, list_wikis, save_page, start_side_channel, toggle_hook,
 };
 pub use remote::{
-    DiscoveredTailscalePeer, RemoteConfig, RemoteConfigSnapshot, RemoteConnectStage,
+    DiscoveredTailscalePeer, QrMatrix, RemoteConfig, RemoteConfigSnapshot, RemoteConnectStage,
     RemoteExtensionHealth, RemoteHost, RemoteSessionInfo, TailscaleMeshDiscovery,
     TailscalePeerDevice, TailscaleStatus, TailscaleTrustMode, TailscaleUserProfile,
-    browse_tailscale_peer_dirs, clear_foreground_remote, discover_tailscale_mesh,
+    browse_tailscale_peer_dirs, clear_foreground_remote, discover_tailscale_mesh, encode_qr,
     get_remote_config, is_remote_extension_ready, list_remote_sessions,
     list_tailscale_peer_sessions, probe_manual_tailscale_peer, remote_bind, remote_connect,
     remote_connect_with_password, remote_connect_with_progress, remote_disconnect,

@@ -4,6 +4,8 @@
 //! 零调用 Tailscale/SSH 探针；启用后通过 loopback TCP 帧驱动 `zhuye-remote-host`。
 
 pub(crate) mod hosted_pool;
+pub(crate) mod live_preview;
+pub(crate) mod live_sessions;
 mod local_http_git;
 pub(crate) mod local_http_rpc;
 pub mod model_sync;

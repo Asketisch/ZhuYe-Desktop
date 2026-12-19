@@ -72,6 +72,9 @@ pub(super) fn start_forwarder(
         tracing::info!("[zhuye-gui] session forward task started");
         while let Some(event) = session_rx.recv().await {
             track_running(&inner.sessions, sid, &event);
+            if let Some(target_sid) = sid {
+                inner.sessions.observe_live_preview(target_sid, &event);
+            }
             crate::state::reload::goal::track_goal_event(&inner, &thread, sid, &event);
             // 对带 submission id 的同步应答（SideChannel / PluginState / Error /
             // PromptList / PromptSwitched），`state::submit` 已从 per-turn 通道转发；

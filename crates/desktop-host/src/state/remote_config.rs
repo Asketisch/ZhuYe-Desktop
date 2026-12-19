@@ -29,6 +29,8 @@ struct PersistedRemoteToml {
     share_workspaces: bool,
     #[serde(default = "default_true")]
     auto_start_daemon: bool,
+    #[serde(default = "default_true")]
+    enable_mobile_web: bool,
     #[serde(default)]
     trust_mode: TailscaleTrustMode,
     #[serde(default = "default_true")]
@@ -47,6 +49,7 @@ impl From<&RemoteConfig> for PersistedRemoteToml {
             auto_connect: c.auto_connect,
             share_workspaces: c.share_workspaces,
             auto_start_daemon: c.auto_start_daemon,
+            enable_mobile_web: c.enable_mobile_web,
             trust_mode: c.trust_mode,
             allow_remote_write: c.allow_remote_write,
             local_cli_pin_submodule: c.local_cli_pin_submodule,
@@ -71,6 +74,7 @@ pub fn load_persisted_remote_config(toml_path: Option<&Path>, load_secret: bool)
         cfg.auto_connect = parsed.auto_connect;
         cfg.share_workspaces = parsed.share_workspaces;
         cfg.auto_start_daemon = parsed.auto_start_daemon;
+        cfg.enable_mobile_web = parsed.enable_mobile_web;
         cfg.trust_mode = parsed.trust_mode;
         cfg.allow_remote_write = parsed.allow_remote_write;
         cfg.local_cli_pin_submodule = parsed.local_cli_pin_submodule;
@@ -136,6 +140,7 @@ mod tests {
             auto_connect: true,
             share_workspaces: false,
             auto_start_daemon: true,
+            enable_mobile_web: false,
             trust_mode: TailscaleTrustMode::SameUserPlusToken,
             allow_remote_write: false,
             local_cli_pin_submodule: false,
@@ -149,6 +154,7 @@ mod tests {
         assert_eq!(loaded.port, 4799);
         assert!(loaded.auto_connect);
         assert!(!loaded.share_workspaces);
+        assert!(!loaded.enable_mobile_web);
         assert_eq!(loaded.trust_mode, TailscaleTrustMode::SameUserPlusToken);
         assert!(!loaded.allow_remote_write);
         assert!(!loaded.local_cli_pin_submodule);

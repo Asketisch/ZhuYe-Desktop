@@ -51,3 +51,137 @@ async fn shared_local_workspaces_filters_missing_dirs_and_preserves_spaced_paths
         .expect("应原样解析含合法尾空格的真实目录");
     assert_eq!(std::fs::canonicalize(&spaced_dir).unwrap(), resolved);
 }
+
+#[test]
+fn live_preview_caps_text_tracks_tools_and_clears_on_turn_complete() {
+    use zhuye_protocol::{
+        AgentMessageDelta, Event, EventMsg, ThreadId, ToolCallBeginEvent, ToolCallEndEvent,
+        ToolOutput, TurnCompleteEvent, TurnId, TurnStatus, TokenUsage,
+    };
+    let sid = ThreadId::new();
+    let mut map = std::collections::HashMap::new();
+    let big = "中".repeat(30_000);
+    live_preview::observe_preview_event(
+        &mut map,
+        sid,
+        &Event::new(
+            "s1",
+            EventMsg::AgentMessageDelta(AgentMessageDelta { delta: big }),
+        ),
+    );
+    let slot = map.get(&sid).expect("preview created");
+    assert!(slot.assistant_text.len() <= 64 * 1024);
+    assert!(std::str::from_utf8(slot.assistant_text.as_bytes()).is_ok());
+
+    live_preview::observe_preview_event(
+        &mut map,
+        sid,
+        &Event::new(
+            "s1",
+            EventMsg::ToolCallBegin(ToolCallBeginEvent {
+                call_id: "c1".into(),
+                tool_name: "bash".into(),
+                args: serde_json::json!({}),
+                child_id: None,
+            }),
+        ),
+    );
+    live_preview::observe_preview_event(
+        &mut map,
+        sid,
+        &Event::new(
+            "s1",
+            EventMsg::ToolCallEnd(ToolCallEndEvent {
+                call_id: "c1".into(),
+                output: ToolOutput {
+                    content: vec![],
+                    is_error: false,
+                    metadata: serde_json::json!({}),
+                    elapsed_ms: 12,
+                },
+                is_error: false,
+                elapsed_ms: 12,
+                child_id: None,
+                args: None,
+            }),
+        ),
+    );
+    assert!(map[&sid].tool_calls[0].done);
+
+    live_preview::observe_preview_event(
+        &mut map,
+        sid,
+        &Event::new(
+            "s1",
+            EventMsg::TurnComplete(TurnCompleteEvent {
+                turn_id: TurnId::new(),
+                usage: TokenUsage::default(),
+                status: TurnStatus::Success,
+            }),
+        ),
+    );
+    assert!(!map.contains_key(&sid));
+}
+
+#[tokio::test]
+async fn live_attached_stream_refuses_shutdown_and_keeps_host_thread_alive() {
+    use zhuye_protocol::{Op, Submission, ThreadId};
+    let agent = MinimalAgent::new_empty_isolated();
+    let sid = ThreadId::new();
+    let thread = crate::state::construct::hosted::construct_hosted_thread(
+        &agent,
+        agent.workspace(),
+        sid,
+        Vec::new(),
+        None,
+    )
+    .expect("construct thread");
+    agent.inner.sessions.bind_foreground_for_test(sid, thread.clone());
+    let mut scoped_rx = agent.inner.sessions.subscribe_scoped_events();
+
+    let pool = hosted_pool::HostedSessionPool::new();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let (opened_sid, _, _) = pool
+        .open_stream(&agent, &tx, 42, "", Some(&sid.to_string()))
+        .await
+        .expect("attach live thread without workspace path");
+    assert_eq!(opened_sid, sid.to_string());
+
+    let err = pool
+        .submit_stream(
+            &agent,
+            &tx,
+            42,
+            Submission::with_id("sd-1", Op::Shutdown),
+        )
+        .await
+        .expect_err("live session must refuse remote Shutdown");
+    assert!(err.contains("禁止"));
+
+    let _ = pool
+        .submit_stream(
+            &agent,
+            &tx,
+            42,
+            Submission::with_id("mob-u1", Op::user_input_text("hello from phone")),
+        )
+        .await;
+    let mut saw_echo = false;
+    while let Ok(env) = scoped_rx.try_recv() {
+        if let zhuye_protocol::EventMsg::Custom(ev) = env.event.msg
+            && ev.kind == "zhuye.remote_user_input"
+            && ev.payload["text"] == "hello from phone"
+        {
+            saw_echo = true;
+            break;
+        }
+    }
+    assert!(saw_echo, "expected zhuye.remote_user_input echo on scoped_tx");
+
+    pool.close_stream(42).await;
+    assert!(
+        !thread.cancel_token().is_cancelled(),
+        "closing mobile stream must NOT cancel live Desktop thread"
+    );
+    assert_eq!(agent.bound_session_id(), Some(sid));
+}

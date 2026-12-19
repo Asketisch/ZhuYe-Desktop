@@ -4,10 +4,10 @@ use serde::Serialize;
 use tokio::sync::mpsc::UnboundedSender;
 use zhuye_protocol::SessionInfo;
 pub use zhuye_remote_ipc::{
-    DiscoveredTailscalePeer, RemoteConfig, RemoteConnectStage, RemoteDirBrowseListing,
+    DiscoveredTailscalePeer, QrMatrix, RemoteConfig, RemoteConnectStage, RemoteDirBrowseListing,
     RemoteExtensionHealth, RemoteHost, RemoteSessionInfo, SidecarRequest, SidecarResponse,
     TailscaleMeshDiscovery, TailscalePeerDevice, TailscalePeerEndpoint, TailscaleStatus,
-    TailscaleTrustMode, TailscaleUserProfile,
+    TailscaleTrustMode, TailscaleUserProfile, encode_qr,
 };
 
 use crate::error::{HostError, HostResult};
@@ -26,6 +26,7 @@ pub struct RemoteConfigSnapshot {
     pub is_ready: bool,
     pub share_workspaces: bool,
     pub auto_start_daemon: bool,
+    pub enable_mobile_web: bool,
     pub trust_mode: TailscaleTrustMode,
     pub allow_remote_write: bool,
     pub local_cli_pin_submodule: bool,
@@ -43,6 +44,7 @@ impl From<&RemoteConfig> for RemoteConfigSnapshot {
             is_ready: cfg.is_ready(),
             share_workspaces: cfg.share_workspaces,
             auto_start_daemon: cfg.auto_start_daemon,
+            enable_mobile_web: cfg.enable_mobile_web,
             trust_mode: cfg.trust_mode,
             allow_remote_write: cfg.allow_remote_write,
             local_cli_pin_submodule: cfg.local_cli_pin_submodule,

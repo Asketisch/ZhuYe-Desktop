@@ -13415,6 +13415,54 @@
     "en": "Added {name} to SSH hosts",
     "zh-CN": "已将 {name} 添加到 SSH 主机"
   },
+  "remote.mobile.title": {
+    "en": "Mobile Web Access (Tailscale)",
+    "zh-CN": "移动端 Web 会话控制（Tailscale）"
+  },
+  "remote.mobile.desc": {
+    "en": "Scan the QR code from a phone on the same Tailscale account to view and drive live sessions, approvals, files, Git, and terminal.",
+    "zh-CN": "使用同一 Tailscale 账号的手机扫码即可访问桌面端实时会话、审批问答、文件编辑、Git 与终端。"
+  },
+  "remote.mobile.enableToggle": {
+    "en": "Enable Web UI",
+    "zh-CN": "开启网页端"
+  },
+  "remote.mobile.badgeListening": {
+    "en": "Live :{port}",
+    "zh-CN": "已开启 :{port}"
+  },
+  "remote.mobile.badgeStopped": {
+    "en": "Server Off",
+    "zh-CN": "服务未监听"
+  },
+  "remote.mobile.badgeDisabled": {
+    "en": "Disabled",
+    "zh-CN": "已关闭"
+  },
+  "remote.mobile.urlLabel": {
+    "en": "Tailscale Mobile Endpoint",
+    "zh-CN": "Tailscale 手机访问地址"
+  },
+  "remote.mobile.copyUrl": {
+    "en": "Copy Link",
+    "zh-CN": "复制链接"
+  },
+  "remote.mobile.copiedToast": {
+    "en": "Mobile link copied",
+    "zh-CN": "已复制移动端访问链接"
+  },
+  "remote.mobile.includeTokenToggle": {
+    "en": "Include token in QR & link",
+    "zh-CN": "二维码与链接附带口令"
+  },
+  "remote.mobile.httpsHint": {
+    "en": "For PWA install & voice input over HTTPS, optionally run: {cmd}",
+    "zh-CN": "如需 HTTPS PWA 安装或语音输入，可选运行：{cmd}"
+  },
+  "remote.mobile.qrError": {
+    "en": "QR encode failed: {err}",
+    "zh-CN": "二维码生成失败：{err}"
+  },
   "mirror.accel.title": {
     "en": "GitHub / gh-proxy Mirror Acceleration",
     "zh-CN": "GitHub / gh-proxy 下载加速"

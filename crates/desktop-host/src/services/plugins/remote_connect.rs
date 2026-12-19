@@ -238,6 +238,9 @@ pub(crate) fn sync_remote_config_from_plugin_values(agent: &MinimalAgent, values
     if let Some(v) = obj.get("auto_start_daemon").and_then(Value::as_bool) {
         cfg.auto_start_daemon = v;
     }
+    if let Some(v) = obj.get("enable_mobile_web").and_then(Value::as_bool) {
+        cfg.enable_mobile_web = v;
+    }
     if let Some(v) = obj.get("listen_port").and_then(Value::as_u64)
         && (1024..=65535).contains(&v)
     {

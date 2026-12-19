@@ -14,6 +14,7 @@ mod remote_actions;
 mod remote_daemon;
 mod remote_history;
 mod remote_local_cli;
+mod remote_mobile_card;
 #[cfg(all(test, feature = "test-support"))]
 mod remote_mesh_cli_tests;
 pub mod remote_page;

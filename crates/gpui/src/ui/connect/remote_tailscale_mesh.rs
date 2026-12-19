@@ -116,7 +116,7 @@ impl RemotePageView {
         .detach();
     }
 
-    fn update_sharing_policy<F>(&mut self, mutate: F, cx: &mut Context<Self>)
+    pub(super) fn update_sharing_policy<F>(&mut self, mutate: F, cx: &mut Context<Self>)
     where
         F: FnOnce(&mut services::connect::RemoteConfig),
     {
@@ -127,6 +127,7 @@ impl RemotePageView {
         mutate(&mut cfg);
         self.share_workspaces = cfg.share_workspaces;
         self.auto_start_daemon = cfg.auto_start_daemon;
+        self.enable_mobile_web = cfg.enable_mobile_web;
         self.allow_remote_write = cfg.allow_remote_write;
         self.trust_mode = cfg.trust_mode;
         self.config = Some(services::connect::set_remote_config(&host.agent, cfg));
