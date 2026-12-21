@@ -280,7 +280,10 @@ pub fn is_remote_extension_enabled(agent: &MinimalAgent) -> bool {
             .unwrap_or_else(|_| raw.split('@').next().unwrap_or(raw).trim() == REMOTE_PLUGIN_NAME)
     };
     let cfg = agent.inner.cfg.read();
-    cfg.plugins.enabled_plugins.iter().any(|r| matches_remote(r))
+    cfg.plugins
+        .enabled_plugins
+        .iter()
+        .any(|r| matches_remote(r))
         && !cfg
             .plugins
             .disabled_plugins

@@ -242,7 +242,14 @@ pub fn render_plugin_view_host(
         .flex_col()
         .bg(t.bg)
         .child(header)
-        .child(div().flex_1().w_full().p(px(14.0)).overflow_hidden().child(body))
+        .child(
+            div()
+                .flex_1()
+                .w_full()
+                .p(px(14.0))
+                .overflow_hidden()
+                .child(body),
+        )
         .into_any_element()
 }
 

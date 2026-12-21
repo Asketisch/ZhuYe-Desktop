@@ -85,9 +85,10 @@ pub fn grant_desktop_plugin_permissions(
         permissions,
         unsigned_accepted,
     )?;
-    mgr.health
-        .write()
-        .insert(plugin_id.to_string(), zhuye_plugin_api::PluginHealthState::Dormant);
+    mgr.health.write().insert(
+        plugin_id.to_string(),
+        zhuye_plugin_api::PluginHealthState::Dormant,
+    );
     let _ = refresh_desktop_plugins(agent);
     Ok(())
 }
@@ -268,12 +269,8 @@ pub async fn dispatch_desktop_event(agent: &MinimalAgent, event: DesktopEvent) {
         let agent_c = agent.clone();
         let ev_c = event_json.clone();
         agent.spawn_task(async move {
-            let _ = execute_plugin_call(
-                &agent_c,
-                &pid,
-                WasmCall::OnEvent { event_json: ev_c },
-            )
-            .await;
+            let _ =
+                execute_plugin_call(&agent_c, &pid, WasmCall::OnEvent { event_json: ev_c }).await;
         });
     }
 }

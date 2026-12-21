@@ -5,7 +5,9 @@ use std::net::{IpAddr, Ipv4Addr};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
-use zhuye_protocol::{Op, PermissionMode, PlanApprovalChoice, ReviewDecision, SteeringPriorityMirror};
+use zhuye_protocol::{
+    Op, PermissionMode, PlanApprovalChoice, ReviewDecision, SteeringPriorityMirror,
+};
 use zhuye_remote_ipc::{
     HostReverseReq, HostReverseResp, LiveSessionSummary, RemoteConfig, RemoteToHostMsg,
     TailscaleTrustMode,
@@ -188,7 +190,9 @@ async fn token_only_auth_and_mobile_web_cookie_csrf_and_toggle() {
         "GET /mobile/api/qr.svg?url=http%3A%2F%2F100.64.0.1%3A4732%2F HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: zhuye_mobile_auth=MOB-TOK\r\nConnection: close\r\n\r\n",
     )
     .await;
-    assert!(qr.starts_with("HTTP/1.1 200 OK") && qr.contains("image/svg+xml") && qr.contains("<svg "));
+    assert!(
+        qr.starts_with("HTTP/1.1 200 OK") && qr.contains("image/svg+xml") && qr.contains("<svg ")
+    );
 
     // 6) Chunked 请求显式返回 501。
     let chunked = send_raw_http(
@@ -213,7 +217,10 @@ async fn token_only_auth_and_mobile_web_cookie_csrf_and_toggle() {
         "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer MOB-TOK\r\nConnection: close\r\n\r\n",
     )
     .await;
-    assert!(status_ok.starts_with("HTTP/1.1 200 OK") && status_ok.contains("\"mobile_web_enabled\":false"));
+    assert!(
+        status_ok.starts_with("HTTP/1.1 200 OK")
+            && status_ok.contains("\"mobile_web_enabled\":false")
+    );
 
     let _ = stop_tx.send(true);
 }
@@ -232,19 +239,30 @@ async fn auth_helpers_and_readonly_op_whitelist_enforce_boundaries() {
     // SameUserAuto 下公网 IP 访问静态外壳也必须 403 Forbidden。
     let public_ip = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
     assert!(matches!(
-        authorize_web_shell(public_ip, TailscaleTrustMode::SameUserAuto, None, Some(1), None).await,
+        authorize_web_shell(
+            public_ip,
+            TailscaleTrustMode::SameUserAuto,
+            None,
+            Some(1),
+            None
+        )
+        .await,
         AuthOutcome::Forbidden(_)
     ));
-    assert!(verify_same_origin(&[
-        ("Host".into(), "100.64.0.1:4732".into()),
-        ("Origin".into(), "http://100.64.0.1:4732".into()),
-    ])
-    .is_ok());
-    assert!(verify_same_origin(&[
-        ("Host".into(), "100.64.0.1:4732".into()),
-        ("Origin".into(), "null".into()),
-    ])
-    .is_err());
+    assert!(
+        verify_same_origin(&[
+            ("Host".into(), "100.64.0.1:4732".into()),
+            ("Origin".into(), "http://100.64.0.1:4732".into()),
+        ])
+        .is_ok()
+    );
+    assert!(
+        verify_same_origin(&[
+            ("Host".into(), "100.64.0.1:4732".into()),
+            ("Origin".into(), "null".into()),
+        ])
+        .is_err()
+    );
 
     // allow_remote_write = false 仅放行只读 Query*。
     assert!(is_readonly_op(&Op::QueryPendingInteractions));

@@ -10,8 +10,8 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use zhuye_protocol::{
-    EVENT_ID_NONE, Event, EventMsg, Op, PlanApprovalChoice, PluginsConfiguredEvent,
-    ReviewDecision, SessionConfiguredEvent, SteeringPriorityMirror, Submission,
+    EVENT_ID_NONE, Event, EventMsg, Op, PlanApprovalChoice, PluginsConfiguredEvent, ReviewDecision,
+    SessionConfiguredEvent, SteeringPriorityMirror, Submission,
 };
 use zhuye_remote_ipc::{
     HostReverseReq, HostReverseResp, RemoteConfig, RemoteToHostMsg, TailscaleTrustMode,
@@ -71,8 +71,7 @@ fn setup_ws_server(
                                 id: EVENT_ID_NONE.into(),
                                 seq: 1,
                                 msg: EventMsg::SessionConfigured(SessionConfiguredEvent::new(
-                                    "stub/m",
-                                    "stub",
+                                    "stub/m", "stub",
                                 )),
                             }),
                         })
@@ -112,11 +111,9 @@ async fn ws_enforces_cookie_auth_cswsh_and_allows_live_attach_without_workspace(
     );
 
     // 2) 合法 Cookie 但跨站 Origin -> 403 CSWSH 拦截
-    let mut bad_req = format!(
-        "ws://127.0.0.1:{port}/v1/ws/session?session_id=live-ws-1&live=1"
-    )
-    .into_client_request()
-    .unwrap();
+    let mut bad_req = format!("ws://127.0.0.1:{port}/v1/ws/session?session_id=live-ws-1&live=1")
+        .into_client_request()
+        .unwrap();
     bad_req
         .headers_mut()
         .insert("Cookie", "zhuye_mobile_auth=WS-TOK".parse().unwrap());
@@ -130,11 +127,9 @@ async fn ws_enforces_cookie_auth_cswsh_and_allows_live_attach_without_workspace(
     );
 
     // 3) 同源 Origin + Cookie + live=1（无 workspace）-> 升级成功并收到初始化事件。
-    let mut ok_req = format!(
-        "ws://127.0.0.1:{port}/v1/ws/session?session_id=live-ws-1&live=1"
-    )
-    .into_client_request()
-    .unwrap();
+    let mut ok_req = format!("ws://127.0.0.1:{port}/v1/ws/session?session_id=live-ws-1&live=1")
+        .into_client_request()
+        .unwrap();
     ok_req
         .headers_mut()
         .insert("Cookie", "zhuye_mobile_auth=WS-TOK".parse().unwrap());
@@ -167,11 +162,9 @@ async fn ws_blocks_writes_after_mid_session_revoke_and_allows_readonly_queries()
         .await
         .expect("bind");
 
-    let mut req = format!(
-        "ws://127.0.0.1:{port}/v1/ws/session?session_id=live-ws-1&live=1"
-    )
-    .into_client_request()
-    .unwrap();
+    let mut req = format!("ws://127.0.0.1:{port}/v1/ws/session?session_id=live-ws-1&live=1")
+        .into_client_request()
+        .unwrap();
     req.headers_mut()
         .insert("Cookie", "zhuye_mobile_auth=WS-TOK".parse().unwrap());
     let (mut ws, _) = connect_async(req).await.expect("connect");
@@ -179,7 +172,8 @@ async fn ws_blocks_writes_after_mid_session_revoke_and_allows_readonly_queries()
     let _ = ws.next().await; // session_configured
 
     // 可写状态下提交 UserInput 应透传至宿主。
-    let sub_ok = serde_json::to_string(&Submission::with_id("s1", Op::user_input_text("hi"))).unwrap();
+    let sub_ok =
+        serde_json::to_string(&Submission::with_id("s1", Op::user_input_text("hi"))).unwrap();
     ws.send(Message::Text(sub_ok.into())).await.unwrap();
     tokio::time::sleep(Duration::from_millis(80)).await;
     assert_eq!(submit_count.load(Ordering::SeqCst), 1);
@@ -191,9 +185,27 @@ async fn ws_blocks_writes_after_mid_session_revoke_and_allows_readonly_queries()
 
     let blocked_ops = vec![
         ("b1", Op::user_input_text("blocked")),
-        ("b2", Op::Steer { priority: SteeringPriorityMirror::Now, items: vec![] }),
-        ("b3", Op::ToolApproval { id: "r1".into(), decision: ReviewDecision::Approve }),
-        ("b4", Op::PlanApproval { id: "p1".into(), choice: PlanApprovalChoice::AutoMode }),
+        (
+            "b2",
+            Op::Steer {
+                priority: SteeringPriorityMirror::Now,
+                items: vec![],
+            },
+        ),
+        (
+            "b3",
+            Op::ToolApproval {
+                id: "r1".into(),
+                decision: ReviewDecision::Approve,
+            },
+        ),
+        (
+            "b4",
+            Op::PlanApproval {
+                id: "p1".into(),
+                choice: PlanApprovalChoice::AutoMode,
+            },
+        ),
         ("b5", Op::Interrupt { child_id: None }),
     ];
     for (id, op) in blocked_ops {

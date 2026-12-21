@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 use wasmtime::Store;
 use zhuye_plugin_api::{
-    MAX_RENDER_PATH_TIMEOUT_MS, PluginHealthState, PluginLogLevel, TrustTier,
-    WasmWorldKind,
+    MAX_RENDER_PATH_TIMEOUT_MS, PluginHealthState, PluginLogLevel, TrustTier, WasmWorldKind,
 };
 
 use super::host_dispatch::DesktopHostState;
@@ -145,7 +144,11 @@ pub(crate) async fn execute_plugin_call(
         }
         Err(err) => {
             record_call_metric(true);
-            mgr.push_log(plugin_id, PluginLogLevel::Error, format!("WASM 调用失败: {err}"));
+            mgr.push_log(
+                plugin_id,
+                PluginLogLevel::Error,
+                format!("WASM 调用失败: {err}"),
+            );
             let mut h = mgr.health.write();
             let next_failures = match h.get(plugin_id) {
                 Some(PluginHealthState::Degraded { failures, .. }) => failures + 1,
@@ -183,7 +186,9 @@ fn run_sync_call(
 ) -> Result<String, String> {
     let (_sha, component) = load_verified_component(&wasm_path, &trusted_keys, require_sig)?;
     let ifaces = detect_exported_interfaces(&component);
-    mgr.exported_ifaces.write().insert(plugin_id.clone(), ifaces);
+    mgr.exported_ifaces
+        .write()
+        .insert(plugin_id.clone(), ifaces);
 
     let host = DesktopHostState::new(
         agent,
@@ -244,8 +249,9 @@ fn invoke_renderer(
     component: &wasmtime::component::Component,
     call: WasmCall,
 ) -> Result<String, String> {
-    let bindings = wit_renderer::DesktopRenderer::instantiate(&mut *store, component, renderer_linker()?)
-        .map_err(|e| format!("实例化 desktop-renderer 失败: {e}"))?;
+    let bindings =
+        wit_renderer::DesktopRenderer::instantiate(&mut *store, component, renderer_linker()?)
+            .map_err(|e| format!("实例化 desktop-renderer 失败: {e}"))?;
     dispatch_renderer(store, &bindings, call)
 }
 

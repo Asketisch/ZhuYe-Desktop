@@ -276,73 +276,71 @@ impl TracePageView {
         if self.plugin_hints.is_empty() {
             return root;
         }
-        root = root.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .children(self.plugin_hints.iter().map(|h| {
-                    let cmd_opt = h.command.clone();
-                    div()
-                        .p(px(10.0))
-                        .rounded(px(RADIUS_MD))
-                        .bg(t.surface)
-                        .border_1()
-                        .border_color(t.line)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(
+        root = root.child(div().flex().flex_col().gap(px(8.0)).children(
+            self.plugin_hints.iter().map(|h| {
+                let cmd_opt = h.command.clone();
+                div()
+                    .p(px(10.0))
+                    .rounded(px(RADIUS_MD))
+                    .bg(t.surface)
+                    .border_1()
+                    .border_color(t.line)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(t.fs_xs))
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(t.fg)
+                                    .child(format!("{} · {}", h.plugin, h.label)),
+                            )
+                            .when_some(h.description.clone(), |col, desc| {
+                                col.child(
                                     div()
-                                        .text_size(px(t.fs_xs))
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .text_color(t.fg)
-                                        .child(format!("{} · {}", h.plugin, h.label)),
+                                        .text_size(px(t.fs_xs - 1.0))
+                                        .text_color(t.fg_3)
+                                        .child(desc),
                                 )
-                                .when_some(h.description.clone(), |col, desc| {
-                                    col.child(
-                                        div()
-                                            .text_size(px(t.fs_xs - 1.0))
-                                            .text_color(t.fg_3)
-                                            .child(desc),
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .when_some(cmd_opt, |row, cmd| {
+                                let cmd_for_click = cmd.clone();
+                                row.child(
+                                    pill_btn(
+                                        gpui_kit::SharedString::from(format!(
+                                            "trace-hint-cmd:{}:{}",
+                                            h.plugin, h.id
+                                        )),
+                                        cmd,
+                                        false,
+                                        t,
                                     )
-                                }),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .when_some(cmd_opt, |row, cmd| {
-                                    let cmd_for_click = cmd.clone();
-                                    row.child(
-                                        pill_btn(
-                                            gpui_kit::SharedString::from(format!(
-                                                "trace-hint-cmd:{}:{}",
-                                                h.plugin, h.id
-                                            )),
-                                            cmd,
-                                            false,
-                                            t,
-                                        )
-                                        .on_click(move |_, _, cx| {
+                                    .on_click(
+                                        move |_, _, cx| {
                                             NavController::open_chat_with_prefill(
                                                 cmd_for_click.clone(),
                                                 cx,
                                             );
-                                        }),
-                                    )
-                                })
-                                .child(badge_pill(&h.slot, t.accent_soft, t.accent, t)),
-                        )
-                })),
-        );
+                                        },
+                                    ),
+                                )
+                            })
+                            .child(badge_pill(&h.slot, t.accent_soft, t.accent, t)),
+                    )
+            }),
+        ));
         root
     }
 }

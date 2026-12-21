@@ -4,7 +4,7 @@
 
 本目录是**用户面与贡献者面的正式文档**（区别于仓库各级 `AGENTS.md` —— 那是给 agent 的操作契约，这里是给人读的系统说明与规划）。总入口在根 [README.md](../README.md)（英文版 [README.en.md](../README.en.md)）；系统架构总览见 [architecture/architecture.md](architecture/architecture.md)。
 
-## 主题 × 语言对照（13 主题）
+## 主题 × 语言对照（14 主题）
 
 | 分组目录 | 主题 | 中文 | 英文 |
 |---|---|---|---|
@@ -21,12 +21,13 @@
 | `plans/` | SSH 远程开发 | [ssh-remote.md](plans/ssh-remote.md) | [ssh-remote.en.md](plans/ssh-remote.en.md) |
 | `plans/` | 协议上游升级与 Roadmap | [protocol-upstream.md](plans/protocol-upstream.md) | [protocol-upstream.en.md](plans/protocol-upstream.en.md) |
 | `plans/` | 远程守护进程与移动端蓝图 | [remote-daemon.md](plans/remote-daemon.md) | [remote-daemon.en.md](plans/remote-daemon.en.md) |
+| `plugins/` | 桌面端 WASM 插件 API 指南 | [desktop-api.md](plugins/desktop-api.md) | [desktop-api.en.md](plugins/desktop-api.en.md) |
 
 ## 约定与硬约束
 
 - **双语同步**：除 [development/changelog.md](development/changelog.md) 外，每个主题必须同时维护 `.md` 与 `.en.md` 两份；改其一必须同步另一份，且**英文文档互链必须指向 `.en.md`**（有英文版时不得指向中文 `.md`），也不得在英文锚点中使用中文标题片段。
 - **链接用相对路径**：统一使用相对路径（如 `architecture.md`、`../guides/user-guide.md`、`../../README.md`），不用仓库根路径。
-- **四组两级子目录结构**：本目录按受众与职能分为 `architecture/`、`guides/`、`development/`、`plans/` 四个子目录，`docs/AGENTS.md` 留在根目录作总导航。增删或移动文件时须同步根 `README(.en).md`、`AGENTS.md`、本表及既有引用。
+- **五组两级子目录结构**：本目录按受众与职能分为 `architecture/`、`guides/`、`development/`、`plans/`、`plugins/` 五个子目录，`docs/AGENTS.md` 留在根目录作总导航。增删或移动文件时须同步根 `README(.en).md`、`AGENTS.md`、本表及既有引用。
 - **静态门禁（L1 / `docs-gate.yml`）**：
   - [../tests/static/doc-hygiene.mjs](../tests/static/doc-hygiene.mjs) 校验现状文档无已退役技术栈过期措辞、全部相对链接有效、`docs/AGENTS.md` 全量登记无孤儿文件、英文版互链规范；
   - [../tests/static/run.sh](../tests/static/run.sh) 校验 `architecture/capabilities.md` 头部 `> 最近审计：submodule \`<sha>\`` 与 `zhuye-agent` 指针一致、`development/changelog.md` 覆盖根 `Cargo.toml` 当前版本，以及核心文档齐备；

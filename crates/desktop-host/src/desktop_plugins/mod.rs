@@ -158,7 +158,11 @@ impl DesktopPluginManager {
             &keys,
         );
         for (id, err) in &outcome.errors {
-            self.push_log(id, PluginLogLevel::Error, format!("加载桌面清单失败: {err}"));
+            self.push_log(
+                id,
+                PluginLogLevel::Error,
+                format!("加载桌面清单失败: {err}"),
+            );
         }
         let mut consent_reqs = Vec::new();
         let mut health_guard = self.health.write();

@@ -2,13 +2,36 @@
 
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    AnyElement, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled, div, px,
 };
-use zhuye_plugin_api::{UiAction, UiChartKind, UiChartSeries, UiKeyValueItem, UiSelectOption, UiTableColumn};
+use zhuye_plugin_api::{
+    UiAction, UiChartKind, UiChartSeries, UiKeyValueItem, UiSelectOption, UiTableColumn, UiTone,
+};
 
 use super::sdui_renderer::execute_ui_action;
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
+
+pub(super) fn tone_color(tone: UiTone, t: &ZhuyeTheme) -> Hsla {
+    match tone {
+        UiTone::Default => t.fg,
+        UiTone::Muted => t.fg_3,
+        UiTone::Accent => t.accent,
+        UiTone::Success => t.ok,
+        UiTone::Warning => t.warn,
+        UiTone::Danger => t.danger,
+    }
+}
+
+pub(super) fn tone_bg(tone: UiTone, t: &ZhuyeTheme) -> Hsla {
+    match tone {
+        UiTone::Accent => t.accent_bg,
+        UiTone::Success => t.ok_bg,
+        UiTone::Warning => t.warn_bg,
+        UiTone::Danger => t.danger_bg,
+        _ => t.fill,
+    }
+}
 
 pub(super) fn render_progress_node(
     elem_id: ElementId,
@@ -19,7 +42,12 @@ pub(super) fn render_progress_node(
     let pct = value.clamp(0.0, 1.0);
     let mut el = div().id(elem_id).w_full().flex().flex_col().gap(px(4.0));
     if let Some(l) = label {
-        el = el.child(div().text_size(px(t.fs_xs)).text_color(t.fg_3).child(l.to_string()));
+        el = el.child(
+            div()
+                .text_size(px(t.fs_xs))
+                .text_color(t.fg_3)
+                .child(l.to_string()),
+        );
     }
     el.child(
         div()
@@ -49,8 +77,18 @@ pub(super) fn render_kv_list(
                 .py(px(3.0))
                 .border_b_1()
                 .border_color(t.line)
-                .child(div().text_size(px(t.fs_xs)).text_color(t.fg_3).child(item.key.clone()))
-                .child(div().text_size(px(t.fs_xs)).text_color(t.fg).child(item.value.clone())),
+                .child(
+                    div()
+                        .text_size(px(t.fs_xs))
+                        .text_color(t.fg_3)
+                        .child(item.key.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(px(t.fs_xs))
+                        .text_color(t.fg)
+                        .child(item.value.clone()),
+                ),
         );
     }
     el.into_any_element()
@@ -71,7 +109,11 @@ pub(super) fn render_table_node(
         .overflow_hidden()
         .flex()
         .flex_col();
-    let mut hdr = div().flex().bg(t.surface_2).border_b_1().border_color(t.line);
+    let mut hdr = div()
+        .flex()
+        .bg(t.surface_2)
+        .border_b_1()
+        .border_color(t.line);
     for col in columns {
         hdr = hdr.child(
             div()
@@ -251,7 +293,12 @@ pub(super) fn render_toggle_node(
             .size(px(14.0))
             .text_color(if checked { t.accent } else { t.fg_4 }),
         )
-        .child(div().text_size(px(t.fs_xs)).text_color(t.fg_2).child(label.to_string()))
+        .child(
+            div()
+                .text_size(px(t.fs_xs))
+                .text_color(t.fg_2)
+                .child(label.to_string()),
+        )
         .into_any_element()
 }
 
@@ -294,19 +341,34 @@ pub(super) fn render_input_preview(
         .into_any_element()
 }
 
-pub(super) fn render_select_node(
-    elem_id: ElementId,
-    plugin_id: &str,
-    view_id: &str,
-    label: Option<&str>,
-    value: Option<&str>,
-    options: &[UiSelectOption],
-    action_id: &str,
-    t: &ZhuyeTheme,
-) -> AnyElement {
+pub(super) struct SelectNodeProps<'a> {
+    pub(super) elem_id: ElementId,
+    pub(super) plugin_id: &'a str,
+    pub(super) view_id: &'a str,
+    pub(super) label: Option<&'a str>,
+    pub(super) value: Option<&'a str>,
+    pub(super) options: &'a [UiSelectOption],
+    pub(super) action_id: &'a str,
+}
+
+pub(super) fn render_select_node(props: SelectNodeProps<'_>, t: &ZhuyeTheme) -> AnyElement {
+    let SelectNodeProps {
+        elem_id,
+        plugin_id,
+        view_id,
+        label,
+        value,
+        options,
+        action_id,
+    } = props;
     let mut row = div().id(elem_id).w_full().flex().flex_col().gap(px(4.0));
     if let Some(l) = label {
-        row = row.child(div().text_size(px(t.fs_xs)).text_color(t.fg_3).child(l.to_string()));
+        row = row.child(
+            div()
+                .text_size(px(t.fs_xs))
+                .text_color(t.fg_3)
+                .child(l.to_string()),
+        );
     }
     let mut chips = div().flex().flex_wrap().gap(px(4.0));
     for opt in options {

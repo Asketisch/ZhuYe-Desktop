@@ -58,7 +58,10 @@ pub fn handle_plugin_deep_link(raw: &str, cx: &mut App) -> bool {
     };
     let handler_cmd = PluginUiStore::handle(cx).and_then(|h| {
         let store = h.read(cx);
-        let snap = store.plugins.iter().find(|p| p.plugin_id == link.plugin_id)?;
+        let snap = store
+            .plugins
+            .iter()
+            .find(|p| p.plugin_id == link.plugin_id)?;
         snap.contributes
             .uri_handlers
             .iter()

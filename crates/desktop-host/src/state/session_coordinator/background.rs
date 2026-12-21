@@ -323,3 +323,30 @@ pub(super) fn contains_thread_for_session(
         .iter()
         .any(|(s, t)| *s == sid && Arc::ptr_eq(t, thread))
 }
+
+/// 查找后台保活表中指定的会话线程句柄（供移动端 Web 实时挂载，不摘除后台表）。
+pub(super) fn find_background_thread(
+    coord: &SessionCoordinator,
+    sid: ThreadId,
+) -> Option<Arc<AgentThread>> {
+    coord
+        .bg_state
+        .lock()
+        .threads
+        .iter()
+        .find(|(s, _)| *s == sid)
+        .map(|(_, t)| Arc::clone(t))
+}
+
+/// 列出后台保活表中全部 `(ThreadId, Arc<AgentThread>)` 快照。
+pub(super) fn list_background_threads(
+    coord: &SessionCoordinator,
+) -> Vec<(ThreadId, Arc<AgentThread>)> {
+    coord
+        .bg_state
+        .lock()
+        .threads
+        .iter()
+        .map(|(s, t)| (*s, Arc::clone(t)))
+        .collect()
+}

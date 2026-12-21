@@ -219,15 +219,13 @@ pub async fn save_plugin_config(
                 && secret_str != "***"
             {
                 let _ = crate::desktop_plugins::permissions::write_plugin_secret(
-                    bare,
-                    field,
-                    secret_str,
+                    bare, field, secret_str,
                 );
             }
         }
     }
-    let sync_remote_values = (bare == crate::remote_ext::REMOTE_PLUGIN_NAME)
-        .then(|| normalized_values.clone());
+    let sync_remote_values =
+        (bare == crate::remote_ext::REMOTE_PLUGIN_NAME).then(|| normalized_values.clone());
     crate::state::config_tx::mutate_config(
         agent,
         crate::state::config_tx::ReloadMode::Strict,

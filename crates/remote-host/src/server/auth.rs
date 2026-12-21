@@ -108,8 +108,10 @@ pub fn extract_request_token(headers: &[(String, String)], query: Option<&str>) 
 
 pub(super) fn query_has_token(query: Option<&str>) -> bool {
     query.is_some_and(|q| {
-        q.split('&')
-            .any(|p| p.split_once('=').is_some_and(|(k, v)| k == "token" && !v.is_empty()))
+        q.split('&').any(|p| {
+            p.split_once('=')
+                .is_some_and(|(k, v)| k == "token" && !v.is_empty())
+        })
     })
 }
 
@@ -132,7 +134,9 @@ pub fn verify_same_origin(headers: &[(String, String)]) -> Result<(), &'static s
     if origin.is_empty() || origin.eq_ignore_ascii_case("null") {
         return Err("cross-origin request blocked (null origin)");
     }
-    let Some(host_raw) = header_value(headers, "host").map(str::trim).filter(|h| !h.is_empty())
+    let Some(host_raw) = header_value(headers, "host")
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
     else {
         return Err("missing Host header for Origin check");
     };
@@ -154,7 +158,11 @@ pub fn verify_same_origin(headers: &[(String, String)]) -> Result<(), &'static s
     let host_no_default = host_raw
         .strip_suffix(":443")
         .filter(|_| parsed.scheme() == "https")
-        .or_else(|| host_raw.strip_suffix(":80").filter(|_| parsed.scheme() == "http"))
+        .or_else(|| {
+            host_raw
+                .strip_suffix(":80")
+                .filter(|_| parsed.scheme() == "http")
+        })
         .unwrap_or(host_raw);
     if origin_authority.eq_ignore_ascii_case(host_no_default) {
         return Ok(());
@@ -274,7 +282,15 @@ pub async fn authorize_web_shell(
     self_user_id: Option<i64>,
     provided_token: Option<&str>,
 ) -> AuthOutcome {
-    match authorize_request(peer_ip, trust_mode, expected_token, self_user_id, provided_token).await {
+    match authorize_request(
+        peer_ip,
+        trust_mode,
+        expected_token,
+        self_user_id,
+        provided_token,
+    )
+    .await
+    {
         AuthOutcome::Unauthorized(_) => AuthOutcome::ShowLogin,
         other => other,
     }

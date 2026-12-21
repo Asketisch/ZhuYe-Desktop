@@ -22,6 +22,10 @@ pub const RADIUS_MD: f32 = 8.0;
 pub const RADIUS_LG: f32 = 12.0;
 pub const RADIUS_XL: f32 = 18.0;
 
+/// 二维码恒定高对比配色（不随深浅主题反转，保证手机扫码识别可靠）。
+pub const QR_INK_HEX: u32 = 0x111111;
+pub const QR_BG_HEX: u32 = 0xffffff;
+
 /// 主题外观偏好三态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

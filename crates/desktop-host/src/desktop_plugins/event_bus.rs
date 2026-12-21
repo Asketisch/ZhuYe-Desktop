@@ -9,18 +9,22 @@ use super::loader::LoadedDesktopPlugin;
 /// 判断某桌面事件是否应当激活或投递给指定插件。
 pub(crate) fn plugin_matches_event(plugin: &LoadedDesktopPlugin, event: &DesktopEvent) -> bool {
     let topic = event.topic();
-    plugin.manifest.activation_events.iter().any(|ev| match (ev, event) {
-        (ActivationEvent::Startup, _) => true,
-        (ActivationEvent::Event { topic: t }, _) => t == "*" || t == topic,
-        (ActivationEvent::Command { id }, DesktopEvent::CommandInvoked { command_id, .. }) => {
-            id == command_id
-        }
-        (ActivationEvent::View { id }, DesktopEvent::UiAction { view_id, .. }) => id == view_id,
-        (ActivationEvent::Uri { path_prefix }, DesktopEvent::UriOpened { path, .. }) => {
-            path.starts_with(path_prefix)
-        }
-        _ => false,
-    })
+    plugin
+        .manifest
+        .activation_events
+        .iter()
+        .any(|ev| match (ev, event) {
+            (ActivationEvent::Startup, _) => true,
+            (ActivationEvent::Event { topic: t }, _) => t == "*" || t == topic,
+            (ActivationEvent::Command { id }, DesktopEvent::CommandInvoked { command_id, .. }) => {
+                id == command_id
+            }
+            (ActivationEvent::View { id }, DesktopEvent::UiAction { view_id, .. }) => id == view_id,
+            (ActivationEvent::Uri { path_prefix }, DesktopEvent::UriOpened { path, .. }) => {
+                path.starts_with(path_prefix)
+            }
+            _ => false,
+        })
 }
 
 /// 从已加载桌面插件清单中筛出对指定事件感兴趣的目标插件 ID（有序去重）。
@@ -44,9 +48,7 @@ pub(crate) fn find_fence_renderer_plugin(
 ) -> Option<String> {
     let needle = lang.trim().to_ascii_lowercase();
     plugins.iter().find_map(|p| {
-        if p.manifest.wasm.is_none() {
-            return None;
-        }
+        p.manifest.wasm.as_ref()?;
         let hit = p.manifest.contributes.renderers.iter().any(|r| {
             matches!(&r.target, zhuye_plugin_api::RendererTarget::Fence { lang: l } if l.eq_ignore_ascii_case(&needle))
         });
@@ -60,9 +62,7 @@ pub(crate) fn find_tool_renderer_plugin(
     tool_name: &str,
 ) -> Option<String> {
     plugins.iter().find_map(|p| {
-        if p.manifest.wasm.is_none() {
-            return None;
-        }
+        p.manifest.wasm.as_ref()?;
         let hit = p.manifest.contributes.renderers.iter().any(|r| {
             let zhuye_plugin_api::RendererTarget::ToolCard { pattern } = &r.target else {
                 return false;
@@ -79,9 +79,7 @@ pub(crate) fn find_custom_card_plugin(
     kind: &str,
 ) -> Option<String> {
     plugins.iter().find_map(|p| {
-        if p.manifest.wasm.is_none() {
-            return None;
-        }
+        p.manifest.wasm.as_ref()?;
         let hit = p.manifest.contributes.renderers.iter().any(|r| {
             matches!(&r.target, zhuye_plugin_api::RendererTarget::CustomCard { kind: k } if k == kind)
         });
@@ -96,9 +94,7 @@ pub(crate) fn find_mention_provider_plugin(
 ) -> Option<String> {
     let needle = prefix.trim().to_ascii_lowercase();
     plugins.iter().find_map(|p| {
-        if p.manifest.wasm.is_none() {
-            return None;
-        }
+        p.manifest.wasm.as_ref()?;
         let hit = p
             .manifest
             .contributes

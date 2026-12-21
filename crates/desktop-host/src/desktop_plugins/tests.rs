@@ -89,11 +89,7 @@ fn loader_and_event_bus_route_tier0_and_wasm_declarations() {
         "name = \"Nord\"\nappearance = \"dark\"\n[colors]\nbg = \"#2e3440\"\naccent = \"#88c0d0\"\n",
     )
     .unwrap();
-    std::fs::write(
-        locales_dir.join("ja.json"),
-        r#"{"nav.settings": "設定"}"#,
-    )
-    .unwrap();
+    std::fs::write(locales_dir.join("ja.json"), r#"{"nav.settings": "設定"}"#).unwrap();
     std::fs::write(dir.path().join("plugin.wasm"), b"\0asm\x01\x00\x00\x00").unwrap();
     std::fs::write(
         dir.path().join("desktop.toml"),
@@ -135,36 +131,28 @@ target = { type = "tool_card", pattern = "github_*" }
     )
     .unwrap();
 
-    let loaded = load_single_desktop_plugin(
-        "demo-pack",
-        "0.1.0",
-        dir.path(),
-        TrustTier::LocalDev,
-        &[],
-    )
-    .expect("load ok")
-    .expect("has desktop.toml");
+    let loaded =
+        load_single_desktop_plugin("demo-pack", "0.1.0", dir.path(), TrustTier::LocalDev, &[])
+            .expect("load ok")
+            .expect("has desktop.toml");
 
     assert_eq!(loaded.themes.len(), 1);
     assert_eq!(loaded.themes[0].full_id, "ext:demo-pack:nord");
     assert_eq!(loaded.locales.len(), 1);
     assert_eq!(
-        loaded.locales[0].entries.get("nav.settings").map(String::as_str),
+        loaded.locales[0]
+            .entries
+            .get("nav.settings")
+            .map(String::as_str),
         Some("設定")
     );
 
     let list = vec![loaded];
-    let matched = matching_plugins_for_event(
-        &list,
-        &DesktopEvent::WorkspaceChanged { path: None },
-    );
+    let matched = matching_plugins_for_event(&list, &DesktopEvent::WorkspaceChanged { path: None });
     assert_eq!(matched, vec!["demo-pack".to_string()]);
     assert!(
-        matching_plugins_for_event(
-            &list,
-            &DesktopEvent::TurnStarted { session_id: None },
-        )
-        .is_empty()
+        matching_plugins_for_event(&list, &DesktopEvent::TurnStarted { session_id: None },)
+            .is_empty()
     );
     assert_eq!(
         find_fence_renderer_plugin(&list, "CSV-CHART").as_deref(),

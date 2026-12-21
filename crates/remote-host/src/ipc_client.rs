@@ -264,14 +264,17 @@ mod tests {
         });
 
         loop {
-            let msg: RemoteToHostMsg = read_frame(&mut host_stream).await.expect("read reverse req");
+            let msg: RemoteToHostMsg = read_frame(&mut host_stream)
+                .await
+                .expect("read reverse req");
             if matches!(msg, RemoteToHostMsg::ReverseRequest { .. }) {
                 break;
             }
         }
 
         // 在反向请求尚未响应时直接发送非法帧并关闭连接（模拟异常帧/断链）。
-        let bad_payload = b"{\"kind\":\"reverse_response\",\"rev_id\":1,\"result\":\"not-an-enum\"}";
+        let bad_payload =
+            b"{\"kind\":\"reverse_response\",\"rev_id\":1,\"result\":\"not-an-enum\"}";
         host_stream
             .write_all(&(bad_payload.len() as u32).to_le_bytes())
             .await

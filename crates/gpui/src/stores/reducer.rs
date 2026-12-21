@@ -468,7 +468,11 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
                     .turns
                     .iter()
                     .find(|t| t.id == sub_id)
-                    .is_some_and(|t| t.items.iter().any(|it| matches!(it, TurnItem::UserText { .. })));
+                    .is_some_and(|t| {
+                        t.items
+                            .iter()
+                            .any(|it| matches!(it, TurnItem::UserText { .. }))
+                    });
                 if !already_has && !sub_id.is_empty() && sub_id != EVENT_ID_NONE {
                     append_item(
                         &mut state.current.turns,

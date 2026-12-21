@@ -135,15 +135,18 @@ pub(crate) fn desktop_engine() -> &'static WasmEngine {
         let engine_ref = engine.clone();
         std::thread::Builder::new()
             .name("zhuye-desktop-wasm-epoch".into())
-            .spawn(move || loop {
-                {
-                    let mut active = state.active_calls.lock().unwrap_or_else(|e| e.into_inner());
-                    while *active == 0 {
-                        active = state.cv.wait(active).unwrap_or_else(|e| e.into_inner());
+            .spawn(move || {
+                loop {
+                    {
+                        let mut active =
+                            state.active_calls.lock().unwrap_or_else(|e| e.into_inner());
+                        while *active == 0 {
+                            active = state.cv.wait(active).unwrap_or_else(|e| e.into_inner());
+                        }
                     }
+                    std::thread::sleep(EPOCH_TICK);
+                    engine_ref.increment_epoch();
                 }
-                std::thread::sleep(EPOCH_TICK);
-                engine_ref.increment_epoch();
             })
             .expect("启动桌面 WASM epoch 线程失败");
     });

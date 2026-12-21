@@ -55,8 +55,8 @@ async fn shared_local_workspaces_filters_missing_dirs_and_preserves_spaced_paths
 #[test]
 fn live_preview_caps_text_tracks_tools_and_clears_on_turn_complete() {
     use zhuye_protocol::{
-        AgentMessageDelta, Event, EventMsg, ThreadId, ToolCallBeginEvent, ToolCallEndEvent,
-        ToolOutput, TurnCompleteEvent, TurnId, TurnStatus, TokenUsage,
+        AgentMessageDelta, Event, EventMsg, ThreadId, TokenUsage, ToolCallBeginEvent,
+        ToolCallEndEvent, ToolOutput, TurnCompleteEvent, TurnId, TurnStatus,
     };
     let sid = ThreadId::new();
     let mut map = std::collections::HashMap::new();
@@ -136,7 +136,10 @@ async fn live_attached_stream_refuses_shutdown_and_keeps_host_thread_alive() {
         None,
     )
     .expect("construct thread");
-    agent.inner.sessions.bind_foreground_for_test(sid, thread.clone());
+    agent
+        .inner
+        .sessions
+        .bind_foreground_for_test(sid, thread.clone());
     let mut scoped_rx = agent.inner.sessions.subscribe_scoped_events();
 
     let pool = hosted_pool::HostedSessionPool::new();
@@ -148,12 +151,7 @@ async fn live_attached_stream_refuses_shutdown_and_keeps_host_thread_alive() {
     assert_eq!(opened_sid, sid.to_string());
 
     let err = pool
-        .submit_stream(
-            &agent,
-            &tx,
-            42,
-            Submission::with_id("sd-1", Op::Shutdown),
-        )
+        .submit_stream(&agent, &tx, 42, Submission::with_id("sd-1", Op::Shutdown))
         .await
         .expect_err("live session must refuse remote Shutdown");
     assert!(err.contains("禁止"));
@@ -176,7 +174,10 @@ async fn live_attached_stream_refuses_shutdown_and_keeps_host_thread_alive() {
             break;
         }
     }
-    assert!(saw_echo, "expected zhuye.remote_user_input echo on scoped_tx");
+    assert!(
+        saw_echo,
+        "expected zhuye.remote_user_input echo on scoped_tx"
+    );
 
     pool.close_stream(42).await;
     assert!(

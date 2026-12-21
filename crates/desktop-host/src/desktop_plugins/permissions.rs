@@ -173,11 +173,7 @@ pub(crate) fn read_plugin_secret(plugin_id: &str, key: &str) -> Result<Option<St
 }
 
 /// 写入插件命名空间下的加密密钥。
-pub(crate) fn write_plugin_secret(
-    plugin_id: &str,
-    key: &str,
-    value: &str,
-) -> Result<(), String> {
+pub(crate) fn write_plugin_secret(plugin_id: &str, key: &str, value: &str) -> Result<(), String> {
     let store = zhuye_secrets::SecretStore::open(zhuye_config::default_secrets_dir())
         .map_err(|e| format!("打开密钥库失败: {e}"))?;
     let full = plugin_secret_key(plugin_id, key);

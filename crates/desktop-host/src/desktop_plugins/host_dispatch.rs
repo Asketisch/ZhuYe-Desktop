@@ -104,8 +104,12 @@ impl DesktopHostState {
         }
         let p = Path::new(rel);
         if p.is_absolute()
-            || p.components()
-                .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+            || p.components().any(|c| {
+                matches!(
+                    c,
+                    Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                )
+            })
         {
             return Err(format!("拒绝越界工作区路径: '{rel}'"));
         }
@@ -302,7 +306,10 @@ impl wit_full::zhuye::desktop::host_capabilities::Host for DesktopHostState {
         self.check_perm(&PluginPermission::Notifications)?;
         let v: serde_json::Value = serde_json::from_str(&notification_json)
             .map_err(|e| format!("解析通知 JSON 失败: {e}"))?;
-        let title = v.get("title").and_then(|s| s.as_str()).unwrap_or("插件通知");
+        let title = v
+            .get("title")
+            .and_then(|s| s.as_str())
+            .unwrap_or("插件通知");
         let body = v.get("body").and_then(|s| s.as_str()).unwrap_or("");
         emit_ui_event(
             &self.agent,
@@ -381,10 +388,11 @@ impl wit_full::zhuye::desktop::host_capabilities::Host for DesktopHostState {
             return Err("拒绝列举工作区外目录".into());
         }
         let mut names = Vec::new();
-        for entry in std::fs::read_dir(&canon).map_err(|e| format!("读取目录失败: {e}"))? {
-            if let Ok(e) = entry {
-                names.push(e.file_name().to_string_lossy().into_owned());
-            }
+        for e in std::fs::read_dir(&canon)
+            .map_err(|e| format!("读取目录失败: {e}"))?
+            .flatten()
+        {
+            names.push(e.file_name().to_string_lossy().into_owned());
         }
         names.sort();
         serde_json::to_string(&names).map_err(|e| e.to_string())

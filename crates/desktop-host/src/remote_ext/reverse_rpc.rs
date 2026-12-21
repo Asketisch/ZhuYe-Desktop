@@ -49,8 +49,8 @@ pub(crate) async fn handle_reverse_request(
             super::live_sessions::list_live_sessions(agent, hosted_sessions).await,
         )),
         HostReverseReq::GetSessionSnapshot { sid, workspace } => {
-            let snap = super::live_sessions::session_snapshot(agent, &sid, workspace.as_deref())
-                .await?;
+            let snap =
+                super::live_sessions::session_snapshot(agent, &sid, workspace.as_deref()).await?;
             Ok(HostReverseResp::Json(snap))
         }
         HostReverseReq::GetSshSecret { host_name } => {

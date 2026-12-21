@@ -38,7 +38,10 @@ pub(super) async fn handle_mobile_auth(
             return (st, msg, Vec::new());
         }
     };
-    let has_token = cfg.auth_token.as_deref().is_some_and(|t| !t.trim().is_empty());
+    let has_token = cfg
+        .auth_token
+        .as_deref()
+        .is_some_and(|t| !t.trim().is_empty());
     let needs_token = matches!(
         cfg.trust_mode,
         TailscaleTrustMode::TokenOnly | TailscaleTrustMode::SameUserPlusToken
@@ -82,7 +85,11 @@ pub(super) async fn serve_qr_svg(
     query: &HashMap<String, String>,
     keep_alive: bool,
 ) -> std::io::Result<()> {
-    let target = if let Some(raw) = query.get("url").map(String::as_str).filter(|s| !s.is_empty()) {
+    let target = if let Some(raw) = query
+        .get("url")
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+    {
         let Ok(parsed) = url::Url::parse(raw) else {
             return write_json_with_headers(
                 stream,

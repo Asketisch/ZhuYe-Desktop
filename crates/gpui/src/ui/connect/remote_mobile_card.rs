@@ -2,14 +2,14 @@
 
 use gpui_kit::{
     ClipboardItem, Context, ParentElement as _, StatefulInteractiveElement as _, Styled, div,
-    prelude::FluentBuilder as _, px, rgb,
+    prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services::connect::{QrMatrix, encode_qr};
 
 use super::remote_page::RemotePageView;
 use super::remote_tailscale_peer::switch_item;
 use crate::app::HostRuntime;
-use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
+use crate::theme::tokens::{QR_BG_HEX, QR_INK_HEX, RADIUS_MD, RADIUS_SM, ZhuyeTheme, rgb_hex};
 use crate::ui::primitives::{ToastDispatch, badge_pill, pill_btn, tr, tr_vars};
 
 fn encode_query_val(raw: &str) -> String {
@@ -45,7 +45,11 @@ fn render_qr_matrix(matrix: &QrMatrix, module_px: f32) -> gpui_kit::Div {
             }
             let span_w = (c - start) as f32 * module_px;
             let seg = div().h(px(module_px)).w(px(span_w));
-            row = row.child(if dark { seg.bg(rgb(0x111111)) } else { seg });
+            row = row.child(if dark {
+                seg.bg(rgb_hex(QR_INK_HEX))
+            } else {
+                seg
+            });
         }
         rows.push(row);
     }
@@ -54,7 +58,7 @@ fn render_qr_matrix(matrix: &QrMatrix, module_px: f32) -> gpui_kit::Div {
         .h(px(total_px))
         .p(px(quiet as f32 * module_px))
         .rounded(px(RADIUS_SM))
-        .bg(rgb(0xffffff))
+        .bg(rgb_hex(QR_BG_HEX))
         .flex()
         .flex_col()
         .flex_shrink_0()
@@ -104,7 +108,11 @@ impl RemotePageView {
             .map(|p| self.derive_mobile_url(p, None));
         let qr_res = active_url.as_deref().map(encode_qr);
         let badge_text = match (enabled, port) {
-            (true, Some(p)) => tr_vars("remote.mobile.badgeListening", &[("port", p.to_string())], cx),
+            (true, Some(p)) => tr_vars(
+                "remote.mobile.badgeListening",
+                &[("port", p.to_string())],
+                cx,
+            ),
             (true, None) => tr("remote.mobile.badgeStopped", cx),
             (false, _) => tr("remote.mobile.badgeDisabled", cx),
         };
@@ -259,16 +267,9 @@ impl RemotePageView {
                                             ))
                                         }),
                                 )
-                                .child(
-                                    div()
-                                        .text_size(px(t.fs_xs))
-                                        .text_color(t.fg_4)
-                                        .child(tr_vars(
-                                            "remote.mobile.httpsHint",
-                                            &[("cmd", https_cmd)],
-                                            cx,
-                                        )),
-                                ),
+                                .child(div().text_size(px(t.fs_xs)).text_color(t.fg_4).child(
+                                    tr_vars("remote.mobile.httpsHint", &[("cmd", https_cmd)], cx),
+                                )),
                         ),
                 )
             })

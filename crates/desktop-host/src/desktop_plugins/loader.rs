@@ -72,8 +72,8 @@ pub(crate) fn load_single_desktop_plugin(
     }
     let raw = std::fs::read_to_string(&canon_manifest)
         .map_err(|e| format!("读取 desktop.toml 失败: {e}"))?;
-    let manifest = parse_desktop_manifest(&raw, Some(env!("CARGO_PKG_VERSION")))
-        .map_err(|e| e.to_string())?;
+    let manifest =
+        parse_desktop_manifest(&raw, Some(env!("CARGO_PKG_VERSION"))).map_err(|e| e.to_string())?;
     let plugin_id = manifest
         .id
         .clone()
@@ -145,8 +145,7 @@ pub(crate) fn scan_desktop_plugins(
             .map(|id| id.name().to_string())
             .unwrap_or_else(|_| s.split('@').next().unwrap_or(s).trim().to_string())
     };
-    let enabled: std::collections::HashSet<String> =
-        enabled_raw.iter().map(|s| bare(s)).collect();
+    let enabled: std::collections::HashSet<String> = enabled_raw.iter().map(|s| bare(s)).collect();
     let disabled: std::collections::HashSet<String> =
         disabled_raw.iter().map(|s| bare(s)).collect();
 
@@ -159,8 +158,13 @@ pub(crate) fn scan_desktop_plugins(
                 .push((id.clone(), format!("开发链接目录不存在: {}", dir.display())));
             continue;
         }
-        match load_single_desktop_plugin(id, "0.0.0-dev", dir, TrustTier::LocalDev, trusted_keys_hex)
-        {
+        match load_single_desktop_plugin(
+            id,
+            "0.0.0-dev",
+            dir,
+            TrustTier::LocalDev,
+            trusted_keys_hex,
+        ) {
             Ok(Some(loaded)) => {
                 seen.insert(loaded.plugin_id.clone());
                 out.themes.extend(loaded.themes.clone());
@@ -181,9 +185,7 @@ pub(crate) fn scan_desktop_plugins(
             if !enabled.contains(&name) || disabled.contains(&name) || seen.contains(&name) {
                 continue;
             }
-            let tier = if entry.checksum_sha256.is_some()
-                && pid.marketplace() == "inline"
-            {
+            let tier = if entry.checksum_sha256.is_some() && pid.marketplace() == "inline" {
                 TrustTier::Official
             } else {
                 TrustTier::Community
@@ -210,7 +212,6 @@ pub(crate) fn scan_desktop_plugins(
         }
     }
 
-    out.plugins
-        .sort_by(|a, b| a.plugin_id.cmp(&b.plugin_id));
+    out.plugins.sort_by(|a, b| a.plugin_id.cmp(&b.plugin_id));
     out
 }

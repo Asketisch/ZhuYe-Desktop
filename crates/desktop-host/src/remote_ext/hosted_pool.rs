@@ -39,10 +39,14 @@ enum StreamBacking {
 
 impl StreamBacking {
     fn sid(&self) -> ThreadId {
-        match self { Self::LiveAttached { sid, .. } | Self::IsolatedHosted { sid, .. } => *sid }
+        match self {
+            Self::LiveAttached { sid, .. } | Self::IsolatedHosted { sid, .. } => *sid,
+        }
     }
     fn thread(&self) -> &Arc<AgentThread> {
-        match self { Self::LiveAttached { thread, .. } | Self::IsolatedHosted { thread, .. } => thread }
+        match self {
+            Self::LiveAttached { thread, .. } | Self::IsolatedHosted { thread, .. } => thread,
+        }
     }
     fn is_live(&self) -> bool {
         matches!(self, Self::LiveAttached { .. })

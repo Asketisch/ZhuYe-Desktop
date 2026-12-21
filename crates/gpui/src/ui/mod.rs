@@ -326,7 +326,10 @@ impl HarnessAppShell {
                 .clone()
                 .into_any_element(),
             NavRoute::Plugin => {
-                let target = NavController::entity(cx).read(cx).active_plugin_view.clone();
+                let target = NavController::entity(cx)
+                    .read(cx)
+                    .active_plugin_view
+                    .clone();
                 match target {
                     Some((pid, vid)) => {
                         plugins::plugin_page_host::render_plugin_view_host(&pid, &vid, t, cx)

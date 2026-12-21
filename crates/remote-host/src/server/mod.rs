@@ -16,7 +16,6 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tokio::io::AsyncReadExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{RwLock, watch};
 use zhuye_remote_ipc::{HostReverseReq, HostReverseResp, SidecarPushEvent, TailscaleStatus};
@@ -26,8 +25,8 @@ use self::auth::{
     parse_query_map, verify_same_origin,
 };
 use self::http::{
-    KEEPALIVE_IDLE_TIMEOUT, MAX_BODY_BYTES, parse_http_headers, peek_headers, write_json_response,
-    write_json_with_headers, write_unauthorized,
+    KEEPALIVE_IDLE_TIMEOUT, parse_http_headers, peek_headers, read_request_body,
+    write_json_response, write_json_with_headers, write_unauthorized,
 };
 use self::mobile_api::{
     build_identity_json, dispatch_mobile_api, handle_mobile_auth, handle_mobile_logout,
@@ -131,7 +130,10 @@ pub async fn start_with_options(
     });
 
     tokio::spawn(async move {
-        tracing::info!(port = bound, "zhuye-remote-host P2P & mobile web server listening");
+        tracing::info!(
+            port = bound,
+            "zhuye-remote-host P2P & mobile web server listening"
+        );
         loop {
             tokio::select! {
                 _ = stop_rx.changed() => {
@@ -159,26 +161,6 @@ pub async fn start_with_options(
     });
 
     Ok((bound, stop_tx))
-}
-
-async fn read_request_body(
-    stream: &mut TcpStream,
-    parsed: &self::http::ParsedHeader,
-) -> Result<Vec<u8>, (u16, String)> {
-    if parsed.is_chunked {
-        return Err(json_err(501, "chunked transfer encoding not supported"));
-    }
-    if parsed.content_length > MAX_BODY_BYTES {
-        return Err(json_err(413, "request body too large"));
-    }
-    let mut raw = vec![0u8; parsed.header_end + parsed.content_length];
-    if tokio::time::timeout(Duration::from_secs(15), stream.read_exact(&mut raw))
-        .await
-        .is_err()
-    {
-        return Err(json_err(400, "request body timeout"));
-    }
-    Ok(raw[parsed.header_end..].to_vec())
 }
 
 async fn handle_connection(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<ServerContext>) {
@@ -268,7 +250,10 @@ async fn handle_connection(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<Ser
 
         // 2) 移动端 Cookie 换取 / 退出（强制 Origin 同源校验，未认证前可调用但仍受 Tailnet 边界约束）。
         if parsed.method == "POST"
-            && matches!(parsed.path.as_str(), "/mobile/api/auth" | "/mobile/api/logout")
+            && matches!(
+                parsed.path.as_str(),
+                "/mobile/api/auth" | "/mobile/api/logout"
+            )
         {
             if !cfg.enable_mobile_web {
                 let _ = write_json_response(
@@ -377,9 +362,15 @@ async fn handle_connection(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<Ser
                 return;
             }
             let _ = read_request_body(&mut stream, &parsed).await;
-            if serve_qr_svg(&mut stream, peer.ip(), &parsed.headers, &query_map, parsed.keep_alive)
-                .await
-                .is_err()
+            if serve_qr_svg(
+                &mut stream,
+                peer.ip(),
+                &parsed.headers,
+                &query_map,
+                parsed.keep_alive,
+            )
+            .await
+            .is_err()
                 || !parsed.keep_alive
             {
                 return;
@@ -398,7 +389,15 @@ async fn handle_connection(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<Ser
         let (status, resp_body) = if parsed.path.starts_with("/mobile/api/") {
             dispatch_mobile_api(&ctx, ts_live, &parsed.method, &parsed.path, &query_map).await
         } else {
-            dispatch_http(&ctx, ts_live, &parsed.method, &parsed.path, &query_map, &body).await
+            dispatch_http(
+                &ctx,
+                ts_live,
+                &parsed.method,
+                &parsed.path,
+                &query_map,
+                &body,
+            )
+            .await
         };
         if write_json_response(&mut stream, status, resp_body, parsed.keep_alive)
             .await

@@ -416,22 +416,12 @@ impl SessionCoordinator {
 
     /// 查找后台保活表中指定的会话线程句柄（供移动端 Web 实时挂载，不摘除后台表）。
     pub(crate) fn find_background_thread(&self, sid: ThreadId) -> Option<Arc<AgentThread>> {
-        self.bg_state
-            .lock()
-            .threads
-            .iter()
-            .find(|(s, _)| *s == sid)
-            .map(|(_, t)| Arc::clone(t))
+        background::find_background_thread(self, sid)
     }
 
     /// 列出后台保活表中全部 `(ThreadId, Arc<AgentThread>)` 快照。
     pub(crate) fn list_background_threads(&self) -> Vec<(ThreadId, Arc<AgentThread>)> {
-        self.bg_state
-            .lock()
-            .threads
-            .iter()
-            .map(|(s, t)| (*s, Arc::clone(t)))
-            .collect()
+        background::list_background_threads(self)
     }
 
     /// 读取指定会话的在途 Turn 内存预览快照。

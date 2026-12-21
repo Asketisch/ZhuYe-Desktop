@@ -76,7 +76,13 @@ pub(crate) async fn list_live_sessions(
     if let Some(fg_sid) = agent.bound_session_id()
         && let Some(fg_thread) = agent.current_thread()
     {
-        out.push(build_summary(agent, fg_sid, &fg_thread, "foreground", &titles));
+        out.push(build_summary(
+            agent,
+            fg_sid,
+            &fg_thread,
+            "foreground",
+            &titles,
+        ));
     } else if let Some(remote_sid) = agent.foreground_remote_session() {
         let (host, cwd) = agent
             .inner
@@ -100,7 +106,13 @@ pub(crate) async fn list_live_sessions(
         if out.iter().any(|s| s.session_id == bg_sid.to_string()) {
             continue;
         }
-        out.push(build_summary(agent, bg_sid, &bg_thread, "background", &titles));
+        out.push(build_summary(
+            agent,
+            bg_sid,
+            &bg_thread,
+            "background",
+            &titles,
+        ));
     }
 
     for (h_sid, h_thread) in hosted_pool.active_hosted_summaries(agent).await {

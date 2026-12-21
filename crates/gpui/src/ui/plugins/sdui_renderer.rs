@@ -6,15 +6,16 @@
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClipboardItem, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, Styled, div, px,
 };
 use zhuye_desktop_host::services;
 use zhuye_plugin_api::{UiAction, UiAlign, UiNode, UiTone};
 
 use super::sdui_controls::{
-    render_button_node, render_chart_node, render_input_preview, render_kv_list,
-    render_progress_node, render_select_node, render_table_node, render_toggle_node,
+    SelectNodeProps, render_button_node, render_chart_node, render_input_preview, render_kv_list,
+    render_progress_node, render_select_node, render_table_node, render_toggle_node, tone_bg,
+    tone_color,
 };
 use crate::app::HostRuntime;
 use crate::stores::AgentStoreHandle;
@@ -22,35 +23,10 @@ use crate::stores::aux_types::ToastKind;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 use crate::ui::nav::NavController;
 
-fn tone_color(tone: UiTone, t: &ZhuyeTheme) -> Hsla {
-    match tone {
-        UiTone::Default => t.fg,
-        UiTone::Muted => t.fg_3,
-        UiTone::Accent => t.accent,
-        UiTone::Success => t.ok,
-        UiTone::Warning => t.warn,
-        UiTone::Danger => t.danger,
-    }
-}
-
-fn tone_bg(tone: UiTone, t: &ZhuyeTheme) -> Hsla {
-    match tone {
-        UiTone::Accent => t.accent_bg,
-        UiTone::Success => t.ok_bg,
-        UiTone::Warning => t.warn_bg,
-        UiTone::Danger => t.danger_bg,
-        _ => t.fill,
-    }
-}
-
 /// 渲染任意 `UiNode` 节点为原生 GPUI 元素（稳定域名派生 `ElementId`）。
-pub fn render_ui_node(
-    plugin_id: &str,
-    view_id: &str,
-    node: &UiNode,
-    t: &ZhuyeTheme,
-) -> AnyElement {
-    let elem_id = ElementId::Name(format!("ext-ui:{plugin_id}:{view_id}:{}", node.node_id()).into());
+pub fn render_ui_node(plugin_id: &str, view_id: &str, node: &UiNode, t: &ZhuyeTheme) -> AnyElement {
+    let elem_id =
+        ElementId::Name(format!("ext-ui:{plugin_id}:{view_id}:{}", node.node_id()).into());
     match node {
         UiNode::Column {
             gap,
@@ -271,7 +247,12 @@ pub fn render_ui_node(
                         lang.clone()
                     }),
             )
-            .child(div().text_size(px(t.fs_xs)).text_color(t.fg_2).child(content.clone()))
+            .child(
+                div()
+                    .text_size(px(t.fs_xs))
+                    .text_color(t.fg_2)
+                    .child(content.clone()),
+            )
             .into_any_element(),
         UiNode::Diff { unified, .. } => div()
             .id(elem_id)
@@ -332,8 +313,13 @@ pub fn render_ui_node(
                         .child(t_str.clone()),
                 );
             }
-            el.child(div().text_size(px(t.fs_xs)).text_color(t.fg_2).child(message.clone()))
-                .into_any_element()
+            el.child(
+                div()
+                    .text_size(px(t.fs_xs))
+                    .text_color(t.fg_2)
+                    .child(message.clone()),
+            )
+            .into_any_element()
         }
         UiNode::Spinner { label, .. } => div()
             .id(elem_id)
@@ -342,7 +328,11 @@ pub fn render_ui_node(
             .gap(px(6.0))
             .text_size(px(t.fs_xs))
             .text_color(t.fg_3)
-            .child(Icon::new(IconName::Loader).size(px(12.0)).text_color(t.accent))
+            .child(
+                Icon::new(IconName::Loader)
+                    .size(px(12.0))
+                    .text_color(t.accent),
+            )
             .child(label.clone().unwrap_or_default())
             .into_any_element(),
         UiNode::Empty {
@@ -415,13 +405,15 @@ pub fn render_ui_node(
             action_id,
             ..
         } => render_select_node(
-            elem_id,
-            plugin_id,
-            view_id,
-            label.as_deref(),
-            value.as_deref(),
-            options,
-            action_id,
+            SelectNodeProps {
+                elem_id,
+                plugin_id,
+                view_id,
+                label: label.as_deref(),
+                value: value.as_deref(),
+                options,
+                action_id,
+            },
             t,
         ),
     }

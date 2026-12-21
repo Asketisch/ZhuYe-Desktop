@@ -17,15 +17,13 @@ pub(crate) fn load_dev_links(plugins_root: Option<&Path>) -> Vec<(String, PathBu
         return Vec::new();
     };
     let map: BTreeMap<String, String> = serde_json::from_str(&raw).unwrap_or_default();
-    map.into_iter().map(|(k, v)| (k, PathBuf::from(v))).collect()
+    map.into_iter()
+        .map(|(k, v)| (k, PathBuf::from(v)))
+        .collect()
 }
 
 /// 注册或更新一个本地开发插件链接（仅允许绝对目录且包含 `desktop.toml`）。
-pub(crate) fn upsert_dev_link(
-    plugins_root: &Path,
-    plugin_id: &str,
-    dir: &Path,
-) -> HostResult<()> {
+pub(crate) fn upsert_dev_link(plugins_root: &Path, plugin_id: &str, dir: &Path) -> HostResult<()> {
     let id = plugin_id.trim();
     if !zhuye_plugin_api::is_valid_plugin_slug(id) {
         return Err(HostError {
@@ -35,7 +33,10 @@ pub(crate) fn upsert_dev_link(
     let canon = dir.canonicalize().map_err(|e| HostError {
         msg: format!("无效插件目录 {}: {e}", dir.display()),
     })?;
-    if !canon.join(zhuye_plugin_api::DESKTOP_PLUGIN_MANIFEST_FILE).is_file() {
+    if !canon
+        .join(zhuye_plugin_api::DESKTOP_PLUGIN_MANIFEST_FILE)
+        .is_file()
+    {
         return Err(HostError {
             msg: format!(
                 "目录 {} 缺少 {}",

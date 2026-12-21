@@ -1,8 +1,8 @@
 //! 桌面端 WASM 插件 DevTools 检查器面板（嵌入 `TraceTab::Plugins`）。
 
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled, div, px,
+    App, ElementId, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
+    Styled, div, px,
 };
 use zhuye_desktop_host::services;
 use zhuye_plugin_api::{PluginHealthState, PluginLogLevel};
@@ -16,44 +16,50 @@ pub fn render_desktop_plugin_devtools(t: &ZhuyeTheme, cx: &App) -> gpui_kit::Div
     let metrics = services::desktop_plugins::wasm_desktop_metrics();
     let (plugins, logs) = if let Some(handle) = PluginUiStore::handle(cx) {
         let store = handle.read(cx);
-        (store.plugins.clone(), store.logs.iter().cloned().collect::<Vec<_>>())
+        (
+            store.plugins.clone(),
+            store.logs.iter().cloned().collect::<Vec<_>>(),
+        )
     } else {
         (Vec::new(), Vec::new())
     };
 
-    let mut root = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(12.0))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(8.0))
-                .child(metric_chip("缓存命中", metrics.cache_hits.to_string(), t))
-                .child(metric_chip("缓存未命中", metrics.cache_misses.to_string(), t))
-                .child(metric_chip("缓存组件", metrics.cache_entries.to_string(), t))
-                .child(metric_chip("累计调用", metrics.total_calls.to_string(), t))
-                .child(metric_chip("异常/超时", metrics.total_traps.to_string(), t))
-                .child(
-                    div()
-                        .id(ElementId::Name("ext-devtools-refresh".into()))
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .rounded(px(RADIUS_SM))
-                        .bg(t.fill)
-                        .cursor_pointer()
-                        .text_size(px(t.fs_xs))
-                        .text_color(t.fg)
-                        .on_click(|_, _, cx| {
-                            if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
-                                services::desktop_plugins::refresh_desktop_plugins(&host.agent);
-                            }
-                        })
-                        .child("重新扫描"),
-                ),
-        );
+    let mut root = div().w_full().flex().flex_col().gap(px(12.0)).child(
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.0))
+            .child(metric_chip("缓存命中", metrics.cache_hits.to_string(), t))
+            .child(metric_chip(
+                "缓存未命中",
+                metrics.cache_misses.to_string(),
+                t,
+            ))
+            .child(metric_chip(
+                "缓存组件",
+                metrics.cache_entries.to_string(),
+                t,
+            ))
+            .child(metric_chip("累计调用", metrics.total_calls.to_string(), t))
+            .child(metric_chip("异常/超时", metrics.total_traps.to_string(), t))
+            .child(
+                div()
+                    .id(ElementId::Name("ext-devtools-refresh".into()))
+                    .px(px(10.0))
+                    .py(px(5.0))
+                    .rounded(px(RADIUS_SM))
+                    .bg(t.fill)
+                    .cursor_pointer()
+                    .text_size(px(t.fs_xs))
+                    .text_color(t.fg)
+                    .on_click(|_, _, cx| {
+                        if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
+                            services::desktop_plugins::refresh_desktop_plugins(&host.agent);
+                        }
+                    })
+                    .child("重新扫描"),
+            ),
+    );
 
     let mut list = div().w_full().flex().flex_col().gap(px(8.0));
     if plugins.is_empty() {
