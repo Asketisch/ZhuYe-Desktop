@@ -176,7 +176,7 @@ def _run_autopilot_fire_budget_restart(cx: lib.DesktopCtx) -> None:
     hist = []
     while time.monotonic() < hist_deadline:
         hist = app1.invoke("zhuye_autopilot_history") or []
-        if hist and hist[0].get("status") != "in_progress":
+        if hist and hist[0].get("status") not in ("inProgress", "in_progress"):
             break
         time.sleep(0.1)
 
@@ -184,7 +184,7 @@ def _run_autopilot_fire_budget_restart(cx: lib.DesktopCtx) -> None:
         "ZHUYE_AUTOPILOT_TICK_SECS=1 到期触发真实执行并更新 autopilot_history",
         bool(ap_done)
         and bool(hist)
-        and hist[0].get("status") in ("succeeded", "completed", "success", "in_progress"),
+        and hist[0].get("status") == "success",
         f"event={lib.etype(ap_done)}, hist={hist[:1]}",
     )
     app1.close()
