@@ -369,7 +369,7 @@ if [ "$MODE" = "prepare" ]; then
     else
       echo "  1. 运行 ./scripts/release_preflight.sh"
     fi
-    echo "  2. bump 版本：${CARGO_TOML}（${CUR} → ${NEW}）+ cargo check 刷新 Cargo.lock"
+    echo "  2. bump 版本：${CARGO_TOML} 与 ${PLUGIN_TOML}（${CUR} → ${NEW}）+ cargo check 刷新 Cargo.lock"
     echo "  3. CHANGELOG「## 未发布」段改题为 ${NEW}，顶部补新「未发布」段"
     echo "  4. git commit -m 'chore(release): v${NEW} —— 版本 bump 与 CHANGELOG 转正'（不打 tag）"
     $NO_PUSH && echo "  5. (--no-push) 不推送 main" \
@@ -389,7 +389,7 @@ if [ "$MODE" = "prepare" ]; then
   bump_promote_and_refresh_lock "$CUR" "$NEW"
   ( cd "$ROOT" && bash tests/static/run.sh ) || die "静态门禁未过 —— 修完再发版。"
 
-  git -C "$ROOT" add "$CARGO_TOML" "$ROOT/Cargo.lock" "$CHANGELOG"
+  git -C "$ROOT" add "$CARGO_TOML" "$PLUGIN_TOML" "$ROOT/Cargo.lock" "$CHANGELOG"
   git -C "$ROOT" commit -m "chore(release): v$NEW —— 版本 bump 与 CHANGELOG 转正"
   echo "✓ 已提交 chore(release): v${NEW}（尚未打 tag）。"
 
@@ -520,7 +520,7 @@ if [ "$MODE" = "one-shot" ]; then
   bump_promote_and_refresh_lock "$CUR" "$NEW"
   ( cd "$ROOT" && bash tests/static/run.sh ) || die "静态门禁未过 —— 修完再发版。"
 
-  git -C "$ROOT" add "$CARGO_TOML" "$ROOT/Cargo.lock" "$CHANGELOG"
+  git -C "$ROOT" add "$CARGO_TOML" "$PLUGIN_TOML" "$ROOT/Cargo.lock" "$CHANGELOG"
   git -C "$ROOT" commit -m "chore(release): v$NEW —— 版本 bump 与 CHANGELOG 转正"
   git -C "$ROOT" tag -a "v$NEW" -m "烛夜桌面 v$NEW (Rust GPUI)"
 
