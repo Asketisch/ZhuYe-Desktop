@@ -4,6 +4,9 @@ use std::fs::{File, OpenOptions};
 
 use fs2::FileExt;
 use tokio::sync::MutexGuard;
+use zhuye_plugin::{PluginManager, PluginScope};
+
+use crate::error::{HostError, HostResult};
 
 /// 同时持有进程内异步互斥锁与跨进程文件排他锁，防止 Desktop 与 CLI 并发写坏索引。
 pub(crate) struct PluginDiskGuard {
@@ -71,4 +74,39 @@ pub(crate) fn version_gt(a: &str, b: &str) -> bool {
             .collect()
     };
     parse_fallback(na) > parse_fallback(nb)
+}
+
+pub(crate) fn load_plugin_manager() -> HostResult<PluginManager> {
+    let root = zhuye_plugin::default_plugins_root().ok_or_else(|| HostError {
+        msg: "no HOME dir for plugins root".into(),
+    })?;
+    PluginManager::load(root).map_err(|e| HostError {
+        msg: format!("load plugin state failed: {e}"),
+    })
+}
+
+pub(crate) fn load_known_marketplaces() -> HostResult<zhuye_plugin::KnownMarketplacesFile> {
+    let path = zhuye_plugin::default_marketplaces_path().ok_or_else(|| HostError {
+        msg: "no HOME dir for marketplaces.json".into(),
+    })?;
+    super::marketplace_ops::load_known_marketplaces_file(&path)
+}
+
+pub(crate) fn marketplace_kind_str(k: zhuye_config::schema::PluginMarketplaceKind) -> &'static str {
+    use zhuye_config::schema::PluginMarketplaceKind::*;
+    match k {
+        Directory => "directory",
+        File => "file",
+        Github => "github",
+        Url => "url",
+    }
+}
+
+pub(crate) fn scope_str(s: PluginScope) -> &'static str {
+    match s {
+        PluginScope::Managed => "managed",
+        PluginScope::User => "user",
+        PluginScope::Project => "project",
+        PluginScope::Local => "local",
+    }
 }

@@ -132,6 +132,30 @@ pub(super) fn spawn_gpui_scoped_consumer(
                 if sync_plugins {
                     crate::ui::nav::ShellActions::sync_active_plugins(cx);
                     zhuye_desktop_host::services::desktop_plugins::refresh_desktop_plugins(&agent);
+                    if let Some(store_ent) = PluginUiStore::handle(cx) {
+                        let agent_hints = agent.clone();
+                        let host_opt = cx.try_global::<crate::app::HostRuntime>().cloned();
+                        if let Some(host) = host_opt {
+                            cx.spawn(async move |cx| {
+                                if let Ok(hints) = host
+                                    .spawn(async move {
+                                        zhuye_desktop_host::services::plugins::list_plugin_ui_hints(
+                                            &agent_hints,
+                                        )
+                                        .await
+                                    })
+                                    .await
+                                {
+                                    cx.update(|cx| {
+                                        store_ent.update(cx, |store, cx| {
+                                            store.set_ui_hints(hints, cx);
+                                        });
+                                    });
+                                }
+                            })
+                            .detach();
+                        }
+                    }
                 }
                 for dev in desktop_events {
                     dispatch_desktop_plugin_event(dev, cx);
@@ -145,17 +169,15 @@ pub(super) fn spawn_gpui_scoped_consumer(
 fn dispatch_desktop_plugin_event(ev: zhuye_plugin_api::DesktopUiEvent, cx: &mut App) {
     use zhuye_plugin_api::DesktopUiEvent;
     match &ev {
-        DesktopUiEvent::RegistryUpdated { themes, locales, .. } => {
+        DesktopUiEvent::RegistryUpdated {
+            themes, locales, ..
+        } => {
             crate::theme::ThemeState::set_plugin_themes(themes.clone(), cx);
             crate::i18n::overlay::set_plugin_locale_packs(locales.clone());
             cx.refresh_windows();
         }
         DesktopUiEvent::OpenViewRequested { plugin_id, view_id } => {
-            crate::ui::nav::NavController::open_plugin_view(
-                plugin_id.clone(),
-                view_id.clone(),
-                cx,
-            );
+            crate::ui::nav::NavController::open_plugin_view(plugin_id.clone(), view_id.clone(), cx);
         }
         DesktopUiEvent::ToastRequested { tone, message, .. } => {
             let kind = match tone {

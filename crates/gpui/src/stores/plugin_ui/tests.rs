@@ -120,6 +120,17 @@ fn plugin_ui_store_cleans_stale_state_on_registry_update(cx: &mut gpui_kit::Test
                 cx,
             );
             assert!(!s.views.contains_key(&("alpha".into(), "main".into())));
+            let hint = zhuye_desktop_host::services::plugins::PluginUiHintInfo {
+                plugin: "demo".into(),
+                id: "sb".into(),
+                slot: "status_bar".into(),
+                label: "Demo Status".into(),
+                description: None,
+                command: Some("/demo".into()),
+            };
+            s.set_ui_hints(vec![hint.clone()], cx);
+            assert_eq!(s.ui_hints_for_slot("status_bar"), vec![hint]);
+            assert!(s.ui_hints_for_slot("sidebar_panel").is_empty());
         });
     });
 }

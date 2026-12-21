@@ -36,6 +36,7 @@ fn registry_with_command(name: &str, body_file: &std::path::Path) -> CommandRegi
             name: name.to_string(),
             file_path: body_file.to_path_buf(),
             description: None,
+            inline_body: None,
         }],
     );
     registry

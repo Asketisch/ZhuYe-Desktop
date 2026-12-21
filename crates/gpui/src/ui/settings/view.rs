@@ -79,6 +79,9 @@ impl SettingsView {
         if let Some(shell) = cx.try_global::<ShellUiHandle>().map(|h| h.0.clone()) {
             cx.observe(&shell, |_, _, cx| cx.notify()).detach();
         }
+        if let Some(pu) = crate::stores::PluginUiStore::handle(cx) {
+            cx.observe(&pu, |_, _, cx| cx.notify()).detach();
+        }
 
         Self {
             active_section: "general".into(),

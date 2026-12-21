@@ -12,6 +12,7 @@
 | `playwright_cli_card.rs` | 扩展中心「Playwright CLI（@playwright/cli + 官方 Skill + 多内核）」协同安装管理卡片。 |
 | `plugin_config_form.rs` | 插件 `user_config` 动态配置表单（支持布尔开关、文本/数值输入与文件/目录原生选择器）。 |
 | `plugin_profile_card.rs` | 扩展中心「插件」页的 `PluginProfile`（`Standard` / `Pure`）装配预设卡片与实时能力摘要。 |
+| `plugin_wasm_card.rs` | 扩展中心「插件」页默认折叠的 `[plugins.wasm]` 安全策略卡片（Ed25519 验签模式 / HTTP 白名单 / KV 持久化配额）。 |
 | `plugins_tab.rs` | 扩展中心「插件」页签渲染：内置门控插件（Bundled）+ 已安装磁盘插件 + `user_config` 表单。 |
 | `plugins_tests.rs` | 扩展中心「插件」页签与插件驱动 UI 动态显隐（Settings / Palette / Marketplace）无头测试。 |
 | `release_plugins_card.rs` | 扩展中心「官方二进制插件与端侧 GGUF 模型」下载及多路加速区（支持镜像切换、断点续传进度与 SHA-256 校验）。 |

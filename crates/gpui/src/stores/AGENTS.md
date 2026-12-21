@@ -25,7 +25,7 @@
 | `mod.rs` | 纯 Rust GPUI 前端核心状态机与偏好管理模块集合。 |
 | `notify.rs` | Agent 通知门控、消息截断与 Dock 徽标联动。 |
 | `pending_gates.rs` | 引擎挂起交互快照到合成协议事件的转换。 |
-| `plugin_ui/` | 桌面端 WASM 插件前端状态单源（贡献索引、SDUI 视图缓存、状态栏芯片、角标、权限弹窗队列与 DevTools 日志）。 |
+| `plugin_ui/` | 桌面端 WASM 插件前端状态单源（贡献索引、SDUI 视图缓存、上游 8 类 `PluginUiHints` 插槽聚合、状态栏芯片、角标、权限弹窗队列与 DevTools 日志）。 |
 | `policy.rs` | 策略控制器合集：图片来源标注、逐会话权限/提示词偏好、自动压缩与跨模型组 Failover。 |
 | `preferences.rs` | 桌面 GPUI 前端偏好与布局状态的原子 JSON 持久化（`~/.zhuye/gpui-prefs.json`）。 |
 | `preferences_tests.rs` | `PreferencesStore` 单元测试：原子落盘、首页临时草稿隔离、旧版 Dock 迁移与下载加速偏好持久化。 |

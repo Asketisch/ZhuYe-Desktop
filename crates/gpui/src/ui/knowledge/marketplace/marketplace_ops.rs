@@ -1,6 +1,6 @@
 //! 扩展中心宿主异步操作（刷新列表、skills.sh 检索/安装/重扫、插件启停/卸载与 Marketplace 浏览安装）。
 
-use gpui_kit::Context;
+use gpui_kit::{Context, Window};
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::plugins::{PluginProfile, PluginScope};
 
@@ -27,6 +27,7 @@ impl MarketplacePageView {
                     let cd = services::skills::list_skill_candidates(&agent);
                     let bp = services::plugins::list_bundled_plugins(&agent).await;
                     let pp = services::plugins::get_plugin_profile(&agent);
+                    let pw_pol = services::plugins::get_plugin_wasm_policy(&agent);
                     let pc = services::plugins::plugin_capabilities_snapshot(&agent);
                     let pl = services::plugins::list_plugins(&agent).await;
                     let uh = services::plugins::list_plugin_ui_hints(&agent).await;
@@ -44,6 +45,7 @@ impl MarketplacePageView {
                         mk,
                         bp,
                         pp,
+                        pw_pol,
                         pc,
                         pl,
                         uh,
@@ -66,6 +68,7 @@ impl MarketplacePageView {
                     mk,
                     bp,
                     pp,
+                    pw_pol,
                     pc,
                     pl,
                     uh,
@@ -91,10 +94,15 @@ impl MarketplacePageView {
                     }
                     this.bundled_plugins = bp;
                     this.plugin_profile = pp;
+                    this.plugin_wasm.saved_snapshot = pw_pol;
                     this.plugin_caps = Some(pc);
                     match pl {
                         Ok(list) => this.plugins = list,
                         Err(e) => this.error = Some(e.msg),
+                    }
+                    if let Some(pu) = crate::stores::PluginUiStore::handle(cx) {
+                        let uh_clone = uh.clone();
+                        pu.update(cx, |store, cx| store.set_ui_hints(uh_clone, cx));
                     }
                     this.ui_hints = uh;
                     if let Ok(entries) = dc {
@@ -238,6 +246,59 @@ impl MarketplacePageView {
                     .await;
                 let _ = weak.update(cx, |this, cx| this.refresh(cx));
             }
+        })
+        .detach();
+    }
+
+    /// 保存 `[plugins.wasm]` 安全策略并热重载插件运行时。
+    pub(in crate::ui::knowledge) fn save_plugin_wasm_policy(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let draft = match self.plugin_wasm.collect_snapshot(cx) {
+            Ok(s) => s,
+            Err(msg) => {
+                self.plugin_wasm.error = Some(msg);
+                cx.notify();
+                return;
+            }
+        };
+        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+            return;
+        };
+        self.busy = true;
+        self.plugin_wasm.error = None;
+        cx.notify();
+        let _ = window;
+        cx.spawn(async move |weak, cx| {
+            let res = host
+                .spawn_agent(|agent| async move {
+                    services::plugins::save_plugin_wasm_policy(&agent, draft).await
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.busy = false;
+                match res {
+                    Ok(Ok(saved)) => {
+                        this.plugin_wasm.saved_snapshot = saved;
+                        this.plugin_wasm.error = None;
+                        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                            h.0.update(cx, |s, cx| {
+                                s.push_toast(
+                                    ToastKind::Success,
+                                    tr("marketplace.wasm.savedToast", cx),
+                                    cx,
+                                );
+                            });
+                        }
+                        this.refresh(cx);
+                    }
+                    Ok(Err(e)) => this.plugin_wasm.error = Some(e.msg),
+                    Err(e) => this.plugin_wasm.error = Some(e.to_string()),
+                }
+                cx.notify();
+            });
         })
         .detach();
     }

@@ -137,6 +137,9 @@ impl SidebarView {
                 (None, false, false, Vec::new(), 0, 0)
             };
 
+        if let Some(pu) = crate::stores::PluginUiStore::handle(cx) {
+            cx.observe(&pu, |_, _, cx| cx.notify()).detach();
+        }
         let last_plugin_ui_rev =
             if let Some(shell) = cx.try_global::<ShellUiHandle>().map(|h| h.0.clone()) {
                 let init_rev = shell.read(cx).plugin_ui_rev;

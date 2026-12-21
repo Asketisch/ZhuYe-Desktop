@@ -3,6 +3,7 @@
 pub mod builtin_seed;
 pub mod bundled;
 mod bundled_catalog;
+pub mod control_plane;
 mod disk_lock;
 pub mod marketplace_discover;
 pub mod marketplace_ops;
@@ -16,6 +17,7 @@ mod remote_connect_tests;
 pub mod ui_hints;
 mod upstream_catalog;
 pub mod visibility;
+pub mod wasm_policy;
 pub use builtin_seed::{BUNDLED_PLUGINS_DIR_ENV, SeedOutcome, seed_bundled_plugins_for_agent};
 pub use bundled::{
     BundledPluginInfo, DiskPluginConfigEntry, ModelRoutingConfig, PluginProfile,
@@ -24,6 +26,12 @@ pub use bundled::{
     list_bundled_plugins, list_disk_plugin_configs, plugin_capabilities_snapshot, query_plugins,
     save_plugin_config, set_plugin_profile,
 };
+pub use control_plane::{
+    register_inline_commands_runtime, register_prompt_section_runtime, reload_plugins_runtime,
+    set_plugin_enabled_runtime, unregister_inline_commands_runtime,
+    unregister_prompt_section_runtime, update_plugin_config_runtime,
+};
+use disk_lock::{load_known_marketplaces, load_plugin_manager, marketplace_kind_str, scope_str};
 pub use marketplace_discover::{DiscoveredMarketplaceInfo, discover_plugin_marketplaces};
 pub use marketplace_ops::{
     AddMarketplaceKind, add_marketplace, install_plugin_archive, refresh_marketplace,
@@ -48,10 +56,14 @@ pub use ui_hints::{
     list_session_spills, run_arena_compare, submit_arena_vote,
 };
 pub use visibility::{is_plugin_active, list_active_plugin_names};
+pub use wasm_policy::{
+    PluginWasmPolicySnapshot, get_plugin_wasm_policy, save_plugin_wasm_policy,
+    validate_and_normalize_wasm_policy,
+};
 
 use serde::{Deserialize, Serialize};
 pub use zhuye_plugin::PluginScope;
-use zhuye_plugin::{MarketplaceName, PluginId, PluginManager};
+use zhuye_plugin::{MarketplaceName, PluginId};
 
 use crate::error::{HostError, HostResult};
 use crate::state::MinimalAgent;
@@ -453,39 +465,4 @@ pub async fn install_from_marketplace(
             msg: format!("plugin installed, but runtime refresh failed: {e:#}"),
         })?;
     Ok(())
-}
-
-fn load_plugin_manager() -> HostResult<PluginManager> {
-    let root = zhuye_plugin::default_plugins_root().ok_or_else(|| HostError {
-        msg: "no HOME dir for plugins root".into(),
-    })?;
-    PluginManager::load(root).map_err(|e| HostError {
-        msg: format!("load plugin state failed: {e}"),
-    })
-}
-
-fn load_known_marketplaces() -> HostResult<zhuye_plugin::KnownMarketplacesFile> {
-    let path = zhuye_plugin::default_marketplaces_path().ok_or_else(|| HostError {
-        msg: "no HOME dir for marketplaces.json".into(),
-    })?;
-    marketplace_ops::load_known_marketplaces_file(&path)
-}
-
-fn marketplace_kind_str(k: zhuye_config::schema::PluginMarketplaceKind) -> &'static str {
-    use zhuye_config::schema::PluginMarketplaceKind::*;
-    match k {
-        Directory => "directory",
-        File => "file",
-        Github => "github",
-        Url => "url",
-    }
-}
-
-fn scope_str(s: PluginScope) -> &'static str {
-    match s {
-        PluginScope::Managed => "managed",
-        PluginScope::User => "user",
-        PluginScope::Project => "project",
-        PluginScope::Local => "local",
-    }
 }

@@ -5,6 +5,7 @@ pub mod distill_model_box;
 pub mod playwright_cli_card;
 pub mod plugin_config_form;
 pub mod plugin_profile_card;
+pub mod plugin_wasm_card;
 pub mod plugins_tab;
 #[cfg(all(test, feature = "test-support"))]
 mod plugins_tests;

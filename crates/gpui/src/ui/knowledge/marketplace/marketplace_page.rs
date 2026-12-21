@@ -21,6 +21,7 @@ use zhuye_desktop_host::services::skills::{SkillCandidateInfo, SkillInfo, SkillM
 
 use crate::i18n::I18nState;
 use crate::stores::PreferencesStore;
+use crate::ui::knowledge::extensions::plugin_wasm_card::PluginWasmDraftState;
 use crate::ui::knowledge::marketplace_candidates::render_skill_candidates_card;
 use crate::ui::knowledge::release_plugins_card::ReleasePluginsUiState;
 use crate::ui::knowledge::skills_tab::{SkillsTabHandlers, SkillsTabState, render_skills_tab};
@@ -44,6 +45,7 @@ pub struct MarketplacePageView {
     pub(in crate::ui::knowledge) market_hits: Vec<SkillMarketEntryInfo>,
     pub(in crate::ui::knowledge) bundled_plugins: Vec<BundledPluginInfo>,
     pub(in crate::ui::knowledge) plugin_profile: PluginProfile,
+    pub(in crate::ui::knowledge) plugin_wasm: PluginWasmDraftState,
     pub(in crate::ui::knowledge) plugin_caps: Option<PluginsConfiguredEvent>,
     pub(in crate::ui::knowledge) plugins: Vec<PluginInfo>,
     pub(in crate::ui::knowledge) disk_plugin_configs: HashMap<String, Vec<PluginUserConfigField>>,
@@ -117,6 +119,7 @@ impl MarketplacePageView {
             },
         )
         .detach();
+        let plugin_wasm = PluginWasmDraftState::new(window, cx);
         let mkt_name_ph = tr("marketplace.mktNamePh", cx);
         let mkt_target_ph = tr("marketplace.mktTargetPh", cx);
         let mkt_add_name = cx.new(|cx| InputState::new(window, cx).placeholder(mkt_name_ph));
@@ -143,6 +146,7 @@ impl MarketplacePageView {
                 .update(cx, |st, cx| st.set_placeholder(mn_ph, window, cx));
             this.mkt_add_target
                 .update(cx, |st, cx| st.set_placeholder(mt_ph, window, cx));
+            this.plugin_wasm.sync_placeholders(window, cx);
             cx.notify();
         })
         .detach();
@@ -156,6 +160,7 @@ impl MarketplacePageView {
             market_hits: Vec::new(),
             bundled_plugins: Vec::new(),
             plugin_profile: PluginProfile::Standard,
+            plugin_wasm,
             plugin_caps: None,
             plugins: Vec::new(),
             disk_plugin_configs: HashMap::new(),

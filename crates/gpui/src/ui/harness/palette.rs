@@ -29,6 +29,9 @@ enum PaletteEntryAction {
     PluginTheme {
         full_id: String,
     },
+    PluginUiHint {
+        command: Option<String>,
+    },
 }
 
 #[derive(Clone)]
@@ -71,6 +74,14 @@ fn execute_entry(action: PaletteEntryAction, window: &mut Window, cx: &mut App) 
             crate::theme::ThemeState::set_active_theme_id(Some(full_id.clone()), cx);
             if let Some(prefs) = cx.try_global::<crate::stores::PreferencesStore>() {
                 prefs.update(|d| d.active_theme_id = Some(full_id));
+            }
+        }
+        PaletteEntryAction::PluginUiHint { command } => {
+            ShellActions::toggle_palette(Some(false), cx);
+            if let Some(cmd) = command {
+                crate::ui::nav::NavController::open_chat_with_prefill(format!("{cmd} "), cx);
+            } else {
+                crate::ui::nav::NavController::navigate(crate::ui::nav::NavRoute::Marketplace, cx);
             }
         }
     }
@@ -161,12 +172,28 @@ impl CommandPaletteView {
                     },
                 });
             }
+            for h in store.ui_hints_for_slot("command_palette") {
+                let mut kw = vec![h.plugin.clone(), h.id.clone()];
+                if let Some(ref c) = h.command {
+                    kw.push(c.clone());
+                }
+                if let Some(ref d) = h.description {
+                    kw.push(d.clone());
+                }
+                rows.push(ResolvedPaletteRow {
+                    id: format!("uh-pal:{}:{}", h.plugin, h.id),
+                    label: h.label,
+                    category: h.plugin,
+                    icon: IconName::Star,
+                    keywords: kw,
+                    action: PaletteEntryAction::PluginUiHint { command: h.command },
+                });
+            }
         }
         fuzzy_rank(&query, rows, 32, |q, row| {
             best_fuzzy_score(
                 q,
-                std::iter::once(row.label.as_str())
-                    .chain(row.keywords.iter().map(String::as_str)),
+                std::iter::once(row.label.as_str()).chain(row.keywords.iter().map(String::as_str)),
             )
         })
     }

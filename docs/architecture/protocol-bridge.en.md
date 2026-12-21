@@ -7,7 +7,7 @@
 > **Core wire format = `zhuye_protocol::Event` / `Submission` (shared with the CLI and headless `desktop_ipc_bridge`).**
 > The pure-Rust GPUI native frontend (`crates/gpui`) passes strongly-typed `Op` / `Event` values and invokes `zhuye_desktop_host::services::*` directly in-process via `HostRuntime` (zero JSON-IPC serialization overhead). The test-only headless bridge `crates/desktop-host/examples/desktop_ipc_bridge/` exposes the same service surface over JSONL envelopes for `tests/e2e_gateway/` and `tests/live/`.
 >
-> Reading order: §1 Envelope & channels → §2 Submissions & `Op` (39 variants) → §3 Events & `EventMsg` (76 variants) → §4 ID pairing → §5 Compatibility → §6 Host call surface & reducer pattern → §7 Troubleshooting.
+> Reading order: §1 Envelope & channels → §2 Submissions & `Op` (46 variants) → §3 Events & `EventMsg` (76 variants) → §4 ID pairing → §5 Compatibility → §6 Host call surface & reducer pattern → §7 Troubleshooting.
 
 ---
 
@@ -40,9 +40,9 @@ pub struct Event {
 
 ## 2. Submissions & `Op` (UI → Host)
 
-All **39** `Op` variants live in `zhuye-agent/crates/protocol/protocol/src/op.rs` and are locked by `tests/contracts/ops.json` (enforced by `op-parity.mjs`). Except for `UserInput`, which `services::agent::submit` / `submit_json` (bridge command `zhuye_submit`) takes as a complete `Submission`, every other `Op` is constructed inside its host service and delivered via `MinimalAgent::submit_op`, returning `submission.id`.
+All **46** `Op` variants live in `zhuye-agent/crates/protocol/protocol/src/op.rs` and are locked by `tests/contracts/ops.json` (enforced by `op-parity.mjs`). Except for `UserInput`, which `services::agent::submit` / `submit_json` (bridge command `zhuye_submit`) takes as a complete `Submission`, every other `Op` is constructed inside its host service and delivered via `MinimalAgent::submit_op`, returning `submission.id`.
 
-### 2.1 Protocol `Op` matrix (39 variants)
+### 2.1 Protocol `Op` matrix (46 variants)
 
 | `Op` variant (`snake_case`) | Host service entry | Headless bridge command (test-only) | Purpose |
 |---|---|---|---|
@@ -78,7 +78,9 @@ All **39** `Op` variants live in `zhuye-agent/crates/protocol/protocol/src/op.rs
 | `tool_execution_response` | ⛔ **Intentionally unwired** | — | Reserved for SDK / `zhuye serve` remote tool execution responses |
 | `rename_session` / `query_pending_interactions` / `fork_at_turn` / `unregister_tools` / `tool_execution_output_delta` / `register_hooks` / `unregister_hooks` / `hook_invocation_response` / `custom` | 🟡 Upstream extension control plane (`RenameSession` / `ForkAtTurn` / remote hooks & custom surface) | — | Covered by `tests/contracts/ops.json` |
 
-> Total: 28 desktop-wired + 2 remote-tool-only + 9 extension ops = all 39 `Op` variants.
+| `set_plugin_enabled` / `update_plugin_config` / `reload_plugins` / `register_prompt_section` / `unregister_prompt_section` / `register_commands` / `unregister_commands` | `services::plugins::control_plane::*` | — (direct `PluginRuntime` & per-instance `inline_commands`) | `v0.1.29` serve-local control plane: ignored by core `submission_loop`; desktop operates directly on `PluginRuntime` and broadcasts `EventMsg::PluginState`; covered in `tests/contracts/ops.json` |
+
+> Total: 28 desktop-wired + 2 remote-tool-only + 9 extension ops + 7 plugin control-plane ops = all 46 `Op` variants.
 
 ### 2.2 `Submission` & `UserInputItem`
 

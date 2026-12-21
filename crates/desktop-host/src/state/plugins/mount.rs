@@ -185,6 +185,20 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
         )
         .await;
         register_user_commands_for(&runtime, &workspace).await;
+        // 若控制面曾登记纯内存内联命令，重挂后按命名空间幂等恢复。
+        let inline_snapshot: Vec<(String, Vec<zhuye_plugin::LoadedCommand>)> = inner
+            .inline_commands
+            .lock()
+            .iter()
+            .map(|(ns, cmds)| (ns.clone(), cmds.clone()))
+            .collect();
+        if !inline_snapshot.is_empty()
+            && let Some(rt) = runtime.lock().await.as_ref()
+        {
+            for (ns, cmds) in inline_snapshot {
+                rt.commands_registry().add_plugin(&ns, cmds);
+            }
+        }
         if let Err(error) = inner.hook_store.apply_disabled(&hook_engine) {
             tracing::warn!(%error, "failed to restore hook preferences after plugin mount");
             reload_plugins_v2(&runtime, empty_reload_options()).await;

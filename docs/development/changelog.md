@@ -4,7 +4,15 @@
 
 ## 未发布
 
-(无)
+- **升级 `zhuye-agent` 子模块至 `v0.1.29`（`a4fee05`）并完成桌面端完整接线（`zhuye-agent` · `desktop-host` · `gpui` · `tests/contracts` · `docs`）**：
+  - `PluginUiSlot` 新增 5 类受控插槽（`sidebar_panel` / `status_bar` / `command_palette` / `tool_result_card` / `settings_panel`），`services::plugins::ui_hints::plugin_ui_slot_key` 穷尽映射 8 类插槽；`PluginUiStore` 统一缓存并在 `event_pump` 中于插件变更时自动刷新，实时渲染至侧栏、底栏、命令面板、工具结果卡与设置左栏。
+  - 新增 `services::plugins::wasm_policy`（`PluginWasmPolicySnapshot` 校验/归一化与持久化热重载）与扩展中心默认折叠卡片 `extensions/plugin_wasm_card.rs`，支持配置 `@0.3.0` WASM 签名模式、Ed25519 公钥、HTTP 白名单、超时/响应上限及 KV 持久化配额。
+  - 新增 `services::plugins::control_plane` 对齐上游 7 个 serve-local 控制面 `Op`（直连 `PluginRuntime` 与实例级 `inline_commands`，规避核心循环忽略分支，支持 `LoadedCommand::inline` 热重挂保留），同步 `tests/contracts/ops.json`（`Op` 39 → 46）与 `capabilities(.en).md` / `protocol-bridge(.en).md`。
+  - 修复 `state/plugins/tests.rs` `LoadedCommand.inline_body` 字面量构造，并随上游获得 `plan_mode` 重复审批竞态与跨恢复方向误判修复。
+- **修复 `c7cdb4a0` 在 GitHub Actions 上的 `ci` / `docs-gate` 失败与潜在 `clippy` 报错（`remote-ipc` · `remote-host` · `desktop-host` · `gpui` · `plugins/` · `docs`）**：
+  - `plugins/remote-connect/plugin.toml` 版本恢复为 `0.1.3`；`docs/AGENTS.md` 补登 `docs/plugins/desktop-api(.en).md`；`remote_mobile_card.rs` 改用 `theme::tokens::{QR_INK_HEX, QR_BG_HEX}`；`session_coordinator/mod.rs` 将两个后台查询迁至 `background.rs`。
+  - 完成 6 个自有 crate `cargo fmt`，并将格式化后超 500 行的 `qr.rs`、`server/mod.rs`、`sdui_renderer.rs` 分别拆至 `qr_layout.rs`、`server/http.rs` 与 `sdui_controls.rs`。
+  - 清除 `event_bus.rs`（4 处 `clippy::question_mark`）、`host_dispatch.rs`（`clippy::manual_flatten`）与 `sdui_controls.rs`（`SelectNodeProps` 消除 `clippy::too_many_arguments`）共 6 处 clippy 错误。
 
 ## 0.1.3 — 2026-12-19
 

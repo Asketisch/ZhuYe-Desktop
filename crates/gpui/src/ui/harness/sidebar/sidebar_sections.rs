@@ -255,9 +255,15 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let plugin_views = crate::stores::PluginUiStore::handle(cx)
-            .map(|h| h.read(cx).views_for_slot(zhuye_plugin_api::ViewSlot::Sidebar))
+            .map(|h| {
+                h.read(cx)
+                    .views_for_slot(zhuye_plugin_api::ViewSlot::Sidebar)
+            })
             .unwrap_or_default();
-        let active_pv = NavController::entity(cx).read(cx).active_plugin_view.clone();
+        let active_pv = NavController::entity(cx)
+            .read(cx)
+            .active_plugin_view
+            .clone();
         let mut strip = div()
             .px(px(8.0))
             .py(px(6.0))
@@ -326,6 +332,47 @@ impl SidebarView {
                             .text_size(px(t.fs_sm))
                             .text_color(if is_active { t.fg } else { t.fg_2 })
                             .child(view.title),
+                    ),
+            );
+        }
+        let sb_hints = crate::stores::PluginUiStore::handle(cx)
+            .map(|h| h.read(cx).ui_hints_for_slot("sidebar_panel"))
+            .unwrap_or_default();
+        for hint in sb_hints {
+            let row_id = ElementId::Name(format!("sb-uh:{}:{}", hint.plugin, hint.id).into());
+            let cmd_opt = hint.command.clone();
+            let hover = t.fill;
+            strip = strip.child(
+                div()
+                    .id(row_id)
+                    .w_full()
+                    .h(px(30.0))
+                    .px(px(10.0))
+                    .rounded(px(RADIUS_SM))
+                    .bg(t.bg_2)
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(move |_, _, cx| match &cmd_opt {
+                        Some(cmd) => {
+                            NavController::open_chat_with_prefill(format!("{cmd} "), cx);
+                        }
+                        None => NavController::navigate(NavRoute::Marketplace, cx),
+                    })
+                    .child(
+                        Icon::new(IconName::Star)
+                            .size(px(13.0))
+                            .text_color(t.accent),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .overflow_hidden()
+                            .text_size(px(t.fs_sm))
+                            .text_color(t.fg_2)
+                            .child(hint.label),
                     ),
             );
         }

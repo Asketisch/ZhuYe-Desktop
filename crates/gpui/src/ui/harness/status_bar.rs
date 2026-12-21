@@ -59,6 +59,9 @@ impl StatusBarView {
             .detach();
         cx.observe_global::<crate::i18n::I18nState>(|_, cx| cx.notify())
             .detach();
+        if let Some(pu) = crate::stores::PluginUiStore::handle(cx) {
+            cx.observe(&pu, |_, _, cx| cx.notify()).detach();
+        }
         let initial_key =
             if let Some(agent_store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
                 let init = read_status_bar_key(agent_store.read(cx));
@@ -178,6 +181,49 @@ impl Render for StatusBarView {
                     })
                     .child(Icon::new(crate::ui::plugins::icon_from_name(st.icon.as_deref())).size(px(11.0)).text_color(text_col))
                     .child(st.text),
+            );
+        }
+
+        let plugin_hint_items: Vec<zhuye_desktop_host::services::plugins::PluginUiHintInfo> =
+            crate::stores::PluginUiStore::handle(cx)
+                .map(|h| h.read(cx).ui_hints_for_slot("status_bar"))
+                .unwrap_or_default();
+        for h in plugin_hint_items.into_iter().take(3) {
+            let hover_bg = t.fill;
+            let cmd_opt = h.command.clone();
+            left_cluster = left_cluster.child(
+                div()
+                    .id(gpui_kit::ElementId::Name(
+                        format!("sb-uh:{}:{}", h.plugin, h.id).into(),
+                    ))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .px(px(5.0))
+                    .py(px(1.0))
+                    .rounded(px(RADIUS_XS))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .text_color(t.fg_3)
+                    .on_click(move |_, _, cx| {
+                        if let Some(ref cmd) = cmd_opt {
+                            crate::ui::nav::NavController::open_chat_with_prefill(
+                                format!("{cmd} "),
+                                cx,
+                            );
+                        } else {
+                            crate::ui::nav::NavController::navigate(
+                                crate::ui::nav::NavRoute::Marketplace,
+                                cx,
+                            );
+                        }
+                    })
+                    .child(
+                        Icon::new(IconName::Star)
+                            .size(px(10.0))
+                            .text_color(t.accent),
+                    )
+                    .child(h.label),
             );
         }
 

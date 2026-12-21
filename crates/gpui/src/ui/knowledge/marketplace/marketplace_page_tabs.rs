@@ -8,6 +8,9 @@ use zhuye_desktop_host::services::plugins::AddMarketplaceKind;
 use crate::stores::browser_store;
 use crate::theme::tokens::ZhuyeTheme;
 use crate::ui::knowledge::browser_runtime_card::render_browser_runtime_card;
+use crate::ui::knowledge::extensions::plugin_wasm_card::{
+    PluginWasmHandlers, render_plugin_wasm_card,
+};
 use crate::ui::knowledge::marketplace_candidates::render_plugin_ui_hints_card;
 use crate::ui::knowledge::marketplace_page::MarketplacePageView;
 use crate::ui::knowledge::marketplace_tab::{
@@ -57,6 +60,12 @@ impl MarketplacePageView {
             cx.entity().downgrade(),
         );
         let wp_prof = cx.entity().downgrade();
+        let (ww_exp, ww_mode, ww_kv, ww_save) = (
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+        );
         let (wr1, wr2, wr4, wr5, wr6) = (
             cx.entity().downgrade(),
             cx.entity().downgrade(),
@@ -172,6 +181,39 @@ impl MarketplacePageView {
                     let _ =
                         wp_prof.update(cx, |this, cx| this.set_plugin_profile(next_profile, cx));
                 }),
+            ))
+            .child(render_plugin_wasm_card(
+                &self.plugin_wasm,
+                self.busy,
+                t,
+                cx,
+                PluginWasmHandlers {
+                    on_toggle_expand: Rc::new(move |w, cx| {
+                        let _ = ww_exp.update(cx, |this, cx| {
+                            this.plugin_wasm.expanded = !this.plugin_wasm.expanded;
+                            if this.plugin_wasm.expanded {
+                                let snap = this.plugin_wasm.saved_snapshot.clone();
+                                this.plugin_wasm.apply_snapshot(snap, w, cx);
+                            }
+                            cx.notify();
+                        });
+                    }),
+                    on_select_mode: Rc::new(move |mode, _, cx| {
+                        let _ = ww_mode.update(cx, |this, cx| {
+                            this.plugin_wasm.trust_mode = mode;
+                            cx.notify();
+                        });
+                    }),
+                    on_toggle_kv: Rc::new(move |next, _, cx| {
+                        let _ = ww_kv.update(cx, |this, cx| {
+                            this.plugin_wasm.persist_kv = next;
+                            cx.notify();
+                        });
+                    }),
+                    on_save: Rc::new(move |w, cx| {
+                        let _ = ww_save.update(cx, |this, cx| this.save_plugin_wasm_policy(w, cx));
+                    }),
+                },
             ))
             .child(render_plugins_tab(
                 &self.bundled_plugins,

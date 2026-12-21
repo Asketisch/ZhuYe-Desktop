@@ -13075,6 +13075,98 @@
     "en": "Plugin profile updated",
     "zh-CN": "插件装配预设已更新并热重载"
   },
+  "common.collapse": {
+    "en": "Collapse",
+    "zh-CN": "收起"
+  },
+  "settingsPage.group.pluginHints": {
+    "en": "Plugin Extensions",
+    "zh-CN": "插件扩展入口"
+  },
+  "marketplace.wasm.title": {
+    "en": "WASM Runtime Security Policy",
+    "zh-CN": "WASM 插件安全策略"
+  },
+  "marketplace.wasm.desc": {
+    "en": "Controls Ed25519 signature verification, outbound HTTP allowlist, and persistent KV quotas for @0.3.0 WASM plugins.",
+    "zh-CN": "控制 @0.3.0 WASM 插件的 Ed25519 签名校验、受控出站 HTTP 白名单与持久化 KV 配额。"
+  },
+  "marketplace.wasm.summary": {
+    "en": "HTTP allowlist: {allow} · KV: {kv}",
+    "zh-CN": "HTTP 白名单 {allow} 项 · KV {kv}"
+  },
+  "marketplace.wasm.modeOff": {
+    "en": "Off",
+    "zh-CN": "关闭验签"
+  },
+  "marketplace.wasm.modeOptional": {
+    "en": "Verify if signed",
+    "zh-CN": "可选验签"
+  },
+  "marketplace.wasm.modeRequire": {
+    "en": "Require signature",
+    "zh-CN": "强制验签"
+  },
+  "marketplace.wasm.trustModeLabel": {
+    "en": "Signature verification",
+    "zh-CN": "签名校验模式"
+  },
+  "marketplace.wasm.trustModeHint": {
+    "en": "Fail-closed mode rejects unsigned or untrusted .wasm components.",
+    "zh-CN": "强制验签会拒绝缺失或未命中可信公钥的 .wasm 组件。"
+  },
+  "marketplace.wasm.keysLabel": {
+    "en": "Trusted Ed25519 public keys",
+    "zh-CN": "可信 Ed25519 公钥"
+  },
+  "marketplace.wasm.keysHint": {
+    "en": "Comma-separated 64-character hex public keys.",
+    "zh-CN": "逗号分隔的 64 位十六进制公钥。"
+  },
+  "marketplace.wasm.keysPh": {
+    "en": "64-char hex Ed25519 public keys…",
+    "zh-CN": "输入 64 位十六进制公钥…"
+  },
+  "marketplace.wasm.allowlistLabel": {
+    "en": "Outbound HTTP allowlist",
+    "zh-CN": "出站 HTTP 域名白名单"
+  },
+  "marketplace.wasm.allowlistHint": {
+    "en": "Intersected with each plugin manifest; leave empty to deny all outbound requests.",
+    "zh-CN": "与插件清单取安全交集，留空表示拒绝全部出站请求。"
+  },
+  "marketplace.wasm.allowlistPh": {
+    "en": "api.example.com, *.github.com",
+    "zh-CN": "api.example.com, *.github.com"
+  },
+  "marketplace.wasm.httpLimitsLabel": {
+    "en": "HTTP timeout & max response",
+    "zh-CN": "HTTP 超时与响应体上限"
+  },
+  "marketplace.wasm.httpLimitsHint": {
+    "en": "Timeout (1–300 s) and max response body (1–16384 KiB).",
+    "zh-CN": "超时（1–300 秒）与单次响应上限（1–16384 KiB）。"
+  },
+  "marketplace.wasm.kvLabel": {
+    "en": "Persistent KV & quota",
+    "zh-CN": "KV 持久化与配额"
+  },
+  "marketplace.wasm.kvHint": {
+    "en": "Toggle disk persistence, max key count, and total size (KiB).",
+    "zh-CN": "开关磁盘持久化，并设置最大键数与总容量上限（KiB）。"
+  },
+  "marketplace.wasm.saveBtn": {
+    "en": "Save policy",
+    "zh-CN": "保存策略"
+  },
+  "marketplace.wasm.invalidNumber": {
+    "en": "Enter valid positive integers for limits.",
+    "zh-CN": "超时与配额上限必须填写有效的正整数。"
+  },
+  "marketplace.wasm.savedToast": {
+    "en": "WASM security policy saved",
+    "zh-CN": "WASM 安全策略已保存并热重载"
+  },
   "menu.modelCycled": {
     "en": "Switched active model group: {group}",
     "zh-CN": "已切换默认模型组：{group}"

@@ -29,6 +29,20 @@ pub struct SpillArtifactInfo {
     pub path: String,
 }
 
+/// 将上游 `PluginUiSlot` 枚举映射为稳定 snake_case 槽位键。
+pub(crate) fn plugin_ui_slot_key(slot: PluginUiSlot) -> &'static str {
+    match slot {
+        PluginUiSlot::ComposerMenu => "composer_menu",
+        PluginUiSlot::TelemetryTab => "telemetry_tab",
+        PluginUiSlot::ExtensionCenter => "extension_center",
+        PluginUiSlot::SidebarPanel => "sidebar_panel",
+        PluginUiSlot::StatusBar => "status_bar",
+        PluginUiSlot::CommandPalette => "command_palette",
+        PluginUiSlot::ToolResultCard => "tool_result_card",
+        PluginUiSlot::SettingsPanel => "settings_panel",
+    }
+}
+
 /// 枚举当前挂载 `PluginRuntime` 声明的全部受控 UI 插槽提示。
 pub async fn list_plugin_ui_hints(agent: &MinimalAgent) -> Vec<PluginUiHintInfo> {
     let runtime = agent.plugin_runtime();
@@ -39,12 +53,7 @@ pub async fn list_plugin_ui_hints(agent: &MinimalAgent) -> Vec<PluginUiHintInfo>
     let mut out = Vec::new();
     for (plugin, hints) in rt.all_ui_hints() {
         for entry in hints.entries {
-            let slot = match entry.slot {
-                PluginUiSlot::ComposerMenu => "composer_menu",
-                PluginUiSlot::TelemetryTab => "telemetry_tab",
-                PluginUiSlot::ExtensionCenter => "extension_center",
-            }
-            .to_string();
+            let slot = plugin_ui_slot_key(entry.slot).to_string();
             out.push(PluginUiHintInfo {
                 plugin: plugin.clone(),
                 id: entry.id,
@@ -185,4 +194,42 @@ pub async fn submit_arena_vote(
         .await
         .map_err(|e| HostError { msg: e.to_string() })?;
     Ok(out.metadata)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plugin_ui_slot_key_covers_all_eight_variants() {
+        assert_eq!(
+            plugin_ui_slot_key(PluginUiSlot::ComposerMenu),
+            "composer_menu"
+        );
+        assert_eq!(
+            plugin_ui_slot_key(PluginUiSlot::TelemetryTab),
+            "telemetry_tab"
+        );
+        assert_eq!(
+            plugin_ui_slot_key(PluginUiSlot::ExtensionCenter),
+            "extension_center"
+        );
+        assert_eq!(
+            plugin_ui_slot_key(PluginUiSlot::SidebarPanel),
+            "sidebar_panel"
+        );
+        assert_eq!(plugin_ui_slot_key(PluginUiSlot::StatusBar), "status_bar");
+        assert_eq!(
+            plugin_ui_slot_key(PluginUiSlot::CommandPalette),
+            "command_palette"
+        );
+        assert_eq!(
+            plugin_ui_slot_key(PluginUiSlot::ToolResultCard),
+            "tool_result_card"
+        );
+        assert_eq!(
+            plugin_ui_slot_key(PluginUiSlot::SettingsPanel),
+            "settings_panel"
+        );
+    }
 }

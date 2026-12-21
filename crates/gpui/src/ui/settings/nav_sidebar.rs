@@ -287,6 +287,68 @@ pub(crate) fn render_settings_nav(
                                 )
                             }))
                     })
-                })),
+                }))
+                .when_some(
+                    crate::stores::PluginUiStore::handle(cx)
+                        .map(|h| h.read(cx).ui_hints_for_slot("settings_panel"))
+                        .filter(|list| !list.is_empty()),
+                    |nav, hints| {
+                        nav.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(3.0))
+                                .child(
+                                    div()
+                                        .px(px(6.0))
+                                        .text_size(px(11.0))
+                                        .text_color(t.fg_4)
+                                        .child(tr("settingsPage.group.pluginHints", cx)),
+                                )
+                                .children(hints.into_iter().map(|h| {
+                                    let row_id = gpui_kit::ElementId::Name(
+                                        format!("set-uh:{}:{}", h.plugin, h.id).into(),
+                                    );
+                                    let cmd_opt = h.command.clone();
+                                    let fill = t.fill;
+                                    div()
+                                        .id(row_id)
+                                        .w_full()
+                                        .h(px(30.0))
+                                        .px(px(10.0))
+                                        .rounded(px(RADIUS_SM))
+                                        .cursor_pointer()
+                                        .hover(move |st| st.bg(fill))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .child(
+                                            Icon::new(IconName::Star)
+                                                .size(px(13.0))
+                                                .text_color(t.accent),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .overflow_hidden()
+                                                .text_size(px(t.fs_sm))
+                                                .text_color(t.fg_2)
+                                                .child(h.label),
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(ref cmd) = cmd_opt {
+                                                NavController::open_chat_with_prefill(
+                                                    format!("{cmd} "),
+                                                    cx,
+                                                );
+                                            } else {
+                                                this.active_section = "plugins".into();
+                                                cx.notify();
+                                            }
+                                        }))
+                                })),
+                        )
+                    },
+                ),
         )
 }

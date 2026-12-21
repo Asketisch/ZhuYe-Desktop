@@ -87,6 +87,9 @@ pub(crate) struct MinimalAgentInner {
     pub mcp_elicitations: ParkingMutex<zhuye_tools::McpElicitationWaiters>,
     /// 插件运行时句柄。
     pub plugin_runtime: zhuye_plugin::SharedPluginRuntime,
+    /// 控制面按命名空间注册的纯内存内联 slash 命令表（实例隔离）。
+    pub inline_commands:
+        ParkingMutex<std::collections::HashMap<String, Vec<zhuye_plugin::LoadedCommand>>>,
     /// 插件挂载与配置更新共用的串行锁。
     pub plugin_mount_lock: Arc<tokio::sync::Mutex<()>>,
     /// 平台事件与调度桥接（生产环境在 setup/启动时注入一次；mock/测试可为空）。
@@ -284,6 +287,7 @@ fn build_empty_inner_with_config(
             std::collections::HashMap::new(),
         ))),
         plugin_runtime: zhuye_plugin::empty_plugin_runtime(),
+        inline_commands: ParkingMutex::new(std::collections::HashMap::new()),
         plugin_mount_lock: Arc::new(tokio::sync::Mutex::new(())),
         platform_sink: RwLock::new(None),
         tokio_handle: RwLock::new(None),

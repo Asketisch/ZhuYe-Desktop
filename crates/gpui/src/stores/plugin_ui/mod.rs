@@ -9,9 +9,10 @@ use std::collections::{BTreeMap, VecDeque};
 mod tests;
 
 use gpui_kit::{App, AppContext as _, Context, Entity, Global};
+use zhuye_desktop_host::services::plugins::PluginUiHintInfo;
 use zhuye_plugin_api::{
-    CommandContribution, ComposerActionSpec, ConsentRequest, DesktopPluginSnapshot,
-    DesktopUiEvent, HotkeyContribution, KeybindingContribution, LoadedLocalePack, LoadedThemePack,
+    CommandContribution, ComposerActionSpec, ConsentRequest, DesktopPluginSnapshot, DesktopUiEvent,
+    HotkeyContribution, KeybindingContribution, LoadedLocalePack, LoadedThemePack,
     MentionProviderSpec, MenuContribution, MenuSlot, PluginLogEntry, RendererTarget,
     StatusItemState, UiNode, ViewContribution, ViewSlot, apply_ui_patches,
 };
@@ -42,6 +43,8 @@ pub struct PluginUiStore {
     pub badges: BTreeMap<String, u32>,
     pub pending_consents: VecDeque<ConsentRequest>,
     pub logs: VecDeque<PluginLogEntry>,
+    /// 上游 `PluginRuntime::all_ui_hints()` 聚合的受控 UI 插槽声明（8 类 `PluginUiSlot`）。
+    pub ui_hints: Vec<PluginUiHintInfo>,
     pub rev: u64,
 }
 
@@ -62,6 +65,7 @@ impl PluginUiStore {
             badges: BTreeMap::new(),
             pending_consents: VecDeque::new(),
             logs: VecDeque::new(),
+            ui_hints: Vec::new(),
             rev: 0,
         }
     }
@@ -92,10 +96,12 @@ impl PluginUiStore {
                 // 清理已卸载或已停用插件遗留的视图/状态栏/角标状态，防止悬空引用。
                 let active_ids: std::collections::BTreeSet<&str> =
                     plugins.iter().map(|p| p.plugin_id.as_str()).collect();
-                self.views.retain(|(pid, _), _| active_ids.contains(pid.as_str()));
+                self.views
+                    .retain(|(pid, _), _| active_ids.contains(pid.as_str()));
                 self.status_items
                     .retain(|(pid, _), _| active_ids.contains(pid.as_str()));
-                self.badges.retain(|pid, _| active_ids.contains(pid.as_str()));
+                self.badges
+                    .retain(|pid, _| active_ids.contains(pid.as_str()));
                 self.plugins = plugins;
                 self.themes = themes;
                 self.locales = locales;
@@ -311,8 +317,30 @@ impl PluginUiStore {
         })
     }
 
+    /// 同步上游运行时插件声明的受控 UI 插槽提示（内容未变时不触发重绘）。
+    pub fn set_ui_hints(&mut self, hints: Vec<PluginUiHintInfo>, cx: &mut Context<Self>) {
+        if self.ui_hints != hints {
+            self.ui_hints = hints;
+            self.rev = self.rev.saturating_add(1);
+            cx.notify();
+        }
+    }
+
+    /// 按槽位键（如 `"sidebar_panel"` / `"status_bar"` / `"command_palette"` /
+    /// `"tool_result_card"` / `"settings_panel"`）筛选已挂载的受控 UI 插槽条目。
+    pub fn ui_hints_for_slot(&self, slot: &str) -> Vec<PluginUiHintInfo> {
+        self.ui_hints
+            .iter()
+            .filter(|h| h.slot == slot)
+            .cloned()
+            .collect()
+    }
+
     /// 汇总所有插件贡献的应用角标总数。
     pub fn total_badge_count(&self) -> u32 {
-        self.badges.values().copied().fold(0u32, u32::saturating_add)
+        self.badges
+            .values()
+            .copied()
+            .fold(0u32, u32::saturating_add)
     }
 }

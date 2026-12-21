@@ -7,7 +7,7 @@
 > **核心线格式 = `zhuye_protocol::Event` / `Submission`（与 CLI / 无头桥接器 `desktop_ipc_bridge` 共享）。**
 > 纯 Rust GPUI 原生前端（`crates/gpui`）通过 `HostRuntime` 在进程内直接传递强类型 `Op` / `Event` 与调用 `zhuye_desktop_host::services::*`（零 JSON-IPC 编解码开销）；测试专用的无头桥接器 `crates/desktop-host/examples/desktop_ipc_bridge/` 则以 JSONL 信封暴露同一套服务面供 `tests/e2e_gateway/` 与 `tests/live/` 消费。
 >
-> 阅读顺序：§1 信封与传输通道 → §2 提交与 `Op`（39 变体） → §3 事件与 `EventMsg`（76 变体） → §4 ID 配对 → §5 兼容性 → §6 宿主调用面与 Reducer 模式 → §7 故障排查。
+> 阅读顺序：§1 信封与传输通道 → §2 提交与 `Op`（46 变体） → §3 事件与 `EventMsg`（76 变体） → §4 ID 配对 → §5 兼容性 → §6 宿主调用面与 Reducer 模式 → §7 故障排查。
 
 ---
 
@@ -40,9 +40,9 @@ pub struct Event {
 
 ## 2. 提交与 `Op`（UI → 宿主机）
 
-`Op` 全集（共 **39** 个变体）定义于 `zhuye-agent/crates/protocol/protocol/src/op.rs` 并由 `tests/contracts/ops.json` 锁定（`op-parity.mjs` 校验一致）。除 `UserInput` 由 `services::agent::submit` / `submit_json`（无头桥接名 `zhuye_submit`）接收完整 `Submission` 外，其余 `Op` 在各自宿主机服务内部构造并经 `MinimalAgent::submit_op` 投递，返回 `submission.id`。
+`Op` 全集（共 **46** 个变体）定义于 `zhuye-agent/crates/protocol/protocol/src/op.rs` 并由 `tests/contracts/ops.json` 锁定（`op-parity.mjs` 校验一致）。除 `UserInput` 由 `services::agent::submit` / `submit_json`（无头桥接名 `zhuye_submit`）接收完整 `Submission` 外，其余 `Op` 在各自宿主机服务内部构造并经 `MinimalAgent::submit_op` 投递，返回 `submission.id`。
 
-### 2.1 协议 `Op` 对照表（39 变体）
+### 2.1 协议 `Op` 对照表（46 变体）
 
 | `Op` 变体（snake_case） | 宿主机服务接口 | 无头桥接命令（仅测试） | 说明 |
 |---|---|---|---|
@@ -78,7 +78,9 @@ pub struct Event {
 | `tool_execution_response` | ⛔ **有意不接** | — | SDK / `zhuye serve` 远程工具回执专用 |
 | `rename_session` / `query_pending_interactions` / `fork_at_turn` / `unregister_tools` / `tool_execution_output_delta` / `register_hooks` / `unregister_hooks` / `hook_invocation_response` / `custom` | 🟡 上游扩展控制面（含 `Op::RenameSession` / `ForkAtTurn` / 远程 Hook & 定制面） | — | `tests/contracts/ops.json` 全量契约覆盖 |
 
-> 注：以上 28 项桌面直连 + 2 项远程工具专用 + 9 项扩展控制面 = `Op` 全部 39 变体。
+| `set_plugin_enabled` / `update_plugin_config` / `reload_plugins` / `register_prompt_section` / `unregister_prompt_section` / `register_commands` / `unregister_commands` | `services::plugins::control_plane::*` | —（直连 `PluginRuntime` 与实例级 `inline_commands`） | `v0.1.29` serve-local 控制面：核心 `submission_loop` 忽略此 7 项 Op，桌面端直接作用于 `PluginRuntime` 并推送 `EventMsg::PluginState`；`tests/contracts/ops.json` 全量覆盖 |
+
+> 注：以上 28 项桌面直连 + 2 项远程工具专用 + 9 项扩展控制面 + 7 项插件控制面直连 = `Op` 全部 46 变体。
 
 ### 2.2 `Submission` 与 `UserInputItem`
 

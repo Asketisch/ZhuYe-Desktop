@@ -38,6 +38,13 @@
     "register_hooks": {"type":"register_hooks", "hooks":[{"name":"remote-guard", "events":["PreToolUse"], "matcher":"bash"}]},
     "unregister_hooks": {"type":"unregister_hooks", "names":["remote-guard"]},
     "hook_invocation_response": {"type":"hook_invocation_response", "invocation_id":"inv-1", "decision":{"decision":"allow"}},
-    "custom": {"type":"custom", "kind":"ext.ping", "payload":{"ok":true}}
+    "custom": {"type":"custom", "kind":"ext.ping", "payload":{"ok":true}},
+    "set_plugin_enabled": {"type":"set_plugin_enabled", "plugin_id":"demo", "enabled":true},
+    "update_plugin_config": {"type":"update_plugin_config", "plugin_name":"demo", "config":{"flag":true}, "replace":false},
+    "reload_plugins": {"type":"reload_plugins", "immediate":true},
+    "register_prompt_section": {"type":"register_prompt_section", "section_id":"ext.rule", "placement":"frozen_header", "content":"Use concise answers."},
+    "unregister_prompt_section": {"type":"unregister_prompt_section", "section_id":"ext.rule"},
+    "register_commands": {"type":"register_commands", "commands":[{"name":"ext:ping", "description":"Ping", "body":"pong"}]},
+    "unregister_commands": {"type":"unregister_commands", "names":["ext:ping"]}
   }
 }

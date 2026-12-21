@@ -172,6 +172,7 @@ where
                     format!("{group_key}:step:0"),
                     only,
                     t,
+                    cx,
                 )));
             }
 
@@ -204,6 +205,7 @@ where
                         step,
                         step_expanded,
                         t,
+                        cx,
                         on_toggle_key.clone(),
                     )
                 }
@@ -230,6 +232,7 @@ fn render_collapsible_tool_step<F>(
     step: &ActivityStep,
     expanded: bool,
     t: &ZhuyeTheme,
+    cx: &App,
     on_toggle_key: F,
 ) -> AnyElement
 where
@@ -328,7 +331,7 @@ where
                 div()
                     .px(px(8.0))
                     .pb(px(7.0))
-                    .child(render_tool_step_body(step_key, step, t)),
+                    .child(render_tool_step_body(step_key, step, t, cx)),
             )
         })
         .into_any_element()
@@ -338,6 +341,7 @@ fn render_tool_step_body(
     step_key: String,
     step: &ActivityStep,
     t: &ZhuyeTheme,
+    cx: &App,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let preview_out = step.output_text.as_deref().map(|txt| {
         if txt.chars().count() > 360 {
@@ -348,6 +352,9 @@ fn render_tool_step_body(
         }
     });
     let body_dbg = format!("act-step-body-{step_key}");
+    let tool_hints = crate::stores::PluginUiStore::handle(cx)
+        .map(|h| h.read(cx).ui_hints_for_slot("tool_result_card"))
+        .unwrap_or_default();
 
     div()
         .id(SharedString::from(body_dbg.clone()))
@@ -372,6 +379,39 @@ fn render_tool_step_body(
                     .text_size(px(t.fs_xs))
                     .text_color(if step.is_error { t.danger } else { t.fg_2 })
                     .child(out),
+            )
+        })
+        .when(!tool_hints.is_empty(), |el| {
+            let tool_name = step.tool_name.clone();
+            el.child(
+                div()
+                    .pt(px(2.0))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.0))
+                    .children(tool_hints.into_iter().enumerate().map(|(idx, h)| {
+                        let cmd_opt = h.command.clone();
+                        let tn = tool_name.clone();
+                        let bid = format!("act-step-uh-{step_key}-{idx}");
+                        div()
+                            .id(SharedString::from(bid))
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(RADIUS_XS))
+                            .bg(t.fill)
+                            .text_size(px(t.fs_xs - 1.0))
+                            .text_color(t.fg_2)
+                            .cursor_pointer()
+                            .on_click(move |_, _, cx| {
+                                let prefill = match &cmd_opt {
+                                    Some(cmd) => format!("{cmd} {tn}"),
+                                    None => format!("@{tn} "),
+                                };
+                                crate::ui::nav::NavController::open_chat_with_prefill(prefill, cx);
+                            })
+                            .child(h.label)
+                    })),
             )
         })
 }
