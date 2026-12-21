@@ -9,6 +9,7 @@
   - 新增 `services::plugins::wasm_policy`（`PluginWasmPolicySnapshot` 校验/归一化与持久化热重载）与扩展中心默认折叠卡片 `extensions/plugin_wasm_card.rs`，支持配置 `@0.3.0` WASM 签名模式、Ed25519 公钥、HTTP 白名单、超时/响应上限及 KV 持久化配额。
   - 新增 `services::plugins::control_plane` 对齐上游 7 个 serve-local 控制面 `Op`（直连 `PluginRuntime` 与实例级 `inline_commands`，规避核心循环忽略分支，支持 `LoadedCommand::inline` 热重挂保留），同步 `tests/contracts/ops.json`（`Op` 39 → 46）与 `capabilities(.en).md` / `protocol-bridge(.en).md`。
   - 修复 `state/plugins/tests.rs` `LoadedCommand.inline_body` 字面量构造，并随上游获得 `plan_mode` 重复审批竞态与跨恢复方向误判修复。
+- **修复发版准备与 e2e 终态轮询问题（`scripts` · `tests/live`）**：`create_tag.sh` 在 `--prepare` 与 `--one-shot` 提交时补齐暂存 `plugins/remote-connect/plugin.toml`，避免与根版本同步后遗留脏工作区；`tests/live/desktop_e2e_scenarios/sc_schedule.py` 兼容 `AutopilotRunStatus` 的 `camelCase`（`inProgress`）状态值，并收紧终态断言为 `status == "success"`。
 - **修复 `c7cdb4a0` 在 GitHub Actions 上的 `ci` / `docs-gate` 失败与潜在 `clippy` 报错（`remote-ipc` · `remote-host` · `desktop-host` · `gpui` · `plugins/` · `docs`）**：
   - `plugins/remote-connect/plugin.toml` 版本恢复为 `0.1.3`；`docs/AGENTS.md` 补登 `docs/plugins/desktop-api(.en).md`；`remote_mobile_card.rs` 改用 `theme::tokens::{QR_INK_HEX, QR_BG_HEX}`；`session_coordinator/mod.rs` 将两个后台查询迁至 `background.rs`。
   - 完成 6 个自有 crate `cargo fmt`，并将格式化后超 500 行的 `qr.rs`、`server/mod.rs`、`sdui_renderer.rs` 分别拆至 `qr_layout.rs`、`server/http.rs` 与 `sdui_controls.rs`。
