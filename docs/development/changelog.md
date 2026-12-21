@@ -4,6 +4,10 @@
 
 ## 未发布
 
+(无)
+
+## 0.1.4 — 2026-12-21
+
 - **升级 `zhuye-agent` 子模块至 `v0.1.29`（`a4fee05`）并完成桌面端完整接线（`zhuye-agent` · `desktop-host` · `gpui` · `tests/contracts` · `docs`）**：
   - `PluginUiSlot` 新增 5 类受控插槽（`sidebar_panel` / `status_bar` / `command_palette` / `tool_result_card` / `settings_panel`），`services::plugins::ui_hints::plugin_ui_slot_key` 穷尽映射 8 类插槽；`PluginUiStore` 统一缓存并在 `event_pump` 中于插件变更时自动刷新，实时渲染至侧栏、底栏、命令面板、工具结果卡与设置左栏。
   - 新增 `services::plugins::wasm_policy`（`PluginWasmPolicySnapshot` 校验/归一化与持久化热重载）与扩展中心默认折叠卡片 `extensions/plugin_wasm_card.rs`，支持配置 `@0.3.0` WASM 签名模式、Ed25519 公钥、HTTP 白名单、超时/响应上限及 KV 持久化配额。
