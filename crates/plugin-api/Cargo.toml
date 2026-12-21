@@ -1,0 +1,22 @@
+[package]
+name = "plugin-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "烛夜桌面（ZhuYe Desktop）WASM 插件公共契约、清单 Schema、权限模型与原生 SDUI AST（零 GUI / Wasm 依赖）"
+
+[lints]
+workspace = true
+
+[lib]
+name = "zhuye_plugin_api"
+path = "src/lib.rs"
+
+[dependencies]
+serde      = { workspace = true }
+serde_json = { workspace = true }
+toml       = { workspace = true }
+semver     = { workspace = true }
+thiserror  = { workspace = true }

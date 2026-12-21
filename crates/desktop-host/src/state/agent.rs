@@ -40,6 +40,8 @@ pub(crate) struct MinimalAgentInner {
     pub browser: crate::browser_backend::BrowserManager,
     /// 可选 `remote-connect` Sidecar 扩展监督器（独立进程模式，未启用时零端口、零启动）。
     pub remote_manager: Arc<crate::remote_ext::RemoteSupervisor>,
+    /// 桌面端 WASM 插件宿主管理器（Tier 0 主题/语言/静态扩展 + Tier 1 WASM 沙箱运行时）。
+    pub desktop_plugins: Arc<crate::desktop_plugins::DesktopPluginManager>,
     pub memory_store: crate::memory_store::MemoryStore,
     pub hook_store: crate::hook_store::HookStore,
     /// Task/Team 管理器(供多 agent 命令面调用)。
@@ -248,6 +250,11 @@ fn build_empty_inner_with_config(
         shell_sessions: crate::shell_sessions::ShellSessions::default(),
         browser: crate::browser_backend::BrowserManager::new(),
         remote_manager: Arc::new(crate::remote_ext::RemoteSupervisor::new()),
+        desktop_plugins: Arc::new(if isolated_workspace_data {
+            crate::desktop_plugins::DesktopPluginManager::new_isolated()
+        } else {
+            crate::desktop_plugins::DesktopPluginManager::new_global()
+        }),
         memory_store: crate::memory_store::MemoryStore,
         hook_store: crate::hook_store::HookStore::default(),
         task_manager,

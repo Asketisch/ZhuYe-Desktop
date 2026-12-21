@@ -1,8 +1,10 @@
 //! 操作系统原生集成门面（菜单、Dock 徽记/唤醒、托盘、close-to-tray、文件对话框、系统通知与 OTA 探测）。
 
 pub mod actions;
+pub mod deep_link;
 pub mod dialogs;
 pub mod dock;
+pub mod keymaps;
 pub mod menu;
 pub mod pasteboard;
 pub mod tray;

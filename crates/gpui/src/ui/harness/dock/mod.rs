@@ -211,6 +211,13 @@ impl DockPanelView {
             DockTabKind::Plan => tr("plan.title", cx),
             DockTabKind::Leaderboards => tr("leaderboards.tabTitle", cx),
             DockTabKind::NewTab => tr("harness.dock.newTab", cx),
+            DockTabKind::Plugin => {
+                if !custom.is_empty() && custom != kind.as_wire() {
+                    custom.to_string()
+                } else {
+                    "Plugin".to_string()
+                }
+            }
         }
     }
 
@@ -320,6 +327,20 @@ impl Render for DockPanelView {
                     .into_any_element(),
             },
             DockTabKind::NewTab => self.launcher.clone().into_any_element(),
+            DockTabKind::Plugin => {
+                let meta = active_tab.as_ref().and_then(|tab| tab.meta.clone());
+                match meta.and_then(|m| {
+                    m.split_once(':')
+                        .map(|(pid, vid)| (pid.to_string(), vid.to_string()))
+                }) {
+                    Some((pid, vid)) => {
+                        crate::ui::plugins::plugin_page_host::render_plugin_view_host(
+                            &pid, &vid, &t, cx,
+                        )
+                    }
+                    None => self.launcher.clone().into_any_element(),
+                }
+            }
         };
 
         let is_resizing = shell.dock_resizing.is_some();

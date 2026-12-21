@@ -8,6 +8,7 @@ pub mod input;
 pub mod knowledge;
 pub mod nav;
 pub mod orchestration;
+pub mod plugins;
 pub mod primitives;
 pub mod settings;
 pub mod status_dot;
@@ -289,54 +290,49 @@ impl HarnessAppShell {
                     .clone();
                 v.into_any_element()
             }
-            NavRoute::Hooks => {
-                let v = self
-                    .hooks_page
-                    .get_or_insert_with(|| cx.new(|cx| HooksPageView::new(false, cx)))
-                    .clone();
-                v.into_any_element()
-            }
-            NavRoute::Remote => {
-                let v = self
-                    .remote_page
-                    .get_or_insert_with(|| cx.new(|cx| RemotePageView::new(false, window, cx)))
-                    .clone();
-                v.into_any_element()
-            }
-            NavRoute::Goals => {
-                let v = self
-                    .goals_page
-                    .get_or_insert_with(|| cx.new(|cx| GoalsPageView::new(window, cx)))
-                    .clone();
-                v.into_any_element()
-            }
-            NavRoute::Trace => {
-                let v = self
-                    .trace_page
-                    .get_or_insert_with(|| cx.new(|cx| TracePageView::new(false, window, cx)))
-                    .clone();
-                v.into_any_element()
-            }
-            NavRoute::Usage => {
-                let v = self
-                    .usage_page
-                    .get_or_insert_with(|| cx.new(|cx| UsagePageView::new(false, cx)))
-                    .clone();
-                v.into_any_element()
-            }
-            NavRoute::Sandbox => {
-                let v = self
-                    .sandbox_page
-                    .get_or_insert_with(|| cx.new(|cx| SandboxPageView::new(false, window, cx)))
-                    .clone();
-                v.into_any_element()
-            }
-            NavRoute::Settings => {
-                let v = self
-                    .settings_view
-                    .get_or_insert_with(|| cx.new(|cx| SettingsView::new(window, cx)))
-                    .clone();
-                v.into_any_element()
+            NavRoute::Hooks => self
+                .hooks_page
+                .get_or_insert_with(|| cx.new(|cx| HooksPageView::new(false, cx)))
+                .clone()
+                .into_any_element(),
+            NavRoute::Remote => self
+                .remote_page
+                .get_or_insert_with(|| cx.new(|cx| RemotePageView::new(false, window, cx)))
+                .clone()
+                .into_any_element(),
+            NavRoute::Goals => self
+                .goals_page
+                .get_or_insert_with(|| cx.new(|cx| GoalsPageView::new(window, cx)))
+                .clone()
+                .into_any_element(),
+            NavRoute::Trace => self
+                .trace_page
+                .get_or_insert_with(|| cx.new(|cx| TracePageView::new(false, window, cx)))
+                .clone()
+                .into_any_element(),
+            NavRoute::Usage => self
+                .usage_page
+                .get_or_insert_with(|| cx.new(|cx| UsagePageView::new(false, cx)))
+                .clone()
+                .into_any_element(),
+            NavRoute::Sandbox => self
+                .sandbox_page
+                .get_or_insert_with(|| cx.new(|cx| SandboxPageView::new(false, window, cx)))
+                .clone()
+                .into_any_element(),
+            NavRoute::Settings => self
+                .settings_view
+                .get_or_insert_with(|| cx.new(|cx| SettingsView::new(window, cx)))
+                .clone()
+                .into_any_element(),
+            NavRoute::Plugin => {
+                let target = NavController::entity(cx).read(cx).active_plugin_view.clone();
+                match target {
+                    Some((pid, vid)) => {
+                        plugins::plugin_page_host::render_plugin_view_host(&pid, &vid, t, cx)
+                    }
+                    None => crate::ui::nav::render_secondary_route_stub_panel(route, t, cx),
+                }
             }
             other => crate::ui::nav::render_secondary_route_stub_panel(other, t, cx),
         }
@@ -491,6 +487,7 @@ impl Render for HarnessAppShell {
             .child(self.inbox.clone())
             .child(self.palette.clone())
             .child(self.about_dialog.clone())
+            .child(plugins::consent_dialog::consent_overlay(&t, cx))
             .child(toast_overlay(&toasts, dismiss_toast, &t))
     }
 }

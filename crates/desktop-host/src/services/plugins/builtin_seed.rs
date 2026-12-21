@@ -34,13 +34,7 @@ pub struct SeedOutcome {
 }
 
 fn version_gt(a: &str, b: &str) -> bool {
-    let parse = |s: &str| -> Vec<u64> {
-        s.trim_start_matches('v')
-            .split('.')
-            .map(|p| p.split('-').next().unwrap_or(p).parse::<u64>().unwrap_or(0))
-            .collect()
-    };
-    parse(a) > parse(b)
+    super::disk_lock::version_gt(a, b)
 }
 
 /// 按“环境变量 → 跨平台应用包相对路径”探测随安装包附带的插件目录。

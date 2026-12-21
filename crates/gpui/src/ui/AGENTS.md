@@ -11,6 +11,7 @@
 | `input/` | Composer 输入区、斜杠命令、附件、选择器、计划 / 目标提交 | [input/AGENTS.md](input/AGENTS.md) |
 | `knowledge/` | 记忆 / 模型 / 提示词 / MCP / 扩展中心 / 权限页签 | [knowledge/AGENTS.md](knowledge/AGENTS.md) |
 | `settings/` | 设置页、模型组与凭据授权、内置提示词预览、智能路由 | [settings/AGENTS.md](settings/AGENTS.md)（含 `groups` / `model_dialog` / `routing` / `prompts_preview` / `sections` 五个子域篇） |
+| `plugins/` | 桌面端 WASM 插件原生 UI 承载（`sdui_renderer` / `sdui_controls` / `plugin_page_host` / `consent_dialog` / `devtools_panel`） | 本篇 |
 | `workbench/` `orchestration/` `connect/` `telemetry/` | 体量较小，直接见下方「小域速览」 | 本篇 |
 
 ## 顶层模块（`ui/` 根）

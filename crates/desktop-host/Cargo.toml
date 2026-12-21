@@ -45,6 +45,11 @@ lsp-types          = { workspace = true }
 zhuye-task         = { workspace = true }
 zhuye-stream       = { workspace = true }
 zhuye-agent-def    = { workspace = true }
+zhuye-plugin-api   = { workspace = true }
+zhuye-wasm         = { workspace = true }
+wasmtime           = { workspace = true }
+wasmtime-wasi      = { workspace = true }
+semver             = { workspace = true }
 zhuye-plugin       = { workspace = true }
 zhuye-model-routing = { workspace = true }
 zhuye-subagent     = { workspace = true }

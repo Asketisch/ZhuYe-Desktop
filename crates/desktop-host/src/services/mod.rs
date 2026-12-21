@@ -9,6 +9,7 @@ pub mod auth;
 pub mod browser;
 pub mod config;
 pub mod connect;
+pub mod desktop_plugins;
 pub mod download;
 pub mod effort;
 pub mod export;

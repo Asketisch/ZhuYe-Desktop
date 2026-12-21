@@ -15,6 +15,7 @@ pub enum DockTabKind {
     Plan,
     Leaderboards,
     NewTab,
+    Plugin,
 }
 
 impl DockTabKind {
@@ -30,6 +31,7 @@ impl DockTabKind {
             "plan" => Self::Plan,
             "leaderboards" => Self::Leaderboards,
             "new-tab" => Self::NewTab,
+            "plugin" => Self::Plugin,
             _ => Self::NewTab,
         }
     }
@@ -46,6 +48,7 @@ impl DockTabKind {
             Self::Plan => "plan",
             Self::Leaderboards => "leaderboards",
             Self::NewTab => "new-tab",
+            Self::Plugin => "plugin",
         }
     }
 
@@ -60,6 +63,7 @@ impl DockTabKind {
             Self::Plan => DockGroup::Plan,
             Self::Leaderboards => DockGroup::Leaderboards,
             Self::NewTab => DockGroup::NewTab,
+            Self::Plugin => DockGroup::Plugin,
         }
     }
 }
@@ -76,6 +80,7 @@ pub enum DockGroup {
     Plan,
     Leaderboards,
     NewTab,
+    Plugin,
 }
 
 /// 单个 Dock 页签描述符。

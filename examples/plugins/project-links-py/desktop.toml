@@ -1,0 +1,21 @@
+api_version = 1
+id = "project-links"
+
+[[permissions]]
+kind = "ui_contribute"
+
+[[activation_events]]
+on = "mention"
+prefix = "links"
+
+[wasm]
+entry = "./plugin.wasm"
+world = "desktop-renderer"
+memory_limit_mb = 32
+call_timeout_ms = 100
+
+[[contributes.mentions]]
+prefix = "links"
+label = "Project Links"
+icon = "globe"
+placeholder = "输入关键词筛选项目链接..."

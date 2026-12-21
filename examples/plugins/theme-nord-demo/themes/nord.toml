@@ -1,0 +1,17 @@
+name = "Nord Dark"
+appearance = "dark"
+
+[colors]
+bg = "#2e3440"
+bg_2 = "#292e39"
+surface = "#3b4252"
+surface_2 = "#434c5e"
+line = "#4c566a"
+fg = "#eceff4"
+fg_2 = "#e5e9f0"
+fg_3 = "#d8dee9"
+accent = "#88c0d0"
+accent_hover = "#8fbcbb"
+ok = "#a3be8c"
+warn = "#ebcb8b"
+danger = "#bf616a"

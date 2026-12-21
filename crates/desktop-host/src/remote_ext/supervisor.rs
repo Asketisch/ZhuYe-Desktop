@@ -272,14 +272,20 @@ pub fn installed_remote_plugin_entry() -> Option<(PathBuf, String)> {
     })
 }
 
-/// 检查 `remote-connect` 插件是否已在 config.toml `enabled_plugins` 启用。
+/// 检查 `remote-connect` 插件是否已在 config.toml `enabled_plugins` 启用且未被 `disabled_plugins` 禁用。
 pub fn is_remote_extension_enabled(agent: &MinimalAgent) -> bool {
-    let cfg = agent.inner.cfg.read();
-    cfg.plugins.enabled_plugins.iter().any(|raw| {
+    let matches_remote = |raw: &str| {
         PluginId::parse_user_input(raw)
             .map(|id| id.name() == REMOTE_PLUGIN_NAME)
-            .unwrap_or_else(|_| raw.trim() == REMOTE_PLUGIN_NAME)
-    })
+            .unwrap_or_else(|_| raw.split('@').next().unwrap_or(raw).trim() == REMOTE_PLUGIN_NAME)
+    };
+    let cfg = agent.inner.cfg.read();
+    cfg.plugins.enabled_plugins.iter().any(|r| matches_remote(r))
+        && !cfg
+            .plugins
+            .disabled_plugins
+            .iter()
+            .any(|r| matches_remote(r))
 }
 
 /// 解析 `zhuye-remote-host` 二进制路径（`ZHUYE_REMOTE_HOST_BIN` -> 已安装插件目录 -> `ZHUYE_ALLOW_DEV_REMOTE_SIDECAR=1`）。

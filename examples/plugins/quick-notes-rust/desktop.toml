@@ -1,0 +1,42 @@
+api_version = 1
+id = "quick-notes"
+
+[[permissions]]
+kind = "ui_contribute"
+
+[[permissions]]
+kind = "storage_kv"
+
+[[activation_events]]
+on = "view"
+id = "notes-panel"
+
+[[activation_events]]
+on = "command"
+id = "quick-add"
+
+[wasm]
+entry = "./plugin.wasm"
+world = "auto"
+memory_limit_mb = 32
+call_timeout_ms = 2000
+idle_hibernate_secs = 300
+
+[[contributes.views]]
+id = "notes-panel"
+title = "Quick Notes"
+icon = "file"
+slot = "dock"
+
+[[contributes.views]]
+id = "notes-sidebar"
+title = "Quick Notes"
+icon = "file"
+slot = "sidebar"
+
+[[contributes.commands]]
+id = "quick-add"
+title = "Quick Notes: Add Entry"
+category = "Quick Notes"
+keywords = ["note", "memo", "todo"]
+icon = "plus"

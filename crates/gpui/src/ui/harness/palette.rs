@@ -13,10 +13,68 @@ use crate::stores::ShellUiHandle;
 use crate::theme::tokens::{RADIUS_LG, RADIUS_SM};
 use crate::ui::fuzzy::{best_fuzzy_score, fuzzy_rank};
 use crate::ui::harness::palette_catalog::{
-    PaletteItem, execute_palette_action, visible_palette_catalog,
+    PaletteAction, execute_palette_action, visible_palette_catalog,
 };
 use crate::ui::nav::ShellActions;
 use crate::ui::primitives::{badge_pill, key_hint, theme, tr};
+
+/// 命令面板统一候选动作（内置动作 + 社区插件动态命令/主题切换）。
+#[derive(Clone)]
+enum PaletteEntryAction {
+    Builtin(PaletteAction),
+    PluginCommand {
+        plugin_id: String,
+        command_id: String,
+    },
+    PluginTheme {
+        full_id: String,
+    },
+}
+
+#[derive(Clone)]
+struct ResolvedPaletteRow {
+    id: String,
+    label: String,
+    category: String,
+    icon: IconName,
+    keywords: Vec<String>,
+    action: PaletteEntryAction,
+}
+
+fn execute_entry(action: PaletteEntryAction, window: &mut Window, cx: &mut App) {
+    match action {
+        PaletteEntryAction::Builtin(a) => execute_palette_action(a, window, cx),
+        PaletteEntryAction::PluginCommand {
+            plugin_id,
+            command_id,
+        } => {
+            ShellActions::toggle_palette(Some(false), cx);
+            if let Some(host) = cx.try_global::<crate::app::HostRuntime>().cloned() {
+                cx.spawn(async move |_| {
+                    let _ = host
+                        .spawn_agent(|agent| async move {
+                            zhuye_desktop_host::services::desktop_plugins::invoke_desktop_command(
+                                &agent,
+                                &plugin_id,
+                                &command_id,
+                                serde_json::json!({}),
+                            )
+                            .await
+                        })
+                        .await;
+                })
+                .detach();
+            }
+        }
+        PaletteEntryAction::PluginTheme { full_id } => {
+            ShellActions::toggle_palette(Some(false), cx);
+            crate::theme::ThemeState::set_active_theme_id(Some(full_id.clone()), cx);
+            if let Some(prefs) = cx.try_global::<crate::stores::PreferencesStore>() {
+                prefs.update(|d| d.active_theme_id = Some(full_id));
+            }
+        }
+    }
+}
 
 // 保持 `harness::palette::InboxOverlay` 对外部调用方的重导出兼容。
 pub use crate::ui::harness::inbox_overlay::InboxOverlay;
@@ -55,19 +113,60 @@ impl CommandPaletteView {
         }
     }
 
-    fn filtered(&self, cx: &App) -> Vec<(PaletteItem, String)> {
+    fn filtered(&self, cx: &App) -> Vec<ResolvedPaletteRow> {
         let query = self.input.read(cx).value().to_string();
-        let items = visible_palette_catalog(cx).into_iter().map(|item| {
-            let label = tr(item.label_key, cx);
-            (item, label)
-        });
-        fuzzy_rank(&query, items, 24, |q, (item, label)| {
-            let en_label = t_static(item.label_key, Locale::En);
+        let mut rows: Vec<ResolvedPaletteRow> = visible_palette_catalog(cx)
+            .into_iter()
+            .map(|item| {
+                let mut kw: Vec<String> = item.keywords.iter().map(|s| (*s).to_string()).collect();
+                kw.push(t_static(item.label_key, Locale::En));
+                ResolvedPaletteRow {
+                    id: item.id.to_string(),
+                    label: tr(item.label_key, cx),
+                    category: tr(item.category, cx),
+                    icon: item.icon,
+                    keywords: kw,
+                    action: PaletteEntryAction::Builtin(item.action),
+                }
+            })
+            .collect();
+        // 动态追加已加载桌面插件声明的命令与社区主题。
+        if let Some(handle) = crate::stores::PluginUiStore::handle(cx) {
+            let store = handle.read(cx);
+            for (pid, cmd) in store.all_commands() {
+                let mut kw = cmd.keywords;
+                kw.push(pid.clone());
+                kw.push(cmd.id.clone());
+                rows.push(ResolvedPaletteRow {
+                    id: format!("ext-cmd:{pid}:{}", cmd.id),
+                    label: cmd.title,
+                    category: cmd.category.unwrap_or_else(|| pid.clone()),
+                    icon: crate::ui::plugins::icon_from_name(cmd.icon.as_deref()),
+                    keywords: kw,
+                    action: PaletteEntryAction::PluginCommand {
+                        plugin_id: pid,
+                        command_id: cmd.id,
+                    },
+                });
+            }
+            for th in &store.themes {
+                rows.push(ResolvedPaletteRow {
+                    id: format!("ext-theme:{}", th.full_id),
+                    label: format!("Theme: {}", th.label),
+                    category: th.plugin_id.clone(),
+                    icon: IconName::Palette,
+                    keywords: vec!["theme".into(), th.label.clone(), th.theme_id.clone()],
+                    action: PaletteEntryAction::PluginTheme {
+                        full_id: th.full_id.clone(),
+                    },
+                });
+            }
+        }
+        fuzzy_rank(&query, rows, 32, |q, row| {
             best_fuzzy_score(
                 q,
-                [label.as_str(), en_label.as_str()]
-                    .into_iter()
-                    .chain(item.keywords.iter().copied()),
+                std::iter::once(row.label.as_str())
+                    .chain(row.keywords.iter().map(String::as_str)),
             )
         })
     }
@@ -123,8 +222,8 @@ impl Render for CommandPaletteView {
                         }
                     }
                     "enter" => {
-                        if let Some((item, _)) = hits_enter.get(this.active_idx) {
-                            execute_palette_action(item.action, window, cx);
+                        if let Some(row) = hits_enter.get(this.active_idx) {
+                            execute_entry(row.action.clone(), window, cx);
                         }
                     }
                     _ => {}
@@ -171,13 +270,13 @@ impl Render for CommandPaletteView {
                             .flex()
                             .flex_col()
                             .gap(px(2.0))
-                            .children(hits.into_iter().enumerate().map(|(idx, (item, label))| {
+                            .children(hits.into_iter().enumerate().map(|(idx, row)| {
                                 let selected = idx == self.active_idx;
-                                let action = item.action;
+                                let action = row.action.clone();
                                 div()
                                     .id(gpui_kit::SharedString::from(format!(
                                         "pal-item-{}",
-                                        item.id
+                                        row.id
                                     )))
                                     .flex()
                                     .items_center()
@@ -193,24 +292,24 @@ impl Render for CommandPaletteView {
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(fill))
                                     .on_click(move |_, window, cx| {
-                                        execute_palette_action(action, window, cx);
+                                        execute_entry(action.clone(), window, cx);
                                     })
                                     .child(
                                         div()
                                             .flex()
                                             .items_center()
                                             .gap(px(8.0))
-                                            .child(Icon::new(item.icon).size(px(14.0)).text_color(
+                                            .child(Icon::new(row.icon).size(px(14.0)).text_color(
                                                 if selected { t.accent } else { t.fg_3 },
                                             ))
                                             .child(
                                                 div()
                                                     .text_size(px(t.fs_sm))
                                                     .text_color(t.fg)
-                                                    .child(label),
+                                                    .child(row.label),
                                             ),
                                     )
-                                    .child(badge_pill(tr(item.category, cx), t.fill, t.fg_3, &t))
+                                    .child(badge_pill(row.category, t.fill, t.fg_3, &t))
                             })),
                     ),
             )

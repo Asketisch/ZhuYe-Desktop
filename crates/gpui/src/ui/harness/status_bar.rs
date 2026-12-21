@@ -117,6 +117,69 @@ impl Render for StatusBarView {
             ThemePreference::Dark => IconName::Moon,
             ThemePreference::System => IconName::Frame,
         };
+        let plugin_status_items: Vec<(String, String, zhuye_plugin_api::StatusItemState)> =
+            crate::stores::PluginUiStore::handle(cx)
+                .map(|h| {
+                    h.read(cx)
+                        .status_items
+                        .iter()
+                        .take(4)
+                        .map(|((p, i), s)| (p.clone(), i.clone(), s.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+        let mut left_cluster = div().flex().items_center().gap(px(8.0));
+        for (pid, item_id, st) in plugin_status_items {
+            let pid_click = pid.clone();
+            let cmd_opt = st.command.clone();
+            let text_col = match st.tone {
+                zhuye_plugin_api::UiTone::Accent => t.accent,
+                zhuye_plugin_api::UiTone::Success => t.ok,
+                zhuye_plugin_api::UiTone::Warning => t.warn,
+                zhuye_plugin_api::UiTone::Danger => t.danger,
+                _ => t.fg_3,
+            };
+            let hover_bg = t.fill;
+            left_cluster = left_cluster.child(
+                div()
+                    .id(gpui_kit::ElementId::Name(
+                        format!("sb-ext:{pid}:{item_id}").into(),
+                    ))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .px(px(5.0))
+                    .py(px(1.0))
+                    .rounded(px(RADIUS_XS))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .text_color(text_col)
+                    .on_click(move |_, _, cx| {
+                        if let Some(ref cmd) = cmd_opt
+                            && let Some(host) = cx.try_global::<crate::app::HostRuntime>().cloned()
+                        {
+                            let p = pid_click.clone();
+                            let c = cmd.clone();
+                            cx.spawn(async move |_| {
+                                let _ = host
+                                    .spawn_agent(|agent| async move {
+                                        zhuye_desktop_host::services::desktop_plugins::invoke_desktop_command(
+                                            &agent,
+                                            &p,
+                                            &c,
+                                            serde_json::json!({}),
+                                        )
+                                        .await
+                                    })
+                                    .await;
+                            })
+                            .detach();
+                        }
+                    })
+                    .child(Icon::new(crate::ui::plugins::icon_from_name(st.icon.as_deref())).size(px(11.0)).text_color(text_col))
+                    .child(st.text),
+            );
+        }
 
         div()
             .id("zhuye-statusbar")
@@ -133,8 +196,8 @@ impl Render for StatusBarView {
             .border_color(t.line)
             .text_size(px(t.fs_xs))
             .text_color(t.fg_3)
-            // 左半簇占位（上下文窗口剩余指示已移至输入卡底栏模型左侧）
-            .child(div())
+            // 左半簇：桌面插件动态状态条芯片
+            .child(left_cluster)
             // 右半簇：最近错误清除 / MCP·LSP 告警 / Token 汇总 / 回合数 / 主题切换
             .child(
                 div()

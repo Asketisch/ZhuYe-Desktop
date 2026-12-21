@@ -107,6 +107,12 @@ impl HostPlatformSink for GpuiPlatformSink {
             .unbounded_send(BrowserSignal::State(Box::new(snapshot)));
     }
 
+    fn emit_desktop_plugin_event(&self, event: zhuye_plugin_api::DesktopUiEvent) {
+        let _ = self
+            .scoped_tx
+            .unbounded_send(ScopedSignal::DesktopPlugin(Box::new(event)));
+    }
+
     fn spawn_task(&self, fut: BoxFuture) {
         self.tokio_handle.spawn(fut);
     }
@@ -251,6 +257,7 @@ impl HostRuntime {
             browser_frame_seq,
         };
         cx.set_global(runtime.clone());
+        crate::stores::plugin_ui::PluginUiStore::init(cx);
         Ok(runtime)
     }
 
@@ -289,6 +296,7 @@ impl HostRuntime {
             browser_frame_seq,
         };
         cx.set_global(runtime.clone());
+        crate::stores::plugin_ui::PluginUiStore::init(cx);
         Ok(runtime)
     }
 }

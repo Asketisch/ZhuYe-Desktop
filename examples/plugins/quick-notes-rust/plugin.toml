@@ -1,0 +1,5 @@
+name = "quick-notes"
+version = "0.1.0"
+description = "Rust WASM 示例：Dock 便签面板、状态栏计数与持久化 KV"
+license = "Apache-2.0"
+keywords = ["notes", "wasm", "rust", "dock"]

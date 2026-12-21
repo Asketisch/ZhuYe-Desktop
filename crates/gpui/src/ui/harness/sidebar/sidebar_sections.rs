@@ -247,14 +247,18 @@ impl SidebarView {
             )
     }
 
-    /// 渲染侧栏固定导航入口（仅保留「自动化」与「插件」，上方「新建对话」位于 header）。
+    /// 渲染侧栏固定导航入口（内置「自动化」「插件」+ 桌面插件动态声明的 `slot = "sidebar"` 项）。
     pub(crate) fn render_sidebar_nav_strip(
         &self,
         active_route: NavRoute,
         t: &ZhuyeTheme,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
-        div()
+        let plugin_views = crate::stores::PluginUiStore::handle(cx)
+            .map(|h| h.read(cx).views_for_slot(zhuye_plugin_api::ViewSlot::Sidebar))
+            .unwrap_or_default();
+        let active_pv = NavController::entity(cx).read(cx).active_plugin_view.clone();
+        let mut strip = div()
             .px(px(8.0))
             .py(px(6.0))
             .flex()
@@ -281,7 +285,51 @@ impl SidebarView {
                     t,
                 )
                 .on_click(|_, _, cx| NavController::navigate(NavRoute::Marketplace, cx)),
-            )
+            );
+        for (pid, view) in plugin_views {
+            let is_active = active_route == NavRoute::Plugin
+                && active_pv
+                    .as_ref()
+                    .is_some_and(|(ap, av)| ap == &pid && av == &view.id);
+            let row_id = ElementId::Name(format!("sb-nav-ext:{pid}:{}", view.id).into());
+            let icon = crate::ui::plugins::icon_from_name(view.icon.as_deref());
+            let pid_c = pid.clone();
+            let vid_c = view.id.clone();
+            let hover = t.fill;
+            strip = strip.child(
+                div()
+                    .id(row_id)
+                    .w_full()
+                    .h(px(30.0))
+                    .px(px(10.0))
+                    .rounded(px(RADIUS_SM))
+                    .bg(if is_active { t.accent_bg } else { t.bg_2 })
+                    .border_1()
+                    .border_color(if is_active { t.accent_line } else { t.bg_2 })
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .cursor_pointer()
+                    .hover(move |s| if is_active { s } else { s.bg(hover) })
+                    .on_click(move |_, _, cx| {
+                        NavController::open_plugin_view(pid_c.clone(), vid_c.clone(), cx);
+                    })
+                    .child(Icon::new(icon).size(px(14.0)).text_color(if is_active {
+                        t.accent
+                    } else {
+                        t.fg_3
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .overflow_hidden()
+                            .text_size(px(t.fs_sm))
+                            .text_color(if is_active { t.fg } else { t.fg_2 })
+                            .child(view.title),
+                    ),
+            );
+        }
+        strip
     }
 
     /// 渲染侧栏底部整行长条点击区域的设置按钮（右侧嵌当前版本号）。

@@ -205,9 +205,28 @@ pub async fn save_plugin_config(
             msg: "plugin id cannot be empty".into(),
         });
     }
-    let normalized_values = validate_plugin_config(&key, values)?;
-    let sync_remote_values = (key.split('@').next().unwrap_or(&key)
-        == crate::remote_ext::REMOTE_PLUGIN_NAME)
+    let mut normalized_values = validate_plugin_config(&key, values)?;
+    // 若该插件的 desktop.toml 声明了 secret_config_fields，敏感值转入加密 SecretStore，禁止明文落盘 config.toml。
+    let bare = key.split('@').next().unwrap_or(&key);
+    if let Some(loaded) = agent.inner.desktop_plugins.find_plugin(bare)
+        && !loaded.manifest.secret_config_fields.is_empty()
+        && let Some(obj) = normalized_values.as_object_mut()
+    {
+        for field in &loaded.manifest.secret_config_fields {
+            if let Some(val) = obj.remove(field)
+                && let Some(secret_str) = val.as_str()
+                && !secret_str.trim().is_empty()
+                && secret_str != "***"
+            {
+                let _ = crate::desktop_plugins::permissions::write_plugin_secret(
+                    bare,
+                    field,
+                    secret_str,
+                );
+            }
+        }
+    }
+    let sync_remote_values = (bare == crate::remote_ext::REMOTE_PLUGIN_NAME)
         .then(|| normalized_values.clone());
     crate::state::config_tx::mutate_config(
         agent,

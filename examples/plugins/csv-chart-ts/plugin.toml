@@ -1,0 +1,5 @@
+name = "csv-chart"
+version = "0.1.0"
+description = "TypeScript WASM 示例：将 Markdown csv-chart 代码围栏渲染为原生柱状图"
+license = "Apache-2.0"
+keywords = ["chart", "markdown", "typescript", "wasm"]

@@ -7,7 +7,8 @@
 烛夜（ZhuYe）是烛夜 agent 引擎的**纯 Rust 原生桌面 GUI 应用**，基于 `longbridge/gpui-kit`（`gpui-fast` Metal / Vulkan / DX12 原生 GPU 渲染后端）与纯 Rust 宿主机运行时构建。
 
 - 原生 UI 与状态层：`crates/gpui/`（GPUI 组件、主题系统 `ZhuyeTheme`、92 命名空间 3,425 条双语 `i18n`、76 变体详尽 `EventMsg` 归约器、高性能终端/Markdown/Browser/CodeDiff 控件、`os` 原生集成）
-- 桌面宿主机与领域层：`crates/desktop-host/`（UI 无关宿主服务 `services/*`、领域子域 `domain/*`、`MinimalAgent`、`HostPlatformSink`、`remote_ext/` 扩展 Sidecar 监督桥、无头桥接器 `crates/desktop-host/examples/desktop_ipc_bridge/`）
+- 桌面宿主机与领域层：`crates/desktop-host/`（UI 无关宿主服务 `services/*`、领域子域 `domain/*`、`desktop_plugins/` WASM 桌面插件宿主、`MinimalAgent`、`HostPlatformSink`、`remote_ext/` 扩展 Sidecar 监督桥、无头桥接器 `crates/desktop-host/examples/desktop_ipc_bridge/`）
+- 桌面端插件公共契约：`crates/plugin-api/`（零 GUI/Wasm 依赖：`desktop.toml` 严格清单、分级权限 `PluginPermission`、扩展点 `Contributions`、原生 SDUI `UiNode` 与防爆校验）
 - 嵌入式浏览器 IPC 与 Sidecar：`crates/browser-ipc/`（宿主 ↔ Sidecar 长度前缀 JSON 协议与共享内存三缓冲环）与 `crates/browser-host/`（独立 CEF OSR / SHM 浏览器渲染 Sidecar）
 - 独立远程连接扩展与 IPC：`crates/remote-ipc/`（宿主 ↔ `remote-host` 双向帧协议与共享 DTO）与 `crates/remote-host/`（独立扩展二进制 `zhuye-remote-host`：Tailscale P2P / HTTP `/status` / SSH 传输 / 自包含 `ZHUYE_ASKPASS_SELF` / MCP 工具，按 `remote-connect` 扩展按需下载，默认干净安装不含且不监听端口）
 - 引擎子模块：`zhuye-*` 核心 crate 通过 git submodule 复用（见 `zhuye-agent/`），升级流程见 [`SUBMODULE.md`](SUBMODULE.md)
@@ -31,7 +32,7 @@
 | 发布门禁分层与应用级测试 | [tests/AGENTS.md](tests/AGENTS.md) |
 | 上游核心 crate（submodule，只读镜像，不在本仓库建篇） | 下方「上游 submodule 体系索引」 · [SUBMODULE.md](SUBMODULE.md) |
 | 正式文档总目录（体系分类与双语导航） | [docs/AGENTS.md](docs/AGENTS.md) |
-| 架构与系统文档 | [architecture.md](docs/architecture/architecture.md) · [codebase-map.md](docs/architecture/codebase-map.md) · [capabilities.md](docs/architecture/capabilities.md) · [protocol-bridge.md](docs/architecture/protocol-bridge.md) · [user-guide.md](docs/guides/user-guide.md) · [submodule-sync.md](docs/development/submodule-sync.md) · [changelog.md](docs/development/changelog.md) |
+| 架构与系统文档 | [architecture.md](docs/architecture/architecture.md) · [codebase-map.md](docs/architecture/codebase-map.md) · [capabilities.md](docs/architecture/capabilities.md) · [protocol-bridge.md](docs/architecture/protocol-bridge.md) · [user-guide.md](docs/guides/user-guide.md) · [submodule-sync.md](docs/development/submodule-sync.md) · [changelog.md](docs/development/changelog.md) · [desktop-api.md](docs/plugins/desktop-api.md) |
 | 功能规划 | [hot-update.md](docs/plans/hot-update.md) · [browser-control.md](docs/plans/browser-control.md) · [ssh-remote.md](docs/plans/ssh-remote.md) · [remote-daemon.md](docs/plans/remote-daemon.md) |
 | 协议上游升级（引擎三支柱落地记录 + roadmap） | [docs/plans/protocol-upstream.md](docs/plans/protocol-upstream.md) |
 

@@ -16,6 +16,7 @@ use zhuye_protocol::EventMsg;
 
 use crate::stores::agent_store::AgentStoreHandle;
 use crate::stores::browser_store::BrowserStoreHandle;
+use crate::stores::plugin_ui::PluginUiStore;
 
 const DELTA_COALESCE_WINDOW: Duration = Duration::from_millis(8);
 const MAX_BATCH_SIZE: usize = 256;
@@ -26,6 +27,7 @@ pub enum ScopedSignal {
     Event(Box<ScopedSessionEvent>),
     LagGap(u64),
     SyncPlugins,
+    DesktopPlugin(Box<zhuye_plugin_api::DesktopUiEvent>),
 }
 
 /// 浏览器引擎实时推送消息（零 Base64 帧流 + 多标签/接管快照）。
@@ -89,12 +91,14 @@ pub(super) fn spawn_gpui_scoped_consumer(
             }
 
             let mut events = Vec::with_capacity(16);
+            let mut desktop_events = Vec::new();
             let mut had_gap = false;
             let mut sync_plugins = false;
             match first {
                 ScopedSignal::Event(scoped) => events.push(*scoped),
                 ScopedSignal::LagGap(_) => had_gap = true,
                 ScopedSignal::SyncPlugins => sync_plugins = true,
+                ScopedSignal::DesktopPlugin(ev) => desktop_events.push(*ev),
             }
             while events.len() < MAX_BATCH_SIZE
                 && let Ok(next) = rx.try_recv()
@@ -103,6 +107,7 @@ pub(super) fn spawn_gpui_scoped_consumer(
                     ScopedSignal::Event(scoped) => events.push(*scoped),
                     ScopedSignal::LagGap(_) => had_gap = true,
                     ScopedSignal::SyncPlugins => sync_plugins = true,
+                    ScopedSignal::DesktopPlugin(ev) => desktop_events.push(*ev),
                 }
             }
             if !sync_plugins {
@@ -126,11 +131,54 @@ pub(super) fn spawn_gpui_scoped_consumer(
                 }
                 if sync_plugins {
                     crate::ui::nav::ShellActions::sync_active_plugins(cx);
+                    zhuye_desktop_host::services::desktop_plugins::refresh_desktop_plugins(&agent);
+                }
+                for dev in desktop_events {
+                    dispatch_desktop_plugin_event(dev, cx);
                 }
             });
         }
     })
     .detach();
+}
+
+fn dispatch_desktop_plugin_event(ev: zhuye_plugin_api::DesktopUiEvent, cx: &mut App) {
+    use zhuye_plugin_api::DesktopUiEvent;
+    match &ev {
+        DesktopUiEvent::RegistryUpdated { themes, locales, .. } => {
+            crate::theme::ThemeState::set_plugin_themes(themes.clone(), cx);
+            crate::i18n::overlay::set_plugin_locale_packs(locales.clone());
+            cx.refresh_windows();
+        }
+        DesktopUiEvent::OpenViewRequested { plugin_id, view_id } => {
+            crate::ui::nav::NavController::open_plugin_view(
+                plugin_id.clone(),
+                view_id.clone(),
+                cx,
+            );
+        }
+        DesktopUiEvent::ToastRequested { tone, message, .. } => {
+            let kind = match tone {
+                zhuye_plugin_api::UiTone::Success => crate::stores::aux_types::ToastKind::Success,
+                zhuye_plugin_api::UiTone::Warning => crate::stores::aux_types::ToastKind::Warn,
+                zhuye_plugin_api::UiTone::Danger => crate::stores::aux_types::ToastKind::Error,
+                _ => crate::stores::aux_types::ToastKind::Info,
+            };
+            if let Some(handle) = cx.try_global::<AgentStoreHandle>().cloned() {
+                handle.0.update(cx, |store, cx| {
+                    store.push_toast(kind, message.clone(), cx);
+                });
+            }
+        }
+        DesktopUiEvent::ComposerPrefillRequested { text, .. } => {
+            crate::ui::nav::NavController::open_chat_with_prefill(text.clone(), cx);
+        }
+        _ => {}
+    }
+    let store_ent = PluginUiStore::init(cx);
+    store_ent.update(cx, |store, cx| {
+        store.apply_event(ev, cx);
+    });
 }
 
 /// 在 GPUI 主线程合并浏览器快照与最新 Tab 单槽帧缓冲。

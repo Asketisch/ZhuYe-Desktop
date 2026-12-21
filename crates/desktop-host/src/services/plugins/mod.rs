@@ -3,6 +3,7 @@
 pub mod builtin_seed;
 pub mod bundled;
 mod bundled_catalog;
+mod disk_lock;
 pub mod marketplace_discover;
 pub mod marketplace_ops;
 pub mod model_downloader;
@@ -155,11 +156,8 @@ pub async fn list_plugin_commands(agent: &MinimalAgent) -> Vec<PluginCommandInfo
         .collect()
 }
 
-pub(super) async fn plugin_disk_lock() -> tokio::sync::MutexGuard<'static, ()> {
-    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
-    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
-        .lock()
-        .await
+pub(super) async fn plugin_disk_lock() -> disk_lock::PluginDiskGuard {
+    disk_lock::acquire_plugin_disk_lock().await
 }
 
 /// 列出已安装插件及启用状态。
@@ -323,6 +321,7 @@ pub async fn toggle_plugin(agent: &MinimalAgent, id: String, enabled: bool) -> H
         }
         let _ = crate::remote_ext::sync_extension_state(agent).await;
     }
+    let _ = crate::services::desktop_plugins::refresh_desktop_plugins(agent);
     Ok(())
 }
 
@@ -358,9 +357,9 @@ pub async fn uninstall_plugin(
                 msg: format!("plugin uninstalled, but runtime refresh failed: {e:#}"),
             })?;
     }
-    if is_remote_ext {
-        let _ = toggle_plugin(agent, id.to_string(), false).await;
-    }
+    let _ = toggle_plugin(agent, id.to_string(), false).await;
+    crate::services::desktop_plugins::clear_desktop_plugin_data(agent, plugin_id.name());
+    let _ = crate::services::desktop_plugins::refresh_desktop_plugins(agent);
     Ok(())
 }
 

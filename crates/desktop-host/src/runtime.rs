@@ -36,6 +36,9 @@ pub trait HostPlatformSink: Send + Sync + 'static {
     /// 向前端广播受控浏览器多标签页与租约/接管状态快照。
     fn emit_browser_state(&self, _snapshot: crate::domain::browser::BrowserWorkbenchSnapshot) {}
 
+    /// 向前端广播桌面端 WASM 插件注册表、SDUI 视图树/增量补丁、状态栏与授权事件。
+    fn emit_desktop_plugin_event(&self, _event: zhuye_plugin_api::DesktopUiEvent) {}
+
     /// 在宿主异步运行时中派发后台任务。
     fn spawn_task(&self, fut: BoxFuture);
 }

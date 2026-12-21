@@ -1,0 +1,5 @@
+name = "project-links"
+version = "0.1.0"
+description = "Python WASM 示例：@links 提及源快速检索项目常用文档链接"
+license = "Apache-2.0"
+keywords = ["mention", "links", "python", "wasm"]

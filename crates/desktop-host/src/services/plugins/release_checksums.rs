@@ -25,6 +25,8 @@ pub const DEFAULT_PLUGIN_RELEASE_TAG: &str = "latest";
 pub const SHA256SUMS_FILENAME: &str = "SHA256SUMS.txt";
 pub(crate) const SHA256SUMS_MAX_BYTES: usize = 512 * 1024;
 pub(crate) const CATALOG_INDEX_MAX_BYTES: usize = 2 * 1024 * 1024;
+/// 开发调试时显式允许跳过 `plugins-index.json` 校验和核验的环境变量。
+pub const ALLOW_UNSIGNED_INDEX_ENV: &str = "ZHUYE_ALLOW_UNSIGNED_INDEX";
 
 /// 按目标 `(target, ext)` 映射 `(filename, sha256)`。
 pub(crate) type TargetExtAssets = HashMap<(String, String), (String, String)>;
@@ -164,13 +166,17 @@ pub(crate) async fn fetch_catalog_index_with_fallback(
 
     match idx_res {
         Ok((json_str, mirror)) => {
-            if let Ok((sums_text, _)) = sums_res {
-                let sums = parse_sha256sums(&sums_text);
-                if let Some(expected_sha) = sums.get(PLUGINS_INDEX_FILENAME) {
+            let allow_unsigned =
+                std::env::var_os(ALLOW_UNSIGNED_INDEX_ENV).is_some_and(|v| v == "1");
+            let expected_sha = sums_res.ok().and_then(|(sums_text, _)| {
+                parse_sha256sums(&sums_text).remove(PLUGINS_INDEX_FILENAME)
+            });
+            match expected_sha {
+                Some(expected) => {
                     let actual_sha = sha256_hex(json_str.as_bytes());
-                    if &actual_sha != expected_sha {
+                    if actual_sha != expected {
                         tracing::warn!(
-                            expected = %expected_sha,
+                            expected = %expected,
                             actual = %actual_sha,
                             "plugins-index.json SHA-256 校验不匹配，拒绝应用并回退本地缓存"
                         );
@@ -182,6 +188,18 @@ pub(crate) async fn fetch_catalog_index_with_fallback(
                         );
                     }
                 }
+                None if !allow_unsigned => {
+                    tracing::warn!(
+                        "plugins-index.json 缺少 SHA256SUMS.txt 对应校验和，fail-closed 回退本地缓存"
+                    );
+                    return (
+                        fallback(),
+                        None,
+                        false,
+                        Some("plugins-index.json 缺少 SHA-256 校验和".to_string()),
+                    );
+                }
+                None => {}
             }
             match parse_plugins_index_json(&json_str) {
                 Ok(snap) => {

@@ -1,0 +1,20 @@
+api_version = 1
+id = "csv-chart"
+
+[[permissions]]
+kind = "ui_contribute"
+
+[[activation_events]]
+on = "fence"
+lang = "csv-chart"
+
+[wasm]
+entry = "./plugin.wasm"
+world = "desktop-renderer"
+memory_limit_mb = 32
+call_timeout_ms = 100
+
+[[contributes.renderers]]
+id = "csv-bar"
+title = "CSV Native Chart"
+target = { type = "fence", lang = "csv-chart" }

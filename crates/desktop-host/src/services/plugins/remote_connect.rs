@@ -386,7 +386,7 @@ pub async fn install_remote_connect_local(
             || lower.ends_with(".tgz")
             || lower.ends_with(".zip")
             || src.join("plugin.toml").is_file()
-            || src.join(".zhuye-plugin/plugin.json").is_file()
+            || src.join(".claude-plugin/plugin.json").is_file()
         {
             let id = install_plugin_archive(agent, src, "inline", PluginScope::User, auto_enable)
                 .await?;

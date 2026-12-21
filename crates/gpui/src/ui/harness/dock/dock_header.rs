@@ -169,5 +169,6 @@ fn tab_kind_icon(kind: DockTabKind) -> IconName {
         DockTabKind::Plan => IconName::BookOpen,
         DockTabKind::Leaderboards => IconName::ChartPie,
         DockTabKind::NewTab => IconName::File,
+        DockTabKind::Plugin => IconName::Cpu,
     }
 }

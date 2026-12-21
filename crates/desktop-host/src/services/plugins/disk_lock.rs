@@ -1,0 +1,74 @@
+//! 跨进程插件磁盘互斥锁（`fs2` 文件锁 + 进程内异步锁）与 SemVer 2.0.0 版本比较。
+
+use std::fs::{File, OpenOptions};
+
+use fs2::FileExt;
+use tokio::sync::MutexGuard;
+
+/// 同时持有进程内异步互斥锁与跨进程文件排他锁，防止 Desktop 与 CLI 并发写坏索引。
+pub(crate) struct PluginDiskGuard {
+    _inproc: MutexGuard<'static, ()>,
+    _file: Option<File>,
+}
+
+impl Drop for PluginDiskGuard {
+    fn drop(&mut self) {
+        if let Some(ref f) = self._file {
+            let _ = f.unlock();
+        }
+    }
+}
+
+/// 获取插件目录跨进程排他写锁（与 CLI/多窗口隔离并发写）。
+pub(crate) async fn acquire_plugin_disk_lock() -> PluginDiskGuard {
+    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    let inproc = LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let file = tokio::task::spawn_blocking(|| {
+        let root = zhuye_plugin::default_plugins_root()?;
+        std::fs::create_dir_all(&root).ok()?;
+        let lock_path = root.join(".plugins.lock");
+        let f = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(lock_path)
+            .ok()?;
+        let _ = f.lock_exclusive();
+        Some(f)
+    })
+    .await
+    .ok()
+    .flatten();
+    PluginDiskGuard {
+        _inproc: inproc,
+        _file: file,
+    }
+}
+
+/// 比较两个版本号是否满足 `a > b`（优先完整 SemVer 2.0.0，非标准串回退数字段比较）。
+pub(crate) fn version_gt(a: &str, b: &str) -> bool {
+    fn norm(s: &str) -> &str {
+        s.trim().trim_start_matches(['v', 'V'])
+    }
+    let na = norm(a);
+    let nb = norm(b);
+    if let (Ok(va), Ok(vb)) = (semver::Version::parse(na), semver::Version::parse(nb)) {
+        return va > vb;
+    }
+    let parse_fallback = |s: &str| -> Vec<u64> {
+        s.split('.')
+            .map(|p| {
+                p.split(['-', '+'])
+                    .next()
+                    .unwrap_or(p)
+                    .parse::<u64>()
+                    .unwrap_or(0)
+            })
+            .collect()
+    };
+    parse_fallback(na) > parse_fallback(nb)
+}

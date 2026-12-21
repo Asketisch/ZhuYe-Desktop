@@ -41,6 +41,7 @@ pub enum NavRoute {
     Usage,
     Sandbox,
     Settings,
+    Plugin,
 }
 
 impl NavRoute {
@@ -65,6 +66,7 @@ impl NavRoute {
             Self::Usage => "/usage",
             Self::Sandbox => "/sandbox",
             Self::Settings => "/settings",
+            Self::Plugin => "/plugin",
         }
     }
 }
@@ -89,6 +91,8 @@ pub struct NavState {
     pub pending_git_worktrees: bool,
     /// 从扩展中心 UIHints 等入口跳转 Chat 并预填斜杠命令。
     pub pending_composer_prefill: Option<String>,
+    /// 当 `route == NavRoute::Plugin` 时激活的 `(plugin_id, view_id)`。
+    pub active_plugin_view: Option<(String, String)>,
     /// 导入会话后待由侧栏展开揭示的工作区列表。
     pending_import_reveal_workspaces: Vec<String>,
     /// 导入会话后待由侧栏展开揭示的会话 ID 列表。
@@ -176,6 +180,19 @@ impl NavController {
             s.route = route;
             cx.notify();
         });
+    }
+
+    /// 打开指定桌面插件的整页动态视图。
+    pub fn open_plugin_view(plugin_id: String, view_id: String, cx: &mut App) {
+        let entity = Self::entity(cx);
+        entity.update(cx, |s, cx| {
+            s.active_plugin_view = Some((plugin_id, view_id));
+            s.route = NavRoute::Plugin;
+            cx.notify();
+        });
+        if let Some(handle) = cx.try_global::<ShellUiHandle>().cloned() {
+            handle.0.update(cx, |s, cx| s.close_settings(cx));
+        }
     }
 
     /// 返回当前对话（若有活跃会话则进 `/chat`，否则回首页英雄态）。

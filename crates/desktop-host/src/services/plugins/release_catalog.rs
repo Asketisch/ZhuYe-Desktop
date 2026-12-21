@@ -406,13 +406,7 @@ pub(crate) fn find_curated_spec(name: &str) -> Option<&'static UpstreamReleasePl
 }
 
 fn version_gt(a: &str, b: &str) -> bool {
-    let parse = |s: &str| -> Vec<u64> {
-        s.trim_start_matches('v')
-            .split('.')
-            .map(|p| p.parse::<u64>().unwrap_or(0))
-            .collect()
-    };
-    parse(a) > parse(b)
+    super::disk_lock::version_gt(a, b)
 }
 
 #[cfg(test)]

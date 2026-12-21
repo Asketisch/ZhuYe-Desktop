@@ -4,6 +4,11 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Component, Path, PathBuf};
 
+/// 归档成员单文件解压上限（256 MiB，防压缩炸弹）。
+const MAX_ARCHIVE_FILE_BYTES: u64 = 256 * 1024 * 1024;
+/// 归档总解压体积上限（1 GiB，防压缩炸弹）。
+const MAX_ARCHIVE_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+
 /// 严格校验归档成员路径、硬链接与软链接目标后再解压；`.tar.gz`/`.tgz`/`.tar` 走纯 Rust 单遍流式安全解压，
 /// `.tar.xz`/`.zst` 等格式回退系统 `tar` 校验后解压。
 pub fn extract_tar_archive_safely(archive: &Path, dest: &Path) -> Result<(), String> {
@@ -222,6 +227,7 @@ fn extract_tar_archive_with_bin(tar_bin: &Path, archive: &Path, dest: &Path) -> 
     if !status.success() {
         return Err(format!("tar 解压退出码异常: {status}"));
     }
+    enforce_dir_total_size(dest, MAX_ARCHIVE_TOTAL_BYTES)?;
     Ok(())
 }
 
@@ -278,6 +284,7 @@ pub fn extract_zip_archive_safely(archive: &Path, dest: &Path) -> Result<(), Str
             return Err(format!("zip 归档包含非法路径条目（已拦截）: {entry}"));
         }
     }
+    enforce_unzip_size_limits(&verbose.stdout)?;
     let status = no_window_std_command("unzip")
         .arg("-q")
         .arg("-o")
@@ -288,6 +295,63 @@ pub fn extract_zip_archive_safely(archive: &Path, dest: &Path) -> Result<(), Str
         .map_err(|e| format!("执行 unzip 解压失败: {e}"))?;
     if !status.success() {
         return Err(format!("unzip 解压退出码异常: {status}"));
+    }
+    enforce_dir_total_size(dest, MAX_ARCHIVE_TOTAL_BYTES)?;
+    Ok(())
+}
+
+fn enforce_unzip_size_limits(verbose_stdout: &[u8]) -> Result<(), String> {
+    let mut total: u64 = 0;
+    for line in String::from_utf8_lossy(verbose_stdout).lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        // `unzip -Z` 输出第 4 列为未压缩字节数（如 `-rw-r--r-- 3.0 unx 1234 tx ...`）。
+        if fields.len() >= 4
+            && let Ok(sz) = fields[3].parse::<u64>()
+        {
+            if sz > MAX_ARCHIVE_FILE_BYTES {
+                return Err(format!(
+                    "zip 归档单文件超出解压上限（{sz} > {MAX_ARCHIVE_FILE_BYTES} 字节）"
+                ));
+            }
+            total = total.saturating_add(sz);
+            if total > MAX_ARCHIVE_TOTAL_BYTES {
+                return Err(format!(
+                    "zip 归档总解压体积超出上限（{total} > {MAX_ARCHIVE_TOTAL_BYTES} 字节）"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn enforce_dir_total_size(root: &Path, max_total: u64) -> Result<(), String> {
+    let mut total: u64 = 0;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for item in rd.flatten() {
+            let Ok(meta) = item.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(item.path());
+            } else {
+                if meta.len() > MAX_ARCHIVE_FILE_BYTES {
+                    return Err(format!(
+                        "解压文件超出体积上限（{} > {MAX_ARCHIVE_FILE_BYTES} 字节）",
+                        item.path().display()
+                    ));
+                }
+                total = total.saturating_add(meta.len());
+                if total > max_total {
+                    return Err(format!(
+                        "解压目录总体积超出上限（{total} > {max_total} 字节）"
+                    ));
+                }
+            }
+        }
     }
     Ok(())
 }

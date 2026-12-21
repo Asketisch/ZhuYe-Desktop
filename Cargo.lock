@@ -2457,6 +2457,7 @@ dependencies = [
  "permissions",
  "pipeline",
  "plugin",
+ "plugin-api",
  "portable-pty",
  "prompt",
  "proptest",
@@ -2471,6 +2472,7 @@ dependencies = [
  "sandbox",
  "sanitize",
  "secrets",
+ "semver",
  "serde",
  "serde_json",
  "session",
@@ -2491,6 +2493,9 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "wasm",
+ "wasmtime",
+ "wasmtime-wasi",
  "windows-sys 0.61.2",
  "wiremock",
  "xcap",
@@ -3755,6 +3760,7 @@ dependencies = [
  "objc2-io-surface",
  "parking_lot",
  "permissions",
+ "plugin-api",
  "portable-pty",
  "protocol",
  "pulldown-cmark",
@@ -7959,6 +7965,17 @@ dependencies = [
  "tracing",
  "wasm",
  "wiremock",
+]
+
+[[package]]
+name = "plugin-api"
+version = "0.1.3"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "toml 0.8.23",
 ]
 
 [[package]]

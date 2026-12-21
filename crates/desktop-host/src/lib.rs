@@ -5,6 +5,7 @@
 //! 记忆 / Hook 持久化与可下载远程连接扩展 Sidecar 桥接（`remote_ext`）。
 
 pub(crate) mod browser_backend;
+pub mod desktop_plugins;
 pub mod domain;
 pub mod error;
 pub(crate) mod hook_store;

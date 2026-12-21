@@ -116,7 +116,7 @@ pub(super) async fn spawn_and_handshake(
         }
     };
 
-    let stream = accept_or_child_exit(&listener, &mut child).await?;
+    let stream = accept_authenticated_client(&listener, &mut child, &token).await?;
     let _ = stream.set_nodelay(true);
     let (mut reader, mut writer) = stream.into_split();
 
@@ -203,7 +203,7 @@ pub(super) async fn spawn_and_handshake(
                 }
             };
             match msg {
-                RemoteToHostMsg::Ready { .. } => {}
+                RemoteToHostMsg::ClientAuth { .. } | RemoteToHostMsg::Ready { .. } => {}
                 RemoteToHostMsg::Response { req_id, result } => {
                     if let Some(tx) = active_r.pending.lock().await.remove(&req_id) {
                         let _ = tx.send(result);
@@ -321,9 +321,21 @@ fn dispatch_sidecar_push(agent: &MinimalAgent, event: SidecarPushEvent) {
     }
 }
 
-async fn accept_or_child_exit(
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+async fn accept_authenticated_client(
     listener: &TcpListener,
     child: &mut Option<std::process::Child>,
+    expected_token: &str,
 ) -> Result<tokio::net::TcpStream, String> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
@@ -339,7 +351,23 @@ async fn accept_or_child_exit(
             .min(deadline)
             .saturating_duration_since(tokio::time::Instant::now());
         match tokio::time::timeout(remain, listener.accept()).await {
-            Ok(Ok((stream, _))) => return Ok(stream),
+            Ok(Ok((stream, _))) => {
+                let (mut reader, writer) = stream.into_split();
+                let auth_res = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    read_frame::<_, RemoteToHostMsg>(&mut reader),
+                )
+                .await;
+                let ok = matches!(
+                    auth_res,
+                    Ok(Ok(RemoteToHostMsg::ClientAuth { ref token }))
+                        if constant_time_eq(token.as_bytes(), expected_token.as_bytes())
+                );
+                if ok {
+                    return reader.reunite(writer).map_err(|e| e.to_string());
+                }
+                tracing::warn!(target: "zhuye_remote", "拒绝未通过令牌鉴权的回环 IPC 连接");
+            }
             Ok(Err(e)) => return Err(format!("接收 remote-host 连接失败: {e}")),
             Err(_) if tokio::time::Instant::now() >= deadline => {
                 return Err("等待 zhuye-remote-host Sidecar 握手连接超时".to_string());

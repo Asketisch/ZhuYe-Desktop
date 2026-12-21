@@ -103,6 +103,14 @@ impl Default for PersistedShellUi {
 pub struct GpuiPrefsData {
     pub theme: ThemePreference,
     pub locale: Option<Locale>,
+    /// 当前激活的社区主题包 ID（`ext:<plugin>:<theme>`，空则使用内置 Warm Graphite）。
+    pub active_theme_id: Option<String>,
+    /// 当前激活的社区语言包 BCP-47 代码（空则使用内置双语 `en` / `zh-CN`）。
+    pub active_locale_code: Option<String>,
+    /// 用户手动固定到标题栏的插件快捷动作 ID（上限 3 项）。
+    pub pinned_title_actions: Vec<String>,
+    /// 各插件自由 UI 布局偏好（停靠、折叠态等）。
+    pub plugin_ui_prefs: BTreeMap<String, serde_json::Value>,
     pub ui_prefs: UiPrefs,
     pub notify: NotifyOptions,
     pub download_accel: DownloadAccelerationOptions,
@@ -123,6 +131,10 @@ impl Default for GpuiPrefsData {
         Self {
             theme: ThemePreference::System,
             locale: None,
+            active_theme_id: None,
+            active_locale_code: None,
+            pinned_title_actions: Vec::new(),
+            plugin_ui_prefs: BTreeMap::new(),
             ui_prefs: UiPrefs::default(),
             notify: NotifyOptions::default(),
             download_accel: DownloadAccelerationOptions::default(),

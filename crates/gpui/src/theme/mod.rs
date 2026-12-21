@@ -1,6 +1,7 @@
 //! 主题全局状态与 `gpui-component` 主题注入器。
 
 pub mod ctx_palette;
+pub mod plugin_theme;
 pub mod provider_palette;
 pub mod tokens;
 
@@ -24,6 +25,9 @@ pub struct ThemeState {
     pub semantic: bool,
     pub system_is_dark: bool,
     pub prefs: UiPrefs,
+    pub active_theme_id: Option<String>,
+    pub registered_themes: Vec<zhuye_plugin_api::LoadedThemePack>,
+    pub font_family_override: Option<String>,
     pub tokens: ZhuyeTheme,
     pub tokens_arc: Arc<ZhuyeTheme>,
 }
@@ -39,6 +43,9 @@ impl Default for ThemeState {
             semantic: false,
             system_is_dark: true,
             prefs,
+            active_theme_id: None,
+            registered_themes: Vec::new(),
+            font_family_override: None,
             tokens,
             tokens_arc: Arc::new(tokens),
         }
@@ -63,10 +70,23 @@ impl ThemeState {
         }
     }
 
-    /// 重算解析后的 token。
+    /// 重算解析后的 token（若激活社区主题包则在其极性基线上叠加覆写）。
     pub fn recompute(&mut self) {
-        let dark = self.resolved_is_dark();
-        let next = ZhuyeTheme::from_mode(dark, self.semantic, &self.prefs);
+        let mut dark = self.resolved_is_dark();
+        let active_pack = self
+            .active_theme_id
+            .as_deref()
+            .and_then(|id| plugin_theme::find_theme_pack(&self.registered_themes, id));
+        if let Some(pack) = active_pack {
+            dark = pack.palette.appearance == zhuye_plugin_api::ThemeAppearance::Dark;
+        }
+        let mut next = ZhuyeTheme::from_mode(dark, self.semantic, &self.prefs);
+        if let Some(pack) = active_pack {
+            plugin_theme::apply_palette_override(&mut next, &pack.palette);
+            self.font_family_override = pack.palette.font_family.clone();
+        } else {
+            self.font_family_override = None;
+        }
         self.tokens = next;
         self.tokens_arc = Arc::new(next);
     }
@@ -105,6 +125,9 @@ impl ThemeState {
             semantic,
             system_is_dark,
             prefs,
+            active_theme_id: None,
+            registered_themes: Vec::new(),
+            font_family_override: None,
             tokens: initial_tokens,
             tokens_arc: Arc::new(initial_tokens),
         };
@@ -184,10 +207,57 @@ impl ThemeState {
         };
         apply_tokens_to_gpui(&updated, window, cx);
     }
+
+    /// 刷新插件注册的主题色板；若当前激活的插件主题已被卸载/停用则自动回退内置 Warm Graphite。
+    pub fn set_plugin_themes(packs: Vec<zhuye_plugin_api::LoadedThemePack>, cx: &mut App) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        let (tokens, font_override) = {
+            let state = cx.global_mut::<Self>();
+            state.registered_themes = packs;
+            if let Some(ref active) = state.active_theme_id
+                && plugin_theme::find_theme_pack(&state.registered_themes, active).is_none()
+            {
+                state.active_theme_id = None;
+            }
+            state.recompute();
+            (state.tokens, state.font_family_override.clone())
+        };
+        apply_tokens_to_gpui_with_font(&tokens, font_override.as_deref(), None, cx);
+        cx.refresh_windows();
+    }
+
+    /// 切换当前激活的社区主题包 ID（传 `None` 立即回到内置暖石墨主题）。
+    pub fn set_active_theme_id(theme_id: Option<String>, cx: &mut App) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        let (tokens, font_override) = {
+            let state = cx.global_mut::<Self>();
+            state.active_theme_id = theme_id;
+            state.recompute();
+            (state.tokens, state.font_family_override.clone())
+        };
+        apply_tokens_to_gpui_with_font(&tokens, font_override.as_deref(), None, cx);
+        cx.refresh_windows();
+    }
 }
 
 /// 先切换基础模式再覆写烛夜 Warm Graphite 调色盘（避免被 `apply_config` 覆盖）。
 fn apply_tokens_to_gpui(tokens: &ZhuyeTheme, window: Option<&mut Window>, cx: &mut App) {
+    let font_override = cx
+        .try_global::<ThemeState>()
+        .and_then(|s| s.font_family_override.clone());
+    apply_tokens_to_gpui_with_font(tokens, font_override.as_deref(), window, cx);
+}
+
+fn apply_tokens_to_gpui_with_font(
+    tokens: &ZhuyeTheme,
+    font_override: Option<&str>,
+    window: Option<&mut Window>,
+    cx: &mut App,
+) {
     let target_mode = if tokens.is_dark {
         ComponentThemeMode::Dark
     } else {
@@ -200,7 +270,12 @@ fn apply_tokens_to_gpui(tokens: &ZhuyeTheme, window: Option<&mut Window>, cx: &m
         tokens.apply_to_gpui_colors(&mut theme.colors);
         theme.font_size = px(tokens.fs_base);
         theme.mono_font_size = px(tokens.fs_md);
-        theme.font_family = SharedString::from(".SystemUIFont");
+        theme.font_family = SharedString::from(
+            font_override
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(".SystemUIFont")
+                .to_string(),
+        );
         theme.radius = px(RADIUS_SM);
         theme.radius_lg = px(RADIUS_LG);
         theme.shadow = false;

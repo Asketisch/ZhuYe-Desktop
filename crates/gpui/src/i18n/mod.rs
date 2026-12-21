@@ -1,6 +1,7 @@
 //! 多语言查找、占位符插值与菜单语言同步（对齐 `src/utils/i18n/`）。
 
 pub mod catalog;
+pub mod overlay;
 
 use std::sync::OnceLock;
 
@@ -105,14 +106,17 @@ pub fn lookup_raw(key: &str, locale: Locale) -> &str {
     }
 }
 
-/// 静态翻译查找（无变量）。
+/// 静态/运行时覆盖翻译查找（无变量）：优先命中插件覆盖层与社区语言包，未命中回退编译期词表。
 pub fn t(key: &str, locale: Locale) -> String {
-    lookup_raw(key, locale).to_string()
+    overlay::lookup_overlay(key).unwrap_or_else(|| lookup_raw(key, locale).to_string())
 }
 
-/// 静态翻译查找 + 占位符插值。
+/// 静态/运行时覆盖翻译查找 + 占位符插值。
 pub fn t_vars<V: AsRef<str>>(key: &str, locale: Locale, vars: &[(&str, V)]) -> String {
-    interpolate(lookup_raw(key, locale), vars)
+    match overlay::lookup_overlay(key) {
+        Some(tpl) => interpolate(&tpl, vars),
+        None => interpolate(lookup_raw(key, locale), vars),
+    }
 }
 
 /// 复数化插值（对齐 `lookup.ts::pluralize`）。
@@ -132,7 +136,10 @@ pub fn pluralize(key: &str, locale: Locale, count: usize, extra_vars: &[(&str, &
     vars.extend_from_slice(extra_vars);
     vars.push(("count", count_str.as_str()));
     vars.push(("plural", plural));
-    interpolate(lookup_raw(key, locale), &vars)
+    match overlay::lookup_overlay(key) {
+        Some(tpl) => interpolate(&tpl, &vars),
+        None => interpolate(lookup_raw(key, locale), &vars),
+    }
 }
 
 /// GPUI 全局多语言状态容器。

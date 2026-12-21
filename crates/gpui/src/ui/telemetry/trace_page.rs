@@ -268,53 +268,82 @@ impl TracePageView {
             }))
     }
     fn render_plugin_hints(&self, t: &ZhuyeTheme, cx: &mut Context<Self>) -> gpui_kit::Div {
-        if self.plugin_hints.is_empty() {
-            return div()
-                .p(px(16.0))
-                .rounded(px(RADIUS_MD))
-                .bg(t.surface)
-                .text_size(px(t.fs_sm))
-                .text_color(t.fg_4)
-                .child(tr("traces.empty", cx));
-        }
-        div()
+        let mut root = div()
             .flex()
             .flex_col()
-            .gap(px(8.0))
-            .children(self.plugin_hints.iter().map(|h| {
-                div()
-                    .p(px(10.0))
-                    .rounded(px(RADIUS_MD))
-                    .bg(t.surface)
-                    .border_1()
-                    .border_color(t.line)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(
-                                div()
-                                    .text_size(px(t.fs_xs))
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(t.fg)
-                                    .child(format!("{} · {}", h.plugin, h.label)),
-                            )
-                            .when_some(h.description.clone(), |col, desc| {
-                                col.child(
+            .gap(px(12.0))
+            .child(crate::ui::plugins::devtools_panel::render_desktop_plugin_devtools(t, cx));
+        if self.plugin_hints.is_empty() {
+            return root;
+        }
+        root = root.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .children(self.plugin_hints.iter().map(|h| {
+                    let cmd_opt = h.command.clone();
+                    div()
+                        .p(px(10.0))
+                        .rounded(px(RADIUS_MD))
+                        .bg(t.surface)
+                        .border_1()
+                        .border_color(t.line)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
                                     div()
-                                        .text_size(px(t.fs_xs - 1.0))
-                                        .text_color(t.fg_3)
-                                        .child(desc),
+                                        .text_size(px(t.fs_xs))
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .text_color(t.fg)
+                                        .child(format!("{} · {}", h.plugin, h.label)),
                                 )
-                            }),
-                    )
-                    .child(badge_pill(&h.slot, t.accent_soft, t.accent, t))
-            }))
+                                .when_some(h.description.clone(), |col, desc| {
+                                    col.child(
+                                        div()
+                                            .text_size(px(t.fs_xs - 1.0))
+                                            .text_color(t.fg_3)
+                                            .child(desc),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .when_some(cmd_opt, |row, cmd| {
+                                    let cmd_for_click = cmd.clone();
+                                    row.child(
+                                        pill_btn(
+                                            gpui_kit::SharedString::from(format!(
+                                                "trace-hint-cmd:{}:{}",
+                                                h.plugin, h.id
+                                            )),
+                                            cmd,
+                                            false,
+                                            t,
+                                        )
+                                        .on_click(move |_, _, cx| {
+                                            NavController::open_chat_with_prefill(
+                                                cmd_for_click.clone(),
+                                                cx,
+                                            );
+                                        }),
+                                    )
+                                })
+                                .child(badge_pill(&h.slot, t.accent_soft, t.accent, t)),
+                        )
+                })),
+        );
+        root
     }
 }
 

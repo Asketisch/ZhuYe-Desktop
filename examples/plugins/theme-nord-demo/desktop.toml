@@ -1,0 +1,20 @@
+api_version = 1
+id = "theme-nord-demo"
+
+[[permissions]]
+kind = "theme_apply"
+
+[[permissions]]
+kind = "locale_overlay"
+
+[[contributes.themes]]
+id = "nord-dark"
+label = "Nord Dark"
+appearance = "dark"
+path = "./themes/nord.toml"
+
+[[contributes.locales]]
+code = "ja"
+label = "日本語 (Demo)"
+path = "./locales/ja.json"
+is_overlay = false

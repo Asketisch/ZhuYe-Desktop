@@ -19,6 +19,15 @@ pub async fn run_sidecar_client(addr: &str, expected_token: &str) -> Result<(), 
     let _ = stream.set_nodelay(true);
     let (mut reader, mut writer) = stream.into_split();
 
+    // 先向宿主发送认证帧，避免宿主在验证前把配置与令牌暴露给任意回环连接。
+    write_frame(
+        &mut writer,
+        &RemoteToHostMsg::ClientAuth {
+            token: expected_token.to_string(),
+        },
+    )
+    .await?;
+
     let hello: HostToRemoteMsg = read_frame(&mut reader).await?;
     let (token, protocol_version, submodule_version, zhuye_home, is_isolated, config, accel) =
         match hello {
@@ -42,7 +51,7 @@ pub async fn run_sidecar_client(addr: &str, expected_token: &str) -> Result<(), 
             _ => return Err("握手首帧必须为 Hello".to_string()),
         };
 
-    if !expected_token.is_empty() && token != expected_token {
+    if expected_token.is_empty() || !constant_time_eq(token.as_bytes(), expected_token.as_bytes()) {
         return Err("宿主握手令牌校验失败".to_string());
     }
     if protocol_version != REMOTE_IPC_PROTOCOL_VERSION {
@@ -161,6 +170,17 @@ pub async fn run_sidecar_client(addr: &str, expected_token: &str) -> Result<(), 
     Ok(())
 }
 
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 async fn reconcile_daemon_on_config(ctx: &RuntimeContext, cfg: RemoteConfig) {
     let running = server::running_port(&ctx.state);
     let desired_port = if cfg.port == 0 {
@@ -198,6 +218,8 @@ mod tests {
         let client_task = tokio::spawn(async move { run_sidecar_client(&host_addr, "tok").await });
 
         let (mut host_stream, _) = host_listener.accept().await.expect("accept sidecar");
+        let auth: RemoteToHostMsg = read_frame(&mut host_stream).await.expect("read auth");
+        assert!(matches!(auth, RemoteToHostMsg::ClientAuth { ref token } if token == "tok"));
         write_frame(
             &mut host_stream,
             &HostToRemoteMsg::Hello {

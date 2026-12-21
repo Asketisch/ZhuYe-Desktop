@@ -1,0 +1,5 @@
+name = "theme-nord-demo"
+version = "0.1.0"
+description = "示例 Tier 0 零代码社区主题与日语覆盖包"
+license = "Apache-2.0"
+keywords = ["theme", "locale", "demo"]
