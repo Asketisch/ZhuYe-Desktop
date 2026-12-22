@@ -8,7 +8,7 @@ use zhuye_desktop_host::services::connect::{CliPinPolicy, upstream_submodule_ver
 
 use super::remote_page::RemotePageView;
 use crate::app::HostRuntime;
-use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
+use crate::theme::tokens::{RADIUS_LG, RADIUS_SM, ZhuyeTheme};
 use crate::ui::primitives::{ToastDispatch, badge_pill, pill_btn, tr, tr_vars};
 
 impl RemotePageView {
@@ -129,6 +129,13 @@ impl RemotePageView {
             }
             _ => tr("remote.localCli.missing", cx),
         };
+        let (st_bg, st_fg) = if installed && matches_sub {
+            (t.ok_bg, t.ok)
+        } else if installed {
+            (t.warn_bg, t.warn)
+        } else {
+            (t.fill, t.fg_3)
+        };
         let install_label = if self.cli_busy {
             tr("remote.localCli.running", cx)
         } else if installed && !matches_sub {
@@ -139,7 +146,7 @@ impl RemotePageView {
 
         div()
             .p(px(14.0))
-            .rounded(px(RADIUS_MD))
+            .rounded(px(RADIUS_LG))
             .bg(t.surface)
             .border_1()
             .border_color(t.line)
@@ -155,17 +162,12 @@ impl RemotePageView {
                     .gap(px(8.0))
                     .child(
                         div()
-                            .text_size(px(t.fs_md))
+                            .text_size(px(t.fs_sm))
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(t.fg)
                             .child(tr("remote.localCli.title", cx)),
                     )
-                    .child(badge_pill(
-                        format!("submodule v{sub_ver}"),
-                        t.accent_soft,
-                        t.accent,
-                        t,
-                    )),
+                    .child(badge_pill(format!("v{sub_ver}"), st_bg, st_fg, t)),
             )
             .child(
                 div()
@@ -181,16 +183,16 @@ impl RemotePageView {
                 div()
                     .p(px(10.0))
                     .rounded(px(RADIUS_SM))
-                    .bg(t.surface_2)
+                    .bg(t.bg_2)
                     .border_1()
                     .border_color(t.line)
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .child(
                         div()
-                            .text_size(px(t.fs_sm))
-                            .text_color(if installed { t.fg } else { t.fg_2 })
+                            .text_size(px(t.fs_xs))
+                            .text_color(if installed { t.fg_2 } else { t.fg_3 })
                             .child(status_line),
                     )
                     .child(
@@ -199,6 +201,7 @@ impl RemotePageView {
                             .flex_row()
                             .flex_wrap()
                             .items_center()
+                            .justify_between()
                             .gap(px(8.0))
                             .child(
                                 div()
@@ -221,24 +224,29 @@ impl RemotePageView {
                                     )),
                             )
                             .child(
-                                pill_btn("local-cli-install-btn", install_label, true, t).on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.install_or_upgrade_local_cli(cx);
-                                    }),
-                                ),
-                            )
-                            .child(
-                                pill_btn(
-                                    "local-cli-ver-btn",
-                                    tr("remote.localCli.runVersionBtn", cx),
-                                    false,
-                                    t,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.run_local_cli_version(cx);
-                                    },
-                                )),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        pill_btn("local-cli-install-btn", install_label, true, t)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.install_or_upgrade_local_cli(cx);
+                                            })),
+                                    )
+                                    .child(
+                                        pill_btn(
+                                            "local-cli-ver-btn",
+                                            tr("remote.localCli.runVersionBtn", cx),
+                                            false,
+                                            t,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.run_local_cli_version(cx);
+                                            }),
+                                        ),
+                                    ),
                             ),
                     ),
             )

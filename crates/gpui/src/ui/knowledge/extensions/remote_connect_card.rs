@@ -255,9 +255,19 @@ pub(in crate::ui::knowledge) fn render_remote_connect_card(
         .when_some(status.sidecar_bin_path.as_ref(), |el, bp| {
             el.child(
                 div()
-                    .text_size(px(t.fs_xs))
-                    .text_color(t.fg_4)
-                    .child(format!("Sidecar: {bp}")),
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(badge_pill("Sidecar", t.surface_2, t.fg_3, t))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(t.fs_xs))
+                            .text_color(t.fg_4)
+                            .truncate()
+                            .child(bp.clone()),
+                    ),
             )
         })
         .into_any_element()

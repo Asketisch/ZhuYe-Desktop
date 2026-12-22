@@ -17,12 +17,14 @@ mod remote_local_cli;
 #[cfg(all(test, feature = "test-support"))]
 mod remote_mesh_cli_tests;
 mod remote_mobile_card;
+mod remote_overview;
 pub mod remote_page;
 #[cfg(all(test, feature = "test-support"))]
 mod remote_page_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod remote_resume_tests;
 mod remote_ssh;
+mod remote_ssh_form;
 mod remote_tailscale_mesh;
 mod remote_tailscale_peer;
 pub mod sandbox_page;

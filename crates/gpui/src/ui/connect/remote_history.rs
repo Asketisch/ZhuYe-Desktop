@@ -24,25 +24,52 @@ impl RemotePageView {
         let cwd_r = s.cwd.clone();
         let sid_d = s.sid.clone();
         div()
-            .p(px(8.0))
+            .px(px(12.0))
+            .py(px(9.0))
             .rounded(px(RADIUS_SM))
             .bg(t.surface_2)
+            .border_1()
+            .border_color(if s.is_foreground { t.accent } else { t.line })
+            .when(s.is_foreground, |el| el.border_l_2())
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(8.0))
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(0.0))
+                    .min_w(px(180.0))
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
                     .child(
                         div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .w(px(7.0))
+                                    .h(px(7.0))
+                                    .rounded_full()
+                                    .bg(if s.connected { t.ok } else { t.danger }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(t.fs_sm))
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .text_color(t.fg)
+                                    .truncate()
+                                    .child(format!("{} · {}", s.host, s.sid)),
+                            ),
+                    )
+                    .child(
+                        div()
                             .text_size(px(t.fs_xs))
-                            .text_color(t.fg_2)
-                            .child(format!("{} ({}) · {}", s.host, s.sid, s.cwd)),
+                            .text_color(t.fg_3)
+                            .truncate()
+                            .child(s.cwd.clone()),
                     )
                     .when(!s.connected, |col| {
                         col.when_some(s.disconnect_reason.clone(), |col, msg| {
@@ -53,8 +80,9 @@ impl RemotePageView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(4.0))
+                    .gap(px(5.0))
                     .when(s.is_foreground, |r| {
                         r.child(badge_pill(
                             tr("remote.ssh.foreground", cx),
@@ -142,7 +170,7 @@ impl RemotePageView {
                 div()
                     .text_size(px(t.fs_xs))
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .text_color(t.fg_2)
+                    .text_color(t.fg_3)
                     .child(tr("remote.ssh.historyTitle", cx)),
             )
             .when(self.history.is_empty(), |col| {
@@ -177,9 +205,12 @@ impl RemotePageView {
             h.message_count
         );
         div()
-            .p(px(8.0))
+            .px(px(12.0))
+            .py(px(8.0))
             .rounded(px(RADIUS_SM))
             .bg(t.bg_2)
+            .border_1()
+            .border_color(t.line)
             .flex()
             .items_center()
             .justify_between()
@@ -193,11 +224,19 @@ impl RemotePageView {
                     .gap(px(2.0))
                     .child(
                         div()
-                            .text_size(px(t.fs_xs))
+                            .text_size(px(t.fs_sm))
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
                             .text_color(t.fg)
+                            .truncate()
                             .child(label.to_string()),
                     )
-                    .child(div().text_size(px(t.fs_xs)).text_color(t.fg_4).child(meta)),
+                    .child(
+                        div()
+                            .text_size(px(t.fs_xs))
+                            .text_color(t.fg_4)
+                            .truncate()
+                            .child(meta),
+                    ),
             )
             .child(
                 pill_btn(

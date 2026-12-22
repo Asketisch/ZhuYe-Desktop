@@ -7211,6 +7211,10 @@
     "en": "Port",
     "zh-CN": "端口"
   },
+  "remote.ssh.fieldSshBin": {
+    "en": "SSH binary",
+    "zh-CN": "SSH 路径"
+  },
   "remote.ssh.fieldUser": {
     "en": "User",
     "zh-CN": "用户"

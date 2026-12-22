@@ -1,5 +1,6 @@
 //! Tailscale 同账户账号徽章、共享策略开关与同账号设备网格发现（支持手动 `IP[:port]` 直连探测）。
 
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::Input;
 use gpui_kit::{
     Context, ParentElement as _, StatefulInteractiveElement as _, Styled, div,
@@ -11,7 +12,7 @@ use zhuye_desktop_host::services::connect::{TailscaleMeshDiscovery, TailscaleTru
 use super::remote_page::RemotePageView;
 use super::remote_tailscale_peer::switch_item;
 use crate::app::HostRuntime;
-use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
+use crate::theme::tokens::{RADIUS_LG, RADIUS_MD, RADIUS_SM, ZhuyeTheme};
 use crate::ui::primitives::{ToastDispatch, badge_pill, pill_btn, tr, tr_vars};
 
 impl RemotePageView {
@@ -64,7 +65,6 @@ impl RemotePageView {
                     let peer =
                         services::connect::probe_manual_tailscale_peer(&agent, &target_c, None)
                             .await?;
-                    // 同时记住到 RemoteConfig.manual_peers，后续刷新保持可见。
                     let mut cfg = agent.remote_config();
                     let list: Vec<String> = cfg
                         .manual_peers
@@ -170,14 +170,14 @@ impl RemotePageView {
             .unwrap_or_default();
 
         div()
-            .p(px(14.0))
-            .rounded(px(RADIUS_MD))
+            .p(px(16.0))
+            .rounded(px(RADIUS_LG))
             .bg(t.surface)
             .border_1()
             .border_color(t.line)
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(12.0))
             .child(
                 div()
                     .flex()
@@ -238,7 +238,7 @@ impl RemotePageView {
                 d.child(
                     div()
                         .px(px(10.0))
-                        .py(px(6.0))
+                        .py(px(7.0))
                         .rounded(px(RADIUS_SM))
                         .bg(t.warn_bg)
                         .text_size(px(t.fs_xs))
@@ -256,7 +256,7 @@ impl RemotePageView {
                         div()
                             .flex_1()
                             .min_w(px(0.0))
-                            .child(Input::new(&self.manual_peer_in)),
+                            .child(Input::new(&self.manual_peer_in).small()),
                     )
                     .child(
                         pill_btn(
@@ -276,20 +276,20 @@ impl RemotePageView {
             )
             .child(
                 div()
-                    .p(px(10.0))
-                    .rounded(px(RADIUS_SM))
-                    .bg(t.surface_2)
+                    .p(px(12.0))
+                    .rounded(px(RADIUS_MD))
+                    .bg(t.bg_2)
                     .border_1()
                     .border_color(t.line)
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .child(
                         div()
                             .flex()
                             .flex_row()
                             .flex_wrap()
-                            .gap(px(14.0))
+                            .gap(px(16.0))
                             .child(switch_item(
                                 "mesh-share-sw",
                                 self.share_workspaces,
@@ -327,68 +327,90 @@ impl RemotePageView {
                             .flex_row()
                             .flex_wrap()
                             .items_center()
-                            .gap(px(6.0))
+                            .gap(px(8.0))
                             .child(
                                 div()
                                     .text_size(px(t.fs_xs))
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
                                     .text_color(t.fg_3)
                                     .child(tr("remote.mesh.trustLabel", cx)),
                             )
                             .child(
-                                pill_btn(
-                                    "mesh-trust-auto",
-                                    tr("remote.mesh.trustSameUserAuto", cx),
-                                    self.trust_mode == TailscaleTrustMode::SameUserAuto,
-                                    t,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.update_sharing_policy(
-                                            |c| c.trust_mode = TailscaleTrustMode::SameUserAuto,
-                                            cx,
-                                        );
-                                    },
-                                )),
-                            )
-                            .child(
-                                pill_btn(
-                                    "mesh-trust-plus",
-                                    tr("remote.mesh.trustSameUserToken", cx),
-                                    self.trust_mode == TailscaleTrustMode::SameUserPlusToken,
-                                    t,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.update_sharing_policy(
-                                            |c| {
-                                                c.trust_mode = TailscaleTrustMode::SameUserPlusToken
-                                            },
-                                            cx,
-                                        );
-                                    },
-                                )),
-                            )
-                            .child(
-                                pill_btn(
-                                    "mesh-trust-tok",
-                                    tr("remote.mesh.trustTokenOnly", cx),
-                                    self.trust_mode == TailscaleTrustMode::TokenOnly,
-                                    t,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.update_sharing_policy(
-                                            |c| c.trust_mode = TailscaleTrustMode::TokenOnly,
-                                            cx,
-                                        );
-                                    },
-                                )),
+                                div()
+                                    .p(px(2.0))
+                                    .rounded(px(RADIUS_MD))
+                                    .bg(t.bg)
+                                    .border_1()
+                                    .border_color(t.line)
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(px(2.0))
+                                    .child(
+                                        pill_btn(
+                                            "mesh-trust-auto",
+                                            tr("remote.mesh.trustSameUserAuto", cx),
+                                            self.trust_mode == TailscaleTrustMode::SameUserAuto,
+                                            t,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.update_sharing_policy(
+                                                    |c| {
+                                                        c.trust_mode =
+                                                            TailscaleTrustMode::SameUserAuto
+                                                    },
+                                                    cx,
+                                                );
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        pill_btn(
+                                            "mesh-trust-plus",
+                                            tr("remote.mesh.trustSameUserToken", cx),
+                                            self.trust_mode
+                                                == TailscaleTrustMode::SameUserPlusToken,
+                                            t,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.update_sharing_policy(
+                                                    |c| {
+                                                        c.trust_mode =
+                                                            TailscaleTrustMode::SameUserPlusToken
+                                                    },
+                                                    cx,
+                                                );
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        pill_btn(
+                                            "mesh-trust-tok",
+                                            tr("remote.mesh.trustTokenOnly", cx),
+                                            self.trust_mode == TailscaleTrustMode::TokenOnly,
+                                            t,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.update_sharing_policy(
+                                                    |c| {
+                                                        c.trust_mode = TailscaleTrustMode::TokenOnly
+                                                    },
+                                                    cx,
+                                                );
+                                            }),
+                                        ),
+                                    ),
                             ),
                     ),
             )
             .when(peers.is_empty(), |this| {
                 this.child(
                     div()
+                        .p(px(12.0))
+                        .rounded(px(RADIUS_SM))
+                        .bg(t.bg_2)
                         .text_size(px(t.fs_xs))
                         .text_color(t.fg_3)
                         .child(tr("remote.mesh.noPeers", cx)),

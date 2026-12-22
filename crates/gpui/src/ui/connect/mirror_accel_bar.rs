@@ -1,5 +1,6 @@
 //! 可复用 GitHub / `gh-proxy` 下载镜像加速配置条（共用于「设置」与「远程设备」页）。
 
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
@@ -9,7 +10,7 @@ use zhuye_desktop_host::domain::download_mirrors::{DownloadAccelerationOptions, 
 
 use crate::i18n::I18nState;
 use crate::stores::PreferencesStore;
-use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};
+use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
 use crate::ui::primitives::{ToastDispatch, pill_btn, theme, tr};
 
 const PRESET_MIRRORS: [&str; 3] = [
@@ -93,29 +94,35 @@ impl Render for MirrorAccelBar {
             .gap(px(8.0))
             .p(px(10.0))
             .rounded(px(RADIUS_SM))
-            .bg(t.surface_2)
+            .bg(t.bg_2)
             .border_1()
             .border_color(t.line)
             .child(
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap(px(8.0))
                     .child(
                         div()
-                            .text_size(px(t.fs_sm))
+                            .text_size(px(t.fs_xs))
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(t.fg)
+                            .text_color(t.fg_2)
                             .child(tr("mirror.accel.title", cx)),
                     )
                     .child(
                         div()
+                            .p(px(2.0))
+                            .rounded(px(RADIUS_MD))
+                            .bg(t.bg)
+                            .border_1()
+                            .border_color(t.line)
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(6.0))
+                            .gap(px(2.0))
                             .child(
                                 pill_btn(
                                     self.auto_id,
@@ -152,7 +159,12 @@ impl Render for MirrorAccelBar {
                     .flex_row()
                     .items_center()
                     .gap(px(6.0))
-                    .child(div().flex_1().child(Input::new(&self.custom_in)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(Input::new(&self.custom_in).small()),
+                    )
                     .child(
                         pill_btn(
                             format!("{}-apply", self.auto_id),

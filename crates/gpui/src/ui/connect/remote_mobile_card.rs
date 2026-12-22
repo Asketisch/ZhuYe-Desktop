@@ -1,5 +1,6 @@
-//! 移动端 Web 控制端点卡片（开关、Tailscale 访问地址、一键复制、二维码矩阵与可选 HTTPS 提示）。
+//! 移动端 Web 控制端点卡片（双栏配对工作室：静区 QR、等宽地址、一键复制与 HTTPS 命令）。
 
+use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
     ClipboardItem, Context, ParentElement as _, StatefulInteractiveElement as _, Styled, div,
     prelude::FluentBuilder as _, px,
@@ -9,7 +10,9 @@ use zhuye_desktop_host::services::connect::{QrMatrix, encode_qr};
 use super::remote_page::RemotePageView;
 use super::remote_tailscale_peer::switch_item;
 use crate::app::HostRuntime;
-use crate::theme::tokens::{QR_BG_HEX, QR_INK_HEX, RADIUS_MD, RADIUS_SM, ZhuyeTheme, rgb_hex};
+use crate::theme::tokens::{
+    QR_BG_HEX, QR_INK_HEX, RADIUS_LG, RADIUS_MD, RADIUS_SM, ZhuyeTheme, rgb_hex,
+};
 use crate::ui::primitives::{ToastDispatch, badge_pill, pill_btn, tr, tr_vars};
 
 fn encode_query_val(raw: &str) -> String {
@@ -25,7 +28,7 @@ fn encode_query_val(raw: &str) -> String {
     out
 }
 
-/// 将纯 Rust `QrMatrix` 以水平游程合并块渲染到白底静区容器中，保证高 DPI 清晰可扫。
+/// 将纯 Rust `QrMatrix` 以水平游程合并块渲染到高对比白底静区容器中，保证高 DPI 清晰可扫。
 fn render_qr_matrix(matrix: &QrMatrix, module_px: f32) -> gpui_kit::Div {
     let quiet = 3usize;
     let total_px = (matrix.size + quiet * 2) as f32 * module_px;
@@ -57,7 +60,7 @@ fn render_qr_matrix(matrix: &QrMatrix, module_px: f32) -> gpui_kit::Div {
         .w(px(total_px))
         .h(px(total_px))
         .p(px(quiet as f32 * module_px))
-        .rounded(px(RADIUS_SM))
+        .rounded(px(RADIUS_MD))
         .bg(rgb_hex(QR_BG_HEX))
         .flex()
         .flex_col()
@@ -124,14 +127,14 @@ impl RemotePageView {
         let has_token = auth_token.is_some();
 
         div()
-            .p(px(14.0))
-            .rounded(px(RADIUS_MD))
+            .p(px(16.0))
+            .rounded(px(RADIUS_LG))
             .bg(t.surface)
             .border_1()
             .border_color(t.line)
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(12.0))
             .child(
                 div()
                     .flex()
@@ -139,21 +142,39 @@ impl RemotePageView {
                     .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .child(
                         div()
                             .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
+                            .flex_col()
+                            .gap(px(3.0))
+                            .min_w(px(220.0))
+                            .flex_1()
                             .child(
                                 div()
-                                    .text_size(px(t.fs_md))
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(t.fg)
-                                    .child(tr("remote.mobile.title", cx)),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        Icon::new(IconName::Globe)
+                                            .size(px(15.0))
+                                            .text_color(t.accent),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(t.fs_md))
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .text_color(t.fg)
+                                            .child(tr("remote.mobile.title", cx)),
+                                    )
+                                    .child(badge_pill(badge_text, badge_bg, badge_fg, t)),
                             )
-                            .child(badge_pill(badge_text, badge_bg, badge_fg, t)),
+                            .child(
+                                div()
+                                    .text_size(px(t.fs_xs))
+                                    .text_color(t.fg_3)
+                                    .child(tr("remote.mobile.desc", cx)),
+                            ),
                     )
                     .child(switch_item(
                         "mobile-web-enable-sw",
@@ -166,96 +187,118 @@ impl RemotePageView {
                         }),
                     )),
             )
-            .child(
-                div()
-                    .text_size(px(t.fs_xs))
-                    .text_color(t.fg_3)
-                    .child(tr("remote.mobile.desc", cx)),
-            )
             .when_some(active_url, |card, url| {
                 let copy_target = url.clone();
                 let copy_clean = clean_url.clone().unwrap_or_else(|| url.clone());
                 let https_cmd = port
                     .map(|p| format!("tailscale serve --bg {p}"))
                     .unwrap_or_default();
+                let https_copy = https_cmd.clone();
                 let module_px = match &qr_res {
                     Some(Ok(m)) if m.size <= 33 => 4.0,
                     _ => 3.0,
                 };
                 card.child(
                     div()
-                        .p(px(10.0))
-                        .rounded(px(RADIUS_SM))
-                        .bg(t.surface_2)
+                        .p(px(14.0))
+                        .rounded(px(RADIUS_MD))
+                        .bg(t.bg_2)
                         .border_1()
                         .border_color(t.line)
                         .flex()
                         .flex_row()
                         .flex_wrap()
                         .items_center()
-                        .gap(px(14.0))
-                        .child(match qr_res {
-                            Some(Ok(mat)) => render_qr_matrix(&mat, module_px),
-                            Some(Err(err)) => div()
-                                .text_size(px(t.fs_xs))
-                                .text_color(t.warn)
-                                .child(tr_vars("remote.mobile.qrError", &[("err", err)], cx)),
-                            None => div(),
-                        })
+                        .gap(px(18.0))
+                        .child(
+                            div()
+                                .p(px(6.0))
+                                .rounded(px(RADIUS_MD))
+                                .bg(t.surface)
+                                .border_1()
+                                .border_color(t.line)
+                                .flex_shrink_0()
+                                .child(match qr_res {
+                                    Some(Ok(mat)) => render_qr_matrix(&mat, module_px),
+                                    Some(Err(err)) => div()
+                                        .p(px(10.0))
+                                        .text_size(px(t.fs_xs))
+                                        .text_color(t.warn)
+                                        .child(tr_vars(
+                                            "remote.mobile.qrError",
+                                            &[("err", err)],
+                                            cx,
+                                        )),
+                                    None => div(),
+                                }),
+                        )
                         .child(
                             div()
                                 .flex_1()
-                                .min_w(px(200.0))
+                                .min_w(px(240.0))
                                 .flex()
                                 .flex_col()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .text_size(px(t.fs_xs))
-                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                        .text_color(t.fg_2)
-                                        .child(tr("remote.mobile.urlLabel", cx)),
-                                )
-                                .child(
-                                    div()
-                                        .px(px(8.0))
-                                        .py(px(6.0))
-                                        .rounded(px(RADIUS_SM))
-                                        .bg(t.bg)
-                                        .border_1()
-                                        .border_color(t.line)
-                                        .text_size(px(t.fs_xs))
-                                        .text_color(t.fg)
-                                        .child(copy_clean.clone()),
-                                )
+                                .gap(px(10.0))
                                 .child(
                                     div()
                                         .flex()
-                                        .flex_row()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .gap(px(8.0))
+                                        .flex_col()
+                                        .gap(px(4.0))
                                         .child(
-                                            pill_btn(
-                                                "mobile-web-copy-url",
-                                                tr("remote.mobile.copyUrl", cx),
-                                                true,
-                                                t,
-                                            )
-                                            .on_click(
-                                                cx.listener(move |_, _, _, cx| {
-                                                    cx.write_to_clipboard(
-                                                        ClipboardItem::new_string(
-                                                            copy_target.clone(),
-                                                        ),
-                                                    );
-                                                    let msg = tr("remote.mobile.copiedToast", cx);
-                                                    ToastDispatch::info(cx, msg);
-                                                }),
-                                            ),
+                                            div()
+                                                .text_size(px(t.fs_xs))
+                                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                .text_color(t.fg_3)
+                                                .child(tr("remote.mobile.urlLabel", cx)),
                                         )
-                                        .when(has_token, |row| {
-                                            row.child(switch_item(
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(8.0))
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w(px(0.0))
+                                                        .px(px(10.0))
+                                                        .py(px(7.0))
+                                                        .rounded(px(RADIUS_SM))
+                                                        .bg(t.bg)
+                                                        .border_1()
+                                                        .border_color(t.line)
+                                                        .text_size(px(t.fs_xs))
+                                                        .text_color(t.fg)
+                                                        .truncate()
+                                                        .child(copy_clean),
+                                                )
+                                                .child(
+                                                    pill_btn(
+                                                        "mobile-web-copy-url",
+                                                        tr("remote.mobile.copyUrl", cx),
+                                                        true,
+                                                        t,
+                                                    )
+                                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                                        cx.write_to_clipboard(
+                                                            ClipboardItem::new_string(
+                                                                copy_target.clone(),
+                                                            ),
+                                                        );
+                                                        let msg =
+                                                            tr("remote.mobile.copiedToast", cx);
+                                                        ToastDispatch::info(cx, msg);
+                                                    })),
+                                                ),
+                                        ),
+                                )
+                                .when(has_token, |col| {
+                                    col.child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .flex_wrap()
+                                            .gap(px(10.0))
+                                            .child(switch_item(
                                                 "mobile-web-qr-tok-sw",
                                                 self.qr_include_token,
                                                 tr("remote.mobile.includeTokenToggle", cx),
@@ -264,12 +307,54 @@ impl RemotePageView {
                                                     this.qr_include_token = *next;
                                                     cx.notify();
                                                 }),
-                                            ))
-                                        }),
-                                )
-                                .child(div().text_size(px(t.fs_xs)).text_color(t.fg_4).child(
-                                    tr_vars("remote.mobile.httpsHint", &[("cmd", https_cmd)], cx),
-                                )),
+                                            )),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .px(px(10.0))
+                                        .py(px(6.0))
+                                        .rounded(px(RADIUS_SM))
+                                        .bg(t.surface)
+                                        .border_1()
+                                        .border_color(t.line)
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(8.0))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .text_size(px(t.fs_xs))
+                                                .text_color(t.fg_3)
+                                                .truncate()
+                                                .child(tr_vars(
+                                                    "remote.mobile.httpsHint",
+                                                    &[("cmd", https_cmd)],
+                                                    cx,
+                                                )),
+                                        )
+                                        .child(
+                                            pill_btn(
+                                                "mobile-web-copy-https",
+                                                tr("common.copy", cx),
+                                                false,
+                                                t,
+                                            )
+                                            .on_click(
+                                                cx.listener(move |_, _, _, cx| {
+                                                    cx.write_to_clipboard(
+                                                        ClipboardItem::new_string(
+                                                            https_copy.clone(),
+                                                        ),
+                                                    );
+                                                    let msg = tr("common.copied", cx);
+                                                    ToastDispatch::info(cx, msg);
+                                                }),
+                                            ),
+                                        ),
+                                ),
                         ),
                 )
             })
