@@ -214,6 +214,11 @@ mod tests {
     async fn run_sidecar_client_stops_http_and_unblocks_inflight_call_on_ipc_drop() {
         let host_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind host");
         let host_addr = host_listener.local_addr().unwrap().to_string();
+        // 预先分配空闲端口，避免 config.port == 0 回落到默认 4732 与本机运行中的服务冲突。
+        let free_port = {
+            let probe = TcpListener::bind("0.0.0.0:0").await.expect("probe port");
+            probe.local_addr().unwrap().port()
+        };
 
         let client_task = tokio::spawn(async move { run_sidecar_client(&host_addr, "tok").await });
 
@@ -229,7 +234,7 @@ mod tests {
                 zhuye_home: None,
                 is_isolated: true,
                 config: RemoteConfig {
-                    port: 0,
+                    port: free_port,
                     auth_token: Some("HTTP-TOK".into()),
                     auto_start_daemon: true,
                     enable_mobile_web: true,
