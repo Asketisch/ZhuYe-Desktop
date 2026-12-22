@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "agent-def"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "memory",
  "serde",
@@ -524,7 +524,7 @@ dependencies = [
 
 [[package]]
 name = "ast"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "ignore",
@@ -801,7 +801,7 @@ dependencies = [
 
 [[package]]
 name = "audit"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "fs2",
@@ -1083,7 +1083,7 @@ dependencies = [
 
 [[package]]
 name = "bm25"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rankfns",
 ]
@@ -1114,7 +1114,7 @@ dependencies = [
 
 [[package]]
 name = "browser-host"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "browser-ipc",
  "cef",
@@ -1134,7 +1134,7 @@ dependencies = [
 
 [[package]]
 name = "browser-ipc"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "memmap2",
  "serde",
@@ -1644,7 +1644,7 @@ dependencies = [
 
 [[package]]
 name = "compact"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1693,7 +1693,7 @@ dependencies = [
 
 [[package]]
 name = "config"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1827,7 +1827,7 @@ dependencies = [
 
 [[package]]
 name = "core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "agent-def",
  "anyhow",
@@ -2422,7 +2422,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-host"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "agent-def",
  "anyhow",
@@ -2574,7 +2574,7 @@ dependencies = [
 
 [[package]]
 name = "discussion"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2979,7 +2979,7 @@ dependencies = [
 
 [[package]]
 name = "exec"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3289,7 +3289,7 @@ dependencies = [
 
 [[package]]
 name = "fs"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "dirs 5.0.1",
  "rustix 1.1.6",
@@ -3597,7 +3597,7 @@ checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
 
 [[package]]
 name = "git"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "libc",
  "pretty_assertions",
@@ -3701,7 +3701,7 @@ dependencies = [
 
 [[package]]
 name = "goal"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3736,7 +3736,7 @@ dependencies = [
 
 [[package]]
 name = "gpui"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -5009,7 +5009,7 @@ dependencies = [
 
 [[package]]
 name = "hooks"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "config",
@@ -5528,7 +5528,7 @@ dependencies = [
 
 [[package]]
 name = "integration"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "reqwest",
  "serde",
@@ -6034,7 +6034,7 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
 name = "llm"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -6095,7 +6095,7 @@ checksum = "112b39cec0b298b6c1999fee3e31427f74f676e4cb9879ed1a121b43661a4154"
 
 [[package]]
 name = "lsp"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "config",
@@ -6278,7 +6278,7 @@ dependencies = [
 
 [[package]]
 name = "mcp"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -6350,7 +6350,7 @@ dependencies = [
 
 [[package]]
 name = "memory"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "bm25",
  "chrono",
@@ -6463,7 +6463,7 @@ dependencies = [
 
 [[package]]
 name = "model-routing"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "config",
@@ -6663,7 +6663,7 @@ dependencies = [
 
 [[package]]
 name = "notes"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "bm25",
@@ -7656,7 +7656,7 @@ dependencies = [
 
 [[package]]
 name = "permissions"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "fs",
@@ -7841,7 +7841,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pipeline"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "futures",
@@ -7934,7 +7934,7 @@ dependencies = [
 
 [[package]]
 name = "plugin"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "chrono",
@@ -7969,7 +7969,7 @@ dependencies = [
 
 [[package]]
 name = "plugin-api"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "semver",
  "serde",
@@ -8201,7 +8201,7 @@ dependencies = [
 
 [[package]]
 name = "prompt"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "config",
  "llm",
@@ -8273,7 +8273,7 @@ dependencies = [
 
 [[package]]
 name = "protocol"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "chrono",
@@ -8674,7 +8674,7 @@ dependencies = [
 
 [[package]]
 name = "recovery"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "git",
@@ -8784,7 +8784,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "remote-host"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "dirs 5.0.1",
@@ -8809,7 +8809,7 @@ dependencies = [
 
 [[package]]
 name = "remote-ipc"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "protocol",
  "serde",
@@ -8954,7 +8954,7 @@ dependencies = [
 
 [[package]]
 name = "rollout"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -9304,7 +9304,7 @@ dependencies = [
 
 [[package]]
 name = "sandbox"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "libc",
  "serde",
@@ -9318,7 +9318,7 @@ dependencies = [
 
 [[package]]
 name = "sanitize"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "proptest",
  "regex",
@@ -9407,7 +9407,7 @@ checksum = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
 
 [[package]]
 name = "secrets"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "aes-gcm",
  "chrono",
@@ -9611,7 +9611,7 @@ dependencies = [
 
 [[package]]
 name = "session"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "agent-def",
  "ast",
@@ -9828,7 +9828,7 @@ checksum = "8ee5873ec9cce0195efcb7a4e9507a04cd49aec9c83d0389df45b1ef7ba2e649"
 
 [[package]]
 name = "skills"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "chrono",
@@ -10000,7 +10000,7 @@ checksum = "d08889ec5408683408db66ad89e0e1f93dff55c73a4ccc71c427d5b277ee47e6"
 
 [[package]]
 name = "stream"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "chrono",
@@ -10112,7 +10112,7 @@ dependencies = [
 
 [[package]]
 name = "subagent"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "chrono",
@@ -10357,7 +10357,7 @@ checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 
 [[package]]
 name = "task"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "config",
@@ -10391,7 +10391,7 @@ dependencies = [
 
 [[package]]
 name = "telemetry"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "config",
@@ -10831,7 +10831,7 @@ dependencies = [
 
 [[package]]
 name = "tools"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "audit",
@@ -11861,7 +11861,7 @@ dependencies = [
 
 [[package]]
 name = "wasm"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "fs",
