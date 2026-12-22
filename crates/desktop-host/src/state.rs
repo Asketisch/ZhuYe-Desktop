@@ -394,6 +394,20 @@ impl MinimalAgent {
         self.inner.model_registry.lock().is_some()
     }
 
+    /// 返回指定模型组当前仍处于活跃冷却期的原因列表（无 registry 或未冷却返回空）。
+    pub fn group_cooldown_reasons(&self, group: &str) -> Vec<zhuye_llm::CooldownReason> {
+        let Some(registry) = self.inner.model_registry.lock().clone() else {
+            return Vec::new();
+        };
+        let now = std::time::Instant::now();
+        registry
+            .cooldown_entries(group)
+            .into_iter()
+            .filter(|(_, entry)| entry.is_active(now))
+            .map(|(_, entry)| entry.reason)
+            .collect()
+    }
+
     /// 构造 scheduler + 启动 driver(30s tick),返回 `(scheduler, driver_handle)`。
     pub fn spawn_cron_scheduler(
         &self,

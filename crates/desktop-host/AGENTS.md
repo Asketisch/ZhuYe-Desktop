@@ -31,6 +31,7 @@
 - 外部来源工具（MCP / LSP / 会话笔记）一律经上游带权限 floor 与定义扫描的注册入口（`register_if_absent_with_floor` / `register_runtime_tool`）进注册表，不走只打来源标签的 `register_with_source`；MCP 工具来源必须是 `ToolSource::Mcp`（tool-defer 目录、`deferred_call` 展开与外部来源标注按它识别）。
 - MCP 工具注册只发生在 lifecycle 转发器的串行循环（`mcp.rs::McpToolsSync::reconcile`，`Started` / `ToolsChanged` 均按 manager 最新快照对账且先于事件发出）；启动任务（`start_one_server`）只负责启动。
 - MCP 引导以 exec `bootstrap_m6` 为对照：elicitation 请求带 TTL 兜底（`McpLifecycleDeps::elicitation_ttl`），等待表与线程 `approval_context.mcp_elicitations` 必须是同一张（`src/mcp/elicitation_tests.rs` 锁定经真实线程提交环路的回执路由）。
+- 插件状态文件（`installed_plugins.json`）的读改写一律在 `services::plugins::plugin_disk_lock` 之下进行：上游 `PluginManager::save` 原子落盘共用固定的 `.tmp` 文件名，无锁保存会把并行安装 / 卸载正在落盘的临时文件改名带走，对方随即以「状态文件 IO 失败」告败（单测共用进程级隔离 `$ZHUYE_HOME`，表现为 `release_installer` 用例偶发失败）；`release_installer.rs` 记录归档校验和存证的那一步同样持锁。
 - 所有自有生产文件与测试子模块严格控制在 ≤ 500 行内（如 `services/sessions/` 按 `bind` / `list` / `crud` / `titles` / `search` / `name` / `sidecar` / `title_commit` 拆模块）。
 - 与 `gpui` 直连约定：`zhuye_gpui::app::HostRuntime` 持有 `MinimalAgent` 并将其内部的 `tokio` 运行时、`latest_browser_jpeg` 与 `browser_frame_seq` 封装为私有字段（只通过 `spawn` / `spawn_agent` / `tokio_handle` / `browser_frame_if_newer` 与测试用 `block_on` 暴露）；`MinimalAgent.inner`、`MinimalAgentInner` 以及 `state::*` 全部内部子模块严格保持 `pub(crate)`，UI 与无头桥接通过 `MinimalAgent` 公开 facade（含 `spawn_side_channel_forwarder`、`test-support` 特性 `ensure_isolated_zhuye_home_for_test`）及 `services/*` 交互。
 

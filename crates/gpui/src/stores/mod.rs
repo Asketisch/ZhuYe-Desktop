@@ -6,6 +6,7 @@ pub mod browser_store;
 pub mod diff_hunks;
 pub mod editor_store;
 mod event_gap;
+pub mod failover;
 pub mod notify;
 mod pending_gates;
 pub mod plugin_ui;

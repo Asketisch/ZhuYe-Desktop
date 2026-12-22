@@ -90,20 +90,16 @@ async fn commit_locked(
     match reload {
         ReloadMode::PersistOnly => Ok(()),
         ReloadMode::BestEffort => {
-            if let Some(err) = Box::pin(super::reload::hot_reload_provider_stack(
-                agent, &old_cfg, &new_cfg,
-            ))
-            .await
+            if let Some(err) =
+                super::reload::hot_reload_provider_stack(agent, &old_cfg, &new_cfg).await
             {
                 tracing::warn!("[zhuye-gui] config hot-reload warning after save: {err}");
             }
             Ok(())
         }
         ReloadMode::Strict => {
-            if let Some(err) = Box::pin(super::reload::hot_reload_provider_stack(
-                agent, &old_cfg, &new_cfg,
-            ))
-            .await
+            if let Some(err) =
+                super::reload::hot_reload_provider_stack(agent, &old_cfg, &new_cfg).await
             {
                 return Err(HostError {
                     msg: format!("config saved, but runtime reload failed: {err}"),

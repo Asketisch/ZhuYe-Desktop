@@ -201,12 +201,47 @@ pub async fn reload_plugins_v2_with_scope(
     preserved_prompt_selection: Option<zhuye_protocol::PromptSelection>,
     preserved_goal_state: Option<(zhuye_protocol::GoalState, bool)>,
 ) -> anyhow::Result<()> {
+    reload_plugins_v2_with_scope_bounded(
+        agent,
+        cfg,
+        routing_changed,
+        prompts_changed,
+        goal_changed,
+        sanitize_changed,
+        preserved_prompt_selection,
+        preserved_goal_state,
+        crate::state::reload::PLUGIN_READY_TIMEOUT,
+    )
+    .await
+}
+
+/// 同 [`reload_plugins_v2_with_scope`]，但对 `reload_gate` 写锁等待施加上限。
+/// 调用方持有 `plugin_mount_lock`。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn reload_plugins_v2_with_scope_bounded(
+    agent: &MinimalAgent,
+    cfg: &zhuye_config::ZhuyeConfig,
+    routing_changed: bool,
+    prompts_changed: bool,
+    goal_changed: bool,
+    sanitize_changed: bool,
+    preserved_prompt_selection: Option<zhuye_protocol::PromptSelection>,
+    preserved_goal_state: Option<(zhuye_protocol::GoalState, bool)>,
+    gate_timeout: std::time::Duration,
+) -> anyhow::Result<()> {
     let enabled = canonical_enabled(&cfg.plugins.enabled_plugins);
     let context = agent.inner.plugin_runtime_context.lock().clone();
     let Some(context) = context else {
         return Ok(());
     };
-    let _gate = context.bridge.reload_gate.write().await;
+    let _gate = tokio::time::timeout(gate_timeout, context.bridge.reload_gate.write())
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "插件钩子忙，未在 {} 秒内让出重载门禁",
+                gate_timeout.as_secs()
+            )
+        })?;
     let shared = agent.plugin_runtime();
     if let Err(error) = agent.inner.hook_store.apply_disabled(&HookEngine::new()) {
         reload_plugins_v2(&shared, empty_reload_options()).await;
@@ -360,10 +395,22 @@ pub(crate) async fn reload_goal_mode_plugin(
     state: zhuye_protocol::GoalState,
     reset_stop_counters: bool,
 ) -> anyhow::Result<()> {
-    if let Some(thread) = agent.current_thread() {
-        let _ = agent.wait_for_plugins(&thread).await;
+    let timeout = crate::state::reload::PLUGIN_READY_TIMEOUT;
+    if let Some(thread) = agent.current_thread()
+        && let Some(reason) =
+            crate::state::reload::wait_plugins_bounded(agent, &thread, timeout).await
+    {
+        anyhow::bail!("{reason}");
     }
-    let _mount = agent.inner.plugin_mount_lock.lock().await;
+    let Some(_mount) =
+        crate::state::reload::acquire_mount_lock_bounded(&agent.inner.plugin_mount_lock, timeout)
+            .await
+    else {
+        anyhow::bail!(
+            "插件挂载锁未在 {} 秒内释放，无法热重装 goal-mode 插件",
+            timeout.as_secs()
+        );
+    };
     let cfg = agent.inner.cfg.read().clone();
     let preserved_prompt = agent
         .current_thread()

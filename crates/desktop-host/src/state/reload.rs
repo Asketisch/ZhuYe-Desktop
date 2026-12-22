@@ -16,6 +16,11 @@
 //! 3. 模型接入栈、hooks 或线程构造期快照的段变化且当前有绑定会话时,
 //!    replay 历史后 `rebind_session_forced` —— 运行中的线程换到新配置上,
 //!    对话上下文经 preload 保留。回放失败时保留旧线程，避免丢失活跃上下文。
+//!
+//! 整个重载在调用方的配置写锁与会话切换锁之下执行,因此对插件挂载就绪的
+//! 等待必须带上限(`PLUGIN_READY_TIMEOUT`):挂载可能卡死在别处,无上限的
+//! 等待会把之后的配置事务、Op 提交(思考强度 / 权限 / 审批)与会话切换
+//! 一并无声挂死。
 
 use tracing::{info, warn};
 
@@ -23,6 +28,10 @@ use zhuye_config::{ConfigDiff, ConfigSection, ZhuyeConfig};
 
 use super::MinimalAgent;
 use goal::{capture_goal_reload_snapshot, sync_restored_goal_after_reload};
+pub(crate) use plugin_wait::{
+    PLUGIN_READY_TIMEOUT, acquire_mount_lock_bounded, clear_plugin_wait_timeout,
+    wait_plugins_bounded,
+};
 pub(crate) use smart_prompt::read_smart_prompt_snapshot;
 use smart_prompt::{capture_prompt_reload_snapshot, maybe_switch_auto_prompt_after_model_change};
 
@@ -96,17 +105,41 @@ fn thread_snapshot_changed(diff: &ConfigDiff, old: &ZhuyeConfig, new: &ZhuyeConf
 ///
 /// 返回模型解析、会话回放或重绑失败的原因；配置已写盘，错误同步到
 /// `agent_status.degraded_reason`，调用方可据此提示用户。
-pub(crate) async fn hot_reload_provider_stack(
+///
+/// 返回类型擦除的 boxed future 而非 `async fn`:上层配置保存服务会把每层
+/// future 的具体类型逐层内联,`Send` 自动推导深度已贴近 rustc 递归上限
+/// (多内联一层即 `E0275`);擦除后上层类型深度不再随本函数内部实现增长。
+pub(crate) fn hot_reload_provider_stack<'a>(
+    agent: &'a MinimalAgent,
+    old: &'a zhuye_config::ZhuyeConfig,
+    new: &'a zhuye_config::ZhuyeConfig,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + 'a>> {
+    Box::pin(hot_reload_provider_stack_bounded(
+        agent,
+        old,
+        new,
+        PLUGIN_READY_TIMEOUT,
+    ))
+}
+
+/// [`hot_reload_provider_stack`] 的可注入就绪等待上限版本(单测用短上限复现挂载卡死)。
+async fn hot_reload_provider_stack_bounded(
     agent: &MinimalAgent,
     old: &zhuye_config::ZhuyeConfig,
     new: &zhuye_config::ZhuyeConfig,
+    plugin_ready_timeout: std::time::Duration,
 ) -> Option<String> {
     // 调用方持有配置写锁；会话切换也遵循配置锁 → 会话锁的顺序。
     let _transition = agent.lock_session_transition().await;
     let mut reload_errors = Vec::new();
     let old_model_spec = agent.model_spec();
-    if let Some(thread) = agent.current_thread() {
-        let _ = agent.wait_for_plugins(&thread).await;
+    if let Some(thread) = agent.current_thread()
+        && let Some(reason) = wait_plugins_bounded(agent, &thread, plugin_ready_timeout).await
+    {
+        // 旧线程插件未就绪只影响提示词 / 目标快照的读取(按未挂载处理),不阻断重载。
+        warn!(
+            "[zhuye-gui] {reason} on the previous thread; proceeding without its plugin snapshot"
+        );
     }
     let prev_prompt_snapshot = capture_prompt_reload_snapshot(agent, old, &old_model_spec);
     let prev_goal_snapshot = capture_goal_reload_snapshot(agent);
@@ -160,29 +193,41 @@ pub(crate) async fn hot_reload_provider_stack(
             new.plugins.enabled_plugins
         );
         crate::state::plugins::apply_bundled_tool_gates_with_cfg(agent, new);
-        let _mount = agent.inner.plugin_mount_lock.lock().await;
-        let preserved = prev_prompt_snapshot
-            .as_ref()
-            .and_then(|s| s.override_sel.clone());
-        match Box::pin(super::plugins::reload_plugins_v2_with_scope(
-            agent,
-            new,
-            routing_changed,
-            prompts_changed,
-            goal_changed,
-            sanitize_changed,
-            preserved,
-            goal_changed.then(|| prev_goal_snapshot.clone()).flatten(),
-        ))
-        .await
+        if let Some(_mount) =
+            acquire_mount_lock_bounded(&agent.inner.plugin_mount_lock, plugin_ready_timeout).await
         {
-            Ok(()) => clear_pending_plugin_reload(agent),
-            Err(error) => {
-                let message = format!("plugin runtime reload failed: {error:#}");
-                warn!("[zhuye-gui] {message}; continuing other configuration updates");
-                *agent.inner.pending_plugin_reload_error.lock() = Some(message.clone());
-                reload_errors.push(message);
+            let preserved = prev_prompt_snapshot
+                .as_ref()
+                .and_then(|s| s.override_sel.clone());
+            match Box::pin(super::plugins::reload_plugins_v2_with_scope_bounded(
+                agent,
+                new,
+                routing_changed,
+                prompts_changed,
+                goal_changed,
+                sanitize_changed,
+                preserved,
+                goal_changed.then(|| prev_goal_snapshot.clone()).flatten(),
+                plugin_ready_timeout,
+            ))
+            .await
+            {
+                Ok(()) => clear_pending_plugin_reload(agent),
+                Err(error) => {
+                    let message = format!("plugin runtime reload failed: {error:#}");
+                    warn!("[zhuye-gui] {message}; continuing other configuration updates");
+                    *agent.inner.pending_plugin_reload_error.lock() = Some(message.clone());
+                    reload_errors.push(message);
+                }
             }
+        } else {
+            let message = format!(
+                "插件挂载锁未在 {} 秒内释放，已跳过本次插件运行时重载",
+                plugin_ready_timeout.as_secs()
+            );
+            warn!("[zhuye-gui] {message}; continuing other configuration updates");
+            *agent.inner.pending_plugin_reload_error.lock() = Some(message.clone());
+            reload_errors.push(message);
         }
     } else if diff.contains(ConfigSection::WebSearch) {
         // `web_search` 工具门按 API key 有无差量注册 / 反注册（与上面同一
@@ -324,7 +369,11 @@ pub(crate) async fn hot_reload_provider_stack(
     ) {
         Ok(()) => {
             if let Some(thread) = agent.current_thread() {
-                let _ = agent.wait_for_plugins(&thread).await;
+                if let Some(reason) =
+                    wait_plugins_bounded(agent, &thread, plugin_ready_timeout).await
+                {
+                    reload_errors.push(reason);
+                }
                 sync_restored_goal_after_reload(agent, sid);
                 if model_changed {
                     maybe_switch_auto_prompt_after_model_change(
@@ -390,7 +439,7 @@ fn clear_diagnostic(agent: &MinimalAgent, previous: &str) {
 }
 
 fn finish_reload(agent: &MinimalAgent, errors: Vec<String>) -> Option<String> {
-    let pending: Vec<String> = [
+    let mut combined: Vec<String> = [
         &agent.inner.pending_plugin_reload_error,
         &agent.inner.pending_model_discovery_error,
         &agent.inner.pending_rebind_error,
@@ -398,10 +447,13 @@ fn finish_reload(agent: &MinimalAgent, errors: Vec<String>) -> Option<String> {
     .into_iter()
     .filter_map(|error| error.lock().clone())
     .collect();
-    if !pending.is_empty() {
-        *agent.inner.degraded_reason.lock() = Some(pending.join("; "));
-    } else if !errors.is_empty() {
-        *agent.inner.degraded_reason.lock() = Some(errors.join("; "));
+    for err in &errors {
+        if !combined.contains(err) {
+            combined.push(err.clone());
+        }
+    }
+    if !combined.is_empty() {
+        *agent.inner.degraded_reason.lock() = Some(combined.join("; "));
     }
     (!errors.is_empty()).then(|| errors.join("; "))
 }
@@ -409,6 +461,9 @@ fn finish_reload(agent: &MinimalAgent, errors: Vec<String>) -> Option<String> {
 pub(crate) mod goal;
 #[cfg(test)]
 mod goal_tests;
+mod plugin_wait;
+#[cfg(test)]
+mod plugin_wait_tests;
 #[cfg(test)]
 mod prompt_switch_tests;
 mod smart_prompt;

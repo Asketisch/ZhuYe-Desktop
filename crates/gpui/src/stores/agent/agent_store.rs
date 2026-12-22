@@ -10,8 +10,9 @@ use zhuye_protocol::{Event, RolloutRecord, UserInputItem};
 
 use crate::stores::background_sessions::BackgroundSessionsStore;
 use crate::stores::event_gap::SessionSeqTracker;
+use crate::stores::failover::PlanFailoverController;
 use crate::stores::pending_gates::{filter_stale_plan_request_gates, gates_to_synthetic_events};
-use crate::stores::policy::{AutoCompactController, PlanFailoverController};
+use crate::stores::policy::AutoCompactController;
 use crate::stores::queue::select_is_turn_running;
 use crate::stores::reducer::reduce_event;
 use crate::stores::replay::{

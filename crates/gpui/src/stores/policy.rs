@@ -1,11 +1,11 @@
-//! 策略控制器合集：图片来源标注、逐会话权限/提示词偏好、自动压缩与跨模型组 Failover。
+//! 策略控制器合集：图片来源标注、逐会话权限/提示词偏好与自动压缩
+//! （跨模型组 Failover 决策器见 [`crate::stores::failover`]）。
 
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use regex::Regex;
 use zhuye_config::ZhuyeConfig;
-use zhuye_protocol::event_msg::{RoutingEvent, RoutingEventKind};
 use zhuye_protocol::{ApprovalPolicy, PromptSelection};
 
 use crate::i18n::{Locale, t_vars};
@@ -15,19 +15,6 @@ use crate::stores::preferences::PreferencesStore;
 pub const DEFAULT_COMPACT_RATIO: f64 = 0.85;
 const COMPACT_RESET_RATIO: f64 = 0.50;
 const COMPACT_CHECK_THROTTLE: Duration = Duration::from_secs(30);
-const FAILOVER_DEBOUNCE: Duration = Duration::from_secs(60);
-
-const EXHAUSTION_PATTERNS: &[&str] = &[
-    "all_credentials_exhausted",
-    "usage limit",
-    "usagelimit",
-    "quota",
-    "insufficient",
-    "balance",
-    "额度",
-    "余额",
-    "配额",
-];
 
 // ── 1. 图片附件来源标注（imageProvenance.ts） ────────────────────────────
 
@@ -296,123 +283,6 @@ pub fn resolve_app_context_window(
     } else {
         resolve_context_window(state.current.context_window_size, model_hint, None)
     }
-}
-
-// ── 4. 跨模型组 Failover 决策器（planFailover.ts） ─────────────────────
-
-/// 额度耗尽与跨组自动切换候选决策。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FailoverDecision {
-    pub from_group: String,
-    pub to_group: String,
-    pub reason: String,
-}
-
-#[derive(Debug, Default)]
-pub struct PlanFailoverController {
-    last_switch_at: Option<Instant>,
-}
-
-impl PlanFailoverController {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// 评估 `Routing(GroupDrained | SpecFallback)` 是否需要持久化切换 `[active].group`。
-    pub fn evaluate_routing(
-        &mut self,
-        ev: &RoutingEvent,
-        cfg: &ZhuyeConfig,
-        enabled: bool,
-    ) -> Option<FailoverDecision> {
-        if !enabled {
-            return None;
-        }
-        match ev.kind {
-            RoutingEventKind::GroupDrained => {
-                let drained = ev.from_credential.as_deref().unwrap_or("");
-                self.pick_and_commit(drained, None, &ev.reason, cfg)
-            }
-            RoutingEventKind::SpecFallback => {
-                let target_spec = ev.to_credential.as_deref()?;
-                let target_group = target_spec.split('/').next()?;
-                let current_group = cfg.active.group.as_deref().unwrap_or("");
-                if target_group.is_empty() || target_group == current_group {
-                    return None;
-                }
-                self.pick_and_commit(current_group, Some(target_group), &ev.reason, cfg)
-            }
-            _ => None,
-        }
-    }
-
-    /// 按错误消息匹配兜底耗尽特征（显式排除 401/auth 错误以免掩盖密钥无效）。
-    pub fn evaluate_error(
-        &mut self,
-        code: &str,
-        message: &str,
-        details: Option<&serde_json::Value>,
-        current_group: Option<&str>,
-        cfg: &ZhuyeConfig,
-        enabled: bool,
-    ) -> Option<FailoverDecision> {
-        if !enabled {
-            return None;
-        }
-        let haystack = format!(
-            "{code} {message} {}",
-            details
-                .map(serde_json::Value::to_string)
-                .unwrap_or_default()
-        )
-        .to_ascii_lowercase();
-        if haystack.contains("401") || haystack.contains("unauthorized") {
-            return None;
-        }
-        if !EXHAUSTION_PATTERNS.iter().any(|pat| haystack.contains(pat)) {
-            return None;
-        }
-        let from = current_group.or(cfg.active.group.as_deref()).unwrap_or("");
-        self.pick_and_commit(from, None, message, cfg)
-    }
-
-    fn pick_and_commit(
-        &mut self,
-        from_group: &str,
-        target_hint: Option<&str>,
-        reason: &str,
-        cfg: &ZhuyeConfig,
-    ) -> Option<FailoverDecision> {
-        let now = Instant::now();
-        if let Some(prev) = self.last_switch_at
-            && now.duration_since(prev) < FAILOVER_DEBOUNCE
-        {
-            return None;
-        }
-        let target = target_hint
-            .filter(|t| !t.is_empty() && *t != from_group)
-            .map(str::to_string)
-            .or_else(|| pick_next_usable_group(cfg, from_group))?;
-
-        self.last_switch_at = Some(now);
-        Some(FailoverDecision {
-            from_group: from_group.to_string(),
-            to_group: target,
-            reason: reason.to_string(),
-        })
-    }
-}
-
-fn pick_next_usable_group(cfg: &ZhuyeConfig, exclude_group: &str) -> Option<String> {
-    cfg.model_group
-        .iter()
-        .find(|g| {
-            g.id != exclude_group
-                && (!g.api_key.as_deref().unwrap_or("").trim().is_empty()
-                    || g.credentials.iter().any(|c| !c.api_key.trim().is_empty())
-                    || g.endpoint == "ollama")
-        })
-        .map(|g| g.id.clone())
 }
 
 #[cfg(test)]

@@ -204,13 +204,18 @@ pub async fn download_and_install_release_plugin(
     let _ = std::fs::remove_dir_all(&stage_root);
     let plugin_id = install_res?;
     // 记录已验证归档的 SHA-256 存证，供 DevTools 与信任评级核验。
-    if let Ok(pid) = zhuye_plugin::PluginId::parse_user_input(&plugin_id)
-        && let Ok(mut mgr) = super::load_plugin_manager()
-        && mgr
-            .record_checksum(&pid, zhuye_plugin::PluginScope::User, &actual_sha)
-            .is_ok()
-    {
-        let _ = mgr.save();
+    // `installed_plugins.json` 的读改写必须持插件磁盘锁:原子落盘共用固定的 `.tmp`
+    // 文件名,无锁保存会把并行安装 / 卸载正在落盘的临时文件改名带走,对方随即以
+    // 「状态文件 IO 失败」告败。
+    if let Ok(pid) = zhuye_plugin::PluginId::parse_user_input(&plugin_id) {
+        let _disk = super::plugin_disk_lock().await;
+        if let Ok(mut mgr) = super::load_plugin_manager()
+            && mgr
+                .record_checksum(&pid, zhuye_plugin::PluginScope::User, &actual_sha)
+                .is_ok()
+        {
+            let _ = mgr.save();
+        }
     }
 
     Ok(PluginInstallOutcome {

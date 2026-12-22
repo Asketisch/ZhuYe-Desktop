@@ -305,7 +305,7 @@ pub(crate) fn render_picker_popup_body(
                     let lv = lvl_c.clone();
                     let ent2 = ent_c.clone();
                     cx.spawn(async move |cx| {
-                        let _ = host
+                        let res = host
                             .spawn_agent(|agent| async move {
                                 services::effort::set_effort(&agent, &lv).await
                             })
@@ -315,6 +315,14 @@ pub(crate) fn render_picker_popup_body(
                                 s.close(cx);
                                 s.refresh_all(cx);
                             });
+                            // 切换失败（线程未安装 / Op 被拒）不再静默：提示用户，避免误以为已生效。
+                            if let Ok(Err(e)) = res
+                                && let Some(h) = cx.try_global::<AgentStoreHandle>().cloned()
+                            {
+                                h.0.update(cx, |st, cx| {
+                                    st.push_toast(ToastKind::Error, e.msg, cx);
+                                });
+                            }
                         });
                     })
                     .detach();

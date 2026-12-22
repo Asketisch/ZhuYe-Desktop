@@ -9,6 +9,7 @@ use zhuye_desktop_host::state::MinimalAgent;
 use crate::i18n::{I18nState, Locale, t, t_vars};
 use crate::stores::agent_store::AgentStore;
 use crate::stores::editor_store::EditorStoreHandle;
+use crate::stores::failover::ErrorSignal;
 use crate::stores::notify::{
     NotifyGateInput, notify_pending_attention, should_notify_turn_complete, sync_dock_badge,
     truncate_notification_body,
@@ -102,8 +103,20 @@ impl AgentStore {
                 .routing_failover
                 .as_ref()
                 .and_then(|ev| {
-                    self.failover
-                        .evaluate_routing(ev, &cfg_snapshot, auto_failover)
+                    let cooldowns = (ev.kind
+                        == zhuye_protocol::event_msg::RoutingEventKind::GroupDrained)
+                        .then(|| {
+                            ev.from_credential
+                                .as_deref()
+                                .map(|g| agent.group_cooldown_reasons(g))
+                        })
+                        .flatten();
+                    self.failover.evaluate_routing(
+                        ev,
+                        &cfg_snapshot,
+                        auto_failover,
+                        cooldowns.as_deref(),
+                    )
                 })
                 .or_else(|| {
                     effects
@@ -111,9 +124,11 @@ impl AgentStore {
                         .as_ref()
                         .and_then(|(code, msg, det)| {
                             self.failover.evaluate_error(
-                                code,
-                                msg,
-                                det.as_ref(),
+                                ErrorSignal {
+                                    code,
+                                    message: msg,
+                                    details: det.as_ref(),
+                                },
                                 None,
                                 &cfg_snapshot,
                                 auto_failover,
@@ -173,8 +188,10 @@ impl AgentStore {
                         match services::config::switch_active_group(&a, &to_group).await {
                             Ok(()) => true,
                             Err(err) => {
-                                tracing::warn!(error = %err, "持久化 failover 模型组失败");
-                                false
+                                let persisted =
+                                    err.msg.starts_with("config saved, but runtime reload failed:");
+                                tracing::warn!(error = %err, persisted, "持久化 failover 模型组失败");
+                                persisted
                             }
                         }
                     })

@@ -213,6 +213,13 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
         *inner.plugin_runtime_context.lock() = Some(context);
         *inner.mounted_plugin_bridge.lock() = Some(bridge);
         ready.send_replace(true);
+        if inner
+            .sessions
+            .current_thread()
+            .is_some_and(|cur| Arc::ptr_eq(&cur, &thread))
+        {
+            crate::state::reload::clear_plugin_wait_timeout(&inner);
+        }
         tracing::debug!("[zhuye-gui] plugin runtime v2 mounted (enabled={enabled:?})");
     });
 }
