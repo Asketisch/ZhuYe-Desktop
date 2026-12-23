@@ -25,6 +25,10 @@ grep -Fq "cef-sdk-158.0.7" "$WF_MAIN"
 grep -Fq "windows-11-arm" "$WF_CI"
 grep -Fq "windows-11-arm" "$WF_MAIN"
 grep -Fq "ubuntu-24.04-arm" "$WF_MAIN"
+# [profile.release] 必须保持 thin LTO + 16 codegen units，避免 fat LTO + CGU=1 在 CI 耗时过长或 OOM（exit 143）。
+awk '/^\[profile\.release\]$/{f=1;next} /^\[/{f=0} f' "${ROOT}/Cargo.toml" | grep -Fq 'lto = "thin"'
+awk '/^\[profile\.release\]$/{f=1;next} /^\[/{f=0} f' "${ROOT}/Cargo.toml" | grep -Fq 'codegen-units = 16'
+grep -Fq "swapfile-zhuye" "$WF_MAIN"
 for retired in \
   "${ROOT}/.github/workflows/browser-runtime.yml" \
   "${ROOT}/scripts/package-browser-runtime.sh" \
