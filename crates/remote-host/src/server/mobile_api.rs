@@ -110,6 +110,20 @@ pub(super) async fn serve_qr_svg(
             )
             .await;
         }
+        if !is_allowed_qr_host(&parsed, header_value(headers, "host")) {
+            return write_json_with_headers(
+                stream,
+                400,
+                json_err(
+                    400,
+                    "qr url host must be loopback, tailscale, *.ts.net, or current Host",
+                )
+                .1,
+                &[],
+                keep_alive,
+            )
+            .await;
+        }
         raw.to_string()
     } else {
         let scheme = if is_forwarded_https(peer_ip, headers) {
@@ -139,6 +153,31 @@ pub(super) async fn serve_qr_svg(
             write_json_with_headers(stream, 400, json_err(400, &msg).1, &[], keep_alive).await
         }
     }
+}
+
+pub(super) fn is_allowed_qr_host(parsed: &url::Url, host_header: Option<&str>) -> bool {
+    let Some(target_host) = parsed.host_str() else {
+        return false;
+    };
+    let clean = target_host.trim_matches(['[', ']']).trim_end_matches('.');
+    if clean.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    if let Ok(ip) = clean.parse::<IpAddr>()
+        && crate::tailscale::whois::is_tailscale_or_loopback_ip(ip)
+    {
+        return true;
+    }
+    if clean.to_ascii_lowercase().ends_with(".ts.net") {
+        return true;
+    }
+    if let Some(raw_hdr) = host_header.map(str::trim).filter(|h| !h.is_empty())
+        && let Ok(hdr_url) = url::Url::parse(&format!("http://{raw_hdr}"))
+        && let Some(hdr_host) = hdr_url.host_str()
+    {
+        return clean.eq_ignore_ascii_case(hdr_host.trim_matches(['[', ']']).trim_end_matches('.'));
+    }
+    false
 }
 
 pub(super) async fn dispatch_mobile_api(

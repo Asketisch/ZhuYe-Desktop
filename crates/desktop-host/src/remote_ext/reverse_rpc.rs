@@ -3,7 +3,8 @@
 use zhuye_remote_ipc::{CliArchiveKind, CliTargetPlatform, HostReverseReq, HostReverseResp};
 use zhuye_secrets::SecretStore;
 
-use super::hosted_pool::{HostedPtyPool, HostedSessionPool, SidecarFrameTx};
+use super::hosted_pool::{HostedSessionPool, SidecarFrameTx};
+use super::hosted_pty::HostedPtyPool;
 use super::local_http_rpc::{collect_shared_local_workspaces, handle_local_http_rpc};
 use super::model_sync::prepare_model_sync_payload;
 use crate::domain::submodule_cli::upstream_submodule_version;
@@ -134,7 +135,7 @@ pub(crate) async fn handle_reverse_request(
             cols,
             rows,
         } => {
-            hosted_pty.start(sidecar_tx, id, &cwd, cols, rows)?;
+            hosted_pty.start(agent, sidecar_tx, id, &cwd, cols, rows)?;
             Ok(HostReverseResp::Unit)
         }
         HostReverseReq::LocalPtyWrite { id, data_b64 } => {

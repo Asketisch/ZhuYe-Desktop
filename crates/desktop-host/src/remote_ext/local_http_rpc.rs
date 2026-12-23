@@ -59,20 +59,7 @@ pub(super) fn require_workspace(
     raw_ws: &str,
     require_write: bool,
 ) -> Result<PathBuf, (u16, String)> {
-    let cfg = agent.remote_config();
-    if !cfg.share_workspaces {
-        return Err(json_err(
-            403,
-            "workspace sharing is disabled on this device",
-        ));
-    }
-    if require_write && !cfg.allow_remote_write {
-        return Err(json_err(
-            403,
-            "remote write operations are disabled by peer",
-        ));
-    }
-    resolve_exact_existing_dir(raw_ws)
+    super::workspace_scope::require_shared_workspace(agent, raw_ws, require_write)
 }
 
 /// 收集本机允许对同 Tailscale 账号共享的本地非隐藏工作区（严格过滤已删除/不存在的目录）。
@@ -141,20 +128,56 @@ pub(crate) fn collect_shared_local_workspaces(agent: &MinimalAgent) -> Vec<Share
     out
 }
 
+fn build_browse_listing(
+    current_dir: String,
+    parent_dir: Option<String>,
+    dirs: Vec<RemoteDirEntry>,
+) -> (u16, String) {
+    let listing = RemoteDirBrowseListing {
+        current_dir,
+        parent_dir,
+        dirs,
+        zhuye_installed: Some(true),
+        remote_platform: Some(format!(
+            "{} {}",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        )),
+        zhuye_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+        submodule_version: upstream_submodule_version().to_string(),
+        needs_cli_upgrade: false,
+    };
+    (
+        200,
+        serde_json::to_string(&listing).unwrap_or_else(|_| "{}".to_string()),
+    )
+}
+
 fn handle_fs_browse(agent: &MinimalAgent, query: &HashMap<String, String>) -> (u16, String) {
     if !agent.remote_config().share_workspaces {
         return json_err(403, "workspace sharing is disabled on this device");
     }
-    let home = dirs::home_dir()
-        .map(|h| h.display().to_string())
-        .unwrap_or_else(|| "/".to_string());
     let req_path = query
         .get("path")
         .map(|s| s.trim_matches(['\r', '\n', '\0']))
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(home.as_str());
-    let canon = match resolve_exact_existing_dir(req_path) {
-        Ok(c) => c,
+        .filter(|s| !s.trim().is_empty());
+
+    // 未指定路径时仅枚举已共享工作区根目录，不再默认暴露 $HOME。
+    let Some(req_path) = req_path else {
+        let mut dirs: Vec<RemoteDirEntry> = collect_shared_local_workspaces(agent)
+            .into_iter()
+            .map(|w| RemoteDirEntry {
+                name: w.label,
+                path: w.path,
+            })
+            .collect();
+        dirs.sort_by_key(|a| a.name.to_ascii_lowercase());
+        dirs.truncate(500);
+        return build_browse_listing(String::new(), None, dirs);
+    };
+
+    let (canon, roots) = match super::workspace_scope::require_shared_subpath(agent, req_path) {
+        Ok(res) => res,
         Err(err) => return err,
     };
     let mut dirs = Vec::new();
@@ -174,24 +197,11 @@ fn handle_fs_browse(agent: &MinimalAgent, query: &HashMap<String, String>) -> (u
     }
     dirs.sort_by_key(|a| a.name.to_ascii_lowercase());
     dirs.truncate(500);
-    let listing = RemoteDirBrowseListing {
-        current_dir: canon.display().to_string(),
-        parent_dir: canon.parent().map(|p| p.display().to_string()),
-        dirs,
-        zhuye_installed: Some(true),
-        remote_platform: Some(format!(
-            "{} {}",
-            std::env::consts::OS,
-            std::env::consts::ARCH
-        )),
-        zhuye_version: Some(env!("CARGO_PKG_VERSION").to_string()),
-        submodule_version: upstream_submodule_version().to_string(),
-        needs_cli_upgrade: false,
-    };
-    (
-        200,
-        serde_json::to_string(&listing).unwrap_or_else(|_| "{}".to_string()),
-    )
+    let parent_dir = canon
+        .parent()
+        .filter(|p| super::workspace_scope::is_path_in_shared_roots(p, &roots))
+        .map(|p| p.display().to_string());
+    build_browse_listing(canon.display().to_string(), parent_dir, dirs)
 }
 
 /// 处理来自 Sidecar HTTP 服务的本地工作区 / 会话 RPC 转发。
@@ -209,13 +219,57 @@ pub(crate) async fn handle_local_http_rpc(
         if !agent.remote_config().share_workspaces {
             return json_err(403, "workspace sharing is disabled on this device");
         }
-        let ws = query
+        let limit = query
+            .get("limit")
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(super::workspace_scope::DEFAULT_REMOTE_SESSIONS_LIMIT)
+            .clamp(1, super::workspace_scope::MAX_REMOTE_SESSIONS_LIMIT);
+        let offset = query.get("offset").and_then(|s| s.parse::<usize>().ok());
+        let roots = super::workspace_scope::shared_workspace_roots(agent);
+
+        if let Some(raw_ws) = query
             .get("workspace")
             .map(String::as_str)
-            .filter(|s| !s.is_empty());
-        let limit = query.get("limit").and_then(|s| s.parse::<usize>().ok());
-        let offset = query.get("offset").and_then(|s| s.parse::<usize>().ok());
-        return map_host(sessions::list_sessions(ws, limit, offset));
+            .filter(|s| !s.is_empty())
+        {
+            if let Err(err) = require_workspace(agent, raw_ws, false) {
+                return err;
+            }
+            return match sessions::list_sessions(Some(raw_ws), Some(limit), offset) {
+                Ok(mut list) => {
+                    list.retain(|s| {
+                        super::workspace_scope::session_ws_in_shared_roots(
+                            s.workspace.as_deref(),
+                            &roots,
+                        )
+                    });
+                    map_host(Ok(list))
+                }
+                Err(e) => json_err(400, &e.msg),
+            };
+        }
+
+        // 未传 workspace 时先按共享工作区过滤，再执行 offset / limit 分页，防止非共享会话占用页额或泄露。
+        return match sessions::list_sessions(None, None, None) {
+            Ok(mut list) => {
+                list.retain(|s| {
+                    super::workspace_scope::session_ws_in_shared_roots(
+                        s.workspace.as_deref(),
+                        &roots,
+                    )
+                });
+                let off = offset.unwrap_or(0);
+                if off >= list.len() {
+                    return map_host(Ok(Vec::<zhuye_protocol::SessionInfo>::new()));
+                }
+                if off > 0 {
+                    list = list.split_off(off);
+                }
+                list.truncate(limit);
+                map_host(Ok(list))
+            }
+            Err(e) => json_err(400, &e.msg),
+        };
     }
     if method == "GET"
         && let Some(rest) = path.strip_prefix("/v1/sessions/")
@@ -227,7 +281,28 @@ pub(crate) async fn handle_local_http_rpc(
         let Ok(sid) = ThreadId::parse_str(sid_str) else {
             return json_err(400, "invalid session id");
         };
-        return map_host(sessions::replay_session_records(sid).await);
+        let records = match sessions::replay_session_records(sid).await {
+            Ok(r) => r,
+            Err(e) => return json_err(400, &e.msg),
+        };
+        if records.is_empty() {
+            return map_host(Ok(records));
+        }
+        let roots = super::workspace_scope::shared_workspace_roots(agent);
+        let session_ws = super::workspace_scope::extract_session_meta_workspace(&records);
+        if let Err(err) = super::workspace_scope::verify_session_workspace_access(
+            &roots,
+            session_ws.as_deref(),
+            None,
+        ) {
+            return err;
+        }
+        let (capped, _) = super::workspace_scope::cap_rollout_records_for_ipc(
+            records,
+            super::workspace_scope::MAX_REMOTE_RECORDS_BYTES,
+            super::workspace_scope::MAX_REMOTE_RECORDS_COUNT,
+        );
+        return map_host(Ok(capped));
     }
 
     if method != "POST" {
@@ -252,7 +327,8 @@ pub(crate) async fn handle_local_http_rpc(
                 Ok(w) => w,
                 Err(e) => return e,
             };
-            map_host(files::list_dir_at(&ws, req.path.as_deref(), req.max_depth))
+            let depth = req.max_depth.map(|d| d.clamp(1, 10));
+            map_host(files::list_dir_at(&ws, req.path.as_deref(), depth))
         }
         "/v1/fs/read" => {
             #[derive(Deserialize)]
@@ -307,11 +383,12 @@ pub(crate) async fn handle_local_http_rpc(
                 Ok(w) => w,
                 Err(e) => return e,
             };
+            let max_results = Some(req.max_results.unwrap_or(200).clamp(1, 500));
             map_host(search::search_files_at(
                 &ws,
                 &req.query,
                 req.path.as_deref(),
-                req.max_results,
+                max_results,
                 req.rank,
             ))
         }

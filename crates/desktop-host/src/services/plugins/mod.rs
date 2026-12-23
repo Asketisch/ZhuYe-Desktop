@@ -12,6 +12,7 @@ pub mod release_catalog;
 mod release_checksums;
 pub mod release_installer;
 pub mod remote_connect;
+mod remote_connect_install;
 #[cfg(test)]
 mod remote_connect_tests;
 pub mod ui_hints;

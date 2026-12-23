@@ -63,7 +63,7 @@ pub fn search_files_at(
             msg: format!("not a directory: {}", root.display()),
         });
     }
-    let cap = max_results.unwrap_or(200);
+    let cap = max_results.unwrap_or(200).clamp(1, 500);
     if rank.unwrap_or_default() == SearchRank::Bm25 {
         return Ok(bm25_search(&root, query, cap));
     }

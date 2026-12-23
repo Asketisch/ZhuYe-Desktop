@@ -4,6 +4,7 @@
 //! 零调用 Tailscale/SSH 探针；启用后通过 loopback TCP 帧驱动 `zhuye-remote-host`。
 
 pub(crate) mod hosted_pool;
+pub(crate) mod hosted_pty;
 pub(crate) mod live_preview;
 pub(crate) mod live_sessions;
 mod local_http_git;
@@ -12,9 +13,12 @@ pub mod model_sync;
 pub(crate) mod reverse_rpc;
 pub(crate) mod supervisor;
 mod supervisor_loop;
+pub(crate) mod workspace_scope;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_scope;
 
 use std::time::Duration;
 

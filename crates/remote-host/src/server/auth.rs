@@ -11,16 +11,22 @@ use crate::tailscale::whois::{is_tailscale_or_loopback_ip, verify_same_user_peer
 /// 移动端浏览器同源会话 Cookie 名。
 pub const MOBILE_AUTH_COOKIE: &str = "zhuye_mobile_auth";
 
-/// 恒定时间字节串比对，防止计时侧信道。
+/// 恒定时间字节串比对：先经 SHA-256 映射为固定 32 字节摘要，消除长度相关的计时侧信道。
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
+    use sha2::{Digest, Sha256};
+    let da = Sha256::digest(a);
+    let db = Sha256::digest(b);
     let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
+    for (&x, &y) in da.iter().zip(db.iter()) {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+/// 判定当前请求是否需要拉取本机 Tailscale 身份供网段/WHOIS 鉴权使用。
+/// 非回环请求（含 `/v1/identity`）一律拉取，避免 `SameUserAuto`/`SameUserPlusToken` 误拒 403。
+pub fn should_fetch_tailscale(peer_ip: IpAddr) -> bool {
+    !peer_ip.is_loopback()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

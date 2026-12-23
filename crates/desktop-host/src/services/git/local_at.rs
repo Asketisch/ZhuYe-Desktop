@@ -6,7 +6,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
 
-use super::diff_stat::{git_working_tree_diff_at, populate_local_status_stats_at};
+use super::diff_stat::{
+    MAX_GIT_DIFF_BYTES, git_working_tree_diff_at, populate_local_status_stats_at,
+    truncate_git_diff_bytes,
+};
 use super::status::parse_status_z;
 use super::{GhPullRequest, GitLogEntry, GitStatus, parse_gh_pr_json, parse_git_log_output};
 use crate::domain::git_branch::BranchInfo;
@@ -62,7 +65,7 @@ pub fn git_status_at(repo: &Path) -> HostResult<GitStatus> {
     })
 }
 
-/// 读取指定仓库的 unified diff 文本。
+/// 读取指定仓库的 unified diff 文本（超过 4 MiB 时按 UTF-8 边界安全截断）。
 pub fn git_diff_at(repo: &Path, staged: Option<bool>) -> HostResult<String> {
     let args: Vec<&str> = if staged.unwrap_or(false) {
         vec!["diff", "--no-color", "--staged"]
@@ -75,7 +78,7 @@ pub fn git_diff_at(repo: &Path, staged: Option<bool>) -> HostResult<String> {
             msg: format!("git diff failed: {}", String::from_utf8_lossy(&out.stderr)),
         });
     }
-    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    Ok(truncate_git_diff_bytes(&out.stdout, MAX_GIT_DIFF_BYTES))
 }
 
 /// 读取指定仓库的完整工作区变更 diff（封装 `diff_stat::git_working_tree_diff_at`）。
@@ -87,9 +90,9 @@ pub fn git_full_working_tree_diff_at(repo: &Path) -> HostResult<String> {
     git_working_tree_diff_at(repo, &status.entries)
 }
 
-/// 读取指定仓库最近 N 条 git 提交日志。
+/// 读取指定仓库最近 N 条 git 提交日志（上限 1..=200）。
 pub fn git_log_at(repo: &Path, limit: Option<usize>) -> HostResult<Vec<GitLogEntry>> {
-    let n = limit.unwrap_or(20).to_string();
+    let n = limit.unwrap_or(20).clamp(1, 200).to_string();
     let fmt = "%H%x1f%h%x1f%an%x1f%at%x1f%s";
     let out = run_git_at(repo, &["log", &format!("--pretty=format:{fmt}"), "-n", &n])?;
     if !out.status.success() {

@@ -17,7 +17,8 @@ use zhuye_remote_ipc::{
     SidecarPushEvent, read_frame,
 };
 
-use super::hosted_pool::{HostedPtyPool, HostedSessionPool};
+use super::hosted_pool::HostedSessionPool;
+use super::hosted_pty::HostedPtyPool;
 use super::reverse_rpc::handle_reverse_request;
 #[cfg(any(test, feature = "test-support"))]
 use super::supervisor::INPROCESS_TEST_SPAWNER;

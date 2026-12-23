@@ -188,7 +188,7 @@ ZhuYe-Desktop/
 The pure-Rust frontend `crates/gpui` reaches `crates/desktop-host/src/services/` (35 domain modules) and `MinimalAgent` directly from `HostRuntime` on its own Tokio runtime:
 
 - Control and submission actions: strongly-typed async functions in `zhuye_desktop_host::services::*` plus `Op` passed straight to `AgentThread`.
-- Event fan-out: `HostPlatformSink` → `GpuiPlatformSink` (120 Hz batched delivery, 0 ms passthrough for control flow) → `AgentStore::ingest_foreground_batch` (exhaustively covering all 66 `EventMsg` variants).
+- Event fan-out: `HostPlatformSink` → `GpuiPlatformSink` (120 Hz batched delivery, 0 ms passthrough for control flow) → `AgentStore::ingest_foreground_batch` (exhaustively covering all 76 `EventMsg` variants).
 
 Protocol envelope and headless channel spec: [`docs/architecture/protocol-bridge.en.md`](docs/architecture/protocol-bridge.en.md).
 

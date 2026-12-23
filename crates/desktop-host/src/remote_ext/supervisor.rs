@@ -16,7 +16,8 @@ use zhuye_remote_ipc::{
     SidecarResponse, encode_frame,
 };
 
-use super::hosted_pool::{HostedPtyPool, HostedSessionPool};
+use super::hosted_pool::HostedSessionPool;
+use super::hosted_pty::HostedPtyPool;
 use super::supervisor_loop::spawn_and_handshake;
 use crate::domain::download_mirrors::{MirrorMode, current_plugin_target_triple};
 use crate::services::pty::PtyEvent;

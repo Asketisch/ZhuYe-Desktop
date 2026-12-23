@@ -22,11 +22,11 @@ use zhuye_remote_ipc::{HostReverseReq, HostReverseResp, SidecarPushEvent, Tailsc
 
 use self::auth::{
     AuthOutcome, authorize_request, authorize_web_shell, extract_request_token, json_err,
-    parse_query_map, verify_same_origin,
+    parse_query_map, should_fetch_tailscale, verify_same_origin,
 };
 use self::http::{
-    KEEPALIVE_IDLE_TIMEOUT, parse_http_headers, peek_headers, read_request_body,
-    write_json_response, write_json_with_headers, write_unauthorized,
+    KEEPALIVE_IDLE_TIMEOUT, is_transient_accept_error, parse_http_headers, peek_headers,
+    read_request_body, write_json_response, write_json_with_headers, write_unauthorized,
 };
 use self::mobile_api::{
     build_identity_json, dispatch_mobile_api, handle_mobile_auth, handle_mobile_logout,
@@ -144,12 +144,14 @@ pub async fn start_with_options(
                 accept = listener.accept() => match accept {
                     Ok((stream, peer)) => {
                         let c = Arc::clone(&ctx);
-                        tokio::spawn(async move {
-                            handle_connection(stream, peer, c).await;
-                        });
+                        tokio::spawn(async move { handle_connection(stream, peer, c).await; });
+                    }
+                    Err(e) if is_transient_accept_error(&e) => {
+                        tracing::warn!("remote-host transient accept error: {e}");
+                        tokio::time::sleep(Duration::from_millis(50)).await;
                     }
                     Err(e) => {
-                        tracing::warn!("remote-host server accept error: {e}");
+                        tracing::warn!("remote-host fatal accept error: {e}");
                         break;
                     }
                 }
@@ -157,6 +159,7 @@ pub async fn start_with_options(
         }
         if update_global {
             state_loop.set_server_port(0);
+            state_loop.push_event(SidecarPushEvent::StatusServerStateChanged { port: None });
         }
     });
 
@@ -176,23 +179,20 @@ async fn handle_connection(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<Ser
         let Some(peeked) = peek_headers(&stream, wait).await else {
             return;
         };
-        let Some(parsed) = parse_http_headers(&peeked) else {
-            let _ = write_json_response(
-                &mut stream,
-                400,
-                json_err(400, "malformed http request").1,
-                false,
-            )
-            .await;
-            return;
+        let parsed = match parse_http_headers(&peeked) {
+            Ok(p) => p,
+            Err((st, msg)) => {
+                let _ = write_json_response(&mut stream, st, json_err(st, msg).1, false).await;
+                return;
+            }
         };
 
         let cfg = ctx.state.config();
         let provided_token = extract_request_token(&parsed.headers, parsed.query.as_deref());
-        let ts_live = if peer.ip().is_loopback() || parsed.path == "/v1/identity" {
-            None
-        } else {
+        let ts_live = if should_fetch_tailscale(peer.ip()) {
             Some(ctx.current_tailscale().await)
+        } else {
+            None
         };
         let self_user_id = ts_live
             .as_ref()

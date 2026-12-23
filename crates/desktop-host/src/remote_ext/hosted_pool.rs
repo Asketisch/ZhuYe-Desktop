@@ -6,10 +6,8 @@
 //! - `IsolatedHosted`（历史或新建工作区独立线程）：完全独立于 GUI 前台，断开即关闭。
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
 use std::sync::Arc;
 
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use tokio::sync::{Mutex, mpsc};
 use zhuye_core::AgentThread;
 use zhuye_protocol::{
@@ -20,7 +18,10 @@ use zhuye_remote_ipc::{HostPushEvent, HostToRemoteMsg, encode_frame};
 
 use super::live_preview::extract_op_user_text;
 use super::local_http_rpc::resolve_exact_existing_dir;
-use crate::domain::codec::{base64_decode, base64_encode};
+use super::workspace_scope::{
+    extract_session_meta_workspace, is_exact_shared_root, require_shared_workspace,
+    shared_workspace_roots, verify_session_workspace_access,
+};
 use crate::state::MinimalAgent;
 
 pub type SidecarFrameTx = mpsc::UnboundedSender<Vec<u8>>;
@@ -89,6 +90,10 @@ impl HostedSessionPool {
         workspace: &str,
         sid_opt: Option<&str>,
     ) -> Result<(String, Event, Event), String> {
+        if !agent.remote_config().share_workspaces {
+            return Err("workspace sharing is disabled on this device".to_string());
+        }
+        let roots = shared_workspace_roots(agent);
         let requested_sid = sid_opt
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -98,14 +103,30 @@ impl HostedSessionPool {
         if let Some(sid) = requested_sid
             && let Some(live_thread) = find_live_thread(agent, sid)
         {
+            let live_ws = live_thread.config().workspace.read().clone();
+            let live_canon = std::fs::canonicalize(&live_ws).unwrap_or_else(|_| live_ws.clone());
+            if !is_exact_shared_root(&live_canon, &roots) {
+                return Err("session workspace is not shared on this device".to_string());
+            }
+            if !workspace.trim().is_empty() {
+                let req_ws = resolve_exact_existing_dir(workspace).map_err(|(_, msg)| msg)?;
+                if !crate::workspace::same_path(&req_ws, &live_canon) {
+                    return Err("session does not belong to requested workspace".to_string());
+                }
+            }
             return self
                 .attach_live_stream(agent, sidecar_tx, stream_id, sid, live_thread)
                 .await;
         }
 
-        let ws_path = resolve_exact_existing_dir(workspace).map_err(|(_, msg)| msg)?;
+        let ws_path = require_shared_workspace(agent, workspace, false).map_err(|(_, msg)| msg)?;
         let sid = requested_sid.unwrap_or_default();
-        let (preload, initial_mode, hydrated) = load_recovery_materials(agent, sid).await;
+        let (preload, initial_mode, hydrated, has_records, session_ws) =
+            load_recovery_materials(agent, sid).await;
+        if has_records {
+            verify_session_workspace_access(&roots, session_ws.as_deref(), Some(&ws_path))
+                .map_err(|(_, msg)| msg)?;
+        }
         let thread = crate::state::construct::hosted::construct_hosted_thread(
             agent,
             ws_path,
@@ -154,7 +175,20 @@ impl HostedSessionPool {
                         push_session_event(&tx_c, stream_id, env.event);
                     }
                     Ok(_) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
+                        let ev = Event {
+                            id: EVENT_ID_NONE.to_string(),
+                            seq: 0,
+                            msg: EventMsg::Error(zhuye_protocol::ErrorEvent {
+                                code: "stream_lagged".into(),
+                                message: format!(
+                                    "实时事件流落后，已丢弃 {dropped} 条事件，请重新拉取会话快照"
+                                ),
+                                details: None,
+                            }),
+                        };
+                        push_session_event(&tx_c, stream_id, ev);
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
             }
@@ -323,19 +357,22 @@ async fn load_recovery_materials(
     Vec<zhuye_llm::ChatMessage>,
     Option<PermissionMode>,
     Option<zhuye_core::HydratedSession>,
+    bool,
+    Option<String>,
 ) {
     if agent.inner.host_workspace.is_isolated() {
-        return (Vec::new(), None, None);
+        return (Vec::new(), None, None, false, None);
     }
     let Some(base) = crate::session_replay::sessions_base() else {
-        return (Vec::new(), None, None);
+        return (Vec::new(), None, None, false, None);
     };
     let Ok(records) = crate::session_replay::replay_session(&base, &sid).await else {
-        return (Vec::new(), None, None);
+        return (Vec::new(), None, None, false, None);
     };
     if records.is_empty() {
-        return (Vec::new(), None, None);
+        return (Vec::new(), None, None, false, None);
     }
+    let session_ws = extract_session_meta_workspace(&records);
     let hydrated = zhuye_core::SessionLedger::hydrate_from_records(sid, &records);
     let initial_mode = records.iter().rev().find_map(|r| match r {
         RolloutRecord::PermissionModeChanged { to, .. } => Some(match to {
@@ -345,152 +382,5 @@ async fn load_recovery_materials(
         _ => None,
     });
     let preload = hydrated.initial_messages.clone();
-    (preload, initial_mode, Some(hydrated))
-}
-
-struct LocalPtySlot {
-    master: Box<dyn portable_pty::MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
-    child: Box<dyn portable_pty::Child + Send + Sync>,
-}
-
-/// 入站 `/v1/ws/pty` 本地 PTY 托管池。
-#[derive(Default)]
-pub(crate) struct HostedPtyPool {
-    slots: std::sync::Mutex<HashMap<String, LocalPtySlot>>,
-}
-
-impl HostedPtyPool {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
-    pub(crate) fn start(
-        &self,
-        sidecar_tx: &SidecarFrameTx,
-        id: String,
-        cwd: &str,
-        cols: u16,
-        rows: u16,
-    ) -> Result<(), String> {
-        let dir = resolve_exact_existing_dir(cwd).map_err(|(_, msg)| msg)?;
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows: rows.max(4),
-                cols: cols.max(10),
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|e| format!("openpty failed: {e}"))?;
-        let mut cmd = CommandBuilder::new(resolve_pty_shell());
-        cmd.cwd(dir);
-        let child = pair
-            .slave
-            .spawn_command(cmd)
-            .map_err(|e| format!("spawn shell failed: {e}"))?;
-        drop(pair.slave);
-        let master = pair.master;
-        let mut reader = master.try_clone_reader().map_err(|e| e.to_string())?;
-        let writer = master.take_writer().map_err(|e| e.to_string())?;
-        self.slots.lock().map_err(|e| e.to_string())?.insert(
-            id.clone(),
-            LocalPtySlot {
-                master,
-                writer,
-                child,
-            },
-        );
-
-        let tx_c = sidecar_tx.clone();
-        std::thread::spawn(move || {
-            let mut buf = [0u8; 4096];
-            while let Ok(n) = reader.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                let frame = serde_json::json!({
-                    "type": "output",
-                    "data_b64": base64_encode(&buf[..n]),
-                });
-                push_pty_frame(&tx_c, &id, frame.to_string());
-            }
-            push_pty_frame(
-                &tx_c,
-                &id,
-                serde_json::json!({ "type": "exit", "code": 0 }).to_string(),
-            );
-        });
-        Ok(())
-    }
-
-    pub(crate) fn write(&self, id: &str, data_b64: &str) -> Result<(), String> {
-        let bytes = base64_decode(data_b64).ok_or_else(|| "invalid pty base64".to_string())?;
-        let mut map = self.slots.lock().map_err(|e| e.to_string())?;
-        let slot = map.get_mut(id).ok_or_else(|| "pty not found".to_string())?;
-        slot.writer.write_all(&bytes).map_err(|e| e.to_string())?;
-        slot.writer.flush().map_err(|e| e.to_string())
-    }
-
-    pub(crate) fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), String> {
-        let map = self.slots.lock().map_err(|e| e.to_string())?;
-        let slot = map.get(id).ok_or_else(|| "pty not found".to_string())?;
-        slot.master
-            .resize(PtySize {
-                rows: rows.max(1),
-                cols: cols.max(1),
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|e| e.to_string())
-    }
-
-    pub(crate) fn close(&self, id: &str) {
-        if let Ok(mut map) = self.slots.lock()
-            && let Some(mut slot) = map.remove(id)
-        {
-            let _ = slot.child.kill();
-            let _ = slot.child.wait();
-        }
-    }
-
-    pub(crate) fn shutdown_all(&self) {
-        if let Ok(mut map) = self.slots.lock() {
-            for (_, mut slot) in map.drain() {
-                let _ = slot.child.kill();
-                let _ = slot.child.wait();
-            }
-        }
-    }
-}
-
-fn push_pty_frame(tx: &SidecarFrameTx, id: &str, frame_json: String) {
-    if let Ok(bytes) = encode_frame(&HostToRemoteMsg::Push {
-        event: HostPushEvent::HostedPtyEvent {
-            id: id.to_string(),
-            frame_json,
-        },
-    }) {
-        let _ = tx.send(bytes);
-    }
-}
-
-fn resolve_pty_shell() -> String {
-    #[cfg(windows)]
-    {
-        if std::env::var_os("PATH")
-            .map(|paths| {
-                std::env::split_paths(&paths)
-                    .map(|dir| dir.join("pwsh.exe"))
-                    .any(|p| p.is_file())
-            })
-            .unwrap_or(false)
-        {
-            return "pwsh.exe".to_string();
-        }
-        "powershell.exe".to_string()
-    }
-    #[cfg(not(windows))]
-    {
-        std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string())
-    }
+    (preload, initial_mode, Some(hydrated), true, session_ws)
 }

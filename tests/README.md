@@ -47,7 +47,7 @@ tests/
 ├── e2e/                      # L5：macOS CGWindow / AX 驱动、Linux xvfb、Windows 窗口冒烟
 ├── e2e_gateway/              # 12 组 36 场景离线确定性网关全链路入口
 ├── live/                     # L6：desktop_e2e_run.py + 实模型 / 窗口场景集合
-├── contracts/                # events.json (66) / ops.json (30) / payloads.json / roundtrips.json
+├── contracts/                # events.json (76) / ops.json (46) / payloads.json / roundtrips.json
 ├── fixtures/                 # stdio MCP / LSP 测试夹具
 ├── guest/                    # 跨平台来宾机一键执行脚本
 └── verification/             # 可靠性选择辅助脚本与单测

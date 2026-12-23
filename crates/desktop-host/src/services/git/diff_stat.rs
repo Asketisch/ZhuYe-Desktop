@@ -11,6 +11,45 @@ use crate::error::HostResult;
 const MAX_UNTRACKED_STAT_BYTES: usize = 512 * 1024;
 const MAX_UNTRACKED_PATCH_FILE_BYTES: usize = 256 * 1024;
 const MAX_UNTRACKED_PATCH_TOTAL_BYTES: usize = 1024 * 1024;
+pub(super) const MAX_GIT_DIFF_BYTES: usize = 4 * 1024 * 1024;
+
+/// 在 UTF-8 字符边界安全截断超长 Git diff 原始字节流并附截断提示。
+pub(super) fn truncate_git_diff_bytes(raw: &[u8], max_bytes: usize) -> String {
+    if raw.len() <= max_bytes {
+        return String::from_utf8_lossy(raw).into_owned();
+    }
+    let mut end = max_bytes;
+    // 回退半个多字节 UTF-8 字符（续字节特征 10xx_xxxx），避免在末尾产生替换符。
+    while end > 0 && (raw[end] & 0b1100_0000) == 0b1000_0000 {
+        end -= 1;
+    }
+    if end > 0 && (raw[end - 1] & 0b1000_0000) != 0 {
+        let mut s = end - 1;
+        while s > 0 && (raw[s] & 0b1100_0000) == 0b1000_0000 {
+            s -= 1;
+        }
+        let expected_len = match raw[s] {
+            0xC0..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF7 => 4,
+            _ => 1,
+        };
+        if end - s < expected_len {
+            end = s;
+        }
+    }
+    format!(
+        "{}\n... [diff truncated at {max_bytes} bytes]\n",
+        String::from_utf8_lossy(&raw[..end])
+    )
+}
+
+pub(super) fn truncate_git_diff_string(s: String, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    truncate_git_diff_bytes(s.as_bytes(), max_bytes)
+}
 
 /// 解析 `git diff --numstat -z` 输出为 `path -> (added, removed)` 映射。
 pub(super) fn parse_numstat_z(stdout: &[u8]) -> HashMap<String, (usize, usize)> {
@@ -184,36 +223,43 @@ pub(super) fn build_untracked_patch(workspace: &Path, entries: &[GitStatusEntry]
     out
 }
 
-/// 按显式本地仓库目录读取完整变更 Unified Diff。
+/// 按显式本地仓库目录读取完整变更 Unified Diff（超过 4 MiB 时按 UTF-8 边界安全截断）。
 pub fn git_working_tree_diff_at(repo: &Path, entries: &[GitStatusEntry]) -> HostResult<String> {
     let mut combined = String::new();
     let head_diff = run_git_at(repo, &["diff", "--no-color", "HEAD"])?;
     if head_diff.status.success() {
-        combined.push_str(&String::from_utf8_lossy(&head_diff.stdout));
+        combined.push_str(&truncate_git_diff_bytes(
+            &head_diff.stdout,
+            MAX_GIT_DIFF_BYTES,
+        ));
     } else {
         // 无 HEAD（首次提交前）分别读取暂存区与工作区。
         if let Ok(staged) = run_git_at(repo, &["diff", "--no-color", "--cached"])
             && staged.status.success()
         {
-            combined.push_str(&String::from_utf8_lossy(&staged.stdout));
+            combined.push_str(&truncate_git_diff_bytes(&staged.stdout, MAX_GIT_DIFF_BYTES));
         }
-        if let Ok(unstaged) = run_git_at(repo, &["diff", "--no-color"])
+        if combined.len() < MAX_GIT_DIFF_BYTES
+            && let Ok(unstaged) = run_git_at(repo, &["diff", "--no-color"])
             && unstaged.status.success()
         {
             if !combined.is_empty() && !combined.ends_with('\n') {
                 combined.push('\n');
             }
-            combined.push_str(&String::from_utf8_lossy(&unstaged.stdout));
+            let remain = MAX_GIT_DIFF_BYTES.saturating_sub(combined.len());
+            combined.push_str(&truncate_git_diff_bytes(&unstaged.stdout, remain));
         }
     }
-    let untracked = build_untracked_patch(repo, entries);
-    if !untracked.is_empty() {
-        if !combined.is_empty() && !combined.ends_with('\n') {
-            combined.push('\n');
+    if combined.len() < MAX_GIT_DIFF_BYTES {
+        let untracked = build_untracked_patch(repo, entries);
+        if !untracked.is_empty() {
+            if !combined.is_empty() && !combined.ends_with('\n') {
+                combined.push('\n');
+            }
+            combined.push_str(&untracked);
         }
-        combined.push_str(&untracked);
     }
-    Ok(combined)
+    Ok(truncate_git_diff_string(combined, MAX_GIT_DIFF_BYTES))
 }
 
 /// 读取当前本地工作区完整变更 Unified Diff（含已暂存、未暂存与未追踪文本文件）。
@@ -245,5 +291,14 @@ mod tests {
         assert_eq!(count_bytes_lines(b"one"), 1);
         assert_eq!(count_bytes_lines(b"one\n"), 1);
         assert_eq!(count_bytes_lines(b"one\ntwo\nthree"), 3);
+    }
+
+    #[test]
+    fn truncate_git_diff_bytes_respects_utf8_boundaries() {
+        let s = "中中中abc".as_bytes(); // 3*3 + 3 = 12 bytes
+        assert_eq!(truncate_git_diff_bytes(s, 12), "中中中abc");
+        let cut = truncate_git_diff_bytes(s, 5); // 落在第二个“中”中间，应安全回退至首个“中”
+        assert!(cut.starts_with("中\n... [diff truncated at 5 bytes]"));
+        assert!(std::str::from_utf8(cut.as_bytes()).is_ok());
     }
 }

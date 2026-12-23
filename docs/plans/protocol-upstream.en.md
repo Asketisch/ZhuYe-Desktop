@@ -43,7 +43,7 @@
 
 ## 4. Upstream Roadmap (Prioritized)
 
-`zhuye-protocol` currently holds **`Op` (30 variants) / `EventMsg` (66 variants)** including plugin management, workspace changes, and interaction resolution. Prioritized candidates for upstream implementation:
+`zhuye-protocol` currently holds **`Op` (46 variants) / `EventMsg` (76 variants)** including plugin management, workspace changes, and interaction resolution. Prioritized candidates for upstream implementation:
 
 1. **Cross-process gate resumption**: restore live pending-interaction waiters after process restart rather than treating persisted `InteractionRequest` rows as audit-only.
 2. **Hook execution lifecycle events**: `hook_started / hook_finished` events so long-running hooks are observable in the UI.

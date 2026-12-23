@@ -100,3 +100,29 @@ async fn manual_peer_probe_succeeds_across_2300ms_simulated_derp_latency() {
     assert_eq!(peer.workspaces.len(), 1);
     assert!(peer.latency_ms.unwrap_or(0) >= 2000);
 }
+
+#[tokio::test]
+async fn read_bounded_text_aborts_when_response_exceeds_limit() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        if let Ok((mut stream, _)) = listener.accept().await {
+            let mut buf = [0u8; 512];
+            let _ = stream.read(&mut buf).await;
+            let body = "A".repeat(4096);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+        }
+    });
+    let resp = reqwest::get(format!("http://127.0.0.1:{port}/big"))
+        .await
+        .expect("get");
+    let err = super::client::read_bounded_text(resp, 1024)
+        .await
+        .expect_err("oversized response must be rejected");
+    assert!(err.contains("上限"), "got: {err}");
+}

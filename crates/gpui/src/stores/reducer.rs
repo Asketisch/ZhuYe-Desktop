@@ -106,7 +106,7 @@ impl PendingToast {
     }
 }
 
-/// 对 `AgentState` 原地归约单条协议事件（全 66 变体穷举，编译器强制奇偶同步）。
+/// 对 `AgentState` 原地归约单条协议事件（全 76 变体穷举，编译器强制奇偶同步）。
 pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
     let mut effects = ReduceEffects::default();
     let event_id = event.id.as_str();

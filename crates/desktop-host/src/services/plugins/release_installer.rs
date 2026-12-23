@@ -71,7 +71,9 @@ async fn resolve_spec_for_install(
     {
         return Ok(found);
     }
-    if req.release_tag.is_some() && req.asset_name.is_some() {
+    let allow_unsigned_bypass = std::env::var(super::release_checksums::ALLOW_UNSIGNED_INDEX_ENV)
+        .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    if allow_unsigned_bypass && req.release_tag.is_some() && req.asset_name.is_some() {
         return Ok(UpstreamReleasePlugin {
             name: name.to_string(),
             fallback_version: req.version.clone().unwrap_or_else(|| "0.1.0".to_string()),
@@ -99,6 +101,29 @@ async fn resolve_spec_for_install(
     find_curated_spec(name).cloned().ok_or_else(|| HostError {
         msg: format!("未知官方发布插件: {name}"),
     })
+}
+
+/// 校验可选调用方 SHA-256（须为 64 位十六进制）并与官方 Release 清单摘要执行交叉核验。
+pub(super) fn verify_authoritative_sha256(
+    authoritative_hex: String,
+    caller_expected: Option<&str>,
+) -> HostResult<String> {
+    if let Some(raw) = caller_expected.map(str::trim).filter(|s| !s.is_empty()) {
+        let normalized = raw.to_ascii_lowercase();
+        if normalized.len() != 64 || !normalized.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(HostError {
+                msg: format!("非法的期望 SHA-256 摘要格式（须为 64 位十六进制）: {raw}"),
+            });
+        }
+        if normalized != authoritative_hex {
+            return Err(HostError {
+                msg: format!(
+                    "调用方期望 SHA-256 ({normalized}) 与官方 Release 校验清单 ({authoritative_hex}) 不一致，已拒绝安装"
+                ),
+            });
+        }
+    }
+    Ok(authoritative_hex)
 }
 
 /// 从 GitHub Releases（自动走镜像故障转移链）下载、校验并安装指定官方插件。
@@ -159,15 +184,10 @@ pub async fn download_and_install_release_plugin(
     }
 
     let client = build_download_client().map_err(|msg| HostError { msg })?;
-    let expected_sha = match req
-        .expected_sha256
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(hex) => hex.to_ascii_lowercase(),
-        None => resolve_asset_sha256(&client, &repo, &tag, &asset_name, &req.accel).await?,
-    };
+    let authoritative_sha =
+        resolve_asset_sha256(&client, &repo, &tag, &asset_name, &req.accel).await?;
+    let expected_sha =
+        verify_authoritative_sha256(authoritative_sha, req.expected_sha256.as_deref())?;
 
     let stage_root = zhuye_config::paths::data_path_or_relative(&["cache", "plugin-downloads"])
         .join(uuid::Uuid::new_v4().to_string());

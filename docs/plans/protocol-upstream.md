@@ -43,7 +43,7 @@
 
 ## 4. 后续 Roadmap（经上游合入推进）
 
-当前 `zhuye-protocol` 已冻结在 **`Op` 30 变体 / `EventMsg` 66 变体**（含插件管理、工作区变更、交互了结等扩展）。后续按收益排序待在 `zhuye-agent` 上游推进：
+当前 `zhuye-protocol` 已演进至 **`Op` 46 变体 / `EventMsg` 76 变体**（含插件管理、工作区变更、交互了结等扩展）。后续按收益排序待在 `zhuye-agent` 上游推进：
 
 1. **跨进程 Gate 复活应答**：为持久化 `InteractionRequest` 补足进程重启后的等待者恢复语义，而非重启即失活。
 2. **Hook 执行生命周期事件**：增加 `hook_started / hook_finished` 事件，使长时间执行的 Hook 对前端进展可观测。

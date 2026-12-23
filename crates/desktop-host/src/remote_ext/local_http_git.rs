@@ -176,11 +176,15 @@ pub(super) fn handle_git_route(agent: &MinimalAgent, path: &str, body: &[u8]) ->
                 Ok(w) => w,
                 Err(e) => return e,
             };
+            let safe_base = match resolve_allowed_worktree_base(&ws, r.path.as_deref()) {
+                Ok(p) => p,
+                Err(e) => return e,
+            };
             map_host(git::create_worktree_at(
                 &ws,
                 &r.name,
                 r.branch.as_deref(),
-                r.path.as_deref(),
+                safe_base.as_deref(),
             ))
         }
         "/v1/git/worktrees/remove" => {
@@ -192,6 +196,9 @@ pub(super) fn handle_git_route(agent: &MinimalAgent, path: &str, body: &[u8]) ->
                 Ok(w) => w,
                 Err(e) => return e,
             };
+            if let Err(e) = ensure_registered_isolated_worktree(&ws, &r.path) {
+                return e;
+            }
             map_host(git::remove_worktree_at(&ws, &r.path, r.force))
         }
         "/v1/git/worktrees/prune" => {
@@ -218,4 +225,75 @@ pub(super) fn handle_git_route(agent: &MinimalAgent, path: &str, body: &[u8]) ->
         }
         _ => json_err(404, "unknown git route"),
     }
+}
+
+fn canonicalize_with_existing_ancestor(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    for ancestor in path.ancestors() {
+        if std::fs::symlink_metadata(ancestor).is_ok() {
+            let canon = std::fs::canonicalize(ancestor).ok()?;
+            let suffix = path.strip_prefix(ancestor).ok()?;
+            return Some(if suffix.as_os_str().is_empty() {
+                canon
+            } else {
+                canon.join(suffix)
+            });
+        }
+    }
+    None
+}
+
+/// 校验远程创建 worktree 的父目录：仅允许 `None`、仓库默认兄妹目录 `<repo>-worktrees` 或仓库目录之内（禁 `..` 与任意外部路径）。
+pub(super) fn resolve_allowed_worktree_base(
+    ws: &std::path::Path,
+    raw_path: Option<&str>,
+) -> Result<Option<String>, (u16, String)> {
+    let Some(raw) = raw_path
+        .map(|s| s.trim_matches(['\r', '\n', '\0']).trim())
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(None);
+    };
+    let p = std::path::Path::new(raw);
+    if p.components().any(|c| c == std::path::Component::ParentDir) {
+        return Err(json_err(403, "worktree path must not contain '..'"));
+    }
+    let joined = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        ws.join(p)
+    };
+    let Some(canon_target) = canonicalize_with_existing_ancestor(&joined) else {
+        return Err(json_err(400, "cannot resolve worktree base directory"));
+    };
+    let canon_ws = std::fs::canonicalize(ws).map_err(|e| json_err(400, &e.to_string()))?;
+    let default_wt = crate::domain::worktree::default_worktree_dir(&canon_ws).ok();
+    let allowed = canon_target.starts_with(&canon_ws)
+        || default_wt
+            .as_deref()
+            .is_some_and(|base| canon_target.starts_with(base));
+    if !allowed {
+        return Err(json_err(
+            403,
+            "worktree base directory must be inside repository or default sibling worktrees dir",
+        ));
+    }
+    Ok(Some(canon_target.display().to_string()))
+}
+
+fn ensure_registered_isolated_worktree(
+    ws: &std::path::Path,
+    raw_path: &str,
+) -> Result<(), (u16, String)> {
+    let target = std::path::Path::new(raw_path.trim());
+    let list = git::list_worktrees_at(ws).map_err(|e| json_err(400, &e.msg))?;
+    let matched = list
+        .into_iter()
+        .any(|w| w.isolated && crate::workspace::same_path(std::path::Path::new(&w.path), target));
+    if !matched {
+        return Err(json_err(
+            403,
+            "worktree path is not a registered isolated worktree of this repository",
+        ));
+    }
+    Ok(())
 }

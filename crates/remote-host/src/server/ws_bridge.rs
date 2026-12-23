@@ -32,8 +32,8 @@ impl Default for WsRelayHub {
 
 impl WsRelayHub {
     pub fn new() -> Self {
-        let (session_events_tx, _) = broadcast::channel(512);
-        let (pty_frames_tx, _) = broadcast::channel(512);
+        let (session_events_tx, _) = broadcast::channel(2048);
+        let (pty_frames_tx, _) = broadcast::channel(2048);
         Self {
             session_events_tx,
             pty_frames_tx,
@@ -158,7 +158,22 @@ pub async fn handle_ws_session(
                     }
                 }
                 Ok(_) => {}
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Lagged(dropped)) => {
+                    let ev = Event {
+                        id: zhuye_protocol::EVENT_ID_NONE.to_string(),
+                        seq: 0,
+                        msg: zhuye_protocol::EventMsg::Error(zhuye_protocol::ErrorEvent {
+                            code: "stream_lagged".into(),
+                            message: format!(
+                                "实时事件流落后，已丢弃 {dropped} 条事件，请重新拉取会话快照"
+                            ),
+                            details: None,
+                        }),
+                    };
+                    if !send_ws_json(&mut ws, &ev).await {
+                        break;
+                    }
+                }
                 Err(_) => break,
             },
             inbound = ws.next() => match inbound {
@@ -275,7 +290,14 @@ pub async fn handle_ws_pty(
                     }
                 }
                 Ok(_) => {}
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Lagged(dropped)) => {
+                    let frame = WsPtyFrame::Error {
+                        msg: format!("终端输出落后，已丢弃 {dropped} 帧"),
+                    };
+                    if !send_ws_json(&mut ws, &frame).await {
+                        break;
+                    }
+                }
                 Err(_) => break,
             },
             inbound = ws.next() => match inbound {

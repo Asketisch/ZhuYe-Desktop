@@ -208,3 +208,73 @@ async fn local_binary_install_stages_plugin_and_enables() {
         .await
         .expect("uninstall remote-connect");
 }
+
+#[tokio::test]
+async fn default_latest_rejects_unpublished_version_and_mismatched_caller_sha() {
+    let Some(triple) = current_plugin_target_triple() else {
+        return;
+    };
+    let agent = MinimalAgent::new_empty_isolated();
+    let tmp = TempDir::new().unwrap();
+    let (asset_012, bytes, sha) = make_remote_connect_archive(tmp.path(), triple);
+    let ext = if triple.contains("windows") {
+        "zip"
+    } else {
+        "tar.gz"
+    };
+    let old_asset = format!("zhuye-plugin-remote-connect-0.1.4-{triple}.{ext}");
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/SHA256SUMS.txt"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(format!("{sha}  {old_asset}\n{sha}  {asset_012}\n")),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/{asset_012}")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+        .mount(&server)
+        .await;
+
+    let accel = Some(DownloadAccelerationOptions {
+        mode: MirrorMode::CustomOnly,
+        custom_mirror: Some(server.uri()),
+    });
+
+    // H3：默认传全 None（追踪 latest），当清单仅含 0.1.4 而桌面版本为 0.1.5 时应明确提示尚未发布。
+    let err = download_and_install_remote_connect(
+        &agent,
+        None,
+        None,
+        None,
+        None,
+        false,
+        accel.clone(),
+        None,
+    )
+    .await
+    .expect_err("unpublished desktop version must fail closed with clear message");
+    assert!(
+        err.msg.contains("尚未在") && err.msg.contains("v0.1.4"),
+        "got: {}",
+        err.msg
+    );
+
+    // M10：即使调用方传入 64 位合法 hex 摘要，与官方清单不一致时也必须拒绝安装。
+    let err = download_and_install_remote_connect(
+        &agent,
+        Some("0.1.2".into()),
+        Some("v0.1.2".into()),
+        Some(asset_012),
+        Some("0".repeat(64)),
+        false,
+        accel,
+        None,
+    )
+    .await
+    .expect_err("mismatched caller sha256 must fail closed");
+    assert!(err.msg.contains("不一致"), "got: {}", err.msg);
+}

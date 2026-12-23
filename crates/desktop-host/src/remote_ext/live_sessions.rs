@@ -1,6 +1,7 @@
 //! Desktop 实时活跃会话列表与单会话快照聚合（供移动端 Web UI 首次接入与断线重连对账）。
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -9,6 +10,11 @@ use zhuye_protocol::{RolloutRecord, ThreadId};
 use zhuye_remote_ipc::LiveSessionSummary;
 
 use super::hosted_pool::{HostedSessionPool, find_live_thread};
+use super::workspace_scope::{
+    MAX_REMOTE_RECORDS_BYTES, MAX_REMOTE_RECORDS_COUNT, cap_rollout_records_for_ipc,
+    extract_session_meta_workspace, session_ws_in_shared_roots, shared_workspace_roots,
+    verify_session_workspace_access,
+};
 use crate::services::agent::permission_mode_str;
 use crate::services::sessions;
 use crate::state::MinimalAgent;
@@ -62,7 +68,7 @@ fn build_summary(
     }
 }
 
-/// 聚合 Desktop 前台、后台保活、独立托管与嵌套远端占位会话列表。
+/// 聚合 Desktop 前台、后台保活与独立托管会话列表（严格限制在共享工作区内）。
 pub(crate) async fn list_live_sessions(
     agent: &MinimalAgent,
     hosted_pool: &HostedSessionPool,
@@ -70,56 +76,37 @@ pub(crate) async fn list_live_sessions(
     if !agent.remote_config().share_workspaces {
         return Vec::new();
     }
+    let roots = shared_workspace_roots(agent);
     let titles = lookup_titles(agent);
     let mut out = Vec::new();
 
     if let Some(fg_sid) = agent.bound_session_id()
         && let Some(fg_thread) = agent.current_thread()
     {
-        out.push(build_summary(
-            agent,
-            fg_sid,
-            &fg_thread,
-            "foreground",
-            &titles,
-        ));
-    } else if let Some(remote_sid) = agent.foreground_remote_session() {
-        let (host, cwd) = agent
-            .inner
-            .sessions
-            .foreground_remote_workspace()
-            .unwrap_or_default();
-        out.push(LiveSessionSummary {
-            session_id: remote_sid.clone(),
-            title: format!("[远端] {host}"),
-            workspace: cwd,
-            model: String::new(),
-            slot: "remote".to_string(),
-            running: false,
-            pending_count: 0,
-            permission_mode: None,
-            readonly: true,
-        });
+        let summary = build_summary(agent, fg_sid, &fg_thread, "foreground", &titles);
+        if session_ws_in_shared_roots(Some(&summary.workspace), &roots) {
+            out.push(summary);
+        }
     }
 
     for (bg_sid, bg_thread) in agent.inner.sessions.list_background_threads() {
         if out.iter().any(|s| s.session_id == bg_sid.to_string()) {
             continue;
         }
-        out.push(build_summary(
-            agent,
-            bg_sid,
-            &bg_thread,
-            "background",
-            &titles,
-        ));
+        let summary = build_summary(agent, bg_sid, &bg_thread, "background", &titles);
+        if session_ws_in_shared_roots(Some(&summary.workspace), &roots) {
+            out.push(summary);
+        }
     }
 
     for (h_sid, h_thread) in hosted_pool.active_hosted_summaries(agent).await {
         if out.iter().any(|s| s.session_id == h_sid.to_string()) {
             continue;
         }
-        out.push(build_summary(agent, h_sid, &h_thread, "hosted", &titles));
+        let summary = build_summary(agent, h_sid, &h_thread, "hosted", &titles);
+        if session_ws_in_shared_roots(Some(&summary.workspace), &roots) {
+            out.push(summary);
+        }
     }
 
     out
@@ -136,6 +123,14 @@ pub(crate) async fn session_snapshot(
     }
     let sid = ThreadId::parse_str(sid_raw.trim())
         .map_err(|_| format!("invalid session id: {sid_raw}"))?;
+    let roots = shared_workspace_roots(agent);
+    let requested_ws = match workspace_opt.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            Some(super::local_http_rpc::resolve_exact_existing_dir(raw).map_err(|(_, msg)| msg)?)
+        }
+        None => None,
+    };
+
     let live_thread = find_live_thread(agent, sid);
     let slot = if agent.bound_session_id() == Some(sid) {
         "foreground"
@@ -145,13 +140,32 @@ pub(crate) async fn session_snapshot(
         "hosted"
     };
 
-    let records: Vec<RolloutRecord> = if agent.inner.host_workspace.is_isolated() {
+    let raw_records: Vec<RolloutRecord> = if agent.inner.host_workspace.is_isolated() {
         Vec::new()
     } else {
         sessions::replay_session_records(sid)
             .await
             .unwrap_or_default()
     };
+
+    let real_ws = match &live_thread {
+        Some(t) => Some(t.config().workspace.read().display().to_string()),
+        None => extract_session_meta_workspace(&raw_records),
+    };
+    if live_thread.is_some() || !raw_records.is_empty() {
+        verify_session_workspace_access(&roots, real_ws.as_deref(), requested_ws.as_deref())
+            .map_err(|(_, msg)| msg)?;
+    } else if let Some(req) = requested_ws.as_deref()
+        && !roots.iter().any(|r| crate::workspace::same_path(r, req))
+    {
+        return Err("workspace is not in shared workspace list on this device".to_string());
+    }
+
+    let (records, records_truncated) = cap_rollout_records_for_ipc(
+        raw_records,
+        MAX_REMOTE_RECORDS_BYTES,
+        MAX_REMOTE_RECORDS_COUNT,
+    );
     let titles = lookup_titles(agent);
     let title = titles.get(&sid.to_string()).cloned();
 
@@ -168,7 +182,13 @@ pub(crate) async fn session_snapshot(
             Vec::new(),
             false,
             None,
-            workspace_opt.unwrap_or("").to_string(),
+            real_ws
+                .or_else(|| {
+                    requested_ws
+                        .as_deref()
+                        .map(|p: &Path| p.display().to_string())
+                })
+                .unwrap_or_default(),
             records
                 .iter()
                 .find_map(|r| match r {
@@ -189,6 +209,7 @@ pub(crate) async fn session_snapshot(
         "running": running,
         "permission_mode": permission_mode,
         "records": records,
+        "records_truncated": records_truncated,
         "pending_interactions": pending,
         "in_flight_preview": in_flight,
     }))

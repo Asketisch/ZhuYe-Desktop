@@ -19,4 +19,4 @@
 ## 不变量
 
 1. 本 crate 禁止依赖 `zhuye-core`、`zhuye-llm`、`zhuye-secrets`、`zhuye-git`、`zhuye-ast` 与任何 GUI crate；所有宿主侧凭据、工作区状态、HostedSession 与 CLI 中继下载通过 `HostReverseReq` 向宿主发起反向 RPC。
-2. 所有源与测试 `.rs` 文件严格 ≤ 500 行；跨进程双向推送均经 `SidecarPushEvent` 完成。
+2. 所有源与测试 `.rs` 文件严格 ≤ 500 行；跨进程双向推送均经 `SidecarPushEvent` 完成；非回环请求（含 `/v1/identity`）统一拉取 Tailscale 身份供 WHOIS 鉴权，`constant_time_eq` 走定长 `sha2` 摘要比对，HTTP `Content-Length` / `Transfer-Encoding` 冲突或畸形一律 400 断开，P2P 客户端响应体与 `WsRelayHub` 广播均设硬上限与 `stream_lagged` 通知。

@@ -249,3 +249,48 @@ async fn ws_blocks_writes_after_mid_session_revoke_and_allows_readonly_queries()
 
     let _ = stop_tx.send(true);
 }
+
+#[tokio::test]
+async fn ws_emits_stream_lagged_error_when_broadcast_buffer_overflows() {
+    let (state, _, _, _) = setup_ws_server(true);
+    let hub = WsRelayHub::new();
+    let (port, stop_tx) = start_with_options(state, hub.clone(), 0, false)
+        .await
+        .expect("bind");
+
+    let mut req = format!("ws://127.0.0.1:{port}/v1/ws/session?session_id=live-ws-1&live=1")
+        .into_client_request()
+        .unwrap();
+    req.headers_mut()
+        .insert("Cookie", "zhuye_mobile_auth=WS-TOK".parse().unwrap());
+    let (mut ws, _) = connect_async(req).await.expect("connect");
+    let _ = ws.next().await; // plugins_configured
+    let _ = ws.next().await; // session_configured
+
+    // 突发注入超过 2048 容量的事件以制造 broadcast Lagged。
+    for i in 0..2300 {
+        hub.dispatch_session_event(
+            99999,
+            Event {
+                id: format!("lag-{i}"),
+                seq: i,
+                msg: EventMsg::Custom(zhuye_protocol::CustomEvent {
+                    kind: "test.burst".into(),
+                    payload: serde_json::json!({}),
+                }),
+            },
+        );
+    }
+    let reply = tokio::time::timeout(Duration::from_secs(3), ws.next())
+        .await
+        .expect("lagged error timeout")
+        .expect("ws item")
+        .expect("ok");
+    assert!(
+        reply.to_text().unwrap().contains("stream_lagged"),
+        "expected stream_lagged notification, got: {reply:?}"
+    );
+
+    let _ = ws.close(None).await;
+    let _ = stop_tx.send(true);
+}

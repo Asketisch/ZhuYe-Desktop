@@ -185,7 +185,7 @@ ZhuYe-Desktop/
 纯 Rust 前端 `crates/gpui` 经 `HostRuntime` 在独立 Tokio 运行时直连 `crates/desktop-host/src/services/`（35 个领域模块）及 `MinimalAgent`：
 
 - 控制与提交动作：`zhuye_desktop_host::services::*` 强类型异步函数 + `Op` 直传 `AgentThread`。
-- 事件扇出：`HostPlatformSink` → `GpuiPlatformSink` 120Hz 批交付与控制流 0ms 直通 → `AgentStore::ingest_foreground_batch`（详尽覆盖 66 个 `EventMsg` 变体）。
+- 事件扇出：`HostPlatformSink` → `GpuiPlatformSink` 120Hz 批交付与控制流 0ms 直通 → `AgentStore::ingest_foreground_batch`（详尽覆盖 76 个 `EventMsg` 变体）。
 
 协议信封与无头通道规范：[`docs/architecture/protocol-bridge.md`](docs/architecture/protocol-bridge.md)。
 

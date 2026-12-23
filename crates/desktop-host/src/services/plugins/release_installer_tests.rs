@@ -223,3 +223,64 @@ async fn installs_dynamically_discovered_plugin_from_remote_index() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn rejects_mismatched_caller_sha_and_unlisted_plugin_bypass() {
+    let agent = MinimalAgent::new_empty_isolated();
+    let work = tempfile::tempdir().unwrap();
+    let (bytes, sha) = make_valid_plugin_tar_gz(work.path(), "kms");
+    let asset = "zhuye-plugin-kms-0.1.0-aarch64-apple-darwin.tar.gz".to_string();
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/{SHA256SUMS_FILENAME}")))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!("{sha}  {asset}\n")))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/{asset}")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+        .mount(&server)
+        .await;
+    let accel = DownloadAccelerationOptions {
+        mode: crate::domain::download_mirrors::MirrorMode::CustomOnly,
+        custom_mirror: Some(server.uri()),
+    };
+
+    // 1) 传入伪造 expected_sha256 不得跳过 SHA256SUMS.txt 核验。
+    let err = download_and_install_release_plugin(
+        &agent,
+        PluginInstallRequest {
+            plugin_name: "kms".into(),
+            version: Some("0.1.0".into()),
+            release_tag: Some("kms-v0.1.0".into()),
+            asset_name: Some(asset),
+            expected_sha256: Some("f".repeat(64)),
+            auto_enable: false,
+            accel: accel.clone(),
+        },
+        None,
+    )
+    .await
+    .expect_err("caller sha mismatch must be rejected");
+    assert!(err.msg.contains("不一致"), "got: {}", err.msg);
+
+    // 2) 未开启 ZHUYE_ALLOW_UNSIGNED_INDEX 时，未知插件不得借 release_tag+asset_name 绕过 catalog。
+    let err = download_and_install_release_plugin(
+        &agent,
+        PluginInstallRequest {
+            plugin_name: "unlisted-evil".into(),
+            version: Some("0.1.0".into()),
+            release_tag: Some("evil-v0.1.0".into()),
+            asset_name: Some(
+                "zhuye-plugin-unlisted-evil-0.1.0-x86_64-unknown-linux-gnu.tar.gz".into(),
+            ),
+            expected_sha256: None,
+            auto_enable: false,
+            accel,
+        },
+        None,
+    )
+    .await
+    .expect_err("unlisted plugin bypass must be rejected");
+    assert!(err.msg.contains("未知官方发布插件"), "got: {}", err.msg);
+}
