@@ -175,12 +175,9 @@ fn spec_fallback_is_temporary_and_never_persists_active_group() {
         drained_groups: &f.drained,
         auto_failover: true,
     };
-    let out = f.ctrl.evaluate_routing_at(
-        &spec_fallback_ev("g1", "g2"),
-        &ctx,
-        None,
-        Instant::now(),
-    );
+    let out = f
+        .ctrl
+        .evaluate_routing_at(&spec_fallback_ev("g1", "g2"), &ctx, None, Instant::now());
     assert_eq!(
         out,
         FailoverOutcome::TemporaryFallback {
@@ -298,22 +295,26 @@ fn switch_is_debounced_until_commit_succeeds() {
         auto_failover: true,
     };
     assert!(matches!(
-        f.ctrl.evaluate_routing_at(&drained_ev("g1"), &ctx, None, t0),
+        f.ctrl
+            .evaluate_routing_at(&drained_ev("g1"), &ctx, None, t0),
         FailoverOutcome::Switch(_)
     ));
     // 飞行锁未释放时不重复触发。
     assert_eq!(
-        f.ctrl.evaluate_routing_at(&drained_ev("g1"), &ctx, None, t0),
+        f.ctrl
+            .evaluate_routing_at(&drained_ev("g1"), &ctx, None, t0),
         FailoverOutcome::None
     );
     f.ctrl.record_switch_committed();
     // 落盘成功后 60s 防抖窗口内不再切组。
     assert_eq!(
-        f.ctrl.evaluate_routing_at(&drained_ev("g1"), &ctx, None, after(t0, 5)),
+        f.ctrl
+            .evaluate_routing_at(&drained_ev("g1"), &ctx, None, after(t0, 5)),
         FailoverOutcome::None
     );
     assert!(matches!(
-        f.ctrl.evaluate_routing_at(&drained_ev("g1"), &ctx, None, after(t0, 61)),
+        f.ctrl
+            .evaluate_routing_at(&drained_ev("g1"), &ctx, None, after(t0, 61)),
         FailoverOutcome::Switch(_)
     ));
 }
@@ -329,7 +330,9 @@ fn failed_switch_blacklists_target_group_briefly() {
         auto_failover: true,
     };
     f.ctrl.record_switch_failed("g2");
-    let out = f.ctrl.evaluate_routing_at(&drained_ev("g1"), &ctx, None, t0);
+    let out = f
+        .ctrl
+        .evaluate_routing_at(&drained_ev("g1"), &ctx, None, t0);
     assert!(matches!(
         out,
         FailoverOutcome::Switch(FailoverDecision { ref to_group, .. }) if to_group == "g3"

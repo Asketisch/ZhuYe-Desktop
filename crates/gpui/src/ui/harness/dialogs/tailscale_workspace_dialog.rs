@@ -52,6 +52,11 @@ impl TailscaleWorkspaceDialogState {
         self.error.clone()
     }
 
+    #[cfg(all(test, feature = "test-support"))]
+    pub(crate) fn current_path_text(&self, cx: &App) -> String {
+        self.path_in.read(cx).value().to_string()
+    }
+
     fn new(
         initial_endpoint: Option<TailscalePeerEndpoint>,
         win: AnyWindowHandle,
@@ -307,10 +312,15 @@ pub(crate) fn open_tailscale_workspace_dialog(
         let manual_in = st.manual_in.clone();
         let probing_manual = st.probing_manual;
         let typed_path = path_in.read(cx).value().trim().to_string();
+        // 无 path 的对端浏览仅返回共享工作区根清单（currentDir 为空），
+        // 此时尚未选中可打开目录，必须由用户点选或输入路径后才允许打开。
         let selected_dir = if !typed_path.is_empty() {
             Some(typed_path)
         } else {
-            listing.as_ref().map(|l| l.current_dir.clone())
+            listing
+                .as_ref()
+                .map(|l| l.current_dir.clone())
+                .filter(|dir| !dir.trim().is_empty())
         };
 
         let st_cancel = return_focus.clone();

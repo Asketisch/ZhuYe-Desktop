@@ -5,7 +5,7 @@
 ## 核心文件导航
 
 - `ssh_workspace_dialog`・`ssh_workspace_dir`・`ssh_workspace_state`・`ssh_workspace_async`・`ssh_workspace_tests`・`ssh_workspace_bootstrap_tests`（仅在启用 `remote-connect` 后由侧栏/选择器唤起的两步式 SSH 远程工作区建连与目录挑选弹窗，异步加载主机并通过 Sidecar `known_hosts` 核验与自动 bootstrap 后绑定打开）
-- `tailscale_workspace_dialog`・`tailscale_workspace_tabs`（仅在启用 `remote-connect` 后唤起的同 Tailscale 账号跨桌面 P2P 设备目录浏览器：支持切换同账号在线节点、手工输入 `IP[:port]` 直接探测节点、查看共享工作区或浏览文件系统目录并一键挂载打开）
+- `tailscale_workspace_dialog`・`tailscale_workspace_tabs`（仅在启用 `remote-connect` 后唤起的同 Tailscale 账号跨桌面 P2P 设备目录浏览器：支持切换同账号在线节点、手工输入 `IP[:port]` 直接探测节点、查看共享工作区或浏览文件系统目录并一键挂载打开；无 `path` 浏览仅列对端共享工作区根清单（`currentDir` 为空），须点选目录或输入路径后才允许打开）
 - `import_dialog`・`import_dialog_parts`・`import_dialog_state`・`import_dialog_tests`（`import_dialog_fixtures` 测试专用 serde_json 转义 JSONL fixture）外部会话发现・筛选・预演・批量导入向导弹窗与一键跳转
 - `about_dialog`（`AboutDialog` 关于弹窗，由 `nav_shell_actions` 唤起）
 

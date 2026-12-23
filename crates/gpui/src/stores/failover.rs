@@ -24,7 +24,7 @@ use zhuye_llm::CooldownReason;
 use zhuye_protocol::event_msg::{QuotaExhaustedEvent, RoutingEvent, RoutingEventKind};
 
 pub use crate::stores::failover_verdict::{
-    is_transient_cooldown, ErrorSignal, Verdict, VerdictMemory,
+    ErrorSignal, Verdict, VerdictMemory, is_transient_cooldown,
 };
 
 /// 两次自动切组之间的最小间隔。
@@ -56,10 +56,7 @@ pub enum FailoverOutcome {
         reason: String,
     },
     /// 当前活跃组已整组耗尽，但未配置或无可用的 `routing.main.fallbacks`。
-    NoFallback {
-        from_group: String,
-        reason: String,
-    },
+    NoFallback { from_group: String, reason: String },
 }
 
 /// 一次评估所需的上下文：配置快照、可用组集合与用户偏好。

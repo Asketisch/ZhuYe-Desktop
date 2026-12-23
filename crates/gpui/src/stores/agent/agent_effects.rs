@@ -126,7 +126,6 @@ impl AgentStore {
         }
     }
 
-
     fn maybe_notify_turn_complete(&mut self, cx: &mut App) {
         let Some(opts) = cx
             .try_global::<PreferencesStore>()

@@ -57,7 +57,12 @@ fn hard_outcomes_are_exhaustion_verdicts() {
 fn outage_and_transient_outcomes_are_distinguished() {
     let mut mem = VerdictMemory::default();
     let now = Instant::now();
-    for outcome in ["provider_5xx", "network", "max_attempts", "retry_budget_exhausted"] {
+    for outcome in [
+        "provider_5xx",
+        "network",
+        "max_attempts",
+        "retry_budget_exhausted",
+    ] {
         let (message, details) = exhausted(&[outcome]);
         let signal = ErrorSignal {
             code: "ALL_CREDENTIALS_EXHAUSTED",
@@ -108,7 +113,10 @@ fn zero_tried_reuses_verdict_without_refreshing_ttl() {
         message: &message,
         details: Some(&details),
     };
-    assert_eq!(mem.judge(signal, "g1", after(t0, 55 * 60)), Some(Verdict::Hard));
+    assert_eq!(
+        mem.judge(signal, "g1", after(t0, 55 * 60)),
+        Some(Verdict::Hard)
+    );
     // 到 61 分钟（自首次 Hard 起已过期）：`(0 tried)` 不得续期。
     assert_eq!(mem.judge(signal, "g1", after(t0, 61 * 60)), None);
 }
@@ -180,7 +188,10 @@ fn exhaustion_wordlist_and_auth_exclusion_are_preserved() {
         ),
         None
     );
-    assert_eq!(mem.judge(plain("AUTH_FAILED", "auth failed"), "g1", now), None);
+    assert_eq!(
+        mem.judge(plain("AUTH_FAILED", "auth failed"), "g1", now),
+        None
+    );
 }
 
 #[test]
@@ -189,7 +200,11 @@ fn transient_and_request_level_errors_are_not_verdicts() {
     let now = Instant::now();
     let goal = "Goal 自动校验失败，已停止自动续跑: LLM error during verification: rate limited, retry after 1000ms";
     assert_eq!(
-        mem.judge(plain("RATE_LIMITED", "rate limited, retry after 1000ms"), "g1", now),
+        mem.judge(
+            plain("RATE_LIMITED", "rate limited, retry after 1000ms"),
+            "g1",
+            now
+        ),
         None
     );
     assert_eq!(
@@ -200,7 +215,10 @@ fn transient_and_request_level_errors_are_not_verdicts() {
         ),
         None
     );
-    assert_eq!(mem.judge(plain("GOAL_VERIFY_FAILED", goal), "g1", now), None);
+    assert_eq!(
+        mem.judge(plain("GOAL_VERIFY_FAILED", goal), "g1", now),
+        None
+    );
     for outcome in ["context_too_long", "invalid_request", "provider_4xx"] {
         let (message, details) = exhausted(&[outcome]);
         let signal = ErrorSignal {
@@ -242,7 +260,11 @@ fn top_level_error_classification_avoids_false_positives() {
     );
     // 5xx 含「余额不足」仍按 Outage（10m 记忆），而非 Hard（1h）。
     assert_eq!(
-        mem.judge(plain("PROVIDER_ERROR", "provider error: 500 余额不足"), "g1", t0),
+        mem.judge(
+            plain("PROVIDER_ERROR", "provider error: 500 余额不足"),
+            "g1",
+            t0
+        ),
         Some(Verdict::Outage)
     );
     // 消息中的 request 40123 不得被误判为 401 排除。

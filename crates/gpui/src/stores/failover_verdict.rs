@@ -92,12 +92,7 @@ pub struct VerdictMemory {
 
 impl VerdictMemory {
     /// 判定失败成因并按组记忆；`None` 表示与模型组无关的失败（不切组）。
-    pub fn judge(
-        &mut self,
-        signal: ErrorSignal<'_>,
-        group: &str,
-        now: Instant,
-    ) -> Option<Verdict> {
+    pub fn judge(&mut self, signal: ErrorSignal<'_>, group: &str, now: Instant) -> Option<Verdict> {
         let verdict = if signal.code == "ALL_CREDENTIALS_EXHAUSTED" {
             let outcomes = tried_outcomes(signal.details);
             if outcomes.is_empty() {

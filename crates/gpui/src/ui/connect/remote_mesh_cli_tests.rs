@@ -218,6 +218,27 @@ async fn tailscale_peer_dialog_and_sidebar_entries_open_ts_workspace(cx: &mut Te
         vcx.debug_bounds("ts-dlg-open").is_some(),
         "应展示 Tailscale 对端浏览打开按钮"
     );
+    // 无 path 的浏览结果只列共享工作区根目录（未选中可打开目录），须先点选对端共享目录。
+    assert!(
+        vcx.debug_bounds("ts-dlg-dir-0").is_some(),
+        "对端浏览应列出已共享工作区根目录"
+    );
+    click(&mut vcx, "ts-dlg-dir-0");
+    for _ in 0..80 {
+        rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(15)).await });
+        settle(&mut vcx);
+        if vcx.read(|cx| {
+            let st = dlg.read(cx);
+            st.is_ready() && !st.current_path_text(cx).trim().is_empty()
+        }) {
+            break;
+        }
+    }
+    let selected_path = vcx.read(|cx| dlg.read(cx).current_path_text(cx));
+    assert!(
+        !selected_path.trim().is_empty(),
+        "点选共享工作区根目录后应显示所选目录路径"
+    );
     click(&mut vcx, "ts-dlg-open");
 
     for _ in 0..80 {

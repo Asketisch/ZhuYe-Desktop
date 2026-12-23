@@ -53,9 +53,9 @@ impl AgentStore {
                         .map(|g| agent.group_cooldown_reasons(g))
                 })
                 .flatten();
-            outcome =
-                self.failover
-                    .evaluate_routing(ev, &ctx, cooldowns.as_deref());
+            outcome = self
+                .failover
+                .evaluate_routing(ev, &ctx, cooldowns.as_deref());
         }
         if matches!(outcome, crate::stores::policy::FailoverOutcome::None)
             && let Some(ev) = quota_exhausted
@@ -197,4 +197,5 @@ impl AgentStore {
                 tracing::warn!(error = %err, "持久化 failover 模型组失败");
             }
         });
-    }}
+    }
+}
