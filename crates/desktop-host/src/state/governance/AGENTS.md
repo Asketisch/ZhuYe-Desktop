@@ -6,6 +6,7 @@
 
 | 文件 | 职责（取自文件首行文档注释） |
 |---|---|
+| `effort.rs` | 每会话思考强度（effort）固定槽与未建绑占位存取（与 `governance/permissions.rs` 对称）。 |
 | `mod.rs` | governance 子域。 |
 | `permissions.rs` | 权限层装配 —— 与 CLI(`zhuye-exec` 的 `apply_permission_layers`)同构。 |
 | `sandbox.rs` | OS 沙箱策略在桌面端的落点。 |

@@ -42,6 +42,7 @@ pub(crate) type ChatChromeKey = (
     Option<u32>,
     u64,
     Option<String>,
+    Option<String>,
 );
 
 /// 主对话容器（统一管理首页英雄态、活动对话流、子代理只读查看、轨迹模式及 Diff 分屏）。
@@ -112,7 +113,9 @@ impl ChatView {
             remote_session: None,
             remote_kh_prompt: None,
             remote_reconnecting: false,
-            last_chrome_key: (None, true, 0, false, false, false, 0, None, None, 0, None),
+            last_chrome_key: (
+                None, true, 0, false, false, false, 0, None, None, 0, None, None,
+            ),
         };
         this.install_observers(cx);
         this.sync_session_binding(cx);
@@ -236,6 +239,13 @@ impl Render for ChatView {
                             })
                             .when_some(ctx_warn_pct, |col, pct| {
                                 col.child(render_context_warn_banner(pct, &t, cx))
+                            })
+                            .when_some(state.plan_failover(), |col, banner| {
+                                col.child(
+                                    crate::ui::conversation::chat_goal::render_plan_failover_banner(
+                                        banner, &t, cx,
+                                    ),
+                                )
                             })
                             .when_some(self.render_remote_disconnect_banner(&t, cx), |col, b| {
                                 col.child(b)

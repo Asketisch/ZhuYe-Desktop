@@ -27,6 +27,13 @@ impl AgentStore {
         }
     }
 
+    /// 关闭当前展示的模型组 Failover 通知横幅。
+    pub fn dismiss_plan_failover(&mut self, cx: &mut Context<Self>) {
+        if self.state.plan_failover.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// 更新当前会话权限模式标记，并可选同步标记首次提交需下发偏好到宿主机。
     pub fn set_permission_mode(
         &mut self,

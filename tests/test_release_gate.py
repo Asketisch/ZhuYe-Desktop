@@ -23,7 +23,7 @@ class DesktopReleaseGateTest(unittest.TestCase):
     def test_tag解析与远端运行状态判定(self) -> None:
         target = check_release_ready.parse_tag_target("v0.1.1")
         self.assertEqual(target.version, "0.1.1")
-        # Desktop 默认不强制重复跑 5 平台 release.yml（ci 已含 package-and-perf）
+        # Desktop 默认不强制重复跑 6 平台 release.yml（ci 已含 package-and-perf）
         self.assertEqual(
             [w.workflow_name for w in target.workflows],
             ["ci", "docs-gate"],

@@ -61,6 +61,7 @@ pub struct ComposerPickersState {
     pub effort: Option<EffortCapability>,
     pub model_targets: Vec<ModelPickTarget>,
     pub current_model_spec: String,
+    pub current_credential: Option<String>,
     pub prompt_catalog: PromptCatalogSnapshot,
     pub plugin_cmds: Vec<PluginCommandInfo>,
     pub auto_prompt_preview: Option<String>,
@@ -87,6 +88,7 @@ impl ComposerPickersState {
             effort: None,
             model_targets: Vec::new(),
             current_model_spec: String::new(),
+            current_credential: None,
             prompt_catalog: PromptCatalogSnapshot::default(),
             plugin_cmds: Vec::new(),
             auto_prompt_preview: None,
@@ -254,6 +256,7 @@ impl ComposerPickersState {
             })
             .collect();
         self.current_model_spec = cur_spec;
+        self.current_credential = cfg.active.credential.clone();
         self.effort = Some(effort);
         self.model_targets = targets;
     }

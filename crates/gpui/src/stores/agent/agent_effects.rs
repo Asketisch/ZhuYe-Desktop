@@ -9,7 +9,6 @@ use zhuye_desktop_host::state::MinimalAgent;
 use crate::i18n::{I18nState, Locale, t, t_vars};
 use crate::stores::agent_store::AgentStore;
 use crate::stores::editor_store::EditorStoreHandle;
-use crate::stores::failover::ErrorSignal;
 use crate::stores::notify::{
     NotifyGateInput, notify_pending_attention, should_notify_turn_complete, sync_dock_badge,
     truncate_notification_body,
@@ -21,7 +20,7 @@ use crate::stores::queue::{
 };
 use crate::stores::reducer::{PendingSystemNote, PendingToast, ReduceEffects, push_toast};
 use crate::stores::turns::append_item;
-use crate::stores::types::{TurnItem, now_ms};
+use crate::stores::types::TurnItem;
 
 impl AgentStore {
     pub(crate) fn materialize_toasts(&mut self, toasts: &[PendingToast], locale: Locale) {
@@ -94,57 +93,17 @@ impl AgentStore {
             }
         }
 
-        if effects.routing_failover.is_some() || effects.error_failover_check.is_some() {
-            let auto_failover = cx
-                .try_global::<PreferencesStore>()
-                .is_none_or(|p| p.read(|d| d.auto_failover));
-            let cfg_snapshot = agent.cfg_snapshot();
-            let failover_decision = effects
-                .routing_failover
-                .as_ref()
-                .and_then(|ev| {
-                    let cooldowns = (ev.kind
-                        == zhuye_protocol::event_msg::RoutingEventKind::GroupDrained)
-                        .then(|| {
-                            ev.from_credential
-                                .as_deref()
-                                .map(|g| agent.group_cooldown_reasons(g))
-                        })
-                        .flatten();
-                    self.failover.evaluate_routing(
-                        ev,
-                        &cfg_snapshot,
-                        auto_failover,
-                        cooldowns.as_deref(),
-                    )
-                })
-                .or_else(|| {
-                    effects
-                        .error_failover_check
-                        .as_ref()
-                        .and_then(|(code, msg, det)| {
-                            self.failover.evaluate_error(
-                                ErrorSignal {
-                                    code,
-                                    message: msg,
-                                    details: det.as_ref(),
-                                },
-                                None,
-                                &cfg_snapshot,
-                                auto_failover,
-                            )
-                        })
-                });
-
-            if let Some(decision) = failover_decision {
-                self.apply_failover_group_switch(
-                    decision.from_group,
-                    decision.to_group,
-                    decision.reason,
-                    agent,
-                    cx,
-                );
-            }
+        if effects.routing_failover.is_some()
+            || effects.quota_exhausted.is_some()
+            || effects.error_failover_check.is_some()
+        {
+            self.handle_failover_effects(
+                effects.routing_failover.as_ref(),
+                effects.quota_exhausted.as_ref(),
+                effects.error_failover_check.as_ref(),
+                agent,
+                cx,
+            );
         }
 
         if is_turn_complete {
@@ -167,56 +126,6 @@ impl AgentStore {
         }
     }
 
-    fn apply_failover_group_switch(
-        &mut self,
-        from_group: String,
-        to_group: String,
-        reason: String,
-        agent: &MinimalAgent,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.plan_failover = Some(crate::stores::types::PlanFailoverBanner {
-            from: from_group,
-            to: to_group.clone(),
-            reason,
-            at: now_ms(),
-        });
-        if let Some(host) = cx.try_global::<crate::app::HostRuntime>().cloned() {
-            cx.spawn(async move |_, cx| {
-                let ok = host
-                    .spawn_agent(|a| async move {
-                        match services::config::switch_active_group(&a, &to_group).await {
-                            Ok(()) => true,
-                            Err(err) => {
-                                let persisted =
-                                    err.msg.starts_with("config saved, but runtime reload failed:");
-                                tracing::warn!(error = %err, persisted, "持久化 failover 模型组失败");
-                                persisted
-                            }
-                        }
-                    })
-                    .await
-                    .unwrap_or(false);
-                if ok {
-                    cx.update(|cx| {
-                        NavController::notify_model_config_changed(cx);
-                        if let Some(h) = cx.try_global::<crate::stores::AgentStoreHandle>().cloned()
-                        {
-                            h.0.update(cx, |s, cx| s.refresh_goal_from_host(&host.agent, cx));
-                        }
-                    });
-                }
-            })
-            .detach();
-            return;
-        }
-        let a = agent.clone();
-        agent.spawn_task(async move {
-            if let Err(err) = services::config::switch_active_group(&a, &to_group).await {
-                tracing::warn!(error = %err, "持久化 failover 模型组失败");
-            }
-        });
-    }
 
     fn maybe_notify_turn_complete(&mut self, cx: &mut App) {
         let Some(opts) = cx

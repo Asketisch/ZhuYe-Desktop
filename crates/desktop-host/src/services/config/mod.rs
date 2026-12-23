@@ -173,6 +173,9 @@ pub fn apply_model_switch(
     cfg.active.group = Some(group_id.to_string());
     let label = label.map(str::trim).filter(|l| !l.is_empty());
     cfg.active.credential = label.map(str::to_string);
+    if let Some(routing) = cfg.routing.as_mut() {
+        routing.main.primary = None;
+    }
     let model_opt = (!model.trim().is_empty()).then(|| model.trim().to_string());
     let section = cfg
         .model_group

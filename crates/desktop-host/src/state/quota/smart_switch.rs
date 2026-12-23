@@ -129,6 +129,39 @@ pub(crate) fn update_drained_groups(
     newly_drained
 }
 
+impl MinimalAgent {
+    /// 查询当前注册表中「整组全部凭据均处于活跃凭据级冷却」的模型组 ID 集合（不依赖在线额度 API）。
+    pub fn drained_group_ids(&self) -> HashSet<String> {
+        let Some(registry) = self.inner.model_registry.lock().clone() else {
+            return HashSet::new();
+        };
+        let now = std::time::Instant::now();
+        let mut drained = HashSet::new();
+        for provider in registry.list() {
+            let entries = registry.all_clients(&provider);
+            if entries.is_empty() {
+                continue;
+            }
+            let cooled: HashSet<String> = registry
+                .cooldown_entries(&provider)
+                .into_iter()
+                .filter(|(_, e)| e.is_active(now))
+                .map(|(l, _)| l)
+                .collect();
+            if entries.iter().all(|e| cooled.contains(&e.label)) {
+                drained.insert(provider);
+            }
+        }
+        drained
+    }
+
+    /// 判断指定模型组当前是否整组耗尽（组内有凭据且全部处于活跃凭据级冷却）。
+    pub fn is_group_drained(&self, group_id: &str) -> bool {
+        let target = group_id.trim();
+        !target.is_empty() && self.drained_group_ids().contains(target)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,5 +218,69 @@ check_via = "zhipu"
         cfg.plugins.disabled_plugins = vec!["smart-switch".into()];
         sync_smart_switch_with_cfg(&agent, &cfg);
         assert!(agent.inner.smart_switch.lock().is_none());
+    }
+
+    #[test]
+    fn drained_group_ids_requires_all_credentials_cooled_at_credential_level() {
+        let agent = MinimalAgent::new_empty_isolated();
+        let cfg = zhuye_config::load_from_str(
+            r#"
+[[model_group]]
+id = "g1"
+endpoint = "openai"
+[[model_group.credentials]]
+label = "k1"
+api_key = "sk-1"
+[[model_group.credentials]]
+label = "k2"
+api_key = "sk-2"
+"#,
+        )
+        .expect("config");
+        let reg = super::super::super::thread_factory::build_registry(&cfg);
+        *agent.inner.model_registry.lock() = Some(reg.clone());
+
+        assert!(!agent.is_group_drained("g1"));
+        assert!(agent.drained_group_ids().is_empty());
+
+        // 单模型级冷却不视为整组耗尽
+        reg.mark_model_cooldown(
+            "g1",
+            "k1",
+            "gpt-4o",
+            Duration::from_secs(60),
+            zhuye_llm::CooldownReason::RateLimited {
+                retry_after_ms: 60_000,
+            },
+        );
+        reg.mark_model_cooldown(
+            "g1",
+            "k2",
+            "gpt-4o",
+            Duration::from_secs(60),
+            zhuye_llm::CooldownReason::RateLimited {
+                retry_after_ms: 60_000,
+            },
+        );
+        assert!(!agent.is_group_drained("g1"));
+
+        // 仅一个凭据整组冷却仍不算整组耗尽
+        reg.mark_cooldown(
+            "g1",
+            "k1",
+            Duration::from_secs(60),
+            zhuye_llm::CooldownReason::Auth,
+        );
+        assert!(!agent.is_group_drained("g1"));
+
+        // 全部凭据进入凭据级冷却后视为整组耗尽
+        reg.mark_cooldown(
+            "g1",
+            "k2",
+            Duration::from_secs(60),
+            zhuye_llm::CooldownReason::Auth,
+        );
+        assert!(agent.is_group_drained("g1"));
+        assert!(agent.drained_group_ids().contains("g1"));
     }
 }

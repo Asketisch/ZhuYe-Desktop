@@ -198,10 +198,15 @@ async fn hot_reload_forced_rebind_preserves_pinned_approval_policy() {
     let sid = zhuye_protocol::ThreadId::new();
     agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
     agent.set_pinned_approval_policy(Some(sid), zhuye_protocol::ApprovalPolicy::FullAccess);
+    agent.set_pinned_effort(Some(sid), zhuye_protocol::ReasoningEffortMirror::High);
     let thread_before = agent.current_thread().unwrap();
     assert_eq!(
         thread_before.config().current_approval_policy(),
         Some(zhuye_protocol::ApprovalPolicy::FullAccess)
+    );
+    assert_eq!(
+        thread_before.config().current_effort(),
+        zhuye_protocol::ReasoningEffortMirror::High
     );
 
     let old = with_group("");
@@ -215,6 +220,20 @@ async fn hot_reload_forced_rebind_preserves_pinned_approval_policy() {
         thread_after.config().current_approval_policy(),
         Some(zhuye_protocol::ApprovalPolicy::FullAccess),
         "强制重绑重建线程后必须保持固定的 FullAccess 审批策略"
+    );
+    assert_eq!(
+        thread_after.config().current_effort(),
+        zhuye_protocol::ReasoningEffortMirror::High,
+        "强制重绑重建线程后必须保持固定的 High 思考强度"
+    );
+
+    // 未建绑 effort 占位不得泄漏给尚未固定的历史会话
+    agent.set_pinned_effort(None, zhuye_protocol::ReasoningEffortMirror::Max);
+    let other_sid = zhuye_protocol::ThreadId::new();
+    assert_eq!(agent.effective_pinned_effort(Some(other_sid)), None);
+    assert_eq!(
+        agent.effective_pinned_effort(None),
+        Some(zhuye_protocol::ReasoningEffortMirror::Max)
     );
 }
 

@@ -4,7 +4,8 @@
 
 ## 未发布
 
-(无)
+- **统一跨模型组 Failover 判决口径：证据分级 + 严格按 `fallbacks` 顺序选组（`gpui`）**：合并 `main` 与 `develop` 两条分支对同一决策器的两套收紧后，统一为单一控制器 `stores/failover.rs` + `stores/failover_verdict.rs`（取代 develop 侧 `stores/policy_failover.rs`，合并后删除）。三个触发源按证据强度依次评估 —— ① `Routing(GroupDrained)`（引擎配额轮询证实整组额度耗尽，且经 `MinimalAgent::group_cooldown_reasons` 复核真实冷却原因，纯 429 / 529 临时冷却不切组）；② `QuotaExhausted`（事件声明耗尽且经 `MinimalAgent::drained_group_ids` 复核整组凭据均处活跃冷却）；③ `Error`（按 `details.tried[].outcome` 与上游 `zhuye_llm::classify_exhaustion` 三分判决，硬耗尽与上游不可用切组、临时冷却不切组，判决记忆 1h / 10min / 3min）。切组目标改为严格按 `[routing.main].fallbacks` 声明顺序取第一个可用组（跳过未声明、已禁用、整组耗尽、近期切组失败、仍在失效记忆期内、无凭据或无可用模型的组），**不再按配置顺序盲选**；未声明 fallback 或无可用组时提示「无可用备用组」而不切组。**行为变更**：`SpecFallback`（请求期同回合内已完成的 spec 切换）不再持久化 `[active].group`，只展示临时回退提示；60s 防抖窗口改为仅在切组落盘成功后开启，落盘失败只短暂拉黑目标组；`switch_active_group` 返回「配置已落盘但运行时重载失败」时按成功处理，只告警不回退提示失败。`failover_tests.rs` 与 `failover_verdict_tests.rs` 覆盖触发源收口、fallback 顺序与跳过规则、防抖与飞行锁、失效记忆过期与三分判决边界。
+- **新增 Linux ARM64（`ubuntu-24.04-arm`）正式发布构建与 6 平台发布矩阵（`.github/` · `scripts/` · `tests/` · `docs/`）**：`.github/workflows/release.yml` 新增 `linux-arm64 (aarch64)` 构建腿（基于 `ubuntu-24.04-arm` 原生产出内置 CEF 158 `linuxarm64` OSR 的 `.deb` 与 `.AppImage` 并完成 L4 产物审计，不额外占用 `ci.yml` PR 耗时与缓存配额）；`.github/actions/setup-linux-gpui` 源守卫兼容 `ports.ubuntu.com`；`scripts/gen-latest-json.sh` 与 `scripts/gen-desktop-release-notes.py` 扩展为 6 平台 Fail-Closed 清单与下载矩阵（含 `linux-arm64` 与 `linux-aarch64` 兼容别名），并同步更新 `verify_all.sh` 干跑、`gen-latest-json.test.sh`、`release-workflows.test.sh`、`package-compression.test.sh` 及文档索引。
 
 ## 0.1.5 — 2026-12-22
 

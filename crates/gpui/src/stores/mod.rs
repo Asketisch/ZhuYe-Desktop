@@ -7,6 +7,7 @@ pub mod diff_hunks;
 pub mod editor_store;
 mod event_gap;
 pub mod failover;
+pub mod failover_verdict;
 pub mod notify;
 mod pending_gates;
 pub mod plugin_ui;

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """ZhuYe-Desktop 发版就绪检查器：在打 tag 或推送 release tag 前校验本仓、上游 submodule 与远端门禁。
 
-针对下游重型 5 平台 CEF 桌面端优化的门禁策略：
+针对下游重型 6 平台 CEF 桌面端优化的门禁策略：
 1. 本仓 `ci.yml` 在每次 `push main` 时已含 5 端编译测试、原生窗口 E2E 与 `--fast` 打包审计（`package-and-perf-*`），
-   `docs-gate.yml` 已常驻校验 L1 静态层；因此默认必绿工作流为 `ci` + `docs-gate`，避免每次发版把 5 平台
+   `docs-gate.yml` 已常驻校验 L1 静态层；因此默认必绿工作流为 `ci` + `docs-gate`，避免每次发版把 6 平台
    全量 CEF 构建双倍跑两遍；
 2. 仅当自上个 `v*` tag 以来修改过发布打包链（`release.yml` / `build.sh` / `stage-cef-bundle.sh` /
    `gen-latest-json.sh` / `gen-desktop-release-notes.py` / `.github/actions/`），或显式传 `--require-release-drill`

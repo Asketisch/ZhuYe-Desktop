@@ -117,6 +117,11 @@ tcase_log "cargo doc-test(/// 示例可编译可运行)" \
 sed 's/\x1b\[[0-9;]*m//g' "$RESULT_DIR/backend-test.log" > "$RESULT_DIR/backend-test.log.clean" &&
     mv "$RESULT_DIR/backend-test.log.clean" "$RESULT_DIR/backend-test.log"
 
+if [ -f "$RESULT_DIR/backend-test.log" ] && grep -qE '^failures:$|^test .* FAILED$|^thread .* panicked' "$RESULT_DIR/backend-test.log"; then
+    echo "         │ ── 失败用例摘要（防止 --no-fail-fast 尾部截断掩盖）──"
+    grep -n -E '^failures:$|^test .* FAILED$|^thread .* panicked|^---- .* stdout ----$' -A 10 "$RESULT_DIR/backend-test.log" | head -n 160 | sed 's/^/         │ /'
+fi
+
 # libtest 的 ignored 不影响 cargo 退出码，必须写入门禁结果。
 # 两个 L6 入口及上游明确的外网演练由各自的可选路径负责；其他忽略项
 # 是未执行的后端检查，严格门禁必须拒绝。

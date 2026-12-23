@@ -1,7 +1,7 @@
 # 烛夜 ZhuYe 跨平台发布构建器（纯 Rust GPUI 原生应用）。
 #
 # 由 `git push --tags v*` 触发正式发布，或从 Actions 页签手动 `workflow_dispatch`
-# 触发演练（演练亦跑通门禁、5 平台打包、`latest.json`、`SHA256SUMS.txt` 与
+# 触发演练（演练亦跑通门禁、6 平台打包、`latest.json`、`SHA256SUMS.txt` 与
 # `gen-desktop-release-notes.py` 资产完整性校验，仅上传 GitHub Release 限 tag）。
 
 name: release
@@ -147,6 +147,11 @@ jobs:
           - os: linux
             label: linux-x86_64
             runner: ubuntu-24.04
+            bundles: deb,appimage
+            target: ''
+          - os: linux-arm64
+            label: linux-arm64 (aarch64)
+            runner: ubuntu-24.04-arm
             bundles: deb,appimage
             target: ''
           - os: windows-x86_64

@@ -21,7 +21,7 @@ ZhuYe Desktop is a **pure-Rust + GPUI native desktop application** (`gpui-kit` /
 
 ### Prebuilt installers
 
-Download the installer for your platform from [GitHub Releases](https://github.com/Asketisch/ZhuYe-Desktop/releases) (macOS `arm64 (aarch64)` `_arm64.dmg` or Intel `_x86_64.dmg` / Linux `.deb`, `.AppImage` / Windows `x64` & `arm64` `-setup.exe` wizard and `.msi`).
+Download the installer for your platform from [GitHub Releases](https://github.com/Asketisch/ZhuYe-Desktop/releases) (macOS `arm64 (aarch64)` `_arm64.dmg` or Intel `_x86_64.dmg` / Linux `x86_64` & `arm64 (aarch64)` `.deb`, `.AppImage` / Windows `x64` & `arm64` `-setup.exe` wizard and `.msi`).
 
 ### Build and install from source
 
@@ -91,7 +91,7 @@ See [../architecture/capabilities.en.md](../architecture/capabilities.en.md) for
 | Platform | Status |
 |---|---|
 | macOS `arm64 (aarch64)` / `x86_64` | ✅ Build + L4/L5 release gates |
-| Linux `x86_64` | ✅ Build + L4/L5 (`xvfb-run`) release gates |
+| Linux `x86_64` / `arm64 (aarch64)` | ✅ Build + L4/L5 (`xvfb-run`) release gates (`arm64` built & L4-audited on `ubuntu-24.04-arm` in release workflow) |
 | Windows `x64` / `arm64` | ✅ Build + L4/L5 native window (incl. `windows-11-arm`) release gates |
 
 Gate layers are detailed in [../../tests/AGENTS.md](../../tests/AGENTS.md).

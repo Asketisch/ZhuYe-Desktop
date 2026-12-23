@@ -55,9 +55,9 @@ pub struct ReduceEffects {
     pub recorded_diff: Option<(String, String)>,
     /// 收到 `routing(GroupDrained | SpecFallback)`，通知持久化跟随。
     pub routing_failover: Option<RoutingEvent>,
-    /// 收到 `quota_exhausted`，供兜底切换控制器检查。
+    /// 收到 `quota_exhausted`，供严格 Failover 控制器结合 `model_registry` 校验整组耗尽。
     pub quota_exhausted: Option<QuotaExhaustedEvent>,
-    /// 收到 Error 时附带错误体，供文本特征兜底判定。
+    /// 收到 Error 时附带错误体，供 Failover 控制器做错误判决（区分硬耗尽 / 上游不可用 / 临时冷却）。
     pub error_failover_check: Option<(String, String, Option<serde_json::Value>)>,
     /// `PROMPT_PROFILE_NOT_FOUND`：需要清理陈旧提示词选择缓存并重新查询 `prompt_list`。
     pub clear_stale_prompt_selection: bool,

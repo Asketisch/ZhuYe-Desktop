@@ -10,7 +10,7 @@ use gpui_kit::{App, Global};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use zhuye_desktop_host::domain::download_mirrors::DownloadAccelerationOptions;
-use zhuye_protocol::{ApprovalPolicy, PromptSelection};
+use zhuye_protocol::{ApprovalPolicy, PromptSelection, ReasoningEffortMirror};
 
 use crate::i18n::{Locale, detect_locale};
 use crate::theme::{ThemePreference, UiPrefs};
@@ -118,6 +118,15 @@ pub struct GpuiPrefsData {
     pub approval_policies: BTreeMap<String, ApprovalPolicy>,
     pub permission_modes: BTreeMap<String, String>,
     pub prompt_selections: BTreeMap<String, PromptSelection>,
+    pub efforts: BTreeMap<String, ReasoningEffortMirror>,
+    /// 最近一次由用户显式选择的审批策略（供新建会话默认继承，不随历史会话回放覆盖）。
+    pub last_approval_policy: Option<ApprovalPolicy>,
+    /// 最近一次由用户显式选择的权限模式（不含临时 `plan` 态）。
+    pub last_permission_mode: Option<String>,
+    /// 最近一次由用户显式选择的思考强度（供新建会话默认继承）。
+    pub last_effort: Option<ReasoningEffortMirror>,
+    /// 最近一次由用户显式选择的提示词配置（供新建会话默认继承）。
+    pub last_prompt_selection: Option<PromptSelection>,
     pub shell_ui: PersistedShellUi,
     pub drafts: BTreeMap<String, String>,
     pub lsp_enabled: BTreeMap<String, bool>,
@@ -142,6 +151,11 @@ impl Default for GpuiPrefsData {
             approval_policies: BTreeMap::new(),
             permission_modes: BTreeMap::new(),
             prompt_selections: BTreeMap::new(),
+            efforts: BTreeMap::new(),
+            last_approval_policy: None,
+            last_permission_mode: None,
+            last_effort: None,
+            last_prompt_selection: None,
             shell_ui: PersistedShellUi::default(),
             drafts: BTreeMap::new(),
             lsp_enabled: BTreeMap::new(),

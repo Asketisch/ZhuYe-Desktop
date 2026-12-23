@@ -13,14 +13,16 @@ command -v python3 >/dev/null 2>&1 || {
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-# ── 用例 1：全平台完整产物（macOS 双架构 dmg、Linux deb+AppImage、Windows x64/arm64 setup+msi+exe）──
+# ── 用例 1：全平台完整产物（macOS 双架构 dmg、Linux x64/arm64 deb+AppImage、Windows x64/arm64 setup+msi+exe）──
 FULL_DIR="${TMP}/full"
 mkdir -p "$FULL_DIR"
-printf 'arm64-dmg-payload'    > "${FULL_DIR}/ZhuYe_0.0.8_arm64.dmg"
-printf 'x64-dmg-payload'      > "${FULL_DIR}/ZhuYe_0.0.8_x86_64.dmg"
-printf 'linux-deb-payload'    > "${FULL_DIR}/zhuye-desktop_0.0.8_amd64.deb"
-printf 'linux-appimg-payload' > "${FULL_DIR}/ZhuYe_0.0.8_x86_64.AppImage"
-printf 'win-x64-setup'        > "${FULL_DIR}/ZhuYe_0.0.8_x64-setup.exe"
+printf 'arm64-dmg-payload'       > "${FULL_DIR}/ZhuYe_0.0.8_arm64.dmg"
+printf 'x64-dmg-payload'         > "${FULL_DIR}/ZhuYe_0.0.8_x86_64.dmg"
+printf 'linux-deb-payload'       > "${FULL_DIR}/zhuye-desktop_0.0.8_amd64.deb"
+printf 'linux-appimg-payload'    > "${FULL_DIR}/ZhuYe_0.0.8_x86_64.AppImage"
+printf 'linux-arm-deb-payload'   > "${FULL_DIR}/zhuye-desktop_0.0.8_arm64.deb"
+printf 'linux-arm-appimg'        > "${FULL_DIR}/ZhuYe_0.0.8_aarch64.AppImage"
+printf 'win-x64-setup'           > "${FULL_DIR}/ZhuYe_0.0.8_x64-setup.exe"
 printf 'win-x64-msi'          > "${FULL_DIR}/ZhuYe_0.0.8_x64_en-US.msi"
 printf 'win-x64-exe'          > "${FULL_DIR}/ZhuYe_0.0.8_x64.exe"
 printf 'win-arm64-setup'      > "${FULL_DIR}/ZhuYe_0.0.8_arm64-setup.exe"
@@ -43,6 +45,8 @@ expected_keys = {
     "darwin-aarch64",
     "darwin-x86_64",
     "linux-x86_64",
+    "linux-arm64",
+    "linux-aarch64",
     "windows-x86_64",
     "windows-arm64",
     "windows-aarch64",
@@ -52,10 +56,15 @@ assert "windows-x86" not in data["platforms"]
 assert "windows-i686" not in data["platforms"]
 
 assert data["platforms"]["darwin-arm64"] == data["platforms"]["darwin-aarch64"]
+assert data["platforms"]["linux-arm64"] == data["platforms"]["linux-aarch64"]
 assert data["platforms"]["windows-arm64"] == data["platforms"]["windows-aarch64"]
 
 assert data["platforms"]["linux-x86_64"]["format"] == "appimage"
 assert set(data["platforms"]["linux-x86_64"]["packages"]) == {"appimage", "deb"}
+assert data["platforms"]["linux-arm64"]["format"] == "appimage"
+assert set(data["platforms"]["linux-arm64"]["packages"]) == {"appimage", "deb"}
+assert data["platforms"]["linux-arm64"]["packages"]["deb"]["filename"] == "zhuye-desktop_0.0.8_arm64.deb"
+assert data["platforms"]["linux-arm64"]["packages"]["appimage"]["filename"] == "ZhuYe_0.0.8_aarch64.AppImage"
 
 for win_plat, token in (
     ("windows-x86_64", "x64"),
@@ -85,6 +94,8 @@ printf 'arm64-dmg'   > "${REL_DIR}/ZhuYe_0.0.8_arm64.dmg"
 printf 'x64-dmg'     > "${REL_DIR}/ZhuYe_0.0.8_x86_64.dmg"
 printf 'deb'         > "${REL_DIR}/zhuye-desktop_0.0.8_amd64.deb"
 printf 'appimg'      > "${REL_DIR}/ZhuYe_0.0.8_x86_64.AppImage"
+printf 'arm-deb'     > "${REL_DIR}/zhuye-desktop_0.0.8_arm64.deb"
+printf 'arm-appimg'  > "${REL_DIR}/ZhuYe_0.0.8_aarch64.AppImage"
 printf 'x64-setup'   > "${REL_DIR}/ZhuYe_0.0.8_x86_64-setup.exe"
 printf 'x64-msi'     > "${REL_DIR}/ZhuYe_0.0.8_x86_64_en-US.msi"
 printf 'arm64-setup' > "${REL_DIR}/ZhuYe_0.0.8_arm64-setup.exe"
@@ -111,6 +122,7 @@ mkdir -p "$FALLBACK_DIR"
 printf 'arm64'     > "${FALLBACK_DIR}/ZhuYe_0.0.8_arm64.dmg"
 printf 'x64'       > "${FALLBACK_DIR}/ZhuYe_0.0.8_x86_64.dmg"
 printf 'deb'       > "${FALLBACK_DIR}/zhuye-desktop_0.0.8_amd64.deb"
+printf 'arm-deb'   > "${FALLBACK_DIR}/zhuye-desktop_0.0.8_arm64.deb"
 printf 'win-x64'   > "${FALLBACK_DIR}/ZhuYe_0.0.8_x64.exe"
 printf 'win-arm64' > "${FALLBACK_DIR}/ZhuYe_0.0.8_arm64_en-US.msi"
 
@@ -122,26 +134,45 @@ import json, pathlib, sys
 
 data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 assert data["platforms"]["linux-x86_64"]["format"] == "deb"
+assert data["platforms"]["linux-arm64"]["format"] == "deb"
 assert data["platforms"]["windows-x86_64"]["format"] == "exe"
 assert data["platforms"]["windows-arm64"]["format"] == "msi"
 PY
 
-# 但带 --require-formats=setup 时因缺 x64/arm64 setup 必须强失败
+# 但带 --require-formats=setup 或 appimage 时因缺完整架构包必须强失败
 if bash "$GEN" --require-formats=setup "$FALLBACK_DIR" "0.0.8" "ZhuYe-Family/ZhuYe-Desktop" "$FALLBACK_OUT" >/dev/null 2>&1; then
   echo "FAIL: expected non-zero when --require-formats=setup is incomplete across Windows arches" >&2
   exit 1
 fi
+if bash "$GEN" --require-formats=appimage "$FALLBACK_DIR" "0.0.8" "ZhuYe-Family/ZhuYe-Desktop" "$FALLBACK_OUT" >/dev/null 2>&1; then
+  echo "FAIL: expected non-zero when --require-formats=appimage is missing on Linux" >&2
+  exit 1
+fi
 
-# ── 用例 4：缺失任意 Windows 架构（如 windows-arm64）必须失败退出 ────────────────────────────────
+# ── 用例 4：缺失任意必需架构（如 windows-arm64 或 linux-arm64）必须失败退出 ───────────────────────
 MISSING_DIR="${TMP}/missing"
 mkdir -p "$MISSING_DIR"
 printf 'arm64'   > "${MISSING_DIR}/ZhuYe_0.0.8_arm64.dmg"
 printf 'x64'     > "${MISSING_DIR}/ZhuYe_0.0.8_x86_64.dmg"
 printf 'deb'     > "${MISSING_DIR}/zhuye-desktop_0.0.8_amd64.deb"
+printf 'arm-deb' > "${MISSING_DIR}/zhuye-desktop_0.0.8_arm64.deb"
 printf 'x64-msi' > "${MISSING_DIR}/ZhuYe_0.0.8_x64_en-US.msi"
 
 if bash "$GEN" "$MISSING_DIR" "0.0.8" "ZhuYe-Family/ZhuYe-Desktop" "${MISSING_DIR}/latest.json" >/dev/null 2>&1; then
   echo "FAIL: expected non-zero when windows-arm64 asset is missing" >&2
+  exit 1
+fi
+
+MISSING_LINUX_ARM="${TMP}/missing-linux-arm"
+mkdir -p "$MISSING_LINUX_ARM"
+printf 'arm64'     > "${MISSING_LINUX_ARM}/ZhuYe_0.0.8_arm64.dmg"
+printf 'x64'       > "${MISSING_LINUX_ARM}/ZhuYe_0.0.8_x86_64.dmg"
+printf 'deb'       > "${MISSING_LINUX_ARM}/zhuye-desktop_0.0.8_amd64.deb"
+printf 'x64-msi'   > "${MISSING_LINUX_ARM}/ZhuYe_0.0.8_x64_en-US.msi"
+printf 'arm64-msi' > "${MISSING_LINUX_ARM}/ZhuYe_0.0.8_arm64_en-US.msi"
+
+if bash "$GEN" "$MISSING_LINUX_ARM" "0.0.8" "ZhuYe-Family/ZhuYe-Desktop" "${MISSING_LINUX_ARM}/latest.json" >/dev/null 2>&1; then
+  echo "FAIL: expected non-zero when linux-arm64 asset is missing" >&2
   exit 1
 fi
 

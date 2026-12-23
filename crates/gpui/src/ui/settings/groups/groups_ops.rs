@@ -312,6 +312,10 @@ impl GroupsSectionView {
             return;
         };
         self.cfg.active.group = Some(gid);
+        self.cfg.active.credential = None;
+        if let Some(routing) = self.cfg.routing.as_mut() {
+            routing.main.primary = None;
+        }
         self.persist_all(true, cx);
     }
 

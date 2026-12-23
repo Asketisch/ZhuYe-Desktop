@@ -3019,6 +3019,22 @@
     "en": "Finish the action in the opened page, then confirm here.",
     "zh-CN": "请在打开的页面中完成操作，再回到这里确认。"
   },
+  "failover.dismiss": {
+    "en": "Dismiss",
+    "zh-CN": "关闭"
+  },
+  "failover.noFallbackConfigured": {
+    "en": "Model group {from} is drained and no usable [routing.main].fallbacks group is configured.",
+    "zh-CN": "模型组 {from} 额度已耗尽，且未配置可用的 [routing.main].fallbacks 备用组。"
+  },
+  "failover.switchedBanner": {
+    "en": "Model group {from} drained; switched to fallback {to}.",
+    "zh-CN": "模型组 {from} 已耗尽，已按备用列表自动切换至 {to}。"
+  },
+  "failover.temporaryBanner": {
+    "en": "This request temporarily fell back from {from} to {to}; default model unchanged.",
+    "zh-CN": "本次请求已临时从 {from} 回退至 {to}，默认模型组未修改。"
+  },
   "files.acceptAll": {
     "en": "Accept all",
     "zh-CN": "全部接受"
@@ -8292,8 +8308,8 @@
     "zh-CN": "额度耗尽自动切换"
   },
   "settings.groups.autoFailoverDesc": {
-    "en": "Primary path: the smart-switch engine proactively cools drained credentials and emits routing signals — the desktop persists [active].group onto a usable group and hot-reloads. Fallback: exhaustion-word matching on error events.",
-    "zh-CN": "主路径:smart-switch 引擎主动冷却耗尽凭据并发路由信号,桌面端随之把默认组持久化迁移到可用组并热重载;兜底:错误事件的耗尽文案匹配。"
+    "en": "When the active model group is fully drained (all credentials cooled down), switch [active].group strictly following [routing.main].fallbacks in order across enabled, healthy groups. Never blind-picks unrelated groups or triggers on generic error text.",
+    "zh-CN": "仅当当前活跃模型组全部凭据冷却耗尽时，严格按 [routing.main].fallbacks 顺序切换到已启用且健康的备用组；绝不盲选无关模型组，也不按泛化报错文案误切。"
   },
   "settings.groups.autoFailoverLabel": {
     "en": "Follow the engine onto the next model group when a group is drained",
