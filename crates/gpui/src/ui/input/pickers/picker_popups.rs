@@ -374,15 +374,12 @@ pub(crate) fn is_active_model_target(
     tgt: &ModelPickTarget,
 ) -> bool {
     let (cur_group, cur_model) = current_spec.split_once('/').unwrap_or((current_spec, ""));
-    let cur_cred = current_credential.map(str::trim).filter(|s| !s.is_empty());
-    let tgt_cred = tgt.credential.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let cred_matches = match (tgt_cred, cur_cred) {
-        (Some(tc), Some(cc)) => tc == cc,
-        (Some(_), None) => false,
-        (None, Some(_)) => false,
-        (None, None) => true,
-    };
-    cur_group == tgt.group && (tgt.model.is_empty() || cur_model == tgt.model) && cred_matches
+    fn norm(s: Option<&str>) -> Option<&str> {
+        s.map(str::trim).filter(|v| !v.is_empty())
+    }
+    cur_group == tgt.group
+        && (tgt.model.is_empty() || cur_model == tgt.model)
+        && norm(tgt.credential.as_deref()) == norm(current_credential)
 }
 
 fn picker_row<F>(id: String, label: String, t: &ZhuyeTheme, on_click: F) -> AnyElement

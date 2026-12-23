@@ -113,7 +113,9 @@ impl ChatView {
             remote_session: None,
             remote_kh_prompt: None,
             remote_reconnecting: false,
-            last_chrome_key: (None, true, 0, false, false, false, 0, None, None, 0, None, None),
+            last_chrome_key: (
+                None, true, 0, false, false, false, 0, None, None, 0, None, None,
+            ),
         };
         this.install_observers(cx);
         this.sync_session_binding(cx);

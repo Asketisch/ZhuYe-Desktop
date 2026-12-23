@@ -317,7 +317,10 @@ mod tests {
         let reparsed = load_from_str(&persisted).expect("valid config.toml");
         assert_eq!(reparsed.active.group.as_deref(), Some("g2"));
         assert_eq!(
-            reparsed.routing.as_ref().and_then(|r| r.main.primary.as_deref()),
+            reparsed
+                .routing
+                .as_ref()
+                .and_then(|r| r.main.primary.as_deref()),
             None
         );
 
@@ -329,10 +332,18 @@ mod tests {
             },
             ..Default::default()
         });
-        crate::services::config::apply_model_switch(&mut cfg_for_model, "g2", "claude-opus-4", None)
-            .expect("apply_model_switch succeeds");
+        crate::services::config::apply_model_switch(
+            &mut cfg_for_model,
+            "g2",
+            "claude-opus-4",
+            None,
+        )
+        .expect("apply_model_switch succeeds");
         assert_eq!(
-            cfg_for_model.routing.as_ref().and_then(|r| r.main.primary.as_deref()),
+            cfg_for_model
+                .routing
+                .as_ref()
+                .and_then(|r| r.main.primary.as_deref()),
             None
         );
     }

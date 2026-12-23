@@ -199,7 +199,10 @@ pub(crate) fn disable_plugin_smart_switch_polling(
             .entry(key.to_string())
             .or_insert_with(|| serde_json::json!({}));
         if let Some(obj) = entry.as_object_mut() {
-            obj.insert("smart_switch_polling".to_string(), serde_json::Value::Bool(false));
+            obj.insert(
+                "smart_switch_polling".to_string(),
+                serde_json::Value::Bool(false),
+            );
         } else {
             *entry = serde_json::json!({ "smart_switch_polling": false });
         }

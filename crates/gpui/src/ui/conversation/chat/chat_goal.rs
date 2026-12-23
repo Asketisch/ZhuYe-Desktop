@@ -308,13 +308,17 @@ pub(crate) fn render_plan_failover_banner(
                 .child(text),
         )
         .child(
-            pill_btn("chat-failover-dismiss", tr("failover.dismiss", cx), false, t).on_click(
-                |_, _, cx| {
-                    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                        h.0.update(cx, |s, cx| s.dismiss_plan_failover(cx));
-                    }
-                },
-            ),
+            pill_btn(
+                "chat-failover-dismiss",
+                tr("failover.dismiss", cx),
+                false,
+                t,
+            )
+            .on_click(|_, _, cx| {
+                if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                    h.0.update(cx, |s, cx| s.dismiss_plan_failover(cx));
+                }
+            }),
         )
         .into_any_element()
 }

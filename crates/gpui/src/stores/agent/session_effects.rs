@@ -145,7 +145,7 @@ pub fn apply_effort_selection(effort: ReasoningEffortMirror, cx: &mut App) {
                 Err(join_err) => Some(format!("切换思考强度失败: {join_err}")),
             };
             if let (Some(msg), Some(h)) = (err_msg, store_h) {
-                let _ = h.0.update(cx, |s, cx| s.push_toast(ToastKind::Error, msg, cx));
+                h.0.update(cx, |s, cx| s.push_toast(ToastKind::Error, msg, cx));
             }
         })
         .detach();
@@ -160,7 +160,10 @@ pub(crate) fn pin_created_session_defaults(
 ) {
     promote_new_session_prefs(prefs, new_session_id);
     if let Ok(tid) = ThreadId::parse_str(new_session_id) {
-        agent.set_pinned_approval_policy(Some(tid), read_approval_policy(prefs, Some(new_session_id)));
+        agent.set_pinned_approval_policy(
+            Some(tid),
+            read_approval_policy(prefs, Some(new_session_id)),
+        );
         if let Some(effort) = read_effort_preference(prefs, Some(new_session_id)) {
             agent.set_pinned_effort(Some(tid), effort);
         }

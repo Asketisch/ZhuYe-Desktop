@@ -417,7 +417,8 @@ pub fn collect_chat_model_targets(
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                && (multi_cred || (!known_in_meta.contains(cm) && emitted_models.insert(cm.to_string())))
+                && (multi_cred
+                    || (!known_in_meta.contains(cm) && emitted_models.insert(cm.to_string())))
             {
                 targets.push(ChatModelTarget {
                     group_id: gid.to_string(),

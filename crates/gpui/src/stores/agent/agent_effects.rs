@@ -222,7 +222,7 @@ impl AgentStore {
                             .map_err(|e| e.msg)
                     })
                     .await;
-                let _ = entity.update(cx, |store, cx| match res {
+                entity.update(cx, |store, cx| match res {
                     Ok(Ok(())) => {
                         store.failover.record_switch_committed();
                         store.state.plan_failover =

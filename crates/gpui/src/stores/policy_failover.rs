@@ -76,7 +76,13 @@ impl PlanFailoverController {
                 if active.is_empty() || drained != active {
                     return FailoverOutcome::None;
                 }
-                self.evaluate_active_drained(active, &ev.reason, cfg, enabled_groups, drained_groups)
+                self.evaluate_active_drained(
+                    active,
+                    &ev.reason,
+                    cfg,
+                    enabled_groups,
+                    drained_groups,
+                )
             }
             RoutingEventKind::SpecFallback => {
                 let from_group = cfg.active.group.as_deref().unwrap_or("").trim();
@@ -152,9 +158,14 @@ impl PlanFailoverController {
         {
             return FailoverOutcome::None;
         }
-        if let Some(target) =
-            pick_fallback_group(cfg, active_group, enabled_groups, drained_groups, &self.recently_failed_groups, now)
-        {
+        if let Some(target) = pick_fallback_group(
+            cfg,
+            active_group,
+            enabled_groups,
+            drained_groups,
+            &self.recently_failed_groups,
+            now,
+        ) {
             self.in_flight_target = Some(target.clone());
             return FailoverOutcome::Switch(FailoverDecision {
                 from_group: active_group.to_string(),
@@ -228,10 +239,7 @@ fn is_group_usable(
             .iter()
             .any(|c| !c.api_key.trim().is_empty())
         || group.endpoint == "ollama";
-    let has_model = group
-        .model
-        .as_deref()
-        .is_some_and(|m| !m.trim().is_empty())
+    let has_model = group.model.as_deref().is_some_and(|m| !m.trim().is_empty())
         || group
             .credentials
             .iter()
@@ -300,7 +308,9 @@ mod tests {
             &HashSet::new(),
             true,
         );
-        assert!(matches!(out, FailoverOutcome::NoFallback { ref from_group, .. } if from_group == "g1"));
+        assert!(
+            matches!(out, FailoverOutcome::NoFallback { ref from_group, .. } if from_group == "g1")
+        );
     }
 
     #[test]

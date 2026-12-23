@@ -67,7 +67,11 @@ pub fn read_approval_policy(prefs: &PreferencesStore, session_id: Option<&str>) 
         d.approval_policies
             .get(key)
             .copied()
-            .or_else(|| is_new_session_key(key).then_some(d.last_approval_policy).flatten())
+            .or_else(|| {
+                is_new_session_key(key)
+                    .then_some(d.last_approval_policy)
+                    .flatten()
+            })
             .unwrap_or(ApprovalPolicy::Auto)
     })
 }
@@ -123,10 +127,11 @@ pub fn read_permission_preference(
 ) -> Option<String> {
     let key = session_pref_key(session_id);
     prefs.read(|d| {
-        d.permission_modes
-            .get(key)
-            .cloned()
-            .or_else(|| is_new_session_key(key).then(|| d.last_permission_mode.clone()).flatten())
+        d.permission_modes.get(key).cloned().or_else(|| {
+            is_new_session_key(key)
+                .then(|| d.last_permission_mode.clone())
+                .flatten()
+        })
     })
 }
 
@@ -154,10 +159,11 @@ pub fn read_prompt_selection(
 ) -> Option<PromptSelection> {
     let key = session_pref_key(session_id);
     prefs.read(|d| {
-        d.prompt_selections
-            .get(key)
-            .cloned()
-            .or_else(|| is_new_session_key(key).then(|| d.last_prompt_selection.clone()).flatten())
+        d.prompt_selections.get(key).cloned().or_else(|| {
+            is_new_session_key(key)
+                .then(|| d.last_prompt_selection.clone())
+                .flatten()
+        })
     })
 }
 
