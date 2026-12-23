@@ -69,13 +69,21 @@ async fn resolve_remote_asset_sha256_checked(
             if let Some(hex) = sums.get(q.asset_name).cloned() {
                 return Ok(hex);
             }
+            // `SHA256SUMS.txt` 解析为 HashMap，键序不稳定；必须按最高语义版本选取，
+            // 否则同平台多版本并存时提示的“最新发布版本”会随机漂移。
             let published_ver = sums
                 .keys()
                 .filter_map(|k| parse_plugin_asset_name(k))
-                .find(|(name, _, triple, _)| {
+                .filter(|(name, _, triple, _)| {
                     *name == REMOTE_PLUGIN_NAME && *triple == q.target_triple
                 })
-                .map(|(_, ver, _, _)| ver);
+                .map(|(_, ver, _, _)| ver)
+                .max_by(
+                    |a, b| match (semver::Version::parse(a), semver::Version::parse(b)) {
+                        (Ok(va), Ok(vb)) => va.cmp(&vb),
+                        _ => a.cmp(b),
+                    },
+                );
             let detail = match published_ver {
                 Some(v) => format!("（当前 {} 最新发布版本为 v{v}）", q.tag),
                 None => String::new(),
