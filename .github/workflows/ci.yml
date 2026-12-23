@@ -372,9 +372,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $binDir = 'C:\zhuye-ci-bin'
           New-Item -ItemType Directory -Force -Path $binDir | Out-Null
-          $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/Asketisch/ZhuYe/releases/latest' -Headers @{ 'User-Agent' = 'ZhuYe-CI' }
+          # 修复原因/依据：此前请求 releases/latest 会在上游发布新版（如 v0.1.30）而 submodule 仍停留在旧版（v0.1.29）时触发自动版本对齐降级，改与 domain/submodule_cli.rs 单一事实源一致。
+          $subVer = python -c "import tomllib; print(tomllib.load(open('zhuye-agent/Cargo.toml','rb'))['workspace']['package']['version'])"
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($subVer)) { throw "Failed to parse zhuye-agent submodule version from zhuye-agent/Cargo.toml" }
+          $subTag = "v$($subVer.Trim().TrimStart('v', 'V'))"
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/Asketisch/ZhuYe/releases/tags/$subTag" -Headers @{ 'User-Agent' = 'ZhuYe-CI' }
           $asset = $rel.assets | Where-Object { $_.name -like '*x86_64-pc-windows-msvc.zip' } | Select-Object -First 1
-          if (-not $asset) { throw "Upstream x86_64-pc-windows-msvc.zip asset not found" }
+          if (-not $asset) { throw "Upstream $subTag x86_64-pc-windows-msvc.zip asset not found" }
           $zipPath = Join-Path $env:TEMP $asset.name
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipPath
           Expand-Archive -Path $zipPath -DestinationPath (Join-Path $env:TEMP 'zhuye-cli-extract') -Force
