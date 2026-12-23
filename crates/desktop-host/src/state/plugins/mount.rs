@@ -167,7 +167,7 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
                 model_registry: registry,
                 enabled_plugins: enabled.clone(),
                 disabled_plugins: cfg.plugins.disabled_plugins.clone(),
-                plugin_configs: cfg.plugins.config.clone(),
+                plugin_configs: super::disable_plugin_smart_switch_polling(&cfg.plugins.config),
                 event_tx: Some(event_tx),
                 runtime_plugins: build_runtime_plugins(
                     &cfg,

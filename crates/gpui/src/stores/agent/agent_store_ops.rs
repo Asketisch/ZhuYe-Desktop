@@ -14,13 +14,10 @@ use zhuye_protocol::{
 use super::agent_store::AgentStore;
 use crate::app::HostRuntime;
 use crate::stores::notify::active_pending_interaction_count;
-use crate::stores::policy::{
-    clear_stale_prompt_selection, promote_new_session_prefs, read_approval_policy,
-    read_permission_preference, read_prompt_selection,
-};
+use crate::stores::policy::promote_new_session_prefs;
 use crate::stores::preferences::{NEW_SESSION_DRAFT_KEY, PreferencesStore};
 use crate::stores::reducer::push_toast;
-use crate::stores::session_effects::read_submit_policy_snapshot;
+use crate::stores::session_effects::{pin_created_session_defaults, read_submit_policy_snapshot};
 use crate::stores::turns::{append_item, mark_turn, user_attachments_from_items};
 use crate::stores::types::{ToastKind, TurnItem, TurnRunStatus};
 use crate::ui::nav::NavController;
@@ -134,48 +131,31 @@ impl AgentStore {
         });
     }
 
-    /// 新会话 ID 落定后转正 `'new'` 键偏好并同步恢复权限模式与提示词选择。
+    /// 新会话 ID 落定或历史会话绑定后同步审批策略、工作模式、提示词与思考强度。
     pub fn sync_new_session_policies(
-        &self,
+        &mut self,
         session_id: &str,
         has_records: bool,
         agent: &MinimalAgent,
         cx: &App,
     ) {
-        let Some(prefs) = cx.try_global::<PreferencesStore>() else {
-            return;
-        };
-        promote_new_session_prefs(prefs, session_id);
-        let pinned_policy = read_approval_policy(prefs, Some(session_id));
-        if let Ok(tid) = zhuye_protocol::ThreadId::parse_str(session_id) {
-            agent.set_pinned_approval_policy(Some(tid), pinned_policy);
-        }
-        if !has_records
-            && let Some(mode) = read_permission_preference(prefs, Some(session_id))
-            && mode != self.state.current.permission_mode
-        {
-            let agent_clone = agent.clone();
-            agent.spawn_task(async move {
-                let _ = services::agent::set_permission_mode(&agent_clone, &mode).await;
-            });
-        }
-        if let Some(sel) = read_prompt_selection(prefs, Some(session_id)) {
-            if services::prompts::is_prompt_selection_valid(agent, &sel) {
-                let agent_clone = agent.clone();
-                agent.spawn_task(async move {
-                    let _ = services::prompts::prompt_command(
-                        &agent_clone,
-                        zhuye_protocol::op_prompt::PromptAction::Select {
-                            selection: Some(sel),
-                        },
-                    )
-                    .await;
-                });
+        if let Some(effort) = crate::stores::session_effects::sync_bound_session_policies(
+            session_id,
+            has_records,
+            &self.state.current.permission_mode,
+            agent,
+            cx,
+        ) {
+            if let Some(session) = self.state.current.session.as_mut() {
+                session.effort = Some(effort);
             } else {
-                clear_stale_prompt_selection(prefs, Some(session_id));
+                self.state.current.session = Some(crate::stores::types::SessionConfigMirror {
+                    session_id: session_id.to_string(),
+                    model: String::new(),
+                    provider: String::new(),
+                    effort: Some(effort),
+                });
             }
-        } else {
-            let _ = PromptSelection::Default;
         }
     }
 
@@ -231,7 +211,7 @@ impl AgentStore {
             self.state.current.workspace = resolved_ws;
             self.state.current.session_list_synced = false;
             if let Some(prefs) = cx.try_global::<PreferencesStore>() {
-                promote_new_session_prefs(prefs, &new_sid);
+                pin_created_session_defaults(prefs, &new_sid, &agent);
                 prefs.write_draft(NEW_SESSION_DRAFT_KEY, "");
             }
             Some(new_sid)

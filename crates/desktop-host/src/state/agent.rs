@@ -114,6 +114,12 @@ pub(crate) struct MinimalAgentInner {
     >,
     /// 尚未绑定正式 `ThreadId` 前（首页新建会话前）用户选定的审批策略占位。
     pub pending_unbound_approval_policy: ParkingMutex<Option<zhuye_protocol::ApprovalPolicy>>,
+    /// 每会话固定的思考强度（切换/重绑时保留），防止热重绑与新建占位回落默认值。
+    pub pinned_efforts: ParkingMutex<
+        std::collections::HashMap<zhuye_protocol::ThreadId, zhuye_protocol::ReasoningEffortMirror>,
+    >,
+    /// 尚未绑定正式 `ThreadId` 前（首页新建会话前）用户选定的思考强度占位。
+    pub pending_unbound_effort: ParkingMutex<Option<zhuye_protocol::ReasoningEffortMirror>>,
     /// 尚未绑定正式 `ThreadId` 前（首页新建会话前）用户选定的提示词选择占位。
     pub pending_unbound_prompt_selection: ParkingMutex<Option<zhuye_protocol::PromptSelection>>,
     /// 各会话最近一次观察到的活跃 Goal 快照（用于 `TurnAborted`/终态结算时留存可恢复断点）。
@@ -298,6 +304,8 @@ fn build_empty_inner_with_config(
         goal_queue: ParkingMutex::new(None),
         pinned_approval_policies: ParkingMutex::new(std::collections::HashMap::new()),
         pending_unbound_approval_policy: ParkingMutex::new(None),
+        pinned_efforts: ParkingMutex::new(std::collections::HashMap::new()),
+        pending_unbound_effort: ParkingMutex::new(None),
         pending_unbound_prompt_selection: ParkingMutex::new(None),
         active_goal_cache: ParkingMutex::new(std::collections::HashMap::new()),
         recent_goal_stop_error: ParkingMutex::new(std::collections::HashMap::new()),

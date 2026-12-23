@@ -327,15 +327,9 @@ fn execute_local_slash(cmd: &str, arg: String, cx: &mut App) -> SlashOutcome {
                 );
                 return SlashOutcome::Handled;
             }
-            if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
-                cx.spawn(async move |_| {
-                    let _ = host
-                        .spawn_agent(|agent| async move {
-                            services::effort::set_effort(&agent, &arg).await
-                        })
-                        .await;
-                })
-                .detach();
+            match services::effort::parse_effort(&arg) {
+                Ok(effort) => crate::stores::session_effects::apply_effort_selection(effort, cx),
+                Err(err) => notify_toast(ToastKind::Error, err.msg, cx),
             }
             SlashOutcome::Handled
         }

@@ -33,35 +33,40 @@ pub async fn set_effort(agent: &MinimalAgent, level: &str) -> HostResult<String>
     set_effort_typed(agent, effort).await
 }
 
-/// 设置 reasoning effort（强类型直连版）。
+/// 设置 reasoning effort（强类型直连版）：先同步写入固定槽与存活线程，再投递 `Op::SetEffort` 失效前缀缓存。
 pub async fn set_effort_typed(
     agent: &MinimalAgent,
     effort: ReasoningEffortMirror,
 ) -> HostResult<String> {
+    agent.set_pinned_effort(agent.bound_session_id(), effort);
+    if agent.current_thread().is_none() {
+        return Ok(String::new());
+    }
     agent
         .submit_op(Op::SetEffort { effort })
         .await
         .map_err(HostError::from)
 }
 
-/// 读回当前 reasoning effort（`AgentConfig::current_effort`）。
-///
-/// 线程未安装（pre-install）时回落默认 `"low"`。
+/// 读回当前 reasoning effort（优先存活 `AgentConfig::current_effort`，否则回退每会话/未建绑固定槽，再默认 `"low"`）。
 pub fn get_effort(agent: &MinimalAgent) -> String {
-    let Some(thread) = agent.current_thread() else {
-        return "low".to_string();
-    };
-    effort_name(thread.config().current_effort()).to_string()
+    let effort = agent
+        .current_thread()
+        .map(|thread| thread.config().current_effort())
+        .or_else(|| agent.effective_pinned_effort(agent.bound_session_id()))
+        .unwrap_or(ReasoningEffortMirror::Low);
+    effort_name(effort).to_string()
 }
 
 /// 读取当前会话的思考强度能力快照。
 pub fn effort_capability(agent: &MinimalAgent) -> EffortCapability {
     let model = agent.read_cfg(|cfg| cfg.resolved_model_spec().unwrap_or_default());
 
-    let requested = match agent.current_thread() {
-        Some(thread) => thread.config().current_effort(),
-        None => ReasoningEffortMirror::Low,
-    };
+    let requested = agent
+        .current_thread()
+        .map(|thread| thread.config().current_effort())
+        .or_else(|| agent.effective_pinned_effort(agent.bound_session_id()))
+        .unwrap_or(ReasoningEffortMirror::Low);
     let desired = zhuye_llm::ReasoningEffort::from(requested);
 
     let supported: Vec<String> = zhuye_llm::reasoning_effort::effort_menu_for_model(&model)
@@ -126,5 +131,16 @@ mod tests {
         assert_eq!(parse_effort("max").unwrap(), ReasoningEffortMirror::Max);
         assert_eq!(parse_effort("ULTRA").unwrap(), ReasoningEffortMirror::Ultra);
         assert!(parse_effort("nope").is_err());
+    }
+
+    #[tokio::test]
+    async fn set_effort_typed_updates_pinned_slot_without_thread() {
+        let agent = MinimalAgent::new_empty_isolated();
+        assert_eq!(get_effort(&agent), "low");
+        set_effort_typed(&agent, ReasoningEffortMirror::High)
+            .await
+            .expect("pre-install set_effort_typed succeeds");
+        assert_eq!(get_effort(&agent), "high");
+        assert_eq!(effort_capability(&agent).requested, "high");
     }
 }

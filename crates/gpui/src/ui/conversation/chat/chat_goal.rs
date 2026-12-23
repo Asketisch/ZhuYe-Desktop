@@ -270,3 +270,51 @@ pub(crate) fn render_goal_resume_banner(
         )
         .into_any_element()
 }
+
+/// 渲染跨模型组 Failover（持久化切组或单次 `SpecFallback` 临时回退）顶部提示横幅。
+pub(crate) fn render_plan_failover_banner(
+    banner: &crate::stores::types::PlanFailoverBanner,
+    t: &ZhuyeTheme,
+    cx: &App,
+) -> AnyElement {
+    let key = if banner.temporary {
+        "failover.temporaryBanner"
+    } else {
+        "failover.switchedBanner"
+    };
+    let text = tr_vars(
+        key,
+        &[("from", banner.from.clone()), ("to", banner.to.clone())],
+        cx,
+    );
+    div()
+        .id("chat-failover-banner")
+        .mx(px(16.0))
+        .mt(px(8.0))
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(px(crate::theme::tokens::RADIUS_SM))
+        .bg(t.warn_bg)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(px(t.fs_xs))
+                .text_color(t.warn)
+                .child(text),
+        )
+        .child(
+            pill_btn("chat-failover-dismiss", tr("failover.dismiss", cx), false, t).on_click(
+                |_, _, cx| {
+                    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                        h.0.update(cx, |s, cx| s.dismiss_plan_failover(cx));
+                    }
+                },
+            ),
+        )
+        .into_any_element()
+}

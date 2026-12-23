@@ -301,6 +301,12 @@ pub(crate) async fn hot_reload_provider_stack(
         return finish_reload(agent, reload_errors);
     };
     let current_mode = agent.sessions().current_permission_mode();
+    if !diff.contains(ConfigSection::Model)
+        && agent.effective_pinned_effort(Some(sid)).is_none()
+        && let Some(thread) = agent.current_thread()
+    {
+        agent.set_pinned_effort(Some(sid), thread.config().current_effort());
+    }
     let preload = match crate::session_replay::replay_for_preload(&sid).await {
         Ok(p) => p,
         Err(e) => {

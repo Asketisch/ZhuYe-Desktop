@@ -26,8 +26,9 @@
 | `notify.rs` | Agent 通知门控、消息截断与 Dock 徽标联动。 |
 | `pending_gates.rs` | 引擎挂起交互快照到合成协议事件的转换。 |
 | `plugin_ui/` | 桌面端 WASM 插件前端状态单源（贡献索引、SDUI 视图缓存、上游 8 类 `PluginUiHints` 插槽聚合、状态栏芯片、角标、权限弹窗队列与 DevTools 日志）。 |
-| `policy.rs` | 策略控制器合集：图片来源标注、逐会话权限/提示词偏好、自动压缩与跨模型组 Failover。 |
-| `preferences.rs` | 桌面 GPUI 前端偏好与布局状态的原子 JSON 持久化（`~/.zhuye/gpui-prefs.json`）。 |
+| `policy.rs` | 策略控制器合集：图片来源标注、逐会话权限/提示词/思考强度偏好与 `last_*` 继承、自动压缩。 |
+| `policy_failover.rs` | 严格版跨模型组 Failover 决策器（仅遵循 `routing.main.fallbacks` 顺序，禁止盲选与 `SpecFallback` 持久化）。 |
+| `preferences.rs` | 桌面 GPUI 前端偏好与布局状态的原子 JSON 持久化（`~/.zhuye/gpui-prefs.json`，含 `efforts` 与 `last_*` 继承槽）。 |
 | `preferences_tests.rs` | `PreferencesStore` 单元测试：原子落盘、首页临时草稿隔离、旧版 Dock 迁移与下载加速偏好持久化。 |
 | `queue.rs` | 会话隔离发送队列与派生态选择器。 |
 | `reducer.rs` | 协议事件全覆盖状态归约器（穷举匹配 `zhuye_protocol::EventMsg` 全部 76 个变体）。 |

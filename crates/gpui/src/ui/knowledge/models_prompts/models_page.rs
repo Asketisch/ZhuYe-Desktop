@@ -107,11 +107,7 @@ impl ModelsPageView {
             .try_global::<crate::stores::PreferencesStore>()
             .and_then(|prefs| crate::stores::policy::read_prompt_selection(prefs, None));
         cx.spawn(async move |weak, cx| {
-            let m = if model.trim().is_empty() {
-                "default".to_string()
-            } else {
-                model
-            };
+            let m = model.trim().to_string();
             let res = host
                 .spawn_agent(|agent| async move {
                     if let Some(sel) = saved_new_prompt.as_ref() {
@@ -138,18 +134,17 @@ impl ModelsPageView {
     }
 
     fn pick_effort(&mut self, level: String, cx: &mut Context<Self>) {
-        let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-            return;
-        };
-        cx.spawn(async move |weak, cx| {
-            let _ = host
-                .spawn_agent(
-                    |agent| async move { services::effort::set_effort(&agent, &level).await },
-                )
-                .await;
-            let _ = weak.update(cx, |this, cx| this.refresh(cx));
-        })
-        .detach();
+        match services::effort::parse_effort(&level) {
+            Ok(effort) => {
+                crate::stores::session_effects::apply_effort_selection(effort, cx);
+                self.refresh(cx);
+            }
+            Err(err) => {
+                if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                    h.0.update(cx, |s, cx| s.push_toast(ToastKind::Error, err.msg, cx));
+                }
+            }
+        }
     }
 }
 

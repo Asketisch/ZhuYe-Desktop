@@ -206,7 +206,6 @@ pub(super) fn apply_error_event(
         ToastKind::Error,
         format!("[{}] {}", ev.code, ev.message),
     ));
-    effects.error_failover_check = Some((ev.code.clone(), ev.message.clone(), ev.details.clone()));
     if ev.code == "PROMPT_PROFILE_NOT_FOUND" {
         effects.clear_stale_prompt_selection = true;
     }

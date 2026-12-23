@@ -8,7 +8,8 @@ use zhuye_protocol::{PermissionMode, PromptAction, PromptGroup, PromptSelection}
 
 use crate::app::HostRuntime;
 use crate::stores::policy::{
-    read_prompt_selection, write_permission_preference, write_prompt_selection,
+    read_prompt_selection, write_last_prompt_selection, write_permission_preference,
+    write_prompt_selection,
 };
 use crate::stores::types::PromptState;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
@@ -149,6 +150,7 @@ pub(crate) fn apply_prompt_pick(
     );
     if let Some(prefs) = cx.try_global::<PreferencesStore>() {
         write_prompt_selection(prefs, session_id, selection.clone());
+        write_last_prompt_selection(prefs, selection.clone());
         if switch_to_plan {
             write_permission_preference(prefs, session_id, "plan");
         }

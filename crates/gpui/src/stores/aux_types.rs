@@ -206,6 +206,8 @@ pub struct PlanFailoverBanner {
     pub to: String,
     pub reason: String,
     pub at: u64,
+    #[serde(default)]
+    pub temporary: bool,
 }
 
 /// 会话流内问题选项卡的生命周期状态（供实时渲染与历史重放共用）。

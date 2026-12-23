@@ -10,6 +10,7 @@ pub mod notify;
 mod pending_gates;
 pub mod plugin_ui;
 pub mod policy;
+pub mod policy_failover;
 pub mod preferences;
 pub mod queue;
 pub mod reducer;

@@ -116,6 +116,19 @@ fn bundled_tool_gates_toggle_deferred_call() {
     );
 }
 
+#[test]
+fn disable_plugin_smart_switch_polling_injects_false() {
+    let mut cfg = std::collections::HashMap::new();
+    cfg.insert(
+        "model-routing".to_string(),
+        serde_json::json!({ "smart_switch_polling": true, "keep": 1 }),
+    );
+    let out = super::disable_plugin_smart_switch_polling(&cfg);
+    assert_eq!(out["model-routing"]["smart_switch_polling"], false);
+    assert_eq!(out["model-routing"]["keep"], 1);
+    assert_eq!(out["model-routing@inline"]["smart_switch_polling"], false);
+}
+
 #[tokio::test]
 async fn plugin_v2_model_routing_forwards_before_model_call_through_bridge() {
     let cfg = zhuye_config::load_from_str(
@@ -123,6 +136,7 @@ async fn plugin_v2_model_routing_forwards_before_model_call_through_bridge() {
 [[model_group]]
 id = "anthropic"
 endpoint = "anthropic"
+api_key = "sk-test"
 model = "claude-sonnet-4"
 
 [active]

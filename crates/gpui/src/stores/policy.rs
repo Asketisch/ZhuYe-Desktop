@@ -5,29 +5,19 @@ use std::time::{Duration, Instant};
 
 use regex::Regex;
 use zhuye_config::ZhuyeConfig;
-use zhuye_protocol::event_msg::{RoutingEvent, RoutingEventKind};
-use zhuye_protocol::{ApprovalPolicy, PromptSelection};
+use zhuye_protocol::{ApprovalPolicy, PromptSelection, ReasoningEffortMirror};
 
 use crate::i18n::{Locale, t_vars};
 use crate::stores::preferences::PreferencesStore;
+
+pub use crate::stores::policy_failover::{
+    FailoverDecision, FailoverOutcome, PlanFailoverController,
+};
 
 /// 默认自动压缩触发比例（占最大上下文 85%）。
 pub const DEFAULT_COMPACT_RATIO: f64 = 0.85;
 const COMPACT_RESET_RATIO: f64 = 0.50;
 const COMPACT_CHECK_THROTTLE: Duration = Duration::from_secs(30);
-const FAILOVER_DEBOUNCE: Duration = Duration::from_secs(60);
-
-const EXHAUSTION_PATTERNS: &[&str] = &[
-    "all_credentials_exhausted",
-    "usage limit",
-    "usagelimit",
-    "quota",
-    "insufficient",
-    "balance",
-    "额度",
-    "余额",
-    "配额",
-];
 
 // ── 1. 图片附件来源标注（imageProvenance.ts） ────────────────────────────
 
@@ -61,20 +51,25 @@ pub fn is_image_marker_text(text: &str) -> bool {
     re.is_match(text.trim())
 }
 
-// ── 2. 会话级审批 / 模式 / 提示词偏好迁移 ─────────────────────────────────
+// ── 2. 会话级审批 / 模式 / 提示词 / 思考强度偏好迁移 ─────────────────────
 
 fn session_pref_key(session_id: Option<&str>) -> &str {
     session_id.filter(|s| !s.is_empty()).unwrap_or("new")
 }
 
+fn is_new_session_key(key: &str) -> bool {
+    key == "new"
+}
+
 pub fn read_approval_policy(prefs: &PreferencesStore, session_id: Option<&str>) -> ApprovalPolicy {
     let key = session_pref_key(session_id);
-    prefs
-        .snapshot()
-        .approval_policies
-        .get(key)
-        .copied()
-        .unwrap_or(ApprovalPolicy::Auto)
+    prefs.read(|d| {
+        d.approval_policies
+            .get(key)
+            .copied()
+            .or_else(|| is_new_session_key(key).then_some(d.last_approval_policy).flatten())
+            .unwrap_or(ApprovalPolicy::Auto)
+    })
 }
 
 pub fn write_approval_policy(
@@ -88,17 +83,36 @@ pub fn write_approval_policy(
     });
 }
 
-/// 会话创建落定后，把预创建 `"new"` 键下的审批与工作模式/提示词选择转正到正式会话 id。
+/// 记录最近一次由用户显式选择的审批策略（仅在显式操作处调用，供新建会话默认继承）。
+pub fn write_last_approval_policy(prefs: &PreferencesStore, policy: ApprovalPolicy) {
+    prefs.update(|d| {
+        d.last_approval_policy = Some(policy);
+    });
+}
+
+/// 会话创建落定后，把预创建 `"new"` 键下的偏好（若缺失则回落 `last_*` 继承值）转正到正式会话 id，且不清空 `last_*`。
 pub fn promote_new_session_prefs(prefs: &PreferencesStore, new_session_id: &str) {
     prefs.update(|d| {
-        if let Some(p) = d.approval_policies.remove("new") {
-            d.approval_policies.insert(new_session_id.to_string(), p);
+        let sid = new_session_id.to_string();
+        if let Some(p) = d.approval_policies.remove("new").or(d.last_approval_policy) {
+            d.approval_policies.entry(sid.clone()).or_insert(p);
         }
-        if let Some(m) = d.permission_modes.remove("new") {
-            d.permission_modes.insert(new_session_id.to_string(), m);
+        if let Some(m) = d
+            .permission_modes
+            .remove("new")
+            .or_else(|| d.last_permission_mode.clone())
+        {
+            d.permission_modes.entry(sid.clone()).or_insert(m);
         }
-        if let Some(s) = d.prompt_selections.remove("new") {
-            d.prompt_selections.insert(new_session_id.to_string(), s);
+        if let Some(s) = d
+            .prompt_selections
+            .remove("new")
+            .or_else(|| d.last_prompt_selection.clone())
+        {
+            d.prompt_selections.entry(sid.clone()).or_insert(s);
+        }
+        if let Some(e) = d.efforts.remove("new").or(d.last_effort) {
+            d.efforts.entry(sid).or_insert(e);
         }
     });
 }
@@ -108,7 +122,12 @@ pub fn read_permission_preference(
     session_id: Option<&str>,
 ) -> Option<String> {
     let key = session_pref_key(session_id);
-    prefs.snapshot().permission_modes.get(key).cloned()
+    prefs.read(|d| {
+        d.permission_modes
+            .get(key)
+            .cloned()
+            .or_else(|| is_new_session_key(key).then(|| d.last_permission_mode.clone()).flatten())
+    })
 }
 
 pub fn write_permission_preference(prefs: &PreferencesStore, session_id: Option<&str>, mode: &str) {
@@ -118,12 +137,28 @@ pub fn write_permission_preference(prefs: &PreferencesStore, session_id: Option<
     });
 }
 
+/// 记录最近一次由用户显式选择的权限模式（忽略临时 `plan` 态，避免后续新会话默认落入规划模式）。
+pub fn write_last_permission_mode(prefs: &PreferencesStore, mode: &str) {
+    let trimmed = mode.trim();
+    if trimmed.is_empty() || trimmed == "plan" {
+        return;
+    }
+    prefs.update(|d| {
+        d.last_permission_mode = Some(trimmed.to_string());
+    });
+}
+
 pub fn read_prompt_selection(
     prefs: &PreferencesStore,
     session_id: Option<&str>,
 ) -> Option<PromptSelection> {
     let key = session_pref_key(session_id);
-    prefs.snapshot().prompt_selections.get(key).cloned()
+    prefs.read(|d| {
+        d.prompt_selections
+            .get(key)
+            .cloned()
+            .or_else(|| is_new_session_key(key).then(|| d.last_prompt_selection.clone()).flatten())
+    })
 }
 
 pub fn write_prompt_selection(
@@ -134,6 +169,44 @@ pub fn write_prompt_selection(
     let key = session_pref_key(session_id).to_string();
     prefs.update(|d| {
         d.prompt_selections.insert(key, selection);
+    });
+}
+
+/// 记录最近一次由用户显式选择的提示词配置（供新建会话默认继承）。
+pub fn write_last_prompt_selection(prefs: &PreferencesStore, selection: PromptSelection) {
+    prefs.update(|d| {
+        d.last_prompt_selection = Some(selection);
+    });
+}
+
+pub fn read_effort_preference(
+    prefs: &PreferencesStore,
+    session_id: Option<&str>,
+) -> Option<ReasoningEffortMirror> {
+    let key = session_pref_key(session_id);
+    prefs.read(|d| {
+        d.efforts
+            .get(key)
+            .copied()
+            .or_else(|| is_new_session_key(key).then_some(d.last_effort).flatten())
+    })
+}
+
+pub fn write_effort_preference(
+    prefs: &PreferencesStore,
+    session_id: Option<&str>,
+    effort: ReasoningEffortMirror,
+) {
+    let key = session_pref_key(session_id).to_string();
+    prefs.update(|d| {
+        d.efforts.insert(key, effort);
+    });
+}
+
+/// 记录最近一次由用户显式选择的思考强度（供新建会话默认继承）。
+pub fn write_last_effort(prefs: &PreferencesStore, effort: ReasoningEffortMirror) {
+    prefs.update(|d| {
+        d.last_effort = Some(effort);
     });
 }
 
@@ -296,123 +369,6 @@ pub fn resolve_app_context_window(
     } else {
         resolve_context_window(state.current.context_window_size, model_hint, None)
     }
-}
-
-// ── 4. 跨模型组 Failover 决策器（planFailover.ts） ─────────────────────
-
-/// 额度耗尽与跨组自动切换候选决策。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FailoverDecision {
-    pub from_group: String,
-    pub to_group: String,
-    pub reason: String,
-}
-
-#[derive(Debug, Default)]
-pub struct PlanFailoverController {
-    last_switch_at: Option<Instant>,
-}
-
-impl PlanFailoverController {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// 评估 `Routing(GroupDrained | SpecFallback)` 是否需要持久化切换 `[active].group`。
-    pub fn evaluate_routing(
-        &mut self,
-        ev: &RoutingEvent,
-        cfg: &ZhuyeConfig,
-        enabled: bool,
-    ) -> Option<FailoverDecision> {
-        if !enabled {
-            return None;
-        }
-        match ev.kind {
-            RoutingEventKind::GroupDrained => {
-                let drained = ev.from_credential.as_deref().unwrap_or("");
-                self.pick_and_commit(drained, None, &ev.reason, cfg)
-            }
-            RoutingEventKind::SpecFallback => {
-                let target_spec = ev.to_credential.as_deref()?;
-                let target_group = target_spec.split('/').next()?;
-                let current_group = cfg.active.group.as_deref().unwrap_or("");
-                if target_group.is_empty() || target_group == current_group {
-                    return None;
-                }
-                self.pick_and_commit(current_group, Some(target_group), &ev.reason, cfg)
-            }
-            _ => None,
-        }
-    }
-
-    /// 按错误消息匹配兜底耗尽特征（显式排除 401/auth 错误以免掩盖密钥无效）。
-    pub fn evaluate_error(
-        &mut self,
-        code: &str,
-        message: &str,
-        details: Option<&serde_json::Value>,
-        current_group: Option<&str>,
-        cfg: &ZhuyeConfig,
-        enabled: bool,
-    ) -> Option<FailoverDecision> {
-        if !enabled {
-            return None;
-        }
-        let haystack = format!(
-            "{code} {message} {}",
-            details
-                .map(serde_json::Value::to_string)
-                .unwrap_or_default()
-        )
-        .to_ascii_lowercase();
-        if haystack.contains("401") || haystack.contains("unauthorized") {
-            return None;
-        }
-        if !EXHAUSTION_PATTERNS.iter().any(|pat| haystack.contains(pat)) {
-            return None;
-        }
-        let from = current_group.or(cfg.active.group.as_deref()).unwrap_or("");
-        self.pick_and_commit(from, None, message, cfg)
-    }
-
-    fn pick_and_commit(
-        &mut self,
-        from_group: &str,
-        target_hint: Option<&str>,
-        reason: &str,
-        cfg: &ZhuyeConfig,
-    ) -> Option<FailoverDecision> {
-        let now = Instant::now();
-        if let Some(prev) = self.last_switch_at
-            && now.duration_since(prev) < FAILOVER_DEBOUNCE
-        {
-            return None;
-        }
-        let target = target_hint
-            .filter(|t| !t.is_empty() && *t != from_group)
-            .map(str::to_string)
-            .or_else(|| pick_next_usable_group(cfg, from_group))?;
-
-        self.last_switch_at = Some(now);
-        Some(FailoverDecision {
-            from_group: from_group.to_string(),
-            to_group: target,
-            reason: reason.to_string(),
-        })
-    }
-}
-
-fn pick_next_usable_group(cfg: &ZhuyeConfig, exclude_group: &str) -> Option<String> {
-    cfg.model_group
-        .iter()
-        .find(|g| {
-            g.id != exclude_group
-                && (!g.api_key.as_deref().unwrap_or("").trim().is_empty()
-                    || g.credentials.iter().any(|c| !c.api_key.trim().is_empty())
-                    || g.endpoint == "ollama")
-        })
-        .map(|g| g.id.clone())
 }
 
 #[cfg(test)]

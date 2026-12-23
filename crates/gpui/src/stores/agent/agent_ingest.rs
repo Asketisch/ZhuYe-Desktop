@@ -82,13 +82,42 @@ impl AgentStore {
         if let Some(sid) = self.state.current.loaded_session_id.clone() {
             self.background.demote(&sid, &self.state.current);
         }
+        let is_unbound_transition = next_binding_target.is_none();
         self.binding_target_sid = next_binding_target;
         self.seq_tracker.reset();
-        let next_mode = cx
+        let (next_mode, next_policy, next_effort) = cx
             .try_global::<PreferencesStore>()
-            .and_then(|p| read_permission_preference(p, None))
-            .unwrap_or_else(|| "auto".to_string());
+            .map(|p| {
+                (
+                    read_permission_preference(p, None).unwrap_or_else(|| "auto".to_string()),
+                    crate::stores::policy::read_approval_policy(p, None),
+                    crate::stores::policy::read_effort_preference(p, None),
+                )
+            })
+            .unwrap_or_else(|| {
+                (
+                    "auto".to_string(),
+                    zhuye_protocol::ApprovalPolicy::Auto,
+                    None,
+                )
+            });
         self.state.current.reset(next_mode);
+        if is_unbound_transition {
+            if let Some(host) = cx.try_global::<crate::app::HostRuntime>() {
+                host.agent.set_pinned_approval_policy(None, next_policy);
+                if let Some(effort) = next_effort {
+                    host.agent.set_pinned_effort(None, effort);
+                }
+            }
+            if let Some(effort) = next_effort {
+                self.state.current.session = Some(crate::stores::types::SessionConfigMirror {
+                    session_id: String::new(),
+                    model: String::new(),
+                    provider: String::new(),
+                    effort: Some(effort),
+                });
+            }
+        }
         self.goal_snapshot = None;
     }
 

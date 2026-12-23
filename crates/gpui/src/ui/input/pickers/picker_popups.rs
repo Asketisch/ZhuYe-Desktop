@@ -221,7 +221,11 @@ pub(crate) fn render_picker_popup_body(
             for (idx, tgt) in st.model_targets.iter().enumerate() {
                 let tgt = tgt.clone();
                 let ent_c = ent.clone();
-                let active = is_active_model_target(&st.current_model_spec, &tgt);
+                let active = is_active_model_target(
+                    &st.current_model_spec,
+                    st.current_credential.as_deref(),
+                    &tgt,
+                );
                 let row_id = format!(
                     "mod-{idx}-{}-{}-{}",
                     tgt.group,
@@ -290,35 +294,47 @@ pub(crate) fn render_picker_popup_body(
             }
         }
         ActivePicker::Effort => {
+            let current_eff = st
+                .effort
+                .as_ref()
+                .map(|e| e.requested.as_str())
+                .unwrap_or("");
             let opts = st
                 .effort
                 .as_ref()
                 .map(|e| e.supported.clone())
                 .unwrap_or_else(|| vec!["low".into(), "medium".into(), "high".into()]);
             for lvl in opts {
+                let active = !current_eff.is_empty() && current_eff.eq_ignore_ascii_case(&lvl);
+                let label = if active {
+                    format!("✓ {lvl}")
+                } else {
+                    lvl.clone()
+                };
                 let lvl_c = lvl.clone();
                 let ent_c = ent.clone();
-                rows.push(picker_row(format!("eff-{lvl}"), lvl, &t, move |_, cx| {
-                    let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-                        return;
-                    };
-                    let lv = lvl_c.clone();
-                    let ent2 = ent_c.clone();
-                    cx.spawn(async move |cx| {
-                        let _ = host
-                            .spawn_agent(|agent| async move {
-                                services::effort::set_effort(&agent, &lv).await
-                            })
-                            .await;
-                        cx.update(|cx| {
-                            ent2.update(cx, |s, cx| {
-                                s.close(cx);
-                                s.refresh_all(cx);
-                            });
-                        });
-                    })
-                    .detach();
-                }));
+                rows.push(picker_row_styled(
+                    format!("eff-{lvl}"),
+                    label,
+                    active,
+                    &t,
+                    move |_, cx| {
+                        ent_c.update(cx, |s, cx| s.close(cx));
+                        match services::effort::parse_effort(&lvl_c) {
+                            Ok(effort) => {
+                                crate::stores::session_effects::apply_effort_selection(effort, cx);
+                                ent_c.update(cx, |s, cx| s.refresh_all(cx));
+                            }
+                            Err(err) => {
+                                if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                                    h.0.update(cx, |s, cx| {
+                                        s.push_toast(ToastKind::Error, err.msg, cx)
+                                    });
+                                }
+                            }
+                        }
+                    },
+                ));
             }
         }
         ActivePicker::Prompt => {
@@ -352,9 +368,21 @@ pub(crate) fn render_picker_popup_body(
         .into_any_element()
 }
 
-fn is_active_model_target(current_spec: &str, tgt: &ModelPickTarget) -> bool {
+pub(crate) fn is_active_model_target(
+    current_spec: &str,
+    current_credential: Option<&str>,
+    tgt: &ModelPickTarget,
+) -> bool {
     let (cur_group, cur_model) = current_spec.split_once('/').unwrap_or((current_spec, ""));
-    cur_group == tgt.group && (tgt.model.is_empty() || cur_model == tgt.model)
+    let cur_cred = current_credential.map(str::trim).filter(|s| !s.is_empty());
+    let tgt_cred = tgt.credential.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let cred_matches = match (tgt_cred, cur_cred) {
+        (Some(tc), Some(cc)) => tc == cc,
+        (Some(_), None) => false,
+        (None, Some(_)) => false,
+        (None, None) => true,
+    };
+    cur_group == tgt.group && (tgt.model.is_empty() || cur_model == tgt.model) && cred_matches
 }
 
 fn picker_row<F>(id: String, label: String, t: &ZhuyeTheme, on_click: F) -> AnyElement
@@ -422,4 +450,49 @@ where
         &elem_id,
     )
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_model_target_matches_credential_dimension() {
+        let cred_a = ModelPickTarget {
+            group: "openai".into(),
+            model: "gpt-4o".into(),
+            credential: Some("key-a".into()),
+            display: "OpenAI · gpt-4o (key-a)".into(),
+        };
+        let cred_b = ModelPickTarget {
+            group: "openai".into(),
+            model: "gpt-4o".into(),
+            credential: Some("key-b".into()),
+            display: "OpenAI · gpt-4o (key-b)".into(),
+        };
+        assert!(is_active_model_target(
+            "openai/gpt-4o",
+            Some("key-a"),
+            &cred_a
+        ));
+        assert!(!is_active_model_target(
+            "openai/gpt-4o",
+            Some("key-a"),
+            &cred_b
+        ));
+        assert!(!is_active_model_target("openai/gpt-4o", None, &cred_a));
+
+        let no_cred = ModelPickTarget {
+            group: "openai".into(),
+            model: "gpt-4o".into(),
+            credential: None,
+            display: "OpenAI · gpt-4o".into(),
+        };
+        assert!(is_active_model_target("openai/gpt-4o", None, &no_cred));
+        assert!(!is_active_model_target(
+            "openai/gpt-4o",
+            Some("key-a"),
+            &no_cred
+        ));
+    }
 }

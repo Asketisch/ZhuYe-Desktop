@@ -217,6 +217,9 @@ pub(crate) async fn switch_active_group(agent: &MinimalAgent, group_id: &str) ->
             }
             cfg.active.group = Some(target);
             cfg.active.credential = None;
+            if let Some(routing) = cfg.routing.as_mut() {
+                routing.main.primary = None;
+            }
             Ok(TxStep::Commit(()))
         },
     )
@@ -264,6 +267,13 @@ mod tests {
         let agent = MinimalAgent::new_empty_isolated();
         let mut init = ZhuyeConfig::default();
         init.active.group = Some("g1".into());
+        init.routing = Some(zhuye_config::schema::RoutingSection {
+            main: zhuye_config::schema::SpecSlotConfig {
+                primary: Some("g1/gpt-4o".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
         init.model_group.push(ModelGroupSection {
             id: "g1".into(),
             endpoint: "openai".into(),
@@ -290,6 +300,11 @@ mod tests {
             agent.read_cfg(|c| c.active.group.clone()),
             Some("g2".to_string())
         );
+        assert_eq!(
+            agent.read_cfg(|c| c.routing.as_ref().and_then(|r| r.main.primary.clone())),
+            None,
+            "切换活跃模型组必须清空 routing.main.primary，防止旧主模型继续劫持"
+        );
         assert_eq!(agent.model_spec(), "g2/claude-sonnet-4-5");
         let persisted = std::fs::read_to_string(
             agent
@@ -301,6 +316,25 @@ mod tests {
         .expect("config written to isolated disk");
         let reparsed = load_from_str(&persisted).expect("valid config.toml");
         assert_eq!(reparsed.active.group.as_deref(), Some("g2"));
+        assert_eq!(
+            reparsed.routing.as_ref().and_then(|r| r.main.primary.as_deref()),
+            None
+        );
+
+        let mut cfg_for_model = reparsed;
+        cfg_for_model.routing = Some(zhuye_config::schema::RoutingSection {
+            main: zhuye_config::schema::SpecSlotConfig {
+                primary: Some("g1/gpt-4o".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        crate::services::config::apply_model_switch(&mut cfg_for_model, "g2", "claude-opus-4", None)
+            .expect("apply_model_switch succeeds");
+        assert_eq!(
+            cfg_for_model.routing.as_ref().and_then(|r| r.main.primary.as_deref()),
+            None
+        );
     }
 
     #[tokio::test]

@@ -199,7 +199,11 @@ pub fn construct_thread_with_restore(
         // headless 同款接线,此前桌面端未接 —— GUI 会话初始恒为 low,用户
         // 配置的默认档位死信)。运行时 `Op::SetEffort` 仍可随时覆盖;每次
         // bind 重建线程都重新读配置,设置页改档后重绑即生效。
-        .with_initial_effort(cfg_snapshot.resolve_reasoning_effort())
+        .with_initial_effort(
+            agent
+                .effective_pinned_effort(sid)
+                .or_else(|| cfg_snapshot.resolve_reasoning_effort()),
+        )
         // 上下文窗口覆盖表:`[context_windows]` / `[model].context_window`
         // → 运行时查找表(exec bootstrap 同款装配)。此前桌面未装配,
         // SessionConfigured.context_window_size 恒走内置回退表 —— 本地

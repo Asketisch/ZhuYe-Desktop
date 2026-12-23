@@ -93,43 +93,13 @@ impl AgentStore {
             }
         }
 
-        if effects.routing_failover.is_some() || effects.error_failover_check.is_some() {
-            let auto_failover = cx
-                .try_global::<PreferencesStore>()
-                .is_none_or(|p| p.read(|d| d.auto_failover));
-            let cfg_snapshot = agent.cfg_snapshot();
-            let failover_decision = effects
-                .routing_failover
-                .as_ref()
-                .and_then(|ev| {
-                    self.failover
-                        .evaluate_routing(ev, &cfg_snapshot, auto_failover)
-                })
-                .or_else(|| {
-                    effects
-                        .error_failover_check
-                        .as_ref()
-                        .and_then(|(code, msg, det)| {
-                            self.failover.evaluate_error(
-                                code,
-                                msg,
-                                det.as_ref(),
-                                None,
-                                &cfg_snapshot,
-                                auto_failover,
-                            )
-                        })
-                });
-
-            if let Some(decision) = failover_decision {
-                self.apply_failover_group_switch(
-                    decision.from_group,
-                    decision.to_group,
-                    decision.reason,
-                    agent,
-                    cx,
-                );
-            }
+        if effects.routing_failover.is_some() || effects.quota_exhausted.is_some() {
+            self.handle_failover_effects(
+                effects.routing_failover.as_ref(),
+                effects.quota_exhausted.as_ref(),
+                agent,
+                cx,
+            );
         }
 
         if is_turn_complete {
@@ -152,6 +122,86 @@ impl AgentStore {
         }
     }
 
+    fn handle_failover_effects(
+        &mut self,
+        routing_failover: Option<&zhuye_protocol::event_msg::RoutingEvent>,
+        quota_exhausted: Option<&zhuye_protocol::event_msg::QuotaExhaustedEvent>,
+        agent: &MinimalAgent,
+        cx: &mut Context<Self>,
+    ) {
+        let auto_failover = cx
+            .try_global::<PreferencesStore>()
+            .is_none_or(|p| p.read(|d| d.auto_failover));
+        let (cfg_snapshot, catalog) = services::config::load_config_and_catalog(agent);
+        let enabled_groups: std::collections::HashSet<String> = cfg_snapshot
+            .model_group
+            .iter()
+            .map(|g| g.id.trim())
+            .filter(|id| !id.is_empty() && catalog.is_provider_enabled(id))
+            .map(str::to_string)
+            .collect();
+        let drained_groups = agent.drained_group_ids();
+
+        let outcome = if let Some(ev) = routing_failover {
+            self.failover.evaluate_routing(
+                ev,
+                &cfg_snapshot,
+                &enabled_groups,
+                &drained_groups,
+                auto_failover,
+            )
+        } else {
+            crate::stores::policy::FailoverOutcome::None
+        };
+        let outcome = match (outcome, quota_exhausted) {
+            (crate::stores::policy::FailoverOutcome::None, Some(ev)) => {
+                self.failover.evaluate_quota_exhausted(
+                    ev,
+                    &cfg_snapshot,
+                    &enabled_groups,
+                    &drained_groups,
+                    auto_failover,
+                )
+            }
+            (other, _) => other,
+        };
+
+        let locale = I18nState::current_locale(cx);
+        match outcome {
+            crate::stores::policy::FailoverOutcome::None => {}
+            crate::stores::policy::FailoverOutcome::TemporaryFallback {
+                from_group,
+                to_group,
+                reason,
+            } => {
+                self.state.plan_failover = Some(crate::stores::types::PlanFailoverBanner {
+                    from: from_group,
+                    to: to_group,
+                    reason,
+                    at: now_ms(),
+                    temporary: true,
+                });
+            }
+            crate::stores::policy::FailoverOutcome::NoFallback { from_group, .. } => {
+                let msg = t_vars(
+                    "failover.noFallbackConfigured",
+                    locale,
+                    &[("from", from_group.as_str())],
+                );
+                push_toast(&mut self.state, crate::stores::types::ToastKind::Warn, msg);
+            }
+            crate::stores::policy::FailoverOutcome::Switch(decision) => {
+                self.apply_failover_group_switch(
+                    decision.from_group,
+                    decision.to_group,
+                    decision.reason,
+                    agent,
+                    cx,
+                );
+            }
+        }
+    }
+
     fn apply_failover_group_switch(
         &mut self,
         from_group: String,
@@ -160,35 +210,60 @@ impl AgentStore {
         agent: &MinimalAgent,
         cx: &mut Context<Self>,
     ) {
-        self.state.plan_failover = Some(crate::stores::types::PlanFailoverBanner {
-            from: from_group,
-            to: to_group.clone(),
-            reason,
-            at: now_ms(),
-        });
+        let locale = I18nState::current_locale(cx);
+        let entity = cx.entity().clone();
         if let Some(host) = cx.try_global::<crate::app::HostRuntime>().cloned() {
             cx.spawn(async move |_, cx| {
-                let ok = host
+                let to_req = to_group.clone();
+                let res = host
                     .spawn_agent(|a| async move {
-                        match services::config::switch_active_group(&a, &to_group).await {
-                            Ok(()) => true,
-                            Err(err) => {
-                                tracing::warn!(error = %err, "持久化 failover 模型组失败");
-                                false
-                            }
-                        }
+                        services::config::switch_active_group(&a, &to_req)
+                            .await
+                            .map_err(|e| e.msg)
                     })
-                    .await
-                    .unwrap_or(false);
-                if ok {
-                    cx.update(|cx| {
+                    .await;
+                let _ = entity.update(cx, |store, cx| match res {
+                    Ok(Ok(())) => {
+                        store.failover.record_switch_committed();
+                        store.state.plan_failover =
+                            Some(crate::stores::types::PlanFailoverBanner {
+                                from: from_group.clone(),
+                                to: to_group.clone(),
+                                reason: reason.clone(),
+                                at: now_ms(),
+                                temporary: false,
+                            });
+                        let msg = t_vars(
+                            "failover.switchedBanner",
+                            locale,
+                            &[("from", from_group.as_str()), ("to", to_group.as_str())],
+                        );
+                        push_toast(&mut store.state, crate::stores::types::ToastKind::Warn, msg);
                         NavController::notify_model_config_changed(cx);
-                        if let Some(h) = cx.try_global::<crate::stores::AgentStoreHandle>().cloned()
-                        {
-                            h.0.update(cx, |s, cx| s.refresh_goal_from_host(&host.agent, cx));
-                        }
-                    });
-                }
+                        store.refresh_goal_from_host(&host.agent, cx);
+                    }
+                    Ok(Err(err)) => {
+                        tracing::warn!(error = %err, to_group = %to_group, "持久化 failover 模型组失败");
+                        store.failover.record_switch_failed(&to_group);
+                        push_toast(
+                            &mut store.state,
+                            crate::stores::types::ToastKind::Error,
+                            err,
+                        );
+                        cx.notify();
+                    }
+                    Err(join_err) => {
+                        let msg = format!("failover 切换任务异常终止: {join_err}");
+                        tracing::warn!(error = %msg, to_group = %to_group);
+                        store.failover.record_switch_failed(&to_group);
+                        push_toast(
+                            &mut store.state,
+                            crate::stores::types::ToastKind::Error,
+                            msg,
+                        );
+                        cx.notify();
+                    }
+                });
             })
             .detach();
             return;

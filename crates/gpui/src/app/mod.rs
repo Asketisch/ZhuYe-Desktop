@@ -189,14 +189,7 @@ pub(crate) fn wire_menu_commands(cx: &mut App) {
                     });
                     return;
                 }
-                let current = agent_store
-                    .0
-                    .read(cx)
-                    .state()
-                    .session()
-                    .and_then(|s| s.effort)
-                    .map(|e| services::effort::effort_name(e).to_string())
-                    .unwrap_or_else(|| services::effort::get_effort(&host.agent));
+                let current = cap.requested;
                 let next_str = match cap
                     .supported
                     .iter()
@@ -208,37 +201,12 @@ pub(crate) fn wire_menu_commands(cx: &mut App) {
                 let Ok(next) = services::effort::parse_effort(&next_str) else {
                     return;
                 };
-                cx.spawn(async move |cx| {
-                    let level_label = next_str.clone();
-                    let res = host
-                        .spawn_agent(|agent| async move {
-                            services::effort::set_effort_typed(&agent, next).await
-                        })
-                        .await;
-                    cx.update(|cx| match res {
-                        Ok(Ok(_)) => {
-                            let locale = I18nState::current_locale(cx);
-                            let msg =
-                                t_vars("menu.reasoningCycled", locale, &[("level", &level_label)]);
-                            agent_store.0.update(cx, |s, cx| {
-                                s.sync_session_effort(next, cx);
-                                s.push_toast(ToastKind::Info, msg, cx);
-                            });
-                        }
-                        Ok(Err(e)) => {
-                            agent_store
-                                .0
-                                .update(cx, |s, cx| s.push_toast(ToastKind::Error, e.msg, cx));
-                        }
-                        Err(e) => {
-                            let err_s = e.to_string();
-                            agent_store
-                                .0
-                                .update(cx, |s, cx| s.push_toast(ToastKind::Error, err_s, cx));
-                        }
-                    });
-                })
-                .detach();
+                crate::stores::session_effects::apply_effort_selection(next, cx);
+                let locale = I18nState::current_locale(cx);
+                let msg = t_vars("menu.reasoningCycled", locale, &[("level", &next_str)]);
+                agent_store.0.update(cx, |s, cx| {
+                    s.push_toast(ToastKind::Info, msg, cx);
+                });
             }
         }
     });

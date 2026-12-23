@@ -42,6 +42,8 @@ pub(crate) fn compute_chat_chrome_key(
         used,
         st.remote_status_rev(),
         goal_resume_card_key(st.recoverable_goal()),
+        st.plan_failover()
+            .map(|b| format!("{}:{}:{}:{}", b.from, b.to, b.temporary, b.at)),
     )
 }
 

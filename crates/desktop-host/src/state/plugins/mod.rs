@@ -188,6 +188,25 @@ pub(crate) fn empty_reload_options() -> PluginReloadOptions {
     }
 }
 
+/// 克隆插件配置并强制关闭 `model-routing` 插件内部的 `smart_switch_polling`，
+/// 由宿主 `state/quota/smart_switch.rs` 单点托管轮询，避免每次切会话/重绑都重复首帧广播 `GroupDrained`。
+pub(crate) fn disable_plugin_smart_switch_polling(
+    configs: &std::collections::HashMap<String, serde_json::Value>,
+) -> std::collections::HashMap<String, serde_json::Value> {
+    let mut out = configs.clone();
+    for key in ["model-routing", "model-routing@inline"] {
+        let entry = out
+            .entry(key.to_string())
+            .or_insert_with(|| serde_json::json!({}));
+        if let Some(obj) = entry.as_object_mut() {
+            obj.insert("smart_switch_polling".to_string(), serde_json::Value::Bool(false));
+        } else {
+            *entry = serde_json::json!({ "smart_switch_polling": false });
+        }
+    }
+    out
+}
+
 /// 按受影响配置段增量同步 Plugin v2 运行时，按需保留会话级提示词选择并刷新 `GoalModePlugin`。
 /// 调用方持有 `plugin_mount_lock`。
 #[allow(clippy::too_many_arguments)]
@@ -247,7 +266,7 @@ pub async fn reload_plugins_v2_with_scope(
         PluginReloadOptions {
             enabled_plugins: enabled,
             disabled_plugins: cfg.plugins.disabled_plugins.clone(),
-            plugin_configs: cfg.plugins.config.clone(),
+            plugin_configs: disable_plugin_smart_switch_polling(&cfg.plugins.config),
             profile: Some(cfg.plugins.profile),
             updated_runtime_plugins,
             ..Default::default()
@@ -320,7 +339,7 @@ pub async fn refresh_installed_plugins(agent: &MinimalAgent) -> anyhow::Result<(
             model_registry: context.model_registry.clone(),
             enabled_plugins: enabled,
             disabled_plugins: cfg.plugins.disabled_plugins.clone(),
-            plugin_configs: cfg.plugins.config.clone(),
+            plugin_configs: disable_plugin_smart_switch_polling(&cfg.plugins.config),
             event_tx: Some(context.event_tx.clone()),
             runtime_plugins: build_runtime_plugins(
                 &cfg,
