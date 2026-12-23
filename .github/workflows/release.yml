@@ -227,6 +227,36 @@ jobs:
           appimage: 'true'
           cef: 'true'
 
+      - name: Configure Linux runner swap headroom & diagnostics
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "── Linux runner 资源快照 ──"
+          nproc || true
+          LC_ALL=C free -h || true
+          swapon --show || true
+          df -h / || true
+          # 修复原因：run 51228440725 中 linux-arm64 在 attempt 1/4 均于 Compiling gpui-kit
+          # 后约 15 分钟触发 SIGTERM（Terminated / exit 143 / runner shutdown signal）。
+          # LTO 配置已统一在 Cargo.toml [profile.release] 收口为 thin LTO + 16 codegen units；
+          # 此处按磁盘余量挂载 8 GiB 临时 swap 作为 Linux 16 GB runner 的峰值内存防线。
+          swap_mb="$(LC_ALL=C free -m | awk '/^Swap:/ {print $2}')"
+          avail_gb="$(df -Pm / | awk 'NR==2 {print int($4/1024)}')"
+          if [ "${swap_mb:-0}" -lt 8192 ] && [ "${avail_gb:-0}" -ge 32 ]; then
+            swap_file="/swapfile-zhuye"
+            if sudo fallocate -l 8G "$swap_file" \
+              && sudo chmod 600 "$swap_file" \
+              && sudo mkswap "$swap_file" \
+              && sudo swapon "$swap_file"; then
+              echo "已挂载 8 GiB 临时 swap: ${swap_file}"
+              LC_ALL=C free -h || true
+            else
+              echo "WARN: 临时 swap 挂载失败，继续构建" >&2
+              sudo rm -f "$swap_file" 2>/dev/null || true
+            fi
+          fi
+
       - name: Build native bundles (with built-in CEF OSR)
         shell: bash
         env:

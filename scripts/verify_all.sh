@@ -8,7 +8,7 @@
 #   ./scripts/verify_all.sh                        # 完整全量顺序测试（阶段 1-6, 8-9；arm64 需 --with-linux-arm64）
 #   ./scripts/verify_all.sh --ci-only              # 对齐 docs-gate + ci.yml + Windows xwin（跳过重打包与阶段 8）
 #   ./scripts/verify_all.sh --fast-pkg             # 打包阶段改用 --fast（release-fast，速度约 2 倍）
-#   ./scripts/verify_all.sh --release-docker-pkg   # Docker Linux 打包强制使用 --release（lto = fat）
+#   ./scripts/verify_all.sh --release-docker-pkg   # Docker Linux 打包强制使用 --release（lto = thin）
 #   ./scripts/verify_all.sh --with-macos-x86-pkg   # macOS arm64 宿主上强制执行 x86_64-apple-darwin 交叉打包
 #   ./scripts/verify_all.sh --with-linux-arm64     # 额外执行阶段 7（Docker Linux arm64 全量 + 打包）
 #   ./scripts/verify_all.sh --skip-window-e2e      # 在 host-e2e 中跳过 L5 原生窗口弹窗冒烟（无图形会话时适用）

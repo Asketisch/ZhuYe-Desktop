@@ -269,8 +269,12 @@ pulldown-cmark     = "0.13"
 quick-xml          = "0.41"
 
 [profile.release]
-lto = "fat"
-codegen-units = 1
+# 全程序 lto = "fat" + codegen-units = 1 会把全依赖图合并为单个 LLVM 模块：
+# 6 平台发布矩阵实测仅 LTO 链接就耗时 18–40 分钟，且在 ubuntu-24.04-arm（16 GB RAM）
+# 连续于 gpui-kit 后约 15 分钟触发 exit 143（runner shutdown signal）。
+# 改用 thin LTO + 16 codegen units 保留跨 crate 优化，同时显著提速并压降峰值内存。
+lto = "thin"
+codegen-units = 16
 strip = "symbols"
 
 [profile.release-fast]
