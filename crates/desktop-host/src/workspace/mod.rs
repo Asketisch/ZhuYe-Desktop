@@ -292,14 +292,19 @@ impl HostWorkspace {
     }
 }
 
-/// 无工作区会话的底层运行时目录（优先隔离 `$ZHUYE_HOME`，否则 `$HOME` / 系统临时目录）。
+/// 无工作区会话的底层运行时目录（置于数据目录 `scratch/` 子目录，避免终端 cwd 落入存放配置与密钥的根目录）。
 fn unassigned_runtime_dir() -> PathBuf {
-    std::env::var_os("ZHUYE_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .filter(|p| p.is_dir())
-        .or_else(|| dirs::home_dir().filter(|p| p.is_dir()))
-        .unwrap_or_else(std::env::temp_dir)
+    let dir = zhuye_config::paths::data_path(&["scratch"])
+        .unwrap_or_else(|| std::env::temp_dir().join("zhuye-unassigned"));
+    if let Err(err) = std::fs::create_dir_all(&dir) {
+        tracing::warn!(
+            path = %dir.display(),
+            error = %err,
+            "创建无工作区运行目录失败，回退至系统临时目录"
+        );
+        return std::env::temp_dir();
+    }
+    dir
 }
 
 /// 在 `MinimalAgent` 上暴露收窄后的实例级工作区与桌面偏好操作接口。

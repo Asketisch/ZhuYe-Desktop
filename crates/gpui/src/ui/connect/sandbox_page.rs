@@ -329,6 +329,12 @@ impl Render for SandboxPageView {
                                 )
                                 .child(
                                     div()
+                                        .text_size(px(t.fs_xs))
+                                        .text_color(t.fg_2)
+                                        .child(tr("sandbox.scopeHint", cx)),
+                                )
+                                .child(
+                                    div()
                                         .pt(px(4.0))
                                         .flex()
                                         .items_center()

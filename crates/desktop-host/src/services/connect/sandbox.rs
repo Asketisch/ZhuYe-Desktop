@@ -33,6 +33,14 @@ pub struct SandboxStatusInfo {
     pub untrusted_gate_status: String,
     pub env_override: Option<String>,
     pub status_line: String,
+    /// Agent `bash` 工具调用是否受 OS 沙箱约束（含 `os_level` 主动开启或 `UntrustedGate` 强制）。
+    pub agent_bash_sandboxed: bool,
+    /// 宿主 `run_shell` 命令是否受 OS 沙箱约束（当前直接以用户权限运行）。
+    pub host_shell_sandboxed: bool,
+    /// 交互式 PTY 终端是否受 OS 沙箱约束（当前直接以用户权限运行）。
+    pub pty_sandboxed: bool,
+    /// 沙箱实际作用域说明（避免用户误以为宿主 Shell / PTY 与 Agent bash 口径相同）。
+    pub scope_note: String,
     pub protected_entries: Vec<String>,
 }
 
@@ -67,6 +75,11 @@ pub fn sandbox_status(agent: &MinimalAgent) -> SandboxStatusInfo {
         gate.decide(CommandOrigin::ModelAuthored),
         GateDecision::ForceSandbox
     );
+    let active = !matches!(
+        status,
+        OsSandboxStatus::Disabled | OsSandboxStatus::NoBackend
+    );
+    let agent_bash_sandboxed = active || untrusted_gate_enforced;
     let backend = match detect_backend() {
         OsSandboxStatus::Seatbelt => "seatbelt",
         OsSandboxStatus::Landlock => "landlock",
@@ -74,12 +87,14 @@ pub fn sandbox_status(agent: &MinimalAgent) -> SandboxStatusInfo {
         OsSandboxStatus::Disabled => "disabled",
         OsSandboxStatus::NoBackend => "none",
     };
+    let scope_note = if agent_bash_sandboxed {
+        "OS 沙箱仅约束 Agent bash 工具调用；宿主 run_shell 与交互式 PTY 终端直接以用户权限运行，不受上述网络/目录策略限制。"
+    } else {
+        "当前未对 Agent bash 启用 OS 沙箱；宿主 run_shell 与交互式 PTY 终端同样直接以用户权限运行。"
+    };
     SandboxStatusInfo {
         enabled: effective,
-        active: !matches!(
-            status,
-            OsSandboxStatus::Disabled | OsSandboxStatus::NoBackend
-        ),
+        active,
         backend: backend.to_string(),
         config_enabled,
         allow_network,
@@ -91,6 +106,10 @@ pub fn sandbox_status(agent: &MinimalAgent) -> SandboxStatusInfo {
         untrusted_gate_status: gate.status_line(),
         env_override,
         status_line: sandbox.status_line(),
+        agent_bash_sandboxed,
+        host_shell_sandboxed: false,
+        pty_sandboxed: false,
+        scope_note: scope_note.to_string(),
         protected_entries: DEFAULT_PROTECTED_ENTRIES
             .iter()
             .filter(|entry| **entry != ".git" || git_protected_by_default)
@@ -211,6 +230,10 @@ mod tests {
         assert_eq!(sb.protect_git, None);
         assert!(sb.git_protected_by_default);
         assert!(!sb.untrusted_gate_status.is_empty());
+        assert!(!sb.host_shell_sandboxed);
+        assert!(!sb.pty_sandboxed);
+        assert!(sb.scope_note.contains("run_shell"));
+        assert!(sb.scope_note.contains("PTY"));
         assert!(sb.protected_entries.iter().any(|p| p == ".git"));
     }
 

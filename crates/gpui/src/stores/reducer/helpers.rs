@@ -60,6 +60,7 @@ pub(super) fn apply_token_count(
         .saturating_add(u64::from(usage.total_tokens));
     if let Some(cost) = ev.cost_usd {
         tokens.session_cost += cost;
+        tokens.has_priced_call = true;
     }
     tokens.last_call_input = usage.input_tokens;
     tokens.last_call_cached = Some(usage.cached_tokens);
@@ -100,7 +101,10 @@ pub(super) fn apply_token_count(
         .cache_write
         .saturating_add(u64::from(usage.cache_write_tokens));
     bucket.total = bucket.total.saturating_add(u64::from(usage.total_tokens));
-    bucket.cost_usd += ev.cost_usd.unwrap_or(0.0);
+    if let Some(cost) = ev.cost_usd {
+        bucket.cost_usd += cost;
+        bucket.has_priced_call = true;
+    }
     bucket.calls = bucket.calls.saturating_add(1);
 
     *auto_compact_candidate = Some((

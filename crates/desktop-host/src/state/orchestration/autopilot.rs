@@ -76,10 +76,17 @@ async fn start_selected_side_channel(
         .map_err(|error| format!("autopilot side-channel submit failed: {error:#}"))?;
     let deadline = tokio::time::Instant::now() + SIDE_CHANNEL_START_TIMEOUT;
     loop {
-        let event = tokio::time::timeout_at(deadline, rx.recv())
+        let received = tokio::time::timeout_at(deadline, rx.recv())
             .await
-            .map_err(|_| "timed out waiting for autopilot side-channel start".to_string())?
-            .map_err(|error| format!("autopilot event stream closed: {error}"))?;
+            .map_err(|_| "timed out waiting for autopilot side-channel start".to_string())?;
+        let event = match received {
+            Ok(ev) => ev,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
+                tracing::warn!(dropped, "autopilot side-channel startup stream lagged");
+                continue;
+            }
+            Err(error) => return Err(format!("autopilot event stream closed: {error}")),
+        };
         if event.id != submission_id {
             continue;
         }
@@ -143,6 +150,9 @@ async fn run_reserved(
                         break Err(message);
                     }
                     Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
+                        tracing::warn!(dropped, %run_id, "autopilot side-channel event stream lagged");
+                    }
                     Err(error) => {
                         break Err(format!(
                             "autopilot side-channel events unavailable: {error}"
@@ -180,6 +190,9 @@ async fn run_reserved(
                             _ => {}
                         },
                         Ok(_) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
+                            tracing::warn!(dropped, %run_id, "autopilot session event stream lagged");
+                        }
                         Err(error) => break Err(format!("autopilot events unavailable: {error}")),
                     }
                 }

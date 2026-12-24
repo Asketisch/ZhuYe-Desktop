@@ -199,7 +199,16 @@ pub struct ModelTokenBucket {
     pub cache_write: u64,
     pub total: u64,
     pub cost_usd: f64,
+    #[serde(default)]
+    pub has_priced_call: bool,
     pub calls: u32,
+}
+
+impl ModelTokenBucket {
+    /// 返回可展示费用；若该模型桶从未产生过已知定价调用则返回 `None`。
+    pub fn display_cost(&self) -> Option<f64> {
+        (self.has_priced_call || self.cost_usd > 0.0).then_some(self.cost_usd)
+    }
 }
 
 /// 会话内单次模型请求的上下文体量采样点（供「本会话」火花折线图与余量估算消费）。
@@ -217,6 +226,8 @@ pub struct TokenState {
     pub turn: TokenSnapshot,
     pub session_total: u64,
     pub session_cost: f64,
+    #[serde(default)]
+    pub has_priced_call: bool,
     pub last_call_input: u32,
     /// 最近一次模型调用命中的缓存输入 token（`None` 表示尚未采集单次调用明细）。
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -103,7 +103,8 @@ pub(super) fn render_global_kpis(
 ) -> gpui_kit::Div {
     let total_tokens: u64 = models.iter().map(|m| m.total_tokens).sum();
     let total_calls: u64 = models.iter().map(|m| m.calls).sum();
-    let total_cost: f64 = models.iter().filter_map(|m| m.cost_usd).sum();
+    let priced_costs: Vec<f64> = models.iter().filter_map(|m| m.cost_usd).collect();
+    let total_cost_opt = (!priced_costs.is_empty()).then(|| priced_costs.into_iter().sum::<f64>());
     let active_days = daily.iter().filter(|d| d.count > 0).count();
 
     div()
@@ -124,10 +125,9 @@ pub(super) fn render_global_kpis(
         ))
         .child(kpi_card(
             &tr("usage.cost", cx),
-            if total_cost > 0.0 {
-                format!("${total_cost:.4}")
-            } else {
-                "—".into()
+            match total_cost_opt {
+                Some(total_cost) => format!("${total_cost:.4}"),
+                None => "—".into(),
             },
             t.warn,
             t,

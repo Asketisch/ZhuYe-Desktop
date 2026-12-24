@@ -17,6 +17,7 @@
 
 | 文件 | 职责（取自文件首行文档注释） |
 |---|---|
+| `chrome.rs` | 本机 Chrome / Edge / Chromium CDP 探测与隔离启动（`build_launch_args` 注入 `--noerrdialogs`、`--disable-notifications` 及 macOS `--use-mock-keychain`）。 |
 | `engine.rs` | 浏览器底层执行引擎抽象（统一 CEF Sidecar 与外部本机 Chrome CDP 降级后端）。 |
 | `external_engine.rs` | 外部本机 Chrome / Edge / Chromium 降级执行引擎（实现 [`BrowserEngine`]）。 |
 | `nav.rs` | 面板地址输入规范化纯函数（从原短连接模块收敛，导航逻辑已移至 [`super::driver`]）。 |

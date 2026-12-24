@@ -23,7 +23,19 @@ impl GitPageView {
             let res = host
                 .spawn(async move {
                     let st = services::git::git_status_async(&agent).await?;
-                    let diff = services::git::git_diff_async(&agent, Some(staged)).await?;
+                    if !st.is_repo {
+                        return Ok::<_, zhuye_desktop_host::HostError>((
+                            st,
+                            String::new(),
+                            Vec::new(),
+                            Vec::new(),
+                        ));
+                    }
+                    let diff = if staged {
+                        services::git::git_diff_async(&agent, Some(true)).await?
+                    } else {
+                        services::git::git_unstaged_diff_async(&agent, &st.entries).await?
+                    };
                     let log = services::git::git_log_async(&agent, Some(25)).await?;
                     let br = services::git::git_branches_async(&agent)
                         .await

@@ -100,6 +100,19 @@ pub async fn git_working_tree_diff_async(
     spawn_local(move || git_working_tree_diff(&a, &owned)).await
 }
 
+/// 异步双模读取工作区未暂存 Diff（本地含未追踪文本文件合成补丁；远端回落未暂存 `git diff` 保持线格式兼容）。
+pub async fn git_unstaged_diff_async(
+    agent: &MinimalAgent,
+    entries: &[GitStatusEntry],
+) -> HostResult<String> {
+    if remote_target(agent).await.is_some() {
+        return git_diff_async(agent, Some(false)).await;
+    }
+    let a = agent.clone();
+    let owned = entries.to_vec();
+    spawn_local(move || super::git_unstaged_diff(&a, &owned)).await
+}
+
 /// 异步双模读取 Git 提交日志。
 pub async fn git_log_async(
     agent: &MinimalAgent,

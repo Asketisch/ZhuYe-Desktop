@@ -25,15 +25,20 @@ pub struct PlanQuotaSnapshot {
     pub currency: Option<String>,
 }
 
+mod redact;
+
+pub use redact::{REDACTED_SECRET_PLACEHOLDER, redact_config, restore_redacted_secrets};
+
 /// 返回 agent 状态快照（ready / has_model / model / workspace / degraded_reason）。
 pub fn agent_status(agent: &MinimalAgent) -> AgentStatus {
     agent.agent_status()
 }
 
-/// 返回当前 `config.toml` 的 TOML 字符串。
+/// 返回当前 `config.toml` 的脱敏 TOML 字符串（不向外部或编辑器暴露明文密钥）。
 pub fn get_config(agent: &MinimalAgent) -> HostResult<String> {
     agent.read_cfg(|cfg| {
-        toml::to_string_pretty(cfg).map_err(|e| HostError {
+        let redacted = redact::redact_config(cfg);
+        toml::to_string_pretty(&redacted).map_err(|e| HostError {
             msg: format!("serialize config: {e}"),
         })
     })

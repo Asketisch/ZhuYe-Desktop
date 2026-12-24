@@ -65,6 +65,16 @@ pub fn git_status_at(repo: &Path) -> HostResult<GitStatus> {
     })
 }
 
+fn is_not_git_repo_error(repo: &Path, stderr: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    if text.contains("not a git repository") || text.contains("usage: git diff --no-index") {
+        return true;
+    }
+    run_git_at(repo, &["rev-parse", "--is-inside-work-tree"])
+        .map(|o| !o.status.success())
+        .unwrap_or(false)
+}
+
 /// 读取指定仓库的 unified diff 文本（超过 4 MiB 时按 UTF-8 边界安全截断）。
 pub fn git_diff_at(repo: &Path, staged: Option<bool>) -> HostResult<String> {
     let args: Vec<&str> = if staged.unwrap_or(false) {
@@ -74,6 +84,11 @@ pub fn git_diff_at(repo: &Path, staged: Option<bool>) -> HostResult<String> {
     };
     let out = run_git_at(repo, &args)?;
     if !out.status.success() {
+        if is_not_git_repo_error(repo, &out.stderr) {
+            return Err(HostError {
+                msg: "not a git repository".into(),
+            });
+        }
         return Err(HostError {
             msg: format!("git diff failed: {}", String::from_utf8_lossy(&out.stderr)),
         });
@@ -96,6 +111,11 @@ pub fn git_log_at(repo: &Path, limit: Option<usize>) -> HostResult<Vec<GitLogEnt
     let fmt = "%H%x1f%h%x1f%an%x1f%at%x1f%s";
     let out = run_git_at(repo, &["log", &format!("--pretty=format:{fmt}"), "-n", &n])?;
     if !out.status.success() {
+        if is_not_git_repo_error(repo, &out.stderr) {
+            return Err(HostError {
+                msg: "not a git repository".into(),
+            });
+        }
         return Err(HostError {
             msg: format!("git log failed: {}", String::from_utf8_lossy(&out.stderr)),
         });
@@ -259,3 +279,17 @@ pub fn gh_pr_list_at(repo: &Path, limit: Option<usize>) -> HostResult<Vec<GhPull
 
 #[allow(dead_code)]
 fn _keep_pathbuf(_p: PathBuf) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_repo_diff_and_log_return_concise_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let diff_err = git_diff_at(dir.path(), Some(false)).unwrap_err();
+        assert_eq!(diff_err.msg, "not a git repository");
+        let log_err = git_log_at(dir.path(), Some(5)).unwrap_err();
+        assert_eq!(log_err.msg, "not a git repository");
+    }
+}

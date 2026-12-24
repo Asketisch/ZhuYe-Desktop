@@ -262,6 +262,39 @@ pub fn git_working_tree_diff_at(repo: &Path, entries: &[GitStatusEntry]) -> Host
     Ok(truncate_git_diff_string(combined, MAX_GIT_DIFF_BYTES))
 }
 
+/// 读取指定本地仓库的未暂存 Diff（含工作区已跟踪修改与未追踪文本文件合成补丁，不混入已暂存变更）。
+pub fn git_unstaged_diff_at(repo: &Path, entries: &[GitStatusEntry]) -> HostResult<String> {
+    let mut combined = String::new();
+    let unstaged = run_git_at(repo, &["diff", "--no-color"])?;
+    if !unstaged.status.success() {
+        return Err(crate::error::HostError {
+            msg: "not a git repository".into(),
+        });
+    }
+    combined.push_str(&truncate_git_diff_bytes(
+        &unstaged.stdout,
+        MAX_GIT_DIFF_BYTES,
+    ));
+    if combined.len() < MAX_GIT_DIFF_BYTES {
+        let untracked = build_untracked_patch(repo, entries);
+        if !untracked.is_empty() {
+            if !combined.is_empty() && !combined.ends_with('\n') {
+                combined.push('\n');
+            }
+            combined.push_str(&untracked);
+        }
+    }
+    Ok(truncate_git_diff_string(combined, MAX_GIT_DIFF_BYTES))
+}
+
+/// 读取当前本地工作区未暂存变更 Diff（含未追踪文本文件）。
+pub fn git_unstaged_diff(
+    agent: &crate::state::MinimalAgent,
+    entries: &[GitStatusEntry],
+) -> HostResult<String> {
+    git_unstaged_diff_at(&agent.workspace(), entries)
+}
+
 /// 读取当前本地工作区完整变更 Unified Diff（含已暂存、未暂存与未追踪文本文件）。
 pub fn git_working_tree_diff(
     agent: &crate::state::MinimalAgent,
@@ -300,5 +333,41 @@ mod tests {
         let cut = truncate_git_diff_bytes(s, 5); // 落在第二个“中”中间，应安全回退至首个“中”
         assert!(cut.starts_with("中\n... [diff truncated at 5 bytes]"));
         assert!(std::str::from_utf8(cut.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn git_unstaged_diff_at_includes_untracked_and_excludes_staged() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |args: &[&str]| {
+            let out = run_git_at(dir.path(), args).unwrap();
+            assert!(out.status.success(), "git {args:?} failed: {out:?}");
+        };
+        run(&["init"]);
+        run(&["config", "user.email", "test@example.com"]);
+        run(&["config", "user.name", "Test"]);
+        std::fs::write(dir.path().join("tracked.txt"), "base\n").unwrap();
+        run(&["add", "tracked.txt"]);
+        run(&["commit", "-m", "init"]);
+
+        // 已暂存文件（不应出现在 Working 未暂存 diff 中）。
+        std::fs::write(dir.path().join("staged_only.txt"), "index only line\n").unwrap();
+        run(&["add", "staged_only.txt"]);
+        // 未暂存跟踪修改。
+        std::fs::write(dir.path().join("tracked.txt"), "base\nunstaged line\n").unwrap();
+        // 未跟踪新文件（应合成补丁出现）。
+        std::fs::write(dir.path().join("untracked.txt"), "hello untracked\n").unwrap();
+
+        let status = super::super::git_status_at(dir.path()).unwrap();
+        let diff = git_unstaged_diff_at(dir.path(), &status.entries).unwrap();
+        assert!(diff.contains("unstaged line"), "应包含未暂存修改: {diff}");
+        assert!(diff.contains("hello untracked"), "应包含未跟踪补丁: {diff}");
+        assert!(
+            !diff.contains("staged_only.txt") && !diff.contains("index only line"),
+            "不应混入已暂存文件: {diff}"
+        );
+
+        let non_repo = tempfile::tempdir().unwrap();
+        let err = git_unstaged_diff_at(non_repo.path(), &[]).unwrap_err();
+        assert_eq!(err.msg, "not a git repository");
     }
 }

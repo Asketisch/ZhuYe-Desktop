@@ -212,14 +212,23 @@ async fn submit_side_channel_wait(agent: &MinimalAgent, op: Op) -> HostResult<Ev
     let sub_id = agent.submit_op(op).await?;
     let deadline = tokio::time::Instant::now() + TIMEOUT;
     loop {
-        let ev = tokio::time::timeout_at(deadline, rx.recv())
+        let received = tokio::time::timeout_at(deadline, rx.recv())
             .await
             .map_err(|_| HostError {
                 msg: "timed out waiting for side-channel reply".into(),
-            })?
-            .map_err(|e| HostError {
-                msg: format!("session event stream closed: {e}"),
             })?;
+        let ev = match received {
+            Ok(ev) => ev,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
+                tracing::warn!(dropped, "side-channel wait event stream lagged");
+                continue;
+            }
+            Err(e) => {
+                return Err(HostError {
+                    msg: format!("session event stream closed: {e}"),
+                });
+            }
+        };
         if ev.id == sub_id {
             return Ok(ev);
         }

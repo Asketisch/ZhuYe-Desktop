@@ -215,19 +215,26 @@ pub(crate) fn render_usage_summary_card(t: &ZhuyeTheme, cx: &App) -> AnyElement 
                 |col, hit| col.child(usage_row(tr("usage.cachedHitCol", cx), hit, t)),
             )
             .children(tk.by_model.iter().map(|(model, bucket)| {
-                usage_row(
-                    model,
-                    tr_vars(
+                let value = match bucket.display_cost() {
+                    Some(cost) => tr_vars(
                         "dock.usage.calls",
                         &[
                             ("total", format_compact_tokens(bucket.total)),
-                            ("cost", format!("{:.4}", bucket.cost_usd)),
+                            ("cost", format!("{cost:.4}")),
                             ("calls", bucket.calls.to_string()),
                         ],
                         cx,
                     ),
-                    t,
-                )
+                    None => tr_vars(
+                        "dock.usage.callsUnpriced",
+                        &[
+                            ("total", format_compact_tokens(bucket.total)),
+                            ("calls", bucket.calls.to_string()),
+                        ],
+                        cx,
+                    ),
+                };
+                usage_row(model, value, t)
             }))
             .into_any_element(),
     }
