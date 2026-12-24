@@ -344,21 +344,17 @@ where
     }
 
     if peer_ip.is_loopback() {
-        return match trust_mode {
-            TailscaleTrustMode::SameUserAuto => {
-                if !has_token || tokens_match(expected_token, provided_token) {
-                    AuthOutcome::Allowed
-                } else {
-                    AuthOutcome::Unauthorized("missing or invalid bearer token")
-                }
-            }
-            TailscaleTrustMode::SameUserPlusToken | TailscaleTrustMode::TokenOnly => {
-                if tokens_match(expected_token, provided_token) {
-                    AuthOutcome::Allowed
-                } else {
-                    AuthOutcome::Unauthorized("missing or invalid bearer token")
-                }
-            }
+        // 修复原因：本机回环不得免鉴权（避免本机任意进程/其他用户未授权读写共享工作区），
+        // 且与 ZhuYe-Plugins / ZhuYe-Mobile 提示文案保持一致；反代转发头已在上方拦截为 403。
+        if !has_token {
+            return AuthOutcome::Unauthorized(
+                "auth_token is required for loopback requests under same-user-auto",
+            );
+        }
+        return if tokens_match(expected_token, provided_token) {
+            AuthOutcome::Allowed
+        } else {
+            AuthOutcome::Unauthorized("missing or invalid bearer token")
         };
     }
 

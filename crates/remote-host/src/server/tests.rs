@@ -456,7 +456,7 @@ async fn server_rejects_malformed_content_length_with_400_and_closes() {
     let state = SidecarState::new();
     let (tx, rx) = mpsc::unbounded_channel();
     state.configure_hello(
-        "0.1.29".into(),
+        "0.1.31".into(),
         None,
         true,
         RemoteConfig {

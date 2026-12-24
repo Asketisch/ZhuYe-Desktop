@@ -251,7 +251,7 @@ async fn ws_blocks_writes_after_mid_session_revoke_and_allows_readonly_queries()
 }
 
 #[tokio::test]
-async fn ws_emits_stream_lagged_error_when_broadcast_buffer_overflows() {
+async fn ws_reports_invalid_frames_and_broadcast_lag_explicitly() {
     let (state, _, _, _) = setup_ws_server(true);
     let hub = WsRelayHub::new();
     let (port, stop_tx) = start_with_options(state, hub.clone(), 0, false)
@@ -266,6 +266,20 @@ async fn ws_emits_stream_lagged_error_when_broadcast_buffer_overflows() {
     let (mut ws, _) = connect_async(req).await.expect("connect");
     let _ = ws.next().await; // plugins_configured
     let _ = ws.next().await; // session_configured
+
+    // 无法解析的 Submission 必须回传 invalid_submission 错误事件。
+    ws.send(Message::Text(r#"{"bad":"submission"}"#.into()))
+        .await
+        .unwrap();
+    let bad_reply = tokio::time::timeout(Duration::from_secs(3), ws.next())
+        .await
+        .expect("invalid_submission timeout")
+        .expect("ws item")
+        .expect("ok");
+    assert!(
+        bad_reply.to_text().unwrap().contains("invalid_submission"),
+        "expected invalid_submission, got: {bad_reply:?}"
+    );
 
     // 突发注入超过 2048 容量的事件以制造 broadcast Lagged。
     for i in 0..2300 {
@@ -286,11 +300,53 @@ async fn ws_emits_stream_lagged_error_when_broadcast_buffer_overflows() {
         .expect("lagged error timeout")
         .expect("ws item")
         .expect("ok");
+    let reply_json: serde_json::Value =
+        serde_json::from_str(reply.to_text().unwrap()).expect("valid lag json");
+    assert_eq!(reply_json["msg"]["code"], "stream_lagged", "{reply_json}");
     assert!(
-        reply.to_text().unwrap().contains("stream_lagged"),
-        "expected stream_lagged notification, got: {reply:?}"
+        reply_json["msg"]["details"]["skipped"]
+            .as_u64()
+            .is_some_and(|n| n > 0),
+        "expected details.skipped > 0, got: {reply_json}"
+    );
+    let _ = ws.close(None).await;
+
+    // PTY：非法控制帧与超过 2048 容量的广播溢出都必须回发 error 帧。
+    let mut pty_req = format!("ws://127.0.0.1:{port}/v1/ws/pty?workspace=/tmp")
+        .into_client_request()
+        .unwrap();
+    pty_req
+        .headers_mut()
+        .insert("Cookie", "zhuye_mobile_auth=WS-TOK".parse().unwrap());
+    let (mut pty_ws, _) = connect_async(pty_req).await.expect("pty connect");
+    pty_ws
+        .send(Message::Text(r#"{"type":"bogus"}"#.into()))
+        .await
+        .unwrap();
+    let pty_bad = tokio::time::timeout(Duration::from_secs(3), pty_ws.next())
+        .await
+        .expect("pty bad timeout")
+        .expect("frame")
+        .expect("ok");
+    assert!(
+        pty_bad.to_text().unwrap().contains("无法解析终端控制帧"),
+        "expected pty parse error, got {pty_bad:?}"
+    );
+    for _ in 0..2200 {
+        hub.dispatch_pty_frame(
+            "other-pty".into(),
+            r#"{"type":"output","data_b64":""}"#.into(),
+        );
+    }
+    let pty_lag = tokio::time::timeout(Duration::from_secs(3), pty_ws.next())
+        .await
+        .expect("pty lag timeout")
+        .expect("frame")
+        .expect("ok");
+    assert!(
+        pty_lag.to_text().unwrap().contains("终端输出缓冲溢出"),
+        "expected pty lag error, got {pty_lag:?}"
     );
 
-    let _ = ws.close(None).await;
     let _ = stop_tx.send(true);
 }

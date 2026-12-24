@@ -8,8 +8,8 @@ use zhuye_remote_ipc::{HostReverseReq, HostReverseResp, TailscaleStatus, Tailsca
 
 use super::ServerContext;
 use super::auth::{
-    build_auth_cookie, build_logout_cookie, check_network_boundary, is_forwarded_https,
-    is_proxied_request, json_err, tokens_match,
+    build_auth_cookie, build_logout_cookie, check_network_boundary, is_forwarded_https, json_err,
+    tokens_match,
 };
 use super::http::{header_value, write_http_response, write_json_with_headers};
 
@@ -83,13 +83,20 @@ pub(super) async fn handle_mobile_auth(
     let needs_token = matches!(
         cfg.trust_mode,
         TailscaleTrustMode::TokenOnly | TailscaleTrustMode::SameUserPlusToken
-    ) || (peer_ip.is_loopback() && (has_token || is_proxied_request(headers)));
+    ) || peer_ip.is_loopback();
     if !needs_token {
         return (
             200,
             serde_json::json!({ "ok": true, "auth_required": false }).to_string(),
             Vec::new(),
         );
+    }
+    if !has_token {
+        let (st, msg) = json_err(
+            401,
+            "auth_token is required for loopback requests under same-user-auto",
+        );
+        return (st, msg, Vec::new());
     }
     if !tokens_match(cfg.auth_token.as_deref(), Some(req.token.trim())) {
         let (st, msg) = json_err(401, "invalid token");
@@ -221,7 +228,6 @@ pub(super) fn is_allowed_qr_host(parsed: &url::Url, host_header: Option<&str>) -
 pub(super) async fn dispatch_mobile_api(
     ctx: &ServerContext,
     peer_ip: IpAddr,
-    headers: &[(String, String)],
     ts_live: Option<TailscaleStatus>,
     method: &str,
     path: &str,
@@ -245,15 +251,10 @@ pub(super) async fn dispatch_mobile_api(
                 _ => serde_json::json!({}),
             };
             redact_host_status(&mut host_status, cfg.share_workspaces);
-            let has_token = cfg
-                .auth_token
-                .as_deref()
-                .is_some_and(|t| !t.trim().is_empty());
             let auth_required = matches!(
                 cfg.trust_mode,
                 TailscaleTrustMode::TokenOnly | TailscaleTrustMode::SameUserPlusToken
-            ) || (peer_ip.is_loopback()
-                && (has_token || is_proxied_request(headers)));
+            ) || peer_ip.is_loopback();
             let payload = serde_json::json!({
                 "host_name": ts.host_name.unwrap_or_default(),
                 "dns_name": ts.dns_name.unwrap_or_default(),

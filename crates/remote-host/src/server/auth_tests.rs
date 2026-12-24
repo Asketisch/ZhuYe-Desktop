@@ -60,7 +60,7 @@ async fn raw_http(port: u16, req: &str) -> String {
 fn start_cfg(cfg: RemoteConfig) -> (SidecarState, mpsc::UnboundedReceiver<Vec<u8>>) {
     let state = SidecarState::new();
     let (tx, rx) = mpsc::unbounded_channel();
-    state.configure_hello("0.1.29".into(), None, true, cfg, Default::default(), tx);
+    state.configure_hello("0.1.31".into(), None, true, cfg, Default::default(), tx);
     (state, rx)
 }
 
@@ -77,6 +77,19 @@ async fn proxied_loopback_blocks_unauth_same_user_auto_and_requires_token() {
     let (port, stop_tx) = start_with_options(state.clone(), WsRelayHub::new(), 0, false)
         .await
         .expect("bind");
+
+    // 0) 直连 loopback（无反代头）在 same-user-auto 且无 token 下也必须返 401。
+    for direct_req in [
+        "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+        "GET /v1/workspaces HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+        "POST /mobile/api/auth HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+    ] {
+        let resp = raw_http(port, direct_req).await;
+        assert!(
+            resp.starts_with("HTTP/1.1 401 Unauthorized") && resp.contains("loopback"),
+            "direct loopback without token must 401 with loopback message, got: {resp}"
+        );
+    }
 
     // 1) 无 token + 反代转发头：所有入口均必须 403，不得绕过 WHOIS。
     for (label, req) in [

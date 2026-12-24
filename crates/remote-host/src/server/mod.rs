@@ -2,6 +2,8 @@
 
 pub mod auth;
 mod http;
+mod http_dispatch;
+mod limits;
 mod mobile_api;
 mod web;
 pub mod ws_bridge;
@@ -9,18 +11,19 @@ pub mod ws_bridge;
 #[cfg(test)]
 mod auth_tests;
 #[cfg(test)]
+mod limits_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod ws_tests;
 
-use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{RwLock, watch};
-use zhuye_remote_ipc::{HostReverseReq, HostReverseResp, SidecarPushEvent, TailscaleStatus};
+use zhuye_remote_ipc::{SidecarPushEvent, TailscaleStatus};
 
 use self::auth::{
     AuthOutcome, authorize_request, authorize_web_shell, extract_request_token, json_err,
@@ -30,9 +33,10 @@ use self::http::{
     KEEPALIVE_IDLE_TIMEOUT, is_transient_accept_error, parse_http_headers, peek_headers,
     read_request_body, write_json_response, write_json_with_headers, write_unauthorized,
 };
+use self::http_dispatch::dispatch_http;
+use self::limits::ConnectionLimiter;
 use self::mobile_api::{
-    build_identity_json, build_status_json, dispatch_mobile_api, handle_mobile_auth,
-    handle_mobile_logout, serve_qr_svg,
+    dispatch_mobile_api, handle_mobile_auth, handle_mobile_logout, serve_qr_svg,
 };
 use self::web::{is_web_shell_path, serve_web_asset};
 pub use self::ws_bridge::WsRelayHub;
@@ -53,6 +57,7 @@ struct ServerContext {
     state: SidecarState,
     hub: WsRelayHub,
     ts_cache: RwLock<CachedTsIdentity>,
+    limiter: ConnectionLimiter,
     port: u16,
 }
 
@@ -107,6 +112,23 @@ pub async fn start_with_options(
     port: u16,
     update_global: bool,
 ) -> std::io::Result<(u16, watch::Sender<bool>)> {
+    start_with_limiter(
+        state,
+        hub,
+        port,
+        update_global,
+        ConnectionLimiter::default_limits(),
+    )
+    .await
+}
+
+async fn start_with_limiter(
+    state: SidecarState,
+    hub: WsRelayHub,
+    port: u16,
+    update_global: bool,
+    limiter: ConnectionLimiter,
+) -> std::io::Result<(u16, watch::Sender<bool>)> {
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = TcpListener::bind(addr).await?;
     let bound = listener.local_addr()?.port();
@@ -128,6 +150,7 @@ pub async fn start_with_options(
             fetched_at: initial_ts.as_ref().map(|_| Instant::now()),
             status: initial_ts,
         }),
+        limiter,
         port: bound,
     });
 
@@ -144,9 +167,24 @@ pub async fn start_with_options(
                     }
                 }
                 accept = listener.accept() => match accept {
-                    Ok((stream, peer)) => {
+                    Ok((mut stream, peer)) => {
+                        let Some(guard) = ctx.limiter.try_acquire(peer.ip()) else {
+                            tokio::spawn(async move {
+                                let _ = write_json_response(
+                                    &mut stream,
+                                    503,
+                                    json_err(503, "too many concurrent connections").1,
+                                    false,
+                                )
+                                .await;
+                            });
+                            continue;
+                        };
                         let c = Arc::clone(&ctx);
-                        tokio::spawn(async move { handle_connection(stream, peer, c).await; });
+                        tokio::spawn(async move {
+                            let _guard = guard;
+                            handle_connection(stream, peer, c).await;
+                        });
                     }
                     Err(e) if is_transient_accept_error(&e) => {
                         tracing::warn!("remote-host transient accept error: {e}");
@@ -307,8 +345,12 @@ async fn handle_connection(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<Ser
         .await
         {
             AuthOutcome::Allowed => {}
-            AuthOutcome::ShowLogin | AuthOutcome::Unauthorized(_) => {
+            AuthOutcome::ShowLogin => {
                 let _ = write_unauthorized(&mut stream, "missing or invalid bearer token").await;
+                return;
+            }
+            AuthOutcome::Unauthorized(msg) => {
+                let _ = write_unauthorized(&mut stream, msg).await;
                 return;
             }
             AuthOutcome::Forbidden(msg) => {
@@ -394,7 +436,6 @@ async fn handle_connection(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<Ser
             dispatch_mobile_api(
                 &ctx,
                 peer.ip(),
-                &parsed.headers,
                 ts_live,
                 &parsed.method,
                 &parsed.path,
@@ -419,62 +460,5 @@ async fn handle_connection(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<Ser
         {
             return;
         }
-    }
-}
-
-async fn dispatch_http(
-    ctx: &ServerContext,
-    ts_live: Option<TailscaleStatus>,
-    method: &str,
-    path: &str,
-    query: &HashMap<String, String>,
-    body: &[u8],
-) -> (u16, String) {
-    let get_only = [
-        "/status",
-        "/v1/identity",
-        "/v1/workspaces",
-        "/v1/fs/browse",
-        "/v1/sessions",
-    ];
-    if get_only.contains(&path) && method != "GET" {
-        return json_err(405, &format!("method {method} not allowed; use GET {path}"));
-    }
-
-    let cfg = ctx.state.config();
-    match (method, path) {
-        ("GET", "/status") => build_status_json(ctx).await,
-        ("GET", "/v1/identity") => build_identity_json(ctx, ts_live).await,
-        ("GET", "/v1/workspaces") => {
-            if !cfg.share_workspaces {
-                return (200, "[]".to_string());
-            }
-            match ctx
-                .state
-                .call_host(HostReverseReq::ListLocalSharedWorkspaces)
-                .await
-            {
-                Ok(HostReverseResp::SharedWorkspaces(list)) => (
-                    200,
-                    serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string()),
-                ),
-                Ok(_) => (200, "[]".to_string()),
-                Err(e) => json_err(500, &e),
-            }
-        }
-        _ => match ctx
-            .state
-            .call_host(HostReverseReq::LocalWorkspaceHttpRpc {
-                method: method.to_string(),
-                path: path.to_string(),
-                query: query.clone(),
-                body: body.to_vec(),
-            })
-            .await
-        {
-            Ok(HostReverseResp::HttpReply { status, body }) => (status, body),
-            Ok(_) => json_err(500, "unexpected host reply for workspace rpc"),
-            Err(e) => json_err(500, &e),
-        },
     }
 }

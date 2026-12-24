@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（42 个只读上游 crate，独立插件已迁出至 `Asketisch/ZhuYe-Plugins`）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `2dfd7dd`（上一审计 `a4fee05`）。基于上游 `v0.1.29` 叠合 `desktop-patches` 补丁（`a4fee05..2dfd7dd`：`6fa825c6` 收窄 `exhaustion.rs` 模糊词表、钱包级耗尽改为整凭据冷却、保留 `[active].credential` 显式钉住、`complexity` 路由目标池健康校验、`smart_switch_polling` 改为 `interval_at` 跳过 `t=0` 首帧重复广播并切换至 `bundled_plugin_enabled_with_profile`；`2dfd7dde` 同步沉淀 `LESSONS.md`）；**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
+> 最近审计：submodule `e9ace49`（`v0.1.31`，上一审计 `2dfd7dd`）。原 `desktop-patches` 路由补丁 `6fa825c6` 经 `patch-id` 核验与上游 `2370d8b` 完全等价（已随 `7b4b30c` 合入）；`v0.1.31` 新增 `zhuye_llm::structured_json`、`zhuye_plugin::integrity` 与 fail-closed 入口 `try_bootstrap_plugins_v2` / `try_open_session_audit_log`（原入口保留兼容，桌面端暂维持既有装配，后续按需切至 fail-closed），并加固 hooks/mcp/model-routing/exec serve；**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
 
 ## 阅读约定
 
