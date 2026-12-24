@@ -31,12 +31,6 @@ pub fn build_activity_log_for_config(
     }
 }
 
-/// 按磁盘配置构造共享 Activity 日志；关闭 telemetry 时退化为纯内存。
-pub fn build_activity_log() -> std::sync::Arc<crate::domain::activity::ActivityLog> {
-    let cfg = crate::domain::sandbox::load_config_with_sandbox_baseline();
-    build_activity_log_for_config(&cfg)
-}
-
 /// spawn activity logger 订阅 task(幂等:可多次调,每次多一个 receiver)。
 pub fn subscribe_activity_logger(agent: &MinimalAgent) {
     let log = agent.activity_log();

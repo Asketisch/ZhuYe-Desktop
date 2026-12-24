@@ -5,13 +5,20 @@ use std::path::PathBuf;
 
 use zhuye_protocol::event_msg::{
     ApprovalKind, ApprovalRequestEvent, AskUserInputEvent, AskUserQuestionEvent, EventMsg,
-    InteractionKind, PendingInteraction, PlanReadyEvent, PlanRequestEvent,
+    InteractionKind, McpElicitationEvent, McpElicitationKind, PendingInteraction, PlanReadyEvent,
+    PlanRequestEvent,
 };
 use zhuye_protocol::{PlanId, Question, RiskLevel};
 
 /// 将后端 `PendingInteraction` 快照行转换为等效前端协议事件，复走 `reduce_event` 单一通路。
 pub fn gate_to_synthetic_event(gate: &PendingInteraction) -> Option<EventMsg> {
     let payload = gate.payload.as_object();
+    let parse_risk = || {
+        payload
+            .and_then(|p| p.get("risk"))
+            .and_then(|v| serde_json::from_value::<RiskLevel>(v.clone()).ok())
+            .unwrap_or(RiskLevel::Medium)
+    };
     match &gate.kind {
         InteractionKind::Tool { tool_name } => {
             let name = payload
@@ -31,7 +38,7 @@ pub fn gate_to_synthetic_event(gate: &PendingInteraction) -> Option<EventMsg> {
                     tool_name: name,
                     args,
                 },
-                risk: RiskLevel::Medium,
+                risk: parse_risk(),
                 source_role: None,
                 source_session_id: None,
             }))
@@ -51,7 +58,7 @@ pub fn gate_to_synthetic_event(gate: &PendingInteraction) -> Option<EventMsg> {
                     hook_name: name,
                     decision_preview: preview,
                 },
-                risk: RiskLevel::Medium,
+                risk: parse_risk(),
                 source_role: None,
                 source_session_id: None,
             }))
@@ -108,6 +115,25 @@ pub fn gate_to_synthetic_event(gate: &PendingInteraction) -> Option<EventMsg> {
             Some(EventMsg::PlanRequest(PlanRequestEvent {
                 plan_id: pid,
                 task,
+            }))
+        }
+        InteractionKind::McpElicitation { server } => {
+            let server = payload
+                .and_then(|p| p.get("server").and_then(|v| v.as_str()))
+                .unwrap_or(server)
+                .to_string();
+            let message = payload
+                .and_then(|p| p.get("message").and_then(|v| v.as_str()))
+                .unwrap_or(&gate.summary)
+                .to_string();
+            let kind: McpElicitationKind = payload
+                .and_then(|p| p.get("kind"))
+                .and_then(|v| serde_json::from_value(v.clone()).ok())?;
+            Some(EventMsg::McpElicitation(McpElicitationEvent {
+                request_id: gate.request_id.clone(),
+                server,
+                message,
+                kind,
             }))
         }
     }

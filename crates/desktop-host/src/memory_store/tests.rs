@@ -186,14 +186,15 @@ fn malformed_memory_keys_and_unreadable_files_are_rejected() {
 #[test]
 fn memory_path_matches_core_resolution() {
     let ws = PathBuf::from("/tmp/zhuye-memory-path-test");
-    let home = dirs::home_dir().unwrap_or_default();
+    let data_dir = zhuye_config::paths::data_path_or_relative(&[]);
     let agent = crate::workspace::DEFAULT_ACTIVE_AGENT;
     let store = MemoryStore;
     for (scope, enum_scope) in [
         ("project", MemoryScope::Project),
         ("user", MemoryScope::User),
     ] {
-        let expected = resolve_path(enum_scope, &ws, &home, agent).unwrap();
+        let expected =
+            zhuye_memory::resolve_path_with_data_dir(enum_scope, &ws, &data_dir, agent).unwrap();
         let actual = store.path(scope, &ws, agent).unwrap();
         assert_eq!(actual, expected, "{scope} scope 路径与核心不一致");
     }

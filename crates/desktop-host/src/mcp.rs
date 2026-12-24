@@ -107,8 +107,7 @@ pub async fn bootstrap_mcp(
     (manager, invoked_tx)
 }
 
-/// 构造供插件挂载运行时使用的 MCP 连接管理器（启用 `with_runtime_sync`：串行注册表对账、
-/// `ToolsChanged` 热刷新、`Elicitation` 宿主弹窗及 `McpToolInvoked` 遥测转发）。
+/// 构造供插件挂载运行时使用的 MCP 连接管理器（启用 `with_runtime_sync` 全链路同步）。
 pub fn new_plugin_mcp_manager(
     tools: Arc<ToolRegistry>,
     elicitations: McpElicitationWaiters,
@@ -124,6 +123,7 @@ pub fn new_plugin_mcp_manager(
     McpConnectionManager::with_runtime_sync(zhuye_mcp::McpRuntimeSyncOptions {
         tools,
         elicitation_waiters: Some(elicitations),
+        pending_interactions: None,
         host_event_tx: Some(host_event_tx),
         on_tools_synced: None,
     })

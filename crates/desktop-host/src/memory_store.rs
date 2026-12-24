@@ -10,13 +10,13 @@
 //!
 //! ## 路径口径
 //!
-//! 与运行时及后台整理任务共用 `zhuye_config::paths::data_path` 数据目录单源口径
-//! （待 `zhuye-agent` submodule 升级至公开 `resolve_path_with_data_dir` 后直接委托上游）。
+//! 与运行时及后台整理任务共用 `zhuye_config::paths::data_path` 与上游
+//! [`zhuye_memory::resolve_path_with_data_dir`] 单源口径。
 
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use zhuye_memory::{MemoryScope, resolve_path, split_sections};
+use zhuye_memory::{MemoryScope, resolve_path_with_data_dir, split_sections};
 
 /// 按 `$ZHUYE_HOME`（默认 `$HOME/.zhuye`）解析 `Project` / `User` 作用域的 `MEMORY.md` 路径。
 pub(crate) fn resolve_memory_path(
@@ -24,20 +24,15 @@ pub(crate) fn resolve_memory_path(
     project_root: &Path,
     active_agent: &str,
 ) -> anyhow::Result<PathBuf> {
-    match scope {
-        MemoryScope::Project => resolve_path(scope, project_root, Path::new(""), active_agent)
-            .map_err(|e| anyhow::anyhow!("resolve memory path: {e}")),
+    let user_data_dir = match scope {
         MemoryScope::User => {
-            if active_agent.is_empty() {
-                anyhow::bail!("resolve memory path: agent_type is empty");
-            }
-            let data_dir = zhuye_config::paths::data_path(&[])
-                .ok_or_else(|| anyhow::anyhow!("no home dir"))?;
-            let safe = zhuye_memory::storage::scope::sanitize_agent_type(active_agent);
-            Ok(data_dir.join("agent-memory").join(safe).join("MEMORY.md"))
+            zhuye_config::paths::data_path(&[]).ok_or_else(|| anyhow::anyhow!("no home dir"))?
         }
+        MemoryScope::Project => PathBuf::new(),
         MemoryScope::Session => anyhow::bail!("session memory is not persisted"),
-    }
+    };
+    resolve_path_with_data_dir(scope, project_root, &user_data_dir, active_agent)
+        .map_err(|e| anyhow::anyhow!("resolve memory path: {e}"))
 }
 
 /// 记忆条目 DTO。

@@ -278,7 +278,7 @@ pub fn pty_close(id: &str) -> HostResult<()> {
             .is_err()
         {
             let agent = entry.agent.clone();
-            agent.spawn_task(async move {
+            entry.agent.spawn_task(async move {
                 let _ = remote_ext::try_call_if_running(
                     &agent,
                     SidecarRequest::PtyClose { id: id_owned },

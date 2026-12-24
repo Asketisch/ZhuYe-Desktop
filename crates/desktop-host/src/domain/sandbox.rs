@@ -80,7 +80,10 @@ pub fn sandbox_policy_for_turn(
     }
 }
 
-/// 读取 `~/.zhuye/config.toml` 并把 `[sandbox].os_level` 归一成有效值。
+/// 严格加载 `~/.zhuye/config.toml` 并把 `[sandbox].os_level` 归一成有效值。
+///
+/// 仅当配置文件不存在时返回默认配置；语法错误、字段类型错误、非法
+/// `provenance.mode` 或非 `NotFound` 读取失败一律返回 `Err`。
 ///
 /// 核心 schema 是 `Option<bool>`，解析后即可区分「没写」（`None`）与
 /// 「写了 false」。归一后，内存里的 `cfg.sandbox.os_level` 恒为
@@ -90,31 +93,18 @@ pub fn sandbox_policy_for_turn(
 /// 注：env 覆盖**不在这里**生效 —— env 是进程级逃生口，在真正决定
 /// 每轮策略时（[`resolve_os_sandbox_enabled`]）才叠加，避免把「临时
 /// 覆盖」烤进配置快照。
-/// 严格加载配置并归一化沙箱基线：仅当配置文件不存在时返回默认配置；
-/// 语法错误、字段类型错误、非法 `provenance.mode` 或非 `NotFound` 读取失败一律返回 `Err`。
 pub fn try_load_config_with_sandbox_baseline() -> Result<zhuye_config::ZhuyeConfig, String> {
-    let Some(path) = zhuye_config::default_config_path() else {
-        let mut cfg = zhuye_config::ZhuyeConfig::default();
-        cfg.sandbox.os_level = Some(normalize_os_level(cfg.sandbox.os_level));
-        return Ok(cfg);
-    };
-    let raw = match std::fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let mut cfg = zhuye_config::ZhuyeConfig::default();
-            cfg.sandbox.os_level = Some(normalize_os_level(cfg.sandbox.os_level));
-            return Ok(cfg);
-        }
-        Err(e) => {
-            return Err(format!("读取配置文件 {} 失败：{e}", path.display()));
-        }
-    };
-    let mut cfg = zhuye_config::load_from_str(&raw)
-        .map_err(|e| format!("解析配置文件 {} 失败：{e}", path.display()))?;
+    let mut cfg = zhuye_config::load_default_strict().map_err(|e| {
+        let path_hint = zhuye_config::default_config_path()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "~/.zhuye/config.toml".to_string());
+        format!("加载配置文件 {path_hint} 失败：{e}")
+    })?;
     cfg.sandbox.os_level = Some(normalize_os_level(cfg.sandbox.os_level));
     Ok(cfg)
 }
 
+/// 容错加载配置并归一化沙箱基线：仅用于非阻断路径，解析失败时记录告警并回退默认值。
 pub fn load_config_with_sandbox_baseline() -> zhuye_config::ZhuyeConfig {
     match try_load_config_with_sandbox_baseline() {
         Ok(cfg) => cfg,

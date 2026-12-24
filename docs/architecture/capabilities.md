@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（42 个只读上游 crate，独立插件已迁出至 `Asketisch/ZhuYe-Plugins`）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `e9ace49`（`v0.1.31`，上一审计 `2dfd7dd`）。原 `desktop-patches` 路由补丁 `6fa825c6` 经 `patch-id` 核验与上游 `2370d8b` 完全等价（已随 `7b4b30c` 合入）；`v0.1.31` 新增 `zhuye_llm::structured_json`、`zhuye_plugin::integrity` 与 fail-closed 入口 `try_bootstrap_plugins_v2` / `try_open_session_audit_log`（原入口保留兼容，桌面端暂维持既有装配，后续按需切至 fail-closed），并加固 hooks/mcp/model-routing/exec serve；**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
+> 最近审计：submodule `948c2ea`（基于 `v0.1.31` `e9ace49`，上一审计 `2dfd7dd`）。`948c2ea` 公开 `zhuye_memory::resolve_path_with_data_dir`、新增 `zhuye_config::load_default_strict()`、将权限模式变更与 `InteractionResolved` 切为可靠广播 `fan_out_session_reliable`，并在 `InteractionKind` 追加 `McpElicitation` 与审批快照 `payload.risk`（`Op` 46 / `EventMsg` 76 保持不变，三方奇偶一致）；原 `desktop-patches` 路由补丁 `6fa825c6` 已随 `7b4b30c` 合入；**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
 
 ## 阅读约定
 
