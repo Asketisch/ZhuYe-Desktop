@@ -254,6 +254,30 @@ impl Render for GitPageView {
                     .overflow_hidden()
                     .child(self.worktrees_view.clone())
                     .into_any_element()
+            } else if self.status.as_ref().is_some_and(|s| !s.is_repo) {
+                div()
+                    .id("git-not-repo")
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.0))
+                    .p(px(24.0))
+                    .child(
+                        div()
+                            .text_size(px(t.fs_md))
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(t.fg_2)
+                            .child(tr("git.notRepo", cx)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(t.fs_xs))
+                            .text_color(t.fg_3)
+                            .child(tr("git.notRepoDesc", cx)),
+                    )
+                    .into_any_element()
             } else {
                 let (w1, w2, w3) = (
                     cx.entity().downgrade(),

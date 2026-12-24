@@ -3,7 +3,7 @@
 pub mod runtime;
 
 use gpui_kit::{
-    App, AppContext, TitlebarOptions, Window, WindowBounds, WindowOptions, bounds, point, px, size,
+    App, AppContext, TitlebarOptions, Window, WindowBounds, WindowOptions, point, px, size,
 };
 use zhuye_desktop_host::services;
 
@@ -227,7 +227,17 @@ pub fn run() {
     install_reopen_handler(&app);
 
     app.run(|cx| {
-        let win_bounds = bounds(point(px(120.0), px(80.0)), size(px(1280.0), px(840.0)));
+        // 修复原因/依据:此前固定原点 (120, 80) 与尺寸 1280×840，在 1280×800 等小屏下会裁切右侧与底边。
+        let win_size = match cx.primary_display() {
+            Some(display) => {
+                let db = display.bounds().size;
+                let max_w = (f32::from(db.width) - 40.0).max(800.0);
+                let max_h = (f32::from(db.height) - 60.0).max(600.0);
+                size(px(1280.0_f32.min(max_w)), px(840.0_f32.min(max_h)))
+            }
+            None => size(px(1160.0), px(720.0)),
+        };
+        let win_bounds = gpui_kit::Bounds::centered(None, win_size, cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(win_bounds)),
             titlebar: Some(TitlebarOptions {

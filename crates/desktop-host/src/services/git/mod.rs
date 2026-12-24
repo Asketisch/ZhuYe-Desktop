@@ -15,10 +15,12 @@ pub use crate::domain::worktree::WorktreeInfo;
 pub use async_ops::{
     create_worktree_async, gh_pr_list_async, git_branches_async, git_checkout_async,
     git_commit_async, git_diff_async, git_log_async, git_stage_async, git_status_async,
-    git_unstage_async, git_working_tree_diff_async, list_worktrees_async, prune_worktrees_async,
-    remove_worktree_async,
+    git_unstage_async, git_unstaged_diff_async, git_working_tree_diff_async, list_worktrees_async,
+    prune_worktrees_async, remove_worktree_async,
 };
-pub use diff_stat::{git_working_tree_diff, git_working_tree_diff_at};
+pub use diff_stat::{
+    git_unstaged_diff, git_unstaged_diff_at, git_working_tree_diff, git_working_tree_diff_at,
+};
 pub(crate) use local_at::run_git_at;
 pub use local_at::{
     create_worktree_at, gh_pr_list_at, git_branches_at, git_checkout_at, git_commit_at,

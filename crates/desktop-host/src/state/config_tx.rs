@@ -162,14 +162,15 @@ fn persist_config_sync(
     Ok(())
 }
 
-/// 解析原始 TOML 并提交配置事务（含侧车对账与 BestEffort 热重载）。
+/// 解析原始 TOML 并提交配置事务（含脱敏占位符还原、侧车对账与 BestEffort 热重载）。
 pub(crate) async fn save_config_toml(agent: &MinimalAgent, toml: &str) -> HostResult<()> {
-    let parsed = load_from_str(toml)?;
+    let mut parsed = load_from_str(toml)?;
     mutate_config(
         agent,
         ReloadMode::BestEffort,
         CatalogSync::ReconcileFromConfig,
         |cfg| {
+            crate::services::config::restore_redacted_secrets(&mut parsed, cfg)?;
             *cfg = parsed;
             Ok(())
         },

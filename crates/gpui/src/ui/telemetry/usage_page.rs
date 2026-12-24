@@ -384,10 +384,10 @@ impl Render for UsagePageView {
                                         .text_size(px(t.fs_xs))
                                         .child(div().text_color(t.fg_2).child(model))
                                         .child(div().text_color(t.fg_3).child(format!(
-                                            "{} calls · {} · ${:.4}",
+                                            "{} calls · {} · {}",
                                             b.calls,
                                             format_compact_tokens(b.total),
-                                            b.cost_usd
+                                            Self::fmt_cost(b.display_cost())
                                         )))
                                 })),
                         )

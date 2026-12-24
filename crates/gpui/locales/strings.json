@@ -3007,6 +3007,10 @@
     "en": "{total} · ${cost} ({calls} calls)",
     "zh-CN": "{total} · ${cost} ({calls} 次调用)"
   },
+  "dock.usage.callsUnpriced": {
+    "en": "{total} · — ({calls} calls)",
+    "zh-CN": "{total} · — ({calls} 次调用)"
+  },
   "elicit.incomplete": {
     "en": "Complete the required fields first.",
     "zh-CN": "请先完成必填项。"
@@ -7550,6 +7554,10 @@
   "sandbox.savedToast": {
     "en": "OS sandbox policy saved",
     "zh-CN": "已保存 OS 沙箱策略"
+  },
+  "sandbox.scopeHint": {
+    "en": "Scope: OS sandbox restricts Agent bash tool calls only. Host run_shell and interactive PTY terminals run with your user permissions and are not restricted by these network or filesystem rules.",
+    "zh-CN": "作用域说明：OS 沙箱仅约束 Agent bash 工具调用；宿主 run_shell 与交互式 PTY 终端直接以用户权限运行，不受上述网络与目录策略限制。"
   },
   "schedule.active": {
     "en": "active",

@@ -50,24 +50,66 @@ pub fn resolve_locale(input: Option<&str>) -> Locale {
     }
 }
 
-/// 从已持久化偏好或系统环境变量推断初始语言。
-pub fn detect_locale(stored: Option<&str>) -> Locale {
+/// 读取 macOS 系统首选语言列表首项（GUI 启动时通常不携带 LANG / LC_ALL）。
+#[cfg(target_os = "macos")]
+fn system_preferred_language() -> Option<String> {
+    use objc2_foundation::NSLocale;
+
+    // 修复原因：从 Finder / Spotlight 启动时进程环境变量常为空或仅为默认英文，
+    // 需读取系统首选语言列表以避免中文系统误落回英文界面。
+    objc2::rc::autoreleasepool(|_| {
+        let langs = NSLocale::preferredLanguages();
+        langs.firstObject().map(|s| s.to_string())
+    })
+}
+
+/// 非 macOS 平台暂不查询额外系统语言 API，交由环境变量与默认值处理。
+#[cfg(not(target_os = "macos"))]
+fn system_preferred_language() -> Option<String> {
+    None
+}
+
+/// 纯函数：按 `stored > LC_ALL > LC_MESSAGES > system_preferred > LANG > DEFAULT_LOCALE` 推断语言。
+pub(crate) fn detect_locale_with(
+    stored: Option<&str>,
+    lc_all: Option<&str>,
+    lc_messages: Option<&str>,
+    system_preferred: Option<&str>,
+    lang: Option<&str>,
+) -> Locale {
     if let Some(raw) = stored
         && (raw == "en" || raw == "zh-CN")
     {
         return resolve_locale(Some(raw));
     }
-    for env_key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-        if let Ok(val) = std::env::var(env_key)
-            && !val.trim().is_empty()
-        {
-            if val.to_ascii_lowercase().starts_with("zh") {
+    for candidate in [lc_all, lc_messages, system_preferred, lang]
+        .into_iter()
+        .flatten()
+    {
+        let trimmed = candidate.trim();
+        if !trimmed.is_empty() {
+            if trimmed.to_ascii_lowercase().starts_with("zh") {
                 return Locale::ZhCn;
             }
             return DEFAULT_LOCALE;
         }
     }
     DEFAULT_LOCALE
+}
+
+/// 从已持久化偏好、系统环境变量或 macOS 首选语言推断初始语言。
+pub fn detect_locale(stored: Option<&str>) -> Locale {
+    let lc_all = std::env::var("LC_ALL").ok();
+    let lc_messages = std::env::var("LC_MESSAGES").ok();
+    let system_preferred = system_preferred_language();
+    let lang = std::env::var("LANG").ok();
+    detect_locale_with(
+        stored,
+        lc_all.as_deref(),
+        lc_messages.as_deref(),
+        system_preferred.as_deref(),
+        lang.as_deref(),
+    )
 }
 
 static PLACEHOLDER_RE: OnceLock<Regex> = OnceLock::new();
@@ -268,5 +310,63 @@ mod tests {
                 "missing namespace prefix {prefix} in embedded catalog"
             );
         }
+    }
+
+    #[test]
+    fn detect_locale_with_respects_priority_and_macos_preferred_language() {
+        // 已持久化偏好优先级最高
+        assert_eq!(
+            detect_locale_with(
+                Some("en"),
+                Some("zh_CN.UTF-8"),
+                Some("zh_CN.UTF-8"),
+                Some("zh-Hans-CN"),
+                Some("zh_CN.UTF-8"),
+            ),
+            Locale::En
+        );
+        assert_eq!(
+            detect_locale_with(
+                Some("zh-CN"),
+                Some("en_US.UTF-8"),
+                Some("en_US.UTF-8"),
+                Some("en-US"),
+                Some("en_US.UTF-8"),
+            ),
+            Locale::ZhCn
+        );
+        // LC_ALL / LC_MESSAGES 优先于系统首选语言
+        assert_eq!(
+            detect_locale_with(None, Some("en_US.UTF-8"), None, Some("zh-Hans-CN"), None),
+            Locale::En
+        );
+        assert_eq!(
+            detect_locale_with(None, None, Some("zh_CN.UTF-8"), Some("en-US"), None),
+            Locale::ZhCn
+        );
+        // macOS 系统首选语言优先于 LANG（如 Finder 启动或默认 LANG=en_US.UTF-8）
+        assert_eq!(
+            detect_locale_with(
+                None,
+                Some("  "),
+                None,
+                Some("zh-Hans-CN"),
+                Some("en_US.UTF-8")
+            ),
+            Locale::ZhCn
+        );
+        assert_eq!(
+            detect_locale_with(None, None, None, Some("zh-Hant-TW"), Some("en_US.UTF-8")),
+            Locale::ZhCn
+        );
+        // 无系统首选语言时回退 LANG 与默认英文
+        assert_eq!(
+            detect_locale_with(None, None, None, None, Some("zh_CN.UTF-8")),
+            Locale::ZhCn
+        );
+        assert_eq!(
+            detect_locale_with(None, None, None, None, None),
+            DEFAULT_LOCALE
+        );
     }
 }

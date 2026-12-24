@@ -38,6 +38,7 @@ pub fn tokens_from_rollout(records: &[RolloutRecord]) -> Option<TokenState> {
                     .saturating_add(u64::from(usage.total_tokens));
                 if let Some(cost) = cost_usd {
                     state.session_cost += *cost;
+                    state.has_priced_call = true;
                 }
                 state.last_call_input = usage.input_tokens;
                 state.last_call_cached = Some(usage.cached_tokens);
@@ -73,7 +74,10 @@ pub fn tokens_from_rollout(records: &[RolloutRecord]) -> Option<TokenState> {
                     .cache_write
                     .saturating_add(u64::from(usage.cache_write_tokens));
                 bucket.total = bucket.total.saturating_add(u64::from(usage.total_tokens));
-                bucket.cost_usd += cost_usd.unwrap_or(0.0);
+                if let Some(cost) = cost_usd {
+                    bucket.cost_usd += *cost;
+                    bucket.has_priced_call = true;
+                }
                 bucket.calls = bucket.calls.saturating_add(1);
             }
             _ => {}

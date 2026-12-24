@@ -19,7 +19,14 @@ fn set_unassigned_clears_additional_dirs_and_marks_unassigned() {
     agent.set_unassigned_workspace();
     assert!(agent.is_unassigned_workspace());
     assert!(agent.additional_dirs().is_empty());
-    assert!(agent.workspace().is_dir());
+    let dir = agent.workspace();
+    assert!(dir.is_dir());
+    assert_eq!(
+        dir.file_name().and_then(|n| n.to_str()),
+        Some("scratch"),
+        "无工作区运行目录应位于独立 scratch 子目录: {}",
+        dir.display()
+    );
 }
 
 #[test]

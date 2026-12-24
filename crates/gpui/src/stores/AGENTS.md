@@ -36,7 +36,7 @@
 | `reducer.rs` | 协议事件全覆盖状态归约器（穷举匹配 `zhuye_protocol::EventMsg` 全部 76 个变体）。 |
 | `shell_ui.rs` | Harness 桌面壳层 UI 状态管理。 |
 | `state_accessors.rs` | `AgentState` 只读访问器、轻量渲染投影与测试夹具注入接口。 |
-| `types.rs` | 纯 Rust 前端状态机核心领域类型。 |
+| `types.rs` | 纯 Rust 前端状态机核心领域类型（`TokenState` 与 `ModelTokenBucket` 维护 `has_priced_call` 与 `display_cost()`，区分「未定价/无费率」与真实 `$0.0000`）。 |
 
 
 ## 本层契约

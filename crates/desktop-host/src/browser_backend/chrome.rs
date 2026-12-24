@@ -141,6 +141,32 @@ fn remove_stale_port_file(data_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// 构造隔离浏览器启动参数（与内置 CEF Sidecar 对齐，抑制通知弹窗与 macOS 钥匙串提示）。
+pub(crate) fn build_launch_args(data_dir: &Path, headless: bool) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        format!("--user-data-dir={}", data_dir.display()),
+        "--remote-debugging-port=0".into(),
+        // 仅监听回环（本插件安全边界「仅回环」的强制前置；Chrome 默认也
+        // 只绑 127.0.0.1，显式声明防旧版本语义漂移）。
+        "--remote-debugging-address=127.0.0.1".into(),
+        "--no-first-run".into(),
+        "--no-default-browser-check".into(),
+        "--noerrdialogs".into(),
+        "--disable-notifications".into(),
+        // 隔离环境不加载用户扩展/书签同步。
+        "--disable-extensions".into(),
+        "about:blank".into(),
+    ];
+    if cfg!(target_os = "macos") {
+        args.insert(args.len() - 1, "--use-mock-keychain".into());
+    }
+    if headless {
+        // 新 headless（Chrome 112+ 与有头行为一致，screencast/screenshot 可用）。
+        args.insert(0, "--headless=new".into());
+    }
+    args
+}
+
 /// 启动浏览器（headless 或有头）并等 `DevToolsActivePort` 就绪。
 ///
 /// 返回子进程句柄；启动失败或超时返回描述错误。
@@ -151,22 +177,7 @@ pub fn launch(
 ) -> Result<BrowserProcess, String> {
     std::fs::create_dir_all(data_dir).map_err(|e| format!("profile 目录创建失败: {e}"))?;
     remove_stale_port_file(data_dir)?;
-    let mut args: Vec<String> = vec![
-        format!("--user-data-dir={}", data_dir.display()),
-        "--remote-debugging-port=0".into(),
-        // 仅监听回环（本插件安全边界「仅回环」的强制前置；Chrome 默认也
-        // 只绑 127.0.0.1，显式声明防旧版本语义漂移）。
-        "--remote-debugging-address=127.0.0.1".into(),
-        "--no-first-run".into(),
-        "--no-default-browser-check".into(),
-        // 隔离环境不加载用户扩展/书签同步。
-        "--disable-extensions".into(),
-        "about:blank".into(),
-    ];
-    if headless {
-        // 新 headless（Chrome 112+ 与有头行为一致，screencast/screenshot 可用）。
-        args.insert(0, "--headless=new".into());
-    }
+    let args = build_launch_args(data_dir, headless);
     let child = std::process::Command::new(executable)
         .args(&args)
         .stdout(Stdio::null())
@@ -352,5 +363,19 @@ mod tests {
             "残留死端口应已被清理并报退出错误: {err}"
         );
         assert!(!port_file.exists(), "残留 DevToolsActivePort 应已被移除");
+    }
+
+    #[test]
+    fn build_launch_args_suppresses_notifications_and_matches_platform_keychain() {
+        let args = build_launch_args(Path::new("/tmp/zhuye-profile"), true);
+        assert!(args.iter().any(|a| a == "--headless=new"));
+        assert!(args.iter().any(|a| a == "--noerrdialogs"));
+        assert!(args.iter().any(|a| a == "--disable-notifications"));
+        assert!(args.iter().any(|a| a == "--no-first-run"));
+        assert_eq!(
+            args.iter().any(|a| a == "--use-mock-keychain"),
+            cfg!(target_os = "macos")
+        );
+        assert_eq!(args.last().map(String::as_str), Some("about:blank"));
     }
 }

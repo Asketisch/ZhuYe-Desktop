@@ -1,7 +1,7 @@
 //! 系统设置主视图与宿主机之间的异步配置加载、提交、用户指令写入与更新检查控制器。
 
 use gpui_kit::{Context, Window};
-use zhuye_config::{ZhuyeConfig, load_from_str};
+use zhuye_config::ZhuyeConfig;
 use zhuye_desktop_host::services;
 
 use crate::app::HostRuntime;
@@ -12,16 +12,18 @@ use crate::ui::settings::sections::serialize_and_validate_cfg;
 use crate::ui::settings::view::SettingsView;
 
 impl SettingsView {
-    /// 从宿主机重新拉取配置文本、用户指令与运行状态。
+    /// 从宿主机重新拉取脱敏配置文本、用户指令与运行状态。
     pub fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.loaded = true;
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
-        let raw = services::config::get_config(&host.agent).unwrap_or_default();
-        self.state.cfg = load_from_str(&raw).unwrap_or_else(|_| host.agent.cfg_snapshot());
+        // 内存模型必须持有真实配置快照，避免修改无关设置时将 `<redacted>` 写回磁盘；
+        // 高级 TOML 编辑器仅展示脱敏文本。
+        self.state.cfg = host.agent.cfg_snapshot();
+        let redacted_raw = services::config::get_config(&host.agent).unwrap_or_default();
         self.state.raw_toml_editor.update(cx, |ed, cx| {
-            ed.set_document("config.toml", &raw, window, cx)
+            ed.set_document("config.toml", &redacted_raw, window, cx)
         });
         let inst = services::config::get_user_instructions().unwrap_or_default();
         self.state
@@ -51,9 +53,11 @@ impl SettingsView {
                 return;
             }
         };
+        let redacted_raw =
+            toml::to_string_pretty(&services::config::redact_config(&cfg)).unwrap_or_default();
         self.state.cfg = cfg;
         self.state.raw_toml_editor.update(cx, |ed, cx| {
-            ed.set_document("config.toml", &raw, window, cx)
+            ed.set_document("config.toml", &redacted_raw, window, cx)
         });
         self.save_raw_toml(host, raw, cx);
     }
