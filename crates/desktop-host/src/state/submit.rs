@@ -94,6 +94,36 @@ pub async fn submit(
     agent: &MinimalAgent,
     submission: zhuye_protocol::Submission,
 ) -> anyhow::Result<()> {
+    submit_inner(agent, submission, None).await
+}
+
+/// 提交回合并通过 per-turn `TurnHandle` 无损回传终态（绕过有损 `session_tx` 广播）。
+pub(crate) async fn submit_and_observe_turn(
+    agent: &MinimalAgent,
+    submission: zhuye_protocol::Submission,
+) -> anyhow::Result<tokio::sync::oneshot::Receiver<Result<(), String>>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    submit_inner(agent, submission, Some(tx)).await?;
+    Ok(rx)
+}
+
+/// 归约回合完成状态与过程错误：仅 `Success` 且无错误视为成功。
+pub(crate) fn turn_completion_result(
+    status: zhuye_protocol::TurnStatus,
+    failure: Option<String>,
+) -> Result<(), String> {
+    if status == zhuye_protocol::TurnStatus::Success {
+        failure.map_or(Ok(()), Err)
+    } else {
+        Err(format!("autopilot turn ended with {status:?}"))
+    }
+}
+
+async fn submit_inner(
+    agent: &MinimalAgent,
+    submission: zhuye_protocol::Submission,
+    outcome_tx: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
+) -> anyhow::Result<()> {
     // 0. 必须先 install_agent_thread。
     let thread = current_thread(agent)?;
     // 插件挂载可能耗时；等待时不占用会话切换锁，切换或关闭可取消等待。
@@ -132,13 +162,91 @@ pub async fn submit(
     let sid = agent.bound_session_id();
     let sub_id = submission.id.clone();
     agent.spawn_task(async move {
+        let mut failure: Option<String> = None;
+        let mut outcome: Option<Result<(), String>> = None;
         while let Some(event) = handle.next().await {
+            if outcome_tx.is_some() && outcome.is_none() {
+                match &event.msg {
+                    zhuye_protocol::EventMsg::TurnComplete(complete) => {
+                        outcome = Some(turn_completion_result(complete.status, failure.take()));
+                    }
+                    zhuye_protocol::EventMsg::TurnAborted(_) => {
+                        outcome = Some(Err("autopilot turn aborted".into()));
+                    }
+                    zhuye_protocol::EventMsg::Error(error)
+                        if error.code == "ALL_CREDENTIALS_EXHAUSTED" =>
+                    {
+                        outcome = Some(Err(error.message.clone()));
+                    }
+                    zhuye_protocol::EventMsg::Error(error) => {
+                        failure = Some(error.message.clone());
+                    }
+                    _ => {}
+                }
+            }
             inner.sessions.route_event(&thread, sid, event);
+        }
+        if let Some(tx) = outcome_tx {
+            let final_res = outcome.unwrap_or_else(|| {
+                Err(failure.unwrap_or_else(|| "turn stream closed before completion".into()))
+            });
+            let _ = tx.send(final_res);
         }
         tracing::debug!("[zhuye-gui] turn {} forwarder closed", sub_id);
     });
 
     Ok(())
+}
+
+/// 在广播流上等待指定 `sub_id` 的回执；遇到 `RecvError::Lagged` 告警并继续等待直至超时或关闭。
+pub(crate) async fn wait_session_event_for_id(
+    rx: &mut tokio::sync::broadcast::Receiver<zhuye_protocol::Event>,
+    sub_id: &str,
+    deadline: tokio::time::Instant,
+) -> anyhow::Result<zhuye_protocol::Event> {
+    loop {
+        match tokio::time::timeout_at(deadline, rx.recv()).await {
+            Err(_) => anyhow::bail!("timed out waiting for op reply"),
+            Ok(Ok(ev)) if ev.id == sub_id => return Ok(ev),
+            Ok(Ok(_)) => continue,
+            Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped))) => {
+                tracing::warn!(
+                    sub_id,
+                    dropped,
+                    "[zhuye-gui] session broadcast lagged while waiting for op reply; continuing"
+                );
+            }
+            Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => {
+                anyhow::bail!("session event stream closed");
+            }
+        }
+    }
+}
+
+/// 投递控制类 `Op` 并等待首个匹配 `sub_id` 的回执事件。
+///
+/// 本地线程直接从无损 per-turn `TurnHandle` 摘取回执（同时照常转发至广播），
+/// 远端前景会话则订阅广播并在 `Lagged` 时告警重试。
+pub(crate) async fn submit_op_wait_event(
+    agent: &MinimalAgent,
+    op: zhuye_protocol::Op,
+    timeout: std::time::Duration,
+) -> anyhow::Result<zhuye_protocol::Event> {
+    if let Some(sid) = super::remote::foreground_remote(agent) {
+        let mut rx = agent.subscribe_session();
+        let submission = zhuye_protocol::Submission::with_id(uuid::Uuid::new_v4().to_string(), op);
+        let id = submission.id.clone();
+        super::remote::submit_to_session(agent, &sid, submission).await?;
+        let deadline = tokio::time::Instant::now() + timeout;
+        return wait_session_event_for_id(&mut rx, &id, deadline).await;
+    }
+    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+    submit_op_with_wait(agent, op, false, Some(reply_tx)).await?;
+    let deadline = tokio::time::Instant::now() + timeout;
+    tokio::time::timeout_at(deadline, reply_rx)
+        .await
+        .map_err(|_| anyhow::anyhow!("timed out waiting for op reply"))?
+        .map_err(|_| anyhow::anyhow!("session event stream closed before reply"))
 }
 
 /// 投递一个非 `UserInput` 的 `Op`(compact / rewind / approval / plan / effort /
@@ -147,7 +255,7 @@ pub async fn submit(
 ///
 /// 供 `commands/mod.rs` 的 12 个 Op 命令统一调用。
 pub async fn submit_op(agent: &MinimalAgent, op: zhuye_protocol::Op) -> anyhow::Result<String> {
-    submit_op_with_wait(agent, op, false).await
+    submit_op_with_wait(agent, op, false, None).await
 }
 
 /// 投递控制类 `Op` 并等待其在后端主循环执行完毕且完成事件路由（用于回退、权限切换等需严格定序的步骤）。
@@ -155,13 +263,14 @@ pub async fn submit_op_and_wait(
     agent: &MinimalAgent,
     op: zhuye_protocol::Op,
 ) -> anyhow::Result<String> {
-    submit_op_with_wait(agent, op, true).await
+    submit_op_with_wait(agent, op, true, None).await
 }
 
 async fn submit_op_with_wait(
     agent: &MinimalAgent,
     op: zhuye_protocol::Op,
     wait: bool,
+    mut reply_tx: Option<tokio::sync::oneshot::Sender<zhuye_protocol::Event>>,
 ) -> anyhow::Result<String> {
     if let Some(sid) = super::remote::foreground_remote(agent) {
         let submission = zhuye_protocol::Submission::with_id(uuid::Uuid::new_v4().to_string(), op);
@@ -205,6 +314,11 @@ async fn submit_op_with_wait(
     let (inner, sid, sub_id) = (agent.inner.clone(), agent.bound_session_id(), id.clone());
     agent.spawn_task(async move {
         while let Some(event) = handle.next().await {
+            if event.id == sub_id
+                && let Some(tx) = reply_tx.take()
+            {
+                let _ = tx.send(event.clone());
+            }
             inner.sessions.route_event(&thread, sid, event);
         }
         if let Some(tx) = done_tx {

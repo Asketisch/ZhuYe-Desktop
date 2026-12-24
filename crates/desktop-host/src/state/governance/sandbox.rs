@@ -38,7 +38,7 @@ pub fn env_override() -> Option<String> {
 ///
 /// env 优先于配置（与核心 CLI 桥接注释一致：`ZHUYE_SANDBOX_OS_LEVEL=0`
 /// 可临时覆盖配置）；env 未设置时用配置值（已由
-/// `load_config_with_sandbox_baseline` 归一：未表态 = 基线开启）。
+/// `try_load_config_with_sandbox_baseline` 归一：未表态 = 基线开启）。
 pub fn effective_os_sandbox_enabled(cfg_os_level: bool) -> bool {
     let env_raw = env_override();
     sandbox::resolve_os_sandbox_enabled(cfg_os_level, env_raw.as_deref())

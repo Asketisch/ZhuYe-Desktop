@@ -201,7 +201,22 @@ fn main() {
         out_tx: out_tx.clone(),
     });
 
-    let agent = MinimalAgent::new_empty();
+    let agent = match MinimalAgent::try_new_empty() {
+        Ok(agent) => agent,
+        Err(err) => {
+            eprintln!("{err}");
+            let _ = out_tx.send(Some(BridgeMessage::Ready {
+                ready: false,
+                has_model: false,
+                model: String::new(),
+                workspace: String::new(),
+                degraded_reason: Some(err),
+            }));
+            drop(out_tx);
+            let _ = writer_handle.join();
+            std::process::exit(1);
+        }
+    };
     agent.set_tokio_handle(rt.handle().clone());
     agent.set_platform_sink(Arc::clone(&sink));
 

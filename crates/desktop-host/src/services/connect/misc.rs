@@ -208,22 +208,9 @@ pub fn kms_dream(
 
 async fn submit_side_channel_wait(agent: &MinimalAgent, op: Op) -> HostResult<Event> {
     const TIMEOUT: Duration = Duration::from_secs(10);
-    let mut rx = agent.subscribe_session();
-    let sub_id = agent.submit_op(op).await?;
-    let deadline = tokio::time::Instant::now() + TIMEOUT;
-    loop {
-        let ev = tokio::time::timeout_at(deadline, rx.recv())
-            .await
-            .map_err(|_| HostError {
-                msg: "timed out waiting for side-channel reply".into(),
-            })?
-            .map_err(|e| HostError {
-                msg: format!("session event stream closed: {e}"),
-            })?;
-        if ev.id == sub_id {
-            return Ok(ev);
-        }
-    }
+    crate::state::submit::submit_op_wait_event(agent, op, TIMEOUT)
+        .await
+        .map_err(|e| HostError { msg: e.to_string() })
 }
 
 /// 启动一条引擎原生旁路 agent 任务并等待启动确认。

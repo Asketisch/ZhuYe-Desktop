@@ -101,9 +101,20 @@ where
         let mut rx = remote_ext::subscribe_progress(agent);
         let tx_c = tx.clone();
         Some(tokio::spawn(async move {
-            while let Ok((ev_id, stage)) = rx.recv().await {
-                if ev_id == id {
-                    let _ = tx_c.send(stage);
+            loop {
+                match rx.recv().await {
+                    Ok((ev_id, stage)) => {
+                        if ev_id == id {
+                            let _ = tx_c.send(stage);
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
+                        tracing::debug!(
+                            dropped,
+                            "remote connect progress broadcast lagged; continuing"
+                        );
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
             }
         }))

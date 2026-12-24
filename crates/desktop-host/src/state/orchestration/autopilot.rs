@@ -66,34 +66,24 @@ async fn start_selected_side_channel(
     agent_name: &str,
     prompt: &str,
 ) -> Result<String, String> {
-    let mut rx = agent.subscribe_session();
-    let submission_id = agent
-        .submit_op(Op::StartSideChannel {
+    let event = crate::state::submit::submit_op_wait_event(
+        agent,
+        Op::StartSideChannel {
             agent: agent_name.to_string(),
             prompt: prompt.to_string(),
-        })
-        .await
-        .map_err(|error| format!("autopilot side-channel submit failed: {error:#}"))?;
-    let deadline = tokio::time::Instant::now() + SIDE_CHANNEL_START_TIMEOUT;
-    loop {
-        let event = tokio::time::timeout_at(deadline, rx.recv())
-            .await
-            .map_err(|_| "timed out waiting for autopilot side-channel start".to_string())?
-            .map_err(|error| format!("autopilot event stream closed: {error}"))?;
-        if event.id != submission_id {
-            continue;
+        },
+        SIDE_CHANNEL_START_TIMEOUT,
+    )
+    .await
+    .map_err(|error| format!("autopilot side-channel failed: {error:#}"))?;
+    match event.msg {
+        EventMsg::SideChannelStarted(SideChannelEvent::Started { id, .. }) => Ok(id),
+        EventMsg::SideChannelFinished(SideChannelEvent::Error { message, .. }) => {
+            Err(format!("autopilot side-channel failed to start: {message}"))
         }
-        match event.msg {
-            EventMsg::SideChannelStarted(SideChannelEvent::Started { id, .. }) => return Ok(id),
-            EventMsg::SideChannelFinished(SideChannelEvent::Error { message, .. }) => {
-                return Err(format!("autopilot side-channel failed to start: {message}"));
-            }
-            other => {
-                return Err(format!(
-                    "unexpected autopilot side-channel reply: {other:?}"
-                ));
-            }
-        }
+        other => Err(format!(
+            "unexpected autopilot side-channel reply: {other:?}"
+        )),
     }
 }
 
@@ -104,14 +94,63 @@ fn tick_secs() -> u64 {
         .map_or(DEFAULT_TICK_SECS, |secs: u64| secs.clamp(1, 3600))
 }
 
-fn completion_result(
-    status: zhuye_protocol::TurnStatus,
-    failure: Option<String>,
+/// 将权威 `SideChannelInfo` 快照映射为终态结果；仍为 `running` 时返回 `None` 继续等待。
+fn side_channel_terminal_from_info(
+    info: Option<&zhuye_core::side_channel::SideChannelInfo>,
+) -> Option<Result<(), String>> {
+    match info.map(|i| i.status.as_str()) {
+        Some("done") => Some(Ok(())),
+        Some("cancelled") => Some(Err("autopilot side-channel cancelled".into())),
+        Some("error") => Some(Err("autopilot side-channel failed".into())),
+        Some("running") => None,
+        Some(other) => Some(Err(format!(
+            "autopilot side-channel unexpected status: {other}"
+        ))),
+        None => Some(Err("autopilot side-channel disappeared".into())),
+    }
+}
+
+/// 等待旁路任务终态；遇到广播 `Lagged` 时立即回查注册表权威状态，防止终态事件丢失导致永久挂死。
+async fn wait_side_channel_terminal(
+    registry: &zhuye_core::side_channel::SideChannelRegistry,
+    side_id: &str,
+    events: &mut tokio::sync::broadcast::Receiver<zhuye_core::side_channel::SideChannelEvent>,
+    cancel: &CancellationToken,
 ) -> Result<(), String> {
-    if status == zhuye_protocol::TurnStatus::Success {
-        failure.map_or(Ok(()), Err)
-    } else {
-        Err(format!("autopilot turn ended with {status:?}"))
+    use zhuye_core::side_channel::SideChannelEvent as SideEvent;
+    if let Some(done) = side_channel_terminal_from_info(registry.get(side_id).as_ref()) {
+        return done;
+    }
+    loop {
+        let event = tokio::select! {
+            _ = cancel.cancelled() => {
+                return Err("autopilot driver stopped".into());
+            }
+            received = events.recv() => received,
+        };
+        match event {
+            Ok(SideEvent::Done { id, .. }) if id == side_id => return Ok(()),
+            Ok(SideEvent::Cancelled { id, .. }) if id == side_id => {
+                return Err("autopilot side-channel cancelled".into());
+            }
+            Ok(SideEvent::Error { id, message, .. }) if id == side_id => return Err(message),
+            Ok(_) => {}
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
+                tracing::warn!(
+                    side_id,
+                    dropped,
+                    "autopilot side-channel broadcast lagged; checking authoritative status"
+                );
+                if let Some(done) = side_channel_terminal_from_info(registry.get(side_id).as_ref())
+                {
+                    return done;
+                }
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                return side_channel_terminal_from_info(registry.get(side_id).as_ref())
+                    .unwrap_or_else(|| Err("autopilot side-channel events unavailable".into()));
+            }
+        }
     }
 }
 
@@ -121,71 +160,30 @@ async fn run_reserved(
     run_id: String,
     cancel: CancellationToken,
 ) {
-    let result: Result<(), String> = if let Some(name) =
-        config.agent.filter(|name| !name.trim().is_empty())
-    {
-        let mut events = agent.side_channel_registry().subscribe_events();
-        match start_selected_side_channel(&agent, &name, &config.task_template).await {
-            Ok(side_id) => loop {
-                use zhuye_core::side_channel::SideChannelEvent as SideEvent;
-                let event = tokio::select! {
-                    _ = cancel.cancelled() => {
-                        break Err("autopilot driver stopped".into());
-                    }
-                    received = events.recv() => received,
-                };
-                match event {
-                    Ok(SideEvent::Done { id, .. }) if id == side_id => break Ok(()),
-                    Ok(SideEvent::Cancelled { id, .. }) if id == side_id => {
-                        break Err("autopilot side-channel cancelled".into());
-                    }
-                    Ok(SideEvent::Error { id, message, .. }) if id == side_id => {
-                        break Err(message);
-                    }
-                    Ok(_) => {}
-                    Err(error) => {
-                        break Err(format!(
-                            "autopilot side-channel events unavailable: {error}"
-                        ));
-                    }
+    let result: Result<(), String> =
+        if let Some(name) = config.agent.filter(|name| !name.trim().is_empty()) {
+            let registry = agent.side_channel_registry();
+            let mut events = registry.subscribe_events();
+            match start_selected_side_channel(&agent, &name, &config.task_template).await {
+                Ok(side_id) => {
+                    wait_side_channel_terminal(&registry, &side_id, &mut events, &cancel).await
                 }
-            },
-            Err(error) => Err(error),
-        }
-    } else {
-        let submission = Submission::user_input(config.task_template);
-        let id = submission.id.clone();
-        let mut events = agent.subscribe_session();
-        match agent.submit(submission).await {
-            Err(error) => Err(format!("autopilot submission failed: {error:#}")),
-            Ok(()) => {
-                let mut failure = None;
-                loop {
-                    let event = tokio::select! {
-                        _ = cancel.cancelled() => {
-                            break Err("autopilot driver stopped".into());
-                        }
-                        received = events.recv() => received,
-                    };
-                    match event {
-                        Ok(event) if event.id == id => match event.msg {
-                            EventMsg::TurnComplete(complete) => {
-                                break completion_result(complete.status, failure);
-                            }
-                            EventMsg::TurnAborted(_) => break Err("autopilot turn aborted".into()),
-                            EventMsg::Error(error) if error.code == "ALL_CREDENTIALS_EXHAUSTED" => {
-                                break Err(error.message);
-                            }
-                            EventMsg::Error(error) => failure = Some(error.message),
-                            _ => {}
-                        },
-                        Ok(_) => {}
-                        Err(error) => break Err(format!("autopilot events unavailable: {error}")),
+                Err(error) => Err(error),
+            }
+        } else {
+            let submission = Submission::user_input(config.task_template);
+            match crate::state::submit::submit_and_observe_turn(&agent, submission).await {
+                Err(error) => Err(format!("autopilot submission failed: {error:#}")),
+                Ok(outcome_rx) => {
+                    tokio::select! {
+                        _ = cancel.cancelled() => Err("autopilot driver stopped".into()),
+                        received = outcome_rx => received.unwrap_or_else(|_| {
+                            Err("autopilot turn observer closed before completion".into())
+                        }),
                     }
                 }
             }
-        }
-    };
+        };
     let (status, error) = match result {
         Ok(()) => (AutopilotRunStatus::Success, None),
         Err(error) => (AutopilotRunStatus::Failed, Some(error)),
@@ -237,14 +235,17 @@ pub fn spawn_autopilot_driver(agent: &MinimalAgent) -> AutopilotDriverHandle {
 
 #[cfg(test)]
 mod tests {
-    use super::completion_result;
+    use super::{side_channel_terminal_from_info, wait_side_channel_terminal};
+    use crate::state::submit::turn_completion_result;
+    use tokio_util::sync::CancellationToken;
+    use zhuye_core::side_channel::{SideChannelRegistry, SideChannelStatus};
     use zhuye_protocol::TurnStatus;
 
     #[test]
     fn only_successful_turns_without_errors_complete_successfully() {
-        assert_eq!(completion_result(TurnStatus::Success, None), Ok(()));
+        assert_eq!(turn_completion_result(TurnStatus::Success, None), Ok(()));
         assert_eq!(
-            completion_result(TurnStatus::Success, Some("provider failed".into())),
+            turn_completion_result(TurnStatus::Success, Some("provider failed".into())),
             Err("provider failed".into())
         );
         for status in [
@@ -252,7 +253,56 @@ mod tests {
             TurnStatus::Stopped,
             TurnStatus::TokenBudgetExceeded,
         ] {
-            assert!(completion_result(status, None).is_err());
+            assert!(turn_completion_result(status, None).is_err());
         }
+    }
+
+    #[tokio::test]
+    async fn side_channel_wait_recovers_terminal_state_after_lag() {
+        let registry = SideChannelRegistry::with_capacity(1);
+        let (target_id, _cancel) = registry.start("explorer".into(), "task".into());
+        let mut rx = registry.subscribe_events();
+        // 先结束目标通道，再灌入足够事件顶爆容量 1 的广播通道，确保 rx 收到 RecvError::Lagged。
+        assert!(registry.finish(&target_id, SideChannelStatus::Done, Some("ok".into())));
+        let (other_id, _other_cancel) = registry.start("other".into(), "noise".into());
+        let _ = registry.cancel(&other_id);
+
+        let cancel = CancellationToken::new();
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            wait_side_channel_terminal(&registry, &target_id, &mut rx, &cancel),
+        )
+        .await
+        .expect("Lagged 后必须通过权威查询立即结算，不得挂死");
+        assert_eq!(res, Ok(()));
+        assert!(matches!(
+            side_channel_terminal_from_info(None),
+            Some(Err(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn side_channel_wait_continues_while_running_after_lag() {
+        let registry = SideChannelRegistry::with_capacity(1);
+        let (target_id, _cancel) = registry.start("explorer".into(), "task".into());
+        let mut rx = registry.subscribe_events();
+        let (noise_id, _noise_cancel) = registry.start("noise".into(), "1".into());
+        let _ = registry.cancel(&noise_id);
+
+        let reg_clone = registry.clone();
+        let id_clone = target_id.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            reg_clone.finish(&id_clone, SideChannelStatus::Error, Some("boom".into()));
+        });
+
+        let cancel = CancellationToken::new();
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            wait_side_channel_terminal(&registry, &target_id, &mut rx, &cancel),
+        )
+        .await
+        .expect("目标仍运行时遇到 Lagged 应继续等待终态");
+        assert_eq!(res, Err("boom".into()));
     }
 }

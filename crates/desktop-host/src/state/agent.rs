@@ -177,14 +177,9 @@ pub(crate) fn try_build_empty_inner() -> Result<MinimalAgentInner, String> {
     Ok(build_empty_inner_with_config(cfg, false))
 }
 
-/// 构造仅包含状态、尚无 thread 的 MinimalAgent，供 `manage` 调用。
+/// 严格构造仅包含状态、尚无 thread 的 MinimalAgent；非法配置直接 panic（生产入口请用 `try_build_empty_inner`）。
 pub(crate) fn build_empty_inner() -> MinimalAgentInner {
-    #[cfg(test)]
-    let _ = ensure_isolated_zhuye_home();
-    build_empty_inner_with_config(
-        crate::domain::sandbox::load_config_with_sandbox_baseline(),
-        false,
-    )
+    try_build_empty_inner().unwrap_or_else(|err| panic!("{err}"))
 }
 
 /// 构造测试隔离 inner:隔离 `$ZHUYE_HOME` + 独立临时工作区数据目录 + 空默认配置 + 沙箱基线归一。

@@ -289,3 +289,27 @@ async fn prompt_command_after_rebind_waits_for_smart_prompt_mount() {
         "应收到 SmartPromptOpHandler 回传的 PromptSwitched"
     );
 }
+
+#[tokio::test]
+async fn wait_session_event_for_id_continues_after_lag() {
+    use zhuye_protocol::{Event, EventMsg};
+    let (tx, mut rx) = tokio::sync::broadcast::channel::<Event>(2);
+    // 先灌满超过容量的噪声事件，使接收端下一次 recv() 触发 RecvError::Lagged。
+    for i in 0..4 {
+        let _ = tx.send(Event::new(format!("noise-{i}"), EventMsg::ShutdownComplete));
+    }
+    let _ = tx.send(Event::new("target-id", EventMsg::ShutdownComplete));
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    let ev = wait_session_event_for_id(&mut rx, "target-id", deadline)
+        .await
+        .expect("遇到 Lagged 不得误判为流关闭");
+    assert_eq!(ev.id, "target-id");
+
+    // 通道真正关闭时必须报错。
+    drop(tx);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    let err = wait_session_event_for_id(&mut rx, "missing-id", deadline)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("closed"));
+}

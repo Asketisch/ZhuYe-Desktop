@@ -54,7 +54,7 @@ impl MinimalAgent {
         })
     }
 
-    /// 第一阶段:构造空的 MinimalAgent,只能 hold 状态(无 thread)。
+    /// 第一阶段:构造空的 MinimalAgent（严格加载配置，非法配置直接 panic；生产入口请用 `try_new_empty`）。
     pub fn new_empty() -> Self {
         Self {
             inner: Arc::new(agent::build_empty_inner()),

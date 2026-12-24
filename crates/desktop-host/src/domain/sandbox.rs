@@ -4,7 +4,7 @@
 //! `zhuye_sandbox::os_sandbox`（单一事实源），本模块只保留桌面侧的
 //! 两块胶水并做薄适配：
 //!
-//! - [`sandbox_policy_for`] / [`load_config_with_sandbox_baseline`] /
+//! - [`sandbox_policy_for`] / [`try_load_config_with_sandbox_baseline`] /
 //!   [`normalize_os_level`] / [`resolve_os_sandbox_enabled`] —— 桌面
 //!   调用形状保持不变，语义全部代理到上游。
 //!
@@ -15,7 +15,7 @@
 //! ```
 //!
 //! - **配置未表态 → 基线开启** —— 核心基线 `OsSandbox::default()` =
-//!   `enabled + strict`。[`load_config_with_sandbox_baseline`] 把归一
+//!   `enabled + strict`。[`try_load_config_with_sandbox_baseline`] 把归一
 //!   结果写回 cfg（恒为 `Some(有效值)`），Settings 的开关、状态栏
 //!   徽标、每轮策略三者因此一致。
 //!
@@ -102,19 +102,6 @@ pub fn try_load_config_with_sandbox_baseline() -> Result<zhuye_config::ZhuyeConf
     })?;
     cfg.sandbox.os_level = Some(normalize_os_level(cfg.sandbox.os_level));
     Ok(cfg)
-}
-
-/// 容错加载配置并归一化沙箱基线：仅用于非阻断路径，解析失败时记录告警并回退默认值。
-pub fn load_config_with_sandbox_baseline() -> zhuye_config::ZhuyeConfig {
-    match try_load_config_with_sandbox_baseline() {
-        Ok(cfg) => cfg,
-        Err(err) => {
-            tracing::warn!(error = %err, "config load failed; falling back to default");
-            let mut cfg = zhuye_config::ZhuyeConfig::default();
-            cfg.sandbox.os_level = Some(normalize_os_level(cfg.sandbox.os_level));
-            cfg
-        }
-    }
 }
 
 #[cfg(test)]
