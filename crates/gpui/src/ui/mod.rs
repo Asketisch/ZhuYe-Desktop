@@ -15,9 +15,9 @@ pub mod primitives;
 pub mod settings;
 pub mod status_dot;
 pub mod telemetry;
-pub mod toast_stack;
 #[cfg(test)]
 pub mod tests;
+pub mod toast_stack;
 #[cfg(test)]
 pub mod wave2_tests;
 #[cfg(test)]
