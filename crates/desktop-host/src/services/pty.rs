@@ -7,13 +7,15 @@ use std::sync::{LazyLock, Mutex};
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
-use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::{Sender, channel};
 use zhuye_remote_ipc::SidecarRequest;
 
 use crate::domain::codec::base64_encode;
 use crate::error::{HostError, HostResult};
 use crate::remote_ext;
 use crate::state::MinimalAgent;
+
+const REMOTE_PTY_REQ_CAP: usize = 256;
 
 struct Terminal {
     master: Box<dyn MasterPty + Send>,
@@ -23,7 +25,7 @@ struct Terminal {
 
 struct RemotePtyEntry {
     agent: MinimalAgent,
-    tx: UnboundedSender<SidecarRequest>,
+    tx: Sender<SidecarRequest>,
 }
 
 static TERMINALS: LazyLock<Mutex<HashMap<String, Terminal>>> =
@@ -106,7 +108,7 @@ where
         }
     }
 
-    let (tx, mut rx) = unbounded_channel::<SidecarRequest>();
+    let (tx, mut rx) = channel::<SidecarRequest>(REMOTE_PTY_REQ_CAP);
     let cb = std::sync::Arc::new(move |ev: PtyEvent| {
         if let PtyEvent::Exit { ref id } = ev
             && let Ok(mut guard) = REMOTE_PTYS.lock()
@@ -215,11 +217,14 @@ where
 /// 向指定 PTY 写入原始输入字节。
 pub fn pty_write(id: &str, data: &[u8]) -> HostResult<()> {
     if let Some(tx) = remote_pty_sender(id) {
-        tx.send(SidecarRequest::PtyWrite {
+        tx.try_send(SidecarRequest::PtyWrite {
             id: id.to_string(),
             data_b64: base64_encode(data),
         })
-        .map_err(|_| error("远程终端发送通道已关闭"))?;
+        .map_err(|e| match e {
+            tokio::sync::mpsc::error::TrySendError::Full(_) => error("远程终端发送队列已满"),
+            tokio::sync::mpsc::error::TrySendError::Closed(_) => error("远程终端发送通道已关闭"),
+        })?;
         return Ok(());
     }
     let mut terminals = TERMINALS.lock().map_err(error)?;
@@ -232,12 +237,17 @@ pub fn pty_write(id: &str, data: &[u8]) -> HostResult<()> {
 /// 调整 PTY 行列尺寸。
 pub fn pty_resize(id: &str, cols: u16, rows: u16) -> HostResult<()> {
     if let Some(tx) = remote_pty_sender(id) {
-        tx.send(SidecarRequest::PtyResize {
+        tx.try_send(SidecarRequest::PtyResize {
             id: id.to_string(),
             cols,
             rows,
         })
-        .map_err(|_| error("远程终端调整尺寸通道已关闭"))?;
+        .map_err(|e| match e {
+            tokio::sync::mpsc::error::TrySendError::Full(_) => error("远程终端调整尺寸队列已满"),
+            tokio::sync::mpsc::error::TrySendError::Closed(_) => {
+                error("远程终端调整尺寸通道已关闭")
+            }
+        })?;
         return Ok(());
     }
     let terminals = TERMINALS.lock().map_err(error)?;
@@ -259,9 +269,23 @@ pub fn pty_resize(id: &str, cols: u16, rows: u16) -> HostResult<()> {
 pub fn pty_close(id: &str) -> HostResult<()> {
     if let Some(entry) = REMOTE_PTYS.lock().ok().and_then(|mut g| g.remove(id)) {
         remote_ext::unregister_pty_callback(&entry.agent, id);
-        let _ = entry
+        let id_owned = id.to_string();
+        if entry
             .tx
-            .send(SidecarRequest::PtyClose { id: id.to_string() });
+            .try_send(SidecarRequest::PtyClose {
+                id: id_owned.clone(),
+            })
+            .is_err()
+        {
+            let agent = entry.agent.clone();
+            agent.spawn_task(async move {
+                let _ = remote_ext::try_call_if_running(
+                    &agent,
+                    SidecarRequest::PtyClose { id: id_owned },
+                )
+                .await;
+            });
+        }
         return Ok(());
     }
     let terminal = TERMINALS.lock().map_err(error)?.remove(id);
@@ -279,7 +303,7 @@ pub fn pty_close(id: &str) -> HostResult<()> {
     Ok(())
 }
 
-fn remote_pty_sender(id: &str) -> Option<UnboundedSender<SidecarRequest>> {
+fn remote_pty_sender(id: &str) -> Option<Sender<SidecarRequest>> {
     REMOTE_PTYS.lock().ok()?.get(id).map(|e| e.tx.clone())
 }
 

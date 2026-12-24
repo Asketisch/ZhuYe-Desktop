@@ -28,6 +28,19 @@ pub(crate) const CATALOG_INDEX_MAX_BYTES: usize = 2 * 1024 * 1024;
 /// 开发调试时显式允许跳过 `plugins-index.json` 校验和核验的环境变量。
 pub const ALLOW_UNSIGNED_INDEX_ENV: &str = "ZHUYE_ALLOW_UNSIGNED_INDEX";
 
+/// 仅在 debug / test 构建且显式设置 `ZHUYE_ALLOW_UNSIGNED_INDEX=1` 时放行未签名索引绕过。
+pub(super) fn allow_unsigned_index() -> bool {
+    let enabled = cfg!(any(debug_assertions, test))
+        && std::env::var_os(ALLOW_UNSIGNED_INDEX_ENV).is_some_and(|v| v == "1");
+    if enabled {
+        tracing::warn!(
+            env = ALLOW_UNSIGNED_INDEX_ENV,
+            "已显式启用未签名插件索引逃生口（仅限 debug/test 构建）"
+        );
+    }
+    enabled
+}
+
 /// 按目标 `(target, ext)` 映射 `(filename, sha256)`。
 pub(crate) type TargetExtAssets = HashMap<(String, String), (String, String)>;
 
@@ -166,8 +179,7 @@ pub(crate) async fn fetch_catalog_index_with_fallback(
 
     match idx_res {
         Ok((json_str, mirror)) => {
-            let allow_unsigned =
-                std::env::var_os(ALLOW_UNSIGNED_INDEX_ENV).is_some_and(|v| v == "1");
+            let allow_unsigned = allow_unsigned_index();
             let expected_sha = sums_res.ok().and_then(|(sums_text, _)| {
                 parse_sha256sums(&sums_text).remove(PLUGINS_INDEX_FILENAME)
             });

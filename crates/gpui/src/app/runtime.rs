@@ -218,7 +218,7 @@ impl HostRuntime {
         let latest_browser_jpeg = Arc::new(Mutex::new(None));
         let browser_frame_seq = Arc::new(AtomicU64::new(0));
 
-        let agent = MinimalAgent::new_empty();
+        let agent = MinimalAgent::try_new_empty().map_err(anyhow::Error::msg)?;
         agent.restore_last_used_workspace();
         agent.set_tokio_handle(tokio_rt.handle().clone());
         agent.set_platform_sink(Arc::new(GpuiPlatformSink::new(

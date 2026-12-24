@@ -4,21 +4,41 @@
 //! - `project` —— 存储在当前工作区根目录 `.zhuye/agent-memory/<agent>/MEMORY.md`
 //!   （由调用方传入活动工作区,与 shell/git/files 同源 —— 打包成 .app 后
 //!   进程 cwd 不可写,也不再跟随不了 `zhuye_set_workspace`）;
-//! - `user` —— 存储在用户主目录 `~/.zhuye/agent-memory/<agent>/MEMORY.md`。
+//! - `user` —— 存储在 `$ZHUYE_HOME/agent-memory/<agent>/MEMORY.md`（未设 `ZHUYE_HOME` 时回落 `~/.zhuye`）。
 //!
 //! 每条 entry 以 `## <key>` 标题块形式保存；无法安全拆分的文件作为整份文档编辑。
 //!
 //! ## 路径口径
 //!
-//! 路径**经核心的 [`zhuye_memory::resolve_path`] 解析**,与运行时
-//! (`zhuye-core` 的 pre_loop 注入)逐字一致 —— 关键是 `<agent>` 这一段
-//! 由调用方传入当前实例的**活跃 agent 名**决定。GUI 与运行时
-//! 共用同一条解析,GUI 里编辑的记忆 agent 一定读得到。
+//! 与运行时及后台整理任务共用 `zhuye_config::paths::data_path` 数据目录单源口径
+//! （待 `zhuye-agent` submodule 升级至公开 `resolve_path_with_data_dir` 后直接委托上游）。
 
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use zhuye_memory::{MemoryScope, resolve_path, split_sections};
+
+/// 按 `$ZHUYE_HOME`（默认 `$HOME/.zhuye`）解析 `Project` / `User` 作用域的 `MEMORY.md` 路径。
+pub(crate) fn resolve_memory_path(
+    scope: MemoryScope,
+    project_root: &Path,
+    active_agent: &str,
+) -> anyhow::Result<PathBuf> {
+    match scope {
+        MemoryScope::Project => resolve_path(scope, project_root, Path::new(""), active_agent)
+            .map_err(|e| anyhow::anyhow!("resolve memory path: {e}")),
+        MemoryScope::User => {
+            if active_agent.is_empty() {
+                anyhow::bail!("resolve memory path: agent_type is empty");
+            }
+            let data_dir = zhuye_config::paths::data_path(&[])
+                .ok_or_else(|| anyhow::anyhow!("no home dir"))?;
+            let safe = zhuye_memory::storage::scope::sanitize_agent_type(active_agent);
+            Ok(data_dir.join("agent-memory").join(safe).join("MEMORY.md"))
+        }
+        MemoryScope::Session => anyhow::bail!("session memory is not persisted"),
+    }
+}
 
 /// 记忆条目 DTO。
 #[derive(Debug, Clone, Serialize)]
@@ -229,14 +249,12 @@ impl MemoryStore {
         project_root: &Path,
         active_agent: &str,
     ) -> anyhow::Result<PathBuf> {
-        let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home dir"))?;
         let scope = match scope {
             "project" => MemoryScope::Project,
             "user" => MemoryScope::User,
             other => anyhow::bail!("unknown memory scope: {other}"),
         };
-        resolve_path(scope, project_root, &home, active_agent)
-            .map_err(|e| anyhow::anyhow!("resolve memory path: {e}"))
+        resolve_memory_path(scope, project_root, active_agent)
     }
 }
 

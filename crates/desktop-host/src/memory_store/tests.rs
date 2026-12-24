@@ -198,3 +198,29 @@ fn memory_path_matches_core_resolution() {
         assert_eq!(actual, expected, "{scope} scope 路径与核心不一致");
     }
 }
+
+/// 自定义 `ZHUYE_HOME` 时，GUI 记忆路径解析必须指向 `$ZHUYE_HOME/agent-memory/<agent>/MEMORY.md`。
+#[test]
+fn user_memory_path_honors_zhuye_home() {
+    let dir = tempfile::tempdir().unwrap();
+    let prev = std::env::var_os("ZHUYE_HOME");
+    unsafe {
+        std::env::set_var("ZHUYE_HOME", dir.path());
+    }
+    let ws = PathBuf::from("/tmp/zhuye-memory-home-test");
+    let agent_name = crate::workspace::DEFAULT_ACTIVE_AGENT;
+    let store = MemoryStore;
+    let actual = store.path("user", &ws, agent_name).unwrap();
+    let expected = dir
+        .path()
+        .join("agent-memory")
+        .join(agent_name)
+        .join("MEMORY.md");
+    assert_eq!(actual, expected, "user scope 路径必须跟随 ZHUYE_HOME");
+    unsafe {
+        match prev {
+            Some(v) => std::env::set_var("ZHUYE_HOME", v),
+            None => std::env::remove_var("ZHUYE_HOME"),
+        }
+    }
+}

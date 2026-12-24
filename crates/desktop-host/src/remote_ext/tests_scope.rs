@@ -82,7 +82,7 @@ async fn unshared_paths_and_prefix_collisions_are_rejected_with_403() {
     assert_eq!(st, 403);
 
     // 5) HostedPtyPool 与 HostedSessionPool 宿主侧均拒绝非共享 cwd。
-    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
     let pty_pool = HostedPtyPool::new();
     let pty_err = pty_pool
         .start(
@@ -224,7 +224,7 @@ async fn get_host_status_redacts_workspace_and_session_when_sharing_disabled() {
     cfg.share_workspaces = false;
     let _ = agent.set_remote_config(cfg);
 
-    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
     let resp = super::reverse_rpc::handle_reverse_request(
         &agent,
         &HostedSessionPool::new(),

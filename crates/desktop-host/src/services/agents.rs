@@ -271,11 +271,10 @@ pub fn active_agent_info(agent: &MinimalAgent) -> ActiveAgentInfo {
     let name = agent.active_agent();
     let workspace = agent.workspace();
     let (def_found, memory_scopes) = resolve_active_def(&name, &workspace);
-    let home = dirs::home_dir().unwrap_or_default();
     let memory_paths = [MemoryScope::Project, MemoryScope::User]
         .iter()
         .filter_map(|scope| {
-            zhuye_memory::resolve_path(*scope, &workspace, &home, &name)
+            crate::memory_store::resolve_memory_path(*scope, &workspace, &name)
                 .ok()
                 .map(|p| MemoryScopePath {
                     scope: scope.to_string(),

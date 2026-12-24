@@ -169,6 +169,14 @@ pub fn ensure_isolated_zhuye_home() -> Option<&'static std::path::Path> {
         .map(|dir| dir.path())
 }
 
+/// 严格构造仅包含状态、尚无 thread 的 MinimalAgent；配置文件存在但非法时返回中文错误。
+pub(crate) fn try_build_empty_inner() -> Result<MinimalAgentInner, String> {
+    #[cfg(test)]
+    let _ = ensure_isolated_zhuye_home();
+    let cfg = crate::domain::sandbox::try_load_config_with_sandbox_baseline()?;
+    Ok(build_empty_inner_with_config(cfg, false))
+}
+
 /// 构造仅包含状态、尚无 thread 的 MinimalAgent，供 `manage` 调用。
 pub(crate) fn build_empty_inner() -> MinimalAgentInner {
     #[cfg(test)]
@@ -239,7 +247,7 @@ fn build_empty_inner_with_config(
     let activity_log = if isolated_workspace_data {
         crate::domain::activity::ActivityLog::in_memory()
     } else {
-        super::activity::build_activity_log()
+        super::activity::build_activity_log_for_config(&cfg)
     };
     // SquadManager 复用 task_manager(team 存储),必须在 task_manager 之后构造。
     let squad_manager = Arc::new(zhuye_task::SquadManager::new(Arc::clone(&task_manager)));

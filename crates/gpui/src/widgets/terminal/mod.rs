@@ -2,13 +2,14 @@
 //!
 //! 特性：
 //! - 零 `xterm.js` / 零 JSON Base64 往返：`portable-pty` 后台读取到的原始 PTY 字节流
-//!   经内存无界队列与 8ms/120Hz 批量合批直接喂入 `vte::ansi::Processor`；
+//!   经有界内存队列（4 MiB 上限，丢旧保尾并提示丢弃字节）与 8ms/120Hz 批量合批喂入 `vte::ansi::Processor`；
 //! - 自研 [`TerminalCanvasElement`] 合并单元格背景矩形并直出 GPU 整形字形；
 //! - 支持选区拖拽复制（`Copy` 动作）、括号粘贴（`Paste` 动作）、滚轮历史回溯、
 //!   自适应尺寸同步到 `pty_resize`，以及测试期确定性 `new_headless` / `feed_bytes`。
 
 pub mod color;
 pub mod element;
+pub mod pty_queue;
 pub mod remote_pty;
 pub mod snapshot;
 
@@ -18,7 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use tokio::sync::mpsc::unbounded_channel;
+use pty_queue::{MAX_PTY_BUFFER_BYTES, pty_output_queue};
 
 use alacritty_terminal::event::{Event as TermEvent, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
@@ -33,7 +34,7 @@ use gpui_kit::{
 };
 use parking_lot::Mutex;
 use uuid::Uuid;
-use zhuye_desktop_host::services::pty::{PtyEvent, pty_close, pty_resize, pty_start, pty_write};
+use zhuye_desktop_host::services::pty::{pty_close, pty_resize, pty_start, pty_write};
 
 use crate::os::actions::{Copy, Paste};
 use crate::theme::{RADIUS_MD, ThemeState};
@@ -172,9 +173,9 @@ impl TerminalView {
         };
 
         if let (Some(pid), Some(ws)) = (pty_id, workspace) {
-            let (tx, rx) = unbounded_channel::<PtyEvent>();
+            let (tx, rx) = pty_output_queue(MAX_PTY_BUFFER_BYTES);
             match pty_start(&ws, pid.clone(), cols as u16, rows as u16, move |ev| {
-                let _ = tx.send(ev);
+                tx.push(ev);
             }) {
                 Ok(()) => this.start_pty_pump(rx, cx),
                 Err(err) => {

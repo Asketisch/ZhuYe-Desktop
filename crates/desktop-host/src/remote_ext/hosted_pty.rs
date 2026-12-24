@@ -134,8 +134,12 @@ fn push_pty_frame(tx: &SidecarFrameTx, id: &str, frame_json: String) {
             id: id.to_string(),
             frame_json,
         },
-    }) {
-        let _ = tx.send(bytes);
+    }) && tx.try_send(bytes).is_err()
+    {
+        tracing::warn!(
+            id,
+            "remote-host IPC 写队列已满或已关闭，丢弃托管 PTY 输出帧"
+        );
     }
 }
 

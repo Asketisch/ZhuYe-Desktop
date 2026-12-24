@@ -20,6 +20,7 @@
 - `workspace_tokens`（收敛 `path_str_eq`、`workspace_leaf_name`、`active_workspace_path`、`active_workspace_label`、`is_active_workspace_remote`、`submit_workspace_override`、`format_remote_workspace_badge` 与 `workspace_group_key`，同步标识本地、SSH `{leaf} ({host})` / `ssh://{host}{path}` 与 Tailscale `ts://{node_id}{path}` 工作区并消除标题栏/输入顶栏/侧栏路径归一化分叉）
 - `fuzzy`（`fuzzy_score` / `best_fuzzy_score` / `fuzzy_rank` 统一 `@` / `/` / `⌘K` 候选模糊打分排序）
 - `primitives`（Warm Graphite 令牌消费原语、`subagent_state_badge` 子代理四态语义徽章、`status_dot` 同步时钟呼吸状态灯、`with_tooltip` / `icon_btn_tip` 泛化支持完整 `gpui_kit::assets::IconName` 图标集、全局 Toast 栈与 `sync_toast_auto_dismiss` 延时自动关闭）
+- `boot_error`（宿主机配置解析失败或启动异常时的原生中文降级错误页，消费 `ZhuyeTheme` token，替代启动 `expect` panic）
 
 ## 小域速览
 

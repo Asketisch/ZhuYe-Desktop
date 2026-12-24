@@ -24,7 +24,8 @@ use super::workspace_scope::{
 };
 use crate::state::MinimalAgent;
 
-pub type SidecarFrameTx = mpsc::UnboundedSender<Vec<u8>>;
+/// 宿主向 Sidecar 写入帧的共享有界发送句柄（满时丢弃高流量推送并记录告警，防 OOM）。
+pub type SidecarFrameTx = mpsc::Sender<Vec<u8>>;
 
 enum StreamBacking {
     LiveAttached {
@@ -140,14 +141,34 @@ impl HostedSessionPool {
             *thread.config().pre_hydrated.lock() = Some(h);
         }
 
-        let mut rx = thread.subscribe_session();
+        const HOSTED_STREAM_CAP: usize = 1024;
+        let mut rx = thread.subscribe_session_managed(HOSTED_STREAM_CAP);
         let tx_c = sidecar_tx.clone();
         agent.spawn_task(async move {
-            while let Some(ev) = rx.recv().await {
-                if is_turn_only_response(&ev) {
-                    continue;
+            while let Some(item) = rx.recv().await {
+                match item {
+                    zhuye_core::SessionSubscriptionEvent::Event(ev) => {
+                        let ev = *ev;
+                        if is_turn_only_response(&ev) {
+                            continue;
+                        }
+                        push_session_event(&tx_c, stream_id, ev);
+                    }
+                    zhuye_core::SessionSubscriptionEvent::Lagged(dropped) => {
+                        let ev = Event {
+                            id: EVENT_ID_NONE.to_string(),
+                            seq: 0,
+                            msg: EventMsg::Error(zhuye_protocol::ErrorEvent {
+                                code: "stream_lagged".into(),
+                                message: format!(
+                                    "托管会话事件流落后，已丢弃 {dropped} 条事件，请重新拉取会话快照"
+                                ),
+                                details: None,
+                            }),
+                        };
+                        push_session_event(&tx_c, stream_id, ev);
+                    }
                 }
-                push_session_event(&tx_c, stream_id, ev);
             }
         });
 
@@ -331,8 +352,12 @@ fn push_session_event(tx: &SidecarFrameTx, stream_id: u64, event: Event) {
             stream_id,
             event: Box::new(event),
         },
-    }) {
-        let _ = tx.send(bytes);
+    }) && tx.try_send(bytes).is_err()
+    {
+        tracing::warn!(
+            stream_id,
+            "remote-host IPC 写队列已满或已关闭，丢弃会话事件帧"
+        );
     }
 }
 

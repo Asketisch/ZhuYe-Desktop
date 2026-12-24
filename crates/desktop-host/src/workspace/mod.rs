@@ -189,18 +189,6 @@ impl HostWorkspace {
             msg: "no HOME dir".into(),
         })?;
         let list = history::read_history(&path)?;
-        if list.is_empty() {
-            let cur = dirs::home_dir()
-                .map_or_else(|| ".".to_string(), |h| h.join(".").display().to_string());
-            return Ok(vec![WorkspaceInfo {
-                path: cur,
-                label: "default".to_string(),
-                last_used: 0,
-                session_count: 0,
-                hidden: false,
-                remote_host: None,
-            }]);
-        }
         Ok(list)
     }
 

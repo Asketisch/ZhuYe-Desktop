@@ -162,7 +162,8 @@ pub(super) async fn spawn_and_handshake(
         since_ms: Some(chrono::Utc::now().timestamp_millis()),
     };
 
-    let (write_tx, mut write_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    const SIDECAR_WRITE_CAP: usize = 1024;
+    let (write_tx, mut write_rx) = mpsc::channel::<Vec<u8>>(SIDECAR_WRITE_CAP);
     let cancel = CancellationToken::new();
     let active = Arc::new(ActiveSidecar {
         write_tx: write_tx.clone(),
@@ -235,7 +236,12 @@ pub(super) async fn spawn_and_handshake(
                                 })
                             });
                         if let Ok(bytes) = encoded {
-                            let _ = tx_c.send(bytes);
+                            if tx_c.try_send(bytes).is_err() {
+                                tracing::warn!(
+                                    rev_id,
+                                    "remote-host IPC 写队列已满或已关闭，丢弃反向响应"
+                                );
+                            }
                         }
                     });
                 }
@@ -323,11 +329,11 @@ fn dispatch_sidecar_push(agent: &MinimalAgent, event: SidecarPushEvent) {
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
+    use sha2::{Digest, Sha256};
+    let da = Sha256::digest(a);
+    let db = Sha256::digest(b);
     let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
+    for (&x, &y) in da.iter().zip(db.iter()) {
         diff |= x ^ y;
     }
     diff == 0

@@ -143,7 +143,7 @@ async fn live_attached_stream_refuses_shutdown_and_keeps_host_thread_alive() {
     let mut scoped_rx = agent.inner.sessions.subscribe_scoped_events();
 
     let pool = hosted_pool::HostedSessionPool::new();
-    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, _rx) = tokio::sync::mpsc::channel(64);
     let (opened_sid, _, _) = pool
         .open_stream(&agent, &tx, 42, "", Some(&sid.to_string()))
         .await

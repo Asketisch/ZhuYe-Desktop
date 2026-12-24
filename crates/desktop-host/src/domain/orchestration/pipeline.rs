@@ -70,7 +70,8 @@ pub fn build_task_manager() -> Result<Arc<TaskManager>, PipelineRunError> {
 /// `async`:`model = "free"`(运行时从 provider 清单里挑免费模型)在此
 /// 解析成具体 id —— 子 agent 拿到的必须是真实模型名(与上游 CLI 同口径)。
 pub async fn build_subagent_factory() -> Result<Arc<SubAgentFactory>, PipelineRunError> {
-    let cfg = zhuye_config::load_default();
+    let cfg = crate::domain::sandbox::try_load_config_with_sandbox_baseline()
+        .map_err(PipelineRunError::Factory)?;
     let registry = Arc::new(zhuye_llm::ModelRegistry::new());
     cfg.apply_to_registry(&registry)
         .map_err(|e| PipelineRunError::Factory(format!("build provider from config: {e}")))?;

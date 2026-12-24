@@ -21,7 +21,10 @@ use crate::ui::nav::NavController;
 pub use runtime::HostRuntime;
 
 /// 初始化核心全局状态、主题、语言、Store 实体与 OS 原生集成。
-pub fn bootstrap_app_state(window: Option<&mut Window>, cx: &mut App) -> HostRuntime {
+pub fn bootstrap_app_state(
+    window: Option<&mut Window>,
+    cx: &mut App,
+) -> Result<HostRuntime, String> {
     gpui_kit::init(cx);
 
     PreferencesStore::ensure_global(cx);
@@ -50,12 +53,12 @@ pub fn bootstrap_app_state(window: Option<&mut Window>, cx: &mut App) -> HostRun
     cx.set_global(EditorStoreHandle(editor_store));
     cx.set_global(BrowserStoreHandle(browser_store));
 
-    let runtime = HostRuntime::boot(cx).expect("zhuye host runtime failed to start");
+    let runtime = HostRuntime::boot(cx).map_err(|e| format!("{e:#}"))?;
     crate::ui::nav::ShellActions::sync_active_plugins(cx);
 
     install_os_integration(locale, cx);
     wire_menu_commands(cx);
-    runtime
+    Ok(runtime)
 }
 
 pub(crate) fn wire_menu_commands(cx: &mut App) {
@@ -238,15 +241,27 @@ pub fn run() {
         };
 
         if let Err(err) = gpui_kit::open_window(options, cx, |window, cx| {
-            bootstrap_app_state(Some(window), cx);
-            configure_main_window_lifecycle(window, cx);
+            let boot_res = bootstrap_app_state(Some(window), cx);
             window
                 .observe_window_appearance(|window, cx| {
                     ThemeState::sync_system_appearance(Some(window), cx);
                 })
                 .detach();
-            let inner = cx.new(|cx| crate::ui::HarnessAppShell::new(window, cx));
-            cx.new(|cx| gpui_kit::base::Root::new(inner, window, cx))
+            match boot_res {
+                Ok(_) => {
+                    configure_main_window_lifecycle(window, cx);
+                    let inner = cx.new(|cx| crate::ui::HarnessAppShell::new(window, cx));
+                    cx.new(|cx| gpui_kit::base::Root::new(inner, window, cx))
+                }
+                Err(msg) => {
+                    tracing::error!(error = %msg, "宿主启动失败，显示降级错误页");
+                    let cfg_path =
+                        zhuye_config::default_config_path().map(|p| p.display().to_string());
+                    let inner =
+                        cx.new(|_| crate::ui::boot_error::BootErrorView::new(msg, cfg_path));
+                    cx.new(|cx| gpui_kit::base::Root::new(inner, window, cx))
+                }
+            }
         }) {
             tracing::error!(error = %err, "打开主窗口失败");
         }

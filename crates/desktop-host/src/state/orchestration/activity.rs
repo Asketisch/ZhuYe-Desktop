@@ -16,9 +16,11 @@ use crate::domain::activity::map_event;
 
 use crate::state::MinimalAgent;
 
-/// 按配置构造共享 Activity 日志；关闭 telemetry 时退化为纯内存。
-pub fn build_activity_log() -> std::sync::Arc<crate::domain::activity::ActivityLog> {
-    let enabled = zhuye_config::load_default()
+/// 按已解析配置构造共享 Activity 日志；关闭 telemetry 时退化为纯内存。
+pub fn build_activity_log_for_config(
+    cfg: &zhuye_config::ZhuyeConfig,
+) -> std::sync::Arc<crate::domain::activity::ActivityLog> {
+    let enabled = cfg
         .telemetry
         .as_ref()
         .is_none_or(|section| section.activity_enabled());
@@ -27,6 +29,12 @@ pub fn build_activity_log() -> std::sync::Arc<crate::domain::activity::ActivityL
     } else {
         crate::domain::activity::ActivityLog::in_memory()
     }
+}
+
+/// 按磁盘配置构造共享 Activity 日志；关闭 telemetry 时退化为纯内存。
+pub fn build_activity_log() -> std::sync::Arc<crate::domain::activity::ActivityLog> {
+    let cfg = crate::domain::sandbox::load_config_with_sandbox_baseline();
+    build_activity_log_for_config(&cfg)
 }
 
 /// spawn activity logger 订阅 task(幂等:可多次调,每次多一个 receiver)。

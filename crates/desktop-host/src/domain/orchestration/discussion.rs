@@ -304,7 +304,13 @@ async fn try_build_llm_orchestrator(
 ) -> Option<LlmAssembly> {
     // 1. provider + model spec(全走 ZhuyeConfig,与 exec / GUI 线程一致)。
     //    registry 先建 —— `model = "free"` 的解析要用它当清单来源。
-    let zhuye_cfg = zhuye_config::load_default();
+    let zhuye_cfg = match crate::domain::sandbox::try_load_config_with_sandbox_baseline() {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            tracing::warn!(error = %err, "discussion: config load failed");
+            return None;
+        }
+    };
     let registry: SharedModelRegistry = Arc::new(ModelRegistry::new());
     zhuye_cfg.apply_to_registry(&registry).ok()?;
     let resolved = zhuye_config::resolve_model_spec(&zhuye_cfg, &registry)

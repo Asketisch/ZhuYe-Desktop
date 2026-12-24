@@ -1,5 +1,6 @@
 //! 纯 Rust GPUI Harness 主应用外壳、全局快捷键与 Wave 1/Wave 2 视图调度根。
 
+pub mod boot_error;
 pub mod connect;
 pub mod conversation;
 pub mod fuzzy;

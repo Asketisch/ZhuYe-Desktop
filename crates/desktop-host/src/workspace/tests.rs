@@ -218,3 +218,13 @@ fn remote_workspace_history_persists_separately_and_never_auto_picks_on_local_bo
             .is_some_and(|w| !w.hidden)
     );
 }
+
+#[test]
+fn empty_history_returns_empty_vec() {
+    let agent = MinimalAgent::new_empty_isolated();
+    let list = agent.inner.host_workspace.list_history().unwrap();
+    assert!(
+        list.is_empty(),
+        "空工作区历史不得回落 $HOME/. 占位条目: {list:?}"
+    );
+}

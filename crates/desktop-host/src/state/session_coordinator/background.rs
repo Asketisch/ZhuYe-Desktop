@@ -54,7 +54,7 @@ pub(super) fn track_running(coord: &SessionCoordinator, sid: Option<ThreadId>, e
     }
 }
 
-/// 启动 session 事件转发任务：从 `AgentThread::subscribe_session()` 接收并分流。
+/// 启动 session 事件转发任务：从 `AgentThread::subscribe_session_managed()` 接收并分流。
 pub(super) fn start_forwarder(
     coord: &SessionCoordinator,
     agent: &MinimalAgent,
@@ -65,12 +65,47 @@ pub(super) fn start_forwarder(
         return;
     };
 
-    let mut session_rx = thread.subscribe_session();
+    const SESSION_FORWARDER_CAP: usize = 2048;
+    let mut session_rx = thread.subscribe_session_managed(SESSION_FORWARDER_CAP);
     coord.forwarder_count.fetch_add(1, Ordering::Relaxed);
     let inner = agent.inner.clone();
     agent.spawn_task(async move {
         tracing::info!("[zhuye-gui] session forward task started");
-        while let Some(event) = session_rx.recv().await {
+        while let Some(item) = session_rx.recv().await {
+            let event = match item {
+                zhuye_core::SessionSubscriptionEvent::Event(ev) => *ev,
+                zhuye_core::SessionSubscriptionEvent::Lagged(dropped) => {
+                    tracing::warn!(
+                        session_id = ?sid,
+                        dropped,
+                        "[zhuye-gui] session subscription lagged; re-syncing pending interactions"
+                    );
+                    if let Some(target_sid) = sid {
+                        let sync_ev = Event::new(
+                            zhuye_protocol::EVENT_ID_NONE,
+                            EventMsg::PendingInteractions(
+                                zhuye_protocol::PendingInteractionsEvent {
+                                    session_id: target_sid,
+                                    interactions: thread.pending_interactions(),
+                                },
+                            ),
+                        );
+                        route_event(&inner.sessions, &thread, sid, sync_ev);
+                        let mode = thread.config().permission_mode();
+                        let mode_ev = Event::new(
+                            zhuye_protocol::EVENT_ID_NONE,
+                            EventMsg::PermissionModeChanged(
+                                zhuye_protocol::PermissionModeChangedEvent {
+                                    from: mode,
+                                    to: mode,
+                                },
+                            ),
+                        );
+                        route_event(&inner.sessions, &thread, sid, mode_ev);
+                    }
+                    continue;
+                }
+            };
             track_running(&inner.sessions, sid, &event);
             if let Some(target_sid) = sid {
                 inner.sessions.observe_live_preview(target_sid, &event);

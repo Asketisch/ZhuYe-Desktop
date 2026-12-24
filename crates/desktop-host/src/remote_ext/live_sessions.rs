@@ -64,7 +64,7 @@ fn build_summary(
         running: agent.is_session_running(sid),
         pending_count: thread.pending_interactions().len(),
         permission_mode: Some(mode),
-        readonly: false,
+        readonly: slot == "remote" || !agent.remote_config().allow_remote_write,
     }
 }
 

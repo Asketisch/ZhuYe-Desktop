@@ -1,11 +1,11 @@
 //! 远程 SSH 交互式 PTY 终端构造函数（由 `widgets/terminal/mod.rs` 拆出，守 500 行预算）。
 
 use gpui_kit::Context;
-use tokio::sync::mpsc::unbounded_channel;
-use zhuye_desktop_host::services::pty::{PtyEvent, pty_resize, pty_start_foreground_remote};
+use zhuye_desktop_host::services::pty::{pty_resize, pty_start_foreground_remote};
 use zhuye_desktop_host::state::MinimalAgent;
 
 use super::TerminalView;
+use super::pty_queue::{MAX_PTY_BUFFER_BYTES, PtyQueueReceiver, pty_output_queue};
 
 impl TerminalView {
     /// 构造并异步拉起当前前台 SSH 会话对应远程目录的交互式终端（零阻塞 UI 线程）。
@@ -29,7 +29,7 @@ impl TerminalView {
             cx,
         );
 
-        let (tx, rx) = unbounded_channel::<PtyEvent>();
+        let (tx, rx) = pty_output_queue(MAX_PTY_BUFFER_BYTES);
         this.start_pty_pump(rx, cx);
 
         let weak = cx.weak_entity();
@@ -38,7 +38,7 @@ impl TerminalView {
             let res = tokio_handle
                 .spawn(async move {
                     pty_start_foreground_remote(&agent, pid, 80, 24, move |ev| {
-                        let _ = tx.send(ev);
+                        tx.push(ev);
                     })
                     .await
                 })
@@ -77,55 +77,43 @@ const PTY_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(
 const PTY_MAX_BATCH_BYTES: usize = 64 * 1024;
 
 impl TerminalView {
-    /// 启动事件驱动 PTY 读取泵，将宿主输出批量合帧后推入渲染视图。
-    pub(super) fn start_pty_pump(
-        &mut self,
-        mut rx: tokio::sync::mpsc::UnboundedReceiver<zhuye_desktop_host::services::pty::PtyEvent>,
-        cx: &mut Context<Self>,
-    ) {
-        use zhuye_desktop_host::services::pty::PtyEvent;
-
+    /// 启动事件驱动 PTY 读取泵，将有界宿主输出批量合帧后推入渲染视图。
+    pub(super) fn start_pty_pump(&mut self, rx: PtyQueueReceiver, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
         self._pty_pump = Some(cx.spawn(async move |_, cx| {
-            let mut batch = Vec::with_capacity(4096);
             loop {
                 // 事件驱动阻塞等待首包 PTY 输出（终端空闲期 0Hz 零唤醒）。
-                let Some(first) = rx.recv().await else {
+                rx.wait_ready().await;
+                cx.background_executor().timer(PTY_POLL_INTERVAL).await;
+                let batch = rx.drain_batch(PTY_MAX_BATCH_BYTES);
+                if batch.bytes.is_empty()
+                    && batch.dropped_bytes == 0
+                    && !batch.exited
+                    && batch.closed
+                {
                     break;
-                };
-                batch.clear();
-                let mut saw_exit = false;
-                match first {
-                    PtyEvent::Output { data, .. } => batch.extend_from_slice(&data),
-                    PtyEvent::Exit { .. } => saw_exit = true,
-                }
-                if !saw_exit {
-                    cx.background_executor().timer(PTY_POLL_INTERVAL).await;
-                    while batch.len() < PTY_MAX_BATCH_BYTES {
-                        match rx.try_recv() {
-                            Ok(PtyEvent::Output { data, .. }) => batch.extend_from_slice(&data),
-                            Ok(PtyEvent::Exit { .. }) => {
-                                saw_exit = true;
-                                break;
-                            }
-                            Err(_) => break,
-                        }
-                    }
                 }
                 let stop = cx.update(|cx| {
                     let Some(entity) = weak.upgrade() else {
                         return true;
                     };
                     entity.update(cx, |view, cx| {
-                        if !batch.is_empty() {
-                            view.feed_bytes(&batch, cx);
+                        if batch.dropped_bytes > 0 {
+                            view.feed_bytes(
+                                format!("\r\n[输出过快，已丢弃 {} 字节]\r\n", batch.dropped_bytes)
+                                    .as_bytes(),
+                                cx,
+                            );
                         }
-                        if saw_exit {
+                        if !batch.bytes.is_empty() {
+                            view.feed_bytes(&batch.bytes, cx);
+                        }
+                        if batch.exited {
                             view.exited = true;
                             view.feed_bytes(b"\r\n[Process exited]\r\n", cx);
                         }
                     });
-                    saw_exit
+                    batch.exited || batch.closed
                 });
                 if stop {
                     break;

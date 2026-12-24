@@ -71,8 +71,7 @@ async fn resolve_spec_for_install(
     {
         return Ok(found);
     }
-    let allow_unsigned_bypass = std::env::var(super::release_checksums::ALLOW_UNSIGNED_INDEX_ENV)
-        .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    let allow_unsigned_bypass = super::release_checksums::allow_unsigned_index();
     if allow_unsigned_bypass && req.release_tag.is_some() && req.asset_name.is_some() {
         return Ok(UpstreamReleasePlugin {
             name: name.to_string(),

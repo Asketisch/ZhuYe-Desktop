@@ -47,6 +47,13 @@ pub struct MinimalAgent {
 }
 
 impl MinimalAgent {
+    /// 严格第一阶段构造：配置文件存在但语法/治理字段非法时返回中文错误，而非静默回退默认值。
+    pub fn try_new_empty() -> Result<Self, String> {
+        Ok(Self {
+            inner: Arc::new(agent::try_build_empty_inner()?),
+        })
+    }
+
     /// 第一阶段:构造空的 MinimalAgent,只能 hold 状态(无 thread)。
     pub fn new_empty() -> Self {
         Self {

@@ -51,7 +51,7 @@ type PendingRpcMap = HashMap<u64, oneshot::Sender<Result<SidecarResponse, String
 type ShellCallbackMap = HashMap<String, (Arc<ParkingMutex<u64>>, ShellOutputCallback)>;
 
 pub(super) struct ActiveSidecar {
-    pub(super) write_tx: mpsc::UnboundedSender<Vec<u8>>,
+    pub(super) write_tx: mpsc::Sender<Vec<u8>>,
     pub(super) cancel: CancellationToken,
     pub(super) child: ParkingMutex<Option<Child>>,
     pub(super) hosted_sessions: Arc<HostedSessionPool>,
@@ -182,7 +182,7 @@ impl RemoteSupervisor {
         *self.remote_status.write() = RemoteStatus::disconnected("扩展已停用或停止");
         if let Some(sidecar) = old {
             if let Ok(bytes) = encode_frame(&HostToRemoteMsg::Shutdown) {
-                let _ = sidecar.write_tx.send(bytes);
+                let _ = sidecar.write_tx.try_send(bytes);
             }
             tokio::time::sleep(Duration::from_millis(60)).await;
             sidecar.cancel.cancel();
@@ -204,7 +204,7 @@ impl RemoteSupervisor {
                 download_accel: snapshot_download_accel(),
             })
         {
-            let _ = sidecar.write_tx.send(bytes);
+            let _ = sidecar.write_tx.try_send(bytes);
         }
     }
 
@@ -246,9 +246,9 @@ async fn call_on_active(
             return Err(e);
         }
     };
-    if sidecar.write_tx.send(bytes).is_err() {
+    if sidecar.write_tx.try_send(bytes).is_err() {
         sidecar.pending.lock().await.remove(&req_id);
-        return Err("写入 remote-host Sidecar IPC 通道失败".to_string());
+        return Err("写入 remote-host Sidecar IPC 通道已满或已关闭".to_string());
     }
     tokio::time::timeout(RPC_TIMEOUT, rx)
         .await

@@ -90,10 +90,41 @@ pub fn sandbox_policy_for_turn(
 /// 注：env 覆盖**不在这里**生效 —— env 是进程级逃生口，在真正决定
 /// 每轮策略时（[`resolve_os_sandbox_enabled`]）才叠加，避免把「临时
 /// 覆盖」烤进配置快照。
-pub fn load_config_with_sandbox_baseline() -> zhuye_config::ZhuyeConfig {
-    let mut cfg = zhuye_config::load_default();
+/// 严格加载配置并归一化沙箱基线：仅当配置文件不存在时返回默认配置；
+/// 语法错误、字段类型错误、非法 `provenance.mode` 或非 `NotFound` 读取失败一律返回 `Err`。
+pub fn try_load_config_with_sandbox_baseline() -> Result<zhuye_config::ZhuyeConfig, String> {
+    let Some(path) = zhuye_config::default_config_path() else {
+        let mut cfg = zhuye_config::ZhuyeConfig::default();
+        cfg.sandbox.os_level = Some(normalize_os_level(cfg.sandbox.os_level));
+        return Ok(cfg);
+    };
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let mut cfg = zhuye_config::ZhuyeConfig::default();
+            cfg.sandbox.os_level = Some(normalize_os_level(cfg.sandbox.os_level));
+            return Ok(cfg);
+        }
+        Err(e) => {
+            return Err(format!("读取配置文件 {} 失败：{e}", path.display()));
+        }
+    };
+    let mut cfg = zhuye_config::load_from_str(&raw)
+        .map_err(|e| format!("解析配置文件 {} 失败：{e}", path.display()))?;
     cfg.sandbox.os_level = Some(normalize_os_level(cfg.sandbox.os_level));
-    cfg
+    Ok(cfg)
+}
+
+pub fn load_config_with_sandbox_baseline() -> zhuye_config::ZhuyeConfig {
+    match try_load_config_with_sandbox_baseline() {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            tracing::warn!(error = %err, "config load failed; falling back to default");
+            let mut cfg = zhuye_config::ZhuyeConfig::default();
+            cfg.sandbox.os_level = Some(normalize_os_level(cfg.sandbox.os_level));
+            cfg
+        }
+    }
 }
 
 #[cfg(test)]
