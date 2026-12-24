@@ -1,0 +1,23 @@
+{
+  "_comment": "ZhuYe-Desktop GET /mobile/api/sessions/{sid}/snapshot 契约样本（供 ZhuYe-Mobile 等消费端校验解码）。流事件落后错误码固定为 EventMsg::Error { code: \"stream_lagged\" }，收到后应带冷却重拉本接口。",
+  "session_id": "00000000-0000-4000-8000-0000000000aa",
+  "title": "Demo Remote Session",
+  "slot": "foreground",
+  "workspace": "/path/to/shared-workspace",
+  "model": "gpt-test",
+  "running": false,
+  "permission_mode": "auto",
+  "records": [
+    {
+      "type": "session_meta",
+      "parent_session_id": null,
+      "session_id": "00000000-0000-4000-8000-0000000000aa",
+      "model": "gpt-test",
+      "started_at": "2026-12-24T00:00:00Z",
+      "workspace": "/path/to/shared-workspace"
+    }
+  ],
+  "records_truncated": true,
+  "pending_interactions": [],
+  "in_flight_preview": null
+}

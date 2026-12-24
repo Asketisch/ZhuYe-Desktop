@@ -8,10 +8,46 @@ use zhuye_remote_ipc::{HostReverseReq, HostReverseResp, TailscaleStatus, Tailsca
 
 use super::ServerContext;
 use super::auth::{
-    build_auth_cookie, build_logout_cookie, check_network_boundary, is_forwarded_https, json_err,
-    tokens_match,
+    build_auth_cookie, build_logout_cookie, check_network_boundary, is_forwarded_https,
+    is_proxied_request, json_err, tokens_match,
 };
 use super::http::{header_value, write_http_response, write_json_with_headers};
+
+fn redact_host_status(host_status: &mut serde_json::Value, share_workspaces: bool) {
+    if share_workspaces {
+        return;
+    }
+    // 关闭共享后握手接口不得泄露本机当前工作区路径与活跃会话 ID（纵深防御）。
+    if let Some(obj) = host_status.as_object_mut() {
+        obj.insert("workspace".into(), serde_json::Value::String(String::new()));
+        obj.insert("session_id".into(), serde_json::Value::Null);
+    }
+}
+
+/// 构造 `GET /status` 响应（`share_workspaces=false` 时清空路径与会话 ID）。
+pub(super) async fn build_status_json(ctx: &ServerContext) -> (u16, String) {
+    let cfg = ctx.state.config();
+    let mut host_status = match ctx.state.call_host(HostReverseReq::GetHostStatus).await {
+        Ok(HostReverseResp::Json(v)) => v,
+        _ => serde_json::json!({}),
+    };
+    redact_host_status(&mut host_status, cfg.share_workspaces);
+    let payload = serde_json::json!({
+        "status": "ok",
+        "ready": host_status.get("ready").and_then(|v| v.as_bool()).unwrap_or(true),
+        "model": host_status.get("model").and_then(|v| v.as_str()).unwrap_or(""),
+        "workspace": host_status.get("workspace").and_then(|v| v.as_str()).unwrap_or(""),
+        "active_agent": host_status.get("active_agent").and_then(|v| v.as_str()),
+        "session_id": host_status.get("session_id").and_then(|v| v.as_str()),
+        "share_workspaces": cfg.share_workspaces,
+        "allow_remote_write": cfg.allow_remote_write,
+        "mobile_web_enabled": cfg.enable_mobile_web,
+        "trust_mode": cfg.trust_mode,
+        "version": env!("CARGO_PKG_VERSION"),
+        "submodule_version": ctx.state.submodule_version(),
+    });
+    (200, payload.to_string())
+}
 
 pub(super) async fn handle_mobile_auth(
     ctx: &ServerContext,
@@ -21,8 +57,14 @@ pub(super) async fn handle_mobile_auth(
     body: &[u8],
 ) -> (u16, String, Vec<(&'static str, String)>) {
     let cfg = ctx.state.config();
+    let has_token = cfg
+        .auth_token
+        .as_deref()
+        .is_some_and(|t| !t.trim().is_empty());
     let self_uid = ts_live.and_then(|t| t.self_user.as_ref().map(|u| u.user_id));
-    if let Err(reason) = check_network_boundary(peer_ip, cfg.trust_mode, self_uid).await {
+    if let Err(reason) =
+        check_network_boundary(peer_ip, headers, cfg.trust_mode, self_uid, has_token).await
+    {
         let (st, msg) = json_err(403, &reason);
         return (st, msg, Vec::new());
     }
@@ -38,14 +80,10 @@ pub(super) async fn handle_mobile_auth(
             return (st, msg, Vec::new());
         }
     };
-    let has_token = cfg
-        .auth_token
-        .as_deref()
-        .is_some_and(|t| !t.trim().is_empty());
     let needs_token = matches!(
         cfg.trust_mode,
         TailscaleTrustMode::TokenOnly | TailscaleTrustMode::SameUserPlusToken
-    ) || (peer_ip.is_loopback() && has_token);
+    ) || (peer_ip.is_loopback() && (has_token || is_proxied_request(headers)));
     if !needs_token {
         return (
             200,
@@ -182,6 +220,8 @@ pub(super) fn is_allowed_qr_host(parsed: &url::Url, host_header: Option<&str>) -
 
 pub(super) async fn dispatch_mobile_api(
     ctx: &ServerContext,
+    peer_ip: IpAddr,
+    headers: &[(String, String)],
     ts_live: Option<TailscaleStatus>,
     method: &str,
     path: &str,
@@ -200,14 +240,20 @@ pub(super) async fn dispatch_mobile_api(
                 Some(t) => t,
                 None => ctx.current_tailscale().await,
             };
-            let host_status = match ctx.state.call_host(HostReverseReq::GetHostStatus).await {
+            let mut host_status = match ctx.state.call_host(HostReverseReq::GetHostStatus).await {
                 Ok(HostReverseResp::Json(v)) => v,
                 _ => serde_json::json!({}),
             };
+            redact_host_status(&mut host_status, cfg.share_workspaces);
+            let has_token = cfg
+                .auth_token
+                .as_deref()
+                .is_some_and(|t| !t.trim().is_empty());
             let auth_required = matches!(
                 cfg.trust_mode,
                 TailscaleTrustMode::TokenOnly | TailscaleTrustMode::SameUserPlusToken
-            );
+            ) || (peer_ip.is_loopback()
+                && (has_token || is_proxied_request(headers)));
             let payload = serde_json::json!({
                 "host_name": ts.host_name.unwrap_or_default(),
                 "dns_name": ts.dns_name.unwrap_or_default(),

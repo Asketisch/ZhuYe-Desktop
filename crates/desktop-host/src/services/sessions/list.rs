@@ -27,17 +27,32 @@ pub fn list_sessions(
     list_sessions_in_base(&base, workspace, limit, offset)
 }
 
-pub(crate) fn list_sessions_in_base(
-    base: &std::path::Path,
-    workspace: Option<&str>,
+/// 列出满足前置过滤条件的 session（在标题精化与正文扫描前过滤，避免扫描非共享会话内容）。
+pub(crate) fn list_sessions_matching<F>(
+    pred: F,
     limit: Option<usize>,
     offset: Option<usize>,
-) -> HostResult<Vec<SessionInfo>> {
-    let mut all = match workspace {
-        Some(ws) if !ws.is_empty() => rollout_index::list_sessions_in_workspace(base, ws),
-        _ => rollout_index::list_sessions(base),
-    }
-    .map_err(HostError::from)?;
+) -> HostResult<Vec<SessionInfo>>
+where
+    F: Fn(&SessionInfo) -> bool,
+{
+    let base = sessions_base().ok_or_else(|| HostError {
+        msg: "no home dir".into(),
+    })?;
+    list_sessions_matching_in_base(&base, pred, limit, offset)
+}
+
+pub(crate) fn list_sessions_matching_in_base<F>(
+    base: &std::path::Path,
+    pred: F,
+    limit: Option<usize>,
+    offset: Option<usize>,
+) -> HostResult<Vec<SessionInfo>>
+where
+    F: Fn(&SessionInfo) -> bool,
+{
+    let mut all = rollout_index::list_sessions(base).map_err(HostError::from)?;
+    all.retain(pred);
 
     let active_ids = refine_session_titles_with_activity(base, &mut all);
     all.retain(|s| {
@@ -58,6 +73,23 @@ pub(crate) fn list_sessions_in_base(
         all.truncate(n);
     }
     Ok(all)
+}
+
+pub(crate) fn list_sessions_in_base(
+    base: &std::path::Path,
+    workspace: Option<&str>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+) -> HostResult<Vec<SessionInfo>> {
+    match workspace {
+        Some(ws) if !ws.is_empty() => list_sessions_matching_in_base(
+            base,
+            |s| s.workspace.as_deref() == Some(ws),
+            limit,
+            offset,
+        ),
+        _ => list_sessions_matching_in_base(base, |_| true, limit, offset),
+    }
 }
 
 /// 列出已归档 session（按 `started_at` 倒序，标题精化规则与活跃列表一致）。

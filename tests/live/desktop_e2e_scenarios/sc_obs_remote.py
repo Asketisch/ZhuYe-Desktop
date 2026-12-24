@@ -218,6 +218,25 @@ def _http_status(url: str, headers: dict[str, str] | None = None) -> tuple[int, 
         return e.code, e.read().decode("utf-8", "replace")
 
 
+def _http_post_json(
+    url: str,
+    payload: dict,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, str]:
+    hdrs = {"Content-Type": "application/json", **(headers or {})}
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=hdrs,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+
+
 def _run_remote_ssh_and_status_server(cx: lib.DesktopCtx) -> None:
     import subprocess as _sp
 
@@ -365,28 +384,132 @@ def _run_remote_ssh_and_status_server(cx: lib.DesktopCtx) -> None:
         f"checks={sub_checks}, listing={r_listing}, read={r_read}",
     )
 
-    # 2) Status Server 启动 + authToken 三态鉴权 (401/401/200) + 停止
+    # 2) Status Server 启动 + authToken 三态鉴权 (401/401/200) + Sidecar 入站安全边界 + 停止
+    unshared_dir = os.path.join(cx.work, "unshared-secret")
+    os.makedirs(unshared_dir, exist_ok=True)
+    with open(os.path.join(unshared_dir, "key.txt"), "w", encoding="utf-8") as f:
+        f.write("top-secret\n")
+    shared_ws = env.ws
+    with open(os.path.join(shared_ws, "README.local.md"), "w", encoding="utf-8") as f:
+        f.write("shared local repo\n")
+    _sp.run(["git", "-C", shared_ws, "init"], check=True, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+    _sp.run(["git", "-C", shared_ws, "config", "user.email", "e2e@zhuye.local"], check=True)
+    _sp.run(["git", "-C", shared_ws, "config", "user.name", "E2E"], check=True)
+    _sp.run(["git", "-C", shared_ws, "add", "README.local.md"], check=True)
+    _sp.run(["git", "-C", shared_ws, "commit", "-m", "init"], check=True, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+
     app.invoke(
         "zhuye_update_remote_config",
-        {"host": "127.0.0.1", "port": 0, "autoConnect": False, "authToken": "DESK-SECRET-88"},
+        {
+            "host": "127.0.0.1",
+            "port": 0,
+            "autoConnect": False,
+            "authToken": "DESK-SECRET-88",
+            "shareWorkspaces": True,
+            "trustMode": "token-only",
+        },
     )
     port = int(app.invoke("zhuye_status_server_start", {"port": 0}))
     state_on = app.invoke("zhuye_status_server_state")
     code_no_tok, _ = _http_status(f"http://127.0.0.1:{port}/status")
     code_bad_tok, _ = _http_status(f"http://127.0.0.1:{port}/status", {"Authorization": "Bearer WRONG"})
-    code_ok, body_ok = _http_status(f"http://127.0.0.1:{port}/status", {"Authorization": "Bearer DESK-SECRET-88"})
+    auth_hdr = {"Authorization": "Bearer DESK-SECRET-88"}
+    code_ok, body_ok = _http_status(f"http://127.0.0.1:{port}/status", auth_hdr)
+
+    # 共享工作区 HTTP/Git/Worktree 越界校验
+    code_unshared_read, _ = _http_post_json(
+        f"http://127.0.0.1:{port}/v1/fs/read",
+        {"workspace": unshared_dir, "path": "key.txt"},
+        auth_hdr,
+    )
+    code_unshared_git, _ = _http_post_json(
+        f"http://127.0.0.1:{port}/v1/git/status",
+        {"workspace": unshared_dir},
+        auth_hdr,
+    )
+    code_shared_git, body_shared_git = _http_post_json(
+        f"http://127.0.0.1:{port}/v1/git/status",
+        {"workspace": shared_ws},
+        auth_hdr,
+    )
+    code_wt_escape, _ = _http_post_json(
+        f"http://127.0.0.1:{port}/v1/git/worktrees/create",
+        {"workspace": shared_ws, "name": "esc", "path": "../escape-wt"},
+        auth_hdr,
+    )
+
+    # N3：关闭共享工作区后 /status 与 /mobile/api/bootstrap 不得泄露路径或会话 ID。
+    app.invoke(
+        "zhuye_update_remote_config",
+        {
+            "host": "127.0.0.1",
+            "port": port,
+            "autoConnect": False,
+            "authToken": "DESK-SECRET-88",
+            "shareWorkspaces": False,
+            "trustMode": "token-only",
+        },
+    )
+    redacted_ok = False
+    for _ in range(40):
+        st_c, st_b = _http_status(f"http://127.0.0.1:{port}/status", auth_hdr)
+        bt_c, bt_b = _http_status(f"http://127.0.0.1:{port}/mobile/api/bootstrap", auth_hdr)
+        if st_c == 200 and bt_c == 200:
+            st_j = json.loads(st_b)
+            bt_j = json.loads(bt_b)
+            if st_j.get("share_workspaces") is False:
+                redacted_ok = (
+                    st_j.get("workspace") == ""
+                    and st_j.get("session_id") is None
+                    and (bt_j.get("desktop") or {}).get("workspace") == ""
+                    and (bt_j.get("desktop") or {}).get("session_id") is None
+                )
+                break
+        time.sleep(0.05)
+
+    # N1：same-user-auto 且无 token 时，携带 X-Forwarded-Proto 的反代 loopback 必须 403。
+    app.invoke(
+        "zhuye_update_remote_config",
+        {
+            "host": "127.0.0.1",
+            "port": port,
+            "autoConnect": False,
+            "authToken": "",
+            "shareWorkspaces": True,
+            "trustMode": "same-user-auto",
+        },
+    )
+    proxy_code = 0
+    for _ in range(40):
+        proxy_code, _ = _http_status(
+            f"http://127.0.0.1:{port}/status",
+            {"X-Forwarded-Proto": "https"},
+        )
+        if proxy_code == 403:
+            break
+        time.sleep(0.05)
+
     app.invoke("zhuye_status_server_stop")
     state_off = app.invoke("zhuye_status_server_state")
+    shared_git_ok = code_shared_git == 200 and bool(json.loads(body_shared_git or "{}").get("is_repo"))
     cx.checks.add(
-        "status_server HTTP 401/401/200 鉴权与 start/state/stop 生命周期通过",
+        "status_server HTTP 鉴权三态/反代 403/共享关闭脱敏/工作区与 Git 边界通过",
         port > 0
         and state_on == port
         and code_no_tok == 401
         and code_bad_tok == 401
         and code_ok == 200
         and bool(body_ok)
+        and code_unshared_read == 403
+        and code_unshared_git == 403
+        and shared_git_ok
+        and code_wt_escape == 403
+        and redacted_ok
+        and proxy_code == 403
         and state_off is None,
-        f"port={port}, codes=({code_no_tok},{code_bad_tok},{code_ok}), off={state_off}",
+        f"port={port}, codes=({code_no_tok},{code_bad_tok},{code_ok}), "
+        f"unshared=({code_unshared_read},{code_unshared_git}), git={code_shared_git}, "
+        f"wt_esc={code_wt_escape}, redacted={redacted_ok}, proxy={proxy_code}, off={state_off}",
     )
 
     # 3) Browser 无实例安全边界检查（显式证明不走 GUI 进程也稳定可用）

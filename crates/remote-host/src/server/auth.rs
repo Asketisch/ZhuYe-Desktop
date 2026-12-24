@@ -176,11 +176,29 @@ pub fn verify_same_origin(headers: &[(String, String)]) -> Result<(), &'static s
     Err("cross-origin request blocked (Origin/Host mismatch)")
 }
 
-/// 仅当请求来自本机回环（如 `tailscale serve` 反代）且带 `X-Forwarded-Proto: https` 时标记 Cookie `Secure`。
+/// 仅当请求来自本机回环（如 `tailscale serve` 反代）且首段 `X-Forwarded-Proto` 为 `https` 时标记 Cookie `Secure`。
 pub fn is_forwarded_https(peer_ip: IpAddr, headers: &[(String, String)]) -> bool {
     peer_ip.is_loopback()
-        && header_value(headers, "x-forwarded-proto")
-            .is_some_and(|v| v.trim().eq_ignore_ascii_case("https"))
+        && header_value(headers, "x-forwarded-proto").is_some_and(|v| {
+            v.split(',')
+                .next()
+                .is_some_and(|p| p.trim().eq_ignore_ascii_case("https"))
+        })
+}
+
+/// 判断请求是否携带反向代理转发头（如 `tailscale serve` 反代至 `127.0.0.1`）。
+/// 绝不信任这些头做免口令身份放行；仅用于阻断“反代 loopback 冒充本机免检”。
+pub fn is_proxied_request(headers: &[(String, String)]) -> bool {
+    headers.iter().any(|(k, _)| {
+        k.eq_ignore_ascii_case("x-forwarded-for")
+            || k.eq_ignore_ascii_case("x-forwarded-proto")
+            || k.eq_ignore_ascii_case("x-forwarded-host")
+            || k.eq_ignore_ascii_case("x-real-ip")
+            || k.eq_ignore_ascii_case("forwarded")
+            || k.eq_ignore_ascii_case("tailscale-user-login")
+            || k.eq_ignore_ascii_case("tailscale-user-name")
+            || k.eq_ignore_ascii_case("tailscale-user-profile-pic")
+    })
 }
 
 pub fn build_auth_cookie(token: &str, secure: bool) -> String {
@@ -202,12 +220,38 @@ pub fn build_logout_cookie(secure: bool) -> String {
     format!("{MOBILE_AUTH_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{sec}")
 }
 
-/// 校验非 `TokenOnly` 模式的来源 IP 边界（Tailscale CGNAT/ULA 或 loopback）与 WHOIS 同账户。
+/// 校验非 `TokenOnly` 模式的来源 IP 边界（Tailscale CGNAT/ULA 或非反代 loopback）与 WHOIS 同账户。
 pub async fn check_network_boundary(
     peer_ip: IpAddr,
+    headers: &[(String, String)],
     trust_mode: TailscaleTrustMode,
     self_user_id: Option<i64>,
+    has_token: bool,
 ) -> Result<(), String> {
+    check_network_boundary_with(
+        peer_ip,
+        headers,
+        trust_mode,
+        self_user_id,
+        has_token,
+        |ip, uid| async move { verify_same_user_peer(ip, uid).await.map(|_| ()) },
+    )
+    .await
+}
+
+/// 可注入 WHOIS 校验函数的网络边界检查，便于单元测试覆盖非回环/CGNAT 与反代分支。
+pub async fn check_network_boundary_with<F, Fut>(
+    peer_ip: IpAddr,
+    headers: &[(String, String)],
+    trust_mode: TailscaleTrustMode,
+    self_user_id: Option<i64>,
+    has_token: bool,
+    verify_peer: F,
+) -> Result<(), String>
+where
+    F: FnOnce(IpAddr, i64) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
     if trust_mode == TailscaleTrustMode::TokenOnly {
         return Ok(());
     }
@@ -217,22 +261,65 @@ pub async fn check_network_boundary(
         ));
     }
     if peer_ip.is_loopback() {
+        // 修复原因：tailscale serve 等反代会把远端请求变成 127.0.0.1，
+        // 携带转发头时不得按本机免检放行，否则会绕过同账号 WHOIS 校验。
+        if is_proxied_request(headers) {
+            return match trust_mode {
+                TailscaleTrustMode::SameUserAuto if has_token => Ok(()),
+                TailscaleTrustMode::SameUserAuto => Err(
+                    "proxied loopback request requires auth_token (tailscale whois cannot verify forwarded peer)"
+                        .into(),
+                ),
+                TailscaleTrustMode::SameUserPlusToken => Err(
+                    "proxied loopback request cannot verify tailscale whois under same-user-plus-token"
+                        .into(),
+                ),
+                TailscaleTrustMode::TokenOnly => Ok(()),
+            };
+        }
         return Ok(());
     }
     let Some(expected_uid) = self_user_id else {
         return Err("tailscale self user_id unavailable for whois verification".into());
     };
-    verify_same_user_peer(peer_ip, expected_uid).await?;
+    verify_peer(peer_ip, expected_uid).await?;
     Ok(())
 }
 
 pub async fn authorize_request(
     peer_ip: IpAddr,
+    headers: &[(String, String)],
     trust_mode: TailscaleTrustMode,
     expected_token: Option<&str>,
     self_user_id: Option<i64>,
     provided_token: Option<&str>,
 ) -> AuthOutcome {
+    authorize_request_with(
+        peer_ip,
+        headers,
+        trust_mode,
+        expected_token,
+        self_user_id,
+        provided_token,
+        |ip, uid| async move { verify_same_user_peer(ip, uid).await.map(|_| ()) },
+    )
+    .await
+}
+
+/// 可注入 WHOIS 校验函数的请求鉴权实现。
+pub async fn authorize_request_with<F, Fut>(
+    peer_ip: IpAddr,
+    headers: &[(String, String)],
+    trust_mode: TailscaleTrustMode,
+    expected_token: Option<&str>,
+    self_user_id: Option<i64>,
+    provided_token: Option<&str>,
+    verify_peer: F,
+) -> AuthOutcome
+where
+    F: FnOnce(IpAddr, i64) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
     let has_token = expected_token.is_some_and(|t| !t.trim().is_empty());
 
     if trust_mode == TailscaleTrustMode::TokenOnly {
@@ -243,7 +330,16 @@ pub async fn authorize_request(
         };
     }
 
-    if let Err(reason) = check_network_boundary(peer_ip, trust_mode, self_user_id).await {
+    if let Err(reason) = check_network_boundary_with(
+        peer_ip,
+        headers,
+        trust_mode,
+        self_user_id,
+        has_token,
+        verify_peer,
+    )
+    .await
+    {
         return AuthOutcome::Forbidden(reason);
     }
 
@@ -280,9 +376,10 @@ pub async fn authorize_request(
     }
 }
 
-/// 静态网页外壳鉴权：网段/WHOIS 未通过仍返回 `Forbidden`；仅缺 Token 时放行纯静态登录壳。
+/// 静态网页外壳鉴权：网段/WHOIS/反代边界未通过仍返回 `Forbidden`；仅缺 Token 时放行纯静态登录壳。
 pub async fn authorize_web_shell(
     peer_ip: IpAddr,
+    headers: &[(String, String)],
     trust_mode: TailscaleTrustMode,
     expected_token: Option<&str>,
     self_user_id: Option<i64>,
@@ -290,6 +387,7 @@ pub async fn authorize_web_shell(
 ) -> AuthOutcome {
     match authorize_request(
         peer_ip,
+        headers,
         trust_mode,
         expected_token,
         self_user_id,

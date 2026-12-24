@@ -13568,8 +13568,12 @@
     "zh-CN": "二维码与链接附带口令"
   },
   "remote.mobile.httpsHint": {
-    "en": "For PWA install & voice input over HTTPS, optionally run: {cmd}",
-    "zh-CN": "如需 HTTPS PWA 安装或语音输入，可选运行：{cmd}"
+    "en": "For PWA install & voice input over HTTPS (requires access token), optionally run: {cmd}",
+    "zh-CN": "如需 HTTPS PWA 安装或语音输入（需已设访问口令），可选运行：{cmd}"
+  },
+  "remote.mobile.httpsRequiresToken": {
+    "en": "HTTPS via tailscale serve requires an access token and cannot be used with SameUserPlusToken (use direct Tailscale IP instead).",
+    "zh-CN": "通过 tailscale serve 启用 HTTPS 前须先设置访问口令，且不支持 SameUserPlusToken 模式（请改用直连 Tailscale IP）。"
   },
   "remote.mobile.qrError": {
     "en": "QR encode failed: {err}",

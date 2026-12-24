@@ -29,13 +29,23 @@ pub(crate) async fn handle_reverse_request(
         HostReverseReq::GetHostStatus => {
             let status = agent.agent_status();
             let remote = agent.remote_config();
+            let workspace = if remote.share_workspaces {
+                status.workspace
+            } else {
+                String::new()
+            };
+            let session_id = if remote.share_workspaces {
+                agent.bound_session_id().map(|s| s.to_string())
+            } else {
+                None
+            };
             Ok(HostReverseResp::Json(serde_json::json!({
                 "status": "ok",
                 "ready": status.ready,
                 "model": status.model,
-                "workspace": status.workspace,
+                "workspace": workspace,
                 "active_agent": agent.active_agent(),
-                "session_id": agent.bound_session_id().map(|s| s.to_string()),
+                "session_id": session_id,
                 "share_workspaces": remote.share_workspaces,
                 "allow_remote_write": remote.allow_remote_write,
                 "trust_mode": remote.trust_mode,

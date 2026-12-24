@@ -34,6 +34,9 @@ pub use import::{
     discover_importable_sessions, discover_importable_sessions_scoped, import_sessions,
     inspect_import_paths,
 };
+pub(crate) use list::list_sessions_matching;
+#[cfg(test)]
+pub(crate) use list::list_sessions_matching_in_base;
 pub use list::{list_archived_sessions, list_sessions};
 pub use name::rename as rename_session;
 pub use search::{SessionSearchHit, search_sessions};

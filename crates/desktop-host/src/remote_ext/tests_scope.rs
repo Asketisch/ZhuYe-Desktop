@@ -212,3 +212,96 @@ fn cap_rollout_records_preserves_session_meta_and_truncates_by_count_and_bytes()
         Some(RolloutRecord::SessionMeta { .. })
     ));
 }
+
+#[tokio::test]
+async fn get_host_status_redacts_workspace_and_session_when_sharing_disabled() {
+    let agent = MinimalAgent::new_empty_isolated();
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("private-ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    agent.set_workspace(ws.clone());
+    let mut cfg = agent.remote_config();
+    cfg.share_workspaces = false;
+    let _ = agent.set_remote_config(cfg);
+
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let resp = super::reverse_rpc::handle_reverse_request(
+        &agent,
+        &HostedSessionPool::new(),
+        &HostedPtyPool::new(),
+        &tx,
+        zhuye_remote_ipc::HostReverseReq::GetHostStatus,
+    )
+    .await
+    .expect("GetHostStatus should succeed");
+    let zhuye_remote_ipc::HostReverseResp::Json(val) = resp else {
+        panic!("expected Json response");
+    };
+    assert_eq!(val["workspace"], "");
+    assert!(val["session_id"].is_null());
+}
+
+#[test]
+fn list_sessions_matching_filters_shared_roots_and_paginates() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().join("sessions");
+    let day = base.join("2026").join("12").join("24");
+    let ws_a = tmp.path().join("ws-a");
+    let ws_b = tmp.path().join("ws-b");
+    let ws_c = tmp.path().join("ws-c");
+    for d in [&day, &ws_a, &ws_b, &ws_c] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let write_sess = |ws: &std::path::Path, text: &str, secs_ago: i64| {
+        let sid = ThreadId::new();
+        let meta = RolloutRecord::SessionMeta {
+            parent_session_id: None,
+            session_id: sid,
+            model: "gpt-test".into(),
+            started_at: chrono::Utc::now() - chrono::Duration::seconds(secs_ago),
+            workspace: Some(ws.display().to_string()),
+        };
+        let msg = RolloutRecord::Message {
+            turn_id: zhuye_protocol::TurnId::new(),
+            role: zhuye_protocol::MessageRole::User,
+            content: serde_json::json!([{ "type": "text", "text": text }]),
+        };
+        std::fs::write(
+            day.join(format!("{sid}.jsonl")),
+            format!(
+                "{}\n{}\n",
+                serde_json::to_string(&meta).unwrap(),
+                serde_json::to_string(&msg).unwrap()
+            ),
+        )
+        .unwrap();
+        sid
+    };
+    let sid_a = write_sess(&ws_a, "shared-a", 10);
+    let _sid_c = write_sess(&ws_c, "secret-c", 5);
+    let sid_b = write_sess(&ws_b, "shared-b", 20);
+    let roots = vec![
+        std::fs::canonicalize(&ws_a).unwrap(),
+        std::fs::canonicalize(&ws_b).unwrap(),
+    ];
+
+    let page1 = crate::services::sessions::list_sessions_matching_in_base(
+        &base,
+        |s| super::workspace_scope::session_ws_in_shared_roots(s.workspace.as_deref(), &roots),
+        Some(1),
+        Some(0),
+    )
+    .unwrap();
+    assert_eq!(page1.len(), 1);
+    assert_eq!(page1[0].session_id, sid_a);
+
+    let page2 = crate::services::sessions::list_sessions_matching_in_base(
+        &base,
+        |s| super::workspace_scope::session_ws_in_shared_roots(s.workspace.as_deref(), &roots),
+        Some(5),
+        Some(1),
+    )
+    .unwrap();
+    assert_eq!(page2.len(), 1);
+    assert_eq!(page2[0].session_id, sid_b);
+}

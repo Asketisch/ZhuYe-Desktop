@@ -7,6 +7,8 @@ mod web;
 pub mod ws_bridge;
 
 #[cfg(test)]
+mod auth_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod ws_tests;
@@ -29,8 +31,8 @@ use self::http::{
     read_request_body, write_json_response, write_json_with_headers, write_unauthorized,
 };
 use self::mobile_api::{
-    build_identity_json, dispatch_mobile_api, handle_mobile_auth, handle_mobile_logout,
-    serve_qr_svg,
+    build_identity_json, build_status_json, dispatch_mobile_api, handle_mobile_auth,
+    handle_mobile_logout, serve_qr_svg,
 };
 use self::web::{is_web_shell_path, serve_web_asset};
 pub use self::ws_bridge::WsRelayHub;
@@ -212,6 +214,7 @@ async fn handle_connection(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<Ser
             }
             let auth = authorize_web_shell(
                 peer.ip(),
+                &parsed.headers,
                 cfg.trust_mode,
                 cfg.auth_token.as_deref(),
                 self_user_id,
@@ -295,6 +298,7 @@ async fn handle_connection(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<Ser
         // 3) 其余全部 API 与 WebSocket：强制完整鉴权。
         match authorize_request(
             peer.ip(),
+            &parsed.headers,
             cfg.trust_mode,
             cfg.auth_token.as_deref(),
             self_user_id,
@@ -387,7 +391,16 @@ async fn handle_connection(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<Ser
         };
 
         let (status, resp_body) = if parsed.path.starts_with("/mobile/api/") {
-            dispatch_mobile_api(&ctx, ts_live, &parsed.method, &parsed.path, &query_map).await
+            dispatch_mobile_api(
+                &ctx,
+                peer.ip(),
+                &parsed.headers,
+                ts_live,
+                &parsed.method,
+                &parsed.path,
+                &query_map,
+            )
+            .await
         } else {
             dispatch_http(
                 &ctx,
@@ -430,27 +443,7 @@ async fn dispatch_http(
 
     let cfg = ctx.state.config();
     match (method, path) {
-        ("GET", "/status") => {
-            let host_status = match ctx.state.call_host(HostReverseReq::GetHostStatus).await {
-                Ok(HostReverseResp::Json(v)) => v,
-                _ => serde_json::json!({}),
-            };
-            let payload = serde_json::json!({
-                "status": "ok",
-                "ready": host_status.get("ready").and_then(|v| v.as_bool()).unwrap_or(true),
-                "model": host_status.get("model").and_then(|v| v.as_str()).unwrap_or(""),
-                "workspace": host_status.get("workspace").and_then(|v| v.as_str()).unwrap_or(""),
-                "active_agent": host_status.get("active_agent").and_then(|v| v.as_str()),
-                "session_id": host_status.get("session_id").and_then(|v| v.as_str()),
-                "share_workspaces": cfg.share_workspaces,
-                "allow_remote_write": cfg.allow_remote_write,
-                "mobile_web_enabled": cfg.enable_mobile_web,
-                "trust_mode": cfg.trust_mode,
-                "version": env!("CARGO_PKG_VERSION"),
-                "submodule_version": ctx.state.submodule_version(),
-            });
-            (200, payload.to_string())
-        }
+        ("GET", "/status") => build_status_json(ctx).await,
         ("GET", "/v1/identity") => build_identity_json(ctx, ts_live).await,
         ("GET", "/v1/workspaces") => {
             if !cfg.share_workspaces {

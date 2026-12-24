@@ -5,7 +5,7 @@ use gpui_kit::{
     ClipboardItem, Context, ParentElement as _, StatefulInteractiveElement as _, Styled, div,
     prelude::FluentBuilder as _, px,
 };
-use zhuye_desktop_host::services::connect::{QrMatrix, encode_qr};
+use zhuye_desktop_host::services::connect::{QrMatrix, TailscaleTrustMode, encode_qr};
 
 use super::remote_page::RemotePageView;
 use super::remote_tailscale_peer::switch_item;
@@ -310,40 +310,46 @@ impl RemotePageView {
                                             )),
                                     )
                                 })
-                                .child(
-                                    div()
-                                        .px(px(10.0))
-                                        .py(px(6.0))
-                                        .rounded(px(RADIUS_SM))
-                                        .bg(t.surface)
-                                        .border_1()
-                                        .border_color(t.line)
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap(px(8.0))
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w(px(0.0))
-                                                .text_size(px(t.fs_xs))
-                                                .text_color(t.fg_3)
-                                                .truncate()
-                                                .child(tr_vars(
-                                                    "remote.mobile.httpsHint",
-                                                    &[("cmd", https_cmd)],
-                                                    cx,
-                                                )),
-                                        )
-                                        .child(
-                                            pill_btn(
-                                                "mobile-web-copy-https",
-                                                tr("common.copy", cx),
-                                                false,
-                                                t,
+                                .child({
+                                    let serve_ready = has_token
+                                        && matches!(
+                                            self.trust_mode,
+                                            TailscaleTrustMode::TokenOnly
+                                                | TailscaleTrustMode::SameUserAuto
+                                        );
+                                    if serve_ready {
+                                        div()
+                                            .px(px(10.0))
+                                            .py(px(6.0))
+                                            .rounded(px(RADIUS_SM))
+                                            .bg(t.surface)
+                                            .border_1()
+                                            .border_color(t.line)
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap(px(8.0))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w(px(0.0))
+                                                    .text_size(px(t.fs_xs))
+                                                    .text_color(t.fg_3)
+                                                    .truncate()
+                                                    .child(tr_vars(
+                                                        "remote.mobile.httpsHint",
+                                                        &[("cmd", https_cmd)],
+                                                        cx,
+                                                    )),
                                             )
-                                            .on_click(
-                                                cx.listener(move |_, _, _, cx| {
+                                            .child(
+                                                pill_btn(
+                                                    "mobile-web-copy-https",
+                                                    tr("common.copy", cx),
+                                                    false,
+                                                    t,
+                                                )
+                                                .on_click(cx.listener(move |_, _, _, cx| {
                                                     cx.write_to_clipboard(
                                                         ClipboardItem::new_string(
                                                             https_copy.clone(),
@@ -351,10 +357,21 @@ impl RemotePageView {
                                                     );
                                                     let msg = tr("common.copied", cx);
                                                     ToastDispatch::info(cx, msg);
-                                                }),
-                                            ),
-                                        ),
-                                ),
+                                                })),
+                                            )
+                                    } else {
+                                        div()
+                                            .px(px(10.0))
+                                            .py(px(6.0))
+                                            .rounded(px(RADIUS_SM))
+                                            .bg(t.warn_bg)
+                                            .border_1()
+                                            .border_color(t.line)
+                                            .text_size(px(t.fs_xs))
+                                            .text_color(t.warn)
+                                            .child(tr("remote.mobile.httpsRequiresToken", cx))
+                                    }
+                                }),
                         ),
                 )
             })

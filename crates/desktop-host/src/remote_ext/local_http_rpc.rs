@@ -249,27 +249,16 @@ pub(crate) async fn handle_local_http_rpc(
             };
         }
 
-        // 未传 workspace 时先按共享工作区过滤，再执行 offset / limit 分页，防止非共享会话占用页额或泄露。
-        return match sessions::list_sessions(None, None, None) {
-            Ok(mut list) => {
-                list.retain(|s| {
-                    super::workspace_scope::session_ws_in_shared_roots(
-                        s.workspace.as_deref(),
-                        &roots,
-                    )
-                });
-                let off = offset.unwrap_or(0);
-                if off >= list.len() {
-                    return map_host(Ok(Vec::<zhuye_protocol::SessionInfo>::new()));
-                }
-                if off > 0 {
-                    list = list.split_off(off);
-                }
-                list.truncate(limit);
-                map_host(Ok(list))
-            }
-            Err(e) => json_err(400, &e.msg),
-        };
+        // 共享根为空直接短路返回；否则在标题精化与正文扫描前先按共享根过滤再分页，
+        // 避免逐根循环调用上游 list_sessions_in_workspace（其内部仍全表扫描且仅做字符串等值匹配）。
+        if roots.is_empty() {
+            return map_host(Ok(Vec::<zhuye_protocol::SessionInfo>::new()));
+        }
+        return map_host(sessions::list_sessions_matching(
+            |s| super::workspace_scope::session_ws_in_shared_roots(s.workspace.as_deref(), &roots),
+            Some(limit),
+            offset,
+        ));
     }
     if method == "GET"
         && let Some(rest) = path.strip_prefix("/v1/sessions/")

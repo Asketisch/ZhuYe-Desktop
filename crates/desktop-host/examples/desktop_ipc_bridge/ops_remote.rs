@@ -29,6 +29,24 @@ pub async fn try_dispatch(
                 Err(e) => return Some(Err(e)),
             };
             let prev = agent.remote_config();
+            let trust_mode = match opt_str(args, "trustMode", "trust_mode")
+                .map(|s| s.trim().to_ascii_lowercase())
+                .as_deref()
+            {
+                Some("token-only" | "token_only") => remote::TailscaleTrustMode::TokenOnly,
+                Some("same-user-plus-token" | "same_user_plus_token") => {
+                    remote::TailscaleTrustMode::SameUserPlusToken
+                }
+                Some("same-user-auto" | "same_user_auto") => {
+                    remote::TailscaleTrustMode::SameUserAuto
+                }
+                Some(other) => {
+                    return Some(Err(serde_json::Value::String(format!(
+                        "invalid trustMode: {other}"
+                    ))));
+                }
+                None => prev.trust_mode,
+            };
             let next = RemoteConfig {
                 host: host.trim().to_string(),
                 port: opt_u16(args, "port", "port").unwrap_or(4732),
@@ -36,6 +54,9 @@ pub async fn try_dispatch(
                     .map(|t| t.trim().to_string())
                     .filter(|t| !t.is_empty()),
                 auto_connect: opt_bool(args, "autoConnect", "auto_connect").unwrap_or(false),
+                share_workspaces: opt_bool(args, "shareWorkspaces", "share_workspaces")
+                    .unwrap_or(prev.share_workspaces),
+                trust_mode,
                 ..prev
             };
             ok_json(remote::set_remote_config(agent, next))
