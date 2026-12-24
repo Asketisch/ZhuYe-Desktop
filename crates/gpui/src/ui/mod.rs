@@ -7,6 +7,7 @@ pub mod fuzzy;
 pub mod harness;
 pub mod input;
 pub mod knowledge;
+pub mod motion;
 pub mod nav;
 pub mod orchestration;
 pub mod plugins;
@@ -14,6 +15,7 @@ pub mod primitives;
 pub mod settings;
 pub mod status_dot;
 pub mod telemetry;
+pub mod toast_stack;
 #[cfg(test)]
 pub mod tests;
 #[cfg(test)]

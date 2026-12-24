@@ -13790,5 +13790,69 @@
   "tailscale.dialog.probeBtn": {
     "en": "Probe IP",
     "zh-CN": "直连探测"
+  },
+  "approval.riskLow": {
+    "en": "Low risk",
+    "zh-CN": "低风险"
+  },
+  "approval.riskMedium": {
+    "en": "Medium risk",
+    "zh-CN": "中风险"
+  },
+  "approval.riskHigh": {
+    "en": "High risk",
+    "zh-CN": "高风险"
+  },
+  "trace.wf.calls": {
+    "en": "LLM Calls",
+    "zh-CN": "调用次数"
+  },
+  "trace.wf.totalDuration": {
+    "en": "Total Time",
+    "zh-CN": "总耗时"
+  },
+  "trace.wf.totalTokens": {
+    "en": "Total Tokens",
+    "zh-CN": "总 Token"
+  },
+  "trace.wf.slowest": {
+    "en": "Slowest",
+    "zh-CN": "最慢调用"
+  },
+  "trace.wf.slowestBadge": {
+    "en": "Slow",
+    "zh-CN": "最慢"
+  },
+  "trace.wf.modeWaterfall": {
+    "en": "Waterfall",
+    "zh-CN": "瀑布图"
+  },
+  "trace.wf.modeList": {
+    "en": "List",
+    "zh-CN": "列表"
+  },
+  "agents.crewLead": {
+    "en": "Lead Agent",
+    "zh-CN": "主代理协调器"
+  },
+  "agents.crewSummary": {
+    "en": "{count} lanes · {running} running · {tokens} tok",
+    "zh-CN": "{count} 个泳道 · {running} 运行中 · {tokens} tok"
+  },
+  "inbox.filter.all": {
+    "en": "All",
+    "zh-CN": "全部"
+  },
+  "inbox.filter.pending": {
+    "en": "Pending",
+    "zh-CN": "待处理"
+  },
+  "inbox.filter.notices": {
+    "en": "Notices",
+    "zh-CN": "通知"
+  },
+  "inbox.jumpToChat": {
+    "en": "Open chat →",
+    "zh-CN": "前往会话 →"
   }
 }
