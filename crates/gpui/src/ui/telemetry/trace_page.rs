@@ -15,7 +15,7 @@ use zhuye_desktop_host::services::telemetry::{
 use super::activity_tab::ActivityTabState;
 use super::media_tab::MediaTabState;
 use crate::app::HostRuntime;
-use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, ZhuyeTheme};
+use crate::theme::tokens::{RADIUS_MD, ZhuyeTheme};
 use crate::ui::nav::NavController;
 use crate::ui::primitives::{badge_pill, icon_btn, pill_btn, theme, tr, tr_vars};
 
@@ -41,6 +41,7 @@ pub struct TracePageView {
     plugin_hints: Vec<PluginUiHintInfo>,
     pub(crate) activity: Entity<ActivityTabState>,
     pub(crate) media: Entity<MediaTabState>,
+    waterfall_mode: bool,
     error: Option<String>,
 }
 
@@ -60,6 +61,7 @@ impl TracePageView {
             plugin_hints: Vec::new(),
             activity,
             media,
+            waterfall_mode: true,
             error: None,
         };
         this.refresh(cx);
@@ -157,52 +159,40 @@ impl TracePageView {
                     )
                 }),
             ))
-            .child(div().flex_1().flex().flex_col().gap(px(8.0)).children(
-                self.calls.iter().enumerate().map(|(i, call)| {
-                    div()
-                        .p(px(10.0))
-                        .rounded(px(RADIUS_MD))
-                        .bg(t.surface)
-                        .border_1()
-                        .border_color(t.line)
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .text_size(px(t.fs_xs))
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .text_color(t.fg)
-                                        .child(format!(
-                                            "#{} {} ({})",
-                                            i + 1,
-                                            call.model.model_id,
-                                            call.query_source
-                                        )),
-                                )
-                                .child(badge_pill(
-                                    format!(
-                                        "{}ms · {} tok",
-                                        call.duration_ms, call.usage.total_tokens
-                                    ),
-                                    t.fill,
-                                    t.fg_2,
-                                    t,
-                                )),
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child({
+                        let weak = cx.weak_entity();
+                        div().flex().justify_end().child(
+                            super::trace_waterfall::render_mode_toggle(
+                                "trace-mode",
+                                self.waterfall_mode,
+                                t,
+                                cx,
+                                move |wf, _, cx| {
+                                    let _ = weak.update(cx, |this, cx| {
+                                        this.waterfall_mode = wf;
+                                        cx.notify();
+                                    });
+                                },
+                            ),
                         )
-                        .child(div().text_size(px(t.fs_xs - 1.0)).text_color(t.fg_3).child(
-                            format!("req_id={} · attempt {}", call.request_id, call.attempt),
-                        ))
-                }),
-            ))
+                    })
+                    .child(if self.waterfall_mode {
+                        super::trace_waterfall::render_calls_waterfall(&self.calls, t, cx)
+                    } else {
+                        super::trace_waterfall::render_calls_list(&self.calls, t)
+                    }),
+            )
     }
 
     fn render_spans(&self, t: &ZhuyeTheme, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let weak = cx.weak_entity();
         div()
             .flex()
             .flex_col()
@@ -210,23 +200,41 @@ impl TracePageView {
             .child(
                 div()
                     .flex()
+                    .items_center()
+                    .justify_between()
                     .flex_wrap()
                     .gap(px(6.0))
-                    .children(self.span_files.iter().map(|f| {
-                        let day = f.day.clone();
-                        let active = self.selected_day.as_deref() == Some(day.as_str());
-                        pill_btn(
-                            gpui_kit::SharedString::from(format!("sp-d-{day}")),
-                            day.clone(),
-                            active,
-                            t,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.selected_day = Some(day.clone());
-                            this.spans = services::telemetry::read_span_log(&day, None);
-                            cx.notify();
-                        }))
-                    })),
+                    .child(div().flex().flex_wrap().gap(px(6.0)).children(
+                        self.span_files.iter().map(|f| {
+                            let day = f.day.clone();
+                            let active = self.selected_day.as_deref() == Some(day.as_str());
+                            pill_btn(
+                                gpui_kit::SharedString::from(format!("sp-d-{day}")),
+                                day.clone(),
+                                active,
+                                t,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.selected_day = Some(day.clone());
+                                    this.spans = services::telemetry::read_span_log(&day, None);
+                                    cx.notify();
+                                },
+                            ))
+                        }),
+                    ))
+                    .child(super::trace_waterfall::render_mode_toggle(
+                        "span-mode",
+                        self.waterfall_mode,
+                        t,
+                        cx,
+                        move |wf, _, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.waterfall_mode = wf;
+                                cx.notify();
+                            });
+                        },
+                    )),
             )
             .when(self.spans.is_empty(), |d| {
                 d.child(
@@ -239,33 +247,13 @@ impl TracePageView {
                         .child(tr("trace.spansEmpty", cx)),
                 )
             })
-            .children(self.spans.iter().take(120).map(|sp| {
-                let indent = (sp.depth.min(6) as f32) * 14.0;
-                div()
-                    .pl(px(10.0 + indent))
-                    .pr(px(10.0))
-                    .py(px(6.0))
-                    .rounded(px(RADIUS_SM))
-                    .bg(t.surface)
-                    .border_1()
-                    .border_color(t.line)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .text_size(px(t.fs_xs))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.0))
-                            .child(div().text_color(t.accent).child(sp.event.clone()))
-                            .child(div().text_color(t.fg_3).child(sp.module.clone())),
-                    )
-                    .child(div().text_color(t.fg_4).child(format!(
-                        "{} {}",
-                        sp.status.clone().unwrap_or_default(),
-                        sp.duration_ms.map(|d| format!("{d}ms")).unwrap_or_default()
-                    )))
-            }))
+            .when(!self.spans.is_empty(), |d| {
+                d.child(if self.waterfall_mode {
+                    super::trace_waterfall::render_spans_waterfall(&self.spans, t)
+                } else {
+                    super::trace_waterfall::render_spans_list(&self.spans, t)
+                })
+            })
     }
     fn render_plugin_hints(&self, t: &ZhuyeTheme, cx: &mut Context<Self>) -> gpui_kit::Div {
         let mut root = div()

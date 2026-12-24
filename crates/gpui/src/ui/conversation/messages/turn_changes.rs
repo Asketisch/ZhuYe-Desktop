@@ -110,7 +110,16 @@ where
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(5.0))
+                        .gap(px(6.0))
+                        .child(crate::ui::motion::diff_ratio_bar(
+                            total_added,
+                            total_removed,
+                            46.0,
+                            5.0,
+                            t.diff_add_fg,
+                            t.diff_del_fg,
+                            t.surface_2,
+                        ))
                         .child(badge_pill(
                             format!("+{total_added}"),
                             t.diff_add_bg,

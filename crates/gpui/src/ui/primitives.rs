@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, IconName, IconNamed};
+use gpui_kit::component::{Icon, IconNamed};
 use gpui_kit::{
     AnyElement, App, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement, Styled, Task, Window, div, px,
@@ -14,7 +14,7 @@ use crate::i18n::{I18nState, t, t_vars};
 use crate::stores::AgentStoreHandle;
 use crate::stores::types::{Toast, ToastKind};
 use crate::theme::ThemeState;
-use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
+use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
 
 /// 无参 UI 回调类型别名（避免子模块重复声明）。
 pub type UnitUiCallback = Box<dyn Fn(&mut Window, &mut App) + 'static>;
@@ -368,80 +368,7 @@ pub fn dismiss_toast(id: &str, _window: &mut Window, cx: &mut App) {
     }
 }
 
-/// 渲染右下角非阻塞 Toast 通知栈。
-pub fn toast_overlay<F>(toasts: &[Toast], on_dismiss: F, t: &ZhuyeTheme) -> AnyElement
-where
-    F: Fn(&str, &mut gpui_kit::Window, &mut App) + Clone + 'static,
-{
-    if toasts.is_empty() {
-        return div().into_any_element();
-    }
-    let start = toasts.len().saturating_sub(4);
-    div()
-        .id("zhuye-toast-stack")
-        .debug_selector(|| "zhuye-toast-stack".into())
-        .absolute()
-        .bottom(px(36.0))
-        .right(px(16.0))
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .w(px(320.0))
-        .children(toasts[start..].iter().map(|toast| {
-            let (icon, accent, bg) = match toast.kind {
-                ToastKind::Success => (IconName::CircleCheck, t.ok, t.ok_bg),
-                ToastKind::Warn => (IconName::TriangleAlert, t.warn, t.warn_bg),
-                ToastKind::Error => (IconName::CircleX, t.danger, t.danger_bg),
-                ToastKind::Info => (IconName::Info, t.accent, t.accent_bg),
-            };
-            let id = toast.id.clone();
-            let card_id = SharedString::from(format!("toast-card-{}", toast.id));
-            let card_dbg = card_id.clone();
-            let dismiss_cb = on_dismiss.clone();
-            let fill = t.fill;
-            let fg_3 = t.fg_3;
-            div()
-                .id(card_id)
-                .debug_selector(move || card_dbg.to_string())
-                .flex()
-                .items_start()
-                .gap(px(8.0))
-                .px(px(12.0))
-                .py(px(10.0))
-                .rounded(px(RADIUS_MD))
-                .bg(t.surface_2)
-                .border_1()
-                .border_color(accent.opacity(0.45))
-                .child(
-                    div()
-                        .p(px(2.0))
-                        .rounded(px(RADIUS_XS))
-                        .bg(bg)
-                        .child(Icon::new(icon).size(px(14.0)).text_color(accent)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(t.fs_sm))
-                        .text_color(t.fg)
-                        .child(toast.message.clone()),
-                )
-                .child(
-                    div()
-                        .id(gpui_kit::SharedString::from(format!(
-                            "toast-close-{}",
-                            toast.id
-                        )))
-                        .cursor_pointer()
-                        .p(px(2.0))
-                        .rounded(px(RADIUS_XS))
-                        .hover(move |s| s.bg(fill))
-                        .on_click(move |_, window, cx| dismiss_cb(&id, window, cx))
-                        .child(Icon::new(IconName::Close).size(px(12.0)).text_color(fg_3)),
-                )
-        }))
-        .into_any_element()
-}
+pub use super::toast_stack::toast_overlay;
 
 /// 超紧凑文字动作胶囊按钮（消息行复制/编辑/回溯等次要动作共用）。
 pub fn mini_action_chip<F>(

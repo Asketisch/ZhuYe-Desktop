@@ -148,10 +148,11 @@ impl TakeoversView {
             }
         });
 
+        let (_, risk_bg, risk_fg) = super::approval_chrome::approval_risk_spec(ap.risk, t);
         takeover_shell(
             IconName::TriangleAlert,
             tr("modal.approval.title", cx),
-            t.warn,
+            risk_fg,
             t,
         )
         .child(
@@ -160,7 +161,13 @@ impl TakeoversView {
                 .flex_wrap()
                 .items_center()
                 .gap(px(8.0))
+                .child(super::approval_chrome::takeover_icon_tile(
+                    IconName::TriangleAlert,
+                    risk_fg,
+                    risk_bg,
+                ))
                 .child(badge_pill(ap.title.clone(), t.warn_bg, t.warn, t))
+                .child(super::approval_chrome::approval_risk_badge(ap.risk, t, cx))
                 .when(is_hook, |el| {
                     el.child(badge_pill(tr("approval.hookBadge", cx), t.fill, t.fg_3, t))
                 })
@@ -299,6 +306,15 @@ impl TakeoversView {
                             );
                         },
                     ),
+                )
+                .child(
+                    div()
+                        .ml_auto()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .child(super::approval_chrome::kbd_hint("Esc", t))
+                        .child(super::approval_chrome::kbd_hint("⌘↵", t)),
                 ),
         )
         .into_any_element()
@@ -416,17 +432,7 @@ pub(crate) fn takeover_shell(
         )
 }
 
-fn respond_approval(id: String, is_hook: bool, decision: ReviewDecision, cx: &mut App) {
-    let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
-        return;
-    };
-    let Some(store_h) = cx.try_global::<AgentStoreHandle>().cloned() else {
-        return;
-    };
-    store_h.0.update(cx, |store, cx| {
-        store.respond_approval(id, is_hook, decision, host.agent.clone(), cx);
-    });
-}
+pub(crate) use super::approval_chrome::respond_approval;
 
 /// 提交 Elicitation 回执（`action` 为 `accept` / `decline` / `cancel`）。
 pub(crate) fn respond_elicit(

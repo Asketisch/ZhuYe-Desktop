@@ -166,13 +166,20 @@ impl AgentsTabState {
             }))
     }
 
-    /// 渲染「实时泳道（Lanes）」子分页。
+    /// 渲染「实时泳道（Lanes）」子分页（复刻 affectUI Pro Agent Crew 主从树状连线与状态高亮）。
     pub(super) fn render_lanes_tab(
         &self,
         lanes: Vec<SubagentStatusSnapshot>,
         t: &ZhuyeTheme,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
+        use zhuye_protocol::event_msg::SubagentRunStateMirror;
+        let running_cnt = lanes
+            .iter()
+            .filter(|l| matches!(l.state, SubagentRunStateMirror::Running))
+            .count();
+        let total_tok: u64 = lanes.iter().map(|l| l.total_tokens).sum();
+
         div()
             .flex()
             .flex_col()
@@ -188,43 +195,158 @@ impl AgentsTabState {
                         .child(tr("harness.lanes.empty", cx)),
                 )
             })
-            .children(lanes.into_iter().map(|lane| {
+            .when(!lanes.is_empty(), |d| {
+                d.child(
+                    div()
+                        .p(px(10.0))
+                        .rounded(px(RADIUS_MD))
+                        .bg(t.surface_2)
+                        .border_1()
+                        .border_color(if running_cnt > 0 {
+                            t.accent_line
+                        } else {
+                            t.line
+                        })
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(crate::ui::motion::pixel_twinkle_mark(
+                                    "crew-lead-twinkle",
+                                    2.8,
+                                    1.4,
+                                    t.accent,
+                                    running_cnt > 0,
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(px(t.fs_sm))
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .text_color(t.fg)
+                                        .child(tr("agents.crewLead", cx)),
+                                ),
+                        )
+                        .child(badge_pill(
+                            tr_vars(
+                                "agents.crewSummary",
+                                &[
+                                    ("count", lanes.len().to_string()),
+                                    ("running", running_cnt.to_string()),
+                                    ("tokens", crate::ui::motion::format_ticker_tokens(total_tok)),
+                                ],
+                                cx,
+                            ),
+                            t.accent_soft,
+                            t.accent,
+                            t,
+                        )),
+                )
+            })
+            .children(lanes.into_iter().enumerate().map(|(idx, lane)| {
+                let is_running = matches!(lane.state, SubagentRunStateMirror::Running);
+                let is_failed = matches!(lane.state, SubagentRunStateMirror::Failed);
+                let wire_color = if is_failed {
+                    t.danger.opacity(0.65)
+                } else if is_running {
+                    t.accent.opacity(0.85)
+                } else {
+                    t.line_2
+                };
                 div()
-                    .p(px(10.0))
-                    .rounded(px(RADIUS_MD))
-                    .bg(t.surface)
-                    .border_1()
-                    .border_color(t.line)
                     .flex()
-                    .items_center()
-                    .justify_between()
+                    .items_stretch()
+                    .pl(px(14.0))
+                    .gap(px(8.0))
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
+                            .w(px(16.0))
+                            .flex_shrink_0()
+                            .relative()
                             .child(
                                 div()
-                                    .text_size(px(t.fs_sm))
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(t.fg)
-                                    .child(format!("{} ({})", lane.role, lane.child_id)),
+                                    .absolute()
+                                    .left(px(0.0))
+                                    .top(px(-8.0))
+                                    .bottom(px(0.0))
+                                    .w(px(1.5))
+                                    .bg(wire_color),
                             )
                             .child(
                                 div()
-                                    .text_size(px(t.fs_xs))
-                                    .text_color(t.fg_3)
-                                    .child(tr_vars(
-                                        "agents.lanesIter",
-                                        &[
-                                            ("tokens", lane.total_tokens.to_string()),
-                                            ("iter", lane.iteration.to_string()),
-                                        ],
-                                        cx,
-                                    )),
-                            ),
+                                    .absolute()
+                                    .left(px(0.0))
+                                    .top(px(22.0))
+                                    .w(px(16.0))
+                                    .h(px(1.5))
+                                    .bg(wire_color),
+                            )
+                            .when(is_running, |w| {
+                                w.child(div().absolute().left(px(12.0)).top(px(19.0)).child(
+                                    crate::ui::motion::pixel_twinkle_mark(
+                                        format!("crew-pulse-{idx}"),
+                                        1.8,
+                                        0.8,
+                                        t.accent,
+                                        true,
+                                    ),
+                                ))
+                            }),
                     )
-                    .child(subagent_state_badge(lane.state, true, t, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .p(px(10.0))
+                            .rounded(px(RADIUS_MD))
+                            .bg(t.surface)
+                            .border_1()
+                            .border_color(if is_failed {
+                                t.danger.opacity(0.55)
+                            } else if is_running {
+                                t.accent_line
+                            } else {
+                                t.line
+                            })
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .min_w(px(0.0))
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(t.fs_sm))
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .text_color(t.fg)
+                                            .child(format!("{} ({})", lane.role, lane.child_id)),
+                                    )
+                                    .child(div().text_size(px(t.fs_xs)).text_color(t.fg_3).child(
+                                        tr_vars(
+                                            "agents.lanesIter",
+                                            &[
+                                                (
+                                                    "tokens",
+                                                    crate::ui::motion::format_ticker_tokens(
+                                                        lane.total_tokens,
+                                                    ),
+                                                ),
+                                                ("iter", lane.iteration.to_string()),
+                                            ],
+                                            cx,
+                                        ),
+                                    )),
+                            )
+                            .child(subagent_state_badge(lane.state, true, t, cx)),
+                    )
             }))
     }
 }

@@ -20,7 +20,7 @@
 - `ActivityBar`
 - `CommandPalette`（含 `ses.import` `palette.item.goImport`、`goSandbox`/`goTraces` 与 `dock.leaderboards` 入口，并按 `ShellUiStore.active_plugins` 动态过滤 `nav.remote` 等插件专属命令，同时注入 `PluginUiStore` 中 `command_palette` 插槽提示）
 - `StatusBar`（同步渲染桌面插件动态状态芯片与 `PluginUiStore` 中 `status_bar` 插槽提示，上限 3 项）
-- `inbox_overlay` 收件箱浮层；`palette_catalog` 命令面板条目目录；`window_controls` 跨平台标题栏右侧系统三键；`titlebar_tests` / `ux_polish_tests` / `menu_actions_tests` 跨子域回归
+- `inbox_overlay` 可交互 Agent Inbox 浮层（支持 全部 / 待处理 / 通知 筛选、风险色标、就地批准/拒绝与跳转会话）；`palette_catalog` 命令面板条目目录；`window_controls` 跨平台标题栏右侧系统三键；`titlebar_tests` / `ux_polish_tests` / `menu_actions_tests` 跨子域回归
 
 ## 本层契约
 

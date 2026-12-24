@@ -4,9 +4,11 @@
 
 pub mod activity_tab;
 pub mod media_tab;
+mod trace_list;
 pub mod trace_page;
 #[cfg(all(test, feature = "test-support"))]
 mod trace_page_tests;
+mod trace_waterfall;
 mod usage_charts;
 pub mod usage_page;
 

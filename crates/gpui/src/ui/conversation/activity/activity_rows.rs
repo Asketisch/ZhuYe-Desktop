@@ -118,22 +118,29 @@ where
                             .size(px(12.0))
                             .text_color(t.fg_4),
                         )
-                        .child(status_dot(
+                        .child(crate::ui::motion::thinking_loader_spinner(
                             format!("act-dot-{group_key}"),
-                            6.0,
+                            13.0,
                             dot_color,
+                            t.ok,
                             running,
+                            errors > 0,
                         ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .truncate()
-                                .text_size(px(t.fs_xs))
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                .text_color(if running { t.fg } else { t.fg_2 })
-                                .child(info.label),
-                        ),
+                        .when(running, |row| {
+                            row.child(crate::ui::motion::pixel_twinkle_mark(
+                                format!("act-tw-{group_key}"),
+                                2.4,
+                                1.2,
+                                t.accent,
+                                true,
+                            ))
+                        })
+                        .child(crate::ui::motion::thinking_phase_label(
+                            format!("act-lbl-{group_key}"),
+                            info.label,
+                            running,
+                            t,
+                        )),
                 )
                 .child(
                     div()
