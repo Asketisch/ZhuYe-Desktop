@@ -78,6 +78,11 @@ jobs:
     name: rust L2+L3 gates (ubuntu)
     needs: fmt
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write
+    env:
+      RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -95,7 +100,23 @@ jobs:
           workspaces: '. -> target'
           prefix-key: 'v1-dev'
           shared-key: 'ubuntu-x64'
+          cache-all-crates: false
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Prune stale dev caches (ubuntu-x64)
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: "v1-dev-ubuntu-x64-"
+        run: |
+          set -euo pipefail
+          ids="$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$CACHE_PREFIX" --limit 50 \
+            --json id,key,createdAt --jq '[.[] | select(.key | startswith(env.CACHE_PREFIX))] | sort_by(.createdAt) | reverse | .[1:] | .[].id')"
+          for id in $ids; do
+            gh cache delete -R "$GITHUB_REPOSITORY" "$id" || true
+          done
 
       - name: Setup Linux GPUI system deps
         uses: ./.github/actions/setup-linux-gpui
@@ -110,9 +131,10 @@ jobs:
 
       - name: Build debug binaries for downstream E2E
         run: |
-          cargo build --locked -p gpui --bin zhuye-desktop
-          cargo build --locked -p desktop-host --example desktop_ipc_bridge
-          cargo build --locked -p remote-host --bin zhuye-remote-host
+          cargo build --locked \
+            -p gpui --bin zhuye-desktop \
+            -p desktop-host --example desktop_ipc_bridge \
+            -p remote-host --bin zhuye-remote-host
           mkdir -p .ci-e2e-bins
           cp target/debug/zhuye-desktop .ci-e2e-bins/
           cp target/debug/examples/desktop_ipc_bridge .ci-e2e-bins/
@@ -145,6 +167,9 @@ jobs:
     name: rust clippy & test (${{ matrix.label }})
     needs: fmt
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      actions: write
     strategy:
       fail-fast: false
       matrix:
@@ -180,7 +205,23 @@ jobs:
           workspaces: '. -> target'
           prefix-key: 'v1-dev'
           shared-key: ${{ matrix.target }}
+          cache-all-crates: false
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Prune stale dev caches (${{ matrix.target }})
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: "v1-dev-${{ matrix.target }}-"
+        run: |
+          set -euo pipefail
+          ids="$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$CACHE_PREFIX" --limit 50 \
+            --json id,key,createdAt --jq '[.[] | select(.key | startswith(env.CACHE_PREFIX))] | sort_by(.createdAt) | reverse | .[1:] | .[].id')"
+          for id in $ids; do
+            gh cache delete -R "$GITHUB_REPOSITORY" "$id" || true
+          done
 
       - name: cargo clippy --locked (own crates)
         run: cargo clippy --locked --target ${{ matrix.target }} -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
@@ -199,14 +240,18 @@ jobs:
           IS_X64: ${{ matrix.os == 'windows-x86_64' }}
         run: |
           set -euo pipefail
-          cargo build --locked --target "$TARGET_TRIPLE" -p gpui --bin zhuye-desktop
           mkdir -p .ci-e2e-bins
-          cp "target/${TARGET_TRIPLE}/debug/zhuye-desktop.exe" .ci-e2e-bins/
           if [ "$IS_X64" = "true" ]; then
-            cargo build --locked --target "$TARGET_TRIPLE" -p desktop-host --example desktop_ipc_bridge
-            cargo build --locked --target "$TARGET_TRIPLE" -p remote-host --bin zhuye-remote-host
+            cargo build --locked --target "$TARGET_TRIPLE" \
+              -p gpui --bin zhuye-desktop \
+              -p desktop-host --example desktop_ipc_bridge \
+              -p remote-host --bin zhuye-remote-host
+            cp "target/${TARGET_TRIPLE}/debug/zhuye-desktop.exe" .ci-e2e-bins/
             cp "target/${TARGET_TRIPLE}/debug/examples/desktop_ipc_bridge.exe" .ci-e2e-bins/
             cp "target/${TARGET_TRIPLE}/debug/zhuye-remote-host.exe" .ci-e2e-bins/
+          else
+            cargo build --locked --target "$TARGET_TRIPLE" -p gpui --bin zhuye-desktop
+            cp "target/${TARGET_TRIPLE}/debug/zhuye-desktop.exe" .ci-e2e-bins/
           fi
 
       - name: Upload Windows E2E binaries
@@ -224,7 +269,10 @@ jobs:
   rust-macos:
     name: rust clippy, test & e2e (macos)
     needs: fmt
-    runs-on: macos-latest
+    runs-on: macos-15
+    permissions:
+      contents: read
+      actions: write
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -246,7 +294,23 @@ jobs:
           workspaces: '. -> target'
           prefix-key: 'v1-dev'
           shared-key: 'macos-arm64'
+          cache-all-crates: false
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Prune stale dev caches (macos-arm64)
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: "v1-dev-macos-arm64-"
+        run: |
+          set -euo pipefail
+          ids="$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$CACHE_PREFIX" --limit 50 \
+            --json id,key,createdAt --jq '[.[] | select(.key | startswith(env.CACHE_PREFIX))] | sort_by(.createdAt) | reverse | .[1:] | .[].id')"
+          for id in $ids; do
+            gh cache delete -R "$GITHUB_REPOSITORY" "$id" || true
+          done
 
       - name: cargo clippy --locked (own crates)
         run: cargo clippy --locked -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
@@ -554,6 +618,11 @@ jobs:
     needs: rust-linux
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write
+    env:
+      RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -573,7 +642,23 @@ jobs:
           workspaces: '. -> target'
           prefix-key: 'v1-pkg'
           shared-key: 'ubuntu-x64'
+          cache-all-crates: false
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Prune stale pkg caches (ubuntu-x64)
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: "v1-pkg-ubuntu-x64-"
+        run: |
+          set -euo pipefail
+          ids="$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$CACHE_PREFIX" --limit 50 \
+            --json id,key,createdAt --jq '[.[] | select(.key | startswith(env.CACHE_PREFIX))] | sort_by(.createdAt) | reverse | .[1:] | .[].id')"
+          for id in $ids; do
+            gh cache delete -R "$GITHUB_REPOSITORY" "$id" || true
+          done
 
       - name: Setup Linux GPUI, Xvfb, CEF & AppImage deps
         uses: ./.github/actions/setup-linux-gpui
@@ -586,7 +671,10 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .cef-cache
-          key: cef-sdk-158.0.7-ubuntu-x64
+          # 与 release.yml linux-x86_64 腿保持完全一致的 CEF 缓存 key，避免两处各自下载编译。
+          key: cef-sdk-158.0.7-linux
+          restore-keys: |
+            cef-sdk-158.0.7-linux
 
       - name: Build fast native bundles
         shell: bash
@@ -630,6 +718,9 @@ jobs:
     needs: rust-cross-os
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      actions: write
     strategy:
       fail-fast: false
       matrix:
@@ -690,13 +781,31 @@ jobs:
           workspaces: '. -> target'
           prefix-key: 'v1-pkg'
           shared-key: ${{ matrix.os }}
+          cache-all-crates: false
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Prune stale pkg caches (${{ matrix.os }})
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: "v1-pkg-${{ matrix.os }}-"
+        run: |
+          set -euo pipefail
+          ids="$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$CACHE_PREFIX" --limit 50 \
+            --json id,key,createdAt --jq '[.[] | select(.key | startswith(env.CACHE_PREFIX))] | sort_by(.createdAt) | reverse | .[1:] | .[].id')"
+          for id in $ids; do
+            gh cache delete -R "$GITHUB_REPOSITORY" "$id" || true
+          done
 
       - name: Cache CEF SDK binaries
         uses: actions/cache@v6
         with:
           path: .cef-cache
           key: cef-sdk-158.0.7-${{ matrix.os }}
+          restore-keys: |
+            cef-sdk-158.0.7-${{ matrix.os }}
 
       - name: Build fast native bundles
         shell: bash
@@ -738,7 +847,10 @@ jobs:
     name: package audit & perf (macos)
     needs: rust-macos
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-    runs-on: macos-latest
+    runs-on: macos-15
+    permissions:
+      contents: read
+      actions: write
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -761,13 +873,31 @@ jobs:
           workspaces: '. -> target'
           prefix-key: 'v1-pkg'
           shared-key: 'macos-arm64'
+          cache-all-crates: false
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Prune stale pkg caches (macos-arm64)
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: "v1-pkg-macos-arm64-"
+        run: |
+          set -euo pipefail
+          ids="$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$CACHE_PREFIX" --limit 50 \
+            --json id,key,createdAt --jq '[.[] | select(.key | startswith(env.CACHE_PREFIX))] | sort_by(.createdAt) | reverse | .[1:] | .[].id')"
+          for id in $ids; do
+            gh cache delete -R "$GITHUB_REPOSITORY" "$id" || true
+          done
 
       - name: Cache CEF SDK binaries
         uses: actions/cache@v6
         with:
           path: .cef-cache
           key: cef-sdk-158.0.7-macos-arm64
+          restore-keys: |
+            cef-sdk-158.0.7-macos-arm64
 
       - name: Build fast native bundles
         shell: bash

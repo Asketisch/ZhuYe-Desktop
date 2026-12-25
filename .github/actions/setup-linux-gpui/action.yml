@@ -40,6 +40,7 @@ runs:
           libxkbcommon-x11-dev
           libfontconfig1-dev
           libvulkan-dev
+          mold
         )
         if [ "${{ inputs.xvfb }}" = "true" ]; then
           pkgs+=(
