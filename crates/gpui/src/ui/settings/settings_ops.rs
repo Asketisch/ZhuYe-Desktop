@@ -7,7 +7,7 @@ use zhuye_desktop_host::services;
 use crate::app::HostRuntime;
 use crate::stores::AgentStoreHandle;
 use crate::stores::types::ToastKind;
-use crate::ui::primitives::tr;
+use crate::ui::primitives::{tr, tr_vars};
 use crate::ui::settings::sections::serialize_and_validate_cfg;
 use crate::ui::settings::view::SettingsView;
 
@@ -77,17 +77,29 @@ impl SettingsView {
                 })
                 .await;
             let _ = weak.update(cx, |this, cx| {
-                if let Ok(Err(e)) = res {
-                    this.error = Some(e.msg);
-                } else {
-                    if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                        h.0.update(cx, |s, cx| {
-                            let msg = tr("common.saved", cx);
-                            s.push_toast(ToastKind::Success, msg, cx);
-                        });
+                match res {
+                    Ok(Ok(_)) => {
+                        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                            h.0.update(cx, |s, cx| {
+                                let msg = tr("common.saved", cx);
+                                s.push_toast(ToastKind::Success, msg, cx);
+                            });
+                        }
+                        crate::ui::nav::NavController::notify_model_config_changed(cx);
+                        crate::ui::nav::ShellActions::sync_active_plugins(cx);
                     }
-                    crate::ui::nav::NavController::notify_model_config_changed(cx);
-                    crate::ui::nav::ShellActions::sync_active_plugins(cx);
+                    Ok(Err(e)) => {
+                        this.error = Some(e.msg);
+                    }
+                    // 修复原因/依据：任务 panic 或被取消时会返回 Err(JoinError)，
+                    // 不得落入“已保存”分支发出误导性成功提示。
+                    Err(join_err) => {
+                        this.error = Some(tr_vars(
+                            "toast.saveFailed",
+                            &[("msg", join_err.to_string())],
+                            cx,
+                        ));
+                    }
                 }
                 cx.notify();
             });

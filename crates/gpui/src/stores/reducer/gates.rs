@@ -123,6 +123,7 @@ pub(super) fn apply_tool_call_end(
     ev: &ToolCallEndEvent,
     effects: &mut ReduceEffects,
 ) {
+    let matched_req_id = find_question_request_id(&state.current.turns, &ev.call_id);
     if complete_question_card(
         &mut state.current.turns,
         turn_id,
@@ -131,7 +132,14 @@ pub(super) fn apply_tool_call_end(
         &ev.output,
         ev.args.as_ref(),
     ) {
-        clear_finished_question_gate(state, Some("ask_user_question"), ev.is_error, &ev.output);
+        clear_finished_question_gate(
+            state,
+            Some("ask_user_question"),
+            &ev.call_id,
+            matched_req_id.as_deref(),
+            ev.is_error,
+            &ev.output,
+        );
         return;
     }
     let summary = summarize_tool_output(&ev.output);
@@ -154,7 +162,14 @@ pub(super) fn apply_tool_call_end(
         &ev.output,
         ev.args.as_ref(),
     );
-    clear_finished_question_gate(state, matched_tool.as_deref(), ev.is_error, &ev.output);
+    clear_finished_question_gate(
+        state,
+        matched_tool.as_deref(),
+        &ev.call_id,
+        matched_req_id.as_deref(),
+        ev.is_error,
+        &ev.output,
+    );
     if let Some(toast) = sandbox_network_block_toast(ev.is_error, &ev.output) {
         effects.toasts.push(toast);
     }
@@ -324,15 +339,62 @@ fn sandbox_git_block_toast(is_error: bool, output: &ToolOutput) -> Option<Pendin
         .then(|| PendingToast::key(ToastKind::Warn, "sandbox.gitBlockedHint", vec![]))
 }
 
-/// 当 `ask_user_question` / `ask_user` 工具调用结束或超时（未下发 `InteractionResolved`）时清理遗留阻塞弹窗。
+fn find_question_request_id(
+    turns: &[crate::stores::types::Turn],
+    target_call_id: &str,
+) -> Option<String> {
+    if target_call_id.is_empty() {
+        return None;
+    }
+    for turn in turns.iter().rev() {
+        for item in turn.items.iter().rev() {
+            if let TurnItem::QuestionCard {
+                call_id,
+                request_id,
+                ..
+            } = item
+                && call_id == target_call_id
+            {
+                return request_id.clone();
+            }
+        }
+    }
+    None
+}
+
+fn remove_matching_pending<T>(
+    items: &mut Vec<T>,
+    get_id: impl Fn(&T) -> &str,
+    req_id: Option<&str>,
+    meta_req_id: Option<&str>,
+    call_id: &str,
+) {
+    let before = items.len();
+    items.retain(|it| {
+        let id = get_id(it);
+        let hit_req = req_id.is_some_and(|r| !r.is_empty() && id == r);
+        let hit_meta = meta_req_id.is_some_and(|r| !r.is_empty() && id == r);
+        let hit_call = !call_id.is_empty() && id == call_id;
+        !(hit_req || hit_meta || hit_call)
+    });
+    // 仅当无法匹配 ID 且列表中只剩唯一挂起项时兜底清空，避免误伤并发提问。
+    if items.len() == before && items.len() == 1 {
+        items.clear();
+    }
+}
+
+/// 当 `ask_user_question` / `ask_user` 工具调用结束或超时（未下发 `InteractionResolved`）时清理对应阻塞弹窗。
 ///
 /// 无关工具的 `ToolCallEnd` 不得影响挂起中的问题交互态。
 fn clear_finished_question_gate(
     state: &mut AgentState,
     matched_tool: Option<&str>,
+    call_id: &str,
+    matched_req_id: Option<&str>,
     is_error: bool,
     output: &ToolOutput,
 ) {
+    let meta_req_id = output.metadata.get("request_id").and_then(|v| v.as_str());
     let matches = |expected: &str, needle: &str| {
         matched_tool.is_some_and(|n| n.eq_ignore_ascii_case(expected))
             || (is_error
@@ -342,82 +404,25 @@ fn clear_finished_question_gate(
                 }))
     };
     if matches("ask_user_question", "tool 'ask_user_question' timed out") {
-        state.current.pending_questions.clear();
+        remove_matching_pending(
+            &mut state.current.pending_questions,
+            |q| q.id.as_str(),
+            matched_req_id,
+            meta_req_id,
+            call_id,
+        );
     }
     if matches("ask_user", "tool 'ask_user' timed out") {
-        state.current.pending_ask_user.clear();
+        remove_matching_pending(
+            &mut state.current.pending_ask_user,
+            |u| u.id.as_str(),
+            matched_req_id,
+            meta_req_id,
+            call_id,
+        );
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use zhuye_protocol::{Event, EventMsg};
-
-    use crate::stores::reducer::reduce_event;
-
-    #[test]
-    fn tool_call_end_protected_git_error_emits_actionable_toast() {
-        let mut state = AgentState::default();
-        let bash_ev = Event::new(
-            "t-git",
-            EventMsg::ToolCallEnd(ToolCallEndEvent {
-                call_id: "c-git".into(),
-                output: ToolOutput {
-                    content: vec![ContentBlock::text(
-                        "fatal: Unable to create '.git/index.lock': Operation not permitted",
-                    )],
-                    is_error: true,
-                    metadata: serde_json::json!({
-                        "exit_code": 128,
-                        "path_protection": {
-                            "enforced": ["/repo/.git", "/repo/.agents"],
-                            "unsupported": []
-                        }
-                    }),
-                    elapsed_ms: 12,
-                },
-                is_error: true,
-                elapsed_ms: 12,
-                child_id: None,
-                args: None,
-            }),
-        );
-        let effects = reduce_event(&mut state, &bash_ev);
-        assert!(
-            effects.toasts.iter().any(|t| {
-                t.kind == ToastKind::Warn && t.i18n_key == Some("sandbox.gitBlockedHint")
-            }),
-            "受保护 .git 写失败必须发出 sandbox.gitBlockedHint Toast: {:?}",
-            effects.toasts
-        );
-
-        let fs_ev = Event::new(
-            "t-git-fs",
-            EventMsg::ToolCallEnd(ToolCallEndEvent {
-                call_id: "c-git-fs".into(),
-                output: ToolOutput {
-                    content: vec![ContentBlock::text(
-                        "permission denied: 拒绝写入工作区元数据目录 .git(.git/.zhuye/.agents/.aws 保持只读)",
-                    )],
-                    is_error: true,
-                    metadata: serde_json::json!({}),
-                    elapsed_ms: 3,
-                },
-                is_error: true,
-                elapsed_ms: 3,
-                child_id: None,
-                args: None,
-            }),
-        );
-        let fs_effects = reduce_event(&mut state, &fs_ev);
-        assert!(
-            fs_effects
-                .toasts
-                .iter()
-                .any(|t| t.i18n_key == Some("sandbox.gitBlockedHint")),
-            "文件工具拒绝 .git 写同样应发出提示: {:?}",
-            fs_effects.toasts
-        );
-    }
-}
+#[path = "gates_tests.rs"]
+mod tests;

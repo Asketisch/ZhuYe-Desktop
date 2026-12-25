@@ -108,6 +108,7 @@ pub fn clear_desktop_plugin_data(agent: &MinimalAgent, plugin_id: &str) {
     mgr.clear_kv(plugin_id);
     permissions::delete_all_plugin_secrets(plugin_id);
     mgr.health.write().remove(plugin_id);
+    mgr.failure_counts.write().remove(plugin_id);
     mgr.exported_ifaces.write().remove(plugin_id);
     mgr.status_items
         .write()
@@ -151,6 +152,7 @@ pub fn remove_dev_link(agent: &MinimalAgent, plugin_id: &str) -> HostResult<()> 
 /// 重置已熔断插件的健康状态为 `Dormant` 并通知前端刷新。
 pub fn reset_desktop_plugin_health(agent: &MinimalAgent, plugin_id: &str) {
     let mgr = desktop_plugins::manager_arc(agent);
+    mgr.failure_counts.write().remove(plugin_id);
     mgr.health
         .write()
         .insert(plugin_id.to_string(), PluginHealthState::Dormant);

@@ -164,7 +164,7 @@ impl BrowserActuator {
         }
 
         // 启动引擎（不持锁跨 await）。
-        let (events_tx, events_rx) = mpsc::unbounded_channel::<EngineEvent>();
+        let (events_tx, events_rx) = mpsc::channel::<EngineEvent>(1024);
         let engine = self
             .launch_preferred_engine(sink.clone(), events_tx)
             .await?;
@@ -186,16 +186,25 @@ impl BrowserActuator {
         let tab_id = {
             let mut guard = self.inner.lock().await;
             guard.engine = Some(engine.clone());
-            guard.events_task_cancel = Some(ev_cancel);
+            guard.events_task_cancel = Some(ev_cancel.clone());
             let seq = guard.next_tab_seq;
             guard.next_tab_seq += 1;
             BrowserTabId::new(format!("tab-{seq}"))
         };
 
         let target_url = initial_url.unwrap_or("about:blank");
-        engine
+        if let Err(err) = engine
             .create_tab(&tab_id, Some(target_url), DEFAULT_VIEWPORT, 1.0)
-            .await?;
+            .await
+        {
+            // 修复原因/依据：首次创建标签页失败时必须回滚已登记的引擎与事件任务，避免留下无标签僵死态。
+            ev_cancel.cancel();
+            engine.shutdown().await;
+            let mut guard = self.inner.lock().await;
+            guard.engine = None;
+            guard.events_task_cancel = None;
+            return Err(err);
+        }
 
         let snap = {
             let mut guard = self.inner.lock().await;
@@ -218,7 +227,7 @@ impl BrowserActuator {
     async fn launch_preferred_engine(
         &self,
         sink: Arc<dyn HostPlatformSink>,
-        events_tx: mpsc::UnboundedSender<EngineEvent>,
+        events_tx: mpsc::Sender<EngineEvent>,
     ) -> Result<Arc<dyn BrowserEngine>, String> {
         let force_external = {
             let guard = self.inner.lock().await;
@@ -329,6 +338,67 @@ impl BrowserActuator {
         };
         self.broadcast_snapshot(agent, snap_begin);
 
+        struct AgentOpLeaseGuard {
+            inner: Arc<Mutex<ActuatorInner>>,
+            engine: Arc<dyn BrowserEngine>,
+            tab_id: BrowserTabId,
+            session_id: String,
+            was_parked: bool,
+            armed: bool,
+        }
+        impl Drop for AgentOpLeaseGuard {
+            fn drop(&mut self) {
+                if !self.armed {
+                    return;
+                }
+                // 修复原因/依据：Future 被外层超时/select 取消丢弃时仍需释放标签页租约，避免会话死锁占用。
+                let inner = Arc::clone(&self.inner);
+                let engine = Arc::clone(&self.engine);
+                let tab_id = self.tab_id.clone();
+                let session_id = std::mem::take(&mut self.session_id);
+                let was_parked = self.was_parked;
+                if let Ok(mut guard) = inner.try_lock() {
+                    let mut parked_now = false;
+                    if let Some(rt) = guard.tabs.get_mut(&tab_id) {
+                        rt.lease.release_agent(&session_id);
+                        parked_now = rt.record.lifecycle == TabLifecycleState::Parked;
+                    }
+                    drop(guard);
+                    if was_parked
+                        && parked_now
+                        && let Ok(handle) = tokio::runtime::Handle::try_current()
+                    {
+                        handle.spawn(async move {
+                            let _ = engine.set_tab_visible(&tab_id, false).await;
+                        });
+                    }
+                } else if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    handle.spawn(async move {
+                        let parked_now = {
+                            let mut guard = inner.lock().await;
+                            let mut p = false;
+                            if let Some(rt) = guard.tabs.get_mut(&tab_id) {
+                                rt.lease.release_agent(&session_id);
+                                p = rt.record.lifecycle == TabLifecycleState::Parked;
+                            }
+                            p
+                        };
+                        if was_parked && parked_now {
+                            let _ = engine.set_tab_visible(&tab_id, false).await;
+                        }
+                    });
+                }
+            }
+        }
+        let mut lease_guard = AgentOpLeaseGuard {
+            inner: Arc::clone(&self.inner),
+            engine: engine.clone(),
+            tab_id: tab_id.clone(),
+            session_id: session_id.to_string(),
+            was_parked,
+            armed: true,
+        };
+
         // 若目标页处于 Parked 省电停泊态，短暂唤醒合成器/rAF 避免等待超时，结束后恢复。
         if was_parked {
             let _ = engine.set_tab_visible(tab_id, true).await;
@@ -347,6 +417,7 @@ impl BrowserActuator {
             res = f(eng_for_op) => res,
         };
 
+        lease_guard.armed = false;
         let (still_parked, snap_end) = {
             let mut guard = self.inner.lock().await;
             let mut parked_now = false;

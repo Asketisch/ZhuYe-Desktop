@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
@@ -19,7 +19,7 @@ const REMOTE_PTY_REQ_CAP: usize = 256;
 
 struct Terminal {
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
 }
 
@@ -100,15 +100,23 @@ where
     let Some(target) = crate::state::remote::foreground_remote_target_kind(agent).await else {
         return Err(error("当前未绑定活跃远程会话或工作区"));
     };
+    let (tx, mut rx) = channel::<SidecarRequest>(REMOTE_PTY_REQ_CAP);
+    // 修复原因/依据：在 .await 前原子校验双表并预占 REMOTE_PTYS 槽位，避免并发撞 ID 或早到 Exit 引发任务泄漏。
     {
         let terminals = TERMINALS.lock().map_err(error)?;
-        let remote = REMOTE_PTYS.lock().map_err(error)?;
+        let mut remote = REMOTE_PTYS.lock().map_err(error)?;
         if terminals.contains_key(&id) || remote.contains_key(&id) {
             return Err(error("terminal id already exists"));
         }
+        remote.insert(
+            id.clone(),
+            RemotePtyEntry {
+                agent: agent.clone(),
+                tx,
+            },
+        );
     }
 
-    let (tx, mut rx) = channel::<SidecarRequest>(REMOTE_PTY_REQ_CAP);
     let cb = std::sync::Arc::new(move |ev: PtyEvent| {
         if let PtyEvent::Exit { ref id } = ev
             && let Ok(mut guard) = REMOTE_PTYS.lock()
@@ -132,17 +140,18 @@ where
     .await
     {
         remote_ext::unregister_pty_callback(agent, &id);
+        if let Ok(mut remote) = REMOTE_PTYS.lock() {
+            remote.remove(&id);
+        }
         return Err(err);
     }
 
-    if let Ok(mut remote) = REMOTE_PTYS.lock() {
-        remote.insert(
-            id,
-            RemotePtyEntry {
-                agent: agent.clone(),
-                tx,
-            },
-        );
+    // 若远端在 PtyStart 返回前已发 Exit 移除了预占项，则不再拉起转发任务。
+    let still_active = REMOTE_PTYS
+        .lock()
+        .is_ok_and(|remote| remote.contains_key(&id));
+    if !still_active {
+        return Ok(());
     }
     let agent_c = agent.clone();
     agent.spawn_task(async move {
@@ -168,8 +177,11 @@ where
     F: Fn(PtyEvent) + Send + Sync + 'static,
 {
     let mut terminals = TERMINALS.lock().map_err(error)?;
-    if terminals.contains_key(&id) {
-        return Err(error("terminal id already exists"));
+    {
+        let remote = REMOTE_PTYS.lock().map_err(error)?;
+        if terminals.contains_key(&id) || remote.contains_key(&id) {
+            return Err(error("terminal id already exists"));
+        }
     }
     let pair = native_pty_system()
         .openpty(PtySize {
@@ -186,7 +198,7 @@ where
     let child = pair.slave.spawn_command(cmd).map_err(error)?;
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().map_err(error)?;
-    let writer = pair.master.take_writer().map_err(error)?;
+    let writer = Arc::new(Mutex::new(pair.master.take_writer().map_err(error)?));
     terminals.insert(
         id.clone(),
         Terminal {
@@ -195,6 +207,7 @@ where
             child,
         },
     );
+    drop(terminals);
     std::thread::spawn(move || {
         let mut buffer = [0; 8192];
         loop {
@@ -227,11 +240,15 @@ pub fn pty_write(id: &str, data: &[u8]) -> HostResult<()> {
         })?;
         return Ok(());
     }
-    let mut terminals = TERMINALS.lock().map_err(error)?;
-    let terminal = terminals
-        .get_mut(id)
-        .ok_or_else(|| error("terminal not found"))?;
-    terminal.writer.write_all(data).map_err(error)
+    let writer = {
+        let terminals = TERMINALS.lock().map_err(error)?;
+        let terminal = terminals
+            .get(id)
+            .ok_or_else(|| error("terminal not found"))?;
+        Arc::clone(&terminal.writer)
+    };
+    let mut w = writer.lock().map_err(error)?;
+    w.write_all(data).map_err(error)
 }
 
 /// 调整 PTY 行列尺寸。

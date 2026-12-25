@@ -126,6 +126,11 @@ pub async fn download_lfm_model_and_bind(
     let client = build_download_client().map_err(|msg| HostError { msg })?;
     let cands = resolve_hf_candidates(DEFAULT_HF_MODEL_REPO, "main", &preset.filename, &accel);
     let dest = models_root_dir().join(&preset.filename);
+    if std::fs::symlink_metadata(&dest).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(HostError {
+            msg: format!("拒绝覆写符号链接模型文件: {}", dest.display()),
+        });
+    }
 
     let (used_mirror, sha256) =
         download_verified_file(&client, &cands, &dest, None, None, 98, progress_tx)

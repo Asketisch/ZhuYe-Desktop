@@ -50,13 +50,18 @@ pub(crate) fn compute_call_waterfall(
         .map(|c| {
             let s = c.started_at.timestamp_millis();
             let e = c.completed_at.timestamp_millis();
-            e.max(s + c.duration_ms as i64)
+            let dur = c.duration_ms.min(i64::MAX as u64) as i64;
+            e.max(s.saturating_add(dur))
         })
         .max()
-        .unwrap_or(min_start + 1);
-    let window_ms = (max_end - min_start).max(1) as u64;
-    let total_duration_ms: u64 = calls.iter().map(|c| c.duration_ms).sum();
-    let total_tokens: u64 = calls.iter().map(|c| c.usage.total_tokens).sum();
+        .unwrap_or_else(|| min_start.saturating_add(1));
+    let window_ms = max_end.saturating_sub(min_start).max(1) as u64;
+    let total_duration_ms: u64 = calls
+        .iter()
+        .fold(0u64, |acc, c| acc.saturating_add(c.duration_ms));
+    let total_tokens: u64 = calls
+        .iter()
+        .fold(0u64, |acc, c| acc.saturating_add(c.usage.total_tokens));
     let slowest = calls
         .iter()
         .enumerate()
@@ -67,7 +72,11 @@ pub(crate) fn compute_call_waterfall(
         .iter()
         .enumerate()
         .map(|(i, c)| {
-            let start_off = (c.started_at.timestamp_millis() - min_start).max(0) as f32;
+            let start_off = c
+                .started_at
+                .timestamp_millis()
+                .saturating_sub(min_start)
+                .max(0) as f32;
             let offset_ratio = (start_off / window_ms as f32).clamp(0.0, 0.98);
             let raw_width = (c.duration_ms as f32 / window_ms as f32).max(0.025);
             let width_ratio = raw_width.min((1.0 - offset_ratio).max(0.02));
@@ -224,6 +233,8 @@ pub(crate) fn render_calls_waterfall(calls: &[TraceCall], t: &ZhuyeTheme, cx: &A
                                         .gap(px(5.0))
                                         .child(
                                             div()
+                                                .flex_1()
+                                                .min_w(px(0.0))
                                                 .truncate()
                                                 .text_size(px(t.fs_xs))
                                                 .font_weight(gpui_kit::FontWeight::MEDIUM)
@@ -235,12 +246,12 @@ pub(crate) fn render_calls_waterfall(calls: &[TraceCall], t: &ZhuyeTheme, cx: &A
                                                 )),
                                         )
                                         .when(bar.is_slowest, |r| {
-                                            r.child(badge_pill(
+                                            r.child(div().flex_shrink_0().child(badge_pill(
                                                 tr("trace.wf.slowestBadge", cx),
                                                 t.warn_bg,
                                                 t.warn,
                                                 t,
-                                            ))
+                                            )))
                                         }),
                                 )
                                 .child(

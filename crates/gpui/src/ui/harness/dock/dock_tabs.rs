@@ -175,7 +175,8 @@ pub(crate) fn render_usage_summary_card(t: &ZhuyeTheme, cx: &App) -> AnyElement 
             ))
             .child(usage_row(
                 tr("usage.cost", cx),
-                format!("${:.4}", tk.session_cost),
+                tk.display_cost()
+                    .map_or_else(|| "—".to_string(), |c| format!("${c:.4}")),
                 t,
             ))
             .child(usage_row(

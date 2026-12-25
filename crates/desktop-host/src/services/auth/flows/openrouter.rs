@@ -117,7 +117,10 @@ where
         .await
         .map_err(|e| format!("请求 OpenRouter 换取密钥失败: {e}"))?;
     let status = resp.status();
-    let bytes = resp.bytes().await.unwrap_or_default();
+    let bytes =
+        crate::http_client::read_bounded_bytes(resp, crate::http_client::DEFAULT_JSON_MAX_BYTES)
+            .await
+            .unwrap_or_default();
     if !status.is_success() {
         return Err(format!(
             "OpenRouter 换取 API Key 失败 (HTTP {})",

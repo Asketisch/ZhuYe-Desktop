@@ -64,10 +64,11 @@ impl PermissionGate {
             .unwrap_or_default()
     }
 
-    /// 判断某插件是否需要弹窗征求用户同意（新增中高风险权限，或未签名 `.wasm` 尚未确认）。
+    /// 判断某插件是否需要弹窗征求用户同意（新增中高风险权限，或未签名 `.wasm` 尚未针对当前版本确认）。
     pub(crate) fn needs_consent(
         &self,
         plugin_id: &str,
+        version: &str,
         declared: &[PluginPermission],
         signature_verified: bool,
         has_wasm: bool,
@@ -75,10 +76,13 @@ impl PermissionGate {
     ) -> bool {
         let guard = self.grants.read();
         let existing = guard.get(plugin_id);
+        // 修复原因/依据：未签名确认绑定具体版本号，避免插件升级后沿用旧版确认静默运行新代码。
         let unsigned_blocked = has_wasm
             && !signature_verified
             && matches!(trust_tier, TrustTier::Community | TrustTier::LocalDev)
-            && !existing.is_some_and(|g| g.unsigned_accepted);
+            && !existing.is_some_and(|g| {
+                g.unsigned_accepted && g.unsigned_accepted_version.as_deref() == Some(version)
+            });
         if unsigned_blocked {
             return true;
         }
@@ -120,7 +124,7 @@ impl PermissionGate {
         }
     }
 
-    /// 记录用户批准的权限集合并原子落盘。
+    /// 记录用户批准的权限集合并持锁原子落盘（失败时回滚内存状态）。
     pub(crate) fn grant(
         &self,
         plugin_id: &str,
@@ -129,31 +133,43 @@ impl PermissionGate {
         permissions: Vec<PluginPermission>,
         unsigned_accepted: bool,
     ) -> HostResult<()> {
-        let snapshot = {
-            let mut guard = self.grants.write();
-            guard.insert(
-                plugin_id.to_string(),
-                GrantedPermissions {
-                    trust_tier,
-                    approved_version: Some(version),
-                    permissions,
-                    unsigned_accepted,
-                    updated_at_ms: chrono::Utc::now().timestamp_millis(),
-                },
-            );
-            guard.clone()
-        };
-        self.persist(&snapshot)
+        let mut guard = self.grants.write();
+        let prev = guard.insert(
+            plugin_id.to_string(),
+            GrantedPermissions {
+                trust_tier,
+                approved_version: Some(version.clone()),
+                permissions,
+                unsigned_accepted,
+                unsigned_accepted_version: unsigned_accepted.then_some(version),
+                updated_at_ms: chrono::Utc::now().timestamp_millis(),
+            },
+        );
+        if let Err(err) = self.persist(&guard) {
+            match prev {
+                Some(old) => {
+                    guard.insert(plugin_id.to_string(), old);
+                }
+                None => {
+                    guard.remove(plugin_id);
+                }
+            }
+            return Err(err);
+        }
+        Ok(())
     }
 
-    /// 撤销并删除指定插件的全部授权记录。
+    /// 撤销并删除指定插件的全部授权记录（持锁原子落盘，失败时回滚内存状态）。
     pub(crate) fn revoke(&self, plugin_id: &str) -> HostResult<()> {
-        let snapshot = {
-            let mut guard = self.grants.write();
-            guard.remove(plugin_id);
-            guard.clone()
-        };
-        self.persist(&snapshot)
+        let mut guard = self.grants.write();
+        let prev = guard.remove(plugin_id);
+        if let Err(err) = self.persist(&guard) {
+            if let Some(old) = prev {
+                guard.insert(plugin_id.to_string(), old);
+            }
+            return Err(err);
+        }
+        Ok(())
     }
 }
 

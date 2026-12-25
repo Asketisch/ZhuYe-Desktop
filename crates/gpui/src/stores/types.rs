@@ -247,6 +247,11 @@ pub struct TokenState {
 }
 
 impl TokenState {
+    /// 返回可展示的会话累计费用；若从未产生已知定价调用则返回 `None`。
+    pub fn display_cost(&self) -> Option<f64> {
+        (self.has_priced_call || self.session_cost > 0.0).then_some(self.session_cost)
+    }
+
     /// 返回最近一次模型调用的上下文占用 token（不被 `turn_total` 回合累计值放大）。
     pub fn current_context_input(&self) -> u32 {
         if self.last_call_input > 0 {

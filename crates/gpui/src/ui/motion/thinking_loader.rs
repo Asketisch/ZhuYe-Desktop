@@ -26,6 +26,7 @@ pub fn thinking_loader_spinner(
     has_error: bool,
 ) -> AnyElement {
     let base_id: SharedString = id.into();
+    let dbg_id = base_id.clone();
     if !running {
         let icon = if has_error {
             IconName::CircleX
@@ -35,6 +36,7 @@ pub fn thinking_loader_spinner(
         let fg = if has_error { color } else { done_color };
         return div()
             .id(base_id)
+            .debug_selector(move || dbg_id.to_string())
             .w(px(size))
             .h(px(size))
             .flex_shrink_0()
@@ -45,15 +47,13 @@ pub fn thinking_loader_spinner(
             .into_any_element();
     }
 
+    let anim_id = SharedString::from(format!("{base_id}-pulse"));
+    let pulse_dbg = anim_id.clone();
     let phase_color = color;
-    div()
-        .id(base_id.clone())
-        .w(px(size))
-        .h(px(size))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
+    let pulse_layer = div()
+        .id(anim_id.clone())
+        .debug_selector(move || pulse_dbg.to_string())
+        .size_full()
         .child(
             gpui_kit::canvas(
                 move |_bounds, _window, _cx| (),
@@ -82,13 +82,23 @@ pub fn thinking_loader_spinner(
             .size_full(),
         )
         .with_animation(
-            base_id,
+            anim_id,
             Animation::new(SPIN_PERIOD)
                 .repeat_synced()
                 .with_easing(pulsating_between(0.45, 1.0))
                 .with_max_fps(24.0),
             |el, pulse| el.opacity(pulse),
-        )
+        );
+    div()
+        .id(base_id)
+        .debug_selector(move || dbg_id.to_string())
+        .w(px(size))
+        .h(px(size))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(pulse_layer)
         .into_any_element()
 }
 

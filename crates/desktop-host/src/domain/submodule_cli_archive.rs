@@ -92,18 +92,23 @@ pub fn extract_cli_binary_to(
             if is_windows { "zhuye.exe" } else { "zhuye" }
         )
     })?;
-    if let Some(parent) = dest_bin.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败: {e}"))?;
-    }
-    let stage = dest_bin.with_extension("tmp");
-    std::fs::copy(&src, &stage).map_err(|e| format!("复制可执行文件失败: {e}"))?;
+    let parent = dest_bin
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败: {e}"))?;
+    let stage = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|e| format!("创建临时可执行文件失败: {e}"))?;
+    std::fs::copy(&src, stage.path()).map_err(|e| format!("复制可执行文件失败: {e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&stage, std::fs::Permissions::from_mode(0o755))
+        std::fs::set_permissions(stage.path(), std::fs::Permissions::from_mode(0o755))
             .map_err(|e| format!("设置执行权限失败: {e}"))?;
     }
-    std::fs::rename(&stage, dest_bin).map_err(|e| format!("写入可执行文件失败: {e}"))?;
+    stage
+        .persist(dest_bin)
+        .map_err(|e| format!("写入可执行文件失败: {}", e.error))?;
     Ok(())
 }
 
@@ -128,8 +133,8 @@ pub fn maybe_repack_darwin_dmg_to_targz(
         .ok()?;
     let bin_dest = tmp.path().join(&*stem).join("zhuye");
     extract_cli_binary_to(dmg_path, CliArchiveKind::Dmg, false, &bin_dest).ok()?;
-    let stage_tar = cache_dir.join(format!("{stem}.relay.tar.gz.tmp"));
-    let file = std::fs::File::create(&stage_tar).ok()?;
+    let stage_tar = tempfile::NamedTempFile::new_in(cache_dir).ok()?;
+    let file = stage_tar.reopen().ok()?;
     let enc = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
     let mut builder = tar::Builder::new(enc);
     builder
@@ -137,7 +142,7 @@ pub fn maybe_repack_darwin_dmg_to_targz(
         .ok()?;
     let enc = builder.into_inner().ok()?;
     enc.finish().ok()?;
-    std::fs::rename(&stage_tar, &repack_path).ok()?;
+    stage_tar.persist(&repack_path).ok()?;
     Some(repack_path)
 }
 
@@ -171,6 +176,10 @@ fn extract_from_macos_dmg(dmg_path: &Path, dest_dir: &Path) -> Result<(), String
     let copy_res = find_cli_binary_in_dir(&mnt, false).map_or_else(
         || Err("DMG 镜像内未找到 zhuye 二进制".to_string()),
         |src| {
+            // 修复原因/依据：拒绝复制 DMG 内的符号链接，防止挂载映像借软链接窃取宿主机文件。
+            if !std::fs::symlink_metadata(&src).is_ok_and(|m| m.file_type().is_file()) {
+                return Err("DMG 镜像内 zhuye 目标不是常规文件（已拒绝符号链接）".to_string());
+            }
             std::fs::copy(&src, dest_dir.join("zhuye"))
                 .map(|_| ())
                 .map_err(|e| format!("从 DMG 提取 zhuye 失败: {e}"))
@@ -189,25 +198,56 @@ fn extract_from_macos_dmg(_dmg_path: &Path, _dest_dir: &Path) -> Result<(), Stri
     Err("仅 macOS 宿主支持本机挂载 .dmg 提取二进制".to_string())
 }
 
-/// 在 `$ZHUYE_HOME/cache/remote-cli` 中探测是否存在匹配当前 submodule 版本与目标平台的已缓存归档。
+fn is_safe_asset_filename(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains("..")
+        && !name.contains(['/', '\\', '?', '#', '\0'])
+        && !name.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+fn read_cached_expected_sha(cache_dir: &Path, asset_name: &str) -> Option<String> {
+    let sidecar = cache_dir.join(format!("{asset_name}.sha256"));
+    if let Ok(text) = std::fs::read_to_string(&sidecar)
+        && let Some(hex) = parse_sha256sums(&text).get(asset_name).cloned()
+    {
+        return Some(hex);
+    }
+    let sums_path = cache_dir.join(SHA256SUMS_FILE);
+    std::fs::read_to_string(&sums_path)
+        .ok()
+        .and_then(|t| parse_sha256sums(&t).get(asset_name).cloned())
+}
+
+/// 在 `$ZHUYE_HOME/cache/remote-cli` 中探测是否存在匹配当前 submodule 版本与目标平台的已校验缓存归档。
 pub fn find_cached_submodule_archive(
     cache_dir: &Path,
     platform: &CliTargetPlatform,
 ) -> Option<(PathBuf, CliArchiveKind)> {
     let ver = upstream_submodule_version();
     let default_name = platform.default_asset_name(ver);
-    let candidate = cache_dir.join(&default_name);
-    if candidate.is_file() && sha256_file(&candidate).is_ok() {
-        let kind = if default_name.ends_with(".dmg") {
-            CliArchiveKind::Dmg
-        } else if default_name.ends_with(".zip") {
-            CliArchiveKind::Zip
-        } else {
-            CliArchiveKind::TarGz
-        };
-        return Some((candidate, kind));
+    if !is_safe_asset_filename(&default_name) {
+        return None;
     }
-    None
+    let candidate = cache_dir.join(&default_name);
+    if !std::fs::symlink_metadata(&candidate).is_ok_and(|m| m.file_type().is_file()) {
+        return None;
+    }
+    // 修复原因/依据：必须与本地缓存的预期 SHA-256 摘要比对，避免仅判断文件可读即放行被篡改缓存。
+    let expected = read_cached_expected_sha(cache_dir, &default_name)?;
+    let actual = sha256_file(&candidate).ok()?;
+    if !actual.eq_ignore_ascii_case(&expected) {
+        return None;
+    }
+    let kind = if default_name.ends_with(".dmg") {
+        CliArchiveKind::Dmg
+    } else if default_name.ends_with(".zip") {
+        CliArchiveKind::Zip
+    } else {
+        CliArchiveKind::TarGz
+    };
+    Some((candidate, kind))
 }
 
 fn parse_cli_asset_from_sums(
@@ -228,7 +268,7 @@ async fn resolve_cli_asset_with_policy(
     platform: &CliTargetPlatform,
     accel: &DownloadAccelerationOptions,
     pin_policy: CliPinPolicy,
-) -> Result<(String, Option<String>, Option<String>), String> {
+) -> Result<(String, Option<String>, String), String> {
     let pinned_tag = upstream_submodule_tag();
     if matches!(
         pin_policy,
@@ -241,11 +281,12 @@ async fn resolve_cli_asset_with_policy(
             fetch_text_with_failover(client, &tag_cands, SHA256SUMS_MAX_BYTES).await
             && let Some((asset, sha)) = parse_cli_asset_from_sums(&text, platform)
         {
-            return Ok((asset, Some(pinned_tag.to_string()), Some(sha)));
+            return Ok((asset, Some(pinned_tag.to_string()), sha));
         }
         if pin_policy == CliPinPolicy::SubmoduleStrict {
-            let asset = platform.default_asset_name(upstream_submodule_version());
-            return Ok((asset, Some(pinned_tag.to_string()), None));
+            return Err(format!(
+                "未能获取上游 {repo} ({pinned_tag}) 的 {SHA256SUMS_FILE} 校验和，已拒绝无校验下载"
+            ));
         }
     }
 
@@ -254,7 +295,7 @@ async fn resolve_cli_asset_with_policy(
     if let Ok((text, _)) = fetch_text_with_failover(client, &sums_cands, SHA256SUMS_MAX_BYTES).await
         && let Some((asset, sha)) = parse_cli_asset_from_sums(&text, platform)
     {
-        return Ok((asset, None, Some(sha)));
+        return Ok((asset, None, sha));
     }
 
     let api_url = format!(
@@ -274,8 +315,18 @@ async fn resolve_cli_asset_with_policy(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "上游 Release JSON 缺少 tag_name 字段".to_string())?
         .to_string();
-    let asset = platform.default_asset_name(&tag);
-    Ok((asset, Some(tag), None))
+    let tag_sums_url = github_release_asset_url(repo, &tag, SHA256SUMS_FILE);
+    let tag_cands =
+        resolve_github_candidates_with_mode(&tag_sums_url, SHA256SUMS_FILE, None, accel);
+    let (text, _) = fetch_text_with_failover(client, &tag_cands, SHA256SUMS_MAX_BYTES)
+        .await
+        .map_err(|e| {
+            format!("拉取上游 {repo} ({tag}) 的 {SHA256SUMS_FILE} 失败（拒绝无校验下载）: {e}")
+        })?;
+    let (asset, sha) = parse_cli_asset_from_sums(&text, platform).ok_or_else(|| {
+        format!("上游 {repo} ({tag}) 的 {SHA256SUMS_FILE} 未包含匹配当前平台的 CLI 校验和")
+    })?;
+    Ok((asset, Some(tag), sha))
 }
 
 /// 按版本策略在桌面宿主机经 `gh-proxy` 下载并校验目标平台 CLI 包，返回 `(archive_path, mirror_label, kind)`。
@@ -289,6 +340,9 @@ pub async fn download_cli_asset_with_policy(
     let client = build_download_client()?;
     let (asset, tag_opt, expected_sha) =
         resolve_cli_asset_with_policy(&client, repo, platform, accel, pin_policy).await?;
+    if !is_safe_asset_filename(&asset) {
+        return Err(format!("非法的上游 CLI 归档文件名: {asset:?}"));
+    }
     let kind = if asset.ends_with(".dmg") {
         CliArchiveKind::Dmg
     } else if asset.ends_with(".zip") {
@@ -298,9 +352,8 @@ pub async fn download_cli_asset_with_policy(
     };
     let dest_file = cache_dir.join(&asset);
 
-    if let Some(exp) = expected_sha.as_deref()
-        && dest_file.is_file()
-        && sha256_file(&dest_file).is_ok_and(|got| got.eq_ignore_ascii_case(exp))
+    if dest_file.is_file()
+        && sha256_file(&dest_file).is_ok_and(|got| got.eq_ignore_ascii_case(&expected_sha))
     {
         return Ok((dest_file, "本地缓存（已校验 SHA-256）".to_string(), kind));
     }
@@ -310,16 +363,20 @@ pub async fn download_cli_asset_with_policy(
         None => github_latest_asset_url(repo, &asset),
     };
     let cands = resolve_github_candidates_with_mode(&gh_url, &asset, None, accel);
-    let (used_mirror, _) = download_verified_file(
+    let (used_mirror, actual_sha) = download_verified_file(
         &client,
         &cands,
         &dest_file,
-        expected_sha.as_deref(),
+        Some(&expected_sha),
         None,
         100,
         None,
     )
     .await?;
+    let _ = std::fs::write(
+        cache_dir.join(format!("{asset}.sha256")),
+        format!("{actual_sha}  {asset}\n"),
+    );
     Ok((dest_file, used_mirror, kind))
 }
 

@@ -57,6 +57,9 @@ pub(crate) fn load_single_desktop_plugin(
     trust_tier: TrustTier,
     trusted_keys_hex: &[String],
 ) -> Result<Option<LoadedDesktopPlugin>, String> {
+    if !zhuye_plugin_api::is_valid_plugin_slug(fallback_id) {
+        return Err(format!("非法插件安装标识: '{fallback_id}'"));
+    }
     let manifest_path = root_dir.join(DESKTOP_PLUGIN_MANIFEST_FILE);
     if !manifest_path.is_file() {
         return Ok(None);
@@ -74,10 +77,15 @@ pub(crate) fn load_single_desktop_plugin(
         .map_err(|e| format!("读取 desktop.toml 失败: {e}"))?;
     let manifest =
         parse_desktop_manifest(&raw, Some(env!("CARGO_PKG_VERSION"))).map_err(|e| e.to_string())?;
-    let plugin_id = manifest
-        .id
-        .clone()
-        .unwrap_or_else(|| fallback_id.to_string());
+    // 修复原因/依据：防止社区或开发插件通过伪造 desktop.toml 的 id 字段冒充其他插件以复用其授权与密钥命名空间。
+    if let Some(ref declared_id) = manifest.id
+        && declared_id != fallback_id
+    {
+        return Err(format!(
+            "desktop.toml 声明的插件 ID '{declared_id}' 与安装标识 '{fallback_id}' 不一致（已拒绝）"
+        ));
+    }
+    let plugin_id = fallback_id.to_string();
 
     let (wasm_path, wasm_bytes, signature_verified) = if let Some(ref wasm_spec) = manifest.wasm {
         let wp = resolve_safe_plugin_file(&canon_root, &wasm_spec.entry)?;

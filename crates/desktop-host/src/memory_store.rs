@@ -118,14 +118,20 @@ impl MemoryStore {
             anyhow::bail!("cannot create a whole-document replacement");
         }
         let path = self.path(scope, project_root, active_agent)?;
+        reject_memory_write_links(scope, project_root, &path)?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        reject_memory_write_links(scope, project_root, &path)?;
         let mut current = read_memory_file(&path)?;
         Self::check_expected_value(scope, key, &current, replace_document, expected_value)?;
         if replace_document {
             ensure_whole_document(scope, key, &current)?;
-            crate::persistence::write_atomic(&path, value.as_bytes())?;
+            crate::persistence::write_atomic_bytes(
+                &path,
+                value.as_bytes(),
+                crate::persistence::SymlinkPolicy::RejectLink,
+            )?;
             return Ok(());
         }
         if value.lines().any(|line| line.starts_with("## ")) {
@@ -158,14 +164,22 @@ impl MemoryStore {
                 anyhow::bail!("memory entry has duplicate headings: {key}");
             }
             let updated = format!("{}\n{}{}", &current[..line_end], value, &current[end..]);
-            crate::persistence::write_atomic(&path, updated.as_bytes())?;
+            crate::persistence::write_atomic_bytes(
+                &path,
+                updated.as_bytes(),
+                crate::persistence::SymlinkPolicy::RejectLink,
+            )?;
             return Ok(());
         }
         if !current.is_empty() && !current.ends_with('\n') {
             current.push('\n');
         }
         current.push_str(&format!("\n## {key}\n{value}\n"));
-        crate::persistence::write_atomic(&path, current.as_bytes())?;
+        crate::persistence::write_atomic_bytes(
+            &path,
+            current.as_bytes(),
+            crate::persistence::SymlinkPolicy::RejectLink,
+        )?;
         Ok(())
     }
 
@@ -181,6 +195,7 @@ impl MemoryStore {
     ) -> anyhow::Result<()> {
         validate_key(key)?;
         let path = self.path(scope, project_root, active_agent)?;
+        reject_memory_write_links(scope, project_root, &path)?;
         let current = match std::fs::read_to_string(&path) {
             Ok(content) => content,
             Err(error)
@@ -218,7 +233,11 @@ impl MemoryStore {
             let mut updated = String::with_capacity(current.len());
             updated.push_str(&current[..start]);
             updated.push_str(&current[end..]);
-            crate::persistence::write_atomic(&path, updated.as_bytes())?;
+            crate::persistence::write_atomic_bytes(
+                &path,
+                updated.as_bytes(),
+                crate::persistence::SymlinkPolicy::RejectLink,
+            )?;
         }
         Ok(())
     }
@@ -251,6 +270,28 @@ impl MemoryStore {
         };
         resolve_memory_path(scope, project_root, active_agent)
     }
+}
+
+fn reject_memory_write_links(scope: &str, project_root: &Path, path: &Path) -> anyhow::Result<()> {
+    crate::persistence::reject_links(path)?;
+    // 修复原因/依据：工作区记忆写入额外逐级校验 project_root 之下的目录链，防止经祖先软链逃逸写往工作区外。
+    if scope == "project"
+        && let Ok(rel) = path.strip_prefix(project_root)
+    {
+        let mut cur = project_root.to_path_buf();
+        for comp in rel.components() {
+            cur.push(comp);
+            match std::fs::symlink_metadata(&cur) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    anyhow::bail!("记忆路径包含符号链接，拒绝写入: {}", cur.display());
+                }
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+                Err(err) => return Err(err.into()),
+            }
+        }
+    }
+    Ok(())
 }
 
 fn read_memory_file(path: &Path) -> anyhow::Result<String> {

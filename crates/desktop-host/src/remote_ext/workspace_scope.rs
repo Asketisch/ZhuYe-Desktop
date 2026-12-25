@@ -163,9 +163,9 @@ pub(crate) fn verify_session_workspace_access(
     Ok(())
 }
 
-/// 在保留首条 `SessionMeta` 的前提下，按条数与 JSON 字节上限从尾部裁剪回放记录。
+/// 在保留首条 `SessionMeta` 的前提下，按条数与 JSON 字节上限从尾部**连续**裁剪回放记录。
 pub(crate) fn cap_rollout_records_for_ipc(
-    records: Vec<RolloutRecord>,
+    mut records: Vec<RolloutRecord>,
     max_bytes: usize,
     max_count: usize,
 ) -> (Vec<RolloutRecord>, bool) {
@@ -175,41 +175,38 @@ pub(crate) fn cap_rollout_records_for_ipc(
     let meta_idx = records
         .iter()
         .position(|r| matches!(r, RolloutRecord::SessionMeta { .. }));
-    let meta_bytes = meta_idx
-        .and_then(|i| serde_json::to_vec(&records[i]).ok())
-        .map_or(0, |b| b.len().saturating_add(1));
-
-    let total_est: usize = records
+    let mut sizes: Vec<usize> = records
         .iter()
-        .filter_map(|r| serde_json::to_vec(r).ok())
-        .map(|b| b.len().saturating_add(1))
-        .sum();
+        .map(|r| serde_json::to_vec(r).map_or(0, |b| b.len().saturating_add(1)))
+        .collect();
+    let total_est: usize = sizes.iter().copied().sum();
     if records.len() <= max_count && total_est <= max_bytes {
         return (records, false);
     }
 
+    let meta_bytes = meta_idx.map_or(0, |i| sizes[i]);
+    let meta_rec = meta_idx.map(|i| {
+        sizes.remove(i);
+        records.remove(i)
+    });
     let mut budget = max_bytes.saturating_sub(meta_bytes);
     let mut kept_rev = Vec::new();
-    let mut count_cap = if meta_idx.is_some() {
+    let mut count_cap = if meta_rec.is_some() {
         max_count.saturating_sub(1)
     } else {
         max_count
     };
-    for (idx, rec) in records.into_iter().enumerate().rev() {
-        if Some(idx) == meta_idx {
-            kept_rev.push(rec);
-            continue;
-        }
-        if count_cap == 0 {
-            continue;
-        }
-        let rec_len = serde_json::to_vec(&rec).map_or(0, |b| b.len().saturating_add(1));
-        if rec_len > budget && !kept_rev.is_empty() {
-            continue;
+    for (rec, rec_len) in records.into_iter().zip(sizes).rev() {
+        // 修复原因/依据：遇到超预算记录立即 break，避免 continue 跳过中间记录导致 anchor_tail 断洞。
+        if count_cap == 0 || (rec_len > budget && !kept_rev.is_empty()) {
+            break;
         }
         budget = budget.saturating_sub(rec_len);
         count_cap = count_cap.saturating_sub(1);
         kept_rev.push(rec);
+    }
+    if let Some(meta) = meta_rec {
+        kept_rev.push(meta);
     }
     kept_rev.reverse();
     (kept_rev, true)

@@ -138,6 +138,7 @@ pub(crate) async fn execute_plugin_call(
     match &result {
         Ok(_) => {
             record_call_metric(false);
+            mgr.failure_counts.write().remove(plugin_id);
             mgr.health
                 .write()
                 .insert(plugin_id.to_string(), PluginHealthState::Active);
@@ -149,13 +150,15 @@ pub(crate) async fn execute_plugin_call(
                 PluginLogLevel::Error,
                 format!("WASM 调用失败: {err}"),
             );
-            let mut h = mgr.health.write();
-            let next_failures = match h.get(plugin_id) {
-                Some(PluginHealthState::Degraded { failures, .. }) => failures + 1,
-                _ => 1,
+            // 修复原因/依据：此前从健康态 Degraded 读取失败次数，导致未熔断时恒为 1 永远无法触发阈值 3。
+            let next_failures = {
+                let mut counts = mgr.failure_counts.write();
+                let entry = counts.entry(plugin_id.to_string()).or_insert(0);
+                *entry = entry.saturating_add(1);
+                *entry
             };
             if next_failures >= CIRCUIT_BREAKER_THRESHOLD {
-                h.insert(
+                mgr.health.write().insert(
                     plugin_id.to_string(),
                     PluginHealthState::Degraded {
                         reason: err.clone(),
@@ -190,36 +193,43 @@ fn run_sync_call(
         .write()
         .insert(plugin_id.clone(), ifaces);
 
-    let host = DesktopHostState::new(
-        agent,
-        mgr,
-        plugin_id,
-        declared_permissions,
-        config_json,
-        mem_mb,
-        rt_handle,
-    );
-    let mut store = Store::new(desktop_engine(), host);
-    store.limiter(|s| s.limits_mut());
-    store.set_epoch_deadline(deadline_ticks(timeout_ms));
+    let engine = desktop_engine()?;
+    let make_store = || {
+        let host = DesktopHostState::new(
+            agent.clone(),
+            Arc::clone(&mgr),
+            plugin_id.clone(),
+            declared_permissions.clone(),
+            config_json.clone(),
+            mem_mb,
+            rt_handle.clone(),
+        );
+        let mut store = Store::new(engine, host);
+        store.limiter(|s| s.limits_mut());
+        store.set_epoch_deadline(deadline_ticks(timeout_ms));
+        store
+    };
     let _guard = ActiveEpochGuard::enter();
 
     match world_hint {
-        WasmWorldKind::DesktopMini => invoke_mini(&mut store, &component, call),
-        WasmWorldKind::DesktopRenderer => invoke_renderer(&mut store, &component, call),
-        WasmWorldKind::DesktopPlugin => invoke_full(&mut store, &component, call),
+        WasmWorldKind::DesktopMini => invoke_mini(&mut make_store(), &component, call),
+        WasmWorldKind::DesktopRenderer => invoke_renderer(&mut make_store(), &component, call),
+        WasmWorldKind::DesktopPlugin => invoke_full(&mut make_store(), &component, call),
         WasmWorldKind::Auto => {
-            if let Ok(inst) = full_linker()?.instantiate(&mut store, &component)
-                && let Ok(bindings) = wit_full::DesktopPlugin::new(&mut store, &inst)
+            // 修复原因/依据：每次 world 探测使用全新 Store，避免前一次失败实例化污染资源表或配额状态。
+            let mut full_store = make_store();
+            if let Ok(inst) = full_linker()?.instantiate(&mut full_store, &component)
+                && let Ok(bindings) = wit_full::DesktopPlugin::new(&mut full_store, &inst)
             {
-                return dispatch_full(&mut store, &bindings, call);
+                return dispatch_full(&mut full_store, &bindings, call);
             }
-            if let Ok(inst) = mini_linker()?.instantiate(&mut store, &component)
-                && let Ok(bindings) = wit_mini::DesktopMini::new(&mut store, &inst)
+            let mut mini_store = make_store();
+            if let Ok(inst) = mini_linker()?.instantiate(&mut mini_store, &component)
+                && let Ok(bindings) = wit_mini::DesktopMini::new(&mut mini_store, &inst)
             {
-                return dispatch_mini(&mut store, &bindings, call);
+                return dispatch_mini(&mut mini_store, &bindings, call);
             }
-            invoke_renderer(&mut store, &component, call)
+            invoke_renderer(&mut make_store(), &component, call)
         }
     }
 }

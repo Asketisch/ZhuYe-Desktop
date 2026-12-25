@@ -10,16 +10,24 @@ use cef::{
     AcceleratedPaintInfo, Browser, ImplRenderHandler, PaintElementType, Range, Rect, RenderHandler,
     ScreenInfo, WrapRenderHandler, wrap_render_handler,
 };
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 use zhuye_browser_ipc::shm::{DEFAULT_SLOT_CAPACITY, ShmTripleBufferWriter};
 use zhuye_browser_ipc::{BrowserTabId, FrameTransportHandle, SidecarToHost};
+
+fn sanitize_scale(scale_factor: f32) -> f32 {
+    if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor.max(1.0)
+    } else {
+        1.0
+    }
+}
 
 /// 单个标签页共享的渲染视口尺寸与共享内存三缓冲写端。
 pub struct TabRenderShared {
     /// 标签页 ID。
     pub tab_id: BrowserTabId,
     /// 发送至宿主 IPC 写泵。
-    pub ipc_tx: UnboundedSender<SidecarToHost>,
+    pub ipc_tx: Sender<SidecarToHost>,
     metrics: Mutex<(u32, u32, f32)>,
     wheel_rem: Mutex<(f64, f64)>,
     tab_slot: Option<u32>,
@@ -40,7 +48,7 @@ impl TabRenderShared {
         scale_factor: f32,
         shm_path: Option<String>,
         tab_slot: Option<u32>,
-        ipc_tx: UnboundedSender<SidecarToHost>,
+        ipc_tx: Sender<SidecarToHost>,
     ) -> Arc<Self> {
         let writer = shm_path
             .as_deref()
@@ -48,7 +56,7 @@ impl TabRenderShared {
         Arc::new(Self {
             tab_id,
             ipc_tx,
-            metrics: Mutex::new((width.max(1), height.max(1), scale_factor.max(1.0))),
+            metrics: Mutex::new((width.max(1), height.max(1), sanitize_scale(scale_factor))),
             wheel_rem: Mutex::new((0.0, 0.0)),
             tab_slot,
             #[cfg(all(target_os = "macos", feature = "cef-osr"))]
@@ -73,15 +81,19 @@ impl TabRenderShared {
 
     /// 累积触控板亚像素滚轮余量并返回对齐 CEF 方向（上/右为正）的整数步进。
     pub fn accumulate_wheel_delta(&self, dx: f64, dy: f64) -> (i32, i32) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return (0, 0);
+        }
+        let clamp_i32 = |v: f64| v.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
         let Ok(mut rem) = self.wheel_rem.lock() else {
-            return (-(dx.round() as i32), -(dy.round() as i32));
+            return (-clamp_i32(dx), -clamp_i32(dy));
         };
         let tx = rem.0 + dx;
         let ty = rem.1 + dy;
-        let ix = tx.round() as i32;
-        let iy = ty.round() as i32;
-        rem.0 = tx - ix as f64;
-        rem.1 = ty - iy as f64;
+        let ix = clamp_i32(tx);
+        let iy = clamp_i32(ty);
+        rem.0 = (tx - ix as f64).clamp(-1.0, 1.0);
+        rem.1 = (ty - iy as f64).clamp(-1.0, 1.0);
         // CEF 滚轮正方向为向上/向右，与浏览面板向下正向约定相反，取反对齐网页滚动直觉。
         (-ix, -iy)
     }
@@ -89,7 +101,7 @@ impl TabRenderShared {
     /// 更新逻辑像素尺寸与 DPR 缩放系数。
     pub fn set_metrics(&self, width: u32, height: u32, scale_factor: f32) {
         if let Ok(mut guard) = self.metrics.lock() {
-            *guard = (width.max(1), height.max(1), scale_factor.max(1.0));
+            *guard = (width.max(1), height.max(1), sanitize_scale(scale_factor));
         }
     }
 
@@ -113,7 +125,7 @@ impl TabRenderShared {
         match writer.grow_and_write_bgra(width, height, scale_factor, bgra) {
             Ok(seq) => {
                 let shm_path = writer.path().to_string_lossy().into_owned();
-                let _ = self.ipc_tx.send(SidecarToHost::FrameReady {
+                let _ = self.ipc_tx.try_send(SidecarToHost::FrameReady {
                     tab_id: self.tab_id.clone(),
                     width,
                     height,
@@ -191,8 +203,19 @@ impl TabRenderShared {
             return;
         }
 
-        let need_swizzle = info.format == ColorType::RGBA_8888;
-        // Safety: 已校验 `base` 非空、乘法未溢出、`stride >= row_bytes` 且未超出 `alloc_size`。
+        const PIXEL_FORMAT_BGRA: u32 = u32::from_be_bytes(*b"BGRA");
+        const PIXEL_FORMAT_RGBA: u32 = u32::from_be_bytes(*b"RGBA");
+        let need_swizzle = match (surface.pixel_format(), info.format) {
+            (PIXEL_FORMAT_RGBA, _) => true,
+            (PIXEL_FORMAT_BGRA, _) => false,
+            (0, ColorType::RGBA_8888) => true,
+            (0, ColorType::BGRA_8888) => false,
+            (other, _) => {
+                tracing::debug!(pixel_format = other, "不支持的 IOSurface 像素格式，跳过帧");
+                return;
+            }
+        };
+        // Safety: 已校验 `base` 非空、像素格式匹配、乘法未溢出、`stride >= row_bytes` 且未超出 `alloc_size`。
         let src = unsafe { std::slice::from_raw_parts(base, src_len) };
         if stride == row_bytes && !need_swizzle {
             self.push_bgra_frame(w_u32, h_u32, &src[..total]);
@@ -309,7 +332,7 @@ wrap_render_handler! {
             character_bounds: Option<&[Rect]>,
         ) {
             if let Some(bounds) = character_bounds.and_then(|arr| arr.last()) {
-                let _ = self.shared.ipc_tx.send(SidecarToHost::ImeBoundsChanged {
+                let _ = self.shared.ipc_tx.try_send(SidecarToHost::ImeBoundsChanged {
                     tab_id: self.shared.tab_id.clone(),
                     x: bounds.x as f32,
                     y: bounds.y as f32,
@@ -335,7 +358,7 @@ mod tests {
 
     #[test]
     fn subpixel_wheel_deltas_accumulate_without_dropping_small_events() {
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(16);
         let shared = TabRenderShared::new(BrowserTabId::new("w1"), 800, 600, 2.0, None, None, tx);
         let mut sum_y = 0i32;
         for _ in 0..10 {

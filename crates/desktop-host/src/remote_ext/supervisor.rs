@@ -141,6 +141,10 @@ impl RemoteSupervisor {
             .insert(id.to_string(), (Arc::new(ParkingMutex::new(0)), cb));
     }
 
+    pub(crate) fn unregister_shell_cb(&self, id: &str) {
+        self.shell_callbacks.lock().remove(id);
+    }
+
     pub(crate) async fn active_info(&self) -> (bool, Option<String>, Option<String>) {
         let g = self.active.lock().await;
         match g.as_ref() {

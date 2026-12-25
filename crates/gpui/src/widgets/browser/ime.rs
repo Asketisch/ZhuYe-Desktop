@@ -136,7 +136,7 @@ impl EntityInputHandler for BrowserCanvasView {
         _cx: &mut Context<Self>,
     ) -> Option<String> {
         let utf16: Vec<u16> = self.ime.marked_text.encode_utf16().collect();
-        if range_utf16.start > utf16.len() || range_utf16.end > utf16.len() {
+        if range_utf16.start > range_utf16.end || range_utf16.end > utf16.len() {
             return None;
         }
         *adjusted_range = Some(range_utf16.clone());

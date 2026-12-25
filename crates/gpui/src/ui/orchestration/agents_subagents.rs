@@ -127,7 +127,7 @@ impl AgentsTabState {
                                             .child(format!("call_{} ({})", spec.role, spec.name)),
                                     )
                                     .child(badge_pill(
-                                        format!("{:?}", spec.source),
+                                        subagent_source_label(spec.source, cx),
                                         t.fill,
                                         t.fg_3,
                                         t,
@@ -246,107 +246,140 @@ impl AgentsTabState {
                         )),
                 )
             })
-            .children(lanes.into_iter().enumerate().map(|(idx, lane)| {
-                let is_running = matches!(lane.state, SubagentRunStateMirror::Running);
-                let is_failed = matches!(lane.state, SubagentRunStateMirror::Failed);
-                let wire_color = if is_failed {
-                    t.danger.opacity(0.65)
-                } else if is_running {
-                    t.accent.opacity(0.85)
-                } else {
-                    t.line_2
-                };
-                div()
-                    .flex()
-                    .items_stretch()
-                    .pl(px(14.0))
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .w(px(16.0))
-                            .flex_shrink_0()
-                            .relative()
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left(px(0.0))
-                                    .top(px(-8.0))
-                                    .bottom(px(0.0))
-                                    .w(px(1.5))
-                                    .bg(wire_color),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left(px(0.0))
-                                    .top(px(22.0))
-                                    .w(px(16.0))
-                                    .h(px(1.5))
-                                    .bg(wire_color),
-                            )
-                            .when(is_running, |w| {
-                                w.child(div().absolute().left(px(12.0)).top(px(19.0)).child(
-                                    crate::ui::motion::pixel_twinkle_mark(
-                                        format!("crew-pulse-{idx}"),
-                                        1.8,
-                                        0.8,
-                                        t.accent,
-                                        true,
-                                    ),
-                                ))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .p(px(10.0))
-                            .rounded(px(RADIUS_MD))
-                            .bg(t.surface)
-                            .border_1()
-                            .border_color(if is_failed {
-                                t.danger.opacity(0.55)
-                            } else if is_running {
-                                t.accent_line
-                            } else {
-                                t.line
-                            })
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.0))
-                                    .min_w(px(0.0))
-                                    .child(
+            .children({
+                let lane_count = lanes.len();
+                lanes.into_iter().enumerate().map(move |(idx, lane)| {
+                    let is_last = idx + 1 == lane_count;
+                    let is_running = matches!(lane.state, SubagentRunStateMirror::Running);
+                    let is_failed = matches!(lane.state, SubagentRunStateMirror::Failed);
+                    let wire_color = if is_failed {
+                        t.danger.opacity(0.65)
+                    } else if is_running {
+                        t.accent.opacity(0.85)
+                    } else {
+                        t.line_2
+                    };
+                    div()
+                        .flex()
+                        .items_stretch()
+                        .pl(px(14.0))
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .w(px(16.0))
+                                .flex_shrink_0()
+                                .relative()
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left(px(0.0))
+                                        .top(px(-8.0))
+                                        .when(is_last, |v| v.h(px(31.5)))
+                                        .when(!is_last, |v| v.bottom(px(0.0)))
+                                        .w(px(1.5))
+                                        .bg(wire_color),
+                                )
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left(px(0.0))
+                                        .top(px(22.0))
+                                        .w(px(16.0))
+                                        .h(px(1.5))
+                                        .bg(wire_color),
+                                )
+                                .when(is_running, |w| {
+                                    // 仅主节点保留闪烁徽记，子泳道使用静态圆点避免 9*(1+N) 定时器扇出。
+                                    w.child(
                                         div()
-                                            .truncate()
-                                            .text_size(px(t.fs_sm))
-                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                            .text_color(t.fg)
-                                            .child(format!("{} ({})", lane.role, lane.child_id)),
+                                            .absolute()
+                                            .left(px(11.0))
+                                            .top(px(20.25))
+                                            .w(px(5.0))
+                                            .h(px(5.0))
+                                            .rounded(px(99.0))
+                                            .bg(t.accent),
                                     )
-                                    .child(div().text_size(px(t.fs_xs)).text_color(t.fg_3).child(
-                                        tr_vars(
-                                            "agents.lanesIter",
-                                            &[
-                                                (
-                                                    "tokens",
-                                                    crate::ui::motion::format_ticker_tokens(
-                                                        lane.total_tokens,
-                                                    ),
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .p(px(10.0))
+                                .rounded(px(RADIUS_MD))
+                                .bg(t.surface)
+                                .border_1()
+                                .border_color(if is_failed {
+                                    t.danger.opacity(0.55)
+                                } else if is_running {
+                                    t.accent_line
+                                } else {
+                                    t.line
+                                })
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .min_w(px(0.0))
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_size(px(t.fs_sm))
+                                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                                .text_color(t.fg)
+                                                .child(format!(
+                                                    "{} ({})",
+                                                    lane.role, lane.child_id
+                                                )),
+                                        )
+                                        .child(
+                                            div().text_size(px(t.fs_xs)).text_color(t.fg_3).child(
+                                                tr_vars(
+                                                    "agents.lanesIter",
+                                                    &[
+                                                        (
+                                                            "tokens",
+                                                            crate::ui::motion::format_ticker_tokens(
+                                                                lane.total_tokens,
+                                                            ),
+                                                        ),
+                                                        ("iter", lane.iteration.to_string()),
+                                                    ],
+                                                    cx,
                                                 ),
-                                                ("iter", lane.iteration.to_string()),
-                                            ],
-                                            cx,
+                                            ),
                                         ),
-                                    )),
-                            )
-                            .child(subagent_state_badge(lane.state, true, t, cx)),
-                    )
-            }))
+                                )
+                                .child(subagent_state_badge(lane.state, true, t, cx)),
+                        )
+                })
+            })
+    }
+}
+
+fn subagent_source_label(
+    source: services::agents::SubagentSpecSource,
+    cx: &gpui_kit::App,
+) -> &'static str {
+    use services::agents::SubagentSpecSource;
+    let is_en = matches!(
+        crate::i18n::I18nState::current_locale(cx),
+        crate::i18n::Locale::En
+    );
+    match (source, is_en) {
+        (SubagentSpecSource::Builtin, true) => "Builtin",
+        (SubagentSpecSource::Builtin, false) => "内置",
+        (SubagentSpecSource::UserMarkdown, true) => "User",
+        (SubagentSpecSource::UserMarkdown, false) => "用户",
+        (SubagentSpecSource::ProjectMarkdown, true) => "Project",
+        (SubagentSpecSource::ProjectMarkdown, false) => "项目",
+        (SubagentSpecSource::Config, true) => "Config",
+        (SubagentSpecSource::Config, false) => "配置",
     }
 }

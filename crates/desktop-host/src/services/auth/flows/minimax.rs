@@ -208,7 +208,12 @@ where
             return Err("MiniMax 登录发生跨区重定向（请确认当前站区或网络出口）".into());
         }
         let status = resp.status();
-        let bytes = resp.bytes().await.unwrap_or_default();
+        let bytes = crate::http_client::read_bounded_bytes(
+            resp,
+            crate::http_client::DEFAULT_JSON_MAX_BYTES,
+        )
+        .await
+        .unwrap_or_default();
         let Ok(parsed) = serde_json::from_slice::<TokenPollResp>(&bytes) else {
             failures += 1;
             if failures > 3 {

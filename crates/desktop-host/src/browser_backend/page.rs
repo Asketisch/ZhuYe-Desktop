@@ -175,7 +175,7 @@ pub(super) async fn run_page_session(
     tab_id: BrowserTabId,
     ws: PageSocket,
     sink: Arc<dyn HostPlatformSink>,
-    events_tx: mpsc::UnboundedSender<EngineEvent>,
+    events_tx: mpsc::Sender<EngineEvent>,
     cancel: CancellationToken,
     mut cmd_rx: mpsc::Receiver<PageCommand>,
 ) {
@@ -246,7 +246,7 @@ pub(super) async fn run_page_session(
                 }
                 Some(Ok(_)) => continue,
                 Some(Err(err)) => {
-                    let _ = events_tx.send(EngineEvent::EngineFault {
+                    let _ = events_tx.try_send(EngineEvent::EngineFault {
                         tab_id: Some(tab_id.clone()),
                         message: format!("页面 CDP 连接错误: {err}"),
                     });

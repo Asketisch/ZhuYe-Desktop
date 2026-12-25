@@ -14,7 +14,7 @@ use cef::{
     wrap_dev_tools_message_observer, wrap_display_handler, wrap_load_handler,
 };
 use serde_json::{Value, json};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 use zhuye_browser_ipc::{BrowserTabId, SidecarToHost};
 
 use super::handlers::build_aux_handlers;
@@ -25,7 +25,7 @@ pub struct TabClientState {
     /// 标签页 ID。
     pub tab_id: BrowserTabId,
     /// 回推宿主的 IPC 发送端。
-    pub ipc_tx: UnboundedSender<SidecarToHost>,
+    pub ipc_tx: Sender<SidecarToHost>,
     /// 共享受控下载目录。
     pub download_dir: Arc<Mutex<PathBuf>>,
     /// 渲染控制器句柄。
@@ -43,7 +43,7 @@ impl TabClientState {
     pub fn new(
         tab_id: BrowserTabId,
         initial_url: String,
-        ipc_tx: UnboundedSender<SidecarToHost>,
+        ipc_tx: Sender<SidecarToHost>,
         download_dir: Arc<Mutex<PathBuf>>,
         render_shared: Arc<TabRenderShared>,
     ) -> Arc<Self> {
@@ -68,7 +68,7 @@ impl TabClientState {
             .title
             .lock()
             .map_or_else(|_| String::new(), |g| g.clone());
-        let _ = self.ipc_tx.send(SidecarToHost::TabStateChanged {
+        let _ = self.ipc_tx.try_send(SidecarToHost::TabStateChanged {
             tab_id: self.tab_id.clone(),
             url,
             title,
@@ -107,7 +107,7 @@ wrap_dev_tools_message_observer! {
                 } else {
                     None
                 };
-                let _ = self.state.ipc_tx.send(SidecarToHost::CdpResponse {
+                let _ = self.state.ipc_tx.try_send(SidecarToHost::CdpResponse {
                     tab_id: self.state.tab_id.clone(),
                     request_id: req_id,
                     result,
@@ -121,7 +121,7 @@ wrap_dev_tools_message_observer! {
                     .and_then(Value::as_str)
                     .map(str::to_string);
                 let params = v.get("params").cloned().unwrap_or(Value::Null);
-                let _ = self.state.ipc_tx.send(SidecarToHost::CdpEvent {
+                let _ = self.state.ipc_tx.try_send(SidecarToHost::CdpEvent {
                     tab_id: self.state.tab_id.clone(),
                     session_id,
                     method: method.to_string(),
@@ -173,7 +173,7 @@ wrap_load_handler! {
             }
             let err_s = error_text.map(ToString::to_string).unwrap_or_default();
             let url_s = failed_url.map(ToString::to_string).unwrap_or_default();
-            let _ = self.state.ipc_tx.send(SidecarToHost::CdpEvent {
+            let _ = self.state.ipc_tx.try_send(SidecarToHost::CdpEvent {
                 tab_id: self.state.tab_id.clone(),
                 session_id: None,
                 method: "Runtime.consoleAPICalled".into(),
@@ -239,7 +239,7 @@ wrap_display_handler! {
             };
             let msg = message.map(ToString::to_string).unwrap_or_default();
             let src = source.map(ToString::to_string).unwrap_or_default();
-            let _ = self.state.ipc_tx.send(SidecarToHost::CdpEvent {
+            let _ = self.state.ipc_tx.try_send(SidecarToHost::CdpEvent {
                 tab_id: self.state.tab_id.clone(),
                 session_id: None,
                 method: "Runtime.consoleAPICalled".into(),

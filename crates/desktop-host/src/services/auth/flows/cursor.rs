@@ -262,7 +262,11 @@ async fn unary_json(
     if !resp.status().is_success() {
         return None;
     }
-    resp.json().await.ok()
+    let bytes =
+        crate::http_client::read_bounded_bytes(resp, crate::http_client::DEFAULT_JSON_MAX_BYTES)
+            .await
+            .ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 #[cfg(test)]

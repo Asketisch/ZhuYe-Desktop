@@ -10,7 +10,7 @@
 >
 > Audit scope: `zhuye-agent/crates/**` (42 read-only upstream crates; standalone plugins moved to `Asketisch/ZhuYe-Plugins`) mapped against `crates/desktop-host/src/**` (pure-Rust host layer), `crates/gpui/src/**` (pure-Rust GPUI native frontend), and `crates/browser-{ipc,host}/` (browser IPC & CEF OSR Sidecar).
 
-> Latest audit: submodule `750e95a` (based on `v0.1.31` `e9ace49`, previous audit `948c2ea`). `750e95a` adds `SessionTurnListener` and `SharedTurnListenersSink` so `deliverables` diffs against a turn-start git baseline, and treats all-zero remote cost entries in `models_dev::parse_api_cost` as `None` (`Op` 46 / `EventMsg` 76 unchanged, 3-way parity maintained); **protocol surface remains `Op` 46 / `EventMsg` 76 (in 3-way parity with the exhaustive `crates/gpui/src/stores/reducer.rs` matching and `tests/contracts/` samples), upstream crate inventory remains 42 crates, and `[workspace.dependencies]` stays at 89 keys with `manifest-parity` green**.
+> Latest audit: submodule `cf32c7a` (based on `0.1.33` `e1b5a63`, previous audit `750e95a`). `cf32c7a` incorporates the full security and reliability fixes (`59f7bcd`, `6ec1078`) and gates local marketplace loopback mock tests behind `test-loopback`, leaving `Op` 46 / `EventMsg` 76 unchanged; **protocol surface remains `Op` 46 / `EventMsg` 76 (in 3-way parity with the exhaustive `crates/gpui/src/stores/reducer.rs` matching and `tests/contracts/` samples), upstream crate inventory remains 42 crates, and `[workspace.dependencies]` stays at 89 keys with `manifest-parity` green**.
 
 ## Legend
 

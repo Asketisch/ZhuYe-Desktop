@@ -43,7 +43,7 @@ impl CefSidecarEngine {
         sidecar_bin: PathBuf,
         cef_runtime_dir: PathBuf,
         sink: Arc<dyn HostPlatformSink>,
-        events_tx: mpsc::UnboundedSender<EngineEvent>,
+        events_tx: mpsc::Sender<EngineEvent>,
     ) -> Result<Self, String> {
         let shm_dir = tempfile::tempdir().map_err(|e| format!("创建 SHM 临时目录失败: {e}"))?;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -232,6 +232,8 @@ impl CefSidecarEngine {
                     }
                 }
             }
+            // 修复原因/依据：写端异常退出时联动取消读端，避免半开连接悬挂。
+            write_cancel.cancel();
         });
 
         // 读泵：分发 FrameReady / CdpResponse / 状态事件。
@@ -244,7 +246,7 @@ impl CefSidecarEngine {
                     _ = read_cancel.cancelled() => break,
                     res = read_async_frame(&mut reader_half) => {
                         let Ok(payload) = res else {
-                            let _ = events_tx.send(EngineEvent::EngineFault {
+                            let _ = events_tx.try_send(EngineEvent::EngineFault {
                                 tab_id: None,
                                 message: "zhuye-browser-host 连接已断开".to_string(),
                             });
@@ -256,6 +258,11 @@ impl CefSidecarEngine {
                         dispatch_sidecar_msg(msg, &sink, &events_tx, &pending_clone, &inner_clone).await;
                     }
                 }
+            }
+            // 修复原因/依据：连接断开或读泵退出时主动排空未决 CDP 请求，避免调用方干等 20s 超时。
+            let mut pending = pending_clone.lock().await;
+            for (_, tx) in pending.drain() {
+                let _ = tx.send(Err("zhuye-browser-host 连接已断开".to_string()));
             }
             read_cancel.cancel();
         });
@@ -291,12 +298,18 @@ impl BrowserEngine for CefSidecarEngine {
         viewport: (u32, u32),
         scale_factor: f32,
     ) -> Result<(), String> {
+        let tid_str = tab_id.as_str();
+        let mut comps = Path::new(tid_str).components();
+        let safe_tid = !tid_str.is_empty()
+            && !tid_str.contains(['/', '\\', '\0'])
+            && matches!(comps.next(), Some(std::path::Component::Normal(_)))
+            && comps.next().is_none();
+        if !safe_tid {
+            return Err(format!("非法的浏览器标签页 ID: {tid_str}"));
+        }
         let (shm_path, tab_slot) = {
             let mut guard = self.inner.lock().await;
-            let path = guard
-                .shm_dir
-                .path()
-                .join(format!("{}.shm", tab_id.as_str()));
+            let path = guard.shm_dir.path().join(format!("{tid_str}.shm"));
             // 先预初始化 SHM 文件确保读端可立即映射（macOS 回落 / 非 macOS 主路径共用）。
             let _writer = ShmTripleBufferWriter::create(&path, DEFAULT_SLOT_CAPACITY)
                 .map_err(|e| format!("初始化标签页 SHM 环失败: {e}"))?;
@@ -427,12 +440,24 @@ impl BrowserEngine for CefSidecarEngine {
 
     async fn shutdown(&self) {
         let _ = self.send_msg(&HostToSidecar::Shutdown).await;
-        self.cancel.cancel();
-        let mut guard = self.inner.lock().await;
-        if let Some(mut child) = guard.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        // 修复原因/依据：先保留写泵短暂等待 Shutdown 帧刷出与子进程优雅退出，超时后再取消通道并 SIGKILL。
+        let child_opt = { self.inner.lock().await.child.take() };
+        if let Some(mut child) = child_opt {
+            let mut exited = false;
+            for _ in 0..20 {
+                if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
+                    exited = true;
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            if !exited {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
+        self.cancel.cancel();
+        let guard = self.inner.lock().await;
         crate::browser_backend::clear_active_profile_if(&guard.profile_dir);
         let _ = std::fs::remove_file(guard.profile_dir.join("DevToolsActivePort"));
     }

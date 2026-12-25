@@ -111,6 +111,11 @@ pub async fn download_and_install_remote_connect(
 ) -> HostResult<PluginInstallOutcome> {
     let (default_ver, _) = manifest_meta();
     let (repo, tag) = effective_remote_repo_and_tag(release_tag_opt.as_deref());
+    if !super::release_checksums::is_safe_github_repo(&repo)
+        || !super::release_checksums::is_safe_release_tag(&tag)
+    {
+        return Err(host_err(format!("非法的扩展仓库或标签: {repo} / {tag}")));
+    }
     let accel = accel_opt.unwrap_or_else(global_accel_options);
     let target_triple = current_plugin_target_triple().ok_or_else(|| {
         host_err(format!(
@@ -137,11 +142,7 @@ pub async fn download_and_install_remote_connect(
     let ver = explicit_ver.unwrap_or(&default_ver);
     let asset_name =
         explicit_asset.unwrap_or_else(|| default_remote_asset_name(ver, target_triple));
-    if asset_name.is_empty()
-        || asset_name == "."
-        || asset_name == ".."
-        || asset_name.contains(['/', '\\', '\0'])
-    {
+    if !super::release_checksums::is_safe_asset_name(&asset_name) {
         return Err(host_err(format!("非法的扩展归档文件名: {asset_name:?}")));
     }
 
@@ -157,10 +158,12 @@ pub async fn download_and_install_remote_connect(
     let authoritative_sha = resolve_remote_asset_sha256_checked(&client, &query, &accel).await?;
     let expected_sha = verify_authoritative_sha256(authoritative_sha, expected_sha_opt.as_deref())?;
     let cands = build_release_asset_candidates(&repo, &tag, &asset_name, &accel);
-    let download_dir = zhuye_config::paths::data_path_or_relative(&["cache", "plugin-downloads"]);
-    let dest_archive = download_dir.join(&asset_name);
+    let stage_root = zhuye_config::paths::data_path_or_relative(&["cache", "plugin-downloads"])
+        .join(uuid::Uuid::new_v4().to_string());
+    let _ = std::fs::create_dir_all(&stage_root);
+    let dest_archive = stage_root.join(&asset_name);
 
-    let (used_mirror, actual_sha) = download_verified_file(
+    let (used_mirror, actual_sha) = match download_verified_file(
         &client,
         &cands,
         &dest_archive,
@@ -170,7 +173,13 @@ pub async fn download_and_install_remote_connect(
         progress_tx,
     )
     .await
-    .map_err(host_err)?;
+    {
+        Ok(res) => res,
+        Err(msg) => {
+            let _ = std::fs::remove_dir_all(&stage_root);
+            return Err(host_err(msg));
+        }
+    };
 
     let install_res = install_plugin_archive(
         agent,
@@ -180,7 +189,7 @@ pub async fn download_and_install_remote_connect(
         auto_enable,
     )
     .await;
-    let _ = std::fs::remove_file(&dest_archive);
+    let _ = std::fs::remove_dir_all(&stage_root);
     let plugin_id = install_res?;
     if auto_enable {
         sync_remote_connect_config_from_plugin(agent);
@@ -254,11 +263,12 @@ async fn build_remote_host_from_source(agent: &MinimalAgent) -> HostResult<PathB
         .arg("--release")
         .arg("-p")
         .arg("remote-host")
-        .current_dir(&root);
+        .current_dir(&root)
+        .kill_on_drop(true);
     crate::win_process::apply_windows_no_window_tokio(&mut cmd);
-    let output = cmd
-        .output()
+    let output = tokio::time::timeout(std::time::Duration::from_secs(600), cmd.output())
         .await
+        .map_err(|_| host_err("构建 remote-host 超时（超过 600s）"))?
         .map_err(|e| host_err(format!("执行 cargo build -p remote-host 失败: {e}")))?;
     if !output.status.success() {
         return Err(host_err(format!(

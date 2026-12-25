@@ -130,7 +130,10 @@ pub enum PluginHealthState {
     Active,
     Hibernated,
     NeedsConsent,
-    Degraded { reason: String, failures: u32 },
+    Degraded {
+        reason: String,
+        failures: u32,
+    },
 }
 
 /// 插件已加载的单个主题包数据。
@@ -227,10 +230,7 @@ pub enum DesktopUiEvent {
         state: StatusItemState,
     },
     /// 插件请求打开自有视图。
-    OpenViewRequested {
-        plugin_id: String,
-        view_id: String,
-    },
+    OpenViewRequested { plugin_id: String, view_id: String },
     /// 插件请求弹出 Toast。
     ToastRequested {
         plugin_id: String,
@@ -243,10 +243,7 @@ pub enum DesktopUiEvent {
         count: Option<u32>,
     },
     /// 插件请求预填对话输入框。
-    ComposerPrefillRequested {
-        plugin_id: String,
-        text: String,
-    },
+    ComposerPrefillRequested { plugin_id: String, text: String },
     /// 宿主请求前端弹出权限确认对话框。
     ConsentRequested(ConsentRequest),
     /// DevTools 日志追加。

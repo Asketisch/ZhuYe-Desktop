@@ -199,11 +199,11 @@ fn split_keep_trailing(content: &str) -> Vec<String> {
 }
 
 fn find_all(haystack: &[String], target: &[String]) -> Vec<usize> {
-    if target.is_empty() {
+    if target.is_empty() || target.len() > haystack.len() {
         return Vec::new();
     }
     let mut out = Vec::new();
-    for i in 0..=haystack.len().saturating_sub(target.len()) {
+    for i in 0..=haystack.len() - target.len() {
         if haystack[i..i + target.len()] == target[..] {
             out.push(i);
         }
@@ -223,5 +223,13 @@ mod tests {
         let edited = "line1\nnew\nline3\n";
         let restored = apply_inverse_hunk(edited, &hunks[0]).unwrap();
         assert_eq!(restored, "line1\nold\nline3\n");
+    }
+
+    #[test]
+    fn find_all_returns_empty_when_target_empty_or_longer() {
+        let hay = vec!["a".to_string()];
+        assert!(find_all(&hay, &[]).is_empty());
+        let long_target = vec!["a".to_string(), "b".to_string()];
+        assert!(find_all(&hay, &long_target).is_empty());
     }
 }

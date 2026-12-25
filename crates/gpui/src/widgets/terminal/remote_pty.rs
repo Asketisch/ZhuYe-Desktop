@@ -1,7 +1,7 @@
 //! 远程 SSH 交互式 PTY 终端构造函数（由 `widgets/terminal/mod.rs` 拆出，守 500 行预算）。
 
 use gpui_kit::Context;
-use zhuye_desktop_host::services::pty::{pty_resize, pty_start_foreground_remote};
+use zhuye_desktop_host::services::pty::{pty_close, pty_resize, pty_start_foreground_remote};
 use zhuye_desktop_host::state::MinimalAgent;
 
 use super::TerminalView;
@@ -50,6 +50,11 @@ impl TerminalView {
             };
             cx.update(|cx| {
                 let Some(ent) = weak.upgrade() else {
+                    // 修复原因/依据：建连期间若视图已销毁，Drop 可能早于宿主机登记 PTY 执行；
+                    // 此时远端启动若已成功必须补发 pty_close，防止远端 SSH PTY 泄漏。
+                    if err_msg.is_none() {
+                        let _ = pty_close(&id);
+                    }
                     return;
                 };
                 ent.update(cx, |view, cx| {

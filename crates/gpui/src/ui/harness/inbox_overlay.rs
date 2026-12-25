@@ -23,23 +23,83 @@ enum InboxFilter {
     Notices,
 }
 
+type InboxSig = (
+    Vec<String>,
+    Vec<String>,
+    Vec<String>,
+    Vec<String>,
+    Option<String>,
+    (usize, Option<String>, Option<String>),
+);
+
+fn compute_inbox_sig(st: &crate::stores::types::AgentState) -> InboxSig {
+    (
+        st.pending_approvals()
+            .iter()
+            .map(|a| a.id.clone())
+            .collect(),
+        st.pending_questions()
+            .iter()
+            .map(|q| q.id.clone())
+            .collect(),
+        st.pending_ask_user().iter().map(|u| u.id.clone()).collect(),
+        st.pending_elicitations()
+            .iter()
+            .map(|e| e.id.clone())
+            .collect(),
+        st.pending_plan().map(|p| p.id.clone()),
+        crate::ui::nav::toast_sig(st.toasts()),
+    )
+}
+
 /// 标题栏右上角铃铛通知收件箱抽屉（支持筛选、就地审批与跳转）。
 pub struct InboxOverlay {
     filter: InboxFilter,
+    last_open: bool,
+    last_sig: InboxSig,
 }
 
 impl InboxOverlay {
-    /// 构造通知收件箱抽屉实例。
-    pub fn new() -> Self {
+    /// 构造通知收件箱抽屉实例并监听开关与待处理状态变更。
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let initial_open = cx
+            .try_global::<ShellUiHandle>()
+            .is_some_and(|h| h.0.read(cx).inbox_open);
+        let initial_sig = cx
+            .try_global::<AgentStoreHandle>()
+            .map(|h| compute_inbox_sig(h.0.read(cx).state()))
+            .unwrap_or_default();
+        if let Some(shell) = cx.try_global::<ShellUiHandle>().map(|h| h.0.clone()) {
+            cx.observe(&shell, |this, sh, cx| {
+                let open = sh.read(cx).inbox_open;
+                if open != this.last_open {
+                    this.last_open = open;
+                    if open && let Some(st) = cx.try_global::<AgentStoreHandle>() {
+                        this.last_sig = compute_inbox_sig(st.0.read(cx).state());
+                    }
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
+        if let Some(store) = cx.try_global::<AgentStoreHandle>().map(|h| h.0.clone()) {
+            cx.observe(&store, |this, ent, cx| {
+                if !this.last_open {
+                    return;
+                }
+                let next = compute_inbox_sig(ent.read(cx).state());
+                if next != this.last_sig {
+                    this.last_sig = next;
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         Self {
             filter: InboxFilter::All,
+            last_open: initial_open,
+            last_sig: initial_sig,
         }
-    }
-}
-
-impl Default for InboxOverlay {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

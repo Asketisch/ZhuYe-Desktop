@@ -253,8 +253,9 @@ pub(super) fn search_file(
     let Ok(content) = std::fs::read_to_string(path) else {
         return;
     };
+    let query_lower = query.to_lowercase();
     for (i, line) in content.lines().enumerate() {
-        if line.to_lowercase().contains(&query.to_lowercase()) {
+        if line.to_lowercase().contains(&query_lower) {
             if hits.len() >= cap {
                 *truncated = true;
                 return;

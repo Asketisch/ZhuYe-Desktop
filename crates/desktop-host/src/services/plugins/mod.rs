@@ -6,6 +6,7 @@ mod bundled_catalog;
 pub mod control_plane;
 mod disk_lock;
 pub mod marketplace_discover;
+mod marketplace_fs;
 pub mod marketplace_ops;
 pub mod model_downloader;
 pub mod release_catalog;

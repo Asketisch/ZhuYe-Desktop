@@ -121,11 +121,14 @@ fn persist_config_sync(
         new_cfg.sandbox.os_level,
     ));
 
+    // 修复原因/依据：先完成侧车与 config.toml 双方序列化再落盘，且第二文件写入失败时回滚侧车，避免双源漂移。
     let cat_path = agent.inner.host_workspace.providers_catalog_path();
-    match catalog_sync {
+    let cat_payload: Option<Vec<u8>> = match catalog_sync {
         CatalogSync::Replace(catalog) => {
             catalog.sync_to_zhuye_config(new_cfg);
-            catalog.save_to(&cat_path)?;
+            Some(serde_json::to_vec_pretty(&catalog).map_err(|e| HostError {
+                msg: format!("serialize model providers catalog: {e}"),
+            })?)
         }
         CatalogSync::ReconcileFromConfig => {
             if old_cfg.model_group != new_cfg.model_group
@@ -133,11 +136,17 @@ fn persist_config_sync(
             {
                 let mut catalog = ModelProvidersUiCatalog::load_from(&cat_path);
                 if catalog.reconcile_with_config(new_cfg) {
-                    catalog.save_to(&cat_path)?;
+                    Some(serde_json::to_vec_pretty(&catalog).map_err(|e| HostError {
+                        msg: format!("serialize model providers catalog: {e}"),
+                    })?)
+                } else {
+                    None
                 }
+            } else {
+                None
             }
         }
-    }
+    };
 
     let cfg_path = agent
         .inner
@@ -149,10 +158,34 @@ fn persist_config_sync(
     let toml = toml::to_string_pretty(new_cfg).map_err(|e| HostError {
         msg: format!("serialize config: {e}"),
     })?;
-    if let Some(parent) = cfg_path.parent() {
-        std::fs::create_dir_all(parent)?;
+
+    let prev_cat = if cat_payload.is_some() {
+        if cat_path.exists() {
+            Some(Some(std::fs::read(&cat_path)?))
+        } else {
+            Some(None)
+        }
+    } else {
+        None
+    };
+
+    if let Some(ref bytes) = cat_payload {
+        if let Some(parent) = cat_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        crate::persistence::write_atomic(&cat_path, bytes)?;
     }
-    crate::persistence::write_atomic(&cfg_path, toml.as_bytes())?;
+
+    if let Some(parent) = cfg_path.parent()
+        && let Err(err) = std::fs::create_dir_all(parent)
+    {
+        rollback_catalog(&cat_path, prev_cat);
+        return Err(err.into());
+    }
+    if let Err(err) = crate::persistence::write_atomic(&cfg_path, toml.as_bytes()) {
+        rollback_catalog(&cat_path, prev_cat);
+        return Err(err.into());
+    }
     *agent.inner.cfg.write() = new_cfg.clone();
 
     tracing::info!(
@@ -160,6 +193,18 @@ fn persist_config_sync(
         "[zhuye-gui] config committed atomically"
     );
     Ok(())
+}
+
+fn rollback_catalog(cat_path: &std::path::Path, prev: Option<Option<Vec<u8>>>) {
+    match prev {
+        Some(Some(old_bytes)) => {
+            let _ = crate::persistence::write_atomic(cat_path, &old_bytes);
+        }
+        Some(None) => {
+            let _ = std::fs::remove_file(cat_path);
+        }
+        None => {}
+    }
 }
 
 /// 解析原始 TOML 并提交配置事务（含脱敏占位符还原、侧车对账与 BestEffort 热重载）。

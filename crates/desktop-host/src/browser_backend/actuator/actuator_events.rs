@@ -184,7 +184,7 @@ impl BrowserActuator {
 
     pub(in crate::browser_backend) fn spawn_event_loop(
         &self,
-        mut rx: mpsc::UnboundedReceiver<EngineEvent>,
+        mut rx: mpsc::Receiver<EngineEvent>,
         sink: Arc<dyn HostPlatformSink>,
         cancel: CancellationToken,
     ) {

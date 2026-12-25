@@ -16,9 +16,9 @@ use crate::cef_loader::cef_library_path;
 pub fn spawn_ipc_thread(
     addr: String,
     cmd_tx: std_mpsc::Sender<HostToSidecar>,
-    mut ipc_rx: tokio_mpsc::UnboundedReceiver<SidecarToHost>,
+    mut ipc_rx: tokio_mpsc::Receiver<SidecarToHost>,
     pump: PumpScheduler,
-) -> Result<(), String> {
+) -> Result<std::thread::JoinHandle<()>, String> {
     std::thread::Builder::new()
         .name("zhuye-cef-ipc".into())
         .spawn(move || {
@@ -29,13 +29,18 @@ pub fn spawn_ipc_thread(
                 return;
             };
             rt.block_on(async move {
-                let Ok(stream) = TcpStream::connect(&addr).await else {
+                let Ok(Ok(stream)) = tokio::time::timeout(
+                    std::time::Duration::from_secs(3),
+                    TcpStream::connect(&addr),
+                )
+                .await
+                else {
                     let _ = cmd_tx.send(HostToSidecar::Shutdown);
                     pump.wake_now();
                     return;
                 };
                 let (mut r_half, mut w_half) = stream.into_split();
-                let writer = tokio::spawn(async move {
+                let writer = async move {
                     while let Some(ev) = ipc_rx.recv().await {
                         if let Ok(bytes) = encode_ipc_message(&ev)
                             && w_half.write_all(&bytes).await.is_err()
@@ -43,36 +48,46 @@ pub fn spawn_ipc_thread(
                             break;
                         }
                     }
-                });
-                loop {
-                    let mut len_buf = [0u8; 4];
-                    if r_half.read_exact(&mut len_buf).await.is_err() {
-                        break;
-                    }
-                    let len = u32::from_le_bytes(len_buf) as usize;
-                    if len == 0 || len > MAX_IPC_FRAME_BYTES {
-                        break;
-                    }
-                    let mut buf = vec![0u8; len];
-                    if r_half.read_exact(&mut buf).await.is_err() {
-                        break;
-                    }
-                    if let Ok(cmd) = serde_json::from_slice::<HostToSidecar>(&buf) {
-                        let is_shutdown = matches!(cmd, HostToSidecar::Shutdown);
-                        let send_err = cmd_tx.send(cmd).is_err();
-                        pump.wake_now();
-                        if send_err || is_shutdown {
+                    // 修复原因/依据：发送端关闭后显式 flush 确保错误/Ready 帧送达宿主。
+                    let _ = w_half.flush().await;
+                };
+                let reader = async {
+                    loop {
+                        let mut len_buf = [0u8; 4];
+                        if r_half.read_exact(&mut len_buf).await.is_err() {
                             break;
                         }
+                        let len = u32::from_le_bytes(len_buf) as usize;
+                        if len == 0 || len > MAX_IPC_FRAME_BYTES {
+                            break;
+                        }
+                        let mut buf = vec![0u8; len];
+                        if r_half.read_exact(&mut buf).await.is_err() {
+                            break;
+                        }
+                        if let Ok(cmd) = serde_json::from_slice::<HostToSidecar>(&buf) {
+                            let is_shutdown = matches!(cmd, HostToSidecar::Shutdown);
+                            let send_err = cmd_tx.send(cmd).is_err();
+                            pump.wake_now();
+                            if send_err || is_shutdown {
+                                break;
+                            }
+                        }
+                    }
+                };
+                tokio::select! {
+                    _ = reader => {
+                        let _ = cmd_tx.send(HostToSidecar::Shutdown);
+                        pump.wake_now();
+                    }
+                    _ = writer => {
+                        let _ = cmd_tx.send(HostToSidecar::Shutdown);
+                        pump.wake_now();
                     }
                 }
-                let _ = cmd_tx.send(HostToSidecar::Shutdown);
-                pump.wake_now();
-                writer.abort();
             });
         })
-        .map_err(|e| format!("启动 Sidecar IPC 线程失败: {e}"))?;
-    Ok(())
+        .map_err(|e| format!("启动 Sidecar IPC 线程失败: {e}"))
 }
 
 /// 定位 CEF Framework / 动态库根目录。
@@ -208,13 +223,46 @@ pub fn allocate_loopback_port() -> u16 {
         .map_or(0, |a| a.port())
 }
 
-/// 写入或覆盖 `--profile-dir/DevToolsActivePort` 以供旁路 `chrome-devtools-mcp` / `playwright-cli` 发现。
+/// 写入或覆盖 `--profile-dir/DevToolsActivePort`（拒绝软链并经 `0o600` 临时文件原子替换）以供旁路发现。
 pub fn ensure_devtools_active_port(profile_dir: &Path, port: u16) {
     if port == 0 {
         return;
     }
+    if std::fs::symlink_metadata(profile_dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        return;
+    }
     let path = profile_dir.join("DevToolsActivePort");
-    let _ = std::fs::write(path, format!("{port}\n/devtools/browser\n"));
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return;
+    }
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    use std::io::Write;
+    let nonce = RandomState::new().build_hasher().finish();
+    let tmp = profile_dir.join(format!(
+        ".DevToolsActivePort.{}.{nonce:x}.tmp",
+        std::process::id()
+    ));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let Ok(mut file) = opts.open(&tmp) else {
+        return;
+    };
+    let payload = format!("{port}\n/devtools/browser\n");
+    if file.write_all(payload.as_bytes()).is_err() || file.sync_all().is_err() {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+    drop(file);
+    if std::fs::rename(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
 /// macOS 必须注册实现 `CefAppProtocol` 的 `NSApplication` 子类。

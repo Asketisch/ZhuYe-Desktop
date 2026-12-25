@@ -158,3 +158,51 @@ fn ui_tree_budget_and_patch_work() {
         Err(UiBudgetError::TooDeep { .. })
     ));
 }
+
+#[test]
+fn security_bounds_reject_bad_paths_hosts_and_ui_patches() {
+    assert!(!is_safe_rel_asset_path("a\\b.wasm"));
+    assert!(!is_safe_rel_asset_path("C:evil.wasm"));
+    assert!(!is_safe_rel_asset_path("C:\\evil.wasm"));
+    assert!(!host_pattern_matches("*.example.com", ".example.com"));
+    assert!(!host_pattern_matches("*.example.com", "a..example.com"));
+
+    let mut root = UiNode::Column {
+        id: "root".into(),
+        gap: 4.0,
+        padding: 4.0,
+        align: UiAlign::Start,
+        children: vec![UiNode::Text {
+            id: "a".into(),
+            text: "orig".into(),
+            tone: UiTone::Default,
+            mono: false,
+        }],
+    };
+    let before = root.clone();
+    // 补丁引入重复节点 ID，应失败且保持原树未修改。
+    let err = apply_ui_patches(
+        &mut root,
+        &[UiPatch::AppendChild {
+            parent_id: "root".into(),
+            node: UiNode::Text {
+                id: "a".into(),
+                text: "dup".into(),
+                tone: UiTone::Default,
+                mono: false,
+            },
+        }],
+    );
+    assert!(matches!(err, Err(UiBudgetError::DuplicateNodeId { .. })));
+    assert_eq!(root, before);
+
+    let nan_node = UiNode::Progress {
+        id: "p".into(),
+        value: f32::NAN,
+        label: None,
+    };
+    assert!(matches!(
+        validate_ui_tree(&nan_node),
+        Err(UiBudgetError::NonFiniteNumber)
+    ));
+}

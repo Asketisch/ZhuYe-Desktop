@@ -14,6 +14,7 @@ use zhuye_stream::autopilot::AutopilotRunStatus;
 
 const DEFAULT_TICK_SECS: u64 = 30;
 const SIDE_CHANNEL_START_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_AUTOPILOT_RUN_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// 一个数据目录只允许一个桌面进程驱动 Autopilot。
 /// 获取系统锁后才能把前任进程遗留的运行标记为中断；重绑定沿用租约。
@@ -22,7 +23,7 @@ fn ensure_driver_lease(agent: &MinimalAgent) -> std::io::Result<bool> {
     if lease.is_some() {
         return Ok(true);
     }
-    let path = zhuye_config::paths::data_path_or_relative(&["autopilot", "driver.lock"]);
+    let path = agent.inner.host_workspace.autopilot_lock_path();
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -160,30 +161,40 @@ async fn run_reserved(
     run_id: String,
     cancel: CancellationToken,
 ) {
-    let result: Result<(), String> =
-        if let Some(name) = config.agent.filter(|name| !name.trim().is_empty()) {
-            let registry = agent.side_channel_registry();
-            let mut events = registry.subscribe_events();
-            match start_selected_side_channel(&agent, &name, &config.task_template).await {
-                Ok(side_id) => {
-                    wait_side_channel_terminal(&registry, &side_id, &mut events, &cancel).await
-                }
-                Err(error) => Err(error),
-            }
-        } else {
-            let submission = Submission::user_input(config.task_template);
-            match crate::state::submit::submit_and_observe_turn(&agent, submission).await {
-                Err(error) => Err(format!("autopilot submission failed: {error:#}")),
-                Ok(outcome_rx) => {
-                    tokio::select! {
-                        _ = cancel.cancelled() => Err("autopilot driver stopped".into()),
-                        received = outcome_rx => received.unwrap_or_else(|_| {
-                            Err("autopilot turn observer closed before completion".into())
-                        }),
+    let deadline = tokio::time::Instant::now() + MAX_AUTOPILOT_RUN_TIMEOUT;
+    let result: Result<(), String> = if let Some(name) =
+        config.agent.filter(|name| !name.trim().is_empty())
+    {
+        let registry = agent.side_channel_registry();
+        let mut events = registry.subscribe_events();
+        match start_selected_side_channel(&agent, &name, &config.task_template).await {
+            Ok(side_id) => {
+                tokio::select! {
+                    _ = tokio::time::sleep_until(deadline) => {
+                        Err("autopilot side-channel timed out".into())
                     }
+                    outcome = wait_side_channel_terminal(&registry, &side_id, &mut events, &cancel) => outcome,
                 }
             }
-        };
+            Err(error) => Err(error),
+        }
+    } else {
+        let submission = Submission::user_input(config.task_template);
+        match crate::state::submit::submit_and_observe_turn(&agent, submission).await {
+            Err(error) => Err(format!("autopilot submission failed: {error:#}")),
+            Ok(outcome_rx) => {
+                tokio::select! {
+                    _ = cancel.cancelled() => Err("autopilot driver stopped".into()),
+                    _ = tokio::time::sleep_until(deadline) => {
+                        Err("autopilot turn timed out".into())
+                    }
+                    received = outcome_rx => received.unwrap_or_else(|_| {
+                        Err("autopilot turn observer closed before completion".into())
+                    }),
+                }
+            }
+        }
+    };
     let (status, error) = match result {
         Ok(()) => (AutopilotRunStatus::Success, None),
         Err(error) => (AutopilotRunStatus::Failed, Some(error)),

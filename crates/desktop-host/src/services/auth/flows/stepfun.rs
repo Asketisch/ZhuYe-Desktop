@@ -189,7 +189,12 @@ where
             }
         };
         let status = resp.status();
-        let bytes = resp.bytes().await.unwrap_or_default();
+        let bytes = crate::http_client::read_bounded_bytes(
+            resp,
+            crate::http_client::DEFAULT_JSON_MAX_BYTES,
+        )
+        .await
+        .unwrap_or_default();
         if !status.is_success() {
             let code = status.as_u16();
             if code == 408 || code == 429 || code >= 500 {

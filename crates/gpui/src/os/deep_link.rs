@@ -65,7 +65,7 @@ pub fn handle_plugin_deep_link(raw: &str, cx: &mut App) -> bool {
         snap.contributes
             .uri_handlers
             .iter()
-            .find(|u| link.path.starts_with(&u.path_prefix))
+            .find(|u| path_matches_prefix(&link.path, &u.path_prefix))
             .map(|u| u.command.clone())
     });
     let Some(command_id) = handler_cmd else {
@@ -103,6 +103,20 @@ pub fn handle_plugin_deep_link(raw: &str, cx: &mut App) -> bool {
     true
 }
 
+fn path_matches_prefix(path: &str, prefix: &str) -> bool {
+    if prefix.is_empty() {
+        return false;
+    }
+    if prefix.ends_with('/') {
+        path.starts_with(prefix)
+    } else {
+        path == prefix
+            || path
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('/'))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,5 +132,18 @@ mod tests {
         assert!(parse_plugin_deep_link("zhuye://ext/../evil").is_none());
         assert!(parse_plugin_deep_link("zhuye://ext/%2e%2e/evil").is_none());
         assert!(parse_plugin_deep_link("zhuye://other/a/b").is_none());
+    }
+
+    #[test]
+    fn path_prefix_matching_enforces_segment_boundary() {
+        assert!(path_matches_prefix("/open", "/open"));
+        assert!(path_matches_prefix("/open/item", "/open"));
+        assert!(!path_matches_prefix("/open-evil", "/open"));
+        assert!(path_matches_prefix("/open/", "/open/"));
+        assert!(path_matches_prefix("/open/item", "/open/"));
+        assert!(!path_matches_prefix("/open", "/open/"));
+        assert!(!path_matches_prefix("/open-evil", "/open/"));
+        assert!(path_matches_prefix("/anything", "/"));
+        assert!(!path_matches_prefix("/open", ""));
     }
 }

@@ -10,11 +10,14 @@
 //! `SeqCst` 栅栏，写完元数据与像素后再 `Release` 置偶，最后发布 `active_slot` 与全局单调帧号 `global_seq`；
 //! 读端仅当拷贝前后该槽偶版本号 `s1 == s2` 时才接受整帧，彻底消除撕裂读与 UB。
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
 
 use memmap2::{Mmap, MmapMut};
+
+#[path = "shm_open.rs"]
+mod shm_open;
 
 /// 共享内存文件头部魔数。
 pub const SHM_MAGIC: [u8; 8] = *b"ZHUYESHM";
@@ -137,12 +140,7 @@ impl ShmTripleBufferWriter {
             std::fs::create_dir_all(parent)?;
         }
         let (cap, slot_stride, total, cap_u32) = compute_layout(slot_capacity)?;
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&path)?;
+        let file = shm_open::open_shm_create(&path)?;
         file.set_len(total as u64)?;
         // Safety: 文件已扩容至 `total` 字节并独占初始化头部，无其他未同步映射。
         let mut mmap = unsafe { MmapMut::map_mut(&file)? };
@@ -176,7 +174,7 @@ impl ShmTripleBufferWriter {
     /// 打开已初始化的共享内存环（保留原 inode 与读端映射）；若文件不存在或头部无效则创建。
     pub fn open_or_create(path: impl AsRef<Path>, slot_capacity: usize) -> std::io::Result<Self> {
         let path_ref = path.as_ref();
-        if let Ok(file) = OpenOptions::new().read(true).write(true).open(path_ref)
+        if let Ok(file) = shm_open::open_shm_rw(path_ref)
             && let Ok(meta) = file.metadata()
             && let Ok(meta_len) = usize::try_from(meta.len())
             && meta_len >= SHM_HEADER_BYTES
@@ -360,7 +358,7 @@ pub struct ShmTripleBufferReader {
 impl ShmTripleBufferReader {
     /// 打开已有共享内存文件并校验魔数、版本与三槽边界。
     pub fn open(path: impl AsRef<Path>) -> std::io::Result<Self> {
-        let file = OpenOptions::new().read(true).open(path.as_ref())?;
+        let file = shm_open::open_shm_ro(path.as_ref())?;
         let meta_len = usize::try_from(file.metadata()?.len()).map_err(|_| {
             std::io::Error::new(std::io::ErrorKind::InvalidData, "SHM 文件长度超出地址空间")
         })?;

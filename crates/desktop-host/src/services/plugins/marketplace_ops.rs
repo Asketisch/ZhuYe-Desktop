@@ -5,7 +5,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use zhuye_plugin::manifest::{MarketplaceManifest, MarketplaceSource};
 use zhuye_plugin::marketplace::{MarketplaceFetchRouter, MarketplaceUpdater};
-use zhuye_plugin::{KnownMarketplace, KnownMarketplacesFile, MarketplaceName, PluginScope};
+use zhuye_plugin::{KnownMarketplace, MarketplaceName, PluginScope};
+
+pub(crate) use super::marketplace_fs::load_known_marketplaces_file;
+pub(super) use super::marketplace_fs::{
+    copy_dir_recursive, copy_executable, exe_file_name, is_symlink, write_known_marketplaces_file,
+};
 
 use crate::domain::download_mirrors::{
     DownloadAccelerationOptions, MirrorMode, resolve_github_candidates_with_mode,
@@ -366,6 +371,13 @@ async fn download_github_repo_tarball(
     accel: &DownloadAccelerationOptions,
 ) -> HostResult<PathBuf> {
     let ref_part = git_ref.unwrap_or("HEAD");
+    if !super::release_checksums::is_safe_github_repo(repo)
+        || !super::release_checksums::is_safe_git_ref(ref_part)
+    {
+        return Err(HostError {
+            msg: format!("非法的 GitHub 市场仓库或引用: {repo} / {ref_part}"),
+        });
+    }
     let raw_url = format!("https://codeload.github.com/{repo}/tar.gz/{ref_part}");
     let cands = resolve_github_candidates_with_mode(&raw_url, "archive.tar.gz", None, accel);
     let tmp = tempfile::tempdir().map_err(|e| HostError {
@@ -395,7 +407,21 @@ async fn download_github_repo_tarball(
         extracted
     };
 
+    if is_symlink(dest_dir) || dest_dir.parent().is_some_and(is_symlink) {
+        return Err(HostError {
+            msg: format!("拒绝覆盖符号链接市场路径: {}", dest_dir.display()),
+        });
+    }
     if dest_dir.exists() {
+        let managed = zhuye_plugin::default_plugins_root()
+            .and_then(|r| r.join("marketplaces").canonicalize().ok());
+        if let Some(root) = managed
+            && !dest_dir.canonicalize().is_ok_and(|c| c.starts_with(&root))
+        {
+            return Err(HostError {
+                msg: format!("拒绝清理受管目录外的市场路径: {}", dest_dir.display()),
+            });
+        }
         std::fs::remove_dir_all(dest_dir).map_err(|e| HostError {
             msg: format!("清理旧市场缓存失败: {e}"),
         })?;
@@ -407,82 +433,6 @@ async fn download_github_repo_tarball(
     }
     copy_dir_recursive(&source_root, dest_dir).map_err(|msg| HostError { msg })?;
     Ok(dest_dir.to_path_buf())
-}
-
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dst).map_err(|e| format!("创建目录 {} 失败: {e}", dst.display()))?;
-    for entry in
-        std::fs::read_dir(src).map_err(|e| format!("读目录 {} 失败: {e}", src.display()))?
-    {
-        let entry = entry.map_err(|e| format!("遍历目录失败: {e}"))?;
-        let ty = entry
-            .file_type()
-            .map_err(|e| format!("读文件类型失败: {e}"))?;
-        if ty.is_symlink() {
-            continue;
-        }
-        let target = dst.join(entry.file_name());
-        if ty.is_dir() {
-            copy_dir_recursive(&entry.path(), &target)?;
-        } else if ty.is_file() {
-            std::fs::copy(entry.path(), &target)
-                .map_err(|e| format!("复制文件 {} 失败: {e}", target.display()))?;
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn load_known_marketplaces_file(path: &Path) -> HostResult<KnownMarketplacesFile> {
-    if !path.exists() {
-        return Ok(KnownMarketplacesFile::new());
-    }
-    let text = std::fs::read_to_string(path).map_err(|e| HostError {
-        msg: format!("read marketplaces.json failed: {e}"),
-    })?;
-    serde_json::from_str(&text).map_err(|e| HostError {
-        msg: format!("parse marketplaces.json failed: {e}"),
-    })
-}
-
-fn write_known_marketplaces_file(path: &Path, file: &KnownMarketplacesFile) -> HostResult<()> {
-    let json = serde_json::to_string_pretty(file).map_err(|e| HostError {
-        msg: format!("serialize marketplaces.json failed: {e}"),
-    })?;
-    crate::persistence::write_atomic(path, json.as_bytes()).map_err(|e| HostError {
-        msg: format!("write marketplaces.json failed: {e}"),
-    })
-}
-
-fn is_symlink(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
-}
-
-pub(super) fn exe_file_name(base: &str) -> String {
-    if cfg!(windows) {
-        format!("{base}.exe")
-    } else {
-        base.to_string()
-    }
-}
-
-pub(super) fn copy_executable(src: &Path, dst: &Path) -> HostResult<()> {
-    if let Some(parent) = dst.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| HostError {
-            msg: format!("创建目录失败: {e}"),
-        })?;
-    }
-    let tmp = dst.with_extension("tmp");
-    std::fs::copy(src, &tmp).map_err(|e| HostError {
-        msg: format!("复制二进制 {} 失败: {e}", src.display()),
-    })?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
-    }
-    std::fs::rename(&tmp, dst).map_err(|e| HostError {
-        msg: format!("落盘二进制 {} 失败: {e}", dst.display()),
-    })
 }
 
 #[cfg(test)]

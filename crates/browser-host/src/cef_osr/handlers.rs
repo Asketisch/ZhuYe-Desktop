@@ -115,7 +115,7 @@ wrap_dialog_handler! {
                 .map(|list| list.clone().into_iter().collect())
                 .unwrap_or_default();
             let mode_s = format!("{mode:?}").to_ascii_lowercase();
-            let _ = self.state.ipc_tx.send(SidecarToHost::FileChooserRequested {
+            let _ = self.state.ipc_tx.try_send(SidecarToHost::FileChooserRequested {
                 tab_id: self.state.tab_id.clone(),
                 mode: mode_s,
                 accept_filters: filters,
@@ -149,7 +149,7 @@ wrap_jsdialog_handler! {
             } else {
                 "alert"
             };
-            let _ = self.state.ipc_tx.send(SidecarToHost::CdpEvent {
+            let _ = self.state.ipc_tx.try_send(SidecarToHost::CdpEvent {
                 tab_id: self.state.tab_id.clone(),
                 session_id: None,
                 method: "Page.javascriptDialogOpening".into(),
@@ -177,7 +177,7 @@ wrap_jsdialog_handler! {
             is_reload: c_int,
             callback: Option<&mut JsdialogCallback>,
         ) -> c_int {
-            let _ = self.state.ipc_tx.send(SidecarToHost::CdpEvent {
+            let _ = self.state.ipc_tx.try_send(SidecarToHost::CdpEvent {
                 tab_id: self.state.tab_id.clone(),
                 session_id: None,
                 method: "Page.javascriptDialogOpening".into(),
@@ -221,7 +221,7 @@ wrap_life_span_handler! {
         ) -> c_int {
             let url = target_url.map(ToString::to_string).unwrap_or_default();
             if !url.is_empty() {
-                let _ = self.state.ipc_tx.send(SidecarToHost::CdpEvent {
+                let _ = self.state.ipc_tx.try_send(SidecarToHost::CdpEvent {
                     tab_id: self.state.tab_id.clone(),
                     session_id: None,
                     method: "Target.targetCreated".into(),
@@ -280,7 +280,7 @@ fn emit_download_progress(
     } else {
         suggested
     };
-    let _ = state.ipc_tx.send(SidecarToHost::DownloadUpdated {
+    let _ = state.ipc_tx.try_send(SidecarToHost::DownloadUpdated {
         item: IpcDownloadItem {
             id: item.id().to_string(),
             tab_id: state.tab_id.clone(),

@@ -56,13 +56,23 @@ pub fn diff_ratio_bar(
     del_color: Hsla,
     track_color: Hsla,
 ) -> AnyElement {
-    let total = added + removed;
-    if total == 0 {
+    let total = added.saturating_add(removed);
+    if total == 0 || !bar_width.is_finite() || bar_width <= 0.0 {
         return div().into_any_element();
     }
-    let add_w = ((added as f32 / total as f32) * bar_width)
-        .clamp(if added > 0 { 2.0 } else { 0.0 }, bar_width);
-    let del_w = (bar_width - add_w).max(if removed > 0 { 2.0 } else { 0.0 });
+    let min_add = if added > 0 {
+        2.0_f32.min(bar_width)
+    } else {
+        0.0
+    };
+    let min_del = if removed > 0 {
+        2.0_f32.min(bar_width)
+    } else {
+        0.0
+    };
+    let max_add = (bar_width - min_del).max(min_add);
+    let add_w = ((added as f32 / total as f32) * bar_width).clamp(min_add, max_add);
+    let del_w = (bar_width - add_w).max(0.0);
     div()
         .w(px(bar_width))
         .h(px(bar_height))

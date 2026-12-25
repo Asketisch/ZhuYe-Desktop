@@ -101,7 +101,10 @@ where
         .await
         .map_err(|e| format!("获取小米登录页失败: {e}"))?;
     let lp_status = lp_resp.status();
-    let lp_text = lp_resp.text().await.unwrap_or_default();
+    let lp_text =
+        crate::http_client::read_bounded_text(lp_resp, crate::http_client::DEFAULT_JSON_MAX_BYTES)
+            .await
+            .unwrap_or_default();
     let lp_json = parse_xiaomi_guard_json(&lp_text).ok_or_else(|| {
         format!(
             "小米登录入口返回格式异常 (HTTP {}): {}",
@@ -155,7 +158,12 @@ where
         match resp {
             Ok(r) if r.status().is_success() => {
                 consecutive_errs = 0;
-                let text = r.text().await.unwrap_or_default();
+                let text = crate::http_client::read_bounded_text(
+                    r,
+                    crate::http_client::DEFAULT_JSON_MAX_BYTES,
+                )
+                .await
+                .unwrap_or_default();
                 if let Some(v) = parse_xiaomi_guard_json(&text) {
                     let pt = v
                         .get("passToken")

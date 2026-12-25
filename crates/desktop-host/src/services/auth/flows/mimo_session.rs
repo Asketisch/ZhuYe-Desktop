@@ -102,7 +102,10 @@ pub(super) async fn establish_mimo_session(
             current_url = next.into();
             continue;
         }
-        let body_text = resp.text().await.unwrap_or_default();
+        let body_text =
+            crate::http_client::read_bounded_text(resp, crate::http_client::DEFAULT_JSON_MAX_BYTES)
+                .await
+                .unwrap_or_default();
         let me: Value = serde_json::from_str(&body_text).unwrap_or(Value::Null);
         let biz_code = me.get("code").and_then(Value::as_i64).unwrap_or(-1);
         if !status.is_success() || biz_code != 0 || site_cookies.is_empty() {
@@ -135,7 +138,13 @@ pub(super) async fn probe_token_plan(
     if detail_resp.status() != reqwest::StatusCode::UNAUTHORIZED {
         return None;
     }
-    let body: Value = detail_resp.json().await.ok()?;
+    let detail_bytes = crate::http_client::read_bounded_bytes(
+        detail_resp,
+        crate::http_client::DEFAULT_JSON_MAX_BYTES,
+    )
+    .await
+    .ok()?;
+    let body: Value = serde_json::from_slice(&detail_bytes).ok()?;
     let login_url = body.get("loginUrl").and_then(Value::as_str)?;
     let mut jar = initial_xiaomi_cookies(user_id, c_user_id, pass_token, device_id);
     let mut plat_cookies: BTreeMap<String, String> = BTreeMap::new();
@@ -171,7 +180,13 @@ pub(super) async fn probe_token_plan(
             continue;
         }
         if r.status().is_success() {
-            detail_json = r.json().await.ok()?;
+            let bytes = crate::http_client::read_bounded_bytes(
+                r,
+                crate::http_client::DEFAULT_JSON_MAX_BYTES,
+            )
+            .await
+            .ok()?;
+            detail_json = serde_json::from_slice(&bytes).ok()?;
         }
         break;
     }

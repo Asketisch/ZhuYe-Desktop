@@ -147,15 +147,17 @@ pub fn run_cef_sidecar(cfg: SidecarConfig) -> Result<(), String> {
 
     let pump = PumpScheduler::new();
     let (cmd_tx, cmd_rx) = std_mpsc::channel::<HostToSidecar>();
-    let (ipc_tx, ipc_rx) = tokio_mpsc::unbounded_channel::<SidecarToHost>();
-    spawn_ipc_thread(cfg.connect_addr.clone(), cmd_tx, ipc_rx, pump.clone())?;
+    let (ipc_tx, ipc_rx) = tokio_mpsc::channel::<SidecarToHost>(512);
+    let ipc_thread = spawn_ipc_thread(cfg.connect_addr.clone(), cmd_tx, ipc_rx, pump.clone())?;
 
     let cdp_port = allocate_loopback_port();
-    let profile_dir = cfg
-        .profile_dir
-        .clone()
-        .unwrap_or_else(|| std::env::temp_dir().join("zhuye-cef-profile"));
-    let _ = std::fs::create_dir_all(&profile_dir);
+    let profile_dir = match cfg.profile_dir.clone() {
+        Some(dir) => {
+            let _ = std::fs::create_dir_all(&dir);
+            dir
+        }
+        None => create_private_temp_dir("zhuye-cef-profile")?,
+    };
 
     let settings = build_cef_settings(&cef_dir, &profile_dir, cdp_port);
     let args = cef::args::Args::new();
@@ -167,10 +169,13 @@ pub fn run_cef_sidecar(cfg: SidecarConfig) -> Result<(), String> {
         std::ptr::null_mut(),
     ) == 0
     {
-        let _ = ipc_tx.send(SidecarToHost::Error {
+        let _ = ipc_tx.try_send(SidecarToHost::Error {
             tab_id: None,
             message: "cef::initialize 返回 0，CEF 主进程初始化失败".to_string(),
         });
+        // 修复原因/依据：丢弃发送端并等待 IPC 线程刷出 Error 帧后再退出，避免宿主只收到断链。
+        drop(ipc_tx);
+        let _ = ipc_thread.join();
         return Err("cef::initialize 返回失败".to_string());
     }
 
@@ -182,7 +187,7 @@ pub fn run_cef_sidecar(cfg: SidecarConfig) -> Result<(), String> {
     let auth_token = std::env::var("ZHUYE_SIDECAR_TOKEN")
         .ok()
         .filter(|s| !s.is_empty());
-    let _ = ipc_tx.send(SidecarToHost::Ready {
+    let _ = ipc_tx.try_send(SidecarToHost::Ready {
         protocol_version: IPC_PROTOCOL_VERSION,
         cef_active: true,
         cdp_port: Some(cdp_port),
@@ -192,13 +197,7 @@ pub fn run_cef_sidecar(cfg: SidecarConfig) -> Result<(), String> {
     });
 
     let mut tabs: HashMap<BrowserTabId, ActiveCefTab> = HashMap::new();
-    let dl_root = std::env::temp_dir().join(format!("zhuye-downloads-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dl_root);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dl_root, std::fs::Permissions::from_mode(0o700));
-    }
+    let dl_root = create_private_temp_dir("zhuye-downloads")?;
     #[cfg(target_os = "macos")]
     let mach_client = MachSurfaceClient::from_env(cfg.surf_service.as_deref()).map(Arc::new);
     let download_dir = Arc::new(Mutex::new(dl_root));
@@ -248,6 +247,37 @@ pub fn run_cef_sidecar(cfg: SidecarConfig) -> Result<(), String> {
     Ok(())
 }
 
+fn create_private_temp_dir(prefix: &str) -> Result<PathBuf, String> {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let base = std::env::temp_dir();
+    for _ in 0..8 {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let nonce = RandomState::new().build_hasher().finish();
+        let dir = base.join(format!(
+            "{prefix}-{}-{nanos:x}-{nonce:x}",
+            std::process::id()
+        ));
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        match builder.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(format!("创建私有临时目录失败 ({prefix}): {err}")),
+        }
+    }
+    Err(format!("创建私有临时目录重试耗尽 ({prefix})"))
+}
+
 fn target_windowless_fps() -> i32 {
     std::env::var("ZHUYE_CEF_FPS")
         .ok()
@@ -260,7 +290,7 @@ fn handle_cef_command(
     cmd: HostToSidecar,
     tabs: &mut HashMap<BrowserTabId, ActiveCefTab>,
     download_dir: &Arc<Mutex<PathBuf>>,
-    ipc_tx: &tokio_mpsc::UnboundedSender<SidecarToHost>,
+    ipc_tx: &tokio_mpsc::Sender<SidecarToHost>,
     #[cfg(target_os = "macos")] mach_client: Option<&Arc<MachSurfaceClient>>,
 ) -> bool {
     match cmd {
@@ -273,6 +303,19 @@ fn handle_cef_command(
             shm_path,
             tab_slot,
         } => {
+            // 修复原因/依据：重复 tab_id 创建前先关闭旧浏览器并释放旧 Mach 槽位，防止句柄泄漏。
+            if let Some(old_tab) = tabs.remove(&tab_id) {
+                #[cfg(target_os = "macos")]
+                if let (Some(slot), Some(client)) = (old_tab.render.tab_slot(), mach_client) {
+                    client.remove_tab_slot(slot);
+                }
+                if let Ok(g) = old_tab.state.browser.lock()
+                    && let Some(b) = g.as_ref()
+                    && let Some(host) = b.host()
+                {
+                    host.close_browser(1);
+                }
+            }
             let url = initial_url.unwrap_or_else(|| "about:blank".to_string());
             let render = TabRenderShared::new(
                 tab_id.clone(),
@@ -332,8 +375,17 @@ fn handle_cef_command(
                 if needs_attach && let Some(host) = browser.host() {
                     attach_devtools_observer(&state, &host);
                 }
+                tabs.insert(tab_id, ActiveCefTab { state, render });
+            } else {
+                #[cfg(target_os = "macos")]
+                if let (Some(slot), Some(client)) = (render.tab_slot(), mach_client) {
+                    client.remove_tab_slot(slot);
+                }
+                let _ = ipc_tx.try_send(SidecarToHost::Error {
+                    tab_id: Some(tab_id),
+                    message: "CEF 创建浏览器标签页失败".to_string(),
+                });
             }
-            tabs.insert(tab_id, ActiveCefTab { state, render });
         }
         HostToSidecar::CloseTab { tab_id } => {
             if let Some(tab) = tabs.remove(&tab_id) {
@@ -405,7 +457,7 @@ fn handle_cef_command(
                     pkt["sessionId"] = json!(sid);
                 }
                 if host.send_dev_tools_message(Some(pkt.to_string().as_bytes())) == 0 {
-                    let _ = ipc_tx.send(SidecarToHost::CdpResponse {
+                    let _ = ipc_tx.try_send(SidecarToHost::CdpResponse {
                         tab_id,
                         request_id,
                         result: None,
@@ -413,7 +465,7 @@ fn handle_cef_command(
                     });
                 }
             } else {
-                let _ = ipc_tx.send(SidecarToHost::CdpResponse {
+                let _ = ipc_tx.try_send(SidecarToHost::CdpResponse {
                     tab_id,
                     request_id,
                     result: None,
@@ -427,7 +479,7 @@ fn handle_cef_command(
             }
         }
         HostToSidecar::Ping { seq } => {
-            let _ = ipc_tx.send(SidecarToHost::Pong { seq });
+            let _ = ipc_tx.try_send(SidecarToHost::Pong { seq });
         }
         HostToSidecar::Shutdown => return false,
     }

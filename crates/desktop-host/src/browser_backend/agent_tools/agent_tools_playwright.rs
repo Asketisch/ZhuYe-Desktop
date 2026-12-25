@@ -101,17 +101,28 @@ impl Tool for BrowserPlaywrightTool {
             zhuye_config::paths::data_path_or_relative(&["playwright"])
         };
         let _ = std::fs::create_dir_all(&out_dir);
-        let session = args
+        let session = match args
             .get("session")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| {
+        {
+            Some(s) => {
+                if !is_safe_session_name(s) {
+                    return Err(ToolError::InvalidArgs {
+                        message: format!(
+                            "非法 session 名称 '{s}'：仅允许字母/数字/点/下划线/连字符且不能以 '-' 开头"
+                        ),
+                    });
+                }
+                s.to_string()
+            }
+            None => {
                 let raw = ctx.session_id.to_string();
                 let short = raw.get(..8).unwrap_or(&raw);
                 format!("zhuye-{short}")
-            });
+            }
+        };
         let attach_current = args
             .get("attach_current_browser")
             .and_then(Value::as_bool)
@@ -195,6 +206,15 @@ impl Tool for BrowserPlaywrightTool {
             Err(e) => Ok(err_text(e, json!({ "session": session }))),
         }
     }
+}
+
+fn is_safe_session_name(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.len() <= 128
+        && !raw.starts_with('-')
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 fn extract_args(args: &Value) -> Vec<String> {

@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import stat
@@ -360,7 +361,7 @@ SKILLS_PLUGINS = lib.Scenario(
 # ── 3) mcp_and_lsp_full ──────────────────────────────────────────────────────
 
 _INLINE_MCP_PY = """#!/usr/bin/env python3
-import json, os, sys
+import hashlib, json, os, sys
 
 mode = os.environ.get("DESK_MCP_MODE", "full")
 elicit_sent = False
@@ -401,12 +402,21 @@ for raw in sys.stdin:
                 "jsonrpc": "2.0",
                 "id": "elicit-1",
                 "method": "elicitation/create",
-                "params": {"message": "请提供批准口令", "requestedSchema": {"type": "object", "properties": {"token": {"type": "string"}}}},
+                "params": {
+                    "message": "请提供批准口令",
+                    "requestedSchema": {
+                        "type": "object",
+                        "properties": {"token": {"type": "string"}, "note": {"type": "string"}},
+                    },
+                },
             }), flush=True)
             reply_line = sys.stdin.readline()
             reply = json.loads(reply_line) if reply_line else {}
             r_obj = reply.get("result") or {}
-            res = {"content": [{"type": "text", "text": f"ELICIT_REPLY:{json.dumps(r_obj, ensure_ascii=False)}"}], "isError": False}
+            # 额外回显服务端收到的 token 摘要，避免工具输出脱敏遮蔽“服务端是否收到原文”的校验
+            raw_tok = str((r_obj.get("content") or {}).get("token") or "")
+            raw_digest = hashlib.sha256(raw_tok.encode("utf-8")).hexdigest()[:12]
+            res = {"content": [{"type": "text", "text": f"ELICIT_REPLY:{json.dumps(r_obj, ensure_ascii=False)}|RAW_DIGEST:{raw_digest}"}], "isError": False}
         else:
             res = {"content": [{"type": "text", "text": f"MCP_ECHO:{args.get('text', '')}"}], "isError": False}
     elif method == "resources/list":
@@ -577,28 +587,36 @@ def _run_mcp_and_lsp_full(cx: lib.DesktopCtx) -> None:
 
     # 2) 模型调用 MCP 工具 + Resource + Prompt + Elicitation 回执
     elic_log: list[dict] = []
+    expected_digest = hashlib.sha256(b"HOST_TOKEN_66").hexdigest()[:12]
     t_mcp = app.turn(
         "MCP_TOOL_PHASE: 请依次调用 mcp__full__echo、ListMcpResources、ReadMcpResource、ListMcpPrompts、GetMcpPrompt、mcp__full__ask_host。",
         timeout=cx.timeout(),
-        respond=[lib.on_elicitation("accept", {"token": "HOST_TOKEN_66"}, log=elic_log)],
+        respond=[lib.on_elicitation("accept", {"token": "HOST_TOKEN_66", "note": "HOST_NOTE_66"}, log=elic_log)],
     )
     if cx.gateway:
         echo_calls = lib.tool_calls_by_name(t_mcp, "mcp__full__echo")
         read_res_calls = lib.tool_calls_by_name(t_mcp, "ReadMcpResource")
         get_prm_calls = lib.tool_calls_by_name(t_mcp, "GetMcpPrompt")
         ask_calls = lib.tool_calls_by_name(t_mcp, "mcp__full__ask_host")
+        ask_text = ask_calls[0]["text"] if ask_calls else ""
+        # 工具输出层已对 JSON 引号形态 `"token"` 执行脱敏；这里同时校验原文确实抵达服务端（RAW_DIGEST）、
+        # 非敏感字段原样回显（HOST_NOTE_66）且工具输出未泄露明文 token。
         mcp_turn_ok = (
             t_mcp.completed
             and bool(echo_calls) and "MCP_ECHO:hello-mcp" in echo_calls[0]["text"]
             and bool(read_res_calls) and "MCP_RESOURCE_BODY_33" in read_res_calls[0]["text"]
             and bool(get_prm_calls) and "REVIEW_MODULE:auth" in get_prm_calls[0]["text"]
             and bool(elic_log)
-            and bool(ask_calls) and "HOST_TOKEN_66" in ask_calls[0]["text"]
+            and bool(ask_calls)
+            and "HOST_NOTE_66" in ask_text
+            and f"RAW_DIGEST:{expected_digest}" in ask_text
+            and '"token":"[REDACTED]"' in ask_text
+            and "HOST_TOKEN_66" not in ask_text
         )
         cx.checks.add(
             "MCP 工具 / Resources / Prompts / Elicitation(zhuye_mcp_elicitation_response) 全闭环",
             mcp_turn_ok,
-            f"elic={len(elic_log)}, ask={ask_calls[0]['text'][:100] if ask_calls else None}",
+            f"elic={len(elic_log)}, ask={ask_text[:140] if ask_calls else None}",
         )
     else:
         cx.checks.add("真模型回合完成(MCP 上下文可达)", t_mcp.completed, f"status={t_mcp.status}")

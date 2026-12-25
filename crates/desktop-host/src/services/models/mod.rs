@@ -48,12 +48,12 @@ pub(super) async fn read_bounded_body(resp: reqwest::Response, limit: u64) -> Ho
         let chunk = chunk.map_err(|error| HostError {
             msg: format!("failed to read response: {error}"),
         })?;
-        bytes.extend_from_slice(&chunk);
-        if bytes.len() as u64 > limit {
+        if (bytes.len() as u64).saturating_add(chunk.len() as u64) > limit {
             return Err(HostError {
                 msg: format!("response exceeds {limit} byte limit"),
             });
         }
+        bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
 }

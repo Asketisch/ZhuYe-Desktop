@@ -84,6 +84,7 @@ pub(super) fn spawn_gpui_scoped_consumer(
     agent: MinimalAgent,
     cx: &mut App,
 ) {
+    let hints_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
     cx.spawn(async move |cx| {
         while let Some(first) = rx.next().await {
             if is_streaming_delta(&first) {
@@ -92,11 +93,11 @@ pub(super) fn spawn_gpui_scoped_consumer(
 
             let mut events = Vec::with_capacity(16);
             let mut desktop_events = Vec::new();
-            let mut had_gap = false;
+            let mut dropped_total = 0u64;
             let mut sync_plugins = false;
             match first {
                 ScopedSignal::Event(scoped) => events.push(*scoped),
-                ScopedSignal::LagGap(_) => had_gap = true,
+                ScopedSignal::LagGap(dropped) => dropped_total = dropped_total.saturating_add(dropped),
                 ScopedSignal::SyncPlugins => sync_plugins = true,
                 ScopedSignal::DesktopPlugin(ev) => desktop_events.push(*ev),
             }
@@ -105,10 +106,19 @@ pub(super) fn spawn_gpui_scoped_consumer(
             {
                 match next {
                     ScopedSignal::Event(scoped) => events.push(*scoped),
-                    ScopedSignal::LagGap(_) => had_gap = true,
+                    ScopedSignal::LagGap(dropped) => {
+                        dropped_total = dropped_total.saturating_add(dropped);
+                    }
                     ScopedSignal::SyncPlugins => sync_plugins = true,
                     ScopedSignal::DesktopPlugin(ev) => desktop_events.push(*ev),
                 }
+            }
+            let had_gap = dropped_total > 0;
+            if had_gap {
+                tracing::warn!(
+                    dropped = dropped_total,
+                    "统一作用域事件通道滞后，已丢弃事件并将触发重同步"
+                );
             }
             if !sync_plugins {
                 sync_plugins = events.iter().any(|s| {
@@ -123,6 +133,7 @@ pub(super) fn spawn_gpui_scoped_consumer(
                 });
             }
 
+            let hints_gen_ref = Arc::clone(&hints_gen);
             cx.update(|cx| {
                 if let Some(handle) = cx.try_global::<AgentStoreHandle>().cloned() {
                     handle.0.update(cx, |store, cx| {
@@ -131,11 +142,20 @@ pub(super) fn spawn_gpui_scoped_consumer(
                 }
                 if sync_plugins {
                     crate::ui::nav::ShellActions::sync_active_plugins(cx);
-                    zhuye_desktop_host::services::desktop_plugins::refresh_desktop_plugins(&agent);
-                    if let Some(store_ent) = PluginUiStore::handle(cx) {
-                        let agent_hints = agent.clone();
-                        let host_opt = cx.try_global::<crate::app::HostRuntime>().cloned();
-                        if let Some(host) = host_opt {
+                    if let Some(host) = cx.try_global::<crate::app::HostRuntime>().cloned() {
+                        // 修复原因/依据：refresh_desktop_plugins 包含同步磁盘扫描，必须移出 UI 主线程。
+                        host.spawn_agent(|agent_bg| async move {
+                            let _ = tokio::task::spawn_blocking(move || {
+                                zhuye_desktop_host::services::desktop_plugins::refresh_desktop_plugins(
+                                    &agent_bg,
+                                );
+                            })
+                            .await;
+                        });
+                        if let Some(store_ent) = PluginUiStore::handle(cx) {
+                            let agent_hints = agent.clone();
+                            let my_gen = hints_gen_ref.fetch_add(1, Ordering::Relaxed) + 1;
+                            let gen_check = Arc::clone(&hints_gen_ref);
                             cx.spawn(async move |cx| {
                                 if let Ok(hints) = host
                                     .spawn(async move {
@@ -145,6 +165,7 @@ pub(super) fn spawn_gpui_scoped_consumer(
                                         .await
                                     })
                                     .await
+                                    && gen_check.load(Ordering::Relaxed) == my_gen
                                 {
                                     cx.update(|cx| {
                                         store_ent.update(cx, |store, cx| {
