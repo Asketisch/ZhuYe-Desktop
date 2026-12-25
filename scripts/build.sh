@@ -40,6 +40,7 @@ LOCKED=false
 UNIVERSAL=false
 SYNC_APP=false
 WITH_CEF=true
+WITH_REMOTE_HOST=false
 BUNDLES_OVERRIDE=""
 TARGET_OVERRIDE=""
 SIGNING_IDENTITY="${SIGNING_IDENTITY:--}"
@@ -60,6 +61,7 @@ Options:
   --compare-compression  Build matching reference packages for the artifact gate
   --locked             Pass --locked to cargo build
   --universal          macOS only: build universal arm64+x86_64 binary
+  --with-remote-host   Also build remote-host (zhuye-remote-host) in the same cargo invocation
   --bundles=LIST             Override bundle list (macOS: app,dmg | Linux: deb,appimage | Windows: setup,msi,exe)
   --target=TRIPLE            Pass explicit rustc target triple to cargo build
   --builtin-plugins=LIST     Bundle comma-separated plugins from ZhuYe-Plugins ('none' to skip)
@@ -92,6 +94,7 @@ while [ $# -gt 0 ]; do
     --universal)   UNIVERSAL=true ;;
     --sync-app)    SYNC_APP=true ;;
     --with-cef)    WITH_CEF=true ;; # 默认已内置，保留兼容无报错
+    --with-remote-host) WITH_REMOTE_HOST=true ;;
     --dry-run)     DRY_RUN=true ;;
     --no-frontend) echo "NOTE: --no-frontend 已无需使用（纯 Rust GPUI 随 Cargo 编译）" >&2 ;;
     --bundles)     BUNDLES_OVERRIDE="${2:?--bundles requires a value}"; shift ;;
@@ -590,6 +593,10 @@ build_binary() {
     fi
   fi
   if $UNIVERSAL; then
+    if $WITH_REMOTE_HOST; then
+      echo "ERROR: --with-remote-host 暂不支持与 --universal 联用" >&2
+      exit 2
+    fi
     $DRY_RUN || need_cmd lipo
     local t
     for t in aarch64-apple-darwin x86_64-apple-darwin; do
@@ -624,18 +631,25 @@ build_binary() {
       run_cmd lipo -create "$arm_hp" "$x64_hp" -output "$HELPER_BIN_PATH"
       unset arch_cef
     fi
-  elif [ -n "$TARGET_OVERRIDE" ]; then
-    run_cmd cargo "${CARGO_FLAGS[@]}" --target "$TARGET_OVERRIDE"
-    if $WITH_CEF; then
-      build_sidecar_args
-      run_cmd cargo "${SIDECAR_FLAGS[@]}" --target "$TARGET_OVERRIDE"
-    fi
   else
-    run_cmd cargo "${CARGO_FLAGS[@]}"
+    # 修复原因：将主程序、内置 CEF Sidecar 与可选 remote-host 合并为单条 cargo build，
+    # 避免 2–3 次独立的依赖图解析与串行链接等待；使用包前缀特征避免污染其它 crate。
+    local combined_flags=("${CARGO_FLAGS[@]}")
     if $WITH_CEF; then
       build_sidecar_args
-      run_cmd cargo "${SIDECAR_FLAGS[@]}"
+      combined_flags+=(-p browser-host --bin zhuye-browser-host)
+      if [ "$PLATFORM" = "macos" ]; then
+        combined_flags+=(--bin zhuye-browser-helper)
+      fi
+      combined_flags+=(--features browser-host/cef-osr)
     fi
+    if $WITH_REMOTE_HOST; then
+      combined_flags+=(-p remote-host --bin zhuye-remote-host)
+    fi
+    if [ -n "$TARGET_OVERRIDE" ]; then
+      combined_flags+=(--target "$TARGET_OVERRIDE")
+    fi
+    run_cmd cargo "${combined_flags[@]}"
   fi
 }
 
@@ -1411,9 +1425,9 @@ WXS
   fi
 }
 
-# 发布矩阵对同一组已编译文件打两种包，基线目录不进入发布清单。
-# 本地可按需启用；开发快速构建只打一次包。
-if [ "${GITHUB_ACTIONS:-}" = true ] && ! $FAST; then COMPARE_COMPRESSION=true; fi
+# 仅显式传入 --compare-compression 或 ZHUYE_COMPARE_COMPRESSION=1 时对同一组已编译文件打两种包对照；
+# CI 默认按平台最优压缩参数打包一次，避免双倍 dpkg-deb/appimagetool/lzma2 耗时。
+if [ "${ZHUYE_COMPARE_COMPRESSION:-0}" = "1" ] && ! $FAST; then COMPARE_COMPRESSION=true; fi
 package_with_comparison() {
   local builder="$1" package_path="" baseline="" before after started
   if $COMPARE_COMPRESSION; then

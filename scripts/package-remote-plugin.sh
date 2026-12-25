@@ -20,6 +20,7 @@ PROFILE_DIR="release"
 LOCKED=false
 OFFLINE=false
 DRY_RUN=false
+SKIP_BUILD=false
 TARGET_TRIPLE=""
 OUT_DIR=""
 
@@ -29,6 +30,7 @@ for arg in "$@"; do
     --locked)       LOCKED=true ;;
     --offline)      OFFLINE=true ;;
     --dry-run)      DRY_RUN=true ;;
+    --skip-build)   SKIP_BUILD=true ;;
     --target=*)     TARGET_TRIPLE="${arg#--target=}" ;;
     --out-dir=*)    OUT_DIR="${arg#--out-dir=}" ;;
     -h|--help)
@@ -101,12 +103,18 @@ echo "out:      ${ARCHIVE_PATH}"
 echo "──────────────────────────────────────────────────────────"
 
 if $DRY_RUN; then
-  echo "[dry-run] cargo ${BUILD_ARGS[*]}"
+  if $SKIP_BUILD; then
+    echo "[dry-run] skip cargo build (reuse ${BIN_PATH})"
+  else
+    echo "[dry-run] cargo ${BUILD_ARGS[*]}"
+  fi
   echo "[dry-run] stage ${ARCHIVE_PATH}"
   exit 0
 fi
 
-cargo "${BUILD_ARGS[@]}"
+if ! $SKIP_BUILD; then
+  cargo "${BUILD_ARGS[@]}"
+fi
 [ -f "$BIN_PATH" ] || { echo "ERROR: 编译产物缺失: $BIN_PATH" >&2; exit 1; }
 
 STAGE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/zhuye-rc-pkg.XXXXXX")"
