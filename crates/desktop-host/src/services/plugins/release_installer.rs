@@ -133,6 +133,11 @@ pub async fn download_and_install_release_plugin(
 ) -> HostResult<PluginInstallOutcome> {
     let plugin_name = req.plugin_name.trim();
     let (repo, env_tag) = effective_plugin_repo_and_tag();
+    if !super::release_checksums::is_safe_github_repo(&repo) {
+        return Err(HostError {
+            msg: format!("非法的插件仓库标识: {repo:?}"),
+        });
+    }
     let spec = resolve_spec_for_install(plugin_name, &repo, &req).await?;
     let tag = req
         .release_tag
@@ -142,6 +147,11 @@ pub async fn download_and_install_release_plugin(
         .map(str::to_string)
         .or(env_tag)
         .unwrap_or_else(|| spec.release_tag.clone());
+    if !super::release_checksums::is_safe_release_tag(&tag) {
+        return Err(HostError {
+            msg: format!("非法的插件 release_tag: {tag:?}"),
+        });
+    }
 
     let target_triple = current_plugin_target_triple().ok_or_else(|| HostError {
         msg: format!(
@@ -172,11 +182,7 @@ pub async fn download_and_install_release_plugin(
             .unwrap_or(&spec.fallback_version);
         default_release_asset_name(&spec, ver, target_triple)
     });
-    if asset_name.is_empty()
-        || asset_name == "."
-        || asset_name == ".."
-        || asset_name.contains(['/', '\\', '\0'])
-    {
+    if !super::release_checksums::is_safe_asset_name(&asset_name) {
         return Err(HostError {
             msg: format!("非法的插件归档文件名: {asset_name:?}"),
         });
@@ -228,13 +234,14 @@ pub async fn download_and_install_release_plugin(
     // 「状态文件 IO 失败」告败。
     if let Ok(pid) = zhuye_plugin::PluginId::parse_user_input(&plugin_id) {
         let _disk = super::plugin_disk_lock().await;
-        if let Ok(mut mgr) = super::load_plugin_manager()
-            && mgr
-                .record_checksum(&pid, zhuye_plugin::PluginScope::User, &actual_sha)
-                .is_ok()
-        {
-            let _ = mgr.save();
-        }
+        let mut mgr = super::load_plugin_manager()?;
+        mgr.record_checksum(&pid, zhuye_plugin::PluginScope::User, &actual_sha)
+            .map_err(|e| HostError {
+                msg: format!("记录插件校验和失败: {e}"),
+            })?;
+        mgr.save().map_err(|e| HostError {
+            msg: format!("保存插件校验和状态失败: {e}"),
+        })?;
     }
 
     Ok(PluginInstallOutcome {

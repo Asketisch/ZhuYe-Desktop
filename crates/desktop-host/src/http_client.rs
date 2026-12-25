@@ -65,3 +65,35 @@ pub(crate) fn download() -> &'static reqwest::Client {
     static C: OnceLock<reqwest::Client> = OnceLock::new();
     C.get_or_init(|| build_pool(None, Duration::from_secs(15), true))
 }
+
+/// 认证/探测等轻量 JSON 响应默认字节上限（2 MiB）。
+pub(crate) const DEFAULT_JSON_MAX_BYTES: usize = 2 * 1024 * 1024;
+
+/// 流式分块读取响应体并在追加前校验字节上限，防止超大响应或伪造 `Content-Length` 引发 OOM。
+pub(crate) async fn read_bounded_bytes(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    let mut buf = Vec::new();
+    loop {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                if buf.len().saturating_add(chunk.len()) > max_bytes {
+                    return Err(format!("响应体超过大小上限 ({max_bytes} 字节)"));
+                }
+                buf.extend_from_slice(&chunk);
+            }
+            Ok(None) => return Ok(buf),
+            Err(e) => return Err(format!("读取响应失败: {e}")),
+        }
+    }
+}
+
+/// 流式有界读取响应体并按 UTF-8（lossy）转为字符串。
+pub(crate) async fn read_bounded_text(
+    resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<String, String> {
+    let bytes = read_bounded_bytes(resp, max_bytes).await?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}

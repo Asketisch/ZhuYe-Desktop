@@ -50,3 +50,19 @@ fn waterfall_normalizes_and_marks_slowest() {
     assert!((bars[1].offset_ratio - 0.2).abs() < 1e-4);
     assert!((bars[1].width_ratio - 0.8).abs() < 1e-4);
 }
+
+#[test]
+fn waterfall_saturates_extreme_durations() {
+    let mut c = sample_call(1000, 10, 5, "main_turn");
+    c.duration_ms = u64::MAX;
+    let mut c2 = sample_call(2000, 10, u64::MAX, "subagent");
+    c2.duration_ms = 500;
+    let (summary, bars) = compute_call_waterfall(&[c, c2]);
+    assert_eq!(summary.total_duration_ms, u64::MAX);
+    assert_eq!(summary.total_tokens, u64::MAX);
+    assert!(summary.span_window_ms >= 1);
+    assert!(
+        bars.iter()
+            .all(|b| b.offset_ratio.is_finite() && b.width_ratio.is_finite())
+    );
+}

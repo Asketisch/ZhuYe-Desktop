@@ -56,6 +56,7 @@ pub struct BrowserStore {
     workbench: BrowserWorkbenchSnapshot,
     frames: HashMap<BrowserTabId, BrowserGpuFrame>,
     latest_frame: Option<BrowserGpuFrame>,
+    latest_tab_id: Option<BrowserTabId>,
     pending_decode: HashMap<BrowserTabId, BrowserFramePayload>,
     decoding_tabs: HashSet<BrowserTabId>,
     frame_seq: u64,
@@ -77,6 +78,7 @@ impl BrowserStore {
             workbench,
             frames: HashMap::new(),
             latest_frame: None,
+            latest_tab_id: None,
             pending_decode: HashMap::new(),
             decoding_tabs: HashSet::new(),
             frame_seq: 0,
@@ -158,11 +160,6 @@ impl BrowserStore {
     pub fn ingest_snapshot(&mut self, snapshot: BrowserWorkbenchSnapshot, cx: &mut Context<Self>) {
         // 清理已关闭标签页的缓存帧并立即回收不再引用的 GPU 纹理，防止图集 VRAM 泄漏。
         let live: HashSet<&BrowserTabId> = snapshot.tabs.iter().map(|t| &t.tab_id).collect();
-        if snapshot.tabs.is_empty()
-            && let Some(prev_latest) = self.latest_frame.take()
-        {
-            retire_frame_if_unique(prev_latest, cx);
-        }
         let mut evicted = Vec::new();
         self.frames.retain(|id, frame| {
             if live.contains(id) {
@@ -172,6 +169,18 @@ impl BrowserStore {
                 false
             }
         });
+        let latest_closed = snapshot.tabs.is_empty()
+            || self
+                .latest_tab_id
+                .as_ref()
+                .is_some_and(|id| !live.contains(id));
+        if latest_closed {
+            self.latest_tab_id = None;
+            if let Some(prev_latest) = self.latest_frame.take() {
+                evicted.push(prev_latest);
+            }
+        }
+        // 先移除 frames 中的引用再逐个释放，确保最后一个 Arc 在 retire_frame_if_unique 内触发 drop_image。
         for old in evicted {
             retire_frame_if_unique(old, cx);
         }
@@ -202,9 +211,12 @@ impl BrowserStore {
                         width,
                         height,
                     };
+                    self.latest_tab_id = Some(tab_id.clone());
                     let prev_latest = self.latest_frame.replace(gpu.clone());
                     let prev_tab = self.frames.insert(tab_id, gpu);
-                    drop(prev_latest);
+                    if let Some(old) = prev_latest {
+                        retire_frame_if_unique(old, cx);
+                    }
                     if let Some(old) = prev_tab {
                         retire_frame_if_unique(old, cx);
                     }
@@ -246,9 +258,12 @@ impl BrowserStore {
                         width,
                         height,
                     };
+                    this.latest_tab_id = Some(tab_id.clone());
                     let prev_latest = this.latest_frame.replace(gpu.clone());
                     let prev_tab = this.frames.insert(tab_id.clone(), gpu);
-                    drop(prev_latest);
+                    if let Some(old) = prev_latest {
+                        retire_frame_if_unique(old, cx);
+                    }
                     if let Some(old) = prev_tab {
                         retire_frame_if_unique(old, cx);
                     }
@@ -277,8 +292,15 @@ impl BrowserStore {
             width,
             height,
         };
-        self.frames.insert(tab_id, gpu.clone());
-        self.latest_frame = Some(gpu);
+        self.latest_tab_id = Some(tab_id.clone());
+        let prev_latest = self.latest_frame.replace(gpu.clone());
+        let prev_tab = self.frames.insert(tab_id, gpu);
+        if let Some(old) = prev_latest {
+            retire_frame_if_unique(old, cx);
+        }
+        if let Some(old) = prev_tab {
+            retire_frame_if_unique(old, cx);
+        }
         self.frame_seq = self.frame_seq.saturating_add(1);
         cx.notify();
     }
@@ -394,6 +416,58 @@ mod tests {
                 .frame_for_active()
                 .expect("RawBgra 应异步转换为 RenderImage");
             assert_eq!(frame.dimensions(), (4, 4));
+        });
+    }
+
+    #[gpui_kit::test]
+    async fn closing_latest_tab_clears_stale_fallback_frame(cx: &mut TestAppContext) {
+        let store = cx.new(|_| BrowserStore::new());
+        let tab1 = BrowserTabSnapshot {
+            tab_id: BrowserTabId::new("tab-1"),
+            session_id: None,
+            url: "https://one.test".into(),
+            title: "One".into(),
+            lifecycle: TabLifecycleState::Active,
+            lease: LeaseStateDto::Idle,
+            can_go_back: false,
+            can_go_forward: false,
+            loading: false,
+            engine_kind: BrowserEngineKind::CefOsr,
+            viewport: (800, 600),
+        };
+        let tab2 = BrowserTabSnapshot {
+            tab_id: BrowserTabId::new("tab-2"),
+            url: "https://two.test".into(),
+            title: "Two".into(),
+            ..tab1.clone()
+        };
+        let mk_snap = |tabs: Vec<BrowserTabSnapshot>, active: &str| BrowserWorkbenchSnapshot {
+            engine_kind: BrowserEngineKind::CefOsr,
+            running: true,
+            active_tab_id: Some(BrowserTabId::new(active)),
+            tabs,
+            downloads: Vec::new(),
+            cef_runtime: CefRuntimeStatus::default(),
+            playwright_cli: Default::default(),
+            message: None,
+            ime_bounds: None,
+        };
+
+        store.update(cx, |s, cx| {
+            s.ingest_snapshot(mk_snap(vec![tab1.clone(), tab2.clone()], "tab-2"), cx);
+            let buf = RgbaImage::from_raw(2, 2, vec![128u8; 2 * 2 * 4]).unwrap();
+            let img = Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(buf), 1)));
+            s.inject_test_frame(BrowserTabId::new("tab-2"), img, 2, 2, cx);
+            assert!(s.frame_for_active().is_some());
+
+            // 关闭最近渲染的 tab-2 后，即使 tab-1 仍存活，也不得回退展示 tab-2 的过期帧。
+            s.ingest_snapshot(mk_snap(vec![tab1], "tab-1"), cx);
+        });
+
+        store.read_with(cx, |s, _| {
+            assert!(s.latest_tab_id.is_none());
+            assert!(s.latest_frame.is_none());
+            assert!(s.frame_for_active().is_none());
         });
     }
 }

@@ -298,12 +298,13 @@ pub fn reveal_path(path: &str) -> HostResult<()> {
     #[cfg(target_os = "macos")]
     let mut cmd = {
         let mut c = std::process::Command::new("open");
-        c.arg("-R").arg(&p);
+        c.arg("-R").arg("--").arg(&p);
         c
     };
     #[cfg(target_os = "windows")]
     let mut cmd = {
         let mut c = std::process::Command::new("explorer");
+        crate::win_process::apply_windows_no_window_std(&mut c);
         c.arg(format!("/select,{}", p.display()));
         c
     };
@@ -319,14 +320,10 @@ pub fn reveal_path(path: &str) -> HostResult<()> {
         c
     };
 
-    let status = cmd.status().map_err(|e| HostError {
+    // 修复原因/依据：非阻塞 spawn 避免文件管理器进程挂起导致宿主线程阻塞。
+    cmd.spawn().map_err(|e| HostError {
         msg: format!("failed to launch file manager: {e}"),
     })?;
-    if !status.success() {
-        return Err(HostError {
-            msg: format!("file manager exited with {status}"),
-        });
-    }
     Ok(())
 }
 

@@ -230,7 +230,12 @@ where
         .send()
         .await
         .map_err(|e| format!("获取 GitHub 用户信息失败: {e}"))?;
-    let user_body = user_resp.bytes().await.unwrap_or_default();
+    let user_body = crate::http_client::read_bounded_bytes(
+        user_resp,
+        crate::http_client::DEFAULT_JSON_MAX_BYTES,
+    )
+    .await
+    .unwrap_or_default();
     let user_info: GitHubUserReply =
         serde_json::from_slice(&user_body).unwrap_or(GitHubUserReply {
             login: String::new(),
@@ -253,7 +258,12 @@ where
         .await
         .map_err(|e| format!("验证 GitHub Copilot 订阅会话失败: {e}"))?;
     let trade_status = trade_resp.status();
-    let trade_body = trade_resp.bytes().await.unwrap_or_default();
+    let trade_body = crate::http_client::read_bounded_bytes(
+        trade_resp,
+        crate::http_client::DEFAULT_JSON_MAX_BYTES,
+    )
+    .await
+    .unwrap_or_default();
     if !trade_status.is_success() {
         return Err(format!(
             "当前 GitHub 账号无法获取 Copilot 会话令牌 (HTTP {})：请确认已开通 Copilot 订阅并接受条款",

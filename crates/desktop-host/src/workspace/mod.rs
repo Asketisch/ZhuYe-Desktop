@@ -94,6 +94,16 @@ impl HostWorkspace {
         self.data_dir.resolve("remote.toml")
     }
 
+    /// 返回当前实例的 Autopilot 驱动互斥锁路径（隔离测试落实例 `TempDir`）。
+    pub(crate) fn autopilot_lock_path(&self) -> PathBuf {
+        match &self.data_dir {
+            WorkspaceDataDir::Global => {
+                zhuye_config::paths::data_path_or_relative(&["autopilot", "driver.lock"])
+            }
+            WorkspaceDataDir::Isolated(dir) => dir.path().join("autopilot").join("driver.lock"),
+        }
+    }
+
     /// 当前工作区数据是否处于隔离测试临时目录。
     pub(crate) fn is_isolated(&self) -> bool {
         matches!(self.data_dir, WorkspaceDataDir::Isolated(_))

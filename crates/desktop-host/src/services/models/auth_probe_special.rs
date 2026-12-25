@@ -73,12 +73,16 @@ pub(super) async fn list_cursor_models(
 
     let status = resp.status();
     if !status.is_success() {
-        let txt = resp.text().await.unwrap_or_default();
+        let bytes = super::read_bounded_body(resp, 16 * 1024)
+            .await
+            .unwrap_or_default();
+        let txt = String::from_utf8_lossy(&bytes);
         return Err(HostError {
             msg: format!("Cursor 模型目录读取失败 (HTTP {}): {txt}", status.as_u16()),
         });
     }
-    let body: Value = resp.json().await.map_err(|e| HostError {
+    let body_bytes = super::read_bounded_body(resp, 4 * 1024 * 1024).await?;
+    let body: Value = serde_json::from_slice(&body_bytes).map_err(|e| HostError {
         msg: format!("解析 Cursor 模型目录失败: {e}"),
     })?;
     let mut models = Vec::new();

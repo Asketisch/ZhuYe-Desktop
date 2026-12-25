@@ -16,6 +16,7 @@ pub struct IngestUploadResult {
 }
 
 const INGEST_MAX: usize = 64 * 1_048_576;
+const MAX_UPLOAD_FILENAME_CHARS: usize = 128;
 
 fn sanitize_filename(raw: &str) -> String {
     let base = raw
@@ -34,6 +35,7 @@ fn sanitize_filename(raw: &str) -> String {
                 c
             }
         })
+        .take(MAX_UPLOAD_FILENAME_CHARS)
         .collect();
     let cleaned = cleaned.trim().to_string();
     if cleaned.is_empty() {
@@ -49,13 +51,37 @@ pub fn ingest_upload_bytes(
     filename: &str,
     bytes: &[u8],
 ) -> HostResult<IngestUploadResult> {
+    if agent.is_unassigned_workspace() {
+        return Err(HostError {
+            msg: "当前未打开工作区，拒绝保存上传文件".into(),
+        });
+    }
     if bytes.len() > INGEST_MAX {
         return Err(HostError {
             msg: format!("upload too large: {} bytes (max {INGEST_MAX})", bytes.len()),
         });
     }
-    let dir: PathBuf = zhuye_config::paths::project_data_path(&agent.workspace(), &["uploads"]);
+    let ws = agent.workspace();
+    let dot_dir = zhuye_config::paths::project_data_path(&ws, &[]);
+    if std::fs::symlink_metadata(&dot_dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(HostError {
+            msg: "拒绝经符号链接 .zhuye 目录写入上传文件".into(),
+        });
+    }
+    let dir: PathBuf = zhuye_config::paths::project_data_path(&ws, &["uploads"]);
+    if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(HostError {
+            msg: "拒绝经符号链接 uploads 目录写入上传文件".into(),
+        });
+    }
     std::fs::create_dir_all(&dir).map_err(HostError::from)?;
+    let canon_ws = ws.canonicalize().map_err(HostError::from)?;
+    let canon_dir = dir.canonicalize().map_err(HostError::from)?;
+    if !canon_dir.starts_with(&canon_ws) {
+        return Err(HostError {
+            msg: "上传目录越出工作区边界（已拒绝）".into(),
+        });
+    }
     let name = format!(
         "{}_{}",
         std::time::SystemTime::now()
@@ -64,8 +90,16 @@ pub fn ingest_upload_bytes(
             .unwrap_or(0),
         sanitize_filename(filename)
     );
-    let path = dir.join(name);
-    std::fs::write(&path, bytes).map_err(HostError::from)?;
+    let path = canon_dir.join(name);
+    crate::persistence::write_atomic_with_policy(
+        &path,
+        crate::persistence::SymlinkPolicy::RejectLink,
+        |f| {
+            use std::io::Write;
+            f.write_all(bytes)
+        },
+    )
+    .map_err(HostError::from)?;
     Ok(IngestUploadResult {
         path: path.display().to_string(),
         size: bytes.len() as u64,

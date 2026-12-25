@@ -60,10 +60,15 @@ pub(crate) fn pump_stream<R>(
         let mut reader = reader;
         let mut chunk = [0u8; 8192];
         let mut pending = Vec::new();
-        while let Ok(n) = reader.read(&mut chunk).await {
+        loop {
+            let (n, done) = match reader.read(&mut chunk).await {
+                Ok(0) => (0, true),
+                Ok(n) => (n, false),
+                Err(_) => (0, true),
+            };
             pending.extend_from_slice(&chunk[..n]);
             // 保留跨块的不完整 UTF-8 序列，非法字节仍按替换字符输出。
-            let tail = if n == 0 {
+            let tail = if done {
                 0
             } else {
                 (1..=pending.len().min(3))
@@ -77,28 +82,35 @@ pub(crate) fn pump_stream<R>(
                     .unwrap_or(0)
             };
             let end = pending.len() - tail;
-            let line = String::from_utf8_lossy(&pending[..end]);
-            let mut buf = buffer.lock();
-            if is_stdout {
-                let OutputBuffer {
-                    stdout,
-                    stdout_dropped,
-                    ..
-                } = &mut *buf;
-                append_bounded(stdout, stdout_dropped, &line);
-            } else {
-                let OutputBuffer {
-                    stderr,
-                    stderr_dropped,
-                    ..
-                } = &mut *buf;
-                append_bounded(stderr, stderr_dropped, &line);
+            if end == 0 && !done {
+                continue;
             }
-            buf.seq += 1;
-            drop(buf);
-            signal.send_modify(|s| *s = s.wrapping_add(1));
-            pending.drain(..end);
-            if n == 0 {
+            if end > 0 {
+                let line = String::from_utf8_lossy(&pending[..end]);
+                let mut buf = buffer.lock();
+                if is_stdout {
+                    let OutputBuffer {
+                        stdout,
+                        stdout_dropped,
+                        ..
+                    } = &mut *buf;
+                    append_bounded(stdout, stdout_dropped, &line);
+                } else {
+                    let OutputBuffer {
+                        stderr,
+                        stderr_dropped,
+                        ..
+                    } = &mut *buf;
+                    append_bounded(stderr, stderr_dropped, &line);
+                }
+                buf.seq += 1;
+                drop(buf);
+                signal.send_modify(|s| *s = s.wrapping_add(1));
+                pending.drain(..end);
+            } else if done {
+                signal.send_modify(|s| *s = s.wrapping_add(1));
+            }
+            if done {
                 break;
             }
         }

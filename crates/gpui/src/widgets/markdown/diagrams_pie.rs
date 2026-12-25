@@ -14,13 +14,14 @@ pub(super) fn render_pie_svg(lines: &[&str], theme: &ZhuyeTheme) -> Result<Strin
             title = rest.trim().to_string();
         } else if let Some((label, val)) = line.split_once(':')
             && let Ok(num) = val.trim().parse::<f32>()
+            && num.is_finite()
             && num > 0.0
         {
             slices.push((label.trim().trim_matches('"').to_string(), num));
         }
     }
     let total: f32 = slices.iter().map(|(_, v)| *v).sum();
-    if slices.is_empty() || total <= 0.0 {
+    if slices.is_empty() || !total.is_finite() || total <= 0.0 {
         return Err("pie 图表缺少有效数值扇区".to_string());
     }
 
@@ -54,17 +55,26 @@ pub(super) fn render_pie_svg(lines: &[&str], theme: &ZhuyeTheme) -> Result<Strin
     let mut angle = -PI * 0.5;
     for (idx, (label, val)) in slices.iter().enumerate() {
         let sweep = (val / total) * TAU;
-        let x1 = cx + r * angle.cos();
-        let y1 = cy + r * angle.sin();
-        let next = angle + sweep;
-        let x2 = cx + r * next.cos();
-        let y2 = cy + r * next.sin();
-        let large = if sweep > PI { 1 } else { 0 };
         let color = &palette[idx % palette.len()];
-        let _ = write!(
-            svg,
-            "<path d=\"M {cx} {cy} L {x1:.2} {y1:.2} A {r} {r} 0 {large} 1 {x2:.2} {y2:.2} Z\" fill=\"{color}\"/>"
-        );
+        if slices.len() == 1 || sweep >= TAU - 1e-4 {
+            // 单扇区或接近整圆时起终点重合，SVG 弧指令会退化为零长度，改用完整圆形绘制。
+            let _ = write!(
+                svg,
+                "<circle cx=\"{cx}\" cy=\"{cy}\" r=\"{r}\" fill=\"{color}\"/>"
+            );
+        } else {
+            let x1 = cx + r * angle.cos();
+            let y1 = cy + r * angle.sin();
+            let next = angle + sweep;
+            let x2 = cx + r * next.cos();
+            let y2 = cy + r * next.sin();
+            let large = if sweep > PI { 1 } else { 0 };
+            let _ = write!(
+                svg,
+                "<path d=\"M {cx} {cy} L {x1:.2} {y1:.2} A {r} {r} 0 {large} 1 {x2:.2} {y2:.2} Z\" fill=\"{color}\"/>"
+            );
+            angle = next;
+        }
         let ly = 56.0 + idx as f32 * 22.0;
         let pct = (val / total) * 100.0;
         let _ = write!(
@@ -75,8 +85,22 @@ pub(super) fn render_pie_svg(lines: &[&str], theme: &ZhuyeTheme) -> Result<Strin
             ly,
             xml_escape(label)
         );
-        angle = next;
     }
     svg.push_str("</svg>");
     Ok(svg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_pie_svg;
+    use crate::theme::ZhuyeTheme;
+
+    #[test]
+    fn pie_rejects_non_finite_and_draws_circle_for_single_slice() {
+        let theme = ZhuyeTheme::from_mode(true, true, &crate::theme::UiPrefs::default());
+        assert!(render_pie_svg(&["pie", "\"nan\": NaN", "\"inf\": inf"], &theme).is_err());
+        let single = render_pie_svg(&["pie", "\"only\": 10"], &theme).expect("single slice");
+        assert!(single.contains("<circle "));
+        assert!(!single.contains(" A "));
+    }
 }

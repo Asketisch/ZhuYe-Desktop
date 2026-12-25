@@ -277,6 +277,39 @@ async fn prepare_and_submit_turn_lazy_connects_unbound_remote_workspace() {
     )
     .unwrap();
     std::fs::set_permissions(&ssh_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // 修复原因：remote-host 生产路径已移除缺少 ssh-keyscan 时静默跳过校验的逻辑，
+    // 测试须显式提供匹配的同目录桩工具与隔离 known_hosts 以验证严格主机密钥流程。
+    let fake_key = "stub.remote.local ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestDummyKeyForUnitTestsOnly00000000000000";
+    let keyscan_stub = tmp.path().join("ssh-keyscan");
+    std::fs::write(&keyscan_stub, format!("#!/bin/sh\necho '{fake_key}'\n")).unwrap();
+    std::fs::set_permissions(&keyscan_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let kh_file = tmp.path().join("known_hosts");
+    std::fs::write(&kh_file, format!("{fake_key}\n")).unwrap();
+    let keygen_stub = tmp.path().join("ssh-keygen");
+    std::fs::write(
+        &keygen_stub,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in\n  *-F*) grep -F 'stub.remote.local' '{}' 2>/dev/null || exit 1 ;;\n  *) echo '256 SHA256:stubfp stub.remote.local (ED25519)' ;;\nesac\n",
+            kh_file.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&keygen_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    struct KnownHostsGuard(Option<std::ffi::OsString>);
+    impl Drop for KnownHostsGuard {
+        fn drop(&mut self) {
+            unsafe {
+                match self.0.take() {
+                    Some(v) => std::env::set_var("ZHUYE_REMOTE_KNOWN_HOSTS", v),
+                    None => std::env::remove_var("ZHUYE_REMOTE_KNOWN_HOSTS"),
+                }
+            }
+        }
+    }
+    let _kh_guard = KnownHostsGuard(std::env::var_os("ZHUYE_REMOTE_KNOWN_HOSTS"));
+    unsafe {
+        std::env::set_var("ZHUYE_REMOTE_KNOWN_HOSTS", &kh_file);
+    }
 
     let alias = format!(
         "lazy-ssh-{}",

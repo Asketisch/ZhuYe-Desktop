@@ -114,73 +114,114 @@ impl Drop for ActiveEpochGuard {
     }
 }
 
-/// 获取桌面插件专用 Wasmtime 单例引擎（开启 Component Model 与 Epoch 中断）。
-pub(crate) fn desktop_engine() -> &'static WasmEngine {
-    static ENGINE: OnceLock<WasmEngine> = OnceLock::new();
-    let engine = ENGINE.get_or_init(|| {
-        let mut cfg = Config::new();
-        cfg.wasm_component_model(true);
-        cfg.epoch_interruption(true);
-        WasmEngine::new(&cfg).expect("初始化桌面 WASM Engine 失败")
-    });
+/// 获取桌面插件专用 Wasmtime 单例引擎（开启 Component Model 与 Epoch 中断），初始化失败返回错误。
+pub(crate) fn desktop_engine() -> Result<&'static WasmEngine, String> {
+    static ENGINE: OnceLock<Result<WasmEngine, String>> = OnceLock::new();
+    let engine = ENGINE
+        .get_or_init(|| {
+            let mut cfg = Config::new();
+            cfg.wasm_component_model(true);
+            cfg.epoch_interruption(true);
+            WasmEngine::new(&cfg).map_err(|e| format!("初始化桌面 WASM Engine 失败: {e}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)?;
     let state = EPOCH_STATE.get_or_init(|| {
         Arc::new(EpochTickerState {
             active_calls: Mutex::new(0),
             cv: Condvar::new(),
         })
     });
-    static TICKER: OnceLock<()> = OnceLock::new();
-    TICKER.get_or_init(|| {
-        let state = Arc::clone(state);
-        let engine_ref = engine.clone();
-        std::thread::Builder::new()
-            .name("zhuye-desktop-wasm-epoch".into())
-            .spawn(move || {
-                loop {
-                    {
-                        let mut active =
-                            state.active_calls.lock().unwrap_or_else(|e| e.into_inner());
-                        while *active == 0 {
-                            active = state.cv.wait(active).unwrap_or_else(|e| e.into_inner());
+    static TICKER: OnceLock<Result<(), String>> = OnceLock::new();
+    TICKER
+        .get_or_init(|| {
+            let state = Arc::clone(state);
+            let engine_ref = engine.clone();
+            std::thread::Builder::new()
+                .name("zhuye-desktop-wasm-epoch".into())
+                .spawn(move || {
+                    loop {
+                        {
+                            let mut active =
+                                state.active_calls.lock().unwrap_or_else(|e| e.into_inner());
+                            while *active == 0 {
+                                active = state.cv.wait(active).unwrap_or_else(|e| e.into_inner());
+                            }
                         }
+                        std::thread::sleep(EPOCH_TICK);
+                        engine_ref.increment_epoch();
                     }
-                    std::thread::sleep(EPOCH_TICK);
-                    engine_ref.increment_epoch();
-                }
-            })
-            .expect("启动桌面 WASM epoch 线程失败");
-    });
-    engine
+                })
+                .map(|_| ())
+                .map_err(|e| format!("启动桌面 WASM epoch 线程失败: {e}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)?;
+    Ok(engine)
 }
 
 static COMPONENT_CACHE: OnceLock<Mutex<HashMap<String, Component>>> = OnceLock::new();
 
-/// 编译（或从 SHA-256 缓存命中）`.wasm` 组件，并在配置了信任公钥时强制验签。
+fn read_wasm_bounded(wasm_path: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let limit = zhuye_plugin_api::MAX_WASM_FILE_BYTES;
+    let file = std::fs::File::open(wasm_path)
+        .map_err(|e| format!("打开 WASM 组件 {} 失败: {e}", wasm_path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("读取 WASM 组件 {} 失败: {e}", wasm_path.display()))?;
+    if bytes.len() as u64 > limit {
+        return Err(format!(
+            "WASM 文件超过体积上限（>{limit} 字节）: {}",
+            wasm_path.display()
+        ));
+    }
+    Ok(bytes)
+}
+
+fn verify_bytes_with_sidecar(
+    wasm_path: &Path,
+    bytes: &[u8],
+    policy: &WasmTrustPolicy,
+) -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| format!("创建 WASM 验签临时目录失败: {e}"))?;
+    let snap_wasm = dir.path().join("module.wasm");
+    std::fs::write(&snap_wasm, bytes).map_err(|e| format!("写入验签快照失败: {e}"))?;
+    let src_sidecar = sidecar_path_for(wasm_path);
+    if src_sidecar.is_file() {
+        let dst_sidecar = sidecar_path_for(&snap_wasm);
+        std::fs::copy(&src_sidecar, &dst_sidecar)
+            .map_err(|e| format!("复制 WASM 签名清单失败: {e}"))?;
+    }
+    verify_wasm_file_signature(&snap_wasm, policy).map_err(|e| format!("WASM 签名校验拒绝: {e}"))
+}
+
+/// 单次有界读取 `.wasm` 组件字节，以同一份字节完成验签与编译（消除 TOCTOU 与无界读入）。
 pub(crate) fn load_verified_component(
     wasm_path: &Path,
     trusted_keys_hex: &[String],
     require_signature: bool,
 ) -> Result<(String, Component), String> {
+    let bytes = read_wasm_bounded(wasm_path)?;
     if require_signature {
-        verify_wasm_file_signature(
+        verify_bytes_with_sidecar(
             wasm_path,
+            &bytes,
             &WasmTrustPolicy::RequireSignature {
                 trusted_public_keys_hex: trusted_keys_hex.to_vec(),
             },
-        )
-        .map_err(|e| format!("WASM 签名校验拒绝: {e}"))?;
+        )?;
     } else if !trusted_keys_hex.is_empty() && sidecar_path_for(wasm_path).is_file() {
-        verify_wasm_file_signature(
+        verify_bytes_with_sidecar(
             wasm_path,
+            &bytes,
             &WasmTrustPolicy::OptionalVerified {
                 trusted_public_keys_hex: trusted_keys_hex.to_vec(),
             },
-        )
-        .map_err(|e| format!("WASM 签名校验拒绝: {e}"))?;
+        )?;
     }
 
-    let bytes = std::fs::read(wasm_path)
-        .map_err(|e| format!("读取 WASM 组件 {} 失败: {e}", wasm_path.display()))?;
     let sha = sha256_hex(&bytes);
     let cache = COMPONENT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock()
@@ -191,8 +232,9 @@ pub(crate) fn load_verified_component(
     }
 
     CACHE_MISSES.fetch_add(1, Ordering::Relaxed);
-    let component = Component::from_binary(desktop_engine(), &bytes)
-        .map_err(|e| format!("编译 WASM 组件失败: {e}"))?;
+    let engine = desktop_engine()?;
+    let component =
+        Component::from_binary(engine, &bytes).map_err(|e| format!("编译 WASM 组件失败: {e}"))?;
     if let Ok(mut guard) = cache.lock() {
         if guard.len() >= MAX_COMPONENT_CACHE
             && let Some(evict_key) = guard.keys().next().cloned()
@@ -223,7 +265,7 @@ pub(crate) fn full_linker() -> Result<&'static Linker<DesktopHostState>, String>
     static LINKER: OnceLock<Result<Linker<DesktopHostState>, String>> = OnceLock::new();
     LINKER
         .get_or_init(|| {
-            let mut linker = Linker::new(desktop_engine());
+            let mut linker = Linker::new(desktop_engine()?);
             wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| e.to_string())?;
             wit_full::DesktopPlugin::add_to_linker::<_, wasmtime::component::HasSelf<_>>(
                 &mut linker,
@@ -240,7 +282,7 @@ pub(crate) fn mini_linker() -> Result<&'static Linker<DesktopHostState>, String>
     static LINKER: OnceLock<Result<Linker<DesktopHostState>, String>> = OnceLock::new();
     LINKER
         .get_or_init(|| {
-            let mut linker = Linker::new(desktop_engine());
+            let mut linker = Linker::new(desktop_engine()?);
             wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| e.to_string())?;
             wit_mini::DesktopMini::add_to_linker::<_, wasmtime::component::HasSelf<_>>(
                 &mut linker,
@@ -257,7 +299,7 @@ pub(crate) fn renderer_linker() -> Result<&'static Linker<DesktopHostState>, Str
     static LINKER: OnceLock<Result<Linker<DesktopHostState>, String>> = OnceLock::new();
     LINKER
         .get_or_init(|| {
-            let mut linker = Linker::new(desktop_engine());
+            let mut linker = Linker::new(desktop_engine()?);
             wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| e.to_string())?;
             wit_renderer::DesktopRenderer::add_to_linker::<_, wasmtime::component::HasSelf<_>>(
                 &mut linker,

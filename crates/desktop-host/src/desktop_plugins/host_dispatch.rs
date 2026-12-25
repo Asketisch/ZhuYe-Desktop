@@ -99,8 +99,8 @@ impl DesktopHostState {
     }
 
     fn resolve_workspace_file(&self, rel: &str) -> Result<(PathBuf, PathBuf), String> {
-        if rel.contains('\0') {
-            return Err("路径含非法 NUL 字节".into());
+        if rel.contains('\0') || rel.contains('\\') {
+            return Err("路径含非法 NUL 字节或反斜杠".into());
         }
         let p = Path::new(rel);
         if p.is_absolute()
@@ -205,8 +205,18 @@ impl wit_full::zhuye::desktop::host_ui::Host for DesktopHostState {
 
     fn patch_view(&mut self, view_id: String, patches_json: String) -> Result<(), String> {
         self.check_perm(&PluginPermission::UiContribute)?;
+        if patches_json.len() > zhuye_plugin_api::MAX_UI_PAYLOAD_BYTES {
+            return Err("UiPatch 载荷超过 1 MiB 上限".into());
+        }
         let patches: Vec<UiPatch> =
             serde_json::from_str(&patches_json).map_err(|e| format!("解析 UiPatch 失败: {e}"))?;
+        if patches.len() > zhuye_plugin_api::MAX_UI_PATCHES {
+            return Err(format!(
+                "UiPatch 条数超过上限 ({} > {})",
+                patches.len(),
+                zhuye_plugin_api::MAX_UI_PATCHES
+            ));
+        }
         for p in &patches {
             if let UiPatch::Replace { node, .. } | UiPatch::AppendChild { node, .. } = p {
                 validate_ui_tree(node).map_err(|e| e.to_string())?;
@@ -340,6 +350,7 @@ impl wit_full::zhuye::desktop::host_capabilities::Host for DesktopHostState {
     }
 
     fn workspace_read_file(&mut self, rel_path: String) -> Result<String, String> {
+        use std::io::Read;
         self.check_perm(&PluginPermission::WorkspaceRead)?;
         let (root, target) = self.resolve_workspace_file(&rel_path)?;
         let canon = target
@@ -348,17 +359,47 @@ impl wit_full::zhuye::desktop::host_capabilities::Host for DesktopHostState {
         if !canon.starts_with(&root) {
             return Err("拒绝读取工作区外文件（符号链接越界）".into());
         }
-        let meta = std::fs::metadata(&canon).map_err(|e| format!("读取文件信息失败: {e}"))?;
-        if meta.len() as usize > MAX_WORKSPACE_FILE_BYTES {
+        let file = std::fs::File::open(&canon).map_err(|e| format!("打开文件失败: {e}"))?;
+        let meta = file
+            .metadata()
+            .map_err(|e| format!("读取文件信息失败: {e}"))?;
+        if !meta.is_file() {
+            return Err("目标不是普通文件".into());
+        }
+        if meta.len() > MAX_WORKSPACE_FILE_BYTES as u64 {
             return Err("文件超过 1 MiB 读取上限".into());
         }
-        std::fs::read_to_string(&canon).map_err(|e| format!("读取文本失败: {e}"))
+        let mut buf = Vec::new();
+        file.take(MAX_WORKSPACE_FILE_BYTES as u64 + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("读取文件失败: {e}"))?;
+        if buf.len() > MAX_WORKSPACE_FILE_BYTES {
+            return Err("文件超过 1 MiB 读取上限".into());
+        }
+        String::from_utf8(buf).map_err(|e| format!("文件不是有效 UTF-8 文本: {e}"))
     }
 
     fn workspace_write_file(&mut self, rel_path: String, content: String) -> Result<(), String> {
         self.check_perm(&PluginPermission::WorkspaceWrite)?;
+        if content.len() > MAX_WORKSPACE_FILE_BYTES {
+            return Err("写入内容超过 1 MiB 上限".into());
+        }
         let (root, target) = self.resolve_workspace_file(&rel_path)?;
         if let Some(parent) = target.parent() {
+            // 修复原因/依据：create_dir_all 前先定位最深已存在祖先并 canonicalize，防经越界软链建目录。
+            let mut anc = parent;
+            while std::fs::symlink_metadata(anc).is_err() {
+                let Some(next) = anc.parent() else {
+                    return Err("无法解析工作区父目录".into());
+                };
+                anc = next;
+            }
+            let canon_anc = anc
+                .canonicalize()
+                .map_err(|e| format!("规范化现有父目录失败: {e}"))?;
+            if !canon_anc.starts_with(&root) {
+                return Err("拒绝写入工作区外目录（符号链接越界）".into());
+            }
             std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
             let canon_parent = parent
                 .canonicalize()

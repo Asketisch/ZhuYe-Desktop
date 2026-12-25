@@ -147,12 +147,18 @@ pub async fn install_playwright_cli(
     }
     let _ = crate::services::skills::rescan_extensions(agent, Some(true), Some(false)).await;
 
-    if let Some(browser_name) = opts
+    if let Some(browser_raw) = opts
         .install_browser
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
+        let browser_name = browser_raw.to_ascii_lowercase();
+        if !matches!(browser_name.as_str(), "chromium" | "firefox" | "webkit") {
+            let err = format!("不支持的 Playwright 浏览器内核: {browser_raw}");
+            set_pw_busy(agent, actuator, false, true, Some(err.clone())).await;
+            return Err(err);
+        }
         let cli_bin = discover_playwright_cli_in(&managed, &dirs)
             .map(|(p, _)| p)
             .ok_or_else(|| "安装完成但未找到 playwright-cli 可执行文件".to_string())?;
@@ -166,7 +172,7 @@ pub async fn install_playwright_cli(
         .await;
         if let Err(e) = run_install_browser(
             &cli_bin,
-            browser_name,
+            &browser_name,
             opts.mirror_override.as_deref(),
             &dirs,
         )
@@ -261,6 +267,17 @@ pub async fn uninstall_playwright_cli(
     ))
 }
 
+fn is_safe_mirror_url(raw: &str) -> bool {
+    let Ok(u) = url::Url::parse(raw) else {
+        return false;
+    };
+    let loopback = matches!(
+        u.host_str(),
+        Some("127.0.0.1" | "localhost" | "::1" | "[::1]")
+    );
+    u.scheme() == "https" || (u.scheme() == "http" && loopback)
+}
+
 fn npm_registry_candidates(mirror_override: Option<&str>) -> Vec<(&'static str, Option<String>)> {
     let mut out = Vec::new();
     let custom = mirror_override
@@ -275,7 +292,7 @@ fn npm_registry_candidates(mirror_override: Option<&str>) -> Vec<(&'static str, 
         });
     if let Some(url) = custom {
         let normalized = url.trim_end_matches('/').to_string();
-        if normalized.contains("npmmirror") || normalized.contains("registry") {
+        if is_safe_mirror_url(&normalized) {
             out.push(("自定义 npm 源", Some(normalized)));
         }
     } else {
@@ -302,12 +319,9 @@ async fn run_npm_install(
     std::fs::create_dir_all(prefix).map_err(|e| format!("创建托管目录失败: {e}"))?;
     let mut cmd = Command::new(npm_bin);
     crate::win_process::apply_windows_no_window_tokio(&mut cmd);
-    cmd.arg("install")
-        .arg("--prefix")
+    cmd.args(["install", "--prefix"])
         .arg(prefix)
-        .arg("@playwright/cli@latest")
-        .arg("--no-audit")
-        .arg("--no-fund")
+        .args(["@playwright/cli@latest", "--no-audit", "--no-fund"])
         .env("NO_UPDATE_NOTIFIER", "1")
         .env("CI", "1")
         .stdin(Stdio::null())
@@ -336,14 +350,19 @@ async fn run_install_browser(
     mirror_override: Option<&str>,
     path_dirs: &[PathBuf],
 ) -> Result<(), String> {
-    let hosts: Vec<Option<String>> = match mirror_override.map(str::trim).filter(|s| !s.is_empty())
-    {
-        Some(custom) => vec![
-            Some(custom.trim_end_matches('/').to_string()),
-            Some(DEFAULT_CN_PLAYWRIGHT_MIRROR.to_string()),
-        ],
+    let custom = mirror_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.trim_end_matches('/').to_string());
+    let hosts: Vec<Option<String>> = match custom {
+        Some(c) if is_safe_mirror_url(&c) => {
+            vec![Some(c), Some(DEFAULT_CN_PLAYWRIGHT_MIRROR.to_string())]
+        }
+        Some(_) => return Err("自定义 Playwright 镜像必须为 https:// 或本机回环地址".to_string()),
         None => match std::env::var(PLAYWRIGHT_DOWNLOAD_HOST_ENV) {
-            Ok(val) if !val.trim().is_empty() => vec![Some(val.trim().to_string())],
+            Ok(val) if !val.trim().is_empty() && is_safe_mirror_url(val.trim()) => {
+                vec![Some(val.trim().to_string())]
+            }
             _ => vec![None, Some(DEFAULT_CN_PLAYWRIGHT_MIRROR.to_string())],
         },
     };
@@ -351,8 +370,7 @@ async fn run_install_browser(
     for host in hosts {
         let mut cmd = Command::new(cli_bin);
         crate::win_process::apply_windows_no_window_tokio(&mut cmd);
-        cmd.arg("install-browser")
-            .arg(browser)
+        cmd.args(["install-browser", browser])
             .env("NO_UPDATE_NOTIFIER", "1")
             .env("CI", "1")
             .stdin(Stdio::null())
@@ -385,21 +403,17 @@ pub(crate) fn sync_skill_from_managed(
     managed_root: &Path,
     dest_skill_dir: &Path,
 ) -> Result<(), String> {
-    let src_dir = managed_root
-        .join("node_modules")
-        .join("@playwright")
-        .join("cli")
-        .join("skills")
-        .join("playwright-cli");
-    let src_skill_md = src_dir.join("SKILL.md");
-    if !src_skill_md.is_file() {
-        return Err(format!("包内缺少官方技能文件: {}", src_skill_md.display()));
+    let src_dir = managed_root.join("node_modules/@playwright/cli/skills/playwright-cli");
+    if !src_dir.join("SKILL.md").is_file() {
+        return Err(format!(
+            "包内缺少官方技能文件: {}",
+            src_dir.join("SKILL.md").display()
+        ));
     }
     if dest_skill_dir.exists() {
         std::fs::remove_dir_all(dest_skill_dir).map_err(|e| format!("清理旧技能目录失败: {e}"))?;
     }
     copy_dir_recursive(&src_dir, dest_skill_dir)?;
-
     let refs = dest_skill_dir.join("references");
     let _ = std::fs::create_dir_all(&refs);
     let addendum = "# 附着到 ZhuYe Desktop 正在运行的内置浏览器\n\n\
@@ -413,13 +427,21 @@ pub(crate) fn sync_skill_from_managed(
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dst).map_err(|e| format!("创建技能目录失败: {e}"))?;
-    let entries = std::fs::read_dir(src).map_err(|e| format!("读取目录失败: {e}"))?;
-    for entry in entries.flatten() {
+    for entry in std::fs::read_dir(src)
+        .map_err(|e| format!("读取目录失败: {e}"))?
+        .flatten()
+    {
         let p = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
         let target = dst.join(entry.file_name());
-        if p.is_dir() {
+        if meta.is_dir() {
             copy_dir_recursive(&p, &target)?;
-        } else if p.is_file() {
+        } else if meta.is_file() {
             std::fs::copy(&p, &target).map_err(|e| format!("复制文件失败: {e}"))?;
         }
     }
@@ -444,41 +466,5 @@ async fn set_pw_busy(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn syncs_skill_directory_and_writes_zhuye_attach_reference() {
-        let tmp = tempfile::tempdir().unwrap();
-        let pkg_skill = tmp
-            .path()
-            .join("managed/node_modules/@playwright/cli/skills/playwright-cli");
-        std::fs::create_dir_all(pkg_skill.join("references")).unwrap();
-        std::fs::write(
-            pkg_skill.join("SKILL.md"),
-            "---\nname: playwright-cli\n---\n",
-        )
-        .unwrap();
-        std::fs::write(pkg_skill.join("references/tracing.md"), "# Tracing").unwrap();
-
-        let dest = tmp.path().join("zhuye/skills/playwright-cli");
-        sync_skill_from_managed(&tmp.path().join("managed"), &dest).unwrap();
-        assert!(dest.join("SKILL.md").is_file());
-        assert!(dest.join("references/tracing.md").is_file());
-        assert!(dest.join("references/zhuye-cdp-attach.md").is_file());
-    }
-
-    #[test]
-    fn npm_registry_candidates_include_cn_mirror_fallback() {
-        let def = npm_registry_candidates(None);
-        assert!(
-            def.iter()
-                .any(|(_, u)| u.as_deref() == Some(DEFAULT_CN_NPM_REGISTRY))
-        );
-        let custom = npm_registry_candidates(Some("https://npmmirror.example.com/"));
-        assert_eq!(
-            custom[0].1.as_deref(),
-            Some("https://npmmirror.example.com")
-        );
-    }
-}
+#[path = "playwright_cli_installer_tests.rs"]
+mod tests;

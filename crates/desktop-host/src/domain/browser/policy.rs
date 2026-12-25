@@ -223,22 +223,19 @@ pub fn validate_upload_files(
     if raw_paths.is_empty() {
         return Err("upload_file 至少需要一个文件路径".into());
     }
-    let ws_canon = workspace
+    let ws_raw = workspace
         .filter(|p| !p.as_os_str().is_empty())
-        .map(|ws| {
-            ws.canonicalize()
-                .map_err(|e| format!("当前工作区路径不可规范化: {e}"))
-        })
-        .transpose()?;
+        .ok_or_else(|| "安全策略禁止在未打开工作区时向网页上传文件".to_string())?;
+    let ws_canon = ws_raw
+        .canonicalize()
+        .map_err(|e| format!("当前工作区路径不可规范化: {e}"))?;
     let mut out = Vec::with_capacity(raw_paths.len());
     for raw in raw_paths {
         let candidate = Path::new(raw.trim());
         let joined = if candidate.is_absolute() {
             candidate.to_path_buf()
-        } else if let Some(ref ws) = ws_canon {
-            ws.join(candidate)
         } else {
-            return Err(format!("无当前工作区，相对路径无法解析: {raw}"));
+            ws_canon.join(candidate)
         };
         let canonical = joined
             .canonicalize()
@@ -256,13 +253,16 @@ pub fn validate_upload_files(
             "/.gnupg/",
             "/.aws/",
             "/.kube/",
+            "/.config/gcloud/",
             "/.docker/config.json",
             "/.git-credentials",
             "/.netrc",
             "/.npmrc",
             "/.pypirc",
             "/.zhuye/secrets",
+            "/.zhuye/config.toml",
             "/.zhuye/.machine.key",
+            "/.env",
             "/library/keychains/",
             "/etc/shadow",
             "/etc/passwd",
@@ -272,9 +272,7 @@ pub fn validate_upload_files(
                 return Err(format!("安全策略禁止向网页上传敏感目录文件: {raw}"));
             }
         }
-        if let Some(ref ws) = ws_canon
-            && !canonical.starts_with(ws)
-        {
+        if !canonical.starts_with(&ws_canon) {
             return Err(format!("安全策略禁止向网页上传工作区外文件: {raw}"));
         }
         out.push(canonical);
@@ -348,8 +346,15 @@ fn is_private_non_loopback_ip(ip: IpAddr) -> bool {
 
 fn domain_matches_any(host: &str, patterns: &[String]) -> bool {
     patterns.iter().any(|raw| {
-        let p = raw.trim().trim_start_matches("*.").to_ascii_lowercase();
-        !p.is_empty() && (host == p || host.ends_with(&format!(".{p}")))
+        let lower = raw.trim().to_ascii_lowercase();
+        if lower.is_empty() || lower == "*" {
+            return false;
+        }
+        if let Some(suffix) = lower.strip_prefix("*.") {
+            !suffix.is_empty() && !suffix.starts_with('.') && host.ends_with(&format!(".{suffix}"))
+        } else {
+            host == lower || host.ends_with(&format!(".{lower}"))
+        }
     })
 }
 

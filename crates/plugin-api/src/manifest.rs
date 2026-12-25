@@ -150,10 +150,11 @@ pub fn validate_desktop_manifest(
         return Err(ManifestError::InvalidId { id: id.clone() });
     }
     if let Some(ref req_raw) = manifest.min_desktop_version {
-        let req = semver::VersionReq::parse(req_raw).map_err(|e| ManifestError::InvalidVersionReq {
-            raw: req_raw.clone(),
-            reason: e.to_string(),
-        })?;
+        let req =
+            semver::VersionReq::parse(req_raw).map_err(|e| ManifestError::InvalidVersionReq {
+                raw: req_raw.clone(),
+                reason: e.to_string(),
+            })?;
         if let Some(cur_raw) = current_desktop_version
             && let Ok(cur) = semver::Version::parse(cur_raw)
             && !req.matches(&cur)
@@ -203,9 +204,7 @@ pub fn validate_desktop_manifest(
     let mut cmd_ids = std::collections::BTreeSet::new();
     for cmd in &manifest.contributes.commands {
         if !cmd_ids.insert(cmd.id.as_str()) {
-            return Err(ManifestError::DuplicateCommandId {
-                id: cmd.id.clone(),
-            });
+            return Err(ManifestError::DuplicateCommandId { id: cmd.id.clone() });
         }
     }
     Ok(())
@@ -219,23 +218,26 @@ pub fn is_valid_plugin_slug(raw: &str) -> bool {
             .bytes()
             .next()
             .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        && raw
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.'))
+        && raw.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.')
+        })
 }
 
-/// 检查插件清单声明的资源相对路径是否安全（不含 `..`、绝对路径、盘符前缀或 NUL）。
+/// 检查插件清单声明的资源相对路径是否安全（不含 `..`、绝对路径、反斜杠、盘符前缀或 NUL）。
 pub fn is_safe_rel_asset_path(raw: &str) -> bool {
-    if raw.is_empty() || raw.contains('\0') {
+    if raw.is_empty() || raw.contains('\0') || raw.contains('\\') {
+        return false;
+    }
+    let bytes = raw.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return false;
     }
     let path = Path::new(raw);
     if path.is_absolute() {
         return false;
     }
-    path.components().all(|c| {
-        matches!(c, Component::Normal(_) | Component::CurDir)
-    })
+    path.components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
 fn ensure_safe_rel_path(raw: &str) -> Result<(), ManifestError> {

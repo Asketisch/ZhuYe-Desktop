@@ -41,6 +41,52 @@ pub(super) fn allow_unsigned_index() -> bool {
     enabled
 }
 
+/// 校验 GitHub `owner/repo` 格式，防止 URL 路径注入或穿越。
+pub(super) fn is_safe_github_repo(repo: &str) -> bool {
+    let mut parts = repo.split('/');
+    let (Some(owner), Some(name), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let ok_seg = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    ok_seg(owner) && ok_seg(name)
+}
+
+/// 校验单个 Release tag（不含路径分隔符、查询串或穿越片段）。
+pub(super) fn is_safe_release_tag(tag: &str) -> bool {
+    !tag.is_empty()
+        && tag.len() <= 128
+        && tag != "."
+        && tag != ".."
+        && !tag.contains("..")
+        && !tag.contains(['/', '\\', '?', '#', '%', '\0'])
+        && !tag.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// 校验归档文件名（单一文件名，无路径/查询/控制字符）。
+pub(super) fn is_safe_asset_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains("..")
+        && !name.contains(['/', '\\', '?', '#', '%', '\0'])
+        && !name.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// 校验 Git 分支/标签引用（允许单层 `/` 但拦截 `..`、反斜杠、查询与控制字符）。
+pub(super) fn is_safe_git_ref(git_ref: &str) -> bool {
+    !git_ref.is_empty()
+        && !git_ref.starts_with('/')
+        && !git_ref.contains("..")
+        && !git_ref.contains(['\\', '?', '#', '%', '\0'])
+        && !git_ref.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 /// 按目标 `(target, ext)` 映射 `(filename, sha256)`。
 pub(crate) type TargetExtAssets = HashMap<(String, String), (String, String)>;
 
@@ -159,6 +205,14 @@ pub(crate) async fn fetch_catalog_index_with_fallback(
         Some(cached) => cached,
         None => curated_offline_catalog().clone(),
     };
+    if !is_safe_github_repo(repo) || !is_safe_release_tag(&catalog_tag) {
+        return (
+            fallback(),
+            None,
+            false,
+            Some(format!("非法的插件索引仓库或标签: {repo} / {catalog_tag}")),
+        );
+    }
 
     let client = match build_download_client() {
         Ok(c) => c,
@@ -237,6 +291,9 @@ pub(crate) async fn fetch_single_plugin_sidecar_sums(
     let Ok(client) = build_download_client() else {
         return (HashMap::new(), false);
     };
+    if !is_safe_github_repo(repo) || !is_safe_release_tag(tag) {
+        return (HashMap::new(), false);
+    }
     let mut out = HashMap::new();
     let mut any_fetched = false;
     let mut candidates = Vec::new();
@@ -253,6 +310,9 @@ pub(crate) async fn fetch_single_plugin_sidecar_sums(
         ));
     }
     for asset in candidates {
+        if !is_safe_asset_name(&asset) {
+            continue;
+        }
         let sidecar = format!("{asset}.sha256");
         let gh_url = github_release_asset_url(repo, tag, &sidecar);
         let cands = resolve_github_candidates_with_mode(&gh_url, &sidecar, None, accel);
@@ -279,6 +339,15 @@ pub(crate) async fn fetch_sha256sums_with_fallback(
     let tag_label = explicit_tag
         .unwrap_or(DEFAULT_PLUGIN_RELEASE_TAG)
         .to_string();
+    if !is_safe_github_repo(repo) || explicit_tag.is_some_and(|t| !is_safe_release_tag(t)) {
+        return (
+            tag_label.clone(),
+            HashMap::new(),
+            None,
+            false,
+            Some(format!("非法的插件校验仓库或标签: {repo} / {tag_label}")),
+        );
+    }
     let client = match build_download_client() {
         Ok(c) => c,
         Err(e) => return (tag_label, HashMap::new(), None, false, Some(e)),

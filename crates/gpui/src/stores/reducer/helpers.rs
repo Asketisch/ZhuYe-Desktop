@@ -270,6 +270,9 @@ pub(super) fn apply_context_compacted(
     }
 }
 
+const MAX_COLLAB_SESSIONS: usize = 50;
+const MAX_COLLAB_MESSAGES: usize = 500;
+
 /// 处理协作讨论生命周期三事件。
 pub(super) fn apply_collab_started(state: &mut AgentState, ev: &CollabStartedEvent) {
     state.collab_sessions.retain(|c| c.id != ev.id);
@@ -282,6 +285,10 @@ pub(super) fn apply_collab_started(state: &mut AgentState, ev: &CollabStartedEve
         outcome: None,
         rounds: None,
     });
+    if state.collab_sessions.len() > MAX_COLLAB_SESSIONS {
+        let excess = state.collab_sessions.len() - MAX_COLLAB_SESSIONS;
+        state.collab_sessions.drain(0..excess);
+    }
 }
 
 pub(super) fn apply_collab_message(state: &mut AgentState, ev: &CollabMessageEvent) {
@@ -292,6 +299,10 @@ pub(super) fn apply_collab_message(state: &mut AgentState, ev: &CollabMessageEve
             content: ev.content.clone(),
             round: ev.round,
         });
+        if session.messages.len() > MAX_COLLAB_MESSAGES {
+            let excess = session.messages.len() - MAX_COLLAB_MESSAGES;
+            session.messages.drain(0..excess);
+        }
     }
 }
 

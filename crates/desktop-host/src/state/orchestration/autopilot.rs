@@ -14,6 +14,7 @@ use zhuye_stream::autopilot::AutopilotRunStatus;
 
 const DEFAULT_TICK_SECS: u64 = 30;
 const SIDE_CHANNEL_START_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_AUTOPILOT_RUN_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// 一个数据目录只允许一个桌面进程驱动 Autopilot。
 /// 获取系统锁后才能把前任进程遗留的运行标记为中断；重绑定沿用租约。
@@ -22,7 +23,7 @@ fn ensure_driver_lease(agent: &MinimalAgent) -> std::io::Result<bool> {
     if lease.is_some() {
         return Ok(true);
     }
-    let path = zhuye_config::paths::data_path_or_relative(&["autopilot", "driver.lock"]);
+    let path = agent.inner.host_workspace.autopilot_lock_path();
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -128,6 +129,7 @@ async fn run_reserved(
     run_id: String,
     cancel: CancellationToken,
 ) {
+    let deadline = tokio::time::Instant::now() + MAX_AUTOPILOT_RUN_TIMEOUT;
     let result: Result<(), String> = if let Some(name) =
         config.agent.filter(|name| !name.trim().is_empty())
     {
@@ -138,6 +140,9 @@ async fn run_reserved(
                 let event = tokio::select! {
                     _ = cancel.cancelled() => {
                         break Err("autopilot driver stopped".into());
+                    }
+                    _ = tokio::time::sleep_until(deadline) => {
+                        break Err("autopilot side-channel timed out".into());
                     }
                     received = events.recv() => received,
                 };
@@ -152,6 +157,34 @@ async fn run_reserved(
                     Ok(_) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
                         tracing::warn!(dropped, %run_id, "autopilot side-channel event stream lagged");
+                        // 修复原因/依据：事件丢弃时回查注册表权威终态，防止终态已发却永久挂起。
+                        match agent.side_channel_registry().get(&side_id) {
+                            Some(info)
+                                if info.status.as_str()
+                                    == zhuye_core::side_channel::SideChannelStatus::Done
+                                        .as_str() =>
+                            {
+                                break Ok(());
+                            }
+                            Some(info)
+                                if info.status.as_str()
+                                    == zhuye_core::side_channel::SideChannelStatus::Cancelled
+                                        .as_str() =>
+                            {
+                                break Err("autopilot side-channel cancelled".into());
+                            }
+                            Some(info)
+                                if info.status.as_str()
+                                    == zhuye_core::side_channel::SideChannelStatus::Error
+                                        .as_str() =>
+                            {
+                                break Err("autopilot side-channel failed".into());
+                            }
+                            None => {
+                                break Err("autopilot side-channel missing after stream lag".into());
+                            }
+                            Some(_) => {}
+                        }
                     }
                     Err(error) => {
                         break Err(format!(
@@ -175,6 +208,9 @@ async fn run_reserved(
                         _ = cancel.cancelled() => {
                             break Err("autopilot driver stopped".into());
                         }
+                        _ = tokio::time::sleep_until(deadline) => {
+                            break Err("autopilot turn timed out".into());
+                        }
                         received = events.recv() => received,
                     };
                     match event {
@@ -192,6 +228,15 @@ async fn run_reserved(
                         Ok(_) => {}
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
                             tracing::warn!(dropped, %run_id, "autopilot session event stream lagged");
+                            // 修复原因/依据：丢弃事件后复查当前线程是否仍有活跃回合，避免错失 TurnComplete 后无限挂起。
+                            let still_active =
+                                agent.current_thread().is_some_and(|t| t.has_active_turns());
+                            if !still_active {
+                                break Err(
+                                    "autopilot session stream lagged and turn is no longer active"
+                                        .into(),
+                                );
+                            }
                         }
                         Err(error) => break Err(format!("autopilot events unavailable: {error}")),
                     }

@@ -319,6 +319,12 @@ pub async fn remove_worktree_async(
 /// 异步双模清理无效 worktree 登记。
 pub async fn prune_worktrees_async(agent: &MinimalAgent) -> HostResult<()> {
     if let Some(target) = remote_target(agent).await {
+        // 修复原因：WorkspaceRpcKind 尚未定义 Tailscale 对应变体，避免将 ts host_key 误传入 SSH 分支。
+        if target.is_tailscale {
+            return Err(HostError {
+                msg: "Tailscale 远端暂不支持清理 worktree".into(),
+            });
+        }
         return remote::remote_prune_worktrees(agent, &target.host_key, &target.cwd).await;
     }
     let a = agent.clone();
@@ -331,6 +337,12 @@ pub async fn gh_pr_list_async(
     limit: Option<usize>,
 ) -> HostResult<Vec<GhPullRequest>> {
     if let Some(target) = remote_target(agent).await {
+        // 修复原因：WorkspaceRpcKind 尚未定义 Tailscale 对应变体，避免将 ts host_key 误传入 SSH 分支。
+        if target.is_tailscale {
+            return Err(HostError {
+                msg: "Tailscale 远端暂不支持列举 GitHub PR".into(),
+            });
+        }
         return remote::remote_gh_pr_list(agent, &target.host_key, &target.cwd, limit).await;
     }
     let a = agent.clone();

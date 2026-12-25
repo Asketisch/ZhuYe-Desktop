@@ -200,15 +200,18 @@ impl LoopbackCallbackServer {
                         let tx = tx.clone();
                         let stop_inner = stop.clone();
                         tokio::spawn(async move {
-                            let mut buf = vec![0u8; 8192];
-                            let n = match tokio::time::timeout(
+                            let buf = match tokio::time::timeout(
                                 std::time::Duration::from_secs(5),
-                                stream.read(&mut buf),
+                                read_http_request_head(&mut stream),
                             ).await {
-                                Ok(Ok(n)) if n > 0 => n,
+                                Ok(Ok(buf)) if !buf.is_empty() => buf,
+                                Ok(Err(true)) => {
+                                    let _ = write_html(&mut stream, 431, false, "回调请求头过大").await;
+                                    return;
+                                }
                                 _ => return,
                             };
-                            let req_line = String::from_utf8_lossy(&buf[..n]);
+                            let req_line = String::from_utf8_lossy(&buf);
                             let target = req_line
                                 .lines()
                                 .next()
@@ -218,7 +221,19 @@ impl LoopbackCallbackServer {
                                 let _ = write_html(&mut stream, 400, false, "无效回调请求").await;
                                 return;
                             };
+                            let query: HashMap<String, String> = parsed
+                                .query_pairs()
+                                .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                                .collect();
                             if parsed.path() == "/cancel" {
+                                // 修复原因/依据：/cancel 同样校验 state，防止无关本机页面或 CSRF 恶意终止进行中的授权会话。
+                                if let Some(expected) = expected_state.as_deref() {
+                                    let actual = query.get("state").map(String::as_str).unwrap_or_default();
+                                    if actual != expected {
+                                        let _ = write_html(&mut stream, 400, false, "此取消请求不属于当前烛夜授权会话").await;
+                                        return;
+                                    }
+                                }
                                 if !claimed.swap(true, Ordering::AcqRel) {
                                     if let Some(sender) = tx.lock().take() {
                                         let _ = sender.send(Err("已取消授权".into()));
@@ -232,10 +247,6 @@ impl LoopbackCallbackServer {
                                 let _ = write_html(&mut stream, 404, false, "未知回调路径").await;
                                 return;
                             }
-                            let query: HashMap<String, String> = parsed
-                                .query_pairs()
-                                .map(|(k, v)| (k.into_owned(), v.into_owned()))
-                                .collect();
                             if let Some(expected) = expected_state.as_deref() {
                                 let actual = query.get("state").map(String::as_str).unwrap_or_default();
                                 if actual != expected {
@@ -282,6 +293,27 @@ impl LoopbackCallbackServer {
                 }
             }
         });
+    }
+}
+
+const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
+
+/// 循环读取 HTTP 请求头直到遇到空行分隔符或达到上限（`Err(true)` 表示超限）。
+async fn read_http_request_head(stream: &mut tokio::net::TcpStream) -> Result<Vec<u8>, bool> {
+    let mut buf = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 2048];
+    loop {
+        let n = stream.read(&mut chunk).await.map_err(|_| false)?;
+        if n == 0 {
+            return Ok(buf);
+        }
+        if buf.len().saturating_add(n) > MAX_HTTP_HEADER_BYTES {
+            return Err(true);
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.windows(2).any(|w| w == b"\n\n") {
+            return Ok(buf);
+        }
     }
 }
 

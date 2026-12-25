@@ -32,6 +32,28 @@ fn remote_target_guard_script(
     let allow_flag = if allow_missing_leaf { "1" } else { "0" };
     Ok(format!(
         "_canon_dir() {{ (cd -P -- \"$1\" 2>/dev/null && pwd -P); }}\n\
+         _canon_path() {{\n\
+           p=\"$1\"\n\
+           if command -v realpath >/dev/null 2>&1; then\n\
+             realpath -m -- \"$p\" 2>/dev/null && return 0\n\
+           fi\n\
+           steps=0; suffix=\"\"\n\
+           while [ \"$steps\" -lt 40 ]; do\n\
+             if [ -L \"$p\" ]; then\n\
+               link=$(readlink -- \"$p\") || return 1\n\
+               case \"$link\" in /*) p=\"$link\" ;; *) p=\"$(dirname -- \"$p\")/$link\" ;; esac\n\
+               steps=$((steps + 1)); continue\n\
+             fi\n\
+             if [ -d \"$p\" ]; then\n\
+               base_c=$(_canon_dir \"$p\") || return 1\n\
+               printf '%s%s\\n' \"$base_c\" \"$suffix\"; return 0\n\
+             fi\n\
+             next=$(dirname -- \"$p\")\n\
+             [ \"$next\" = \"$p\" ] && {{ printf '%s%s\\n' \"$p\" \"$suffix\"; return 0; }}\n\
+             suffix=\"/$(basename -- \"$p\")$suffix\"; p=\"$next\"\n\
+           done\n\
+           return 1\n\
+         }}\n\
          root=$(_canon_dir {}) || {{ echo 'remote workspace not accessible' >&2; exit 42; }}\n\
          req={}\n\
          if [ -z \"$req\" ]; then\n\
@@ -42,25 +64,24 @@ fn remote_target_guard_script(
              *) raw=\"$root/$req\" ;;\n\
            esac\n\
          fi\n\
-         if [ -d \"$raw\" ]; then\n\
-           target=$(_canon_dir \"$raw\") || {{ echo 'cannot resolve dir' >&2; exit 43; }}\n\
-         elif [ -e \"$raw\" ] || [ \"{allow_flag}\" = \"1\" ]; then\n\
-           pdir=$(dirname -- \"$raw\")\n\
-           if [ \"{allow_flag}\" = \"1\" ] && [ ! -d \"$pdir\" ]; then mkdir -p -- \"$pdir\" || exit 43; fi\n\
-           pcanon=$(_canon_dir \"$pdir\") || {{ echo 'parent dir outside workspace' >&2; exit 43; }}\n\
-           base=$(basename -- \"$raw\")\n\
-           target=\"$pcanon/$base\"\n\
-           if [ -L \"$raw\" ]; then\n\
-             if [ -d \"$raw\" ]; then lcanon=$(_canon_dir \"$raw\"); else ldir=$(dirname -- \"$(readlink \"$raw\" 2>/dev/null || echo \"$pcanon\")\"); case \"$ldir\" in /*) ;; *) ldir=\"$pcanon/$ldir\" ;; esac; lcanon=$(_canon_dir \"$ldir\"); fi\n\
-             case \"$lcanon\" in \"$root\"|\"$root\"/*) ;; *) echo 'symlink escapes workspace' >&2; exit 43 ;; esac\n\
-           fi\n\
-         else\n\
+         if [ ! -e \"$raw\" ] && [ ! -L \"$raw\" ] && [ \"{allow_flag}\" != \"1\" ]; then\n\
            echo \"path not found: $raw\" >&2; exit 44;\n\
          fi\n\
+         target=$(_canon_path \"$raw\") || {{ echo 'cannot resolve path' >&2; exit 43; }}\n\
          case \"$target\" in\n\
            \"$root\"|\"$root\"/*) ;;\n\
            *) echo \"path escapes remote workspace: $target\" >&2; exit 43 ;;\n\
-         esac\n",
+         esac\n\
+         if [ \"{allow_flag}\" = \"1\" ]; then\n\
+           pdir=$(dirname -- \"$target\")\n\
+           if [ ! -d \"$pdir\" ]; then mkdir -p -- \"$pdir\" || exit 43; fi\n\
+           pcanon=$(_canon_dir \"$pdir\") || {{ echo 'parent dir outside workspace' >&2; exit 43; }}\n\
+           target=\"$pcanon/$(basename -- \"$target\")\"\n\
+           case \"$target\" in\n\
+             \"$root\"|\"$root\"/*) ;;\n\
+             *) echo \"path escapes remote workspace: $target\" >&2; exit 43 ;;\n\
+           esac\n\
+         fi\n",
         sh_quote(trimmed_cwd),
         sh_quote(req)
     ))
@@ -228,7 +249,7 @@ pub(crate) async fn remote_write_file(
     let script = format!(
         "{guard}\n\
          tmp=\"$target.zhuye.$$.tmp\"\n\
-         base64 -d > \"$tmp\" 2>/dev/null || base64 -D > \"$tmp\"\n\
+         if ! (base64 -d > \"$tmp\" 2>/dev/null || base64 -D > \"$tmp\"); then rm -f -- \"$tmp\"; exit 45; fi\n\
          mv -f -- \"$tmp\" \"$target\" || {{ rm -f -- \"$tmp\"; exit 45; }}\n\
          printf '%s' \"$target\""
     );

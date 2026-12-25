@@ -36,6 +36,7 @@ enum StreamBacking {
     IsolatedHosted {
         sid: ThreadId,
         thread: Arc<AgentThread>,
+        forward_abort: tokio::task::AbortHandle,
     },
 }
 
@@ -53,6 +54,18 @@ impl StreamBacking {
     fn is_live(&self) -> bool {
         matches!(self, Self::LiveAttached { .. })
     }
+}
+
+/// 当 `allow_remote_write = false` 时仅放行的只读查询类 `Op`（与 `remote-host` 白名单对齐）。
+fn is_readonly_op(op: &Op) -> bool {
+    matches!(
+        op,
+        Op::QueryPendingInteractions
+            | Op::QuerySubagents { .. }
+            | Op::QuerySideChannels { .. }
+            | Op::QueryPlugins
+            | Op::QueryGuardStats
+    )
 }
 
 /// Sidecar 入站 P2P 与移动端 Web 会话托管池。
@@ -144,7 +157,7 @@ impl HostedSessionPool {
         const HOSTED_STREAM_CAP: usize = 1024;
         let mut rx = thread.subscribe_session_managed(HOSTED_STREAM_CAP);
         let tx_c = sidecar_tx.clone();
-        agent.spawn_task(async move {
+        let handle = tokio::spawn(async move {
             while let Some(item) = rx.recv().await {
                 match item {
                     zhuye_core::SessionSubscriptionEvent::Event(ev) => {
@@ -171,10 +184,17 @@ impl HostedSessionPool {
                 }
             }
         });
+        let forward_abort = handle.abort_handle();
 
         let (plugins_ev, session_ev) = configured_events(&thread, sid);
-        let entry = Arc::new(StreamBacking::IsolatedHosted { sid, thread });
-        self.streams.lock().await.insert(stream_id, entry);
+        let entry = Arc::new(StreamBacking::IsolatedHosted {
+            sid,
+            thread,
+            forward_abort,
+        });
+        if let Some(old) = self.streams.lock().await.insert(stream_id, entry) {
+            release_stream(&old);
+        }
         Ok((sid.to_string(), plugins_ev, session_ev))
     }
 
@@ -221,7 +241,9 @@ impl HostedSessionPool {
             thread,
             forward_abort,
         });
-        self.streams.lock().await.insert(stream_id, entry);
+        if let Some(old) = self.streams.lock().await.insert(stream_id, entry) {
+            release_stream(&old);
+        }
         Ok((sid.to_string(), plugins_ev, session_ev))
     }
 
@@ -232,6 +254,14 @@ impl HostedSessionPool {
         stream_id: u64,
         submission: Submission,
     ) -> Result<(), String> {
+        // 修复原因/依据：宿主侧每次提交复核共享与写权限开关，防止运行期撤销授权或 Sidecar 绕过。
+        let cfg = agent.remote_config();
+        if !cfg.share_workspaces {
+            return Err("workspace sharing is disabled on this device".to_string());
+        }
+        if !cfg.allow_remote_write && !is_readonly_op(&submission.op) {
+            return Err("remote write operations are disabled by peer".to_string());
+        }
         let entry = self
             .streams
             .lock()
@@ -272,8 +302,9 @@ impl HostedSessionPool {
 
         let mut handle = entry.thread().submit(submission).await;
         if is_shutdown {
-            entry.thread().cancel_token().cancel();
-            self.streams.lock().await.remove(&stream_id);
+            if let Some(old) = self.streams.lock().await.remove(&stream_id) {
+                release_stream(&old);
+            }
             return Ok(());
         }
 
@@ -313,7 +344,14 @@ impl HostedSessionPool {
 fn release_stream(entry: &StreamBacking) {
     match entry {
         StreamBacking::LiveAttached { forward_abort, .. } => forward_abort.abort(),
-        StreamBacking::IsolatedHosted { thread, .. } => thread.cancel_token().cancel(),
+        StreamBacking::IsolatedHosted {
+            thread,
+            forward_abort,
+            ..
+        } => {
+            forward_abort.abort();
+            thread.cancel_token().cancel();
+        }
     }
 }
 

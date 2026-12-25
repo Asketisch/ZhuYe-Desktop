@@ -353,7 +353,10 @@ pub(crate) fn render_release_plugins_card(
                                     .when_some(asset.as_ref(), |col, file| {
                                         let sha_hint = sha
                                             .as_deref()
-                                            .map(|s| format!(" · sha256:{}…", &s[..8.min(s.len())]))
+                                            .map(|s| {
+                                                let short: String = s.chars().take(8).collect();
+                                                format!(" · sha256:{short}…")
+                                            })
                                             .unwrap_or_default();
                                         col.child(
                                             div()

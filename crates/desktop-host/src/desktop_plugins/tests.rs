@@ -21,7 +21,14 @@ fn permission_gate_enforces_risk_tiers_and_unsigned_wasm() {
         },
     ];
     // 未授中/高危权限与未签名确认时必须拦截。
-    assert!(gate.needs_consent("demo", &declared, false, true, TrustTier::Community));
+    assert!(gate.needs_consent(
+        "demo",
+        "0.1.0",
+        &declared,
+        false,
+        true,
+        TrustTier::Community
+    ));
     assert!(
         gate.check("demo", &declared, &PluginPermission::UiContribute)
             .is_ok()
@@ -49,7 +56,23 @@ fn permission_gate_enforces_risk_tiers_and_unsigned_wasm() {
         true,
     )
     .expect("grant ok");
-    assert!(!gate.needs_consent("demo", &declared, false, true, TrustTier::Community));
+    assert!(!gate.needs_consent(
+        "demo",
+        "0.1.0",
+        &declared,
+        false,
+        true,
+        TrustTier::Community
+    ));
+    // 插件升级后未签名确认必须重新弹窗。
+    assert!(gate.needs_consent(
+        "demo",
+        "0.2.0",
+        &declared,
+        false,
+        true,
+        TrustTier::Community
+    ));
     assert!(
         gate.check("demo", &declared, &PluginPermission::WorkspaceWrite)
             .is_ok()
@@ -165,5 +188,29 @@ target = { type = "tool_card", pattern = "github_*" }
     assert_eq!(
         find_mention_provider_plugin(&list, "docs").as_deref(),
         Some("demo-pack")
+    );
+}
+
+#[test]
+fn loader_rejects_id_mismatch_and_invalid_slug() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("desktop.toml"),
+        "api_version = 1\nid = \"official-plugin\"\n",
+    )
+    .unwrap();
+    assert!(
+        load_single_desktop_plugin(
+            "evil-plugin",
+            "0.1.0",
+            dir.path(),
+            TrustTier::Community,
+            &[]
+        )
+        .is_err()
+    );
+    assert!(
+        load_single_desktop_plugin("../escape", "0.1.0", dir.path(), TrustTier::Community, &[])
+            .is_err()
     );
 }

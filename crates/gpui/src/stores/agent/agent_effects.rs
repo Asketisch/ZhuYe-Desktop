@@ -201,24 +201,29 @@ impl AgentStore {
         cx: &mut Context<Self>,
     ) {
         let entity = cx.entity().clone();
-        let (tx, rx) = futures::channel::oneshot::channel();
+        let (tx, rx) = futures::channel::oneshot::channel::<Option<Vec<RolloutRecord>>>();
         let sid_clone = session_id.clone();
         agent.clone().spawn_task(async move {
-            if let Ok(tid) = zhuye_protocol::ThreadId::parse_str(&sid_clone)
-                && let Ok(records) = services::sessions::replay_session_records(tid).await
-            {
-                let _ = tx.send(records);
-            }
+            // 修复原因/依据：无论 UUID 解析或历史重放是否成功，都必须向消费端发送终态信号，
+            // 避免 resync_pending 永久卡死在 true 导致后续序号缺口再也无法触发重同步。
+            let result = match zhuye_protocol::ThreadId::parse_str(&sid_clone) {
+                Ok(tid) => services::sessions::replay_session_records(tid).await.ok(),
+                Err(_) => None,
+            };
+            let _ = tx.send(result);
         });
         cx.spawn(async move |_, cx| {
-            if let Ok(records) = rx.await {
-                entity.update(cx, |store, cx| {
-                    if store.state.current.loaded_session_id.as_deref() == Some(session_id.as_str())
-                    {
-                        store.hydrate_session_typed(session_id, &records, &agent, cx);
-                    }
-                });
-            }
+            let received = rx.await.ok().flatten();
+            entity.update(cx, |store, cx| {
+                if store.state.current.loaded_session_id.as_deref() != Some(session_id.as_str()) {
+                    return;
+                }
+                if let Some(records) = received {
+                    store.hydrate_session_typed(session_id, &records, &agent, cx);
+                } else {
+                    store.seq_tracker.complete_resync();
+                }
+            });
         })
         .detach();
     }
@@ -302,13 +307,13 @@ impl AgentStore {
         }
     }
 
-    /// 后台会话产生成熟输出或回合终态时触发会话列表刷新，维持列表进度与计数同步。
+    /// 后台会话产生成熟输出或回合终态时触发会话列表刷新，并返回本次是否触发了列表刷新。
     pub(crate) fn maybe_refresh_sessions_for_background_event(
         &mut self,
         session_id: &str,
         event: &zhuye_protocol::Event,
         cx: &mut gpui_kit::App,
-    ) {
+    ) -> bool {
         let should_refresh = match &event.msg {
             EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_) | EventMsg::ShutdownComplete => {
                 if let Some(bg) = self.background.get_mut(session_id) {
@@ -327,5 +332,6 @@ impl AgentStore {
         if should_refresh {
             NavController::trigger_session_refresh(cx);
         }
+        should_refresh
     }
 }

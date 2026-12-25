@@ -7,6 +7,7 @@ use crate::error::{HostError, HostResult};
 use crate::persistence::{SymlinkPolicy, write_atomic_with_policy};
 
 const DEV_LINKS_FILE: &str = "dev-links.json";
+static DEV_LINKS_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 /// 读取已登记的本地开发插件目录映射（`plugin_id -> abs_dir`）。
 pub(crate) fn load_dev_links(plugins_root: Option<&Path>) -> Vec<(String, PathBuf)> {
@@ -45,6 +46,7 @@ pub(crate) fn upsert_dev_link(plugins_root: &Path, plugin_id: &str, dir: &Path) 
             ),
         });
     }
+    let _guard = DEV_LINKS_LOCK.lock();
     let path = plugins_root.join(DEV_LINKS_FILE);
     let mut map: BTreeMap<String, String> = std::fs::read_to_string(&path)
         .ok()
@@ -65,6 +67,7 @@ pub(crate) fn upsert_dev_link(plugins_root: &Path, plugin_id: &str, dir: &Path) 
 
 /// 移除指定开发插件链接。
 pub(crate) fn remove_dev_link(plugins_root: &Path, plugin_id: &str) -> HostResult<()> {
+    let _guard = DEV_LINKS_LOCK.lock();
     let path = plugins_root.join(DEV_LINKS_FILE);
     if !path.exists() {
         return Ok(());

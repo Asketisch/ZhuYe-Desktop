@@ -138,6 +138,7 @@ pub(crate) fn render_todo_items_list(state: &AgentState, t: &ZhuyeTheme) -> Opti
 pub(crate) fn render_chat_todo_capsule(
     state: &AgentState,
     open: bool,
+    running: bool,
     t: &ZhuyeTheme,
     cx: &App,
     chat: WeakEntity<ChatView>,
@@ -152,6 +153,7 @@ pub(crate) fn render_chat_todo_capsule(
         .filter(|(_, k, _)| *k == TodoBadgeKind::Done)
         .count();
     let has_active = entries.iter().any(|(_, k, _)| *k == TodoBadgeKind::Active);
+    let animate = has_active && running;
     let hover = if open { t.accent_soft } else { t.fill };
     let border = if open || has_active {
         t.accent_line
@@ -185,7 +187,7 @@ pub(crate) fn render_chat_todo_capsule(
         .hover(move |s| s.bg(hover))
         .on_click(move |_, window, cx| toggle_capsule_from_trigger(&chat, !open, window, cx))
         .child(if has_active {
-            status_dot("chat-todo-capsule-dot", 5.5, t.accent, true)
+            status_dot("chat-todo-capsule-dot", 5.5, t.accent, animate)
         } else {
             Icon::new(IconName::Check)
                 .size(px(12.0))
@@ -198,7 +200,7 @@ pub(crate) fn render_chat_todo_capsule(
         with_tooltip(pill, tr("inspector.todoList", cx)),
         "chat-todo-capsule-glow",
         t.accent,
-        has_active,
+        animate,
     ))
 }
 

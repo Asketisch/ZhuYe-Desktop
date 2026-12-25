@@ -39,7 +39,7 @@ struct ExternalRuntime {
 /// 外部本机 Chromium CDP 持久连接引擎。
 pub struct ExternalCdpEngine {
     sink: Arc<dyn HostPlatformSink>,
-    events_tx: mpsc::UnboundedSender<EngineEvent>,
+    events_tx: mpsc::Sender<EngineEvent>,
     state: Arc<Mutex<ExternalRuntime>>,
 }
 
@@ -47,7 +47,7 @@ impl ExternalCdpEngine {
     /// 启动或附着隔离 profile 本机 Chromium 实例并构建引擎。
     pub async fn connect_or_launch(
         sink: Arc<dyn HostPlatformSink>,
-        events_tx: mpsc::UnboundedSender<EngineEvent>,
+        events_tx: mpsc::Sender<EngineEvent>,
     ) -> Result<Self, String> {
         let (browser_ws, process) = ensure_external_browser().await?;
         super::set_active_profile_dir(Some(chrome::profile_dir()));

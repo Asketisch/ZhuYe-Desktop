@@ -45,7 +45,7 @@ pub(crate) fn render_chat_header(
         .map(|id| {
             tr_vars(
                 "chat.sessionTitle",
-                &[("id", id[..id.len().min(8)].to_string())],
+                &[("id", id.chars().take(8).collect::<String>())],
                 cx,
             )
         })
@@ -106,6 +106,7 @@ pub(crate) fn render_chat_header(
                 .children(render_chat_todo_capsule(
                     opts.state,
                     chat.todo_pop_open,
+                    opts.running,
                     t,
                     cx,
                     cx.entity().downgrade(),

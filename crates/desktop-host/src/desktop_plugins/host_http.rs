@@ -8,7 +8,7 @@ use super::permissions::PermissionGate;
 
 const MAX_HTTP_RESPONSE_BYTES: usize = 512 * 1024;
 
-/// 校验域名白名单并执行单次有界 HTTP 请求（禁止自动重定向防止跳往内网/元服务）。
+/// 校验域名白名单与目标 IP（防 SSRF/DNS 重绑定），拒绝 Host 头覆盖，并流式有界读取响应体。
 pub(super) fn execute_plugin_http(
     perms: &PermissionGate,
     plugin_id: &str,
@@ -27,10 +27,18 @@ pub(super) fn execute_plugin_http(
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(format!("仅允许 http/https URL，收到 {}", parsed.scheme()));
     }
-    let host = parsed
-        .host_str()
+    let host_parsed = parsed
+        .host()
         .ok_or_else(|| "URL 缺少主机名".to_string())?
-        .to_string();
+        .to_owned();
+    let host = match &host_parsed {
+        url::Host::Domain(d) => d.clone(),
+        url::Host::Ipv4(ip) => ip.to_string(),
+        url::Host::Ipv6(ip) => ip.to_string(),
+    };
+    let port = parsed
+        .port_or_known_default()
+        .ok_or_else(|| "无法解析目标端口".to_string())?;
     perms.check(
         plugin_id,
         declared_permissions,
@@ -58,6 +66,9 @@ pub(super) fn execute_plugin_http(
         .get("headers")
         .and_then(|h| serde_json::from_value(h.clone()).ok())
         .unwrap_or_default();
+    if headers.keys().any(|k| k.eq_ignore_ascii_case("host")) {
+        return Err("host-http 禁止覆盖 Host 请求头".to_string());
+    }
     let body = v
         .get("body")
         .and_then(|b| b.as_str())
@@ -65,14 +76,27 @@ pub(super) fn execute_plugin_http(
         .to_string();
     let url_owned = url_s.to_string();
     let fut = async move {
-        let mut req = crate::http_client::no_redirect_20s().request(method, &url_owned);
+        // 修复原因/依据：解析并校验全部目标 IP，再用 resolve_to_addrs 钉死连接目标以防 SSRF 与 DNS 重绑定。
+        let addrs = resolve_and_validate_addrs(&host_parsed, port).await?;
+        let mut cb = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(concat!("ZhuYe-Desktop/", env!("CARGO_PKG_VERSION")));
+        if matches!(host_parsed, url::Host::Domain(_)) {
+            cb = cb.resolve_to_addrs(&host, &addrs);
+        }
+        let client = cb
+            .build()
+            .map_err(|e| format!("构造 HTTP 客户端失败: {e}"))?;
+        let mut req = client.request(method, &url_owned);
         for (k, val) in headers {
             req = req.header(k, val);
         }
         if !body.is_empty() {
             req = req.body(body);
         }
-        let resp = req
+        let mut resp = req
             .send()
             .await
             .map_err(|e| format!("HTTP 请求失败: {e}"))?;
@@ -83,20 +107,29 @@ pub(super) fn execute_plugin_http(
                 resp_headers.insert(k.as_str().into(), serde_json::Value::String(s.into()));
             }
         }
-        let bytes = resp
-            .bytes()
+        let mut buf: Vec<u8> = Vec::new();
+        let mut truncated = false;
+        while let Some(chunk) = resp
+            .chunk()
             .await
-            .map_err(|e| format!("读取 HTTP 响应失败: {e}"))?;
-        let truncated = bytes.len() > MAX_HTTP_RESPONSE_BYTES;
-        let slice = if truncated {
-            &bytes[..MAX_HTTP_RESPONSE_BYTES]
-        } else {
-            &bytes[..]
-        };
+            .map_err(|e| format!("读取 HTTP 响应失败: {e}"))?
+        {
+            let remaining = (MAX_HTTP_RESPONSE_BYTES + 1).saturating_sub(buf.len());
+            if chunk.len() >= remaining {
+                buf.extend_from_slice(&chunk[..remaining]);
+                truncated = buf.len() > MAX_HTTP_RESPONSE_BYTES;
+                if truncated {
+                    buf.truncate(MAX_HTTP_RESPONSE_BYTES);
+                    break;
+                }
+            } else {
+                buf.extend_from_slice(&chunk);
+            }
+        }
         Ok(serde_json::json!({
             "status": status,
             "headers": resp_headers,
-            "body": String::from_utf8_lossy(slice),
+            "body": String::from_utf8_lossy(&buf),
             "truncated": truncated,
         })
         .to_string())
@@ -108,5 +141,55 @@ pub(super) fn execute_plugin_http(
             .build()
             .map_err(|e| format!("创建 HTTP runtime 失败: {e}"))?
             .block_on(fut),
+    }
+}
+
+async fn resolve_and_validate_addrs(
+    host: &url::Host<String>,
+    port: u16,
+) -> Result<Vec<std::net::SocketAddr>, String> {
+    let addrs: Vec<std::net::SocketAddr> = match host {
+        url::Host::Ipv4(ip) => vec![std::net::SocketAddr::new(std::net::IpAddr::V4(*ip), port)],
+        url::Host::Ipv6(ip) => vec![std::net::SocketAddr::new(std::net::IpAddr::V6(*ip), port)],
+        url::Host::Domain(domain) => tokio::net::lookup_host((domain.as_str(), port))
+            .await
+            .map_err(|e| format!("DNS 解析失败 ({domain}): {e}"))?
+            .collect(),
+    };
+    if addrs.is_empty() {
+        return Err("DNS 未返回任何可用地址".to_string());
+    }
+    for addr in &addrs {
+        if is_blocked_ssrf_ip(addr.ip()) {
+            return Err(format!("host-http 拦截内网/保留地址: {}", addr.ip()));
+        }
+    }
+    Ok(addrs)
+}
+
+fn is_blocked_ssrf_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let oct = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                // CGNAT 100.64.0.0/10（含 Tailscale/内网）与 0.0.0.0/8
+                || oct[0] == 0
+                || (oct[0] == 100 && (64..=127).contains(&oct[1]))
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_blocked_ssrf_ip(std::net::IpAddr::V4(v4));
+            }
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+        }
     }
 }

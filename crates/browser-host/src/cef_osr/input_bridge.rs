@@ -6,6 +6,17 @@ use zhuye_browser_ipc::BrowserInputPayload;
 
 use super::render_handler::TabRenderShared;
 
+fn coord_to_i32(norm: f64, dim: f64) -> Option<i32> {
+    if !norm.is_finite() || !dim.is_finite() {
+        return None;
+    }
+    let v = (norm * dim).round();
+    if !v.is_finite() {
+        return None;
+    }
+    Some(v.clamp(i32::MIN as f64, i32::MAX as f64) as i32)
+}
+
 /// 在 `TID_UI` 上向目标 `BrowserHost` 投递一条原生输入或 IME 事件。
 pub fn dispatch_input_to_cef(
     host: &cef::BrowserHost,
@@ -18,9 +29,12 @@ pub fn dispatch_input_to_cef(
 
     match payload {
         BrowserInputPayload::MouseMove { x, y, modifiers } => {
+            let (Some(ix), Some(iy)) = (coord_to_i32(*x, w), coord_to_i32(*y, h)) else {
+                return;
+            };
             let ev = MouseEvent {
-                x: (x * w).round() as i32,
-                y: (y * h).round() as i32,
+                x: ix,
+                y: iy,
                 modifiers: cdp_mods_to_cef(*modifiers),
             };
             host.send_mouse_move_event(Some(&ev), 0);
@@ -32,16 +46,19 @@ pub fn dispatch_input_to_cef(
             click_count,
             modifiers,
         } => {
+            let (Some(ix), Some(iy)) = (coord_to_i32(*x, w), coord_to_i32(*y, h)) else {
+                return;
+            };
             let ev = MouseEvent {
-                x: (x * w).round() as i32,
-                y: (y * h).round() as i32,
+                x: ix,
+                y: iy,
                 modifiers: cdp_mods_to_cef(*modifiers),
             };
             host.send_mouse_click_event(
                 Some(&ev),
                 to_cef_button(button),
                 0,
-                (*click_count).max(1) as i32,
+                (*click_count).clamp(1, i32::MAX as u32) as i32,
             );
         }
         BrowserInputPayload::MouseUp {
@@ -51,16 +68,19 @@ pub fn dispatch_input_to_cef(
             click_count,
             modifiers,
         } => {
+            let (Some(ix), Some(iy)) = (coord_to_i32(*x, w), coord_to_i32(*y, h)) else {
+                return;
+            };
             let ev = MouseEvent {
-                x: (x * w).round() as i32,
-                y: (y * h).round() as i32,
+                x: ix,
+                y: iy,
                 modifiers: cdp_mods_to_cef(*modifiers),
             };
             host.send_mouse_click_event(
                 Some(&ev),
                 to_cef_button(button),
                 1,
-                (*click_count).max(1) as i32,
+                (*click_count).clamp(1, i32::MAX as u32) as i32,
             );
         }
         BrowserInputPayload::MouseWheel {
@@ -70,11 +90,17 @@ pub fn dispatch_input_to_cef(
             delta_y,
             modifiers,
         } => {
+            if !delta_x.is_finite() || !delta_y.is_finite() {
+                return;
+            }
+            let (Some(mx), Some(my)) = (coord_to_i32(*x, w), coord_to_i32(*y, h)) else {
+                return;
+            };
             let (ix, iy) = render.accumulate_wheel_delta(*delta_x, *delta_y);
             if ix != 0 || iy != 0 {
                 let ev = MouseEvent {
-                    x: (x * w).round() as i32,
-                    y: (y * h).round() as i32,
+                    x: mx,
+                    y: my,
                     modifiers: cdp_mods_to_cef(*modifiers),
                 };
                 host.send_mouse_wheel_event(Some(&ev), ix, iy);
@@ -152,6 +178,9 @@ pub fn dispatch_input_to_cef(
             host.ime_cancel_composition();
         }
         BrowserInputPayload::Pinch { x, y, scale } => {
+            if !x.is_finite() || !y.is_finite() || !scale.is_finite() || *scale <= 0.0 {
+                return;
+            }
             let pkt = json!({
                 "id": 9_000_001u64,
                 "method": "Input.synthesizePinchGesture",

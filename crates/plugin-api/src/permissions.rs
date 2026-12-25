@@ -189,22 +189,20 @@ impl PluginPermission {
     /// 判定当前已授权限是否覆盖目标请求权限（含 `HttpEgress` 域名与 `PluginRpc` 目标子集检查）。
     pub fn covers(&self, requested: &PluginPermission) -> bool {
         match (self, requested) {
-            (
-                Self::HttpEgress { hosts: granted },
-                Self::HttpEgress { hosts: req_hosts },
-            ) => req_hosts
-                .iter()
-                .all(|req| granted.iter().any(|g| host_pattern_matches(g, req))),
-            (
-                Self::PluginRpc { targets: granted },
-                Self::PluginRpc { targets: req_t },
-            ) => req_t.iter().all(|req| granted.iter().any(|g| g == req)),
+            (Self::HttpEgress { hosts: granted }, Self::HttpEgress { hosts: req_hosts }) => {
+                req_hosts
+                    .iter()
+                    .all(|req| granted.iter().any(|g| host_pattern_matches(g, req)))
+            }
+            (Self::PluginRpc { targets: granted }, Self::PluginRpc { targets: req_t }) => {
+                req_t.iter().all(|req| granted.iter().any(|g| g == req))
+            }
             _ => self == requested,
         }
     }
 }
 
-/// 主机白名单匹配（支持精确匹配与 `*.example.com` 子域通配，禁止裸 `*`）。
+/// 主机白名单匹配（支持精确匹配与 `*.example.com` 子域通配，禁止裸 `*` 与空子域）。
 pub fn host_pattern_matches(pattern: &str, host: &str) -> bool {
     let p = pattern.trim().to_ascii_lowercase();
     let h = host.trim().to_ascii_lowercase();
@@ -212,7 +210,12 @@ pub fn host_pattern_matches(pattern: &str, host: &str) -> bool {
         return false;
     }
     if let Some(suffix) = p.strip_prefix("*.") {
-        !suffix.is_empty() && h.ends_with(&format!(".{suffix}"))
+        if suffix.is_empty() || suffix.starts_with('.') || suffix.contains('*') {
+            return false;
+        }
+        let dot_suffix = format!(".{suffix}");
+        h.strip_suffix(&dot_suffix)
+            .is_some_and(|sub| !sub.is_empty() && !sub.ends_with('.'))
     } else {
         p == h
     }
@@ -230,6 +233,9 @@ pub struct GrantedPermissions {
     /// 若为用户主动确认允许运行未签名包，记录 `true`。
     #[serde(default)]
     pub unsigned_accepted: bool,
+    /// 确认允许运行未签名包时对应的插件版本（升级后需重新确认；旧版记录缺省为 `None`）。
+    #[serde(default)]
+    pub unsigned_accepted_version: Option<String>,
     /// 授权时间戳（Unix 毫秒）。
     #[serde(default)]
     pub updated_at_ms: i64,

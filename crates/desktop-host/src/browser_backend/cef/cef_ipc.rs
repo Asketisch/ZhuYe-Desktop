@@ -41,7 +41,7 @@ impl Drop for SidecarInner {
 pub(in crate::browser_backend) async fn dispatch_sidecar_msg(
     msg: SidecarToHost,
     sink: &Arc<dyn HostPlatformSink>,
-    events_tx: &mpsc::UnboundedSender<EngineEvent>,
+    events_tx: &mpsc::Sender<EngineEvent>,
     pending_cdp: &PendingCdpMap,
     inner: &Arc<Mutex<SidecarInner>>,
 ) {
@@ -67,13 +67,25 @@ pub(in crate::browser_backend) async fn dispatch_sidecar_msg(
             }
             FrameTransportHandle::ShmTripleBuffer { shm_path, seq } => {
                 let mut guard = inner.lock().await;
+                let shm_root = guard.shm_dir.path().canonicalize().ok();
                 if let Some((reader, last_seq, current_path)) = guard.shm_readers.get_mut(&tab_id) {
-                    if current_path.as_os_str() != std::ffi::OsStr::new(&shm_path)
-                        && let Ok(new_reader) = ShmTripleBufferReader::open(&shm_path)
-                    {
-                        *reader = new_reader;
-                        *current_path = PathBuf::from(&shm_path);
-                        *last_seq = 0;
+                    if current_path.as_os_str() != std::ffi::OsStr::new(&shm_path) {
+                        // 修复原因/依据：防止不可信 Sidecar 通过FrameReady 传入任意路径或符号链接诱使宿主 mmap。
+                        let candidate = PathBuf::from(&shm_path);
+                        let safe_shm = shm_root.as_ref().is_some_and(|root| {
+                            std::fs::symlink_metadata(&candidate)
+                                .is_ok_and(|m| m.file_type().is_file())
+                                && candidate.canonicalize().is_ok_and(|c| c.starts_with(root))
+                        });
+                        if !safe_shm {
+                            tracing::warn!(path = %shm_path, "拒绝重开越界或非普通文件 SHM 路径");
+                            return;
+                        }
+                        if let Ok(new_reader) = ShmTripleBufferReader::open(&shm_path) {
+                            *reader = new_reader;
+                            *current_path = candidate;
+                            *last_seq = 0;
+                        }
                     }
                     if let Some(frame) =
                         reader.read_if_newer((*last_seq).min(seq.saturating_sub(1)))
@@ -98,7 +110,7 @@ pub(in crate::browser_backend) async fn dispatch_sidecar_msg(
             can_go_forward,
             loading,
         } => {
-            let _ = events_tx.send(EngineEvent::TabStateChanged {
+            let _ = events_tx.try_send(EngineEvent::TabStateChanged {
                 tab_id,
                 url: Some(url),
                 title: Some(title),
@@ -122,10 +134,10 @@ pub(in crate::browser_backend) async fn dispatch_sidecar_msg(
             }
         }
         SidecarToHost::DownloadUpdated { item } => {
-            let _ = events_tx.send(EngineEvent::DownloadUpdated { item });
+            let _ = events_tx.try_send(EngineEvent::DownloadUpdated { item });
         }
         SidecarToHost::Error { tab_id, message } => {
-            let _ = events_tx.send(EngineEvent::EngineFault { tab_id, message });
+            let _ = events_tx.try_send(EngineEvent::EngineFault { tab_id, message });
         }
         SidecarToHost::CdpEvent {
             tab_id,
@@ -139,7 +151,7 @@ pub(in crate::browser_backend) async fn dispatch_sidecar_msg(
                 &method,
                 &params,
             ) {
-                let _ = events_tx.send(ev);
+                let _ = events_tx.try_send(ev);
             }
         }
         SidecarToHost::ImeBoundsChanged {
@@ -149,7 +161,7 @@ pub(in crate::browser_backend) async fn dispatch_sidecar_msg(
             width,
             height,
         } => {
-            let _ = events_tx.send(EngineEvent::ImeBoundsChanged {
+            let _ = events_tx.try_send(EngineEvent::ImeBoundsChanged {
                 tab_id,
                 x,
                 y,
@@ -245,7 +257,7 @@ mod tests {
         }));
         let frame_sink = Arc::new(FrameSink::default());
         let sink: Arc<dyn HostPlatformSink> = frame_sink.clone();
-        let (events_tx, mut events_rx) = mpsc::unbounded_channel();
+        let (events_tx, mut events_rx) = mpsc::channel(32);
         let pending_cdp: PendingCdpMap = Arc::new(Mutex::new(HashMap::new()));
 
         let hi_res = vec![0x22u8; 64 * 64 * 4];

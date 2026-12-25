@@ -1,6 +1,7 @@
 //! 烛夜消息 Markdown 原生渲染器（`pulldown-cmark` 流式分块 + `TextView` + Mermaid/LaTeX/Lightbox）。
 
 pub mod blocks;
+mod cache;
 pub mod diagrams;
 mod diagrams_pie;
 pub mod latex;
@@ -19,24 +20,17 @@ use gpui_kit::{
     px, rems,
 };
 
-use super::{
-    decode_encoded_image_to_render_image, decode_image_data_url, rasterize_svg_to_render_image,
-};
+use super::{decode_encoded_image_to_render_image, decode_image_data_url};
 use crate::theme::{RADIUS_MD, RADIUS_SM, ThemeState};
 use crate::ui::primitives::tr;
 use blocks::{
     MarkdownImageRef, MarkdownSegment, extract_images, parse_markdown_segments, safe_url,
 };
+use cache::{CachedDiagram, clear_all_caches, ensure_diagram_cached, prune_unused_caches};
 use diagrams::{render_latex_svg, render_mermaid_svg};
 pub use lightbox::{ImageLightbox, LightboxImage};
 
 const COPY_BADGE_DURATION: Duration = Duration::from_millis(1500);
-
-#[derive(Clone)]
-struct CachedDiagram {
-    image: Arc<RenderImage>,
-    height: u32,
-}
 
 /// 消息气泡内嵌 Markdown 原生实体视图。
 ///
@@ -98,7 +92,7 @@ impl MessageMarkdownView {
         self.streaming
     }
 
-    /// 增量或全量更新 Markdown 原文，保留已完成图表的纹理缓存避免重复光栅化。
+    /// 增量或全量更新 Markdown 原文，保留仍引用的纹理缓存并释放已失效纹理。
     pub fn set_markdown(&mut self, next: &str, streaming: bool, cx: &mut Context<Self>) {
         if self.markdown == next && self.streaming == streaming {
             return;
@@ -107,7 +101,19 @@ impl MessageMarkdownView {
         self.streaming = streaming;
         self.segments = parse_markdown_segments(&self.markdown);
         self.images = extract_images(&self.markdown);
+        prune_unused_caches(
+            &self.segments,
+            &self.images,
+            &mut self.diagram_cache,
+            &mut self.image_cache,
+            cx,
+        );
         cx.notify();
+    }
+
+    /// 主动清空图表与图片纹理缓存并释放不再被引用的 GPU 资源。
+    pub fn clear_caches(&mut self, cx: &mut Context<Self>) {
+        clear_all_caches(&mut self.diagram_cache, &mut self.image_cache, cx);
     }
 
     fn ensure_diagram(
@@ -116,30 +122,11 @@ impl MessageMarkdownView {
         is_dark: bool,
         build_svg: impl FnOnce() -> Result<String, String>,
     ) -> Result<CachedDiagram, String> {
-        if let Some(entry) = self.diagram_cache.get(&(hash, is_dark)) {
-            return entry.clone();
-        }
-        let outcome = build_svg().and_then(|svg| {
-            rasterize_svg_to_render_image(&svg, 2.0)
-                .map(|(image, _width, height)| CachedDiagram { image, height })
-                .map_err(|err| err.to_string())
-        });
-        self.diagram_cache.insert((hash, is_dark), outcome.clone());
-        outcome
+        ensure_diagram_cached(&mut self.diagram_cache, hash, is_dark, build_svg)
     }
 
     fn resolve_image_cached(&mut self, uri: &str) -> Option<(Arc<RenderImage>, u32, u32)> {
-        if let Some(cached) = self.image_cache.get(uri) {
-            return Some(cached.clone());
-        }
-        if uri.starts_with("data:image/")
-            && let Ok((bytes, fmt)) = decode_image_data_url(uri)
-            && let Ok(decoded) = decode_encoded_image_to_render_image(&bytes, fmt)
-        {
-            self.image_cache.insert(uri.to_string(), decoded.clone());
-            return Some(decoded);
-        }
-        None
+        cache::resolve_image_cached(&mut self.image_cache, uri)
     }
 
     fn copy_code(&mut self, key: String, code: String, cx: &mut Context<Self>) {
@@ -223,6 +210,7 @@ impl MessageMarkdownView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let entity = cx.weak_entity();
+        let id_prefix = self.id_prefix.clone();
         let copied_now = Instant::now();
         let copied_snapshot: HashSet<String> = self
             .copied_blocks
@@ -284,7 +272,9 @@ impl MessageMarkdownView {
                 )
                 .child(
                     div()
-                        .id(ElementId::Name(format!("copy-{copy_key}").into()))
+                        .id(ElementId::Name(
+                            format!("{id_prefix}-copy-{copy_key}").into(),
+                        ))
                         .cursor_pointer()
                         .px_1p5()
                         .py_0p5()
@@ -366,7 +356,9 @@ impl MessageMarkdownView {
                     )
                     .child(
                         div()
-                            .id(ElementId::Name(format!("mmd-toggle-{hash:x}").into()))
+                            .id(ElementId::Name(
+                                format!("{}-mmd-toggle-{hash:x}", self.id_prefix).into(),
+                            ))
                             .cursor_pointer()
                             .px_1p5()
                             .py_0p5()
@@ -458,7 +450,9 @@ impl Render for MessageMarkdownView {
                     let tex_for_click = Arc::clone(&tex);
                     gallery = gallery.child(
                         div()
-                            .id(ElementId::Name(format!("md-lb-thumb-{idx}").into()))
+                            .id(ElementId::Name(
+                                format!("{}-md-lb-thumb-{idx}", self.id_prefix).into(),
+                            ))
                             .cursor_pointer()
                             .rounded(px(RADIUS_SM))
                             .border_1()

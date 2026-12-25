@@ -201,7 +201,10 @@ pub async fn finish_mcp_oauth_login(
         })?;
     if !resp.status().is_success() {
         let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
+        let text = read_bounded_bytes(resp, 16 * 1024)
+            .await
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
         return Err(HostError {
             msg: format!("MCP OAuth token 请求被拒: HTTP {status} {text}"),
         });
@@ -271,23 +274,31 @@ async fn discover_oauth(
     ))
 }
 
-async fn read_bounded_bytes(resp: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>, String> {
+async fn read_bounded_bytes(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
     if let Some(len) = resp.content_length()
         && len > max_bytes as u64
     {
         return Err(format!("OAuth 响应体超过上限 ({len} > {max_bytes} bytes)"));
     }
-    let bytes = resp
-        .bytes()
+    // 修复原因/依据：逐块读取并在超限时立即中止，避免无 Content-Length 的大响应打爆内存。
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
         .await
-        .map_err(|e| format!("读取 OAuth 响应失败: {e}"))?;
-    if bytes.len() > max_bytes {
-        return Err(format!(
-            "OAuth 响应体超过上限 ({} > {max_bytes} bytes)",
-            bytes.len()
-        ));
+        .map_err(|e| format!("读取 OAuth 响应失败: {e}"))?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(format!(
+                "OAuth 响应体超过上限 ({} > {max_bytes} bytes)",
+                buf.len().saturating_add(chunk.len())
+            ));
+        }
+        buf.extend_from_slice(&chunk);
     }
-    Ok(bytes.to_vec())
+    Ok(buf)
 }
 
 fn validate_oauth_endpoint_url(raw: &str) -> Result<url::Url, String> {

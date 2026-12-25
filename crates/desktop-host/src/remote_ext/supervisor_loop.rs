@@ -63,7 +63,7 @@ pub(super) async fn spawn_and_handshake(
     let addr = format!("127.0.0.1:{port}");
 
     let bin_opt: Option<PathBuf> = resolve_sidecar_bin_for_agent(agent);
-    let mut child = if let Some(ref bin_path) = bin_opt {
+    let child = if let Some(ref bin_path) = bin_opt {
         let mut cmd = Command::new(bin_path);
         cmd.arg("--connect")
             .arg(&addr)
@@ -117,7 +117,19 @@ pub(super) async fn spawn_and_handshake(
         }
     };
 
-    let stream = accept_authenticated_client(&listener, &mut child, &token).await?;
+    // 修复原因/依据：握手或版本校验失败路径统一经 RAII 守卫 kill+wait 回收 Sidecar，防止残留孤儿进程。
+    struct ChildReapGuard(Option<std::process::Child>);
+    impl Drop for ChildReapGuard {
+        fn drop(&mut self) {
+            if let Some(mut ch) = self.0.take() {
+                let _ = ch.kill();
+                let _ = ch.wait();
+            }
+        }
+    }
+    let mut child_guard = ChildReapGuard(child);
+
+    let stream = accept_authenticated_client(&listener, &mut child_guard.0, &token).await?;
     let _ = stream.set_nodelay(true);
     let (mut reader, mut writer) = stream.into_split();
 
@@ -163,12 +175,13 @@ pub(super) async fn spawn_and_handshake(
     };
 
     const SIDECAR_WRITE_CAP: usize = 1024;
+    const MAX_CONCURRENT_REVERSE_REQS: usize = 64;
     let (write_tx, mut write_rx) = mpsc::channel::<Vec<u8>>(SIDECAR_WRITE_CAP);
     let cancel = CancellationToken::new();
     let active = Arc::new(ActiveSidecar {
         write_tx: write_tx.clone(),
         cancel: cancel.clone(),
-        child: ParkingMutex::new(child),
+        child: ParkingMutex::new(child_guard.0.take()),
         hosted_sessions: Arc::new(HostedSessionPool::new()),
         hosted_pty: Arc::new(HostedPtyPool::new()),
         pending: Arc::new(Mutex::new(HashMap::new())),
@@ -191,10 +204,12 @@ pub(super) async fn spawn_and_handshake(
                 }
             }
         }
+        cancel_w.cancel();
     });
 
     let agent_r = agent.clone();
     let active_r = active.clone();
+    let rev_sem = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_REVERSE_REQS));
     agent.spawn_task(async move {
         loop {
             let msg: RemoteToHostMsg = tokio::select! {
@@ -212,18 +227,33 @@ pub(super) async fn spawn_and_handshake(
                     }
                 }
                 RemoteToHostMsg::ReverseRequest { rev_id, req } => {
+                    let Ok(permit) = rev_sem.clone().try_acquire_owned() else {
+                        if let Ok(bytes) =
+                            zhuye_remote_ipc::encode_frame(&HostToRemoteMsg::ReverseResponse {
+                                rev_id,
+                                result: Err("宿主忙：并发反向请求已达上限".to_string()),
+                            })
+                        {
+                            let _ = write_tx.try_send(bytes);
+                        }
+                        continue;
+                    };
                     let a_c = agent_r.clone();
                     let s_c = active_r.clone();
                     let tx_c = write_tx.clone();
+                    let cancel_req = active_r.cancel.clone();
                     tokio::spawn(async move {
-                        let result = handle_reverse_request(
-                            &a_c,
-                            &s_c.hosted_sessions,
-                            &s_c.hosted_pty,
-                            &tx_c,
-                            req,
-                        )
-                        .await;
+                        let _permit = permit;
+                        let result = tokio::select! {
+                            _ = cancel_req.cancelled() => return,
+                            res = handle_reverse_request(
+                                &a_c,
+                                &s_c.hosted_sessions,
+                                &s_c.hosted_pty,
+                                &tx_c,
+                                req,
+                            ) => res,
+                        };
                         let encoded =
                             zhuye_remote_ipc::encode_frame(&HostToRemoteMsg::ReverseResponse {
                                 rev_id,
@@ -254,6 +284,21 @@ pub(super) async fn spawn_and_handshake(
         let sup_ref = &agent_r.inner.remote_manager;
         sup_ref.status_port.store(0, Ordering::Release);
         *sup_ref.remote_status.write() = RemoteStatus::disconnected("Sidecar 连接已关闭");
+        let drained_shells: Vec<_> = sup_ref.shell_callbacks.lock().drain().collect();
+        for (id, (seq_lock, cb)) in drained_shells {
+            let mut seq = seq_lock.lock();
+            *seq = seq.saturating_add(1);
+            cb(ShellOutputChunk {
+                session_id: id,
+                stream: "exit".into(),
+                data: "disconnected".into(),
+                seq: *seq,
+            });
+        }
+        let drained_ptys: Vec<_> = sup_ref.pty_callbacks.lock().drain().collect();
+        for (id, cb) in drained_ptys {
+            cb(PtyEvent::Exit { id });
+        }
         let mut pending = active_r.pending.lock().await;
         for (_, tx) in pending.drain() {
             let _ = tx.send(Err("remote-host Sidecar 进程意外退出".to_string()));

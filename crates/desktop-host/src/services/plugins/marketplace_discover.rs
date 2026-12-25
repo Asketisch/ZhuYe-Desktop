@@ -116,14 +116,13 @@ async fn discover_via_candidates(
             last_err = format!("{} -> HTTP {}", cand.label, resp.status());
             continue;
         }
-        let Ok(bytes) = resp.bytes().await else {
-            last_err = format!("{} -> 读取响应失败", cand.label);
-            continue;
+        let bytes = match crate::http_client::read_bounded_bytes(resp, 4 * 1024 * 1024).await {
+            Ok(b) => b,
+            Err(e) => {
+                last_err = format!("{} -> {e}", cand.label);
+                continue;
+            }
         };
-        if bytes.len() > 4 * 1024 * 1024 {
-            last_err = format!("{} -> 响应超过大小限制", cand.label);
-            continue;
-        }
         if let Ok(parsed) = serde_json::from_slice::<SearchResponse>(&bytes) {
             return Ok(parsed
                 .items

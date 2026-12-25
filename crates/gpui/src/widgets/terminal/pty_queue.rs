@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use parking_lot::Mutex;
 use tokio::sync::Notify;
@@ -20,11 +21,23 @@ struct QueueState {
 }
 
 /// 生产端（PTY 读取线程/远端回调）写入句柄，克隆轻量。
-#[derive(Clone)]
 pub struct PtyQueueSender {
     state: Arc<Mutex<QueueState>>,
     notify: Arc<Notify>,
+    sender_count: Arc<AtomicUsize>,
     max_bytes: usize,
+}
+
+impl Clone for PtyQueueSender {
+    fn clone(&self) -> Self {
+        self.sender_count.fetch_add(1, Ordering::Relaxed);
+        Self {
+            state: Arc::clone(&self.state),
+            notify: Arc::clone(&self.notify),
+            sender_count: Arc::clone(&self.sender_count),
+            max_bytes: self.max_bytes,
+        }
+    }
 }
 
 /// 消费端（GPUI 8ms 合帧泵）读取句柄。
@@ -46,10 +59,12 @@ pub struct PtyBatch {
 pub fn pty_output_queue(max_bytes: usize) -> (PtyQueueSender, PtyQueueReceiver) {
     let state = Arc::new(Mutex::new(QueueState::default()));
     let notify = Arc::new(Notify::new());
+    let sender_count = Arc::new(AtomicUsize::new(1));
     (
         PtyQueueSender {
             state: Arc::clone(&state),
             notify: Arc::clone(&notify),
+            sender_count,
             max_bytes: max_bytes.max(1024),
         },
         PtyQueueReceiver { state, notify },
@@ -100,8 +115,8 @@ impl PtyQueueSender {
 
 impl Drop for PtyQueueSender {
     fn drop(&mut self) {
-        // 最后一个生产端释放时唤醒消费端收敛退出。
-        if Arc::strong_count(&self.state) == 2 {
+        // 最后一个生产端释放时标记关闭并唤醒消费端收敛退出（独立于接收端引用计数）。
+        if self.sender_count.fetch_sub(1, Ordering::AcqRel) == 1 {
             let mut st = self.state.lock();
             st.closed = true;
             drop(st);
@@ -173,5 +188,15 @@ mod tests {
         assert_eq!(batch.dropped_bytes, 700);
         assert_eq!(batch.bytes, vec![b'b'; 700]);
         assert!(batch.exited);
+    }
+
+    #[test]
+    fn cloned_senders_close_only_after_last_drop() {
+        let (tx1, rx) = pty_output_queue(1024);
+        let tx2 = tx1.clone();
+        drop(tx1);
+        assert!(!rx.drain_batch(1024).closed);
+        drop(tx2);
+        assert!(rx.drain_batch(1024).closed);
     }
 }

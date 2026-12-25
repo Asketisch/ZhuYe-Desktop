@@ -306,15 +306,6 @@ impl TakeoversView {
                             );
                         },
                     ),
-                )
-                .child(
-                    div()
-                        .ml_auto()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.0))
-                        .child(super::approval_chrome::kbd_hint("Esc", t))
-                        .child(super::approval_chrome::kbd_hint("⌘↵", t)),
                 ),
         )
         .into_any_element()

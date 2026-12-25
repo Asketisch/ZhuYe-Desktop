@@ -8,6 +8,10 @@ use super::tokens::{ZhuyeTheme, rgba_u8};
 /// 解析 `#RGB` / `#RRGGBB` / `#RRGGBBAA` 为 GPUI `Hsla`（非法串返回 `None`）。
 pub fn parse_hex_color(raw: &str) -> Option<Hsla> {
     let hex = raw.trim().strip_prefix('#')?;
+    // 防止多字节 UTF-8 字符串（如 `#中` 字节长度为 3）在下方按字节切片时触发 char-boundary panic。
+    if !hex.is_ascii() {
+        return None;
+    }
     match hex.len() {
         3 => {
             let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
@@ -75,4 +79,20 @@ pub fn find_theme_pack<'a>(
     full_id: &str,
 ) -> Option<&'a LoadedThemePack> {
     packs.iter().find(|p| p.full_id == full_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_hex_color;
+
+    #[test]
+    fn parse_hex_color_rejects_non_ascii_without_panic() {
+        // `#中` 与 `#中中` 的字节长度恰好为 3 与 6，曾导致 UTF-8 切片边界 panic。
+        assert!(parse_hex_color("#中").is_none());
+        assert!(parse_hex_color("#中中").is_none());
+        assert!(parse_hex_color("#a中").is_none());
+        assert!(parse_hex_color("#abc").is_some());
+        assert!(parse_hex_color("#112233").is_some());
+        assert!(parse_hex_color("#11223344").is_some());
+    }
 }

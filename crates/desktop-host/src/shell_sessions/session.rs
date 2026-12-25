@@ -108,15 +108,14 @@ pub struct ShellSession {
     pub output: Arc<Mutex<OutputBuffer>>,
     #[cfg_attr(not(test), allow(dead_code))]
     stdin: Arc<AsyncMutex<Option<tokio::process::ChildStdin>>>,
-    #[cfg_attr(not(test), allow(dead_code))]
     signal: watch::Sender<u64>,
     kill_requested: AtomicBool,
     /// Unix：独立进程组 ID（与首进程 PID 相等）。
     ///
-    /// 修复原因/依据：watcher 在首进程退出后会 take 走 `self.child`，把 pgid 独立持久化
-    /// 在 `Option<Child>` 之外后，后续 `kill` / `remove` 仍能按 `-pgid` 清理仍在运行的孤儿孙进程。
+    /// 修复原因/依据：watcher 在首进程退出后会 take 走 `self.child`，保留仍有存活后代的 pgid
+    /// 供 `kill` / `remove` 清理孤儿孙进程；若组内已无成员（`kill(-pgid, 0) != 0`）则立即清空防复用误杀。
     #[cfg(unix)]
-    pgid: Option<i32>,
+    pgid: Arc<Mutex<Option<i32>>>,
     /// Windows：会话的 Job Object（整树终止句柄；与 Unix 进程组对等）。
     #[cfg(windows)]
     job: Arc<std::sync::Mutex<Option<JobHandle>>>,
@@ -177,7 +176,7 @@ impl ShellSession {
         }
         let mut child = command.spawn()?;
         #[cfg(unix)]
-        let pgid = child.id().and_then(|id| i32::try_from(id).ok());
+        let pgid = Arc::new(Mutex::new(child.id().and_then(|id| i32::try_from(id).ok())));
         #[cfg(windows)]
         {
             let mut job_slot = job.lock().unwrap_or_else(|e| e.into_inner());
@@ -217,6 +216,8 @@ impl ShellSession {
         let child_lock = session.child.clone();
         let out_buf = session.output.clone();
         let exit_sig = session.signal.clone();
+        #[cfg(unix)]
+        let pgid_ref = session.pgid.clone();
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -237,6 +238,15 @@ impl ShellSession {
                         } = &mut *buf;
                         append_bounded(stdout, stdout_dropped, &format!("\n[exit {code}]\n"));
                         guard.take();
+                        #[cfg(unix)]
+                        {
+                            let mut pg = pgid_ref.lock();
+                            if let Some(p) = *pg
+                                && unsafe { libc::kill(-p, 0) != 0 }
+                            {
+                                *pg = None;
+                            }
+                        }
                         drop(buf);
                         exit_sig.send_modify(|n| *n = n.wrapping_add(1));
                         break;
@@ -245,6 +255,15 @@ impl ShellSession {
                     Err(_) => {
                         out_buf.lock().exit_code = Some(-1);
                         guard.take();
+                        #[cfg(unix)]
+                        {
+                            let mut pg = pgid_ref.lock();
+                            if let Some(p) = *pg
+                                && unsafe { libc::kill(-p, 0) != 0 }
+                            {
+                                *pg = None;
+                            }
+                        }
                         exit_sig.send_modify(|n| *n = n.wrapping_add(1));
                         break;
                     }
@@ -253,6 +272,11 @@ impl ShellSession {
         });
 
         Ok(session)
+    }
+
+    /// 订阅输出与退出状态变更信号（用于零轮询事件驱动消费）。
+    pub fn subscribe(&self) -> watch::Receiver<u64> {
+        self.signal.subscribe()
     }
 
     /// 写 stdin（会话可能已退出 → `Ok(false)`）。
@@ -344,12 +368,15 @@ impl ShellSession {
             return false;
         }
         #[cfg(unix)]
-        let killed = if let Some(pgid) = self.pgid {
-            // 修复原因/依据：此前在 guard.as_mut() 为 None 时直接返回 false，导致首进程退出后
-            // 仍在后台运行的同进程组孙进程无法被 `kill` / `remove` 清理。
-            unsafe { libc::kill(-pgid, libc::SIGKILL) == 0 }
-        } else {
-            guard.as_mut().is_some_and(|c| c.start_kill().is_ok())
+        let killed = {
+            let pg = self.pgid.lock().take();
+            if let Some(pgid) = pg {
+                // 修复原因/依据：此前在 guard.as_mut() 为 None 时直接返回 false，导致首进程退出后
+                // 仍在后台运行的同进程组孙进程无法被 `kill` / `remove` 清理。
+                unsafe { libc::kill(-pgid, libc::SIGKILL) == 0 }
+            } else {
+                guard.as_mut().is_some_and(|c| c.start_kill().is_ok())
+            }
         };
         #[cfg(not(unix))]
         let killed = {
@@ -378,7 +405,8 @@ impl Drop for ShellSession {
         #[cfg(unix)]
         {
             if !self.kill_requested.swap(true, Ordering::AcqRel) {
-                if let Some(pgid) = self.pgid {
+                let pg = self.pgid.lock().take();
+                if let Some(pgid) = pg {
                     unsafe {
                         libc::kill(-pgid, libc::SIGKILL);
                     }

@@ -1,7 +1,6 @@
 //! 常驻 Shell 命令执行与流式输出泵服务。
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -111,6 +110,7 @@ pub fn run_shell(
             )
             .await
             {
+                crate::remote_ext::unregister_shell_callback(&agent_c, &id_c);
                 on_chunk(ShellOutputChunk {
                     session_id: id_c.clone(),
                     stream: "error".into(),
@@ -170,9 +170,10 @@ fn spawn_output_pump(
     let sequence = Arc::new(parking_lot::Mutex::new(0u64));
     let pool = agent.inner.clone();
     let session = session.clone();
+    let mut rx = session.subscribe();
     agent.spawn_task(async move {
         loop {
-            tokio::time::sleep(Duration::from_millis(30)).await;
+            let _ = rx.borrow_and_update();
             let (delta, exited) = session.read_delta();
             let stdout = if exited {
                 strip_exit_marker(&delta.stdout)
@@ -196,6 +197,10 @@ fn spawn_output_pump(
                         seq: 0,
                     },
                 );
+                let _ = pool.shell_sessions.remove(&id).await;
+                break;
+            }
+            if rx.changed().await.is_err() {
                 let _ = pool.shell_sessions.remove(&id).await;
                 break;
             }
@@ -246,13 +251,16 @@ pub async fn kill_shell(agent: &MinimalAgent, session_id: &str) {
     if let Some(session) = agent.inner.shell_sessions.get(session_id) {
         session.kill().await;
     } else if session_id.starts_with("ssh-sh-") {
-        let _ = crate::remote_ext::try_call_if_running(
+        let res = crate::remote_ext::try_call_if_running(
             agent,
             zhuye_remote_ipc::SidecarRequest::SshShellKill {
                 id: session_id.to_string(),
             },
         )
         .await;
+        if res.is_none() {
+            crate::remote_ext::unregister_shell_callback(agent, session_id);
+        }
     }
 }
 

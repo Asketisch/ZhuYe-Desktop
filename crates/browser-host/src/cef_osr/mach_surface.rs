@@ -177,8 +177,8 @@ impl MachSurfaceClient {
         }
         // `on_accelerated_paint` 传入的是有效但无所有权的 IOSurfaceRef 裸指针，仅在当前回调内有效。
         let src_surface: &IOSurfaceRef = unsafe { &*(src_surface_ptr.cast::<IOSurfaceRef>()) };
-        let w = (src_surface.width() as u32).max(1);
-        let h = (src_surface.height() as u32).max(1);
+        let w = u32::try_from(src_surface.width()).unwrap_or(0);
+        let h = u32::try_from(src_surface.height()).unwrap_or(0);
         let width = if w > 0 { w } else { fallback_width.max(1) };
         let height = if h > 0 { h } else { fallback_height.max(1) };
 
@@ -318,8 +318,14 @@ impl MetalConverter {
     }
 }
 
-fn align_up(v: usize, align: usize) -> usize {
-    (v + align - 1) & !(align - 1)
+fn align_up_checked(v: usize, align: usize) -> Result<usize, String> {
+    v.checked_add(align - 1)
+        .map(|x| x & !(align - 1))
+        .ok_or_else(|| "IOSurface 对齐计算溢出".to_string())
+}
+
+fn to_cf_i32(v: usize, label: &str) -> Result<i32, String> {
+    i32::try_from(v).map_err(|_| format!("IOSurface {label} 超出 i32 范围: {v}"))
 }
 
 fn create_420f_slot(
@@ -327,25 +333,52 @@ fn create_420f_slot(
     width: u32,
     height: u32,
 ) -> Result<SurfaceSlot, String> {
+    if width == 0 || height == 0 {
+        return Err("IOSurface 尺寸必须大于 0".to_string());
+    }
     let w = width as usize;
     let h = height as usize;
     let cw = w.div_ceil(2);
     let ch = h.div_ceil(2);
 
-    let bpr0 = align_up(w, 64);
-    let size0 = bpr0 * h;
-    let off1 = align_up(size0, 4096);
-    let bpr1 = align_up(cw * 2, 64);
-    let size1 = bpr1 * ch;
-    let alloc_size = off1 + size1;
+    let bpr0 = align_up_checked(w, 64)?;
+    let size0 = bpr0
+        .checked_mul(h)
+        .ok_or_else(|| "IOSurface Y 平面字节数溢出".to_string())?;
+    let off1 = align_up_checked(size0, 4096)?;
+    let cw2 = cw
+        .checked_mul(2)
+        .ok_or_else(|| "IOSurface CbCr 行宽溢出".to_string())?;
+    let bpr1 = align_up_checked(cw2, 64)?;
+    let size1 = bpr1
+        .checked_mul(ch)
+        .ok_or_else(|| "IOSurface CbCr 平面字节数溢出".to_string())?;
+    let alloc_size = off1
+        .checked_add(size1)
+        .ok_or_else(|| "IOSurface 总字节数溢出".to_string())?;
+    let (w_i32, h_i32, bpr0_i32, size0_i32) = (
+        to_cf_i32(w, "width")?,
+        to_cf_i32(h, "height")?,
+        to_cf_i32(bpr0, "bpr0")?,
+        to_cf_i32(size0, "size0")?,
+    );
+    let (cw_i32, ch_i32, bpr1_i32, off1_i32, size1_i32) = (
+        to_cf_i32(cw, "cw")?,
+        to_cf_i32(ch, "ch")?,
+        to_cf_i32(bpr1, "bpr1")?,
+        to_cf_i32(off1, "off1")?,
+        to_cf_i32(size1, "size1")?,
+    );
+    let alloc_isize = isize::try_from(alloc_size)
+        .map_err(|_| format!("IOSurface alloc_size 超出 isize 范围: {alloc_size}"))?;
 
     let surface = unsafe {
-        let p0_w = CFNumber::new_i32(w as i32);
-        let p0_h = CFNumber::new_i32(h as i32);
-        let p0_bpr = CFNumber::new_i32(bpr0 as i32);
+        let p0_w = CFNumber::new_i32(w_i32);
+        let p0_h = CFNumber::new_i32(h_i32);
+        let p0_bpr = CFNumber::new_i32(bpr0_i32);
         let p0_bpe = CFNumber::new_i32(1);
         let p0_off = CFNumber::new_i32(0);
-        let p0_sz = CFNumber::new_i32(size0 as i32);
+        let p0_sz = CFNumber::new_i32(size0_i32);
         let p0_keys: [&CFString; 6] = [
             kIOSurfacePlaneWidth,
             kIOSurfacePlaneHeight,
@@ -364,12 +397,12 @@ fn create_420f_slot(
         ];
         let plane0 = CFDictionary::from_slices(&p0_keys, &p0_vals);
 
-        let p1_w = CFNumber::new_i32(cw as i32);
-        let p1_h = CFNumber::new_i32(ch as i32);
-        let p1_bpr = CFNumber::new_i32(bpr1 as i32);
+        let p1_w = CFNumber::new_i32(cw_i32);
+        let p1_h = CFNumber::new_i32(ch_i32);
+        let p1_bpr = CFNumber::new_i32(bpr1_i32);
         let p1_bpe = CFNumber::new_i32(2);
-        let p1_off = CFNumber::new_i32(off1 as i32);
-        let p1_sz = CFNumber::new_i32(size1 as i32);
+        let p1_off = CFNumber::new_i32(off1_i32);
+        let p1_sz = CFNumber::new_i32(size1_i32);
         let p1_keys: [&CFString; 6] = [
             kIOSurfacePlaneWidth,
             kIOSurfacePlaneHeight,
@@ -389,10 +422,10 @@ fn create_420f_slot(
         let plane1 = CFDictionary::from_slices(&p1_keys, &p1_vals);
 
         let planes = CFArray::<CFType>::from_objects(&[plane0.as_ref(), plane1.as_ref()]);
-        let surf_w = CFNumber::new_i32(w as i32);
-        let surf_h = CFNumber::new_i32(h as i32);
+        let surf_w = CFNumber::new_i32(w_i32);
+        let surf_h = CFNumber::new_i32(h_i32);
         let surf_fmt = CFNumber::new_i32(PIXEL_FORMAT_420F as i32);
-        let surf_sz = CFNumber::new_isize(alloc_size as isize);
+        let surf_sz = CFNumber::new_isize(alloc_isize);
         let top_keys: [&CFString; 5] = [
             kIOSurfaceWidth,
             kIOSurfaceHeight,

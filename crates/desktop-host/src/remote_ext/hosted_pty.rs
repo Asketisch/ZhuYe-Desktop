@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::sync::{Arc, Mutex};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use zhuye_remote_ipc::{HostPushEvent, HostToRemoteMsg, encode_frame};
@@ -13,14 +14,14 @@ use crate::state::MinimalAgent;
 
 struct LocalPtySlot {
     master: Box<dyn portable_pty::MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
 }
 
 /// 入站 `/v1/ws/pty` 本地 PTY 托管池。
 #[derive(Default)]
 pub(crate) struct HostedPtyPool {
-    slots: std::sync::Mutex<HashMap<String, LocalPtySlot>>,
+    slots: Arc<Mutex<HashMap<String, LocalPtySlot>>>,
 }
 
 impl HostedPtyPool {
@@ -39,6 +40,14 @@ impl HostedPtyPool {
     ) -> Result<(), String> {
         // 宿主侧二次校验共享工作区与可写开关，避免仅依赖 Sidecar 鉴权形成单点绕过。
         let dir = require_shared_workspace(agent, cwd, true).map_err(|(_, msg)| msg)?;
+        if self
+            .slots
+            .lock()
+            .map_err(|e| e.to_string())?
+            .contains_key(&id)
+        {
+            return Err(format!("pty id already exists: {id}"));
+        }
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: rows.max(4),
@@ -49,24 +58,49 @@ impl HostedPtyPool {
             .map_err(|e| format!("openpty failed: {e}"))?;
         let mut cmd = CommandBuilder::new(resolve_pty_shell());
         cmd.cwd(dir);
-        let child = pair
+        let mut child = pair
             .slave
             .spawn_command(cmd)
             .map_err(|e| format!("spawn shell failed: {e}"))?;
         drop(pair.slave);
         let master = pair.master;
-        let mut reader = master.try_clone_reader().map_err(|e| e.to_string())?;
-        let writer = master.take_writer().map_err(|e| e.to_string())?;
-        self.slots.lock().map_err(|e| e.to_string())?.insert(
-            id.clone(),
-            LocalPtySlot {
-                master,
-                writer,
-                child,
-            },
-        );
+        let mut reader = match master.try_clone_reader() {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.to_string());
+            }
+        };
+        let writer = match master.take_writer() {
+            Ok(w) => Arc::new(Mutex::new(w)),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.to_string());
+            }
+        };
+        let writer_marker = Arc::clone(&writer);
+        {
+            let mut map = self.slots.lock().map_err(|e| e.to_string())?;
+            if map.contains_key(&id) {
+                drop(map);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("pty id already exists: {id}"));
+            }
+            map.insert(
+                id.clone(),
+                LocalPtySlot {
+                    master,
+                    writer,
+                    child,
+                },
+            );
+        }
 
         let tx_c = sidecar_tx.clone();
+        let slots_c = Arc::clone(&self.slots);
         std::thread::spawn(move || {
             let mut buf = [0u8; 4096];
             while let Ok(n) = reader.read(&mut buf) {
@@ -79,10 +113,30 @@ impl HostedPtyPool {
                 });
                 push_pty_frame(&tx_c, &id, frame.to_string());
             }
+            // 修复原因/依据：EOF 后按 writer 指针身份核对并移除槽位，再回收子进程获取真实退出码。
+            let removed = slots_c.lock().ok().and_then(|mut map| {
+                if map
+                    .get(&id)
+                    .is_some_and(|s| Arc::ptr_eq(&s.writer, &writer_marker))
+                {
+                    map.remove(&id)
+                } else {
+                    None
+                }
+            });
+            let code = match removed {
+                Some(mut slot) => slot
+                    .child
+                    .wait()
+                    .ok()
+                    .and_then(|st| i32::try_from(st.exit_code()).ok())
+                    .unwrap_or(-1),
+                None => 0,
+            };
             push_pty_frame(
                 &tx_c,
                 &id,
-                serde_json::json!({ "type": "exit", "code": 0 }).to_string(),
+                serde_json::json!({ "type": "exit", "code": code }).to_string(),
             );
         });
         Ok(())
@@ -90,10 +144,15 @@ impl HostedPtyPool {
 
     pub(crate) fn write(&self, id: &str, data_b64: &str) -> Result<(), String> {
         let bytes = base64_decode(data_b64).ok_or_else(|| "invalid pty base64".to_string())?;
-        let mut map = self.slots.lock().map_err(|e| e.to_string())?;
-        let slot = map.get_mut(id).ok_or_else(|| "pty not found".to_string())?;
-        slot.writer.write_all(&bytes).map_err(|e| e.to_string())?;
-        slot.writer.flush().map_err(|e| e.to_string())
+        // 先在短锁内克隆 writer 句柄并释放 slots 锁，避免阻塞 write_all/flush 冻结全局池。
+        let writer = {
+            let map = self.slots.lock().map_err(|e| e.to_string())?;
+            let slot = map.get(id).ok_or_else(|| "pty not found".to_string())?;
+            Arc::clone(&slot.writer)
+        };
+        let mut w = writer.lock().map_err(|e| e.to_string())?;
+        w.write_all(&bytes).map_err(|e| e.to_string())?;
+        w.flush().map_err(|e| e.to_string())
     }
 
     pub(crate) fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), String> {
@@ -110,20 +169,23 @@ impl HostedPtyPool {
     }
 
     pub(crate) fn close(&self, id: &str) {
-        if let Ok(mut map) = self.slots.lock()
-            && let Some(mut slot) = map.remove(id)
-        {
+        let removed = self.slots.lock().ok().and_then(|mut map| map.remove(id));
+        if let Some(mut slot) = removed {
             let _ = slot.child.kill();
             let _ = slot.child.wait();
         }
     }
 
     pub(crate) fn shutdown_all(&self) {
-        if let Ok(mut map) = self.slots.lock() {
-            for (_, mut slot) in map.drain() {
-                let _ = slot.child.kill();
-                let _ = slot.child.wait();
-            }
+        let drained: Vec<_> = self
+            .slots
+            .lock()
+            .ok()
+            .map(|mut map| map.drain().map(|(_, s)| s).collect())
+            .unwrap_or_default();
+        for mut slot in drained {
+            let _ = slot.child.kill();
+            let _ = slot.child.wait();
         }
     }
 }

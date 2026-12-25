@@ -10,10 +10,11 @@ use std::ffi::{CString, c_char, c_int, c_uint};
 use std::mem::{MaybeUninit, size_of};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const MACH_MSG_OPTION_NONE: u32 = 0;
 const MACH_SEND_MSG: u32 = 0x0000_0001;
 const MACH_RCV_MSG: u32 = 0x0000_0002;
 const MACH_RCV_LARGE: u32 = 0x0000_0004;
+const MACH_SEND_TIMEOUT: u32 = 0x0000_0010;
+const MACH_RCV_TIMEOUT: u32 = 0x0000_0100;
 const MACH_RCV_TRAILER_AUDIT: u32 = 0x0300_0000;
 const MACH_MSGH_BITS_COMPLEX: u32 = 0x8000_0000;
 const MACH_MSG_TYPE_MOVE_SEND: u8 = 17;
@@ -23,6 +24,8 @@ const MACH_PORT_RIGHT_RECEIVE: u32 = 1;
 const MACH_PORT_RIGHT_SEND: u32 = 0;
 const TASK_BOOTSTRAP_PORT: c_int = 4;
 const KERN_SUCCESS: c_int = 0;
+const MACH_RCV_TOO_LARGE: c_int = 0x1000_4004;
+const SEND_TIMEOUT_MS: u32 = 100;
 
 unsafe extern "C" {
     static mach_task_self_: c_uint;
@@ -204,6 +207,11 @@ impl MachSurfaceServer {
                 0,
             )
         };
+        if kr == MACH_RCV_TOO_LARGE {
+            // 修复原因/依据：超长消息会被内核留在端口队列中，需非阻塞排空并回收其中的 Send Right，避免接收线程退出或死循环。
+            self.drain_oversized_message(unsafe { raw.assume_init_ref().header.msgh_size });
+            return MachRecvEvent::Rejected;
+        }
         if kr != KERN_SUCCESS {
             return MachRecvEvent::Closed;
         }
@@ -227,14 +235,57 @@ impl MachSurfaceServer {
             return MachRecvEvent::Rejected;
         }
 
+        let scale_factor = sanitize_scale(f32::from_bits(msg.scale_bits));
         MachRecvEvent::Frame(ReceivedMachSurfaceFrame {
             tab_slot: msg.tab_slot,
             mach_port: msg.desc.name,
             width: msg.width,
             height: msg.height,
-            scale_factor: f32::from_bits(msg.scale_bits),
+            scale_factor,
             seq: msg.seq,
         })
+    }
+
+    fn drain_oversized_message(&self, reported_size: u32) {
+        let drain_len = (reported_size as usize)
+            .saturating_add(128)
+            .clamp(size_of::<SurfRecvMsg>(), 64 * 1024);
+        let mut discard = vec![0u64; drain_len.div_ceil(8)];
+        let byte_len = discard.len() * 8;
+        let kr = unsafe {
+            mach_msg(
+                discard.as_mut_ptr().cast::<MachMsgHeader>(),
+                MACH_RCV_MSG | MACH_RCV_LARGE | MACH_RCV_TIMEOUT,
+                0,
+                byte_len as u32,
+                self.recv_port,
+                0,
+                0,
+            )
+        };
+        if kr != KERN_SUCCESS {
+            return;
+        }
+        let bytes = discard.as_ptr().cast::<u8>();
+        let hdr = unsafe { std::ptr::read_unaligned(bytes.cast::<MachMsgHeader>()) };
+        let base_off = size_of::<MachMsgHeader>() + size_of::<MachMsgBody>();
+        if (hdr.msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 && byte_len >= base_off {
+            let body = unsafe {
+                std::ptr::read_unaligned(
+                    bytes.add(size_of::<MachMsgHeader>()).cast::<MachMsgBody>(),
+                )
+            };
+            let max_desc = (byte_len - base_off) / size_of::<MachMsgPortDescriptor>();
+            for idx in 0..(body.msgh_descriptor_count as usize).min(max_desc) {
+                let off = base_off + idx * size_of::<MachMsgPortDescriptor>();
+                let desc = unsafe {
+                    std::ptr::read_unaligned(bytes.add(off).cast::<MachMsgPortDescriptor>())
+                };
+                if desc.type_ == MACH_MSG_PORT_DESCRIPTOR && desc.name != 0 {
+                    let _ = unsafe { mach_port_deallocate(mach_task_self_, desc.name) };
+                }
+            }
+        }
     }
 
     /// 显式关闭并销毁接收端口（立即唤醒阻塞中的 `recv_frame` 退出循环）。
@@ -317,16 +368,16 @@ impl MachSurfaceSender {
             tab_slot,
             width,
             height,
-            scale_bits: scale_factor.to_bits(),
+            scale_bits: sanitize_scale(scale_factor).to_bits(),
         };
         let kr = unsafe {
             mach_msg(
                 (&mut msg as *mut SurfSendMsg).cast::<MachMsgHeader>(),
-                MACH_SEND_MSG,
+                MACH_SEND_MSG | MACH_SEND_TIMEOUT,
                 size_of::<SurfSendMsg>() as u32,
                 0,
                 0,
-                MACH_MSG_OPTION_NONE,
+                SEND_TIMEOUT_MS,
                 0,
             )
         };
@@ -335,6 +386,14 @@ impl MachSurfaceSender {
             return Err(format!("mach_msg 发送 IOSurface 失败: kr={kr}"));
         }
         Ok(())
+    }
+}
+
+fn sanitize_scale(scale: f32) -> f32 {
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
     }
 }
 

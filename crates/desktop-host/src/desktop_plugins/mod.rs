@@ -48,6 +48,8 @@ pub(crate) struct DesktopPluginManager {
     pub(crate) locales: RwLock<Vec<LoadedLocalePack>>,
     pub(crate) errors: RwLock<Vec<(String, String)>>,
     pub(crate) health: RwLock<HashMap<String, PluginHealthState>>,
+    /// 连续调用失败计数（与 `Degraded` 解耦，避免熔断器无法达到阈值）。
+    pub(crate) failure_counts: RwLock<HashMap<String, u32>>,
     pub(crate) exported_ifaces: RwLock<HashMap<String, Vec<String>>>,
     pub(crate) kv_stores: RwLock<HashMap<String, PluginKvStore>>,
     pub(crate) status_items: RwLock<BTreeMap<(String, String), StatusItemState>>,
@@ -68,6 +70,7 @@ impl DesktopPluginManager {
             locales: RwLock::new(Vec::new()),
             errors: RwLock::new(Vec::new()),
             health: RwLock::new(HashMap::new()),
+            failure_counts: RwLock::new(HashMap::new()),
             exported_ifaces: RwLock::new(HashMap::new()),
             kv_stores: RwLock::new(HashMap::new()),
             status_items: RwLock::new(BTreeMap::new()),
@@ -86,6 +89,7 @@ impl DesktopPluginManager {
             locales: RwLock::new(Vec::new()),
             errors: RwLock::new(Vec::new()),
             health: RwLock::new(HashMap::new()),
+            failure_counts: RwLock::new(HashMap::new()),
             exported_ifaces: RwLock::new(HashMap::new()),
             kv_stores: RwLock::new(HashMap::new()),
             status_items: RwLock::new(BTreeMap::new()),
@@ -169,6 +173,7 @@ impl DesktopPluginManager {
         for p in &outcome.plugins {
             let needs_consent = self.permissions.needs_consent(
                 &p.plugin_id,
+                &p.version,
                 &p.manifest.permissions,
                 p.signature_verified,
                 p.wasm_path.is_some(),

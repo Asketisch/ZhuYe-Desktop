@@ -303,9 +303,15 @@ impl AgentStore {
             return false;
         }
         let prev = self.background.total_pending_count();
+        let prev_live = self
+            .background
+            .live_session_count(self.state.current.loaded_session_id.as_deref());
         self.background.ingest(session_id, event);
-        self.maybe_refresh_sessions_for_background_event(session_id, event, cx);
+        let refreshed = self.maybe_refresh_sessions_for_background_event(session_id, event, cx);
         let next = self.background.total_pending_count();
+        let next_live = self
+            .background
+            .live_session_count(self.state.current.loaded_session_id.as_deref());
         if (next != prev || !self.dock_badge_synced)
             && let Some(opts) = cx
                 .try_global::<PreferencesStore>()
@@ -320,8 +326,39 @@ impl AgentStore {
                 notify_pending_attention(&format!("bg:{session_id}"), locale, &opts, focused, cx);
             }
         }
-        true
+        refreshed
+            || next != prev
+            || next_live != prev_live
+            || is_sidebar_visible_bg_event(&event.msg)
     }
+}
+
+/// 判定后台会话事件是否影响侧栏或徽标可见元数据（排除高频流式文本/工具 delta）。
+fn is_sidebar_visible_bg_event(msg: &EventMsg) -> bool {
+    matches!(
+        msg,
+        EventMsg::TurnStarted(_)
+            | EventMsg::TurnComplete(_)
+            | EventMsg::TurnAborted(_)
+            | EventMsg::TurnRewound(_)
+            | EventMsg::SubmissionClosed
+            | EventMsg::ShutdownComplete
+            | EventMsg::SessionConfigured(_)
+            | EventMsg::SessionTitleUpdated(_)
+            | EventMsg::AgentMessage(_)
+            | EventMsg::AgentMessageReset(_)
+            | EventMsg::BackgroundTaskUpdated(_)
+            | EventMsg::ApprovalRequest(_)
+            | EventMsg::AskUserQuestion(_)
+            | EventMsg::AskUserInput(_)
+            | EventMsg::McpElicitation(_)
+            | EventMsg::PlanRequest(_)
+            | EventMsg::PlanReady(_)
+            | EventMsg::PlanApproved(_)
+            | EventMsg::PlanRejected(_)
+            | EventMsg::InteractionResolved(_)
+            | EventMsg::PendingInteractions(_)
+    ) || matches!(msg, EventMsg::Custom(ev) if ev.kind == "zhuye.remote_user_input")
 }
 
 /// 不隶属单会话的宿主机级全局事件（可在任意窗口绑定状态下更新全局状态，不写入 `turns`）。

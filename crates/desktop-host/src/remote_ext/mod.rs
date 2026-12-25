@@ -211,6 +211,10 @@ pub fn register_shell_callback(agent: &MinimalAgent, id: &str, cb: ShellOutputCa
     agent.inner.remote_manager.register_shell_cb(id, cb);
 }
 
+pub fn unregister_shell_callback(agent: &MinimalAgent, id: &str) {
+    agent.inner.remote_manager.unregister_shell_cb(id);
+}
+
 /// POSIX sh 单引号引用（供远端工作区/Git 脚本构建复用）。
 pub(crate) fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))

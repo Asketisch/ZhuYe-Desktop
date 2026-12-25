@@ -58,6 +58,7 @@ fn unpack_tar_reader<R: Read>(reader: R, canon_dest: &Path) -> Result<(), String
     let entries = archive
         .entries()
         .map_err(|e| format!("读取 tar 归档条目失败: {e}"))?;
+    let mut total_bytes: u64 = 0;
     for entry_res in entries {
         let mut entry = entry_res.map_err(|e| format!("解析 tar 归档条目失败: {e}"))?;
         let rel = entry
@@ -110,9 +111,59 @@ fn unpack_tar_reader<R: Read>(reader: R, canon_dest: &Path) -> Result<(), String
         {
             let _ = std::fs::remove_file(&target_path);
         }
-        entry
-            .unpack_in(canon_dest)
-            .map_err(|e| format!("解压 tar 条目 {} 失败: {e}", clean_rel.display()))?;
+        if entry_type.is_dir() {
+            std::fs::create_dir_all(&target_path)
+                .map_err(|e| format!("创建 tar 目录 {} 失败: {e}", clean_rel.display()))?;
+            continue;
+        }
+        // 修复原因/依据：先验头部声明尺寸再用 take(limit + 1) 流式拷贝，防止伪造头部或压缩炸弹耗尽磁盘。
+        let hdr_size = entry.header().size().unwrap_or(0);
+        if hdr_size > MAX_ARCHIVE_FILE_BYTES {
+            return Err(format!(
+                "tar 归档单文件超出解压上限（{hdr_size} > {MAX_ARCHIVE_FILE_BYTES} 字节）: {}",
+                clean_rel.display()
+            ));
+        }
+        if total_bytes.saturating_add(hdr_size) > MAX_ARCHIVE_TOTAL_BYTES {
+            return Err(format!(
+                "tar 归档总解压体积超出上限（>{MAX_ARCHIVE_TOTAL_BYTES} 字节）"
+            ));
+        }
+        if let Some(parent) = target_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建文件父目录失败: {e}"))?;
+        }
+        let is_exec = entry.header().mode().ok().is_some_and(|m| m & 0o111 != 0);
+        let mut out_opts = std::fs::OpenOptions::new();
+        out_opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            out_opts.mode(if is_exec { 0o755 } else { 0o644 });
+        }
+        #[cfg(not(unix))]
+        let _ = is_exec;
+        let mut out_file = out_opts
+            .open(&target_path)
+            .map_err(|e| format!("创建解压文件 {} 失败: {e}", clean_rel.display()))?;
+        let mut limited = (&mut entry).take(MAX_ARCHIVE_FILE_BYTES + 1);
+        let copied = std::io::copy(&mut limited, &mut out_file).map_err(|e| {
+            let _ = std::fs::remove_file(&target_path);
+            format!("解压 tar 条目 {} 失败: {e}", clean_rel.display())
+        })?;
+        if copied > MAX_ARCHIVE_FILE_BYTES {
+            let _ = std::fs::remove_file(&target_path);
+            return Err(format!(
+                "tar 归档单文件实际解压超出上限（>{MAX_ARCHIVE_FILE_BYTES} 字节）: {}",
+                clean_rel.display()
+            ));
+        }
+        total_bytes = total_bytes.saturating_add(copied);
+        if total_bytes > MAX_ARCHIVE_TOTAL_BYTES {
+            let _ = std::fs::remove_file(&target_path);
+            return Err(format!(
+                "tar 归档总解压体积超出上限（{total_bytes} > {MAX_ARCHIVE_TOTAL_BYTES} 字节）"
+            ));
+        }
     }
     Ok(())
 }
@@ -332,9 +383,12 @@ fn enforce_dir_total_size(root: &Path, max_total: u64) -> Result<(), String> {
             continue;
         };
         for item in rd.flatten() {
-            let Ok(meta) = item.metadata() else {
+            let Ok(meta) = std::fs::symlink_metadata(item.path()) else {
                 continue;
             };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
             if meta.is_dir() {
                 stack.push(item.path());
             } else {
@@ -413,8 +467,11 @@ pub fn is_safe_symlink_target(member: &Path, target: &Path) -> bool {
     true
 }
 
-/// 检测路径是否包含 `..` / 根目录 / 盘符前缀等越界组件。
+/// 检测路径是否包含 `..` / 根目录 / 盘符前缀 / 反斜杠等越界组件。
 pub fn has_unsafe_path_component(p: &Path) -> bool {
+    if p.as_os_str().as_encoded_bytes().contains(&b'\\') {
+        return true;
+    }
     p.components().any(|c| {
         matches!(
             c,

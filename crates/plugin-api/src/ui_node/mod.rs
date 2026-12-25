@@ -6,8 +6,8 @@
 mod validate;
 
 pub use validate::{
-    MAX_UI_DEPTH, MAX_UI_NODES, MAX_UI_PAYLOAD_BYTES, MAX_UI_STRING_BYTES, UiBudgetError,
-    apply_ui_patches, parse_and_validate_ui_tree, validate_ui_tree,
+    MAX_UI_DEPTH, MAX_UI_NODES, MAX_UI_PATCHES, MAX_UI_PAYLOAD_BYTES, MAX_UI_STRING_BYTES,
+    UiBudgetError, apply_ui_patches, parse_and_validate_ui_tree, validate_ui_tree,
 };
 
 use serde::{Deserialize, Serialize};

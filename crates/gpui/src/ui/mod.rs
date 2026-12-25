@@ -29,7 +29,6 @@ use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
     ParentElement as _, Render, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
-use zhuye_desktop_host::services;
 
 use crate::app::HostRuntime;
 use crate::os::actions::{MenuActionDispatcher, MenuCommand};
@@ -108,7 +107,7 @@ impl HarnessAppShell {
         let bottom_dock = cx.new(BottomTerminalDock::new);
         let status_bar = cx.new(StatusBarView::new);
         let palette = cx.new(|cx| CommandPaletteView::new(window, cx));
-        let inbox = cx.new(|_| InboxOverlay::new());
+        let inbox = cx.new(InboxOverlay::new);
         let about_dialog = cx.new(|_| AboutDialog::new());
 
         cx.observe_global::<crate::i18n::I18nState>(|_, cx| cx.notify())
@@ -482,8 +481,6 @@ impl Render for HarnessAppShell {
                         && crate::stores::queue::select_is_turn_running(h.0.read(cx).state())
                     {
                         h.0.update(cx, |s, _| s.interrupt(None, host.agent.clone()));
-                    } else if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
-                        let _ = services::config::agent_status(&host.agent);
                     }
                 }
             })

@@ -57,9 +57,7 @@ fn session_state_to_live_info(
                     u64::from(t.turn.input),
                     u64::from(t.turn.output),
                     t.session_total.max(u64::from(t.turn.total)),
-                    (t.session_cost > 0.0)
-                        .then_some(t.session_cost)
-                        .or(t.turn.cost_usd),
+                    t.display_cost().or(t.turn.cost_usd),
                 )
             });
     Some(SessionInfo {

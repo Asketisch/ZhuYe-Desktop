@@ -6,7 +6,7 @@ use zhuye_protocol::{ReviewDecision, RiskLevel};
 
 use crate::app::HostRuntime;
 use crate::stores::AgentStoreHandle;
-use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
+use crate::theme::tokens::{RADIUS_SM, ZhuyeTheme};
 use crate::ui::primitives::{badge_pill, tr};
 
 /// 按风险等级解析 `(文案键, 背景色, 前景色)`，统一对话审批卡与收件箱的警示语义。
@@ -38,21 +38,6 @@ pub(crate) fn takeover_icon_tile(icon: IconName, color: Hsla, bg: Hsla) -> AnyEl
         .items_center()
         .justify_center()
         .child(Icon::new(icon).size(px(15.0)).text_color(color))
-        .into_any_element()
-}
-
-/// 渲染内联快捷键徽章（如 `Esc` / `⌘↵`）。
-pub(crate) fn kbd_hint(label: impl Into<String>, t: &ZhuyeTheme) -> AnyElement {
-    div()
-        .px(px(4.5))
-        .py(px(1.0))
-        .rounded(px(RADIUS_XS))
-        .bg(t.fill)
-        .border_1()
-        .border_color(t.line)
-        .text_size(px(t.fs_xs - 1.5))
-        .text_color(t.fg_3)
-        .child(label.into())
         .into_any_element()
 }
 

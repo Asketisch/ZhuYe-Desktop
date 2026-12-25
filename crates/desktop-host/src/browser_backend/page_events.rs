@@ -201,7 +201,7 @@ pub(super) async fn handle_cdp_event<S>(
     v: &Value,
     ws_sink: &mut S,
     sink: &Arc<dyn HostPlatformSink>,
-    events_tx: &mpsc::UnboundedSender<EngineEvent>,
+    events_tx: &mpsc::Sender<EngineEvent>,
 ) where
     S: futures_util::Sink<Message> + Unpin,
 {
@@ -240,7 +240,7 @@ pub(super) async fn handle_cdp_event<S>(
     }
 
     for ev in parse_cdp_events(tab_id, session_id, method, params) {
-        let _ = events_tx.send(ev);
+        let _ = events_tx.try_send(ev);
     }
 }
 
