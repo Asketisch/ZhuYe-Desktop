@@ -114,4 +114,17 @@ if python3 "$GEN_NOTES" --mode desktop --tag v0.1.21 --assets-dir "$DESK" --out 
   exit 1
 fi
 
+# ── 用例 3：package-remote-plugin.sh --skip-build 产物路径口径校验 ──
+PKG_REMOTE="${ROOT}/scripts/package-remote-plugin.sh"
+host_dry_out="$(bash "$PKG_REMOTE" --dry-run --skip-build --locked)"
+printf '%s\n' "$host_dry_out" | grep -Fq "reuse ${ROOT}/target/release/zhuye-remote-host" || {
+  echo "FAIL: --skip-build 未传 --target 时应复用 target/release/zhuye-remote-host，实际输出：$host_dry_out" >&2
+  exit 1
+}
+target_dry_out="$(bash "$PKG_REMOTE" --dry-run --skip-build --locked --target=x86_64-pc-windows-msvc)"
+printf '%s\n' "$target_dry_out" | grep -Fq "reuse ${ROOT}/target/x86_64-pc-windows-msvc/release/zhuye-remote-host.exe" || {
+  echo "FAIL: --skip-build 显式 --target 时应复用 target/<triple>/release 产物，实际输出：$target_dry_out" >&2
+  exit 1
+}
+
 echo "PASS: unified built-in CEF desktop release workflow & fail-closed matrix tests verified"

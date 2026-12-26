@@ -21,6 +21,7 @@ LOCKED=false
 OFFLINE=false
 DRY_RUN=false
 SKIP_BUILD=false
+EXPLICIT_TARGET=false
 TARGET_TRIPLE=""
 OUT_DIR=""
 
@@ -31,7 +32,7 @@ for arg in "$@"; do
     --offline)      OFFLINE=true ;;
     --dry-run)      DRY_RUN=true ;;
     --skip-build)   SKIP_BUILD=true ;;
-    --target=*)     TARGET_TRIPLE="${arg#--target=}" ;;
+    --target=*)     TARGET_TRIPLE="${arg#--target=}"; EXPLICIT_TARGET=true ;;
     --out-dir=*)    OUT_DIR="${arg#--out-dir=}" ;;
     -h|--help)
       sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
@@ -44,6 +45,7 @@ for arg in "$@"; do
     *)
       if [ -z "$TARGET_TRIPLE" ]; then
         TARGET_TRIPLE="$arg"
+        EXPLICIT_TARGET=true
       elif [ -z "$OUT_DIR" ]; then
         OUT_DIR="$arg"
       else
@@ -91,7 +93,19 @@ if [[ "$TARGET_TRIPLE" == *"windows"* ]]; then
   ARCHIVE_EXT="zip"
 fi
 
-BIN_PATH="$REPO_ROOT/target/${TARGET_TRIPLE}/${PROFILE_DIR}/zhuye-remote-host${BIN_SUFFIX}"
+HOST_BIN_PATH="$REPO_ROOT/target/${PROFILE_DIR}/zhuye-remote-host${BIN_SUFFIX}"
+TARGET_BIN_PATH="$REPO_ROOT/target/${TARGET_TRIPLE}/${PROFILE_DIR}/zhuye-remote-host${BIN_SUFFIX}"
+if $SKIP_BUILD && ! $EXPLICIT_TARGET; then
+  # 修复原因：build.sh 在未传 --target 时不追加目标三元组子目录，产物位于 target/<profile>/。
+  # 优先取宿主目录，仅在缺失且目标子目录存在时回退，防止误用过期产物导致打包失配。
+  if [ -f "$HOST_BIN_PATH" ] || [ ! -f "$TARGET_BIN_PATH" ]; then
+    BIN_PATH="$HOST_BIN_PATH"
+  else
+    BIN_PATH="$TARGET_BIN_PATH"
+  fi
+else
+  BIN_PATH="$TARGET_BIN_PATH"
+fi
 ARCHIVE_NAME="zhuye-plugin-remote-connect-${CARGO_VER}-${TARGET_TRIPLE}.${ARCHIVE_EXT}"
 ARCHIVE_PATH="${OUT_DIR}/${ARCHIVE_NAME}"
 
