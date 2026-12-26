@@ -7,11 +7,12 @@
 #   - e2e-gateway：下载 linux 预构建 desktop_ipc_bridge，4 并发跑 12 组 36 离线网关场景（0 Rust 编译/缓存）
 #   - ssh-windows-e2e：下载 windows-x64 预构建二进制，走真实 OpenSSH / askpass 验证（0 Rust 编译/缓存）
 #   - e2e-native-ubuntu / e2e-native-windows：下载预构建 zhuye-desktop 跑原生窗口冒烟（0 Rust 编译/缓存）
-#   - package-and-perf-*（main push / 手动触发）：按平台独立解锁并行打包 + L4 产物审计 + 冷启动检查（Ubuntu 跑全量 release-fast 微基准）
+#   - package-and-perf-*（main push / 手动触发）：按平台独立解锁并行打包（--release，与 release.yml 共享 v1-rel 缓存）+ L4 产物审计 + 冷启动检查（Ubuntu 跑全量 release 微基准）
 # 触发策略：自动触发仅限 main push（v* tag 走 release.yml 正式发版）；其余分支与 PR
 # 不再消耗 Actions 资源，需要时经 scripts/ci_dispatch.sh 手动 workflow_dispatch 任意分支。
-# 缓存策略：全库严格收拢为 4 个 dev 缓存 + 4 个 pkg 缓存（总量 < 9 GiB < GitHub 10 GiB 上限），
-# 仅 main push 写入（save-if 仅限 main push），其余事件只读恢复，彻底消除缓存驱逐死循环；
+# 缓存策略（零成本 10 GiB 预算）：全库仅写入 5 份 cef-sdk（约 1.94 GB，省略 linux-arm64）
+# 与 5 份 v1-rel（约 6.05–6.26 GB，ci pkg 与 release 共用，省略 linux-arm64），稳态约 8.0 GiB
+# （上传重叠峰值约 9.3 GiB < 10 GiB 上限）；v1-dev 改为只读（save-if: false），彻底杜绝 LRU 互相驱逐；
 # macOS 容量策略：e2e-native-macos 直接合入 rust-macos 同机执行，不再二次申请稀缺 macOS runner。
 
 name: ci
@@ -37,7 +38,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # 禁用 CI 增量编译：避免 release-fast 在一次性 Runner 上做冗余增量图序列化并膨胀缓存
+  # 禁用 CI 增量编译：避免一次性 Runner 上做冗余增量图序列化并膨胀缓存
   CARGO_INCREMENTAL: '0'
 
 jobs:
@@ -78,9 +79,7 @@ jobs:
     name: rust L2+L3 gates (ubuntu)
     needs: fmt
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      actions: write
+    timeout-minutes: 45
     env:
       RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
     steps:
@@ -94,6 +93,7 @@ jobs:
         with:
           components: clippy
 
+      # 零成本 10 GiB 预算：v1-dev（~2 GB/平台）改为只读，将额度让给 ci/release 共享的 v1-rel 与 cef-sdk。
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@v2
         with:
@@ -101,22 +101,7 @@ jobs:
           prefix-key: 'v1-dev'
           shared-key: 'ubuntu-x64'
           cache-all-crates: false
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-
-      - name: Prune stale dev caches (ubuntu-x64)
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CACHE_PREFIX: "v1-dev-ubuntu-x64-"
-        run: |
-          set -euo pipefail
-          ids="$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$CACHE_PREFIX" --limit 50 \
-            --json id,key,createdAt --jq '[.[] | select(.key | startswith(env.CACHE_PREFIX))] | sort_by(.createdAt) | reverse | .[1:] | .[].id')"
-          for id in $ids; do
-            gh cache delete -R "$GITHUB_REPOSITORY" "$id" || true
-          done
+          save-if: false
 
       - name: Setup Linux GPUI system deps
         uses: ./.github/actions/setup-linux-gpui
@@ -167,9 +152,7 @@ jobs:
     name: rust clippy & test (${{ matrix.label }})
     needs: fmt
     runs-on: ${{ matrix.runner }}
-    permissions:
-      contents: read
-      actions: write
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -206,22 +189,7 @@ jobs:
           prefix-key: 'v1-dev'
           shared-key: ${{ matrix.target }}
           cache-all-crates: false
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-
-      - name: Prune stale dev caches (${{ matrix.target }})
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CACHE_PREFIX: "v1-dev-${{ matrix.target }}-"
-        run: |
-          set -euo pipefail
-          ids="$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$CACHE_PREFIX" --limit 50 \
-            --json id,key,createdAt --jq '[.[] | select(.key | startswith(env.CACHE_PREFIX))] | sort_by(.createdAt) | reverse | .[1:] | .[].id')"
-          for id in $ids; do
-            gh cache delete -R "$GITHUB_REPOSITORY" "$id" || true
-          done
+          save-if: false
 
       - name: cargo clippy --locked (own crates)
         run: cargo clippy --locked --target ${{ matrix.target }} -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
@@ -270,9 +238,7 @@ jobs:
     name: rust clippy, test & e2e (macos)
     needs: fmt
     runs-on: macos-15
-    permissions:
-      contents: read
-      actions: write
+    timeout-minutes: 45
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -295,22 +261,7 @@ jobs:
           prefix-key: 'v1-dev'
           shared-key: 'macos-arm64'
           cache-all-crates: false
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-
-      - name: Prune stale dev caches (macos-arm64)
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CACHE_PREFIX: "v1-dev-macos-arm64-"
-        run: |
-          set -euo pipefail
-          ids="$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$CACHE_PREFIX" --limit 50 \
-            --json id,key,createdAt --jq '[.[] | select(.key | startswith(env.CACHE_PREFIX))] | sort_by(.createdAt) | reverse | .[1:] | .[].id')"
-          for id in $ids; do
-            gh cache delete -R "$GITHUB_REPOSITORY" "$id" || true
-          done
+          save-if: false
 
       - name: cargo clippy --locked (own crates)
         run: cargo clippy --locked -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
@@ -618,11 +569,10 @@ jobs:
     needs: rust-linux
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     permissions:
       contents: read
       actions: write
-    env:
-      RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -640,18 +590,18 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
-          prefix-key: 'v1-pkg'
-          shared-key: 'ubuntu-x64'
+          prefix-key: 'v1-rel'
+          shared-key: 'linux'
           cache-all-crates: false
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
-      - name: Prune stale pkg caches (ubuntu-x64)
+      - name: Prune stale release caches (linux)
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         continue-on-error: true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          CACHE_PREFIX: "v1-pkg-ubuntu-x64-"
+          CACHE_PREFIX: "v1-rel-linux-"
         run: |
           set -euo pipefail
           ids="$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$CACHE_PREFIX" --limit 50 \
@@ -676,11 +626,13 @@ jobs:
           restore-keys: |
             cef-sdk-158.0.7-linux
 
-      - name: Build fast native bundles
+      - name: Build release native bundles
         shell: bash
         env:
           CEF_PATH: ${{ github.workspace }}/.cef-cache
-        run: bash scripts/build.sh --fast --locked --bundles=deb,appimage
+          # 与 release.yml 同口径放步骤 env，确保 rust-cache 的 env 哈希完全一致以复用同一份 v1-rel-linux。
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+        run: bash scripts/build.sh --locked --bundles=deb,appimage
 
       - name: Audit L4 package artifacts
         shell: bash
@@ -688,15 +640,16 @@ jobs:
           ARTIFACT_REQUIRED: '1'
           ARTIFACT_EXPECTED: deb,appimage
           GATE_STRICT: '1'
-          DIST_DIR: target/release-fast/bundle
+          DIST_DIR: target/release/bundle
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: bash tests/run_all.sh artifact
 
-      - name: Run full desktop performance budgets (release-fast)
+      - name: Run full desktop performance budgets (release)
         shell: bash
         env:
-          ZHUYE_PERF_BIN: target/release-fast/zhuye-desktop
-          ZHUYE_PERF_CARGO_PROFILE: release-fast
+          ZHUYE_PERF_BIN: target/release/zhuye-desktop
+          ZHUYE_PERF_CARGO_PROFILE: release
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: python3 tests/performance.py
 
@@ -718,6 +671,7 @@ jobs:
     needs: rust-cross-os
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
     permissions:
       contents: read
       actions: write
@@ -728,13 +682,13 @@ jobs:
           - os: windows-x86_64
             runner: windows-latest
             target: x86_64-pc-windows-msvc
-            bin_path: target/x86_64-pc-windows-msvc/release-fast/zhuye-desktop.exe
-            dist_dir: target/x86_64-pc-windows-msvc/release-fast/bundle
+            bin_path: target/x86_64-pc-windows-msvc/release/zhuye-desktop.exe
+            dist_dir: target/x86_64-pc-windows-msvc/release/bundle
           - os: windows-arm64
             runner: windows-11-arm
             target: aarch64-pc-windows-msvc
-            bin_path: target/aarch64-pc-windows-msvc/release-fast/zhuye-desktop.exe
-            dist_dir: target/aarch64-pc-windows-msvc/release-fast/bundle
+            bin_path: target/aarch64-pc-windows-msvc/release/zhuye-desktop.exe
+            dist_dir: target/aarch64-pc-windows-msvc/release/bundle
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -779,18 +733,18 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
-          prefix-key: 'v1-pkg'
+          prefix-key: 'v1-rel'
           shared-key: ${{ matrix.os }}
           cache-all-crates: false
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
-      - name: Prune stale pkg caches (${{ matrix.os }})
+      - name: Prune stale release caches (${{ matrix.os }})
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         continue-on-error: true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          CACHE_PREFIX: "v1-pkg-${{ matrix.os }}-"
+          CACHE_PREFIX: "v1-rel-${{ matrix.os }}-"
         run: |
           set -euo pipefail
           ids="$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$CACHE_PREFIX" --limit 50 \
@@ -807,12 +761,12 @@ jobs:
           restore-keys: |
             cef-sdk-158.0.7-${{ matrix.os }}
 
-      - name: Build fast native bundles
+      - name: Build release native bundles
         shell: bash
         env:
           CEF_PATH: ${{ github.workspace }}/.cef-cache
         run: >-
-          bash scripts/build.sh --fast --locked --bundles=setup,msi
+          bash scripts/build.sh --locked --bundles=setup,msi
           --target=${{ matrix.target }}
 
       - name: Audit L4 package artifacts
@@ -848,6 +802,7 @@ jobs:
     needs: rust-macos
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: macos-15
+    timeout-minutes: 60
     permissions:
       contents: read
       actions: write
@@ -871,18 +826,18 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
-          prefix-key: 'v1-pkg'
+          prefix-key: 'v1-rel'
           shared-key: 'macos-arm64'
           cache-all-crates: false
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
-      - name: Prune stale pkg caches (macos-arm64)
+      - name: Prune stale release caches (macos-arm64)
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         continue-on-error: true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          CACHE_PREFIX: "v1-pkg-macos-arm64-"
+          CACHE_PREFIX: "v1-rel-macos-arm64-"
         run: |
           set -euo pipefail
           ids="$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$CACHE_PREFIX" --limit 50 \
@@ -899,11 +854,11 @@ jobs:
           restore-keys: |
             cef-sdk-158.0.7-macos-arm64
 
-      - name: Build fast native bundles
+      - name: Build release native bundles
         shell: bash
         env:
           CEF_PATH: ${{ github.workspace }}/.cef-cache
-        run: bash scripts/build.sh --fast --locked --bundles=app,dmg
+        run: bash scripts/build.sh --locked --bundles=app,dmg
 
       - name: Audit L4 package artifacts
         shell: bash
@@ -911,14 +866,14 @@ jobs:
           ARTIFACT_REQUIRED: '1'
           ARTIFACT_EXPECTED: app,dmg
           GATE_STRICT: '1'
-          DIST_DIR: target/release-fast/bundle
+          DIST_DIR: target/release/bundle
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: bash tests/run_all.sh artifact
 
       - name: Run packaged cold-start performance check
         shell: bash
         env:
-          ZHUYE_PERF_BIN: target/release-fast/zhuye-desktop
+          ZHUYE_PERF_BIN: target/release/zhuye-desktop
         run: python3 tests/performance.py --cold-start-only
 
       - name: Upload package & performance evidence

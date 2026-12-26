@@ -217,6 +217,7 @@ jobs:
 
       # 修复原因：此前指向 v1-dev 且 save-if: false，导致正式发布永远冷编 release。
       # GitHub tag 仅能读取默认分支 main 的缓存，因此在 main 上 workflow_dispatch 演练时更新并清理旧代。
+      # 零成本 10 GiB 预算：linux-arm64 实测冷编 CEF+Rust（mold）仅 17m45s，不写入缓存以腾出约 2.08 GB 余量。
       - name: Cache cargo registry + target
         uses: Swatinem/rust-cache@v2
         with:
@@ -224,10 +225,10 @@ jobs:
           prefix-key: 'v1-rel'
           shared-key: ${{ matrix.os }}
           cache-all-crates: false
-          save-if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && matrix.os != 'linux-arm64' }}
 
       - name: Prune stale release caches
-        if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && matrix.os != 'linux-arm64' }}
         continue-on-error: true
         shell: bash
         env:
@@ -242,6 +243,7 @@ jobs:
           done
 
       - name: Cache CEF SDK binaries
+        if: matrix.os != 'linux-arm64'
         uses: actions/cache@v6
         with:
           path: .cef-cache
