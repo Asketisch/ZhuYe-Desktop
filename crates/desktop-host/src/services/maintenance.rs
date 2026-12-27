@@ -155,17 +155,28 @@ async fn fetch_validated_bytes(url: &str, accept: &str) -> anyhow::Result<Vec<u8
         anyhow::bail!("update URL must use HTTPS (or loopback HTTP for testing)");
     }
     let client = crate::http_client::quick_8s();
-    let resp = client.get(parsed).header("Accept", accept).send().await?;
+    let mut resp = client.get(parsed).header("Accept", accept).send().await?;
     if !resp.status().is_success() {
         return Err(anyhow::anyhow!("HTTP {}", resp.status()));
     }
-    let bytes = resp.bytes().await?;
-    if bytes.len() > UPDATE_RESPONSE_MAX {
+    // 修复原因/依据：此前调用 resp.bytes() 会先将任意体积响应全量读入内存再检查上限，改为先查 Content-Length 再流式分块限长。
+    if let Some(len) = resp.content_length()
+        && len > UPDATE_RESPONSE_MAX as u64
+    {
         return Err(anyhow::anyhow!(
             "release manifest exceeds {UPDATE_RESPONSE_MAX} byte limit"
         ));
     }
-    Ok(bytes.to_vec())
+    let mut out = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if out.len().saturating_add(chunk.len()) > UPDATE_RESPONSE_MAX {
+            return Err(anyhow::anyhow!(
+                "release manifest exceeds {UPDATE_RESPONSE_MAX} byte limit"
+            ));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
 }
 
 async fn probe_release(url: &str) -> anyhow::Result<(String, Option<String>, Option<String>)> {
@@ -322,6 +333,72 @@ mod tests {
         assert_eq!(
             info.release_url.as_deref(),
             Some("https://github.com/Asketisch/ZhuYe-Desktop/releases/tag/v9.9.9")
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_validated_bytes_rejects_oversized_content_length_and_stream() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        // 使用原始 TCP 回传真实超限 Content-Length（不发正文），验证客户端读头后立即中止而非等待或缓冲。
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hdr_task = tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut req_buf = [0u8; 512];
+                let _ = sock.read(&mut req_buf).await;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    super::UPDATE_RESPONSE_MAX + 1
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let err = super::fetch_validated_bytes(
+            &format!("http://{addr}/too-big-header"),
+            "application/json",
+        )
+        .await
+        .expect_err("超限 Content-Length 应在读取正文前直接拒绝");
+        let _ = hdr_task.await;
+        assert!(err.to_string().contains("byte limit"), "实际错误: {err}");
+
+        // 使用分块传输（无 Content-Length 头）真正覆盖流式累加超限中止分支。
+        let listener2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr2 = listener2.local_addr().unwrap();
+        let chunk_task = tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener2.accept().await {
+                let mut req_buf = [0u8; 512];
+                let _ = sock.read(&mut req_buf).await;
+                let _ = sock
+                    .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+                    .await;
+                let block = vec![b'a'; 64 * 1024];
+                let chunk_hdr = format!("{:x}\r\n", block.len());
+                let total_chunks = (super::UPDATE_RESPONSE_MAX / block.len()) + 2;
+                for _ in 0..total_chunks {
+                    if sock.write_all(chunk_hdr.as_bytes()).await.is_err()
+                        || sock.write_all(&block).await.is_err()
+                        || sock.write_all(b"\r\n").await.is_err()
+                    {
+                        break;
+                    }
+                }
+                let _ = sock.write_all(b"0\r\n\r\n").await;
+            }
+        });
+        let err_body = super::fetch_validated_bytes(
+            &format!("http://{addr2}/too-big-body"),
+            "application/json",
+        )
+        .await
+        .expect_err("超限响应流应在累加阶段中止");
+        let _ = chunk_task.await;
+        assert!(
+            err_body.to_string().contains("byte limit"),
+            "实际错误: {err_body}"
         );
     }
 }

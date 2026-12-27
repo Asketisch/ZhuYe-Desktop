@@ -175,8 +175,7 @@ fn spawn_lsp_start_task(
                 Err(e) => tracing::warn!(error = %e, "LSP server failed to start"),
                 Ok(handle) => {
                     handle.client.peer.cancel.cancelled().await;
-                    // A normal shutdown removes the handle before cancelling the peer.
-                    // Only an unexpected disconnect leaves it in the manager.
+                    // 正常关闭会在取消 peer 之前先移除句柄；仅异常断连时仍保留在管理器中。
                     if mgr.server_names().await.contains(&name) {
                         mgr.stop_server(&name).await;
                         if let Some(inner) = inner.upgrade() {

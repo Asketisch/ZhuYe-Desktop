@@ -290,13 +290,13 @@ All **76** `EventMsg` variants live in `zhuye-agent/crates/protocol/protocol/src
 
 ## 6. Host Call Surface & Reducer Pattern
 
-### 6.1 Host services (35 modules, GPUI production call surface)
+### 6.1 Host services (36 modules, GPUI production call surface)
 
-All UI-agnostic desktop logic lives in `crates/desktop-host/src/services/` (35 public modules). GPUI views and controllers invoke strongly-typed async Rust functions directly via `HostRuntime` with zero JSON-IPC bridge:
+All UI-agnostic desktop logic lives in `crates/desktop-host/src/services/` (36 public modules). GPUI views and controllers invoke strongly-typed async Rust functions directly via `HostRuntime` with zero JSON-IPC bridge:
 
 - **Agent & sessions**: `agent` (`turn_prep`, `kill_background_task`, `set_approval_policy`), `sessions` (indexing, O(1) title scan, fork, archive, export, external session import, `bind_session_with_records`), `workspaces`, `export`, `preference`, `memory`, `notes`;
 - **Models, config & auth**: `config`, `models` (18 brand families, OAuth/provider probes, routing/circuit-breaker management, models.dev capability table), `auth` (browser PKCE / Device Flow), `effort`, `prompts`, `permissions`, `runtime_status`;
-- **Plugins & extensions**: `plugins` (24 bundled entries, SSOT release downloads, `LFM2.5-350M-GGUF` local model, plugin visibility detection, `/btw` & `Arena`, `spill-locator`), `skills`, `skills_accel`, `mcp`, `mcp_oauth`, `lsp`, `download`;
+- **Plugins & extensions**: `plugins` (24 bundled entries, SSOT release downloads, `LFM2.5-350M-GGUF` local model, plugin visibility detection, `/btw` & `Arena`, `spill-locator`), `desktop_plugins`, `skills`, `skills_accel`, `mcp`, `mcp_oauth`, `lsp`, `download`;
 - **Workspace, connectivity & telemetry**: `files`, `search` (BM25), `git`, `shell`, `pty`, `browser`, `preview`, `orchestration`, `connect` (`remote` / `sandbox` / `misc`), `telemetry`, `leaderboards`, `maintenance`, `health`.
 
 ### 6.2 Headless bridge (`crates/desktop-host/examples/desktop_ipc_bridge/`, test-only)
@@ -326,7 +326,7 @@ To test the full `services` + `AgentThread` + HTTP/SSE pipeline without spawning
 ## 8. References
 
 - Upstream protocol SSOT: `zhuye-agent/crates/protocol/protocol/src/{event.rs,event_msg/mod.rs,op.rs,item.rs,submission.rs}`
-- Host service & domain layers: `crates/desktop-host/src/services/` (35 modules) and `crates/desktop-host/src/domain/`
+- Host service & domain layers: `crates/desktop-host/src/services/` (36 modules) and `crates/desktop-host/src/domain/`
 - Embedded browser & remote extension IPC and Sidecars: `crates/browser-ipc/`, `crates/browser-host/`, `crates/remote-ipc/`, `crates/remote-host/`, `crates/desktop-host/src/remote_ext/`
 - Headless bridge (test-only): `crates/desktop-host/examples/desktop_ipc_bridge/`
 - GPUI reducer & runtime: `crates/gpui/src/stores/reducer.rs`, `crates/gpui/src/app/runtime.rs`

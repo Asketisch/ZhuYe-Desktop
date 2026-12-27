@@ -6,9 +6,9 @@
 
 | 层 | 入口 | 覆盖对象 | 真实性 | 阻断条件 |
 |---|---|---|---|---|
-| L1 `static` | `tests/static/run.sh` | 宿主机 `services` 全接线、18 个 GPUI `NavRoute` 路由全接线、自有 `.rs` ≤ 500 行棘轮、i18n 字典与生产字面量键、76 变体 `EventMsg` / 46 变体 `Op` 契约奇偶、`ZhuyeTheme` 令牌纪律、文档卫生、工作区版本一致 | 静态源码审查 | 任一检查项 FAIL 或门禁自测失败 |
+| L1 `static` | `tests/static/run.sh` | 宿主机 `services` 全接线、19 个 GPUI `NavRoute` 路由全接线、自有 `.rs` ≤ 500 行棘轮、i18n 字典与生产字面量键、76 变体 `EventMsg` / 46 变体 `Op` 契约奇偶、`ZhuyeTheme` 令牌纪律、文档卫生、工作区版本一致 | 静态源码审查 | 任一检查项 FAIL 或门禁自测失败 |
 | L2 `frontend` | `tests/frontend/run.sh` | `cargo check -p gpui --all-targets` + `cargo test -p gpui --features test-support --all-targets` | 纯 Rust 无头 GPUI（真实组件 + Store + Reducer） | 任一用例失败（含 `contract_tests` 与 `perf_tests`） |
-| L3 `backend` | `tests/backend/run.sh` | `cargo fmt --check`、`clippy`、`cargo test`（`-p browser-ipc -p browser-host -p remote-ipc -p remote-host -p desktop-host -p gpui --features gpui/test-support --all-targets` + 同特征 `--doc`）、`ignored.awk` + 集成目标完整性 | 真实 Rust 宿主机 + 远程/浏览器 Sidecar + `MinimalAgent` 隔离实例 | fmt/clippy/test 失败、未登记 ignored、缺失集成目标 |
+| L3 `backend` | `tests/backend/run.sh` | `cargo fmt --check`、`clippy`、`cargo test`（`-p plugin-api -p browser-ipc -p browser-host -p remote-ipc -p remote-host -p desktop-host -p gpui --features gpui/test-support --all-targets` + 同特征 `--doc`）、`ignored.awk` + 集成目标完整性 | 真实 Rust 宿主机 + 远程/浏览器 Sidecar + `MinimalAgent` 隔离实例 | fmt/clippy/test 失败、未登记 ignored、缺失集成目标 |
 | L4 `artifact` | `tests/artifact/run.sh` | `.app` / `.dmg` / `.deb` / `.AppImage` / `.exe` / `.msi` 目录结构、`Cargo.toml` 版本一致、签名与授权密封、安装升级卸载冒烟、内置 CEF 本地页面首帧与 CDP、启动冒烟 | 真实发布包体 | `ARTIFACT_REQUIRED=1` 时缺包即败；包内结构/签名/启动失败 |
 | L5 `e2e` | `tests/e2e/run.sh` | macOS `CGWindow` 探针与截图 / Linux `xvfb-run` / Windows 隔离 `USERPROFILE` 启动与原生窗口交互 | 真实 GPUI 原生窗口 | 崩溃、窗口未就绪；`E2E_REQUIRED=1` 时缺依赖按失败算 |
 | L6 `live` | `tests/live/run.sh` | `desktop_ipc_bridge` + 真实免费/外部模型 + 真实 SSE 全链路（默认跳过，需 `ZHUYE_LIVE=1`） | 真实外部模型与网络 | 显式启用下场景超时或断言失败 |
@@ -19,10 +19,10 @@
 ## 2. 静态契约与纪律覆盖（L1）
 
 - **模块与路由全接线**（`tests/static/analyze.mjs`）：
-  - 校验 `crates/desktop-host/src/services/mod.rs` 声明的 35 个宿主服务模块均存在对应 `.rs` 实现；
-  - 校验 `crates/gpui/src/ui/nav.rs` 中的 18 个 `NavRoute` 变体在 `crates/gpui/src/ui/mod.rs` 均有消费视图且无占位存根。
+  - 校验 `crates/desktop-host/src/services/mod.rs` 声明的 36 个宿主服务模块均存在对应 `.rs` 实现；
+  - 校验 `crates/gpui/src/ui/nav.rs` 中的 19 个 `NavRoute` 变体在 `crates/gpui/src/ui/mod.rs` 均有消费视图且无占位存根。
 - **代码规模与纪律**：
-  - 校验 `crates/{browser-ipc,browser-host,remote-ipc,remote-host,desktop-host,gpui}` 下所有自有生产、测试与示例 `.rs` 文件均 ≤ 500 行（`tests/static/baseline.json` 中 `file-size-budget` 为空数组 `[]`）；
+  - 校验 `crates/{plugin-api,browser-ipc,browser-host,remote-ipc,remote-host,desktop-host,gpui}` 下所有自有生产、测试与示例 `.rs` 文件均 ≤ 500 行（`tests/static/baseline.json` 中 `file-size-budget` 为空数组 `[]`）；
   - 校验 `crates/gpui/src/ui/` 严格消费 `ZhuyeTheme` 与 `ui/primitives`，禁止硬编码十六进制颜色 `rgb(0x...)` / `rgba(0x...)`；
   - 校验 `crates/gpui/locales/strings.json` 中英映射完整性，以及生产源码中 `tr` / `tr_vars` / `i18n::t` / `PendingToast::key` 字面量键均在词典有定义；
   - 校验生产代码无 `dbg!` / `todo!` / `unimplemented!` 与硬编码密钥，且工作区成员清单与 `plugins/remote-connect/plugin.toml` 版本统一。

@@ -117,3 +117,123 @@ async fn download_verified_file_skips_html_proxy_error_and_fails_over() {
     assert_eq!(used, "GitHub 直连");
     assert_eq!(std::fs::read(&dest).unwrap(), b"\x1f\x8b\x08\x00ok");
 }
+
+#[test]
+fn parse_content_range_validates_unit_bounds_and_total() {
+    assert_eq!(
+        super::parse_content_range("bytes 10-19/100"),
+        Some((10, Some(100)))
+    );
+    assert_eq!(super::parse_content_range("BYTES 0-0/*"), Some((0, None)));
+    assert!(super::parse_content_range("items 0-5/10").is_none());
+    assert!(super::parse_content_range("bytes 10-5/100").is_none());
+    assert!(super::parse_content_range("bytes 0-10/10").is_none());
+    assert!(super::parse_content_range("invalid").is_none());
+}
+
+#[tokio::test]
+async fn download_without_sha_forbids_part_resume_and_cleans_part_on_failure() {
+    use wiremock::matchers::{header_exists, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    // 若客户端错误携带 Range 头，mock 会返回 400。
+    Mock::given(method("GET"))
+        .and(path("/no-sha.bin"))
+        .and(header_exists("range"))
+        .respond_with(ResponseTemplate::new(400))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/no-sha.bin"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"fresh-payload".to_vec()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/fail.bin"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("no-sha.bin");
+    let part = super::part_file_path(&dest);
+    std::fs::write(&part, b"poisoned-prefix").unwrap();
+    let client = super::build_download_client().unwrap();
+
+    let cands_ok = vec![crate::domain::download_mirrors::MirrorCandidate {
+        label: "direct".into(),
+        url: format!("{}/no-sha.bin", server.uri()),
+    }];
+    super::download_verified_file(&client, &cands_ok, &dest, None, None, 100, None)
+        .await
+        .expect("无预期 SHA-256 时应丢弃旧 .part 并全量重下");
+    assert_eq!(std::fs::read(&dest).unwrap(), b"fresh-payload");
+
+    let dest_fail = tmp.path().join("fail.bin");
+    let part_fail = super::part_file_path(&dest_fail);
+    std::fs::write(&part_fail, b"stale").unwrap();
+    let cands_fail = vec![crate::domain::download_mirrors::MirrorCandidate {
+        label: "bad".into(),
+        url: format!("{}/fail.bin", server.uri()),
+    }];
+    assert!(
+        super::download_verified_file(&client, &cands_fail, &dest_fail, None, None, 100, None)
+            .await
+            .is_err()
+    );
+    assert!(!part_fail.exists(), "无预期校验失败时必须删除 .part");
+}
+
+#[tokio::test]
+async fn download_with_sha_rejects_mismatched_content_range_and_exceeded_size() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/bad-range.bin"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("content-range", "bytes 0-3/10")
+                .set_body_bytes(b"abcd".to_vec()),
+        )
+        .mount(&server)
+        .await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("bad-range.bin");
+    let part = super::part_file_path(&dest);
+    std::fs::write(&part, b"12345").unwrap();
+    let client = super::build_download_client().unwrap();
+    let cands = vec![crate::domain::download_mirrors::MirrorCandidate {
+        label: "mirror".into(),
+        url: format!("{}/bad-range.bin", server.uri()),
+    }];
+    let err = super::download_verified_file(
+        &client,
+        &cands,
+        &dest,
+        Some("0000000000000000000000000000000000000000000000000000000000000000"),
+        Some(10),
+        100,
+        None,
+    )
+    .await
+    .expect_err("Content-Range 起始偏移不匹配时必须拒绝续传");
+    assert!(err.contains("Content-Range"));
+    assert!(!part.exists(), "Content-Range 非法时必须清理损坏的 .part");
+
+    let oversized_err = super::download_verified_file(
+        &client,
+        &cands,
+        &dest,
+        None,
+        Some(super::MAX_DOWNLOAD_BYTES + 1),
+        100,
+        None,
+    )
+    .await
+    .expect_err("超过硬上限的 expected_size_bytes 应立即拒绝");
+    assert!(oversized_err.contains("硬上限"));
+}

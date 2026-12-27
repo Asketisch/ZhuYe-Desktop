@@ -120,6 +120,7 @@ pub fn write_atomic_with_policy(
 /// Windows 的 `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` 要求目标当时没有
 /// 打开的句柄。Defender / 索引器会在文件刚落盘后短暂持有它,直接报
 /// os error 5。只对这一错误做短窗口重试;只读、磁盘满等不重试。
+/// 注：本函数仅用于同步磁盘写入路径；在 Tokio 异步上下文中调用请经 `spawn_blocking` 执行，避免阻塞 worker 线程。
 fn persist_replace(temp: tempfile::NamedTempFile, target: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {

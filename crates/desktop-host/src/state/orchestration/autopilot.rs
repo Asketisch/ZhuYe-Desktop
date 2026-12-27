@@ -61,7 +61,7 @@ impl AutopilotDriverHandle {
     }
 }
 
-/// Start the selected agent in an engine-owned side channel and return its id.
+/// 在引擎托管的旁路通道中启动选定代理并返回其通道 ID。
 async fn start_selected_side_channel(
     agent: &MinimalAgent,
     agent_name: &str,

@@ -146,11 +146,17 @@ pub struct AgentStatus {
     pub degraded_reason: Option<String>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 static ISOLATED_TEST_HOME: std::sync::OnceLock<Option<tempfile::TempDir>> =
     std::sync::OnceLock::new();
 
 /// 为隔离测试建立进程内唯一的临时 `$ZHUYE_HOME`（已显式注入时沿用外部值），
 /// 防止直接运行 `cargo test` 时读写真实用户 `~/.zhuye/` 中的工作区历史或会话。
+///
+/// # Safety / 调用前置条件
+/// 必须在进程单线程启动/测试夹具初始化阶段首次调用（内部通过 `OnceLock` 保证仅写入一次）；
+/// 生产构建禁用本函数，避免并发读取环境变量引发 UB。
+#[cfg(any(test, feature = "test-support"))]
 pub fn ensure_isolated_zhuye_home() -> Option<&'static std::path::Path> {
     ISOLATED_TEST_HOME
         .get_or_init(|| {
@@ -161,7 +167,7 @@ pub fn ensure_isolated_zhuye_home() -> Option<&'static std::path::Path> {
                 .prefix("zhuye-test-home-")
                 .tempdir()
                 .ok()?;
-            // 仅在隔离测试初始化期一次性写入进程 env，避免后续并发测试读到真实 `~/.zhuye`。
+            // 修复原因/依据：仅限 test/test-support 且通过 OnceLock 在初始化期单次写入临时隔离目录，避免生产路径暴露 unsafe set_var。
             unsafe { std::env::set_var("ZHUYE_HOME", dir.path()) };
             Some(dir)
         })
@@ -187,6 +193,7 @@ pub(crate) fn build_empty_inner() -> MinimalAgentInner {
 /// 无头测试 harness 必须经 [`crate::MinimalAgent::new_empty_isolated`] 使用:
 /// 真实用户配置/侧车目录会泄漏进断言(如预设 id 去重撞上用户已有模型组),
 /// 测试写入也会污染用户数据。
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn build_isolated_inner() -> MinimalAgentInner {
     let _ = ensure_isolated_zhuye_home();
     let mut cfg = zhuye_config::ZhuyeConfig::default();

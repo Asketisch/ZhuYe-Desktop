@@ -297,9 +297,9 @@ pub fn scan_dir_for_assets(dir: &Path) -> Result<Vec<MediaAsset>, MediaError> {
             Some(e) => e,
             None => continue,
         };
-        if ImageFormat::from_ext(ext).is_none() {
+        let Some(fmt) = ImageFormat::from_ext(ext) else {
             continue;
-        }
+        };
         let meta = match entry.metadata() {
             Ok(m) => m,
             Err(_) => continue,
@@ -309,7 +309,7 @@ pub fn scan_dir_for_assets(dir: &Path) -> Result<Vec<MediaAsset>, MediaError> {
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_millis() as u64);
-        let mime = mime_from_format(ImageFormat::from_ext(ext).unwrap());
+        let mime = mime_from_format(fmt);
         out.push(MediaAsset {
             path,
             filename,

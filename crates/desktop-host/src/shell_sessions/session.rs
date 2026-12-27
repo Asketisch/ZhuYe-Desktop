@@ -100,8 +100,6 @@ impl Drop for JobHandle {
 pub struct ShellSession {
     #[cfg_attr(not(test), allow(dead_code))]
     pub id: String,
-    #[allow(dead_code)]
-    pub command: String,
     /// 子进程句柄（kill / try_wait 用；监视任务回收退出的进程）。
     pub child: Arc<AsyncMutex<Option<Child>>>,
     /// 输出缓冲（pump 任务写，消费方读增量）。
@@ -191,7 +189,6 @@ impl ShellSession {
         let (signal, _) = watch::channel(0u64);
         let session = Self {
             id,
-            command: argv.join(" "),
             child: Arc::new(AsyncMutex::new(Some(child))),
             output: Arc::new(Mutex::new(OutputBuffer::default())),
             stdin: Arc::new(AsyncMutex::new(Some(stdin))),

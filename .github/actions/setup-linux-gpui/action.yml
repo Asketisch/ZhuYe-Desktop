@@ -116,15 +116,23 @@ runs:
           exit 0
         fi
         arch="$(uname -m)"
+        appimagetool_ver="1.9.1"
         case "$arch" in
-          x86_64|amd64) tool_arch="x86_64" ;;
-          aarch64|arm64) tool_arch="aarch64" ;;
+          x86_64|amd64)
+            tool_arch="x86_64"
+            expected_sha256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+            ;;
+          aarch64|arm64)
+            tool_arch="aarch64"
+            expected_sha256="f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"
+            ;;
           *) echo "不支持的 AppImage 架构: $arch" >&2; exit 1 ;;
         esac
         tmp="$(mktemp -d)"
         trap 'rm -rf "$tmp"' EXIT
-        curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${tool_arch}.AppImage" \
+        curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/${appimagetool_ver}/appimagetool-${tool_arch}.AppImage" \
           -o "$tmp/appimagetool.AppImage"
+        echo "${expected_sha256}  $tmp/appimagetool.AppImage" | sha256sum -c -
         chmod +x "$tmp/appimagetool.AppImage"
         (cd "$tmp" && APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool.AppImage --appimage-extract >/dev/null)
         sudo rm -rf /opt/appimagetool

@@ -108,10 +108,73 @@ fn add_node_count(count: &mut usize, delta: usize) -> Result<(), UiBudgetError> 
     Ok(())
 }
 
+/// 单个 `UiAction` JSON 参数载荷最大字节预算（64 KiB）。
+pub const MAX_UI_ACTION_PAYLOAD_BYTES: usize = 64 * 1024;
+/// 单个 `UiAction` JSON 参数载荷最大嵌套深度。
+pub const MAX_UI_ACTION_PAYLOAD_DEPTH: usize = 16;
+
+fn check_json_value(
+    val: &serde_json::Value,
+    depth: usize,
+    bytes: &mut usize,
+) -> Result<(), UiBudgetError> {
+    if depth > MAX_UI_ACTION_PAYLOAD_DEPTH {
+        return Err(UiBudgetError::TooDeep {
+            actual: depth,
+            max: MAX_UI_ACTION_PAYLOAD_DEPTH,
+        });
+    }
+    let add = |bytes: &mut usize, delta: usize| -> Result<(), UiBudgetError> {
+        *bytes = bytes.saturating_add(delta);
+        if *bytes > MAX_UI_ACTION_PAYLOAD_BYTES {
+            return Err(UiBudgetError::PayloadTooLarge {
+                actual: *bytes,
+                max: MAX_UI_ACTION_PAYLOAD_BYTES,
+            });
+        }
+        Ok(())
+    };
+    match val {
+        serde_json::Value::Null => add(bytes, 4),
+        serde_json::Value::Bool(b) => add(bytes, if *b { 4 } else { 5 }),
+        serde_json::Value::Number(n) => add(bytes, n.to_string().len()),
+        serde_json::Value::String(s) => add(bytes, s.len().saturating_add(2)),
+        serde_json::Value::Array(items) => {
+            add(bytes, 2)?;
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    add(bytes, 1)?;
+                }
+                check_json_value(item, depth + 1, bytes)?;
+            }
+            Ok(())
+        }
+        serde_json::Value::Object(map) => {
+            add(bytes, 2)?;
+            for (idx, (k, v)) in map.iter().enumerate() {
+                if idx > 0 {
+                    add(bytes, 1)?;
+                }
+                add(bytes, k.len().saturating_add(3))?;
+                check_json_value(v, depth + 1, bytes)?;
+            }
+            Ok(())
+        }
+    }
+}
+
 fn check_action(action: &UiAction) -> Result<(), UiBudgetError> {
     match action {
-        UiAction::Emit { action_id, .. } => check_str(action_id),
-        UiAction::RunCommand { command, .. } => check_str(command),
+        UiAction::Emit { action_id, payload } => {
+            check_str(action_id)?;
+            let mut bytes = 0usize;
+            check_json_value(payload, 1, &mut bytes)
+        }
+        UiAction::RunCommand { command, args } => {
+            check_str(command)?;
+            let mut bytes = 0usize;
+            check_json_value(args, 1, &mut bytes)
+        }
         UiAction::OpenView { view_id } => check_str(view_id),
         UiAction::OpenFile { path, .. } => check_str(path),
         UiAction::OpenUrl { url } => check_str(url),
@@ -238,13 +301,14 @@ fn check_node<'a>(
         UiNode::Table { columns, rows, .. } => {
             check_collection_len(columns.len())?;
             check_collection_len(rows.len())?;
-            add_node_count(count, rows.len())?;
             for col in columns {
                 check_str(&col.key)?;
                 check_str(&col.label)?;
             }
+            // 修复原因/依据：按单元格总数（空行至少计 1）累计节点预算，防止宽表格仅计行数绕过 MAX_UI_NODES。
             for row in rows {
                 check_collection_len(row.len())?;
+                add_node_count(count, row.len().max(1))?;
                 for cell in row {
                     check_str(cell)?;
                 }

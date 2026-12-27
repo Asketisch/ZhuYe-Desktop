@@ -1,5 +1,5 @@
 {
-  "_about": "跨运行时线格式契约样本。每条注册命令一份**真后端可反序列化**的参数样本(顶层键 camelCase,嵌套结构按各自 serde 规则)。消费方:L1 tests/static/analyze.mjs(每条注册命令必须有样本)、L2 tests/ipc.payload-contract.test.ts(fakeBackend 必须接受)、L3 src-tauri/tests/ipc_payload_contract.rs(真后端必须反序列化成功——结构化业务错误可以,`invalid args` 不行)。`${TMP}` 由运行方替换为本次运行的临时目录。",
+  "_about": "跨运行时线格式契约样本。每条服务/命令一份可反序列化的参数样本(顶层键 camelCase,嵌套结构按各自 serde 规则)。消费方:L1 tests/static/analyze.mjs(样本 JSON 规模与合法性校验)与 crates/gpui/src/stores/contract_tests.rs(契约回放校验)。`${TMP}` 由运行方替换为本次运行的临时目录。",
   "_skipOnRealBackend": "有副作用、不该在自动层执行的命令 —— 与 tests/COVERAGE.md §3 的显式排除项一致。它们的样本仍然存在(L1 完整性 + L2 fakeBackend 都要),只是 L3 不投喂真后端。",
   "skipOnRealBackend": [
     "zhuye_screenshot",

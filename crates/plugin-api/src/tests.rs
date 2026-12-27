@@ -206,3 +206,62 @@ fn security_bounds_reject_bad_paths_hosts_and_ui_patches() {
         Err(UiBudgetError::NonFiniteNumber)
     ));
 }
+
+#[test]
+fn table_cell_budget_and_action_payload_limits_are_enforced() {
+    // 100 行 × 25 列 = 2500 单元格 > MAX_UI_NODES(2000)，必须拦截。
+    let wide_table = UiNode::Table {
+        id: "tbl".into(),
+        columns: (0..25)
+            .map(|i| UiTableColumn {
+                key: format!("c{i}"),
+                label: format!("C{i}"),
+            })
+            .collect(),
+        rows: (0..100)
+            .map(|r| (0..25).map(|c| format!("{r}-{c}")).collect())
+            .collect(),
+    };
+    assert!(matches!(
+        validate_ui_tree(&wide_table),
+        Err(UiBudgetError::TooManyNodes { .. })
+    ));
+
+    // Emit.payload 嵌套超过 MAX_UI_ACTION_PAYLOAD_DEPTH 必须被拒绝。
+    let mut deep_val = serde_json::json!(1);
+    for _ in 0..=MAX_UI_ACTION_PAYLOAD_DEPTH {
+        deep_val = serde_json::json!({ "n": deep_val });
+    }
+    let deep_btn = UiNode::Button {
+        id: "b-deep".into(),
+        label: "deep".into(),
+        primary: false,
+        danger: false,
+        disabled: false,
+        on_click: UiAction::Emit {
+            action_id: "act".into(),
+            payload: deep_val,
+        },
+    };
+    assert!(matches!(
+        validate_ui_tree(&deep_btn),
+        Err(UiBudgetError::TooDeep { .. })
+    ));
+
+    // Emit.payload 体积超过 MAX_UI_ACTION_PAYLOAD_BYTES 必须被拒绝。
+    let big_btn = UiNode::Button {
+        id: "b-big".into(),
+        label: "big".into(),
+        primary: false,
+        danger: false,
+        disabled: false,
+        on_click: UiAction::Emit {
+            action_id: "act".into(),
+            payload: serde_json::json!({ "blob": "x".repeat(MAX_UI_ACTION_PAYLOAD_BYTES + 1) }),
+        },
+    };
+    assert!(matches!(
+        validate_ui_tree(&big_btn),
+        Err(UiBudgetError::PayloadTooLarge { .. })
+    ));
+}

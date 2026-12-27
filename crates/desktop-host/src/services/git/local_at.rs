@@ -3,7 +3,7 @@
 //! 除常规本地服务委托外，P2P Tailscale 宿主机服务也复用本组函数，确保在不修改
 //! 对端桌面端前台 `agent.workspace()` 的前提下，为远程节点提供多工作区并发访问。
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command as StdCommand;
 
 use super::diff_stat::{
@@ -276,9 +276,6 @@ pub fn gh_pr_list_at(repo: &Path, limit: Option<usize>) -> HostResult<Vec<GhPull
     }
     parse_gh_pr_json(&output.stdout)
 }
-
-#[allow(dead_code)]
-fn _keep_pathbuf(_p: PathBuf) {}
 
 #[cfg(test)]
 mod tests {

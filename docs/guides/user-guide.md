@@ -78,7 +78,7 @@ cargo run -p gpui --bin zhuye-desktop
 | 观测 | Inspector（上下文 3D 硅晶沙盘与 400 格华夫矩阵、溢出工件读取、Todo、凭证池）、Leaderboard 模型性价比 Pareto 前沿榜、Traces（`model-io` + Span 树 + `Plugins` 提示）、Usage（KPI/趋势/热力图/费率卡）与记忆溯源热度 |
 | 模型组与额度 | 模型组（`[[model_group]]`）为唯一接入单元，支持 18 组品牌聚合预设与网页 OAuth 授权、组内多账号凭据轮转与 `CircuitBreaker` 熔断监控/复位、`Sticky` / `Rotate` / `Usage` / `ExpiryFirst` 调度策略、`intent_routing`、`tos_avoid` 避险过滤、跨组额度自动切换与 13 家官方用量/余额查询 |
 
-能力接线状态（✅ / 🟡 / ⛔）的权威清单见 [../architecture/capabilities.md](../architecture/capabilities.md)；宿主机 35 域服务与协议规范见 [../architecture/protocol-bridge.md](../architecture/protocol-bridge.md)。
+能力接线状态（✅ / 🟡 / ⛔）的权威清单见 [../architecture/capabilities.md](../architecture/capabilities.md)；宿主机 36 域服务与协议规范见 [../architecture/protocol-bridge.md](../architecture/protocol-bridge.md)。
 
 ## 6. 应用内更新检查
 

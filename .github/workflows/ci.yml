@@ -2,7 +2,7 @@
 #
 # 触发与分层覆盖：
 #   - runner-tests / fmt：Python 调度器与可靠性选择器自测、rustfmt（L1 静态审查已拆分至常驻 docs-gate.yml,不受 paths-ignore 影响）
-#   - rust-linux：L2+L3（backend 内统一执行全部 gpui/desktop-host/browser-ipc/browser-host/remote-ipc/remote-host 测试 + clippy + metadata + ignored.awk）+ 产出无头 E2E 二进制
+#   - rust-linux：L2+L3（backend 内统一执行全部 gpui/desktop-host/browser-ipc/browser-host/remote-ipc/remote-host/plugin-api 测试 + clippy + metadata + ignored.awk）+ 产出无头 E2E 二进制
 #   - rust-cross-os（Windows x64/arm64）/ rust-macos（macOS + 同机原生窗口 E2E）：合并特征单次编译 clippy + test + doctest + 产出下游 E2E 二进制
 #   - e2e-gateway：下载 linux 预构建 desktop_ipc_bridge，4 并发跑 12 组 36 离线网关场景（0 Rust 编译/缓存）
 #   - ssh-windows-e2e：下载 windows-x64 预构建二进制，走真实 OpenSSH / askpass 验证（0 Rust 编译/缓存）
@@ -73,7 +73,7 @@ jobs:
           components: rustfmt
 
       - name: cargo fmt --check (own crates)
-        run: cargo fmt -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check
+        run: cargo fmt -p plugin-api -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check
 
   rust-linux:
     name: rust L2+L3 gates (ubuntu)
@@ -106,7 +106,7 @@ jobs:
       - name: Setup Linux GPUI system deps
         uses: ./.github/actions/setup-linux-gpui
 
-      - name: Run L2+L3 gates (backend covers all 6 workspace crates incl. gpui)
+      - name: Run L2+L3 gates (backend covers all 7 workspace crates incl. gpui)
         env:
           GATE_STRICT: '1'
           BACKEND_COVERAGE: '0'
@@ -192,14 +192,14 @@ jobs:
           save-if: false
 
       - name: cargo clippy --locked (own crates)
-        run: cargo clippy --locked --target ${{ matrix.target }} -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
+        run: cargo clippy --locked --target ${{ matrix.target }} -p plugin-api -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
 
       - name: cargo test --locked (unified features + doc)
         env:
           RUST_TEST_THREADS: '4'
         run: |
-          cargo test --locked --target ${{ matrix.target }} -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --no-fail-fast
-          cargo test --locked --target ${{ matrix.target }} -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --doc
+          cargo test --locked --target ${{ matrix.target }} -p plugin-api -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --no-fail-fast
+          cargo test --locked --target ${{ matrix.target }} -p plugin-api -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --doc
 
       - name: Build debug binaries for downstream E2E
         shell: bash
@@ -264,12 +264,12 @@ jobs:
           save-if: false
 
       - name: cargo clippy --locked (own crates)
-        run: cargo clippy --locked -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
+        run: cargo clippy --locked -p plugin-api -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets
 
       - name: cargo test --locked (unified features + doc)
         run: |
-          cargo test --locked -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --no-fail-fast
-          cargo test --locked -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --doc
+          cargo test --locked -p plugin-api -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --all-targets --no-fail-fast
+          cargo test --locked -p plugin-api -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui --features gpui/test-support --doc
 
       - name: Test native e2e harness
         shell: bash
@@ -377,6 +377,8 @@ jobs:
 
       - name: Install upstream ZhuYe CLI & configure loopback OpenSSH Server
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         # Windows Server 2025 runner 镜像 sshd 限制（ci-ssh-e2e-probe 七轮探针实测）：
         # 会话内新建账户在 sshd lookup_sid 恒报 1332（ERROR_NO_MAPPING），密码路径恒
         # 4625 NOUSER（凭据校验成功后紧跟一次空用户名 LSA 登录失败，双客户端复现，
@@ -391,11 +393,41 @@ jobs:
           $subVer = python -c "import tomllib; print(tomllib.load(open('zhuye-agent/Cargo.toml','rb'))['workspace']['package']['version'])"
           if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($subVer)) { throw "Failed to parse zhuye-agent submodule version from zhuye-agent/Cargo.toml" }
           $subTag = "v$($subVer.Trim().TrimStart('v', 'V'))"
-          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/Asketisch/ZhuYe/releases/tags/$subTag" -Headers @{ 'User-Agent' = 'ZhuYe-CI' }
+          $headers = @{ 'User-Agent' = 'ZhuYe-CI' }
+          if (-not [string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
+            $headers['Authorization'] = "Bearer $env:GH_TOKEN"
+          }
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/Asketisch/ZhuYe/releases/tags/$subTag" -Headers $headers
           $asset = $rel.assets | Where-Object { $_.name -like '*x86_64-pc-windows-msvc.zip' } | Select-Object -First 1
           if (-not $asset) { throw "Upstream $subTag x86_64-pc-windows-msvc.zip asset not found" }
           $zipPath = Join-Path $env:TEMP $asset.name
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipPath
+          # 修复原因/依据：强制校验上游 zhuye.exe 压缩包 SHA-256（SHA256SUMS.txt 与 release asset.digest 均存在时须全部一致；两者均缺失则 fail-closed）。
+          $actualSha = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
+          $verified = $false
+          $sumsAsset = $rel.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt' } | Select-Object -First 1
+          if ($sumsAsset) {
+            $sumsPath = Join-Path $env:TEMP 'zhuye-SHA256SUMS.txt'
+            Invoke-WebRequest -Uri $sumsAsset.browser_download_url -OutFile $sumsPath
+            $expectedFromSums = $null
+            foreach ($line in Get-Content $sumsPath) {
+              if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') {
+                if ($Matches[2] -eq $asset.name) {
+                  $expectedFromSums = $Matches[1].ToLowerInvariant()
+                  break
+                }
+              }
+            }
+            if (-not $expectedFromSums) { throw "SHA256SUMS.txt missing checksum entry for $($asset.name)" }
+            if ($actualSha -ne $expectedFromSums) { throw "SHA-256 mismatch against SHA256SUMS.txt: $actualSha != $expectedFromSums" }
+            $verified = $true
+          }
+          if ($asset.digest -and $asset.digest -match '^sha256:([0-9a-fA-F]{64})$') {
+            $expectedFromDigest = $Matches[1].ToLowerInvariant()
+            if ($actualSha -ne $expectedFromDigest) { throw "SHA-256 mismatch against release digest: $actualSha != $expectedFromDigest" }
+            $verified = $true
+          }
+          if (-not $verified) { throw "No SHA-256 checksum available for upstream asset $($asset.name)" }
           Expand-Archive -Path $zipPath -DestinationPath (Join-Path $env:TEMP 'zhuye-cli-extract') -Force
           $zhuyeExe = Get-ChildItem -Path (Join-Path $env:TEMP 'zhuye-cli-extract') -Filter 'zhuye.exe' -Recurse | Select-Object -First 1
           if (-not $zhuyeExe) { throw "zhuye.exe missing inside upstream release archive" }

@@ -1,23 +1,26 @@
 //! 通用多路镜像故障转移、HTTP Range 断点续传、SHA-256 校验与安全解压服务（UI 无关）。
 
 mod archive;
+mod helpers;
 
 pub use archive::{
     extract_tar_archive_safely, extract_zip_archive_safely, has_unsafe_path_component,
     is_safe_symlink_target,
 };
+pub use helpers::sha256_file;
+use helpers::{expects_binary_archive, looks_like_html_payload, sha256_file_async};
+pub(crate) use helpers::{parse_content_range, part_file_path};
 
-use std::fs::{File, OpenOptions};
-use std::io::{BufWriter, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use parking_lot::RwLock;
 use reqwest::StatusCode;
-use reqwest::header::{CONTENT_TYPE, RANGE};
+use reqwest::header::{CONTENT_RANGE, CONTENT_TYPE, RANGE};
 use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt;
 
 use crate::domain::download_mirrors::{
     DownloadAccelerationOptions, GITHUB_PROXY_ENV, MirrorCandidate,
@@ -26,6 +29,8 @@ use crate::domain::download_mirrors::{
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const METADATA_TIMEOUT: Duration = Duration::from_secs(20);
 const CHUNK_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// 单文件下载硬上限（512 MiB，覆盖最大 362 MiB 端侧模型并防止异常源打爆磁盘）。
+pub const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 
 /// 下载阶段增量进度回报。
 #[derive(Debug, Clone)]
@@ -130,7 +135,7 @@ async fn fetch_one_bounded(
     Ok(buf)
 }
 
-/// 多路故障转移下载文件（支持 `.part` Range 断点续传与强制 SHA-256 核验）。
+/// 多路故障转移下载文件（仅在提供 `expected_sha256` 时启用 `.part` Range 断点续传与核验）。
 /// `pct_cap` 为下载阶段占比上限（默认 `85`，留出后续核验/解压进度空间；传 `100` 表示仅下载）。
 #[allow(clippy::too_many_arguments)]
 pub async fn download_verified_file(
@@ -145,20 +150,34 @@ pub async fn download_verified_file(
     if candidates.is_empty() {
         return Err("没有配置任何下载地址".to_string());
     }
+    if expected_size_bytes.is_some_and(|sz| sz > MAX_DOWNLOAD_BYTES) {
+        return Err(format!(
+            "预期文件体积超出硬上限 ({MAX_DOWNLOAD_BYTES} 字节)"
+        ));
+    }
     if let Some(parent) = dest_file.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败: {e}"))?;
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("创建目标目录失败: {e}"))?;
     }
     let cap = pct_cap.clamp(10, 100) as u64;
     let part_path = part_file_path(dest_file);
-    if let Some(expected) = expected_sha256
-        && part_path.is_file()
-        && let Ok(meta) = std::fs::metadata(&part_path)
-        && expected_size_bytes.is_none_or(|sz| meta.len() == sz)
-        && let Ok(digest) = sha256_file(&part_path)
-        && digest.eq_ignore_ascii_case(expected)
-    {
-        std::fs::rename(&part_path, dest_file).map_err(|e| format!("移动已校验文件失败: {e}"))?;
-        return Ok(("本地续传缓存".to_string(), digest));
+    if let Some(expected) = expected_sha256 {
+        if let Ok(meta) = tokio::fs::metadata(&part_path).await
+            && meta.is_file()
+            && meta.len() <= MAX_DOWNLOAD_BYTES
+            && expected_size_bytes.is_none_or(|sz| meta.len() == sz)
+            && let Ok(digest) = sha256_file_async(&part_path).await
+            && digest.eq_ignore_ascii_case(expected)
+        {
+            tokio::fs::rename(&part_path, dest_file)
+                .await
+                .map_err(|e| format!("移动已校验文件失败: {e}"))?;
+            return Ok(("本地续传缓存".to_string(), digest));
+        }
+    } else {
+        // 修复原因/依据：无 SHA-256 预期值时禁止复用历史 .part，避免跨次/跨镜像拼接损坏或被投毒文件。
+        let _ = tokio::fs::remove_file(&part_path).await;
     }
 
     let mut errors = Vec::new();
@@ -175,11 +194,15 @@ pub async fn download_verified_file(
         .await
         {
             Ok(digest) => {
-                std::fs::rename(&part_path, dest_file)
+                tokio::fs::rename(&part_path, dest_file)
+                    .await
                     .map_err(|e| format!("提交已下载文件失败: {e}"))?;
                 return Ok((cand.label.clone(), digest));
             }
             Err(err) => {
+                if expected_sha256.is_none() {
+                    let _ = tokio::fs::remove_file(&part_path).await;
+                }
                 errors.push(format!("{} -> {err}", cand.label));
             }
         }
@@ -196,7 +219,12 @@ async fn try_download_from_candidate(
     pct_cap: u64,
     progress_tx: Option<&tokio::sync::mpsc::UnboundedSender<DownloadProgress>>,
 ) -> Result<String, String> {
-    let mut resume_offset = existing_part_offset(part_path, expected_size_bytes);
+    let mut resume_offset = if expected_sha256.is_some() {
+        existing_part_offset(part_path, expected_size_bytes).await
+    } else {
+        let _ = tokio::fs::remove_file(part_path).await;
+        0
+    };
     let mut req = client.get(&cand.url);
     if resume_offset > 0 {
         req = req.header(RANGE, format!("bytes={resume_offset}-"));
@@ -209,12 +237,12 @@ async fn try_download_from_candidate(
 
     if resp.status() == StatusCode::RANGE_NOT_SATISFIABLE {
         if let Some(exp) = expected_sha256
-            && let Ok(d) = sha256_file(part_path)
+            && let Ok(d) = sha256_file_async(part_path).await
             && d.eq_ignore_ascii_case(exp)
         {
             return Ok(d);
         }
-        let _ = std::fs::remove_file(part_path);
+        let _ = tokio::fs::remove_file(part_path).await;
         resume_offset = 0;
         resp = tokio::time::timeout(CONNECT_TIMEOUT, client.get(&cand.url).send())
             .await
@@ -240,30 +268,61 @@ async fn try_download_from_candidate(
         return Err("镜像返回 HTML 页面而非二进制归档".to_string());
     }
 
-    let (file, mut downloaded, total_size, is_fresh) =
-        if status == StatusCode::PARTIAL_CONTENT && resume_offset > 0 {
-            let f = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(part_path)
-                .map_err(|e| format!("打开续传文件失败: {e}"))?;
-            let total = resp
-                .content_length()
-                .map(|len| resume_offset.saturating_add(len))
-                .or(expected_size_bytes);
-            (f, resume_offset, total, false)
-        } else {
-            let f = OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(part_path)
-                .map_err(|e| format!("创建临时文件失败: {e}"))?;
-            (f, 0u64, resp.content_length().or(expected_size_bytes), true)
+    let (file, mut downloaded, total_size, is_fresh) = if status == StatusCode::PARTIAL_CONTENT
+        && resume_offset > 0
+        && expected_sha256.is_some()
+    {
+        let cr_header = resp
+            .headers()
+            .get(CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok());
+        let Some((start, cr_total)) = cr_header.and_then(parse_content_range) else {
+            let _ = tokio::fs::remove_file(part_path).await;
+            return Err("206 响应缺少或包含非法的 Content-Range 头".to_string());
         };
-    let mut writer = BufWriter::with_capacity(128 * 1024, file);
-    // 全新下载流在写入缓冲的同时单遍计算 SHA-256，省去落盘后再全盘重读一遍的 I/O 开销。
+        // 修复原因/依据：强制校验 Content-Range 起始偏移与本地已下载字节一致，防止服务端回传错误偏移拼接损坏文件。
+        if start != resume_offset {
+            let _ = tokio::fs::remove_file(part_path).await;
+            return Err(format!(
+                "Content-Range 起始偏移不匹配（实际 {start} != 预期 {resume_offset}）"
+            ));
+        }
+        let total = cr_total
+            .or_else(|| {
+                resp.content_length()
+                    .map(|len| resume_offset.saturating_add(len))
+            })
+            .or(expected_size_bytes);
+        if total.is_some_and(|t| t > MAX_DOWNLOAD_BYTES) {
+            let _ = tokio::fs::remove_file(part_path).await;
+            return Err(format!("文件体积超出硬上限 ({MAX_DOWNLOAD_BYTES} 字节)"));
+        }
+        let f = tokio::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(part_path)
+            .await
+            .map_err(|e| format!("打开续传文件失败: {e}"))?;
+        (f, resume_offset, total, false)
+    } else {
+        let total = resp.content_length().or(expected_size_bytes);
+        if total.is_some_and(|t| t > MAX_DOWNLOAD_BYTES) {
+            let _ = tokio::fs::remove_file(part_path).await;
+            return Err(format!("文件体积超出硬上限 ({MAX_DOWNLOAD_BYTES} 字节)"));
+        }
+        let f = tokio::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(part_path)
+            .await
+            .map_err(|e| format!("创建临时文件失败: {e}"))?;
+        (f, 0u64, total, true)
+    };
+    let mut writer = tokio::io::BufWriter::with_capacity(128 * 1024, file);
     let mut inline_hasher = is_fresh.then(Sha256::new);
+    let max_allowed =
+        expected_size_bytes.map_or(MAX_DOWNLOAD_BYTES, |sz| sz.min(MAX_DOWNLOAD_BYTES));
 
     let mut last_pct = total_size
         .filter(|&t| t > 0)
@@ -284,17 +343,26 @@ async fn try_download_from_candidate(
             first_chunk_checked = true;
             if looks_like_html_payload(&bytes) {
                 drop(writer);
-                let _ = std::fs::remove_file(part_path);
+                let _ = tokio::fs::remove_file(part_path).await;
                 return Err("镜像返回 HTML 网页而非预期载荷".to_string());
             }
         }
+        let next_total = downloaded
+            .checked_add(bytes.len() as u64)
+            .filter(|&n| n <= max_allowed);
+        let Some(next_downloaded) = next_total else {
+            drop(writer);
+            let _ = tokio::fs::remove_file(part_path).await;
+            return Err(format!("下载体积超出允许上限 ({max_allowed} 字节)"));
+        };
         writer
             .write_all(&bytes)
+            .await
             .map_err(|e| format!("写入临时文件失败: {e}"))?;
         if let Some(h) = inline_hasher.as_mut() {
             h.update(&bytes);
         }
-        downloaded = downloaded.saturating_add(bytes.len() as u64);
+        downloaded = next_downloaded;
         win_bytes = win_bytes.saturating_add(bytes.len() as u64);
 
         let elapsed = win_start.elapsed();
@@ -322,7 +390,7 @@ async fn try_download_from_candidate(
         }
     }
 
-    writer.flush().map_err(|e| format!("落盘失败: {e}"))?;
+    writer.flush().await.map_err(|e| format!("落盘失败: {e}"))?;
     drop(writer);
 
     let actual_digest = match inline_hasher {
@@ -331,73 +399,28 @@ async fn try_download_from_candidate(
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect(),
-        None => sha256_file(part_path)?,
+        None => sha256_file_async(part_path).await?,
     };
     if let Some(expected) = expected_sha256
         && !actual_digest.eq_ignore_ascii_case(expected)
     {
-        let _ = std::fs::remove_file(part_path);
+        let _ = tokio::fs::remove_file(part_path).await;
         return Err(format!("SHA-256 不匹配 ({actual_digest} != {expected})"));
     }
     Ok(actual_digest)
 }
 
-fn existing_part_offset(part_path: &Path, expected_size_bytes: Option<u64>) -> u64 {
-    let Ok(meta) = std::fs::metadata(part_path) else {
+async fn existing_part_offset(part_path: &Path, expected_size_bytes: Option<u64>) -> u64 {
+    let Ok(meta) = tokio::fs::metadata(part_path).await else {
         return 0;
     };
     let len = meta.len();
-    if expected_size_bytes.is_some_and(|exp| len >= exp) {
-        let _ = std::fs::remove_file(part_path);
+    let cap = expected_size_bytes.map_or(MAX_DOWNLOAD_BYTES, |e| e.min(MAX_DOWNLOAD_BYTES));
+    if len >= cap {
+        let _ = tokio::fs::remove_file(part_path).await;
         return 0;
     }
     len
-}
-
-fn expects_binary_archive(part_path: &Path) -> bool {
-    let lower = part_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    let name = lower.strip_suffix(".part").unwrap_or(&lower);
-    [".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".zip", ".gguf"]
-        .iter()
-        .any(|ext| name.ends_with(ext))
-}
-
-fn looks_like_html_payload(bytes: &[u8]) -> bool {
-    let probe_len = bytes.len().min(64);
-    let prefix = String::from_utf8_lossy(&bytes[..probe_len]);
-    let trimmed = prefix.trim_start().to_ascii_lowercase();
-    trimmed.starts_with("<!doctype") || trimmed.starts_with("<html")
-}
-
-pub(crate) fn part_file_path(dest: &Path) -> PathBuf {
-    let name = dest
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("download.bin");
-    dest.with_file_name(format!("{name}.part"))
-}
-
-/// 对磁盘文件流式计算小写十六进制 SHA-256 摘要。
-pub fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut f = File::open(path).map_err(|e| format!("打开文件计算校验和失败: {e}"))?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 65_536];
-    loop {
-        let n = f.read(&mut buf).map_err(|e| format!("读取文件失败: {e}"))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
 }
 
 #[cfg(test)]

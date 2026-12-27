@@ -1,5 +1,5 @@
 {
-  "comment": "EventMsg 跨运行时线格式契约样本表 —— 全部变体各一条最小合法样本。同一份样本被三层消费:L1 tests/static/event-parity.mjs(Rust enum ↔ TS 联合 ↔ 样本表三方奇偶)、L2 tests/ipc.event-contract.test.ts(样本经真实 bus → reducer,不落 unknown 分支)、L3 src-tauri/tests/ipc_event_contract.rs(真后端 serde 反序列化 + roundtrip)。字段口径:必填字段全、可选字段带代表值;样本非法时三层中至少一层会失败。",
+  "comment": "EventMsg 跨运行时线格式契约样本表 —— 全部变体各一条最小合法样本。同一份样本被两层消费:L1 tests/static/event-parity.mjs(zhuye-protocol EventMsg ↔ GPUI reducer.rs ↔ 样本表三方奇偶)、L2/L3 crates/gpui/src/stores/contract_tests.rs(逐条回放校验归约器无 panic 且与协议一致)。字段口径:必填字段全、可选字段带代表值。",
   "events": {
     "session_configured": {
       "type": "session_configured",

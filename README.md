@@ -76,8 +76,8 @@
 ### 宿主机与配置
 
 - **进程内**纯 Rust 宿主机 `crates/desktop-host/`（无守护进程、零 JSON-IPC 序列损耗），与无头端共用同一 `zhuye_core::AgentThread` 与 `zhuye_protocol` 协议模型
-- UI 无关宿主服务拆分为 35 个领域模块（`crates/desktop-host/src/services/`），集成 23 项默认/门控扩展插件、候选技能隔离审批流（`Marketplace`）、HTTP MCP OAuth 2.1 + PKCE 登录与出站域名白名单 / `strict_network` 沙箱控制
-- 基于 `ZhuyeTheme` 的暖石墨暗色 / 亮色 / 一键 Monochrome 模式及 90 命名空间、3,254 条内嵌双语 i18n 文案
+- UI 无关宿主服务拆分为 36 个领域模块（`crates/desktop-host/src/services/`），集成 24 项默认/门控扩展插件、候选技能隔离审批流（`Marketplace`）、HTTP MCP OAuth 2.1 + PKCE 登录与出站域名白名单 / `strict_network` 沙箱控制
+- 基于 `ZhuyeTheme` 的暖石墨暗色 / 亮色 / 一键 Monochrome 模式及 97 命名空间、3,464 条内嵌双语 i18n 文案
 - 模型组（唯一接入层：`[[model_group]]`，组内可挂多条凭据）与设置持久化表单
 
 ### 模型组与额度自动切换
@@ -170,7 +170,7 @@ ZhuYe-Desktop/
 ├── crates/
 │   ├── browser-ipc/          # 宿主 ↔ Sidecar 长度前缀 JSON 协议与共享内存三缓冲环
 │   ├── browser-host/         # 独立 CEF OSR / SHM 浏览器渲染 Sidecar
-│   ├── desktop-host/         # 纯 Rust 桌面宿主与领域层（MinimalAgent + domain/ + 35 域 services + examples/desktop_ipc_bridge）
+│   ├── desktop-host/         # 纯 Rust 桌面宿主与领域层（MinimalAgent + domain/ + 36 域 services + examples/desktop_ipc_bridge）
 │   └── gpui/                 # 纯 Rust GPUI 原生前端（theme / i18n / stores / widgets / ui / os）
 ├── assets/                   # 应用图标、macOS Entitlements.plist 与 Windows 清单
 ├── Cargo.toml                # workspace 根（desktop-host + gpui + browser-host + browser-ipc）
@@ -182,7 +182,7 @@ ZhuYe-Desktop/
 
 ## 宿主机与 GPUI 直连架构
 
-纯 Rust 前端 `crates/gpui` 经 `HostRuntime` 在独立 Tokio 运行时直连 `crates/desktop-host/src/services/`（35 个领域模块）及 `MinimalAgent`：
+纯 Rust 前端 `crates/gpui` 经 `HostRuntime` 在独立 Tokio 运行时直连 `crates/desktop-host/src/services/`（36 个领域模块）及 `MinimalAgent`：
 
 - 控制与提交动作：`zhuye_desktop_host::services::*` 强类型异步函数 + `Op` 直传 `AgentThread`。
 - 事件扇出：`HostPlatformSink` → `GpuiPlatformSink` 120Hz 批交付与控制流 0ms 直通 → `AgentStore::ingest_foreground_batch`（详尽覆盖 76 个 `EventMsg` 变体）。
@@ -195,7 +195,7 @@ ZhuYe-Desktop/
 
 | 阶段 | 功能切片 | 状态 |
 |---|---|---|
-| **M1..M3** | 纯 Rust 三窗格工作台 + 流式 Markdown/Mermaid/LaTeX + 3D 硅片上下文可视化 + VTE 终端 + 23 项内置插件 | ✅ 已完成 |
+| **M1..M3** | 纯 Rust 三窗格工作台 + 流式 Markdown/Mermaid/LaTeX + 3D 硅片上下文可视化 + VTE 终端 + 24 项内置插件 | ✅ 已完成 |
 | **C1..C4** | 原生菜单、系统托盘、Dock 徽标、CEF OSR / Chrome CDP 受控浏览器双引擎、5 架构同步发版 | ✅ 已落地 |
 | **D1..D3** | SSH 远程开发真机验收 + 常驻守护进程（`remote-daemon`）+ OTA 自更新闭环 | 📅 进行中 / 已规划 |
 
@@ -225,7 +225,7 @@ git add zhuye-agent && git commit -m "chore: bump zhuye-agent submodule"
 |---|---|
 | [`docs/AGENTS.md`](docs/AGENTS.md) | 正式文档总目录（按分组与双语对照） |
 | [`docs/architecture/architecture.md`](docs/architecture/architecture.md) | 顶层布局 + 状态流转 |
-| [`docs/architecture/protocol-bridge.md`](docs/architecture/protocol-bridge.md) | 宿主机 ↔ `zhuye-protocol` 协议信封与 35 域调用面规范 |
+| [`docs/architecture/protocol-bridge.md`](docs/architecture/protocol-bridge.md) | 宿主机 ↔ `zhuye-protocol` 协议信封与 36 域调用面规范 |
 | [`docs/architecture/capabilities.md`](docs/architecture/capabilities.md) | 49 个上游 crate 能力 → 桌面覆盖矩阵 |
 | [`docs/architecture/codebase-map.md`](docs/architecture/codebase-map.md) | 面向任务的「需要改 X，编辑 Y」代码地图 |
 | [`docs/guides/user-guide.md`](docs/guides/user-guide.md) | 终端用户手册 |

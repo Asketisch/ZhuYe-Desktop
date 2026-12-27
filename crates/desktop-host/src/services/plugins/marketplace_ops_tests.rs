@@ -105,3 +105,39 @@ async fn install_plugin_archive_inline_targz_and_local_marketplace_roundtrip() {
     );
     remove_marketplace("test-local-mkt").expect("测试清理删除 Marketplace 失败");
 }
+
+#[test]
+fn replace_marketplace_from_tarball_fails_closed_when_managed_root_missing() {
+    let tmp = TempDir::new().unwrap();
+    let src_dir = tmp.path().join("pkg-src/mkt-demo");
+    write_test_plugin_dir(&src_dir, "mkt-demo");
+    let archive_path = tmp.path().join("mkt-demo.tar.gz");
+    let status = std::process::Command::new("tar")
+        .arg("-czf")
+        .arg(&archive_path)
+        .arg("-C")
+        .arg(tmp.path().join("pkg-src"))
+        .arg("mkt-demo")
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let dest = tmp.path().join("existing-mkt");
+    fs::create_dir_all(&dest).unwrap();
+    let sentinel = dest.join("keep.txt");
+    fs::write(&sentinel, "do-not-delete").unwrap();
+
+    let extracted = tmp.path().join("unpacked");
+    let err = replace_marketplace_from_tarball(&archive_path, &extracted, &dest, None)
+        .expect_err("受管根目录未知时必须 fail-closed 拒绝删除既有目录");
+    assert!(err.msg.contains("拒绝删除"));
+    assert!(sentinel.is_file(), "被拒绝时既有文件必须完好保留");
+
+    let other_managed = tmp.path().join("other-managed");
+    fs::create_dir_all(&other_managed).unwrap();
+    let err2 =
+        replace_marketplace_from_tarball(&archive_path, &extracted, &dest, Some(&other_managed))
+            .expect_err("受管根目录外的既有目录也必须拒绝删除");
+    assert!(err2.msg.contains("受管目录外"));
+    assert!(sentinel.is_file());
+}

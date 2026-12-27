@@ -62,6 +62,7 @@ impl MinimalAgent {
     }
 
     /// 测试专用第一阶段:空默认配置隔离真实用户 `~/.zhuye`(详见 `agent::build_isolated_inner`)。
+    #[cfg(any(test, feature = "test-support"))]
     pub fn new_empty_isolated() -> Self {
         let inner = Arc::new(agent::build_isolated_inner());
         Self { inner }

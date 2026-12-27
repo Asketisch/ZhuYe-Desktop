@@ -335,7 +335,6 @@ pub(super) fn atomic_write(path: &Path, content: &[u8]) -> std::io::Result<()> {
     if let Some(meta) = &existing
         && meta.permissions().readonly()
     {
-        let _ = std::fs::remove_file(&temp);
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
             format!("file is read-only: {}", path.display()),
