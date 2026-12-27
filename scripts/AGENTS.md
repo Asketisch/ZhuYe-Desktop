@@ -11,6 +11,7 @@
 | 脚本 | 干什么 | 关键入口 |
 |---|---|---|
 | `build.sh` | 按 OS 选默认打包目标、全量内置 CEF OSR 与按 `plugins/builtin-plugins.toml` 随包打包内置插件的纯 Rust GPUI 原生构建 | `--fast` / `--offline` / `--locked` / `--universal` / `--with-remote-host` / `--bundles=` / `--target=` / `--builtin-plugins=` / `--builtin-plugins-dir=` / `--sync-app` / `--compare-compression` / `--dry-run` |
+| `setup-windows-build-env.ps1` | Windows 本地打包编译环境幂等安装（Git Bash、Rust MSVC、VS 2022 生成工具、ARM64 LLVM、CMake、Ninja、Inno Setup 6、WiX v3/v5、Pillow） | `-DryRun` / `-SkipMsi` |
 | `fetch-builtin-plugins.sh` | 按 `plugins/builtin-plugins.toml`（或 `--plugins=`）从 `Asketisch/ZhuYe-Plugins` 拉取 `plugins-index.json` 与指定三元组插件包并校验 SHA-256 解包 | `--target=` / `--out-dir=` / `--plugins=` / `--manifest=` / `--repo=` / `--catalog-tag=` / `--base-url=` / `--index-file=` / `--offline` / `--dry-run` |
 | `stage-cef-bundle.sh` | 跨平台内置 CEF OSR Sidecar 定位、locale 裁剪、`runtime-meta.json` 写入、macOS Helper 签名与通用 WiX XML 目录树装配助手（供 `build.sh` 调用） | `find_target_cef_dir` / `stage_cef_macos_bundle` / `merge_universal_macos_cef` / `stage_cef_flat_bundle` / `emit_tree_wix_fragments` / `emit_cef_wix_fragments` |
 | `package-remote-plugin.sh` | 将独立远程扩展 `remote-connect` 与 `zhuye-remote-host[.exe]` 按目标三元组打成 `.tar.gz`/`.zip` 及 `.sha256` 发布归档 | `--target=` / `--out-dir=` / `--fast` / `--locked` / `--offline` / `--skip-build` / `--dry-run` |
