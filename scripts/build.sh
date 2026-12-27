@@ -318,6 +318,19 @@ resolve_inno_compiler() {
       return 0
     fi
   done
+  # winget 按用户级安装到 %LOCALAPPDATA%\Programs\Inno Setup 6（不入 PATH），需显式探测
+  if [ -n "${LOCALAPPDATA:-}" ]; then
+    local la_dir
+    if command -v cygpath >/dev/null 2>&1; then
+      la_dir="$(cygpath -au "${LOCALAPPDATA}")/Programs/Inno Setup 6"
+    else
+      la_dir="${LOCALAPPDATA}/Programs/Inno Setup 6"
+    fi
+    if [ -x "${la_dir}/ISCC.exe" ]; then
+      INNO_CC_BIN="${la_dir}/ISCC.exe"
+      return 0
+    fi
+  fi
   return 1
 }
 
