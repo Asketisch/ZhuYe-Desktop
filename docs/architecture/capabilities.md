@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（42 个只读上游 crate，独立插件已迁出至 `Asketisch/ZhuYe-Plugins`）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `bb2f9d7`（基于 `0.1.33` `e1b5a63`，上一审计 `507ee71`）。`bb2f9d7` 合并 `feat/curator-guards-and-positive-recovery`（PR #49：`skills`/`plugin`/`session` 新增文字体系幻觉门禁与技能容量上限前置校验，`model-routing` 新增 `PositiveRecoveryTracker` 正向恢复状态机与故障作用域分离）与 `fix/llm-retry-and-shutdown-fd-leak`（`llm` 将 HTTP 403 归类为 `Auth` 并扩展 400 上下文超限匹配，`core` 将 408/瞬态 429 纳入单凭据退避重试、保留 `ALL_CREDENTIALS_EXHAUSTED` 摘要并在 `AgentThread::shutdown_and_wait` 清空插件回调与注销工具/钩子以修复 FD 泄漏）；无新增协议变体或 crate 变动。**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
+> 最近审计：submodule `7337981`（基于 `0.1.33` `e1b5a63`，上一审计 `bb2f9d7`）。`7337981` 在 `origin/main` `c4c07bc`（修复 429 单凭据重试回归、`path_protection_report` 缺失路径规范化误报与 PKCE 单测 DNS 依赖）基础上，合入 `desktop-patches` 修复（`sandbox`/`tools`/`core`/`subagent`：Windows 无沙箱前后台 `bash` 与 `PassthroughBackend` 统一使用 `COMSPEC`/`cmd.exe` 与 `raw_arg`、逐行 UTF-8/OEM/ACP 控制台解码、AppContainer `PATH` 只读诊断日志与 `sandbox` 独立编译 `Win32_System_IO`/`Win32_Globalization` feature、子代理 Windows `[Runtime Environment]` Shell 提示、`LlmError::Cancelled` 跳过误记 `"stream error (give up)"` 以及 `handle_interrupt` 同步置位 `suppress_auto_bg_wake` 修复中断后立即自唤醒竞态）；无新增协议变体或 crate 变动。**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
 
 ## 阅读约定
 
