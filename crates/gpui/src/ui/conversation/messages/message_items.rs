@@ -29,11 +29,14 @@ pub(crate) struct CachedTurnData {
 fn hash_str_edge(s: &str, h: &mut DefaultHasher) {
     s.len().hash(h);
     let b = s.as_bytes();
-    if b.len() <= 32 {
+    // 修复原因/依据：旧实现仅采样首尾 16 字节导致流式/编辑中段变化指纹撞车漏刷新。
+    if b.len() <= 2048 {
         b.hash(h);
     } else {
-        b[..16].hash(h);
-        b[b.len() - 16..].hash(h);
+        let mid = b.len() / 2;
+        b[..64].hash(h);
+        b[mid - 32..mid + 32].hash(h);
+        b[b.len() - 64..].hash(h);
     }
 }
 
@@ -157,10 +160,17 @@ pub(crate) fn sync_turn_cache(
 ) {
     turn_order.clear();
     turn_order.reserve(turns.len());
+    // 修复原因/依据：预建 turn_id -> 最新 deliverables 索引，消除多轮长会话 O(T×C) 反复倒序全扫。
+    let mut deliverables_by_turn: HashMap<String, &WorkspaceChangesEvent> =
+        HashMap::with_capacity(workspace_changes.len());
+    for ev in workspace_changes {
+        deliverables_by_turn.insert(ev.turn_id.to_string(), ev);
+    }
     for turn in turns {
-        let deliverables = workspace_changes.iter().rev().find(|ev| {
-            let tid = ev.turn_id.to_string();
-            tid == turn.id || turn.rollout_id.as_deref() == Some(tid.as_str())
+        let deliverables = deliverables_by_turn.get(&turn.id).copied().or_else(|| {
+            turn.rollout_id
+                .as_deref()
+                .and_then(|rid| deliverables_by_turn.get(rid).copied())
         });
         let fp = turn_fingerprint(turn, deliverables);
         turn_order.push(turn.id.clone());

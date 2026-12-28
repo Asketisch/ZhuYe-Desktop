@@ -120,29 +120,66 @@ impl SessionState {
     ///
     /// 保留已合并的 `turns`、`loaded_session_id` 与宿主机权威 `permission_mode` 不被旧快照覆盖。
     pub(in crate::stores) fn promote_background(&mut self, bg: SessionState) {
+        let bg_active = bg.is_session_active();
         self.pending_approvals = bg.pending_approvals;
         self.pending_questions = bg.pending_questions;
         self.pending_ask_user = bg.pending_ask_user;
         self.pending_elicitations = bg.pending_elicitations;
         self.pending_plan = bg.pending_plan;
         self.background_tasks = bg.background_tasks;
-        if !bg.todos.is_empty() {
+        // 若后台存在更鲜的会话态（含清空 TodoWrite([])），以 bg 为准而非仅判非空。
+        if !bg.todos.is_empty() || bg_active {
             self.todos = bg.todos;
         }
-        if !bg.plan_steps.is_empty() && self.plan_steps.is_empty() {
+        if !bg.plan_steps.is_empty()
+            && (self.plan_steps.is_empty()
+                || self
+                    .plan_steps
+                    .iter()
+                    .all(|s| s.plan_id.starts_with("md-plan")))
+        {
             self.plan_steps = bg.plan_steps;
         }
-        if self.plan.is_none() {
-            self.plan = bg.plan;
+        if let Some(bg_plan) = bg.plan {
+            let take_bg = match self.plan.as_ref() {
+                None => true,
+                Some(cur_plan) => {
+                    bg_plan.plan_id != cur_plan.plan_id || bg_plan.status != cur_plan.status
+                }
+            };
+            if take_bg {
+                self.plan = Some(bg_plan);
+            }
         }
         if self.plan_draft.is_none() {
             self.plan_draft = bg.plan_draft;
+        }
+        if bg.tokens.is_some()
+            && self.tokens.as_ref().is_none_or(|cur| {
+                bg.tokens
+                    .as_ref()
+                    .is_some_and(|b| b.session_total >= cur.session_total)
+            })
+        {
+            self.tokens = bg.tokens;
+        }
+        if bg.compactions.count > self.compactions.count {
+            self.compactions = bg.compactions;
         }
         if !bg.subagents.feed.is_empty() || bg.subagents.last_status.is_some() {
             self.subagents = bg.subagents;
         }
         if self.last_error.is_none() {
             self.last_error = bg.last_error;
+        }
+        if self.last_routing.is_none() {
+            self.last_routing = bg.last_routing;
+        }
+        if self.last_stream_error.is_none() {
+            self.last_stream_error = bg.last_stream_error;
+        }
+        if bg.remote_status_rev > self.remote_status_rev {
+            self.remote_status_rev = bg.remote_status_rev;
         }
         if self.session.is_none() {
             self.session = bg.session;

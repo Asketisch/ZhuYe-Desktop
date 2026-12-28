@@ -61,7 +61,27 @@ pub(super) fn apply_approval_request(state: &mut AgentState, ev: &ApprovalReques
                 });
             }
         }
-        ApprovalKind::Plan { .. } => {}
+        ApprovalKind::Plan { plan_id, summary } => {
+            let pid = plan_id.to_string();
+            if state
+                .current
+                .pending_plan
+                .as_ref()
+                .is_none_or(|p| p.id != ev.request_id)
+            {
+                let content = if !summary.is_empty() {
+                    summary.clone()
+                } else {
+                    format!("计划审批请求 ({pid})")
+                };
+                state.current.pending_plan = Some(crate::stores::types::PendingPlan {
+                    id: ev.request_id.clone(),
+                    kind: crate::stores::types::PendingPlanKind::Ready,
+                    content,
+                    path: None,
+                });
+            }
+        }
     }
 }
 

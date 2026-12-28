@@ -479,8 +479,12 @@ impl BrowserEngine for CefSidecarEngine {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
             if !exited {
-                let _ = child.kill();
-                let _ = child.wait();
+                // 修复原因/依据：同步 wait() 可能阻塞 Tokio worker，移入 spawn_blocking 回收子进程。
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                })
+                .await;
             }
         }
         self.cancel.cancel();

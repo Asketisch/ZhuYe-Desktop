@@ -155,3 +155,45 @@ api_key = "sk-new-explicit"
         Some("sk-new-explicit")
     );
 }
+
+#[test]
+fn redact_and_restore_covers_webhook_marketplace_proxy_and_dup_query() {
+    let raw = r#"
+[web_search]
+proxy = "http://proxyuser:proxypw@127.0.0.1:8080"
+
+[notifications]
+webhook_url = "https://hooks.example.com/notify?token=tok-first&token=tok-second&x-api-key=qk1&passwd=pw1&mode=fast"
+
+[plugins.marketplaces.corp]
+type = "url"
+url = "https://corp-user:corppw@plugins.example.com/index.json?access_key=ak1&credential=cr1"
+headers = { X-Auth = "xa-secret", Proxy-Auth = "pa-secret", Private-Key = "pk-secret", Session = "sess-secret", X-Env = "keep" }
+"#;
+    let orig = load_from_str(raw).expect("parse extended fixture");
+    let redacted = redact_config(&orig);
+    let dumped = toml::to_string_pretty(&redacted).expect("serialize redacted");
+
+    for leaked in [
+        "proxypw",
+        "tok-first",
+        "tok-second",
+        "qk1",
+        "pw1",
+        "corppw",
+        "ak1",
+        "cr1",
+        "xa-secret",
+        "pa-secret",
+        "pk-secret",
+        "sess-secret",
+    ] {
+        assert!(!dumped.contains(leaked), "脱敏后仍泄露明文: {leaked}");
+    }
+    assert!(dumped.contains("mode=fast"));
+    assert!(dumped.contains("keep"));
+
+    let mut edited = load_from_str(&dumped).expect("parse redacted");
+    restore_redacted_secrets(&mut edited, &orig).expect("restore extended secrets");
+    assert_eq!(edited, orig);
+}

@@ -63,8 +63,53 @@ fn system_preferred_language() -> Option<String> {
     })
 }
 
-/// 非 macOS 平台暂不查询额外系统语言 API，交由环境变量与默认值处理。
-#[cfg(not(target_os = "macos"))]
+/// 读取 Windows 系统首选界面语言首项（GUI 子系统启动时通常不携带 LANG / LC_ALL）。
+#[cfg(target_os = "windows")]
+fn system_preferred_language() -> Option<String> {
+    const MUI_LANGUAGE_NAME: u32 = 0x8;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetUserPreferredUILanguages(
+            dw_flags: u32,
+            pul_num_languages: *mut u32,
+            pwsz_languages_buffer: *mut u16,
+            pcch_languages_buffer: *mut u32,
+        ) -> i32;
+    }
+    let mut num_langs: u32 = 0;
+    let mut buf_len: u32 = 0;
+    // 修复原因/依据：Windows GUI 进程默认无 POSIX 语言环境变量，需查询用户首选 UI 语言避免中文系统误落英文。
+    let ok = unsafe {
+        GetUserPreferredUILanguages(
+            MUI_LANGUAGE_NAME,
+            &mut num_langs,
+            std::ptr::null_mut(),
+            &mut buf_len,
+        )
+    };
+    if ok == 0 || buf_len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; buf_len as usize];
+    let ok = unsafe {
+        GetUserPreferredUILanguages(
+            MUI_LANGUAGE_NAME,
+            &mut num_langs,
+            buf.as_mut_ptr(),
+            &mut buf_len,
+        )
+    };
+    if ok == 0 || num_langs == 0 {
+        return None;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let first = String::from_utf16_lossy(&buf[..end]);
+    let trimmed = first.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// 其他非 macOS/Windows 平台交由环境变量与默认值处理。
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn system_preferred_language() -> Option<String> {
     None
 }

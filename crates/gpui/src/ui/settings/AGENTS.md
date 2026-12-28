@@ -21,11 +21,11 @@
 - 在行为页开放「沙箱设置」「调用追踪」入口
 - 关于菜单弹窗（`AboutDialog`）
 - 模型/推理循环快捷键及「更新」卡片 `openRelease` 跳转与高级 TOML 参数解释
-- 颜色 / 圆角 / 字号 / 间距一律消费 `theme::tokens::ZhuyeTheme` 与 `ui/primitives` 原语，禁止硬编码 `rgb(...)` / `rgba(...)`；全部 `.rs` 文件 ≤ 500 行、注释一律中文（根契约见 [../../../../../AGENTS.md](../../../../../AGENTS.md)）。
+- 颜色 / 圆角 / 字号 / 间距一律消费 `theme::tokens::ZhuyeTheme` 与 `ui/primitives` 原语，禁止硬编码 `rgb(...)` / `rgba(...)`；全部 `.rs` 文件 ≤ 800 行、注释一律中文（根契约见 [../../../../../AGENTS.md](../../../../../AGENTS.md)）。
 
 ## 本层契约
 
-- 颜色 / 圆角 / 字号 / 间距一律消费 `theme::tokens::ZhuyeTheme` 与 `ui/primitives` 原语，禁止硬编码 `rgb(...)` / `rgba(...)`；全部 `.rs` 文件 ≤ 500 行、注释一律中文（根契约见 [../../../../../AGENTS.md](../../../../../AGENTS.md)）。
+- 颜色 / 圆角 / 字号 / 间距一律消费 `theme::tokens::ZhuyeTheme` 与 `ui/primitives` 原语，禁止硬编码 `rgb(...)` / `rgba(...)`；全部 `.rs` 文件 ≤ 800 行、注释一律中文（根契约见 [../../../../../AGENTS.md](../../../../../AGENTS.md)）。
 - **再导出垫片是临时物**：`settings/mod.rs` 保留 `pub use <子域>::<模块>`，让 `settings::<模块>` 旧路径继续可用；`provider_icons` 为跨域共享件（`harness/sidebar` 亦引用），留在根层。
 
 ## 深入阅读

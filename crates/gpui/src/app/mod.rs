@@ -118,6 +118,18 @@ pub(crate) fn wire_menu_commands(cx: &mut App) {
             | MenuCommand::NewAgent
             | MenuCommand::Interrupt => {}
             MenuCommand::CycleModel => {
+                use std::sync::atomic::{AtomicBool, Ordering};
+                static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+                if IN_FLIGHT.swap(true, Ordering::AcqRel) {
+                    return;
+                }
+                struct ResetInFlight;
+                impl Drop for ResetInFlight {
+                    fn drop(&mut self) {
+                        IN_FLIGHT.store(false, Ordering::Release);
+                    }
+                }
+                let _guard = ResetInFlight;
                 let (ids, current) = host.agent.read_cfg(|cfg| {
                     let ids = cfg
                         .model_group
@@ -152,6 +164,7 @@ pub(crate) fn wire_menu_commands(cx: &mut App) {
                     return;
                 }
                 cx.spawn(async move |cx| {
+                    let _guard = _guard;
                     let next_label = next_id.clone();
                     let res = host
                         .spawn_agent(|agent| async move {

@@ -249,6 +249,11 @@ pub(super) fn apply_context_compacted(
     state.current.compactions.tokens_saved += saved;
     let label = format!("{:?}: {} msgs", ev.strategy, ev.removed_messages);
     state.current.compactions.last = Some(label);
+    const MAX_COMPACTION_RECORDS: usize = 64;
+    if state.current.compactions.records.len() >= MAX_COMPACTION_RECORDS {
+        let drop_n = state.current.compactions.records.len() + 1 - MAX_COMPACTION_RECORDS;
+        state.current.compactions.records.drain(0..drop_n);
+    }
     state.current.compactions.records.push(CompactionRecord {
         strategy: ev.strategy,
         removed_messages: ev.removed_messages,

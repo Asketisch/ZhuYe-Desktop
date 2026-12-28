@@ -210,6 +210,28 @@ impl DesktopPluginManager {
         }
         drop(health_guard);
 
+        let active_ids: std::collections::HashSet<&str> = outcome
+            .plugins
+            .iter()
+            .map(|p| p.plugin_id.as_str())
+            .collect();
+        // 修复原因/依据：卸载或禁用插件重载后回收残留条目，防止状态表与内存缓存持续膨胀。
+        self.health
+            .write()
+            .retain(|id, _| active_ids.contains(id.as_str()));
+        self.failure_counts
+            .write()
+            .retain(|id, _| active_ids.contains(id.as_str()));
+        self.exported_ifaces
+            .write()
+            .retain(|id, _| active_ids.contains(id.as_str()));
+        self.status_items
+            .write()
+            .retain(|k, _| active_ids.contains(k.0.as_str()));
+        self.kv_stores
+            .write()
+            .retain(|id, _| active_ids.contains(id.as_str()));
+
         *self.plugins.write() = outcome.plugins;
         *self.themes.write() = outcome.themes;
         *self.locales.write() = outcome.locales;

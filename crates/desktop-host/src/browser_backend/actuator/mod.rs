@@ -77,6 +77,7 @@ pub(super) struct ActuatorInner {
     pub(super) pw_install_message: Option<String>,
     pub(super) pw_install_error: bool,
     pub(super) ime_bounds: Option<(BrowserTabId, [f32; 4])>,
+    pub(super) last_fault_message: Option<String>,
     pub(super) events_task_cancel: Option<CancellationToken>,
 }
 
@@ -95,6 +96,7 @@ impl Default for ActuatorInner {
             pw_install_message: None,
             pw_install_error: false,
             ime_bounds: None,
+            last_fault_message: None,
             events_task_cancel: None,
         }
     }
@@ -218,6 +220,7 @@ impl BrowserActuator {
             guard.tabs.insert(tab_id.clone(), TabRuntime::new(rec));
             guard.tab_order.push(tab_id.clone());
             guard.active_tab = Some(tab_id.clone());
+            guard.last_fault_message = None;
             Self::build_snapshot_locked(&guard)
         };
         sink.emit_browser_state(snap);

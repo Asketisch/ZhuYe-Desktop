@@ -284,6 +284,8 @@ pub fn complete_tool(
             call_id: cid,
             tool_name,
             args_summary,
+            args_stream,
+            output_stream,
             status,
             ..
         } = item
@@ -294,6 +296,9 @@ pub fn complete_tool(
             } else {
                 ToolCallStatus::Done
             };
+            // 工具终态后已生成最终摘要与 ToolOutput，立即释放流式增量缓冲避免深拷贝放大内存。
+            *args_stream = None;
+            *output_stream = None;
             if let Some(args) = final_args
                 && !args.is_null()
             {

@@ -483,5 +483,6 @@ async fn dock_browser_panel_url_enter_and_go_button_show_immediate_loading_and_k
         );
     });
     vcx.run_until_parked();
-    assert_eq!(store.read_with(cx, |s, _| s.frame_seq()), 2);
+    // 修复后被忽略的已关闭标签页在途帧不再虚增 frame_seq，应维持在有效帧计数 1。
+    assert_eq!(store.read_with(cx, |s, _| s.frame_seq()), 1);
 }

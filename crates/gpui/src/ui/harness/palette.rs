@@ -1,11 +1,11 @@
 //! ⌘K 全局命令面板模态窗视图与模糊过滤渲染。
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled, Window, div, px,
+    ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _, Styled, Window, div,
+    px,
 };
 
 use crate::i18n::{I18nState, Locale, t as t_static};
@@ -29,6 +29,7 @@ enum PaletteEntryAction {
     PluginTheme {
         full_id: String,
     },
+    ResetBuiltinTheme,
     PluginUiHint {
         command: Option<String>,
     },
@@ -76,6 +77,13 @@ fn execute_entry(action: PaletteEntryAction, window: &mut Window, cx: &mut App) 
                 prefs.update(|d| d.active_theme_id = Some(full_id));
             }
         }
+        PaletteEntryAction::ResetBuiltinTheme => {
+            ShellActions::toggle_palette(Some(false), cx);
+            crate::theme::ThemeState::set_active_theme_id(None, cx);
+            if let Some(prefs) = cx.try_global::<crate::stores::PreferencesStore>() {
+                prefs.update(|d| d.active_theme_id = None);
+            }
+        }
         PaletteEntryAction::PluginUiHint { command } => {
             ShellActions::toggle_palette(Some(false), cx);
             if let Some(cmd) = command {
@@ -90,11 +98,15 @@ fn execute_entry(action: PaletteEntryAction, window: &mut Window, cx: &mut App) 
 // 保持 `harness::palette::InboxOverlay` 对外部调用方的重导出兼容。
 pub use crate::ui::harness::inbox_overlay::InboxOverlay;
 
+type PaletteCacheKey = (String, Locale, u64, bool);
+
 /// ⌘K 全局模糊搜索命令面板视图。
 pub struct CommandPaletteView {
     input: Entity<InputState>,
+    scroll_handle: ScrollHandle,
     active_idx: usize,
     was_open: bool,
+    cache: Option<(PaletteCacheKey, Vec<ResolvedPaletteRow>)>,
 }
 
 impl CommandPaletteView {
@@ -105,6 +117,7 @@ impl CommandPaletteView {
         cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _window, cx| {
             if matches!(ev, InputEvent::Change) {
                 this.active_idx = 0;
+                this.scroll_handle.scroll_to_item(0);
                 cx.notify();
             }
         })
@@ -114,18 +127,30 @@ impl CommandPaletteView {
             let ph = tr("palette.placeholder", cx);
             this.input
                 .update(cx, |st, cx| st.set_placeholder(ph, window, cx));
+            this.cache = None;
             cx.notify();
         })
         .detach();
         Self {
             input,
+            scroll_handle: ScrollHandle::new(),
             active_idx: 0,
             was_open: false,
+            cache: None,
         }
     }
 
-    fn filtered(&self, cx: &App) -> Vec<ResolvedPaletteRow> {
+    fn filtered(&mut self, cx: &App) -> Vec<ResolvedPaletteRow> {
         let query = self.input.read(cx).value().to_string();
+        let locale = I18nState::current_locale(cx);
+        let plugin_rev = crate::stores::PluginUiStore::handle(cx).map_or(0, |h| h.read(cx).rev);
+        let has_custom_theme = crate::theme::ThemeState::active_theme_id(cx).is_some();
+        let key = (query.clone(), locale, plugin_rev, has_custom_theme);
+        if let Some((cached_key, cached_rows)) = &self.cache
+            && *cached_key == key
+        {
+            return cached_rows.clone();
+        }
         let mut rows: Vec<ResolvedPaletteRow> = visible_palette_catalog(cx)
             .into_iter()
             .map(|item| {
@@ -141,6 +166,22 @@ impl CommandPaletteView {
                 }
             })
             .collect();
+        // 若当前已激活社区主题，提供一键回退内置暖石墨主题入口。
+        if crate::theme::ThemeState::active_theme_id(cx).is_some() {
+            rows.push(ResolvedPaletteRow {
+                id: "builtin-theme-reset".into(),
+                label: tr("palette.item.resetTheme", cx),
+                category: tr("palette.cat.theme", cx),
+                icon: IconName::Palette,
+                keywords: vec![
+                    "theme".into(),
+                    "reset".into(),
+                    "default".into(),
+                    "graphite".into(),
+                ],
+                action: PaletteEntryAction::ResetBuiltinTheme,
+            });
+        }
         // 动态追加已加载桌面插件声明的命令与社区主题。
         if let Some(handle) = crate::stores::PluginUiStore::handle(cx) {
             let store = handle.read(cx);
@@ -190,12 +231,14 @@ impl CommandPaletteView {
                 });
             }
         }
-        fuzzy_rank(&query, rows, 32, |q, row| {
+        let ranked = fuzzy_rank(&query, rows, 32, |q, row| {
             best_fuzzy_score(
                 q,
                 std::iter::once(row.label.as_str()).chain(row.keywords.iter().map(String::as_str)),
             )
-        })
+        });
+        self.cache = Some((key, ranked.clone()));
+        ranked
     }
 }
 
@@ -240,11 +283,13 @@ impl Render for CommandPaletteView {
                     "escape" => ShellActions::toggle_palette(Some(false), cx),
                     "up" => {
                         this.active_idx = this.active_idx.saturating_sub(1);
+                        this.scroll_handle.scroll_to_item(this.active_idx);
                         cx.notify();
                     }
                     "down" => {
                         if this.active_idx + 1 < hits_enter.len() {
                             this.active_idx += 1;
+                            this.scroll_handle.scroll_to_item(this.active_idx);
                             cx.notify();
                         }
                     }
@@ -292,7 +337,8 @@ impl Render for CommandPaletteView {
                         div()
                             .id("palette-results")
                             .flex_1()
-                            .overflow_y_scrollbar()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll_handle)
                             .p(px(6.0))
                             .flex()
                             .flex_col()

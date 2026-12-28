@@ -15,20 +15,60 @@ const PERMISSIONS_FILE: &str = "desktop-permissions.json";
 pub(crate) struct PermissionGate {
     path: Option<PathBuf>,
     grants: RwLock<BTreeMap<String, GrantedPermissions>>,
+    /// 启动读取 `desktop-permissions.json` 失败（如 JSON 损坏）时置位，防止后续写盘覆盖原文件。
+    corrupt_on_load: bool,
 }
 
 impl PermissionGate {
     /// 从 `$ZHUYE_HOME/plugins/desktop-permissions.json` 加载授权记录（隔离模式纯内存）。
     pub(crate) fn open(plugins_root: Option<&PathBuf>) -> Self {
         let path = plugins_root.map(|r| r.join(PERMISSIONS_FILE));
-        let grants = path
-            .as_deref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|raw| serde_json::from_str::<BTreeMap<String, GrantedPermissions>>(&raw).ok())
-            .unwrap_or_default();
+        let mut corrupt_on_load = false;
+        let grants = match path.as_deref() {
+            Some(p) => match std::fs::read_to_string(p) {
+                Ok(raw) => match serde_json::from_str::<BTreeMap<String, GrantedPermissions>>(&raw)
+                {
+                    Ok(map) => map,
+                    Err(err) => {
+                        corrupt_on_load = true;
+                        let ts = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        let backup = p.with_extension(format!("json.corrupt.{ts}"));
+                        if let Err(copy_err) = std::fs::copy(p, &backup) {
+                            tracing::error!(
+                                path = %p.display(),
+                                error = %copy_err,
+                                "备份损坏的桌面插件授权文件失败"
+                            );
+                        }
+                        tracing::error!(
+                            path = %p.display(),
+                            backup = %backup.display(),
+                            error = %err,
+                            "桌面插件授权文件损坏，已切换只读保护态避免静默覆盖历史授权"
+                        );
+                        BTreeMap::new()
+                    }
+                },
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+                Err(err) => {
+                    corrupt_on_load = true;
+                    tracing::error!(
+                        path = %p.display(),
+                        error = %err,
+                        "读取桌面插件授权文件失败，已切换只读保护态"
+                    );
+                    BTreeMap::new()
+                }
+            },
+            None => BTreeMap::new(),
+        };
         Self {
             path,
             grants: RwLock::new(grants),
+            corrupt_on_load,
         }
     }
 
@@ -36,6 +76,7 @@ impl PermissionGate {
         Self {
             path: None,
             grants: RwLock::new(BTreeMap::new()),
+            corrupt_on_load: false,
         }
     }
 
@@ -43,6 +84,15 @@ impl PermissionGate {
         let Some(ref path) = self.path else {
             return Ok(());
         };
+        // 修复原因/依据：原文件损坏或不可读时拒绝落盘，避免新授权静默擦除既有权限记录。
+        if self.corrupt_on_load {
+            return Err(HostError {
+                msg: format!(
+                    "桌面插件授权文件此前读取或解析失败，拒绝覆盖原文件（请先修复或移走 {}）",
+                    path.display()
+                ),
+            });
+        }
         let bytes = serde_json::to_vec_pretty(map).map_err(|e| HostError {
             msg: format!("序列化桌面插件授权文件失败: {e}"),
         })?;

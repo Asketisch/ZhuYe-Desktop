@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use regex::Regex;
+use serde::Deserialize;
 use zhuye_desktop_host::services::agent::base64_encode;
 use zhuye_protocol::item::FileRange;
 use zhuye_protocol::{ContentBlock, MessageRole, RolloutRecord, ToolOutput};
@@ -33,26 +34,35 @@ use crate::stores::types::{
 static INJECTED_BLOCK_RE: OnceLock<Regex> = OnceLock::new();
 static FILE_MENTION_RE: OnceLock<Regex> = OnceLock::new();
 
-/// 从 rollout 记录流提取最后一份 plan 终稿（对齐 `planFromRollout`）。
+/// 从 rollout 记录流提取最后一份 plan 终稿（对齐 `planFromRollout`，兼容 `PlanRejected`）。
 pub fn plan_from_rollout(records: &[RolloutRecord]) -> Option<PlanDocState> {
-    let mut plan = None;
+    let mut plan: Option<PlanDocState> = None;
     for record in records {
-        if let RolloutRecord::PlanReady {
-            plan_id,
-            markdown,
-            path,
-            ..
-        } = record
-        {
-            if markdown.is_empty() {
-                continue;
+        match record {
+            RolloutRecord::PlanReady {
+                plan_id,
+                markdown,
+                path,
+                ..
+            } => {
+                if markdown.is_empty() {
+                    continue;
+                }
+                plan = Some(PlanDocState {
+                    plan_id: plan_id.to_string(),
+                    markdown: markdown.clone(),
+                    path: path.as_ref().map(|p| p.display().to_string()),
+                    status: PlanDocStatus::Ready,
+                });
             }
-            plan = Some(PlanDocState {
-                plan_id: plan_id.to_string(),
-                markdown: markdown.clone(),
-                path: path.as_ref().map(|p| p.display().to_string()),
-                status: PlanDocStatus::Ready,
-            });
+            RolloutRecord::PlanRejected { plan_id, .. } => {
+                if let Some(p) = plan.as_mut()
+                    && p.plan_id == plan_id.to_string()
+                {
+                    p.status = PlanDocStatus::Rejected;
+                }
+            }
+            _ => {}
         }
     }
     plan
@@ -61,6 +71,7 @@ pub fn plan_from_rollout(records: &[RolloutRecord]) -> Option<PlanDocState> {
 /// 从 rollout 记录流提取最后一次成功 `TodoWrite` 写入的待办清单。
 pub fn todos_from_rollout(records: &[RolloutRecord]) -> Vec<TodoItemState> {
     let mut todo_call_ids = std::collections::HashSet::new();
+    let mut todo_args: HashMap<String, Vec<TodoItemState>> = HashMap::new();
     let mut latest = Vec::new();
     for record in records {
         let RolloutRecord::Message { content, .. } = record else {
@@ -70,15 +81,20 @@ pub fn todos_from_rollout(records: &[RolloutRecord]) -> Vec<TodoItemState> {
             continue;
         };
         for raw in blocks {
-            if let Ok(block) = serde_json::from_value::<ContentBlock>(raw.clone()) {
+            if let Ok(block) = ContentBlock::deserialize(raw) {
                 match block {
-                    ContentBlock::ToolUse { id, name, .. } if name == "TodoWrite" => {
+                    ContentBlock::ToolUse { id, name, args } if name == "TodoWrite" => {
+                        if let Some(parsed) = parse_todos_from_metadata(&args) {
+                            todo_args.insert(id.clone(), parsed);
+                        }
                         todo_call_ids.insert(id);
                     }
                     ContentBlock::ToolResult { call_id, output }
                         if !output.is_error && todo_call_ids.contains(&call_id) =>
                     {
-                        if let Some(parsed) = parse_todos_from_metadata(&output.metadata) {
+                        if let Some(parsed) = parse_todos_from_metadata(&output.metadata)
+                            .or_else(|| todo_args.remove(&call_id))
+                        {
                             latest = parsed;
                         }
                     }
@@ -88,6 +104,16 @@ pub fn todos_from_rollout(records: &[RolloutRecord]) -> Vec<TodoItemState> {
         }
     }
     latest
+}
+
+fn parse_compaction_strategy(raw: &str) -> zhuye_protocol::event_msg::ContextCompactedStrategy {
+    use zhuye_protocol::event_msg::ContextCompactedStrategy;
+    match raw {
+        "microcompact" => ContextCompactedStrategy::Microcompact,
+        "smart_prune" => ContextCompactedStrategy::SmartPrune,
+        "llm_summarize" => ContextCompactedStrategy::LlMSummarize,
+        _ => ContextCompactedStrategy::Noop,
+    }
 }
 
 /// 从强类型 [`RolloutRecord`] 切片构造回合列表与压缩统计（对齐 `turnsFromRollout`）。
@@ -144,13 +170,54 @@ pub fn turns_from_rollout_with_live(
                 }
             }
             RolloutRecord::Compaction {
+                turn_id,
                 strategy,
                 removed_count,
+                before_tokens,
+                after_tokens,
                 ..
             } => {
+                let parsed_strategy = parse_compaction_strategy(strategy);
+                let saved = u64::from(before_tokens.saturating_sub(*after_tokens));
                 compactions.count += 1;
                 compactions.removed_messages += *removed_count;
+                compactions.tokens_saved += saved;
                 compactions.last = Some(format!("{strategy}: {removed_count} msgs"));
+                if compactions.records.len() >= 64 {
+                    compactions.records.remove(0);
+                }
+                compactions
+                    .records
+                    .push(crate::stores::types::CompactionRecord {
+                        strategy: parsed_strategy,
+                        removed_messages: *removed_count,
+                        before_tokens: *before_tokens,
+                        after_tokens: *after_tokens,
+                        at: 0,
+                    });
+                let tid = turn_id.to_string();
+                let banner = TurnItem::CompactionBanner {
+                    strategy: parsed_strategy,
+                    removed_messages: *removed_count,
+                    before_tokens: *before_tokens,
+                    after_tokens: *after_tokens,
+                };
+                if let Some(&slot) = index.get(&tid) {
+                    turns[slot].items.push(banner);
+                } else {
+                    let slot = turns.len();
+                    turns.push(Turn {
+                        id: tid.clone(),
+                        rollout_id: Some(tid.clone()),
+                        items: vec![banner],
+                        status: TurnRunStatus::Done,
+                        tokens: None,
+                        duration_ms: None,
+                        completed_at: None,
+                        complete_status: None,
+                    });
+                    index.insert(tid, slot);
+                }
             }
             other => {
                 let _ = apply_replayed_lifecycle_record(&mut turns, &mut index, other);

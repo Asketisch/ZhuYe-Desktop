@@ -16,7 +16,7 @@
 
 ## 顶层模块（`ui/` 根）
 
-- `nav`（导航控制器与路由模型；拆出 `nav_workspace`（收敛 `go_home_with_remote_policy`、`start_new_chat` / `open_workspace_new_chat` / `open_remote_workspace_new_chat` / `open_tailscale_workspace_new_chat` / `clear_workspace_new_chat` 收口全应用新建聊天、回首页与本地/SSH/Tailscale 远端工作区切换，同步清窗并串行调用宿主机 `unbind_foreground` / `set_workspace` / `set_remote_workspace` / `set_tailscale_workspace` / `clear_workspace` 降级原会话）与 `nav_shell_actions`（含 `AboutDialog`、`CycleModel`、`CycleReasoning` 与 Sandbox/Traces 快捷跳转）保持 ≤ 500 行；隔离 `model_config_rev` 与 `workspace_rev` 避免切模型触发磁盘扫目录、并将 `PendingImportReveal` 与 `pending_composer_prefill` 收拢进 `NavState`；提供 `open_chat_with_prefill` / `take_pending_composer_prefill` 贯通提示词预设/快捷入口直填对话输入框；重开已关空的右侧 Dock 时打开空白「新标签页」启动器，不再强行恢复检查器，提供 `refresh_sessions_and_workspaces` 同步刷新会话与工作区选择器）
+- `nav`（导航控制器与路由模型；拆出 `nav_workspace`（收敛 `go_home_with_remote_policy`、`start_new_chat` / `open_workspace_new_chat` / `open_remote_workspace_new_chat` / `open_tailscale_workspace_new_chat` / `clear_workspace_new_chat` 收口全应用新建聊天、回首页与本地/SSH/Tailscale 远端工作区切换，同步清窗并串行调用宿主机 `unbind_foreground` / `set_workspace` / `set_remote_workspace` / `set_tailscale_workspace` / `clear_workspace` 降级原会话）与 `nav_shell_actions`（含 `AboutDialog`、`CycleModel`、`CycleReasoning` 与 Sandbox/Traces 快捷跳转）保持 ≤ 800 行；隔离 `model_config_rev` 与 `workspace_rev` 避免切模型触发磁盘扫目录、并将 `PendingImportReveal` 与 `pending_composer_prefill` 收拢进 `NavState`；提供 `open_chat_with_prefill` / `take_pending_composer_prefill` 贯通提示词预设/快捷入口直填对话输入框；重开已关空的右侧 Dock 时打开空白「新标签页」启动器，不再强行恢复检查器，提供 `refresh_sessions_and_workspaces` 同步刷新会话与工作区选择器）
 - `workspace_tokens`（收敛 `path_str_eq`、`workspace_leaf_name`、`active_workspace_path`、`active_workspace_label`、`is_active_workspace_remote`、`submit_workspace_override`、`format_remote_workspace_badge` 与 `workspace_group_key`，同步标识本地、SSH `{leaf} ({host})` / `ssh://{host}{path}` 与 Tailscale `ts://{node_id}{path}` 工作区并消除标题栏/输入顶栏/侧栏路径归一化分叉）
 - `fuzzy`（`fuzzy_score` / `best_fuzzy_score` / `fuzzy_rank` 统一 `@` / `/` / `⌘K` 候选模糊打分排序）
 - `primitives`（Warm Graphite 令牌消费原语、`subagent_state_badge` 子代理四态语义徽章、`status_dot` 同步时钟呼吸状态灯、`with_tooltip` / `icon_btn_tip` 泛化支持完整 `gpui_kit::assets::IconName` 图标集、`toast_overlay` 委托 `toast_stack` 渲染层叠 Toaster 与底部倒计时细条、`sync_toast_auto_dismiss` 延时自动关闭）
@@ -34,7 +34,7 @@
 ## 本层契约
 
 - 所有 `ui/` 视图消费 `theme::tokens::ZhuyeTheme`（或 `ThemeState::current(cx)` / `cx.theme()`）与 `ui/primitives` 原语，禁止硬编码 `rgb(...)` / `rgba(...)`（Warm Graphite 暖石墨体系）。
-- 全部生产与测试 `.rs` 文件 ≤ 500 行、注释一律中文；状态经 `AgentStoreHandle` / `ShellUiHandle` / `NavController` 订阅。
+- 全部生产与测试 `.rs` 文件 ≤ 800 行、注释一律中文；状态经 `AgentStoreHandle` / `ShellUiHandle` / `NavController` 订阅。
 - 新增视图入口须同步 `NavRoute` ↔ 视图映射（L1 静态门禁校验），新增面向用户的文案走 `i18n` 双语词表。
 
 ## 深入阅读

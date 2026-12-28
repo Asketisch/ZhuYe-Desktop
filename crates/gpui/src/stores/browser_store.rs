@@ -135,13 +135,13 @@ impl BrowserStore {
         &self.workbench.downloads
     }
 
-    /// 获取当前激活标签页（或回退最近一帧）的可渲染 GPU 帧。
+    /// 获取当前激活标签页的可渲染 GPU 帧（不回退其他标签页帧以防切标签串画面）。
     pub fn frame_for_active(&self) -> Option<&BrowserGpuFrame> {
-        self.workbench
-            .active_tab_id
-            .as_ref()
-            .and_then(|id| self.frames.get(id))
-            .or(self.latest_frame.as_ref())
+        if let Some(id) = self.workbench.active_tab_id.as_ref() {
+            self.frames.get(id)
+        } else {
+            self.latest_frame.as_ref()
+        }
     }
 
     /// 获取指定标签页的帧，未指定则取当前激活帧。
@@ -191,7 +191,6 @@ impl BrowserStore {
 
     /// 接收一帧零 Base64 像素载荷（事件驱动，零 8ms 定时器轮询）。
     pub fn ingest_frame(&mut self, payload: BrowserFramePayload, cx: &mut Context<Self>) {
-        self.frame_seq = self.frame_seq.saturating_add(1);
         match payload {
             #[cfg(target_os = "macos")]
             BrowserFramePayload::MacIoSurface {
@@ -215,6 +214,7 @@ impl BrowserStore {
                         width,
                         height,
                     };
+                    self.frame_seq = self.frame_seq.saturating_add(1);
                     self.latest_tab_id = Some(tab_id.clone());
                     let prev_latest = self.latest_frame.replace(gpu.clone());
                     let prev_tab = self.frames.insert(tab_id, gpu);
@@ -225,6 +225,8 @@ impl BrowserStore {
                         retire_frame_if_unique(old, cx);
                     }
                     cx.notify();
+                } else {
+                    tracing::warn!(tab_id = %tab_id, width, height, "IOSurface 转换为 CVPixelBuffer 失败，已丢弃该帧");
                 }
                 // `mach_port` 在此处离开作用域，RAII 自动调用 `mach_port_deallocate`。
             }
@@ -268,6 +270,7 @@ impl BrowserStore {
                     };
                     // 修复原因/依据：异步解码期间若标签页已关闭，则立即释放图像而不再写回 latest_frame/frames。
                     if still_open {
+                        this.frame_seq = this.frame_seq.saturating_add(1);
                         this.latest_tab_id = Some(tab_id.clone());
                         let prev_latest = this.latest_frame.replace(gpu.clone());
                         let prev_tab = this.frames.insert(tab_id.clone(), gpu);

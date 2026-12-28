@@ -192,6 +192,8 @@ impl AgentStore {
             return;
         }
         let a = agent.clone();
+        // 修复原因/依据：无 HostRuntime 降级路径不会回调 Store 实体，不能将 in_flight_target 永久留在飞行态。
+        self.failover.record_switch_failed(&to_group);
         agent.spawn_task(async move {
             if let Err(err) = services::config::switch_active_group(&a, &to_group).await {
                 tracing::warn!(error = %err, "持久化 failover 模型组失败");

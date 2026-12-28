@@ -4,7 +4,17 @@
 
 ## 未发布
 
-(无)
+- **Rust 单文件上限调整为 800 行（`tests` · `docs`）**：`tests/static/analyze.mjs`（`MAX_LINES = 800`）、`line-count.node.mjs` 边界测试及 54 份规范文档（`AGENTS.md` / `crates/**/AGENTS.md` / `tests/`）统一更新为 800 行预算。
+- **P0 止血、安全与状态一致性加固（`gpui` · `desktop-host` · `browser-host`）**：
+  - 终端/浏览器消费按键后 `stop_propagation()` 防止 `Esc` 冒泡误中断回合，根视图增加授权弹窗保护；接入 `compact_density` 至 `ThemeState::set_prefs`、`message_list` 与 `sidebar_row`，切换外观时清除社区主题锁定并新增恢复内置暖石墨动作。
+  - 修复 `browser-host` `download_dir` 锁中毒对共享 `temp_dir()` `chmod 0o700`、`cef_ipc` 改用规范化路径并移出锁外投递帧、`EngineFault` 清理死句柄并透传故障文案、`cef_engine` 关闭改走 `spawn_blocking`。
+  - 补全 `config/redact` 对 `web_search.proxy`、`notifications.webhook_url` 与 `plugins.marketplaces.<name>.{url,headers}` 的脱敏/还原及重复 query 键按序匹配；`desktop-permissions.json` 与 `gpui-prefs.json` 损坏时先备份 `.corrupt.<ts>`；`plugin_disk_lock` 改为 fail-closed；`shell_sessions` 补 Windows `CREATE_NO_WINDOW`。
+  - 后台会话、重同步 `resync_gen`、5 类交互回执失败回滚 + Toast、`failover_verdict` 收紧 `unauthorized`、`editor_store` 逆序撤销 + 上限 128 + `pending_gen` 竞态校验、`browser_store` 按标签隔离帧、`event_gap` 重绑归零、事件归约与回放补齐 `ApprovalKind::Plan`/`PendingInteractions`/`SessionTitleUpdated`/`SessionForked`/`SteerQueued`/`HookStarted/Finished` 与 `Compaction.tokens_saved`。
+- **性能去阻塞、终端 CJK IME 与插件加固（`gpui` · `desktop-host`）**：
+  - `TerminalView` 新增 `widgets/terminal/ime.rs` 实现 `EntityInputHandler` 与光标 cell 候选框跟随（并修复 `TerminalView` 与兄弟点位 `BrowserCanvasView` 中 `window.handle_input` 误在 `prepaint` 阶段调用导致的 `gpui-fast` 断言 panic）；`CommandPaletteView` 增加过滤结果缓存与 `ScrollHandle`；`message_items.rs` 改进 `hash_str_edge` 并预建 `turn_id -> deliverables` 索引消除 O(T×C) 全扫；`complete_tool` 清空流缓冲；`i18n/overlay` 增加 `AtomicBool` 快路径并补 Windows `GetUserPreferredUILanguages`。
+  - `external_engine` / `skills_accel` / `services::memory` 移入 `spawn_blocking`；`git/local_at`、`shell_env`（进程组 `SIGKILL` + 512 KiB 缓冲上限）、`services::pty`（上限 16 + 错误路径回收子进程）、`services::search`（空查询短路 + 深度/文件上限）、`sessions/search`（有界行读 + 覆盖 `.N.jsonl` 分片）、`sessions/titles`（拒随软链 + 超时）与 `session_replay::session_files_map`（消除 O(N×M) 扫盘）。
+  - `host_http` 请求体上限 1 MiB 与 RFC2544/5737/`6to4`/`Teredo` SSRF 拦截；`wasm_engine` `COMPONENT_CACHE` 升级真 LRU；`mcp_oauth` 复用 `http_client::read_bounded_bytes`；`hosted_pool` 上限 32 隔离流并跳过新会话全树回放、`supervisor_loop` 反向 RPC 30s 超时。
+- **`remote-host` 双栈与限流加固并保持与 `ZhuYe-Plugins` 同步（`remote-host` · `docs`）**：Linux 优先双栈监听 `[::]:4732`（归一化 IPv4 映射地址，支持 Tailscale IPv6 ULA），`POST /mobile/api/auth` 增加按 IP 60s 内最多 5 次失败的滑动窗口限流（429 + `Retry-After: 60`）；保持 `plugins/remote-connect/plugin.toml` 与桌面主版本严格联动；同步更新 `docs/architecture/capabilities{,.en}.md`（审计锚点 `507ee71`）、`docs/plans/{protocol-upstream,remote-daemon}{,.en}.md` 及 `ZhuYe-Plugins`（依赖升级至 `507ee71b`）。
 
 ## 0.1.5 — 2026-12-25
 

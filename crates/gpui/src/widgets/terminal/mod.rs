@@ -9,6 +9,7 @@
 
 pub mod color;
 pub mod element;
+pub mod ime;
 pub mod pty_queue;
 pub mod remote_pty;
 pub mod snapshot;
@@ -28,9 +29,10 @@ use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::Processor;
 use gpui_kit::{
-    App, ClipboardItem, Context, ElementId, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Render, ScrollEvent, Styled, Task, Window, div, px,
+    App, ClipboardItem, Context, ElementId, ElementInputHandler, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Render, ScrollEvent, Styled, Task, Window,
+    canvas, div, px,
 };
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -106,6 +108,7 @@ pub struct TerminalView {
     title_rx: Receiver<String>,
     exited: bool,
     selecting: bool,
+    ime: ime::TerminalImeState,
     _pty_pump: Option<Task<()>>,
 }
 
@@ -169,6 +172,7 @@ impl TerminalView {
             title_rx,
             exited: false,
             selecting: false,
+            ime: ime::TerminalImeState::default(),
             _pty_pump: None,
         };
 
@@ -281,11 +285,13 @@ impl TerminalView {
         &mut self,
         event: &KeyDownEvent,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
         let mode = *self.term.lock().mode();
         if let Some(bytes) = encode_key_event(event, mode) {
             self.write_input(&bytes);
+            // 修复原因/依据：防止 vim/less/shell 内按 Esc 冒泡到根视图误中断运行中的 Agent 回合。
+            cx.stop_propagation();
         }
     }
 
@@ -399,8 +405,12 @@ impl Render for TerminalView {
             });
         });
 
+        let term_ent = cx.entity().clone();
+        let focus = self.focus.clone();
+
         div()
             .id(SharedId::new(&self.id))
+            .relative()
             .track_focus(&self.focus)
             .size_full()
             .rounded(px(RADIUS_MD))
@@ -432,6 +442,22 @@ impl Render for TerminalView {
                 self.layout.clone(),
                 on_resize,
             ))
+            .child(
+                canvas(
+                    move |_bounds, _window, _cx| {},
+                    move |bounds, (), window, cx| {
+                        if focus.is_focused(window) {
+                            window.handle_input(
+                                &focus,
+                                ElementInputHandler::new(bounds, term_ent),
+                                cx,
+                            );
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
     }
 }
 

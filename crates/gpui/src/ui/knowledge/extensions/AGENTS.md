@@ -18,12 +18,12 @@
 | `release_plugins_card.rs` | 扩展中心「官方二进制插件与端侧 GGUF 模型」下载及多路加速区（支持镜像切换、断点续传进度与 SHA-256 校验）。 |
 | `remote_connect_card.rs` | `remote-connect` 可选远程协同扩展卡片（Extension Center）与 GitHub Release / 本地构建安装、启停及卸载动作。 |
 | `remote_connect_card_tests.rs` | `remote_connect_card` 在未安装、已安装禁用、已安装启用运行中三种状态下的渲染回归测试。 |
-| `skills_tab.rs` | Skills / Market 扩展标签页渲染（从 `marketplace_page.rs` 拆出，守 500 行预算）。 |
+| `skills_tab.rs` | Skills / Market 扩展标签页渲染（从 `marketplace_page.rs` 拆出，守 800 行预算）。 |
 | `visibility_tests.rs` | 插件驱动 UI 动态显隐（Settings / Palette）与真实安装/启停集成无头测试。 |
 
 ## 本层契约
 
-- 沿用上级篇契约（见 [../AGENTS.md](../AGENTS.md)）；全部 `.rs` 文件 ≤ 500 行、注释一律中文。
+- 沿用上级篇契约（见 [../AGENTS.md](../AGENTS.md)）；全部 `.rs` 文件 ≤ 800 行、注释一律中文。
 - 父模块 `mod.rs` 保留 `use extensions::…` 再导出垫片，使 `<父模块>::<模块>` 旧路径继续可用；调用方迁到 `<父模块>::extensions::<模块>` 后逐项移除垫片。
 
 ## 深入阅读

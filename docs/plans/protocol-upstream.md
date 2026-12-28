@@ -41,16 +41,21 @@
 - **智能切换插件**：门控内置插件 `smart-switch` 默认开启，配合 `[[model_group]]` 与 `RoutingEventKind::group_drained` 协同切换与提前冷却恢复。
 - **上游同步与补丁收口**：桌面在 `zhuye-agent` 遵循 [../development/submodule-sync.md](../development/submodule-sync.md) 与 [../../SUBMODULE.md](../../SUBMODULE.md) 流程；原在 `desktop-patches` 暂持的可靠性与体验修复补丁（`zhuye-rollout` 全分片无损保留、`GoalController::from_state` / `GoalModePlugin::with_initial_state` 状态恢复、`FullAccess` git push 凭据环境及 `AgentThread::has_active_turns`）已完成审计修复并正式合入上游 `main`（`190fef4`），`desktop-patches` 分支已删除归零。
 
-## 4. 后续 Roadmap（经上游合入推进）
+## 4. 后续 Roadmap 与上游对齐状态
 
-当前 `zhuye-protocol` 已演进至 **`Op` 46 变体 / `EventMsg` 76 变体**（含插件管理、工作区变更、交互了结等扩展）。后续按收益排序待在 `zhuye-agent` 上游推进：
+当前 `zhuye-protocol` 已演进至 **`Op` 46 变体 / `EventMsg` 76 变体**（上游提交 `507ee71b`）。
 
+已在上游落地且桌面端已接线的能力：
+- **Hook 执行生命周期事件**：`hook_started / hook_finished`（GPUI `reducer.rs` 已消费并输出结构化诊断日志）。
+- **模型生成会话标题与 Rename `Op`**：`Op::RenameSession` / `EventMsg::SessionTitleUpdated`（GPUI 已触发侧栏刷新；宿主机侧车重命名后续逐步切换至 `Op::RenameSession`）。
+- **Steer 队列可观测事件**：`steer_queued / steer_drained`（GPUI 已消费）。
+- **显式数值 `PROTOCOL_VERSION` 握手常量**：`zhuye_protocol::PROTOCOL_VERSION = 1`（`SessionConfigured.protocol_version` 已提供，待宿主与远端桥接显式校验）。
+- **回合边界分叉**：`Op::ForkAtTurn` / `EventMsg::SessionForked`（GPUI 已触发刷新并弹出提示）。
+
+仍待推进事项：
 1. **跨进程 Gate 复活应答**：为持久化 `InteractionRequest` 补足进程重启后的等待者恢复语义，而非重启即失活。
-2. **Hook 执行生命周期事件**：增加 `hook_started / hook_finished` 事件，使长时间执行的 Hook 对前端进展可观测。
-3. **模型生成会话标题与 Rename `Op`**：协议层原生支持模型命名标题事件与同步重命名操作。
-4. **Steer 队列可观测事件**：补充队列排队与出队事件（`steer_queued / steer_drained` 等），支持前端队列编辑与即时发送交互。
-5. **Rust 端未知 `EventMsg` 变体容错**：在强类型反序列化之外增加向前兼容的未知变体兜底，确保旧客户端面对新事件不整体解析失败。
-6. **显式数值 `PROTOCOL_VERSION` 握手常量**：取代纯文档约定，便于 `zhuye serve` 远端连接与无头桥接协商能力集。
+2. **Rust 端未知 `EventMsg` 变体容错**：在强类型反序列化之外增加向前兼容的未知变体兜底，确保旧客户端面对新事件不整体解析失败。
+3. **宿主 `Op` 收敛与版本校验**：活跃会话重命名/分叉切换至 `Op::RenameSession` / `Op::ForkAtTurn`，并在宿主与 `remote-host` 握手期校验 `PROTOCOL_VERSION`。
 
 ## 5. 明确不采纳路线
 

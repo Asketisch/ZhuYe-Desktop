@@ -37,7 +37,14 @@ pub async fn list_memory(
     let _transition = agent.lock_session_transition().await;
     validate_context(agent, expected_context)?;
     let _memory = agent.inner.memory_write_lock.lock().await;
-    agent.list_memory().map_err(HostError::from)
+    let a = agent.clone();
+    // 修复原因/依据：记忆列表涉及同步文件读取，放入 spawn_blocking 避免阻塞 Tokio 异步调度线程。
+    tokio::task::spawn_blocking(move || a.list_memory())
+        .await
+        .map_err(|e| HostError {
+            msg: format!("list_memory task failed: {e}"),
+        })?
+        .map_err(HostError::from)
 }
 
 /// 新增或更新记忆条目时的可选控制参数。
@@ -60,16 +67,25 @@ pub async fn add_memory(
     let _transition = agent.lock_session_transition().await;
     validate_context(agent, opts.expected_context)?;
     let _memory = agent.inner.memory_write_lock.lock().await;
-    agent
-        .add_memory(
+    let a = agent.clone();
+    let replace_document = opts.replace_document;
+    let create_only = opts.create_only;
+    let expected_value = opts.expected_value;
+    tokio::task::spawn_blocking(move || {
+        a.add_memory(
             scope,
             key,
             value,
-            opts.replace_document,
-            opts.create_only,
-            opts.expected_value,
+            replace_document,
+            create_only,
+            expected_value,
         )
-        .map_err(HostError::from)
+    })
+    .await
+    .map_err(|e| HostError {
+        msg: format!("add_memory task failed: {e}"),
+    })?
+    .map_err(HostError::from)
 }
 
 /// 移除或编辑记忆条目。
@@ -84,9 +100,15 @@ pub async fn remove_memory(
     let _transition = agent.lock_session_transition().await;
     validate_context(agent, expected_context)?;
     let _memory = agent.inner.memory_write_lock.lock().await;
-    agent
-        .remove_memory(scope, key, replace_document, expected_value)
-        .map_err(HostError::from)
+    let a = agent.clone();
+    tokio::task::spawn_blocking(move || {
+        a.remove_memory(scope, key, replace_document, expected_value)
+    })
+    .await
+    .map_err(|e| HostError {
+        msg: format!("remove_memory task failed: {e}"),
+    })?
+    .map_err(HostError::from)
 }
 
 /// 列出当前工作区与用户作用域全部记忆条目的溯源（`source_session`/`source_turn`）与检索命中统计。

@@ -92,28 +92,41 @@ pub async fn generate_session_title(
         ..ChatRequest::default()
     };
 
-    let mut stream = client
-        .stream(request, tokio_util::sync::CancellationToken::new())
-        .await
-        .map_err(|e| HostError {
-            msg: format!("title generation request failed: {e}"),
-        })?;
+    const TITLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+    let mut stream = tokio::time::timeout(
+        TITLE_TIMEOUT,
+        client.stream(request, tokio_util::sync::CancellationToken::new()),
+    )
+    .await
+    .map_err(|_| HostError {
+        msg: "title generation request timed out".to_string(),
+    })?
+    .map_err(|e| HostError {
+        msg: format!("title generation request failed: {e}"),
+    })?;
     let mut raw = String::new();
     let mut thinking = String::new();
     use futures::StreamExt;
-    while let Some(event) = stream.next().await {
-        match event {
-            Ok(ChatEvent::ContentDelta(delta)) => raw.push_str(&delta),
-            Ok(ChatEvent::ThinkingDelta(delta)) => thinking.push_str(&delta),
-            Ok(ChatEvent::MessageStop | ChatEvent::MessageStopTruncated { .. }) => break,
-            Ok(_) => {}
-            Err(e) => {
-                return Err(HostError {
-                    msg: format!("title generation stream failed: {e}"),
-                });
+    tokio::time::timeout(TITLE_TIMEOUT, async {
+        while let Some(event) = stream.next().await {
+            match event {
+                Ok(ChatEvent::ContentDelta(delta)) => raw.push_str(&delta),
+                Ok(ChatEvent::ThinkingDelta(delta)) => thinking.push_str(&delta),
+                Ok(ChatEvent::MessageStop | ChatEvent::MessageStopTruncated { .. }) => break,
+                Ok(_) => {}
+                Err(e) => {
+                    return Err(HostError {
+                        msg: format!("title generation stream failed: {e}"),
+                    });
+                }
             }
         }
-    }
+        Ok::<(), HostError>(())
+    })
+    .await
+    .map_err(|_| HostError {
+        msg: "title generation stream timed out".to_string(),
+    })??;
     if raw.trim().is_empty() {
         raw = thinking;
     }
@@ -272,12 +285,28 @@ fn walk_for_titles(dir: &Path, out: &mut HashMap<String, DerivedFileMeta>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
+    let mut items: Vec<(PathBuf, std::fs::FileType)> = Vec::new();
+    for entry in entries.flatten() {
+        // 修复原因/依据：使用 entry.file_type() 不跟随符号链接，避免 sessions/ 内存在软链环时栈溢出。
+        if let Ok(ft) = entry.file_type() {
+            items.push((entry.path(), ft));
+        }
+    }
+    items.sort_by(|a, b| a.0.cmp(&b.0));
+    for (path, ft) in items {
+        if ft.is_symlink() {
+            continue;
+        }
+        if ft.is_dir() {
+            if matches!(
+                path.file_name().and_then(|n| n.to_str()),
+                Some("_titles" | "_names" | "_goals")
+            ) {
+                continue;
+            }
             walk_for_titles(&path, out);
-        } else if path.extension().and_then(|s| s.to_str()) == Some("jsonl")
+        } else if ft.is_file()
+            && path.extension().and_then(|s| s.to_str()) == Some("jsonl")
             && let Some((session_id, meta)) = scan_session_title_and_activity(&path)
         {
             out.entry(session_id)
@@ -306,9 +335,19 @@ fn scan_session_title_and_activity(path: &Path) -> Option<(String, DerivedFileMe
     }
 
     let file = std::fs::File::open(path).ok()?;
+    let mut reader = std::io::BufReader::new(file);
+    let mut buf = Vec::new();
     let mut state = TitleScanState::new();
-    for line in std::io::BufReader::new(file).lines() {
-        let line = line.ok()?;
+    loop {
+        buf.clear();
+        let Ok(n) = reader.read_until(b'\n', &mut buf) else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
+        // 使用 lossy 解码避免单行截断/非法 UTF-8 导致整个会话标题与活跃度丢失。
+        let line = String::from_utf8_lossy(&buf);
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -340,7 +379,10 @@ fn scan_session_title_and_activity(path: &Path) -> Option<(String, DerivedFileMe
     };
     if let Ok(mut cache) = TITLE_SCAN_CACHE.lock() {
         if cache.len() >= 4096 {
-            cache.clear();
+            let drop_keys: Vec<PathBuf> = cache.keys().take(2048).cloned().collect();
+            for k in drop_keys {
+                cache.remove(&k);
+            }
         }
         cache.insert(
             path.to_path_buf(),

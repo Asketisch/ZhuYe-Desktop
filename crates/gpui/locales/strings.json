@@ -6339,6 +6339,10 @@
     "en": "Start a fresh chat",
     "zh-CN": "开启新对话"
   },
+  "palette.item.resetTheme": {
+    "en": "Reset to built-in Warm Graphite theme",
+    "zh-CN": "恢复内置暖石墨主题"
+  },
   "palette.item.runClear": {
     "en": "Clear screen",
     "zh-CN": "清空当前对话"

@@ -97,17 +97,25 @@ async fn install_path_blocking(
 ) -> HostResult<String> {
     let _config_write = agent.inner.config_write_lock.lock().await;
     let _mount = agent.inner.plugin_mount_lock.lock().await;
-    let _disk = super::plugin_disk_lock().await;
-    let mut manager = load_plugin_manager()?;
-    let (pid, _) = manager
-        .install_local(local_path, mkt, scope)
-        .map_err(|e| HostError {
-            msg: format!("install plugin failed: {e}"),
+    let _disk = super::plugin_disk_lock().await?;
+    let local_path = local_path.to_path_buf();
+    let mkt = mkt.clone();
+    tokio::task::spawn_blocking(move || -> HostResult<String> {
+        let mut manager = load_plugin_manager()?;
+        let (pid, _) = manager
+            .install_local(&local_path, &mkt, scope)
+            .map_err(|e| HostError {
+                msg: format!("install plugin failed: {e}"),
+            })?;
+        manager.save().map_err(|e| HostError {
+            msg: format!("save plugin state failed: {e}"),
         })?;
-    manager.save().map_err(|e| HostError {
-        msg: format!("save plugin state failed: {e}"),
-    })?;
-    Ok(pid.as_str().to_string())
+        Ok(pid.as_str().to_string())
+    })
+    .await
+    .map_err(|e| HostError {
+        msg: format!("install plugin task failed: {e}"),
+    })?
 }
 
 fn locate_unpacked_plugin_root(root: &Path) -> HostResult<PathBuf> {

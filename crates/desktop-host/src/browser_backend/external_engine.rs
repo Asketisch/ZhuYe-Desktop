@@ -79,13 +79,19 @@ async fn ensure_external_browser() -> Result<(String, Option<chrome::BrowserProc
     {
         return Ok((ws, None));
     }
-    let _ = std::fs::remove_file(chrome::profile_dir().join("DevToolsActivePort"));
     let executable = chrome::discover_executable().ok_or_else(|| {
         "本机未找到 Chrome/Chromium/Edge，且未安装内嵌 CEF 运行时；可设 ZHUYE_BROWSER_EXECUTABLE 或在面板安装内嵌浏览器".to_string()
     })?;
     let profile = chrome::profile_dir();
-    let process = chrome::launch(&executable, &profile, true).map_err(|e| e.to_string())?;
-    let (port, path) = process.devtools_port().map_err(|e| e.to_string())?;
+    // 修复原因/依据：chrome::launch 内含最长 15s 的同步 DevToolsActivePort sleep 轮询，必须移出异步 worker。
+    let (process, port, path) = tokio::task::spawn_blocking(move || {
+        let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
+        let process = chrome::launch(&executable, &profile, true).map_err(|e| e.to_string())?;
+        let (port, path) = process.devtools_port().map_err(|e| e.to_string())?;
+        Ok::<_, String>((process, port, path))
+    })
+    .await
+    .map_err(|e| format!("启动外部浏览器任务异常终止: {e}"))??;
     let ws_url = chrome::browser_ws_url(port, &path);
     Ok((ws_url, Some(process)))
 }

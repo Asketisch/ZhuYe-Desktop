@@ -134,6 +134,7 @@ impl ShellSession {
             ));
         }
         let mut command = tokio::process::Command::new(&argv[0]);
+        crate::win_process::apply_windows_no_window_tokio(&mut command);
         command
             .args(&argv[1..])
             .current_dir(cwd)

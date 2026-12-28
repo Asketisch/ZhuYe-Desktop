@@ -130,3 +130,27 @@ fn legacy_default_dock_tabs_migrate_to_empty_while_custom_tabs_stay() {
     assert_eq!(kept.shell_ui.open_kinds, vec!["inspector", "review"]);
     assert_eq!(kept.shell_ui.active_kind, "review");
 }
+
+#[test]
+fn corrupt_preferences_file_creates_backup_before_defaulting() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("gpui-prefs.json");
+    std::fs::write(&path, b"{ broken json").unwrap();
+
+    let store = PreferencesStore::load_from(Some(path.clone()));
+    assert_eq!(store.snapshot().theme, ThemePreference::System);
+
+    let backups: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("gpui-prefs.json.corrupt."))
+        .collect();
+    assert_eq!(
+        backups.len(),
+        1,
+        "损坏的偏好文件必须先生成备份: {backups:?}"
+    );
+    let content = std::fs::read_to_string(dir.path().join(&backups[0])).unwrap();
+    assert_eq!(content, "{ broken json");
+}

@@ -74,6 +74,14 @@ pub(super) fn execute_plugin_http(
         .and_then(|b| b.as_str())
         .unwrap_or_default()
         .to_string();
+    const MAX_HTTP_REQUEST_BYTES: usize = 1024 * 1024;
+    if body.len() > MAX_HTTP_REQUEST_BYTES {
+        return Err(format!(
+            "host-http 请求体超出上限 ({} > {} 字节)",
+            body.len(),
+            MAX_HTTP_REQUEST_BYTES
+        ));
+    }
     let url_owned = url_s.to_string();
     let fut = async move {
         // 修复原因/依据：解析并校验全部目标 IP，再用 resolve_to_addrs 钉死连接目标以防 SSRF 与 DNS 重绑定。
@@ -179,20 +187,26 @@ fn is_blocked_ssrf_ip(ip: std::net::IpAddr) -> bool {
                 || v4.is_unspecified()
                 || v4.is_broadcast()
                 || v4.is_multicast()
-                // CGNAT 100.64.0.0/10（含 Tailscale/内网）与 0.0.0.0/8
+                // CGNAT 100.64.0.0/10、0.0.0.0/8、RFC2544 198.18.0.0/15 与 RFC5737 文档保留网段
                 || oct[0] == 0
                 || (oct[0] == 100 && (64..=127).contains(&oct[1]))
+                || (oct[0] == 198 && (oct[1] == 18 || oct[1] == 19))
+                || (oct[0] == 192 && oct[1] == 0 && oct[2] == 2)
+                || (oct[0] == 198 && oct[1] == 51 && oct[2] == 100)
+                || (oct[0] == 203 && oct[1] == 0 && oct[2] == 113)
         }
         std::net::IpAddr::V6(v6) => {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_blocked_ssrf_ip(std::net::IpAddr::V4(v4));
             }
             let segs = v6.segments();
-            // 修复原因/依据：拦截 NAT64 (64:ff9b::/96, 64:ff9b:1::/48) 与废弃 IPv4-compatible (::/96) 以防绕过 SSRF 检查。
+            // 修复原因/依据：拦截 NAT64、6to4 (2002::/16)、Teredo (2001:0000::/32) 与废弃 IPv4-compatible (::/96) 以防绕过 SSRF 检查。
             let is_nat64 = segs[0] == 0x0064
                 && segs[1] == 0xff9b
                 && (segs[2] == 0x0001 || segs[2..6] == [0, 0, 0, 0]);
             let is_ipv4_compat = segs[..6] == [0, 0, 0, 0, 0, 0];
+            let is_6to4 = segs[0] == 0x2002;
+            let is_teredo = segs[0] == 0x2001 && segs[1] == 0x0000;
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
@@ -200,6 +214,8 @@ fn is_blocked_ssrf_ip(ip: std::net::IpAddr) -> bool {
                 || v6.is_unicast_link_local()
                 || is_nat64
                 || is_ipv4_compat
+                || is_6to4
+                || is_teredo
         }
     }
 }

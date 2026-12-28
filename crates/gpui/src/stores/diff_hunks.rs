@@ -45,7 +45,8 @@ pub fn parse_unified_diff(diff: &str) -> Vec<DiffHunk> {
             }
         };
 
-    for line in diff.split('\n') {
+    for raw_line in diff.split('\n') {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
         if let Some(caps) = header_re.captures(line) {
             finish(&mut hunks, &mut current, complete, changed);
             old_count = caps

@@ -54,8 +54,25 @@ pub fn redact_config(cfg: &ZhuyeConfig) -> ZhuyeConfig {
     if let Some(ws) = out.web_search.as_mut() {
         redact_opt(&mut ws.api_key);
         redact_opt(&mut ws.tavily_api_key);
+        if let Some(proxy) = ws.proxy.as_mut() {
+            *proxy = redact_url_password(proxy);
+        }
         for backend in &mut ws.backends {
             redact_opt(&mut backend.api_key);
+        }
+    }
+    if let Some(notif) = out.notifications.as_mut()
+        && let Some(url) = notif.webhook_url.as_mut()
+    {
+        // Webhook URL 常含签发令牌或密钥路径参数，统一按 URL 规则脱敏。
+        *url = redact_url_password(url);
+    }
+    for mkt in out.plugins.marketplaces.values_mut() {
+        if let Some(url) = mkt.url.as_mut() {
+            *url = redact_url_password(url);
+        }
+        if let Some(headers) = mkt.headers.as_mut() {
+            redact_hash_headers(headers);
         }
     }
     if let Some(lf) = out.hooks.langfuse_tracker.as_mut() {
@@ -207,6 +224,11 @@ pub fn restore_redacted_secrets(parsed: &mut ZhuyeConfig, current: &ZhuyeConfig)
             orig_ws.and_then(|w| w.tavily_api_key.as_deref()),
             "web_search.tavily_api_key",
         )?;
+        restore_url_password(
+            &mut ws.proxy,
+            orig_ws.and_then(|w| w.proxy.as_deref()),
+            "web_search.proxy",
+        )?;
         for (idx, backend) in ws.backends.iter_mut().enumerate() {
             // 修复原因/依据：endpoint 变更后不得回填旧后端密钥，防止密钥被重导向新端点。
             let orig_key = orig_ws
@@ -226,6 +248,34 @@ pub fn restore_redacted_secrets(parsed: &mut ZhuyeConfig, current: &ZhuyeConfig)
                 orig_key,
                 &format!("web_search.backends[{idx}].api_key"),
             )?;
+        }
+    }
+    if let Some(notif) = parsed.notifications.as_mut() {
+        restore_url_password(
+            &mut notif.webhook_url,
+            current
+                .notifications
+                .as_ref()
+                .and_then(|n| n.webhook_url.as_deref()),
+            "notifications.webhook_url",
+        )?;
+    }
+    for (name, mkt) in parsed.plugins.marketplaces.iter_mut() {
+        let orig = current.plugins.marketplaces.get(name);
+        restore_url_password(
+            &mut mkt.url,
+            orig.and_then(|m| m.url.as_deref()),
+            &format!("plugins.marketplaces.{name}.url"),
+        )?;
+        if let Some(headers) = mkt.headers.as_mut() {
+            let orig_headers = orig.and_then(|m| m.headers.as_ref());
+            for (k, v) in headers.iter_mut() {
+                restore_string(
+                    v,
+                    orig_headers.and_then(|h| h.get(k).map(String::as_str)),
+                    &format!("plugins.marketplaces.{name}.headers.{k}"),
+                )?;
+            }
         }
     }
     if let Some(lf) = parsed.hooks.langfuse_tracker.as_mut() {

@@ -32,17 +32,36 @@ impl BackgroundSessionsStore {
 
     fn evict_if_over_cap(&mut self) {
         while self.by_session.len() > MAX_BACKGROUND_SESSIONS {
-            let candidate = self
-                .lru_order
-                .iter()
-                .position(|id| {
-                    self.by_session
-                        .get(id)
-                        .is_some_and(|s| !s.is_session_active() && !s.has_pending_interaction())
+            // 修复原因/依据：优先回收空闲远程会话与普通空闲会话，避免强制挤掉活跃生成或挂起审批的会话。
+            let idle_remote = self.lru_order.iter().position(|id| {
+                self.by_session.get(id).is_some_and(|s| {
+                    s.remote_host.is_some()
+                        && !s.is_session_active()
+                        && !s.has_pending_interaction()
                 })
-                .unwrap_or(0);
+            });
+            let idle_any = self.lru_order.iter().position(|id| {
+                self.by_session
+                    .get(id)
+                    .is_some_and(|s| !s.is_session_active() && !s.has_pending_interaction())
+            });
+            let active_no_pending = self.lru_order.iter().position(|id| {
+                self.by_session
+                    .get(id)
+                    .is_some_and(|s| !s.has_pending_interaction())
+            });
+            let candidate = idle_remote.or(idle_any).or(active_no_pending).unwrap_or(0);
             let evicted_id = self.lru_order.remove(candidate);
-            self.by_session.remove(&evicted_id);
+            if let Some(evicted) = self.by_session.remove(&evicted_id)
+                && (evicted.is_session_active() || evicted.has_pending_interaction())
+            {
+                tracing::warn!(
+                    session_id = %evicted_id,
+                    active = evicted.is_session_active(),
+                    pending = evicted.has_pending_interaction(),
+                    "后台会话缓存已满，被迫驱逐活跃或带挂起交互的会话快照"
+                );
+            }
         }
     }
 
@@ -51,10 +70,7 @@ impl BackgroundSessionsStore {
         if session_id.is_empty() {
             return;
         }
-        if !fg.is_session_active()
-            && !fg.has_pending_interaction()
-            && !(fg.remote_host.is_some() && !fg.turns.is_empty())
-        {
+        if !fg.is_session_active() && !fg.has_pending_interaction() {
             self.clear(session_id);
             return;
         }
@@ -86,13 +102,27 @@ impl BackgroundSessionsStore {
             ..AgentState::new()
         };
 
-        let _ = reduce_event(&mut temp_state, event);
+        let effects = reduce_event(&mut temp_state, event);
+        if effects.quota_exhausted.is_some()
+            || effects.routing_failover.is_some()
+            || effects.error_failover_check.is_some()
+        {
+            tracing::warn!(
+                session_id = %session_id,
+                quota = effects.quota_exhausted.is_some(),
+                routing = effects.routing_failover.is_some(),
+                error_check = effects.error_failover_check.is_some(),
+                "后台会话触发模型配额或故障切换信号"
+            );
+        }
 
-        if matches!(
+        if matches!(&event.msg, EventMsg::TurnAborted(_)) {
+            close_streaming_turns(&mut temp_state.current, TurnRunStatus::Aborted);
+        } else if matches!(
             &event.msg,
-            EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_) | EventMsg::ShutdownComplete
+            EventMsg::TurnComplete(_) | EventMsg::ShutdownComplete
         ) {
-            close_streaming_turns(&mut temp_state.current);
+            close_streaming_turns(&mut temp_state.current, TurnRunStatus::Done);
             if matches!(&event.msg, EventMsg::ShutdownComplete) {
                 mark_active_tasks_killed(&mut temp_state.current);
             }
@@ -130,7 +160,7 @@ impl BackgroundSessionsStore {
         let mut changed = false;
         for (sid, sess) in &mut self.by_session {
             if sess.is_session_active() && !live_bg_ids.contains(sid) {
-                close_streaming_turns(sess);
+                close_streaming_turns(sess, TurnRunStatus::Done);
                 mark_active_tasks_killed(sess);
                 changed = true;
             }
@@ -222,15 +252,17 @@ pub(in crate::stores) fn merge_turns_preserving_live(
                 })
         });
         if let Some(idx) = match_pos {
-            // 保留直播态 Turn ID（`Submission.id`），确保重同步后到来的 delta 继续命中该 Turn。
-            if live_turn.status == TurnRunStatus::Streaming
-                || live_turn.items.len() >= merged[idx].items.len()
-            {
+            // 修复原因/依据：LagGap 丢包后残缺的 Streaming 直播态不得整轮覆盖磁盘上更完整的回放项，
+            // 仅在 live 条目不少于回放时整轮替换；否则保留回放项并沿用 live id（若仍 Streaming 则保留状态）。
+            if live_turn.items.len() >= merged[idx].items.len() {
                 merged[idx] = live_turn.clone();
             } else {
                 merged[idx].id = live_turn.id.clone();
                 if live_turn.rollout_id.is_some() {
                     merged[idx].rollout_id = live_turn.rollout_id.clone();
+                }
+                if live_turn.status == TurnRunStatus::Streaming {
+                    merged[idx].status = TurnRunStatus::Streaming;
                 }
             }
         } else {
@@ -240,7 +272,7 @@ pub(in crate::stores) fn merge_turns_preserving_live(
     merged
 }
 
-fn close_streaming_turns(sess: &mut SessionState) {
+fn close_streaming_turns(sess: &mut SessionState, target_status: TurnRunStatus) {
     let still_streaming: Vec<String> = sess
         .turns
         .iter()
@@ -248,7 +280,7 @@ fn close_streaming_turns(sess: &mut SessionState) {
         .map(|t| t.id.clone())
         .collect();
     for tid in still_streaming {
-        mark_turn(&mut sess.turns, &tid, TurnRunStatus::Done, None, None);
+        mark_turn(&mut sess.turns, &tid, target_status, None, None);
     }
 }
 

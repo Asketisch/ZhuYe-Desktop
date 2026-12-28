@@ -258,7 +258,7 @@ impl BrowserActuator {
             downloads: guard.downloads.clone(),
             cef_runtime,
             playwright_cli,
-            message: None,
+            message: guard.last_fault_message.clone(),
             ime_bounds,
         }
     }
@@ -328,6 +328,18 @@ pub(in crate::browser_backend) fn apply_engine_event(guard: &mut ActuatorInner, 
         }
         EngineEvent::EngineFault { tab_id, message } => {
             tracing::warn!(target: "zhuye_browser", ?tab_id, %message, "浏览器引擎运行事件");
+            guard.last_fault_message = Some(message);
+            // 修复原因/依据：Sidecar 断链或引擎进程崩溃后必须回收死句柄与事件任务，否则 ensure_ready 快速路径将永久返回死句柄。
+            if tab_id.is_none() {
+                if let Some(cancel) = guard.events_task_cancel.take() {
+                    cancel.cancel();
+                }
+                guard.engine = None;
+                guard.tabs.clear();
+                guard.tab_order.clear();
+                guard.active_tab = None;
+                guard.ime_bounds = None;
+            }
         }
         EngineEvent::ImeBoundsChanged {
             tab_id,

@@ -112,9 +112,12 @@ impl BrowserCanvasView {
                 BrowserShortcut::Reload => self.reload_page(cx),
                 BrowserShortcut::NewTab => self.open_new_tab(None, cx),
             }
+            cx.stop_propagation();
             return;
         }
         self.dispatch_input(key_down_to_cdp(event), cx);
+        // 修复原因/依据：防止受控网页内按 Esc 或快捷键冒泡到根视图误中断运行中回合。
+        cx.stop_propagation();
     }
 
     pub(super) fn handle_key_up(

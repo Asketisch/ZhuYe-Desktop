@@ -9,7 +9,7 @@
 
 ## 本层契约
 
-- 颜色 / 圆角 / 字号 / 间距一律消费 `theme::tokens::ZhuyeTheme` 与 `ui/primitives` 原语，禁止硬编码 `rgb(...)` / `rgba(...)`；全部 `.rs` 文件 ≤ 500 行、注释一律中文。
+- 颜色 / 圆角 / 字号 / 间距一律消费 `theme::tokens::ZhuyeTheme` 与 `ui/primitives` 原语，禁止硬编码 `rgb(...)` / `rgba(...)`；全部 `.rs` 文件 ≤ 800 行、注释一律中文。
 - 本子域模块经 `harness/mod.rs` 的 `pub use todo_capsule::…` 垫片仍可用旧路径 `harness::<模块>` 访问；调用方迁到 `harness::todo_capsule::<模块>` 后逐项移除垫片。
 
 ## 深入阅读

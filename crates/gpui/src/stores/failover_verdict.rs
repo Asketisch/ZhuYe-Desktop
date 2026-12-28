@@ -144,10 +144,12 @@ fn is_auth_error(signal: ErrorSignal<'_>) -> bool {
     if signal.code == "AUTH_FAILED" {
         return true;
     }
-    if signal.code == "PROVIDER_ERROR" && parse_provider_status(signal.message) == Some(401) {
-        return true;
+    if signal.code == "PROVIDER_ERROR" {
+        // 修复原因/依据：收紧 unauthorized 子串匹配至 PROVIDER_ERROR，避免普通工具/网络错误文本误判为密钥失效。
+        return parse_provider_status(signal.message) == Some(401)
+            || signal.message.to_ascii_lowercase().contains("unauthorized");
     }
-    signal.message.to_ascii_lowercase().contains("unauthorized")
+    false
 }
 
 /// 对非 `ALL_CREDENTIALS_EXHAUSTED` 顶层错误分类：优先按精确错误码与上游 `classify_exhaustion` 判决。

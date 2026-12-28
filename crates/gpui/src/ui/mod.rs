@@ -465,6 +465,8 @@ impl Render for HarnessAppShell {
                             (s.about_open, s.palette_open, s.inbox_open)
                         })
                         .unwrap_or((false, false, false));
+                    let consent_open = crate::stores::PluginUiStore::handle(cx)
+                        .is_some_and(|h| h.read(cx).peek_consent().is_some());
                     if about_open {
                         if let Some(h) = cx.try_global::<ShellUiHandle>().cloned() {
                             h.0.update(cx, |s, cx| {
@@ -476,6 +478,8 @@ impl Render for HarnessAppShell {
                         ShellActions::toggle_palette(Some(false), cx);
                     } else if inbox_open {
                         ShellActions::toggle_inbox(cx);
+                    } else if consent_open {
+                        // 权限同意弹窗开启期间不得借 Esc 静默中断底层回合。
                     } else if let Some(host) = cx.try_global::<HostRuntime>().cloned()
                         && let Some(h) = cx.try_global::<AgentStoreHandle>().cloned()
                         && crate::stores::queue::select_is_turn_running(h.0.read(cx).state())

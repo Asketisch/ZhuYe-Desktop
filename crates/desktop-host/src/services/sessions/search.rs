@@ -63,14 +63,25 @@ fn scan_session_file_sync(
     ascii_prefilter: bool,
 ) -> anyhow::Result<(usize, Option<String>)> {
     use std::io::BufRead;
+    const MAX_LINE_BYTES: usize = 2 * 1024 * 1024;
     let file = std::fs::File::open(path)?;
-    let reader = std::io::BufReader::new(file);
+    let mut reader = std::io::BufReader::new(file);
     let needle_bytes = needle.as_bytes();
     let mut match_count = 0usize;
     let mut snippet: Option<String> = None;
+    let mut buf: Vec<u8> = Vec::with_capacity(8192);
 
-    for line in reader.lines() {
-        let line = line?;
+    loop {
+        buf.clear();
+        let n = reader.read_until(b'\n', &mut buf)?;
+        if n == 0 {
+            break;
+        }
+        // 修复原因/依据：超长 JSONL 单行（如巨型工具输出）跳过 serde 解析，避免单行 OOM。
+        if buf.len() > MAX_LINE_BYTES {
+            continue;
+        }
+        let line = String::from_utf8_lossy(&buf);
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -127,25 +138,39 @@ fn search_sessions_sync(
             .all(|b| b.is_ascii() && !b.is_ascii_control() && b != b'"' && b != b'\\');
     let mut hits: Vec<SessionSearchHit> = Vec::new();
     for info in candidates {
-        let Some(path) = rollout_index::find_session_path(base, info.session_id).or_else(|| {
-            archive
-                .as_deref()
-                .and_then(|a| rollout_index::find_session_path(a, info.session_id))
-        }) else {
+        // 修复原因/依据：同时扫描轮转分片（.N.jsonl），避免长会话早期消息无法被搜索到。
+        let shard_paths = crate::session_replay::session_files(base, &info.session_id)
+            .ok()
+            .filter(|v| !v.is_empty())
+            .or_else(|| {
+                archive
+                    .as_deref()
+                    .and_then(|a| crate::session_replay::session_files(a, &info.session_id).ok())
+                    .filter(|v| !v.is_empty())
+            });
+        let Some(paths) = shard_paths else {
             continue;
         };
-        let (match_count, snippet) = match scan_session_file_sync(&path, needle, ascii_prefilter) {
-            Ok(res) => res,
-            Err(e) => {
-                tracing::debug!(
-                    session_id = %info.session_id,
-                    path = %path.display(),
-                    err = %e,
-                    "replay failed; skipping"
-                );
-                continue;
+        let mut match_count = 0usize;
+        let mut snippet: Option<String> = None;
+        for path in paths {
+            match scan_session_file_sync(&path, needle, ascii_prefilter) {
+                Ok((count, snip)) => {
+                    match_count += count;
+                    if snippet.is_none() {
+                        snippet = snip;
+                    }
+                }
+                Err(e) => {
+                    tracing::debug!(
+                        session_id = %info.session_id,
+                        path = %path.display(),
+                        err = %e,
+                        "replay failed; skipping"
+                    );
+                }
             }
-        };
+        }
         if match_count > 0 {
             hits.push(SessionSearchHit {
                 session_id: info.session_id.to_string(),

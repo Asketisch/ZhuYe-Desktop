@@ -64,6 +64,14 @@ pub fn search_files_at(
         });
     }
     let cap = max_results.unwrap_or(200).clamp(1, 500);
+    if query.trim().is_empty() {
+        return Ok(FileSearchResult {
+            root: root.display().to_string(),
+            query: query.to_string(),
+            hits: Vec::new(),
+            truncated: false,
+        });
+    }
     if rank.unwrap_or_default() == SearchRank::Bm25 {
         return Ok(bm25_search(&root, query, cap));
     }
@@ -158,8 +166,25 @@ pub fn bm25_search(root: &Path, query: &str, cap: usize) -> FileSearchResult {
     }
 }
 
+const MAX_SEARCH_DEPTH: usize = 32;
+const MAX_VISITED_FILES: usize = 10_000;
+
 fn collect_candidates(dir: &Path, terms: &[String], candidates: &mut Vec<(String, usize, String)>) {
-    if candidates.len() >= BM25_CANDIDATE_LIMIT {
+    let mut visited = 0usize;
+    collect_candidates_inner(dir, terms, 0, &mut visited, candidates);
+}
+
+fn collect_candidates_inner(
+    dir: &Path,
+    terms: &[String],
+    depth: usize,
+    visited: &mut usize,
+    candidates: &mut Vec<(String, usize, String)>,
+) {
+    if candidates.len() >= BM25_CANDIDATE_LIMIT
+        || depth > MAX_SEARCH_DEPTH
+        || *visited >= MAX_VISITED_FILES
+    {
         return;
     }
     let Ok(read) = std::fs::read_dir(dir) else {
@@ -168,7 +193,7 @@ fn collect_candidates(dir: &Path, terms: &[String], candidates: &mut Vec<(String
     let mut entries: Vec<_> = read.filter_map(|e| e.ok()).collect();
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
-        if candidates.len() >= BM25_CANDIDATE_LIMIT {
+        if candidates.len() >= BM25_CANDIDATE_LIMIT || *visited >= MAX_VISITED_FILES {
             return;
         }
         let name = entry.file_name().to_string_lossy().to_string();
@@ -184,8 +209,9 @@ fn collect_candidates(dir: &Path, terms: &[String], candidates: &mut Vec<(String
         }
         let path = entry.path();
         if ft.is_dir() {
-            collect_candidates(&path, terms, candidates);
+            collect_candidates_inner(&path, terms, depth + 1, visited, candidates);
         } else if ft.is_file() && entry.metadata().is_ok_and(|meta| meta.len() < 512 * 1024) {
+            *visited += 1;
             let Ok(content) = std::fs::read_to_string(&path) else {
                 continue;
             };
@@ -209,7 +235,28 @@ pub(super) fn search_walk(
     hits: &mut Vec<FileSearchHit>,
     truncated: &mut bool,
 ) {
-    if *truncated {
+    if query.trim().is_empty() || *truncated {
+        return;
+    }
+    let query_lower = query.to_lowercase();
+    let mut visited = 0usize;
+    search_walk_inner(dir, &query_lower, 0, &mut visited, cap, hits, truncated);
+}
+
+fn search_walk_inner(
+    dir: &Path,
+    query_lower: &str,
+    depth: usize,
+    visited: &mut usize,
+    cap: usize,
+    hits: &mut Vec<FileSearchHit>,
+    truncated: &mut bool,
+) {
+    if *truncated || depth > MAX_SEARCH_DEPTH {
+        return;
+    }
+    if *visited >= MAX_VISITED_FILES {
+        *truncated = true;
         return;
     }
     let Ok(read) = std::fs::read_dir(dir) else {
@@ -219,6 +266,10 @@ pub(super) fn search_walk(
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
         if *truncated {
+            return;
+        }
+        if *visited >= MAX_VISITED_FILES {
+            *truncated = true;
             return;
         }
         let name = entry.file_name().to_string_lossy().to_string();
@@ -233,16 +284,32 @@ pub(super) fn search_walk(
         }
         let path = entry.path();
         if ft.is_dir() {
-            search_walk(&path, query, cap, hits, truncated);
+            search_walk_inner(&path, query_lower, depth + 1, visited, cap, hits, truncated);
         } else if ft.is_file() && entry.metadata().is_ok_and(|meta| meta.len() < 512 * 1024) {
-            search_file(&path, query, hits, cap, truncated);
+            *visited += 1;
+            search_file_lower(&path, query_lower, hits, cap, truncated);
         }
     }
 }
 
+#[cfg(test)]
 pub(super) fn search_file(
     path: &Path,
     query: &str,
+    hits: &mut Vec<FileSearchHit>,
+    cap: usize,
+    truncated: &mut bool,
+) {
+    if query.trim().is_empty() || *truncated {
+        return;
+    }
+    let query_lower = query.to_lowercase();
+    search_file_lower(path, &query_lower, hits, cap, truncated);
+}
+
+fn search_file_lower(
+    path: &Path,
+    query_lower: &str,
     hits: &mut Vec<FileSearchHit>,
     cap: usize,
     truncated: &mut bool,
@@ -253,9 +320,8 @@ pub(super) fn search_file(
     let Ok(content) = std::fs::read_to_string(path) else {
         return;
     };
-    let query_lower = query.to_lowercase();
     for (i, line) in content.lines().enumerate() {
-        if line.to_lowercase().contains(&query_lower) {
+        if line.to_lowercase().contains(query_lower) {
             if hits.len() >= cap {
                 *truncated = true;
                 return;

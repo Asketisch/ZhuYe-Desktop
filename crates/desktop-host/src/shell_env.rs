@@ -278,13 +278,25 @@ fn capture_login_shell_path() -> Result<String, String> {
         .stdout
         .take()
         .ok_or_else(|| "capture stdout unavailable".to_string())?;
-    // 后台并发排空 stdout，避免用户 shell 输出超过 64KiB 管道缓冲区时死锁等待。
+    // 后台并发排空 stdout，避免用户 shell 输出超过 64KiB 管道缓冲区时死锁等待，同时封顶缓冲防 OOM。
     let reader = std::thread::Builder::new()
         .name("zhuye-path-stdout".into())
         .spawn(move || {
-            let mut out = Vec::new();
-            let res = stdout.read_to_end(&mut out);
-            res.map(|_| out)
+            const MAX_ENV_CAPTURE_BYTES: usize = 512 * 1024;
+            let mut out = Vec::with_capacity(4096);
+            let mut chunk = [0u8; 8192];
+            loop {
+                match stdout.read(&mut chunk) {
+                    Ok(0) => return Ok(out),
+                    Ok(n) => {
+                        let room = MAX_ENV_CAPTURE_BYTES.saturating_sub(out.len());
+                        if room > 0 {
+                            out.extend_from_slice(&chunk[..n.min(room)]);
+                        }
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
         })
         .map_err(|e| format!("spawn stdout reader: {e}"))?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
@@ -295,6 +307,14 @@ fn capture_login_shell_path() -> Result<String, String> {
                 std::thread::sleep(std::time::Duration::from_millis(25));
             }
             Ok(None) => {
+                // 修复原因/依据：已设置 process_group(0)，超时必须向负 pid 进程组发 SIGKILL，避免 shell 子孙进程滞留。
+                let pid = child.id() as i32;
+                if pid > 0 {
+                    // SAFETY: 对刚派生且自建进程组的子进程组发送 SIGKILL。
+                    unsafe {
+                        libc::kill(-pid, libc::SIGKILL);
+                    }
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!("{shell} env capture timed out after 4s"));

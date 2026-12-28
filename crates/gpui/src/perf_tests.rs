@@ -129,7 +129,7 @@ async fn terminal_vte_ingests_high_density_ansi_stream_within_budget(cx: &mut Te
 
 #[gpui_kit::test]
 async fn harness_boot_and_route_switch_stay_within_budget(cx: &mut TestAppContext) {
-    // 预热静态词典并核对 49 个命名空间已合入（1500+ 条目）。
+    // 预热静态词典并核对 97 个命名空间已合入（3400+ 条目）。
     let dict_started = Instant::now();
     let entries = catalog().len();
     let dict_elapsed = dict_started.elapsed();

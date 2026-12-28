@@ -25,16 +25,88 @@ fn same_worktree_path(a: &str, b: &Path) -> bool {
 }
 
 pub(crate) fn run_git_at(cwd: &Path, args: &[&str]) -> HostResult<std::process::Output> {
+    const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+    // stdout 留出略高于 MAX_GIT_DIFF_BYTES 的探测余量，用于准确触发截断尾标并避免分配数百 MB。
+    const MAX_STDOUT_BYTES: usize = MAX_GIT_DIFF_BYTES + 1024;
+    const MAX_STDERR_BYTES: usize = 256 * 1024;
+
+    use std::io::Read;
     let mut cmd = StdCommand::new("git");
     crate::win_process::apply_windows_no_window_std(&mut cmd);
-    cmd.current_dir(cwd)
+    let mut child = cmd
+        .current_dir(cwd)
         .env("GIT_LITERAL_PATHSPECS", "1")
         .args(["-c", "core.quotepath=off"])
         .args(args)
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .map_err(|e| HostError {
             msg: format!("spawn git: {e}"),
-        })
+        })?;
+
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let stdout_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stdout_pipe {
+            let mut limited = r.by_ref().take(MAX_STDOUT_BYTES as u64);
+            let _ = limited.read_to_end(&mut buf);
+            // 排空剩余字节以防 git 因 SIGPIPE 误报非零状态码。
+            let mut sink = [0u8; 8192];
+            while let Ok(n) = r.read(&mut sink) {
+                if n == 0 {
+                    break;
+                }
+            }
+        }
+        buf
+    });
+    let stderr_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stderr_pipe {
+            let mut limited = r.by_ref().take(MAX_STDERR_BYTES as u64);
+            let _ = limited.read_to_end(&mut buf);
+            let mut sink = [0u8; 4096];
+            while let Ok(n) = r.read(&mut sink) {
+                if n == 0 {
+                    break;
+                }
+            }
+        }
+        buf
+    });
+
+    let deadline = std::time::Instant::now() + GIT_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(HostError {
+                        msg: format!("git 命令超时（>{}s）", GIT_TIMEOUT.as_secs()),
+                    });
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(HostError {
+                    msg: format!("wait git: {e}"),
+                });
+            }
+        }
+    };
+    let stdout = stdout_handle.join().unwrap_or_default();
+    let stderr = stderr_handle.join().unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 /// 查询指定仓库目录的 `git status`。

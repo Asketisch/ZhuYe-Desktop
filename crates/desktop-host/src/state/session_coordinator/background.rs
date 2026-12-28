@@ -102,6 +102,12 @@ pub(super) fn start_forwarder(
                             ),
                         );
                         route_event(&inner.sessions, &thread, sid, mode_ev);
+                        // 修复原因/依据：Lagged 若丢弃 TurnComplete/TurnAborted，会导致 running/active_turns 永久卡死。
+                        if !thread.has_active_turns() {
+                            let mut state = inner.sessions.bg_state.lock();
+                            state.running.remove(&target_sid);
+                            state.active_turns.remove(&target_sid);
+                        }
                     }
                     continue;
                 }
@@ -130,6 +136,10 @@ pub(super) fn start_forwarder(
             }
             route_event(&inner.sessions, &thread, sid, event);
         }
+        inner
+            .sessions
+            .forwarder_count
+            .fetch_sub(1, Ordering::Relaxed);
         tracing::warn!("[zhuye-gui] session forward task exited (AgentThread closed)");
     });
 }

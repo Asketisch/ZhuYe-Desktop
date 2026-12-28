@@ -160,7 +160,8 @@ pub(crate) fn desktop_engine() -> Result<&'static WasmEngine, String> {
     Ok(engine)
 }
 
-static COMPONENT_CACHE: OnceLock<Mutex<HashMap<String, Component>>> = OnceLock::new();
+static CACHE_CLOCK: AtomicU64 = AtomicU64::new(1);
+static COMPONENT_CACHE: OnceLock<Mutex<HashMap<String, (u64, Component)>>> = OnceLock::new();
 
 fn read_wasm_bounded(wasm_path: &Path) -> Result<Vec<u8>, String> {
     use std::io::Read;
@@ -224,9 +225,10 @@ pub(crate) fn load_verified_component(
 
     let sha = sha256_hex(&bytes);
     let cache = COMPONENT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Ok(guard) = cache.lock()
-        && let Some(hit) = guard.get(&sha)
+    if let Ok(mut guard) = cache.lock()
+        && let Some((last_used, hit)) = guard.get_mut(&sha)
     {
+        *last_used = CACHE_CLOCK.fetch_add(1, Ordering::Relaxed);
         CACHE_HITS.fetch_add(1, Ordering::Relaxed);
         return Ok((sha, hit.clone()));
     }
@@ -236,12 +238,18 @@ pub(crate) fn load_verified_component(
     let component =
         Component::from_binary(engine, &bytes).map_err(|e| format!("编译 WASM 组件失败: {e}"))?;
     if let Ok(mut guard) = cache.lock() {
-        if guard.len() >= MAX_COMPONENT_CACHE
-            && let Some(evict_key) = guard.keys().next().cloned()
+        // 修复原因/依据：改用单调时钟真 LRU 淘汰，防止 HashMap 桶遍历随机逐出高频活跃插件组件。
+        if !guard.contains_key(&sha)
+            && guard.len() >= MAX_COMPONENT_CACHE
+            && let Some(evict_key) = guard
+                .iter()
+                .min_by_key(|(_, (used, _))| *used)
+                .map(|(k, _)| k.clone())
         {
             guard.remove(&evict_key);
         }
-        guard.insert(sha.clone(), component.clone());
+        let tick = CACHE_CLOCK.fetch_add(1, Ordering::Relaxed);
+        guard.insert(sha.clone(), (tick, component.clone()));
     }
     Ok((sha, component))
 }

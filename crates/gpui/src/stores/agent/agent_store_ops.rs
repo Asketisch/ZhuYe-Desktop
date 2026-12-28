@@ -32,17 +32,67 @@ impl AgentStore {
         agent: MinimalAgent,
         cx: &mut Context<Self>,
     ) {
+        let snapshot = self
+            .state
+            .current
+            .pending_approvals
+            .iter()
+            .find(|a| a.id == id)
+            .cloned();
+        let target_sid = self.state.current.loaded_session_id.clone();
         self.state.current.pending_approvals.retain(|a| a.id != id);
-        agent.clone().spawn_task(async move {
-            let res = if is_hook {
-                services::agent::hook_approval(&agent, id, decision).await
-            } else {
-                services::agent::tool_approval(&agent, id, decision).await
-            };
-            if let Err(err) = res {
-                tracing::error!(error = %err, "发送审批回执失败");
-            }
-        });
+        if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
+            let id_bg = id.clone();
+            let weak = cx.entity().downgrade();
+            cx.spawn(async move |_, cx| {
+                let res = host
+                    .spawn_agent(|agent| async move {
+                        if is_hook {
+                            services::agent::hook_approval(&agent, id_bg, decision).await
+                        } else {
+                            services::agent::tool_approval(&agent, id_bg, decision).await
+                        }
+                    })
+                    .await;
+                let err_msg = match res {
+                    Ok(Ok(_)) => return,
+                    Ok(Err(e)) => e.msg,
+                    Err(je) => format!("审批回执任务异常终止: {je}"),
+                };
+                tracing::error!(error = %err_msg, "发送审批回执失败");
+                let _ = weak.update(cx, |store, cx| {
+                    if let Some(item) = snapshot
+                        && store.state.current.loaded_session_id == target_sid
+                        && !store
+                            .state
+                            .current
+                            .pending_approvals
+                            .iter()
+                            .any(|a| a.id == item.id)
+                    {
+                        store.state.current.pending_approvals.push(item);
+                    }
+                    push_toast(
+                        &mut store.state,
+                        ToastKind::Error,
+                        format!("发送审批回执失败：{err_msg}"),
+                    );
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else {
+            agent.clone().spawn_task(async move {
+                let res = if is_hook {
+                    services::agent::hook_approval(&agent, id, decision).await
+                } else {
+                    services::agent::tool_approval(&agent, id, decision).await
+                };
+                if let Err(err) = res {
+                    tracing::error!(error = %err, "发送审批回执失败");
+                }
+            });
+        }
         cx.notify();
     }
 
@@ -54,15 +104,64 @@ impl AgentStore {
         agent: MinimalAgent,
         cx: &mut Context<Self>,
     ) {
+        let snapshot = self
+            .state
+            .current
+            .pending_questions
+            .iter()
+            .find(|q| q.id == id)
+            .cloned();
+        let target_sid = self.state.current.loaded_session_id.clone();
         self.state.current.pending_questions.retain(|q| q.id != id);
         crate::stores::turns_question::apply_optimistic_question_response(
             &mut self.state.current.turns,
             &id,
             &answers,
         );
-        agent.clone().spawn_task(async move {
-            let _ = services::agent::ask_user_question_response_typed(&agent, id, answers).await;
-        });
+        if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
+            let weak = cx.entity().downgrade();
+            cx.spawn(async move |_, cx| {
+                let res = host
+                    .spawn_agent(|agent| async move {
+                        services::agent::ask_user_question_response_typed(&agent, id, answers).await
+                    })
+                    .await;
+                let err_msg = match res {
+                    Ok(Ok(_)) => return,
+                    Ok(Err(e)) => e.msg,
+                    Err(je) => format!("回答回执任务异常终止: {je}"),
+                };
+                tracing::error!(error = %err_msg, "发送问题回答失败");
+                let _ = weak.update(cx, |store, cx| {
+                    if let Some(item) = snapshot
+                        && store.state.current.loaded_session_id == target_sid
+                        && !store
+                            .state
+                            .current
+                            .pending_questions
+                            .iter()
+                            .any(|q| q.id == item.id)
+                    {
+                        store.state.current.pending_questions.push(item);
+                    }
+                    push_toast(
+                        &mut store.state,
+                        ToastKind::Error,
+                        format!("发送问题回答失败：{err_msg}"),
+                    );
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else {
+            agent.clone().spawn_task(async move {
+                if let Err(err) =
+                    services::agent::ask_user_question_response_typed(&agent, id, answers).await
+                {
+                    tracing::error!(error = %err, "发送问题回答失败");
+                }
+            });
+        }
         cx.notify();
     }
 
@@ -74,10 +173,57 @@ impl AgentStore {
         agent: MinimalAgent,
         cx: &mut Context<Self>,
     ) {
+        let snapshot = self
+            .state
+            .current
+            .pending_ask_user
+            .iter()
+            .find(|u| u.id == id)
+            .cloned();
+        let target_sid = self.state.current.loaded_session_id.clone();
         self.state.current.pending_ask_user.retain(|u| u.id != id);
-        agent.clone().spawn_task(async move {
-            let _ = services::agent::ask_user_input_response(&agent, id, text).await;
-        });
+        if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
+            let weak = cx.entity().downgrade();
+            cx.spawn(async move |_, cx| {
+                let res = host
+                    .spawn_agent(|agent| async move {
+                        services::agent::ask_user_input_response(&agent, id, text).await
+                    })
+                    .await;
+                let err_msg = match res {
+                    Ok(Ok(_)) => return,
+                    Ok(Err(e)) => e.msg,
+                    Err(je) => format!("询问回执任务异常终止: {je}"),
+                };
+                tracing::error!(error = %err_msg, "发送自由文本回答失败");
+                let _ = weak.update(cx, |store, cx| {
+                    if let Some(item) = snapshot
+                        && store.state.current.loaded_session_id == target_sid
+                        && !store
+                            .state
+                            .current
+                            .pending_ask_user
+                            .iter()
+                            .any(|u| u.id == item.id)
+                    {
+                        store.state.current.pending_ask_user.push(item);
+                    }
+                    push_toast(
+                        &mut store.state,
+                        ToastKind::Error,
+                        format!("发送回答失败：{err_msg}"),
+                    );
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else {
+            agent.clone().spawn_task(async move {
+                if let Err(err) = services::agent::ask_user_input_response(&agent, id, text).await {
+                    tracing::error!(error = %err, "发送自由文本回答失败");
+                }
+            });
+        }
         cx.notify();
     }
 
@@ -89,10 +235,45 @@ impl AgentStore {
         agent: MinimalAgent,
         cx: &mut Context<Self>,
     ) {
-        self.state.current.pending_plan = None;
-        agent.clone().spawn_task(async move {
-            let _ = services::agent::plan_approval(&agent, id, choice).await;
-        });
+        let snapshot = self.state.current.pending_plan.take();
+        let target_sid = self.state.current.loaded_session_id.clone();
+        if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
+            let weak = cx.entity().downgrade();
+            cx.spawn(async move |_, cx| {
+                let res = host
+                    .spawn_agent(|agent| async move {
+                        services::agent::plan_approval(&agent, id, choice).await
+                    })
+                    .await;
+                let err_msg = match res {
+                    Ok(Ok(_)) => return,
+                    Ok(Err(e)) => e.msg,
+                    Err(je) => format!("计划审批任务异常终止: {je}"),
+                };
+                tracing::error!(error = %err_msg, "发送计划审批回执失败");
+                let _ = weak.update(cx, |store, cx| {
+                    if let Some(item) = snapshot
+                        && store.state.current.loaded_session_id == target_sid
+                        && store.state.current.pending_plan.is_none()
+                    {
+                        store.state.current.pending_plan = Some(item);
+                    }
+                    push_toast(
+                        &mut store.state,
+                        ToastKind::Error,
+                        format!("计划审批发送失败：{err_msg}"),
+                    );
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else {
+            agent.clone().spawn_task(async move {
+                if let Err(err) = services::agent::plan_approval(&agent, id, choice).await {
+                    tracing::error!(error = %err, "发送计划审批回执失败");
+                }
+            });
+        }
         cx.notify();
     }
 
@@ -103,19 +284,73 @@ impl AgentStore {
         agent: MinimalAgent,
         cx: &mut Context<Self>,
     ) {
+        let snapshot = self
+            .state
+            .current
+            .pending_elicitations
+            .iter()
+            .find(|e| e.id == response.id)
+            .cloned();
+        let target_sid = self.state.current.loaded_session_id.clone();
         self.state
             .current
             .pending_elicitations
             .retain(|e| e.id != response.id);
-        agent.clone().spawn_task(async move {
-            let _ = services::agent::mcp_elicitation_response(
-                &agent,
-                response.id,
-                response.action,
-                response.content,
-            )
-            .await;
-        });
+        if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
+            let weak = cx.entity().downgrade();
+            cx.spawn(async move |_, cx| {
+                let res = host
+                    .spawn_agent(|agent| async move {
+                        services::agent::mcp_elicitation_response(
+                            &agent,
+                            response.id,
+                            response.action,
+                            response.content,
+                        )
+                        .await
+                    })
+                    .await;
+                let err_msg = match res {
+                    Ok(Ok(_)) => return,
+                    Ok(Err(e)) => e.msg,
+                    Err(je) => format!("MCP 征询回执任务异常终止: {je}"),
+                };
+                tracing::error!(error = %err_msg, "发送 MCP 征询回执失败");
+                let _ = weak.update(cx, |store, cx| {
+                    if let Some(item) = snapshot
+                        && store.state.current.loaded_session_id == target_sid
+                        && !store
+                            .state
+                            .current
+                            .pending_elicitations
+                            .iter()
+                            .any(|e| e.id == item.id)
+                    {
+                        store.state.current.pending_elicitations.push(item);
+                    }
+                    push_toast(
+                        &mut store.state,
+                        ToastKind::Error,
+                        format!("MCP 征询回执失败：{err_msg}"),
+                    );
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else {
+            agent.clone().spawn_task(async move {
+                if let Err(err) = services::agent::mcp_elicitation_response(
+                    &agent,
+                    response.id,
+                    response.action,
+                    response.content,
+                )
+                .await
+                {
+                    tracing::error!(error = %err, "发送 MCP 征询回执失败");
+                }
+            });
+        }
         cx.notify();
     }
 
@@ -300,6 +535,8 @@ impl AgentStore {
             return;
         };
 
+        let start_ws_gen = self.pending_workspace_gen;
+        let expected_sid = self.state.current.loaded_session_id.clone();
         cx.spawn(async move |weak, cx| {
             let agent_for_promote = host.agent.clone();
             let res = host
@@ -323,6 +560,8 @@ impl AgentStore {
                         NavController::trigger_session_refresh(cx);
                     } else if let Some(remote_sid) = turn_res.bound_session_id
                         && this.state.current.loaded_session_id.is_none()
+                        && this.binding_target_sid.is_none()
+                        && this.pending_workspace_gen == start_ws_gen
                     {
                         this.promote_pending_remote_session(
                             remote_sid,
@@ -339,12 +578,24 @@ impl AgentStore {
                 }
                 Ok(Err(msg)) => {
                     tracing::error!(error = %msg, "提交用户消息到 Agent 失败");
-                    this.fail_submission_dispatch(&sub_id, created_sid.as_deref(), msg, cx);
+                    this.fail_submission_dispatch(
+                        &sub_id,
+                        created_sid.as_deref(),
+                        expected_sid.as_deref(),
+                        msg,
+                        cx,
+                    );
                 }
                 Err(join_err) => {
                     let msg = format!("提交任务异常终止: {join_err}");
                     tracing::error!(error = %msg, "提交用户消息任务 panic/取消");
-                    this.fail_submission_dispatch(&sub_id, created_sid.as_deref(), msg, cx);
+                    this.fail_submission_dispatch(
+                        &sub_id,
+                        created_sid.as_deref(),
+                        expected_sid.as_deref(),
+                        msg,
+                        cx,
+                    );
                 }
             });
         })
@@ -387,19 +638,18 @@ impl AgentStore {
                     .find(|t| t.id == bg_turn.id)
                 {
                     for item in &bg_turn.items {
-                        let skip_dup = matches!(
-                            item,
-                            TurnItem::UserText { .. } | TurnItem::UserAttachments { .. }
-                        ) && cur_turn.items.iter().any(|existing| {
-                            matches!(
-                                (existing, item),
-                                (TurnItem::UserText { .. }, TurnItem::UserText { .. })
-                                    | (
-                                        TurnItem::UserAttachments { .. },
-                                        TurnItem::UserAttachments { .. }
-                                    )
-                            )
-                        });
+                        // 按内容而非仅按枚举变体去重，防止建连期发送的第二条用户消息被误丢。
+                        let skip_dup = match item {
+                            TurnItem::UserText { text } => cur_turn.items.iter().any(|existing| {
+                                matches!(existing, TurnItem::UserText { text: et } if et == text)
+                            }),
+                            TurnItem::UserAttachments { attachments } => {
+                                cur_turn.items.iter().any(|existing| {
+                                    matches!(existing, TurnItem::UserAttachments { attachments: ea } if ea == attachments)
+                                })
+                            }
+                            _ => false,
+                        };
                         if !skip_dup {
                             cur_turn.items.push(item.clone());
                         }
@@ -439,30 +689,39 @@ impl AgentStore {
         &mut self,
         sub_id: &str,
         clear_created_sid: Option<&str>,
+        expected_sid: Option<&str>,
         msg: String,
         cx: &mut Context<Self>,
     ) {
+        let cur_sid = self.state.current.loaded_session_id.as_deref();
+        let belongs_to_current = match clear_created_sid {
+            Some(created) => cur_sid == Some(created),
+            None => cur_sid == expected_sid,
+        };
         if let Some(created) = clear_created_sid
-            && self.state.current.loaded_session_id.as_deref() == Some(created)
+            && cur_sid == Some(created)
         {
             self.state.current.loaded_session_id = None;
         }
-        mark_turn(
-            &mut self.state.current.turns,
-            sub_id,
-            TurnRunStatus::Aborted,
-            None,
-            None,
-        );
-        append_item(
-            &mut self.state.current.turns,
-            sub_id,
-            TurnItem::Error {
-                code: "SUBMIT_ERROR".to_string(),
-                message: msg.clone(),
-            },
-        );
-        self.state.current.last_error = Some(msg.clone());
+        // 修复原因/依据：提交失败回调到达时若用户已切换会话，仅弹 Toast 不得污染新会话的 Turn 与 last_error。
+        if belongs_to_current {
+            mark_turn(
+                &mut self.state.current.turns,
+                sub_id,
+                TurnRunStatus::Aborted,
+                None,
+                None,
+            );
+            append_item(
+                &mut self.state.current.turns,
+                sub_id,
+                TurnItem::Error {
+                    code: "SUBMIT_ERROR".to_string(),
+                    message: msg.clone(),
+                },
+            );
+            self.state.current.last_error = Some(msg.clone());
+        }
         push_toast(&mut self.state, ToastKind::Error, msg);
         cx.notify();
     }

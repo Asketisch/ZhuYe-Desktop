@@ -182,12 +182,17 @@ impl AgentStore {
         self.state.current.worktree_intent = None;
         push_toast(&mut self.state, ToastKind::Info, toast_msg);
         if let Some(sid) = bound_sid {
-            // 修复原因/依据：转正预分配会话 ID 时重置 seq_tracker，避免继承空窗口滞后状态。
-            self.seq_tracker.reset();
-            self.state.current.loaded_session_id = Some(sid.clone());
-            if let Some(prefs) = cx.try_global::<PreferencesStore>() {
-                promote_new_session_prefs(prefs, &sid);
-                prefs.write_draft(NEW_SESSION_DRAFT_KEY, "");
+            let can_adopt = self.binding_target_sid.is_none()
+                && (self.state.current.loaded_session_id.is_none()
+                    || self.state.current.loaded_session_id.as_deref() == Some(sid.as_str()));
+            if can_adopt {
+                // 修复原因/依据：转正预分配会话 ID 时重置 seq_tracker 并避免覆盖用户刚切换到的其他会话。
+                self.seq_tracker.reset();
+                self.state.current.loaded_session_id = Some(sid.clone());
+                if let Some(prefs) = cx.try_global::<PreferencesStore>() {
+                    promote_new_session_prefs(prefs, &sid);
+                    prefs.write_draft(NEW_SESSION_DRAFT_KEY, "");
+                }
             }
         }
         cx.notify();
@@ -303,11 +308,13 @@ impl AgentStore {
                     optimistic_turn_id = Some(turn_id);
                 }
             }
+            let steer_sid = self.state.current.loaded_session_id.clone();
             let preview_rb = preview.clone();
             let rollback = Box::new(
                 move |store: &mut Self, err_msg: &str, cx: &mut Context<Self>| {
-                    // 修复原因/依据：Op::Steer 失败时回滚尾部乐观消息并重新入队，防止用户消息看似已发却静默丢失。
-                    if let Some(ref tid) = optimistic_turn_id
+                    // 修复原因/依据：Op::Steer 失败时回滚尾部乐观消息并重新入队，且仅在未切会话时动当前 Turn。
+                    if store.state.current.loaded_session_id == steer_sid
+                        && let Some(ref tid) = optimistic_turn_id
                         && let Some(turn) =
                             store.state.current.turns.iter_mut().find(|t| &t.id == tid)
                     {

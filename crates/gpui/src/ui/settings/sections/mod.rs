@@ -406,7 +406,7 @@ pub fn render_appearance_section(t: &ZhuyeTheme, cx: &App) -> AnyElement {
                         t,
                     )
                     .on_click(|_, _, cx| {
-                        if let Some(p) = cx.try_global::<PreferencesStore>() {
+                        if let Some(p) = cx.try_global::<PreferencesStore>().cloned() {
                             p.update(|d| {
                                 d.ui_prefs.compact_density =
                                     if d.ui_prefs.compact_density == CompactDensity::Compact {
@@ -415,6 +415,8 @@ pub fn render_appearance_section(t: &ZhuyeTheme, cx: &App) -> AnyElement {
                                         CompactDensity::Compact
                                     };
                             });
+                            let ui_prefs = p.snapshot().ui_prefs;
+                            ThemeState::set_prefs(ui_prefs, cx);
                             cx.refresh_windows();
                         }
                     }),

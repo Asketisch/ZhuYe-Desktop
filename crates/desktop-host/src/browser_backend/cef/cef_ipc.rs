@@ -66,39 +66,51 @@ pub(in crate::browser_backend) async fn dispatch_sidecar_msg(
                 let _ = (tab_id, mach_port, width, height, scale_factor, sink);
             }
             FrameTransportHandle::ShmTripleBuffer { shm_path, seq } => {
-                let mut guard = inner.lock().await;
-                let shm_root = guard.shm_dir.path().canonicalize().ok();
-                if let Some((reader, last_seq, current_path)) = guard.shm_readers.get_mut(&tab_id) {
+                let frame_payload = {
+                    let mut guard = inner.lock().await;
+                    let shm_root = guard.shm_dir.path().canonicalize().ok();
+                    let Some((reader, last_seq, current_path)) = guard.shm_readers.get_mut(&tab_id)
+                    else {
+                        return;
+                    };
                     if current_path.as_os_str() != std::ffi::OsStr::new(&shm_path) {
                         // 修复原因/依据：防止不可信 Sidecar 通过FrameReady 传入任意路径或符号链接诱使宿主 mmap。
                         let candidate = PathBuf::from(&shm_path);
-                        let safe_shm = shm_root.as_ref().is_some_and(|root| {
-                            std::fs::symlink_metadata(&candidate)
-                                .is_ok_and(|m| m.file_type().is_file())
-                                && candidate.canonicalize().is_ok_and(|c| c.starts_with(root))
+                        let canonical = shm_root.as_ref().and_then(|root| {
+                            let is_regular = std::fs::symlink_metadata(&candidate)
+                                .is_ok_and(|m| m.file_type().is_file());
+                            if !is_regular {
+                                return None;
+                            }
+                            let c = candidate.canonicalize().ok()?;
+                            c.starts_with(root).then_some(c)
                         });
-                        if !safe_shm {
+                        let Some(safe_path) = canonical else {
                             tracing::warn!(path = %shm_path, "拒绝重开越界或非普通文件 SHM 路径");
                             return;
-                        }
-                        if let Ok(new_reader) = ShmTripleBufferReader::open(&shm_path) {
+                        };
+                        if let Ok(new_reader) = ShmTripleBufferReader::open(&safe_path) {
                             *reader = new_reader;
-                            *current_path = candidate;
+                            *current_path = safe_path;
                             *last_seq = 0;
                         }
                     }
-                    if let Some(frame) =
-                        reader.read_if_newer((*last_seq).min(seq.saturating_sub(1)))
-                    {
-                        *last_seq = frame.seq;
-                        sink.emit_browser_frame_v2(BrowserFramePayload::RawBgra {
-                            tab_id,
-                            width: frame.width,
-                            height: frame.height,
-                            scale_factor: frame.scale_factor,
-                            bytes: Arc::new(frame.bgra),
-                        });
-                    }
+                    reader
+                        .read_if_newer((*last_seq).min(seq.saturating_sub(1)))
+                        .map(|frame| {
+                            *last_seq = frame.seq;
+                            BrowserFramePayload::RawBgra {
+                                tab_id,
+                                width: frame.width,
+                                height: frame.height,
+                                scale_factor: frame.scale_factor,
+                                bytes: Arc::new(frame.bgra),
+                            }
+                        })
+                };
+                // 修复原因/依据：释放 SidecarInner 锁后再投递帧给 UI sink，避免回调重入或 UI 投递慢阻塞控制命令。
+                if let Some(payload) = frame_payload {
+                    sink.emit_browser_frame_v2(payload);
                 }
             }
         },

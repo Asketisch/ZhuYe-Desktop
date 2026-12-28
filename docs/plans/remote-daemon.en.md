@@ -4,7 +4,7 @@
   <a href="remote-daemon.md">中文</a> · <b>English</b>
 </p>
 
-> **Status**: **Same-user Tailscale identity verification (multi-path CLI probe + WHOIS), manual peer IP/host probing, persistent config/secrets (`remote.toml` + `zhuye-secrets`), the multi-route P2P HTTP/WebSocket server (default port `4732`), and cross-desktop shared workspace UI are implemented inside the optional `remote-connect` Sidecar extension (`crates/remote-ipc/` + `crates/remote-host/` + `plugins/remote-connect/`) — clean desktop installs bind zero ports and run zero probes until installed & enabled; standalone OS background service wrappers and native mobile apps remain planned work.**
+> **Status**: **Same-user Tailscale identity verification (multi-path CLI probe + WHOIS), manual peer IP/host probing, persistent config/secrets (`remote.toml` + `zhuye-secrets`), the multi-route P2P HTTP/WebSocket server (default port `4732`), and cross-desktop shared workspace UI are implemented inside the optional `remote-connect` Sidecar extension (`crates/remote-ipc/` + `crates/remote-host/` + `plugins/remote-connect/`) — clean desktop installs bind zero ports and run zero probes until installed & enabled; the native mobile client is maintained in the sibling repository `Asketisch/ZhuYe-Mobile` (iOS / Android), while standalone OS background service wrappers remain planned work.**
 > **Scope**: Documents the shipped Tailscale Desktop-to-Desktop shared workspace architecture alongside future OS daemon packaging and mobile companion plans.
 > **Related**: [ssh-remote.en.md](ssh-remote.en.md) (SSH remote sessions & `gh-proxy` CLI provisioning); [../architecture/capabilities.en.md](../architecture/capabilities.en.md) §1/§2.
 
@@ -29,11 +29,11 @@ Optional detached OS service packaging extending the embedded GUI P2P server:
 - **Service management**: add OS service templates (`launchd` on macOS, `systemd --user` on Linux, Windows Service), PID/health probing, and detach/reattach semantics so closing all desktop windows does not stop the P2P listener.
 - **Additional transport options**: complement Tailscale WireGuard direct access with optional TLS reverse proxying and finer per-user ACLs when cross-user sharing is desired.
 
-### 2.2 Mobile Companion (iOS / Tablet) Blueprint
+### 2.2 Mobile Companion (iOS / Android)
 
 1. **Discovery & read-only telemetry (server-ready)**: mobile clients over Tailscale MagicDNS can already query `GET /status`, `/v1/identity`, and `/v1/workspaces` for active workspace and model telemetry.
-2. **Interactive control client (endpoints ready, native app unbuilt)**: a lightweight mobile client can connect directly to `/v1/ws/session` (`zhuye_protocol::{Submission, Event}`) to render streamed responses, diffs, and approval prompts while keeping execution and OS sandboxing on the desktop host.
+2. **Interactive control client (separate repository)**: the native pure-Rust mobile client is maintained in the sibling repository `Asketisch/ZhuYe-Mobile`, connecting directly to `/v1/ws/session` and `/v1/ws/pty` (`zhuye_protocol::{Submission, Event}`) while keeping execution and OS sandboxing on the desktop host.
 
 ## 3. Explicit Non-Claims
 
-- No detached `zhuye daemon` OS service wrapper exists yet (closing the desktop application stops the embedded Tailscale server), nor is there a native iOS / Android client codebase or build script in this repository.
+- No detached `zhuye daemon` OS service wrapper exists yet (closing the desktop application stops the embedded Tailscale server). The native iOS / Android client codebase and build scripts live in the separate `Asketisch/ZhuYe-Mobile` repository rather than in this repository.

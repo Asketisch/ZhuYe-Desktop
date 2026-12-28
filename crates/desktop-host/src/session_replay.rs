@@ -47,20 +47,85 @@ pub fn session_files(base: &Path, id: &ThreadId) -> std::io::Result<Vec<PathBuf>
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
         Err(e) => return Err(e),
     }
-    out.sort_by(|a, b| {
-        let rank = |path: &Path| {
-            path.file_stem()
-                .and_then(|s| s.to_str())
-                .and_then(|s| s.rsplit_once('.'))
-                .and_then(|(_, suffix)| suffix.parse::<usize>().ok())
-                .unwrap_or(0)
-        };
-        a.parent()
-            .cmp(&b.parent())
-            .then_with(|| rank(b).cmp(&rank(a)))
-            .then_with(|| a.cmp(b))
-    });
+    out.sort_by(|a, b| sort_session_paths(a, b));
     Ok(out)
+}
+
+fn sort_session_paths(a: &Path, b: &Path) -> std::cmp::Ordering {
+    let rank = |path: &Path| {
+        path.file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.rsplit_once('.'))
+            .and_then(|(_, suffix)| suffix.parse::<usize>().ok())
+            .unwrap_or(0)
+    };
+    a.parent()
+        .cmp(&b.parent())
+        .then_with(|| rank(b).cmp(&rank(a)))
+        .then_with(|| a.cmp(b))
+}
+
+/// 单次遍历会话树批量收集多个会话的文件列表，消除调用方逐会话全树扫盘（O(N×M) → O(M)）。
+pub fn session_files_map(
+    base: &Path,
+    ids: &std::collections::HashSet<ThreadId>,
+) -> std::io::Result<std::collections::HashMap<ThreadId, Vec<PathBuf>>> {
+    let mut map: std::collections::HashMap<ThreadId, Vec<PathBuf>> =
+        std::collections::HashMap::new();
+    if ids.is_empty() {
+        return Ok(map);
+    }
+    let id_lookup: std::collections::HashMap<String, ThreadId> =
+        ids.iter().map(|id| (id.to_string(), *id)).collect();
+    match std::fs::read_dir(base) {
+        Ok(entries) => collect_session_files_map(entries, &id_lookup, &mut map)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(map),
+        Err(e) => return Err(e),
+    }
+    for paths in map.values_mut() {
+        paths.sort_by(|a, b| sort_session_paths(a, b));
+    }
+    Ok(map)
+}
+
+fn collect_session_files_map(
+    entries: std::fs::ReadDir,
+    id_lookup: &std::collections::HashMap<String, ThreadId>,
+    out: &mut std::collections::HashMap<ThreadId, Vec<PathBuf>>,
+) -> std::io::Result<()> {
+    for entry in entries {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let path = entry.path();
+        if kind.is_dir() {
+            collect_session_files_map(std::fs::read_dir(&path)?, id_lookup, out)?;
+        } else if kind.is_file() && path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
+            let matched = match first_line_session_id(&path)? {
+                Some(meta) => id_lookup.get(&meta).copied(),
+                None => path
+                    .file_name()
+                    .and_then(|f| f.to_str())
+                    .and_then(|f| f.strip_suffix(".jsonl"))
+                    .and_then(|stem| {
+                        let base_id = stem
+                            .rsplit_once('.')
+                            .and_then(|(prefix, suffix)| {
+                                suffix
+                                    .parse::<usize>()
+                                    .ok()
+                                    .filter(|n| *n >= 1)
+                                    .map(|_| prefix)
+                            })
+                            .unwrap_or(stem);
+                        id_lookup.get(base_id).copied()
+                    }),
+            };
+            if let Some(tid) = matched {
+                out.entry(tid).or_default().push(path);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn collect_session_files(

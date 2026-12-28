@@ -4,7 +4,7 @@
   <b>中文</b> · <a href="remote-daemon.en.md">English</a>
 </p>
 
-> **状态**：**Tailscale 同账号身份认证（多策略 CLI 探测 + WHOIS）、手动远端 IP/候选地址探测、配置与凭据持久化（`remote.toml` + `zhuye-secrets`）、完整多路由 P2P HTTP/WebSocket 服务端（默认端口 `4732`）及跨桌面共享工作区 UI 已作为可选扩展 `remote-connect`（`crates/remote-ipc/` + `crates/remote-host/` + `plugins/remote-connect/`）落地，洁净安装包默认零端口监听与零启动探测；独立 OS 后台守护进程包装与移动端原生 App 仍在规划中。**
+> **状态**：**Tailscale 同账号身份认证（多策略 CLI 探测 + WHOIS）、手动远端 IP/候选地址探测、配置与凭据持久化（`remote.toml` + `zhuye-secrets`）、完整多路由 P2P HTTP/WebSocket 服务端（默认端口 `4732`）及跨桌面共享工作区 UI 已作为可选扩展 `remote-connect`（`crates/remote-ipc/` + `crates/remote-host/` + `plugins/remote-connect/`）落地，洁净安装包默认零端口监听与零启动探测；独立原生移动端已作为兄弟仓库 `Asketisch/ZhuYe-Mobile`（iOS / Android）推进，本仓库内的独立 OS 后台守护进程包装仍在规划中。**
 > **定位**：汇总 Tailscale 桌面端 P2P 共享工作区架构与未来常驻守护 / 移动端扩展蓝图，严格区分「仓库已落地的代码事实」与「待立项实现项」。
 > **关联**：[ssh-remote.md](ssh-remote.md)（SSH 远程驱动与 `gh-proxy` 本机/远端 CLI 引导）；[../architecture/capabilities.md](../architecture/capabilities.md) §1/§2。
 
@@ -29,11 +29,11 @@
 - **生命周期管理**：补充 OS 后台托管模板（macOS `launchd`、Linux `systemd --user`、Windows Service）与 PID / 状态探活，支持关闭桌面窗口后会话继续在后台运行并随时重连挂接。
 - **跨网穿透补充**：在 Tailscale WireGuard 内网直连之外，按需支持 TLS / 反向代理与多用户 RBAC 细粒度权限控制。
 
-### 2.2 移动端（iOS / 平板）接入蓝图
+### 2.2 移动端（iOS / Android）接入说明
 
 1. **发现与巡检层（后端就绪）**：移动端可通过 Tailscale MagicDNS 访问 `GET /status`、`/v1/identity` 与 `/v1/workspaces` 查看同账号桌面端在线状态、共享目录与活动会话。
-2. **全功能控制层（架构预留，缺原生客户端工程）**：移动端客户端直接对接现有 `/v1/ws/session` 双向 WebSocket 协议流（复用 `zhuye_protocol::{Submission, Event}`），展示流式输出、Diff 与待审批 Takeover 卡片，并保持桌面端作为执行与沙箱权威宿主机。
+2. **全功能控制层（独立仓库）**：独立纯 Rust 原生移动客户端已在兄弟仓库 `Asketisch/ZhuYe-Mobile` 中维护，直接对接本端 `/v1/ws/session` 与 `/v1/ws/pty` 双向 WebSocket 协议流（复用 `zhuye_protocol::{Submission, Event}`），桌面端保持作为执行与沙箱权威宿主机。
 
 ## 3. 明确未承诺事项
 
-- 当前仓库**不存在**独立的 `zhuye daemon` OS 服务包装（关闭全部桌面窗口时内置 Tailscale 服务端随之停止），也**不存在**可构建打包的原生 iOS / Android 客户端工程或构建脚本。
+- 当前仓库**不存在**独立的 `zhuye daemon` OS 服务包装（关闭全部桌面窗口时内置 Tailscale 服务端随之停止）；原生 iOS / Android 客户端工程位于独立的 `Asketisch/ZhuYe-Mobile` 仓库，不在本仓库内打包构建。

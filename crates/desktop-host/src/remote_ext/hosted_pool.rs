@@ -136,9 +136,27 @@ impl HostedSessionPool {
         }
 
         let ws_path = require_shared_workspace(agent, workspace, false).map_err(|(_, msg)| msg)?;
+        // 修复原因/依据：限制独立托管流并发上限，防止异常对端反复建链耗尽桌面宿主资源。
+        const MAX_HOSTED_STREAMS: usize = 32;
+        if self
+            .streams
+            .lock()
+            .await
+            .values()
+            .filter(|e| !e.is_live())
+            .count()
+            >= MAX_HOSTED_STREAMS
+        {
+            return Err("too many concurrent hosted sessions (max 32)".to_string());
+        }
         let sid = requested_sid.unwrap_or_default();
-        let (preload, initial_mode, hydrated, has_records, session_ws) =
-            load_recovery_materials(agent, sid).await;
+        // 修复原因/依据：新建会话尚无 rollout 记录，跳过 load_recovery_materials 避免无意义全树扫描。
+        let (preload, initial_mode, hydrated, has_records, session_ws) = if requested_sid.is_some()
+        {
+            load_recovery_materials(agent, sid).await
+        } else {
+            (Vec::new(), None, None, false, None)
+        };
         if has_records {
             verify_session_workspace_access(&roots, session_ws.as_deref(), Some(&ws_path))
                 .map_err(|(_, msg)| msg)?;

@@ -89,10 +89,20 @@ pub(crate) async fn install_market_skill_accel(
             .is_ok()
         {
             let unpack_dir = tmp.path().join("unpacked");
-            if std::fs::create_dir_all(&unpack_dir).is_ok()
-                && extract_tar_archive_safely(&archive_path, &unpack_dir).is_ok()
-                && let Some(skill_dir) = find_skill_root(&unpack_dir, parsed.slug.as_deref())
-            {
+            let slug = parsed.slug.clone();
+            let repo_name = parsed.repo.clone();
+            let src_owned = source.to_string();
+            let out_owned = out_dir.to_path_buf();
+            // 修复原因/依据：归档解压、目录遍历与原子替换属于阻塞 I/O，必须移出异步 worker。
+            let installed = tokio::task::spawn_blocking(move || -> HostResult<Option<PathBuf>> {
+                if std::fs::create_dir_all(&unpack_dir).is_err()
+                    || extract_tar_archive_safely(&archive_path, &unpack_dir).is_err()
+                {
+                    return Ok(None);
+                }
+                let Some(skill_dir) = find_skill_root(&unpack_dir, slug.as_deref()) else {
+                    return Ok(None);
+                };
                 let raw =
                     std::fs::read_to_string(skill_dir.join("SKILL.md")).map_err(|e| HostError {
                         msg: format!("读取 SKILL.md 失败: {e}"),
@@ -100,16 +110,23 @@ pub(crate) async fn install_market_skill_accel(
                 let meta = zhuye_skills::parse_skill_str(&raw).map_err(|e| HostError {
                     msg: format!("解析 SKILL.md 失败: {e}"),
                 })?;
-                enforce_scan(source, &meta)?;
+                enforce_scan(&src_owned, &meta)?;
                 let name = if meta.name.trim().is_empty() {
-                    parsed.slug.clone().unwrap_or_else(|| parsed.repo.clone())
+                    slug.unwrap_or(repo_name)
                 } else {
                     meta.name.trim().to_string()
                 };
                 zhuye_skills::validate_skill_dir_name(&name)
                     .map_err(|e| HostError { msg: e.to_string() })?;
-                let target = out_dir.join(&name);
+                let target = out_owned.join(&name);
                 stage_and_swap_dir(&skill_dir, &target)?;
+                Ok(Some(target))
+            })
+            .await
+            .map_err(|e| HostError {
+                msg: format!("安装技能解压任务异常终止: {e}"),
+            })??;
+            if let Some(target) = installed {
                 return Ok(target);
             }
         }

@@ -264,19 +264,20 @@ pub fn rewind_and_resubmit(req: RewindResubmitRequest, cx: &mut App) {
     cx.spawn(async move |cx| {
         let rewind_bg = req.rewind_id.clone();
         let target_sid_bg = target_sid.clone();
+        let agent_bg = host.agent.clone();
         let res = host
-            .spawn_agent(|agent| async move {
+            .spawn_transition(async move {
                 if let Some(sid_str) = target_sid_bg.as_deref()
                     && let Ok(tid) = ThreadId::parse_str(sid_str)
-                    && agent.model_registry_ready()
-                    && agent.bound_session_id() != Some(tid)
+                    && agent_bg.model_registry_ready()
+                    && agent_bg.bound_session_id() != Some(tid)
                 {
-                    services::sessions::bind_session(&agent, tid).await?;
+                    services::sessions::bind_session(&agent_bg, tid).await?;
                 }
                 if req.was_running {
-                    let _ = services::agent::interrupt(&agent, None).await;
+                    let _ = services::agent::interrupt(&agent_bg, None).await;
                 }
-                services::agent::rewind(&agent, Some(rewind_bg)).await
+                services::agent::rewind(&agent_bg, Some(rewind_bg)).await
             })
             .await;
 

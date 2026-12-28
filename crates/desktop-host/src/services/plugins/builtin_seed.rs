@@ -212,7 +212,7 @@ pub async fn seed_bundled_plugins_for_agent(agent: &MinimalAgent) -> HostResult<
     let outcome = {
         let _config_write = agent.inner.config_write_lock.lock().await;
         let _mount = agent.inner.plugin_mount_lock.lock().await;
-        let _disk = super::plugin_disk_lock().await;
+        let _disk = super::plugin_disk_lock().await?;
         seed_bundled_plugins_into(&bundled_dir, &plugins_root, &disabled_snapshot)?
     };
 

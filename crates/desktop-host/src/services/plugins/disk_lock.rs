@@ -22,34 +22,44 @@ impl Drop for PluginDiskGuard {
     }
 }
 
-/// 获取插件目录跨进程排他写锁（与 CLI/多窗口隔离并发写）。
-pub(crate) async fn acquire_plugin_disk_lock() -> PluginDiskGuard {
+/// 获取插件目录跨进程排他写锁（与 CLI/多窗口隔离并发写，失败时 fail-closed）。
+pub(crate) async fn acquire_plugin_disk_lock() -> HostResult<PluginDiskGuard> {
     static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
     let inproc = LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
         .await;
-    let file = tokio::task::spawn_blocking(|| {
-        let root = zhuye_plugin::default_plugins_root()?;
-        std::fs::create_dir_all(&root).ok()?;
+    // 修复原因/依据：锁文件打开或加锁失败时不得静默放行，避免 Desktop 与 CLI 并发写坏 installed_plugins.json。
+    let file = tokio::task::spawn_blocking(|| -> HostResult<File> {
+        let root = zhuye_plugin::default_plugins_root().ok_or_else(|| HostError {
+            msg: "无法解析插件根目录，拒绝无锁写入插件状态".into(),
+        })?;
+        std::fs::create_dir_all(&root).map_err(|e| HostError {
+            msg: format!("创建插件目录失败: {e}"),
+        })?;
         let lock_path = root.join(".plugins.lock");
         let f = OpenOptions::new()
             .create(true)
             .read(true)
             .write(true)
             .truncate(false)
-            .open(lock_path)
-            .ok()?;
-        let _ = f.lock_exclusive();
-        Some(f)
+            .open(&lock_path)
+            .map_err(|e| HostError {
+                msg: format!("打开插件跨进程锁文件失败 ({}): {e}", lock_path.display()),
+            })?;
+        f.lock_exclusive().map_err(|e| HostError {
+            msg: format!("获取插件跨进程排他锁失败 ({}): {e}", lock_path.display()),
+        })?;
+        Ok(f)
     })
     .await
-    .ok()
-    .flatten();
-    PluginDiskGuard {
+    .map_err(|e| HostError {
+        msg: format!("插件跨进程锁任务异常终止: {e}"),
+    })??;
+    Ok(PluginDiskGuard {
         _inproc: inproc,
-        _file: file,
-    }
+        _file: Some(file),
+    })
 }
 
 /// 比较两个版本号是否满足 `a > b`（优先完整 SemVer 2.0.0，非标准串回退数字段比较）。

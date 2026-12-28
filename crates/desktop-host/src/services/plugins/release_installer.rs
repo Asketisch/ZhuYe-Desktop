@@ -233,7 +233,7 @@ pub async fn download_and_install_release_plugin(
     // 文件名,无锁保存会把并行安装 / 卸载正在落盘的临时文件改名带走,对方随即以
     // 「状态文件 IO 失败」告败。
     if let Ok(pid) = zhuye_plugin::PluginId::parse_user_input(&plugin_id) {
-        let _disk = super::plugin_disk_lock().await;
+        let _disk = super::plugin_disk_lock().await?;
         let mut mgr = super::load_plugin_manager()?;
         mgr.record_checksum(&pid, zhuye_plugin::PluginScope::User, &actual_sha)
             .map_err(|e| HostError {

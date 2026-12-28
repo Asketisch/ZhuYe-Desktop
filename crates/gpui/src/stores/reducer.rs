@@ -67,6 +67,8 @@ pub struct ReduceEffects {
     pub extensions_rescanned: bool,
     pub side_channel_changed: bool,
     pub subagent_status_updated: bool,
+    /// 会话标题更新或分叉完成时触发侧栏会话列表刷新。
+    pub refresh_sessions: bool,
 }
 
 /// 需要按活跃语言物化为 `TurnItem::SystemNote` 的延时系统提示。
@@ -485,14 +487,86 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
             }
         }
         EventMsg::SteerDrained(ev) => diagnostics::apply_steer_drained(ev, &mut effects),
-        EventMsg::HookStarted(_)
-        | EventMsg::HookFinished(_)
-        | EventMsg::HookInvocationRequest(_)
-        | EventMsg::SteerQueued(_)
-        | EventMsg::SessionTitleUpdated(_)
-        | EventMsg::PendingInteractions(_)
-        | EventMsg::SessionForked(_)
-        | EventMsg::Custom(_) => {}
+        EventMsg::PendingInteractions(ev) => {
+            if state.current.loaded_session_id.as_deref()
+                == Some(ev.session_id.to_string().as_str())
+                || state.current.loaded_session_id.is_none()
+            {
+                let mut known_ids: Vec<String> = state
+                    .current
+                    .pending_approvals
+                    .iter()
+                    .map(|a| a.id.clone())
+                    .collect();
+                known_ids.extend(state.current.pending_questions.iter().map(|q| q.id.clone()));
+                known_ids.extend(state.current.pending_ask_user.iter().map(|u| u.id.clone()));
+                known_ids.extend(
+                    state
+                        .current
+                        .pending_elicitations
+                        .iter()
+                        .map(|e| e.id.clone()),
+                );
+                if let Some(p) = state.current.pending_plan.as_ref() {
+                    known_ids.push(p.id.clone());
+                }
+                for msg in crate::stores::pending_gates::gates_to_synthetic_events(
+                    &ev.interactions,
+                    &known_ids,
+                ) {
+                    let syn = Event::new(EVENT_ID_NONE, msg);
+                    let _ = reduce_event(state, &syn);
+                }
+            }
+        }
+        EventMsg::SessionTitleUpdated(ev) => {
+            tracing::debug!(
+                session_id = %ev.session_id,
+                title = %ev.title,
+                source = ?ev.source,
+                "收到会话标题更新事件"
+            );
+            effects.refresh_sessions = true;
+        }
+        EventMsg::SessionForked(ev) => {
+            let label = ev
+                .branch_name
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("branch");
+            effects.refresh_sessions = true;
+            effects.toasts.push(PendingToast::raw(
+                ToastKind::Info,
+                format!("已分叉新会话（{label}）"),
+            ));
+        }
+        EventMsg::SteerQueued(ev) => {
+            tracing::debug!(
+                priority = ?ev.priority,
+                item_count = ev.item_count,
+                queue_depth = ev.queue_depth,
+                "引导消息已入队"
+            );
+        }
+        EventMsg::HookStarted(ev) => {
+            tracing::debug!(
+                call_id = %ev.call_id,
+                hook = %ev.hook_name,
+                event_kind = %ev.event_kind,
+                "Hook 开始执行"
+            );
+        }
+        EventMsg::HookFinished(ev) => {
+            tracing::debug!(
+                call_id = %ev.call_id,
+                hook = %ev.hook_name,
+                event_kind = %ev.event_kind,
+                elapsed_ms = ev.elapsed_ms,
+                outcome = %ev.outcome,
+                "Hook 执行结束"
+            );
+        }
+        EventMsg::HookInvocationRequest(_) | EventMsg::Custom(_) => {}
     }
     effects
 }

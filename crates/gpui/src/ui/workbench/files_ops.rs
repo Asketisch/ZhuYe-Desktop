@@ -290,8 +290,12 @@ impl FilesPageView {
             return;
         };
         let cur = ed.read(cx).current_text(cx).to_string();
-        let Some(restored) = eh.0.read(cx).compute_reject_text(&path, all, &cur) else {
-            return;
+        let (restored, expected_gen) = {
+            let store = eh.0.read(cx);
+            let Some(restored) = store.compute_reject_text(&path, all, &cur) else {
+                return;
+            };
+            (restored, store.pending_gen(&path))
         };
         self.saving = true;
         cx.notify();
@@ -306,7 +310,9 @@ impl FilesPageView {
                 this.saving = false;
                 match res {
                     Ok(Ok(_)) => {
-                        eh.0.update(cx, |es, cx| es.finish_reject(&path, all, cx));
+                        eh.0.update(cx, |es, cx| {
+                            let _ = es.finish_reject_if_gen(&path, all, expected_gen, cx);
+                        });
                         if let Some(cur_ed) = &this.editor {
                             cur_ed.update(cx, |v, cx| v.set_document(path, &restored, window, cx));
                         }

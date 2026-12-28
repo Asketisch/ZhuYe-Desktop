@@ -23,16 +23,22 @@ pub(super) fn is_sensitive_header_name(name: &str) -> bool {
         lower.as_str(),
         "authorization"
             | "proxy-authorization"
+            | "auth"
+            | "x-auth"
+            | "proxy-auth"
             | "x-api-key"
             | "api-key"
             | "x-auth-token"
             | "x-access-key"
+            | "private-key"
+            | "session"
             | "cookie"
             | "set-cookie"
     ) || lower.contains("token")
         || lower.contains("secret")
         || lower.contains("api-key")
         || lower.contains("apikey")
+        || lower.contains("private-key")
 }
 
 pub(super) fn is_sensitive_env_name(name: &str) -> bool {
@@ -50,7 +56,7 @@ pub(super) fn is_sensitive_env_name(name: &str) -> bool {
                 | "BEARER"
                 | "APIKEY"
         )
-    }) || upper.ends_with("API_KEY")
+    }) || upper.ends_with("_KEY")
         || upper.ends_with("APIKEY")
         || upper.ends_with("SECRET_KEY")
         || upper.ends_with("PRIVATE_KEY")
@@ -66,17 +72,24 @@ fn is_sensitive_query_param(name: &str) -> bool {
             | "access_token"
             | "refresh_token"
             | "auth"
+            | "authorization"
             | "key"
             | "api_key"
             | "apikey"
+            | "x-api-key"
+            | "access_key"
             | "secret"
+            | "pass"
+            | "passwd"
             | "password"
+            | "credential"
             | "sig"
             | "signature"
     ) || lower.contains("token")
         || lower.contains("secret")
         || lower.contains("apikey")
         || lower.contains("api_key")
+        || lower.contains("access_key")
 }
 
 pub(super) fn redact_opt(slot: &mut Option<String>) {
@@ -253,7 +266,7 @@ pub(super) fn restore_url_password(
         let frag_idx = val[q_idx + 1..].find('#').map(|i| q_idx + 1 + i);
         let q_end = frag_idx.unwrap_or(val.len());
         let query = val[q_idx + 1..q_end].to_string();
-        let orig_query: HashMap<&str, &str> = current
+        let orig_query_pairs: Vec<(&str, &str)> = current
             .and_then(|c| {
                 let cq = c.find('?')?;
                 let ce = c[cq + 1..].find('#').map_or(c.len(), |i| cq + 1 + i);
@@ -261,27 +274,39 @@ pub(super) fn restore_url_password(
             })
             .map(|q| q.split('&').filter_map(|p| p.split_once('=')).collect())
             .unwrap_or_default();
+        // 按参数名记录出现序号，防止如 ?token=a&token=b 的重复键互相覆盖。
+        let mut seen_counts: HashMap<&str, usize> = HashMap::new();
         let mut out_parts = Vec::new();
         for pair in query.split('&') {
-            if let Some((k, v)) = pair.split_once('=')
-                && is_sensitive_query_param(k)
-                && (is_redacted_marker(v) || v == URL_ENCODED_PLACEHOLDER)
-            {
-                if !origin_matches {
-                    return Err(HostError {
-                        msg: format!("字段 {field} 的协议或主机/端口已变更，拒绝还原查询凭据 {k}"),
-                    });
+            if let Some((k, v)) = pair.split_once('=') {
+                let occ = seen_counts.entry(k).or_insert(0);
+                let idx = *occ;
+                *occ += 1;
+                if is_sensitive_query_param(k)
+                    && (is_redacted_marker(v) || v == URL_ENCODED_PLACEHOLDER)
+                {
+                    if !origin_matches {
+                        return Err(HostError {
+                            msg: format!(
+                                "字段 {field} 的协议或主机/端口已变更，拒绝还原查询凭据 {k}"
+                            ),
+                        });
+                    }
+                    let orig_v = orig_query_pairs
+                        .iter()
+                        .filter(|(ok, _)| *ok == k)
+                        .nth(idx)
+                        .map(|(_, ov)| *ov)
+                        .filter(|s| {
+                            !s.is_empty() && !is_redacted_marker(s) && *s != URL_ENCODED_PLACEHOLDER
+                        })
+                        .ok_or_else(|| HostError {
+                            msg: format!("字段 {field} 参数 {k} 包含脱敏占位符，但无可还原原值"),
+                        })?;
+                    out_parts.push(format!("{k}={orig_v}"));
+                } else {
+                    out_parts.push(pair.to_string());
                 }
-                let orig_v = orig_query
-                    .get(k)
-                    .copied()
-                    .filter(|s| {
-                        !s.is_empty() && !is_redacted_marker(s) && *s != URL_ENCODED_PLACEHOLDER
-                    })
-                    .ok_or_else(|| HostError {
-                        msg: format!("字段 {field} 参数 {k} 包含脱敏占位符，但无可还原原值"),
-                    })?;
-                out_parts.push(format!("{k}={orig_v}"));
             } else {
                 out_parts.push(pair.to_string());
             }

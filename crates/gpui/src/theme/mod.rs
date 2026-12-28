@@ -152,12 +152,19 @@ impl ThemeState {
             let state = cx.global_mut::<Self>();
             state.preference = preference;
             state.semantic = semantic;
+            // 修复原因/依据：社区主题会固定极性，用户显式切换明暗/系统偏好时应回到内置主题避免操作失效。
+            state.active_theme_id = None;
             if let Some(w) = window.as_deref() {
                 state.system_is_dark = Self::appearance_is_dark(w.appearance());
             }
             state.recompute();
             state.tokens
         };
+        if let Some(prefs) = cx.try_global::<crate::stores::PreferencesStore>()
+            && prefs.snapshot().active_theme_id.is_some()
+        {
+            prefs.update(|d| d.active_theme_id = None);
+        }
         apply_tokens_to_gpui(&tokens, window, cx);
     }
 
@@ -226,6 +233,12 @@ impl ThemeState {
         };
         apply_tokens_to_gpui_with_font(&tokens, font_override.as_deref(), None, cx);
         cx.refresh_windows();
+    }
+
+    /// 读取当前激活的社区主题包 ID（`None` 表示内置暖石墨主题）。
+    pub fn active_theme_id(cx: &App) -> Option<String> {
+        cx.try_global::<Self>()
+            .and_then(|s| s.active_theme_id.clone())
     }
 
     /// 切换当前激活的社区主题包 ID（传 `None` 立即回到内置暖石墨主题）。

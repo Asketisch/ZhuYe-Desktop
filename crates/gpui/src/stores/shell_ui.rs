@@ -246,13 +246,15 @@ impl ShellUiStore {
         cx.notify();
     }
 
-    /// 重开最近一次关闭的标签页。
+    /// 重开最近一次关闭的标签页（若同 ID 单例页签已打开则仅激活）。
     pub fn reopen_closed_tab(&mut self, prefs: &PreferencesStore, cx: &mut Context<Self>) {
         let Some(tab) = self.closed_tabs.pop() else {
             return;
         };
         self.active_tab_id = tab.id.clone();
-        self.open_tabs.push(tab);
+        if !self.open_tabs.iter().any(|existing| existing.id == tab.id) {
+            self.open_tabs.push(tab);
+        }
         self.dock_open = true;
         self.persist(prefs);
         cx.notify();

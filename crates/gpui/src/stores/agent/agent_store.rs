@@ -43,6 +43,8 @@ pub struct AgentStore {
     pub(crate) pending_workspace_target: Option<(Option<String>, String)>,
     /// 工作区切换过渡代际，避免快速连切 A→B 时先完成的 A 清除 B 的目标。
     pub(crate) pending_workspace_gen: u64,
+    /// 后台重同步请求代际，避免 A→B→A 快速切换时旧 A 快照覆写新状态。
+    pub(in crate::stores) resync_gen: u64,
 }
 
 impl Default for AgentStore {
@@ -67,6 +69,7 @@ impl AgentStore {
             dock_badge_synced: false,
             pending_workspace_target: None,
             pending_workspace_gen: 0,
+            resync_gen: 0,
         }
     }
 
@@ -214,23 +217,53 @@ impl AgentStore {
 
         let cur = &mut self.state.current;
         cur.turns = merged_turns;
-        cur.compactions = compactions;
         cur.loaded_session_id = Some(session_id);
-        cur.last_error = None;
-        cur.plan = plan;
-        cur.plan_draft = None;
-        cur.goal_active = false;
-        cur.history_truncated = false;
-        cur.recoverable_goal = None;
-        cur.plan_steps.clear();
-        cur.todos = todos;
-        if cur.todos.is_empty()
+        if changed {
+            cur.compactions = compactions;
+            cur.last_error = None;
+            cur.plan = plan;
+            cur.plan_draft = None;
+            cur.goal_active = false;
+            cur.history_truncated = false;
+            cur.recoverable_goal = None;
+            cur.plan_steps.clear();
+            cur.todos = todos;
+            cur.tokens = tokens;
+        } else {
+            // 修复原因/依据：同会话 LagGap 重同步补漏不得清空实时 plan_draft/plan_steps/未落盘压缩统计/错误态与 legacy_interrupted 断点。
+            if compactions.count > cur.compactions.count {
+                cur.compactions = compactions;
+            }
+            if cur.plan.is_none() {
+                cur.plan = plan;
+            }
+            if cur.todos.is_empty() && !todos.is_empty() {
+                cur.todos = todos;
+            }
+            if cur.tokens.is_none()
+                || tokens
+                    .as_ref()
+                    .zip(cur.tokens.as_ref())
+                    .is_some_and(|(disk, live)| disk.session_total >= live.session_total)
+            {
+                if tokens.is_some() {
+                    cur.tokens = tokens;
+                }
+            }
+            if cur
+                .recoverable_goal
+                .as_ref()
+                .and_then(|r| r.stop_code.as_deref())
+                != Some("legacy_interrupted")
+            {
+                cur.recoverable_goal = None;
+            }
+        }
+        if cur.plan_steps.is_empty()
+            && cur.todos.is_empty()
             && let Some(p) = cur.plan.as_ref()
         {
             crate::stores::reducer::sync_plan_steps_from_markdown(&mut cur.plan_steps, &p.markdown);
-        }
-        if changed || tokens.is_some() {
-            cur.tokens = tokens;
         }
 
         if let Some(bg) = bg_opt {

@@ -244,15 +244,22 @@ pub(super) async fn spawn_and_handshake(
                     let cancel_req = active_r.cancel.clone();
                     tokio::spawn(async move {
                         let _permit = permit;
+                        // 修复原因/依据：反向 RPC 必须设超时，防止单次慢请求永久占用 rev_sem 并发许可导致 Sidecar 饥饿。
                         let result = tokio::select! {
                             _ = cancel_req.cancelled() => return,
-                            res = handle_reverse_request(
-                                &a_c,
-                                &s_c.hosted_sessions,
-                                &s_c.hosted_pty,
-                                &tx_c,
-                                req,
-                            ) => res,
+                            res = tokio::time::timeout(
+                                Duration::from_secs(30),
+                                handle_reverse_request(
+                                    &a_c,
+                                    &s_c.hosted_sessions,
+                                    &s_c.hosted_pty,
+                                    &tx_c,
+                                    req,
+                                ),
+                            ) => match res {
+                                Ok(r) => r,
+                                Err(_) => Err("宿主反向请求超时（30s）".to_string()),
+                            },
                         };
                         let encoded =
                             zhuye_remote_ipc::encode_frame(&HostToRemoteMsg::ReverseResponse {

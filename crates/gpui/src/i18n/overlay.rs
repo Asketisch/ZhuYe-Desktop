@@ -1,9 +1,13 @@
 //! 运行时语言包与翻译覆盖层（零破坏叠加在编译期静态 `StaticCatalog` 之上）。
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 use zhuye_plugin_api::LoadedLocalePack;
+
+/// 快路径标志：无任何激活覆盖词条时避免每次 `t()` 无条件争用 `RwLock`。
+static HAS_OVERLAY: AtomicBool = AtomicBool::new(false);
 
 /// 进程级运行时语言覆盖快照（`t()` / `t_vars()` 无 `App` 引用也可安全只读查找）。
 #[derive(Debug, Default)]
@@ -48,6 +52,7 @@ fn rebuild_merged(store: &mut OverlayStore) {
             }
         }
     }
+    HAS_OVERLAY.store(!store.merged.is_empty(), Ordering::Release);
 }
 
 /// 刷新插件提供的全部语言包与覆盖层。
@@ -91,6 +96,9 @@ pub fn list_community_locales() -> Vec<(String, String)> {
 
 /// 在运行时覆盖层查找指定键（命中返回拥有克隆 `String`，未命中回退编译期静态表）。
 pub fn lookup_overlay(key: &str) -> Option<String> {
+    if !HAS_OVERLAY.load(Ordering::Acquire) {
+        return None;
+    }
     overlay_cell()
         .read()
         .ok()

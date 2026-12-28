@@ -166,6 +166,9 @@ macro_rules! impl_host_context {
                 self.kv.delete(&key)
             }
             fn kv_list(&mut self) -> String {
+                if self.check_perm(&PluginPermission::StorageKv).is_err() {
+                    return "[]".to_string();
+                }
                 // `PluginKvStore` 仅提供点查；列表返回空数组占位或待后续补充枚举方法。
                 "[]".to_string()
             }

@@ -45,28 +45,33 @@ pub(crate) fn list_forked_session_ids_in_base(
     base: &std::path::Path,
     sessions: &[SessionInfo],
 ) -> std::collections::HashSet<zhuye_protocol::ThreadId> {
+    let candidates: Vec<(zhuye_protocol::ThreadId, zhuye_protocol::ThreadId)> = sessions
+        .iter()
+        .filter_map(|s| s.parent_session_id.map(|parent| (s.session_id, parent)))
+        .collect();
+    if candidates.is_empty() {
+        return std::collections::HashSet::new();
+    }
+    // 修复原因/依据：批量一次扫盘替代逐会话全树遍历（O(N×M) → O(M)）。
+    let id_set: std::collections::HashSet<_> = candidates.iter().map(|(id, _)| *id).collect();
+    let files_by_id = crate::session_replay::session_files_map(base, &id_set).unwrap_or_default();
     let mut forked = std::collections::HashSet::new();
-    for s in sessions {
-        let Some(parent) = s.parent_session_id else {
-            continue;
-        };
-        if is_forked_session_in_base(base, s.session_id, parent) {
-            forked.insert(s.session_id);
+    for (sid, parent) in candidates {
+        if let Some(paths) = files_by_id.get(&sid)
+            && is_forked_session_in_paths(paths, parent)
+        {
+            forked.insert(sid);
         }
     }
     forked
 }
 
-fn is_forked_session_in_base(
-    base: &std::path::Path,
-    session_id: zhuye_protocol::ThreadId,
+fn is_forked_session_in_paths(
+    paths: &[PathBuf],
     expected_parent: zhuye_protocol::ThreadId,
 ) -> bool {
-    let Ok(paths) = crate::session_replay::session_files(base, &session_id) else {
-        return false;
-    };
-    for path in paths.into_iter().rev() {
-        let Ok(content) = std::fs::read_to_string(&path) else {
+    for path in paths.iter().rev() {
+        let Ok(content) = std::fs::read_to_string(path) else {
             continue;
         };
         for line in content.lines().rev() {

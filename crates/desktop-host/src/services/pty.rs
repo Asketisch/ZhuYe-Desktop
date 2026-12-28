@@ -183,6 +183,10 @@ where
             return Err(error("terminal id already exists"));
         }
     }
+    const MAX_LOCAL_PTYS: usize = 16;
+    if terminals.len() >= MAX_LOCAL_PTYS {
+        return Err(error("本地终端数量已达上限（16），请先关闭闲置终端"));
+    }
     let pair = native_pty_system()
         .openpty(PtySize {
             rows: rows.max(1),
@@ -195,10 +199,25 @@ where
     if let Some(path) = crate::shell_env::effective_path() {
         cmd.env("PATH", path);
     }
-    let child = pair.slave.spawn_command(cmd).map_err(error)?;
+    let mut child = pair.slave.spawn_command(cmd).map_err(error)?;
     drop(pair.slave);
-    let mut reader = pair.master.try_clone_reader().map_err(error)?;
-    let writer = Arc::new(Mutex::new(pair.master.take_writer().map_err(error)?));
+    // 修复原因/依据：clone_reader / take_writer 失败时必须回收已拉起的子进程，避免遗留孤儿 shell。
+    let mut reader = match pair.master.try_clone_reader() {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error(e));
+        }
+    };
+    let writer = match pair.master.take_writer() {
+        Ok(w) => Arc::new(Mutex::new(w)),
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error(e));
+        }
+    };
     terminals.insert(
         id.clone(),
         Terminal {
@@ -208,22 +227,25 @@ where
         },
     );
     drop(terminals);
-    std::thread::spawn(move || {
-        let mut buffer = [0; 8192];
-        loop {
-            match reader.read(&mut buffer) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => on_event(PtyEvent::Output {
-                    id: id.clone(),
-                    data: buffer[..n].to_vec(),
-                }),
+    std::thread::Builder::new()
+        .name(format!("zhuye-pty-{}", &id[..id.len().min(12)]))
+        .spawn(move || {
+            let mut buffer = [0; 8192];
+            loop {
+                match reader.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => on_event(PtyEvent::Output {
+                        id: id.clone(),
+                        data: buffer[..n].to_vec(),
+                    }),
+                }
             }
-        }
-        if let Ok(mut guard) = TERMINALS.lock() {
-            guard.remove(&id);
-        }
-        on_event(PtyEvent::Exit { id });
-    });
+            if let Ok(mut guard) = TERMINALS.lock() {
+                guard.remove(&id);
+            }
+            on_event(PtyEvent::Exit { id });
+        })
+        .map_err(error)?;
     Ok(())
 }
 

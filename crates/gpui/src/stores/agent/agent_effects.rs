@@ -70,11 +70,14 @@ impl AgentStore {
             clear_stale_prompt_selection(prefs, self.state.current.loaded_session_id.as_deref());
             let a = agent.clone();
             agent.spawn_task(async move {
-                let _ = services::prompts::prompt_command(
+                if let Err(err) = services::prompts::prompt_command(
                     &a,
                     zhuye_protocol::op_prompt::PromptAction::List,
                 )
-                .await;
+                .await
+                {
+                    tracing::warn!(error = %err, "刷新提示词列表失败");
+                }
             });
         }
 
@@ -86,9 +89,15 @@ impl AgentStore {
             {
                 let a = agent.clone();
                 agent.spawn_task(async move {
-                    let _ = services::agent::compact(&a, None).await;
+                    if let Err(err) = services::agent::compact(&a, None).await {
+                        tracing::warn!(error = %err, "自动压缩触发失败");
+                    }
                 });
             }
+        }
+
+        if effects.refresh_sessions {
+            NavController::trigger_session_refresh(cx);
         }
 
         if effects.routing_failover.is_some()
@@ -202,11 +211,13 @@ impl AgentStore {
     }
 
     pub(crate) fn trigger_background_resync(
-        &self,
+        &mut self,
         session_id: String,
         agent: MinimalAgent,
         cx: &mut Context<Self>,
     ) {
+        self.resync_gen = self.resync_gen.wrapping_add(1);
+        let req_gen = self.resync_gen;
         let entity = cx.entity().clone();
         let (tx, rx) = futures::channel::oneshot::channel::<Option<Vec<RolloutRecord>>>();
         let sid_clone = session_id.clone();
@@ -222,7 +233,9 @@ impl AgentStore {
         cx.spawn(async move |_, cx| {
             let received = rx.await.ok().flatten();
             entity.update(cx, |store, cx| {
-                if store.state.current.loaded_session_id.as_deref() != Some(session_id.as_str()) {
+                if store.resync_gen != req_gen
+                    || store.state.current.loaded_session_id.as_deref() != Some(session_id.as_str())
+                {
                     return;
                 }
                 if let Some(records) = received {

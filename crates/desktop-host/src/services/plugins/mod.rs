@@ -170,16 +170,12 @@ pub async fn list_plugin_commands(agent: &MinimalAgent) -> Vec<PluginCommandInfo
         .collect()
 }
 
-pub(super) async fn plugin_disk_lock() -> disk_lock::PluginDiskGuard {
+pub(super) async fn plugin_disk_lock() -> HostResult<disk_lock::PluginDiskGuard> {
     disk_lock::acquire_plugin_disk_lock().await
 }
 
-/// 列出已安装插件及启用状态。
+/// 列出已安装插件及启用状态（只读快照，不阻塞配置写入与会话切换）。
 pub async fn list_plugins(agent: &MinimalAgent) -> HostResult<Vec<PluginInfo>> {
-    let _config = agent.inner.config_write_lock.lock().await;
-    let _transition = agent.lock_session_transition().await;
-    let _mount = agent.inner.plugin_mount_lock.lock().await;
-    let _disk = plugin_disk_lock().await;
     let context = agent.inner.plugin_runtime_context.lock().clone();
     let current = agent.current_thread();
     let loaded = if let Some(context) = context.filter(|context| {
@@ -355,16 +351,18 @@ pub async fn uninstall_plugin(
     {
         let _config_write = agent.inner.config_write_lock.lock().await;
         let _mount = agent.inner.plugin_mount_lock.lock().await;
-        let _disk = plugin_disk_lock().await;
-        let mut manager = load_plugin_manager()?;
-        manager
-            .uninstall(&plugin_id, scope)
-            .map_err(|e| HostError {
-                msg: format!("uninstall plugin failed: {e}"),
+        {
+            let _disk = plugin_disk_lock().await?;
+            let mut manager = load_plugin_manager()?;
+            manager
+                .uninstall(&plugin_id, scope)
+                .map_err(|e| HostError {
+                    msg: format!("uninstall plugin failed: {e}"),
+                })?;
+            manager.save().map_err(|e| HostError {
+                msg: format!("save plugin state failed: {e}"),
             })?;
-        manager.save().map_err(|e| HostError {
-            msg: format!("save plugin state failed: {e}"),
-        })?;
+        }
         crate::state::plugins::refresh_installed_plugins(agent)
             .await
             .map_err(|e| HostError {
@@ -441,26 +439,28 @@ pub async fn install_from_marketplace(
     let cache_root = entry.install_location.clone();
     let _config_write = agent.inner.config_write_lock.lock().await;
     let _mount = agent.inner.plugin_mount_lock.lock().await;
-    let _disk = plugin_disk_lock().await;
-    let mut manager = load_plugin_manager()?;
-    let report = manager
-        .install_from_marketplace(&known, &cache_root, &mkt, plugin, PluginScope::User)
-        .map_err(|e| HostError {
-            msg: format!("install from marketplace failed: {e}"),
+    {
+        let _disk = plugin_disk_lock().await?;
+        let mut manager = load_plugin_manager()?;
+        let report = manager
+            .install_from_marketplace(&known, &cache_root, &mkt, plugin, PluginScope::User)
+            .map_err(|e| HostError {
+                msg: format!("install from marketplace failed: {e}"),
+            })?;
+        if !report.is_success() {
+            let failed: Vec<String> = report
+                .failed
+                .iter()
+                .map(|f| format!("{}: {}", f.target, f.error))
+                .collect();
+            return Err(HostError {
+                msg: format!("install failed: {}", failed.join("; ")),
+            });
+        }
+        manager.save().map_err(|e| HostError {
+            msg: format!("save plugin state failed: {e}"),
         })?;
-    if !report.is_success() {
-        let failed: Vec<String> = report
-            .failed
-            .iter()
-            .map(|f| format!("{}: {}", f.target, f.error))
-            .collect();
-        return Err(HostError {
-            msg: format!("install failed: {}", failed.join("; ")),
-        });
     }
-    manager.save().map_err(|e| HostError {
-        msg: format!("save plugin state failed: {e}"),
-    })?;
     crate::state::plugins::refresh_installed_plugins(agent)
         .await
         .map_err(|e| HostError {

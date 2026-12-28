@@ -44,14 +44,16 @@ wrap_download_handler! {
             suggested_name: Option<&CefString>,
             callback: Option<&mut BeforeDownloadCallback>,
         ) -> c_int {
+            // 修复原因/依据：锁中毒时不得回退到共享 /tmp 并对其 chmod 0o700，否则会破坏系统临时目录权限。
             let dir = self
                 .state
                 .download_dir
                 .lock()
-                .map_or_else(|_| std::env::temp_dir(), |g| g.clone());
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
             let _ = std::fs::create_dir_all(&dir);
             #[cfg(unix)]
-            {
+            if dir != std::env::temp_dir() {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
             }

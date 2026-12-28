@@ -192,11 +192,30 @@ impl PreferencesStore {
 
     /// 从显式路径加载（测试可用临时目录注入；传 `None` 退化为纯内存存储）。
     pub fn load_from(path: Option<PathBuf>) -> Self {
-        let mut data = path
-            .as_deref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|raw| serde_json::from_str::<GpuiPrefsData>(&raw).ok())
-            .unwrap_or_default();
+        let mut data = match path.as_deref() {
+            Some(p) => match std::fs::read_to_string(p) {
+                Ok(raw) if !raw.trim().is_empty() => {
+                    match serde_json::from_str::<GpuiPrefsData>(&raw) {
+                        Ok(parsed) => parsed,
+                        Err(err) => {
+                            // 修复原因/依据：偏好文件损坏时先备份留证再回退默认值，避免下次保存静默覆盖丢失用户配置。
+                            let ts = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map_or(0, |d| d.as_secs());
+                            let backup = p.with_extension(format!("json.corrupt.{ts}"));
+                            if let Err(copy_err) = std::fs::copy(p, &backup) {
+                                tracing::error!(path = %p.display(), error = %err, copy_err = %copy_err, "gpui 偏好文件解析失败且备份失败");
+                            } else {
+                                tracing::error!(path = %p.display(), backup = %backup.display(), error = %err, "gpui 偏好文件解析失败，已备份并回退默认值");
+                            }
+                            GpuiPrefsData::default()
+                        }
+                    }
+                }
+                _ => GpuiPrefsData::default(),
+            },
+            None => GpuiPrefsData::default(),
+        };
         data.ui_prefs = data.ui_prefs.normalized();
         // 旧版未定制的出厂默认页签列表迁移为空，展开右侧栏时再由用户通过空白新标签页按需选择。
         if !data.shell_ui.dock_tabs_v2 {

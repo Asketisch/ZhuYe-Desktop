@@ -358,7 +358,7 @@ impl Render for BrowserCanvasView {
             .on_key_up(cx.listener(Self::handle_key_up))
             .child(
                 canvas(
-                    move |bounds, window, cx| {
+                    move |bounds, _window, cx| {
                         rect_cell.set(FrameRect::aspect_contain(bounds, dims.0, dims.1));
                         let bw = bounds.size.width.as_f32().max(0.0).round() as u32;
                         let bh = bounds.size.height.as_f32().max(0.0).round() as u32;
@@ -367,6 +367,9 @@ impl Render for BrowserCanvasView {
                                 view.maybe_sync_dynamic_viewport(bw, bh, scale_factor, cx);
                             });
                         }
+                    },
+                    move |bounds, (), window, cx| {
+                        // 修复原因/依据：gpui-fast 要求 window.handle_input 必须在 paint 阶段调用，否则聚焦重绘直接 panic。
                         if focus.is_focused(window) {
                             window.handle_input(
                                 &focus,
@@ -375,7 +378,6 @@ impl Render for BrowserCanvasView {
                             );
                         }
                     },
-                    move |_, (), _, _| {},
                 )
                 .absolute()
                 .size_full(),

@@ -41,16 +41,21 @@
 - **Smart-switch orchestrator**: the gated bundled plugin `smart-switch` is enabled by default alongside `[[model_group]]` failover and `RoutingEventKind::group_drained`.
 - **Upstream sync & patch closure**: Engine upgrades track the submodule via [../development/submodule-sync.en.md](../development/submodule-sync.en.md) and [../../SUBMODULE.md](../../SUBMODULE.md); the reliability and UX fixes previously held on `desktop-patches` (`zhuye-rollout` lossless segment retention, `GoalController::from_state` / `GoalModePlugin::with_initial_state` state restoration, `FullAccess` git push credential env handling, and `AgentThread::has_active_turns`) have been audited, fixed, and merged into upstream `main` (`190fef4`), and the `desktop-patches` branch has been retired.
 
-## 4. Upstream Roadmap (Prioritized)
+## 4. Roadmap & Upstream Alignment
 
-`zhuye-protocol` currently holds **`Op` (46 variants) / `EventMsg` (76 variants)** including plugin management, workspace changes, and interaction resolution. Prioritized candidates for upstream implementation:
+`zhuye-protocol` currently holds **`Op` (46 variants) / `EventMsg` (76 variants)** (upstream commit `507ee71b`).
 
+Landed upstream and wired in Desktop:
+- **Hook execution lifecycle events**: `hook_started / hook_finished` (consumed by GPUI `reducer.rs` with structured diagnostic logs).
+- **Model-generated session titles & rename `Op`**: `Op::RenameSession` / `EventMsg::SessionTitleUpdated` (GPUI refreshes the sidebar; host-side rename will migrate to `Op::RenameSession`).
+- **Steer queue visibility events**: `steer_queued / steer_drained` (consumed in GPUI).
+- **Numeric `PROTOCOL_VERSION` constant**: `zhuye_protocol::PROTOCOL_VERSION = 1` (provided by `SessionConfigured.protocol_version`; pending explicit host/remote-bridge handshake validation).
+- **Turn-boundary fork**: `Op::ForkAtTurn` / `EventMsg::SessionForked` (GPUI refreshes sessions and surfaces a toast).
+
+Remaining items:
 1. **Cross-process gate resumption**: restore live pending-interaction waiters after process restart rather than treating persisted `InteractionRequest` rows as audit-only.
-2. **Hook execution lifecycle events**: `hook_started / hook_finished` events so long-running hooks are observable in the UI.
-3. **Model-generated session titles & rename `Op`**: protocol-native title generation events and session rename submissions.
-4. **Steer queue visibility events**: surface queue enqueue/drain lifecycle (`steer_queued / steer_drained`) for composer queue inspection and prioritization.
-5. **Forward-tolerant unknown `EventMsg` decoding in Rust**: add an untagged fallback or tolerant envelope decoder so older clients do not drop turns on newer event variants.
-6. **Numeric `PROTOCOL_VERSION` constant**: replace prose-only versioning so `zhuye serve` and headless bridges can negotiate capabilities cleanly.
+2. **Forward-tolerant unknown `EventMsg` decoding in Rust**: add an untagged fallback or tolerant envelope decoder so older clients do not drop turns on newer event variants.
+3. **Host `Op` convergence & handshake check**: switch active-session rename/fork to `Op::RenameSession` / `Op::ForkAtTurn` and validate `PROTOCOL_VERSION` during host and `remote-host` handshakes.
 
 ## 5. Explicitly Rejected Directions
 

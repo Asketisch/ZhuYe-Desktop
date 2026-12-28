@@ -415,8 +415,8 @@ impl Render for MessageListView {
                     cx.notify();
                 }
             }))
-            .px(px(20.0))
-            .py(px(16.0))
+            .px(px(if t.compact { 12.0 } else { 20.0 }))
+            .py(px(if t.compact { 8.0 } else { 16.0 }))
             .child(
                 div()
                     .w_full()
@@ -424,7 +424,7 @@ impl Render for MessageListView {
                     .flex_shrink_0()
                     .flex()
                     .flex_col()
-                    .gap(px(16.0))
+                    .gap(px(if t.compact { 8.0 } else { 16.0 }))
                     .children(history_truncated.then(|| render_truncated_history_notice(&t, cx)))
                     .children(turn_views)
                     .child(render_queued_strip(queued, &t, cx)),

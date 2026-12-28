@@ -232,7 +232,9 @@ impl MessageMarkdownView {
             if let Some((img_tex, _, _)) = predecoded.get(raw) {
                 return ImageSource::Render(img_tex.clone());
             }
-            if raw.starts_with("data:image/")
+            if raw.len() >= 11
+                && raw.is_char_boundary(11)
+                && raw[..11].eq_ignore_ascii_case("data:image/")
                 && let Ok((bytes, fmt)) = decode_image_data_url(raw)
                 && let Ok((img_tex, _, _)) = decode_encoded_image_to_render_image(&bytes, fmt)
             {
@@ -241,58 +243,62 @@ impl MessageMarkdownView {
             ImageSource::from(raw.to_string())
         })
         .link(|link, _| safe_url(link.url.as_ref()).map(|_| link.clone()))
-        .code_block_actions(move |block, _window, cx| {
-            let lang = block
-                .lang()
-                .as_ref()
-                .map(|l| l.to_string())
-                .unwrap_or_default();
-            let code = block.code().to_string();
-            let copy_key = format!("{lang}:{:x}", blocks::stable_hash("code", &code));
-            let is_copied = copied_snapshot.contains(&copy_key);
-            let label = tr(
-                if is_copied {
-                    "common.copied"
-                } else {
-                    "common.copy"
-                },
-                cx,
-            );
-            let entity_ref = entity.clone();
+        .code_block_actions({
+            let block_seq = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            move |block, _window, cx| {
+                let seq = block_seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let lang = block
+                    .lang()
+                    .as_ref()
+                    .map(|l| l.to_string())
+                    .unwrap_or_default();
+                let code = block.code().to_string();
+                let copy_key = format!("{lang}:{:x}", blocks::stable_hash("code", &code));
+                let is_copied = copied_snapshot.contains(&copy_key);
+                let label = tr(
+                    if is_copied {
+                        "common.copied"
+                    } else {
+                        "common.copy"
+                    },
+                    cx,
+                );
+                let entity_ref = entity.clone();
 
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .text_size(px(theme.fs_xs))
-                        .text_color(theme.fg_3)
-                        .child(lang),
-                )
-                .child(
-                    div()
-                        .id(ElementId::Name(
-                            format!("{id_prefix}-copy-{copy_key}").into(),
-                        ))
-                        .cursor_pointer()
-                        .px_1p5()
-                        .py_0p5()
-                        .rounded(px(RADIUS_SM))
-                        .bg(theme.fill)
-                        .border_1()
-                        .border_color(theme.line)
-                        .text_size(px(theme.fs_xs))
-                        .text_color(if is_copied { theme.ok } else { theme.fg_2 })
-                        .on_click(move |_, _, cx| {
-                            if let Some(target) = entity_ref.upgrade() {
-                                let k = copy_key.clone();
-                                let c = code.clone();
-                                target.update(cx, |view, cx| view.copy_code(k, c, cx));
-                            }
-                        })
-                        .child(label),
-                )
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(px(theme.fs_xs))
+                            .text_color(theme.fg_3)
+                            .child(lang),
+                    )
+                    .child(
+                        div()
+                            .id(ElementId::Name(
+                                format!("{id_prefix}-copy-{seq}-{copy_key}").into(),
+                            ))
+                            .cursor_pointer()
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded(px(RADIUS_SM))
+                            .bg(theme.fill)
+                            .border_1()
+                            .border_color(theme.line)
+                            .text_size(px(theme.fs_xs))
+                            .text_color(if is_copied { theme.ok } else { theme.fg_2 })
+                            .on_click(move |_, _, cx| {
+                                if let Some(target) = entity_ref.upgrade() {
+                                    let k = copy_key.clone();
+                                    let c = code.clone();
+                                    target.update(cx, |view, cx| view.copy_code(k, c, cx));
+                                }
+                            })
+                            .child(label),
+                    )
+            }
         })
     }
 

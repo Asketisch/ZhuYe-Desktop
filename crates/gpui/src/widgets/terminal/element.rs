@@ -30,6 +30,8 @@ pub struct TerminalLayoutSnapshot {
     pub line_height: f32,
     pub cols: usize,
     pub rows: usize,
+    pub cursor_row: usize,
+    pub cursor_col: usize,
 }
 
 impl Default for TerminalLayoutSnapshot {
@@ -41,6 +43,8 @@ impl Default for TerminalLayoutSnapshot {
             line_height: 18.0,
             cols: 80,
             rows: 24,
+            cursor_row: 0,
+            cursor_col: 0,
         }
     }
 }
@@ -147,12 +151,14 @@ impl Element for TerminalCanvasElement {
             line_height: line_height.as_f32(),
             cols,
             rows,
+            cursor_row: prev.cursor_row,
+            cursor_col: prev.cursor_col,
         });
         if prev.cols != cols || prev.rows != rows {
             (self.on_resize)(cols, rows, window, cx);
         }
 
-        extract_paint_snapshot(
+        let snap = extract_paint_snapshot(
             &self.term,
             &self.theme,
             base_font,
@@ -160,7 +166,19 @@ impl Element for TerminalCanvasElement {
             cell_width,
             line_height,
             self.focused,
-        )
+        );
+        let (cursor_row, cursor_col) = snap.cursor.map_or((0, 0), |(r, c, _)| (r, c));
+        self.snapshot_cell.set(TerminalLayoutSnapshot {
+            origin_x: bounds.origin.x.as_f32(),
+            origin_y: bounds.origin.y.as_f32(),
+            cell_width: cell_width.as_f32(),
+            line_height: line_height.as_f32(),
+            cols,
+            rows,
+            cursor_row,
+            cursor_col,
+        });
+        snap
     }
 
     fn paint(

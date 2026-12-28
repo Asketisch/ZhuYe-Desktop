@@ -19,6 +19,12 @@ impl SessionSeqTracker {
         if event.seq == 0 {
             return false;
         }
+        // 修复原因/依据：后端重绑/重启后会话序号会从 1 重新递增，若不重置水位将导致后续长时间漏检缺口。
+        if self.last_session_seq > 1 && event.seq == 1 {
+            self.last_session_seq = 1;
+            self.resync_pending = false;
+            return false;
+        }
         let gap = self.last_session_seq > 0 && event.seq > self.last_session_seq + 1;
         if event.seq > self.last_session_seq {
             self.last_session_seq = event.seq;

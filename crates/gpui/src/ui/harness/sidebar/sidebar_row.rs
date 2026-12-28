@@ -80,7 +80,7 @@ impl SidebarView {
                     .items_center()
                     .gap(px(4.0))
                     .px(px(6.0))
-                    .py(px(4.0))
+                    .py(px(if t.compact { 2.0 } else { 4.0 }))
                     .rounded(px(RADIUS_SM))
                     .bg(if is_selected {
                         t.fill

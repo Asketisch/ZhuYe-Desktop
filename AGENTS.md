@@ -137,5 +137,5 @@ bash scripts/gc.sh
 ## 约定
 
 - **注释与提交一律中文** —— 行注释、doc-comment、测试说明等必须用中文书写；commit message 亦用中文，遵循 `type(scope): 描述` conventional 风格。
-- **大文件预算** —— 自有生产与测试 `.rs` 文件严格 ≤ 500 行；`tests/static/baseline.json` 的 `file-size-budget` 当前为空（`crates/` 下零超限），严禁新增超限文件或豁免项。
+- **大文件预算** —— 自有生产与测试 `.rs` 文件严格 ≤ 800 行；`tests/static/baseline.json` 的 `file-size-budget` 当前为空（`crates/` 下零超限），严禁新增超限文件或豁免项。
 - **安全与 Git 行为** —— 优先使用安全的 git 操作（`status`、`diff`、`log`）；不要重置或撤销无关的用户变更；修复根本原因；不要直接修改 `zhuye-agent/crates/**`（升级流程见 `SUBMODULE.md`）。

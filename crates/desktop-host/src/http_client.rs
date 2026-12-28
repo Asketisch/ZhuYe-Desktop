@@ -74,6 +74,11 @@ pub(crate) async fn read_bounded_bytes(
     mut resp: reqwest::Response,
     max_bytes: usize,
 ) -> Result<Vec<u8>, String> {
+    if let Some(len) = resp.content_length()
+        && len > max_bytes as u64
+    {
+        return Err(format!("响应体超过大小上限 ({len} > {max_bytes} 字节)"));
+    }
     let mut buf = Vec::new();
     loop {
         match resp.chunk().await {

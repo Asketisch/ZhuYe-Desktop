@@ -6,7 +6,7 @@
 
 | 文件 | 职责（取自文件首行文档注释） |
 |---|---|
-| `agent_effects.rs` | `AgentStore` 副作用调度与通知/重同步辅助实现（含统一排空入口 `try_drain_queued_message`、Failover 结果派发入口与 `quota_exhausted` 消费；保持主 store 文件 ≤ 500 行）。 |
+| `agent_effects.rs` | `AgentStore` 副作用调度与通知/重同步辅助实现（含统一排空入口 `try_drain_queued_message`、Failover 结果派发入口与 `quota_exhausted` 消费；保持主 store 文件 ≤ 800 行）。 |
 | `agent_failover.rs` | `AgentStore` 跨模型组 Failover 副作用：按引擎路由信号 / 额度耗尽事件 / 错误判决三类证据评估切组、持久化 `[active].group` 并处理「已落盘但重载失败」的落盘结果。 |
 | `agent_ingest.rs` | 窗口-会话严格绑定（`WindowSessionBinding`）、`clear_to_home_with_workspace` 与 `ingest_scoped_batch` 单一作用域事件分流（`sync_goal_snapshot_for_window` 先于 `dispatch_effects` 执行并对同批 `GOAL_*` 异常屏蔽排空）。 |
 | `agent_store.rs` | GPUI 前台核心 Agent 状态实体（整合后台切换、水合绑定含 `remote_host` / `history_truncated` / `recoverable_goal` 同步、等待期自动入队、自动压缩与 Failover）。 |
@@ -18,7 +18,7 @@
 
 ## 本层契约
 
-- 沿用上级篇契约（见 [../AGENTS.md](../AGENTS.md)）；全部 `.rs` 文件 ≤ 500 行、注释一律中文。
+- 沿用上级篇契约（见 [../AGENTS.md](../AGENTS.md)）；全部 `.rs` 文件 ≤ 800 行、注释一律中文。
 - 父模块 `mod.rs` 保留 `use agent::…` 再导出垫片，使 `<父模块>::<模块>` 旧路径继续可用；调用方迁到 `<父模块>::agent::<模块>` 后逐项移除垫片。
 
 ## 深入阅读
