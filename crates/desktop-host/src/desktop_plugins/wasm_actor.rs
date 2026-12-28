@@ -142,7 +142,7 @@ pub(crate) async fn execute_plugin_call(
             // 修复原因/依据：调用在途期间插件可能被标为 NeedsConsent 或卸载，回写 Active 不得覆盖之。
             let mut health = mgr.health.write();
             if let Some(state) = health.get_mut(plugin_id)
-                && !matches!(state, PluginHealthState::NeedsConsent { .. })
+                && !matches!(state, PluginHealthState::NeedsConsent)
             {
                 *state = PluginHealthState::Active;
             }
@@ -164,7 +164,7 @@ pub(crate) async fn execute_plugin_call(
             if next_failures >= CIRCUIT_BREAKER_THRESHOLD {
                 let mut health = mgr.health.write();
                 if let Some(state) = health.get_mut(plugin_id)
-                    && !matches!(state, PluginHealthState::NeedsConsent { .. })
+                    && !matches!(state, PluginHealthState::NeedsConsent)
                 {
                     *state = PluginHealthState::Degraded {
                         reason: err.clone(),

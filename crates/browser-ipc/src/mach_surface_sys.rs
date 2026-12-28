@@ -142,6 +142,7 @@ pub(super) enum DrainOutcome {
 }
 
 /// 解析复杂 Mach 消息字节流并钳制边界后，返回所有待释放的端口 Send Right 名称。
+#[cfg(test)]
 pub(super) fn collect_complex_msg_ports(buf: &[u8]) -> Vec<c_uint> {
     let base_off = size_of::<MachMsgHeader>() + size_of::<MachMsgBody>();
     if buf.len() < base_off {
@@ -171,13 +172,6 @@ pub(super) fn collect_complex_msg_ports(buf: &[u8]) -> Vec<c_uint> {
         }
     }
     ports
-}
-
-/// 释放复杂 Mach 消息内携带的全部端口 Send Right，避免拒绝分支或排空分支泄漏内核句柄。
-pub(super) fn release_complex_msg_ports(buf: &[u8]) {
-    for port in collect_complex_msg_ports(buf) {
-        let _ = unsafe { mach_port_deallocate(mach_task_self_, port) };
-    }
 }
 
 /// 释放复杂 Mach 消息内携带的全部内核描述符（含端口、OOL 内存与 OOL 端口数组），防止拒绝或排空分支泄漏。
