@@ -53,14 +53,21 @@ pub(super) fn render_subagents_section(
             } else {
                 child.role.clone()
             };
+            let recent_feed: Vec<_> = state
+                .subagents()
+                .feed
+                .iter()
+                .rev()
+                .filter(|entry| entry.child_id == cid)
+                .take(2)
+                .collect();
             div()
                 .id(("chat-pop-sub-row", idx))
                 .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(6.0))
+                .flex_col()
+                .gap(px(3.0))
                 .px(px(6.0))
-                .py(px(3.0))
+                .py(px(4.0))
                 .rounded(px(RADIUS_SM))
                 .bg(t.surface)
                 .cursor_pointer()
@@ -77,18 +84,36 @@ pub(super) fn render_subagents_section(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(5.0))
-                        .min_w(px(0.0))
-                        .child(Icon::new(IconName::Bot).size(px(12.0)).text_color(t.accent))
+                        .justify_between()
+                        .gap(px(6.0))
                         .child(
                             div()
-                                .text_size(px(t.fs_xs))
-                                .text_color(t.fg_2)
-                                .overflow_hidden()
-                                .child(label),
-                        ),
+                                .flex()
+                                .items_center()
+                                .gap(px(5.0))
+                                .min_w(px(0.0))
+                                .child(Icon::new(IconName::Bot).size(px(12.0)).text_color(t.accent))
+                                .child(
+                                    div()
+                                        .text_size(px(t.fs_xs))
+                                        .text_color(t.fg_2)
+                                        .overflow_hidden()
+                                        .child(label),
+                                ),
+                        )
+                        .child(subagent_state_badge(child.state, false, t, cx)),
                 )
-                .child(subagent_state_badge(child.state, false, t, cx))
+                .when(!recent_feed.is_empty(), |col| {
+                    col.children(recent_feed.into_iter().rev().map(|entry| {
+                        let color = if entry.is_error { t.danger } else { t.fg_3 };
+                        div()
+                            .pl(px(17.0))
+                            .truncate()
+                            .text_size(px(t.fs_xs - 1.0))
+                            .text_color(color)
+                            .child(entry.text.clone())
+                    }))
+                })
         }))
         .when(list.is_empty(), |col| {
             col.children(state.subagents().feed.iter().rev().take(4).map(|entry| {

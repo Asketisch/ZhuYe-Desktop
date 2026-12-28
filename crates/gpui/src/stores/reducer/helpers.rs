@@ -150,87 +150,71 @@ pub(super) fn apply_interaction_resolved(state: &mut AgentState, ev: &Interactio
     }
 }
 
-/// 处理子代理中间进度（同时更新侧栏 feed 与主对话时间线）。
-pub(super) fn apply_subagent_progress(
-    state: &mut AgentState,
-    turn_id: &str,
-    ev: &SubagentProgressEvent,
-) {
-    state
-        .current
-        .subagents
-        .feed
-        .push(crate::stores::types::SubagentFeedEntry {
-            child_id: ev.child_id.clone(),
-            role: ev.role.clone(),
-            text: ev.text.clone(),
-            at: now_ms(),
-        });
-    if state.current.subagents.feed.len() > 200 {
-        let excess = state.current.subagents.feed.len() - 200;
-        state.current.subagents.feed.drain(0..excess);
-    }
-
+/// 处理子代理中间进度（仅写入子代理专属 `subagents.feed`，严禁污染主 Agent `turns` 时间线）。
+pub(super) fn apply_subagent_progress(state: &mut AgentState, ev: &SubagentProgressEvent) {
+    let subagents = &mut state.current.subagents;
+    subagents.progress_seq = subagents.progress_seq.wrapping_add(1);
     match ev.kind {
         SubagentProgressKind::Message => {
-            append_item(
-                &mut state.current.turns,
-                turn_id,
-                TurnItem::SubagentMessage {
+            subagents
+                .feed
+                .push(crate::stores::types::SubagentFeedEntry {
                     child_id: ev.child_id.clone(),
                     role: ev.role.clone(),
                     text: ev.text.clone(),
-                },
-            );
+                    at: now_ms(),
+                    kind: Some(SubagentProgressKind::Message),
+                    call_id: None,
+                    done: true,
+                    is_error: false,
+                });
         }
         SubagentProgressKind::ToolBegin => {
-            append_item(
-                &mut state.current.turns,
-                turn_id,
-                TurnItem::SubagentTool {
+            subagents
+                .feed
+                .push(crate::stores::types::SubagentFeedEntry {
                     child_id: ev.child_id.clone(),
                     role: ev.role.clone(),
-                    tool_name: ev.text.clone(),
+                    text: ev.text.clone(),
+                    at: now_ms(),
+                    kind: Some(SubagentProgressKind::ToolBegin),
                     call_id: ev.call_id.clone(),
                     done: false,
                     is_error: false,
-                },
-            );
+                });
         }
         SubagentProgressKind::ToolEnd => {
             let is_err = ev.text.ends_with(" (failed)");
-            if let Some(turn) = state.current.turns.iter_mut().find(|t| t.id == turn_id) {
-                for item in turn.items.iter_mut().rev() {
-                    if let TurnItem::SubagentTool {
-                        child_id,
-                        call_id,
-                        done,
-                        is_error,
-                        ..
-                    } = item
-                        && child_id == &ev.child_id
-                        && (ev.call_id.is_none() || call_id == &ev.call_id)
-                        && !*done
-                    {
-                        *done = true;
-                        *is_error = is_err;
-                        return;
-                    }
-                }
+            if let Some(existing) = subagents.feed.iter_mut().rev().find(|entry| {
+                entry.child_id == ev.child_id
+                    && entry.kind == Some(SubagentProgressKind::ToolBegin)
+                    && !entry.done
+                    && (ev.call_id.is_none() || entry.call_id == ev.call_id)
+            }) {
+                existing.text = ev.text.clone();
+                existing.kind = Some(SubagentProgressKind::ToolEnd);
+                existing.done = true;
+                existing.is_error = is_err;
+                existing.at = now_ms();
+                return;
             }
-            append_item(
-                &mut state.current.turns,
-                turn_id,
-                TurnItem::SubagentTool {
+            subagents
+                .feed
+                .push(crate::stores::types::SubagentFeedEntry {
                     child_id: ev.child_id.clone(),
                     role: ev.role.clone(),
-                    tool_name: ev.text.clone(),
+                    text: ev.text.clone(),
+                    at: now_ms(),
+                    kind: Some(SubagentProgressKind::ToolEnd),
                     call_id: ev.call_id.clone(),
                     done: true,
                     is_error: is_err,
-                },
-            );
+                });
         }
+    }
+    if subagents.feed.len() > 200 {
+        let excess = subagents.feed.len() - 200;
+        subagents.feed.drain(0..excess);
     }
 }
 

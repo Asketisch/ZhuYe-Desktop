@@ -170,6 +170,7 @@ impl AgentsTabState {
     pub(super) fn render_lanes_tab(
         &self,
         lanes: Vec<SubagentStatusSnapshot>,
+        feed: &[crate::stores::aux_types::SubagentFeedEntry],
         t: &ZhuyeTheme,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
@@ -248,10 +249,18 @@ impl AgentsTabState {
             })
             .children({
                 let lane_count = lanes.len();
+                let latest_by_child: std::collections::HashMap<
+                    String,
+                    &crate::stores::aux_types::SubagentFeedEntry,
+                > = feed
+                    .iter()
+                    .map(|entry| (entry.child_id.clone(), entry))
+                    .collect();
                 lanes.into_iter().enumerate().map(move |(idx, lane)| {
                     let is_last = idx + 1 == lane_count;
                     let is_running = matches!(lane.state, SubagentRunStateMirror::Running);
                     let is_failed = matches!(lane.state, SubagentRunStateMirror::Failed);
+                    let latest_entry = latest_by_child.get(&lane.child_id).copied();
                     let wire_color = if is_failed {
                         t.danger.opacity(0.65)
                     } else if is_running {
@@ -354,7 +363,20 @@ impl AgentsTabState {
                                                     cx,
                                                 ),
                                             ),
-                                        ),
+                                        )
+                                        .when_some(latest_entry, |col, entry| {
+                                            col.child(
+                                                div()
+                                                    .truncate()
+                                                    .text_size(px(t.fs_xs - 1.0))
+                                                    .text_color(if entry.is_error {
+                                                        t.danger
+                                                    } else {
+                                                        t.fg_4
+                                                    })
+                                                    .child(entry.text.clone()),
+                                            )
+                                        }),
                                 )
                                 .child(subagent_state_badge(lane.state, true, t, cx)),
                         )

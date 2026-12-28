@@ -302,8 +302,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
 
         // ── 子代理 & side-channel ───────────────────────────────────
         EventMsg::SubagentProgress(ev) => {
-            let tid = resolve_active_turn_id(state, event_id);
-            apply_subagent_progress(state, &tid, ev);
+            apply_subagent_progress(state, ev);
         }
         EventMsg::SideChannelStarted(_)
         | EventMsg::SideChannelFinished(_)

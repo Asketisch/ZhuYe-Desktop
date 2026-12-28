@@ -144,9 +144,16 @@ impl AgentsTabState {
 impl Render for AgentsTabState {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        let lanes = cx
+        let (lanes, feed) = cx
             .try_global::<AgentStoreHandle>()
-            .and_then(|h| h.0.read(cx).state().subagents().last_status.clone())
+            .map(|h| {
+                let s = h.0.read(cx);
+                let sub = s.state().subagents();
+                (
+                    sub.last_status.clone().unwrap_or_default(),
+                    sub.feed.clone(),
+                )
+            })
             .unwrap_or_default();
 
         div()
@@ -256,7 +263,7 @@ impl Render for AgentsTabState {
                     .child(match self.sub_tab {
                         AgentsSubTab::Defs => self.render_defs_tab(&t, cx),
                         AgentsSubTab::Subagents => self.render_subagents_tab(&t, cx),
-                        AgentsSubTab::Lanes => self.render_lanes_tab(lanes, &t, cx),
+                        AgentsSubTab::Lanes => self.render_lanes_tab(lanes, &feed, &t, cx),
                     }),
             )
     }

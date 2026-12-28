@@ -217,6 +217,7 @@ mod tests {
                     status: ToolCallStatus::Done,
                     is_error: false,
                     elapsed_ms: Some(4),
+                    child_id: None,
                 })],
                 true,
                 cx,

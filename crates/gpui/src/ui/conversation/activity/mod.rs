@@ -25,6 +25,7 @@ pub struct ActivityStep {
     pub path: Option<String>,
     pub elapsed_ms: Option<u64>,
     pub is_error: bool,
+    pub child_id: Option<String>,
 }
 
 /// 活动聚合组内单段推理思考的摘要与起止计时。
@@ -193,9 +194,9 @@ pub fn group_turn_items(turn: &Turn) -> Vec<GroupedTurnBlock> {
                 args_summary,
                 call_id,
                 status,
+                child_id,
                 args_stream,
                 output_stream,
-                ..
             } => {
                 let matched = outputs_by_call.get(call_id.as_str());
                 let summary_text = if !args_summary.trim().is_empty() {
@@ -219,45 +220,14 @@ pub fn group_turn_items(turn: &Turn) -> Vec<GroupedTurnBlock> {
                     path: matched.and_then(|m| m.2.clone()),
                     is_error: matched.is_some_and(|m| m.3) || *status == ToolCallStatus::Error,
                     elapsed_ms: matched.and_then(|m| m.4),
+                    child_id: child_id.clone(),
                 }));
             }
             TurnItem::ToolOutput { .. } => {
                 // 已配对进 ToolCall；跳过重复展开。
             }
-            TurnItem::SubagentTool {
-                child_id,
-                role,
-                tool_name,
-                call_id,
-                done,
-                is_error,
-            } => {
-                let display_name = if role.trim().is_empty() {
-                    tool_name.clone()
-                } else {
-                    format!("{role} · {tool_name}")
-                };
-                let short_id: String = child_id.chars().take(8).collect();
-                let status = if !*done {
-                    ToolCallStatus::Running
-                } else if *is_error {
-                    ToolCallStatus::Error
-                } else {
-                    ToolCallStatus::Done
-                };
-                pending_entries.push(ActivityEntry::Tool(ActivityStep {
-                    call_id: call_id
-                        .clone()
-                        .unwrap_or_else(|| format!("sub-{child_id}-{idx}")),
-                    tool_name: display_name,
-                    args_summary: short_id,
-                    status,
-                    output_text: None,
-                    diff: None,
-                    path: None,
-                    elapsed_ms: None,
-                    is_error: *is_error,
-                }));
+            TurnItem::SubagentTool { .. } | TurnItem::SubagentMessage { .. } => {
+                // 兼容历史快照反序列化：子代理内部步骤与消息仅在专属面板展示，严禁混入主 Agent 活动组或对话流。
             }
             TurnItem::AssistantText { text, streaming } => {
                 // 空白占位文本不产生可见气泡，避免无意义切碎活动分组。
@@ -269,18 +239,6 @@ pub fn group_turn_items(turn: &Turn) -> Vec<GroupedTurnBlock> {
                     index: idx,
                     text: text.clone(),
                     streaming: *streaming,
-                });
-            }
-            TurnItem::SubagentMessage {
-                child_id,
-                role,
-                text,
-            } => {
-                flush_entries(&mut pending_entries, &mut out, &mut group_seq);
-                out.push(GroupedTurnBlock::SubagentNote {
-                    child_id: child_id.clone(),
-                    role: role.clone(),
-                    text: text.clone(),
                 });
             }
             TurnItem::SystemNote { text } => {

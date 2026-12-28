@@ -134,13 +134,21 @@ pub struct PlanStepState {
     pub status: PlanStepStatus,
 }
 
-/// 子代理进度流条目。
+/// 子代理进度流条目（仅归属子代理专属面板，不写入主 Agent `turns`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubagentFeedEntry {
     pub child_id: String,
     pub role: String,
     pub text: String,
     pub at: u64,
+    #[serde(default)]
+    pub kind: Option<zhuye_protocol::event_msg::SubagentProgressKind>,
+    #[serde(default)]
+    pub call_id: Option<String>,
+    #[serde(default)]
+    pub done: bool,
+    #[serde(default)]
+    pub is_error: bool,
 }
 
 /// 子代理状态总览。
@@ -148,6 +156,9 @@ pub struct SubagentFeedEntry {
 pub struct SubagentsState {
     pub feed: Vec<SubagentFeedEntry>,
     pub last_status: Option<Vec<zhuye_protocol::event_msg::SubagentStatusSnapshot>>,
+    /// 单调递增进度序号，供已打开的子代理专属视图检测运行中更新并防抖重放。
+    #[serde(skip)]
+    pub progress_seq: u64,
 }
 
 /// 已加载插件信息镜像。

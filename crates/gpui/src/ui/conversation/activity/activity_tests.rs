@@ -199,6 +199,7 @@ async fn running_activity_shows_current_work_and_session_lights_breathe(cx: &mut
                 path: None,
                 elapsed_ms: Some(4),
                 is_error: false,
+                child_id: None,
             }),
             ActivityEntry::Tool(ActivityStep {
                 call_id: "c2".into(),
@@ -210,6 +211,7 @@ async fn running_activity_shows_current_work_and_session_lights_breathe(cx: &mut
                 path: None,
                 elapsed_ms: None,
                 is_error: false,
+                child_id: None,
             }),
         ];
         let info = format_activity_summary(&entries, true, cx);

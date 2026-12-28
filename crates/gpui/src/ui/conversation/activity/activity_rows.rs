@@ -388,6 +388,26 @@ fn render_tool_step_body(
                     .child(out),
             )
         })
+        .when_some(step.child_id.clone(), |el, cid| {
+            let parent_sid = crate::ui::nav::NavController::try_active_session_id(cx);
+            el.when_some(parent_sid, |el, pid| {
+                let bid = format!("act-step-sub-{step_key}");
+                let label = crate::ui::primitives::tr("agents.tab.subagents", cx);
+                el.child(
+                    div().pt(px(2.0)).child(
+                        crate::ui::primitives::pill_btn(bid, label, false, t).on_click(
+                            move |_, _, cx| {
+                                crate::ui::nav::NavController::open_sub_session(
+                                    pid.clone(),
+                                    cid.clone(),
+                                    cx,
+                                );
+                            },
+                        ),
+                    ),
+                )
+            })
+        })
         .when(!tool_hints.is_empty(), |el| {
             let tool_name = step.tool_name.clone();
             el.child(

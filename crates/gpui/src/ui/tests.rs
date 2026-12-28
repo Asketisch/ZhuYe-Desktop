@@ -392,26 +392,92 @@ fn subagent_tool_items_group_into_activity_steps() {
     };
 
     let grouped = group_turn_items(&turn);
-    assert_eq!(grouped.len(), 1, "父子工具调用应折入同一活动组");
+    assert_eq!(grouped.len(), 1, "主 Agent 工具调用应独立成组");
     let GroupedTurnBlock::ActivityGroup { entries, .. } = &grouped[0] else {
         panic!("预期 ActivityGroup");
     };
-    assert_eq!(entries.len(), 3, "SubagentTool 不得被静默丢弃");
-    match &entries[1] {
+    assert_eq!(
+        entries.len(),
+        1,
+        "历史残留的 SubagentTool 不得混入主 Agent 活动组"
+    );
+    match &entries[0] {
         ActivityEntry::Tool(step) => {
-            assert_eq!(step.tool_name, "explorer · bash");
-            assert_eq!(step.args_summary, "fad6bcf0");
-            assert_eq!(step.status, ToolCallStatus::Done);
-        }
-        other => panic!("unexpected: {other:?}"),
-    }
-    match &entries[2] {
-        ActivityEntry::Tool(step) => {
-            assert_eq!(step.tool_name, "explorer · glob");
+            assert_eq!(step.tool_name, "call_explorer");
             assert_eq!(step.status, ToolCallStatus::Running);
         }
         other => panic!("unexpected: {other:?}"),
     }
+
+    // 验证实时 SubagentProgress 仅写入 subagents.feed 且 ToolBegin/ToolEnd 原地配对，不污染主 turns。
+    use crate::stores::AgentState;
+    use crate::stores::reducer::reduce_event;
+    use zhuye_protocol::TurnId;
+    use zhuye_protocol::event_msg::{SubagentProgressEvent, SubagentProgressKind, TurnStartedEvent};
+    let mut state = AgentState::default();
+    let base_ev = |msg| Event {
+        id: "t-parent".to_string(),
+        msg,
+        seq: 1,
+    };
+    reduce_event(
+        &mut state,
+        &base_ev(EventMsg::TurnStarted(TurnStartedEvent {
+            turn_id: TurnId::new(),
+            user_message_id: None,
+        })),
+    );
+    reduce_event(
+        &mut state,
+        &base_ev(EventMsg::SubagentProgress(SubagentProgressEvent {
+            child_id: "ffd2f461-child".to_string(),
+            role: "explorer".to_string(),
+            kind: SubagentProgressKind::Message,
+            text: "inspecting workspace".to_string(),
+            call_id: None,
+        })),
+    );
+    reduce_event(
+        &mut state,
+        &base_ev(EventMsg::SubagentProgress(SubagentProgressEvent {
+            child_id: "ffd2f461-child".to_string(),
+            role: "explorer".to_string(),
+            kind: SubagentProgressKind::ToolBegin,
+            text: "bash".to_string(),
+            call_id: Some("c-sub-1".to_string()),
+        })),
+    );
+    reduce_event(
+        &mut state,
+        &base_ev(EventMsg::SubagentProgress(SubagentProgressEvent {
+            child_id: "ffd2f461-child".to_string(),
+            role: "explorer".to_string(),
+            kind: SubagentProgressKind::ToolEnd,
+            text: "bash (failed)".to_string(),
+            call_id: Some("c-sub-1".to_string()),
+        })),
+    );
+    let has_leaked_sub_item = state.turns().iter().any(|t| {
+        t.items.iter().any(|it| {
+            matches!(
+                it,
+                TurnItem::SubagentMessage { .. } | TurnItem::SubagentTool { .. }
+            )
+        })
+    });
+    assert!(
+        !has_leaked_sub_item,
+        "SubagentProgress 严禁写入主 Agent turns"
+    );
+    let feed = &state.subagents().feed;
+    assert_eq!(feed.len(), 2, "ToolBegin/ToolEnd 应在 subagents.feed 原地配对");
+    assert_eq!(feed[0].kind, Some(SubagentProgressKind::Message));
+    assert_eq!(feed[0].text, "inspecting workspace");
+    assert_eq!(feed[1].kind, Some(SubagentProgressKind::ToolEnd));
+    assert!(feed[1].done);
+    assert!(feed[1].is_error);
+    assert_eq!(feed[1].text, "bash (failed)");
+    assert_eq!(state.subagents().progress_seq, 3);
 }
 
 #[gpui_kit::test]

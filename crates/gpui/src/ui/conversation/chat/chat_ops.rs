@@ -64,8 +64,22 @@ impl ChatView {
             self.last_chrome_key =
                 compute_chat_chrome_key(self, nav_for_init.read(cx), store.read(cx));
             cx.observe(&store, move |this, store, cx| {
-                let next = compute_chat_chrome_key(this, nav_for_obs.read(cx), store.read(cx));
+                let st = store.read(cx);
+                let next = compute_chat_chrome_key(this, nav_for_obs.read(cx), st);
                 let remote_changed = next.9 != this.last_chrome_key.9;
+                let cur_sub_seq = st.state().subagents().progress_seq;
+                let sub_progressed =
+                    this.bound_sub_id.is_some() && cur_sub_seq != this.last_sub_progress_seq;
+                if sub_progressed {
+                    this.last_sub_progress_seq = cur_sub_seq;
+                    if let Some(cid) = this.bound_sub_id.clone() {
+                        if this.sub_loading {
+                            this.sub_replay_dirty = true;
+                        } else {
+                            this.load_subagent_replay(cid, cx);
+                        }
+                    }
+                }
                 if next != this.last_chrome_key {
                     this.last_chrome_key = next;
                     if remote_changed {
@@ -113,6 +127,11 @@ impl ChatView {
         let sub_target = nav.active_sub_session.as_ref().map(|(_, c)| c.clone());
         if sub_target != self.bound_sub_id {
             self.bound_sub_id = sub_target.clone();
+            self.sub_replay_dirty = false;
+            self.last_sub_progress_seq = cx
+                .try_global::<AgentStoreHandle>()
+                .map(|h| h.0.read(cx).state().subagents().progress_seq)
+                .unwrap_or(0);
             if let Some(cid) = sub_target {
                 self.load_subagent_replay(cid, cx);
             } else {
@@ -224,6 +243,10 @@ impl ChatView {
                     }
                     Ok(Err(e)) => this.sub_error = Some(e.msg),
                     Err(e) => this.sub_error = Some(e.to_string()),
+                }
+                if this.sub_replay_dirty {
+                    this.sub_replay_dirty = false;
+                    this.load_subagent_replay(child_id, cx);
                 }
                 cx.notify();
             });

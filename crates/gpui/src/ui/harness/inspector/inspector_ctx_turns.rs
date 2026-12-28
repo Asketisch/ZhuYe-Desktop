@@ -28,8 +28,7 @@ pub(super) fn extract_turn_parts(state: &AgentState) -> ExtractedTurns {
                 TurnItem::UserText { text }
                 | TurnItem::AssistantText { text, .. }
                 | TurnItem::Thinking { text, .. }
-                | TurnItem::SystemNote { text }
-                | TurnItem::SubagentMessage { text, .. } => {
+                | TurnItem::SystemNote { text } => {
                     turn_chat_toks = turn_chat_toks.saturating_add(estimate_tokens(text));
                 }
                 TurnItem::PlanDraft { markdown, .. } => {
@@ -137,17 +136,10 @@ pub(super) fn extract_turn_parts(state: &AgentState) -> ExtractedTurns {
                 TurnItem::CompactionBanner { after_tokens, .. } if *after_tokens > 0 => {
                     chat_items.push(CtxItem::single("compacted", "compacted", *after_tokens));
                 }
-                TurnItem::CompactionBanner { .. } => {}
-                TurnItem::SubagentTool { tool_name, .. } => {
-                    let key = tool_name.to_ascii_lowercase();
-                    let entry = results_acc.entry(key.clone()).or_insert_with(|| CtxItem {
-                        name: key,
-                        tag: "result",
-                        count: 0,
-                        tokens: 0,
-                    });
-                    entry.count += 1;
-                    entry.tokens = entry.tokens.saturating_add(64);
+                TurnItem::CompactionBanner { .. }
+                | TurnItem::SubagentMessage { .. }
+                | TurnItem::SubagentTool { .. } => {
+                    // 子代理拥有独立上下文窗口，不计入主 Agent 上下文构成统计。
                 }
             }
         }
@@ -323,4 +315,42 @@ pub(super) fn distribute_tool_schemas(total: u32, used_tools: &[String]) -> Vec<
             Some(CtxItem::single(name, "", tok))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stores::types::{Turn, TurnRunStatus};
+
+    #[test]
+    fn extract_turn_parts_excludes_subagent_messages_and_tools() {
+        let mut state = AgentState::default();
+        state.push_turn_for_test(Turn {
+            id: "t1".into(),
+            rollout_id: None,
+            status: TurnRunStatus::Done,
+            tokens: None,
+            duration_ms: None,
+            completed_at: None,
+            complete_status: None,
+            items: vec![
+                TurnItem::SubagentMessage {
+                    child_id: "child-1".into(),
+                    role: "explorer".into(),
+                    text: "subagent only message should not count".into(),
+                },
+                TurnItem::SubagentTool {
+                    child_id: "child-1".into(),
+                    role: "explorer".into(),
+                    tool_name: "bash".into(),
+                    call_id: Some("sc-1".into()),
+                    done: true,
+                    is_error: false,
+                },
+            ],
+        });
+        let extracted = extract_turn_parts(&state);
+        assert!(extracted.results.is_empty(), "子代理工具不得计入主上下文 results");
+        assert!(extracted.chat.is_empty(), "子代理消息不得计入主上下文 chat");
+    }
 }

@@ -15,7 +15,7 @@
 
 | 文件 | 职责（取自文件首行文档注释） |
 |---|---|
-| `aux_types.rs` | 会话附属镜像结构体与消息队列/Toast 类型（自 `types.rs` 拆出守 ≤800 行预算）。 |
+| `aux_types.rs` | 会话附属镜像结构体与消息队列/Toast 类型（自 `types.rs` 拆出守 ≤800 行预算；`SubagentFeedEntry` 含 `kind`/`call_id`/`done`/`is_error`，`SubagentsState` 维护 `progress_seq` 驱动子代理专属视图防抖刷新）。 |
 | `browser_store.rs` | 受控浏览器前端状态 Store：零轮询事件推送帧缓冲、多标签页状态与 CEF 安装状态。 |
 | `contract_tests.rs` | 协议契约全覆盖回放测试与状态机关键不变量验证。 |
 | `diff_hunks.rs` | Unified diff hunk 解析与基于内容唯一锚定的逆向还原。 |
