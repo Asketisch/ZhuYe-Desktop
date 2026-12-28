@@ -413,7 +413,9 @@ fn subagent_tool_items_group_into_activity_steps() {
     use crate::stores::AgentState;
     use crate::stores::reducer::reduce_event;
     use zhuye_protocol::TurnId;
-    use zhuye_protocol::event_msg::{SubagentProgressEvent, SubagentProgressKind, TurnStartedEvent};
+    use zhuye_protocol::event_msg::{
+        SubagentProgressEvent, SubagentProgressKind, TurnStartedEvent,
+    };
     let mut state = AgentState::default();
     let base_ev = |msg| Event {
         id: "t-parent".to_string(),
@@ -470,7 +472,11 @@ fn subagent_tool_items_group_into_activity_steps() {
         "SubagentProgress 严禁写入主 Agent turns"
     );
     let feed = &state.subagents().feed;
-    assert_eq!(feed.len(), 2, "ToolBegin/ToolEnd 应在 subagents.feed 原地配对");
+    assert_eq!(
+        feed.len(),
+        2,
+        "ToolBegin/ToolEnd 应在 subagents.feed 原地配对"
+    );
     assert_eq!(feed[0].kind, Some(SubagentProgressKind::Message));
     assert_eq!(feed[0].text, "inspecting workspace");
     assert_eq!(feed[1].kind, Some(SubagentProgressKind::ToolEnd));

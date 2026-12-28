@@ -393,19 +393,17 @@ fn render_tool_step_body(
             el.when_some(parent_sid, |el, pid| {
                 let bid = format!("act-step-sub-{step_key}");
                 let label = crate::ui::primitives::tr("agents.tab.subagents", cx);
-                el.child(
-                    div().pt(px(2.0)).child(
-                        crate::ui::primitives::pill_btn(bid, label, false, t).on_click(
-                            move |_, _, cx| {
-                                crate::ui::nav::NavController::open_sub_session(
-                                    pid.clone(),
-                                    cid.clone(),
-                                    cx,
-                                );
-                            },
-                        ),
+                el.child(div().pt(px(2.0)).child(
+                    crate::ui::primitives::pill_btn(bid, label, false, t).on_click(
+                        move |_, _, cx| {
+                            crate::ui::nav::NavController::open_sub_session(
+                                pid.clone(),
+                                cid.clone(),
+                                cx,
+                            );
+                        },
                     ),
-                )
+                ))
             })
         })
         .when(!tool_hints.is_empty(), |el| {

@@ -350,7 +350,10 @@ mod tests {
             ],
         });
         let extracted = extract_turn_parts(&state);
-        assert!(extracted.results.is_empty(), "子代理工具不得计入主上下文 results");
+        assert!(
+            extracted.results.is_empty(),
+            "子代理工具不得计入主上下文 results"
+        );
         assert!(extracted.chat.is_empty(), "子代理消息不得计入主上下文 chat");
     }
 }
