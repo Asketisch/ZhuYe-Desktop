@@ -164,11 +164,8 @@ async fn probe_single_peer(
 
     match probe_urls_sequence(&urls, &display, auth_token.as_deref()).await {
         Ok((chosen_url, ident, workspaces, ms)) => DiscoveredTailscalePeer {
-            node_id: if ident.node_id.is_empty() {
-                peer.node_id.clone()
-            } else {
-                ident.node_id.clone()
-            },
+            // 修复原因/依据：CLI 探测到的 peer.node_id 为权威标识，防止远端伪造 ident.node_id 覆写其他节点条目。
+            node_id: peer.node_id.clone(),
             peer_key: tailscale_peer_key(&peer.node_id),
             display_name: if ident.host_name.is_empty() {
                 display
@@ -245,12 +242,64 @@ pub async fn probe_manual_peer(
     raw_target: &str,
     port_override: Option<u16>,
 ) -> Result<DiscoveredTailscalePeer, String> {
+    // 修复原因/依据：手动或持久化节点探测不得自动携带本机 auth_token，防止凭据泄漏到未授权对端。
+    probe_manual_peer_inner(state, p2p, raw_target, port_override, None, false, false).await
+}
+
+/// 供 MCP 工具调用的手动探测入口：校验目标属于 Tailscale CGNAT/ULA/`*.ts.net`，且绝不自动发送本机 `auth_token`。
+pub async fn probe_manual_peer_mcp(
+    state: &SidecarState,
+    p2p: &P2pManager,
+    raw_target: &str,
+    port_override: Option<u16>,
+    peer_token: Option<&str>,
+) -> Result<DiscoveredTailscalePeer, String> {
+    probe_manual_peer_inner(
+        state,
+        p2p,
+        raw_target,
+        port_override,
+        peer_token,
+        false,
+        true,
+    )
+    .await
+}
+
+async fn probe_manual_peer_inner(
+    state: &SidecarState,
+    p2p: &P2pManager,
+    raw_target: &str,
+    port_override: Option<u16>,
+    explicit_peer_token: Option<&str>,
+    allow_local_token_for_tailnet: bool,
+    require_tailscale_target: bool,
+) -> Result<DiscoveredTailscalePeer, String> {
     let base_url = normalize_manual_base_url(raw_target, port_override)?;
+    let is_ts = super::probe::is_tailscale_url(&base_url);
+    if require_tailscale_target && !is_ts {
+        return Err(
+            "安全限制：MCP tailscale_probe_peer 仅允许探测 Tailscale 网段（100.64.0.0/10、fd7a:115c:a1e0::/48）或 *.ts.net 地址"
+                .to_string(),
+        );
+    }
     let cfg = state.config();
+    // 修复原因/依据：严禁将本机 cfg.auth_token 自动发往任意目标地址或未经授权的 MCP 探测目标。
+    let effective_token: Option<String> = explicit_peer_token
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            if allow_local_token_for_tailnet && is_ts {
+                cfg.auth_token.clone()
+            } else {
+                None
+            }
+        });
     let (url_ok, ident, workspaces, ms) = probe_urls_sequence(
         std::slice::from_ref(&base_url),
         &base_url,
-        cfg.auth_token.as_deref(),
+        effective_token.as_deref(),
     )
     .await?;
 
@@ -292,7 +341,7 @@ pub async fn probe_manual_peer(
         latency_ms: Some(ms),
         manual: true,
     };
-    let ep = discovered.to_endpoint(cfg.auth_token);
+    let ep = discovered.to_endpoint(effective_token);
     p2p.register_endpoint(state, ep).await;
     Ok(discovered)
 }
@@ -312,29 +361,32 @@ pub async fn discover_mesh(
         cfg.port
     };
 
-    let same_user_peers: Vec<TailscalePeerDevice> = local_status
-        .peers
-        .iter()
-        .filter(|p| p.is_same_user)
-        .cloned()
-        .collect();
-
     let mut probed = futures_util::future::join_all(
-        same_user_peers
-            .into_iter()
-            .map(|p| probe_single_peer(p, port, cfg.auth_token.clone())),
+        local_status
+            .peers
+            .iter()
+            .filter(|p| p.is_same_user)
+            .cloned()
+            // 修复原因/依据：与手动探测一致，确认对端确为 ZhuYe 前不得主动携带本机 auth_token，
+            // 防止同账号设备上的未授权进程窃取本机口令。
+            .map(|p| probe_single_peer(p, port, None)),
     )
     .await;
 
     for peer in &probed {
         if peer.service_reachable {
-            let ep = peer.to_endpoint(cfg.auth_token.clone());
+            let tok = if super::probe::is_tailscale_url(&peer.base_url) {
+                cfg.auth_token.clone()
+            } else {
+                None
+            };
+            let ep = peer.to_endpoint(tok);
             p2p.register_endpoint(state, ep).await;
         }
     }
 
-    // 合并配置 `manual_peers` 与额外目标以及已持久化的手动节点。
-    let mut manual_urls: Vec<String> = Vec::new();
+    // 合并配置 `manual_peers` 与额外目标以及已持久化的手动节点（保留已保存的 peer token）。
+    let mut manual_targets: Vec<(String, Option<String>)> = Vec::new();
     for raw in cfg
         .manual_peers
         .split([',', ';', '\n'])
@@ -342,24 +394,41 @@ pub async fn discover_mesh(
     {
         if !raw.trim().is_empty()
             && let Ok(u) = normalize_manual_base_url(raw, Some(port))
-            && !manual_urls.contains(&u)
+            && !manual_targets.iter().any(|(eu, _)| eu == &u)
         {
-            manual_urls.push(u);
+            manual_targets.push((u, None));
         }
     }
     for ep in load_persisted_peers(state).into_values() {
         let already = probed.iter().any(|p| p.node_id == ep.node_id);
-        if !already && !manual_urls.contains(&ep.base_url) {
-            manual_urls.push(ep.base_url);
+        if !already {
+            if let Some((_, tok_slot)) =
+                manual_targets.iter_mut().find(|(eu, _)| eu == &ep.base_url)
+            {
+                if tok_slot.is_none() {
+                    *tok_slot = ep.auth_token;
+                }
+            } else {
+                manual_targets.push((ep.base_url, ep.auth_token));
+            }
         }
     }
 
-    for target in manual_urls {
+    for (target, saved_token) in manual_targets {
         let already_covered = probed
             .iter()
             .any(|p| p.service_reachable && p.base_url == target);
         if !already_covered
-            && let Ok(manual_peer) = probe_manual_peer(state, p2p, &target, None).await
+            && let Ok(manual_peer) = probe_manual_peer_inner(
+                state,
+                p2p,
+                &target,
+                None,
+                saved_token.as_deref(),
+                false,
+                false,
+            )
+            .await
         {
             if let Some(slot) = probed.iter_mut().find(|p| p.node_id == manual_peer.node_id) {
                 *slot = manual_peer;

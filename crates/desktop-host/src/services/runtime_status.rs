@@ -1,7 +1,6 @@
 //! 运行时只读状态服务 —— 凭证池健康度、子代理调用记录、记忆分段与配置位置诊断。
 
 use serde::{Deserialize, Serialize};
-use zhuye_protocol::ThreadId;
 
 use super::memory::{MemoryContext, validate_context};
 use crate::error::{HostError, HostResult};
@@ -183,12 +182,6 @@ pub fn config_info(agent: &MinimalAgent) -> ConfigInfo {
 pub fn list_ast_languages() -> Vec<String> {
     let grid = zhuye_ast::LanguageGrid::with_defaults();
     grid.list().into_iter().map(str::to_string).collect()
-}
-
-/// 供测试与内部辅助使用的 `ThreadId` 构造器。
-#[allow(dead_code)]
-fn test_thread_id() -> ThreadId {
-    ThreadId::new()
 }
 
 #[cfg(test)]

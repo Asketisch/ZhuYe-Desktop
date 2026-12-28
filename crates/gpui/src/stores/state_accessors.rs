@@ -158,6 +158,11 @@ impl AgentState {
         self.current.goal_active
     }
 
+    /// 引擎在最近一轮 `TurnComplete` 中是否声明仍有自动续跑等待执行。
+    pub fn awaiting_continuation(&self) -> bool {
+        self.current.awaiting_continuation
+    }
+
     /// 历史早期分片因旧版滚动保留上限丢失时的截断提示标记。
     pub fn history_truncated(&self) -> bool {
         self.current.history_truncated
@@ -302,6 +307,7 @@ impl AgentState {
             last_error: self.current.last_error.clone(),
             worktree_intent: self.current.worktree_intent.clone(),
             goal_active: self.current.goal_active,
+            awaiting_continuation: self.current.awaiting_continuation,
             history_truncated: self.current.history_truncated,
             recoverable_goal: self.current.recoverable_goal.clone(),
             subagents: self.current.subagents.clone(),

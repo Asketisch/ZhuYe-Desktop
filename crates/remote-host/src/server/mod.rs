@@ -7,6 +7,7 @@ mod limits;
 mod mobile_api;
 mod web;
 pub mod ws_bridge;
+mod ws_hub;
 
 #[cfg(test)]
 mod auth_tests;
@@ -39,8 +40,8 @@ use self::mobile_api::{
     dispatch_mobile_api, handle_mobile_auth, handle_mobile_logout, serve_qr_svg,
 };
 use self::web::{is_web_shell_path, serve_web_asset};
-pub use self::ws_bridge::WsRelayHub;
 use self::ws_bridge::{handle_ws_pty, handle_ws_session};
+pub use self::ws_hub::WsRelayHub;
 use crate::runtime_state::SidecarState;
 use crate::tailscale;
 
@@ -272,7 +273,10 @@ async fn handle_connection(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<Ser
                     return;
                 }
             };
-            let _ = read_request_body(&mut stream, &parsed).await;
+            if let Err((st, msg)) = read_request_body(&mut stream, &parsed).await {
+                let _ = write_json_response(&mut stream, st, msg, false).await;
+                return;
+            }
             if serve_web_asset(
                 &mut stream,
                 peer.ip(),
@@ -385,7 +389,13 @@ async fn handle_connection(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<Ser
                 .await;
                 return;
             }
-            let Ok(ws) = tokio_tungstenite::accept_async(stream).await else {
+            // 修复原因/依据：tungstenite 默认 max_message_size 为 64 MiB（remote-ipc 上限的 4 倍），
+            // 此处显式收敛防止单连接缓冲超大消息耗尽内存。
+            let mut ws_cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
+            ws_cfg.max_message_size = Some(zhuye_remote_ipc::codec::MAX_REMOTE_IPC_FRAME_BYTES);
+            ws_cfg.max_frame_size = Some(zhuye_remote_ipc::codec::MAX_REMOTE_IPC_FRAME_BYTES);
+            let Ok(ws) = tokio_tungstenite::accept_async_with_config(stream, Some(ws_cfg)).await
+            else {
                 return;
             };
             if parsed.path == "/v1/ws/session" {
@@ -407,12 +417,28 @@ async fn handle_connection(mut stream: TcpStream, peer: SocketAddr, ctx: Arc<Ser
                 .await;
                 return;
             }
-            let _ = read_request_body(&mut stream, &parsed).await;
+            if let Err((st, msg)) = read_request_body(&mut stream, &parsed).await {
+                let _ = write_json_response(&mut stream, st, msg, false).await;
+                return;
+            }
+            let mut known_hosts = Vec::new();
+            if let Some(ref ts) = ts_live {
+                if let Some(dns) = ts.dns_name.as_deref().filter(|s| !s.is_empty()) {
+                    known_hosts.push(dns.to_string());
+                }
+                known_hosts.extend(ts.ipv4.iter().cloned());
+                known_hosts.extend(ts.ipv6.iter().cloned());
+            }
+            if !cfg.host.trim().is_empty() {
+                known_hosts.push(cfg.host.trim().to_string());
+            }
             if serve_qr_svg(
                 &mut stream,
                 peer.ip(),
                 &parsed.headers,
                 &query_map,
+                &known_hosts,
+                ctx.port,
                 parsed.keep_alive,
             )
             .await

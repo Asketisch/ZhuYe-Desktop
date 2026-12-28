@@ -58,12 +58,16 @@ impl NavController {
         }
     }
 
-    /// 切换或打开本地工作区目录并开启干净的新会话：立即清窗隔离旧会话，再串行在后端切目录与降级原会话。
+    /// 切换或打开本地工作区目录并开启干净的新会话：立即清窗隔离旧会话并预占目标工作区，再串行在后端切目录与降级原会话。
     pub fn open_workspace_new_chat(ws_path: String, unhide: Option<bool>, cx: &mut App) {
-        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-            h.0.update(cx, |s, cx| s.clear_to_home(cx));
-        }
+        let switch_gen = cx.try_global::<AgentStoreHandle>().cloned().map(|h| {
+            let p_clone = ws_path.clone();
+            h.0.update(cx, |s, cx| {
+                s.clear_to_home_with_workspace(None, Some(p_clone), cx)
+            })
+        });
         Self::go_home(cx);
+        Self::notify_workspace_changed(cx);
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             Self::refresh_sessions_and_workspaces(cx);
             return;
@@ -75,7 +79,7 @@ impl NavController {
                     services::workspaces::set_workspace(&agent, ws_path, unhide).await
                 })
                 .await;
-            cx.update(|cx| Self::finish_workspace_switch_result(res, cx));
+            cx.update(|cx| Self::finish_workspace_switch_result(switch_gen, res, cx));
         })
         .detach();
     }
@@ -88,13 +92,13 @@ impl NavController {
         cx: &mut App,
     ) {
         let peer_key = zhuye_desktop_host::tailscale_peer_key(&endpoint.node_id);
-        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+        let switch_gen = cx.try_global::<AgentStoreHandle>().cloned().map(|h| {
             let h_clone = peer_key.clone();
             let p_clone = ws_path.clone();
             h.0.update(cx, |s, cx| {
-                s.clear_to_home_with_workspace(Some(h_clone), Some(p_clone), cx);
-            });
-        }
+                s.clear_to_home_with_workspace(Some(h_clone), Some(p_clone), cx)
+            })
+        });
         Self::go_home_with_remote_policy(true, cx);
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             Self::refresh_sessions_and_workspaces(cx);
@@ -108,7 +112,7 @@ impl NavController {
                         .await
                 })
                 .await;
-            cx.update(|cx| Self::finish_workspace_switch_result(res, cx));
+            cx.update(|cx| Self::finish_workspace_switch_result(switch_gen, res, cx));
         })
         .detach();
     }
@@ -120,13 +124,13 @@ impl NavController {
         unhide: Option<bool>,
         cx: &mut App,
     ) {
-        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+        let switch_gen = cx.try_global::<AgentStoreHandle>().cloned().map(|h| {
             let h_clone = remote_host.clone();
             let p_clone = ws_path.clone();
             h.0.update(cx, |s, cx| {
-                s.clear_to_home_with_workspace(Some(h_clone), Some(p_clone), cx);
-            });
-        }
+                s.clear_to_home_with_workspace(Some(h_clone), Some(p_clone), cx)
+            })
+        });
         Self::go_home_with_remote_policy(true, cx);
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             Self::refresh_sessions_and_workspaces(cx);
@@ -140,15 +144,23 @@ impl NavController {
                         .await
                 })
                 .await;
-            cx.update(|cx| Self::finish_workspace_switch_result(res, cx));
+            cx.update(|cx| Self::finish_workspace_switch_result(switch_gen, res, cx));
         })
         .detach();
     }
 
-    fn finish_workspace_switch_result(
+    pub(crate) fn finish_workspace_switch_result(
+        switch_gen: Option<u64>,
         res: Result<zhuye_desktop_host::error::HostResult<()>, tokio::task::JoinError>,
         cx: &mut App,
     ) {
+        if let Some(expected_gen) = switch_gen
+            && let Some(h) = cx.try_global::<AgentStoreHandle>().cloned()
+        {
+            h.0.update(cx, |s, cx| {
+                s.clear_pending_workspace_target(expected_gen, cx)
+            });
+        }
         match res {
             Ok(Ok(())) => {
                 Self::refresh_sessions_and_workspaces(cx);
@@ -165,6 +177,7 @@ impl NavController {
                         s.push_toast(ToastKind::Error, err.to_string(), cx);
                     });
                 }
+                Self::refresh_sessions_and_workspaces(cx);
             }
         }
     }

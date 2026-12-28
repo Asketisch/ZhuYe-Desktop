@@ -290,13 +290,13 @@ pub struct Submission {
 
 ## 6. 宿主机调用面与 Reducer 模式
 
-### 6.1 宿主机服务（35 域，GPUI 生产调用面）
+### 6.1 宿主机服务（36 域，GPUI 生产调用面）
 
-所有 UI 无关桌面逻辑封装在 `crates/desktop-host/src/services/`（共 35 个公开模块），GPUI 视图与控制器通过 `HostRuntime` 在异步上下文直接调用强类型 Rust 函数，不经任何命令名字符串或 JSON 序列化桥：
+所有 UI 无关桌面逻辑封装在 `crates/desktop-host/src/services/`（共 36 个公开模块），GPUI 视图与控制器通过 `HostRuntime` 在异步上下文直接调用强类型 Rust 函数，不经任何命令名字符串或 JSON 序列化桥：
 
 - **Agent 与会话**：`agent`（含 `turn_prep`、`kill_background_task`、`set_approval_policy`）、`sessions`（索引、O(1) 标题扫描、fork、归档、导出、外部会话导入、`bind_session_with_records`）、`workspaces`、`export`、`preference`、`memory`、`notes`；
 - **模型、配置与授权**：`config`、`models`（18 组品牌家族、OAuth/特殊端点探测、路由/熔断管理、models.dev 能力表）、`auth`（浏览器 PKCE / Device Flow）、`effort`、`prompts`、`permissions`、`runtime_status`；
-- **插件与扩展生态**：`plugins`（24 项内置目录、SSOT Release 下载、`LFM2.5-350M-GGUF` 端侧模型、插件安装启用状态探测、`/btw` & `Arena`、`spill-locator`）、`skills`、`skills_accel`、`mcp`、`mcp_oauth`、`lsp`、`download`；
+- **插件与扩展生态**：`plugins`（24 项内置目录、SSOT Release 下载、`LFM2.5-350M-GGUF` 端侧模型、插件安装启用状态探测、`/btw` & `Arena`、`spill-locator`）、`desktop_plugins`、`skills`、`skills_accel`、`mcp`、`mcp_oauth`、`lsp`、`download`；
 - **工作区、连接与观测**：`files`、`search`（BM25）、`git`、`shell`、`pty`、`browser`、`preview`、`orchestration`、`connect`（`remote` / `sandbox` / `misc`）、`telemetry`、`leaderboards`、`maintenance`、`health`。
 
 ### 6.2 无头桥接器（`crates/desktop-host/examples/desktop_ipc_bridge/`，仅测试）
@@ -326,7 +326,7 @@ pub struct Submission {
 ## 8. 参考
 
 - 上游协议真相源：`zhuye-agent/crates/protocol/protocol/src/{event.rs,event_msg/mod.rs,op.rs,item.rs,submission.rs}`
-- 宿主机服务层：`crates/desktop-host/src/services/`（35 域模块）与 `crates/desktop-host/src/domain/`
+- 宿主机服务层：`crates/desktop-host/src/services/`（36 域模块）与 `crates/desktop-host/src/domain/`
 - 嵌入式浏览器与远程扩展协议与 Sidecar：`crates/browser-ipc/`、`crates/browser-host/`、`crates/remote-ipc/`、`crates/remote-host/`、`crates/desktop-host/src/remote_ext/`
 - 无头桥接器（仅测试）：`crates/desktop-host/examples/desktop_ipc_bridge/`
 - GPUI 事件归约与运行时：`crates/gpui/src/stores/reducer.rs`、`crates/gpui/src/app/runtime.rs`

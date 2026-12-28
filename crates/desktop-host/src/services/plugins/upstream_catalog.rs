@@ -32,6 +32,7 @@ pub(crate) const SUPPORTED_PLUGIN_TARGETS: &[&str] = &[
 
 #[derive(Debug, Default, Deserialize)]
 struct RawPluginsIndex {
+    #[cfg(test)]
     #[serde(default)]
     repo: String,
     #[serde(default)]
@@ -88,7 +89,7 @@ pub(crate) struct UpstreamReleasePlugin {
 /// 解析后的官方插件目录快照。
 #[derive(Debug, Clone)]
 pub(crate) struct UpstreamCatalogSnapshot {
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub repo: String,
     pub catalog_release_tag: String,
     pub binary_release: Vec<UpstreamReleasePlugin>,
@@ -203,9 +204,11 @@ pub(crate) fn parse_plugins_index_json(
         });
     }
 
+    #[cfg(test)]
     let repo = parsed.repo.trim();
     let catalog_release_tag = parsed.catalog_release_tag.trim();
     Ok(UpstreamCatalogSnapshot {
+        #[cfg(test)]
         repo: if repo.is_empty() {
             DEFAULT_PLUGIN_REPO.to_string()
         } else {
@@ -324,6 +327,7 @@ pub(crate) fn curated_offline_catalog() -> &'static UpstreamCatalogSnapshot {
         }
 
         UpstreamCatalogSnapshot {
+            #[cfg(test)]
             repo: DEFAULT_PLUGIN_REPO.to_string(),
             catalog_release_tag: DEFAULT_CATALOG_RELEASE_TAG.to_string(),
             binary_release: specs,

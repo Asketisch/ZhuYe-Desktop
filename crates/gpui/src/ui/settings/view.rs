@@ -182,7 +182,8 @@ impl SettingsView {
                 &self.state,
                 &t,
                 cx,
-                move |_, cx| {
+                move |w, cx| {
+                    let wh = w.window_handle();
                     let _ = weak_toml_save.update(cx, |this, cx| {
                         if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
                             let raw = this
@@ -191,7 +192,7 @@ impl SettingsView {
                                 .read(cx)
                                 .current_text(cx)
                                 .to_string();
-                            this.save_raw_toml(host, raw, cx);
+                            this.save_raw_toml(host, raw, wh, false, cx);
                         }
                     });
                 },

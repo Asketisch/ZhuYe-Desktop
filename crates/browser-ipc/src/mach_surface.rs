@@ -6,117 +6,23 @@
 //!   随尺寸与序列号元数据一并发送（`MACH_MSG_TYPE_MOVE_SEND`），零 TCP JSON 开销；
 //! - 接收端同时校验内核 `audit_token` 中的发送方 PID 与随机 64-bit `cookie`，防止本地无关进程注入或伪造句柄。
 
-use std::ffi::{CString, c_char, c_int, c_uint};
-use std::mem::{MaybeUninit, size_of};
-use std::sync::atomic::{AtomicBool, Ordering};
+#[path = "mach_surface_sys.rs"]
+mod sys;
 
-const MACH_SEND_MSG: u32 = 0x0000_0001;
-const MACH_RCV_MSG: u32 = 0x0000_0002;
-const MACH_RCV_LARGE: u32 = 0x0000_0004;
-const MACH_SEND_TIMEOUT: u32 = 0x0000_0010;
-const MACH_RCV_TIMEOUT: u32 = 0x0000_0100;
-const MACH_RCV_TRAILER_AUDIT: u32 = 0x0300_0000;
-const MACH_MSGH_BITS_COMPLEX: u32 = 0x8000_0000;
-const MACH_MSG_TYPE_MOVE_SEND: u8 = 17;
-const MACH_MSG_TYPE_COPY_SEND: u32 = 19;
-const MACH_MSG_PORT_DESCRIPTOR: u8 = 0;
-const MACH_PORT_RIGHT_RECEIVE: u32 = 1;
-const MACH_PORT_RIGHT_SEND: u32 = 0;
-const TASK_BOOTSTRAP_PORT: c_int = 4;
-const KERN_SUCCESS: c_int = 0;
-const MACH_RCV_TOO_LARGE: c_int = 0x1000_4004;
-const SEND_TIMEOUT_MS: u32 = 100;
+use std::ffi::{CString, c_uint};
+use std::mem::size_of;
+use std::sync::Mutex;
 
-unsafe extern "C" {
-    static mach_task_self_: c_uint;
-    fn task_get_special_port(task: c_uint, which_port: c_int, special_port: *mut c_uint) -> c_int;
-    fn bootstrap_check_in(bp: c_uint, service_name: *const c_char, sp: *mut c_uint) -> c_int;
-    fn bootstrap_look_up(bp: c_uint, service_name: *const c_char, sp: *mut c_uint) -> c_int;
-    fn mach_port_deallocate(task: c_uint, name: c_uint) -> c_int;
-    fn mach_port_mod_refs(task: c_uint, name: c_uint, right: u32, delta: c_int) -> c_int;
-    fn mach_msg(
-        msg: *mut MachMsgHeader,
-        option: u32,
-        send_size: u32,
-        rcv_size: u32,
-        rcv_name: c_uint,
-        timeout: u32,
-        notify: c_uint,
-    ) -> c_int;
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct MachMsgHeader {
-    msgh_bits: u32,
-    msgh_size: u32,
-    msgh_remote_port: c_uint,
-    msgh_local_port: c_uint,
-    msgh_voucher_port: c_uint,
-    msgh_id: c_int,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct MachMsgBody {
-    msgh_descriptor_count: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct MachMsgPortDescriptor {
-    name: c_uint,
-    pad1: u32,
-    pad2: u16,
-    disposition: u8,
-    type_: u8,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct MachMsgAuditTrailer {
-    msgh_trailer_type: u32,
-    msgh_trailer_size: u32,
-    msgh_seqno: u32,
-    msgh_sender: [u32; 2],
-    msgh_audit: [u32; 8],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct SurfSendMsg {
-    header: MachMsgHeader,
-    body: MachMsgBody,
-    desc: MachMsgPortDescriptor,
-    seq: u64,
-    cookie: u64,
-    tab_slot: u32,
-    width: u32,
-    height: u32,
-    scale_bits: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct SurfRecvMsg {
-    header: MachMsgHeader,
-    body: MachMsgBody,
-    desc: MachMsgPortDescriptor,
-    seq: u64,
-    cookie: u64,
-    tab_slot: u32,
-    width: u32,
-    height: u32,
-    scale_bits: u32,
-    trailer: MachMsgAuditTrailer,
-}
-
-const _: () = assert!(size_of::<MachMsgHeader>() == 24);
-const _: () = assert!(size_of::<MachMsgBody>() == 4);
-const _: () = assert!(size_of::<MachMsgPortDescriptor>() == 12);
-const _: () = assert!(size_of::<MachMsgAuditTrailer>() == 52);
-const _: () = assert!(size_of::<SurfSendMsg>() == 72);
-const _: () = assert!(size_of::<SurfRecvMsg>() == 128);
+use sys::{
+    DrainOutcome, KERN_SUCCESS, MACH_MSG_PORT_DESCRIPTOR, MACH_MSG_TYPE_COPY_SEND,
+    MACH_MSG_TYPE_MOVE_SEND, MACH_MSGH_BITS_COMPLEX, MACH_RCV_LARGE, MACH_RCV_MSG,
+    MACH_RCV_TOO_LARGE, MACH_RCV_TRAILER_AUDIT, MACH_SEND_MSG, MACH_SEND_TIMEOUT,
+    MachMsgAuditTrailer, MachMsgBody, MachMsgHeader, MachMsgPortDescriptor, SEND_TIMEOUT_MS,
+    SurfRecvMsg, SurfSendMsg, TASK_BOOTSTRAP_PORT, bootstrap_check_in, bootstrap_look_up,
+    constant_time_u64_eq, destroy_receive_port, destroy_received_msg_descriptors,
+    drain_oversized_message, mach_msg, mach_port_deallocate, mach_task_self_, sanitize_scale,
+    send_wake_message, task_get_special_port,
+};
 
 /// 通过 Mach IPC 零拷贝收到的单帧元数据与 Mach Send Right 句柄。
 #[derive(Debug)]
@@ -142,16 +48,42 @@ pub enum MachRecvEvent {
     Frame(ReceivedMachSurfaceFrame),
     /// 收到未通过 PID 或口令校验的消息（句柄已回收）。
     Rejected,
-    /// 接收端口已关闭，接收循环应立即退出。
+    /// 接收端口已关闭或遭遇不可恢复排空错误，接收循环应立即退出。
     Closed,
+}
+
+struct PortState {
+    port: c_uint,
+    closed: bool,
+    in_flight: usize,
+}
+
+struct InFlightGuard<'a> {
+    state: &'a Mutex<PortState>,
+}
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        let port_to_destroy = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.in_flight = guard.in_flight.saturating_sub(1);
+            if guard.in_flight == 0 && guard.closed && guard.port != 0 {
+                std::mem::replace(&mut guard.port, 0)
+            } else {
+                0
+            }
+        };
+        if port_to_destroy != 0 {
+            destroy_receive_port(port_to_destroy);
+        }
+    }
 }
 
 /// 宿主侧 Mach `IOSurface` 帧接收服务端。
 pub struct MachSurfaceServer {
-    recv_port: c_uint,
+    state: Mutex<PortState>,
     service_name: String,
     cookie: u64,
-    closed: AtomicBool,
 }
 
 impl MachSurfaceServer {
@@ -172,10 +104,13 @@ impl MachSurfaceServer {
             return Err(format!("bootstrap_check_in({service_name}) 失败: kr={kr}"));
         }
         Ok(Self {
-            recv_port,
+            state: Mutex::new(PortState {
+                port: recv_port,
+                closed: false,
+                in_flight: 0,
+            }),
             service_name,
             cookie,
-            closed: AtomicBool::new(false),
         })
     }
 
@@ -189,49 +124,81 @@ impl MachSurfaceServer {
         self.cookie
     }
 
+    fn acquire_active_port(&self) -> Option<(c_uint, InFlightGuard<'_>)> {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.closed || guard.port == 0 {
+            return None;
+        }
+        guard.in_flight += 1;
+        let port = guard.port;
+        drop(guard);
+        Some((port, InFlightGuard { state: &self.state }))
+    }
+
+    fn is_closed(&self) -> bool {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).closed
+    }
+
     /// 阻塞接收下一帧 `IOSurface` Mach Port，并强制校验发送方 PID 与口令。
     pub fn recv_frame(&self, expected_pid: u32) -> MachRecvEvent {
-        if self.closed.load(Ordering::Acquire) {
+        // 修复原因/依据：通过互斥锁与 in_flight 引用计数守卫端口生命周期，消除 close() 并发销毁导致的端口名复用 TOCTOU。
+        let Some((recv_port, _guard)) = self.acquire_active_port() else {
             return MachRecvEvent::Closed;
-        }
-        let mut raw = MaybeUninit::<SurfRecvMsg>::zeroed();
-        let msg_ptr = raw.as_mut_ptr();
+        };
+        let mut raw = [0u64; size_of::<SurfRecvMsg>().div_ceil(8)];
+        let buf_bytes = raw.len() * 8;
         let kr = unsafe {
             mach_msg(
-                msg_ptr.cast::<MachMsgHeader>(),
+                raw.as_mut_ptr().cast::<MachMsgHeader>(),
                 MACH_RCV_MSG | MACH_RCV_LARGE | MACH_RCV_TRAILER_AUDIT,
                 0,
                 size_of::<SurfRecvMsg>() as u32,
-                self.recv_port,
+                recv_port,
                 0,
                 0,
             )
         };
         if kr == MACH_RCV_TOO_LARGE {
-            // 修复原因/依据：超长消息会被内核留在端口队列中，需非阻塞排空并回收其中的 Send Right，避免接收线程退出或死循环。
-            self.drain_oversized_message(unsafe { raw.assume_init_ref().header.msgh_size });
-            return MachRecvEvent::Rejected;
+            if self.is_closed() {
+                return MachRecvEvent::Closed;
+            }
+            let reported =
+                unsafe { std::ptr::read_unaligned(raw.as_ptr().cast::<MachMsgHeader>()).msgh_size };
+            // 修复原因/依据：超长消息若超出硬上限或反复报 MACH_RCV_TOO_LARGE，必须关闭端口并上报 Closed，防接收线程死循环。
+            return match drain_oversized_message(recv_port, reported) {
+                DrainOutcome::Drained => MachRecvEvent::Rejected,
+                DrainOutcome::Fatal => {
+                    self.mark_closed_and_wake_others();
+                    MachRecvEvent::Closed
+                }
+            };
         }
         if kr != KERN_SUCCESS {
             return MachRecvEvent::Closed;
         }
-        let msg = unsafe { raw.assume_init() };
-        let has_port = (msg.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0
+        if self.is_closed() {
+            destroy_received_msg_descriptors(raw.as_mut_ptr().cast::<u8>(), buf_bytes);
+            return MachRecvEvent::Closed;
+        }
+        let msg = unsafe { std::ptr::read_unaligned(raw.as_ptr().cast::<SurfRecvMsg>()) };
+        let has_single_port = (msg.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0
             && msg.body.msgh_descriptor_count == 1
             && msg.desc.type_ == MACH_MSG_PORT_DESCRIPTOR
             && msg.desc.name != 0;
+        let valid_trailer =
+            msg.trailer.msgh_trailer_size >= size_of::<MachMsgAuditTrailer>() as u32;
         let sender_pid = msg.trailer.msgh_audit[5];
-        let valid_sender = expected_pid != 0 && sender_pid == expected_pid;
+        let valid_sender = valid_trailer && expected_pid != 0 && sender_pid == expected_pid;
         let valid_cookie = constant_time_u64_eq(msg.cookie, self.cookie);
 
-        if !has_port
-            || msg.header.msgh_size < size_of::<SurfSendMsg>() as u32
+        // 修复原因/依据：要求 msgh_size 严格等于 SurfSendMsg 并校验审计尾标长度，防止伪造截断或附加字段消息绕过校验。
+        if !has_single_port
+            || msg.header.msgh_size != size_of::<SurfSendMsg>() as u32
             || !valid_sender
             || !valid_cookie
         {
-            if has_port {
-                let _ = unsafe { mach_port_deallocate(mach_task_self_, msg.desc.name) };
-            }
+            // 修复原因/依据：拒绝分支调用 mach_msg_destroy 释放全部端口、OOL 与 OOL-ports 描述符，防止内核资源泄漏。
+            destroy_received_msg_descriptors(raw.as_mut_ptr().cast::<u8>(), buf_bytes);
             return MachRecvEvent::Rejected;
         }
 
@@ -246,54 +213,55 @@ impl MachSurfaceServer {
         })
     }
 
-    fn drain_oversized_message(&self, reported_size: u32) {
-        let drain_len = (reported_size as usize)
-            .saturating_add(128)
-            .clamp(size_of::<SurfRecvMsg>(), 64 * 1024);
-        let mut discard = vec![0u64; drain_len.div_ceil(8)];
-        let byte_len = discard.len() * 8;
-        let kr = unsafe {
-            mach_msg(
-                discard.as_mut_ptr().cast::<MachMsgHeader>(),
-                MACH_RCV_MSG | MACH_RCV_LARGE | MACH_RCV_TIMEOUT,
-                0,
-                byte_len as u32,
-                self.recv_port,
-                0,
-                0,
-            )
-        };
-        if kr != KERN_SUCCESS {
-            return;
-        }
-        let bytes = discard.as_ptr().cast::<u8>();
-        let hdr = unsafe { std::ptr::read_unaligned(bytes.cast::<MachMsgHeader>()) };
-        let base_off = size_of::<MachMsgHeader>() + size_of::<MachMsgBody>();
-        if (hdr.msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 && byte_len >= base_off {
-            let body = unsafe {
-                std::ptr::read_unaligned(
-                    bytes.add(size_of::<MachMsgHeader>()).cast::<MachMsgBody>(),
+    fn mark_closed_and_wake_others(&self) {
+        let (port, wake_count, _guard) = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.closed = true;
+            if guard.port != 0 && guard.in_flight > 1 {
+                let others = guard.in_flight - 1;
+                guard.in_flight += 1;
+                (
+                    guard.port,
+                    others,
+                    Some(InFlightGuard { state: &self.state }),
                 )
-            };
-            let max_desc = (byte_len - base_off) / size_of::<MachMsgPortDescriptor>();
-            for idx in 0..(body.msgh_descriptor_count as usize).min(max_desc) {
-                let off = base_off + idx * size_of::<MachMsgPortDescriptor>();
-                let desc = unsafe {
-                    std::ptr::read_unaligned(bytes.add(off).cast::<MachMsgPortDescriptor>())
-                };
-                if desc.type_ == MACH_MSG_PORT_DESCRIPTOR && desc.name != 0 {
-                    let _ = unsafe { mach_port_deallocate(mach_task_self_, desc.name) };
-                }
+            } else {
+                (0, 0, None)
+            }
+        };
+        if port != 0 {
+            for _ in 0..wake_count {
+                send_wake_message(port);
             }
         }
     }
 
-    /// 显式关闭并销毁接收端口（立即唤醒阻塞中的 `recv_frame` 退出循环）。
+    /// 显式关闭接收端口：无在途调用时立即销毁，存在阻塞接收时持引用计数投递唤醒消息，由最后退出者安全销毁。
     pub fn close(&self) {
-        if !self.closed.swap(true, Ordering::AcqRel) && self.recv_port != 0 {
-            let _ = unsafe {
-                mach_port_mod_refs(mach_task_self_, self.recv_port, MACH_PORT_RIGHT_RECEIVE, -1)
-            };
+        let (destroy_now, wake_port, wake_count, _guard) = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.closed = true;
+            if guard.port == 0 {
+                (0, 0, 0, None)
+            } else if guard.in_flight == 0 {
+                (std::mem::replace(&mut guard.port, 0), 0, 0, None)
+            } else {
+                let waiters = guard.in_flight;
+                guard.in_flight += 1;
+                (
+                    0,
+                    guard.port,
+                    waiters,
+                    Some(InFlightGuard { state: &self.state }),
+                )
+            }
+        };
+        if destroy_now != 0 {
+            destroy_receive_port(destroy_now);
+        } else if wake_port != 0 {
+            for _ in 0..wake_count {
+                send_wake_message(wake_port);
+            }
         }
     }
 }
@@ -389,14 +357,6 @@ impl MachSurfaceSender {
     }
 }
 
-fn sanitize_scale(scale: f32) -> f32 {
-    if scale.is_finite() && scale > 0.0 {
-        scale
-    } else {
-        1.0
-    }
-}
-
 impl Drop for MachSurfaceSender {
     fn drop(&mut self) {
         if self.remote_port != 0 {
@@ -412,88 +372,6 @@ pub fn deallocate_mach_port(port: u32) {
     }
 }
 
-/// 生成供同进程或跨进程 Mach 传输测试使用的伪 Send Right（仅测试用）。
 #[cfg(test)]
-fn alloc_dummy_send_port() -> c_uint {
-    let mut port: c_uint = 0;
-    let kr = unsafe {
-        mach_port_allocate(mach_task_self_, MACH_PORT_RIGHT_RECEIVE, &mut port);
-        mach_port_insert_right(mach_task_self_, port, port, 20) // MAKE_SEND
-    };
-    let _ = kr;
-    port
-}
-
-#[cfg(test)]
-unsafe extern "C" {
-    fn mach_port_allocate(task: c_uint, right: u32, name: *mut c_uint) -> c_int;
-    fn mach_port_insert_right(task: c_uint, name: c_uint, poly: c_uint, poly_poly: u32) -> c_int;
-}
-
-fn constant_time_u64_eq(a: u64, b: u64) -> bool {
-    let diff = a ^ b;
-    let fold = (diff | diff.wrapping_neg()) >> 63;
-    let _ = MACH_PORT_RIGHT_SEND;
-    fold == 0
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    use super::*;
-
-    #[test]
-    fn mach_surface_channel_transfers_verifies_cookie_and_unblocks_on_close() {
-        use super::{MachRecvEvent, MachSurfaceSender, MachSurfaceServer, deallocate_mach_port};
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let svc = format!(
-            "com.asketisch.zhuyedesktop.ipc.test.{}.{nanos}",
-            std::process::id()
-        );
-        let server = Arc::new(MachSurfaceServer::bind(svc.clone(), 0x1122_3344_5566_7788).unwrap());
-        let sender = MachSurfaceSender::connect(&svc, 0x1122_3344_5566_7788).unwrap();
-
-        let dummy_recv = alloc_dummy_send_port();
-        sender
-            .send_surface_port(3, dummy_recv, 1280, 800, 2.0, 99)
-            .unwrap();
-
-        let MachRecvEvent::Frame(frame) = server.recv_frame(std::process::id()) else {
-            panic!("同进程有效口令帧应接收成功");
-        };
-        assert_eq!(
-            (frame.tab_slot, frame.width, frame.height, frame.seq),
-            (3, 1280, 800, 99)
-        );
-        assert!((frame.scale_factor - 2.0).abs() < 0.01);
-        deallocate_mach_port(frame.mach_port);
-
-        // 伪造口令或错误 PID 必须被拒绝，且不会阻塞或泄漏端口。
-        let bad_sender = MachSurfaceSender::connect(&svc, 0xDEAD_BEEF).unwrap();
-        let dummy_bad = alloc_dummy_send_port();
-        bad_sender
-            .send_surface_port(3, dummy_bad, 64, 64, 1.0, 100)
-            .unwrap();
-        assert!(matches!(
-            server.recv_frame(std::process::id()),
-            MachRecvEvent::Rejected
-        ));
-
-        // 关闭接收端口应立刻解除阻塞线程等待。
-        let srv_bg = Arc::clone(&server);
-        let handle = std::thread::spawn(move || srv_bg.recv_frame(std::process::id()));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        server.close();
-        assert!(matches!(handle.join().unwrap(), MachRecvEvent::Closed));
-
-        unsafe {
-            let _ = mach_port_mod_refs(mach_task_self_, dummy_recv, MACH_PORT_RIGHT_RECEIVE, -1);
-            let _ = mach_port_mod_refs(mach_task_self_, dummy_bad, MACH_PORT_RIGHT_RECEIVE, -1);
-        }
-    }
-}
+#[path = "mach_surface_tests.rs"]
+mod tests;

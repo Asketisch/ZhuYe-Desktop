@@ -20,12 +20,7 @@
 
 ## 二、验证欠账
 
-- [ ] **src-tauri 全量 cargo test 复跑**:mock-provider 场景二修复(84213e3)后,
-      全量中仍余 1 个 FAILED 未定位(单测/集成各自均绿,疑似并行构建负载 flaky)——
-      需复跑定位并修复,这是 master todolist F50 步骤 3「标准门禁全绿」的最后一项。
-      已确认绿:vitest 1655、L1 26、场景二专项。
-- [ ] **desktop.visual 视觉基线 / tauri-driver e2e**:多路由 × 双主题截图基线,
-      按 AGENTS.md 要求提交前至少完整跑过一次。
+- [ ] **GPUI 多路由 × 双主题原生截图基线**:在 macOS / Linux / Windows 上按 `tests/run_all.sh e2e` 定期复验原生窗口与主题一致性。
 
 ## 三、长期约束(非欠账,持续遵守)
 

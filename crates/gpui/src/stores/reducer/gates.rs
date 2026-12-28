@@ -377,8 +377,14 @@ fn remove_matching_pending<T>(
         let hit_call = !call_id.is_empty() && id == call_id;
         !(hit_req || hit_meta || hit_call)
     });
-    // 仅当无法匹配 ID 且列表中只剩唯一挂起项时兜底清空，避免误伤并发提问。
-    if items.len() == before && items.len() == 1 {
+    // 仅当缺少显式 request_id（req_id 与 meta_req_id 均为空）且只剩唯一挂起项时兜底清空：
+    // 工具 call_id 与 request_id 不属同一命名空间，不能因 call_id 非空而阻塞超时恢复；
+    // 若传入了未命中的显式 request_id 说明属于其他请求，不得误伤当前提问。
+    if items.len() == before
+        && items.len() == 1
+        && req_id.is_none_or(str::is_empty)
+        && meta_req_id.is_none_or(str::is_empty)
+    {
         items.clear();
     }
 }
@@ -396,8 +402,10 @@ fn clear_finished_question_gate(
 ) {
     let meta_req_id = output.metadata.get("request_id").and_then(|v| v.as_str());
     let matches = |expected: &str, needle: &str| {
+        // 修复原因/依据：防止其他工具的报错文本偶然包含超时字样而误关闭挂起中的提问卡片。
         matched_tool.is_some_and(|n| n.eq_ignore_ascii_case(expected))
             || (is_error
+                && matched_tool.is_none_or(|n| n.eq_ignore_ascii_case(expected))
                 && output.content.iter().any(|b| match b {
                     ContentBlock::Text { text } => text.contains(needle),
                     _ => false,

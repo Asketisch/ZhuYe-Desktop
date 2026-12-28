@@ -108,10 +108,12 @@ impl HostedSessionPool {
             return Err("workspace sharing is disabled on this device".to_string());
         }
         let roots = shared_workspace_roots(agent);
-        let requested_sid = sid_opt
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .and_then(|s| ThreadId::parse_str(s).ok());
+        let requested_sid = match sid_opt.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(s) => Some(
+                ThreadId::parse_str(s).map_err(|_| format!("invalid session_id format: {s}"))?,
+            ),
+            None => None,
+        };
 
         // 优先尝试附加到 Desktop 当前存活的前台/后台会话，杜绝重复 AgentThread 双写 rollout。
         if let Some(sid) = requested_sid

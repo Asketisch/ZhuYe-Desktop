@@ -38,6 +38,9 @@ pub struct SessionState {
     pub(in crate::stores) last_error: Option<String>,
     pub(in crate::stores) worktree_intent: Option<WorktreeIntent>,
     pub(in crate::stores) goal_active: bool,
+    /// 上一轮 `TurnComplete` 声明引擎已排入自动续跑（`goal-cont-*` / `bg-wake-*` / `sched-*`），
+    /// 直到下一轮 `TurnStarted`、`TurnAborted` 或退出目标前保持为 `true`。
+    pub(in crate::stores) awaiting_continuation: bool,
     /// 旧版 3 分片上限导致早期记录被删除时为 `true`，供顶栏提示用户早期上下文已不可追溯。
     pub(in crate::stores) history_truncated: bool,
     /// 未自动挂载时供 UI 展示「恢复并继续」的断电/报错 Goal 断点记录。
@@ -179,6 +182,9 @@ impl SessionState {
         }
         if self.recoverable_goal.is_none() {
             self.recoverable_goal = bg.recoverable_goal;
+        }
+        if bg.awaiting_continuation {
+            self.awaiting_continuation = true;
         }
     }
 }

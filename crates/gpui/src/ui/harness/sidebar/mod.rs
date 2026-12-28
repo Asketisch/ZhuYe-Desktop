@@ -17,7 +17,6 @@ mod sidebar_ws_remote_tests;
 pub mod sidebar_ws_row;
 #[cfg(all(test, feature = "test-support"))]
 mod sidebar_ws_tests;
-
 use std::collections::HashSet;
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -65,6 +64,7 @@ pub struct SidebarView {
     pub(crate) search_input: Entity<InputState>,
     pub(crate) pending_only: bool,
     pub(crate) sessions: Vec<SessionInfo>,
+    pub(crate) forked_ids: HashSet<zhuye_protocol::ThreadId>,
     pub(crate) loading: bool,
     pub(crate) refresh_seq: u64,
     pub(crate) last_reload_seq: u64,
@@ -160,6 +160,7 @@ impl SidebarView {
             search_input,
             pending_only: false,
             sessions: Vec::new(),
+            forked_ids: HashSet::new(),
             loading: false,
             refresh_seq: 0,
             last_reload_seq: initial_reload_seq,
@@ -188,7 +189,7 @@ impl SidebarView {
         this
     }
 
-    /// 异步拉取全量会话列表（不截断旧日期历史）与已登记工作区列表。
+    /// 异步拉取全量会话列表、分叉会话 ID 集与已登记工作区列表。
     pub fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
@@ -198,22 +199,23 @@ impl SidebarView {
         self.loading = true;
         cx.spawn(async move |weak, cx| {
             let agent = host.agent.clone();
-            let (list, workspaces) = host
+            let (list, forked_ids, workspaces) = host
                 .spawn(async move {
                     let list =
                         services::sessions::list_sessions(None, None, Some(0)).unwrap_or_default();
+                    let forked = services::sessions::list_forked_session_ids(&list);
                     let workspaces =
                         services::workspaces::list_workspaces(&agent).unwrap_or_default();
-                    (list, workspaces)
+                    (list, forked, workspaces)
                 })
                 .await
                 .unwrap_or_default();
             let _ = weak.update(cx, |this, cx| {
-                // 仅应用最新一次刷新，避免慢速异步返回覆盖后续刷新或测试注入的状态。
                 if this.refresh_seq != req_seq {
                     return;
                 }
                 this.sessions = list;
+                this.forked_ids = forked_ids;
                 this.workspaces = workspaces;
                 this.loading = false;
                 this.reveal_pending_imported(cx);

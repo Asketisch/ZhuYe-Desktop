@@ -263,9 +263,10 @@ pub fn rewind_and_resubmit(req: RewindResubmitRequest, cx: &mut App) {
 
     cx.spawn(async move |cx| {
         let rewind_bg = req.rewind_id.clone();
+        let target_sid_bg = target_sid.clone();
         let res = host
             .spawn_agent(|agent| async move {
-                if let Some(sid_str) = target_sid.as_deref()
+                if let Some(sid_str) = target_sid_bg.as_deref()
                     && let Ok(tid) = ThreadId::parse_str(sid_str)
                     && agent.model_registry_ready()
                     && agent.bound_session_id() != Some(tid)
@@ -282,6 +283,16 @@ pub fn rewind_and_resubmit(req: RewindResubmitRequest, cx: &mut App) {
         match res {
             Ok(Ok(_)) => {
                 store_h.0.update(cx, |store, cx| {
+                    // 修复原因/依据：回退期间用户可能已切换会话或回到首页，必须校验当前会话仍为目标会话，
+                    // 防止把旧会话的编辑/重发消息截断并误提交进新会话。
+                    if store.state.current.loaded_session_id.as_deref() != target_sid.as_deref() {
+                        store.push_toast(
+                            ToastKind::Info,
+                            "已切换会话，历史回退完成但已取消自动重发".to_string(),
+                            cx,
+                        );
+                        return;
+                    }
                     store.apply_optimistic_rewind(&req.rewind_id);
                     store.submit_configured(
                         req.preview,

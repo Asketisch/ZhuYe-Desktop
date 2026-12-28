@@ -37,7 +37,7 @@ pub use import::{
 pub(crate) use list::list_sessions_matching;
 #[cfg(test)]
 pub(crate) use list::list_sessions_matching_in_base;
-pub use list::{list_archived_sessions, list_sessions};
+pub use list::{list_archived_sessions, list_forked_session_ids, list_sessions};
 pub use name::rename as rename_session;
 pub use search::{SessionSearchHit, search_sessions};
 pub use titles::generate_session_title;

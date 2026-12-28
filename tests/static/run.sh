@@ -44,6 +44,7 @@ check_versions() {
     cargo_root="$(workspace_version)"
     [ -n "$cargo_root" ] || { echo "根 Cargo.toml [workspace.package] 缺少 version"; return 1; }
     for manifest in \
+        "$ROOT/crates/plugin-api/Cargo.toml" \
         "$ROOT/crates/remote-ipc/Cargo.toml" \
         "$ROOT/crates/remote-host/Cargo.toml" \
         "$ROOT/crates/browser-ipc/Cargo.toml" \
@@ -65,7 +66,7 @@ check_versions() {
             return 1
         fi
     fi
-    echo "工作区成员版本一致:$cargo_root (Cargo.toml / remote-ipc / remote-host / browser-ipc / browser-host / desktop-host / gpui)"
+    echo "工作区成员版本一致:$cargo_root (Cargo.toml / plugin-api / remote-ipc / remote-host / browser-ipc / browser-host / desktop-host / gpui)"
     return 0
 }
 tcase "工作区版本号一致(Cargo.toml / desktop-host / gpui)" check_versions

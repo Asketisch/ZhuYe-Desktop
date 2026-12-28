@@ -14,15 +14,16 @@
 ZhuYe-Desktop/
 ├── zhuye-agent/                  # git submodule：烛夜 agent 引擎（zhuye-* crate，只读镜像；见 SUBMODULE.md）
 ├── crates/
-│   ├── desktop-host/           # 纯 Rust 桌面宿主运行时、services/（35 域）与 domain/ 领域层（MinimalAgent + examples/desktop_ipc_bridge）
+│   ├── desktop-host/           # 纯 Rust 桌面宿主运行时、services/（36 域）与 domain/ 领域层（MinimalAgent + examples/desktop_ipc_bridge）
 │   ├── gpui/                   # 纯 Rust GPUI 原生前端（gpui-kit + gpui-fast）
 │   │   └── src/
 │   │       ├── main.rs / app/    # 二进制入口、Tokio HostRuntime、GpuiPlatformSink
 │   │       ├── stores/           # AgentStore / BrowserStore + 76 变体详尽 reduce_event + 后台投影
-│   │       ├── theme/ / i18n/    # ZhuyeTheme 暖石墨体系 + 内嵌 locales/strings.json（90 命名空间、3,254 条双语文案）
+│   │       ├── theme/ / i18n/    # ZhuyeTheme 暖石墨体系 + 内嵌 locales/strings.json（97 命名空间、3,464 条双语文案）
 │   │       ├── widgets/          # Markdown / VTE PTY / Browser / Code+Diff / 徽章控件
 │   │       ├── os/               # 原生菜单、托盘、热键、Dock 角标、文件框、更新检查、通知
-│   │       └── ui/               # harness / conversation / input / workbench / knowledge / settings / orchestration / connect / telemetry（18 NavRoute）
+│   │       └── ui/               # harness / conversation / input / workbench / knowledge / settings / orchestration / connect / telemetry / plugins / motion（19 NavRoute）
+│   ├── plugin-api/             # 零 GUI/Wasm 桌面端插件公共契约、权限与原生 SDUI 节点 AST
 │   ├── remote-ipc/             # 远程扩展 Sidecar 长度前缀 JSON IPC 协议与 MCP 契约类型
 │   ├── remote-host/            # 可选 remote-connect 扩展 Sidecar（SSH/Askpass/Tailscale/P2P 服务端与 --mcp）
 │   ├── browser-ipc/            # 宿主 ↔ Sidecar IPC 协议与共享内存三缓冲环
@@ -32,7 +33,7 @@ ZhuYe-Desktop/
 ├── docs/                         # 架构 / 协议 / 能力矩阵 / 代码地图 / 指南 / 开发 / 规划（docs/AGENTS.md）
 ├── tests/                        # 分层发布门禁 L1–L6 + 无头 e2e-gateway + 统一调度器（tests/AGENTS.md）
 ├── scripts/                      # 原生构建 / 发版 / 图标 / 安装 / target 治理脚本（scripts/AGENTS.md）
-├── Cargo.toml                    # workspace 根（desktop-host + gpui + browser-ipc + browser-host + remote-ipc + remote-host）
+├── Cargo.toml                    # workspace 根（plugin-api + desktop-host + gpui + browser-ipc + browser-host + remote-ipc + remote-host）
 └── Cargo.lock
 ```
 
@@ -83,7 +84,7 @@ ZhuYe-Desktop/
                           │ Tokio spawn + Arc        │ GpuiPlatformSink
                           ▼                          │
 ┌─────────────────── 纯 Rust 宿主机（crates/desktop-host）────────────────┐
-│ services/*（35 域直连模块） + state::MinimalAgent                        │
+│ services/*（36 域直连模块） + state::MinimalAgent                        │
 │   ├─ mpsc Sender<Submission> + broadcast Receiver<Event> 扇出          │
 │   ├─ shell_sessions / hook_store / memory_store / workspace            │
 │   └─ browser_backend / lsp_runtime / mcp / remote / quota / sandbox    │

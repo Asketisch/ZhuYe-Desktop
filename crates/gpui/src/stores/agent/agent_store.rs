@@ -13,7 +13,7 @@ use crate::stores::event_gap::SessionSeqTracker;
 use crate::stores::failover::PlanFailoverController;
 use crate::stores::pending_gates::{filter_stale_plan_request_gates, gates_to_synthetic_events};
 use crate::stores::policy::AutoCompactController;
-use crate::stores::queue::select_is_turn_running;
+use crate::stores::queue::select_should_auto_enqueue_submit;
 use crate::stores::reducer::reduce_event;
 use crate::stores::replay::{
     plan_from_rollout, todos_from_rollout, tokens_from_rollout, turns_from_rollout_with_live,
@@ -39,6 +39,10 @@ pub struct AgentStore {
     pub(crate) last_turn_notify_at: Option<Instant>,
     pub(crate) pending_permission_sync: bool,
     pub(crate) dock_badge_synced: bool,
+    /// 工作区异步切换期间的目标 `(remote_host, ws_path)`，防止首帧误显「未选择工作区」或首条消息采样成 `Some("")`。
+    pub(crate) pending_workspace_target: Option<(Option<String>, String)>,
+    /// 工作区切换过渡代际，避免快速连切 A→B 时先完成的 A 清除 B 的目标。
+    pub(crate) pending_workspace_gen: u64,
 }
 
 impl Default for AgentStore {
@@ -61,6 +65,8 @@ impl AgentStore {
             last_turn_notify_at: None,
             pending_permission_sync: false,
             dock_badge_synced: false,
+            pending_workspace_target: None,
+            pending_workspace_gen: 0,
         }
     }
 
@@ -193,9 +199,18 @@ impl AgentStore {
             self.state.current.permission_mode = mode.to_string();
         }
 
-        let (merged_turns, bg_opt) = self
-            .background
-            .merge_pending_into(&session_id, replayed_turns);
+        let (merged_turns, bg_opt) = if changed {
+            self.background
+                .merge_pending_into(&session_id, replayed_turns)
+        } else {
+            // 修复原因/依据：前台会话重同步不在 background 表内，此前直接用磁盘回放覆写 cur.turns，
+            // 会丢失未落盘 delta 并把 Turn.id 从 Submission.id 改成 rollout TurnId 导致后续 delta 分裂新回合。
+            let merged = crate::stores::background_sessions::merge_turns_preserving_live(
+                replayed_turns,
+                &self.state.current.turns,
+            );
+            (merged, None)
+        };
 
         let cur = &mut self.state.current;
         cur.turns = merged_turns;
@@ -338,7 +353,7 @@ impl AgentStore {
         agent: MinimalAgent,
         cx: &mut Context<Self>,
     ) {
-        if select_is_turn_running(&self.state) {
+        if select_should_auto_enqueue_submit(&self.state) {
             crate::stores::queue::enqueue_message(&mut self.state, preview, items, workspace);
             cx.notify();
             return;
@@ -377,8 +392,11 @@ impl AgentStore {
         );
     }
 
-    /// 中断当前运行中回合或指定子代理。
+    /// 中断当前运行中回合或指定子代理（主会话中断同时清除自动续跑等待态）。
     pub fn interrupt(&mut self, child_id: Option<String>, agent: MinimalAgent) {
+        if child_id.is_none() {
+            self.state.current.awaiting_continuation = false;
+        }
         agent.clone().spawn_task(async move {
             let _ = services::agent::interrupt(&agent, child_id).await;
         });

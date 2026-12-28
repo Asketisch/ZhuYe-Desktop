@@ -12,7 +12,8 @@
 - `slash_popup`（合并内置 `/` 命令、已挂载插件命令及 `~/.zhuye/commands` 与 `<ws>/.zhuye/commands` 用户自定义命令，并在浮层激活时由输入包裹器拦截 `Tab` 补全高亮项、`↑/↓` 切换、`Esc` 关闭）
 - `plus_menu` 收入文件・图片・`@`・`/`・计划（前置 `/plan ` 且光标落于末尾）・目标（前置 `/goal ` 且光标落于末尾）与 4 项起始模板，并为暂存图片附件条渲染缩略图与字节体积
 - 权限三档（询问・自动・`ApprovalPolicy::FullAccess` 完全访问 + `full_access_dialog` 切换完全访问二次风险确认弹窗与勾选护栏，权限胶囊仅示权限不显示计划）/ `pickers`・`picker_popups`・`workspace_picker`（工作区弹窗集成切换无工作区、打开其他文件夹与连接 SSH 远程工作区 `ws-__ssh_remote__`，模型选择含行索引及 `model` 的唯一 `ElementId`、激活态高亮与选中回刷并正确展示含 `/` 的模型 ID，冷启动与切模后同步首页持久化智能提示词与预览）/ `prompt_picker_state`・`prompt_picker_popup` 一级在左二级在右双栏级联提示词弹层（每栏独立显式 `Scrollable ID` 防双向钳位回弹抖动，切选后由 `PromptSwitched` 事件单一事实源发右下角弹窗防重复）/ `submit_plan`（`plan_submit` 纯函数决策核心与 `is_workspace_in_worktree` + 矩阵单测，收紧勾选 Worktree 时仅放行 `/plan` 与 `/goal` 任务/附件转发）・`slash`（`parse_slash_command` 纯解析器与 `apply_plan_mode_selection`）・`composer_submit`（委托 `plan_submit` 并投递副作用，无工作区态提交 `Some("")` 写入无归属会话）・`composer_draft`（按已加载/导航会话键隔离草稿切换、提交前清理源会话草稿，`__new__` 首页草稿仅留内存不落盘防跨重启残留）/ `worktree_submit` 延迟建树成功后持久化计划偏好再投递完整配置并经 `cx.spawn_in` 就地清理输入框与提交前草稿
-- `composer_draft_tests`・`composer_send_tests`・`composer_paste_tests`・`slash_prompt_tests` 回归
+- `composer_run_btn` 承载输入栏右下角运行控制按钮（运行中及 `awaiting_continuation` 轮间展示停止按钮，Goal 未结束暂停/异常中断/已挂载空闲且非等待后台命令时转为可播放继续 Goal 按钮）
+- `composer_draft_tests`・`composer_run_btn_tests`・`composer_send_tests`・`composer_paste_tests`・`slash_prompt_tests` 回归
 
 ## 本层契约
 

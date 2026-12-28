@@ -65,32 +65,47 @@ pub(crate) async fn handle_reverse_request(
             Ok(HostReverseResp::Json(snap))
         }
         HostReverseReq::GetSshSecret { host_name } => {
-            let store = SecretStore::open(zhuye_config::default_secrets_dir())
-                .map_err(|e| format!("打开密钥库失败: {e}"))?;
-            let val = store.get(&ssh_secret_key(&host_name)).ok().flatten();
+            let key = ssh_secret_key(&host_name);
+            let val = tokio::task::spawn_blocking(move || -> Result<Option<String>, String> {
+                let store = SecretStore::open(zhuye_config::default_secrets_dir())
+                    .map_err(|e| format!("打开密钥库失败: {e}"))?;
+                Ok(store.get(&key).ok().flatten())
+            })
+            .await
+            .map_err(|e| format!("读取密钥任务异常: {e}"))??;
             Ok(HostReverseResp::OptionalString(val))
         }
         HostReverseReq::StoreSshSecret {
             host_name,
             password,
         } => {
-            let trimmed_pw = password.trim_end_matches(['\r', '\n']);
-            let store = SecretStore::open(zhuye_config::default_secrets_dir())
-                .map_err(|e| format!("打开密钥库失败: {e}"))?;
+            let trimmed_pw = password.trim_end_matches(['\r', '\n']).to_string();
             let key = ssh_secret_key(&host_name);
-            if trimmed_pw.is_empty() {
-                let _ = store.delete(&key);
-            } else {
-                store
-                    .set(&key, trimmed_pw)
-                    .map_err(|e| format!("写入 SSH 密钥失败: {e}"))?;
-            }
+            tokio::task::spawn_blocking(move || -> Result<(), String> {
+                let store = SecretStore::open(zhuye_config::default_secrets_dir())
+                    .map_err(|e| format!("打开密钥库失败: {e}"))?;
+                if trimmed_pw.is_empty() {
+                    let _ = store.delete(&key);
+                } else {
+                    store
+                        .set(&key, &trimmed_pw)
+                        .map_err(|e| format!("写入 SSH 密钥失败: {e}"))?;
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|e| format!("写入密钥任务异常: {e}"))??;
             Ok(HostReverseResp::Unit)
         }
         HostReverseReq::DeleteSshSecret { host_name } => {
-            if let Ok(store) = SecretStore::open(zhuye_config::default_secrets_dir()) {
-                let _ = store.delete(&ssh_secret_key(&host_name));
-            }
+            let key = ssh_secret_key(&host_name);
+            tokio::task::spawn_blocking(move || {
+                if let Ok(store) = SecretStore::open(zhuye_config::default_secrets_dir()) {
+                    let _ = store.delete(&key);
+                }
+            })
+            .await
+            .map_err(|e| format!("删除密钥任务异常: {e}"))?;
             Ok(HostReverseResp::Unit)
         }
         HostReverseReq::PrepareModelSync {
@@ -145,19 +160,35 @@ pub(crate) async fn handle_reverse_request(
             cols,
             rows,
         } => {
-            hosted_pty.start(agent, sidecar_tx, id, &cwd, cols, rows)?;
+            let pty = hosted_pty.clone();
+            let agent_c = agent.clone();
+            let tx_c = sidecar_tx.clone();
+            tokio::task::spawn_blocking(move || pty.start(&agent_c, &tx_c, id, &cwd, cols, rows))
+                .await
+                .map_err(|e| format!("启动托管 PTY 任务异常: {e}"))??;
             Ok(HostReverseResp::Unit)
         }
         HostReverseReq::LocalPtyWrite { id, data_b64 } => {
-            hosted_pty.write(&id, &data_b64)?;
+            let pty = hosted_pty.clone();
+            let agent_c = agent.clone();
+            tokio::task::spawn_blocking(move || pty.write(&agent_c, &id, &data_b64))
+                .await
+                .map_err(|e| format!("写入托管 PTY 任务异常: {e}"))??;
             Ok(HostReverseResp::Unit)
         }
         HostReverseReq::LocalPtyResize { id, cols, rows } => {
-            hosted_pty.resize(&id, cols, rows)?;
+            let pty = hosted_pty.clone();
+            let agent_c = agent.clone();
+            tokio::task::spawn_blocking(move || pty.resize(&agent_c, &id, cols, rows))
+                .await
+                .map_err(|e| format!("调整托管 PTY 尺寸任务异常: {e}"))??;
             Ok(HostReverseResp::Unit)
         }
         HostReverseReq::LocalPtyClose { id } => {
-            hosted_pty.close(&id);
+            let pty = hosted_pty.clone();
+            tokio::task::spawn_blocking(move || pty.close(&id))
+                .await
+                .map_err(|e| format!("关闭托管 PTY 任务异常: {e}"))?;
             Ok(HostReverseResp::Unit)
         }
         HostReverseReq::PrepareSubmoduleCliRelay { os, arch } => {

@@ -14,10 +14,9 @@ use gpui_kit::{
     Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use crate::app::HostRuntime;
-use crate::stores::AgentStoreHandle;
+use super::composer_run_btn::{ComposerRunControl, render_composer_run_control};
 use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
-use crate::ui::primitives::{icon_btn_tip, named_debug_selector, tr, with_tooltip};
+use crate::ui::primitives::{named_debug_selector, tr, with_tooltip};
 
 /// 单击事件回调类型别名（避免深层泛型膨胀并消除 `clippy::type_complexity`）。
 pub(super) type ClickCb = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -35,6 +34,7 @@ pub(super) struct BottomBarProps<'a> {
     pub(super) send_on_enter: bool,
     pub(super) send_menu_open: bool,
     pub(super) is_running: bool,
+    pub(super) run_control: ComposerRunControl,
     pub(super) is_steer: bool,
     pub(super) worktree_creating: bool,
     pub(super) can_send: bool,
@@ -56,6 +56,7 @@ pub(super) fn render_composer_bottom_bar(
     cx: &App,
 ) -> AnyElement {
     let t = props.t;
+    let run_control = props.run_control.clone();
     let send_split = render_split_send_button(
         &props,
         actions.on_send,
@@ -71,27 +72,7 @@ pub(super) fn render_composer_bottom_bar(
         .items_center()
         .gap(px(6.0))
         .flex_shrink_0()
-        .when(props.is_running, |row| {
-            row.child(
-                icon_btn_tip(
-                    "comp-stop",
-                    IconName::Square,
-                    true,
-                    tr("composer.stop", cx),
-                    t,
-                )
-                .on_click(|_, _, cx| {
-                    if let (Some(host), Some(h)) = (
-                        cx.try_global::<HostRuntime>().cloned(),
-                        cx.try_global::<AgentStoreHandle>().cloned(),
-                    ) {
-                        h.0.update(cx, |s, _| {
-                            s.interrupt(None, host.agent.clone());
-                        });
-                    }
-                }),
-            )
-        })
+        .children(render_composer_run_control(run_control, t, cx))
         .child(send_split);
 
     div()

@@ -5,8 +5,10 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
+use zhuye_desktop_host::services;
 use zhuye_protocol::GoalState;
 
+use crate::app::HostRuntime;
 use crate::stores::PreferencesStore;
 use crate::stores::aux_types::is_background_task_active;
 use crate::stores::types::AgentState;
@@ -249,5 +251,37 @@ pub(crate) fn render_split_diff_panel(
                 .child(tr("chat.diffHeader", cx)),
         )
         .child(div().flex_1().overflow_hidden().child(diff_viewer))
+        .into_any_element()
+}
+
+/// 渲染主聊天区顶部上下文接近上限警告条与快速压缩按钮。
+pub(crate) fn render_context_warn_banner(pct: u32, t: &ZhuyeTheme, cx: &App) -> AnyElement {
+    div()
+        .mx(px(16.0))
+        .mt(px(8.0))
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(px(crate::theme::tokens::RADIUS_SM))
+        .bg(t.warn_bg)
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(div().text_size(px(t.fs_xs)).text_color(t.warn).child(
+            crate::ui::primitives::tr_vars("chat.contextWarn", &[("pct", pct.to_string())], cx),
+        ))
+        .child(
+            pill_btn("ctx-compact", tr("chat.compactBtn", cx), false, t).on_click(|_, _, cx| {
+                if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
+                    cx.spawn(async move |_| {
+                        let _ = host
+                            .spawn_agent(|agent| async move {
+                                services::agent::compact(&agent, None).await
+                            })
+                            .await;
+                    })
+                    .detach();
+                }
+            }),
+        )
         .into_any_element()
 }

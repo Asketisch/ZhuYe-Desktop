@@ -61,8 +61,13 @@ async fn resolve_remote_asset_sha256_checked(
         } else {
             github_release_asset_url(q.repo, q.tag, SHA256SUMS_FILENAME)
         };
-        let cands =
-            resolve_github_candidates_with_mode(&sums_url, SHA256SUMS_FILENAME, None, accel);
+        let direct_accel = super::release_checksums::checksum_accel(accel);
+        let cands = resolve_github_candidates_with_mode(
+            &sums_url,
+            SHA256SUMS_FILENAME,
+            None,
+            &direct_accel,
+        );
         if let Ok((text, _)) = fetch_text_with_failover(client, &cands, SHA256SUMS_MAX_BYTES).await
         {
             let sums = parse_sha256sums(&text);

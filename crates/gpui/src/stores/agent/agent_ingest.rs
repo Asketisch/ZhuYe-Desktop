@@ -62,20 +62,37 @@ impl AgentStore {
 
     /// 回到新建草稿首页 / 打开新目录进入新会话前：无损托管旧会话，并清空当前窗口状态与绑定。
     pub fn clear_to_home(&mut self, cx: &mut Context<Self>) {
+        self.pending_workspace_target = None;
         self.clear_to_home_with_workspace(None, None, cx);
     }
 
-    /// 清空当前会话绑定并保留目标远程工作区信息（供远程目录点击「新建会话」直达 Hero）。
+    /// 清空当前会话绑定并保留目标工作区信息（本地或远程目录点击「新建会话」直达 Hero），返回过渡代际。
     pub fn clear_to_home_with_workspace(
         &mut self,
         remote_host: Option<String>,
-        remote_cwd: Option<String>,
+        ws_path: Option<String>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> u64 {
         self.reset_current_for_transition(None, cx);
+        self.pending_workspace_gen = self.pending_workspace_gen.wrapping_add(1);
+        self.pending_workspace_target = ws_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|p| (remote_host.clone(), p.to_string()));
         self.state.current.remote_host = remote_host;
-        self.state.current.workspace = remote_cwd;
+        self.state.current.workspace = ws_path;
         cx.notify();
+        self.pending_workspace_gen
+    }
+
+    /// 工作区异步切换完成或失败后按代际清除过渡态目标，避免先完成的旧请求误清后续切换目标。
+    pub fn clear_pending_workspace_target(&mut self, expected_gen: u64, cx: &mut Context<Self>) {
+        if self.pending_workspace_gen == expected_gen
+            && self.pending_workspace_target.take().is_some()
+        {
+            cx.notify();
+        }
     }
 
     fn reset_current_for_transition(&mut self, next_binding_target: Option<String>, cx: &App) {
@@ -192,12 +209,15 @@ impl AgentStore {
         agent: &MinimalAgent,
         cx: &mut Context<Self>,
     ) {
-        let mut need_resync = had_lag_gap && self.seq_tracker.mark_lagged_resync();
+        let mut need_resync = had_lag_gap
+            && self.state.current.loaded_session_id.is_some()
+            && self.seq_tracker.mark_lagged_resync();
         let mut combined_effects: Vec<(bool, _)> = Vec::new();
         let locale = I18nState::current_locale(cx);
         let prev_pending = self.pending_interaction_count();
 
         let mut should_refresh_goal = false;
+        let mut has_goal_error_in_batch = false;
         for event in events {
             if self.seq_tracker.observe(event) {
                 need_resync = true;
@@ -211,6 +231,9 @@ impl AgentStore {
             if crate::stores::agent_effects::is_goal_refresh_event(&event.msg) {
                 should_refresh_goal = true;
             }
+            if matches!(&event.msg, EventMsg::Error(err) if err.code.starts_with("GOAL_")) {
+                has_goal_error_in_batch = true;
+            }
             let is_turn_complete = matches!(&event.msg, EventMsg::TurnComplete(_));
             let effects = reduce_event(&mut self.state, event);
             self.materialize_toasts(&effects.toasts, locale);
@@ -218,12 +241,20 @@ impl AgentStore {
             combined_effects.push((is_turn_complete, effects));
         }
 
-        // 先驱动附属 side-effects，再统一发出单次通知（避免流式批内克隆完整 EventMsg）。
-        for (is_turn_complete, effects) in combined_effects {
-            self.dispatch_effects(is_turn_complete, effects, agent, cx);
+        // 先同步 Goal 快照再派发副作用：Goal 达成尾轮 TurnComplete 可即时放行队列，
+        // Goal 仍活跃或异常落盘为 recoverable_goal 时继续拦截自动排空。
+        self.sync_goal_snapshot_for_window(agent, should_refresh_goal);
+        if has_goal_error_in_batch {
+            self.state.current.awaiting_continuation = false;
         }
 
-        self.sync_goal_snapshot_for_window(agent, should_refresh_goal);
+        // 先驱动附属 side-effects，再统一发出单次通知（避免流式批内克隆完整 EventMsg）。
+        for (is_turn_complete, mut effects) in combined_effects {
+            if has_goal_error_in_batch {
+                effects.drain_queue = false;
+            }
+            self.dispatch_effects(is_turn_complete, effects, agent, cx);
+        }
 
         let new_pending = self.pending_interaction_count();
         self.refresh_notifications_and_dock(prev_pending, new_pending, locale, cx);
@@ -275,6 +306,9 @@ impl AgentStore {
                     {
                         self.state.current.recoverable_goal = None;
                     }
+                }
+                if self.state.current.recoverable_goal.is_some() {
+                    self.state.current.awaiting_continuation = false;
                 }
             }
             None => {}

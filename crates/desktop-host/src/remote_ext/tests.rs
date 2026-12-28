@@ -117,6 +117,7 @@ fn live_preview_caps_text_tracks_tools_and_clears_on_turn_complete() {
                 turn_id: TurnId::new(),
                 usage: TokenUsage::default(),
                 status: TurnStatus::Success,
+                has_pending_continuation: false,
             }),
         ),
     );

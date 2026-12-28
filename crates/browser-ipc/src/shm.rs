@@ -87,43 +87,14 @@ pub struct ShmBgraFrame {
     pub bgra: Vec<u8>,
 }
 
-fn compute_layout(slot_capacity: usize) -> std::io::Result<(usize, usize, usize, u32)> {
-    let cap = slot_capacity.max(4096);
-    let cap_u32 = u32::try_from(cap).map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("SHM 单槽容量超出 u32 上限: {cap}"),
-        )
-    })?;
-    let slot_stride = SHM_SLOT_HEADER_BYTES
-        .checked_add(cap)
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "SHM 槽跨度溢出"))?;
-    let total =
-        SHM_HEADER_BYTES
-            .checked_add(slot_stride.checked_mul(SHM_SLOT_COUNT).ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::InvalidInput, "SHM 总长溢出")
-            })?)
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "SHM 总长溢出"))?;
-    Ok((cap, slot_stride, total, cap_u32))
-}
-
-fn next_shm_generation_path(base_path: &Path, generation: u64) -> PathBuf {
-    let parent = base_path.parent().unwrap_or_else(|| Path::new("."));
-    let stem = base_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("tab");
-    match base_path.extension().and_then(|s| s.to_str()) {
-        Some(ext) if !ext.is_empty() => parent.join(format!("{stem}.g{generation}.{ext}")),
-        _ => parent.join(format!("{stem}.g{generation}")),
-    }
-}
+use shm_open::{compute_layout, next_shm_generation_path};
 
 /// 三缓冲写端（运行于 Sidecar 或本地渲染生产者）。
 pub struct ShmTripleBufferWriter {
     base_path: PathBuf,
     path: PathBuf,
     generation: u64,
+    stale_paths: Vec<PathBuf>,
     _file: File,
     mmap: MmapMut,
     slot_capacity: usize,
@@ -162,6 +133,7 @@ impl ShmTripleBufferWriter {
             base_path: path.clone(),
             path,
             generation: 0,
+            stale_paths: Vec::new(),
             _file: file,
             mmap,
             slot_capacity: cap,
@@ -196,6 +168,7 @@ impl ShmTripleBufferWriter {
                     base_path: path_ref.to_path_buf(),
                     path: path_ref.to_path_buf(),
                     generation: 0,
+                    stale_paths: Vec::new(),
                     _file: file,
                     mmap,
                     slot_capacity: cap,
@@ -251,13 +224,20 @@ impl ShmTripleBufferWriter {
             let mut grown = Self::create(&next_path, next_cap)?;
             grown.base_path = self.base_path.clone();
             grown.generation = next_gen;
-            #[cfg(unix)]
+            // 修复原因/依据：Windows 无法在旧映射仍打开时删除 `.g{N}` 文件，先替换并释放写端映射，再统一尝试清理全部历史代际。
+            let mut stale = std::mem::take(&mut self.stale_paths);
             if self.generation > 0 {
-                let _ = std::fs::remove_file(&self.path);
+                stale.push(self.path.clone());
             }
+            grown.stale_paths = stale;
             *self = grown;
+            self.cleanup_stale_paths();
         }
         self.write_bgra(width, height, scale_factor, bgra)
+    }
+
+    fn cleanup_stale_paths(&mut self) {
+        self.stale_paths.retain(|p| !shm_open::try_remove_stale(p));
     }
 
     /// 写入一帧 BGRA8 像素并原子切换活跃槽位，返回新帧序列号。
@@ -453,11 +433,16 @@ impl ShmTripleBufferReader {
             }
 
             let px_off = slot_off + SHM_SLOT_HEADER_BYTES;
-            let Some(slice) = self.mmap.get(px_off..px_off + byte_len) else {
+            let Some(px_end) = px_off.checked_add(byte_len) else {
                 continue;
             };
-            dst.clear();
-            dst.extend_from_slice(slice);
+            if px_end > self.mmap.len() {
+                continue;
+            }
+            // 修复原因/依据：并发写入期间构造 `&[u8]` 属于理论 UB，改为易失读取拷贝并保留 seqlock 前后序校验语义。
+            unsafe {
+                shm_open::volatile_copy_to_vec(self.mmap.as_ptr().add(px_off), byte_len, dst);
+            }
             fence(Ordering::Acquire);
             let seq2 = slot_hdr.seq.load(Ordering::Relaxed);
             if seq1 == seq2 && frame_seq > last_seq {
@@ -485,6 +470,12 @@ impl ShmTripleBufferReader {
             scale_factor,
             bgra,
         })
+    }
+}
+
+impl Drop for ShmTripleBufferWriter {
+    fn drop(&mut self) {
+        self.cleanup_stale_paths();
     }
 }
 

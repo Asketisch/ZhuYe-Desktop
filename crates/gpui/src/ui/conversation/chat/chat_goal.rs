@@ -51,10 +51,7 @@ pub(crate) fn trigger_resume_goal(state: GoalState, also_continue: bool, cx: &mu
                     s.refresh_goal_from_host(&agent, cx);
                     s.set_goal_active(true, false, cx);
                     if let Some(prompt) = continue_prompt {
-                        let items = vec![zhuye_protocol::UserInputItem::Text {
-                            text: prompt.clone(),
-                        }];
-                        s.submit_user_input(prompt, items, None, None, agent, cx);
+                        s.continue_mounted_goal(prompt, agent, cx);
                     }
                 });
                 ToastDispatch::info(cx, tr("chat.goalResume.resumedToast", cx));
@@ -66,7 +63,22 @@ pub(crate) fn trigger_resume_goal(state: GoalState, also_continue: bool, cx: &mu
     .detach();
 }
 
-/// 显式放弃当前会话可恢复的 Goal 断点，写回 `resumable = false` 并隐藏引导横幅。
+/// 向已挂载但处于空闲/暂停态的 Goal 立即发送继续执行提示（绕过等待期自动入队）。
+pub(crate) fn trigger_continue_mounted_goal(cx: &mut App) {
+    let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
+        return;
+    };
+    let Some(store_h) = cx.try_global::<AgentStoreHandle>().cloned() else {
+        return;
+    };
+    let prompt = tr("chat.goalResume.continuePrompt", cx);
+    let agent = host.agent.clone();
+    store_h.0.update(cx, |s, cx| {
+        s.continue_mounted_goal(prompt, agent, cx);
+    });
+}
+
+/// 显式放弃当前会话可恢复的 Goal 断点，写回 `resumable = false`、隐藏引导横幅并尝试排空队列。
 pub(crate) fn trigger_dismiss_goal(fallback: GoalState, cx: &mut App) {
     let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
         return;
@@ -82,8 +94,9 @@ pub(crate) fn trigger_dismiss_goal(fallback: GoalState, cx: &mut App) {
             .loaded_session_id()
             .and_then(|s| zhuye_protocol::ThreadId::parse_str(s).ok())
     });
+    let agent = host.agent.clone();
     store_h.0.update(cx, |s, cx| {
-        s.set_recoverable_goal(None, cx);
+        s.clear_recoverable_goal_and_drain(&agent, cx);
     });
     let Some(sid) = sid else {
         return;

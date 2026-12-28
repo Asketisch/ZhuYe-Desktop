@@ -19,7 +19,7 @@ struct LocalPtySlot {
 }
 
 /// 入站 `/v1/ws/pty` 本地 PTY 托管池。
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct HostedPtyPool {
     slots: Arc<Mutex<HashMap<String, LocalPtySlot>>>,
 }
@@ -133,7 +133,7 @@ impl HostedPtyPool {
                     .unwrap_or(-1),
                 None => 0,
             };
-            push_pty_frame(
+            push_pty_frame_reliable(
                 &tx_c,
                 &id,
                 serde_json::json!({ "type": "exit", "code": code }).to_string(),
@@ -142,7 +142,13 @@ impl HostedPtyPool {
         Ok(())
     }
 
-    pub(crate) fn write(&self, id: &str, data_b64: &str) -> Result<(), String> {
+    pub(crate) fn write(
+        &self,
+        agent: &MinimalAgent,
+        id: &str,
+        data_b64: &str,
+    ) -> Result<(), String> {
+        ensure_remote_pty_write_enabled(agent)?;
         let bytes = base64_decode(data_b64).ok_or_else(|| "invalid pty base64".to_string())?;
         // 先在短锁内克隆 writer 句柄并释放 slots 锁，避免阻塞 write_all/flush 冻结全局池。
         let writer = {
@@ -155,7 +161,14 @@ impl HostedPtyPool {
         w.flush().map_err(|e| e.to_string())
     }
 
-    pub(crate) fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), String> {
+    pub(crate) fn resize(
+        &self,
+        agent: &MinimalAgent,
+        id: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(), String> {
+        ensure_remote_pty_write_enabled(agent)?;
         let map = self.slots.lock().map_err(|e| e.to_string())?;
         let slot = map.get(id).ok_or_else(|| "pty not found".to_string())?;
         slot.master
@@ -205,6 +218,31 @@ fn push_pty_frame(tx: &SidecarFrameTx, id: &str, frame_json: String) {
     }
 }
 
+fn push_pty_frame_reliable(tx: &SidecarFrameTx, id: &str, frame_json: String) {
+    // 修复原因/依据：EOF exit 帧运行在独立 OS 线程，使用 blocking_send 确保不被高频输出挤掉。
+    if let Ok(bytes) = encode_frame(&HostToRemoteMsg::Push {
+        event: HostPushEvent::HostedPtyEvent {
+            id: id.to_string(),
+            frame_json,
+        },
+    }) && tx.blocking_send(bytes).is_err()
+    {
+        tracing::warn!(id, "remote-host IPC 写队列已关闭，无法投递托管 PTY 退出帧");
+    }
+}
+
+fn ensure_remote_pty_write_enabled(agent: &MinimalAgent) -> Result<(), String> {
+    let cfg = agent.remote_config();
+    // 修复原因/依据：运行中若用户关闭共享或远程可写开关，write/resize 必须立即拒绝，防止存量 PTY 绕过策略继续执行命令。
+    if !cfg.share_workspaces {
+        return Err("workspace sharing is disabled on this device".to_string());
+    }
+    if !cfg.allow_remote_write {
+        return Err("remote write operations are disabled by peer".to_string());
+    }
+    Ok(())
+}
+
 fn resolve_pty_shell() -> String {
     #[cfg(windows)]
     {
@@ -223,5 +261,45 @@ fn resolve_pty_shell() -> String {
     #[cfg(not(windows))]
     {
         std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_and_resize_recheck_share_and_remote_write_flags() {
+        let agent = MinimalAgent::new_empty_isolated();
+        let pool = HostedPtyPool::new();
+
+        let mut cfg = agent.remote_config();
+        cfg.share_workspaces = false;
+        cfg.allow_remote_write = true;
+        agent.set_remote_config(cfg.clone());
+        assert!(
+            pool.write(&agent, "p1", "YQ==")
+                .unwrap_err()
+                .contains("sharing is disabled")
+        );
+        assert!(
+            pool.resize(&agent, "p1", 80, 24)
+                .unwrap_err()
+                .contains("sharing is disabled")
+        );
+
+        cfg.share_workspaces = true;
+        cfg.allow_remote_write = false;
+        agent.set_remote_config(cfg);
+        assert!(
+            pool.write(&agent, "p1", "YQ==")
+                .unwrap_err()
+                .contains("write operations are disabled")
+        );
+        assert!(
+            pool.resize(&agent, "p1", 80, 24)
+                .unwrap_err()
+                .contains("write operations are disabled")
+        );
     }
 }

@@ -333,11 +333,19 @@ async fn fetch_marketplace_with_accel(
     default_dest: &Path,
     accel: &DownloadAccelerationOptions,
 ) -> HostResult<PathBuf> {
-    if let MarketplaceSource::Github { repo, r#ref, .. } = source
+    if let MarketplaceSource::Github {
+        repo, r#ref, sha, ..
+    } = source
         && accel.mode != MirrorMode::DirectFirst
     {
-        if let Ok(dest) =
-            download_github_repo_tarball(repo, r#ref.as_deref(), default_dest, accel).await
+        // 修复原因/依据：此前解构丢弃了 sha 字段，默认镜像模式会拉取浮动 HEAD/分支；
+        // 锁定 commit sha 时必须优先使用该 sha。
+        let pinned_ref = sha
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or(r#ref.as_deref());
+        if let Ok(dest) = download_github_repo_tarball(repo, pinned_ref, default_dest, accel).await
         {
             return Ok(dest);
         }
@@ -353,8 +361,16 @@ async fn fetch_marketplace_with_accel(
             }
         }
         Err(err) => {
-            if let MarketplaceSource::Github { repo, r#ref, .. } = source {
-                download_github_repo_tarball(repo, r#ref.as_deref(), default_dest, accel).await
+            if let MarketplaceSource::Github {
+                repo, r#ref, sha, ..
+            } = source
+            {
+                let pinned_ref = sha
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or(r#ref.as_deref());
+                download_github_repo_tarball(repo, pinned_ref, default_dest, accel).await
             } else {
                 Err(HostError {
                     msg: format!("拉取市场失败: {err}"),
@@ -390,12 +406,37 @@ async fn download_github_repo_tarball(
         .map_err(|msg| HostError { msg })?;
 
     let extracted = tmp.path().join("unpacked");
-    std::fs::create_dir_all(&extracted).map_err(|e| HostError {
+    let archive_owned = archive_path.clone();
+    let dest_owned = dest_dir.to_path_buf();
+    let managed_root = zhuye_plugin::default_plugins_root().map(|r| r.join("marketplaces"));
+    // 修复原因/依据：解压、目录删除与递归拷贝均属阻塞 I/O，统一放入 spawn_blocking；且无法解析受管根目录时必须 fail-closed 拒绝删目录。
+    tokio::task::spawn_blocking(move || -> HostResult<()> {
+        replace_marketplace_from_tarball(
+            &archive_owned,
+            &extracted,
+            &dest_owned,
+            managed_root.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| HostError {
+        msg: format!("处理市场归档任务异常: {e}"),
+    })??;
+    Ok(dest_dir.to_path_buf())
+}
+
+fn replace_marketplace_from_tarball(
+    archive_path: &Path,
+    extracted: &Path,
+    dest_dir: &Path,
+    managed_base: Option<&Path>,
+) -> HostResult<()> {
+    std::fs::create_dir_all(extracted).map_err(|e| HostError {
         msg: format!("创建解压目录失败: {e}"),
     })?;
-    extract_tar_archive_safely(&archive_path, &extracted).map_err(|msg| HostError { msg })?;
+    extract_tar_archive_safely(archive_path, extracted).map_err(|msg| HostError { msg })?;
 
-    let mut entries = std::fs::read_dir(&extracted)
+    let mut entries = std::fs::read_dir(extracted)
         .into_iter()
         .flatten()
         .flatten()
@@ -404,7 +445,7 @@ async fn download_github_repo_tarball(
     let source_root = if entries.len() == 1 && entries[0].is_dir() {
         entries.pop().unwrap()
     } else {
-        extracted
+        extracted.to_path_buf()
     };
 
     if is_symlink(dest_dir) || dest_dir.parent().is_some_and(is_symlink) {
@@ -413,11 +454,15 @@ async fn download_github_repo_tarball(
         });
     }
     if dest_dir.exists() {
-        let managed = zhuye_plugin::default_plugins_root()
-            .and_then(|r| r.join("marketplaces").canonicalize().ok());
-        if let Some(root) = managed
-            && !dest_dir.canonicalize().is_ok_and(|c| c.starts_with(&root))
-        {
+        let Some(root) = managed_base.and_then(|r| r.canonicalize().ok()) else {
+            return Err(HostError {
+                msg: format!(
+                    "无法解析受管市场根目录，拒绝删除既有路径: {}",
+                    dest_dir.display()
+                ),
+            });
+        };
+        if !dest_dir.canonicalize().is_ok_and(|c| c.starts_with(&root)) {
             return Err(HostError {
                 msg: format!("拒绝清理受管目录外的市场路径: {}", dest_dir.display()),
             });
@@ -431,8 +476,7 @@ async fn download_github_repo_tarball(
             msg: format!("创建市场父目录失败: {e}"),
         })?;
     }
-    copy_dir_recursive(&source_root, dest_dir).map_err(|msg| HostError { msg })?;
-    Ok(dest_dir.to_path_buf())
+    copy_dir_recursive(&source_root, dest_dir).map_err(|msg| HostError { msg })
 }
 
 #[cfg(test)]

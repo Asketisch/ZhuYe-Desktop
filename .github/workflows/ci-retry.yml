@@ -34,13 +34,20 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          failed_real="$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs" \
-            --paginate --jq '.jobs[] | select(.conclusion == "failure") | .id' \
-            | wc -l | tr -d ' ')"
-          echo "真实步骤失败数: ${failed_real}"
+          jobs_json="$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs" --paginate --slurp)"
+          failed_real="$(printf '%s' "${jobs_json}" \
+            | jq '[.[].jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out")] | length')"
+          infra_cancelled="$(printf '%s' "${jobs_json}" \
+            | jq '[.[].jobs[] | select(.conclusion == "cancelled" and ((.steps // []) | length == 0))] | length')"
+          echo "真实步骤失败/超时 job 数: ${failed_real}"
+          echo "零步骤取消 job 数: ${infra_cancelled}"
           if [ "${failed_real}" -gt 0 ]; then
-            echo "存在真实失败,不重试(避免掩盖代码回归)"
+            echo "存在真实失败或超时 job，不重试（避免掩盖代码回归）"
             exit 0
           fi
-          echo "纯基础设施失败(runner 获取超时类),重试失败 job"
+          if [ "${infra_cancelled}" -eq 0 ]; then
+            echo "未检测到零步骤取消的基础设施失败 job，不重试"
+            exit 0
+          fi
+          echo "纯基础设施失败（runner 获取超时类），重试失败 job"
           gh run rerun -R "${REPO}" "${RUN_ID}" --failed

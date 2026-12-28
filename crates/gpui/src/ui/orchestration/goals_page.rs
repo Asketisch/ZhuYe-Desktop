@@ -97,6 +97,7 @@ impl GoalsPageView {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
         };
+        let host_for_exit = host.clone();
         cx.spawn(async move |_, cx| {
             let res = host
                 .spawn_agent(|agent| async move { services::agent::exit_goal_mode(&agent).await })
@@ -104,7 +105,7 @@ impl GoalsPageView {
             cx.update(|cx| {
                 if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
                     h.0.update(cx, |s, cx| {
-                        s.set_goal_active(false, true, cx);
+                        s.complete_goal_exit(&host_for_exit.agent, cx);
                     });
                 }
                 if let Ok(Err(e)) = res {
@@ -190,9 +191,43 @@ impl Render for GoalsPageView {
                             .child(badge_pill(tr(status_key, cx), status_bg, status_fg, &t)),
                     )
                     .when(goal_active, |row| {
+                        let can_continue = cx.try_global::<AgentStoreHandle>().is_some_and(|h| {
+                            let st = h.0.read(cx).state();
+                            snapshot
+                                .as_ref()
+                                .is_some_and(|s| s.status == zhuye_protocol::GoalStatus::Active)
+                                && !crate::stores::queue::select_is_turn_running(st)
+                                && !st.awaiting_continuation()
+                                && !crate::stores::queue::select_has_auto_wake_background_task(st)
+                        });
                         row.child(
-                            pill_btn("goals-exit", tr("harness.corner.goal.exit", cx), false, &t)
-                                .on_click(cx.listener(|this, _, _, cx| this.exit_goal(cx))),
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .when(can_continue, |r| {
+                                    r.child(
+                                        pill_btn(
+                                            "goals-continue",
+                                            tr("harness.corner.goal.continue", cx),
+                                            true,
+                                            &t,
+                                        )
+                                        .on_click(|_, _, cx| {
+                                            crate::ui::conversation::chat_goal::trigger_continue_mounted_goal(cx);
+                                            NavController::go_chat(cx);
+                                        }),
+                                    )
+                                })
+                                .child(
+                                    pill_btn(
+                                        "goals-exit",
+                                        tr("harness.corner.goal.exit", cx),
+                                        false,
+                                        &t,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| this.exit_goal(cx))),
+                                ),
                         )
                     }),
             )

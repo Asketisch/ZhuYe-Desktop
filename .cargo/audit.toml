@@ -14,6 +14,9 @@
 # - RUSTSEC-2026-0543:chrono 0.4.45(最新版)被标记 unmaintained(警告而非
 #   漏洞)。经 rmcp 3.10 / desktop-host 等路径传递,本仓库无从升级;
 #   rmcp 上游弃用 chrono 且桌面端整体更换时间库后移除此豁免。
+# - RUSTSEC-2026-0724:zbus 5.19.0 存在未知头字段断连漏洞，修复版 >= 6.9.0；
+#   目前由 gpui-fast-linux(accesskit_unix/ashpd/oo7/notify-rust)、gpui-base(ashpd)
+#   与 xcap 0.9.8 锁定在 5.x 主版本，待上游迁移至 zbus 6 后移除此豁免。
 
 [advisories]
 ignore = [
@@ -27,4 +30,5 @@ ignore = [
     "RUSTSEC-2025-0098",
     "RUSTSEC-2024-0429",
     "RUSTSEC-2026-0543",
+    "RUSTSEC-2026-0724",
 ]

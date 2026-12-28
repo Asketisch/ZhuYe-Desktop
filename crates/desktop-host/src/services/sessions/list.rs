@@ -27,6 +27,86 @@ pub fn list_sessions(
     list_sessions_in_base(&base, workspace, limit, offset)
 }
 
+/// 返回给定会话列表中属于「分叉副本」（而非 subagent 子会话）的会话 ID 集合。
+///
+/// 判定依据：仅检查 `parent_session_id == Some(p)` 的会话文件，若文件包含
+/// `RolloutRecord::Fork { parent_session_id, .. }` 且与 `meta.parent_session_id` 一致，
+/// 则为分叉副本（即使原父会话后来再次被分叉，其 subagent 子会话的 `meta.parent_session_id` 也不受影响）。
+pub fn list_forked_session_ids(
+    sessions: &[SessionInfo],
+) -> std::collections::HashSet<zhuye_protocol::ThreadId> {
+    let Some(base) = sessions_base() else {
+        return std::collections::HashSet::new();
+    };
+    list_forked_session_ids_in_base(&base, sessions)
+}
+
+pub(crate) fn list_forked_session_ids_in_base(
+    base: &std::path::Path,
+    sessions: &[SessionInfo],
+) -> std::collections::HashSet<zhuye_protocol::ThreadId> {
+    let mut forked = std::collections::HashSet::new();
+    for s in sessions {
+        let Some(parent) = s.parent_session_id else {
+            continue;
+        };
+        if is_forked_session_in_base(base, s.session_id, parent) {
+            forked.insert(s.session_id);
+        }
+    }
+    forked
+}
+
+fn is_forked_session_in_base(
+    base: &std::path::Path,
+    session_id: zhuye_protocol::ThreadId,
+    expected_parent: zhuye_protocol::ThreadId,
+) -> bool {
+    let Ok(paths) = crate::session_replay::session_files(base, &session_id) else {
+        return false;
+    };
+    for path in paths.into_iter().rev() {
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for line in content.lines().rev() {
+            if !line.contains("\"fork\"") {
+                continue;
+            }
+            if let Ok(zhuye_protocol::RolloutRecord::Fork {
+                parent_session_id, ..
+            }) = serde_json::from_str::<zhuye_protocol::RolloutRecord>(line)
+                && parent_session_id == expected_parent
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 读取指定会话的展示标题（优先用户重命名/AI 标题，再回退首条用户消息摘要）。
+pub(super) fn session_display_title_in_base(
+    base: &std::path::Path,
+    id: zhuye_protocol::ThreadId,
+) -> Option<String> {
+    let mut matched: Vec<SessionInfo> = rollout_index::list_sessions(base)
+        .ok()?
+        .into_iter()
+        .filter(|s| s.session_id == id)
+        .collect();
+    if matched.is_empty() {
+        return None;
+    }
+    let _ = refine_session_titles_with_activity(base, &mut matched);
+    matched
+        .into_iter()
+        .next()
+        .and_then(|s| s.title)
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+}
+
 /// 列出满足前置过滤条件的 session（在标题精化与正文扫描前过滤，避免扫描非共享会话内容）。
 pub(crate) fn list_sessions_matching<F>(
     pred: F,
@@ -204,6 +284,92 @@ mod tests {
         assert_eq!(
             assist_info.title.as_deref(),
             Some("我会先核对仓库约定与榜单结构")
+        );
+    }
+
+    #[test]
+    fn fork_detection_and_display_title_distinguish_fork_from_subagent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path();
+        let day = base.join("2026-12-28");
+        std::fs::create_dir_all(&day).unwrap();
+
+        let parent_id = ThreadId::new();
+        let fork_id = ThreadId::new();
+        let sub_id = ThreadId::new();
+        let parent_meta = RolloutRecord::SessionMeta {
+            parent_session_id: None,
+            session_id: parent_id,
+            model: "gpt-test".into(),
+            started_at: chrono::Utc::now(),
+            workspace: Some("/ws/demo".into()),
+        };
+        let parent_title = RolloutRecord::SessionTitle {
+            title: "原会话标题".into(),
+            source: zhuye_protocol::SessionTitleSource::User,
+            at: chrono::Utc::now(),
+        };
+        std::fs::write(
+            day.join(format!("{parent_id}.jsonl")),
+            format!(
+                "{}\n{}\n",
+                serde_json::to_string(&parent_meta).unwrap(),
+                serde_json::to_string(&parent_title).unwrap()
+            ),
+        )
+        .unwrap();
+
+        let fork_meta = RolloutRecord::SessionMeta {
+            parent_session_id: Some(parent_id),
+            session_id: fork_id,
+            model: "gpt-test".into(),
+            started_at: chrono::Utc::now(),
+            workspace: Some("/ws/demo".into()),
+        };
+        let fork_rec = RolloutRecord::Fork {
+            parent_session_id: parent_id,
+            branch_name: "原会话标题 (分叉)".into(),
+            child_session_id: Some(fork_id),
+        };
+        std::fs::write(
+            day.join(format!("{fork_id}.jsonl")),
+            format!(
+                "{}\n{}\n",
+                serde_json::to_string(&fork_meta).unwrap(),
+                serde_json::to_string(&fork_rec).unwrap()
+            ),
+        )
+        .unwrap();
+
+        let sub_meta = RolloutRecord::SessionMeta {
+            parent_session_id: Some(parent_id),
+            session_id: sub_id,
+            model: "gpt-test".into(),
+            started_at: chrono::Utc::now(),
+            workspace: Some("/ws/demo".into()),
+        };
+        let sub_msg = RolloutRecord::Message {
+            turn_id: TurnId::new(),
+            role: MessageRole::User,
+            content: serde_json::json!([{"type": "text", "text": "subtask"}]),
+        };
+        std::fs::write(
+            day.join(format!("{sub_id}.jsonl")),
+            format!(
+                "{}\n{}\n",
+                serde_json::to_string(&sub_meta).unwrap(),
+                serde_json::to_string(&sub_msg).unwrap()
+            ),
+        )
+        .unwrap();
+
+        let listed = list_sessions_in_base(base, None, None, None).unwrap();
+        let forked = list_forked_session_ids_in_base(base, &listed);
+        assert!(forked.contains(&fork_id));
+        assert!(!forked.contains(&sub_id));
+        assert_eq!(
+            session_display_title_in_base(base, parent_id).as_deref(),
+            Some("原会话标题")
         );
     }
 }

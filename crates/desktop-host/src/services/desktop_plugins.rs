@@ -25,13 +25,16 @@ pub struct DesktopPluginsSnapshot {
 
 /// 重新扫描已启用插件的 `desktop.toml`、主题/语言包与签名状态，并广播给前端。
 pub fn refresh_desktop_plugins(agent: &MinimalAgent) -> DesktopPluginsSnapshot {
-    let (enabled, disabled) = agent.read_cfg(|cfg| {
+    let (enabled, disabled, trust_mode, trusted_keys) = agent.read_cfg(|cfg| {
         (
             cfg.plugins.enabled_plugins.clone(),
             cfg.plugins.disabled_plugins.clone(),
+            cfg.plugins.wasm.trust_mode,
+            cfg.plugins.wasm.trusted_public_keys.clone(),
         )
     });
     let mgr = desktop_plugins::manager_arc(agent);
+    mgr.sync_wasm_policy(trust_mode, trusted_keys);
     let consent_reqs = mgr.reload_from_disk(&enabled, &disabled);
     let (plugins, themes, locales) = mgr.snapshot();
     let errors = mgr.errors.read().clone();
@@ -275,6 +278,29 @@ pub async fn dispatch_desktop_event(agent: &MinimalAgent, event: DesktopEvent) {
                 execute_plugin_call(&agent_c, &pid, WasmCall::OnEvent { event_json: ev_c }).await;
         });
     }
+}
+
+/// 仅向指定插件派发桌面事件（用于深链等带明确目标插件的入口，防止误广播给无关插件）。
+pub async fn dispatch_desktop_event_to_plugin(
+    agent: &MinimalAgent,
+    plugin_id: &str,
+    event: DesktopEvent,
+) {
+    let should_send = {
+        let mgr = desktop_plugins::manager_arc(agent);
+        let plugins = mgr.plugins.read();
+        plugins
+            .iter()
+            .find(|p| p.plugin_id == plugin_id && p.manifest.wasm.is_some())
+            .is_some_and(|p| event_bus::plugin_matches_event(p, &event))
+    };
+    if !should_send {
+        return;
+    }
+    let Ok(event_json) = serde_json::to_string(&event) else {
+        return;
+    };
+    let _ = execute_plugin_call(agent, plugin_id, WasmCall::OnEvent { event_json }).await;
 }
 
 /// 查询注册了 `@prefix` 的 WASM 插件候选列表（100ms 热路径超时上限）。

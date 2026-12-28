@@ -468,4 +468,20 @@ async fn dock_browser_panel_url_enter_and_go_button_show_immediate_loading_and_k
         .expect("Dock 内 zhuye-browser-canvas 应存在");
     assert!(canvas_bounds.size.height > px(200.0) && canvas_bounds.size.width > px(250.0));
     assert!(store.read_with(cx, |s, _| s.frame_for_active().is_some()));
+
+    // 4. 已关闭标签页的在途帧必须被忽略，不得回填 frames / latest_frame
+    store.update(cx, |s, cx| {
+        s.ingest_frame(
+            zhuye_desktop_host::services::browser::BrowserFramePayload::RawBgra {
+                tab_id: BrowserTabId::new("tab-closed"),
+                width: 2,
+                height: 2,
+                scale_factor: 1.0,
+                bytes: Arc::new(vec![0u8; 16]),
+            },
+            cx,
+        );
+    });
+    vcx.run_until_parked();
+    assert_eq!(store.read_with(cx, |s, _| s.frame_seq()), 2);
 }

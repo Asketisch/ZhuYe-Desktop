@@ -1,4 +1,4 @@
-//! Event and history helpers for the desktop discussion adapter.
+//! 桌面讨论适配器的事件发射与历史回放辅助函数。
 
 use zhuye_discussion::models::{DiscussionId, DiscussionMessage, MessageKind};
 use zhuye_protocol::{CollabMessageEvent, EventMsg, RolloutRecord};
@@ -17,6 +17,7 @@ pub(crate) fn emit_discussion_message(
             MessageKind::Utterance => "utterance",
             MessageKind::Consensus => "consensus",
             MessageKind::Finish => "finish",
+            MessageKind::Handoff => "handoff",
         }
         .into(),
         content: message.content.clone(),

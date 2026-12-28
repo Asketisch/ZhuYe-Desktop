@@ -76,8 +76,8 @@ ZhuYe's headless mode (`zhuye exec "..."`) and the SDKs share the same `zhuye_co
 ### Host & configuration
 
 - **In-process** pure-Rust host `crates/desktop-host/` (no daemon, zero JSON-IPC serialization cost), sharing the same `zhuye_core::AgentThread` and `zhuye_protocol` model as the headless side
-- UI-agnostic host services split into 35 domain modules (`crates/desktop-host/src/services/`), integrating 23 default/gated bundled plugins, quarantined candidate-skill review (`Marketplace`), HTTP MCP OAuth 2.1 + PKCE login, and outbound domain allowlist / `strict_network` sandbox controls
-- `ZhuyeTheme`-based warm-graphite dark / light themes with a one-click Monochrome mode, plus 90 namespaces and 3,254 embedded bilingual i18n strings
+- UI-agnostic host services split into 36 domain modules (`crates/desktop-host/src/services/`), integrating 24 default/gated bundled plugins, quarantined candidate-skill review (`Marketplace`), HTTP MCP OAuth 2.1 + PKCE login, and outbound domain allowlist / `strict_network` sandbox controls
+- `ZhuyeTheme`-based warm-graphite dark / light themes with a one-click Monochrome mode, plus 97 namespaces and 3,464 embedded bilingual i18n strings
 - Model groups (the single access layer: `[[model_group]]`, each group able to hold multiple credentials) and persisted settings forms
 
 ### Model groups & automatic quota failover
@@ -173,7 +173,7 @@ ZhuYe-Desktop/
 ├── crates/
 │   ├── browser-ipc/          # Host ↔ Sidecar length-prefixed JSON protocol & SHM triple-buffer ring
 │   ├── browser-host/         # Standalone CEF OSR / SHM browser rendering Sidecar
-│   ├── desktop-host/         # Pure-Rust desktop host & domain layer (MinimalAgent + domain/ + 35 domain services + examples/desktop_ipc_bridge)
+│   ├── desktop-host/         # Pure-Rust desktop host & domain layer (MinimalAgent + domain/ + 36 domain services + examples/desktop_ipc_bridge)
 │   └── gpui/                 # Pure-Rust GPUI native frontend (theme / i18n / stores / widgets / ui / os)
 ├── assets/                   # App icons, macOS Entitlements.plist and Windows manifests
 ├── Cargo.toml                # Workspace root (desktop-host + gpui + browser-host + browser-ipc)
@@ -185,7 +185,7 @@ ZhuYe-Desktop/
 
 ## In-Process Host ↔ GPUI Architecture
 
-The pure-Rust frontend `crates/gpui` reaches `crates/desktop-host/src/services/` (35 domain modules) and `MinimalAgent` directly from `HostRuntime` on its own Tokio runtime:
+The pure-Rust frontend `crates/gpui` reaches `crates/desktop-host/src/services/` (36 domain modules) and `MinimalAgent` directly from `HostRuntime` on its own Tokio runtime:
 
 - Control and submission actions: strongly-typed async functions in `zhuye_desktop_host::services::*` plus `Op` passed straight to `AgentThread`.
 - Event fan-out: `HostPlatformSink` → `GpuiPlatformSink` (120 Hz batched delivery, 0 ms passthrough for control flow) → `AgentStore::ingest_foreground_batch` (exhaustively covering all 76 `EventMsg` variants).
@@ -198,7 +198,7 @@ Protocol envelope and headless channel spec: [`docs/architecture/protocol-bridge
 
 | Phase | Feature slice | Status |
 |---|---|---|
-| **M1..M3** | Pure-Rust three-pane workbench + streaming Markdown/Mermaid/LaTeX + 3D Silicon Die context visualizer + VTE terminal + 23 bundled plugins | ✅ Done |
+| **M1..M3** | Pure-Rust three-pane workbench + streaming Markdown/Mermaid/LaTeX + 3D Silicon Die context visualizer + VTE terminal + 24 bundled plugins | ✅ Done |
 | **C1..C4** | Native menus, system tray, Dock badge, dual-engine CEF OSR / Chrome CDP browser control, synchronized 5-arch releases | ✅ Shipped |
 | **D1..D3** | On-device SSH remote acceptance + persistent daemon (`remote-daemon`) + OTA self-update loop | 📅 In progress / planned |
 
@@ -228,7 +228,7 @@ Complete runbook: [`docs/development/submodule-sync.en.md`](docs/development/sub
 |---|---|
 | [`docs/AGENTS.md`](docs/AGENTS.md) | Documentation directory index (categories & bilingual parity) |
 | [`docs/architecture/architecture.en.md`](docs/architecture/architecture.en.md) | Top-level layout + state flow |
-| [`docs/architecture/protocol-bridge.en.md`](docs/architecture/protocol-bridge.en.md) | Host ↔ `zhuye-protocol` envelope & 35-domain surface spec |
+| [`docs/architecture/protocol-bridge.en.md`](docs/architecture/protocol-bridge.en.md) | Host ↔ `zhuye-protocol` envelope & 36-domain surface spec |
 | [`docs/architecture/capabilities.en.md`](docs/architecture/capabilities.en.md) | 49 upstream crates → desktop coverage matrix |
 | [`docs/architecture/codebase-map.en.md`](docs/architecture/codebase-map.en.md) | Task-oriented "to change X, edit Y" map |
 | [`docs/guides/user-guide.en.md`](docs/guides/user-guide.en.md) | End-user manual |

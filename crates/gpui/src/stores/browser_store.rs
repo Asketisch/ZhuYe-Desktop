@@ -201,6 +201,10 @@ impl BrowserStore {
                 height,
                 ..
             } => {
+                // 修复原因/依据：忽略已关闭标签页的在途帧，防止向 frames/latest_frame 回填过期图像。
+                if !self.workbench.tabs.iter().any(|t| t.tab_id == tab_id) {
+                    return;
+                }
                 if let Some(pb) =
                     crate::widgets::browser::surface_mac::cv_pixel_buffer_from_mach_port(
                         mach_port.raw(),
@@ -231,6 +235,9 @@ impl BrowserStore {
                     #[cfg(target_os = "macos")]
                     BrowserFramePayload::MacIoSurface { tab_id, .. } => tab_id.clone(),
                 };
+                if !self.workbench.tabs.iter().any(|t| t.tab_id == tid) {
+                    return;
+                }
                 self.pending_decode.insert(tid.clone(), other);
                 if !self.decoding_tabs.contains(&tid) {
                     self.kick_decode(tid, cx);
@@ -252,25 +259,33 @@ impl BrowserStore {
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.decoding_tabs.remove(&tab_id);
+                let still_open = this.workbench.tabs.iter().any(|t| t.tab_id == tab_id);
                 if let Some((image, width, height)) = decoded {
                     let gpu = BrowserGpuFrame::Image {
                         image,
                         width,
                         height,
                     };
-                    this.latest_tab_id = Some(tab_id.clone());
-                    let prev_latest = this.latest_frame.replace(gpu.clone());
-                    let prev_tab = this.frames.insert(tab_id.clone(), gpu);
-                    if let Some(old) = prev_latest {
-                        retire_frame_if_unique(old, cx);
+                    // 修复原因/依据：异步解码期间若标签页已关闭，则立即释放图像而不再写回 latest_frame/frames。
+                    if still_open {
+                        this.latest_tab_id = Some(tab_id.clone());
+                        let prev_latest = this.latest_frame.replace(gpu.clone());
+                        let prev_tab = this.frames.insert(tab_id.clone(), gpu);
+                        if let Some(old) = prev_latest {
+                            retire_frame_if_unique(old, cx);
+                        }
+                        if let Some(old) = prev_tab {
+                            retire_frame_if_unique(old, cx);
+                        }
+                        cx.notify();
+                    } else {
+                        retire_frame_if_unique(gpu, cx);
                     }
-                    if let Some(old) = prev_tab {
-                        retire_frame_if_unique(old, cx);
-                    }
-                    cx.notify();
                 }
-                if this.pending_decode.contains_key(&tab_id) {
+                if still_open && this.pending_decode.contains_key(&tab_id) {
                     this.kick_decode(tab_id, cx);
+                } else if !still_open {
+                    this.pending_decode.remove(&tab_id);
                 }
             });
         })

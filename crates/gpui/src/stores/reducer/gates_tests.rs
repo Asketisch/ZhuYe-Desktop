@@ -104,3 +104,47 @@ fn clear_finished_question_gate_preserves_other_concurrent_questions() {
         .collect();
     assert_eq!(remaining, vec!["req-2"]);
 }
+
+#[test]
+fn clear_finished_question_gate_ignores_unrelated_tool_timeout_text() {
+    let mut state = AgentState::default();
+    state.current.pending_ask_user.push(PendingAskUser {
+        id: "ask-1".into(),
+        prompt: "continue?".into(),
+        placeholder: None,
+        secret: false,
+    });
+    let output = ToolOutput {
+        content: vec![ContentBlock::text("tool 'ask_user' timed out")],
+        is_error: true,
+        metadata: serde_json::json!({}),
+        elapsed_ms: 5,
+    };
+    clear_finished_question_gate(&mut state, Some("bash"), "call-bash", None, true, &output);
+    assert_eq!(state.current.pending_ask_user.len(), 1);
+}
+
+#[test]
+fn clear_finished_question_gate_does_not_clear_sole_unrelated_question_with_mismatched_id() {
+    let mut state = AgentState::default();
+    state.current.pending_questions.push(PendingQuestion {
+        id: "req-2".into(),
+        questions: Vec::new(),
+    });
+    let output = ToolOutput {
+        content: vec![ContentBlock::text("late end")],
+        is_error: false,
+        metadata: serde_json::json!({}),
+        elapsed_ms: 5,
+    };
+    clear_finished_question_gate(
+        &mut state,
+        Some("ask_user_question"),
+        "call-1",
+        Some("req-1"),
+        false,
+        &output,
+    );
+    assert_eq!(state.current.pending_questions.len(), 1);
+    assert_eq!(state.current.pending_questions[0].id, "req-2");
+}

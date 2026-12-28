@@ -129,9 +129,25 @@ async fn scan_remote_fingerprints(
         return Err(format!("未能从远端获取 SSH 公钥({entry}): {}", err.trim()));
     }
 
-    let payload = format!("{}\n", raw_lines.join("\n"));
     let keygen = resolve_ssh_tool("ssh-keygen", host.ssh_bin.as_deref());
-    let mut fp_cmd = tokio::process::Command::new(&keygen);
+    let mut out = Vec::with_capacity(raw_lines.len());
+    for raw_line in raw_lines {
+        let kt = extract_key_pair(&raw_line).map_or_else(|| "unknown".into(), |(k, _)| k);
+        // 修复原因/依据：按行单独调用 ssh-keygen，避免某行被跳过导致后续指纹下标错位张冠李戴。
+        let fingerprint = fingerprint_single_line(&keygen, &raw_line)
+            .await
+            .unwrap_or_else(|| raw_line.clone());
+        out.push(HostKeyFingerprint {
+            key_type: kt,
+            fingerprint,
+            raw_line,
+        });
+    }
+    Ok(out)
+}
+
+async fn fingerprint_single_line(keygen: &str, raw_line: &str) -> Option<String> {
+    let mut fp_cmd = tokio::process::Command::new(keygen);
     apply_windows_no_window_tokio(&mut fp_cmd);
     fp_cmd
         .kill_on_drop(true)
@@ -139,42 +155,24 @@ async fn scan_remote_fingerprints(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = fp_cmd
-        .spawn()
-        .map_err(|e| format!("无法执行 ssh-keygen({keygen}): {e}"))?;
+    let mut child = fp_cmd.spawn().ok()?;
     if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(payload.as_bytes()).await;
+        let _ = stdin.write_all(raw_line.as_bytes()).await;
+        let _ = stdin.write_all(b"\n").await;
         let _ = stdin.shutdown().await;
     }
     let fp_out = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait_with_output())
         .await
-        .map_err(|_| "ssh-keygen 解析指纹超时".to_string())?
-        .map_err(|e| format!("ssh-keygen 解析指纹失败: {e}"))?;
-    let fp_lines: Vec<String> = String::from_utf8_lossy(&fp_out.stdout)
+        .ok()?
+        .ok()?;
+    if !fp_out.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&fp_out.stdout)
         .lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty())
+        .find(|l| !l.is_empty())
         .map(ToOwned::to_owned)
-        .collect();
-
-    Ok(raw_lines
-        .into_iter()
-        .enumerate()
-        .map(|(idx, raw_line)| {
-            let kt = extract_key_pair(&raw_line)
-                .map(|(k, _)| k)
-                .unwrap_or_else(|| "unknown".into());
-            let fingerprint = fp_lines
-                .get(idx)
-                .cloned()
-                .unwrap_or_else(|| raw_line.clone());
-            HostKeyFingerprint {
-                key_type: kt,
-                fingerprint,
-                raw_line,
-            }
-        })
-        .collect())
 }
 
 /// 预检指定主机的 `known_hosts` 信任状态。
@@ -285,50 +283,85 @@ pub fn trust_host_key_lines_at(
     host: &RemoteHost,
     raw_lines: &[String],
 ) -> Result<String, String> {
+    validate_ssh_target(&host.host)?;
     let entry = known_hosts_entry(&host.host, host.port);
     ensure_known_hosts_file(kh_path)?;
     if raw_lines.is_empty() {
         return Err("未提供可写入的主机公钥行".to_string());
     }
-    let existing = std::fs::read_to_string(kh_path).unwrap_or_default();
-    let mut existing_pairs: BTreeSet<(String, String)> =
-        existing.lines().filter_map(extract_key_pair).collect();
+    let existing = match std::fs::read_to_string(kh_path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("读取 known_hosts 失败: {e}")),
+    };
+    // 修复原因/依据：去重键改为 (entry, key_type, blob)，避免已有其它主机的同密钥导致漏写当前主机记录。
+    let mut existing_triples: BTreeSet<(String, String, String)> = BTreeSet::new();
+    for line in existing.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('@') {
+            continue;
+        }
+        let Some((kt, blob)) = extract_key_pair(trimmed) else {
+            continue;
+        };
+        if let Some(first) = trimmed.split_whitespace().next() {
+            for host_tok in first.split(',') {
+                existing_triples.insert((host_tok.to_string(), kt.clone(), blob.clone()));
+            }
+        }
+    }
     let mut to_append = Vec::new();
     for line in raw_lines {
         let trimmed = line.trim();
-        if trimmed.contains(['\r', '\n']) {
-            return Err("非法的 known_hosts 公钥行（包含换行）".to_string());
+        if trimmed.chars().any(char::is_control) {
+            return Err("非法的 known_hosts 公钥行（包含控制字符）".to_string());
+        }
+        if trimmed.starts_with('@') {
+            return Err("拒绝写入 @revoked 或 @cert-authority 条目".to_string());
         }
         let Some((kt, blob)) = extract_key_pair(trimmed) else {
             return Err(format!("无效的 SSH 公钥行格式: {trimmed}"));
         };
-        if existing_pairs.insert((kt, blob)) {
-            let first_field = trimmed.split_whitespace().next().unwrap_or("");
-            if first_field == entry || first_field.split(',').any(|p| p == entry) {
-                to_append.push(trimmed.to_string());
-            } else {
-                let rest = trimmed
-                    .split_once(char::is_whitespace)
-                    .map(|(_, r)| r.trim_start())
-                    .unwrap_or("");
-                to_append.push(format!("{entry} {rest}"));
-            }
+        if existing_triples.insert((entry.clone(), kt, blob)) {
+            let rest = trimmed
+                .split_once(char::is_whitespace)
+                .map_or("", |(_, r)| r.trim_start());
+            // 修复原因/依据：剔除原始行中可能混入的逗号分隔其它主机名，仅保留已校验的目标 entry 防投毒。
+            to_append.push(format!("{entry} {rest}"));
         }
     }
     if !to_append.is_empty() {
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(kh_path)
-            .map_err(|e| format!("打开 known_hosts 失败: {e}"))?;
-        if !existing.is_empty() && !existing.ends_with('\n') {
-            writeln!(f).map_err(|e| format!("写入 known_hosts 失败: {e}"))?;
+        let parent = kh_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let mut tmp = tempfile::NamedTempFile::new_in(parent)
+            .map_err(|e| format!("创建 known_hosts 临时文件失败: {e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = tmp
+                .as_file()
+                .set_permissions(std::fs::Permissions::from_mode(0o600));
+        }
+        if !existing.is_empty() {
+            tmp.write_all(existing.as_bytes())
+                .map_err(|e| format!("写入 known_hosts 临时文件失败: {e}"))?;
+            if !existing.ends_with('\n') {
+                tmp.write_all(b"\n")
+                    .map_err(|e| format!("写入 known_hosts 换行失败: {e}"))?;
+            }
         }
         for line in &to_append {
-            writeln!(f, "{line}").map_err(|e| format!("写入 known_hosts 失败: {e}"))?;
+            writeln!(tmp, "{line}").map_err(|e| format!("写入 known_hosts 失败: {e}"))?;
         }
-        f.flush()
+        tmp.flush()
             .map_err(|e| format!("刷新 known_hosts 失败: {e}"))?;
+        tmp.as_file()
+            .sync_all()
+            .map_err(|e| format!("同步 known_hosts 失败: {e}"))?;
+        tmp.persist(kh_path)
+            .map_err(|e| format!("原子替换 known_hosts 失败: {}", e.error))?;
     }
     Ok(kh_path.to_string_lossy().into_owned())
 }

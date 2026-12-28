@@ -10,8 +10,10 @@ use gpui_kit::{
 };
 use zhuye_protocol::SessionInfo;
 
+use super::sidebar_ws_grouping::{
+    HiddenWorkspaces, build_workspace_groups, collect_remote_hosts_by_sid,
+};
 pub(crate) use super::sidebar_ws_grouping::{SidebarWsMeta, meta_is_active, path_is_active_ws};
-use super::sidebar_ws_grouping::{build_workspace_groups, collect_remote_hosts_by_sid};
 use crate::app::HostRuntime;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
 use crate::theme::tokens::{RADIUS_SM, RADIUS_XS, ZhuyeTheme};
@@ -83,7 +85,10 @@ impl SidebarView {
         let mut children_map: HashMap<String, Vec<SessionInfo>> = HashMap::new();
         let mut top_sessions: Vec<SessionInfo> = Vec::new();
         for sess in self.collect_merged_sessions(active_ws.as_deref(), cx) {
-            if let Some(parent) = &sess.parent_session_id {
+            // 修复原因/依据：分叉副本是独立可编辑会话，应与原会话同级展示，仅 subagent 子会话挂载在 children_map 下。
+            if let Some(parent) = &sess.parent_session_id
+                && !self.forked_ids.contains(&sess.session_id)
+            {
                 children_map
                     .entry(parent.to_string())
                     .or_default()
@@ -106,23 +111,27 @@ impl SidebarView {
         });
         top_sessions.sort_by_key(|a| std::cmp::Reverse(a.started_at));
 
+        let hidden_ws = HiddenWorkspaces::from_sources(&self.workspaces, &self.hidden_workspaces);
+        let all_sessions: Vec<SessionInfo> = top_sessions
+            .iter()
+            .filter(|s| !hidden_ws.is_session_hidden(s, &remote_hosts_by_sid))
+            .cloned()
+            .collect();
         let (pinned_ws, aliases) = cx
             .try_global::<PreferencesStore>()
             .map(|p| {
-                let snap = p.snapshot();
+                let s = p.snapshot();
                 (
-                    snap.pinned_workspaces.into_iter().collect::<HashSet<_>>(),
-                    snap.workspace_aliases,
+                    s.pinned_workspaces.into_iter().collect::<HashSet<_>>(),
+                    s.workspace_aliases,
                 )
             })
             .unwrap_or_default();
-        let pinned_rows: Vec<SessionInfo> = top_sessions
+        let pinned_rows: Vec<SessionInfo> = all_sessions
             .iter()
             .filter(|s| pinned_set.contains(&s.session_id.to_string()))
             .cloned()
             .collect();
-        let all_sessions = top_sessions.clone();
-
         let grouping = build_workspace_groups(
             &self.workspaces,
             &self.hidden_workspaces,
@@ -136,7 +145,6 @@ impl SidebarView {
             &aliases,
             &remote_hosts_by_sid,
         );
-
         SidebarGroups {
             pinned_rows,
             all_sessions,

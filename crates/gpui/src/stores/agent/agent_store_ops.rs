@@ -7,8 +7,8 @@ use zhuye_desktop_host::services;
 use zhuye_desktop_host::state::MinimalAgent;
 use zhuye_protocol::event_msg::McpElicitationResponse;
 use zhuye_protocol::{
-    AskUserAnswer, Op, PlanApprovalChoice, PromptSelection, ReviewDecision, SteeringPriorityMirror,
-    Submission, ThreadSettingsOverrides, UserInputItem,
+    AskUserAnswer, Op, PlanApprovalChoice, PromptSelection, ReviewDecision, Submission,
+    ThreadSettingsOverrides, UserInputItem,
 };
 
 use super::agent_store::AgentStore;
@@ -119,18 +119,6 @@ impl AgentStore {
         cx.notify();
     }
 
-    /// 转向消息（`Op::Steer`）。
-    pub fn steer(
-        &self,
-        items: Vec<UserInputItem>,
-        priority: Option<SteeringPriorityMirror>,
-        agent: MinimalAgent,
-    ) {
-        agent.clone().spawn_task(async move {
-            let _ = services::agent::steer_typed(&agent, priority.unwrap_or_default(), items).await;
-        });
-    }
-
     /// 新会话 ID 落定或历史会话绑定后同步审批策略、工作模式、提示词与思考强度。
     pub fn sync_new_session_policies(
         &mut self,
@@ -206,6 +194,8 @@ impl AgentStore {
         };
         let created_sid = if !had_session && can_bind && !is_unbound_remote {
             let new_sid = services::sessions::create_session();
+            // 修复原因/依据：直接切换 loaded_session_id 必须重置序号跟踪器，防止沿用旧会话或滞后标记。
+            self.seq_tracker.reset();
             self.state.current.loaded_session_id = Some(new_sid.clone());
             self.state.current.started_at = Some(chrono::Utc::now());
             self.state.current.workspace = resolved_ws;
@@ -372,6 +362,8 @@ impl AgentStore {
         cx: &mut Context<Self>,
     ) {
         self.binding_target_sid = None;
+        // 修复原因/依据：远程首条消息转正会话 ID 时重置 seq_tracker，防止继承空窗口滞后状态。
+        self.seq_tracker.reset();
         self.state.current.loaded_session_id = Some(session_id.clone());
         if self.state.current.started_at.is_none() {
             self.state.current.started_at = Some(chrono::Utc::now());

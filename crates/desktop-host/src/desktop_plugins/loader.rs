@@ -193,11 +193,9 @@ pub(crate) fn scan_desktop_plugins(
             if !enabled.contains(&name) || disabled.contains(&name) || seen.contains(&name) {
                 continue;
             }
-            let tier = if entry.checksum_sha256.is_some() && pid.marketplace() == "inline" {
-                TrustTier::Official
-            } else {
-                TrustTier::Community
-            };
+            // 修复原因/依据：entry.checksum_sha256 记录的是安装期归档摘要而非运行时 .wasm 摘要；
+            // 未经 Ed25519 验签不得直接晋升 TrustTier::Official 绕过 require_signature 与未签名确认门禁。
+            let tier = TrustTier::Community;
             match load_single_desktop_plugin(
                 &name,
                 &entry.version,

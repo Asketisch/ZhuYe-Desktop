@@ -15,9 +15,7 @@ use crate::stores::notify::{
 };
 use crate::stores::policy::clear_stale_prompt_selection;
 use crate::stores::preferences::PreferencesStore;
-use crate::stores::queue::{
-    pop_next_for_active_session, select_has_pending_interaction, select_is_turn_running,
-};
+use crate::stores::queue::{pop_next_for_active_session, select_queue_hold_reason};
 use crate::stores::reducer::{PendingSystemNote, PendingToast, ReduceEffects, push_toast};
 use crate::stores::turns::append_item;
 use crate::stores::types::TurnItem;
@@ -110,9 +108,18 @@ impl AgentStore {
             self.maybe_notify_turn_complete(cx);
         }
 
-        if effects.drain_queue
-            && !select_is_turn_running(&self.state)
-            && !select_has_pending_interaction(&self.state)
+        if effects.drain_queue {
+            self.try_drain_queued_message(agent, cx);
+        }
+    }
+
+    /// 当无在飞回合、无挂起交互、无活跃或未结束 Goal 且无待唤醒后台命令时，弹出并提交队首消息。
+    pub(crate) fn try_drain_queued_message(
+        &mut self,
+        agent: &MinimalAgent,
+        cx: &mut Context<Self>,
+    ) {
+        if select_queue_hold_reason(&self.state, self.goal_snapshot.as_ref()).is_none()
             && let Some(next) = pop_next_for_active_session(&mut self.state)
         {
             self.dispatch_submission_now(

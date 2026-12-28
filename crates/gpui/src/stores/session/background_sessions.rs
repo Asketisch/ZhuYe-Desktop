@@ -121,33 +121,7 @@ impl BackgroundSessionsStore {
         let Some(bg_state) = self.by_session.remove(session_id) else {
             return (replayed_turns, None);
         };
-
-        let mut merged = replayed_turns;
-        for live_turn in &bg_state.turns {
-            let match_pos = merged.iter().position(|replayed| {
-                replayed.id == live_turn.id
-                    || replayed.rollout_id.as_deref() == Some(live_turn.id.as_str())
-                    || live_turn.rollout_id.as_deref().is_some_and(|rid| {
-                        replayed.id == rid || replayed.rollout_id.as_deref() == Some(rid)
-                    })
-            });
-            if let Some(idx) = match_pos {
-                // 保留直播态 Turn ID（`Submission.id`），确保切回后到来的 delta 继续命中该 Turn。
-                if live_turn.status == TurnRunStatus::Streaming
-                    || live_turn.items.len() >= merged[idx].items.len()
-                {
-                    merged[idx] = live_turn.clone();
-                } else {
-                    merged[idx].id = live_turn.id.clone();
-                    if live_turn.rollout_id.is_some() {
-                        merged[idx].rollout_id = live_turn.rollout_id.clone();
-                    }
-                }
-            } else {
-                merged.push(live_turn.clone());
-            }
-        }
-
+        let merged = merge_turns_preserving_live(replayed_turns, &bg_state.turns);
         (merged, Some(bg_state))
     }
 
@@ -232,6 +206,38 @@ impl BackgroundSessionsStore {
             })
             .collect()
     }
+}
+
+pub(in crate::stores) fn merge_turns_preserving_live(
+    replayed_turns: Vec<Turn>,
+    live_turns: &[Turn],
+) -> Vec<Turn> {
+    let mut merged = replayed_turns;
+    for live_turn in live_turns {
+        let match_pos = merged.iter().position(|replayed| {
+            replayed.id == live_turn.id
+                || replayed.rollout_id.as_deref() == Some(live_turn.id.as_str())
+                || live_turn.rollout_id.as_deref().is_some_and(|rid| {
+                    replayed.id == rid || replayed.rollout_id.as_deref() == Some(rid)
+                })
+        });
+        if let Some(idx) = match_pos {
+            // 保留直播态 Turn ID（`Submission.id`），确保重同步后到来的 delta 继续命中该 Turn。
+            if live_turn.status == TurnRunStatus::Streaming
+                || live_turn.items.len() >= merged[idx].items.len()
+            {
+                merged[idx] = live_turn.clone();
+            } else {
+                merged[idx].id = live_turn.id.clone();
+                if live_turn.rollout_id.is_some() {
+                    merged[idx].rollout_id = live_turn.rollout_id.clone();
+                }
+            }
+        } else {
+            merged.push(live_turn.clone());
+        }
+    }
+    merged
 }
 
 fn close_streaming_turns(sess: &mut SessionState) {
@@ -360,5 +366,36 @@ mod tests {
             store.demote(&format!("active-{i}"), &active);
         }
         assert_eq!(store.by_session.len(), MAX_BACKGROUND_SESSIONS);
+    }
+
+    #[test]
+    fn merge_turns_preserving_live_keeps_submission_id_and_streaming_items() {
+        let replayed = vec![Turn {
+            id: "rollout-turn-1".into(),
+            rollout_id: Some("rollout-turn-1".into()),
+            items: Vec::new(),
+            status: TurnRunStatus::Done,
+            tokens: None,
+            duration_ms: None,
+            completed_at: None,
+            complete_status: None,
+        }];
+        let live = vec![Turn {
+            id: "sub-id-1".into(),
+            rollout_id: Some("rollout-turn-1".into()),
+            items: vec![crate::stores::types::TurnItem::UserText {
+                text: "streaming delta".into(),
+            }],
+            status: TurnRunStatus::Streaming,
+            tokens: None,
+            duration_ms: None,
+            completed_at: None,
+            complete_status: None,
+        }];
+        let merged = merge_turns_preserving_live(replayed, &live);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].id, "sub-id-1");
+        assert_eq!(merged[0].status, TurnRunStatus::Streaming);
+        assert_eq!(merged[0].items.len(), 1);
     }
 }

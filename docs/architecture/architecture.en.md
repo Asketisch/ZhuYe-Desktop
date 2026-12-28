@@ -14,15 +14,16 @@
 ZhuYe-Desktop/
 ├── zhuye-agent/                  # git submodule: ZhuYe agent engine (package dirs drop zhuye- prefix; lib names & Cargo aliases stay zhuye-*; see SUBMODULE.md)
 ├── crates/
-│   ├── desktop-host/           # Pure-Rust desktop host runtime, services/ (35 modules) and domain/ layer (MinimalAgent + examples/desktop_ipc_bridge)
+│   ├── desktop-host/           # Pure-Rust desktop host runtime, services/ (36 modules) and domain/ layer (MinimalAgent + examples/desktop_ipc_bridge)
 │   ├── gpui/                   # Pure-Rust GPUI native frontend (gpui-kit + gpui-fast)
 │   │   └── src/
 │   │       ├── main.rs / app/    # Binary entry point, Tokio HostRuntime, GpuiPlatformSink
 │   │       ├── stores/           # AgentStore / BrowserStore + 76-variant exhaustive reduce_event + background projections
-│   │       ├── theme/ / i18n/    # ZhuyeTheme warm-graphite system + embedded locales/strings.json (90 namespaces, 3,254 bilingual strings)
+│   │       ├── theme/ / i18n/    # ZhuyeTheme warm-graphite system + embedded locales/strings.json (97 namespaces, 3,464 bilingual strings)
 │   │       ├── widgets/          # Markdown / VTE PTY / Browser / Code+Diff / emblem controls
 │   │       ├── os/               # Native menu, tray, hotkeys, Dock badge, file pickers, update check, notifications
-│   │       └── ui/               # harness / conversation / input / workbench / knowledge / settings / orchestration / connect / telemetry (18 NavRoute variants)
+│   │       └── ui/               # harness / conversation / input / workbench / knowledge / settings / orchestration / connect / telemetry / plugins / motion (19 NavRoute variants)
+│   ├── plugin-api/             # Zero GUI/Wasm desktop plugin contract, permissions & native SDUI node AST
 │   ├── remote-ipc/             # Remote extension Sidecar length-prefixed JSON IPC protocol & MCP contract types
 │   ├── remote-host/            # Optional remote-connect extension Sidecar (SSH/Askpass/Tailscale/P2P server & --mcp)
 │   ├── browser-ipc/            # Host ↔ Sidecar IPC protocol & shared-memory triple buffer ring
@@ -32,7 +33,7 @@ ZhuYe-Desktop/
 ├── docs/                         # Architecture / protocol / capability matrix / codebase map / guides / development / plans (docs/AGENTS.md)
 ├── tests/                        # Layered release gate L1–L6 + headless e2e-gateway + unified runner (tests/AGENTS.md)
 ├── scripts/                      # Native build / release / icon / install / target-governance scripts (scripts/AGENTS.md)
-├── Cargo.toml                    # Workspace root (desktop-host + gpui + browser-ipc + browser-host + remote-ipc + remote-host)
+├── Cargo.toml                    # Workspace root (plugin-api + desktop-host + gpui + browser-ipc + browser-host + remote-ipc + remote-host)
 └── Cargo.lock
 ```
 
@@ -83,7 +84,7 @@ The wire format follows `zhuye_protocol::Event` / `Submission` directly (see [pr
                           │ Tokio spawn + Arc        │ GpuiPlatformSink
                           ▼                          │
 ┌─────────────────── Pure-Rust host (crates/desktop-host)────────────────┐
-│ services/* (35 domain modules) + state::MinimalAgent                   │
+│ services/* (36 domain modules) + state::MinimalAgent                   │
 │   ├─ mpsc Sender<Submission> + broadcast Receiver<Event> fan-out       │
 │   ├─ shell_sessions / hook_store / memory_store / workspace            │
 │   └─ browser_backend / lsp_runtime / mcp / remote / quota / sandbox    │

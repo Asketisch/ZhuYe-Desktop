@@ -42,6 +42,7 @@ const MAX_LOG_ENTRIES: usize = 1_000;
 pub(crate) struct DesktopPluginManager {
     pub(crate) plugins_root: Option<PathBuf>,
     pub(crate) permissions: PermissionGate,
+    pub(crate) trust_mode: RwLock<zhuye_config::WasmTrustMode>,
     pub(crate) trusted_keys_hex: RwLock<Vec<String>>,
     pub(crate) plugins: RwLock<Vec<LoadedDesktopPlugin>>,
     pub(crate) themes: RwLock<Vec<LoadedThemePack>>,
@@ -64,6 +65,7 @@ impl DesktopPluginManager {
         Self {
             plugins_root: root,
             permissions,
+            trust_mode: RwLock::new(zhuye_config::WasmTrustMode::Off),
             trusted_keys_hex: RwLock::new(Vec::new()),
             plugins: RwLock::new(Vec::new()),
             themes: RwLock::new(Vec::new()),
@@ -83,6 +85,7 @@ impl DesktopPluginManager {
         Self {
             plugins_root: None,
             permissions: PermissionGate::in_memory(),
+            trust_mode: RwLock::new(zhuye_config::WasmTrustMode::Off),
             trusted_keys_hex: RwLock::new(Vec::new()),
             plugins: RwLock::new(Vec::new()),
             themes: RwLock::new(Vec::new()),
@@ -95,6 +98,16 @@ impl DesktopPluginManager {
             status_items: RwLock::new(BTreeMap::new()),
             logs: RwLock::new(VecDeque::new()),
         }
+    }
+
+    /// 将最新 `[plugins.wasm]` 签名信任模式与公钥列表同步至桌面插件运行时。
+    pub(crate) fn sync_wasm_policy(
+        &self,
+        mode: zhuye_config::WasmTrustMode,
+        keys_hex: Vec<String>,
+    ) {
+        *self.trust_mode.write() = mode;
+        *self.trusted_keys_hex.write() = keys_hex;
     }
 
     /// 按插件 ID 获取或懒打开隔离的有界持久化 `PluginKvStore`。
@@ -259,6 +272,28 @@ impl DesktopPluginManager {
             .iter()
             .find(|p| p.plugin_id == plugin_id)
             .cloned()
+    }
+
+    /// 校验载荷体积（≤64 KiB）与单插件条目上限（≤32）后写入状态栏项。
+    pub(crate) fn insert_status_item(
+        &self,
+        plugin_id: &str,
+        item_id: &str,
+        payload_json: &str,
+    ) -> Result<StatusItemState, String> {
+        if payload_json.len() > 64 * 1024 {
+            return Err("StatusItemState 载荷超出 64 KiB 上限".to_string());
+        }
+        let state: StatusItemState = serde_json::from_str(payload_json)
+            .map_err(|e| format!("解析 StatusItemState 失败: {e}"))?;
+        let key = (plugin_id.to_string(), item_id.to_string());
+        let mut items = self.status_items.write();
+        // 修复原因/依据：限制单插件状态栏条目上限，防止恶意插件无限增键耗尽内存。
+        if !items.contains_key(&key) && items.keys().filter(|(p, _)| p == plugin_id).count() >= 32 {
+            return Err("状态栏条目数量超出单插件上限（32）".to_string());
+        }
+        items.insert(key, state.clone());
+        Ok(state)
     }
 }
 

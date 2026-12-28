@@ -212,6 +212,71 @@ pub(crate) async fn handle_local_http_rpc(
     query: &HashMap<String, String>,
     body: &[u8],
 ) -> (u16, String) {
+    if method == "GET"
+        && let Some(rest) = path.strip_prefix("/v1/sessions/")
+        && let Some(sid_str) = rest.strip_suffix("/records")
+    {
+        if !agent.remote_config().share_workspaces {
+            return json_err(403, "workspace sharing is disabled on this device");
+        }
+        let Ok(sid) = ThreadId::parse_str(sid_str) else {
+            return json_err(400, "invalid session id");
+        };
+        let records = match sessions::replay_session_records(sid).await {
+            Ok(r) => r,
+            Err(e) => return json_err(400, &e.msg),
+        };
+        if records.is_empty() {
+            return map_host(Ok(records));
+        }
+        let agent_c = agent.clone();
+        return tokio::task::spawn_blocking(move || {
+            let roots = super::workspace_scope::shared_workspace_roots(&agent_c);
+            let session_ws = super::workspace_scope::extract_session_meta_workspace(&records);
+            if let Err(err) = super::workspace_scope::verify_session_workspace_access(
+                &roots,
+                session_ws.as_deref(),
+                None,
+            ) {
+                return err;
+            }
+            let (capped, _) = super::workspace_scope::cap_rollout_records_for_ipc(
+                records,
+                super::workspace_scope::MAX_REMOTE_RECORDS_BYTES,
+                super::workspace_scope::MAX_REMOTE_RECORDS_COUNT,
+            );
+            map_host(Ok(capped))
+        })
+        .await
+        .unwrap_or_else(|e| json_err(500, &format!("session records task failed: {e}")));
+    }
+
+    // 修复原因/依据：目录枚举、文件读写、全文搜索与 Git 子进程均为同步阻塞操作，统一迁至 spawn_blocking 避免阻塞 Tokio worker。
+    let agent_c = agent.clone();
+    let method_owned = method.to_string();
+    let path_owned = path.to_string();
+    let query_owned = query.clone();
+    let body_owned = body.to_vec();
+    tokio::task::spawn_blocking(move || {
+        handle_local_http_rpc_sync(
+            &agent_c,
+            &method_owned,
+            &path_owned,
+            &query_owned,
+            &body_owned,
+        )
+    })
+    .await
+    .unwrap_or_else(|e| json_err(500, &format!("local http rpc task failed: {e}")))
+}
+
+fn handle_local_http_rpc_sync(
+    agent: &MinimalAgent,
+    method: &str,
+    path: &str,
+    query: &HashMap<String, String>,
+    body: &[u8],
+) -> (u16, String) {
     if method == "GET" && path == "/v1/fs/browse" {
         return handle_fs_browse(agent, query);
     }
@@ -259,39 +324,6 @@ pub(crate) async fn handle_local_http_rpc(
             Some(limit),
             offset,
         ));
-    }
-    if method == "GET"
-        && let Some(rest) = path.strip_prefix("/v1/sessions/")
-        && let Some(sid_str) = rest.strip_suffix("/records")
-    {
-        if !agent.remote_config().share_workspaces {
-            return json_err(403, "workspace sharing is disabled on this device");
-        }
-        let Ok(sid) = ThreadId::parse_str(sid_str) else {
-            return json_err(400, "invalid session id");
-        };
-        let records = match sessions::replay_session_records(sid).await {
-            Ok(r) => r,
-            Err(e) => return json_err(400, &e.msg),
-        };
-        if records.is_empty() {
-            return map_host(Ok(records));
-        }
-        let roots = super::workspace_scope::shared_workspace_roots(agent);
-        let session_ws = super::workspace_scope::extract_session_meta_workspace(&records);
-        if let Err(err) = super::workspace_scope::verify_session_workspace_access(
-            &roots,
-            session_ws.as_deref(),
-            None,
-        ) {
-            return err;
-        }
-        let (capped, _) = super::workspace_scope::cap_rollout_records_for_ipc(
-            records,
-            super::workspace_scope::MAX_REMOTE_RECORDS_BYTES,
-            super::workspace_scope::MAX_REMOTE_RECORDS_COUNT,
-        );
-        return map_host(Ok(capped));
     }
 
     if method != "POST" {

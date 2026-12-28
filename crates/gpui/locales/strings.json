@@ -2180,16 +2180,16 @@
     "zh-CN": "排队"
   },
   "composer.mode.queueHint": {
-    "en": "Queue the message; it is sent when the current turn finishes (Shift+Cmd+Enter to steer once)",
-    "zh-CN": "消息先入队，当前运行结束后自动发送（Shift+Cmd+Enter 单次转向）"
+    "en": "Queue the message; it is sent when the current turn finishes (Shift+Cmd+Enter to inject once)",
+    "zh-CN": "消息先入队，当前运行结束后自动发送（Shift+Cmd+Enter 单次注入）"
   },
   "composer.mode.steer": {
-    "en": "Steer",
-    "zh-CN": "转向"
+    "en": "Inject",
+    "zh-CN": "途中注入"
   },
   "composer.mode.steerHint": {
-    "en": "Inject at the next safe point without interrupting the run (Shift+Cmd+Enter to queue once)",
-    "zh-CN": "不打断当前运行，下一个安全点注入（Shift+Cmd+Enter 单次排队）"
+    "en": "Inject into the current turn context at the next safe point without interrupting active tools (Shift+Cmd+Enter to queue once)",
+    "zh-CN": "不中断正在执行的工具，在下一个安全点作为用户补充注入当前回合上下文（Shift+Cmd+Enter 单次排队）"
   },
   "composer.noModelRuntime": {
     "en": "No usable model in this runtime — check ZHUYE_MODEL / ZHUYE_PROVIDER env vars (mock is active) or enable a model group.",
@@ -2410,6 +2410,10 @@
   "composer.startref.title": {
     "en": "Worktree start branch",
     "zh-CN": "worktree 起点分支"
+  },
+  "composer.resumeGoal": {
+    "en": "Resume Goal",
+    "zh-CN": "继续执行目标"
   },
   "composer.stop": {
     "en": "Stop",
@@ -2978,6 +2982,34 @@
   "dock.queue": {
     "en": "Queued",
     "zh-CN": "排队"
+  },
+  "dock.queue.pushNow": {
+    "en": "Inject now",
+    "zh-CN": "立即注入"
+  },
+  "dock.queue.pushNowTip": {
+    "en": "Inject into the current turn context at the next safe point without interrupting active tools",
+    "zh-CN": "不中断正在执行的工具，在下一个安全点作为用户补充注入当前回合上下文"
+  },
+  "dock.queue.waitingBackground": {
+    "en": "Waiting for background command to finish",
+    "zh-CN": "等待后台命令结束后发送"
+  },
+  "dock.queue.waitingContinuation": {
+    "en": "Waiting for follow-up turn to finish",
+    "zh-CN": "等待后续自动回合结束后发送"
+  },
+  "dock.queue.waitingGoal": {
+    "en": "Waiting for Goal to finish",
+    "zh-CN": "等待 Goal 结束后发送"
+  },
+  "dock.queue.waitingGoalAndBackground": {
+    "en": "Waiting for Goal and background command to finish",
+    "zh-CN": "等待 Goal 与后台命令结束后发送"
+  },
+  "dock.queue.waitingGoalUnfinished": {
+    "en": "Goal unfinished · retained in queue",
+    "zh-CN": "Goal 未完成，消息已保留"
   },
   "dock.queueEmpty": {
     "en": "Nothing queued",
@@ -3702,6 +3734,10 @@
   "harness.corner.goal.budgetShort": {
     "en": "{budget} budget",
     "zh-CN": "预算 {budget}"
+  },
+  "harness.corner.goal.continue": {
+    "en": "Continue goal",
+    "zh-CN": "继续目标"
   },
   "harness.corner.goal.exit": {
     "en": "Exit goal mode",
@@ -11362,6 +11398,14 @@
   "toast.saveFailed": {
     "en": "Save failed: {msg}",
     "zh-CN": "保存失败: {msg}"
+  },
+  "toast.steerDropped": {
+    "en": "{count} injected message(s) dropped due to per-turn limit",
+    "zh-CN": "{count} 条注入消息因单轮上限被丢弃"
+  },
+  "toast.steerInjected": {
+    "en": "Injected {count} message(s) into current context",
+    "zh-CN": "已将 {count} 条补充消息注入当前上下文"
   },
   "toast.workspaceSwitchFailed": {
     "en": "Workspace switch failed: {msg}",

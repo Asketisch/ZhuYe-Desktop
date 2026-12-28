@@ -265,7 +265,10 @@ pub(super) async fn resolve_asset_sha256(
     } else {
         github_release_asset_url(repo, tag, SHA256SUMS_FILENAME)
     };
-    let cands = resolve_github_candidates_with_mode(&sums_url, SHA256SUMS_FILENAME, None, accel);
+    // 修复原因/依据：校验清单优先直连 GitHub 官方源，避免第三方镜像同时篡改归档与 SHA256SUMS。
+    let direct_accel = super::release_checksums::checksum_accel(accel);
+    let cands =
+        resolve_github_candidates_with_mode(&sums_url, SHA256SUMS_FILENAME, None, &direct_accel);
     if let Ok((text, _)) = fetch_text_with_failover(client, &cands, SHA256SUMS_MAX_BYTES).await
         && let Some(hex) = parse_sha256sums(&text).get(asset_name).cloned()
     {
@@ -280,7 +283,7 @@ pub(super) async fn resolve_asset_sha256(
         github_release_asset_url(repo, tag, &sidecar_name)
     };
     let sidecar_cands =
-        resolve_github_candidates_with_mode(&sidecar_url, &sidecar_name, None, accel);
+        resolve_github_candidates_with_mode(&sidecar_url, &sidecar_name, None, &direct_accel);
     match fetch_text_with_failover(client, &sidecar_cands, SHA256SUMS_MAX_BYTES).await {
         Ok((text, _)) => parse_sha256sums(&text)
             .get(asset_name)

@@ -33,7 +33,15 @@ pub fn extract_ports_from_text(text: &str) -> Vec<u16> {
                 {
                     out.insert(port);
                 }
-                rest = &after[digits.len().max(1)..];
+                let step = if digits.is_empty() {
+                    after.chars().next().map_or(0, char::len_utf8)
+                } else {
+                    digits.len()
+                };
+                if step == 0 {
+                    break;
+                }
+                rest = &after[step..];
             }
         }
     }
@@ -74,5 +82,16 @@ mod tests {
         let log =
             "Local: http://localhost:5173/\nAPI: http://127.0.0.1:8080/health\nDup: localhost:5173";
         assert_eq!(extract_ports_from_text(log), vec![5173, 8080]);
+    }
+
+    #[test]
+    fn extract_ports_handles_eol_and_utf8_without_panic() {
+        assert_eq!(extract_ports_from_text("localhost:"), Vec::<u16>::new());
+        assert_eq!(extract_ports_from_text("127.0.0.1:"), Vec::<u16>::new());
+        assert_eq!(extract_ports_from_text("localhost:中文"), Vec::<u16>::new());
+        assert_eq!(
+            extract_ports_from_text("127.0.0.1:（待定） http://localhost:5173/app"),
+            vec![5173]
+        );
     }
 }

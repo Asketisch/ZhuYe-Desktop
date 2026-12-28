@@ -102,7 +102,8 @@ pub(crate) async fn execute_plugin_call(
     let mem_mb = wasm_spec.effective_memory_limit_mb();
     let world_hint = wasm_spec.world;
     let trusted_keys = mgr.trusted_keys_hex.read().clone();
-    let require_sig = loaded.trust_tier == TrustTier::Verified && !trusted_keys.is_empty();
+    let require_sig = *mgr.trust_mode.read() == zhuye_config::WasmTrustMode::RequireSignature
+        || (loaded.trust_tier == TrustTier::Verified && !trusted_keys.is_empty());
     let config_json = build_redacted_plugin_config_json(agent, &loaded);
     let rt_handle = agent
         .inner
@@ -139,9 +140,13 @@ pub(crate) async fn execute_plugin_call(
         Ok(_) => {
             record_call_metric(false);
             mgr.failure_counts.write().remove(plugin_id);
-            mgr.health
-                .write()
-                .insert(plugin_id.to_string(), PluginHealthState::Active);
+            // 修复原因/依据：调用在途期间插件可能被标为 NeedsConsent 或卸载，回写 Active 不得覆盖之。
+            let mut health = mgr.health.write();
+            if let Some(state) = health.get_mut(plugin_id)
+                && !matches!(state, PluginHealthState::NeedsConsent)
+            {
+                *state = PluginHealthState::Active;
+            }
         }
         Err(err) => {
             record_call_metric(true);
@@ -158,13 +163,15 @@ pub(crate) async fn execute_plugin_call(
                 *entry
             };
             if next_failures >= CIRCUIT_BREAKER_THRESHOLD {
-                mgr.health.write().insert(
-                    plugin_id.to_string(),
-                    PluginHealthState::Degraded {
+                let mut health = mgr.health.write();
+                if let Some(state) = health.get_mut(plugin_id)
+                    && !matches!(state, PluginHealthState::NeedsConsent)
+                {
+                    *state = PluginHealthState::Degraded {
                         reason: err.clone(),
                         failures: next_failures,
-                    },
-                );
+                    };
+                }
             }
         }
     }

@@ -128,6 +128,7 @@ async fn streaming_session_a_does_not_leak_when_opening_new_dir_or_starting_new_
                                 turn_id: TurnId::new(),
                                 usage: TokenUsage::default(),
                                 status: TurnStatus::Success,
+                                has_pending_continuation: false,
                             }),
                         ),
                     },

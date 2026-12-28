@@ -6,7 +6,7 @@
 
 | 目标 | 类型 | 入口路径 | 核心验证内容 |
 |---|---|---|---|
-| `desktop-host` | `--lib` 单元测试（550+ 用例） | `crates/desktop-host/src/` | `services/*`（35 个领域模块）、`state/{submit,reload,session_coordinator,plugins,quota}`、`domain/*`、`browser_backend/*` |
+| `desktop-host` | `--lib` 单元测试（550+ 用例） | `crates/desktop-host/src/` | `services/*`（36 个领域模块）、`state/{submit,reload,session_coordinator,plugins,quota}`、`domain/*`、`browser_backend/*` |
 | `perf_budgets` | 集成测试 | `crates/desktop-host/tests/perf_budgets.rs` | 500 条 Rollout 索引与 5k 行回放水合延迟上限 |
 | `browser-ipc` | `--lib` 单元测试 | `crates/browser-ipc/src/` | 长度前缀 JSON IPC 协议（`IPC_PROTOCOL_VERSION`）与 SHM 三缓冲环（含超过 4K 帧的动态代际 `.g{N}.shm` 扩容） |
 | `browser-host` | `--lib` + 集成测试 | `crates/browser-host/tests/ipc_shm.rs` | 独立进程 IPC 握手、测试帧推送、SHM 零拷贝读回与内部 CDP 请求 ID 过滤 |

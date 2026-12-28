@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（42 个只读上游 crate，独立插件已迁出至 `Asketisch/ZhuYe-Plugins`）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `cf32c7a`（基于 `0.1.33` `e1b5a63`，上一审计 `750e95a`）。`cf32c7a` 合入全量安全与可靠性修复（`59f7bcd`、`6ec1078`）并隔离本地 marketplace 回环 mock 测试（`test-loopback` 特性），`Op` 46 / `EventMsg` 76 保持不变；**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
+> 最近审计：submodule `7859f01`（基于 `0.1.33` `e1b5a63`，上一审计 `cf32c7a`）。`7859f01` 合入 `c8c63de`（审查、CI 与安全边界修复，含 `MessageKind::Handoff`）、`6f15855`（`TurnCompleteEvent.has_pending_continuation` 续跑信号、后台任务 `include_failed()` 唤醒过滤与 `GOAL_BUDGET_EXCEEDED` 收口）并刷新 `protocol_shape.json` 快照，桌面端已适配 `MessageKind::Handoff` 与 `has_pending_continuation`；**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
 
 ## 阅读约定
 
@@ -88,7 +88,7 @@
 | **纯 Rust GPUI 重构与自研 Crate 去前缀**（`fa0b26c1`） | 用基于 `gpui-kit`（`gpui-fast`）的原生界面彻底取代历史 Tauri + React 栈，并去除 `crates/` 目录与包名 `zhuye-` 前缀 | `crates/{desktop-host,gpui,browser-ipc,browser-host}/` |
 | **浏览器共控 v2 与内置 CEF OSR 一体化打包**（`e10ad34`） | `BrowserActuator` + `CefSidecarEngine`（macOS `'420f'` `IOSurface` 零拷贝 + 120Hz 渲染泵 + SHM/`DynamicTexture`）+ 13 原生 `browser_*` 工具 + `@playwright/cli`；全 5 平台主安装包直接内置 `--features cef-osr` 与 CEF 158 运行时 | `crates/desktop-host/src/browser_backend/`、`crates/browser-{ipc,host}/`、`scripts/stage-cef-bundle.sh`、`.github/workflows/release.yml` |
 | **原生 Windows ARM64 与插件独立分发仓**（`14b77ac`..`2531a2b`） | 对接独立 `ZhuYe-Plugins` 发布目录、全平台多架构 `bin/<triple>/` 探测、原生 `windows-11-arm` 流水线与 5 大发布目标矩阵；新增 `docs-gate.yml` 常驻静态门禁 | `services/plugins/upstream_catalog.rs`、`scripts/fetch-builtin-plugins.sh`、`.github/workflows/docs-gate.yml` |
-| **`v0.1.24` 核心插件化与 `PluginProfile`**（`2b723bc`） | 接入 `Op::QueryPlugins`（30）与 `EventMsg::{PluginsConfigured, PluginState}`（66）、23 项内置插件、`Standard`/`Pure` 预设切换及作用域热重载 | `stores/reducer.rs`、`services/plugins/bundled*.rs`、`ui/knowledge/extensions/plugin_profile_card.rs` |
+| **`v0.1.24` 核心插件化与 `PluginProfile`**（`2b723bc`） | 接入 `Op::QueryPlugins`（30）与 `EventMsg::{PluginsConfigured, PluginState}`（66）、24 项内置插件、`Standard`/`Pure` 预设切换及作用域热重载 | `stores/reducer.rs`、`services/plugins/bundled*.rs`、`ui/knowledge/extensions/plugin_profile_card.rs` |
 | **`code-search` 通用化退场与插件驱动 UI 显隐**（解耦收口） | 移除桌面端专属 `code_search*` 状态探测与 `CodeSearchCard`（全由通用官方市场卡片 + `[user_config.*]` 表单承载）；新增 `services::plugins::visibility` 与 `ShellUiStore.active_plugins` 同步链路，按插件安装启用态动态显隐 Settings（`kms` / `remote`）与 CommandPalette 入口 | `services/plugins/visibility.rs`、`stores/shell_ui.rs`、`ui/settings/{nav_sidebar,view}.rs`、`ui/harness/{palette,palette_catalog}.rs` |
 | **安全护栏、PKCE OAuth 与 20+ 内置插件**（`ef1cf7e`） | 接入 `ApproveEdited`、`[sandbox].network_allowlist`/`strict_network`、`protect_git` 三态、HTTP MCP OAuth PKCE、`zhuye-audit`、`Arena` + `/btw`、候选技能审批流 | `services/{mcp_oauth,connect/sandbox}.rs`、`ui/connect/{arena_panel,sandbox_page}.rs` |
 | **网页登录授权、密库引用与多模型族**（`f2ef87b`） | 18 品牌家族聚合、`secret://<key>` AES-256-GCM 密库引用、`CredentialAuthResolver` 与 13 家配额/余额查询 | `services/auth/`、`services/models/`、`ui/settings/groups_*.rs` |
