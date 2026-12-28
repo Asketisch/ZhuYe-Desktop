@@ -42,6 +42,69 @@ pub(crate) struct WorkspaceGroupingOutput {
     pub(crate) ws_meta: HashMap<String, SidebarWsMeta>,
 }
 
+/// 已隐藏/已移除工作区集合（同时支持键精确匹配与本地规范路径 `same_path` 匹配）。
+pub(crate) struct HiddenWorkspaces {
+    keys: HashSet<String>,
+    local_paths: Vec<String>,
+}
+
+impl HiddenWorkspaces {
+    pub(crate) fn from_sources(
+        workspaces: &[WorkspaceInfo],
+        hidden_workspaces: &HashSet<String>,
+    ) -> Self {
+        let mut keys: HashSet<String> = workspaces
+            .iter()
+            .filter(|w| w.hidden)
+            .map(|w| workspace_group_key(&w.path, w.remote_host.as_deref()))
+            .collect();
+        keys.extend(hidden_workspaces.iter().cloned());
+        let mut local_paths: Vec<String> = workspaces
+            .iter()
+            .filter(|w| w.hidden && w.remote_host.is_none())
+            .map(|w| w.path.clone())
+            .collect();
+        for k in hidden_workspaces {
+            if !k.starts_with("ssh://") && !k.starts_with("ts://") {
+                local_paths.push(k.clone());
+            }
+        }
+        Self { keys, local_paths }
+    }
+
+    pub(crate) fn contains_key(&self, key: &str, local_path: Option<&str>) -> bool {
+        if self.keys.contains(key) {
+            return true;
+        }
+        if let Some(p) = local_path {
+            return self
+                .local_paths
+                .iter()
+                .any(|h| same_path(Path::new(h), Path::new(p)));
+        }
+        false
+    }
+
+    pub(crate) fn is_session_hidden(
+        &self,
+        sess: &SessionInfo,
+        remote_hosts_by_sid: &HashMap<String, String>,
+    ) -> bool {
+        let Some(ws_path) = sess
+            .workspace
+            .as_deref()
+            .map(str::trim)
+            .filter(|w| !w.is_empty() && !is_placeholder_workspace_path(w))
+        else {
+            return false;
+        };
+        let sid = sess.session_id.to_string();
+        let host_opt = remote_hosts_by_sid.get(&sid).map(String::as_str);
+        let ws_key = workspace_group_key(ws_path, host_opt);
+        self.contains_key(&ws_key, host_opt.is_none().then_some(ws_path))
+    }
+}
+
 /// 构建侧栏工作区分组列表及对应元数据索引（隔离同路径的本机/远端及多主机目录）。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_workspace_groups(
@@ -57,12 +120,7 @@ pub(crate) fn build_workspace_groups(
     aliases: &BTreeMap<String, String>,
     remote_hosts_by_sid: &HashMap<String, String>,
 ) -> WorkspaceGroupingOutput {
-    let mut hidden_ws: HashSet<String> = workspaces
-        .iter()
-        .filter(|w| w.hidden)
-        .map(|w| workspace_group_key(&w.path, w.remote_host.as_deref()))
-        .collect();
-    hidden_ws.extend(hidden_workspaces.iter().cloned());
+    let hidden_ws = HiddenWorkspaces::from_sources(workspaces, hidden_workspaces);
 
     let mut grouped: BTreeMap<String, Vec<SessionInfo>> = BTreeMap::new();
     let mut ws_meta: HashMap<String, SidebarWsMeta> = HashMap::new();
@@ -79,7 +137,7 @@ pub(crate) fn build_workspace_groups(
         let sid = sess.session_id.to_string();
         let host_opt = remote_hosts_by_sid.get(&sid).map(String::as_str);
         let ws_key = workspace_group_key(&ws_path, host_opt);
-        if hidden_ws.contains(&ws_key) {
+        if hidden_ws.contains_key(&ws_key, host_opt.is_none().then_some(ws_path.as_str())) {
             continue;
         }
         ws_meta
@@ -100,7 +158,7 @@ pub(crate) fn build_workspace_groups(
                 return;
             }
             let key = workspace_group_key(trimmed, remote_host);
-            if hidden_ws.contains(&key) {
+            if hidden_ws.contains_key(&key, remote_host.is_none().then_some(trimmed)) {
                 return;
             }
             if !query.is_empty() {
@@ -185,4 +243,58 @@ pub(crate) fn meta_is_active(
 /// 判定给定路径是否为当前激活的工作区目录（支持符号链接等价比对）。
 pub(crate) fn path_is_active_ws(active_ws: Option<&str>, ws_path: &str) -> bool {
     active_ws.is_some_and(|cur| cur == ws_path || same_path(Path::new(cur), Path::new(ws_path)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_session(ws: Option<&str>) -> SessionInfo {
+        SessionInfo {
+            session_id: zhuye_protocol::ThreadId::new(),
+            parent_session_id: None,
+            model: "test".into(),
+            started_at: chrono::Utc::now(),
+            message_count: 1,
+            title: None,
+            workspace: ws.map(str::to_string),
+            input_tokens: 0,
+            output_tokens: 0,
+            total_tokens: 0,
+            cost_usd: None,
+        }
+    }
+
+    #[test]
+    fn hidden_workspaces_hides_bound_sessions_and_keeps_unbound() {
+        let local_hidden = WorkspaceInfo {
+            path: "/ws/removed".into(),
+            label: "removed".into(),
+            last_used: 0,
+            session_count: 1,
+            hidden: true,
+            remote_host: None,
+        };
+        let remote_hidden = WorkspaceInfo {
+            path: "/srv/app".into(),
+            label: "app".into(),
+            last_used: 0,
+            session_count: 1,
+            hidden: true,
+            remote_host: Some("devbox".into()),
+        };
+        let hidden =
+            HiddenWorkspaces::from_sources(&[local_hidden, remote_hidden], &HashSet::new());
+        let s_local = mk_session(Some("/ws/removed"));
+        let s_other = mk_session(Some("/ws/kept"));
+        let s_unbound = mk_session(None);
+        let s_remote = mk_session(Some("/srv/app"));
+        let mut remote_map = HashMap::new();
+        remote_map.insert(s_remote.session_id.to_string(), "devbox".into());
+
+        assert!(hidden.is_session_hidden(&s_local, &remote_map));
+        assert!(hidden.is_session_hidden(&s_remote, &remote_map));
+        assert!(!hidden.is_session_hidden(&s_other, &remote_map));
+        assert!(!hidden.is_session_hidden(&s_unbound, &remote_map));
+    }
 }

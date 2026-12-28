@@ -59,11 +59,18 @@ impl SettingsView {
         self.state.raw_toml_editor.update(cx, |ed, cx| {
             ed.set_document("config.toml", &redacted_raw, window, cx)
         });
-        self.save_raw_toml(host, raw, cx);
+        self.save_raw_toml(host, raw, window.window_handle(), cx);
     }
 
-    pub(super) fn save_raw_toml(&mut self, host: HostRuntime, raw: String, cx: &mut Context<Self>) {
+    pub(super) fn save_raw_toml(
+        &mut self,
+        host: HostRuntime,
+        raw: String,
+        win_handle: gpui_kit::AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
         self.error = None;
+        let host_for_rollback = host.clone();
         let saved_new_prompt = cx
             .try_global::<crate::stores::PreferencesStore>()
             .and_then(|prefs| crate::stores::policy::read_prompt_selection(prefs, None));
@@ -76,33 +83,58 @@ impl SettingsView {
                     services::config::save_config(&agent, &raw).await
                 })
                 .await;
-            let _ = weak.update(cx, |this, cx| {
-                match res {
-                    Ok(Ok(_)) => {
-                        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-                            h.0.update(cx, |s, cx| {
-                                let msg = tr("common.saved", cx);
-                                s.push_toast(ToastKind::Success, msg, cx);
-                            });
+            let rollback_doc = weak
+                .update(cx, |this, cx| {
+                    let out = match res {
+                        Ok(Ok(_)) => {
+                            if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                                h.0.update(cx, |s, cx| {
+                                    let msg = tr("common.saved", cx);
+                                    s.push_toast(ToastKind::Success, msg, cx);
+                                });
+                            }
+                            crate::ui::nav::NavController::notify_model_config_changed(cx);
+                            crate::ui::nav::ShellActions::sync_active_plugins(cx);
+                            None
                         }
-                        crate::ui::nav::NavController::notify_model_config_changed(cx);
-                        crate::ui::nav::ShellActions::sync_active_plugins(cx);
-                    }
-                    Ok(Err(e)) => {
-                        this.error = Some(e.msg);
-                    }
-                    // 修复原因/依据：任务 panic 或被取消时会返回 Err(JoinError)，
-                    // 不得落入“已保存”分支发出误导性成功提示。
-                    Err(join_err) => {
-                        this.error = Some(tr_vars(
-                            "toast.saveFailed",
-                            &[("msg", join_err.to_string())],
-                            cx,
-                        ));
-                    }
-                }
-                cx.notify();
-            });
+                        Ok(Err(e)) => {
+                            // 修复原因/依据：保存失败时回滚乐观更新的配置与编辑器快照，防止界面与磁盘配置脱节。
+                            let prev_cfg = host_for_rollback.agent.cfg_snapshot();
+                            let prev_raw =
+                                toml::to_string_pretty(&services::config::redact_config(&prev_cfg))
+                                    .unwrap_or_default();
+                            this.state.cfg = prev_cfg;
+                            this.error = Some(e.msg);
+                            Some((this.state.raw_toml_editor.clone(), prev_raw))
+                        }
+                        // 修复原因/依据：任务 panic 或被取消时会返回 Err(JoinError)，
+                        // 不得落入“已保存”分支发出误导性成功提示，同时回滚乐观配置快照。
+                        Err(join_err) => {
+                            let prev_cfg = host_for_rollback.agent.cfg_snapshot();
+                            let prev_raw =
+                                toml::to_string_pretty(&services::config::redact_config(&prev_cfg))
+                                    .unwrap_or_default();
+                            this.state.cfg = prev_cfg;
+                            this.error = Some(tr_vars(
+                                "toast.saveFailed",
+                                &[("msg", join_err.to_string())],
+                                cx,
+                            ));
+                            Some((this.state.raw_toml_editor.clone(), prev_raw))
+                        }
+                    };
+                    cx.notify();
+                    out
+                })
+                .ok()
+                .flatten();
+            if let Some((editor, prev_raw)) = rollback_doc {
+                let _ = win_handle.update(cx, |_, window, cx| {
+                    editor.update(cx, |ed, cx| {
+                        ed.set_document("config.toml", &prev_raw, window, cx)
+                    });
+                });
+            }
         })
         .detach();
     }
@@ -111,11 +143,14 @@ impl SettingsView {
         let txt = self.state.instructions.read(cx).value().to_string();
         if let Err(e) = services::config::save_user_instructions(&txt) {
             self.error = Some(e.msg);
-        } else if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-            h.0.update(cx, |s, cx| {
-                let msg = tr("common.saved", cx);
-                s.push_toast(ToastKind::Success, msg, cx);
-            });
+        } else {
+            self.error = None;
+            if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+                h.0.update(cx, |s, cx| {
+                    let msg = tr("common.saved", cx);
+                    s.push_toast(ToastKind::Success, msg, cx);
+                });
+            }
         }
         cx.notify();
     }

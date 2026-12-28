@@ -58,12 +58,16 @@ impl NavController {
         }
     }
 
-    /// 切换或打开本地工作区目录并开启干净的新会话：立即清窗隔离旧会话，再串行在后端切目录与降级原会话。
+    /// 切换或打开本地工作区目录并开启干净的新会话：立即清窗隔离旧会话并预占目标工作区，再串行在后端切目录与降级原会话。
     pub fn open_workspace_new_chat(ws_path: String, unhide: Option<bool>, cx: &mut App) {
         if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
-            h.0.update(cx, |s, cx| s.clear_to_home(cx));
+            let p_clone = ws_path.clone();
+            h.0.update(cx, |s, cx| {
+                s.clear_to_home_with_workspace(None, Some(p_clone), cx);
+            });
         }
         Self::go_home(cx);
+        Self::notify_workspace_changed(cx);
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             Self::refresh_sessions_and_workspaces(cx);
             return;
@@ -149,6 +153,9 @@ impl NavController {
         res: Result<zhuye_desktop_host::error::HostResult<()>, tokio::task::JoinError>,
         cx: &mut App,
     ) {
+        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+            h.0.update(cx, |s, cx| s.clear_pending_workspace_target(cx));
+        }
         match res {
             Ok(Ok(())) => {
                 Self::refresh_sessions_and_workspaces(cx);
@@ -165,6 +172,7 @@ impl NavController {
                         s.push_toast(ToastKind::Error, err.to_string(), cx);
                     });
                 }
+                Self::refresh_sessions_and_workspaces(cx);
             }
         }
     }

@@ -177,7 +177,8 @@ pub(crate) fn cap_rollout_records_for_ipc(
         .position(|r| matches!(r, RolloutRecord::SessionMeta { .. }));
     let mut sizes: Vec<usize> = records
         .iter()
-        .map(|r| serde_json::to_vec(r).map_or(0, |b| b.len().saturating_add(1)))
+        // 修复原因/依据：ReverseResponse::HttpReply 会对 JSON 再做一次字符串转义编码，按保守系数预留膨胀空间。
+        .map(|r| serde_json::to_vec(r).map_or(0, |b| b.len().saturating_mul(2).saturating_add(16)))
         .collect();
     let total_est: usize = sizes.iter().copied().sum();
     if records.len() <= max_count && total_est <= max_bytes {
@@ -197,8 +198,8 @@ pub(crate) fn cap_rollout_records_for_ipc(
         max_count
     };
     for (rec, rec_len) in records.into_iter().zip(sizes).rev() {
-        // 修复原因/依据：遇到超预算记录立即 break，避免 continue 跳过中间记录导致 anchor_tail 断洞。
-        if count_cap == 0 || (rec_len > budget && !kept_rev.is_empty()) {
+        // 修复原因/依据：遇到超预算记录立即 break，避免单条超大记录突破 IPC 帧上限或造成 anchor_tail 断洞。
+        if count_cap == 0 || rec_len > budget {
             break;
         }
         budget = budget.saturating_sub(rec_len);
@@ -210,4 +211,22 @@ pub(crate) fn cap_rollout_records_for_ipc(
     }
     kept_rev.reverse();
     (kept_rev, true)
+}
+
+#[cfg(test)]
+mod ipc_cap_tests {
+    use super::cap_rollout_records_for_ipc;
+    use zhuye_protocol::{MessageRole, RolloutRecord, TurnId};
+
+    #[test]
+    fn oversized_single_record_is_dropped_instead_of_breaking_frame_limit() {
+        let huge = RolloutRecord::message(
+            TurnId::new(),
+            MessageRole::Assistant,
+            serde_json::json!({ "text": "x".repeat(4096) }),
+        );
+        let (kept, truncated) = cap_rollout_records_for_ipc(vec![huge], 2048, 10);
+        assert!(truncated);
+        assert!(kept.is_empty());
+    }
 }

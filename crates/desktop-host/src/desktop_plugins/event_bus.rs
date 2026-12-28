@@ -21,10 +21,25 @@ pub(crate) fn plugin_matches_event(plugin: &LoadedDesktopPlugin, event: &Desktop
             }
             (ActivationEvent::View { id }, DesktopEvent::UiAction { view_id, .. }) => id == view_id,
             (ActivationEvent::Uri { path_prefix }, DesktopEvent::UriOpened { path, .. }) => {
-                path.starts_with(path_prefix)
+                uri_path_matches_prefix(path, path_prefix)
             }
             _ => false,
         })
+}
+
+fn uri_path_matches_prefix(path: &str, prefix: &str) -> bool {
+    // 修复原因/依据：裸 starts_with 会让 /open 误匹配 /open-admin，必须按路径段边界匹配。
+    if prefix.is_empty() {
+        return false;
+    }
+    if prefix.ends_with('/') {
+        path.starts_with(prefix)
+    } else {
+        path == prefix
+            || path
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('/'))
+    }
 }
 
 /// 从已加载桌面插件清单中筛出对指定事件感兴趣的目标插件 ID（有序去重）。
@@ -110,5 +125,19 @@ fn pattern_matches(pattern: &str, target: &str) -> bool {
         target.starts_with(prefix)
     } else {
         target == pattern
+    }
+}
+
+#[cfg(test)]
+mod uri_boundary_tests {
+    use super::uri_path_matches_prefix;
+
+    #[test]
+    fn uri_prefix_enforces_segment_boundary() {
+        assert!(uri_path_matches_prefix("/open", "/open"));
+        assert!(uri_path_matches_prefix("/open/item", "/open"));
+        assert!(uri_path_matches_prefix("/open/item", "/open/"));
+        assert!(!uri_path_matches_prefix("/open-admin", "/open"));
+        assert!(!uri_path_matches_prefix("/open", ""));
     }
 }

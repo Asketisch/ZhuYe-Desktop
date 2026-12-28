@@ -79,6 +79,8 @@ pub(super) fn execute_plugin_http(
         // 修复原因/依据：解析并校验全部目标 IP，再用 resolve_to_addrs 钉死连接目标以防 SSRF 与 DNS 重绑定。
         let addrs = resolve_and_validate_addrs(&host_parsed, port).await?;
         let mut cb = reqwest::Client::builder()
+            // 修复原因/依据：禁用环境变量/系统代理，防止代理绕过 resolve_to_addrs 的 SSRF 钉死校验。
+            .no_proxy()
             .connect_timeout(std::time::Duration::from_secs(10))
             .timeout(std::time::Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
@@ -185,11 +187,42 @@ fn is_blocked_ssrf_ip(ip: std::net::IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_blocked_ssrf_ip(std::net::IpAddr::V4(v4));
             }
+            let segs = v6.segments();
+            // 修复原因/依据：拦截 NAT64 (64:ff9b::/96, 64:ff9b:1::/48) 与废弃 IPv4-compatible (::/96) 以防绕过 SSRF 检查。
+            let is_nat64 = segs[0] == 0x0064
+                && segs[1] == 0xff9b
+                && (segs[2] == 0x0001 || segs[2..6] == [0, 0, 0, 0]);
+            let is_ipv4_compat = segs[..6] == [0, 0, 0, 0, 0, 0];
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
                 || v6.is_unique_local()
                 || v6.is_unicast_link_local()
+                || is_nat64
+                || is_ipv4_compat
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_blocked_ssrf_ip;
+    use std::net::IpAddr;
+
+    #[test]
+    fn blocks_nat64_and_ipv4_compatible_ipv6() {
+        for raw in [
+            "64:ff9b::127.0.0.1",
+            "64:ff9b:1::169.254.169.254",
+            "::127.0.0.1",
+            "::169.254.169.254",
+            "::ffff:127.0.0.1",
+        ] {
+            let ip: IpAddr = raw.parse().expect("valid ip");
+            assert!(is_blocked_ssrf_ip(ip), "must block {raw}");
+        }
+        assert!(!is_blocked_ssrf_ip(
+            "2606:2800:220:1:248:1893:25c8:1946".parse().unwrap()
+        ));
     }
 }

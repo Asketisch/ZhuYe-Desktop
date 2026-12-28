@@ -27,8 +27,21 @@ pub(crate) fn workspace_leaf_name(path: &Path) -> String {
         .to_string()
 }
 
-/// 提取当前激活工作区完整路径字符串（优先前台 SSH 远端目录，其次本地激活工作区）。
+fn pending_workspace_target(cx: &App) -> Option<(Option<String>, String)> {
+    cx.try_global::<crate::stores::AgentStoreHandle>()
+        .and_then(|h| h.0.read(cx).pending_workspace_target.clone())
+}
+
+/// 提取当前激活工作区完整路径字符串（优先过渡期目标工作区、前台 SSH 远端目录，其次本地激活工作区）。
 pub(crate) fn active_workspace_path(cx: &App) -> Option<String> {
+    if let Some((_, target)) = pending_workspace_target(cx) {
+        let trimmed = target.trim();
+        if !trimmed.is_empty()
+            && !zhuye_desktop_host::services::workspaces::is_placeholder_workspace_path(trimmed)
+        {
+            return Some(trimmed.to_string());
+        }
+    }
     let rt = cx.try_global::<HostRuntime>()?;
     if let Some((_, cwd)) = rt.agent.foreground_remote_workspace() {
         let trimmed = cwd.trim();
@@ -44,6 +57,22 @@ pub(crate) fn active_workspace_path(cx: &App) -> Option<String> {
 
 /// 提取当前激活工作区的目录展示名（SSH 远程会话附带主机标签）；处于无归属模式时返回 `None`。
 pub(crate) fn active_workspace_name(cx: &App) -> Option<String> {
+    if let Some((host_opt, target)) = pending_workspace_target(cx) {
+        let trimmed = target.trim();
+        if !trimmed.is_empty()
+            && !zhuye_desktop_host::services::workspaces::is_placeholder_workspace_path(trimmed)
+        {
+            let leaf = workspace_leaf_name(Path::new(trimmed));
+            return match host_opt {
+                Some(host) => Some(if leaf.is_empty() {
+                    host
+                } else {
+                    format!("{leaf} ({host})")
+                }),
+                None => (!leaf.is_empty()).then_some(leaf),
+            };
+        }
+    }
     let rt = cx.try_global::<HostRuntime>()?;
     if let Some((host, cwd)) = rt.agent.foreground_remote_workspace() {
         let leaf = workspace_leaf_name(Path::new(&cwd));
@@ -93,8 +122,25 @@ pub(crate) fn format_remote_workspace_badge(remote_host: &str) -> String {
 
 /// 当前激活工作区是否由 SSH 远程控制（含未绑定激活远端目录与已绑定远程会话）。
 pub(crate) fn is_active_workspace_remote(cx: &App) -> bool {
+    if let Some((host_opt, _)) = pending_workspace_target(cx) {
+        return host_opt.is_some();
+    }
     cx.try_global::<HostRuntime>()
         .is_some_and(|rt| rt.agent.is_foreground_remote())
+}
+
+/// 构造 `Submission.workspace` 覆盖值：过渡期目标优先（防止切目录异步未完成时误传 `Some("")`）。
+pub(crate) fn submit_workspace_override_in(
+    cx: &App,
+    agent: &zhuye_desktop_host::state::MinimalAgent,
+) -> Option<String> {
+    if let Some((_, target)) = pending_workspace_target(cx) {
+        let trimmed = target.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    submit_workspace_override(agent)
 }
 
 /// 构造 `Submission.workspace` 覆盖值：远程模式携带远端目录，本地无归属传空串，其余保持 `None`。

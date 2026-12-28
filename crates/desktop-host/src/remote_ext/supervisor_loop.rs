@@ -266,11 +266,17 @@ pub(super) async fn spawn_and_handshake(
                                 })
                             });
                         if let Ok(bytes) = encoded {
-                            if tx_c.try_send(bytes).is_err() {
-                                tracing::warn!(
-                                    rev_id,
-                                    "remote-host IPC 写队列已满或已关闭，丢弃反向响应"
-                                );
+                            // 修复原因/依据：高流量 PTY 输出可能占满 write_tx，ReverseResponse 改用可取消等待投递避免静默丢失。
+                            tokio::select! {
+                                _ = cancel_req.cancelled() => {}
+                                res = tx_c.send(bytes) => {
+                                    if res.is_err() {
+                                        tracing::warn!(
+                                            rev_id,
+                                            "remote-host IPC 写队列已关闭，丢弃反向响应"
+                                        );
+                                    }
+                                }
                             }
                         }
                     });
@@ -281,6 +287,9 @@ pub(super) async fn spawn_and_handshake(
             }
         }
         active_r.cancel.cancel();
+        // 修复原因/依据：Sidecar 意外断开时主动回收所有托管会话与本地 PTY，防止孤儿进程和悬挂线程泄漏。
+        active_r.hosted_sessions.shutdown_all().await;
+        active_r.hosted_pty.shutdown_all();
         let sup_ref = &agent_r.inner.remote_manager;
         sup_ref.status_port.store(0, Ordering::Release);
         *sup_ref.remote_status.write() = RemoteStatus::disconnected("Sidecar 连接已关闭");
@@ -389,7 +398,11 @@ async fn accept_authenticated_client(
     child: &mut Option<std::process::Child>,
     expected_token: &str,
 ) -> Result<tokio::net::TcpStream, String> {
+    const MAX_PENDING_AUTH: usize = 16;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut auth_tasks: tokio::task::JoinSet<Option<tokio::net::TcpStream>> =
+        tokio::task::JoinSet::new();
+    let expected = Arc::new(expected_token.to_string());
     loop {
         if let Some(c) = child.as_mut()
             && let Ok(Some(st)) = c.try_wait()
@@ -398,33 +411,49 @@ async fn accept_authenticated_client(
                 "zhuye-remote-host Sidecar 在建立握手前已提前退出（{st}）"
             ));
         }
-        let step = tokio::time::Instant::now() + Duration::from_millis(50);
-        let remain = step
-            .min(deadline)
-            .saturating_duration_since(tokio::time::Instant::now());
-        match tokio::time::timeout(remain, listener.accept()).await {
-            Ok(Ok((stream, _))) => {
-                let (mut reader, writer) = stream.into_split();
-                let auth_res = tokio::time::timeout(
-                    Duration::from_secs(2),
-                    read_frame::<_, RemoteToHostMsg>(&mut reader),
-                )
-                .await;
-                let ok = matches!(
-                    auth_res,
-                    Ok(Ok(RemoteToHostMsg::ClientAuth { ref token }))
-                        if constant_time_eq(token.as_bytes(), expected_token.as_bytes())
-                );
-                if ok {
-                    return reader.reunite(writer).map_err(|e| e.to_string());
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return Err("等待 zhuye-remote-host Sidecar 握手连接超时".to_string());
+        }
+        let step = (now + Duration::from_millis(50)).min(deadline);
+        // 修复原因/依据：并发鉴权已接受的回环连接，防止恶意占位连接串行阻塞真实 Sidecar 握手超时。
+        tokio::select! {
+            res = auth_tasks.join_next(), if !auth_tasks.is_empty() => {
+                if let Some(Ok(Some(stream))) = res {
+                    auth_tasks.abort_all();
+                    return Ok(stream);
                 }
-                tracing::warn!(target: "zhuye_remote", "拒绝未通过令牌鉴权的回环 IPC 连接");
             }
-            Ok(Err(e)) => return Err(format!("接收 remote-host 连接失败: {e}")),
-            Err(_) if tokio::time::Instant::now() >= deadline => {
-                return Err("等待 zhuye-remote-host Sidecar 握手连接超时".to_string());
+            accepted = tokio::time::timeout_at(step, listener.accept()) => match accepted {
+                Ok(Ok((stream, _))) => {
+                    if auth_tasks.len() >= MAX_PENDING_AUTH {
+                        tracing::warn!(target: "zhuye_remote", "待鉴权回环 IPC 连接过多，丢弃新连接");
+                        continue;
+                    }
+                    let exp = Arc::clone(&expected);
+                    auth_tasks.spawn(async move {
+                        let (mut reader, writer) = stream.into_split();
+                        let auth_res = tokio::time::timeout(
+                            Duration::from_secs(2),
+                            read_frame::<_, RemoteToHostMsg>(&mut reader),
+                        )
+                        .await;
+                        let ok = matches!(
+                            auth_res,
+                            Ok(Ok(RemoteToHostMsg::ClientAuth { ref token }))
+                                if constant_time_eq(token.as_bytes(), exp.as_bytes())
+                        );
+                        if ok {
+                            reader.reunite(writer).ok()
+                        } else {
+                            tracing::warn!(target: "zhuye_remote", "拒绝未通过令牌鉴权的回环 IPC 连接");
+                            None
+                        }
+                    });
+                }
+                Ok(Err(e)) => return Err(format!("接收 remote-host 连接失败: {e}")),
+                Err(_) => continue,
             }
-            Err(_) => continue,
         }
     }
 }

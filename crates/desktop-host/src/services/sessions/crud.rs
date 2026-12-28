@@ -31,10 +31,12 @@ pub async fn fork_session(
         msg: "no home dir".into(),
     })?;
     let branch_name = {
-        let raw = branch.unwrap_or_else(|| "manual".into());
+        let raw = branch.unwrap_or_default();
         let trimmed = raw.trim().to_string();
-        if trimmed.is_empty() {
-            "manual".into()
+        if trimmed.is_empty() || trimmed == "manual" {
+            let parent_title = super::list::session_display_title_in_base(&base, id)
+                .unwrap_or_else(|| id.to_string().chars().take(8).collect());
+            format!("{parent_title} (分叉)")
         } else {
             trimmed
         }

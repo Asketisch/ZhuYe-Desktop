@@ -237,3 +237,16 @@ async fn download_with_sha_rejects_mismatched_content_range_and_exceeded_size() 
     .expect_err("超过硬上限的 expected_size_bytes 应立即拒绝");
     assert!(oversized_err.contains("硬上限"));
 }
+
+#[test]
+fn enforce_unzip_size_limits_ignores_summary_and_enforces_members() {
+    let ok_output = b"Archive:  demo.zip\nZip file size: 999999999 bytes, number of entries: 1\n-rw-r--r--  3.0 unx     1024 tx defN 26-Dec-28 00:00 bin/demo\n1 file, 1024 bytes uncompressed\n";
+    super::helpers::enforce_unzip_size_limits(ok_output)
+        .expect("摘要行的 Zip file size 不得误触发单文件上限");
+
+    let bomb_output = b"-rw-r--r--  3.0 unx 300000000 tx defN 26-Dec-28 00:00 big.bin\n";
+    assert!(
+        super::helpers::enforce_unzip_size_limits(bomb_output).is_err(),
+        "超出单文件上限的成员行仍必须被拒绝"
+    );
+}

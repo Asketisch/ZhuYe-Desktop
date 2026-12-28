@@ -9,7 +9,7 @@ use crate::app::HostRuntime;
 use crate::stores::AgentStoreHandle;
 use crate::stores::types::QueuedMessage;
 use crate::theme::tokens::{RADIUS_MD, RADIUS_XS, ZhuyeTheme};
-use crate::ui::primitives::{pill_btn, tr};
+use crate::ui::primitives::{pill_btn, tr, with_tooltip};
 
 /// 渲染消息流底部「排队中消息」控制卡片。
 pub(crate) fn render_queued_strip(
@@ -41,6 +41,8 @@ pub(crate) fn render_queued_strip(
             let qid_steer = q.id.clone();
             let qid_rm = q.id.clone();
             let items = q.items.clone();
+            let preview_for_inject = q.preview.clone();
+            let ws_for_inject = q.workspace.clone();
             div()
                 .flex()
                 .items_center()
@@ -58,10 +60,10 @@ pub(crate) fn render_queued_strip(
                         .text_color(t.fg_2)
                         .child(q.preview),
                 )
-                .child(
+                .child(with_tooltip(
                     pill_btn(
                         gpui_kit::SharedString::from(format!("q-steer-{qid_steer}")),
-                        tr("composer.mode.steer", cx),
+                        tr("dock.queue.pushNow", cx),
                         false,
                         t,
                     )
@@ -71,12 +73,19 @@ pub(crate) fn render_queued_strip(
                             cx.try_global::<AgentStoreHandle>().cloned(),
                         ) {
                             h.0.update(cx, |s, cx| {
-                                s.remove_queued_message(&qid_steer, cx);
-                                s.steer(items.clone(), None, host.agent.clone());
+                                s.steer_now_from_queue(
+                                    &qid_steer,
+                                    preview_for_inject.clone(),
+                                    items.clone(),
+                                    ws_for_inject.clone(),
+                                    host.agent.clone(),
+                                    cx,
+                                );
                             });
                         }
                     }),
-                )
+                    tr("dock.queue.pushNowTip", cx),
+                ))
                 .child(
                     pill_btn(
                         gpui_kit::SharedString::from(format!("q-rm-{qid_rm}")),

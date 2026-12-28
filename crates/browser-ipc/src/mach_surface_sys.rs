@@ -56,6 +56,7 @@ unsafe extern "C" {
         timeout: u32,
         notify: c_uint,
     ) -> c_int;
+    pub(super) fn mach_msg_destroy(msg: *mut MachMsgHeader);
 }
 
 #[repr(C)]
@@ -179,6 +180,17 @@ pub(super) fn release_complex_msg_ports(buf: &[u8]) {
     }
 }
 
+/// 释放复杂 Mach 消息内携带的全部内核描述符（含端口、OOL 内存与 OOL 端口数组），防止拒绝或排空分支泄漏。
+pub(super) fn destroy_received_msg_descriptors(buf: *mut u8, buf_len: usize) {
+    if buf.is_null() || buf_len < size_of::<MachMsgHeader>() {
+        return;
+    }
+    let hdr = unsafe { std::ptr::read_unaligned(buf.cast::<MachMsgHeader>()) };
+    if (hdr.msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 && (hdr.msgh_size as usize) <= buf_len {
+        unsafe { mach_msg_destroy(buf.cast::<MachMsgHeader>()) };
+    }
+}
+
 /// 按上报尺寸计算下一次排空缓冲大小；若上报尺寸超出硬上限则返回 `None`。
 pub(super) fn compute_drain_len(reported_size: u32, current_len: usize) -> Option<usize> {
     let needed = (reported_size as usize).saturating_add(128);
@@ -192,7 +204,7 @@ pub(super) fn compute_drain_len(reported_size: u32, current_len: usize) -> Optio
     Some(target)
 }
 
-/// 非阻塞排空滞留在接收队列头部的超长消息并释放其中全部端口描述符。
+/// 非阻塞排空滞留在接收队列头部的超长消息并释放其中全部内核描述符。
 /// 若连续遭遇 `MACH_RCV_TOO_LARGE` 且超出上限或重试耗尽，则返回 [`DrainOutcome::Fatal`]。
 pub(super) fn drain_oversized_message(recv_port: c_uint, initial_size: u32) -> DrainOutcome {
     let Some(mut drain_len) = compute_drain_len(initial_size, 0) else {
@@ -213,9 +225,7 @@ pub(super) fn drain_oversized_message(recv_port: c_uint, initial_size: u32) -> D
             )
         };
         if kr == KERN_SUCCESS {
-            let bytes =
-                unsafe { std::slice::from_raw_parts(discard.as_ptr().cast::<u8>(), byte_len) };
-            release_complex_msg_ports(bytes);
+            destroy_received_msg_descriptors(discard.as_mut_ptr().cast::<u8>(), byte_len);
             return DrainOutcome::Drained;
         }
         if kr == MACH_RCV_TIMED_OUT {

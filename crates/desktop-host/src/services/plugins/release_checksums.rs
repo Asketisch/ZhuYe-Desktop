@@ -353,8 +353,8 @@ pub(crate) async fn fetch_sha256sums_with_fallback(
         Err(e) => return (tag_label, HashMap::new(), None, false, Some(e)),
     };
     let gh_url = match explicit_tag {
+        None | Some("latest") => github_latest_asset_url(repo, SHA256SUMS_FILENAME),
         Some(tag) => github_release_asset_url(repo, tag, SHA256SUMS_FILENAME),
-        None => github_latest_asset_url(repo, SHA256SUMS_FILENAME),
     };
     let cands = resolve_github_candidates_with_mode(&gh_url, SHA256SUMS_FILENAME, None, accel);
     match fetch_text_with_failover(&client, &cands, SHA256SUMS_MAX_BYTES).await {

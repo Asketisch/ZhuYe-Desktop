@@ -206,6 +206,8 @@ impl AgentStore {
         };
         let created_sid = if !had_session && can_bind && !is_unbound_remote {
             let new_sid = services::sessions::create_session();
+            // 修复原因/依据：直接切换 loaded_session_id 必须重置序号跟踪器，防止沿用旧会话或滞后标记。
+            self.seq_tracker.reset();
             self.state.current.loaded_session_id = Some(new_sid.clone());
             self.state.current.started_at = Some(chrono::Utc::now());
             self.state.current.workspace = resolved_ws;
@@ -372,6 +374,8 @@ impl AgentStore {
         cx: &mut Context<Self>,
     ) {
         self.binding_target_sid = None;
+        // 修复原因/依据：远程首条消息转正会话 ID 时重置 seq_tracker，防止继承空窗口滞后状态。
+        self.seq_tracker.reset();
         self.state.current.loaded_session_id = Some(session_id.clone());
         if self.state.current.started_at.is_none() {
             self.state.current.started_at = Some(chrono::Utc::now());

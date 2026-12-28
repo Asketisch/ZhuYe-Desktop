@@ -260,6 +260,28 @@ impl DesktopPluginManager {
             .find(|p| p.plugin_id == plugin_id)
             .cloned()
     }
+
+    /// 校验载荷体积（≤64 KiB）与单插件条目上限（≤32）后写入状态栏项。
+    pub(crate) fn insert_status_item(
+        &self,
+        plugin_id: &str,
+        item_id: &str,
+        payload_json: &str,
+    ) -> Result<StatusItemState, String> {
+        if payload_json.len() > 64 * 1024 {
+            return Err("StatusItemState 载荷超出 64 KiB 上限".to_string());
+        }
+        let state: StatusItemState = serde_json::from_str(payload_json)
+            .map_err(|e| format!("解析 StatusItemState 失败: {e}"))?;
+        let key = (plugin_id.to_string(), item_id.to_string());
+        let mut items = self.status_items.write();
+        // 修复原因/依据：限制单插件状态栏条目上限，防止恶意插件无限增键耗尽内存。
+        if !items.contains_key(&key) && items.keys().filter(|(p, _)| p == plugin_id).count() >= 32 {
+            return Err("状态栏条目数量超出单插件上限（32）".to_string());
+        }
+        items.insert(key, state.clone());
+        Ok(state)
+    }
 }
 
 /// 经 `HostPlatformSink` 向前端广播桌面插件事件（若当前无 sink 则静默跳过）。

@@ -62,20 +62,33 @@ impl AgentStore {
 
     /// 回到新建草稿首页 / 打开新目录进入新会话前：无损托管旧会话，并清空当前窗口状态与绑定。
     pub fn clear_to_home(&mut self, cx: &mut Context<Self>) {
+        self.pending_workspace_target = None;
         self.clear_to_home_with_workspace(None, None, cx);
     }
 
-    /// 清空当前会话绑定并保留目标远程工作区信息（供远程目录点击「新建会话」直达 Hero）。
+    /// 清空当前会话绑定并保留目标工作区信息（本地或远程目录点击「新建会话」直达 Hero）。
     pub fn clear_to_home_with_workspace(
         &mut self,
         remote_host: Option<String>,
-        remote_cwd: Option<String>,
+        ws_path: Option<String>,
         cx: &mut Context<Self>,
     ) {
         self.reset_current_for_transition(None, cx);
+        self.pending_workspace_target = ws_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|p| (remote_host.clone(), p.to_string()));
         self.state.current.remote_host = remote_host;
-        self.state.current.workspace = remote_cwd;
+        self.state.current.workspace = ws_path;
         cx.notify();
+    }
+
+    /// 工作区异步切换完成或失败后清除过渡态目标。
+    pub fn clear_pending_workspace_target(&mut self, cx: &mut Context<Self>) {
+        if self.pending_workspace_target.take().is_some() {
+            cx.notify();
+        }
     }
 
     fn reset_current_for_transition(&mut self, next_binding_target: Option<String>, cx: &App) {
@@ -192,7 +205,9 @@ impl AgentStore {
         agent: &MinimalAgent,
         cx: &mut Context<Self>,
     ) {
-        let mut need_resync = had_lag_gap && self.seq_tracker.mark_lagged_resync();
+        let mut need_resync = had_lag_gap
+            && self.state.current.loaded_session_id.is_some()
+            && self.seq_tracker.mark_lagged_resync();
         let mut combined_effects: Vec<(bool, _)> = Vec::new();
         let locale = I18nState::current_locale(cx);
         let prev_pending = self.pending_interaction_count();

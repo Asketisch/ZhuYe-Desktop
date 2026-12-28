@@ -139,9 +139,13 @@ pub(crate) async fn execute_plugin_call(
         Ok(_) => {
             record_call_metric(false);
             mgr.failure_counts.write().remove(plugin_id);
-            mgr.health
-                .write()
-                .insert(plugin_id.to_string(), PluginHealthState::Active);
+            // 修复原因/依据：调用在途期间插件可能被标为 NeedsConsent 或卸载，回写 Active 不得覆盖之。
+            let mut health = mgr.health.write();
+            if let Some(state) = health.get_mut(plugin_id)
+                && !matches!(state, PluginHealthState::NeedsConsent { .. })
+            {
+                *state = PluginHealthState::Active;
+            }
         }
         Err(err) => {
             record_call_metric(true);
@@ -158,13 +162,15 @@ pub(crate) async fn execute_plugin_call(
                 *entry
             };
             if next_failures >= CIRCUIT_BREAKER_THRESHOLD {
-                mgr.health.write().insert(
-                    plugin_id.to_string(),
-                    PluginHealthState::Degraded {
+                let mut health = mgr.health.write();
+                if let Some(state) = health.get_mut(plugin_id)
+                    && !matches!(state, PluginHealthState::NeedsConsent { .. })
+                {
+                    *state = PluginHealthState::Degraded {
                         reason: err.clone(),
                         failures: next_failures,
-                    },
-                );
+                    };
+                }
             }
         }
     }

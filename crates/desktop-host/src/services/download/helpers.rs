@@ -85,3 +85,80 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
         .map(|b| format!("{b:02x}"))
         .collect())
 }
+
+/// 归档成员单文件解压上限（256 MiB，防压缩炸弹）。
+pub(super) const MAX_ARCHIVE_FILE_BYTES: u64 = 256 * 1024 * 1024;
+/// 归档总解压体积上限（1 GiB，防压缩炸弹）。
+pub(super) const MAX_ARCHIVE_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+
+pub(super) fn is_unzip_member_mode(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    bytes.len() == 10
+        && matches!(bytes[0], b'-' | b'd' | b'l' | b'b' | b'c' | b'p' | b's')
+        && bytes[1..].iter().all(|b| {
+            matches!(
+                b,
+                b'r' | b'w' | b'x' | b'-' | b's' | b'S' | b't' | b'T' | b'?'
+            )
+        })
+}
+
+pub(super) fn enforce_unzip_size_limits(verbose_stdout: &[u8]) -> Result<(), String> {
+    let mut total: u64 = 0;
+    for line in String::from_utf8_lossy(verbose_stdout).lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        // 修复原因/依据：仅解析以 Unix 权限列开头的成员行，避免把 “Zip file size: N bytes” 摘要行误算成成员体积。
+        if fields.len() >= 4
+            && is_unzip_member_mode(fields[0])
+            && let Ok(sz) = fields[3].parse::<u64>()
+        {
+            if sz > MAX_ARCHIVE_FILE_BYTES {
+                return Err(format!(
+                    "zip 归档单文件超出解压上限（{sz} > {MAX_ARCHIVE_FILE_BYTES} 字节）"
+                ));
+            }
+            total = total.saturating_add(sz);
+            if total > MAX_ARCHIVE_TOTAL_BYTES {
+                return Err(format!(
+                    "zip 归档总解压体积超出上限（{total} > {MAX_ARCHIVE_TOTAL_BYTES} 字节）"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn enforce_dir_total_size(root: &Path, max_total: u64) -> Result<(), String> {
+    let mut total: u64 = 0;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for item in rd.flatten() {
+            let Ok(meta) = std::fs::symlink_metadata(item.path()) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(item.path());
+            } else {
+                if meta.len() > MAX_ARCHIVE_FILE_BYTES {
+                    return Err(format!(
+                        "解压文件超出体积上限（{} > {MAX_ARCHIVE_FILE_BYTES} 字节）",
+                        item.path().display()
+                    ));
+                }
+                total = total.saturating_add(meta.len());
+                if total > max_total {
+                    return Err(format!(
+                        "解压目录总体积超出上限（{total} > {max_total} 字节）"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}

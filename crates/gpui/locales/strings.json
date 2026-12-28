@@ -2180,16 +2180,16 @@
     "zh-CN": "排队"
   },
   "composer.mode.queueHint": {
-    "en": "Queue the message; it is sent when the current turn finishes (Shift+Cmd+Enter to steer once)",
-    "zh-CN": "消息先入队，当前运行结束后自动发送（Shift+Cmd+Enter 单次转向）"
+    "en": "Queue the message; it is sent when the current turn finishes (Shift+Cmd+Enter to inject once)",
+    "zh-CN": "消息先入队，当前运行结束后自动发送（Shift+Cmd+Enter 单次注入）"
   },
   "composer.mode.steer": {
-    "en": "Steer",
-    "zh-CN": "转向"
+    "en": "Inject",
+    "zh-CN": "途中注入"
   },
   "composer.mode.steerHint": {
-    "en": "Inject at the next safe point without interrupting the run (Shift+Cmd+Enter to queue once)",
-    "zh-CN": "不打断当前运行，下一个安全点注入（Shift+Cmd+Enter 单次排队）"
+    "en": "Inject into the current turn context at the next safe point without interrupting active tools (Shift+Cmd+Enter to queue once)",
+    "zh-CN": "不中断正在执行的工具，在下一个安全点作为用户补充注入当前回合上下文（Shift+Cmd+Enter 单次排队）"
   },
   "composer.noModelRuntime": {
     "en": "No usable model in this runtime — check ZHUYE_MODEL / ZHUYE_PROVIDER env vars (mock is active) or enable a model group.",
@@ -2978,6 +2978,14 @@
   "dock.queue": {
     "en": "Queued",
     "zh-CN": "排队"
+  },
+  "dock.queue.pushNow": {
+    "en": "Inject now",
+    "zh-CN": "立即注入"
+  },
+  "dock.queue.pushNowTip": {
+    "en": "Inject into the current turn context at the next safe point without interrupting active tools",
+    "zh-CN": "不中断正在执行的工具，在下一个安全点作为用户补充注入当前回合上下文"
   },
   "dock.queueEmpty": {
     "en": "Nothing queued",
@@ -11362,6 +11370,14 @@
   "toast.saveFailed": {
     "en": "Save failed: {msg}",
     "zh-CN": "保存失败: {msg}"
+  },
+  "toast.steerDropped": {
+    "en": "{count} injected message(s) dropped due to per-turn limit",
+    "zh-CN": "{count} 条注入消息因单轮上限被丢弃"
+  },
+  "toast.steerInjected": {
+    "en": "Injected {count} message(s) into current context",
+    "zh-CN": "已将 {count} 条补充消息注入当前上下文"
   },
   "toast.workspaceSwitchFailed": {
     "en": "Workspace switch failed: {msg}",

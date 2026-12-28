@@ -4,10 +4,10 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Component, Path, PathBuf};
 
-/// 归档成员单文件解压上限（256 MiB，防压缩炸弹）。
-const MAX_ARCHIVE_FILE_BYTES: u64 = 256 * 1024 * 1024;
-/// 归档总解压体积上限（1 GiB，防压缩炸弹）。
-const MAX_ARCHIVE_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+use super::helpers::{
+    MAX_ARCHIVE_FILE_BYTES, MAX_ARCHIVE_TOTAL_BYTES, enforce_dir_total_size,
+    enforce_unzip_size_limits,
+};
 
 /// 严格校验归档成员路径、硬链接与软链接目标后再解压；`.tar.gz`/`.tgz`/`.tar` 走纯 Rust 单遍流式安全解压，
 /// `.tar.xz`/`.zst` 等格式回退系统 `tar` 校验后解压。
@@ -15,7 +15,9 @@ pub fn extract_tar_archive_safely(archive: &Path, dest: &Path) -> Result<(), Str
     if is_gzip_tar(archive) || is_plain_tar_ext(archive) {
         return extract_tar_pure_rust(archive, dest);
     }
-    extract_tar_archive_with_bin(Path::new("tar"), archive, dest)
+    extract_tar_archive_with_bin(Path::new("tar"), archive, dest).map_err(|e| match e {
+        TarAttemptErr::Fallback(msg) | TarAttemptErr::Rejected(msg) => msg,
+    })
 }
 
 fn is_gzip_tar(archive: &Path) -> bool {
@@ -221,26 +223,36 @@ fn no_window_std_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::
     cmd
 }
 
-fn extract_tar_archive_with_bin(tar_bin: &Path, archive: &Path, dest: &Path) -> Result<(), String> {
+enum TarAttemptErr {
+    Fallback(String),
+    Rejected(String),
+}
+
+fn extract_tar_archive_with_bin(
+    tar_bin: &Path,
+    archive: &Path,
+    dest: &Path,
+) -> Result<(), TarAttemptErr> {
     let list = no_window_std_command(tar_bin)
         .arg("-tvf")
         .arg(archive)
         .output()
-        .map_err(|e| format!("执行 tar 校验失败: {e}"))?;
+        .map_err(|e| TarAttemptErr::Fallback(format!("执行 tar 校验失败: {e}")))?;
     if !list.status.success() {
-        return Err(format!(
+        // GNU tar 不支持 .zip，列表读取失败允许回退到 bsdtar/unzip；安全校验失败则必须阻断。
+        return Err(TarAttemptErr::Fallback(format!(
             "读取归档列表失败: {}",
             String::from_utf8_lossy(&list.stderr)
-        ));
+        )));
     }
 
     let names = no_window_std_command(tar_bin)
         .arg("-tf")
         .arg(archive)
         .output()
-        .map_err(|e| format!("读取归档文件名失败: {e}"))?;
+        .map_err(|e| TarAttemptErr::Rejected(format!("读取归档文件名失败: {e}")))?;
     if !names.status.success() {
-        return Err("读取归档成员清单失败".to_string());
+        return Err(TarAttemptErr::Rejected("读取归档成员清单失败".to_string()));
     }
     let names_stdout = String::from_utf8_lossy(&names.stdout);
     let entry_names: Vec<&str> = names_stdout
@@ -250,42 +262,57 @@ fn extract_tar_archive_with_bin(tar_bin: &Path, archive: &Path, dest: &Path) -> 
         .collect();
     for entry in &entry_names {
         if has_unsafe_path_component(Path::new(entry)) {
-            return Err(format!("归档包含非法路径条目（已拦截）: {entry}"));
+            return Err(TarAttemptErr::Rejected(format!(
+                "归档包含非法路径条目（已拦截）: {entry}"
+            )));
         }
     }
     for verbose_line in String::from_utf8_lossy(&list.stdout).lines() {
         let trimmed = verbose_line.trim_start();
         if trimmed.starts_with('h') || trimmed.contains(" link to ") {
-            return Err(format!("归档包含硬链接（已拦截）: {trimmed}"));
+            return Err(TarAttemptErr::Rejected(format!(
+                "归档包含硬链接（已拦截）: {trimmed}"
+            )));
+        }
+        // 修复原因/依据：拒绝块/字符设备、FIFO 与套接字条目，防止归档解出特殊文件。
+        if matches!(trimmed.as_bytes().first(), Some(b'b' | b'c' | b'p' | b's')) {
+            return Err(TarAttemptErr::Rejected(format!(
+                "归档包含特殊设备/管道条目（已拦截）: {trimmed}"
+            )));
         }
         if let Some((member, target)) = parse_symlink_from_tar_verbose(verbose_line, &entry_names)
             && (has_unsafe_path_component(Path::new(member))
                 || !is_safe_symlink_target(Path::new(member), Path::new(target)))
         {
-            return Err(format!(
+            return Err(TarAttemptErr::Rejected(format!(
                 "归档包含越界符号链接（已拦截）: {member} -> {target}"
-            ));
+            )));
         }
     }
 
     let status = no_window_std_command(tar_bin)
-        .arg("-xf")
+        .args(["--no-same-owner", "--no-same-permissions", "-xf"])
         .arg(archive)
         .arg("-C")
         .arg(dest)
         .status()
-        .map_err(|e| format!("解压归档失败: {e}"))?;
+        .map_err(|e| TarAttemptErr::Rejected(format!("解压归档失败: {e}")))?;
     if !status.success() {
-        return Err(format!("tar 解压退出码异常: {status}"));
+        return Err(TarAttemptErr::Rejected(format!(
+            "tar 解压退出码异常: {status}"
+        )));
     }
-    enforce_dir_total_size(dest, MAX_ARCHIVE_TOTAL_BYTES)?;
+    enforce_dir_total_size(dest, MAX_ARCHIVE_TOTAL_BYTES).map_err(TarAttemptErr::Rejected)?;
     Ok(())
 }
 
 /// 校验并安全解压 `.zip` 归档到目标目录（优先走系统 `bsdtar`，Windows Git Bash 下回退 `%SystemRoot%\System32\tar.exe`，最后回退 `unzip`）。
 pub fn extract_zip_archive_safely(archive: &Path, dest: &Path) -> Result<(), String> {
-    if extract_tar_archive_with_bin(Path::new("tar"), archive, dest).is_ok() {
-        return Ok(());
+    match extract_tar_archive_with_bin(Path::new("tar"), archive, dest) {
+        Ok(()) => return Ok(()),
+        // 修复原因/依据：安全或体积校验被拒时必须立即返回错误，严禁静默回退到 unzip 绕过拦截。
+        Err(TarAttemptErr::Rejected(err)) => return Err(err),
+        Err(TarAttemptErr::Fallback(_)) => {}
     }
     #[cfg(target_os = "windows")]
     {
@@ -293,10 +320,12 @@ pub fn extract_zip_archive_safely(archive: &Path, dest: &Path) -> Result<(), Str
             let win_bsdtar = std::path::PathBuf::from(sys_root)
                 .join("System32")
                 .join("tar.exe");
-            if win_bsdtar.is_file()
-                && extract_tar_archive_with_bin(&win_bsdtar, archive, dest).is_ok()
-            {
-                return Ok(());
+            if win_bsdtar.is_file() {
+                match extract_tar_archive_with_bin(&win_bsdtar, archive, dest) {
+                    Ok(()) => return Ok(()),
+                    Err(TarAttemptErr::Rejected(err)) => return Err(err),
+                    Err(TarAttemptErr::Fallback(_)) => {}
+                }
             }
         }
     }
@@ -305,7 +334,6 @@ pub fn extract_zip_archive_safely(archive: &Path, dest: &Path) -> Result<(), Str
         .arg(archive)
         .output()
         .map_err(|e| format!("无法校验 zip 归档成员: {e}"))?;
-    // 校验命令本身失败时 fail-closed 拒绝解压，绝不跳过符号链接检查。
     if !verbose.status.success() {
         return Err(format!(
             "校验 zip 归档属性失败（已拦截）: {}",
@@ -348,65 +376,6 @@ pub fn extract_zip_archive_safely(archive: &Path, dest: &Path) -> Result<(), Str
         return Err(format!("unzip 解压退出码异常: {status}"));
     }
     enforce_dir_total_size(dest, MAX_ARCHIVE_TOTAL_BYTES)?;
-    Ok(())
-}
-
-fn enforce_unzip_size_limits(verbose_stdout: &[u8]) -> Result<(), String> {
-    let mut total: u64 = 0;
-    for line in String::from_utf8_lossy(verbose_stdout).lines() {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        // `unzip -Z` 输出第 4 列为未压缩字节数（如 `-rw-r--r-- 3.0 unx 1234 tx ...`）。
-        if fields.len() >= 4
-            && let Ok(sz) = fields[3].parse::<u64>()
-        {
-            if sz > MAX_ARCHIVE_FILE_BYTES {
-                return Err(format!(
-                    "zip 归档单文件超出解压上限（{sz} > {MAX_ARCHIVE_FILE_BYTES} 字节）"
-                ));
-            }
-            total = total.saturating_add(sz);
-            if total > MAX_ARCHIVE_TOTAL_BYTES {
-                return Err(format!(
-                    "zip 归档总解压体积超出上限（{total} > {MAX_ARCHIVE_TOTAL_BYTES} 字节）"
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn enforce_dir_total_size(root: &Path, max_total: u64) -> Result<(), String> {
-    let mut total: u64 = 0;
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for item in rd.flatten() {
-            let Ok(meta) = std::fs::symlink_metadata(item.path()) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() {
-                continue;
-            }
-            if meta.is_dir() {
-                stack.push(item.path());
-            } else {
-                if meta.len() > MAX_ARCHIVE_FILE_BYTES {
-                    return Err(format!(
-                        "解压文件超出体积上限（{} > {MAX_ARCHIVE_FILE_BYTES} 字节）",
-                        item.path().display()
-                    ));
-                }
-                total = total.saturating_add(meta.len());
-                if total > max_total {
-                    return Err(format!(
-                        "解压目录总体积超出上限（{total} > {max_total} 字节）"
-                    ));
-                }
-            }
-        }
-    }
     Ok(())
 }
 

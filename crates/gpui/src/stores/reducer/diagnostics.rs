@@ -159,3 +159,46 @@ pub fn push_toast(state: &mut AgentState, kind: ToastKind, message: String) {
         state.toasts.drain(0..excess);
     }
 }
+
+/// 当运行时把排队/途中注入消息真正并入模型上下文时向用户弹出反馈 Toast。
+pub(super) fn apply_steer_drained(
+    ev: &zhuye_protocol::event_msg::SteerDrainedEvent,
+    effects: &mut ReduceEffects,
+) {
+    if ev.drained_count > 0 {
+        effects.toasts.push(PendingToast::key(
+            ToastKind::Info,
+            "toast.steerInjected",
+            vec![("count", ev.drained_count.to_string())],
+        ));
+    }
+    if ev.dropped_count > 0 {
+        effects.toasts.push(PendingToast::key(
+            ToastKind::Warn,
+            "toast.steerDropped",
+            vec![("count", ev.dropped_count.to_string())],
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steer_drained_emits_injected_and_dropped_toasts() {
+        let mut effects = ReduceEffects::default();
+        let ev = zhuye_protocol::event_msg::SteerDrainedEvent {
+            turn_id: zhuye_protocol::TurnId::new(),
+            boundary: "step_boundary".into(),
+            drained_count: 2,
+            dropped_count: 1,
+        };
+        apply_steer_drained(&ev, &mut effects);
+        assert_eq!(effects.toasts.len(), 2);
+        assert_eq!(effects.toasts[0].i18n_key, Some("toast.steerInjected"));
+        assert_eq!(effects.toasts[0].kind, ToastKind::Info);
+        assert_eq!(effects.toasts[1].i18n_key, Some("toast.steerDropped"));
+        assert_eq!(effects.toasts[1].kind, ToastKind::Warn);
+    }
+}

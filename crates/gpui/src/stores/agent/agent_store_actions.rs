@@ -143,6 +143,8 @@ impl AgentStore {
         self.state.current.worktree_intent = None;
         push_toast(&mut self.state, ToastKind::Info, toast_msg);
         if let Some(sid) = bound_sid {
+            // 修复原因/依据：转正预分配会话 ID 时重置 seq_tracker，避免继承空窗口滞后状态。
+            self.seq_tracker.reset();
             self.state.current.loaded_session_id = Some(sid.clone());
             if let Some(prefs) = cx.try_global::<PreferencesStore>() {
                 promote_new_session_prefs(prefs, &sid);
@@ -159,6 +161,57 @@ impl AgentStore {
             cx.notify();
         }
         removed
+    }
+
+    /// 从排队列表立即注入消息到当前运行回合（不打断正在执行的工具）；若当前已无运行回合则转为普通提交，防止消息丢失。
+    pub fn steer_now_from_queue(
+        &mut self,
+        id: &str,
+        preview: String,
+        items: Vec<zhuye_protocol::UserInputItem>,
+        workspace: Option<String>,
+        agent: MinimalAgent,
+        cx: &mut Context<Self>,
+    ) {
+        if !queue_remove(&mut self.state, id) {
+            return;
+        }
+        if crate::stores::queue::select_is_turn_running(&self.state) {
+            if let Some(turn_id) = self
+                .state
+                .current
+                .turns
+                .iter()
+                .rev()
+                .find(|t| t.status == crate::stores::types::TurnRunStatus::Streaming)
+                .or_else(|| self.state.current.turns.last())
+                .map(|t| t.id.clone())
+            {
+                let attachments = crate::stores::turns::user_attachments_from_items(&items);
+                if !attachments.is_empty() {
+                    crate::stores::turns::append_item(
+                        &mut self.state.current.turns,
+                        &turn_id,
+                        crate::stores::types::TurnItem::UserAttachments { attachments },
+                    );
+                }
+                if !preview.trim().is_empty() {
+                    crate::stores::turns::append_item(
+                        &mut self.state.current.turns,
+                        &turn_id,
+                        crate::stores::types::TurnItem::UserText { text: preview },
+                    );
+                }
+            }
+            self.steer(
+                items,
+                Some(zhuye_protocol::SteeringPriorityMirror::Now),
+                agent,
+            );
+            cx.notify();
+        } else {
+            self.submit_configured(preview, items, workspace, None, false, None, agent, cx);
+        }
     }
 
     /// 当后台事件通道出现 `LagGap` 丢消息时，按宿主机存活后台线程表校准本地运行态，消除幽灵呼吸灯。

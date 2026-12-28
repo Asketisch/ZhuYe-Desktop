@@ -133,7 +133,7 @@ impl HostedPtyPool {
                     .unwrap_or(-1),
                 None => 0,
             };
-            push_pty_frame(
+            push_pty_frame_reliable(
                 &tx_c,
                 &id,
                 serde_json::json!({ "type": "exit", "code": code }).to_string(),
@@ -215,6 +215,19 @@ fn push_pty_frame(tx: &SidecarFrameTx, id: &str, frame_json: String) {
             id,
             "remote-host IPC 写队列已满或已关闭，丢弃托管 PTY 输出帧"
         );
+    }
+}
+
+fn push_pty_frame_reliable(tx: &SidecarFrameTx, id: &str, frame_json: String) {
+    // 修复原因/依据：EOF exit 帧运行在独立 OS 线程，使用 blocking_send 确保不被高频输出挤掉。
+    if let Ok(bytes) = encode_frame(&HostToRemoteMsg::Push {
+        event: HostPushEvent::HostedPtyEvent {
+            id: id.to_string(),
+            frame_json,
+        },
+    }) && tx.blocking_send(bytes).is_err()
+    {
+        tracing::warn!(id, "remote-host IPC 写队列已关闭，无法投递托管 PTY 退出帧");
     }
 }
 

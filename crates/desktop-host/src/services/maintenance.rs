@@ -148,13 +148,29 @@ fn build_update_info_from_probe(
 
 async fn fetch_validated_bytes(url: &str, accept: &str) -> anyhow::Result<Vec<u8>> {
     let parsed = url::Url::parse(url)?;
-    let is_loopback = parsed
-        .host_str()
-        .is_some_and(|h| h == "127.0.0.1" || h == "::1" || h.eq_ignore_ascii_case("localhost"));
+    let is_loopback = parsed.host_str().is_some_and(|h| {
+        h == "127.0.0.1" || h == "::1" || h == "[::1]" || h.eq_ignore_ascii_case("localhost")
+    });
     if parsed.scheme() != "https" && !(parsed.scheme() == "http" && is_loopback) {
         anyhow::bail!("update URL must use HTTPS (or loopback HTTP for testing)");
     }
-    let client = crate::http_client::quick_8s();
+    // 修复原因/依据：阻止 HTTPS 更新检查请求通过 3xx 重定向降级到明文 HTTP。
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("too many redirects");
+        }
+        if attempt.previous().iter().any(|u| u.scheme() == "https")
+            && attempt.url().scheme() == "http"
+        {
+            return attempt.error("refusing HTTPS to HTTP redirect downgrade");
+        }
+        attempt.follow()
+    });
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .redirect(redirect_policy)
+        .user_agent(concat!("ZhuYe-Desktop/", env!("CARGO_PKG_VERSION")))
+        .build()?;
     let mut resp = client.get(parsed).header("Accept", accept).send().await?;
     if !resp.status().is_success() {
         return Err(anyhow::anyhow!("HTTP {}", resp.status()));

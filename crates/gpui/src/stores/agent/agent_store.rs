@@ -39,6 +39,8 @@ pub struct AgentStore {
     pub(crate) last_turn_notify_at: Option<Instant>,
     pub(crate) pending_permission_sync: bool,
     pub(crate) dock_badge_synced: bool,
+    /// 工作区异步切换期间的目标 `(remote_host, ws_path)`，防止首帧误显「未选择工作区」或首条消息采样成 `Some("")`。
+    pub(crate) pending_workspace_target: Option<(Option<String>, String)>,
 }
 
 impl Default for AgentStore {
@@ -61,6 +63,7 @@ impl AgentStore {
             last_turn_notify_at: None,
             pending_permission_sync: false,
             dock_badge_synced: false,
+            pending_workspace_target: None,
         }
     }
 

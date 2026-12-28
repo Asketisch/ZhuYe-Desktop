@@ -6,8 +6,8 @@ use std::sync::Arc;
 use wasmtime::{StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use zhuye_plugin_api::{
-    DesktopUiEvent, PluginLogLevel, PluginPermission, StatusItemState, UiPatch, UiTone,
-    parse_and_validate_ui_tree, validate_ui_tree,
+    DesktopUiEvent, PluginLogLevel, PluginPermission, UiPatch, UiTone, parse_and_validate_ui_tree,
+    validate_ui_tree,
 };
 use zhuye_wasm::PluginKvStore;
 
@@ -235,12 +235,9 @@ impl wit_full::zhuye::desktop::host_ui::Host for DesktopHostState {
 
     fn set_status_item(&mut self, item_id: String, payload_json: String) -> Result<(), String> {
         self.check_perm(&PluginPermission::UiContribute)?;
-        let state: StatusItemState = serde_json::from_str(&payload_json)
-            .map_err(|e| format!("解析 StatusItemState 失败: {e}"))?;
-        self.mgr
-            .status_items
-            .write()
-            .insert((self.plugin_id.clone(), item_id.clone()), state.clone());
+        let state = self
+            .mgr
+            .insert_status_item(&self.plugin_id, &item_id, &payload_json)?;
         emit_ui_event(
             &self.agent,
             DesktopUiEvent::StatusItemUpdated {

@@ -482,11 +482,11 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
                 }
             }
         }
+        EventMsg::SteerDrained(ev) => diagnostics::apply_steer_drained(ev, &mut effects),
         EventMsg::HookStarted(_)
         | EventMsg::HookFinished(_)
         | EventMsg::HookInvocationRequest(_)
         | EventMsg::SteerQueued(_)
-        | EventMsg::SteerDrained(_)
         | EventMsg::SessionTitleUpdated(_)
         | EventMsg::PendingInteractions(_)
         | EventMsg::SessionForked(_)

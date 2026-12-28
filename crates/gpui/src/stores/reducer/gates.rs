@@ -396,8 +396,10 @@ fn clear_finished_question_gate(
 ) {
     let meta_req_id = output.metadata.get("request_id").and_then(|v| v.as_str());
     let matches = |expected: &str, needle: &str| {
+        // 修复原因/依据：防止其他工具的报错文本偶然包含超时字样而误关闭挂起中的提问卡片。
         matched_tool.is_some_and(|n| n.eq_ignore_ascii_case(expected))
             || (is_error
+                && matched_tool.is_none_or(|n| n.eq_ignore_ascii_case(expected))
                 && output.content.iter().any(|b| match b {
                     ContentBlock::Text { text } => text.contains(needle),
                     _ => false,

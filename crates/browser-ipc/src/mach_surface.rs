@@ -16,11 +16,12 @@ use std::sync::Mutex;
 use sys::{
     DrainOutcome, KERN_SUCCESS, MACH_MSG_PORT_DESCRIPTOR, MACH_MSG_TYPE_COPY_SEND,
     MACH_MSG_TYPE_MOVE_SEND, MACH_MSGH_BITS_COMPLEX, MACH_RCV_LARGE, MACH_RCV_MSG,
-    MACH_RCV_TOO_LARGE, MACH_RCV_TRAILER_AUDIT, MACH_SEND_MSG, MACH_SEND_TIMEOUT, MachMsgBody,
-    MachMsgHeader, MachMsgPortDescriptor, SEND_TIMEOUT_MS, SurfRecvMsg, SurfSendMsg,
-    TASK_BOOTSTRAP_PORT, bootstrap_check_in, bootstrap_look_up, constant_time_u64_eq,
-    destroy_receive_port, drain_oversized_message, mach_msg, mach_port_deallocate, mach_task_self_,
-    release_complex_msg_ports, sanitize_scale, send_wake_message, task_get_special_port,
+    MACH_RCV_TOO_LARGE, MACH_RCV_TRAILER_AUDIT, MACH_SEND_MSG, MACH_SEND_TIMEOUT,
+    MachMsgAuditTrailer, MachMsgBody, MachMsgHeader, MachMsgPortDescriptor, SEND_TIMEOUT_MS,
+    SurfRecvMsg, SurfSendMsg, TASK_BOOTSTRAP_PORT, bootstrap_check_in, bootstrap_look_up,
+    constant_time_u64_eq, destroy_receive_port, destroy_received_msg_descriptors,
+    drain_oversized_message, mach_msg, mach_port_deallocate, mach_task_self_, sanitize_scale,
+    send_wake_message, task_get_special_port,
 };
 
 /// 通过 Mach IPC 零拷贝收到的单帧元数据与 Mach Send Right 句柄。
@@ -175,9 +176,8 @@ impl MachSurfaceServer {
         if kr != KERN_SUCCESS {
             return MachRecvEvent::Closed;
         }
-        let bytes = unsafe { std::slice::from_raw_parts(raw.as_ptr().cast::<u8>(), buf_bytes) };
         if self.is_closed() {
-            release_complex_msg_ports(bytes);
+            destroy_received_msg_descriptors(raw.as_mut_ptr().cast::<u8>(), buf_bytes);
             return MachRecvEvent::Closed;
         }
         let msg = unsafe { std::ptr::read_unaligned(raw.as_ptr().cast::<SurfRecvMsg>()) };
@@ -185,17 +185,20 @@ impl MachSurfaceServer {
             && msg.body.msgh_descriptor_count == 1
             && msg.desc.type_ == MACH_MSG_PORT_DESCRIPTOR
             && msg.desc.name != 0;
+        let valid_trailer =
+            msg.trailer.msgh_trailer_size >= size_of::<MachMsgAuditTrailer>() as u32;
         let sender_pid = msg.trailer.msgh_audit[5];
-        let valid_sender = expected_pid != 0 && sender_pid == expected_pid;
+        let valid_sender = valid_trailer && expected_pid != 0 && sender_pid == expected_pid;
         let valid_cookie = constant_time_u64_eq(msg.cookie, self.cookie);
 
+        // 修复原因/依据：要求 msgh_size 严格等于 SurfSendMsg 并校验审计尾标长度，防止伪造截断或附加字段消息绕过校验。
         if !has_single_port
-            || msg.header.msgh_size < size_of::<SurfSendMsg>() as u32
+            || msg.header.msgh_size != size_of::<SurfSendMsg>() as u32
             || !valid_sender
             || !valid_cookie
         {
-            // 修复原因/依据：拒绝分支按边界钳制释放消息内的全部端口描述符，防止伪造多描述符消息泄漏内核端口。
-            release_complex_msg_ports(bytes);
+            // 修复原因/依据：拒绝分支调用 mach_msg_destroy 释放全部端口、OOL 与 OOL-ports 描述符，防止内核资源泄漏。
+            destroy_received_msg_descriptors(raw.as_mut_ptr().cast::<u8>(), buf_bytes);
             return MachRecvEvent::Rejected;
         }
 
