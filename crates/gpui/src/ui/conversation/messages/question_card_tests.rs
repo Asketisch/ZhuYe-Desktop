@@ -193,6 +193,7 @@ async fn question_card_persists_in_message_list_after_submit_and_supports_tabs(
                             turn_id,
                             usage: TokenUsage::default(),
                             status: TurnStatus::Success,
+                            has_pending_continuation: false,
                         }),
                     ),
                 ],

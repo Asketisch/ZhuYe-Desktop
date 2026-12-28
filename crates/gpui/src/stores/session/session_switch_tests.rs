@@ -314,6 +314,7 @@ fn opening_new_dir_isolates_streaming_session_a_from_home_and_session_b(cx: &mut
                                 turn_id: TurnId::new(),
                                 usage: TokenUsage::default(),
                                 status: TurnStatus::Success,
+                                has_pending_continuation: false,
                             }),
                         ),
                     },

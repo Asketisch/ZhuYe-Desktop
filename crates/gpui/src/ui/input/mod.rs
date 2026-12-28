@@ -3,6 +3,7 @@
 pub mod composer;
 pub mod composer_bar;
 pub mod composer_draft;
+pub mod composer_run_btn;
 pub mod composer_top_bar;
 pub mod pickers;
 pub mod plus_menu;
@@ -11,6 +12,8 @@ pub mod submit;
 
 #[cfg(all(test, feature = "test-support"))]
 mod composer_draft_tests;
+#[cfg(all(test, feature = "test-support"))]
+mod composer_run_btn_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod composer_send_tests;
 #[cfg(all(test, feature = "test-support"))]

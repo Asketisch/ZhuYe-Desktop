@@ -126,6 +126,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
             state.current.remote_status_rev = state.current.remote_status_rev.wrapping_add(1);
         }
         EventMsg::TurnStarted(ev) => {
+            state.current.awaiting_continuation = false;
             let rollout = ev.turn_id.to_string();
             if let Some(t) = state.current.turns.iter_mut().find(|t| t.id == event_id) {
                 t.rollout_id = Some(rollout);
@@ -181,7 +182,8 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
                 }
             }
             clear_turn_pending_interactions(state);
-            effects.drain_queue = true;
+            state.current.awaiting_continuation = ev.has_pending_continuation;
+            effects.drain_queue = ev.status == TurnStatus::Success && !ev.has_pending_continuation;
         }
         EventMsg::TurnAborted(ev) => {
             let rollout_s = ev.turn_id.to_string();
@@ -209,7 +211,7 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
                 }
             }
             clear_turn_pending_interactions(state);
-            effects.drain_queue = true;
+            state.current.awaiting_continuation = false;
         }
         EventMsg::TurnRewound(ev) => {
             if rewind_turns(&mut state.current.turns, ev.to_turn_id.as_deref()) {

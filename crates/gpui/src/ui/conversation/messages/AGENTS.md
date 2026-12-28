@@ -13,7 +13,7 @@
 | `mod.rs` | messages 子域。 |
 | `question_card.rs` | 会话消息流内的只读历史问题选项卡组件（支持多题页签切换、选项高亮、自定义回答展示与块分派 `render_history_question_card_for_block`）。 |
 | `question_card_tests.rs` | 问题选项卡（`ask_user_question`）在消息流中实时展示、页签切换、跳过/超时与历史回放渲染测试。 |
-| `queue_strip.rs` | 排队跟进消息条组件（队列查看、立即发送 steer、移出队列）。 |
+| `queue_strip.rs` | 排队跟进消息条组件（队列查看、Goal/后台命令/续跑等待与未完成留存原因提示、立即注入 steer、移出队列）。 |
 | `scroll_follow.rs` | 对话消息流智能吸底状态机（默认跟随新消息到底部；用户主动上滑让位，滑回底部或切会话/发新消息时恢复）。 |
 | `turn_changes.rs` | 对话单轮末尾「本轮改动」文件列表与就地 Diff 展开卡。 |
 

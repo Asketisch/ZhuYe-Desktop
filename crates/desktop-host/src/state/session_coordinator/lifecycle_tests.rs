@@ -465,6 +465,7 @@ async fn route_event_tracks_foreground_session_running_after_tool_end_until_turn
                 turn_id,
                 usage: Default::default(),
                 status: zhuye_protocol::event_msg::TurnStatus::Success,
+                has_pending_continuation: false,
             }),
         ),
     );

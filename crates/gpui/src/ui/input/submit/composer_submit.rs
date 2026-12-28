@@ -449,6 +449,11 @@ pub(crate) fn set_textarea_value_at_end(
 pub(in crate::ui::input) struct ComposerStoreKey {
     pub(in crate::ui::input) session_id: Option<String>,
     pub(in crate::ui::input) is_running: bool,
+    pub(in crate::ui::input) awaiting_continuation: bool,
+    pub(in crate::ui::input) goal_active: bool,
+    pub(in crate::ui::input) goal_status: Option<zhuye_protocol::GoalStatus>,
+    pub(in crate::ui::input) recoverable_goal_key: Option<String>,
+    pub(in crate::ui::input) has_auto_wake_bg: bool,
     pub(in crate::ui::input) blocking_takeover: bool,
     pub(in crate::ui::input) has_pending_plan: bool,
     pub(in crate::ui::input) permission_mode: String,
@@ -464,6 +469,13 @@ pub(in crate::ui::input) fn read_composer_store_key(
     ComposerStoreKey {
         session_id: st.loaded_session_id().map(str::to_owned),
         is_running: select_is_turn_running(st),
+        awaiting_continuation: st.awaiting_continuation(),
+        goal_active: st.goal_active(),
+        goal_status: store.goal_snapshot().map(|s| s.status),
+        recoverable_goal_key: crate::ui::conversation::chat_goal::goal_resume_card_key(
+            st.recoverable_goal(),
+        ),
+        has_auto_wake_bg: crate::stores::queue::select_has_auto_wake_background_task(st),
         blocking_takeover: st.has_blocking_takeover(),
         has_pending_plan: st.pending_plan().is_some(),
         permission_mode: st.permission_mode().to_string(),

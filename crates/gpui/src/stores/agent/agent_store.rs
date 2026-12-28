@@ -13,7 +13,7 @@ use crate::stores::event_gap::SessionSeqTracker;
 use crate::stores::failover::PlanFailoverController;
 use crate::stores::pending_gates::{filter_stale_plan_request_gates, gates_to_synthetic_events};
 use crate::stores::policy::AutoCompactController;
-use crate::stores::queue::select_is_turn_running;
+use crate::stores::queue::select_should_auto_enqueue_submit;
 use crate::stores::reducer::reduce_event;
 use crate::stores::replay::{
     plan_from_rollout, todos_from_rollout, tokens_from_rollout, turns_from_rollout_with_live,
@@ -341,7 +341,7 @@ impl AgentStore {
         agent: MinimalAgent,
         cx: &mut Context<Self>,
     ) {
-        if select_is_turn_running(&self.state) {
+        if select_should_auto_enqueue_submit(&self.state) {
             crate::stores::queue::enqueue_message(&mut self.state, preview, items, workspace);
             cx.notify();
             return;
@@ -380,8 +380,11 @@ impl AgentStore {
         );
     }
 
-    /// 中断当前运行中回合或指定子代理。
+    /// 中断当前运行中回合或指定子代理（主会话中断同时清除自动续跑等待态）。
     pub fn interrupt(&mut self, child_id: Option<String>, agent: MinimalAgent) {
+        if child_id.is_none() {
+            self.state.current.awaiting_continuation = false;
+        }
         agent.clone().spawn_task(async move {
             let _ = services::agent::interrupt(&agent, child_id).await;
         });

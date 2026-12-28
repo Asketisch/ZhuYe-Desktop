@@ -25,12 +25,14 @@ pub(super) fn apply_background_task_updated(
         output_preview: ev.output_preview.clone(),
         auto_wake: ev.auto_wake,
     };
-    let prev_status = state
+    let prev = state
         .current
         .background_tasks
         .iter()
         .find(|t| t.task_id == ev.task_id)
-        .map(|t| t.status);
+        .map(|t| (t.status, t.auto_wake));
+    let prev_status = prev.map(|(s, _)| s);
+    let prev_auto_wake = prev.is_some_and(|(_, w)| w);
     if let Some(existing) = state
         .current
         .background_tasks
@@ -43,6 +45,15 @@ pub(super) fn apply_background_task_updated(
     }
 
     trim_finished_background_tasks(&mut state.current.background_tasks);
+
+    // 主动终止此前活跃且启用 auto_wake 的后台任务后，引擎不会再发 bg-wake-*，
+    // 需立即重检排空条件；Completed/Failed 则不得置位（防抢跑 bg-wake-* 或异常时误排空）。
+    if ev.status == BackgroundTaskStatusMirror::Killed
+        && prev_status.is_some_and(is_background_task_active)
+        && prev_auto_wake
+    {
+        effects.drain_queue = true;
+    }
 
     // 若后台进程非正常退出且未开启空闲自动唤醒（或已在关闭自动唤醒策略下），给出一次性失败提示。
     if ev.status == BackgroundTaskStatusMirror::Failed

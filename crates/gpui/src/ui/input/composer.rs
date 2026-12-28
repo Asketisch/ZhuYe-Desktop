@@ -14,6 +14,7 @@ use super::composer_bar::{BottomBarProps, render_composer_bottom_bar};
 use super::composer_submit::{
     ComposerStoreKey, read_composer_store_key, set_textarea_value_at_end,
 };
+use crate::app::HostRuntime;
 use crate::i18n::I18nState;
 use crate::stores::queue::select_is_turn_running;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
@@ -433,23 +434,62 @@ impl Render for ComposerView {
                                                     })
                                             }),
                                     )
-                                    .child(render_composer_bottom_bar(
-                                        BottomBarProps {
-                                            plus_popover: plus_popover.into_any_element(),
-                                            left_pickers,
-                                            right_pickers,
-                                            textarea_focus: self.textarea.read(cx).focus_handle(cx),
-                                            send_on_enter,
-                                            send_menu_open: self.send_menu_open,
-                                            is_running,
-                                            is_steer: self.send_mode == SendMode::Steer,
-                                            worktree_creating: self.worktree_creating,
-                                            can_send,
-                                            t: &t,
-                                        },
-                                        self.bottom_bar_actions(can_send, cx),
-                                        cx,
-                                    )),
+                                    .child({
+                                        let loaded_sid = cx
+                                            .try_global::<AgentStoreHandle>()
+                                            .and_then(|h| {
+                                                h.0.read(cx)
+                                                    .state()
+                                                    .loaded_session_id()
+                                                    .map(str::to_owned)
+                                            });
+                                        let live_goal = cx
+                                            .try_global::<HostRuntime>()
+                                            .filter(|rt| {
+                                                loaded_sid.as_deref().is_some_and(|loaded| {
+                                                    rt.agent
+                                                        .bound_session_id()
+                                                        .is_none_or(|bid| bid.to_string() == loaded)
+                                                })
+                                            })
+                                            .and_then(|rt| {
+                                                zhuye_desktop_host::services::agent::goal_snapshot(
+                                                    &rt.agent,
+                                                )
+                                            });
+                                        let run_control = cx
+                                            .try_global::<AgentStoreHandle>()
+                                            .map(|h| {
+                                                super::composer_run_btn::resolve_composer_run_control(
+                                                    h.0.read(cx),
+                                                    live_goal.as_ref(),
+                                                )
+                                            })
+                                            .unwrap_or(
+                                                super::composer_run_btn::ComposerRunControl::Hidden,
+                                            );
+                                        render_composer_bottom_bar(
+                                            BottomBarProps {
+                                                plus_popover: plus_popover.into_any_element(),
+                                                left_pickers,
+                                                right_pickers,
+                                                textarea_focus: self
+                                                    .textarea
+                                                    .read(cx)
+                                                    .focus_handle(cx),
+                                                send_on_enter,
+                                                send_menu_open: self.send_menu_open,
+                                                is_running,
+                                                run_control,
+                                                is_steer: self.send_mode == SendMode::Steer,
+                                                worktree_creating: self.worktree_creating,
+                                                can_send,
+                                                t: &t,
+                                            },
+                                            self.bottom_bar_actions(can_send, cx),
+                                            cx,
+                                        )
+                                    }),
                             ),
                     ),
             )

@@ -1,8 +1,8 @@
 //! 排队跟进消息条组件（队列查看、立即发送 steer、移出队列）。
 
 use gpui_kit::{
-    AnyElement, App, IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled, div,
-    px,
+    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled, div, px,
 };
 
 use crate::app::HostRuntime;
@@ -21,7 +21,26 @@ pub(crate) fn render_queued_strip(
         return div().into_any_element();
     }
     let count = queued.len();
+    let defer_key = cx.try_global::<AgentStoreHandle>().and_then(|h| {
+        let store = h.0.read(cx);
+        use crate::stores::queue::QueueDeferReason;
+        crate::stores::queue::select_queue_defer_reason(store.state(), store.goal_snapshot()).map(
+            |reason| match reason {
+                QueueDeferReason::GoalActive => "dock.queue.waitingGoal",
+                QueueDeferReason::GoalUnfinished => "dock.queue.waitingGoalUnfinished",
+                QueueDeferReason::BackgroundTask => "dock.queue.waitingBackground",
+                QueueDeferReason::AwaitingContinuation => "dock.queue.waitingContinuation",
+                QueueDeferReason::GoalAndBackgroundTask => "dock.queue.waitingGoalAndBackground",
+            },
+        )
+    });
+    let header_text = match defer_key {
+        Some(key) => format!("{} ({count}) · {}", tr("dock.queue", cx), tr(key, cx)),
+        None => format!("{} ({count})", tr("dock.queue", cx)),
+    };
     div()
+        .id("queued-strip")
+        .debug_selector(|| "queued-strip".into())
         .p(px(10.0))
         .rounded(px(RADIUS_MD))
         .bg(t.surface)
@@ -35,7 +54,7 @@ pub(crate) fn render_queued_strip(
                 .text_size(px(t.fs_xs))
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .text_color(t.fg_3)
-                .child(format!("{} ({count})", tr("dock.queue", cx))),
+                .child(header_text),
         )
         .children(queued.into_iter().map(|q| {
             let qid_steer = q.id.clone();

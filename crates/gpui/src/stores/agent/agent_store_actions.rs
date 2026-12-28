@@ -73,16 +73,52 @@ impl AgentStore {
         cx.notify();
     }
 
-    /// 更新当前会话 Goal 模式激活状态，并在退出时清理快照。
+    /// 更新当前会话 Goal 模式激活状态，并在退出时清理快照与续跑等待态。
     pub fn set_goal_active(&mut self, active: bool, clear_snapshot: bool, cx: &mut Context<Self>) {
         self.state.current.goal_active = active;
         if active {
             self.state.current.recoverable_goal = None;
+        } else {
+            self.state.current.awaiting_continuation = false;
         }
         if clear_snapshot {
             self.goal_snapshot = None;
         }
         cx.notify();
+    }
+
+    /// 手动退出 Goal 模式后清零 Goal 状态并立即尝试排空队列（决策 2）。
+    pub fn complete_goal_exit(&mut self, agent: &MinimalAgent, cx: &mut Context<Self>) {
+        self.state.current.goal_active = false;
+        self.state.current.awaiting_continuation = false;
+        self.state.current.recoverable_goal = None;
+        self.goal_snapshot = None;
+        self.try_drain_queued_message(agent, cx);
+        cx.notify();
+    }
+
+    /// 显式放弃可恢复 Goal 断点后立即尝试排空队列（决策 2）。
+    pub fn clear_recoverable_goal_and_drain(
+        &mut self,
+        agent: &MinimalAgent,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.current.recoverable_goal = None;
+        self.try_drain_queued_message(agent, cx);
+        cx.notify();
+    }
+
+    /// 立即向已挂载但处于空闲/暂停态的 Goal 发送继续执行提示（绕过等待期自动入队）。
+    pub fn continue_mounted_goal(
+        &mut self,
+        prompt: String,
+        agent: MinimalAgent,
+        cx: &mut Context<Self>,
+    ) {
+        let items = vec![zhuye_protocol::UserInputItem::Text {
+            text: prompt.clone(),
+        }];
+        self.dispatch_submission_now(prompt, items, None, None, agent, cx);
     }
 
     /// 从宿主机实时同步活跃 Goal 快照与磁盘可恢复侧车（切模型、热重绑或恢复/放弃后调用）。
@@ -210,7 +246,7 @@ impl AgentStore {
             );
             cx.notify();
         } else {
-            self.submit_configured(preview, items, workspace, None, false, None, agent, cx);
+            self.dispatch_submission_now(preview, items, workspace, None, agent, cx);
         }
     }
 

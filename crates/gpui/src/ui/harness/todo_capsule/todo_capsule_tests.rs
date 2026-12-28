@@ -296,6 +296,7 @@ async fn subagent_badges_goal_sync_and_aborted_turn_notice_behave_consistently(
                             turn_id: TurnId::new(),
                             usage: TokenUsage::default(),
                             status: TurnStatus::Success,
+                            has_pending_continuation: false,
                         }),
                     ),
                 ],

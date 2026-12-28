@@ -213,6 +213,7 @@ impl AgentStore {
         let prev_pending = self.pending_interaction_count();
 
         let mut should_refresh_goal = false;
+        let mut has_goal_error_in_batch = false;
         for event in events {
             if self.seq_tracker.observe(event) {
                 need_resync = true;
@@ -226,6 +227,9 @@ impl AgentStore {
             if crate::stores::agent_effects::is_goal_refresh_event(&event.msg) {
                 should_refresh_goal = true;
             }
+            if matches!(&event.msg, EventMsg::Error(err) if err.code.starts_with("GOAL_")) {
+                has_goal_error_in_batch = true;
+            }
             let is_turn_complete = matches!(&event.msg, EventMsg::TurnComplete(_));
             let effects = reduce_event(&mut self.state, event);
             self.materialize_toasts(&effects.toasts, locale);
@@ -233,12 +237,20 @@ impl AgentStore {
             combined_effects.push((is_turn_complete, effects));
         }
 
-        // 先驱动附属 side-effects，再统一发出单次通知（避免流式批内克隆完整 EventMsg）。
-        for (is_turn_complete, effects) in combined_effects {
-            self.dispatch_effects(is_turn_complete, effects, agent, cx);
+        // 先同步 Goal 快照再派发副作用：Goal 达成尾轮 TurnComplete 可即时放行队列，
+        // Goal 仍活跃或异常落盘为 recoverable_goal 时继续拦截自动排空。
+        self.sync_goal_snapshot_for_window(agent, should_refresh_goal);
+        if has_goal_error_in_batch {
+            self.state.current.awaiting_continuation = false;
         }
 
-        self.sync_goal_snapshot_for_window(agent, should_refresh_goal);
+        // 先驱动附属 side-effects，再统一发出单次通知（避免流式批内克隆完整 EventMsg）。
+        for (is_turn_complete, mut effects) in combined_effects {
+            if has_goal_error_in_batch {
+                effects.drain_queue = false;
+            }
+            self.dispatch_effects(is_turn_complete, effects, agent, cx);
+        }
 
         let new_pending = self.pending_interaction_count();
         self.refresh_notifications_and_dock(prev_pending, new_pending, locale, cx);
@@ -290,6 +302,9 @@ impl AgentStore {
                     {
                         self.state.current.recoverable_goal = None;
                     }
+                }
+                if self.state.current.recoverable_goal.is_some() {
+                    self.state.current.awaiting_continuation = false;
                 }
             }
             None => {}

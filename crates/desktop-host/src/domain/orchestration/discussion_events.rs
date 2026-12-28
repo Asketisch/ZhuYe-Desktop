@@ -17,6 +17,7 @@ pub(crate) fn emit_discussion_message(
             MessageKind::Utterance => "utterance",
             MessageKind::Consensus => "consensus",
             MessageKind::Finish => "finish",
+            MessageKind::Handoff => "handoff",
         }
         .into(),
         content: message.content.clone(),

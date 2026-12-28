@@ -2411,6 +2411,10 @@
     "en": "Worktree start branch",
     "zh-CN": "worktree 起点分支"
   },
+  "composer.resumeGoal": {
+    "en": "Resume Goal",
+    "zh-CN": "继续执行目标"
+  },
   "composer.stop": {
     "en": "Stop",
     "zh-CN": "停止"
@@ -2986,6 +2990,26 @@
   "dock.queue.pushNowTip": {
     "en": "Inject into the current turn context at the next safe point without interrupting active tools",
     "zh-CN": "不中断正在执行的工具，在下一个安全点作为用户补充注入当前回合上下文"
+  },
+  "dock.queue.waitingBackground": {
+    "en": "Waiting for background command to finish",
+    "zh-CN": "等待后台命令结束后发送"
+  },
+  "dock.queue.waitingContinuation": {
+    "en": "Waiting for follow-up turn to finish",
+    "zh-CN": "等待后续自动回合结束后发送"
+  },
+  "dock.queue.waitingGoal": {
+    "en": "Waiting for Goal to finish",
+    "zh-CN": "等待 Goal 结束后发送"
+  },
+  "dock.queue.waitingGoalAndBackground": {
+    "en": "Waiting for Goal and background command to finish",
+    "zh-CN": "等待 Goal 与后台命令结束后发送"
+  },
+  "dock.queue.waitingGoalUnfinished": {
+    "en": "Goal unfinished · retained in queue",
+    "zh-CN": "Goal 未完成，消息已保留"
   },
   "dock.queueEmpty": {
     "en": "Nothing queued",
@@ -3710,6 +3734,10 @@
   "harness.corner.goal.budgetShort": {
     "en": "{budget} budget",
     "zh-CN": "预算 {budget}"
+  },
+  "harness.corner.goal.continue": {
+    "en": "Continue goal",
+    "zh-CN": "继续目标"
   },
   "harness.corner.goal.exit": {
     "en": "Exit goal mode",
