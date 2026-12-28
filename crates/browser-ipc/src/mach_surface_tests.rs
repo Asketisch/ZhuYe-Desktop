@@ -84,7 +84,7 @@ fn mach_surface_channel_transfers_verifies_cookie_and_unblocks_on_close() {
 fn drain_len_caps_at_hard_limit_and_collect_ports_clamps_bounds() {
     assert!(compute_drain_len(MAX_DRAIN_BYTES as u32, 0).is_none());
     let first = compute_drain_len(512, 0).expect("合法尺寸应可扩容");
-    assert!(first >= 640 && first <= MAX_DRAIN_BYTES);
+    assert!((640..=MAX_DRAIN_BYTES).contains(&first));
 
     let hdr_sz = size_of::<MachMsgHeader>();
     let body_sz = size_of::<MachMsgBody>();
