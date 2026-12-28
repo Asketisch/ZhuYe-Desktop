@@ -10,7 +10,7 @@
 >
 > Audit scope: `zhuye-agent/crates/**` (42 read-only upstream crates; standalone plugins moved to `Asketisch/ZhuYe-Plugins`) mapped against `crates/desktop-host/src/**` (pure-Rust host layer), `crates/gpui/src/**` (pure-Rust GPUI native frontend), and `crates/browser-{ipc,host}/` (browser IPC & CEF OSR Sidecar).
 
-> Latest audit: submodule `cf32c7a` (based on `0.1.33` `e1b5a63`, previous audit `750e95a`). `cf32c7a` incorporates the full security and reliability fixes (`59f7bcd`, `6ec1078`) and gates local marketplace loopback mock tests behind `test-loopback`, leaving `Op` 46 / `EventMsg` 76 unchanged; **protocol surface remains `Op` 46 / `EventMsg` 76 (in 3-way parity with the exhaustive `crates/gpui/src/stores/reducer.rs` matching and `tests/contracts/` samples), upstream crate inventory remains 42 crates, and `[workspace.dependencies]` stays at 89 keys with `manifest-parity` green**.
+> Latest audit: submodule `7859f01` (based on `0.1.33` `e1b5a63`, previous audit `cf32c7a`). `7859f01` incorporates `c8c63de` (review, CI, and security boundary fixes, including `MessageKind::Handoff`), `6f15855` (`TurnCompleteEvent.has_pending_continuation`, background task `include_failed()` auto-wake filtering, and `GOAL_BUDGET_EXCEEDED` settlement), and refreshes the `protocol_shape.json` snapshot; the desktop layer adapts both `MessageKind::Handoff` and `has_pending_continuation`. **Protocol surface remains `Op` 46 / `EventMsg` 76 (in 3-way parity with the exhaustive `crates/gpui/src/stores/reducer.rs` matching and `tests/contracts/` samples), upstream crate inventory remains 42 crates, and `[workspace.dependencies]` stays at 89 keys with `manifest-parity` green**.
 
 ## Legend
 

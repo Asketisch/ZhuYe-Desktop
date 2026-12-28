@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（42 个只读上游 crate，独立插件已迁出至 `Asketisch/ZhuYe-Plugins`）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `cf32c7a`（基于 `0.1.33` `e1b5a63`，上一审计 `750e95a`）。`cf32c7a` 合入全量安全与可靠性修复（`59f7bcd`、`6ec1078`）并隔离本地 marketplace 回环 mock 测试（`test-loopback` 特性），`Op` 46 / `EventMsg` 76 保持不变；**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
+> 最近审计：submodule `7859f01`（基于 `0.1.33` `e1b5a63`，上一审计 `cf32c7a`）。`7859f01` 合入 `c8c63de`（审查、CI 与安全边界修复，含 `MessageKind::Handoff`）、`6f15855`（`TurnCompleteEvent.has_pending_continuation` 续跑信号、后台任务 `include_failed()` 唤醒过滤与 `GOAL_BUDGET_EXCEEDED` 收口）并刷新 `protocol_shape.json` 快照，桌面端已适配 `MessageKind::Handoff` 与 `has_pending_continuation`；**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
 
 ## 阅读约定
 
