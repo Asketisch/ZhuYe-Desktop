@@ -66,14 +66,15 @@ impl AgentStore {
         self.clear_to_home_with_workspace(None, None, cx);
     }
 
-    /// 清空当前会话绑定并保留目标工作区信息（本地或远程目录点击「新建会话」直达 Hero）。
+    /// 清空当前会话绑定并保留目标工作区信息（本地或远程目录点击「新建会话」直达 Hero），返回过渡代际。
     pub fn clear_to_home_with_workspace(
         &mut self,
         remote_host: Option<String>,
         ws_path: Option<String>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> u64 {
         self.reset_current_for_transition(None, cx);
+        self.pending_workspace_gen = self.pending_workspace_gen.wrapping_add(1);
         self.pending_workspace_target = ws_path
             .as_deref()
             .map(str::trim)
@@ -82,11 +83,14 @@ impl AgentStore {
         self.state.current.remote_host = remote_host;
         self.state.current.workspace = ws_path;
         cx.notify();
+        self.pending_workspace_gen
     }
 
-    /// 工作区异步切换完成或失败后清除过渡态目标。
-    pub fn clear_pending_workspace_target(&mut self, cx: &mut Context<Self>) {
-        if self.pending_workspace_target.take().is_some() {
+    /// 工作区异步切换完成或失败后按代际清除过渡态目标，避免先完成的旧请求误清后续切换目标。
+    pub fn clear_pending_workspace_target(&mut self, expected_gen: u64, cx: &mut Context<Self>) {
+        if self.pending_workspace_gen == expected_gen
+            && self.pending_workspace_target.take().is_some()
+        {
             cx.notify();
         }
     }

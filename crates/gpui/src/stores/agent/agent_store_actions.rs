@@ -11,6 +11,9 @@ use crate::stores::queue::remove_queued_message as queue_remove;
 use crate::stores::reducer::push_toast;
 use crate::stores::types::{PromptState, ToastKind, WorktreeIntent};
 
+type SteerErrorCallback =
+    Box<dyn FnOnce(&mut AgentStore, &str, &mut Context<AgentStore>) + 'static>;
+
 impl AgentStore {
     /// 推入一条全局轻提示并触发 UI 刷新。
     pub fn push_toast(&mut self, kind: ToastKind, message: String, cx: &mut Context<Self>) {
@@ -199,6 +202,52 @@ impl AgentStore {
         removed
     }
 
+    /// 转向消息（`Op::Steer`）；失败时向用户弹出错误提示，避免消息静默丢失。
+    pub fn steer(
+        &self,
+        items: Vec<zhuye_protocol::UserInputItem>,
+        priority: Option<zhuye_protocol::SteeringPriorityMirror>,
+        agent: MinimalAgent,
+        cx: &mut Context<Self>,
+    ) {
+        self.steer_with_recovery(items, priority, agent, None, cx);
+    }
+
+    pub(crate) fn steer_with_recovery(
+        &self,
+        items: Vec<zhuye_protocol::UserInputItem>,
+        priority: Option<zhuye_protocol::SteeringPriorityMirror>,
+        agent: MinimalAgent,
+        on_error: Option<SteerErrorCallback>,
+        cx: &mut Context<Self>,
+    ) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        agent.clone().spawn_task(async move {
+            let res = zhuye_desktop_host::services::agent::steer_typed(
+                &agent,
+                priority.unwrap_or_default(),
+                items,
+            )
+            .await;
+            let _ = tx.send(res);
+        });
+        cx.spawn(async move |weak, cx| {
+            let err_msg = match rx.await {
+                Ok(Ok(_)) => return,
+                Ok(Err(e)) => e.msg,
+                Err(_) => "立即注入任务提前中断".to_string(),
+            };
+            let _ = weak.update(cx, |store, cx| {
+                if let Some(cb) = on_error {
+                    cb(store, &err_msg, cx);
+                } else {
+                    store.push_toast(ToastKind::Error, format!("注入消息失败: {err_msg}"), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// 从排队列表立即注入消息到当前运行回合（不打断正在执行的工具）；若当前已无运行回合则转为普通提交，防止消息丢失。
     pub fn steer_now_from_queue(
         &mut self,
@@ -209,10 +258,18 @@ impl AgentStore {
         agent: MinimalAgent,
         cx: &mut Context<Self>,
     ) {
+        let orig_entry = self
+            .state
+            .queued_messages
+            .iter()
+            .find(|m| m.id == id)
+            .cloned();
         if !queue_remove(&mut self.state, id) {
             return;
         }
         if crate::stores::queue::select_is_turn_running(&self.state) {
+            let mut optimistic_turn_id = None;
+            let mut optimistic_added = 0usize;
             if let Some(turn_id) = self
                 .state
                 .current
@@ -230,19 +287,67 @@ impl AgentStore {
                         &turn_id,
                         crate::stores::types::TurnItem::UserAttachments { attachments },
                     );
+                    optimistic_added += 1;
                 }
                 if !preview.trim().is_empty() {
                     crate::stores::turns::append_item(
                         &mut self.state.current.turns,
                         &turn_id,
-                        crate::stores::types::TurnItem::UserText { text: preview },
+                        crate::stores::types::TurnItem::UserText {
+                            text: preview.clone(),
+                        },
                     );
+                    optimistic_added += 1;
+                }
+                if optimistic_added > 0 {
+                    optimistic_turn_id = Some(turn_id);
                 }
             }
-            self.steer(
+            let preview_rb = preview.clone();
+            let rollback = Box::new(
+                move |store: &mut Self, err_msg: &str, cx: &mut Context<Self>| {
+                    // 修复原因/依据：Op::Steer 失败时回滚尾部乐观消息并重新入队，防止用户消息看似已发却静默丢失。
+                    if let Some(ref tid) = optimistic_turn_id
+                        && let Some(turn) =
+                            store.state.current.turns.iter_mut().find(|t| &t.id == tid)
+                    {
+                        let mut left = optimistic_added;
+                        while left > 0 {
+                            let matches_tail = match turn.items.last() {
+                                Some(crate::stores::types::TurnItem::UserText { text }) => {
+                                    text == &preview_rb
+                                }
+                                Some(crate::stores::types::TurnItem::UserAttachments {
+                                    ..
+                                }) => true,
+                                _ => false,
+                            };
+                            if matches_tail {
+                                turn.items.pop();
+                                left -= 1;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    if let Some(entry) = orig_entry
+                        && !store.state.queued_messages.iter().any(|m| m.id == entry.id)
+                    {
+                        store.state.queued_messages.insert(0, entry);
+                    }
+                    store.push_toast(
+                        ToastKind::Error,
+                        format!("立即注入失败，消息已放回队列: {err_msg}"),
+                        cx,
+                    );
+                },
+            );
+            self.steer_with_recovery(
                 items,
                 Some(zhuye_protocol::SteeringPriorityMirror::Now),
                 agent,
+                Some(rollback),
+                cx,
             );
             cx.notify();
         } else {

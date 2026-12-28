@@ -314,8 +314,13 @@ impl ComposerView {
                 let items = self.prepare_direct_submit(&trimmed_text, enter_plan_mode, cx);
                 let _ = crate::ui::harness::plan_dock::revise_pending_plan_if_any(cx);
                 self.clear_after_send_for(&submit_draft_key, window, cx);
-                store_h.0.update(cx, |store, _| {
-                    store.steer(items, Some(SteeringPriorityMirror::Now), host.agent.clone());
+                store_h.0.update(cx, |store, cx| {
+                    store.steer(
+                        items,
+                        Some(SteeringPriorityMirror::Now),
+                        host.agent.clone(),
+                        cx,
+                    );
                 });
             }
             SubmitIntent::SubmitTask {

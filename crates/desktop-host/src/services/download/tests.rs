@@ -250,3 +250,56 @@ fn enforce_unzip_size_limits_ignores_summary_and_enforces_members() {
         "超出单文件上限的成员行仍必须被拒绝"
     );
 }
+
+#[test]
+fn tar_verbose_rejects_ambiguous_arrow_and_oversized_entries() {
+    let entries = ["link"];
+    assert!(
+        super::archive::parse_symlink_from_tar_verbose(
+            "lrwxr-xr-x user/group 0 2026-01-01 00:00 link -> ../../etc/foo -> bar",
+            &entries
+        )
+        .is_none(),
+        "目标中夹带第二个 ' -> ' 的软链行必须拒绝解析"
+    );
+    let ok = super::archive::parse_symlink_from_tar_verbose(
+        "lrwxr-xr-x user/group 0 2026-01-01 00:00 link -> ../safe",
+        &entries,
+    );
+    assert_eq!(ok, Some(("link", "../safe")));
+
+    let gnu_bomb = b"-rw-r--r-- root/root 300000000 2026-01-01 00:00 big.bin\n";
+    let bsd_bomb = b"-rw-r--r--  0 root root 300000000 Jan  1 00:00 big.bin\n";
+    assert!(super::helpers::enforce_tar_verbose_size_limits(gnu_bomb).is_err());
+    assert!(super::helpers::enforce_tar_verbose_size_limits(bsd_bomb).is_err());
+    let gnu_ok = b"-rw-r--r-- root/root 1024 2026-01-01 00:00 ok.bin\n";
+    assert!(super::helpers::enforce_tar_verbose_size_limits(gnu_ok).is_ok());
+}
+
+#[test]
+fn symlink_chain_crossing_detection_blocks_escape() {
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(std::path::PathBuf::from("a/b/c/s1"));
+    assert!(super::helpers::symlink_target_crosses_symlink(
+        std::path::Path::new("s2"),
+        std::path::Path::new("a/b/c/s1/../../.."),
+        &seen
+    ));
+    assert!(!super::helpers::symlink_target_crosses_symlink(
+        std::path::Path::new("Versions/Current"),
+        std::path::Path::new("A"),
+        &seen
+    ));
+    let mut fw_seen = std::collections::HashSet::new();
+    fw_seen.insert(std::path::PathBuf::from("Framework/Versions/Current"));
+    assert!(!super::helpers::symlink_target_crosses_symlink(
+        std::path::Path::new("Framework/Binary"),
+        std::path::Path::new("Versions/Current/Binary"),
+        &fw_seen
+    ));
+    assert!(super::helpers::symlink_target_crosses_symlink(
+        std::path::Path::new("Framework/Evil"),
+        std::path::Path::new("Versions/Current/../Escape"),
+        &fw_seen
+    ));
+}

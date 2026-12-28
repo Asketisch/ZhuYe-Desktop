@@ -59,11 +59,11 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) {
         self.menu_workspace_path = None;
-        if let Some(h) = cx.try_global::<AgentStoreHandle>().cloned() {
+        let switch_gen = cx.try_global::<AgentStoreHandle>().cloned().map(|h| {
             let rh = remote_host.clone();
             let wp = rh.as_ref().map(|_| ws_path.clone());
-            h.0.update(cx, |s, cx| s.clear_to_home_with_workspace(rh, wp, cx));
-        }
+            h.0.update(cx, |s, cx| s.clear_to_home_with_workspace(rh, wp, cx))
+        });
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             NavController::open_git_worktrees(cx);
             return;
@@ -71,7 +71,7 @@ impl SidebarView {
         let agent = host.agent.clone();
         let is_remote = remote_host.is_some();
         cx.spawn(async move |_, cx| {
-            let _ = host
+            let res = host
                 .spawn_transition(async move {
                     if let Some(rh) = remote_host {
                         services::workspaces::set_remote_workspace(&agent, rh, ws_path, Some(true))
@@ -82,6 +82,7 @@ impl SidebarView {
                 })
                 .await;
             cx.update(|cx| {
+                NavController::finish_workspace_switch_result(switch_gen, res, cx);
                 NavController::go_home_with_remote_policy(is_remote, cx);
                 NavController::open_git_worktrees(cx);
             });

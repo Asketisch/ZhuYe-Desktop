@@ -162,3 +162,112 @@ pub(super) fn enforce_dir_total_size(root: &Path, max_total: u64) -> Result<(), 
     }
     Ok(())
 }
+
+/// 在调用外部 `tar -xf` 前预检 `tar -tvf` 输出中的成员体积，阻断压缩炸弹先写爆磁盘。
+pub(super) fn enforce_tar_verbose_size_limits(verbose_stdout: &[u8]) -> Result<(), String> {
+    let mut total: u64 = 0;
+    for line in String::from_utf8_lossy(verbose_stdout).lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 5 || !is_unzip_member_mode(fields[0]) {
+            continue;
+        }
+        // GNU tar: `-rw-r--r-- user/group 12345 YYYY-MM-DD HH:MM path`（索引 2 为体积）
+        // bsdtar:  `-rw-r--r--  0 user group 12345 Mon DD HH:MM path`（索引 4 为体积）
+        let size_opt = if fields[1].contains('/') {
+            fields[2].parse::<u64>().ok()
+        } else {
+            fields[4].parse::<u64>().ok()
+        };
+        let Some(sz) = size_opt else {
+            continue;
+        };
+        if sz > MAX_ARCHIVE_FILE_BYTES {
+            return Err(format!(
+                "tar 归档单文件超出解压上限（{sz} > {MAX_ARCHIVE_FILE_BYTES} 字节）"
+            ));
+        }
+        total = total.saturating_add(sz);
+        if total > MAX_ARCHIVE_TOTAL_BYTES {
+            return Err(format!(
+                "tar 归档总解压体积超出上限（{total} > {MAX_ARCHIVE_TOTAL_BYTES} 字节）"
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn clean_relative_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        if let std::path::Component::Normal(s) = c {
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// 检查成员路径的任一祖先是否命中已登记的符号链接路径集合。
+pub(super) fn has_symlink_ancestor(
+    rel: &Path,
+    seen_symlinks: &std::collections::HashSet<PathBuf>,
+) -> bool {
+    let mut cur = PathBuf::new();
+    let comps: Vec<_> = rel
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    for seg in comps.iter().take(comps.len().saturating_sub(1)) {
+        cur.push(seg);
+        if seen_symlinks.contains(&cur) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 检查相对软链接目标在词法路径展开时是否穿越任何先前出现的符号链接，
+/// 防止 `s1 -> ../../..` 配合 `s2 -> a/b/c/s1/../../..` 绕过词法深度校验逃逸。
+pub(super) fn symlink_target_crosses_symlink(
+    member: &Path,
+    target: &Path,
+    seen_symlinks: &std::collections::HashSet<PathBuf>,
+) -> bool {
+    if seen_symlinks.is_empty() {
+        return false;
+    }
+    let mut stack: Vec<std::ffi::OsString> = Vec::new();
+    if let Some(parent) = member.parent() {
+        for c in parent.components() {
+            if let std::path::Component::Normal(s) = c {
+                stack.push(s.to_os_string());
+            }
+        }
+    }
+    let mut crossed_symlink = false;
+    for c in target.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                // 回溯时若此前已穿越符号链接或当前指向的完整前缀是先前创建的符号链接，
+                // 则 `..` 将按真实目标展开导致深度失真。
+                let prefix: PathBuf = stack.iter().collect();
+                if crossed_symlink || seen_symlinks.contains(&prefix) {
+                    return true;
+                }
+                stack.pop();
+            }
+            std::path::Component::Normal(s) => {
+                stack.push(s.to_os_string());
+                let prefix: PathBuf = stack.iter().collect();
+                if seen_symlinks.contains(&prefix) {
+                    crossed_symlink = true;
+                }
+            }
+            std::path::Component::RootDir | std::path::Component::Prefix(_) => return true,
+        }
+    }
+    false
+}

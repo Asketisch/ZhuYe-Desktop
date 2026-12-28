@@ -42,6 +42,7 @@ const MAX_LOG_ENTRIES: usize = 1_000;
 pub(crate) struct DesktopPluginManager {
     pub(crate) plugins_root: Option<PathBuf>,
     pub(crate) permissions: PermissionGate,
+    pub(crate) trust_mode: RwLock<zhuye_config::WasmTrustMode>,
     pub(crate) trusted_keys_hex: RwLock<Vec<String>>,
     pub(crate) plugins: RwLock<Vec<LoadedDesktopPlugin>>,
     pub(crate) themes: RwLock<Vec<LoadedThemePack>>,
@@ -64,6 +65,7 @@ impl DesktopPluginManager {
         Self {
             plugins_root: root,
             permissions,
+            trust_mode: RwLock::new(zhuye_config::WasmTrustMode::Off),
             trusted_keys_hex: RwLock::new(Vec::new()),
             plugins: RwLock::new(Vec::new()),
             themes: RwLock::new(Vec::new()),
@@ -83,6 +85,7 @@ impl DesktopPluginManager {
         Self {
             plugins_root: None,
             permissions: PermissionGate::in_memory(),
+            trust_mode: RwLock::new(zhuye_config::WasmTrustMode::Off),
             trusted_keys_hex: RwLock::new(Vec::new()),
             plugins: RwLock::new(Vec::new()),
             themes: RwLock::new(Vec::new()),
@@ -95,6 +98,16 @@ impl DesktopPluginManager {
             status_items: RwLock::new(BTreeMap::new()),
             logs: RwLock::new(VecDeque::new()),
         }
+    }
+
+    /// 将最新 `[plugins.wasm]` 签名信任模式与公钥列表同步至桌面插件运行时。
+    pub(crate) fn sync_wasm_policy(
+        &self,
+        mode: zhuye_config::WasmTrustMode,
+        keys_hex: Vec<String>,
+    ) {
+        *self.trust_mode.write() = mode;
+        *self.trusted_keys_hex.write() = keys_hex;
     }
 
     /// 按插件 ID 获取或懒打开隔离的有界持久化 `PluginKvStore`。

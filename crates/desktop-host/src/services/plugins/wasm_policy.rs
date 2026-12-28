@@ -173,6 +173,7 @@ pub async fn save_plugin_wasm_policy(
         },
     )
     .await?;
+    let _ = crate::services::desktop_plugins::refresh_desktop_plugins(agent);
     Ok(out)
 }
 

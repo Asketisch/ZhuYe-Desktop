@@ -181,6 +181,16 @@ pub(crate) fn group_assets_by_plugin(
     by_plugin
 }
 
+/// 修复原因/依据：索引与校验清单默认不得与安装包同走公共第三方镜像（防双源投毒），
+/// 但须尊重用户显式配置的 `CustomOnly`（如离线内网镜像或测试 MockServer）。
+pub(super) fn checksum_accel(accel: &DownloadAccelerationOptions) -> DownloadAccelerationOptions {
+    let mut out = accel.clone();
+    if out.mode == crate::domain::download_mirrors::MirrorMode::AutoFailover {
+        out.mode = crate::domain::download_mirrors::MirrorMode::DirectFirst;
+    }
+    out
+}
+
 pub(crate) async fn fetch_catalog_index_with_fallback(
     cache_path: Option<&Path>,
     repo: &str,
@@ -219,12 +229,13 @@ pub(crate) async fn fetch_catalog_index_with_fallback(
         Err(e) => return (fallback(), None, false, Some(e)),
     };
 
+    let direct_accel = checksum_accel(accel);
     let idx_url = github_release_asset_url(repo, &catalog_tag, PLUGINS_INDEX_FILENAME);
     let idx_cands =
-        resolve_github_candidates_with_mode(&idx_url, PLUGINS_INDEX_FILENAME, None, accel);
+        resolve_github_candidates_with_mode(&idx_url, PLUGINS_INDEX_FILENAME, None, &direct_accel);
     let sums_url = github_release_asset_url(repo, &catalog_tag, SHA256SUMS_FILENAME);
     let sums_cands =
-        resolve_github_candidates_with_mode(&sums_url, SHA256SUMS_FILENAME, None, accel);
+        resolve_github_candidates_with_mode(&sums_url, SHA256SUMS_FILENAME, None, &direct_accel);
 
     let (idx_res, sums_res) = tokio::join!(
         fetch_text_with_failover(&client, &idx_cands, CATALOG_INDEX_MAX_BYTES),

@@ -377,8 +377,14 @@ fn remove_matching_pending<T>(
         let hit_call = !call_id.is_empty() && id == call_id;
         !(hit_req || hit_meta || hit_call)
     });
-    // 仅当无法匹配 ID 且列表中只剩唯一挂起项时兜底清空，避免误伤并发提问。
-    if items.len() == before && items.len() == 1 {
+    // 仅当缺少显式 request_id（req_id 与 meta_req_id 均为空）且只剩唯一挂起项时兜底清空：
+    // 工具 call_id 与 request_id 不属同一命名空间，不能因 call_id 非空而阻塞超时恢复；
+    // 若传入了未命中的显式 request_id 说明属于其他请求，不得误伤当前提问。
+    if items.len() == before
+        && items.len() == 1
+        && req_id.is_none_or(str::is_empty)
+        && meta_req_id.is_none_or(str::is_empty)
+    {
         items.clear();
     }
 }

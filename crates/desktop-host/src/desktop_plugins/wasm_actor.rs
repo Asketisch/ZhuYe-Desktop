@@ -102,7 +102,8 @@ pub(crate) async fn execute_plugin_call(
     let mem_mb = wasm_spec.effective_memory_limit_mb();
     let world_hint = wasm_spec.world;
     let trusted_keys = mgr.trusted_keys_hex.read().clone();
-    let require_sig = loaded.trust_tier == TrustTier::Verified && !trusted_keys.is_empty();
+    let require_sig = *mgr.trust_mode.read() == zhuye_config::WasmTrustMode::RequireSignature
+        || (loaded.trust_tier == TrustTier::Verified && !trusted_keys.is_empty());
     let config_json = build_redacted_plugin_config_json(agent, &loaded);
     let rt_handle = agent
         .inner

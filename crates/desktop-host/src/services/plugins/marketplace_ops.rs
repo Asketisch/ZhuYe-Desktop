@@ -333,11 +333,19 @@ async fn fetch_marketplace_with_accel(
     default_dest: &Path,
     accel: &DownloadAccelerationOptions,
 ) -> HostResult<PathBuf> {
-    if let MarketplaceSource::Github { repo, r#ref, .. } = source
+    if let MarketplaceSource::Github {
+        repo, r#ref, sha, ..
+    } = source
         && accel.mode != MirrorMode::DirectFirst
     {
-        if let Ok(dest) =
-            download_github_repo_tarball(repo, r#ref.as_deref(), default_dest, accel).await
+        // 修复原因/依据：此前解构丢弃了 sha 字段，默认镜像模式会拉取浮动 HEAD/分支；
+        // 锁定 commit sha 时必须优先使用该 sha。
+        let pinned_ref = sha
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or(r#ref.as_deref());
+        if let Ok(dest) = download_github_repo_tarball(repo, pinned_ref, default_dest, accel).await
         {
             return Ok(dest);
         }
@@ -353,8 +361,16 @@ async fn fetch_marketplace_with_accel(
             }
         }
         Err(err) => {
-            if let MarketplaceSource::Github { repo, r#ref, .. } = source {
-                download_github_repo_tarball(repo, r#ref.as_deref(), default_dest, accel).await
+            if let MarketplaceSource::Github {
+                repo, r#ref, sha, ..
+            } = source
+            {
+                let pinned_ref = sha
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or(r#ref.as_deref());
+                download_github_repo_tarball(repo, pinned_ref, default_dest, accel).await
             } else {
                 Err(HostError {
                     msg: format!("拉取市场失败: {err}"),

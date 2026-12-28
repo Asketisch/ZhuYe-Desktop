@@ -126,46 +126,73 @@ impl CefSidecarEngine {
             let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
         };
 
+        const MAX_PREAUTH_CONNS: usize = 8;
+        const PREAUTH_FRAME_MAX_BYTES: usize = 64 * 1024;
+        const PREAUTH_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut pending = tokio::task::JoinSet::new();
+        let mut poll_tick = tokio::time::interval(std::time::Duration::from_millis(100));
+        poll_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let (mut stream, ready) = loop {
             let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
             if remain.is_zero() {
+                pending.abort_all();
                 kill_and_reap(&mut child);
                 return Err("等待 zhuye-browser-host 认证握手超时".to_string());
             }
             if let Ok(Some(status)) = child.try_wait() {
+                pending.abort_all();
                 return Err(format!("zhuye-browser-host 握手前提前退出: {status}"));
             }
-            let (mut candidate_stream, _) =
-                match tokio::time::timeout(remain, listener.accept()).await {
-                    Ok(Ok(conn)) => conn,
-                    Ok(Err(e)) => {
-                        kill_and_reap(&mut child);
-                        return Err(format!("接收 Sidecar 连接失败: {e}"));
+            tokio::select! {
+                _ = poll_tick.tick() => {}
+                accepted = listener.accept(), if pending.len() < MAX_PREAUTH_CONNS => {
+                    let (mut candidate_stream, _) = match accepted {
+                        Ok(conn) => conn,
+                        Err(e) => {
+                            pending.abort_all();
+                            kill_and_reap(&mut child);
+                            return Err(format!("接收 Sidecar 连接失败: {e}"));
+                        }
+                    };
+                    let expected = auth_token.clone();
+                    pending.spawn(async move {
+                        let first = tokio::time::timeout(
+                            PREAUTH_READ_TIMEOUT,
+                            super::cef_ipc::read_async_frame_bounded(
+                                &mut candidate_stream,
+                                PREAUTH_FRAME_MAX_BYTES,
+                            ),
+                        )
+                        .await
+                        .ok()?
+                        .ok()?;
+                        let msg = serde_json::from_slice::<SidecarToHost>(&first).ok()?;
+                        let token_ok = matches!(
+                            &msg,
+                            SidecarToHost::Ready { auth_token: Some(tok), .. }
+                            if zhuye_browser_ipc::constant_time_eq(
+                                tok.as_bytes(),
+                                expected.as_bytes(),
+                            )
+                        );
+                        token_ok.then_some((candidate_stream, msg))
+                    });
+                }
+                joined = pending.join_next(), if !pending.is_empty() => {
+                    match joined {
+                        Some(Ok(Some(ok_pair))) => {
+                            pending.abort_all();
+                            break ok_pair;
+                        }
+                        Some(_) => {
+                            tracing::warn!("拒绝未携带有效 ZHUYE_SIDECAR_TOKEN 的本地连接尝试");
+                        }
+                        None => {}
                     }
-                    Err(_) => {
-                        kill_and_reap(&mut child);
-                        return Err("等待 zhuye-browser-host 握手连接超时".to_string());
-                    }
-                };
-            let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
-            let Ok(Ok(first)) =
-                tokio::time::timeout(remain, read_async_frame(&mut candidate_stream)).await
-            else {
-                continue;
-            };
-            let Ok(msg) = serde_json::from_slice::<SidecarToHost>(&first) else {
-                continue;
-            };
-            let token_ok = matches!(
-                &msg,
-                SidecarToHost::Ready { auth_token: Some(tok), .. }
-                if zhuye_browser_ipc::constant_time_eq(tok.as_bytes(), auth_token.as_bytes())
-            );
-            if token_ok {
-                break (candidate_stream, msg);
+                }
             }
-            tracing::warn!("拒绝未携带有效 ZHUYE_SIDECAR_TOKEN 的本地连接尝试");
         };
 
         let _ = &mut stream;

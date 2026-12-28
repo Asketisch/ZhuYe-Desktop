@@ -192,7 +192,7 @@ impl SettingsView {
                                 .read(cx)
                                 .current_text(cx)
                                 .to_string();
-                            this.save_raw_toml(host, raw, wh, cx);
+                            this.save_raw_toml(host, raw, wh, false, cx);
                         }
                     });
                 },

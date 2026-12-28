@@ -2,8 +2,8 @@
 
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled, Window, div, px,
+    App, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Styled, Window, div, px,
 };
 use zhuye_desktop_host::services;
 use zhuye_protocol::{ThreadId, TurnId};
@@ -13,14 +13,14 @@ use crate::i18n::I18nState;
 use crate::stores::replay::turns_from_rollout;
 use crate::stores::types::TurnItem;
 use crate::stores::{AgentStoreHandle, PreferencesStore};
-use crate::theme::tokens::{RADIUS_MD, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
+use crate::theme::tokens::{RADIUS_MD, RADIUS_XS, ZhuyeTheme};
 use crate::ui::conversation::activity::{edit_rewind_target_for, rollout_or_turn_id};
 use crate::ui::conversation::chat_remote::compute_chat_chrome_key;
 use crate::ui::conversation::chat_view::ChatView;
 use crate::ui::conversation::message_list::TurnActionHandlers;
 use crate::ui::harness::todo_capsule::collect_workspace_git_meta_async;
 use crate::ui::nav::NavController;
-use crate::ui::primitives::{badge_pill, pill_btn, tr, tr_vars};
+use crate::ui::primitives::{badge_pill, tr, tr_vars};
 use crate::widgets::code_diff::DiffViewerView;
 
 impl ChatView {
@@ -200,6 +200,8 @@ impl ChatView {
             self.sub_error = Some(format!("Invalid subagent session: {child_id}"));
             return;
         };
+        self.sub_replay_seq = self.sub_replay_seq.wrapping_add(1);
+        let req_seq = self.sub_replay_seq;
         self.sub_loading = true;
         self.sub_error = None;
         cx.spawn(async move |weak, cx| {
@@ -207,6 +209,12 @@ impl ChatView {
                 .spawn(async move { services::sessions::replay_session_records(tid).await })
                 .await;
             let _ = weak.update(cx, |this, cx| {
+                // 修复原因/依据：快速切换或关闭子代理视图后丢弃陈旧异步回放结果，避免覆盖当前视图。
+                if this.sub_replay_seq != req_seq
+                    || this.bound_sub_id.as_deref() != Some(child_id.as_str())
+                {
+                    return;
+                }
                 this.sub_loading = false;
                 match res {
                     Ok(Ok(records)) => {
@@ -274,7 +282,9 @@ impl ChatView {
                 .await;
             if let Ok(Ok(_)) = res {
                 let _ = weak.update(cx, |this, cx| {
-                    if let Some(s) = sid {
+                    if let Some(s) = sid
+                        && this.bound_session_id.as_deref() == Some(s.as_str())
+                    {
                         this.load_and_bind(s, cx);
                     }
                 });
@@ -459,40 +469,5 @@ pub(crate) fn render_trajectory_view(
                     }
                 }))
         }))
-        .into_any_element()
-}
-
-/// 渲染主聊天区顶部上下文接近上限警告条与快速压缩按钮。
-pub(crate) fn render_context_warn_banner(pct: u32, t: &ZhuyeTheme, cx: &App) -> AnyElement {
-    div()
-        .mx(px(16.0))
-        .mt(px(8.0))
-        .px(px(10.0))
-        .py(px(6.0))
-        .rounded(px(RADIUS_SM))
-        .bg(t.warn_bg)
-        .flex()
-        .items_center()
-        .justify_between()
-        .child(
-            div()
-                .text_size(px(t.fs_xs))
-                .text_color(t.warn)
-                .child(tr_vars("chat.contextWarn", &[("pct", pct.to_string())], cx)),
-        )
-        .child(
-            pill_btn("ctx-compact", tr("chat.compactBtn", cx), false, t).on_click(|_, _, cx| {
-                if let Some(host) = cx.try_global::<HostRuntime>().cloned() {
-                    cx.spawn(async move |_| {
-                        let _ = host
-                            .spawn_agent(|agent| async move {
-                                services::agent::compact(&agent, None).await
-                            })
-                            .await;
-                    })
-                    .detach();
-                }
-            }),
-        )
         .into_any_element()
 }

@@ -59,7 +59,7 @@ impl SettingsView {
         self.state.raw_toml_editor.update(cx, |ed, cx| {
             ed.set_document("config.toml", &redacted_raw, window, cx)
         });
-        self.save_raw_toml(host, raw, window.window_handle(), cx);
+        self.save_raw_toml(host, raw, window.window_handle(), true, cx);
     }
 
     pub(super) fn save_raw_toml(
@@ -67,6 +67,7 @@ impl SettingsView {
         host: HostRuntime,
         raw: String,
         win_handle: gpui_kit::AnyWindowHandle,
+        rollback_editor: bool,
         cx: &mut Context<Self>,
     ) {
         self.error = None;
@@ -98,29 +99,32 @@ impl SettingsView {
                             None
                         }
                         Ok(Err(e)) => {
-                            // 修复原因/依据：保存失败时回滚乐观更新的配置与编辑器快照，防止界面与磁盘配置脱节。
+                            // 修复原因/依据：仅当调用方（commit_cfg）曾乐观覆盖编辑器时才回滚文档；
+                            // 高级 TOML 手工编辑失败时必须保留用户输入以便就地修正。
                             let prev_cfg = host_for_rollback.agent.cfg_snapshot();
-                            let prev_raw =
+                            let prev_raw = rollback_editor.then(|| {
                                 toml::to_string_pretty(&services::config::redact_config(&prev_cfg))
-                                    .unwrap_or_default();
+                                    .unwrap_or_default()
+                            });
                             this.state.cfg = prev_cfg;
                             this.error = Some(e.msg);
-                            Some((this.state.raw_toml_editor.clone(), prev_raw))
+                            prev_raw.map(|r| (this.state.raw_toml_editor.clone(), r))
                         }
                         // 修复原因/依据：任务 panic 或被取消时会返回 Err(JoinError)，
-                        // 不得落入“已保存”分支发出误导性成功提示，同时回滚乐观配置快照。
+                        // 不得落入“已保存”分支发出误导性成功提示，同时按需回滚乐观配置快照。
                         Err(join_err) => {
                             let prev_cfg = host_for_rollback.agent.cfg_snapshot();
-                            let prev_raw =
+                            let prev_raw = rollback_editor.then(|| {
                                 toml::to_string_pretty(&services::config::redact_config(&prev_cfg))
-                                    .unwrap_or_default();
+                                    .unwrap_or_default()
+                            });
                             this.state.cfg = prev_cfg;
                             this.error = Some(tr_vars(
                                 "toast.saveFailed",
                                 &[("msg", join_err.to_string())],
                                 cx,
                             ));
-                            Some((this.state.raw_toml_editor.clone(), prev_raw))
+                            prev_raw.map(|r| (this.state.raw_toml_editor.clone(), r))
                         }
                     };
                     cx.notify();

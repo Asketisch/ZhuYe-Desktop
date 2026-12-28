@@ -14,9 +14,23 @@ use crate::app::HostRuntime;
 const MAX_BROWSER_INPUT_QUEUE: usize = 128;
 
 /// 有界顺序输入派遣队列：原位合并连续 `MouseMove` 尾帧与同修饰键 `MouseWheel` 滚动增量。
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct BrowserInputQueue {
     inner: Arc<BrowserInputQueueInner>,
+    _lifetime: Arc<WorkerLifetimeGuard>,
+}
+
+impl Default for BrowserInputQueue {
+    fn default() -> Self {
+        let inner = Arc::new(BrowserInputQueueInner::default());
+        let lifetime = Arc::new(WorkerLifetimeGuard {
+            inner: Some(Arc::clone(&inner)),
+        });
+        Self {
+            inner,
+            _lifetime: lifetime,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -24,6 +38,20 @@ struct BrowserInputQueueInner {
     queue: Mutex<VecDeque<BrowserInputEvent>>,
     notify: Notify,
     worker_started: AtomicBool,
+    closed: AtomicBool,
+}
+
+struct WorkerLifetimeGuard {
+    inner: Option<Arc<BrowserInputQueueInner>>,
+}
+
+impl Drop for WorkerLifetimeGuard {
+    fn drop(&mut self) {
+        if let Some(inner) = self.inner.take() {
+            inner.closed.store(true, Ordering::Release);
+            inner.notify.notify_one();
+        }
+    }
 }
 
 impl BrowserInputQueue {
@@ -90,6 +118,9 @@ impl BrowserInputQueue {
                     let next = inner.queue.lock().pop_front();
                     if let Some(ev) = next {
                         let _ = browser::dispatch_input(&agent, ev).await;
+                    } else if inner.closed.load(Ordering::Acquire) {
+                        // 修复原因/依据：所有队列持有者释放后退出 worker，防止泄漏后台任务与 MinimalAgent。
+                        break;
                     } else {
                         inner.notify.notified().await;
                     }

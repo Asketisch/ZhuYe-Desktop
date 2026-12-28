@@ -178,14 +178,21 @@ pub(in crate::browser_backend) async fn dispatch_sidecar_msg(
 pub(in crate::browser_backend) async fn read_async_frame<R: AsyncReadExt + Unpin>(
     reader: &mut R,
 ) -> Result<Vec<u8>, String> {
+    read_async_frame_bounded(reader, MAX_IPC_FRAME_BYTES).await
+}
+
+pub(in crate::browser_backend) async fn read_async_frame_bounded<R: AsyncReadExt + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
     let mut len_buf = [0u8; 4];
     reader
         .read_exact(&mut len_buf)
         .await
         .map_err(|e| format!("读取 Sidecar 帧长度失败: {e}"))?;
     let len = u32::from_le_bytes(len_buf) as usize;
-    if len == 0 || len > MAX_IPC_FRAME_BYTES {
-        return Err(format!("Sidecar 帧长度非法: {len}"));
+    if len == 0 || len > max_bytes {
+        return Err(format!("Sidecar 帧长度非法: {len} (上限 {max_bytes})"));
     }
     let mut buf = vec![0u8; len];
     reader

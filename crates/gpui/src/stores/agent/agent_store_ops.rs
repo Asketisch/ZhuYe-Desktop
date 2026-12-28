@@ -7,8 +7,8 @@ use zhuye_desktop_host::services;
 use zhuye_desktop_host::state::MinimalAgent;
 use zhuye_protocol::event_msg::McpElicitationResponse;
 use zhuye_protocol::{
-    AskUserAnswer, Op, PlanApprovalChoice, PromptSelection, ReviewDecision, SteeringPriorityMirror,
-    Submission, ThreadSettingsOverrides, UserInputItem,
+    AskUserAnswer, Op, PlanApprovalChoice, PromptSelection, ReviewDecision, Submission,
+    ThreadSettingsOverrides, UserInputItem,
 };
 
 use super::agent_store::AgentStore;
@@ -117,18 +117,6 @@ impl AgentStore {
             .await;
         });
         cx.notify();
-    }
-
-    /// 转向消息（`Op::Steer`）。
-    pub fn steer(
-        &self,
-        items: Vec<UserInputItem>,
-        priority: Option<SteeringPriorityMirror>,
-        agent: MinimalAgent,
-    ) {
-        agent.clone().spawn_task(async move {
-            let _ = services::agent::steer_typed(&agent, priority.unwrap_or_default(), items).await;
-        });
     }
 
     /// 新会话 ID 落定或历史会话绑定后同步审批策略、工作模式、提示词与思考强度。

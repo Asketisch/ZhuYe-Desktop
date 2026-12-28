@@ -9,9 +9,10 @@ use crate::theme::tokens::RADIUS_MD;
 use crate::ui::connect::known_hosts_dialog::KnownHostsPrompt;
 use crate::ui::conversation::chat_goal::render_goal_resume_banner;
 use crate::ui::conversation::chat_header::{
-    ChatHeaderOpts, render_chat_header, render_split_diff_panel, render_subagent_view,
+    ChatHeaderOpts, render_chat_header, render_context_warn_banner, render_split_diff_panel,
+    render_subagent_view,
 };
-use crate::ui::conversation::chat_ops::{render_context_warn_banner, render_trajectory_view};
+use crate::ui::conversation::chat_ops::render_trajectory_view;
 use crate::ui::conversation::home::HomeHeroView;
 use crate::ui::conversation::message_list::{MessageListView, TurnActionHandlers};
 use crate::ui::conversation::takeovers::TakeoversView;
@@ -63,6 +64,7 @@ pub struct ChatView {
     pub(crate) git_branch: Option<String>,
     pub(crate) git_summary: Option<(usize, usize)>,
     pub(crate) bind_seq: u64,
+    pub(crate) sub_replay_seq: u64,
     pub(crate) todo_pop_open: bool,
     pub(crate) capsule_sections: CapsulePanelState,
     pub(crate) focus_handle: FocusHandle,
@@ -107,6 +109,7 @@ impl ChatView {
             git_branch: None,
             git_summary: None,
             bind_seq: 0,
+            sub_replay_seq: 0,
             todo_pop_open: capsule_open,
             capsule_sections: CapsulePanelState::default(),
             focus_handle: cx.focus_handle(),

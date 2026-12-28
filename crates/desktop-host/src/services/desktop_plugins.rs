@@ -25,13 +25,16 @@ pub struct DesktopPluginsSnapshot {
 
 /// 重新扫描已启用插件的 `desktop.toml`、主题/语言包与签名状态，并广播给前端。
 pub fn refresh_desktop_plugins(agent: &MinimalAgent) -> DesktopPluginsSnapshot {
-    let (enabled, disabled) = agent.read_cfg(|cfg| {
+    let (enabled, disabled, trust_mode, trusted_keys) = agent.read_cfg(|cfg| {
         (
             cfg.plugins.enabled_plugins.clone(),
             cfg.plugins.disabled_plugins.clone(),
+            cfg.plugins.wasm.trust_mode,
+            cfg.plugins.wasm.trusted_public_keys.clone(),
         )
     });
     let mgr = desktop_plugins::manager_arc(agent);
+    mgr.sync_wasm_policy(trust_mode, trusted_keys);
     let consent_reqs = mgr.reload_from_disk(&enabled, &disabled);
     let (plugins, themes, locales) = mgr.snapshot();
     let errors = mgr.errors.read().clone();
