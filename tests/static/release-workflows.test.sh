@@ -37,8 +37,12 @@ if grep -Fq "e2e-bins-" "$WF_CI"; then
   echo "FAIL: ci.yml 已合并为单机同跑，不应再通过 e2e-bins-* 中转 debug 二进制" >&2
   exit 1
 fi
-if grep -Eq "prefix-key:[[:space:]]*['\"]?v1-dev" "$WF_CI"; then
-  echo "FAIL: ci.yml 不应再保留零命中的 v1-dev 只读缓存步骤" >&2
+if grep -Eq "prefix-key:[[:space:]]*['\"]?v1-dev" "$WF_CI" "$WF_MAIN"; then
+  echo "FAIL: ci.yml / release.yml 不应再保留零命中的 v1-dev 只读缓存步骤" >&2
+  exit 1
+fi
+if grep -Eq "^[[:space:]]{2}e2e-gateway:" "$WF_MAIN"; then
+  echo "FAIL: release.yml 已将 e2e-gateway 并入 gate，不应再保留独立 e2e-gateway job" >&2
   exit 1
 fi
 grep -Fq "cron: '0 20 * * *'" "$WF_CI"

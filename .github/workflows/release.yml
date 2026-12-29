@@ -25,8 +25,9 @@ env:
 
 jobs:
   gate:
-    name: release gate (static + frontend + backend + e2e)
+    name: release gate (static + frontend + backend + e2e + gateway)
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v7
@@ -50,14 +51,6 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: '. -> target'
-          prefix-key: 'v1-dev'
-          shared-key: 'ubuntu-x64'
-          save-if: false
-
       - name: Setup Linux GPUI & Xvfb deps
         uses: ./.github/actions/setup-linux-gpui
         with:
@@ -72,6 +65,21 @@ jobs:
           FRONTEND_SKIP_CHECK: '1'
         run: bash tests/run_all.sh static frontend backend e2e
 
+      # 同机顺序执行无头离线网关全链路，复用已装系统依赖与 target/debug 产物，免起第二台 ubuntu-24.04。
+      # remote_ssh_and_status_server 场景需要现成 zhuye-remote-host（缺失时退化为 cargo build --release 会超时）。
+      - name: Ensure zhuye-remote-host debug binary for gateway suite
+        run: |
+          if [ ! -x target/debug/zhuye-remote-host ]; then
+            cargo build --locked -p remote-host --bin zhuye-remote-host
+          fi
+          echo "ZHUYE_REMOTE_HOST_BIN=$(pwd)/target/debug/zhuye-remote-host" >> "$GITHUB_ENV"
+
+      - name: Run headless desktop e2e gateway suite
+        env:
+          GATE_STRICT: '1'
+          ZHUYE_E2E_JOBS: '4'
+        run: bash tests/run_all.sh e2e-gateway
+
       - name: Upload release review report
         if: always()
         uses: actions/upload-artifact@v7
@@ -84,47 +92,6 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 30
-
-  e2e-gateway:
-    name: release gate (headless e2e gateway)
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout (with submodules)
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: '. -> target'
-          prefix-key: 'v1-dev'
-          shared-key: 'ubuntu-x64'
-          save-if: false
-
-      - name: Setup Linux GPUI system deps
-        uses: ./.github/actions/setup-linux-gpui
-
-      # remote_ssh_and_status_server 场景的 zhuye_remote_connect_install_local
-      # 需要现成 zhuye-remote-host（与 ci.yml e2e-bins artifact 同口径，debug 构建）；
-      # 缺失时会退化到 cargo build --release，远超 60s IPC 等待必超时。
-      - name: Build zhuye-remote-host for install_local scenario
-        run: |
-          cargo build --locked -p remote-host --bin zhuye-remote-host
-          echo "ZHUYE_REMOTE_HOST_BIN=$(pwd)/target/debug/zhuye-remote-host" >> "$GITHUB_ENV"
-
-      - name: Run headless desktop e2e gateway suite
-        env:
-          GATE_STRICT: '1'
-          ZHUYE_E2E_JOBS: '4'
-        run: bash tests/run_all.sh e2e-gateway
 
   build:
     name: build (${{ matrix.label }} / ${{ matrix.bundles }})
@@ -435,7 +402,7 @@ jobs:
 
   release:
     name: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) && 'attach to release' || 'verify release bundle (dry-run)' }}
-    needs: [gate, e2e-gateway, build]
+    needs: [gate, build]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (scripts only)
