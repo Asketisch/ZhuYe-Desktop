@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（42 个只读上游 crate，独立插件已迁出至 `Asketisch/ZhuYe-Plugins`）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `827b192`（基于 `0.1.33` `e1b5a63`，上一审计 `7dc580a`）。`827b192` 合并 `feat/upstream-flow-primitives`（`facade`/`session`/`discussion`：支持会话级隔离覆盖、工厂暴露与讨论参数透传）；无新增协议变体或 crate 变动。**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
+> 最近审计：submodule `4e75bba`（基于 `0.1.34` `d09ebfc`，上一审计 `827b192`）。`d09ebfc` 发版版本 bump 0.1.34（workspace 与三份 SDK 清单），`4e75bba` 大输出测试时间预算按平台分叉（容忍 Windows/ARM 慢速 powershell 启动）；无新增协议变体或 crate 变动。**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
 
 ## 阅读约定
 

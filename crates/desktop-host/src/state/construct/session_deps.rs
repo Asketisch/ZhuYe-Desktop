@@ -114,6 +114,8 @@ pub fn bootstrap_session_m4(
         telemetry,
         compact_prefix_slot: Some(compact_prefix_slot.clone()),
         tools: None,
+        // 上游 facade/exec 同口径:桌面会话暂未接会话级 skill 隔离开关,保持既有加载行为。
+        isolate_skills: false,
     });
     (out, compact_prefix_slot)
 }
@@ -145,6 +147,8 @@ pub fn bootstrap_side_channel_m4(
         // 缓存,不与主对话共享(None 则摘要请求恒走无缓存前缀)。
         compact_prefix_slot: Some(Arc::new(RwLock::new(None))),
         tools,
+        // 同上游 facade/exec 口径:保持既有 skill 加载行为,暂未接隔离开关。
+        isolate_skills: false,
     })
     .deps
 }

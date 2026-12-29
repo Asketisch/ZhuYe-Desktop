@@ -10,7 +10,7 @@
 >
 > Audit scope: `zhuye-agent/crates/**` (42 read-only upstream crates; standalone plugins moved to `Asketisch/ZhuYe-Plugins`) mapped against `crates/desktop-host/src/**` (pure-Rust host layer), `crates/gpui/src/**` (pure-Rust GPUI native frontend), and `crates/browser-{ipc,host}/` (browser IPC & CEF OSR Sidecar).
 
-> Latest audit: submodule `827b192` (based on `0.1.33` `e1b5a63`, previous audit `7dc580a`). `827b192` merges `feat/upstream-flow-primitives` (`facade`/`session`/`discussion`: session-scoped isolation overrides, factory exposure, and discussion parameter passthrough); no new protocol variants or crate additions. **Protocol surface remains `Op` 46 / `EventMsg` 76 (in 3-way parity with the exhaustive `crates/gpui/src/stores/reducer.rs` matching and `tests/contracts/` samples), upstream crate inventory remains 42 crates, and `[workspace.dependencies]` stays at 89 keys with `manifest-parity` green**.
+> Latest audit: submodule `4e75bba` (based on `0.1.34` `d09ebfc`, previous audit `827b192`). `d09ebfc` is the release version bump to 0.1.34 (workspace plus three SDK manifests), and `4e75bba` forks the large-output test time budget by platform (tolerating slow PowerShell startup on Windows/ARM); no new protocol variants or crate additions. **Protocol surface remains `Op` 46 / `EventMsg` 76 (in 3-way parity with the exhaustive `crates/gpui/src/stores/reducer.rs` matching and `tests/contracts/` samples), upstream crate inventory remains 42 crates, and `[workspace.dependencies]` stays at 89 keys with `manifest-parity` green**.
 
 ## Legend
 
