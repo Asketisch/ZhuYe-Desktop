@@ -244,8 +244,7 @@ async fn sidebar_remote_workspace_new_chat_preserves_directory_and_separates_loc
         pump_host(&mut vcx, 15);
         settle(&mut vcx);
     }
-    let picker_row_pt = picker_row_pt
-        .expect("WorkspacePicker 必须展示持久化的 SSH 远程工作区行");
+    let picker_row_pt = picker_row_pt.expect("WorkspacePicker 必须展示持久化的 SSH 远程工作区行");
     vcx.simulate_mouse_move(picker_row_pt, None, Modifiers::default());
     vcx.simulate_click(picker_row_pt, Modifiers::default());
     for _ in 0..400 {
