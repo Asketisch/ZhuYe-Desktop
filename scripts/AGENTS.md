@@ -26,7 +26,7 @@
 | `gc.sh` | Cargo 1.100+ 智能缓存治理：按包/类型/目标保留最新 `GC_KEEP_HASHES` 份去重、清外部 `.rcgu.o`、裁剪非自有增量缓存与 `GC_INC_MAX_MB` 上限 | `bash scripts/gc.sh` / `--dry-run` / `status` / `gc-release-build` / `gc-deep` |
 | `gen-update-keys.sh` | 生成 OTA 自更新的 minisign 密钥对（私钥不入库） | 直接运行（依赖 `minisign -G`） |
 | `gen-latest-json.sh` | 汇总各平台原生安装包生成更新清单 `latest.json`（release CI 专用） | `[--require-formats=] <目录> <版本> <owner/repo> [输出]` |
-| `gen-desktop-release-notes.py` | 扫描 `latest.json` 生成结构化 Fail-Closed Release 下载矩阵正文（含内置 CEF 说明） | `--mode desktop --tag --assets-dir --out` |
+| `gen-desktop-release-notes.py` | 扫描 `latest.json` 生成结构化 Fail-Closed Release 下载矩阵正文（含内置 CEF 说明；`release.yml` 的 `macos-dual` 在单台 `macos-15` 上串行产双架构并拆分 `.cef-cache-arm64`/`.cef-cache-x86_64`） | `--mode desktop --tag --assets-dir --out` |
 | `gen-icons.sh` | `zhuye-agent/res/logo.png` → `assets/icons/` 全套应用图标；`res/clear-logo.png` → 彩色托盘图标 `icon32.png` + `brand-mark.png` | `--check` / `--dry-run` / `--local` / `--tray-keep` |
 | `install.sh` | 装 `zhuye-desktop` 二进制与 `ZhuYe.app` 到本机 | `--prefix=` / `--app-dir=` / `--dry-run` |
 

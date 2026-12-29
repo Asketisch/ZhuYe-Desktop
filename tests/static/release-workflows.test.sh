@@ -25,6 +25,11 @@ grep -Fq "cef-sdk-158.0.7" "$WF_MAIN"
 grep -Fq "windows-11-arm" "$WF_CI"
 grep -Fq "windows-11-arm" "$WF_MAIN"
 grep -Fq "ubuntu-24.04-arm" "$WF_MAIN"
+grep -Fq "os: macos-dual" "$WF_MAIN"
+grep -Fq ".cef-cache-arm64" "$WF_MAIN"
+grep -Fq ".cef-cache-x86_64" "$WF_MAIN"
+grep -Fq "packaging-changes:" "$WF_CI"
+grep -Fq "cron: '0 20 * * *'" "$WF_CI"
 # [profile.release] 必须保持 thin LTO + 16 codegen units，避免 fat LTO + CGU=1 在 CI 耗时过长或 OOM（exit 143）。
 awk '/^\[profile\.release\]$/{f=1;next} /^\[/{f=0} f' "${ROOT}/Cargo.toml" | grep -Fq 'lto = "thin"'
 awk '/^\[profile\.release\]$/{f=1;next} /^\[/{f=0} f' "${ROOT}/Cargo.toml" | grep -Fq 'codegen-units = 16'

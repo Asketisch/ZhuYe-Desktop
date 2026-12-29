@@ -7,8 +7,8 @@
 #   - e2e-gateway：下载 linux 预构建 desktop_ipc_bridge，4 并发跑 12 组 36 离线网关场景（0 Rust 编译/缓存）
 #   - ssh-windows-e2e：下载 windows-x64 预构建二进制，走真实 OpenSSH / askpass 验证（0 Rust 编译/缓存）
 #   - e2e-native-ubuntu / e2e-native-windows：下载预构建 zhuye-desktop 跑原生窗口冒烟（0 Rust 编译/缓存）
-#   - package-and-perf-*（main push / 手动触发）：按平台独立解锁并行打包（--release，与 release.yml 共享 v1-rel 缓存）+ L4 产物审计 + 冷启动检查（Ubuntu 跑全量 release 微基准）
-# 触发策略：自动触发仅限 main push（v* tag 走 release.yml 正式发版）；其余分支与 PR
+#   - package-and-perf-*（ubuntu/windows 随 main push 运行；macos 改为 UTC 20:00 nightly / 手动触发 / 打包链路径变动时运行）：按平台独立解锁并行打包（--release，与 release.yml 共享 v1-rel 缓存）+ L4 产物审计 + 冷启动检查（Ubuntu 跑全量 release 微基准）
+# 触发策略：自动触发仅限 main push（v* tag 走 release.yml 正式发版）与每日 UTC 20:00 macOS 打包缓存预热；其余分支与 PR
 # 不再消耗 Actions 资源，需要时经 scripts/ci_dispatch.sh 手动 workflow_dispatch 任意分支。
 # 缓存策略（零成本 10 GiB 预算）：全库仅写入 5 份 cef-sdk（约 1.94 GB，省略 linux-arm64）
 # 与 5 份 v1-rel（约 6.05–6.26 GB，ci pkg 与 release 共用，省略 linux-arm64），稳态约 8.0 GiB
@@ -18,6 +18,10 @@
 name: ci
 
 on:
+  schedule:
+    # UTC 20:00（北京 04:00）：错开 ZhuYe（19:00/19:20 UTC），仅运行 package-and-perf-macos
+    # 以每日预热 v1-rel-macos-arm64 与 CEF 缓存并维持发布前实测覆盖。
+    - cron: '0 20 * * *'
   push:
     # 自动触发收敛为仅 main push:正式发版由 v* tag 走 release.yml,其余分支与 PR
     # 不再消耗 Actions 资源。docs-only 变更(仅 **.md 与 docs/**)仍不触发本
@@ -42,8 +46,44 @@ env:
   CARGO_INCREMENTAL: '0'
 
 jobs:
+  packaging-changes:
+    name: detect macOS packaging changes
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      macos_pkg: ${{ steps.detect.outputs.macos_pkg }}
+    steps:
+      - name: 判定是否命中 macOS 打包链敏感路径
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # 首次推送或无法比较时 fail-open 触发打包验证，避免漏测。
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            echo "macos_pkg=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files="$(gh api "repos/${REPO}/compare/${BEFORE}...${AFTER}" --jq '.files[].filename' 2>/dev/null || true)"
+          if [ -z "$files" ]; then
+            echo "WARN: compare 未返回文件列表，保守触发 package-and-perf-macos"
+            echo "macos_pkg=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if printf '%s\n' "$files" | grep -Eq '^(scripts/build\.sh|scripts/stage-cef-bundle\.sh|scripts/package-remote-plugin\.sh|crates/browser-host/|crates/gpui/Cargo\.toml|Cargo\.toml|Cargo\.lock|\.github/workflows/(ci|release)\.yml|\.github/actions/|plugins/builtin-plugins\.toml|zhuye-agent$)'; then
+            echo "命中打包链路径变更，触发 package-and-perf-macos"
+            echo "macos_pkg=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "未命中打包链路径变更，日常 push 跳过 package-and-perf-macos（由 UTC 20:00 nightly 覆盖）"
+            echo "macos_pkg=false" >> "$GITHUB_OUTPUT"
+          fi
+
   runner-tests:
     name: test runner & verification
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -60,6 +100,7 @@ jobs:
 
   fmt:
     name: rust fmt
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (with submodules)
@@ -831,8 +872,18 @@ jobs:
 
   package-and-perf-macos:
     name: package audit & perf (macos)
-    needs: rust-macos
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    needs: [rust-macos, packaging-changes]
+    # 仅在每日定时（UTC 20:00 预热缓存）、手动 dispatch 或 main push 命中打包链路径时运行，
+    # 避免日常提交连申 2 次稀缺 macos-15 runner。
+    if: >-
+      ${{ !cancelled() && (
+        github.event_name == 'schedule' ||
+        (
+          (github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.packaging-changes.outputs.macos_pkg == 'true'))
+          && needs.rust-macos.result == 'success'
+        )
+      ) }}
     runs-on: macos-15
     timeout-minutes: 60
     permissions:
@@ -861,10 +912,10 @@ jobs:
           prefix-key: 'v1-rel'
           shared-key: 'macos-arm64'
           cache-all-crates: false
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
       - name: Prune stale release caches (macos-arm64)
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         continue-on-error: true
         shell: bash
         env:

@@ -128,9 +128,10 @@ jobs:
 
   build:
     name: build (${{ matrix.label }} / ${{ matrix.bundles }})
-    # 门禁与 6 平台打包并行执行，最终统一在 release 上传前汇总阻断，避免 macOS 白等 13 分钟。
+    # 门禁与打包并行执行，最终统一在 release 上传前汇总阻断，避免 macOS 白等 13 分钟。
+    # macOS 双架构合入单台 macos-15 串行构建（槽位 2 → 1）；Linux/Windows 保持原生矩阵。
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.timeout }}
     permissions:
       contents: read
       actions: write
@@ -138,36 +139,41 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-arm64
-            label: macos-arm64 (aarch64)
-            runner: macos-15
-            bundles: app,dmg
-            target: ''
-          - os: macos-x86_64
-            label: macos-x86_64
+          - os: macos-dual
+            label: macos-dual (arm64 + x86_64)
             runner: macos-15
             bundles: app,dmg
             target: x86_64-apple-darwin
+            timeout: 120
+            cache-key: macos-arm64
           - os: linux
             label: linux-x86_64
             runner: ubuntu-24.04
             bundles: deb,appimage
             target: ''
+            timeout: 90
+            cache-key: linux
           - os: linux-arm64
             label: linux-arm64 (aarch64)
             runner: ubuntu-24.04-arm
             bundles: deb,appimage
             target: ''
+            timeout: 90
+            cache-key: linux-arm64
           - os: windows-x86_64
             label: windows-x64
             runner: windows-latest
             bundles: setup,msi
             target: x86_64-pc-windows-msvc
+            timeout: 90
+            cache-key: windows-x86_64
           - os: windows-arm64
             label: windows-arm64
             runner: windows-11-arm
             bundles: setup,msi
             target: aarch64-pc-windows-msvc
+            timeout: 90
+            cache-key: windows-arm64
 
     steps:
       - name: Checkout
@@ -223,7 +229,7 @@ jobs:
         with:
           workspaces: '. -> target'
           prefix-key: 'v1-rel'
-          shared-key: ${{ matrix.os }}
+          shared-key: ${{ matrix.cache-key }}
           cache-all-crates: false
           save-if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && matrix.os != 'linux-arm64' }}
 
@@ -233,7 +239,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          CACHE_PREFIX: "v1-rel-${{ matrix.os }}-"
+          CACHE_PREFIX: "v1-rel-${{ matrix.cache-key }}-"
         run: |
           set -euo pipefail
           ids="$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$CACHE_PREFIX" --limit 50 \
@@ -242,14 +248,33 @@ jobs:
             gh cache delete -R "$GITHUB_REPOSITORY" "$id" || true
           done
 
-      - name: Cache CEF SDK binaries
-        if: matrix.os != 'linux-arm64'
+      - name: Cache CEF SDK binaries (single-arch)
+        if: matrix.os != 'linux-arm64' && matrix.os != 'macos-dual'
         uses: actions/cache@v6
         with:
           path: .cef-cache
           key: cef-sdk-158.0.7-${{ matrix.os }}
           restore-keys: |
             cef-sdk-158.0.7-${{ matrix.os }}
+
+      # macOS 双架构同机编译时必须拆分 CEF 缓存目录，严禁共享同一 .cef-cache 互相覆盖。
+      - name: Cache CEF SDK binaries (macos-arm64)
+        if: matrix.os == 'macos-dual'
+        uses: actions/cache@v6
+        with:
+          path: .cef-cache-arm64
+          key: cef-sdk-158.0.7-macos-arm64
+          restore-keys: |
+            cef-sdk-158.0.7-macos-arm64
+
+      - name: Cache CEF SDK binaries (macos-x86_64)
+        if: matrix.os == 'macos-dual'
+        uses: actions/cache@v6
+        with:
+          path: .cef-cache-x86_64
+          key: cef-sdk-158.0.7-macos-x86_64
+          restore-keys: |
+            cef-sdk-158.0.7-macos-x86_64
 
       - name: Setup Linux GPUI, Xvfb, CEF & AppImage deps
         uses: ./.github/actions/setup-linux-gpui
@@ -288,7 +313,9 @@ jobs:
             fi
           fi
 
-      - name: Build native bundles (with built-in CEF OSR)
+      # ── 单架构腿（Linux x64 / Linux ARM64 / Windows x64 / Windows ARM64）──
+      - name: Build native bundles (single-arch, with built-in CEF OSR)
+        if: matrix.os != 'macos-dual'
         shell: bash
         env:
           CEF_PATH: ${{ github.workspace }}/.cef-cache
@@ -298,7 +325,8 @@ jobs:
           bash scripts/build.sh --locked --with-remote-host --bundles=${{ matrix.bundles }}
           ${{ matrix.target != '' && format('--target={0}', matrix.target) || '' }}
 
-      - name: Audit release artifact
+      - name: Audit release artifact (single-arch)
+        if: matrix.os != 'macos-dual'
         shell: bash
         env:
           ARTIFACT_REQUIRED: '1'
@@ -308,8 +336,8 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: bash tests/run_all.sh artifact
 
-      - name: Locate artifacts
-        id: artifacts
+      - name: Locate artifacts (single-arch)
+        if: matrix.os != 'macos-dual'
         shell: bash
         env:
           BUNDLE_ROOT: ${{ matrix.target != '' && format('target/{0}/release/bundle', matrix.target) || 'target/release/bundle' }}
@@ -318,7 +346,8 @@ jobs:
           set -euo pipefail
           bash tests/artifact/stage.sh "$BUNDLE_ROOT" "$BUNDLE_TYPES" artifacts
 
-      - name: Package remote-connect extension archive (standalone Sidecar)
+      - name: Package remote-connect extension archive (single-arch)
+        if: matrix.os != 'macos-dual'
         shell: bash
         env:
           TARGET_TRIPLE: ${{ matrix.target }}
@@ -330,11 +359,77 @@ jobs:
             --out-dir=artifacts \
             ${TARGET_TRIPLE:+--target="${TARGET_TRIPLE}"}
 
-      - name: Upload artifacts
+      - name: Upload artifacts (single-arch)
+        if: matrix.os != 'macos-dual'
         uses: actions/upload-artifact@v7
         with:
           name: zhuye-desktop-${{ matrix.os }}
           path: artifacts/*
+          if-no-files-found: error
+          retention-days: 30
+
+      # ── macOS 双架构串行腿（macos-15：先 arm64 原生，后交叉 x86_64）──
+      - name: Build, audit & stage macOS arm64
+        if: matrix.os == 'macos-dual'
+        shell: bash
+        env:
+          CEF_PATH: ${{ github.workspace }}/.cef-cache-arm64
+          ARTIFACT_REQUIRED: '1'
+          ARTIFACT_EXPECTED: ${{ matrix.bundles }}
+          GATE_STRICT: '1'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -euo pipefail
+          bash scripts/build.sh --locked --with-remote-host --bundles=${{ matrix.bundles }}
+          bash tests/run_all.sh artifact
+          bash tests/artifact/stage.sh target/release/bundle "${{ matrix.bundles }}" artifacts-arm64
+          bash scripts/package-remote-plugin.sh --locked --skip-build --out-dir=artifacts-arm64
+
+      - name: Upload macOS arm64 artifacts
+        if: matrix.os == 'macos-dual'
+        uses: actions/upload-artifact@v7
+        with:
+          name: zhuye-desktop-macos-arm64
+          path: artifacts-arm64/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Reclaim macOS bundle staging headroom before x86_64 cross build
+        if: matrix.os == 'macos-dual'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf artifacts-arm64 target/release/bundle
+          df -h / || true
+          avail_gb="$(df -Pg / | awk 'NR==2 {print int($4)}')"
+          if [ "${avail_gb:-0}" -lt 12 ]; then
+            echo "可用磁盘 ${avail_gb} GiB < 12 GiB，清理 arm64 release 中间构建目录以腾出 x86_64 空间"
+            rm -rf target/release/build target/release/deps
+          fi
+
+      - name: Build, audit & stage macOS x86_64 (cross)
+        if: matrix.os == 'macos-dual'
+        shell: bash
+        env:
+          CEF_PATH: ${{ github.workspace }}/.cef-cache-x86_64
+          ARTIFACT_REQUIRED: '1'
+          ARTIFACT_EXPECTED: ${{ matrix.bundles }}
+          GATE_STRICT: '1'
+          DIST_DIR: target/x86_64-apple-darwin/release/bundle
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -euo pipefail
+          bash scripts/build.sh --locked --with-remote-host --bundles=${{ matrix.bundles }} --target=x86_64-apple-darwin
+          bash tests/run_all.sh artifact
+          bash tests/artifact/stage.sh target/x86_64-apple-darwin/release/bundle "${{ matrix.bundles }}" artifacts-x86_64
+          bash scripts/package-remote-plugin.sh --locked --skip-build --out-dir=artifacts-x86_64 --target=x86_64-apple-darwin
+
+      - name: Upload macOS x86_64 artifacts
+        if: matrix.os == 'macos-dual'
+        uses: actions/upload-artifact@v7
+        with:
+          name: zhuye-desktop-macos-x86_64
+          path: artifacts-x86_64/*
           if-no-files-found: error
           retention-days: 30
 
