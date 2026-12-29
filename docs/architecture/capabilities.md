@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（42 个只读上游 crate，独立插件已迁出至 `Asketisch/ZhuYe-Plugins`）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `7dc580a`（基于 `0.1.33` `e1b5a63`，上一审计 `7337981`）。`7dc580a` 修复 CI 回归：`tools` bash 测试按 Windows cmd.exe 语义分叉命令与断言（进度增量 CRLF 形态、失败退出码改用 `echo >&2`+`exit 1`、超限截断改用 PowerShell 单行长串与 `1>&2` 重定向、大输出用 `powershell` 区间替代 `seq`、SSH 环境透传用例改用 `%VAR%` 展开），`sandbox` `windows_ffi` 的 `build_cmd_script_command_line` 调用点格式化修复；无新增协议变体或 crate 变动。**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
+> 最近审计：submodule `827b192`（基于 `0.1.33` `e1b5a63`，上一审计 `7dc580a`）。`827b192` 合并 `feat/upstream-flow-primitives`（`facade`/`session`/`discussion`：支持会话级隔离覆盖、工厂暴露与讨论参数透传）；无新增协议变体或 crate 变动。**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
 
 ## 阅读约定
 
