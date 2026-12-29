@@ -28,7 +28,19 @@ grep -Fq "ubuntu-24.04-arm" "$WF_MAIN"
 grep -Fq "os: macos-dual" "$WF_MAIN"
 grep -Fq ".cef-cache-arm64" "$WF_MAIN"
 grep -Fq ".cef-cache-x86_64" "$WF_MAIN"
-grep -Fq "packaging-changes:" "$WF_CI"
+grep -Fq "preflight:" "$WF_CI"
+grep -Fq "ci-ubuntu:" "$WF_CI"
+grep -Fq "ci-macos:" "$WF_CI"
+grep -Fq "ci-windows:" "$WF_CI"
+grep -Fq "rm -rf target/debug" "$WF_CI"
+if grep -Fq "e2e-bins-" "$WF_CI"; then
+  echo "FAIL: ci.yml 已合并为单机同跑，不应再通过 e2e-bins-* 中转 debug 二进制" >&2
+  exit 1
+fi
+if grep -Eq "prefix-key:[[:space:]]*['\"]?v1-dev" "$WF_CI"; then
+  echo "FAIL: ci.yml 不应再保留零命中的 v1-dev 只读缓存步骤" >&2
+  exit 1
+fi
 grep -Fq "cron: '0 20 * * *'" "$WF_CI"
 # [profile.release] 必须保持 thin LTO + 16 codegen units，避免 fat LTO + CGU=1 在 CI 耗时过长或 OOM（exit 143）。
 awk '/^\[profile\.release\]$/{f=1;next} /^\[/{f=0} f' "${ROOT}/Cargo.toml" | grep -Fq 'lto = "thin"'
