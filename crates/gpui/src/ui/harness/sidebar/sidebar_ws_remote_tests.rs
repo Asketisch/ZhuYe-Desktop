@@ -232,10 +232,20 @@ async fn sidebar_remote_workspace_new_chat_preserves_directory_and_separates_loc
     vcx.simulate_click(pill_pt, Modifiers::default());
     settle(&mut vcx);
     let picker_ws_sel: &'static str = Box::leak(format!("ws-{remote_key}").into_boxed_str());
-    let picker_row_pt = vcx
-        .debug_bounds(picker_ws_sel)
-        .expect("WorkspacePicker 必须展示持久化的 SSH 远程工作区行")
-        .center();
+    // 修复原因/依据：打开 WorkspacePicker 后 ComposerPickersState::refresh_all 经宿主
+    // 异步刷新 st.workspaces，慢速宿主(实测 macOS CI)单次 settle 后行尚未就绪；
+    // 与步骤 3 的侧栏轮询同因，轮询至目标行可见。
+    let mut picker_row_pt = None;
+    for _ in 0..400 {
+        if let Some(b) = vcx.debug_bounds(picker_ws_sel) {
+            picker_row_pt = Some(b.center());
+            break;
+        }
+        pump_host(&mut vcx, 15);
+        settle(&mut vcx);
+    }
+    let picker_row_pt = picker_row_pt
+        .expect("WorkspacePicker 必须展示持久化的 SSH 远程工作区行");
     vcx.simulate_mouse_move(picker_row_pt, None, Modifiers::default());
     vcx.simulate_click(picker_row_pt, Modifiers::default());
     for _ in 0..400 {
