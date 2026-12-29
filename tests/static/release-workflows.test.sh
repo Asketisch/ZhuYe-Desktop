@@ -46,6 +46,8 @@ if grep -Eq "^[[:space:]]{2}e2e-gateway:" "$WF_MAIN"; then
   exit 1
 fi
 grep -Fq "cron: '0 20 * * *'" "$WF_CI"
+grep -Fq "zhuye-upstream-cli-target" "$WF_CI"
+grep -Fq "cargo build --manifest-path zhuye-agent/Cargo.toml --locked -p cli --bin zhuye" "$WF_CI"
 # [profile.release] 必须保持 thin LTO + 16 codegen units，避免 fat LTO + CGU=1 在 CI 耗时过长或 OOM（exit 143）。
 awk '/^\[profile\.release\]$/{f=1;next} /^\[/{f=0} f' "${ROOT}/Cargo.toml" | grep -Fq 'lto = "thin"'
 awk '/^\[profile\.release\]$/{f=1;next} /^\[/{f=0} f' "${ROOT}/Cargo.toml" | grep -Fq 'codegen-units = 16'

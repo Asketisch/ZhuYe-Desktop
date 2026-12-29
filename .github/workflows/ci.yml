@@ -705,41 +705,67 @@ jobs:
           if (-not [string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
             $headers['Authorization'] = "Bearer $env:GH_TOKEN"
           }
-          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/Asketisch/ZhuYe/releases/tags/$subTag" -Headers $headers
-          $asset = $rel.assets | Where-Object { $_.name -like '*x86_64-pc-windows-msvc.zip' } | Select-Object -First 1
-          if (-not $asset) { throw "Upstream $subTag x86_64-pc-windows-msvc.zip asset not found" }
-          $zipPath = Join-Path $env:TEMP $asset.name
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipPath
-          # 修复原因/依据：强制校验上游 zhuye.exe 压缩包 SHA-256（SHA256SUMS.txt 与 release asset.digest 均存在时须全部一致；两者均缺失则 fail-closed）。
-          $actualSha = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
-          $verified = $false
-          $sumsAsset = $rel.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt' } | Select-Object -First 1
-          if ($sumsAsset) {
-            $sumsPath = Join-Path $env:TEMP 'zhuye-SHA256SUMS.txt'
-            Invoke-WebRequest -Uri $sumsAsset.browser_download_url -OutFile $sumsPath
-            $expectedFromSums = $null
-            foreach ($line in Get-Content $sumsPath) {
-              if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') {
-                if ($Matches[2] -eq $asset.name) {
-                  $expectedFromSums = $Matches[1].ToLowerInvariant()
-                  break
+          $rel = $null
+          try {
+            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/Asketisch/ZhuYe/releases/tags/$subTag" -Headers $headers
+          } catch {
+            $statusCode = $null
+            if ($_.Exception.Response -and $null -ne $_.Exception.Response.StatusCode) {
+              $statusCode = [int]$_.Exception.Response.StatusCode
+            }
+            if ($statusCode -eq 404) {
+              Write-Warning "Upstream release $subTag not published yet (HTTP 404); building zhuye.exe from checked-out zhuye-agent submodule"
+            } else {
+              throw
+            }
+          }
+          if ($null -ne $rel) {
+            $asset = $rel.assets | Where-Object { $_.name -like '*x86_64-pc-windows-msvc.zip' } | Select-Object -First 1
+            if (-not $asset) { throw "Upstream $subTag x86_64-pc-windows-msvc.zip asset not found" }
+            $zipPath = Join-Path $env:TEMP $asset.name
+            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipPath
+            # 修复原因/依据：强制校验上游 zhuye.exe 压缩包 SHA-256（SHA256SUMS.txt 与 release asset.digest 均存在时须全部一致；两者均缺失则 fail-closed）。
+            $actualSha = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
+            $verified = $false
+            $sumsAsset = $rel.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt' } | Select-Object -First 1
+            if ($sumsAsset) {
+              $sumsPath = Join-Path $env:TEMP 'zhuye-SHA256SUMS.txt'
+              Invoke-WebRequest -Uri $sumsAsset.browser_download_url -OutFile $sumsPath
+              $expectedFromSums = $null
+              foreach ($line in Get-Content $sumsPath) {
+                if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') {
+                  if ($Matches[2] -eq $asset.name) {
+                    $expectedFromSums = $Matches[1].ToLowerInvariant()
+                    break
+                  }
                 }
               }
+              if (-not $expectedFromSums) { throw "SHA256SUMS.txt missing checksum entry for $($asset.name)" }
+              if ($actualSha -ne $expectedFromSums) { throw "SHA-256 mismatch against SHA256SUMS.txt: $actualSha != $expectedFromSums" }
+              $verified = $true
             }
-            if (-not $expectedFromSums) { throw "SHA256SUMS.txt missing checksum entry for $($asset.name)" }
-            if ($actualSha -ne $expectedFromSums) { throw "SHA-256 mismatch against SHA256SUMS.txt: $actualSha != $expectedFromSums" }
-            $verified = $true
+            if ($asset.digest -and $asset.digest -match '^sha256:([0-9a-fA-F]{64})$') {
+              $expectedFromDigest = $Matches[1].ToLowerInvariant()
+              if ($actualSha -ne $expectedFromDigest) { throw "SHA-256 mismatch against release digest: $actualSha != $expectedFromDigest" }
+              $verified = $true
+            }
+            if (-not $verified) { throw "No SHA-256 checksum available for upstream asset $($asset.name)" }
+            Expand-Archive -Path $zipPath -DestinationPath (Join-Path $env:TEMP 'zhuye-cli-extract') -Force
+            $zhuyeExe = Get-ChildItem -Path (Join-Path $env:TEMP 'zhuye-cli-extract') -Filter 'zhuye.exe' -Recurse | Select-Object -First 1
+            if (-not $zhuyeExe) { throw "zhuye.exe missing inside upstream release archive" }
+            Copy-Item $zhuyeExe.FullName (Join-Path $binDir 'zhuye.exe') -Force
+          } else {
+            # 修复原因/依据：zhuye-agent submodule 在上游 bump 后可能领先于已发布 tag（如 v0.1.34 尚未发版，
+            # run 52467680913 / 52452323259 均因此 404）；直接从同指针子模块构建可避免漂移且不弱化 auto_upgrade_cli。
+            # 使用 RUNNER_TEMP 作为 target-dir，避免污染桌面端 rust-cache。
+            $cliTarget = Join-Path $env:RUNNER_TEMP 'zhuye-upstream-cli-target'
+            cargo build --manifest-path zhuye-agent/Cargo.toml --locked -p cli --bin zhuye --target-dir $cliTarget
+            if ($LASTEXITCODE -ne 0) { throw "Failed to build zhuye.exe from zhuye-agent submodule ($subTag)" }
+            $builtExe = Join-Path $cliTarget 'debug\zhuye.exe'
+            if (-not (Test-Path -LiteralPath $builtExe)) { throw "zhuye.exe missing after submodule build: $builtExe" }
+            Copy-Item $builtExe (Join-Path $binDir 'zhuye.exe') -Force
+            Remove-Item -Recurse -Force $cliTarget -ErrorAction SilentlyContinue
           }
-          if ($asset.digest -and $asset.digest -match '^sha256:([0-9a-fA-F]{64})$') {
-            $expectedFromDigest = $Matches[1].ToLowerInvariant()
-            if ($actualSha -ne $expectedFromDigest) { throw "SHA-256 mismatch against release digest: $actualSha != $expectedFromDigest" }
-            $verified = $true
-          }
-          if (-not $verified) { throw "No SHA-256 checksum available for upstream asset $($asset.name)" }
-          Expand-Archive -Path $zipPath -DestinationPath (Join-Path $env:TEMP 'zhuye-cli-extract') -Force
-          $zhuyeExe = Get-ChildItem -Path (Join-Path $env:TEMP 'zhuye-cli-extract') -Filter 'zhuye.exe' -Recurse | Select-Object -First 1
-          if (-not $zhuyeExe) { throw "zhuye.exe missing inside upstream release archive" }
-          Copy-Item $zhuyeExe.FullName (Join-Path $binDir 'zhuye.exe') -Force
           $curMachinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
           [Environment]::SetEnvironmentVariable('Path', "$binDir;$curMachinePath", 'Machine')
           $env:Path = "$binDir;$env:Path"
