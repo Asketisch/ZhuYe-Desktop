@@ -1,43 +1,43 @@
 {
   "skills": {
     "agents-map": {
-      "commit": "5f6e07566a129c423c557df770012acc8f9a0d96",
-      "computedHash": "6671710c8d26db912f8c58e12ea4ea985db2e104d972c9f4510ca080e7119e68",
+      "commit": "2e7f5390c1ba78e239d5fa7bc3c65507871708e7",
+      "computedHash": "b64784b400d8599d12c656d988fb3284c5e2850084a21192c0d15939bd06cb04",
       "skillPath": "SKILL.md",
       "source": "Asketisch/agents-map-skill",
       "sourceType": "github"
     },
     "find-skills": {
-      "commit": "aa68c188ed117887708f51c7cc051a837e2f955f",
-      "computedHash": "eef1286b68248a1e06278bc21833a44f61d0bc9bea17a3191cc2a254b15313c7",
+      "commit": "d39719a60cc463f507bec94c362b15b2bdd08a4e",
+      "computedHash": "dbae978a235df400b15918518c12b274a8d31665b0f4114ecfd1154d0e5d6ae1",
       "skillPath": "skills/find-skills/SKILL.md",
       "source": "vercel-labs/skills",
       "sourceType": "github"
     },
     "gpui-kit": {
-      "commit": "8391e276feb98595b7e3aec4ea26bfb1725a5fe8",
-      "computedHash": "4cd19979ed04b027c61286d497efb1b6ba4ff8e02f11cfe3ee4a713d136c2a13",
+      "commit": "1f2938c2a321dfd5de0bdfd0c8f8d88200d35048",
+      "computedHash": "5a77fcfb2eb9764bd2f5e88604b263e34bc578e513c7df0d501ad4e89960ecc6",
       "skillPath": "skills/gpui-kit/SKILL.md",
       "source": "longbridge/gpui-kit",
       "sourceType": "github"
     },
     "gpui-kit-design-guides": {
-      "commit": "8391e276feb98595b7e3aec4ea26bfb1725a5fe8",
+      "commit": "1f2938c2a321dfd5de0bdfd0c8f8d88200d35048",
       "computedHash": "2c1e75bcbaee18aea9908aed7799c5c6eb00b37127b7cec2d9f99bbffe3df3ea",
       "skillPath": "skills/gpui-kit-design-guides/SKILL.md",
       "source": "longbridge/gpui-kit",
       "sourceType": "github"
     },
     "improve-codebase-architecture": {
-      "commit": "0cf239c83ccd814b53e8d526dd7bef0e9a49aca3",
-      "computedHash": "ba3c687d1f7e318ce14494332edac52d2ee8acc79ed5026b2772ee2fbc4212d3",
+      "commit": "558baad362af1352fb24c7998d758ba15ed8d581",
+      "computedHash": "a29257203a34853650b57382c47021713d7124401f57e8c7c7e5347a0fbd9455",
       "skillPath": "skills/engineering/improve-codebase-architecture/SKILL.md",
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
     "rust-async-patterns": {
-      "commit": "ec7a90c03fcb6a453bf79e14de611b23d04c1c53",
-      "computedHash": "286b73077a434af5844dd480e5b98026bea5b31fcfafce3c04405a7392331601",
+      "commit": "6bd882757248cbe78282d8625b61fec169bf3045",
+      "computedHash": "52c7c67b98b153f52f6a1731b29962c139fe6f721954dc4c105cc245aa757c7d",
       "skillPath": "plugins/systems-programming/skills/rust-async-patterns/SKILL.md",
       "source": "wshobson/agents",
       "sourceType": "github"
@@ -71,7 +71,7 @@
       "sourceType": "github"
     },
     "rust-testing": {
-      "commit": "bf100d562a6643406a67a0ec3c63a6b68058112f",
+      "commit": "b5aa19e15c8fd370319ea22f8d1104d42aa0af34",
       "computedHash": "4a16853504a8d9ee1af3abb29e4db9b506ddc46f5ef6bafff45193a1a1a1e520",
       "skillPath": "skills/rust-testing/SKILL.md",
       "source": "affaan-m/ECC",
