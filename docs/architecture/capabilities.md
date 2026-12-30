@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（42 个只读上游 crate，独立插件已迁出至 `Asketisch/ZhuYe-Plugins`）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `0839262`（`v0.1.35`，合入 `desktop-patches` `5994319` 与 `v0.1.34`–`b4eca122` 发版 CI 修复，上一审计 `4e75bba`；配套回归用例 `c8d07bc` 亦已合入 `ZhuYe` `main` `9d4d30a4`）。`38acb47`–`b4eca122` 收敛发版/交叉编译/CDN 重试 CI，`5994319` 修复 `read_before_edit` 写后刷新 `mtime`、Plan 批准重置阶段迭代与抓取计数、非 `web_fetch` 批次抑制同域名提醒、`nudge-final` 提前收口诚实上报 `MaxIterations` 并支持 `max_iterations = 0`（主代理默认无上限，子代理兜底 32 步）；无新增协议变体或 crate 变动。**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
+> 最近审计：submodule `aa4bbdc`（`desktop-patches` 补丁 `aa4bbdc7`，待向上游提 PR）：`mcp` 客户端新增 `mcp_tool_full_name` / `mcp_tool_prefix` / `mcp_server_key` / `sanitize_tool_segment`，将插件作用域 `plugin:<id>:<server>` 等 server 名与工具名规整为 `^[A-Za-z0-9_-]{1,64}$`（非法字符替换 `_`、超长截断并追加 `_<8位SHA-256>`，合法短名逐字节不变），注册/刷新/反注册共用同一前缀函数，修复严格 Anthropic 兼容端点（如 MiniMax）因工具名含 `:`/`@` 整请求 400；配套单测与集成测试通过。上一审计 `0839262`（`v0.1.35`，合入 `desktop-patches` `5994319` 与 `v0.1.34`–`b4eca122` 发版 CI 修复，更早 `4e75bba`；配套回归用例 `c8d07bc` 亦已合入 `ZhuYe` `main` `9d4d30a4`）；`aa4bbdc7` 无新增协议变体或 crate 变动。**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
 
 ## 阅读约定
 
