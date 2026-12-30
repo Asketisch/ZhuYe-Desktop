@@ -24,15 +24,16 @@ pub use misc::{
     list_side_channels, list_wikis, save_page, start_side_channel, toggle_hook,
 };
 pub use remote::{
-    DiscoveredTailscalePeer, QrMatrix, RemoteConfig, RemoteConfigSnapshot, RemoteConnectStage,
-    RemoteExtensionHealth, RemoteHost, RemoteSessionInfo, TailscaleMeshDiscovery,
-    TailscalePeerDevice, TailscaleStatus, TailscaleTrustMode, TailscaleUserProfile,
-    browse_tailscale_peer_dirs, clear_foreground_remote, discover_tailscale_mesh, encode_qr,
-    get_remote_config, is_remote_extension_ready, list_remote_sessions,
-    list_tailscale_peer_sessions, probe_manual_tailscale_peer, remote_bind, remote_connect,
-    remote_connect_with_password, remote_connect_with_progress, remote_disconnect,
-    remote_extension_health, resolve_tailscale_endpoint, set_remote_config, status_server_start,
-    status_server_state, status_server_stop, sync_remote_extension_runtime,
+    DiscoveredTailscalePeer, LiveSessionSummary, QrMatrix, RemoteConfig, RemoteConfigSnapshot,
+    RemoteConnectStage, RemoteExtensionHealth, RemoteHost, RemoteSessionInfo,
+    RemoteWorkspaceSessionEntry, TailscaleMeshDiscovery, TailscalePeerDevice, TailscaleStatus,
+    TailscaleTrustMode, TailscaleUserProfile, browse_tailscale_peer_dirs, clear_foreground_remote,
+    discover_tailscale_mesh, encode_qr, fetch_tailscale_peer_snapshot, get_remote_config,
+    is_remote_extension_ready, list_remote_sessions, list_remote_workspace_sessions,
+    list_tailscale_peer_live_sessions, list_tailscale_peer_sessions, probe_manual_tailscale_peer,
+    remote_bind, remote_connect, remote_connect_with_password, remote_connect_with_progress,
+    remote_disconnect, remote_extension_health, resolve_tailscale_endpoint, set_remote_config,
+    status_server_start, status_server_state, status_server_stop, sync_remote_extension_runtime,
     tailscale_daemon_command, tailscale_detect, tailscale_resume_session,
 };
 pub use remote_ssh::{

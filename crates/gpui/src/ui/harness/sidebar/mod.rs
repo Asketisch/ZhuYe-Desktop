@@ -64,6 +64,11 @@ pub struct SidebarView {
     pub(crate) search_input: Entity<InputState>,
     pub(crate) pending_only: bool,
     pub(crate) sessions: Vec<SessionInfo>,
+    pub(crate) remote_peer_sessions: Vec<SessionInfo>,
+    pub(crate) remote_peer_hosts: std::collections::HashMap<String, String>,
+    pub(crate) remote_running_ids: HashSet<String>,
+    pub(crate) remote_pending_flags:
+        std::collections::HashMap<String, crate::ui::harness::sidebar_row::PendingFlag>,
     pub(crate) forked_ids: HashSet<zhuye_protocol::ThreadId>,
     pub(crate) loading: bool,
     pub(crate) refresh_seq: u64,
@@ -160,6 +165,10 @@ impl SidebarView {
             search_input,
             pending_only: false,
             sessions: Vec::new(),
+            remote_peer_sessions: Vec::new(),
+            remote_peer_hosts: std::collections::HashMap::new(),
+            remote_running_ids: HashSet::new(),
+            remote_pending_flags: std::collections::HashMap::new(),
             forked_ids: HashSet::new(),
             loading: false,
             refresh_seq: 0,
@@ -189,7 +198,7 @@ impl SidebarView {
         this
     }
 
-    /// 异步拉取全量会话列表、分叉会话 ID 集与已登记工作区列表。
+    /// 异步拉取全量会话列表、分叉会话 ID 集、已登记工作区及 Tailscale 远端工作区实时/历史会话。
     pub fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
         let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
             return;
@@ -199,22 +208,69 @@ impl SidebarView {
         self.loading = true;
         cx.spawn(async move |weak, cx| {
             let agent = host.agent.clone();
-            let (list, forked_ids, workspaces) = host
+            let (list, forked_ids, workspaces, remote_entries) = host
                 .spawn(async move {
                     let list =
                         services::sessions::list_sessions(None, None, Some(0)).unwrap_or_default();
                     let forked = services::sessions::list_forked_session_ids(&list);
                     let workspaces =
                         services::workspaces::list_workspaces(&agent).unwrap_or_default();
-                    (list, forked, workspaces)
+                    let mut remote_entries = Vec::new();
+                    if services::connect::is_remote_extension_ready(&agent) {
+                        let ts_targets: Vec<(String, String)> = workspaces
+                            .iter()
+                            .filter(|w| !w.hidden)
+                            .filter_map(|w| {
+                                let host_key = w.remote_host.as_deref()?;
+                                zhuye_desktop_host::parse_tailscale_peer_key(host_key)?;
+                                Some((host_key.to_string(), w.path.clone()))
+                            })
+                            .collect();
+                        if !ts_targets.is_empty() {
+                            let futs = ts_targets.into_iter().map(|(host_key, ws_path)| {
+                                let agent_c = agent.clone();
+                                async move {
+                                    services::connect::list_remote_workspace_sessions(
+                                        &agent_c, &host_key, &ws_path,
+                                    )
+                                    .await
+                                    .unwrap_or_default()
+                                }
+                            });
+                            for batch in futures::future::join_all(futs).await {
+                                remote_entries.extend(batch);
+                            }
+                        }
+                    }
+                    (list, forked, workspaces, remote_entries)
                 })
                 .await
                 .unwrap_or_default();
+            let mut remote_peer_sessions = Vec::with_capacity(remote_entries.len());
+            let mut remote_peer_hosts = std::collections::HashMap::new();
+            let mut remote_running_ids = HashSet::new();
+            let mut remote_pending_flags = std::collections::HashMap::new();
+            for entry in remote_entries {
+                let sid_str = entry.info.session_id.to_string();
+                remote_peer_hosts.insert(sid_str.clone(), entry.host_key);
+                if entry.running {
+                    remote_running_ids.insert(sid_str.clone());
+                }
+                if entry.pending_count > 0 {
+                    remote_pending_flags
+                        .insert(sid_str, crate::ui::harness::sidebar_row::PendingFlag::Ask);
+                }
+                remote_peer_sessions.push(entry.info);
+            }
             let _ = weak.update(cx, |this, cx| {
                 if this.refresh_seq != req_seq {
                     return;
                 }
                 this.sessions = list;
+                this.remote_peer_sessions = remote_peer_sessions;
+                this.remote_peer_hosts = remote_peer_hosts;
+                this.remote_running_ids = remote_running_ids;
+                this.remote_pending_flags = remote_pending_flags;
                 this.forked_ids = forked_ids;
                 this.workspaces = workspaces;
                 this.loading = false;

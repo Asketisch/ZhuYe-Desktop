@@ -25,7 +25,7 @@
   - 校验 `crates/{plugin-api,browser-ipc,browser-host,remote-ipc,remote-host,desktop-host,gpui}` 下所有自有生产、测试与示例 `.rs` 文件均 ≤ 800 行（`tests/static/baseline.json` 中 `file-size-budget` 为空数组 `[]`）；
   - 校验 `crates/gpui/src/ui/` 严格消费 `ZhuyeTheme` 与 `ui/primitives`，禁止硬编码十六进制颜色 `rgb(0x...)` / `rgba(0x...)`；
   - 校验 `crates/gpui/locales/strings.json` 中英映射完整性，以及生产源码中 `tr` / `tr_vars` / `i18n::t` / `PendingToast::key` 字面量键均在词典有定义；
-  - 校验生产代码无 `dbg!` / `todo!` / `unimplemented!` 与硬编码密钥，且工作区成员清单与 `plugins/remote-connect/plugin.toml` 版本统一。
+  - 校验生产代码无 `dbg!` / `todo!` / `unimplemented!` 与硬编码密钥，工作区成员清单版本统一，且 `plugins/remote-connect/plugin.toml` 为独立合法 SemVer。
 - **跨运行时契约奇偶**：
   - `event-parity.mjs`：76 个 `EventMsg` 变体在 `zhuye-protocol`、`crates/gpui/src/stores/reducer.rs`（穷尽无 `_ =>`）与 `tests/contracts/events.json` 三方一致；
   - `op-parity.mjs`：46 个 `Op` 变体在 `zhuye-protocol` 与 `tests/contracts/ops.json` 双边一致；

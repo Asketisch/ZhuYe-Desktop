@@ -88,6 +88,8 @@ impl AgentStore {
             session_id.clone(),
             records,
             Some(&out.permission_mode),
+            out.live_running,
+            out.in_flight_preview.as_ref(),
             agent,
         );
         if !self.state.current.goal_active {
@@ -132,7 +134,7 @@ impl AgentStore {
         agent: &MinimalAgent,
         cx: &mut Context<Self>,
     ) {
-        self.hydrate_from_rollout_records(session_id, typed_records, None, agent);
+        self.hydrate_from_rollout_records(session_id, typed_records, None, false, None, agent);
         cx.notify();
     }
 
@@ -141,12 +143,18 @@ impl AgentStore {
         session_id: String,
         records: &[RolloutRecord],
         authoritative_perm_mode: Option<&str>,
+        remote_running: bool,
+        in_flight_preview: Option<&serde_json::Value>,
         agent: &MinimalAgent,
     ) {
         let host_running = zhuye_protocol::ThreadId::parse_str(&session_id)
             .ok()
-            .is_some_and(|tid| agent.is_session_running(tid));
-        let (replayed_turns, compactions) = turns_from_rollout_with_live(records, host_running);
+            .is_some_and(|tid| agent.is_session_running(tid))
+            || remote_running;
+        let (mut replayed_turns, compactions) = turns_from_rollout_with_live(records, host_running);
+        if let Some(preview) = in_flight_preview {
+            append_in_flight_preview_turn(&mut replayed_turns, preview);
+        }
         let history_truncated = crate::stores::replay::replay_reconcile::detect_truncated_history(
             records,
             &replayed_turns,
@@ -163,6 +171,7 @@ impl AgentStore {
             todos,
             tokens,
             authoritative_perm_mode,
+            remote_running,
             agent,
         );
         self.state.current.history_truncated |= history_truncated;
@@ -183,6 +192,7 @@ impl AgentStore {
         todos: Vec<crate::stores::types::TodoItemState>,
         tokens: Option<crate::stores::types::TokenState>,
         authoritative_perm_mode: Option<&str>,
+        remote_running: bool,
         agent: &MinimalAgent,
     ) {
         if let Some(prev_id) = self.state.current.loaded_session_id.clone()
@@ -273,7 +283,8 @@ impl AgentStore {
             .loaded_session_id
             .as_deref()
             .and_then(|s| zhuye_protocol::ThreadId::parse_str(s).ok())
-            .is_some_and(|tid| agent.is_session_running(tid));
+            .is_some_and(|tid| agent.is_session_running(tid))
+            || remote_running;
         if host_running
             && !cur.is_session_active()
             && let Some(last) = cur.turns.last_mut()
@@ -461,5 +472,149 @@ impl AgentStore {
         if self.state.current.background_tasks.len() != before {
             cx.notify();
         }
+    }
+}
+
+/// 将对端会话快照的 `in_flight_preview` 合并进回放回合尾部，让中途接入立即可见进行中输出与工具调用。
+fn append_in_flight_preview_turn(turns: &mut Vec<Turn>, preview: &serde_json::Value) {
+    let user_text = preview
+        .get("user_text")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let thinking_text = preview
+        .get("thinking_text")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let assistant_text = preview
+        .get("assistant_text")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let tool_calls = preview
+        .get("tool_calls")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if user_text.is_empty()
+        && thinking_text.is_empty()
+        && assistant_text.is_empty()
+        && tool_calls.is_empty()
+    {
+        return;
+    }
+
+    let mut items = Vec::new();
+    if !user_text.is_empty() {
+        let already_in_last = turns.last().is_some_and(|t| {
+            t.items.iter().any(|it| match it {
+                crate::stores::types::TurnItem::UserText { text } => text.trim() == user_text,
+                _ => false,
+            })
+        });
+        if !already_in_last {
+            items.push(crate::stores::types::TurnItem::UserText {
+                text: user_text.to_string(),
+            });
+        }
+    }
+    if !thinking_text.is_empty() {
+        items.push(crate::stores::types::TurnItem::Thinking {
+            text: thinking_text.to_string(),
+            variant: zhuye_protocol::ThinkingDeltaKind::Raw,
+            started_at: None,
+            ended_at: None,
+        });
+    }
+    for tc in tool_calls {
+        let call_id = tc
+            .get("call_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let tool_name = tc
+            .get("tool_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("tool")
+            .to_string();
+        let done = tc.get("done").and_then(|v| v.as_bool()).unwrap_or(false);
+        let is_error = tc
+            .get("is_error")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let status = if !done {
+            crate::stores::types::ToolCallStatus::Running
+        } else if is_error {
+            crate::stores::types::ToolCallStatus::Error
+        } else {
+            crate::stores::types::ToolCallStatus::Done
+        };
+        items.push(crate::stores::types::TurnItem::ToolCall {
+            tool_name,
+            args_summary: String::new(),
+            call_id,
+            status,
+            child_id: None,
+            args_stream: None,
+            output_stream: None,
+        });
+    }
+    if !assistant_text.is_empty() {
+        items.push(crate::stores::types::TurnItem::AssistantText {
+            text: assistant_text.to_string(),
+            streaming: true,
+        });
+    }
+    if items.is_empty() {
+        return;
+    }
+
+    if let Some(last) = turns.last_mut()
+        && last.status == crate::stores::types::TurnRunStatus::Streaming
+    {
+        for it in items {
+            let dup = match &it {
+                crate::stores::types::TurnItem::ToolCall { call_id, .. } if !call_id.is_empty() => {
+                    last.items.iter().any(|old| match old {
+                        crate::stores::types::TurnItem::ToolCall {
+                            call_id: old_id, ..
+                        } => old_id == call_id,
+                        _ => false,
+                    })
+                }
+                crate::stores::types::TurnItem::AssistantText { text, .. } => {
+                    last.items.iter().any(|old| match old {
+                        crate::stores::types::TurnItem::AssistantText { text: old_t, .. } => {
+                            old_t.trim() == text.trim()
+                        }
+                        _ => false,
+                    })
+                }
+                crate::stores::types::TurnItem::Thinking { text, .. } => {
+                    last.items.iter().any(|old| match old {
+                        crate::stores::types::TurnItem::Thinking { text: old_t, .. } => {
+                            old_t.trim() == text.trim()
+                        }
+                        _ => false,
+                    })
+                }
+                _ => false,
+            };
+            if !dup {
+                last.items.push(it);
+            }
+        }
+    } else {
+        turns.push(Turn {
+            id: "remote-in-flight".to_string(),
+            rollout_id: None,
+            items,
+            status: crate::stores::types::TurnRunStatus::Streaming,
+            tokens: None,
+            duration_ms: None,
+            completed_at: None,
+            complete_status: None,
+        });
     }
 }

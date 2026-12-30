@@ -94,7 +94,7 @@ async fn resolve_remote_asset_sha256_checked(
                 None => String::new(),
             };
             return Err(host_err(format!(
-                "当前桌面版本 v{} 尚未在 {} ({}) 发布预编扩展包 {}{detail}；请等待正式 Release 发布或改用本地源码/构建安装",
+                "remote-connect 扩展 v{} 尚未在 {} ({}) 发布预编扩展包 {}{detail}；请等待正式 Release 发布或改用本地源码/构建安装",
                 q.expected_ver, q.repo, q.tag, q.asset_name
             )));
         }

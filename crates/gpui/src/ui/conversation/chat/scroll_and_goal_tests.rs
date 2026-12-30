@@ -293,6 +293,7 @@ async fn truncated_legacy_session_shows_top_notice_and_goal_resume_controls(
                     pending_gates: vec![],
                     prompt_selection: None,
                     recoverable_goal: Some(rec.clone()),
+                    ..Default::default()
                 },
                 &legacy_records,
                 &rt.agent,
@@ -381,6 +382,7 @@ async fn capsule_popover_and_goals_page_resume_paused_goal(cx: &mut TestAppConte
                     pending_gates: vec![],
                     prompt_selection: None,
                     recoverable_goal: Some(rec.clone()),
+                    ..Default::default()
                 },
                 &[],
                 &rt.agent,

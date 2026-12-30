@@ -65,6 +65,7 @@ async fn streaming_session_a_does_not_leak_when_opening_new_dir_or_starting_new_
                     pending_gates: vec![],
                     prompt_selection: None,
                     recoverable_goal: None,
+                    ..Default::default()
                 },
                 &[],
                 &agent,
@@ -185,6 +186,7 @@ async fn streaming_session_a_does_not_leak_when_opening_new_dir_or_starting_new_
                     pending_gates: vec![],
                     prompt_selection: None,
                     recoverable_goal: None,
+                    ..Default::default()
                 },
                 &[],
                 &agent,

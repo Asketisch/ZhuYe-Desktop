@@ -28,7 +28,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CARGO_TOML="$ROOT/Cargo.toml"
 CHANGELOG="$ROOT/docs/development/changelog.md"
-PLUGIN_TOML="$ROOT/plugins/remote-connect/plugin.toml"
 SUBMODULE="$ROOT/zhuye-agent"
 
 die() { echo "FAIL: $*" >&2; exit 1; }
@@ -144,10 +143,10 @@ PYEOF
 
 bump_promote_and_refresh_lock() {
   local old="$1" new="$2"
-  python3 - "$CARGO_TOML" "$CHANGELOG" "$PLUGIN_TOML" "$old" "$new" "$(date +%F)" <<'PYEOF'
+  python3 - "$CARGO_TOML" "$CHANGELOG" "$old" "$new" "$(date +%F)" <<'PYEOF'
 import pathlib, sys
 
-cargo, changelog, plugin_toml, old, new, today = sys.argv[1:7]
+cargo, changelog, old, new, today = sys.argv[1:6]
 
 if old != new:
     p = pathlib.Path(cargo)
@@ -160,13 +159,7 @@ if old != new:
         out.append(ln)
     assert done, f"{cargo} 的 [workspace.package] 段中未找到 version = \"{old}\""
     p.write_text("".join(out), encoding="utf-8")
-
-    # remote-connect 扩展插件版本与根版本同步（tests/static 门禁强制一致）
-    q = pathlib.Path(plugin_toml)
-    text = q.read_text(encoding="utf-8")
-    marker = f'version = "{old}"'
-    assert marker in text, f"{plugin_toml} 中未找到 {marker} —— 请核对插件版本与根版本一致。"
-    q.write_text(text.replace(marker, f'version = "{new}"', 1), encoding="utf-8")
+    # remote-connect 插件独立维护 SemVer，不再随桌面端发版自动 bump。
 
 p = pathlib.Path(changelog)
 text = p.read_text(encoding="utf-8")
@@ -369,7 +362,7 @@ if [ "$MODE" = "prepare" ]; then
     else
       echo "  1. 运行 ./scripts/release_preflight.sh"
     fi
-    echo "  2. bump 版本：${CARGO_TOML} 与 ${PLUGIN_TOML}（${CUR} → ${NEW}）+ cargo check 刷新 Cargo.lock"
+    echo "  2. bump 版本：${CARGO_TOML}（${CUR} → ${NEW}）+ cargo check 刷新 Cargo.lock"
     echo "  3. CHANGELOG「## 未发布」段改题为 ${NEW}，顶部补新「未发布」段"
     echo "  4. git commit -m 'chore(release): v${NEW} —— 版本 bump 与 CHANGELOG 转正'（不打 tag）"
     $NO_PUSH && echo "  5. (--no-push) 不推送 main" \
@@ -389,7 +382,7 @@ if [ "$MODE" = "prepare" ]; then
   bump_promote_and_refresh_lock "$CUR" "$NEW"
   ( cd "$ROOT" && bash tests/static/run.sh ) || die "静态门禁未过 —— 修完再发版。"
 
-  git -C "$ROOT" add "$CARGO_TOML" "$PLUGIN_TOML" "$ROOT/Cargo.lock" "$CHANGELOG"
+  git -C "$ROOT" add "$CARGO_TOML" "$ROOT/Cargo.lock" "$CHANGELOG"
   git -C "$ROOT" commit -m "chore(release): v$NEW —— 版本 bump 与 CHANGELOG 转正"
   echo "✓ 已提交 chore(release): v${NEW}（尚未打 tag）。"
 
@@ -520,7 +513,7 @@ if [ "$MODE" = "one-shot" ]; then
   bump_promote_and_refresh_lock "$CUR" "$NEW"
   ( cd "$ROOT" && bash tests/static/run.sh ) || die "静态门禁未过 —— 修完再发版。"
 
-  git -C "$ROOT" add "$CARGO_TOML" "$PLUGIN_TOML" "$ROOT/Cargo.lock" "$CHANGELOG"
+  git -C "$ROOT" add "$CARGO_TOML" "$ROOT/Cargo.lock" "$CHANGELOG"
   git -C "$ROOT" commit -m "chore(release): v$NEW —— 版本 bump 与 CHANGELOG 转正"
   git -C "$ROOT" tag -a "v$NEW" -m "烛夜桌面 v$NEW (Rust GPUI)"
 

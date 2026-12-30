@@ -46,8 +46,8 @@ impl SidebarView {
         pinned_set: &HashSet<String>,
         cx: &App,
     ) -> SidebarGroups {
-        let mut running_ids = HashSet::new();
-        let mut pending_flags: HashMap<String, PendingFlag> = HashMap::new();
+        let mut running_ids = self.remote_running_ids.clone();
+        let mut pending_flags: HashMap<String, PendingFlag> = self.remote_pending_flags.clone();
         if let Some(h) = cx.try_global::<AgentStoreHandle>() {
             let store = h.0.read(cx);
             for rid in store.background_running_ids() {
@@ -80,7 +80,12 @@ impl SidebarView {
             .and_then(|rt| rt.agent.foreground_remote_workspace());
         let active_ws = active_workspace_path(cx);
         let active_ws_remote_host = remote_ws_opt.as_ref().map(|(h, _)| h.clone());
-        let remote_hosts_by_sid = collect_remote_hosts_by_sid(cx);
+        let mut remote_hosts_by_sid = collect_remote_hosts_by_sid(cx);
+        for (sid, host) in &self.remote_peer_hosts {
+            remote_hosts_by_sid
+                .entry(sid.clone())
+                .or_insert_with(|| host.clone());
+        }
 
         let mut children_map: HashMap<String, Vec<SessionInfo>> = HashMap::new();
         let mut top_sessions: Vec<SessionInfo> = Vec::new();

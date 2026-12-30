@@ -4,10 +4,10 @@ use serde::Serialize;
 use tokio::sync::mpsc::UnboundedSender;
 use zhuye_protocol::SessionInfo;
 pub use zhuye_remote_ipc::{
-    DiscoveredTailscalePeer, QrMatrix, RemoteConfig, RemoteConnectStage, RemoteDirBrowseListing,
-    RemoteExtensionHealth, RemoteHost, RemoteSessionInfo, SidecarRequest, SidecarResponse,
-    TailscaleMeshDiscovery, TailscalePeerDevice, TailscalePeerEndpoint, TailscaleStatus,
-    TailscaleTrustMode, TailscaleUserProfile, encode_qr,
+    DiscoveredTailscalePeer, LiveSessionSummary, QrMatrix, RemoteConfig, RemoteConnectStage,
+    RemoteDirBrowseListing, RemoteExtensionHealth, RemoteHost, RemoteSessionInfo, SidecarRequest,
+    SidecarResponse, TailscaleMeshDiscovery, TailscalePeerDevice, TailscalePeerEndpoint,
+    TailscaleStatus, TailscaleTrustMode, TailscaleUserProfile, encode_qr,
 };
 
 use crate::error::{HostError, HostResult};
@@ -273,6 +273,193 @@ pub async fn list_tailscale_peer_sessions(
             msg: "Sidecar 返回非预期 ListPeerSessions 响应".into(),
         }),
     }
+}
+
+/// 拉取同账户 Tailscale 节点当前打开的实时会话列表（foreground / background / hosted）。
+pub async fn list_tailscale_peer_live_sessions(
+    agent: &MinimalAgent,
+    endpoint: &TailscalePeerEndpoint,
+) -> HostResult<Vec<LiveSessionSummary>> {
+    match remote_ext::call_sidecar(
+        agent,
+        SidecarRequest::ListPeerLiveSessions {
+            endpoint: endpoint.clone(),
+        },
+    )
+    .await?
+    {
+        SidecarResponse::LiveSessions(list) => Ok(list),
+        _ => Err(HostError {
+            msg: "Sidecar 返回非预期 ListPeerLiveSessions 响应".into(),
+        }),
+    }
+}
+
+/// 拉取同账户 Tailscale 节点指定会话快照（包含历史记录、运行态、挂起交互与在途流预览）。
+pub async fn fetch_tailscale_peer_snapshot(
+    agent: &MinimalAgent,
+    endpoint: &TailscalePeerEndpoint,
+    sid: &str,
+    workspace: Option<&str>,
+) -> HostResult<serde_json::Value> {
+    match remote_ext::call_sidecar(
+        agent,
+        SidecarRequest::FetchPeerSessionSnapshot {
+            endpoint: endpoint.clone(),
+            sid: sid.to_string(),
+            workspace: workspace.map(ToOwned::to_owned),
+        },
+    )
+    .await?
+    {
+        SidecarResponse::Json(v) => Ok(v),
+        _ => Err(HostError {
+            msg: "Sidecar 返回非预期 FetchPeerSessionSnapshot 响应".into(),
+        }),
+    }
+}
+
+/// 合并远端某工作区的实时会话与历史会话条目。
+#[derive(Debug, Clone)]
+pub struct RemoteWorkspaceSessionEntry {
+    pub info: SessionInfo,
+    pub host_key: String,
+    pub running: bool,
+    pub pending_count: usize,
+    pub slot: Option<String>,
+    pub readonly: bool,
+}
+
+fn remote_ws_match_key(raw: &str) -> String {
+    let norm = crate::workspace::normalize_remote_path(raw);
+    if norm == "/" {
+        norm
+    } else {
+        norm.trim_end_matches('/').to_string()
+    }
+}
+
+/// 并发拉取指定 Tailscale 节点工作区的实时会话与历史会话并合并（自动登记元数据供点击直连）。
+pub async fn list_remote_workspace_sessions(
+    agent: &MinimalAgent,
+    host_key: &str,
+    workspace: &str,
+) -> HostResult<Vec<RemoteWorkspaceSessionEntry>> {
+    let ep = resolve_tailscale_endpoint(agent, host_key)
+        .await
+        .ok_or_else(|| HostError {
+            msg: format!("Tailscale 节点端点未找到或已离线: {host_key}"),
+        })?;
+    let (live_res, hist_res) = tokio::join!(
+        list_tailscale_peer_live_sessions(agent, &ep),
+        list_tailscale_peer_sessions(agent, &ep, Some(workspace), Some(50), None),
+    );
+    let live_list = match live_res {
+        Ok(list) => list,
+        Err(live_err) => {
+            if let Err(_hist_err) = &hist_res {
+                return Err(live_err);
+            }
+            tracing::debug!(target: "zhuye_remote", %live_err, host = host_key, "拉取对端实时会话失败，仅展示历史会话");
+            Vec::new()
+        }
+    };
+    let hist_list = match hist_res {
+        Ok(list) => list,
+        Err(hist_err) => {
+            tracing::debug!(target: "zhuye_remote", %hist_err, host = host_key, "拉取对端历史会话失败，仅展示实时会话");
+            Vec::new()
+        }
+    };
+
+    let norm_ws = crate::workspace::normalize_remote_path(workspace);
+    let target_key = remote_ws_match_key(workspace);
+    let mut by_sid: std::collections::HashMap<String, RemoteWorkspaceSessionEntry> =
+        std::collections::HashMap::new();
+
+    for mut info in hist_list {
+        let sid_str = info.session_id.to_string();
+        info.workspace = Some(norm_ws.clone());
+        by_sid.insert(
+            sid_str,
+            RemoteWorkspaceSessionEntry {
+                info,
+                host_key: host_key.to_string(),
+                running: false,
+                pending_count: 0,
+                slot: None,
+                readonly: false,
+            },
+        );
+    }
+
+    for live in live_list {
+        if remote_ws_match_key(&live.workspace) != target_key {
+            continue;
+        }
+        let Ok(tid) = zhuye_protocol::ThreadId::parse_str(&live.session_id) else {
+            continue;
+        };
+        if let Some(existing) = by_sid.get_mut(&live.session_id) {
+            existing.running = live.running;
+            existing.pending_count = live.pending_count;
+            existing.slot = Some(live.slot);
+            existing.readonly = live.readonly;
+            if existing.info.title.is_none() && !live.title.trim().is_empty() {
+                existing.info.title = Some(live.title);
+            }
+            if existing.info.model.is_empty() && !live.model.trim().is_empty() {
+                existing.info.model = live.model;
+            }
+        } else {
+            let info = SessionInfo {
+                session_id: tid,
+                model: live.model,
+                started_at: chrono::Utc::now(),
+                message_count: 0,
+                title: (!live.title.trim().is_empty()).then_some(live.title),
+                input_tokens: 0,
+                output_tokens: 0,
+                total_tokens: 0,
+                cost_usd: None,
+                workspace: Some(norm_ws.clone()),
+                parent_session_id: None,
+            };
+            by_sid.insert(
+                live.session_id,
+                RemoteWorkspaceSessionEntry {
+                    info,
+                    host_key: host_key.to_string(),
+                    running: live.running,
+                    pending_count: live.pending_count,
+                    slot: Some(live.slot),
+                    readonly: live.readonly,
+                },
+            );
+        }
+    }
+
+    let mut out: Vec<RemoteWorkspaceSessionEntry> = by_sid.into_values().collect();
+    for entry in &out {
+        agent
+            .sessions()
+            .upsert_remote_session_meta(crate::state::RemoteSessionSummary {
+                session_id: entry.info.session_id.to_string(),
+                model: entry.info.model.clone(),
+                started_at: entry.info.started_at,
+                message_count: entry.info.message_count,
+                title: entry.info.title.clone(),
+                workspace: Some(norm_ws.clone()),
+                host: host_key.to_string(),
+            });
+    }
+    out.sort_by(|a, b| {
+        b.running
+            .cmp(&a.running)
+            .then_with(|| b.slot.is_some().cmp(&a.slot.is_some()))
+            .then_with(|| b.info.started_at.cmp(&a.info.started_at))
+    });
+    Ok(out)
 }
 
 /// 连接或恢复 Tailscale P2P 对端会话并绑定到本机前台。

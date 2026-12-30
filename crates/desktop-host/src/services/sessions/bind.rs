@@ -23,6 +23,12 @@ pub struct BindSessionOutput {
     /// 该会话可恢复的未完成/被中断目标快照（无或已终结时为 `None`）。
     #[serde(default)]
     pub recoverable_goal: Option<super::PersistedGoalRecord>,
+    /// 对端远端会话在快照时刻是否正在运行（仅远程附着会话有效）。
+    #[serde(default)]
+    pub live_running: bool,
+    /// 对端远端会话当前在途流缓冲预览 JSON（供中途接入立即可见）。
+    #[serde(default)]
+    pub in_flight_preview: Option<serde_json::Value>,
 }
 
 /// 预分配一个新 session id（路由用，不在此落盘，避免空 JSONL）。
@@ -35,7 +41,31 @@ pub async fn bind_session_with_records(
     agent: &MinimalAgent,
     id: ThreadId,
 ) -> HostResult<(BindSessionOutput, Vec<RolloutRecord>)> {
-    if crate::state::remote::is_remote_session(agent, &id.to_string()).await {
+    let sid_str = id.to_string();
+    let mut is_remote = crate::state::remote::is_remote_session(agent, &sid_str).await;
+    if !is_remote
+        && let Some((host_key, cwd)) = agent.remote_session_workspace(&sid_str)
+        && crate::state::parse_tailscale_peer_key(&host_key).is_some()
+    {
+        // 修复原因/依据：侧栏发现的对端实时/历史会话在用户点击前尚未建立 WS 附着，
+        // 若不在此自动 attach，则会误走本地磁盘回放并报会话不存在。
+        let ep = crate::services::connect::resolve_tailscale_endpoint(agent, &host_key)
+            .await
+            .ok_or_else(|| HostError {
+                msg: format!("Tailscale 节点端点未找到或已离线: {host_key}"),
+            })?;
+        crate::services::connect::tailscale_resume_session(
+            agent,
+            &ep,
+            &cwd,
+            Some(&sid_str),
+            false,
+            None,
+        )
+        .await?;
+        is_remote = true;
+    }
+    if is_remote {
         if agent.bound_session_id().is_some() {
             let _transition = agent.lock_session_transition().await;
             agent
@@ -45,19 +75,72 @@ pub async fn bind_session_with_records(
                     msg: format!("unbind_foreground failed: {e:#}"),
                 })?;
         }
-        crate::state::remote::bind_foreground_remote(agent, &id.to_string()).await;
-        let records =
-            crate::state::remote::take_or_fetch_remote_records(agent, &id.to_string()).await;
-        let mode = agent.sessions().current_permission_mode().map_or_else(
+        crate::state::remote::bind_foreground_remote(agent, &sid_str).await;
+        let mut mode = agent.sessions().current_permission_mode().map_or_else(
             || "auto".to_string(),
             |m| permission_mode_str(m).to_string(),
         );
+        let mut pending_gates = Vec::new();
+        let mut live_running = false;
+        let mut in_flight_preview = None;
+        let mut records_opt = None;
+
+        if let Some((host_key, cwd)) = agent
+            .foreground_remote_workspace()
+            .or_else(|| agent.remote_session_workspace(&sid_str))
+            && crate::state::parse_tailscale_peer_key(&host_key).is_some()
+            && let Some(ep) =
+                crate::services::connect::resolve_tailscale_endpoint(agent, &host_key).await
+            && let Ok(snap) = crate::services::connect::fetch_tailscale_peer_snapshot(
+                agent,
+                &ep,
+                &sid_str,
+                Some(&cwd),
+            )
+            .await
+        {
+            live_running = snap
+                .get("running")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if let Some(m) = snap
+                .get("permission_mode")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                mode = m.to_string();
+            }
+            if let Some(p) = snap.get("pending_interactions").cloned()
+                && let Ok(parsed) = serde_json::from_value::<Vec<PendingInteraction>>(p)
+            {
+                pending_gates = parsed;
+            }
+            in_flight_preview = snap
+                .get("in_flight_preview")
+                .filter(|v| !v.is_null())
+                .cloned();
+            if let Some(recs_val) = snap.get("records").cloned()
+                && let Ok(parsed_recs) = serde_json::from_value::<Vec<RolloutRecord>>(recs_val)
+            {
+                records_opt = Some(parsed_recs);
+            }
+        }
+        let records = match records_opt {
+            Some(recs) => {
+                // 清空 Sidecar 在 attach 时缓存的旧副本，避免后续重复读取。
+                let _ = crate::state::remote::take_or_fetch_remote_records(agent, &sid_str).await;
+                recs
+            }
+            None => crate::state::remote::take_or_fetch_remote_records(agent, &sid_str).await,
+        };
         return Ok((
             BindSessionOutput {
                 permission_mode: mode,
-                pending_gates: Vec::new(),
+                pending_gates,
                 prompt_selection: None,
                 recoverable_goal: None,
+                live_running,
+                in_flight_preview,
             },
             records,
         ));
@@ -148,6 +231,8 @@ pub async fn bind_session_with_records(
             pending_gates,
             prompt_selection,
             recoverable_goal,
+            live_running: false,
+            in_flight_preview: None,
         },
         records,
     ))

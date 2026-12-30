@@ -62,10 +62,9 @@ fi
 [ -n "$TARGET_TRIPLE" ] || { echo "ERROR: 无法识别 Rust target triple" >&2; exit 1; }
 OUT_DIR="${OUT_DIR:-${REPO_ROOT}/dist/remote-connect}"
 
-CARGO_VER="$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0} f && /^version = /{print; exit}' "$REPO_ROOT/Cargo.toml" | cut -d'"' -f2)"
 PLUGIN_VER="$(awk '/^version = /{print; exit}' "$REPO_ROOT/plugins/remote-connect/plugin.toml" | cut -d'"' -f2)"
-if [ -z "$CARGO_VER" ] || [ "$CARGO_VER" != "$PLUGIN_VER" ]; then
-  echo "ERROR: Cargo.toml 版本 ($CARGO_VER) 与 plugins/remote-connect/plugin.toml 版本 ($PLUGIN_VER) 不一致" >&2
+if ! [[ "$PLUGIN_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+  echo "ERROR: plugins/remote-connect/plugin.toml 版本 ($PLUGIN_VER) 缺失或不是合法 SemVer" >&2
   exit 1
 fi
 
@@ -106,11 +105,11 @@ if $SKIP_BUILD && ! $EXPLICIT_TARGET; then
 else
   BIN_PATH="$TARGET_BIN_PATH"
 fi
-ARCHIVE_NAME="zhuye-plugin-remote-connect-${CARGO_VER}-${TARGET_TRIPLE}.${ARCHIVE_EXT}"
+ARCHIVE_NAME="zhuye-plugin-remote-connect-${PLUGIN_VER}-${TARGET_TRIPLE}.${ARCHIVE_EXT}"
 ARCHIVE_PATH="${OUT_DIR}/${ARCHIVE_NAME}"
 
 echo "── Package remote-connect extension ──────────────────────"
-echo "version:  ${CARGO_VER}"
+echo "version:  ${PLUGIN_VER}"
 echo "target:   ${TARGET_TRIPLE}"
 echo "profile:  ${PROFILE_DIR}"
 echo "out:      ${ARCHIVE_PATH}"

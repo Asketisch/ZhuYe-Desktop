@@ -128,6 +128,7 @@ fn switching_away_and_back_preserves_pending_question_and_resets_error_and_sessi
                     pending_gates: vec![],
                     prompt_selection: None,
                     recoverable_goal: None,
+                    ..Default::default()
                 },
                 &[],
                 &agent,
@@ -144,6 +145,7 @@ fn switching_away_and_back_preserves_pending_question_and_resets_error_and_sessi
                     pending_gates: vec![],
                     prompt_selection: None,
                     recoverable_goal: None,
+                    ..Default::default()
                 },
                 &[],
                 &agent,
@@ -220,6 +222,7 @@ fn complete_session_bind_syncs_saved_full_access_policy_into_host(cx: &mut TestA
                     pending_gates: vec![],
                     prompt_selection: None,
                     recoverable_goal: None,
+                    ..Default::default()
                 },
                 &[],
                 &agent,
@@ -250,6 +253,7 @@ fn opening_new_dir_isolates_streaming_session_a_from_home_and_session_b(cx: &mut
                     pending_gates: vec![],
                     prompt_selection: None,
                     recoverable_goal: None,
+                    ..Default::default()
                 },
                 &[],
                 &agent,
@@ -362,6 +366,7 @@ fn opening_new_dir_isolates_streaming_session_a_from_home_and_session_b(cx: &mut
                     pending_gates: vec![],
                     prompt_selection: None,
                     recoverable_goal: None,
+                    ..Default::default()
                 },
                 &[],
                 &agent,
@@ -389,6 +394,7 @@ fn async_switch_a_to_b_diverts_a_and_keeps_live_b(cx: &mut TestAppContext) {
                     pending_gates: vec![],
                     prompt_selection: None,
                     recoverable_goal: None,
+                    ..Default::default()
                 },
                 &[],
                 &agent,
@@ -464,6 +470,7 @@ fn async_switch_a_to_b_diverts_a_and_keeps_live_b(cx: &mut TestAppContext) {
                     pending_gates: vec![],
                     prompt_selection: None,
                     recoverable_goal: None,
+                    ..Default::default()
                 },
                 &[],
                 &agent,

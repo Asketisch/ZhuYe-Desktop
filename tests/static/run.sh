@@ -58,15 +58,15 @@ check_versions() {
         fi
     done
     local rc_manifest="$ROOT/plugins/remote-connect/plugin.toml"
+    local rc_ver="n/a"
     if [ -f "$rc_manifest" ]; then
-        local rc_ver
         rc_ver=$(awk '/^version = /{print; exit}' "$rc_manifest" | cut -d'"' -f2)
-        if [ "$rc_ver" != "$cargo_root" ]; then
-            echo "plugins/remote-connect/plugin.toml 版本($rc_ver) != 根版本号 $cargo_root"
+        if ! [[ "$rc_ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "plugins/remote-connect/plugin.toml 版本($rc_ver) 不是合法 SemVer"
             return 1
         fi
     fi
-    echo "工作区成员版本一致:$cargo_root (Cargo.toml / plugin-api / remote-ipc / remote-host / browser-ipc / browser-host / desktop-host / gpui)"
+    echo "工作区成员版本一致:$cargo_root (Cargo.toml / plugin-api / remote-ipc / remote-host / browser-ipc / browser-host / desktop-host / gpui)；remote-connect 独立版本:$rc_ver"
     return 0
 }
 tcase "工作区版本号一致(Cargo.toml / desktop-host / gpui)" check_versions

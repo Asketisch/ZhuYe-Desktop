@@ -64,6 +64,11 @@ impl SidebarView {
                 }
             }
         }
+        for remote in &self.remote_peer_sessions {
+            if existing.insert(remote.session_id) {
+                merged.push(remote.clone());
+            }
+        }
         if let Some(host_rt) = cx.try_global::<HostRuntime>() {
             for sum in host_rt.agent.remote_session_summaries() {
                 if let Ok(tid) = ThreadId::parse_str(&sum.session_id)
