@@ -183,7 +183,8 @@ mod imp {
                 };
                 apply_macos_status_icon_size(&tray, pt_w, pt_h);
                 let toggle_hotkey = GlobalHotKeyManager::new().ok().and_then(|mgr| {
-                    let hk = HotKey::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::Space);
+                    // keyboard-types 0.8 起 `SUPER` 已按规范废弃，统一用 `META`（macOS 的 Command 键）。
+                    let hk = HotKey::new(Some(Modifiers::META | Modifiers::SHIFT), Code::Space);
                     mgr.register(hk).ok().map(|()| (mgr, hk))
                 });
                 if toggle_hotkey.is_some() {

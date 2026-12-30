@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- **修复 `global-hotkey` 升级后全局热键编译失败（`gpui` · `crates/gpui/src/os/tray.rs`）**：dependabot 将 `global-hotkey` 升到 0.11（内含 `keyboard-types` 0.8）后，规范已废弃的 `Modifiers::SUPER` 在仓库 `warnings = "deny"` 下直接编译失败，导致 `main` 分支 `ci (macos)` 的 `cargo clippy --locked` 红灯；全局热键（Cmd+Shift+Space）改用 `Modifiers::META`，与 `global-hotkey` 自带的 `CMD_OR_CTRL` 口径一致。
 - **同步上游 `zhuye-agent` 至 `v0.1.36`（`d9c94cbb`）（`zhuye-agent` · `docs`）**：父仓 submodule 指针由 `4eaa0688` 前移至上游 `zhuye v0.1.36`（`d9c94cbb`，已随该 tag 发布 GitHub Release、PyPI 与 npm），含 MCP 工具名规整补丁 `aa4bbdc7`、上游功能测试流式 delta 聚合断言修复 `9df17178` 与上游 CI 超时上限修复 `79f21560`（13 个 job 全部补 `timeout-minutes`，示例冒烟自带超时，避免死循环独占 runner）；协议面保持 `Op` 46 / `EventMsg` 76 不变，能力矩阵审计锚点同步为 `d9c94cb`。
 - **修复切换 MiniMax 等严格 Anthropic 兼容端点后插件 MCP 工具导致持续 400（`zhuye-agent` · `desktop-host`）**：`zhuye-agent` 子模块新增 `desktop-patches` 补丁 `aa4bbdc7`（已合入上游 `main`，随上游 `zhuye v0.1.36` 发布），在 `mcp` 客户端命名源头新增 `mcp_tool_full_name` / `mcp_tool_prefix` / `mcp_server_key` / `sanitize_tool_segment`，将插件作用域 `plugin:<id>:<server>` 等 server 名与工具名统一规整为 `^[A-Za-z0-9_-]{1,64}$`（非法字符如 `:`/`@` 替换为 `_`，超长截断并追加 `_<8位SHA-256>` 避免碰撞，合法短名逐字节不变），同步 `manager` 注册/刷新/反注册共用前缀与文档/测试；修复 `remote-connect@inline` 等插件 MCP 工具在 `minimax/DeepSeek-Flash` 端点触发 `invalid params, 400 (2013)` 的问题。`mcp` 单测 93 项、集成测试 10 项与 `desktop-host` 单测 672 项通过。
 
