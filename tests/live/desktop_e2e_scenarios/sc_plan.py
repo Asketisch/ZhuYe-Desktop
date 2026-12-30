@@ -72,7 +72,8 @@ def _run_plan_dev(cx: lib.DesktopCtx) -> None:
     fields = _task_fields(cx)
     artifact = fields["expect_artifact"]
     subject = fields["expect_commit"]
-    env = cx.env(setup=_setup)
+    # 规划期消耗 3 步 + 执行期消耗 6 步 = 9 步 > 8：不重置必超限，重置后执行期 6 <= 8 且 remaining=3 > 2。
+    env = cx.env(setup=_setup, max_iterations=8 if cx.gateway else None)
     app = cx.session(env)
     app.set_permission_mode("plan")
 
@@ -127,15 +128,55 @@ def _run_plan_dev(cx: lib.DesktopCtx) -> None:
         committed,
         f"git log 命中「{subject}」" if committed else f"未找到提交「{subject}」",
     )
+    if cx.gateway:
+        readme_after = open(f"{env.ws}/README.md", encoding="utf-8").read()
+        call_map = {
+            lib._msg(ev).get("call_id"): lib._msg(ev).get("tool_name")
+            for ev in turns[0].events
+            if lib.etype(ev) == "tool_call_begin"
+        }
+        edit_ends = [r for r in turns[0].tool_results() if call_map.get(r["call_id"]) == "edit"]
+        cx.checks.add(
+            "Plan 紧预算(max_iterations=8)批准后重置计数且不提前截断",
+            turns[0].completed and turns[0].status == "success",
+            f"status={turns[0].status}, error_codes={turns[0].error_codes}",
+        )
+        cx.checks.add(
+            "同批多次 edit 同一文件全部成功(read_before_edit 刷新 mtime)",
+            len(edit_ends) == 2
+            and all(not r["is_error"] for r in edit_ends)
+            and "烽火是一款" in readme_after
+            and "即装即用" in readme_after,
+            f"edit_count={len(edit_ends)}, errors={[r['is_error'] for r in edit_ends]}",
+        )
 
 
 def _gw_plan_dev(params: dict) -> list[dict]:
     subject = params.get("expect_commit_subject") or COMMIT_SUBJECT
     return [
+        {"type": "tool_call", "name": "read", "args": {"path": "README.md"}},
+        {
+            "type": "tool_call",
+            "name": "PlanWrite",
+            "args": {"path": "fanfire.md", "content": "# 烽火引入计划\n\n1. 更新 README 并创建 index.html\n2. git init 并提交"},
+        },
         {
             "type": "tool_call",
             "name": "ExitPlanMode",
-            "args": {"markdown": "# 烽火引入计划\n\n1. 创建 index.html\n2. git init 并提交"},
+            "args": {"markdown": "# 烽火引入计划\n\n1. 更新 README 并创建 index.html\n2. git init 并提交"},
+        },
+        {
+            "type": "tool_batch",
+            "calls": [
+                {
+                    "name": "edit",
+                    "args": {"path": "README.md", "old_string": "烽火是一个", "new_string": "烽火是一款"},
+                },
+                {
+                    "name": "edit",
+                    "args": {"path": "README.md", "old_string": "开箱即用", "new_string": "即装即用"},
+                },
+            ],
         },
         {
             "type": "tool_call",
