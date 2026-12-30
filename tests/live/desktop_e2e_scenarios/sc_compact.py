@@ -289,15 +289,86 @@ def _run_rewind_and_budgets(cx: lib.DesktopCtx) -> None:
         timeout=cx.timeout(),
     )
     loop_aborted = (
-        not t_mi.completed
-        or bool(t_mi.error_codes)
-        or len(t_mi.tool_names) <= max_iter + 1
+        (t_mi.status == "max_iterations")
+        if cx.gateway
+        else (not t_mi.completed or bool(t_mi.error_codes) or len(t_mi.tool_names) <= max_iter + 1)
     )
     cx.checks.add(
         f"max_iterations={max_iter} 在迭代触顶后受控收口",
         loop_aborted and t_mi.terminal is not None,
         f"tools={len(t_mi.tool_names)}, status={t_mi.status}, aborted={t_mi.aborted_reason}, err={t_mi.error_codes}",
     )
+
+    if cx.gateway:
+        import time
+
+        # B2) max_iterations=4：收到 runtime.nudge-final 后提前停手仍须诚实上报 max_iterations 并落盘 disposition，
+        #     随后原地热更新为 0（无上限）可继续正常完成。
+        env_early = cx.env(
+            max_iterations=4,
+            script_override=[
+                _tool("echo", {"text": "e-1"}),
+                _tool("echo", {"text": "e-2"}),
+                _text("FINAL ANSWER: incomplete handoff"),
+                *[_tool("echo", {"text": f"after-reload-{i}"}) for i in range(4)],
+                _text("热更新为无上限后完成"),
+            ],
+        )
+        app_early = cx.session(env_early, label="nudge-early-stop")
+        early_sid = app_early.session_id
+        assert early_sid is not None
+        t_early = app_early.turn("执行任务并在收到收口提醒时停手。", timeout=cx.timeout())
+        req3_blob = json.dumps(
+            env_early.gateway.requests[2]
+            if env_early.gateway and len(env_early.gateway.requests) >= 3
+            else {},
+            ensure_ascii=False,
+        )
+        disp_rec = None
+        deadline = time.time() + 5.0
+        while time.time() < deadline:
+            disps = [r for r in env_early.rollout_records(early_sid) if r.get("type") == "input_disposition"]
+            if disps:
+                disp_rec = disps[-1]
+                break
+            time.sleep(0.1)
+        cx.checks.add(
+            "nudge-final 提前收口诚实上报 max_iterations 并落盘 input_disposition",
+            t_early.status == "max_iterations"
+            and "about to run out of turns" in req3_blob
+            and disp_rec is not None
+            and disp_rec.get("disposition") == "promoted"
+            and disp_rec.get("reason") == "max_iterations",
+            f"status={t_early.status}, has_nudge={'about to run out of turns' in req3_blob}, disp={disp_rec}",
+        )
+
+        # 热更新为无上限（max_iterations = 0）后同会话不中断并可超过 4 步正常完成
+        cfg_now = str(app_early.invoke("zhuye_get_config"))
+        cfg_unlim = cfg_now.replace("max_iterations = 4", "max_iterations = 0", 1)
+        app_early.invoke("zhuye_save_config", {"toml": cfg_unlim})
+        t_reload = app_early.turn("热更新后继续跑 4 步。", timeout=cx.timeout())
+        cx.checks.add(
+            "active.max_iterations 原地热更新为 0（无上限）后同会话正常完成",
+            t_reload.status == "success" and len(t_reload.tool_results()) == 4,
+            f"status={t_reload.status}, tools={len(t_reload.tool_results())}",
+        )
+        app_early.close()
+
+        # B3) 默认不设 max_iterations（0 无上限）：35 步连续工具调用越过旧 32 步阈值仍以 success 收尾
+        env_unlim = cx.env(
+            script_override=[
+                *[_tool("echo", {"text": f"u-{i}"}) for i in range(35)],
+                _text("35 步全部完成"),
+            ],
+        )
+        app_unlim = cx.session(env_unlim, label="unlimited-35")
+        t_unlim = app_unlim.turn("连续执行 35 步工具调用。", timeout=cx.timeout())
+        cx.checks.add(
+            "默认无上限（未设 max_iterations）连续 35 步工具调用不被 32 步截断",
+            t_unlim.status == "success" and len(t_unlim.tool_results()) == 35,
+            f"status={t_unlim.status}, tools={len(t_unlim.tool_results())}",
+        )
+        app_unlim.close()
 
     # C) [token_budget].session_total_tokens 会话总预算耗尽阻断
     budget_tok = int(cx.p("session_total_tokens", 1))
