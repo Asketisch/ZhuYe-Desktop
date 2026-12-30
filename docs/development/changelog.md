@@ -4,7 +4,7 @@
 
 ## 未发布
 
-- **修复切换 MiniMax 等严格 Anthropic 兼容端点后插件 MCP 工具导致持续 400（`zhuye-agent` · `desktop-host`）**：`zhuye-agent` 子模块新增 `desktop-patches` 补丁 `aa4bbdc7`（待向上游提 PR），在 `mcp` 客户端命名源头新增 `mcp_tool_full_name` / `mcp_tool_prefix` / `mcp_server_key` / `sanitize_tool_segment`，将插件作用域 `plugin:<id>:<server>` 等 server 名与工具名统一规整为 `^[A-Za-z0-9_-]{1,64}$`（非法字符如 `:`/`@` 替换为 `_`，超长截断并追加 `_<8位SHA-256>` 避免碰撞，合法短名逐字节不变），同步 `manager` 注册/刷新/反注册共用前缀与文档/测试；修复 `remote-connect@inline` 等插件 MCP 工具在 `minimax/DeepSeek-Flash` 端点触发 `invalid params, 400 (2013)` 的问题。`mcp` 单测 93 项、集成测试 10 项与 `desktop-host` 单测 672 项通过。
+- **修复切换 MiniMax 等严格 Anthropic 兼容端点后插件 MCP 工具导致持续 400（`zhuye-agent` · `desktop-host`）**：`zhuye-agent` 子模块新增 `desktop-patches` 补丁 `aa4bbdc7`（已合入上游 `main`，随上游 `zhuye v0.1.36` 发布），在 `mcp` 客户端命名源头新增 `mcp_tool_full_name` / `mcp_tool_prefix` / `mcp_server_key` / `sanitize_tool_segment`，将插件作用域 `plugin:<id>:<server>` 等 server 名与工具名统一规整为 `^[A-Za-z0-9_-]{1,64}$`（非法字符如 `:`/`@` 替换为 `_`，超长截断并追加 `_<8位SHA-256>` 避免碰撞，合法短名逐字节不变），同步 `manager` 注册/刷新/反注册共用前缀与文档/测试；修复 `remote-connect@inline` 等插件 MCP 工具在 `minimax/DeepSeek-Flash` 端点触发 `invalid params, 400 (2013)` 的问题。`mcp` 单测 93 项、集成测试 10 项与 `desktop-host` 单测 672 项通过。
 
 ## 0.1.7 — 2026-12-30
 

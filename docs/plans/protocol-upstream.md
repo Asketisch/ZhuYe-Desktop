@@ -39,7 +39,7 @@
 - **错误体耗尽分类**：`zhuye-llm` 识别多供应商配额/余额耗尽响应并归类为 `RetryAction::QuotaExhausted` 与 `quota_exhausted` 结果码。
 - **钱包与配额集成**：多供应商钱包/套餐配额源与 `QuotaSnapshot` 在宿主 `services::quota` 聚合，并在设置与模型面板直观呈现余额与冷却倒计时。
 - **智能切换插件**：门控内置插件 `smart-switch` 默认开启，配合 `[[model_group]]` 与 `RoutingEventKind::group_drained` 协同切换与提前冷却恢复。
-- **上游同步与补丁收口**：桌面在 `zhuye-agent` 遵循 [../development/submodule-sync.md](../development/submodule-sync.md) 与 [../../SUBMODULE.md](../../SUBMODULE.md) 流程；原在 `desktop-patches` 暂持的可靠性与体验修复补丁（`zhuye-rollout` 全分片无损保留、`GoalController::from_state` / `GoalModePlugin::with_initial_state` 状态恢复、`FullAccess` git push 凭据环境及 `AgentThread::has_active_turns`）已完成审计修复并正式合入上游 `main`（`190fef4`），`desktop-patches` 分支曾删除归零；当前因 MCP 工具名规整补丁 `aa4bbdc7`（待向上游提 PR）临时重建 `desktop-patches` 分支，后续 `git submodule update --remote` 前需先 rebase。
+- **上游同步与补丁收口**：桌面在 `zhuye-agent` 遵循 [../development/submodule-sync.md](../development/submodule-sync.md) 与 [../../SUBMODULE.md](../../SUBMODULE.md) 流程；原在 `desktop-patches` 暂持的可靠性与体验修复补丁（`zhuye-rollout` 全分片无损保留、`GoalController::from_state` / `GoalModePlugin::with_initial_state` 状态恢复、`FullAccess` git push 凭据环境及 `AgentThread::has_active_turns`）已完成审计修复并正式合入上游 `main`（`190fef4`）；本轮 MCP 工具名规整补丁 `aa4bbdc7`（工具全名规整为 `^[A-Za-z0-9_-]{1,64}$`）亦已合入上游 `main`，并连同上游 CI 修复（功能测试流式断言聚合 `9df17178`、示例冒烟与 CI 作业超时上限 `79f21560`）随上游 `zhuye v0.1.36` 发布；`desktop-patches` 分支保留在 `79f21560` 供回溯，后续 `git submodule update --remote` 前需先 rebase。
 
 ## 4. 后续 Roadmap 与上游对齐状态
 
@@ -56,7 +56,6 @@
 1. **跨进程 Gate 复活应答**：为持久化 `InteractionRequest` 补足进程重启后的等待者恢复语义，而非重启即失活。
 2. **Rust 端未知 `EventMsg` 变体容错**：在强类型反序列化之外增加向前兼容的未知变体兜底，确保旧客户端面对新事件不整体解析失败。
 3. **宿主 `Op` 收敛与版本校验**：活跃会话重命名/分叉切换至 `Op::RenameSession` / `Op::ForkAtTurn`，并在宿主与 `remote-host` 握手期校验 `PROTOCOL_VERSION`。
-4. **MCP 工具名规整补丁回传上游**：桌面 `desktop-patches` `aa4bbdc7`（将 MCP 工具全名规整为 `^[A-Za-z0-9_-]{1,64}$`，修复严格 Anthropic 兼容端点对插件 `plugin:<id>:<server>` 工具名含 `:`/`@` 的 400 拒收）待向上游 `ZhuYe` 提交 PR 并回收本地分叉。
 
 ## 5. 明确不采纳路线
 

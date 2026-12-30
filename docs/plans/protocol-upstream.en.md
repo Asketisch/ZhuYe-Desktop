@@ -39,7 +39,7 @@
 - **Billing/exhaustion classification**: `zhuye-llm` classifies provider billing/quota exhaustion errors into `RetryAction::QuotaExhausted` and the `quota_exhausted` outcome code.
 - **Wallet & quota aggregation**: multi-provider wallet/plan quota polling aggregates via `QuotaSnapshot` in `services::quota` and renders balances and cooldown timers in Settings and Models views.
 - **Smart-switch orchestrator**: the gated bundled plugin `smart-switch` is enabled by default alongside `[[model_group]]` failover and `RoutingEventKind::group_drained`.
-- **Upstream sync & patch closure**: Engine upgrades track the submodule via [../development/submodule-sync.en.md](../development/submodule-sync.en.md) and [../../SUBMODULE.md](../../SUBMODULE.md); the reliability and UX fixes previously held on `desktop-patches` (`zhuye-rollout` lossless segment retention, `GoalController::from_state` / `GoalModePlugin::with_initial_state` state restoration, `FullAccess` git push credential env handling, and `AgentThread::has_active_turns`) have been audited, fixed, and merged into upstream `main` (`190fef4`), and the `desktop-patches` branch was retired; it is now recreated temporarily to hold the MCP tool-name normalization patch `aa4bbdc7` (pending upstream PR), so rebase before running `git submodule update --remote`.
+- **Upstream sync & patch closure**: Engine upgrades track the submodule via [../development/submodule-sync.en.md](../development/submodule-sync.en.md) and [../../SUBMODULE.md](../../SUBMODULE.md); the reliability and UX fixes previously held on `desktop-patches` (`zhuye-rollout` lossless segment retention, `GoalController::from_state` / `GoalModePlugin::with_initial_state` state restoration, `FullAccess` git push credential env handling, and `AgentThread::has_active_turns`) have been audited, fixed, and merged into upstream `main` (`190fef4`); the MCP tool-name normalization patch `aa4bbdc7` (tool full names normalized to `^[A-Za-z0-9_-]{1,64}$`) has likewise landed in upstream `main` and shipped with upstream CI fixes (streaming-delta aggregation in the functional suite `9df17178`, timeout caps for the examples smoke job and CI jobs `79f21560`) in upstream `zhuye v0.1.36`; the `desktop-patches` branch is kept at `79f21560` for traceability, so rebase before running `git submodule update --remote`.
 
 ## 4. Roadmap & Upstream Alignment
 
@@ -56,7 +56,6 @@ Remaining items:
 1. **Cross-process gate resumption**: restore live pending-interaction waiters after process restart rather than treating persisted `InteractionRequest` rows as audit-only.
 2. **Forward-tolerant unknown `EventMsg` decoding in Rust**: add an untagged fallback or tolerant envelope decoder so older clients do not drop turns on newer event variants.
 3. **Host `Op` convergence & handshake check**: switch active-session rename/fork to `Op::RenameSession` / `Op::ForkAtTurn` and validate `PROTOCOL_VERSION` during host and `remote-host` handshakes.
-4. **Upstream the MCP tool-name normalization patch**: desktop `desktop-patches` `aa4bbdc7` (normalizes MCP tool full names to `^[A-Za-z0-9_-]{1,64}$`, fixing HTTP 400 rejection by strict Anthropic-compatible endpoints when plugin `plugin:<id>:<server>` tool names contain `:`/`@`) awaits a PR to upstream `ZhuYe` and local fork cleanup.
 
 ## 5. Explicitly Rejected Directions
 
