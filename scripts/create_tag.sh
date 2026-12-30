@@ -185,6 +185,25 @@ PYEOF
   fi
 }
 
+remote_slug() {
+  # 把 origin 规整成 https://github.com/<owner>/<repo>，供无 gh CLI 时打印人工核验入口。
+  local url
+  url="$(git -C "$1" remote get-url origin 2>/dev/null || true)"
+  printf '%s' "$url" | sed -E 's#^git@github\.com[:/]#https://github.com/#; s#\.git$##'
+}
+
+print_manual_gate_checklist() {
+  # --skip-remote-check 时的兜底指引：本机无 gh CLI 时，用网页端或公开 API 自行核验。
+  local self_url upstream_url
+  self_url="$(remote_slug "$ROOT")"
+  upstream_url="$(remote_slug "$SUBMODULE")"
+  echo "      无 gh CLI 时请手工核验下列工作流在目标提交上的最新结论（网页端或公开 API 均可）："
+  echo "      - 本仓 ci：        ${self_url}/actions/workflows/ci.yml"
+  echo "      - 本仓 docs-gate： ${self_url}/actions/workflows/docs-gate.yml"
+  echo "      - 上游 CI：        ${upstream_url}/actions/workflows/ci.yml"
+  echo "      - 上游 docs-gate： ${upstream_url}/actions/workflows/docs-gate.yml"
+}
+
 dispatch_rehearsal() {
   command -v gh >/dev/null 2>&1 || die "未检测到 gh CLI，无法自动触发演练（可手动在 GitHub Actions 触发 release.yml）。"
   echo
@@ -450,6 +469,7 @@ if [ "$MODE" = "tag" ]; then
       || die "当前 HEAD 尚未满足远端门禁（应急跳过可传 --skip-remote-check）。"
   else
     echo "WARN: 已使用 --skip-remote-check 跳过远端 GitHub Actions 绿灯检查。"
+    print_manual_gate_checklist
     python3 "$ROOT/scripts/check_release_ready.py" --tag "v$TARGET" --commit HEAD --skip-remote --skip-submodule-remote
   fi
 

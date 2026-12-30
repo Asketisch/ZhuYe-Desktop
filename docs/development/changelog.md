@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- **发版脚本补无 `gh` CLI 时的人工核验入口（`scripts`）**：`--skip-remote-check` 分支新增 `print_manual_gate_checklist`，打印本仓与上游 `ci` / `docs-gate` 的工作流页面地址，便于无 `gh` 环境下自行核验远端绿灯再打 tag。
 (无)
 
 ## 0.1.8 — 2026-12-30
