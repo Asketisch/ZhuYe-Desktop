@@ -57,6 +57,7 @@
 ### `create_tag.sh` —— 两段式严谨发版与工作区版本同步契约
 
 - 版本号唯一权威：`Cargo.toml` 的 `[workspace.package].version`（成员 `crates/remote-ipc`、`crates/remote-host`、`crates/browser-ipc`、`crates/browser-host`、`crates/desktop-host`、`crates/gpui` 均以 `version.workspace = true` 继承；`plugins/remote-connect/plugin.toml` 独立维护 SemVer，不随桌面端发版强制 bump；`Cargo.lock` 由 `cargo check` 刷新）。
+- 锁文件刷新守卫：`bump_promote_and_refresh_lock` 以 `if git -C "$ROOT" diff --quiet -- Cargo.lock; then die ...; fi` 判定「锁文件未被刷新」（diff 为空才报错）；该守卫不得写成函数末尾的 `&&` 链 —— 锁文件一旦真的被刷新，`git diff --quiet` 返回 1 会让函数以 1 退出，`set -e` 下 `--prepare` 无任何提示中止。
 - 两段式流程（兼顾下游重型 CEF 桌面端特点，不强制每次双跑 6 平台全量打包）：
   1. `./scripts/create_tag.sh --prepare [ver] [--allow-current] [--full] [--dispatch]`：前置校验（`main` 分支 + 工作区干净 + 不落后远端 + 父仓锁定 `zhuye-agent` 指针已合入上游跟踪分支）→ 跑 `release_preflight.sh` → bump `[workspace.package].version` → CHANGELOG「未发布」段转正 → `tests/static/run.sh` → 提交并推送 `main`（不打 tag）；
   2. `./scripts/create_tag.sh --status [ver]`：通过 `check_release_ready.py` 核对上游 `zhuye-agent`（`CI` + `docs-gate`）与本仓 `ci`（`preflight` + `ci-ubuntu` / `ci-macos` / `ci-windows` 单机含打包审计）+ `docs-gate` 状态；**仅当自上个 `v*` tag 以来修改过 `release.yml` / `build.sh` / `stage-cef-bundle.sh` / `gen-latest-json.sh` / `gen-desktop-release-notes.py` 或显式传 `--require-release-drill` 时，才额外要求 `release` 演练绿灯**；

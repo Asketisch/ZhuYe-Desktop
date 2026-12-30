@@ -177,8 +177,11 @@ PYEOF
   cargo check --workspace --quiet 2>/dev/null
   [ "$(cargo_version)" = "$new" ] || die "Cargo.toml 复核失败。"
   if [ "$old" != "$new" ]; then
-    git -C "$ROOT" diff --quiet -- Cargo.lock \
-      && die "Cargo.lock 未被刷新 —— 请手动执行 cargo check --workspace 后重试。"
+    # 锁文件真的被刷新(diff 非空)时 git diff --quiet 返回 1;
+    # 若用 && 链收尾,函数会以 1 退出,set -e 下阶段一无提示中止 —— 必须用 if 判定。
+    if git -C "$ROOT" diff --quiet -- Cargo.lock; then
+      die "Cargo.lock 未被刷新 —— 请手动执行 cargo check --workspace 后重试。"
+    fi
   fi
 }
 

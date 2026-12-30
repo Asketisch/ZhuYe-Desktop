@@ -234,6 +234,55 @@ class DesktopReleaseGateTest(unittest.TestCase):
         self.assertEqual(help_res.returncode, 0, help_res.stderr)
         self.assertIn("--status", help_res.stdout)
 
+    def test_prepare锁文件刷新守卫不误中止(self) -> None:
+        """锁文件被刷新后阶段一必须继续:守卫不能写成函数末尾的 `&&` 链。
+
+        历史坑:`git diff --quiet -- Cargo.lock && die ...` 若是函数最后一条命令,
+        锁文件一旦真的有 diff(刷新成功),`git diff --quiet` 返回 1,函数即以 1 退出,
+        `set -e` 下阶段一没有任何提示直接中止。
+        """
+        script = (SCRIPTS_DIR / "create_tag.sh").read_text(encoding="utf-8")
+        start = script.index("bump_promote_and_refresh_lock()")
+        end = script.index("\n}\n", start) + len("\n}\n")
+        func = script[start:end]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "Cargo.toml").write_text(
+                '[workspace.package]\nversion = "0.1.8"\n', encoding="utf-8"
+            )
+            (repo / "CHANGELOG.md").write_text(
+                "## 未发布\n\n- 条目\n\n## 0.1.7 — 2026-12-30\n\n- 旧版本\n",
+                encoding="utf-8",
+            )
+            (repo / "Cargo.lock").write_text("# 旧锁文件\n", encoding="utf-8")
+            for argv in (
+                ["git", "init", "-q"],
+                ["git", "add", "."],
+                ["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"],
+            ):
+                subprocess.run(argv, cwd=repo, check=True, capture_output=True, text=True)
+            # 模拟 cargo check 刷新后的锁文件:与 HEAD 存在 diff
+            (repo / "Cargo.lock").write_text("# 已刷新锁文件\n", encoding="utf-8")
+
+            harness = "\n".join(
+                [
+                    "set -euo pipefail",
+                    'die() { echo "FAIL: $*" >&2; exit 1; }',
+                    f"ROOT={repo}",
+                    f"CARGO_TOML={repo}/Cargo.toml",
+                    f"CHANGELOG={repo}/CHANGELOG.md",
+                    # cargo 桩:跳过真实编译,版本刷新由内嵌 python 完成
+                    "cargo() { :; }",
+                    "cargo_version() { sed -n 's/^version = \"\\(.*\\)\"/\\1/p' \"$CARGO_TOML\" | head -n1; }",
+                    func,
+                    "bump_promote_and_refresh_lock 0.1.8 0.1.9",
+                    'echo "FUNC_OK"',
+                ]
+            )
+            proc = subprocess.run(["bash", "-c", harness], capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("FUNC_OK", proc.stdout)
 
 if __name__ == "__main__":
     unittest.main()
