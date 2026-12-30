@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（42 个只读上游 crate，独立插件已迁出至 `Asketisch/ZhuYe-Plugins`）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `5994319`（基于 `0.1.34` `a0715d76`，上一审计 `4e75bba`）。`38acb47`–`a0715d7` 收敛发版/交叉编译 CI，`5994319`（本地补丁分支 `desktop-patches`）修复 `read_before_edit` 写后刷新 `mtime`、Plan 批准重置阶段迭代与抓取计数、非 `web_fetch` 批次抑制同域名提醒、`nudge-final` 提前收口诚实上报 `MaxIterations` 并支持 `max_iterations = 0`（主代理默认无上限，子代理兜底 32 步）；无新增协议变体或 crate 变动。**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
+> 最近审计：submodule `08392624`（`v0.1.35`，合入 `desktop-patches` `5994319` 与 `v0.1.34`–`b4eca122` 发版 CI 修复，上一审计 `4e75bba`）。`38acb47`–`b4eca122` 收敛发版/交叉编译/CDN 重试 CI，`5994319` 修复 `read_before_edit` 写后刷新 `mtime`、Plan 批准重置阶段迭代与抓取计数、非 `web_fetch` 批次抑制同域名提醒、`nudge-final` 提前收口诚实上报 `MaxIterations` 并支持 `max_iterations = 0`（主代理默认无上限，子代理兜底 32 步）；无新增协议变体或 crate 变动。**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
 
 ## 阅读约定
 

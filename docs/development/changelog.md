@@ -6,6 +6,11 @@
 
 (无)
 
+## 0.1.7 — 2026-12-30
+
+- **同步上游 `zhuye-agent` 紧急补丁并强化未完成回合告警与无上限策略（`zhuye-agent` · `desktop-host` · `gpui`）**：升级 `zhuye-agent` 子模块至 `v0.1.35`（合入 `desktop-patches`：修复 `read_before_edit` 写后刷新 `mtime` 支持同文件连续编辑、Plan 批准重置阶段迭代与抓取计数、非 `web_fetch` 批次抑制同域名提醒、`nudge-final` 提前收口诚实上报 `MaxIterations`、`max_iterations = 0` 主代理默认无上限 / 子代理兜底 32）；支持单回合迭代上限热更新及设置页快捷档位；非 `Success` 终态输出双语系统提示与告警 Toast，并从 `InputDisposition("promoted")` 恢复未完成终态。
+- **修复远程 Web 折叠排版、支持远端实时会话发现附着并解耦插件版本（`remote-ipc` · `remote-host` · `desktop-host` · `gpui` · `scripts`）**：远程 Web 将连续思考与工具步骤收拢为默认折叠的活动组，剥离 `<system-reminder>` 泄漏，修复中文主机名闪烁与 Toast 样式，实时 `turn_complete` 与回放 `input_disposition(promoted)` 透出未完成回合提示；新增 `/v1/live-sessions` 与 `/v1/sessions/{sid}/snapshot` 接口，桌面侧栏并发拉取并自动附着正在进行的 Tailscale 远端会话；`remote-connect` 扩展解耦桌面主版本独立维护 SemVer（`0.1.7`）。
+
 ## 0.1.6 — 2026-12-29
 
 - **Rust 单文件上限调整为 800 行（`tests` · `docs`）**：`tests/static/analyze.mjs`（`MAX_LINES = 800`）、`line-count.node.mjs` 边界测试及 54 份规范文档（`AGENTS.md` / `crates/**/AGENTS.md` / `tests/`）统一更新为 800 行预算。
