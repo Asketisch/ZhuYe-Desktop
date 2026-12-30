@@ -34,7 +34,7 @@
 | `preferences_tests.rs` | `PreferencesStore` 单元测试：原子落盘、首页临时草稿隔离、旧版 Dock 迁移、损坏 JSON 自动备份与下载加速偏好持久化。 |
 | `queue.rs` | 会话隔离发送队列与派生态选择器（含 `QueueDeferReason` / `QueueHoldReason`、Goal/后台 `auto_wake`/续跑等待排空门控与 `select_should_auto_enqueue_submit` 自动入队判定）。 |
 | `queue_tests.rs` | `queue.rs` 单元测试（`#[path]` 挂载）：选择器真值表、Goal 活跃/异常保留、后台命令 `auto_wake` 与多任务等待、Kill/退出/放弃立即排空及人工直发不重入队。 |
-| `reducer.rs` | 协议事件全覆盖状态归约器（穷举匹配 `zhuye_protocol::EventMsg` 全部 76 个变体；维护 `awaiting_continuation`，仅 `TurnComplete(Success)` 且无续跑时触发排空，`TurnAborted` 保留队列）。 |
+| `reducer.rs` | 协议事件全覆盖状态归约器（穷举匹配 `zhuye_protocol::EventMsg` 全部 76 个变体；维护 `awaiting_continuation`，仅 `TurnComplete(Success)` 且无续跑时触发排空，`TurnAborted` 保留队列，非 `Success` 终态输出双语 `PendingSystemNote` 并对 `MaxIterations` / `TokenBudgetExceeded` 推告警 Toast）。 |
 | `shell_ui.rs` | Harness 桌面壳层 UI 状态管理。 |
 | `state_accessors.rs` | `AgentState` 只读访问器、轻量渲染投影与测试夹具注入接口。 |
 | `types.rs` | 纯 Rust 前端状态机核心领域类型（`TokenState` 与 `ModelTokenBucket` 维护 `has_priced_call` 与 `display_cost()`，区分「未定价/无费率」与真实 `$0.0000`）。 |

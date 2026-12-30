@@ -269,6 +269,46 @@ fn toggle_bundled_plugin(cfg: &mut ZhuyeConfig, name: &str, enable: bool) {
     }
 }
 
+fn render_max_iterations_pills<FToggleCfg>(
+    cfg: &ZhuyeConfig,
+    t: &ZhuyeTheme,
+    cx: &App,
+    on_update_cfg: FToggleCfg,
+) -> gpui_kit::Div
+where
+    FToggleCfg: Fn(ZhuyeConfig, &mut Window, &mut App) + Clone + 'static,
+{
+    let cur = cfg.active.max_iterations.filter(|&v| v > 0);
+    let opts: [(&'static str, Option<u32>, Option<String>); 4] = [
+        (
+            "beh-iter-unlim",
+            None,
+            Some(tr("settings.behavior.maxIterationsUnlimited", cx)),
+        ),
+        ("beh-iter-64", Some(64), None),
+        ("beh-iter-100", Some(100), None),
+        ("beh-iter-200", Some(200), None),
+    ];
+    let is_custom = cur.is_some_and(|v| !matches!(v, 64 | 100 | 200));
+    let mut row = div().flex().items_center().gap(px(6.0));
+    for (id, val, label_override) in opts {
+        let base = cfg.clone();
+        let cb = on_update_cfg.clone();
+        let label = label_override.unwrap_or_else(|| val.unwrap_or(0).to_string());
+        row = row.child(
+            pill_btn(id, label, cur == val, t).on_click(move |_, w, cx| {
+                let mut n = base.clone();
+                n.active.max_iterations = val;
+                cb(n, w, cx);
+            }),
+        );
+    }
+    if is_custom && let Some(v) = cur {
+        row = row.child(badge_pill(v.to_string(), t.accent_bg, t.accent, t));
+    }
+    row
+}
+
 fn render_runtime_gates_card<FToggleCfg>(
     cfg: &ZhuyeConfig,
     t: &ZhuyeTheme,
@@ -351,6 +391,11 @@ where
     ];
 
     let mut out = settings_card(tr("settings.behavior.runtimeCard", cx), t);
+    out = out.child(settings_row(
+        tr("settings.behavior.maxIterations", cx),
+        render_max_iterations_pills(cfg, t, cx, on_update_cfg.clone()),
+        t,
+    ));
     for (id, key, active, mutate) in gates {
         let base = cfg.clone();
         let cb = on_update_cfg.clone();

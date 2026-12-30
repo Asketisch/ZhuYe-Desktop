@@ -165,22 +165,26 @@ pub fn reduce_event(state: &mut AgentState, event: &Event) -> ReduceEffects {
                 Some(ev.status),
             );
             if ev.status != TurnStatus::Success {
-                let note = match ev.status {
-                    TurnStatus::MaxIterations => "turn reached maximum iterations",
-                    TurnStatus::TokenBudgetExceeded => {
-                        "turn stopped: session token budget exceeded"
-                    }
-                    TurnStatus::Stopped => "turn stopped early",
-                    TurnStatus::Success => "",
+                let note_key = match ev.status {
+                    TurnStatus::MaxIterations => Some("chat.turn.maxIterationsHint"),
+                    TurnStatus::TokenBudgetExceeded => Some("chat.turn.tokenBudgetHint"),
+                    TurnStatus::Stopped => Some("chat.turn.stoppedHint"),
+                    TurnStatus::Success => None,
                 };
-                if !note.is_empty() {
-                    append_item(
-                        &mut state.current.turns,
-                        &target_id,
-                        TurnItem::SystemNote {
-                            text: note.to_string(),
-                        },
-                    );
+                if let Some(key) = note_key {
+                    effects.system_notes.push(PendingSystemNote {
+                        turn_id: target_id.clone(),
+                        i18n_key: key,
+                        vars: Vec::new(),
+                    });
+                    if matches!(
+                        ev.status,
+                        TurnStatus::MaxIterations | TurnStatus::TokenBudgetExceeded
+                    ) {
+                        effects
+                            .toasts
+                            .push(PendingToast::key(ToastKind::Warn, key, Vec::new()));
+                    }
                 }
             }
             clear_turn_pending_interactions(state);

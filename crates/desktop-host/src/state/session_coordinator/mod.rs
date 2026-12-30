@@ -461,8 +461,14 @@ impl SessionCoordinator {
         &self,
         token_budget: Option<Option<u64>>,
         cache_warming: Option<zhuye_llm::CacheWarmingSettings>,
+        max_iterations: Option<u32>,
     ) {
-        background::sync_background_runtime_tuning(self, token_budget, cache_warming);
+        background::sync_background_runtime_tuning(
+            self,
+            token_budget,
+            cache_warming,
+            max_iterations,
+        );
     }
 
     #[cfg(test)]

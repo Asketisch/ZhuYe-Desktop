@@ -21,7 +21,10 @@ fn with_group(extra: &str) -> zhuye_config::ZhuyeConfig {
 #[test]
 fn provider_stack_diff_follows_upstream_registry_sections() {
     let base = cfg("");
-    let rebuild = |extra: &str| provider_stack_changed(&base.diff(&cfg(extra)));
+    let rebuild = |extra: &str| {
+        let next = cfg(extra);
+        provider_stack_changed(&base.diff(&next), &base, &next)
+    };
     assert!(rebuild("[model]\ncontext_window = 128000\n"));
     assert!(rebuild("[context_windows]\n\"m\" = 65536\n"));
     assert!(rebuild(

@@ -253,11 +253,12 @@ pub(super) fn prune_idle_background(coord: &SessionCoordinator) {
     }
 }
 
-/// 将热更新的 token_budget / cache_warming 运行期参数同步到保留在后台的线程。
+/// 将热更新的 token_budget / cache_warming / max_iterations 运行期参数同步到保留在后台的线程。
 pub(super) fn sync_background_runtime_tuning(
     coord: &SessionCoordinator,
     token_budget: Option<Option<u64>>,
     cache_warming: Option<zhuye_llm::CacheWarmingSettings>,
+    max_iterations: Option<u32>,
 ) {
     let threads: Vec<Arc<AgentThread>> = {
         let state = coord.bg_state.lock();
@@ -273,6 +274,9 @@ pub(super) fn sync_background_runtime_tuning(
         }
         if let Some(settings) = cache_warming.clone() {
             thread.config().enable_cache_warming(settings);
+        }
+        if let Some(limit) = max_iterations {
+            thread.config().set_max_iterations(limit);
         }
     }
 }

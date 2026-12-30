@@ -6,6 +6,7 @@ use gpui_kit::{
     ParentElement as _, StatefulInteractiveElement as _, Styled, StyledImage as _, Window, div,
     img, prelude::FluentBuilder as _, px,
 };
+use zhuye_protocol::TurnStatus;
 
 use crate::stores::types::{ToolCallStatus, UserAttachmentMeta};
 use crate::theme::tokens::{RADIUS_LG, RADIUS_SM, RADIUS_XS, ZhuyeTheme};
@@ -285,11 +286,20 @@ where
         .into_any_element()
 }
 
+/// 判断回合是否属于未正常完成状态（中断 / 达迭代上限 / 达 Token 预算 / 提前停止）。
+pub(crate) fn is_incomplete_turn(is_aborted: bool, complete_status: Option<TurnStatus>) -> bool {
+    is_aborted
+        || matches!(
+            complete_status,
+            Some(TurnStatus::MaxIterations | TurnStatus::TokenBudgetExceeded | TurnStatus::Stopped)
+        )
+}
+
 /// 渲染每轮末尾的交互操作芯片行（Fork / Rewind / Regenerate / Continue）。
 pub(crate) fn render_turn_actions(
     turn_id: &str,
     is_last: bool,
-    is_aborted: bool,
+    is_incomplete: bool,
     handlers: &TurnActionHandlers,
     t: &ZhuyeTheme,
     cx: &App,
@@ -331,7 +341,7 @@ pub(crate) fn render_turn_actions(
                 move |w, cx| cb(tid_regen.clone(), w, cx),
             ))
         })
-        .when(is_last && is_aborted, |row| {
+        .when(is_last && is_incomplete, |row| {
             row.when_some(cont_cb, |r, cb| {
                 r.child(mini_action_chip(
                     "turn-continue".to_string(),
@@ -413,12 +423,24 @@ pub(crate) fn render_turn_in_progress_row(
     named_debug_selector(el, &id)
 }
 
-/// 渲染回合在完成前中止的只读提示条（主会话与子代理只读查看共用，避免误判为正常完成）。
-pub(crate) fn render_aborted_turn_notice(
+/// 渲染回合未正常完成（中止 / 迭代上限 / Token 预算耗尽 / 提前停止）的显性告警条。
+pub(crate) fn render_incomplete_turn_notice(
     turn_id: &str,
+    is_aborted: bool,
+    complete_status: Option<TurnStatus>,
     t: &ZhuyeTheme,
     cx: &App,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let hint_key = if is_aborted {
+        "chat.turn.abortedHint"
+    } else {
+        match complete_status {
+            Some(TurnStatus::MaxIterations) => "chat.turn.maxIterationsHint",
+            Some(TurnStatus::TokenBudgetExceeded) => "chat.turn.tokenBudgetHint",
+            Some(TurnStatus::Stopped) => "chat.turn.stoppedHint",
+            _ => "chat.turn.abortedHint",
+        }
+    };
     let id = gpui_kit::ElementId::from(format!("turn-aborted-notice-{turn_id}"));
     let el = div()
         .id(id.clone())
@@ -438,6 +460,50 @@ pub(crate) fn render_aborted_turn_notice(
                 .size(px(12.0))
                 .text_color(t.warn),
         )
-        .child(tr("chat.turn.abortedHint", cx));
+        .child(tr(hint_key, cx));
     named_debug_selector(el, &id)
+}
+
+#[cfg(test)]
+mod incomplete_tests {
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+    use crate::theme::ThemeState;
+
+    #[gpui_kit::test]
+    fn incomplete_turn_detection_and_notice_cover_all_non_success_statuses(
+        cx: &mut TestAppContext,
+    ) {
+        assert!(!is_incomplete_turn(false, None));
+        assert!(!is_incomplete_turn(false, Some(TurnStatus::Success)));
+        assert!(is_incomplete_turn(true, None));
+        assert!(is_incomplete_turn(false, Some(TurnStatus::MaxIterations)));
+        assert!(is_incomplete_turn(
+            false,
+            Some(TurnStatus::TokenBudgetExceeded)
+        ));
+        assert!(is_incomplete_turn(false, Some(TurnStatus::Stopped)));
+
+        cx.update(|cx| {
+            let t = ThemeState::current(cx);
+            let _ = render_incomplete_turn_notice(
+                "t-iter",
+                false,
+                Some(TurnStatus::MaxIterations),
+                &t,
+                cx,
+            );
+            let _ = render_incomplete_turn_notice(
+                "t-tok",
+                false,
+                Some(TurnStatus::TokenBudgetExceeded),
+                &t,
+                cx,
+            );
+            let _ =
+                render_incomplete_turn_notice("t-stop", false, Some(TurnStatus::Stopped), &t, cx);
+            let _ = render_incomplete_turn_notice("t-abort", true, None, &t, cx);
+        });
+    }
 }

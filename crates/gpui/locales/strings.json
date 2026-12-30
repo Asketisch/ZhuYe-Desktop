@@ -1219,6 +1219,18 @@
     "en": "Run aborted before completion; output may be partial.",
     "zh-CN": "本轮在完成前已中止，输出可能不完整。"
   },
+  "chat.turn.maxIterationsHint": {
+    "en": "Reached the maximum iteration limit and stopped early; task may be incomplete. Inspect changes before continuing or committing.",
+    "zh-CN": "本轮已达到迭代次数上限并提前停止，任务可能尚未完成。请先检查改动后再继续或提交。"
+  },
+  "chat.turn.tokenBudgetHint": {
+    "en": "Stopped because the session token budget was reached; task may be incomplete.",
+    "zh-CN": "已达到会话 Token 预算上限并提前停止，任务可能尚未完成。"
+  },
+  "chat.turn.stoppedHint": {
+    "en": "Turn stopped early; output may be incomplete.",
+    "zh-CN": "本轮提前停止，输出可能不完整。"
+  },
   "chat.viewing": {
     "en": "Viewing session",
     "zh-CN": "正在查看会话"
@@ -12238,6 +12250,14 @@
   "settings.behavior.runtimeCard": {
     "en": "Runtime Optimization & Gates",
     "zh-CN": "运行时优化与门控"
+  },
+  "settings.behavior.maxIterations": {
+    "en": "Max iterations per turn ([active].max_iterations)",
+    "zh-CN": "单回合最大迭代次数 ([active].max_iterations)"
+  },
+  "settings.behavior.maxIterationsUnlimited": {
+    "en": "Unlimited",
+    "zh-CN": "无上限"
   },
   "settings.behavior.toolDefer": {
     "en": "Defer MCP tool schemas (tool-defer / deferred_call)",

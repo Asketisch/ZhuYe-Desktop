@@ -357,6 +357,46 @@ fn replay_records_failed_input_disposition_and_error_tool_result() {
 }
 
 #[test]
+fn replay_restores_incomplete_complete_status_from_promoted_disposition() {
+    let tid_iter = TurnId::new();
+    let tid_tok = TurnId::new();
+    let records = vec![
+        RolloutRecord::Message {
+            turn_id: tid_iter,
+            role: MessageRole::User,
+            content: serde_json::json!([{ "type": "text", "text": "go" }]),
+        },
+        RolloutRecord::InputDisposition {
+            turn_id: tid_iter,
+            disposition: "promoted".into(),
+            reason: "max_iterations".into(),
+            at: chrono::Utc::now(),
+        },
+        RolloutRecord::Message {
+            turn_id: tid_tok,
+            role: MessageRole::User,
+            content: serde_json::json!([{ "type": "text", "text": "go2" }]),
+        },
+        RolloutRecord::InputDisposition {
+            turn_id: tid_tok,
+            disposition: "promoted".into(),
+            reason: "token_budget_exceeded".into(),
+            at: chrono::Utc::now(),
+        },
+    ];
+    let (turns, _) = turns_from_rollout(&records);
+    assert_eq!(turns.len(), 2);
+    assert_eq!(
+        turns[0].complete_status,
+        Some(zhuye_protocol::TurnStatus::MaxIterations)
+    );
+    assert_eq!(
+        turns[1].complete_status,
+        Some(zhuye_protocol::TurnStatus::TokenBudgetExceeded)
+    );
+}
+
+#[test]
 fn replay_hides_goal_continuation_user_bubbles_for_wrapped_and_legacy_records() {
     let tid1 = TurnId::new();
     let tid2 = TurnId::new();

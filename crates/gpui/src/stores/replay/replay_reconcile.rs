@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use zhuye_protocol::{RolloutRecord, ToolExecutionPhase};
+use zhuye_protocol::{RolloutRecord, ToolExecutionPhase, TurnStatus};
 
 use crate::stores::aux_types::QuestionCardStatus;
 use crate::stores::turns_question::close_pending_question_cards;
@@ -101,6 +101,16 @@ fn apply_replayed_input_disposition(
     reason: &str,
 ) {
     match disposition {
+        "promoted" => {
+            let status = match reason {
+                "max_iterations" => Some(TurnStatus::MaxIterations),
+                "token_budget_exceeded" => Some(TurnStatus::TokenBudgetExceeded),
+                _ => None,
+            };
+            if let (Some(st), Some(&slot)) = (status, index.get(turn_id)) {
+                turns[slot].complete_status = Some(st);
+            }
+        }
         "aborted" | "discarded" => {
             if let Some(&slot) = index.get(turn_id) {
                 turns[slot].status = TurnRunStatus::Aborted;

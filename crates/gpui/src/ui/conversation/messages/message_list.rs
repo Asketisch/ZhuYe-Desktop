@@ -21,9 +21,10 @@ use crate::ui::conversation::message_items::{
 use crate::ui::conversation::message_notices::render_truncated_history_notice;
 use crate::ui::conversation::message_rows::{
     ActivityGroupRenderOpts, ThinkingRenderOpts, TurnChangesCardCtx, block_starts_new_phase,
-    render_aborted_turn_notice, render_activity_group, render_thinking_block, render_turn_actions,
-    render_turn_changes_card, render_turn_in_progress_row, render_user_attachments,
-    render_user_text_row, turn_has_active_indicator,
+    is_incomplete_turn, render_activity_group, render_incomplete_turn_notice,
+    render_thinking_block, render_turn_actions, render_turn_changes_card,
+    render_turn_in_progress_row, render_user_attachments, render_user_text_row,
+    turn_has_active_indicator,
 };
 use crate::ui::conversation::question_card::render_history_question_card_for_block;
 use crate::ui::conversation::queue_strip::render_queued_strip;
@@ -163,6 +164,8 @@ impl MessageListView {
         let changes = &cached.changes;
         let is_streaming = cached.is_streaming;
         let is_aborted = cached.is_aborted;
+        let complete_status = cached.complete_status;
+        let is_incomplete = is_incomplete_turn(is_aborted, complete_status);
         let turn_id = &cached.turn_id;
         let mut rendered_blocks = Vec::with_capacity(blocks.len());
         let read_only = self.override_turns.is_some();
@@ -316,14 +319,20 @@ impl MessageListView {
             .when(show_tail_in_progress, |el| {
                 el.child(render_turn_in_progress_row(&tid_ch, t, cx))
             })
-            .when(is_aborted, |el| {
-                el.child(render_aborted_turn_notice(&tid_ch, t, cx))
+            .when(is_incomplete, |el| {
+                el.child(render_incomplete_turn_notice(
+                    &tid_ch,
+                    is_aborted,
+                    complete_status,
+                    t,
+                    cx,
+                ))
             })
             .when(!read_only && !is_streaming, |el| {
                 el.child(render_turn_actions(
                     &tid_ch,
                     is_last,
-                    is_aborted,
+                    is_incomplete,
                     &self.handlers,
                     t,
                     cx,

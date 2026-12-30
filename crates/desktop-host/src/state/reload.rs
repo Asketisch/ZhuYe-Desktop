@@ -35,6 +35,16 @@ pub(crate) use plugin_wait::{
 pub(crate) use smart_prompt::read_smart_prompt_snapshot;
 use smart_prompt::{capture_prompt_reload_snapshot, maybe_switch_auto_prompt_after_model_change};
 
+/// 判定 `active` 段是否仅变更了 `max_iterations`（支持原地热更新，无需重建模型注册表或打断当前会话）。
+fn active_only_max_iterations_changed(old: &ZhuyeConfig, new: &ZhuyeConfig) -> bool {
+    if old.active.max_iterations == new.active.max_iterations {
+        return false;
+    }
+    let mut normalized = new.active.clone();
+    normalized.max_iterations = old.active.max_iterations;
+    normalized == old.active
+}
+
 /// 模型接入栈是否变化(决定是否重建 `ModelRegistry` 并打断当前线程)。
 ///
 /// 词表与差异判定由上游 `ZhuyeConfig::diff` 提供 —— 强类型穷尽解构,上游
@@ -42,9 +52,18 @@ use smart_prompt::{capture_prompt_reload_snapshot, maybe_switch_auto_prompt_afte
 /// 字段比对曾漏掉 `model` / `context_windows`,改窗口覆盖要等下次切会话才
 /// 生效)。口径 = 上游 `affects_model_registry`(`model_group` / `active` /
 /// `model` / `context_windows` / `model_discovery`)+ `routing`(路由策略与
-/// effort 路由随线程一起重建)。
-fn provider_stack_changed(diff: &ConfigDiff) -> bool {
-    diff.affects_model_registry() || diff.contains(ConfigSection::Routing)
+/// effort 路由随线程一起重建)；例外：仅调整 `active.max_iterations` 时就地更新，不打断会话。
+fn provider_stack_changed(diff: &ConfigDiff, old: &ZhuyeConfig, new: &ZhuyeConfig) -> bool {
+    if diff.any(&[
+        ConfigSection::ModelGroup,
+        ConfigSection::Model,
+        ConfigSection::ContextWindows,
+        ConfigSection::ModelDiscovery,
+        ConfigSection::Routing,
+    ]) {
+        return true;
+    }
+    diff.contains(ConfigSection::Active) && !active_only_max_iterations_changed(old, new)
 }
 
 /// 线程构造期快照的配置段是否变化(变化 → 强制重绑当前会话)。
@@ -156,6 +175,8 @@ async fn hot_reload_provider_stack_bounded(
             .as_ref()
             .map_or_else(zhuye_llm::CacheWarmingSettings::default, |s| s.resolved())
     });
+    let max_iter_update = (old.active.max_iterations != new.active.max_iterations)
+        .then(|| zhuye_core::config::max_iterations_from_env(new.active.max_iterations));
     if let Some(thread) = current_thread.as_ref() {
         if let Some(budget) = budget_update {
             thread.config().set_token_budget(budget);
@@ -163,11 +184,16 @@ async fn hot_reload_provider_stack_bounded(
         if let Some(settings) = warming_update.clone() {
             thread.config().enable_cache_warming(settings);
         }
+        if let Some(limit) = max_iter_update {
+            thread.config().set_max_iterations(limit);
+        }
     }
-    if budget_update.is_some() || warming_update.is_some() {
-        agent
-            .sessions()
-            .sync_background_runtime_tuning(budget_update, warming_update);
+    if budget_update.is_some() || warming_update.is_some() || max_iter_update.is_some() {
+        agent.sessions().sync_background_runtime_tuning(
+            budget_update,
+            warming_update,
+            max_iter_update,
+        );
     }
     if old != new
         && let Some(thread) = current_thread.as_ref()
@@ -235,8 +261,9 @@ async fn hot_reload_provider_stack_bounded(
         // key 工具也不进注册表，要重启才生效。
         crate::state::plugins::apply_bundled_tool_gates_with_cfg(agent, new);
     }
-    let provider_changed =
-        provider_stack_changed(&diff) || agent.inner.pending_model_discovery_error.lock().is_some();
+    let only_max_iter_changed = active_only_max_iterations_changed(old, new);
+    let provider_changed = provider_stack_changed(&diff, old, new)
+        || agent.inner.pending_model_discovery_error.lock().is_some();
     if diff.contains(ConfigSection::PromptGuard) {
         super::prompt_guard::sync(agent, new);
     }
@@ -310,7 +337,7 @@ async fn hot_reload_provider_stack_bounded(
     if provider_changed
         || old.plugins.enabled_plugins != new.plugins.enabled_plugins
         || old.plugins.disabled_plugins != new.plugins.disabled_plugins
-        || old.active != new.active
+        || (old.active != new.active && !only_max_iter_changed)
     {
         super::quota::smart_switch::sync_smart_switch_with_cfg(agent, new);
     }
@@ -462,6 +489,27 @@ fn finish_reload(agent: &MinimalAgent, errors: Vec<String>) -> Option<String> {
         *agent.inner.degraded_reason.lock() = Some(combined.join("; "));
     }
     (!errors.is_empty()).then(|| errors.join("; "))
+}
+
+#[cfg(test)]
+mod max_iter_reload_tests {
+    use super::*;
+
+    #[test]
+    fn only_max_iterations_change_skips_provider_stack_rebuild() {
+        let old = ZhuyeConfig::default();
+        let mut new = old.clone();
+        new.active.max_iterations = Some(64);
+        let diff = old.diff(&new);
+        assert!(diff.contains(ConfigSection::Active));
+        assert!(active_only_max_iterations_changed(&old, &new));
+        assert!(!provider_stack_changed(&diff, &old, &new));
+
+        new.active.group = Some("other".into());
+        let diff2 = old.diff(&new);
+        assert!(!active_only_max_iterations_changed(&old, &new));
+        assert!(provider_stack_changed(&diff2, &old, &new));
+    }
 }
 
 pub(crate) mod goal;

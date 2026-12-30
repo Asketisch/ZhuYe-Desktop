@@ -6,6 +6,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use gpui_kit::{AnyElement, App, IntoElement, ParentElement as _, Styled, div, px};
+use zhuye_protocol::TurnStatus;
 use zhuye_protocol::event_msg::WorkspaceChangesEvent;
 
 use crate::stores::types::{ToolCallStatus, Turn, TurnItem, TurnRunStatus};
@@ -22,6 +23,7 @@ pub(crate) struct CachedTurnData {
     pub(crate) turn_id: String,
     pub(crate) is_streaming: bool,
     pub(crate) is_aborted: bool,
+    pub(crate) complete_status: Option<TurnStatus>,
     pub(crate) blocks: Arc<Vec<GroupedTurnBlock>>,
     pub(crate) changes: Arc<Vec<TurnFileChange>>,
 }
@@ -48,6 +50,14 @@ fn turn_fingerprint(turn: &Turn, deliverables: Option<&WorkspaceChangesEvent>) -
         TurnRunStatus::Streaming => 0u8,
         TurnRunStatus::Done => 1u8,
         TurnRunStatus::Aborted => 2u8,
+    })
+    .hash(&mut h);
+    (match turn.complete_status {
+        None => 0u8,
+        Some(TurnStatus::Success) => 1u8,
+        Some(TurnStatus::MaxIterations) => 2u8,
+        Some(TurnStatus::TokenBudgetExceeded) => 3u8,
+        Some(TurnStatus::Stopped) => 4u8,
     })
     .hash(&mut h);
     turn.items.len().hash(&mut h);
@@ -185,6 +195,7 @@ pub(crate) fn sync_turn_cache(
                 turn_id: turn.id.clone(),
                 is_streaming: turn.status == TurnRunStatus::Streaming,
                 is_aborted: turn.status == TurnRunStatus::Aborted,
+                complete_status: turn.complete_status,
                 blocks: Arc::new(group_turn_items(turn)),
                 changes: Arc::new(derive_turn_changes_with_deliverables(turn, deliverables)),
             },
