@@ -4,6 +4,10 @@
 
 ## 未发布
 
+(无)
+
+## 0.1.8 — 2026-12-30
+
 - **修复两段式发版脚本阶段一静默中止（`scripts` · `tests`）**：`scripts/create_tag.sh` 的 `bump_promote_and_refresh_lock` 把「锁文件已被刷新」检查写成函数末尾的 `&&` 链；锁文件一旦真的产生 diff（`cargo check` 刷新成功），`git diff --quiet` 返回 1，函数即以 1 退出，`set -e` 下 `--prepare` 无任何提示直接中止。改为 `if git diff --quiet` 判定（diff 为空才报错），并在 `tests/test_release_gate.py` 补回归用例（真实函数 + 临时仓库 + cargo 桩）。
 - **修复 `global-hotkey` 升级后全局热键编译失败（`gpui` · `crates/gpui/src/os/tray.rs`）**：dependabot 将 `global-hotkey` 升到 0.11（内含 `keyboard-types` 0.8）后，规范已废弃的 `Modifiers::SUPER` 在仓库 `warnings = "deny"` 下直接编译失败，导致 `main` 分支 `ci (macos)` 的 `cargo clippy --locked` 红灯；全局热键（Cmd+Shift+Space）改用 `Modifiers::META`，与 `global-hotkey` 自带的 `CMD_OR_CTRL` 口径一致。
 - **同步上游 `zhuye-agent` 至 `v0.1.36`（`d9c94cbb`）（`zhuye-agent` · `docs`）**：父仓 submodule 指针由 `4eaa0688` 前移至上游 `zhuye v0.1.36`（`d9c94cbb`，已随该 tag 发布 GitHub Release、PyPI 与 npm），含 MCP 工具名规整补丁 `aa4bbdc7`、上游功能测试流式 delta 聚合断言修复 `9df17178` 与上游 CI 超时上限修复 `79f21560`（13 个 job 全部补 `timeout-minutes`，示例冒烟自带超时，避免死循环独占 runner）；协议面保持 `Op` 46 / `EventMsg` 76 不变，能力矩阵审计锚点同步为 `d9c94cb`。
