@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（42 个只读上游 crate，独立插件已迁出至 `Asketisch/ZhuYe-Plugins`）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `d9ccb34`（指针 `d9ccb34d`，分支 `main`，在 `00b2fa39` 基础上补齐 CI 门禁修复：llm provider 新增 `strip_sse_bom`，于送入 `EventStream` 前剥离首部 UTF-8 BOM（含跨 chunk 边界），规避 eventsource-stream 0.2.3 首块 BOM 切片 panic（RUSTSEC-2026-0733，上游尚无修复版本）；telemetry 分片排序改用 `sort_by_key(Reverse)` 消除 clippy 告警；功能用例跟随 plan 会话隔离目录 `.zhuye/plan/sessions/<session_id>/` 并修正 goal 续作竞态断言；其余为 `cargo fmt` 排版）。上一审计 `00b2fa3`。**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
+> 最近审计：submodule `da6ffc4`（指针 `da6ffc4e`，分支 `main`，已发布 `v0.1.37`：四处版本号 0.1.36 → 0.1.37 同步 + `Cargo.lock` 刷新；代码内容为 `d9ccb34` 的 CI 门禁修复集——llm provider 新增 `strip_sse_bom`，于送入 `EventStream` 前剥离首部 UTF-8 BOM（含跨 chunk 边界），规避 eventsource-stream 0.2.3 首块 BOM 切片 panic（RUSTSEC-2026-0733，上游尚无修复版本）；telemetry 分片排序改用 `sort_by_key(Reverse)` 消除 clippy 告警；功能用例跟随 plan 会话隔离目录 `.zhuye/plan/sessions/<session_id>/` 并修正 goal 续作竞态断言；其余为 `cargo fmt` 排版）。上一审计 `00b2fa3`。**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
 
 ## 阅读约定
 
