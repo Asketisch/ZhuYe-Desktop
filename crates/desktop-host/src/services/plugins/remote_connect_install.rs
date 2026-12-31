@@ -274,7 +274,10 @@ fn source_build_allowed() -> bool {
 }
 
 fn source_build_allowed_from_val(val: Option<&str>) -> bool {
-    matches!(val.map(str::trim), Some("1" | "true" | "TRUE" | "yes" | "YES"))
+    matches!(
+        val.map(str::trim),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
 }
 
 async fn build_remote_host_from_source(agent: &MinimalAgent) -> HostResult<PathBuf> {

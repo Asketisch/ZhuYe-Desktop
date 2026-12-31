@@ -12,7 +12,7 @@
 //!    `[plugins]` 段变更走轻量 diff 同步(挂/卸插件,不动线程,见
 //!    `hot_reload_provider_stack` 步骤 0),`[web_search]` 变更先差量同步
 //!    工具门(按 API key 有无注册 / 反注册 `web_search`)。
-//! 2. 模型接入栈变化时，对齐 Codex / Claude Code / Antigravity 采用**原地热切换**：
+//! 2. 模型接入栈变化时，对齐同类桌面客户端采用**原地热切换**：
 //!    在共享 `Arc<ModelRegistry>` 上执行 `apply_to_registry`（新模型解析失败即回滚），
 //!    同步 `model_spec`、上下文窗口覆盖、压缩阈值、`QuotaTracker` 与前后台线程配置，
 //!    不取消在途回合、不清空后台线程，新模型与预算在下一次请求/下一回合生效。
@@ -299,7 +299,9 @@ async fn hot_reload_provider_stack_bounded(
         return finish_reload(agent, reload_errors);
     }
     if provider_changed {
-        info!("[zhuye-gui] model group stack changed; hot-swapping shared registry + quota tracker in place");
+        info!(
+            "[zhuye-gui] model group stack changed; hot-swapping shared registry + quota tracker in place"
+        );
 
         // 1. 在前后台线程共享的 Arc<ModelRegistry> 上原地更新凭据池（解析失败即回滚旧配置），
         //    避免为切换模型/模型组取消在途回合或清空后台会话线程。
@@ -330,12 +332,12 @@ async fn hot_reload_provider_stack_bounded(
             let (resolved_spec, resolve_error) =
                 super::model_spec::resolve_model_spec_with_discovery(new, &registry).await;
             if let Some(ref err) = resolve_error {
-                if applied_in_place
-                    && let Err(rb_err) = old.apply_to_registry(&registry)
-                {
+                if applied_in_place && let Err(rb_err) = old.apply_to_registry(&registry) {
                     warn!("[zhuye-gui] rollback apply_to_registry failed: {rb_err}");
                 }
-                warn!("[zhuye-gui] model spec resolution failed ({err}); keeping previous model spec");
+                warn!(
+                    "[zhuye-gui] model spec resolution failed ({err}); keeping previous model spec"
+                );
                 *agent.inner.degraded_reason.lock() = Some(err.clone());
                 *agent.inner.pending_model_discovery_error.lock() = Some(err.clone());
             } else {
@@ -366,7 +368,9 @@ async fn hot_reload_provider_stack_bounded(
                         m4.compactor.set_trigger_policy(trigger_policy.clone());
                     }
                     if diff.contains(ConfigSection::Model)
-                        && agent.effective_pinned_effort(agent.bound_session_id()).is_none()
+                        && agent
+                            .effective_pinned_effort(agent.bound_session_id())
+                            .is_none()
                         && let Some(effort) = new.resolve_reasoning_effort()
                     {
                         cfg.set_effort(effort);

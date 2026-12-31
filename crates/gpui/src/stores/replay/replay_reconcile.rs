@@ -198,8 +198,10 @@ pub(crate) fn finalize_replayed_turns(
     let len = turns.len();
     for (idx, turn) in turns.iter_mut().enumerate() {
         let has_disposition = disposed_turns.contains(&turn.id);
-        let is_live_tail =
-            live_running && idx + 1 == len && !has_disposition && turn.status == TurnRunStatus::Done;
+        let is_live_tail = live_running
+            && idx + 1 == len
+            && !has_disposition
+            && turn.status == TurnRunStatus::Done;
         if is_live_tail {
             turn.status = TurnRunStatus::Streaming;
             continue;

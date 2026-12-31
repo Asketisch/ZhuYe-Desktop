@@ -10,7 +10,7 @@
 >
 > 审计范围：`zhuye-agent/crates/**`（42 个只读上游 crate，独立插件已迁出至 `Asketisch/ZhuYe-Plugins`）对照 `crates/desktop-host/src/**`（纯 Rust 宿主协调层）+ `crates/gpui/src/**`（纯 Rust GPUI 原生前端）+ `crates/browser-{ipc,host}/`（浏览器 IPC 与 CEF OSR Sidecar）。
 
-> 最近审计：submodule `00b2fa3`（指针 `00b2fa39`，分支 `fix/agent-exec-health`，上游 `zhuye v0.1.36` 基础上修复执行健康度问题：收窄 `minimax-m*` 静态窗口表并新增 `is_context_overflow_error` / `is_context_overflow_or_likely_2013` 与 `model_call` 400 超限有界强制压缩重试；`list_model_io_files` 剔除 `.N` 轮转分片聚合去重、`read_session_model_io` 合并分片、`MAX_ROTATED_FILES` 提至 10；`ask_user_question` 超时语义澄清与 ExitPlanMode 清理过期挂起问答；`ToolCallEndEvent` 新增可选 `tool_name`（Protocol v0 additive）及 `ActivityEvent` 补 `call_id`/`tool_name` 成对关联，并同步双 SDK 与 `protocol_shape.json`；`dispatch_ready_async` 无活跃回合批准 Plan 自动派发实施回合、`ExitPlanMode` 按会话目录隔离正文优先级；`JsonlRolloutWriter` 补齐 `pending_interactions` 持久化与 `Op::PlanApproval` 未命中显式报错）。上一审计 `d9c94cb`。**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
+> 最近审计：submodule `d9ccb34`（指针 `d9ccb34d`，分支 `main`，在 `00b2fa39` 基础上补齐 CI 门禁修复：llm provider 新增 `strip_sse_bom`，于送入 `EventStream` 前剥离首部 UTF-8 BOM（含跨 chunk 边界），规避 eventsource-stream 0.2.3 首块 BOM 切片 panic（RUSTSEC-2026-0733，上游尚无修复版本）；telemetry 分片排序改用 `sort_by_key(Reverse)` 消除 clippy 告警；功能用例跟随 plan 会话隔离目录 `.zhuye/plan/sessions/<session_id>/` 并修正 goal 续作竞态断言；其余为 `cargo fmt` 排版）。上一审计 `00b2fa3`。**协议面保持 `Op` 46 / `EventMsg` 76（与 `crates/gpui/src/stores/reducer.rs` 穷尽匹配及 `tests/contracts/` 三方奇偶一致）、上游 crate 清单保持 42 crate、`[workspace.dependencies]` 89 键且 `manifest-parity` 门禁通过**。
 
 ## 阅读约定
 

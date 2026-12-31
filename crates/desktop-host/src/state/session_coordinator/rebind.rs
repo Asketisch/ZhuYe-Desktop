@@ -8,7 +8,9 @@ use zhuye_llm::ChatMessage;
 use zhuye_protocol::{PermissionMode, ThreadId};
 
 use super::SessionCoordinator;
-use super::background::{demote_background, prune_idle_background, start_forwarder, take_background};
+use super::background::{
+    demote_background, prune_idle_background, start_forwarder, take_background,
+};
 use crate::state::MinimalAgent;
 use crate::state::thread_factory::construct_thread_with_restore;
 

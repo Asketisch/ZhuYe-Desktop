@@ -477,7 +477,10 @@ impl SessionCoordinator {
         model_spec: &str,
         context_window_overrides: &std::collections::HashMap<String, u32>,
         policy: &Arc<zhuye_llm::RoutingPolicy>,
-        effort_model_routes: &std::collections::HashMap<zhuye_protocol::ReasoningEffortMirror, String>,
+        effort_model_routes: &std::collections::HashMap<
+            zhuye_protocol::ReasoningEffortMirror,
+            String,
+        >,
         compact_trigger_tokens: Option<u32>,
         compact_trigger_ratio: Option<f32>,
         sync_routing: bool,

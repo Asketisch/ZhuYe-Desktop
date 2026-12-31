@@ -2,10 +2,10 @@
 
 #[path = "presets_data.rs"]
 mod presets_data;
-#[path = "presets_data_global.rs"]
-mod presets_data_global;
 #[path = "presets_data_formats.rs"]
 mod presets_data_formats;
+#[path = "presets_data_global.rs"]
+mod presets_data_global;
 #[path = "presets_families_data.rs"]
 mod presets_families_data;
 #[path = "presets_resolve.rs"]

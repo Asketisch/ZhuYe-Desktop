@@ -224,9 +224,7 @@ async fn model_settings_preset_creation_modal_dialog_and_chat_picker_sync(cx: &m
 
     // 关闭单个模型开关后该模型从聊天选择器隐藏，重新开启后恢复
     vcx.update(|_, cx| {
-        groups_ent.update(cx, |g, cx| {
-            g.toggle_model_enabled("MiniMax-M3", false, cx)
-        });
+        groups_ent.update(cx, |g, cx| g.toggle_model_enabled("MiniMax-M3", false, cx));
     });
     drive_persist_and_settle(&mut vcx, &groups_ent);
     vcx.update(|_, cx| {
@@ -244,9 +242,7 @@ async fn model_settings_preset_creation_modal_dialog_and_chat_picker_sync(cx: &m
         );
     });
     vcx.update(|_, cx| {
-        groups_ent.update(cx, |g, cx| {
-            g.toggle_model_enabled("MiniMax-M3", true, cx)
-        });
+        groups_ent.update(cx, |g, cx| g.toggle_model_enabled("MiniMax-M3", true, cx));
     });
     drive_persist_and_settle(&mut vcx, &groups_ent);
     vcx.update(|_, cx| {

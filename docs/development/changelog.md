@@ -4,6 +4,9 @@
 
 ## 未发布
 
+- **修复 main 分支 CI 红灯：父仓 fmt / 品牌名卫生 / 依赖漏洞与上游子模块三项门禁（`crates` · `.cargo` · `zhuye-agent` · `tests`）**：父仓按 `cargo fmt` 重新格式化自有 crate（`desktop-host` / `gpui` 共 9 个文件，纯排版），把热切换注释中的第三方 agent 产品名改为中性表述以通过品牌名卫生门禁；`Cargo.lock` 升级 `zbus` 5.19.0 → 5.19.2、`zvariant` 5.15.1 → 5.15.2（修复 RUSTSEC-2026-0740 / 0741），移除对应豁免；`eventsource-stream` 0.2.3 的首部 UTF-8 BOM 切片 panic（RUSTSEC-2026-0733，上游尚无修复版本）在子模块 `llm` provider 内以 `strip_sse_bom` 于送入 SSE 解析器前剥离 BOM（含跨 chunk 边界）修复，父仓审计仅保留带理由的豁免条目。
+- **同步上游 `zhuye-agent` 修复 CI 红灯（`zhuye-agent` · `tests`）**：子模块 `cargo fmt --all` 与 `cargo clippy --workspace --all-targets -- -D warnings` 全绿（telemetry 分片排序改用 `sort_by_key(Reverse)`）；功能测试 `G1`（plan 与 goal 正交）此前在 `goal-cont-*` 首轮 `turn_complete`（仍 `has_pending_continuation=true`）即发 probe，与自动续跑竞速导致断言误判，改为等待续跑收敛（`has_pending_continuation=false`）后再发 probe，且只校验本轮新增消息而非整段会话历史；plan 快照落盘路径随上游会话隔离目录 `.zhuye/plan/sessions/<session_id>/` 同步更新三处功能用例断言。
+
 - **模型供应商预设不再预置默认模型，并按平台 × 协议联动 Base URL 与 API 格式下拉（`desktop-host` · `gpui`）**：清空全部预设的 `default_models`，新建供应商后由用户手动添加或从端点拉取模型；新增「平台 × 协议」端点矩阵（`presets_data_formats.rs` 与智谱 / 全球预设分片），为 GLM Coding Plan / 标准 API、Z.ai、Kimi、MiniMax、DeepSeek、阿里云百炼、Xiaomi MiMo、腾讯 TokenHub、火山方舟、StepFun、OpenAI、xAI、OpenRouter 补齐 Anthropic / Responses / Chat 端点变体，切换 API 格式时自动联动官方 Base URL；「API 格式」下拉经 `supported_formats_for` 按所选平台实际提供的协议过滤（如 GLM 不列 Gemini / Ollama / Cursor），自定义代理 URL 或自定义供应商时放开全量；切换国内 / 海外区域时保持当前协议（`pick_variant_for_region`）。
 
 - **发版脚本补无 `gh` CLI 时的人工核验入口（`scripts`）**：`--skip-remote-check` 分支新增 `print_manual_gate_checklist`，打印本仓与上游 `ci` / `docs-gate` 的工作流页面地址，便于无 `gh` 环境下自行核验远端绿灯再打 tag。
