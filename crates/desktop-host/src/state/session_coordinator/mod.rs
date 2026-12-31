@@ -104,6 +104,28 @@ impl From<broadcast::Sender<Event>> for GlobalEventTx {
 /// 后台会话线程表上限。切走的会话保留后台运行；超限按「空闲优先、最旧兜底」驱逐。
 pub const MAX_BACKGROUND_THREADS: usize = 8;
 
+/// 热切换同步到后台保活线程的参数包。
+///
+/// 修复依据：原实现把 8 个参数平铺进 `sync_background_model_hot_switch`，触发
+/// clippy::too_many_arguments（8/7 被清单级 `clippy::all = "deny"` 拒绝）；
+/// 参数收敛进本结构体，不以 `#[allow]` 掩盖。
+pub(crate) struct BackgroundHotSwitchParams<'a> {
+    /// 热切换后的模型 spec。
+    pub model_spec: &'a str,
+    /// 上下文窗口覆盖表（按最终模型生效）。
+    pub context_window_overrides: &'a HashMap<String, u32>,
+    /// 路由策略。
+    pub policy: &'a Arc<zhuye_llm::RoutingPolicy>,
+    /// 思考强度与模型路由映射。
+    pub effort_model_routes: &'a HashMap<zhuye_protocol::ReasoningEffortMirror, String>,
+    /// 压缩触发 token 阈值。
+    pub compact_trigger_tokens: Option<u32>,
+    /// 压缩触发窗口比例。
+    pub compact_trigger_ratio: Option<f32>,
+    /// 是否同步路由策略与思考强度路由。
+    pub sync_routing: bool,
+}
+
 /// 合并管理后台保活线程、运行态标志与活跃 turn 集合，单一互斥锁消除多锁交叉死锁。
 #[derive(Default)]
 pub(super) struct BackgroundState {
@@ -472,29 +494,8 @@ impl SessionCoordinator {
     }
 
     /// 原地同步热切换后的模型与路由/压缩策略到后台保活线程（不取消在途回合）。
-    pub(crate) fn sync_background_model_hot_switch(
-        &self,
-        model_spec: &str,
-        context_window_overrides: &std::collections::HashMap<String, u32>,
-        policy: &Arc<zhuye_llm::RoutingPolicy>,
-        effort_model_routes: &std::collections::HashMap<
-            zhuye_protocol::ReasoningEffortMirror,
-            String,
-        >,
-        compact_trigger_tokens: Option<u32>,
-        compact_trigger_ratio: Option<f32>,
-        sync_routing: bool,
-    ) {
-        background::sync_background_model_hot_switch(
-            self,
-            model_spec,
-            context_window_overrides,
-            policy,
-            effort_model_routes,
-            compact_trigger_tokens,
-            compact_trigger_ratio,
-            sync_routing,
-        );
+    pub(crate) fn sync_background_model_hot_switch(&self, params: &BackgroundHotSwitchParams<'_>) {
+        background::sync_background_model_hot_switch(self, params);
     }
 
     #[cfg(test)]

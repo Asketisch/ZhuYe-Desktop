@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use zhuye_core::AgentThread;
 use zhuye_protocol::{Event, EventMsg, ThreadId};
 
-use super::{MAX_BACKGROUND_THREADS, SessionCoordinator};
+use super::{BackgroundHotSwitchParams, MAX_BACKGROUND_THREADS, SessionCoordinator};
 use crate::state::MinimalAgent;
 
 /// 事件路由：在统一作用域通道保留归属 `sid` 投递；过期的无归属占位线程事件直接丢弃。
@@ -262,18 +262,17 @@ pub(super) fn sync_background_runtime_tuning(
 }
 
 /// 将热切换的模型、上下文窗口覆盖、压缩阈值与路由策略原地同步到所有保留在后台的线程（不中断在途回合）。
+///
+/// 修复依据：原签名平铺 8 个参数触发 clippy::too_many_arguments（8/7 被清单级
+/// `clippy::all = "deny"` 拒绝），参数收敛进 `BackgroundHotSwitchParams`。
 pub(super) fn sync_background_model_hot_switch(
     coord: &SessionCoordinator,
-    model_spec: &str,
-    context_window_overrides: &std::collections::HashMap<String, u32>,
-    policy: &Arc<zhuye_llm::RoutingPolicy>,
-    effort_model_routes: &std::collections::HashMap<zhuye_protocol::ReasoningEffortMirror, String>,
-    compact_trigger_tokens: Option<u32>,
-    compact_trigger_ratio: Option<f32>,
-    sync_routing: bool,
+    params: &BackgroundHotSwitchParams<'_>,
 ) {
-    let trigger_policy =
-        zhuye_core::config::compact_trigger_policy(compact_trigger_tokens, compact_trigger_ratio);
+    let trigger_policy = zhuye_core::config::compact_trigger_policy(
+        params.compact_trigger_tokens,
+        params.compact_trigger_ratio,
+    );
     let threads: Vec<Arc<AgentThread>> = {
         let state = coord.bg_state.lock();
         state
@@ -284,14 +283,15 @@ pub(super) fn sync_background_model_hot_switch(
     };
     for thread in threads {
         let cfg = thread.config();
-        cfg.set_model(model_spec.to_string());
-        cfg.set_context_window_overrides(context_window_overrides.clone());
-        if sync_routing {
-            cfg.set_policy(Arc::clone(policy));
-            cfg.set_effort_model_routes(effort_model_routes.clone());
+        cfg.set_model(params.model_spec.to_string());
+        cfg.set_context_window_overrides(params.context_window_overrides.clone());
+        if params.sync_routing {
+            cfg.set_policy(Arc::clone(params.policy));
+            cfg.set_effort_model_routes(params.effort_model_routes.clone());
         }
         if let Some(m4) = cfg.m4.as_ref() {
-            m4.compactor.set_trigger_policy(trigger_policy.clone());
+            // TriggerPolicy 为 Copy 类型，克隆无意义（clippy::clone_on_copy 拒绝）。
+            m4.compactor.set_trigger_policy(trigger_policy);
         }
         cfg.bump_cache_generation();
     }

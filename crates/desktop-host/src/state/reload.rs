@@ -29,6 +29,7 @@ use tracing::{info, warn};
 use zhuye_config::{ConfigDiff, ConfigSection, ZhuyeConfig};
 
 use super::MinimalAgent;
+use super::session_coordinator::BackgroundHotSwitchParams;
 use goal::{capture_goal_reload_snapshot, sync_restored_goal_after_reload};
 pub(crate) use plugin_wait::{
     PLUGIN_READY_TIMEOUT, acquire_mount_lock_bounded, clear_plugin_wait_timeout,
@@ -365,7 +366,8 @@ async fn hot_reload_provider_stack_bounded(
                         cfg.set_effort_model_routes(effort_model_routes.clone());
                     }
                     if let Some(m4) = cfg.m4.as_ref() {
-                        m4.compactor.set_trigger_policy(trigger_policy.clone());
+                        // TriggerPolicy 为 Copy 类型，克隆无意义（clippy::clone_on_copy 拒绝）。
+                        m4.compactor.set_trigger_policy(trigger_policy);
                     }
                     if diff.contains(ConfigSection::Model)
                         && agent
@@ -377,15 +379,17 @@ async fn hot_reload_provider_stack_bounded(
                     }
                     cfg.bump_cache_generation();
                 }
-                agent.sessions().sync_background_model_hot_switch(
-                    &model_spec,
-                    &cw_overrides,
-                    &policy,
-                    &effort_model_routes,
-                    new.compact.trigger_tokens,
-                    new.compact.trigger_ratio,
-                    routing_changed,
-                );
+                agent
+                    .sessions()
+                    .sync_background_model_hot_switch(&BackgroundHotSwitchParams {
+                        model_spec: &model_spec,
+                        context_window_overrides: &cw_overrides,
+                        policy: &policy,
+                        effort_model_routes: &effort_model_routes,
+                        compact_trigger_tokens: new.compact.trigger_tokens,
+                        compact_trigger_ratio: new.compact.trigger_ratio,
+                        sync_routing: routing_changed,
+                    });
             }
             if let Some(error) = resolve_error {
                 reload_errors.push(error);

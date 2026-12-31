@@ -264,7 +264,9 @@ impl Render for PlanDockView {
                                 };
                                 tracing::warn!(error = %err_msg, "plan dock submit_and_run failed");
                                 if let Some(store_h) = store_h {
-                                    let _ = cx.update(|cx| {
+                                    // 修复依据：cx.update 返回 unit，`let _ =` 绑定触发
+                                    // clippy::let_unit_value（清单级 clippy::all = "deny"）。
+                                    cx.update(|cx| {
                                         store_h.0.update(cx, |store, cx| {
                                             store.push_toast(
                                                 ToastKind::Error,
