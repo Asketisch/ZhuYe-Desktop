@@ -14,7 +14,7 @@ use std::path::Path;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use zhuye_telemetry::{
-    ModelIoRecord, UsageSnapshot, list_model_io_files, read_model_io_file, resolve_traces_dir,
+    ModelIoRecord, UsageSnapshot, list_model_io_files, read_session_model_io, resolve_traces_dir,
 };
 
 /// 默认列出的 session 数(与 CLI `traces ls` 默认 limit 一致)。
@@ -158,8 +158,8 @@ pub fn list_traces(limit: usize) -> Vec<TraceSessionSummary> {
         .unwrap_or_default();
 
     let mut out = Vec::new();
-    for (id, path, _mtime) in files.iter().take(limit) {
-        let recs = read_model_io_file(path);
+    for (id, _path, _mtime) in files.iter().take(limit) {
+        let recs = read_session_model_io(&base, id);
         let Some(last) = recs.last() else { continue };
         let title = sessions
             .iter()
@@ -187,18 +187,21 @@ pub fn get_trace(id: &str) -> Result<Vec<TraceCall>, TraceError> {
 
 /// [`get_trace`] 的可注入基路径版本(测试 / 自定义 traces 目录)。
 pub fn get_trace_in(base: &Path, id: &str) -> Result<Vec<TraceCall>, TraceError> {
-    let path = resolve_model_io_path(base, id)?;
-    Ok(read_model_io_file(&path)
+    let (session_id, _path) = resolve_model_io_entry(base, id)?;
+    Ok(read_session_model_io(base, &session_id)
         .into_iter()
         .map(TraceCall::from)
         .collect())
 }
 
-/// 把完整 id 或前缀解析为 model-io 文件路径。
-fn resolve_model_io_path(base: &Path, id: &str) -> Result<std::path::PathBuf, TraceError> {
+/// 把完整 id 或前缀解析为 `(session_id, model-io 活跃文件路径)`。
+fn resolve_model_io_entry(
+    base: &Path,
+    id: &str,
+) -> Result<(String, std::path::PathBuf), TraceError> {
     let files = list_model_io_files(base);
-    if let Some((_, path, _)) = files.iter().find(|(sid, _, _)| sid == id) {
-        return Ok(path.clone());
+    if let Some((sid, path, _)) = files.iter().find(|(sid, _, _)| sid == id) {
+        return Ok((sid.clone(), path.clone()));
     }
     let prefix_hits: Vec<_> = files
         .iter()
@@ -206,7 +209,7 @@ fn resolve_model_io_path(base: &Path, id: &str) -> Result<std::path::PathBuf, Tr
         .collect();
     match prefix_hits.as_slice() {
         [] => Err(TraceError::SessionNotFound { id: id.to_string() }),
-        [(_, path, _)] => Ok(path.clone()),
+        [(sid, path, _)] => Ok((sid.clone(), path.clone())),
         _ => Err(TraceError::AmbiguousPrefix {
             id: id.to_string(),
             matches: prefix_hits.len(),

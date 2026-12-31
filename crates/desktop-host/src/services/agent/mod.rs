@@ -149,14 +149,14 @@ pub async fn exit_plan_mode(agent: &MinimalAgent) -> HostResult<String> {
         .map_err(HostError::from)
 }
 
-/// 回传计划审批裁决，并登记已完结 gate id 防止重绑复活。
+/// 回传计划审批裁决，仅在宿主确认受理后登记已完结 gate id 防止重绑复活。
 pub async fn plan_approval(
     agent: &MinimalAgent,
     id: String,
     choice: PlanApprovalChoice,
 ) -> HostResult<String> {
     let sub_id = agent
-        .submit_op(Op::PlanApproval {
+        .submit_op_and_check_error(Op::PlanApproval {
             id: id.clone(),
             choice,
         })

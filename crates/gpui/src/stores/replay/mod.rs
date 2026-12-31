@@ -128,6 +128,7 @@ pub fn turns_from_rollout_with_live(
 ) -> (Vec<Turn>, CompactionStats) {
     let mut turns: Vec<Turn> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
+    let mut disposed_turns: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut compactions = CompactionStats::default();
 
     for record in records {
@@ -220,12 +221,15 @@ pub fn turns_from_rollout_with_live(
                 }
             }
             other => {
+                if let RolloutRecord::InputDisposition { turn_id, .. } = other {
+                    disposed_turns.insert(turn_id.to_string());
+                }
                 let _ = apply_replayed_lifecycle_record(&mut turns, &mut index, other);
             }
         }
     }
 
-    finalize_replayed_turns(&mut turns, live_running);
+    finalize_replayed_turns(&mut turns, &disposed_turns, live_running);
 
     (turns, compactions)
 }

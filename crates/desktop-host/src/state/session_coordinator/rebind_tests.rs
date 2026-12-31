@@ -282,16 +282,26 @@ async fn in_place_rebuild_cancels_old_thread() {
 }
 
 #[tokio::test]
-async fn forced_rebind_clears_background_threads() {
+async fn forced_rebind_prunes_idle_but_preserves_running_background_threads() {
     let agent = MinimalAgent::new_empty_isolated();
     agent.set_cfg_for_test(zhuye_config::ZhuyeConfig::default());
     agent.install_agent_thread().await;
-    let session_a = ThreadId::new();
-    rebind_session(agent.sessions(), &agent, session_a, vec![], None).unwrap();
-    let thread_a = agent.sessions().current_thread().unwrap();
+    let session_idle = ThreadId::new();
+    rebind_session(agent.sessions(), &agent, session_idle, vec![], None).unwrap();
+    let thread_idle = agent.sessions().current_thread().unwrap();
+
+    let session_running = ThreadId::new();
+    rebind_session(agent.sessions(), &agent, session_running, vec![], None).unwrap();
+    let thread_running = agent.sessions().current_thread().unwrap();
+    agent
+        .sessions()
+        .bg_state
+        .lock()
+        .running
+        .insert(session_running);
+
     rebind_session(agent.sessions(), &agent, ThreadId::new(), vec![], None).unwrap();
-    assert!(!agent.sessions().bg_state.lock().threads.is_empty());
-    assert!(!thread_a.cancel_token().is_cancelled());
+    assert_eq!(agent.sessions().bg_state.lock().threads.len(), 2);
 
     rebind_session_forced(
         agent.sessions(),
@@ -302,12 +312,22 @@ async fn forced_rebind_clears_background_threads() {
     )
     .unwrap();
     assert!(
-        agent.sessions().bg_state.lock().threads.is_empty(),
-        "热重载必须清空后台表"
+        thread_idle.cancel_token().is_cancelled(),
+        "空闲旧快照后台线程应被清理"
     );
     assert!(
-        thread_a.cancel_token().is_cancelled(),
-        "清场必须 cancel 后台线程"
+        !thread_running.cancel_token().is_cancelled(),
+        "活跃运行中的后台线程不得因强制重绑被无故取消"
+    );
+    assert!(
+        agent
+            .sessions()
+            .bg_state
+            .lock()
+            .threads
+            .iter()
+            .any(|(s, _)| *s == session_running),
+        "活跃后台线程应保留在后台表中"
     );
 }
 

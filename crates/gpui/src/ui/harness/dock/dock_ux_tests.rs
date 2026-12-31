@@ -308,6 +308,7 @@ async fn todo_capsule_turn_changes_distinction_and_inspector_usage_merge(cx: &mu
                             elapsed_ms: 4,
                             args: None,
                             child_id: None,
+                            tool_name: None,
                         }),
                     ),
                     Event::new(

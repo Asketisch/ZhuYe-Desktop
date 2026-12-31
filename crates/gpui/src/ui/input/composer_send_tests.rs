@@ -347,6 +347,7 @@ async fn ask_user_question_timeout_hides_takeover_card_and_restores_composer(
                         elapsed_ms: 120001,
                         child_id: None,
                         args: None,
+                        tool_name: None,
                     }),
                 )],
                 false,

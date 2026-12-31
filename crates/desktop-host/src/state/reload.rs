@@ -12,10 +12,12 @@
 //!    `[plugins]` 段变更走轻量 diff 同步(挂/卸插件,不动线程,见
 //!    `hot_reload_provider_stack` 步骤 0),`[web_search]` 变更先差量同步
 //!    工具门(按 API key 有无注册 / 反注册 `web_search`)。
-//! 2. 模型接入栈变化时重建 ModelRegistry + QuotaTracker 并热替换 inner。
-//! 3. 模型接入栈、hooks 或线程构造期快照的段变化且当前有绑定会话时,
-//!    replay 历史后 `rebind_session_forced` —— 运行中的线程换到新配置上,
-//!    对话上下文经 preload 保留。回放失败时保留旧线程，避免丢失活跃上下文。
+//! 2. 模型接入栈变化时，对齐 Codex / Claude Code / Antigravity 采用**原地热切换**：
+//!    在共享 `Arc<ModelRegistry>` 上执行 `apply_to_registry`（新模型解析失败即回滚），
+//!    同步 `model_spec`、上下文窗口覆盖、压缩阈值、`QuotaTracker` 与前后台线程配置，
+//!    不取消在途回合、不清空后台线程，新模型与预算在下一次请求/下一回合生效。
+//! 3. 仅当 hooks 或线程构造期快照段（沙箱、权限、脱敏、coordinator 等）变化且当前有绑定会话时，
+//!    replay 历史后 `rebind_session_forced`（仅清理空闲旧快照后台线程，保留活跃后台会话）。
 //!
 //! 整个重载在调用方的配置写锁与会话切换锁之下执行,因此对插件挂载就绪的
 //! 等待必须带上限(`PLUGIN_READY_TIMEOUT`):挂载可能卡死在别处,无上限的
@@ -297,41 +299,93 @@ async fn hot_reload_provider_stack_bounded(
         return finish_reload(agent, reload_errors);
     }
     if provider_changed {
-        info!("[zhuye-gui] model group stack changed; rebuilding registry + quota tracker");
+        info!("[zhuye-gui] model group stack changed; hot-swapping shared registry + quota tracker in place");
 
-        // 1. 重建模型注册表，内置工具仍由共享工具表管理。
+        // 1. 在前后台线程共享的 Arc<ModelRegistry> 上原地更新凭据池（解析失败即回滚旧配置），
+        //    避免为切换模型/模型组取消在途回合或清空后台会话线程。
         zhuye_config::model_discovery::clear_catalog_cache();
-        let registry = super::thread_factory::build_registry(new);
-
-        // 3. 诊断字段同步:model spec + 降级原因(语义同 install 步骤 1/5)。
-        //    model 解析诚实化后,模型组在但无显式 model 也是降级态
-        //    (状态栏黄点 + tooltip 指引),不再编造默认模型名。
-        //
-        //    `model = "free"` 这类**运行时才知道**的值在这里重新解析 ——
-        //    改的可能是 `[model_discovery]` 规则,或模型组换了(清单跟着变)。
-        //    解析失败 → **保留旧 model**(与上游 `handle_reload` 同语义),失败
-        //    原因如实写进降级原因。绝不把占位串 `"<组id>/free"` 当成真模型 ——
-        //    它会被发给模型组,表现为难诊断的「模型不存在」。
-        let (resolved_spec, resolve_error) =
-            super::model_spec::resolve_model_spec_with_discovery(new, &registry).await;
-        if let Some(ref err) = resolve_error {
-            warn!("[zhuye-gui] model spec resolution failed ({err}); keeping previous model spec");
-            *agent.inner.degraded_reason.lock() = Some(err.clone());
-            *agent.inner.pending_model_discovery_error.lock() = Some(err.clone());
-            // 解析失败 → 不动 model spec(保留旧 model),但**不**把占位串当模型。
+        let existing_registry = agent.inner.model_registry.lock().clone();
+        let (registry, mut applied_in_place) = match existing_registry {
+            Some(reg) => (reg, false),
+            None => {
+                let reg = super::thread_factory::build_registry(new);
+                *agent.inner.model_registry.lock() = Some(reg.clone());
+                (reg, false)
+            }
+        };
+        let mut apply_err = None;
+        if let Err(err) = new.apply_to_registry(&registry) {
+            warn!("[zhuye-gui] apply_to_registry failed ({err}); keeping previous registry state");
+            apply_err = Some(format!("apply_to_registry failed: {err}"));
         } else {
-            // 模型与 registry 必须一起生效；失败时切换会话仍使用旧栈。
-            *agent.inner.model_registry.lock() = Some(registry);
-            super::quota::install_quota_tracker(agent, new);
-            agent.inner.pending_model_discovery_error.lock().take();
-            let model_spec = resolved_spec.unwrap_or_else(|| "stub/test".to_string());
-            // 上下文窗口覆盖表随最终模型重灌(动态模型解析出的真实 id 重新键入)。
-            super::model_spec::sync_context_window_overrides(new, &model_spec);
-            *agent.inner.model_spec.write() = model_spec;
-            *agent.inner.degraded_reason.lock() = super::model_spec::compute_degraded_reason(new);
+            applied_in_place = true;
         }
-        if let Some(error) = resolve_error {
+
+        if let Some(error) = apply_err {
+            *agent.inner.degraded_reason.lock() = Some(error.clone());
+            *agent.inner.pending_model_discovery_error.lock() = Some(error.clone());
             reload_errors.push(error);
+        } else {
+            // 动态模型（如 model = "free"）解析失败 → 回滚共享 registry 并保留旧 model_spec。
+            let (resolved_spec, resolve_error) =
+                super::model_spec::resolve_model_spec_with_discovery(new, &registry).await;
+            if let Some(ref err) = resolve_error {
+                if applied_in_place
+                    && let Err(rb_err) = old.apply_to_registry(&registry)
+                {
+                    warn!("[zhuye-gui] rollback apply_to_registry failed: {rb_err}");
+                }
+                warn!("[zhuye-gui] model spec resolution failed ({err}); keeping previous model spec");
+                *agent.inner.degraded_reason.lock() = Some(err.clone());
+                *agent.inner.pending_model_discovery_error.lock() = Some(err.clone());
+            } else {
+                super::quota::install_quota_tracker(agent, new);
+                agent.inner.pending_model_discovery_error.lock().take();
+                let model_spec = resolved_spec.unwrap_or_else(|| "stub/test".to_string());
+                super::model_spec::sync_context_window_overrides(new, &model_spec);
+                *agent.inner.model_spec.write() = model_spec.clone();
+                *agent.inner.degraded_reason.lock() =
+                    super::model_spec::compute_degraded_reason(new);
+
+                let cw_overrides = new.effective_context_window_overrides(&model_spec);
+                let policy = std::sync::Arc::new(new.routing_policy_with(&model_spec));
+                let effort_model_routes = new.effort_model_routes();
+                let trigger_policy = zhuye_core::config::compact_trigger_policy(
+                    new.compact.trigger_tokens,
+                    new.compact.trigger_ratio,
+                );
+                if let Some(thread) = agent.current_thread() {
+                    let cfg = thread.config();
+                    cfg.set_model(model_spec.clone());
+                    cfg.set_context_window_overrides(cw_overrides.clone());
+                    if routing_changed {
+                        cfg.set_policy(std::sync::Arc::clone(&policy));
+                        cfg.set_effort_model_routes(effort_model_routes.clone());
+                    }
+                    if let Some(m4) = cfg.m4.as_ref() {
+                        m4.compactor.set_trigger_policy(trigger_policy.clone());
+                    }
+                    if diff.contains(ConfigSection::Model)
+                        && agent.effective_pinned_effort(agent.bound_session_id()).is_none()
+                        && let Some(effort) = new.resolve_reasoning_effort()
+                    {
+                        cfg.set_effort(effort);
+                    }
+                    cfg.bump_cache_generation();
+                }
+                agent.sessions().sync_background_model_hot_switch(
+                    &model_spec,
+                    &cw_overrides,
+                    &policy,
+                    &effort_model_routes,
+                    new.compact.trigger_tokens,
+                    new.compact.trigger_ratio,
+                    routing_changed,
+                );
+            }
+            if let Some(error) = resolve_error {
+                reload_errors.push(error);
+            }
         }
     }
     if provider_changed
@@ -347,13 +401,35 @@ async fn hot_reload_provider_stack_bounded(
         return finish_reload(agent, reload_errors);
     }
 
-    // 4. 当前有绑定会话 → replay 历史 → 强制重绑(跳过同 id 短路)。
-    //    旧线程的会话级 PermissionMode 与 prompt_selection 原样带过去，热重载不重置用户选择。
     let new_model_spec = agent.model_spec();
     let model_changed = old_model_spec != new_model_spec;
+
+    // 仅模型/组/路由/凭据/发现规则变化（不涉及线程快照段或 hooks）：
+    // 原地热切换已完成，绝不中断在途回合或清空后台线程。
+    if !thread_config_changed
+        && old.hooks == new.hooks
+        && agent.inner.pending_rebind_error.lock().is_none()
+    {
+        if let Some(thread) = agent.current_thread()
+            && model_changed
+        {
+            maybe_switch_auto_prompt_after_model_change(
+                agent,
+                &thread,
+                new,
+                &new_model_spec,
+                prev_prompt_snapshot.as_ref(),
+            );
+        }
+        info!(
+            "[zhuye-gui] in-place model/provider hot switch completed (old={old_model_spec}, new={new_model_spec})"
+        );
+        return finish_reload(agent, reload_errors);
+    }
+
+    // 4. 仅当线程构造期快照段或 hooks 变化且有绑定会话 → replay 历史 → 强制重绑当前受影响会话。
+    //    旧线程的会话级 PermissionMode 与 prompt_selection 原样带过去，热重载不重置用户选择。
     let Some(sid) = agent.bound_session_id() else {
-        // 首页未绑定真实会话时同步刷新占位线程的模型；
-        // 若处于智能提示词模式且切换模型导致目标方案变化，即时广播 PromptSwitched。
         if let Some(thread) = agent.current_thread()
             && model_changed
         {
@@ -366,7 +442,7 @@ async fn hot_reload_provider_stack_bounded(
                 prev_prompt_snapshot.as_ref(),
             );
         }
-        if provider_changed || thread_config_changed {
+        if thread_config_changed || old.hooks != new.hooks {
             agent.sessions().prune_idle_background();
         }
         info!("[zhuye-gui] no bound session; updated configuration takes effect on next bind");

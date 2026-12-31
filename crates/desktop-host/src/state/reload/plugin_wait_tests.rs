@@ -109,14 +109,12 @@ async fn stuck_mount_on_rebound_thread_is_reported_not_hung() {
     // 占住插件挂载锁:新线程的挂载任务卡在取锁,其插件桥永不就绪。
     let _hold_mount_lock = agent.inner.plugin_mount_lock.lock().await;
 
+    let old = cfg_with_group("anthropic");
+    let mut new = cfg_with_group("openai");
+    // 叠加线程快照级变更（如沙箱策略）才会触发强制重绑并挂载新线程插件桥。
+    new.sandbox.protect_git = Some(!old.sandbox.protect_git.unwrap_or(false));
     let started = Instant::now();
-    let error = hot_reload_provider_stack_bounded(
-        &agent,
-        &cfg_with_group("anthropic"),
-        &cfg_with_group("openai"),
-        BOUND,
-    )
-    .await;
+    let error = hot_reload_provider_stack_bounded(&agent, &old, &new, BOUND).await;
     assert!(started.elapsed() < WALL_LIMIT, "重载被卡死的挂载无限期挂住");
     let error = error.expect("新线程插件未就绪必须如实报告");
     assert!(error.contains("插件挂载"), "原因应指向插件挂载: {error}");

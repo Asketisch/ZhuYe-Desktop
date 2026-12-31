@@ -91,18 +91,27 @@ async fn hot_reload_rebuilds_registry_and_rebinds() {
         "模型组段未变时不得重建 registry"
     );
 
-    // anthropic → openai → registry 重建 + 会话强制重绑(thread Arc 换新)。
+    // anthropic → openai → 共享 registry 原地热更新，当前线程不取消、不重建。
     let changed = cfg_with_group("openai");
     let _ = hot_reload_provider_stack(&agent, &unchanged, &changed).await;
     let registry_after = agent.inner.model_registry.lock().clone().unwrap();
     let thread_after = agent.current_thread().unwrap();
     assert!(
-        !std::sync::Arc::ptr_eq(&registry_before, &registry_after),
-        "模型组段变化必须重建 registry"
+        std::sync::Arc::ptr_eq(&registry_before, &registry_after),
+        "模型组切换应原地更新共享 ModelRegistry，避免破坏在途请求"
     );
     assert!(
-        !std::sync::Arc::ptr_eq(&thread_before, &thread_after),
-        "已绑定会话必须强制重绑到新 registry"
+        std::sync::Arc::ptr_eq(&thread_before, &thread_after),
+        "仅切换模型/模型组不得重建或中断当前会话线程"
+    );
+    assert!(
+        !thread_before.cancel_token().is_cancelled(),
+        "仅切换模型/模型组不得取消当前会话线程"
+    );
+    assert_eq!(
+        thread_after.config().current_model(),
+        "openai/test-model",
+        "当前线程下一次请求模型应已同步更新"
     );
     assert_eq!(agent.bound_session_id(), Some(sid), "会话 id 保持不变");
     assert_eq!(
@@ -234,9 +243,10 @@ async fn hot_reload_detects_credential_pin_change() {
     let _ = hot_reload_provider_stack(&agent, &old, &new).await;
     let registry_after = agent.inner.model_registry.lock().clone().unwrap();
     assert!(
-        !std::sync::Arc::ptr_eq(&registry_before, &registry_after),
-        "钉住变化必须重建 registry(apply_to_registry 重设 preferred)"
+        std::sync::Arc::ptr_eq(&registry_before, &registry_after),
+        "钉住变化应原地更新共享 registry(apply_to_registry 重设 preferred)，不中断在途请求"
     );
+    assert!(agent.inner.pending_model_discovery_error.lock().is_none());
 }
 
 /// 未绑定会话时只换 registry,不建新线程。
@@ -272,9 +282,10 @@ async fn hot_reload_detects_model_discovery_change() {
     let _ = hot_reload_provider_stack(&agent, &old, &new).await;
     let registry_after = agent.inner.model_registry.lock().clone().unwrap();
     assert!(
-        !std::sync::Arc::ptr_eq(&registry_before, &registry_after),
-        "发现规则变更必须重建 registry(顺带重新解析 model)"
+        std::sync::Arc::ptr_eq(&registry_before, &registry_after),
+        "发现规则变更应原地刷新共享 registry 并重新解析 model，不中断在途请求"
     );
+    assert!(agent.inner.pending_model_discovery_error.lock().is_none());
 }
 
 #[tokio::test]

@@ -254,9 +254,27 @@ pub async fn install_remote_connect_local(
 
     let bin = match discover_prebuilt_remote_bin(agent) {
         Some(p) => p,
-        None => build_remote_host_from_source(agent).await?,
+        None if source_build_allowed() => build_remote_host_from_source(agent).await?,
+        None => {
+            return Err(host_err(
+                "未找到预编译 zhuye-remote-host 二进制。请下载或导入带 zhuye-remote-host 的 remote-connect 扩展包；若处于离线开发环境需本地编译，请设置 ZHUYE_ALLOW_SOURCE_BUILD_REMOTE_HOST=1 后重试。",
+            ));
+        }
     };
     stage_and_install_binary(agent, &bin, auto_enable).await
+}
+
+/// 默认禁用进程内静默 `cargo build --release`，仅显式环境变量放行开发态源码构建。
+fn source_build_allowed() -> bool {
+    source_build_allowed_from_val(
+        std::env::var("ZHUYE_ALLOW_SOURCE_BUILD_REMOTE_HOST")
+            .ok()
+            .as_deref(),
+    )
+}
+
+fn source_build_allowed_from_val(val: Option<&str>) -> bool {
+    matches!(val.map(str::trim), Some("1" | "true" | "TRUE" | "yes" | "YES"))
 }
 
 async fn build_remote_host_from_source(agent: &MinimalAgent) -> HostResult<PathBuf> {
@@ -325,4 +343,20 @@ async fn stage_and_install_binary(
         let _ = remote_ext::sync_extension_state(agent).await;
     }
     Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::source_build_allowed_from_val;
+
+    #[test]
+    fn remote_host_source_build_requires_explicit_opt_in() {
+        assert!(!source_build_allowed_from_val(None));
+        assert!(!source_build_allowed_from_val(Some("")));
+        assert!(!source_build_allowed_from_val(Some("0")));
+        assert!(!source_build_allowed_from_val(Some("false")));
+        assert!(source_build_allowed_from_val(Some("1")));
+        assert!(source_build_allowed_from_val(Some("true")));
+        assert!(source_build_allowed_from_val(Some("YES")));
+    }
 }

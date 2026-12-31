@@ -252,6 +252,7 @@ fn approval_ignores_plan_and_tool_end_preserves_pending_questions() {
                 elapsed_ms: 5,
                 child_id: None,
                 args: None,
+                tool_name: None,
             }),
         ),
     );
@@ -313,6 +314,7 @@ fn tool_call_end_local_only_network_error_emits_actionable_toast() {
             elapsed_ms: 42,
             child_id: None,
             args: None,
+            tool_name: None,
         }),
     );
     let effects = reduce_event(&mut state, &ev);
@@ -370,6 +372,7 @@ fn ask_user_question_timeout_tool_end_clears_pending_questions() {
             elapsed_ms: 120001,
             child_id: None,
             args: None,
+            tool_name: None,
         }),
     );
     reduce_event(&mut state, &timeout_end);

@@ -268,11 +268,29 @@ impl AgentStore {
             })
             .detach();
         } else {
-            agent.clone().spawn_task(async move {
-                if let Err(err) = services::agent::plan_approval(&agent, id, choice).await {
-                    tracing::error!(error = %err, "发送计划审批回执失败");
-                }
-            });
+            let weak = cx.entity().downgrade();
+            cx.spawn(async move |_, cx| {
+                let err = match services::agent::plan_approval(&agent, id, choice).await {
+                    Ok(_) => return,
+                    Err(e) => e.msg,
+                };
+                tracing::error!(error = %err, "发送计划审批回执失败");
+                let _ = weak.update(cx, |store, cx| {
+                    if let Some(item) = snapshot
+                        && store.state.current.loaded_session_id == target_sid
+                        && store.state.current.pending_plan.is_none()
+                    {
+                        store.state.current.pending_plan = Some(item);
+                    }
+                    push_toast(
+                        &mut store.state,
+                        ToastKind::Error,
+                        format!("计划审批发送失败：{err}"),
+                    );
+                    cx.notify();
+                });
+            })
+            .detach();
         }
         cx.notify();
     }

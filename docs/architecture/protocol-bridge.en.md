@@ -140,7 +140,7 @@ All **76** `EventMsg` variants live in `zhuye-agent/crates/protocol/protocol/src
 |---|---|---|
 | `tool_call_begin` | `ToolCallBeginEvent` | Inserts running tool row into grouped activity steps |
 | `tool_call_args_delta` | `ToolCallArgsDeltaEvent` | Accumulates streaming argument preview per `call_id` |
-| `tool_call_end` | `ToolCallEndEvent` | Updates status, structured `error.type`, recorded diffs; `TodoWrite` syncs `metadata.todos` |
+| `tool_call_end` | `ToolCallEndEvent` | Updates status, optional `tool_name`, structured `error.type`, recorded diffs; `TodoWrite` syncs `metadata.todos` |
 | `tool_call_output_delta` | `ToolCallOutputDeltaEvent` | Streaming stdout/stderr delta accumulation (final content comes from `tool_call_end`) |
 | `tool_execution_request` | `ToolExecutionRequestEvent` | Serve remote-tool callback; desktop registers no remote tools (explicit no-op) |
 

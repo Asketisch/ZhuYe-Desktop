@@ -137,6 +137,13 @@ impl MinimalAgent {
         submit::submit_op(self, op).await
     }
 
+    pub async fn submit_op_and_check_error(
+        &self,
+        op: zhuye_protocol::Op,
+    ) -> anyhow::Result<String> {
+        submit::submit_op_and_check_error(self, op).await
+    }
+
     /// 订阅 session 级 broadcast。
     pub fn subscribe_session(&self) -> broadcast::Receiver<Event> {
         self.inner.sessions.subscribe_session()

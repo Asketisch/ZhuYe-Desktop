@@ -202,26 +202,6 @@ pub(super) fn demote_background(
     }
 }
 
-/// 热重载强制清场：取消并清空全部后台线程。
-pub(super) fn clear_background(coord: &SessionCoordinator) {
-    let drained: Vec<(ThreadId, Arc<AgentThread>)> = {
-        let mut state = coord.bg_state.lock();
-        let drained = std::mem::take(&mut state.threads);
-        state.running.clear();
-        for (sid, _) in &drained {
-            state.active_turns.remove(sid);
-        }
-        drained
-    };
-    for (sid, thread) in drained {
-        tracing::info!("rebind_session: 热重载清场,取消后台会话 {sid}");
-        if !thread.cancel_token().is_cancelled() {
-            thread.cancel_token().cancel();
-        }
-        coord.emit_background_event(sid, Event::new("", EventMsg::ShutdownComplete));
-    }
-}
-
 /// 热重载未绑定会话时清理空闲后台暖线程，防止陈旧配置快照随切回复活；仍在运行的后台会话保留。
 pub(super) fn prune_idle_background(coord: &SessionCoordinator) {
     let pruned: Vec<(ThreadId, Arc<AgentThread>)> = {
@@ -278,6 +258,42 @@ pub(super) fn sync_background_runtime_tuning(
         if let Some(limit) = max_iterations {
             thread.config().set_max_iterations(limit);
         }
+    }
+}
+
+/// 将热切换的模型、上下文窗口覆盖、压缩阈值与路由策略原地同步到所有保留在后台的线程（不中断在途回合）。
+pub(super) fn sync_background_model_hot_switch(
+    coord: &SessionCoordinator,
+    model_spec: &str,
+    context_window_overrides: &std::collections::HashMap<String, u32>,
+    policy: &Arc<zhuye_llm::RoutingPolicy>,
+    effort_model_routes: &std::collections::HashMap<zhuye_protocol::ReasoningEffortMirror, String>,
+    compact_trigger_tokens: Option<u32>,
+    compact_trigger_ratio: Option<f32>,
+    sync_routing: bool,
+) {
+    let trigger_policy =
+        zhuye_core::config::compact_trigger_policy(compact_trigger_tokens, compact_trigger_ratio);
+    let threads: Vec<Arc<AgentThread>> = {
+        let state = coord.bg_state.lock();
+        state
+            .threads
+            .iter()
+            .map(|(_, thread)| Arc::clone(thread))
+            .collect()
+    };
+    for thread in threads {
+        let cfg = thread.config();
+        cfg.set_model(model_spec.to_string());
+        cfg.set_context_window_overrides(context_window_overrides.clone());
+        if sync_routing {
+            cfg.set_policy(Arc::clone(policy));
+            cfg.set_effort_model_routes(effort_model_routes.clone());
+        }
+        if let Some(m4) = cfg.m4.as_ref() {
+            m4.compactor.set_trigger_policy(trigger_policy.clone());
+        }
+        cfg.bump_cache_generation();
     }
 }
 

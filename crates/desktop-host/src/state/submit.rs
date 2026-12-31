@@ -161,10 +161,23 @@ async fn submit_inner(
     let inner = agent.inner.clone();
     let sid = agent.bound_session_id();
     let sub_id = submission.id.clone();
+    let is_user_turn = matches!(submission.op, zhuye_protocol::Op::UserInput { .. });
     agent.spawn_task(async move {
         let mut failure: Option<String> = None;
         let mut outcome: Option<Result<(), String>> = None;
+        let mut seen_terminal = false;
+        let mut last_turn_id: Option<zhuye_protocol::TurnId> = None;
         while let Some(event) = handle.next().await {
+            if let Some(tid) = event_turn_id(&event.msg) {
+                last_turn_id = Some(tid);
+            }
+            if matches!(
+                event.msg,
+                zhuye_protocol::EventMsg::TurnComplete(_)
+                    | zhuye_protocol::EventMsg::TurnAborted(_)
+            ) {
+                seen_terminal = true;
+            }
             if outcome_tx.is_some() && outcome.is_none() {
                 match &event.msg {
                     zhuye_protocol::EventMsg::TurnComplete(complete) => {
@@ -191,11 +204,51 @@ async fn submit_inner(
                 Err(failure.unwrap_or_else(|| "turn stream closed before completion".into()))
             });
             let _ = tx.send(final_res);
+        } else if is_user_turn && !seen_terminal {
+            // 普通回合未收到 TurnComplete/TurnAborted 即断流时补发合成终态，避免前端永久滞留 Streaming。
+            let synth = synthesize_turn_stream_closed_event(&sub_id, last_turn_id);
+            tracing::warn!(
+                sub_id = %sub_id,
+                turn_id = ?last_turn_id,
+                "[zhuye-gui] turn stream closed before terminal event; synthesized closure"
+            );
+            inner.sessions.route_event(&thread, sid, synth);
         }
         tracing::debug!("[zhuye-gui] turn {} forwarder closed", sub_id);
     });
 
     Ok(())
+}
+
+fn event_turn_id(msg: &zhuye_protocol::EventMsg) -> Option<zhuye_protocol::TurnId> {
+    match msg {
+        zhuye_protocol::EventMsg::TurnStarted(e) => Some(e.turn_id),
+        zhuye_protocol::EventMsg::TurnComplete(e) => Some(e.turn_id),
+        zhuye_protocol::EventMsg::TurnAborted(e) => Some(e.turn_id),
+        _ => None,
+    }
+}
+
+fn synthesize_turn_stream_closed_event(
+    sub_id: &str,
+    turn_id: Option<zhuye_protocol::TurnId>,
+) -> zhuye_protocol::Event {
+    let message = "回合事件流在收到完成信号前意外关闭，请检查连接或重试".to_string();
+    let msg = match turn_id {
+        Some(tid) => zhuye_protocol::EventMsg::TurnAborted(zhuye_protocol::TurnAbortedEvent {
+            turn_id: tid,
+            reason: zhuye_protocol::AbortReason::Error {
+                code: "turn_stream_closed".to_string(),
+                message,
+            },
+        }),
+        None => zhuye_protocol::EventMsg::Error(zhuye_protocol::ErrorEvent {
+            code: "turn_stream_closed".to_string(),
+            message,
+            details: Some(serde_json::json!({ "recoverable": true })),
+        }),
+    };
+    zhuye_protocol::Event::new(sub_id.to_string(), msg)
 }
 
 /// 在广播流上等待指定 `sub_id` 的回执；遇到 `RecvError::Lagged` 告警并继续等待直至超时或关闭。
@@ -256,6 +309,58 @@ pub(crate) async fn submit_op_wait_event(
 /// 供 `commands/mod.rs` 的 12 个 Op 命令统一调用。
 pub async fn submit_op(agent: &MinimalAgent, op: zhuye_protocol::Op) -> anyhow::Result<String> {
     submit_op_with_wait(agent, op, false, None).await
+}
+
+/// 投递控制类 `Op` 并等待其在后端主循环执行完毕；若匹配 `sub_id` 返回 `Error` 事件则直接报错。
+pub async fn submit_op_and_check_error(
+    agent: &MinimalAgent,
+    op: zhuye_protocol::Op,
+) -> anyhow::Result<String> {
+    if let Some(sid) = super::remote::foreground_remote(agent) {
+        let submission = zhuye_protocol::Submission::with_id(uuid::Uuid::new_v4().to_string(), op);
+        let id = submission.id.clone();
+        super::remote::submit_to_session(agent, &sid, submission).await?;
+        return Ok(id);
+    }
+    let thread = current_thread(agent)?;
+    if matches!(
+        op,
+        zhuye_protocol::Op::EnterGoalMode { .. }
+            | zhuye_protocol::Op::ExitGoalMode
+            | zhuye_protocol::Op::PromptCommand { .. }
+            | zhuye_protocol::Op::EnterPlanMode { .. }
+            | zhuye_protocol::Op::ExitPlanMode
+            | zhuye_protocol::Op::PlanApproval { .. }
+            | zhuye_protocol::Op::SetPermissionMode { .. }
+            | zhuye_protocol::Op::CyclePermissionMode
+    ) {
+        wait_for_plugins_until_rebind(agent, &thread).await?;
+    }
+    let transition = agent.lock_session_transition().await;
+    ensure_current_thread(agent, &thread)?;
+    let submission = zhuye_protocol::Submission::with_id(uuid::Uuid::new_v4().to_string(), op);
+    let id = submission.id.clone();
+    let mut handle = thread.submit(submission).await;
+    drop(transition);
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel::<Option<String>>();
+    let (inner, sid, sub_id) = (agent.inner.clone(), agent.bound_session_id(), id.clone());
+    agent.spawn_task(async move {
+        let mut op_error: Option<String> = None;
+        while let Some(event) = handle.next().await {
+            if event.id == sub_id
+                && let zhuye_protocol::EventMsg::Error(ref err) = event.msg
+            {
+                op_error = Some(err.message.clone());
+            }
+            inner.sessions.route_event(&thread, sid, event);
+        }
+        let _ = done_tx.send(op_error);
+        tracing::debug!("[zhuye-gui] op turn {} forwarder closed", sub_id);
+    });
+    if let Ok(Some(err_msg)) = done_rx.await {
+        anyhow::bail!("{err_msg}");
+    }
+    Ok(id)
 }
 
 /// 投递控制类 `Op` 并等待其在后端主循环执行完毕且完成事件路由（用于回退、权限切换等需严格定序的步骤）。

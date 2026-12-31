@@ -471,6 +471,29 @@ impl SessionCoordinator {
         );
     }
 
+    /// 原地同步热切换后的模型与路由/压缩策略到后台保活线程（不取消在途回合）。
+    pub(crate) fn sync_background_model_hot_switch(
+        &self,
+        model_spec: &str,
+        context_window_overrides: &std::collections::HashMap<String, u32>,
+        policy: &Arc<zhuye_llm::RoutingPolicy>,
+        effort_model_routes: &std::collections::HashMap<zhuye_protocol::ReasoningEffortMirror, String>,
+        compact_trigger_tokens: Option<u32>,
+        compact_trigger_ratio: Option<f32>,
+        sync_routing: bool,
+    ) {
+        background::sync_background_model_hot_switch(
+            self,
+            model_spec,
+            context_window_overrides,
+            policy,
+            effort_model_routes,
+            compact_trigger_tokens,
+            compact_trigger_ratio,
+            sync_routing,
+        );
+    }
+
     #[cfg(test)]
     pub(crate) fn demote_to_background_for_test(&self, sid: ThreadId, thread: Arc<AgentThread>) {
         *self.bound_session_id.lock() = None;

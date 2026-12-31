@@ -140,7 +140,7 @@ pub struct Submission {
 |---|---|---|
 | `tool_call_begin` | `ToolCallBeginEvent` | 在活动步骤分组中插入运行态工具行 |
 | `tool_call_args_delta` | `ToolCallArgsDeltaEvent` | 按 `call_id` 累积参数片段，生成期展示预览 |
-| `tool_call_end` | `ToolCallEndEvent` | 更新工具终态、结构化 `error.type` 分类与 diff 记录；`TodoWrite` 同步更新 `metadata.todos` |
+| `tool_call_end` | `ToolCallEndEvent` | 更新工具终态、可选 `tool_name`、结构化 `error.type` 分类与 diff 记录；`TodoWrite` 同步更新 `metadata.todos` |
 | `tool_call_output_delta` | `ToolCallOutputDeltaEvent` | 增量输出累积（完整结果以 `tool_call_end` 为准） |
 | `tool_execution_request` | `ToolExecutionRequestEvent` | serve 远程工具执行请求；桌面本地线程不注册远程工具，reducer 显式 no-op |
 

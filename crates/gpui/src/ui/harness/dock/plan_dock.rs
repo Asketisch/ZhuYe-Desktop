@@ -11,7 +11,7 @@ use zhuye_desktop_host::services;
 use zhuye_protocol::PlanApprovalChoice;
 
 use crate::app::HostRuntime;
-use crate::stores::types::{AgentState, PendingPlanKind};
+use crate::stores::types::{AgentState, PendingPlanKind, ToastKind};
 use crate::stores::{
     AgentStoreHandle, DockTabKind, PreferencesStore, ShellUiHandle, TurnRunStatus,
 };
@@ -250,12 +250,30 @@ impl Render for PlanDockView {
                             let Some(host) = cx.try_global::<HostRuntime>().cloned() else {
                                 return;
                             };
-                            cx.spawn(async move |_| {
-                                let _ = host
+                            let store_h = cx.try_global::<AgentStoreHandle>().cloned();
+                            cx.spawn(async move |cx| {
+                                let res = host
                                     .spawn_agent(|agent| async move {
                                         services::agent::exit_plan_mode(&agent).await
                                     })
                                     .await;
+                                let err_msg = match res {
+                                    Ok(Ok(_)) => return,
+                                    Ok(Err(e)) => e.msg,
+                                    Err(je) => format!("退出计划模式任务异常终止: {je}"),
+                                };
+                                tracing::warn!(error = %err_msg, "plan dock submit_and_run failed");
+                                if let Some(store_h) = store_h {
+                                    let _ = cx.update(|cx| {
+                                        store_h.0.update(cx, |store, cx| {
+                                            store.push_toast(
+                                                ToastKind::Error,
+                                                format!("提交计划失败：{err_msg}"),
+                                                cx,
+                                            );
+                                        });
+                                    });
+                                }
                             })
                             .detach();
                         }),

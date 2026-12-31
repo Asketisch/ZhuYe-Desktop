@@ -185,6 +185,7 @@ async fn question_card_persists_in_message_list_after_submit_and_supports_tabs(
                             elapsed_ms: 420,
                             child_id: None,
                             args: Some(args.clone()),
+                            tool_name: None,
                         }),
                     ),
                     Event::new(

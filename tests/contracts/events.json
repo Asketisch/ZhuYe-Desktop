@@ -100,7 +100,8 @@
         "elapsed_ms": 42
       },
       "is_error": false,
-      "elapsed_ms": 42
+      "elapsed_ms": 42,
+      "tool_name": "bash"
     },
     "tool_call_output_delta": {
       "type": "tool_call_output_delta",

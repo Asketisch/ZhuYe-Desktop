@@ -30,6 +30,7 @@ fn tool_call_end_protected_git_error_emits_actionable_toast() {
             elapsed_ms: 12,
             child_id: None,
             args: None,
+            tool_name: None,
         }),
     );
     let effects = reduce_event(&mut state, &bash_ev);
@@ -58,6 +59,7 @@ fn tool_call_end_protected_git_error_emits_actionable_toast() {
             elapsed_ms: 3,
             child_id: None,
             args: None,
+            tool_name: None,
         }),
     );
     let fs_effects = reduce_event(&mut state, &fs_ev);

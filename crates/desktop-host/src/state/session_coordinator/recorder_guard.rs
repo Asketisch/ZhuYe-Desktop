@@ -110,6 +110,10 @@ impl GuardedRecorder {
 
 #[async_trait]
 impl RolloutRecorder for GuardedRecorder {
+    fn supports_strict_tool_journal(&self) -> bool {
+        self.inner.supports_strict_tool_journal()
+    }
+
     async fn record(&self, record: RolloutRecord) -> Result<(), RolloutError> {
         let enabled = self.gate.enabled.read().await;
         if !*enabled {
@@ -140,5 +144,50 @@ impl RolloutRecorder for GuardedRecorder {
         let result = self.inner.truncate_after(id).await;
         drop(enabled);
         result
+    }
+
+    async fn save_pending_interaction(
+        &self,
+        interaction: &zhuye_protocol::PendingInteraction,
+        turn_id: Option<TurnId>,
+    ) -> Result<(), RolloutError> {
+        let enabled = self.gate.enabled.read().await;
+        if !*enabled {
+            return Err(RolloutError::Io(std::io::Error::other(
+                "session recorder is closed",
+            )));
+        }
+        let result = self
+            .inner
+            .save_pending_interaction(interaction, turn_id)
+            .await;
+        drop(enabled);
+        result
+    }
+
+    async fn mark_interaction_resolved(
+        &self,
+        request_id: &str,
+        outcome: zhuye_protocol::InteractionOutcome,
+    ) -> Result<(), RolloutError> {
+        let enabled = self.gate.enabled.read().await;
+        if !*enabled {
+            return Err(RolloutError::Io(std::io::Error::other(
+                "session recorder is closed",
+            )));
+        }
+        let result = self
+            .inner
+            .mark_interaction_resolved(request_id, outcome)
+            .await;
+        drop(enabled);
+        result
+    }
+
+    async fn load_pending_interactions(
+        &self,
+        session_id: ThreadId,
+    ) -> Result<Vec<zhuye_protocol::PendingInteraction>, RolloutError> {
+        self.inner.load_pending_interactions(session_id).await
     }
 }

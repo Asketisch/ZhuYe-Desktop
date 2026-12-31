@@ -186,16 +186,61 @@ pub(crate) fn finalize_replayed_turn(turn: &mut Turn) {
     }
 }
 
-/// 收尾整条重放回合列表：当宿主机确认该会话仍处于运行中（`live_running == true`）时，
-/// 保持尚未收到终止处置的最后一轮为 `TurnRunStatus::Streaming`（含 `bash` 等工具刚结束等待回复阶段）。
-pub(crate) fn finalize_replayed_turns(turns: &mut [Turn], live_running: bool) {
+/// 收尾整条重放回合列表：
+/// - 宿主机确认会话仍运行中（`live_running == true`）时，保持尚未收到终态处置的最后一轮为 `Streaming`；
+/// - 非运行态下，若回合缺少终态 `InputDisposition` 且仍存在未收尾工具调用（`Running`）或仅有用户输入无回复，
+///   将其收敛为 `TurnRunStatus::Aborted` 并保留可读提示（兼容不含 `InputDisposition` 的正常历史旧会话）。
+pub(crate) fn finalize_replayed_turns(
+    turns: &mut [Turn],
+    disposed_turns: &std::collections::HashSet<String>,
+    live_running: bool,
+) {
     let len = turns.len();
     for (idx, turn) in turns.iter_mut().enumerate() {
-        let is_live_tail = live_running && idx + 1 == len && turn.status == TurnRunStatus::Done;
+        let has_disposition = disposed_turns.contains(&turn.id);
+        let is_live_tail =
+            live_running && idx + 1 == len && !has_disposition && turn.status == TurnRunStatus::Done;
         if is_live_tail {
             turn.status = TurnRunStatus::Streaming;
-        } else {
-            finalize_replayed_turn(turn);
+            continue;
+        }
+        let had_running_tool = turn.items.iter().any(|item| {
+            matches!(
+                item,
+                TurnItem::ToolCall {
+                    status: ToolCallStatus::Running,
+                    ..
+                }
+            )
+        });
+        let only_user_input = !turn.items.is_empty()
+            && turn.items.iter().all(|item| {
+                matches!(
+                    item,
+                    TurnItem::UserText { .. } | TurnItem::UserAttachments { .. }
+                )
+            });
+        finalize_replayed_turn(turn);
+        if !has_disposition
+            && turn.status == TurnRunStatus::Done
+            && (had_running_tool || only_user_input)
+        {
+            turn.status = TurnRunStatus::Aborted;
+            if !turn
+                .items
+                .iter()
+                .any(|it| matches!(it, TurnItem::Error { .. }))
+            {
+                let message = if had_running_tool {
+                    "该回合在工具执行未收尾时中断，未记录最终完成状态".to_string()
+                } else {
+                    "该回合在收到助手回复前中断，未记录最终完成状态".to_string()
+                };
+                turn.items.push(TurnItem::Error {
+                    code: "incomplete_turn".to_string(),
+                    message,
+                });
+            }
         }
     }
 }
@@ -293,5 +338,60 @@ mod tests {
 
         let (idle_turns, _) = turns_from_rollout_with_live(&records, false);
         assert_eq!(idle_turns[0].status, TurnRunStatus::Done);
+    }
+
+    #[test]
+    fn missing_disposition_marks_truncated_turns_aborted_but_keeps_legacy_done() {
+        let t_running = TurnId::new();
+        let running_records = vec![
+            RolloutRecord::Message {
+                turn_id: t_running,
+                role: MessageRole::User,
+                content: serde_json::json!([{ "type": "text", "text": "run" }]),
+            },
+            RolloutRecord::Message {
+                turn_id: t_running,
+                role: MessageRole::Assistant,
+                content: serde_json::to_value(vec![ContentBlock::ToolUse {
+                    id: "c1".into(),
+                    name: "bash".into(),
+                    args: serde_json::json!({ "cmd": "sleep 99" }),
+                }])
+                .unwrap(),
+            },
+        ];
+        let (turns, _) = turns_from_rollout_with_live(&running_records, false);
+        assert_eq!(turns[0].status, TurnRunStatus::Aborted);
+        assert!(turns[0].items.iter().any(|it| matches!(
+            it,
+            TurnItem::Error { code, .. } if code == "incomplete_turn"
+        )));
+
+        // 仅含 User 输入且无 InputDisposition 的截断回合标 Aborted。
+        let t_user_only = TurnId::new();
+        let user_only_records = vec![RolloutRecord::Message {
+            turn_id: t_user_only,
+            role: MessageRole::User,
+            content: serde_json::json!([{ "type": "text", "text": "hello?" }]),
+        }];
+        let (turns, _) = turns_from_rollout_with_live(&user_only_records, false);
+        assert_eq!(turns[0].status, TurnRunStatus::Aborted);
+
+        // 兼容不含 InputDisposition 但已完整包含助手文本回复的历史旧会话。
+        let t_legacy = TurnId::new();
+        let legacy_records = vec![
+            RolloutRecord::Message {
+                turn_id: t_legacy,
+                role: MessageRole::User,
+                content: serde_json::json!([{ "type": "text", "text": "hi" }]),
+            },
+            RolloutRecord::Message {
+                turn_id: t_legacy,
+                role: MessageRole::Assistant,
+                content: serde_json::json!([{ "type": "text", "text": "hello!" }]),
+            },
+        ];
+        let (turns, _) = turns_from_rollout_with_live(&legacy_records, false);
+        assert_eq!(turns[0].status, TurnRunStatus::Done);
     }
 }

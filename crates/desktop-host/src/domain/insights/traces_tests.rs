@@ -19,19 +19,21 @@ fn resolve_prefix_requires_unique_hit() {
     std::fs::write(dir.join("model-io-sess_aaaa2222.jsonl"), "").unwrap();
 
     // 唯一前缀命中。
-    let p = resolve_model_io_path(base.path(), "aaaa1").unwrap();
+    let (sid, p) = resolve_model_io_entry(base.path(), "aaaa1").unwrap();
+    assert_eq!(sid, "aaaa1111");
     assert!(p.to_string_lossy().contains("aaaa1111"));
     // 完整 id 命中。
-    let p = resolve_model_io_path(base.path(), "aaaa2222").unwrap();
+    let (sid, p) = resolve_model_io_entry(base.path(), "aaaa2222").unwrap();
+    assert_eq!(sid, "aaaa2222");
     assert!(p.to_string_lossy().contains("aaaa2222"));
     // 歧义前缀报错。
     assert!(matches!(
-        resolve_model_io_path(base.path(), "aaaa"),
+        resolve_model_io_entry(base.path(), "aaaa"),
         Err(TraceError::AmbiguousPrefix { matches: 2, .. })
     ));
     // 无命中报错。
     assert!(matches!(
-        resolve_model_io_path(base.path(), "zzzz"),
+        resolve_model_io_entry(base.path(), "zzzz"),
         Err(TraceError::SessionNotFound { .. })
     ));
 }

@@ -46,8 +46,8 @@ fn thread_snapshot_diff_covers_sections_read_at_construction() {
     assert!(!rebinds("[goal]\nmax_turns = 7\n"), "无关段不得强制重绑");
 }
 
-/// `[context_windows]` 变更:registry 重建 + 当前会话强制重绑,新线程确实
-/// 带上窗口覆盖(此前两步都不发生,GUI 容量卡分母要重启才更新)。
+/// `[context_windows]` 变更:原地热更新共享 registry 与当前线程窗口覆盖,
+/// 不重建 registry 也不打断/重绑当前线程。
 #[tokio::test]
 async fn hot_reload_applies_context_window_change_to_bound_session() {
     let agent = MinimalAgent::new_empty();
@@ -59,26 +59,26 @@ async fn hot_reload_applies_context_window_change_to_bound_session() {
 
     let old = with_group("");
     let new = with_group("\n[context_windows]\n\"m\" = 65536\n");
-    // 与 `save_config` 同序:新配置先换进内存,重绑时 `construct_thread` 读它。
+    // 与 `save_config` 同序:新配置先换进内存。
     *agent.inner.cfg.write() = new.clone();
     let _ = hot_reload_provider_stack(&agent, &old, &new).await;
 
     let thread_after = agent.current_thread().unwrap();
     let registry_after = agent.inner.model_registry.lock().clone().unwrap();
     assert!(
-        !std::sync::Arc::ptr_eq(&registry_before, &registry_after),
-        "窗口覆盖属于接入栈,必须重建 registry"
+        std::sync::Arc::ptr_eq(&registry_before, &registry_after),
+        "窗口覆盖应原地热更新共享 registry,不销毁旧池"
     );
     assert!(
-        !std::sync::Arc::ptr_eq(&thread_before, &thread_after),
-        "窗口覆盖在线程构造时快照,必须强制重绑"
+        std::sync::Arc::ptr_eq(&thread_before, &thread_after),
+        "窗口覆盖应原地同步至当前线程,不打断或重绑会话"
     );
     assert_eq!(
         thread_after
             .config()
             .context_window_override_for("openai/m"),
         Some(65536),
-        "重绑后的线程必须读到新的窗口覆盖"
+        "原地热更新后的线程必须读到新的窗口覆盖"
     );
     assert_eq!(agent.bound_session_id(), Some(sid), "会话 id 保持不变");
 }

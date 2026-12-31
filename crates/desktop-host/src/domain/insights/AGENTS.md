@@ -10,7 +10,7 @@
 | `leaderboards_tests.rs` | 模型榜单领域算法与截断逻辑单元测试。 |
 | `mod.rs` | insights 子域。 |
 | `stats.rs` | 会话统计只读查询 —— GUI 对应 CLI `zhuye session stats` 与模型级用量。 |
-| `traces.rs` | LLM 调用记录(traces)只读查询 —— GUI 对应 CLI `zhuye traces ls / show`。 |
+| `traces.rs` | LLM 调用记录(traces)只读查询（复用 `read_session_model_io` 聚合轮转分片） —— GUI 对应 CLI `zhuye traces ls / show`。 |
 | `traces_tests.rs` | [`traces`] 模块单元测试。 |
 
 ## 本层契约

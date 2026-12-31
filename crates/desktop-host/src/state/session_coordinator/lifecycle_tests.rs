@@ -447,6 +447,7 @@ async fn route_event_tracks_foreground_session_running_after_tool_end_until_turn
                 elapsed_ms: 1,
                 child_id: None,
                 args: None,
+                tool_name: None,
             }),
         ),
     );

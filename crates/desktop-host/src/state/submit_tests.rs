@@ -313,3 +313,36 @@ async fn wait_session_event_for_id_continues_after_lag() {
         .unwrap_err();
     assert!(err.to_string().contains("closed"));
 }
+
+#[test]
+fn synthesize_turn_stream_closed_emits_aborted_with_turn_id_or_error_without() {
+    use zhuye_protocol::{AbortReason, EventMsg, TurnId};
+    let tid = TurnId::new();
+    let ev = synthesize_turn_stream_closed_event("sub-1", Some(tid));
+    assert_eq!(ev.id, "sub-1");
+    match ev.msg {
+        EventMsg::TurnAborted(aborted) => {
+            assert_eq!(aborted.turn_id, tid);
+            assert!(matches!(
+                aborted.reason,
+                AbortReason::Error { ref code, .. } if code == "turn_stream_closed"
+            ));
+        }
+        other => panic!("expected TurnAborted, got {other:?}"),
+    }
+
+    let ev_no_tid = synthesize_turn_stream_closed_event("sub-2", None);
+    match ev_no_tid.msg {
+        EventMsg::Error(err) => {
+            assert_eq!(err.code, "turn_stream_closed");
+            assert_eq!(
+                err.details
+                    .as_ref()
+                    .and_then(|d| d.get("recoverable"))
+                    .and_then(|v| v.as_bool()),
+                Some(true)
+            );
+        }
+        other => panic!("expected Error, got {other:?}"),
+    }
+}

@@ -103,6 +103,7 @@ fn live_preview_caps_text_tracks_tools_and_clears_on_turn_complete() {
                 elapsed_ms: 12,
                 child_id: None,
                 args: None,
+                tool_name: None,
             }),
         ),
     );
