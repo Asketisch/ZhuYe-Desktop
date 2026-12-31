@@ -5,20 +5,24 @@ mod remote;
 
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::input::InputState;
+use gpui_kit::component::select::SearchableVec;
 use gpui_kit::{App, Context, Entity, Focusable as _, Window};
 use zhuye_config::schema::ModelGroupSection;
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::models::editor::{
     self, ProviderFieldsError, ProviderFieldsPatch,
 };
-use zhuye_desktop_host::services::models::{ApiFormat, ConfiguredModelEntry, ProviderPromoSlot};
+use zhuye_desktop_host::services::models::{
+    ApiFormat, ConfiguredModelEntry, ProviderPromoSlot, resolve_preset_context,
+    supported_formats_for,
+};
 
 use crate::app::HostRuntime;
 use crate::i18n::{I18nState, Locale};
 use crate::stores::AgentStoreHandle;
 use crate::stores::types::ToastKind;
 use crate::ui::primitives::{tr, tr_vars};
-use crate::ui::settings::groups_section::GroupsSectionView;
+use crate::ui::settings::groups_section::{ApiFormatOption, GroupsSectionView};
 
 impl GroupsSectionView {
     /// 从宿主机重新拉取 `ZhuyeConfig` 与 UI 侧车目录，并选中默认或首个供应商。
@@ -75,15 +79,18 @@ impl GroupsSectionView {
         self.suppress_sync = true;
         let fmt = ApiFormat::from_group(&group.endpoint, group.responses_api);
         self.api_format = fmt;
-        let fmt_idx = ApiFormat::ALL.iter().position(|c| *c == fmt).unwrap_or(1);
-        self.format_select.update(cx, |st, cx| {
-            let ix = IndexPath {
-                section: 0,
-                row: fmt_idx,
-                column: 0,
-            };
-            st.set_selected_index(Some(ix), window, cx);
-        });
+        let preset_id = self
+            .catalog
+            .providers
+            .get(&group.id)
+            .and_then(|m| m.preset_id.clone());
+        let ctx = resolve_preset_context(group, preset_id.as_deref());
+        self.set_format_options(
+            supported_formats_for(ctx.as_ref(), group.base_url.as_deref().unwrap_or(""), fmt),
+            fmt,
+            window,
+            cx,
+        );
         let id = group.id.clone();
         let label = group.label.clone().unwrap_or_default();
         let url = group.base_url.clone().unwrap_or_default();
@@ -105,9 +112,60 @@ impl GroupsSectionView {
         self.suppress_sync = false;
     }
 
+    /// 用给定的协议集合重建「API 格式」下拉项并选中指定格式（调用方需已置 `suppress_sync`）。
+    ///
+    /// 预设供应商且 Base URL 为官方端点时仅列该平台实际提供端点的协议（如 GLM 无 Gemini / Ollama），
+    /// 自定义供应商或自定义代理 URL 时放开全量协议。
+    fn set_format_options(
+        &mut self,
+        formats: Vec<ApiFormat>,
+        selected: ApiFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.format_options = formats.clone();
+        let items: Vec<ApiFormatOption> = formats
+            .into_iter()
+            .map(|format| ApiFormatOption { format })
+            .collect();
+        let row = self
+            .format_options
+            .iter()
+            .position(|f| *f == selected)
+            .unwrap_or(0);
+        self.format_select.update(cx, |st, cx| {
+            st.set_items(SearchableVec::new(items), window, cx);
+            st.set_selected_index(
+                Some(IndexPath {
+                    section: 0,
+                    row,
+                    column: 0,
+                }),
+                window,
+                cx,
+            );
+        });
+    }
+
+    /// 恢复「API 格式」下拉为全量协议并选中指定格式。
+    fn set_all_format_options(
+        &mut self,
+        selected: ApiFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_format_options(ApiFormat::ALL.to_vec(), selected, window, cx);
+    }
+
+    /// 读取当前「API 格式」下拉包含的协议集合快照（供渲染判定与测试断言）。
+    pub fn current_format_options(&self) -> &[ApiFormat] {
+        &self.format_options
+    }
+
     fn clear_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.suppress_sync = true;
         self.api_format = ApiFormat::OpenAiChat;
+        self.set_all_format_options(ApiFormat::OpenAiChat, window, cx);
         for input in [
             &self.in_id,
             &self.in_label,
@@ -270,19 +328,8 @@ impl GroupsSectionView {
         }
 
         self.suppress_sync = true;
-        let fmt_idx = ApiFormat::ALL
-            .iter()
-            .position(|c| *c == slot.api_format)
-            .unwrap_or(1);
         self.api_format = slot.api_format;
-        self.format_select.update(cx, |st, cx| {
-            let ix = IndexPath {
-                section: 0,
-                row: fmt_idx,
-                column: 0,
-            };
-            st.set_selected_index(Some(ix), window, cx);
-        });
+        self.set_all_format_options(slot.api_format, window, cx);
         self.in_base_url
             .update(cx, |st, cx| st.set_value(slot.base_url.clone(), window, cx));
         self.suppress_sync = false;

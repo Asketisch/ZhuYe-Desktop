@@ -11,7 +11,8 @@
 - `groups_ops_remote`
 - `groups_auth_tests`
 - `groups_presets` 按品牌单卡聚合为 18 项两栏列表含 GitHub Copilot 与 Cursor、顶部按需挂载非空 `promo_slots` 广告位且无广告时零占高隐藏
-- `groups_variants` 在详情页按品牌展示国内/海外或接入节点与方案分段选项卡并联动 `OpenCode` 协议路径
+- `groups_variants` 在详情页按品牌展示国内/海外或接入节点与方案分段选项卡并联动 `OpenCode` 协议路径，区域切换经 `pick_variant_for_region(..., this.api_format)` 保持当前协议
+- `groups_ops` 的「API 格式」下拉经 `supported_formats_for` 按所选平台实际端点过滤（如 GLM 无 Gemini / Ollama），自定义代理 URL 或自定义供应商时放开全量；快照存 `GroupsSectionView.format_options`
 - `groups_credentials` 与 `groups_auth_modal` 提供智谱/StepFun/MiniMax/小米 MiMo/Cursor/ChatGPT/GitHub Copilot/OpenRouter 网页登录授权弹窗、Device Code 与回调粘贴兜底及多账号凭据池优先切换/配额探测/删除
 - `groups_ops_remote` 走 `list_group_models` / `test_group_connection` 动态解析 OAuth 与 `secret://`
 - `groups_picker_tests`

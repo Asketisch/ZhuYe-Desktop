@@ -23,8 +23,9 @@ fn presets_catalog_covers_zhipu_and_other_groups() {
         .iter()
         .filter(|p| p.category == PresetCategory::Other)
         .collect();
-    assert_eq!(zhipu.len(), 4);
-    assert_eq!(other.len(), 35);
+    // 智谱 10 项：Coding Plan / 标准 API × 国内 / 海外 × Chat / Anthropic（Coding Plan 另有 Responses）
+    assert_eq!(zhipu.len(), 10);
+    assert_eq!(other.len(), 63);
     assert!(other[0].is_custom);
     assert_eq!(
         find_preset("minimax-m-cn").map(|p| p.default_base_url),

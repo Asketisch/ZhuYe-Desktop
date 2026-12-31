@@ -121,6 +121,37 @@ fn infer_variant_from_endpoint(
         .or_else(|| url_matches.into_iter().next())
 }
 
+/// 计算详情页「API 格式」下拉应列出的协议集合（按平台实际提供的端点过滤）。
+///
+/// - 无预设上下文（自定义供应商 / 未匹配品牌）→ 全量 `ApiFormat::ALL`。
+/// - 有预设上下文但 Base URL 为用户自定义代理（非该品牌任一官方端点）→ 全量，不限制用户网关的协议。
+/// - 其余 → 仅列出与当前激活变体同区域、同方案下各协议变体的 `default_format`（按 `ApiFormat::ALL` 顺序）；
+///   若当前已选格式不在其中（存量配置），追加到末尾以保持选择有效，不静默改写用户配置。
+pub fn supported_formats_for(
+    ctx: Option<&ResolvedPresetContext>,
+    base_url: &str,
+    current: ApiFormat,
+) -> Vec<ApiFormat> {
+    let Some(ctx) = ctx else {
+        return ApiFormat::ALL.to_vec();
+    };
+    let url = normalize_base_url(base_url);
+    if !url.is_empty() && !ctx.family.has_official_base_url(url) {
+        return ApiFormat::ALL.to_vec();
+    }
+    let siblings = ctx
+        .family
+        .variants_for(ctx.active_region, ctx.active_variant.plan_id);
+    let mut out: Vec<ApiFormat> = ApiFormat::ALL
+        .into_iter()
+        .filter(|fmt| siblings.iter().any(|p| p.default_format == *fmt))
+        .collect();
+    if !out.contains(&current) {
+        out.push(current);
+    }
+    out
+}
+
 /// 判定一个配置组是否归属于左侧「智谱」分组。
 pub fn is_zhipu_group(group: &ModelGroupSection, preset_id: Option<&str>) -> bool {
     if let Some(pid) = preset_id {

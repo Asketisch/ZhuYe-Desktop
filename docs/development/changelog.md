@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **模型供应商预设不再预置默认模型，并按平台 × 协议联动 Base URL 与 API 格式下拉（`desktop-host` · `gpui`）**：清空全部预设的 `default_models`，新建供应商后由用户手动添加或从端点拉取模型；新增「平台 × 协议」端点矩阵（`presets_data_formats.rs` 与智谱 / 全球预设分片），为 GLM Coding Plan / 标准 API、Z.ai、Kimi、MiniMax、DeepSeek、阿里云百炼、Xiaomi MiMo、腾讯 TokenHub、火山方舟、StepFun、OpenAI、xAI、OpenRouter 补齐 Anthropic / Responses / Chat 端点变体，切换 API 格式时自动联动官方 Base URL；「API 格式」下拉经 `supported_formats_for` 按所选平台实际提供的协议过滤（如 GLM 不列 Gemini / Ollama / Cursor），自定义代理 URL 或自定义供应商时放开全量；切换国内 / 海外区域时保持当前协议（`pick_variant_for_region`）。
+
 - **发版脚本补无 `gh` CLI 时的人工核验入口（`scripts`）**：`--skip-remote-check` 分支新增 `print_manual_gate_checklist`，打印本仓与上游 `ci` / `docs-gate` 的工作流页面地址，便于无 `gh` 环境下自行核验远端绿灯再打 tag。
 (无)
 

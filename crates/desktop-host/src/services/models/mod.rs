@@ -30,6 +30,7 @@ pub use presets::{
     ProviderPromoSlot, ResolvedPresetContext, SmartModelDefaults, default_promo_slots, find_preset,
     find_preset_family, infer_icon_key, is_zhipu_group, next_unique_group_id,
     provider_preset_families, provider_presets, resolve_preset_context, smart_model_defaults,
+    supported_formats_for,
 };
 
 use crate::error::{HostError, HostResult};

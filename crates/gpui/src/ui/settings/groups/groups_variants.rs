@@ -54,7 +54,7 @@ pub(crate) fn render_provider_variant_selectors(
             .iter()
             .map(|reg| {
                 ctx.family
-                    .pick_variant_for_region(*reg, Some(ctx.active_variant.plan_id))
+                    .pick_variant_for_region(*reg, Some(ctx.active_variant.plan_id), this.api_format)
                     .map(|v| v.id.to_string())
                     .unwrap_or_default()
             })

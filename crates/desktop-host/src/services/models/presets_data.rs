@@ -1,7 +1,9 @@
-//! 供应商预设静态目录表（智谱 4 项与通用/自定义 31 项变体分片）。
+//! 供应商预设静态目录表（智谱 10 项含 Coding Plan / 标准 API 各自的 Chat・Anthropic・Responses 协议变体，
+//! 以及通用/自定义 26 项变体分片）。
 
 use std::sync::OnceLock;
 
+use super::presets_data_formats::PRESETS_FORMATS;
 use super::presets_data_global::PRESETS_GLOBAL;
 use super::{ApiFormat, PresetCategory, PresetRegion, ProviderPreset};
 
@@ -20,7 +22,39 @@ const PRESETS_PRIMARY: &[ProviderPreset] = &[
         icon_key: "zhipu",
         default_base_url: "https://open.bigmodel.cn/api/coding/paas/v4",
         default_format: ApiFormat::OpenAiChat,
-        default_models: &["glm-4.7", "glm-4.5-air"],
+        default_models: &[],
+        is_custom: false,
+    },
+    ProviderPreset {
+        id: "bigmodel-coding-anthropic",
+        family_id: "zhipu",
+        name_zh: "BigModel Coding Plan",
+        name_en: "BigModel Coding Plan",
+        category: PresetCategory::Zhipu,
+        region: Some(PresetRegion::Domestic),
+        plan_id: "coding",
+        plan_label_zh: "Coding Plan",
+        plan_label_en: "Coding Plan",
+        icon_key: "zhipu",
+        default_base_url: "https://open.bigmodel.cn/api/anthropic",
+        default_format: ApiFormat::AnthropicMessages,
+        default_models: &[],
+        is_custom: false,
+    },
+    ProviderPreset {
+        id: "bigmodel-coding-responses",
+        family_id: "zhipu",
+        name_zh: "BigModel Coding Plan",
+        name_en: "BigModel Coding Plan",
+        category: PresetCategory::Zhipu,
+        region: Some(PresetRegion::Domestic),
+        plan_id: "coding",
+        plan_label_zh: "Coding Plan",
+        plan_label_en: "Coding Plan",
+        icon_key: "zhipu",
+        default_base_url: "https://open.bigmodel.cn/api/v1",
+        default_format: ApiFormat::OpenAiResponses,
+        default_models: &[],
         is_custom: false,
     },
     ProviderPreset {
@@ -36,7 +70,39 @@ const PRESETS_PRIMARY: &[ProviderPreset] = &[
         icon_key: "zai",
         default_base_url: "https://api.z.ai/api/coding/paas/v4",
         default_format: ApiFormat::OpenAiChat,
-        default_models: &["glm-4.7"],
+        default_models: &[],
+        is_custom: false,
+    },
+    ProviderPreset {
+        id: "zai-coding-anthropic",
+        family_id: "zhipu",
+        name_zh: "Z.ai Coding Plan",
+        name_en: "Z.ai Coding Plan",
+        category: PresetCategory::Zhipu,
+        region: Some(PresetRegion::Overseas),
+        plan_id: "coding",
+        plan_label_zh: "Coding Plan",
+        plan_label_en: "Coding Plan",
+        icon_key: "zai",
+        default_base_url: "https://api.z.ai/api/anthropic",
+        default_format: ApiFormat::AnthropicMessages,
+        default_models: &[],
+        is_custom: false,
+    },
+    ProviderPreset {
+        id: "zai-coding-responses",
+        family_id: "zhipu",
+        name_zh: "Z.ai Coding Plan",
+        name_en: "Z.ai Coding Plan",
+        category: PresetCategory::Zhipu,
+        region: Some(PresetRegion::Overseas),
+        plan_id: "coding",
+        plan_label_zh: "Coding Plan",
+        plan_label_en: "Coding Plan",
+        icon_key: "zai",
+        default_base_url: "https://api.z.ai/api/v1",
+        default_format: ApiFormat::OpenAiResponses,
+        default_models: &[],
         is_custom: false,
     },
     ProviderPreset {
@@ -52,7 +118,23 @@ const PRESETS_PRIMARY: &[ProviderPreset] = &[
         icon_key: "zhipu",
         default_base_url: "https://open.bigmodel.cn/api/paas/v4",
         default_format: ApiFormat::OpenAiChat,
-        default_models: &["glm-4.7"],
+        default_models: &[],
+        is_custom: false,
+    },
+    ProviderPreset {
+        id: "bigmodel-anthropic",
+        family_id: "zhipu",
+        name_zh: "BigModel API",
+        name_en: "BigModel API",
+        category: PresetCategory::Zhipu,
+        region: Some(PresetRegion::Domestic),
+        plan_id: "api",
+        plan_label_zh: "标准 API",
+        plan_label_en: "Standard API",
+        icon_key: "zhipu",
+        default_base_url: "https://open.bigmodel.cn/api/anthropic",
+        default_format: ApiFormat::AnthropicMessages,
+        default_models: &[],
         is_custom: false,
     },
     ProviderPreset {
@@ -68,7 +150,23 @@ const PRESETS_PRIMARY: &[ProviderPreset] = &[
         icon_key: "zai",
         default_base_url: "https://api.z.ai/api/paas/v4",
         default_format: ApiFormat::OpenAiChat,
-        default_models: &["glm-4.7"],
+        default_models: &[],
+        is_custom: false,
+    },
+    ProviderPreset {
+        id: "zai-anthropic",
+        family_id: "zhipu",
+        name_zh: "Z.ai API",
+        name_en: "Z.ai API",
+        category: PresetCategory::Zhipu,
+        region: Some(PresetRegion::Overseas),
+        plan_id: "api",
+        plan_label_zh: "标准 API",
+        plan_label_en: "Standard API",
+        icon_key: "zai",
+        default_base_url: "https://api.z.ai/api/anthropic",
+        default_format: ApiFormat::AnthropicMessages,
+        default_models: &[],
         is_custom: false,
     },
     // ── 其他（自定义 + 国内厂商） ─────────────────────────────────────
@@ -101,7 +199,7 @@ const PRESETS_PRIMARY: &[ProviderPreset] = &[
         icon_key: "kimi",
         default_base_url: "https://api.moonshot.cn/v1",
         default_format: ApiFormat::OpenAiChat,
-        default_models: &["kimi-k2-0905-preview"],
+        default_models: &[],
         is_custom: false,
     },
     ProviderPreset {
@@ -117,7 +215,7 @@ const PRESETS_PRIMARY: &[ProviderPreset] = &[
         icon_key: "kimi",
         default_base_url: "https://api.kimi.com/coding/v1",
         default_format: ApiFormat::OpenAiChat,
-        default_models: &["kimi-for-coding"],
+        default_models: &[],
         is_custom: false,
     },
     ProviderPreset {
@@ -133,7 +231,7 @@ const PRESETS_PRIMARY: &[ProviderPreset] = &[
         icon_key: "kimi",
         default_base_url: "https://api.kimi.ai/coding/v1",
         default_format: ApiFormat::OpenAiChat,
-        default_models: &["kimi-for-coding"],
+        default_models: &[],
         is_custom: false,
     },
     ProviderPreset {
@@ -149,7 +247,7 @@ const PRESETS_PRIMARY: &[ProviderPreset] = &[
         icon_key: "minimax",
         default_base_url: "https://api.minimax.io/anthropic",
         default_format: ApiFormat::AnthropicMessages,
-        default_models: &["MiniMax-M2.5"],
+        default_models: &[],
         is_custom: false,
     },
     ProviderPreset {
@@ -165,7 +263,7 @@ const PRESETS_PRIMARY: &[ProviderPreset] = &[
         icon_key: "minimax",
         default_base_url: "https://api.minimax.cn/anthropic",
         default_format: ApiFormat::AnthropicMessages,
-        default_models: &["MiniMax-M2.5"],
+        default_models: &[],
         is_custom: false,
     },
     ProviderPreset {
@@ -181,7 +279,7 @@ const PRESETS_PRIMARY: &[ProviderPreset] = &[
         icon_key: "deepseek",
         default_base_url: "https://api.deepseek.com/v1",
         default_format: ApiFormat::OpenAiChat,
-        default_models: &["deepseek-chat", "deepseek-reasoner"],
+        default_models: &[],
         is_custom: false,
     },
     ProviderPreset {
@@ -197,7 +295,7 @@ const PRESETS_PRIMARY: &[ProviderPreset] = &[
         icon_key: "bailian",
         default_base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
         default_format: ApiFormat::OpenAiChat,
-        default_models: &["qwen3-max"],
+        default_models: &[],
         is_custom: false,
     },
     ProviderPreset {
@@ -213,7 +311,7 @@ const PRESETS_PRIMARY: &[ProviderPreset] = &[
         icon_key: "bailian",
         default_base_url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
         default_format: ApiFormat::OpenAiChat,
-        default_models: &["qwen3-max"],
+        default_models: &[],
         is_custom: false,
     },
     ProviderPreset {
@@ -229,7 +327,7 @@ const PRESETS_PRIMARY: &[ProviderPreset] = &[
         icon_key: "bailian",
         default_base_url: "https://coding.dashscope.aliyuncs.com/v1",
         default_format: ApiFormat::OpenAiChat,
-        default_models: &["qwen3-coder-plus"],
+        default_models: &[],
         is_custom: false,
     },
     ProviderPreset {
@@ -245,7 +343,7 @@ const PRESETS_PRIMARY: &[ProviderPreset] = &[
         icon_key: "bailian",
         default_base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
         default_format: ApiFormat::OpenAiChat,
-        default_models: &["qwen3-max"],
+        default_models: &[],
         is_custom: false,
     },
     ProviderPreset {
@@ -389,7 +487,7 @@ const PRESETS_PRIMARY: &[ProviderPreset] = &[
         icon_key: "stepfun",
         default_base_url: "https://api.stepfun.com/step_plan/v1",
         default_format: ApiFormat::OpenAiChat,
-        default_models: &["step-3.5-flash"],
+        default_models: &[],
         is_custom: false,
     },
     ProviderPreset {
@@ -421,7 +519,7 @@ const PRESETS_PRIMARY: &[ProviderPreset] = &[
         icon_key: "stepfun",
         default_base_url: "https://api.stepfun.ai/step_plan/v1",
         default_format: ApiFormat::OpenAiChat,
-        default_models: &["step-3.5-flash"],
+        default_models: &[],
         is_custom: false,
     },
 ];
@@ -429,8 +527,11 @@ const PRESETS_PRIMARY: &[ProviderPreset] = &[
 pub(super) fn all_presets() -> &'static [ProviderPreset] {
     static ALL: OnceLock<Vec<ProviderPreset>> = OnceLock::new();
     ALL.get_or_init(|| {
-        let mut out = Vec::with_capacity(PRESETS_PRIMARY.len() + PRESETS_GLOBAL.len());
+        let mut out = Vec::with_capacity(
+            PRESETS_PRIMARY.len() + PRESETS_FORMATS.len() + PRESETS_GLOBAL.len(),
+        );
         out.extend_from_slice(PRESETS_PRIMARY);
+        out.extend_from_slice(PRESETS_FORMATS);
         out.extend_from_slice(PRESETS_GLOBAL);
         out
     })

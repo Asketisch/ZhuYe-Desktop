@@ -62,6 +62,8 @@ pub struct GroupsSectionView {
     pub advanced_open: bool,
     pub routing_inputs: RoutingPanelInputs,
     pub api_format: ApiFormat,
+    /// 当前「API 格式」下拉实际列出的协议快照（按所选平台过滤，自定义端点为全量）。
+    pub format_options: Vec<ApiFormat>,
     pub format_select: Entity<SelectState<SearchableVec<ApiFormatOption>>>,
     pub in_id: Entity<InputState>,
     pub in_label: Entity<InputState>,
@@ -146,6 +148,7 @@ impl GroupsSectionView {
             advanced_open: false,
             routing_inputs,
             api_format: ApiFormat::OpenAiChat,
+            format_options: ApiFormat::ALL.to_vec(),
             format_select,
             in_id,
             in_label,

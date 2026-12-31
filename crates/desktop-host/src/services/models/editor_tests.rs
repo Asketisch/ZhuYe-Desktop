@@ -5,7 +5,7 @@ use zhuye_config::ZhuyeConfig;
 use super::catalog::ProviderModelInfo;
 use super::catalog_store::{ConfiguredModelEntry, ModelProvidersUiCatalog};
 use super::editor::*;
-use super::presets::ApiFormat;
+use super::presets::{ApiFormat, PresetRegion, resolve_preset_context, supported_formats_for};
 
 #[test]
 fn preset_rename_and_delete_cascade_active_group_and_catalog() {
@@ -181,7 +181,9 @@ fn add_from_family_and_variant_switch_respects_user_customizations() {
     );
     assert_eq!(cfg.model_group[0].api_key.as_deref(), Some("sk-keep-me"));
     assert_eq!(catalog.providers["zhipu"].icon_key.as_deref(), Some("zai"));
-    assert_eq!(catalog.providers["zhipu"].models.len(), 1);
+    // 预设不再种入任何默认模型：创建与切换变体后模型列表均为空，组默认模型亦为空
+    assert!(catalog.providers["zhipu"].models.is_empty());
+    assert!(cfg.model_group[0].model.is_none());
 
     // 3. 一旦用户自定义了展示名和模型列表，再次切换变体绝不覆写
     cfg.model_group[0].label = Some("我的工作智谱".into());
@@ -203,7 +205,232 @@ fn add_from_family_and_variant_switch_respects_user_customizations() {
         Some("https://open.bigmodel.cn/api/paas/v4")
     );
     assert_eq!(cfg.model_group[0].label.as_deref(), Some("我的工作智谱"));
-    assert_eq!(catalog.providers["zhipu"].models.len(), 2);
+    assert_eq!(catalog.providers["zhipu"].models.len(), 1);
+    assert_eq!(catalog.providers["zhipu"].models[0].id, "glm-custom-1");
+}
+
+#[test]
+fn creating_from_preset_seeds_no_default_models() {
+    for preset in super::presets::provider_presets() {
+        assert!(
+            preset.default_models.is_empty(),
+            "预设 {} 不应再携带默认模型",
+            preset.id
+        );
+    }
+    let mut cfg = ZhuyeConfig::default();
+    let mut catalog = ModelProvidersUiCatalog::default();
+    let created = add_provider_from_preset(&mut cfg, &mut catalog, "bigmodel-coding", true).unwrap();
+    assert!(catalog.providers[&created.id].models.is_empty());
+    assert!(cfg.model_group[0].model.is_none());
+    // 持久化回写时不应凭空补出组默认模型
+    catalog.sync_to_zhuye_config(&mut cfg);
+    assert!(cfg.model_group[0].model.is_none());
+}
+
+#[test]
+fn zhipu_format_switch_syncs_official_url_per_protocol() {
+    let mut cfg = ZhuyeConfig::default();
+    let mut catalog = ModelProvidersUiCatalog::default();
+    let created = add_provider_from_family(&mut cfg, &mut catalog, "zhipu", true).unwrap();
+    let gid = created.id.as_str();
+    assert_eq!(
+        cfg.model_group[0].base_url.as_deref(),
+        Some("https://open.bigmodel.cn/api/coding/paas/v4")
+    );
+
+    // Coding Plan：切 Anthropic Messages → 联动到 GLM 的 Anthropic 兼容端点
+    assert_eq!(
+        sync_format_variant_if_official(&mut cfg, &mut catalog, gid, ApiFormat::AnthropicMessages, true),
+        Some(true)
+    );
+    assert_eq!(
+        cfg.model_group[0].base_url.as_deref(),
+        Some("https://open.bigmodel.cn/api/anthropic")
+    );
+    assert_eq!(cfg.model_group[0].endpoint, "anthropic");
+    assert!(!cfg.model_group[0].responses_api);
+    assert_eq!(
+        catalog.providers[gid].preset_id.as_deref(),
+        Some("bigmodel-coding-anthropic")
+    );
+    assert_eq!(
+        catalog.providers[gid].icon_key.as_deref(),
+        Some("zhipu"),
+        "切协议后图标应保持品牌不变"
+    );
+
+    // Coding Plan：切 OpenAI Responses → 联动到套餐的 Responses 端点
+    assert_eq!(
+        sync_format_variant_if_official(&mut cfg, &mut catalog, gid, ApiFormat::OpenAiResponses, true),
+        Some(true)
+    );
+    assert_eq!(
+        cfg.model_group[0].base_url.as_deref(),
+        Some("https://open.bigmodel.cn/api/v1")
+    );
+    assert_eq!(cfg.model_group[0].endpoint, "openai");
+    assert!(cfg.model_group[0].responses_api);
+
+    // 切回 OpenAI Chat Completions → 回到 Coding Plan 的 Chat 端点
+    assert_eq!(
+        sync_format_variant_if_official(&mut cfg, &mut catalog, gid, ApiFormat::OpenAiChat, true),
+        Some(true)
+    );
+    assert_eq!(
+        cfg.model_group[0].base_url.as_deref(),
+        Some("https://open.bigmodel.cn/api/coding/paas/v4")
+    );
+    assert!(!cfg.model_group[0].responses_api);
+
+    // 切回 Anthropic 后再切「标准 API」方案：协议保持，端点为标准 API 的 Anthropic 兼容地址
+    assert_eq!(
+        sync_format_variant_if_official(&mut cfg, &mut catalog, gid, ApiFormat::AnthropicMessages, true),
+        Some(true)
+    );
+    assert!(apply_preset_variant(&mut cfg, &mut catalog, gid, "bigmodel-anthropic", true));
+    assert_eq!(
+        cfg.model_group[0].base_url.as_deref(),
+        Some("https://open.bigmodel.cn/api/anthropic")
+    );
+    assert_eq!(cfg.model_group[0].endpoint, "anthropic");
+    assert_eq!(
+        catalog.providers[gid].preset_id.as_deref(),
+        Some("bigmodel-anthropic")
+    );
+
+    // 切换到海外 Z.ai：保持 Anthropic 协议并联动 Z.ai 的 Anthropic 兼容端点
+    let group = cfg.model_group[0].clone();
+    let ctx = resolve_preset_context(&group, catalog.providers[gid].preset_id.as_deref()).unwrap();
+    let target = ctx
+        .family
+        .pick_variant_for_region(PresetRegion::Overseas, Some(ctx.active_variant.plan_id), ApiFormat::AnthropicMessages)
+        .unwrap();
+    assert_eq!(target.id, "zai-anthropic");
+    assert!(apply_preset_variant(&mut cfg, &mut catalog, gid, target.id, true));
+    assert_eq!(
+        cfg.model_group[0].base_url.as_deref(),
+        Some("https://api.z.ai/api/anthropic")
+    );
+    assert_eq!(cfg.model_group[0].endpoint, "anthropic");
+    assert_eq!(cfg.model_group[0].label.as_deref(), Some("Z.ai API"));
+
+    // 同 plan_id 下不存在目标协议时（标准 API 无 Responses 变体）不覆盖用户当前配置
+    assert_eq!(
+        sync_format_variant_if_official(&mut cfg, &mut catalog, gid, ApiFormat::OpenAiResponses, true),
+        None
+    );
+    assert_eq!(
+        cfg.model_group[0].base_url.as_deref(),
+        Some("https://api.z.ai/api/anthropic")
+    );
+
+    // 用户填写自定义代理后，切换协议绝不覆盖其 Base URL
+    cfg.model_group[0].base_url = Some("https://my-gateway.internal/anthropic".into());
+    assert_eq!(
+        sync_format_variant_if_official(&mut cfg, &mut catalog, gid, ApiFormat::OpenAiChat, true),
+        None
+    );
+    assert_eq!(
+        cfg.model_group[0].base_url.as_deref(),
+        Some("https://my-gateway.internal/anthropic")
+    );
+}
+
+#[test]
+fn supported_formats_follows_platform_and_relaxes_for_custom_url() {
+    let mut cfg = ZhuyeConfig::default();
+    let mut catalog = ModelProvidersUiCatalog::default();
+    let created = add_provider_from_family(&mut cfg, &mut catalog, "zhipu", true).unwrap();
+    let gid = created.id.as_str();
+
+    // 智谱 Coding Plan 官方端点：仅列该平台实际提供端点的三种协议（无 Gemini / Ollama / Cursor）
+    let group = cfg.model_group[0].clone();
+    let ctx = resolve_preset_context(&group, catalog.providers[gid].preset_id.as_deref());
+    assert_eq!(
+        supported_formats_for(ctx.as_ref(), group.base_url.as_deref().unwrap_or(""), ApiFormat::OpenAiChat),
+        vec![
+            ApiFormat::AnthropicMessages,
+            ApiFormat::OpenAiChat,
+            ApiFormat::OpenAiResponses
+        ]
+    );
+
+    // 标准 API 方案：无 Responses 端点，只列 Anthropic 与 Chat
+    assert!(apply_preset_variant(&mut cfg, &mut catalog, gid, "bigmodel", true));
+    let group = cfg.model_group[0].clone();
+    let ctx = resolve_preset_context(&group, catalog.providers[gid].preset_id.as_deref());
+    assert_eq!(
+        supported_formats_for(ctx.as_ref(), group.base_url.as_deref().unwrap_or(""), ApiFormat::OpenAiChat),
+        vec![ApiFormat::AnthropicMessages, ApiFormat::OpenAiChat]
+    );
+
+    // 存量配置选了平台不支持的协议：保留在末尾而非静默丢弃
+    assert_eq!(
+        supported_formats_for(ctx.as_ref(), group.base_url.as_deref().unwrap_or(""), ApiFormat::GoogleGemini),
+        vec![
+            ApiFormat::AnthropicMessages,
+            ApiFormat::OpenAiChat,
+            ApiFormat::GoogleGemini
+        ]
+    );
+
+    // 用户填了自定义代理 URL：放开全量协议
+    assert_eq!(
+        supported_formats_for(ctx.as_ref(), "https://my-gateway.internal/v1", ApiFormat::OpenAiChat),
+        ApiFormat::ALL.to_vec()
+    );
+
+    // 自定义供应商（无预设上下文）：全量协议
+    let custom = add_provider_from_preset(&mut cfg, &mut catalog, "custom", true).unwrap();
+    let group = cfg
+        .model_group
+        .iter()
+        .find(|g| g.id == custom.id)
+        .cloned()
+        .unwrap();
+    let ctx = resolve_preset_context(&group, catalog.providers[&custom.id].preset_id.as_deref());
+    assert!(ctx.is_none());
+    assert_eq!(
+        supported_formats_for(ctx.as_ref(), "", ApiFormat::OpenAiChat),
+        ApiFormat::ALL.to_vec()
+    );
+}
+
+#[test]
+fn preset_catalog_invariants_hold() {
+    use std::collections::HashSet;
+    let mut seen_ids = HashSet::new();
+    // 同 (family, region, plan_id) 下协议必须唯一，否则格式下拉与端点联动会出现歧义
+    let mut seen_slots = HashSet::new();
+    for p in super::presets::provider_presets() {
+        assert!(seen_ids.insert(p.id), "预设 id 重复: {}", p.id);
+        assert!(
+            super::presets::find_preset_family(p.family_id).is_some(),
+            "预设 {} 引用了不存在的家族 {}",
+            p.id,
+            p.family_id
+        );
+        if !p.is_custom {
+            let slot = format!("{}|{:?}|{}|{:?}", p.family_id, p.region, p.plan_id, p.default_format);
+            assert!(
+                seen_slots.insert(slot),
+                "同 family/region/plan 下协议重复: {}",
+                p.id
+            );
+        }
+    }
+    // 每个家族的默认变体必须可解析，且与其同方案至少存在一个协议变体
+    for fam in super::presets::provider_preset_families() {
+        if fam.is_custom {
+            continue;
+        }
+        for vid in [fam.default_variant_zh, fam.default_variant_en] {
+            let v = super::presets::find_preset(vid).unwrap_or_else(|| panic!("默认变体 {} 不存在", vid));
+            assert_eq!(v.family_id, fam.id);
+            assert!(!fam.variants_for(v.region, v.plan_id).is_empty());
+        }
+    }
 }
 
 #[test]

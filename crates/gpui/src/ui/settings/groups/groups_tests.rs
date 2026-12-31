@@ -91,7 +91,7 @@ async fn model_settings_preset_creation_modal_dialog_and_chat_picker_sync(cx: &m
     });
     draw_and_settle(&mut vcx);
 
-    // 1. 选择「MiniMax M Plan（中国）」预设：自动回填 Base URL / Anthropic 格式 / 默认模型
+    // 1. 选择「MiniMax M Plan（中国）」预设：自动回填 Base URL / Anthropic 格式，且不预设任何默认模型
     vcx.update(|window, cx| {
         groups_ent.update(cx, |g, cx| g.create_from_preset("minimax-m-cn", window, cx));
     });
@@ -107,8 +107,12 @@ async fn model_settings_preset_creation_modal_dialog_and_chat_picker_sync(cx: &m
         );
         assert_eq!(g.api_format, ApiFormat::AnthropicMessages);
         let meta = g.catalog.providers.get("minimax-m-cn").unwrap();
-        assert_eq!(meta.models.len(), 1);
-        assert_eq!(meta.models[0].id, "MiniMax-M2.5");
+        assert!(meta.models.is_empty(), "预设不应再种入默认模型");
+        assert_eq!(
+            g.current_format_options(),
+            &[ApiFormat::AnthropicMessages, ApiFormat::OpenAiChat],
+            "MiniMax 平台仅应列出 Anthropic 与 OpenAI Chat 两种协议"
+        );
     });
 
     // 2. 通过「添加供应商 -> 创建自定义供应商」验证 group_id 去重且自动展开高级配置
@@ -215,13 +219,33 @@ async fn model_settings_preset_creation_modal_dialog_and_chat_picker_sync(cx: &m
             .filter(|t| t.group == "minimax-m-cn")
             .map(|t| t.model.as_str())
             .collect();
-        assert_eq!(names, vec!["MiniMax-M2.5", "MiniMax-M3"]);
+        assert_eq!(names, vec!["MiniMax-M3"]);
     });
 
-    // 关闭单个模型开关后仅保留另一个启用模型
+    // 关闭单个模型开关后该模型从聊天选择器隐藏，重新开启后恢复
     vcx.update(|_, cx| {
         groups_ent.update(cx, |g, cx| {
-            g.toggle_model_enabled("MiniMax-M2.5", false, cx)
+            g.toggle_model_enabled("MiniMax-M3", false, cx)
+        });
+    });
+    drive_persist_and_settle(&mut vcx, &groups_ent);
+    vcx.update(|_, cx| {
+        pickers.update(cx, |p, cx| p.refresh_all(cx));
+    });
+    draw_and_settle(&mut vcx);
+    vcx.read(|cx| {
+        assert!(
+            !pickers
+                .read(cx)
+                .model_targets
+                .iter()
+                .any(|t| t.group == "minimax-m-cn" && !t.model.is_empty()),
+            "关闭模型开关后其不应出现在聊天底部模型选择器中"
+        );
+    });
+    vcx.update(|_, cx| {
+        groups_ent.update(cx, |g, cx| {
+            g.toggle_model_enabled("MiniMax-M3", true, cx)
         });
     });
     drive_persist_and_settle(&mut vcx, &groups_ent);

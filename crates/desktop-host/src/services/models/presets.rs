@@ -4,6 +4,8 @@
 mod presets_data;
 #[path = "presets_data_global.rs"]
 mod presets_data_global;
+#[path = "presets_data_formats.rs"]
+mod presets_data_formats;
 #[path = "presets_families_data.rs"]
 mod presets_families_data;
 #[path = "presets_resolve.rs"]
@@ -18,7 +20,7 @@ use presets_resolve::normalize_base_url;
 pub use presets_resolve::{
     ProviderPromoSlot, ResolvedPresetContext, SmartModelDefaults, default_promo_slots,
     infer_icon_key, is_family_default_label, is_zhipu_group, next_unique_group_id,
-    resolve_preset_context, smart_model_defaults,
+    resolve_preset_context, smart_model_defaults, supported_formats_for,
 };
 
 /// 供应商分类（对应设置左侧栏「智谱 / 自定义供应商」分组）。
@@ -174,20 +176,45 @@ impl ProviderPresetFamily {
         out
     }
 
-    /// 切换区域时优先匹配同 `plan_id` 的变体，若无则回落该区域首个变体。
+    /// 枚举与指定区域、方案一致的全部协议变体（即该平台在该方案下实际提供端点的协议集合）。
+    pub fn variants_for(
+        &self,
+        region: Option<PresetRegion>,
+        plan_id: &str,
+    ) -> Vec<&'static ProviderPreset> {
+        provider_presets()
+            .iter()
+            .filter(|p| p.family_id == self.id && p.region == region && p.plan_id == plan_id)
+            .collect()
+    }
+
+    /// 切换区域时优先匹配同 `plan_id` 且同协议格式的变体，其次同 `plan_id` 任一协议，最后回落该区域首个变体。
     pub fn pick_variant_for_region(
         &self,
         region: PresetRegion,
         preferred_plan_id: Option<&str>,
+        preferred_format: ApiFormat,
     ) -> Option<&'static ProviderPreset> {
         let in_region: Vec<_> = provider_presets()
             .iter()
             .filter(|p| p.family_id == self.id && p.region == Some(region))
             .collect();
-        if let Some(plan) = preferred_plan_id
-            && let Some(matched) = in_region.iter().copied().find(|p| p.plan_id == plan)
-        {
-            return Some(matched);
+        if let Some(plan) = preferred_plan_id {
+            let same_plan: Vec<_> = in_region
+                .iter()
+                .copied()
+                .filter(|p| p.plan_id == plan)
+                .collect();
+            if let Some(matched) = same_plan
+                .iter()
+                .copied()
+                .find(|p| p.default_format == preferred_format)
+            {
+                return Some(matched);
+            }
+            if let Some(matched) = same_plan.into_iter().next() {
+                return Some(matched);
+            }
         }
         in_region.into_iter().next()
     }

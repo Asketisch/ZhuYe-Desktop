@@ -190,9 +190,14 @@ async fn aggregated_presets_render_16_cards_and_switch_zhipu_bailian_tokenhub_op
             g.in_base_url.read(cx).value().as_str(),
             "https://coding.dashscope.aliyuncs.com/v1"
         );
+        assert!(
+            g.catalog.providers["bailian"].models.is_empty(),
+            "预设不应再种入默认模型"
+        );
         assert_eq!(
-            g.catalog.providers["bailian"].models[0].id,
-            "qwen3-coder-plus"
+            g.current_format_options(),
+            &[ApiFormat::OpenAiChat],
+            "百炼 Coding Plan 仅提供 OpenAI Chat 端点"
         );
     });
 
@@ -283,4 +288,83 @@ async fn aggregated_presets_render_16_cards_and_switch_zhipu_bailian_tokenhub_op
         vcx.read(|cx| groups_ent.read(cx).in_base_url.read(cx).value().to_string()),
         "https://api.z.ai/api/coding/paas/v4"
     );
+}
+
+#[gpui_kit::test]
+async fn zhipu_format_options_follow_platform_and_region_switch_keeps_protocol(
+    cx: &mut TestAppContext,
+) {
+    let (_shell, mut vcx, groups_ent) = open_groups_tab(cx);
+
+    vcx.update(|window, cx| {
+        groups_ent.update(cx, |g, cx| g.create_from_family("zhipu", window, cx));
+    });
+    drive_persist_and_settle(&mut vcx, &groups_ent);
+    vcx.read(|cx| {
+        let g = groups_ent.read(cx);
+        assert_eq!(
+            g.current_format_options(),
+            &[
+                ApiFormat::AnthropicMessages,
+                ApiFormat::OpenAiChat,
+                ApiFormat::OpenAiResponses
+            ],
+            "GLM 平台仅应列出 Anthropic / OpenAI Chat / OpenAI Responses 三种协议"
+        );
+    });
+
+    // 切到 Anthropic Messages：Base URL 联动到 GLM 的 Anthropic 兼容端点
+    vcx.update(|window, cx| {
+        groups_ent.update(cx, |g, cx| {
+            g.on_api_format_changed(ApiFormat::AnthropicMessages, window, cx)
+        });
+    });
+    drive_persist_and_settle(&mut vcx, &groups_ent);
+    vcx.read(|cx| {
+        let g = groups_ent.read(cx);
+        assert_eq!(
+            g.in_base_url.read(cx).value().as_str(),
+            "https://open.bigmodel.cn/api/anthropic"
+        );
+        assert_eq!(g.api_format, ApiFormat::AnthropicMessages);
+        assert_eq!(
+            g.current_format_options(),
+            &[
+                ApiFormat::AnthropicMessages,
+                ApiFormat::OpenAiChat,
+                ApiFormat::OpenAiResponses
+            ]
+        );
+    });
+
+    // 切到海外 Z.ai：保持 Anthropic 协议并联动 Z.ai 的 Anthropic 兼容端点
+    let overseas_tab = vcx
+        .debug_bounds("grp-region-overseas")
+        .expect("智谱应展示海外选项卡");
+    vcx.simulate_click(overseas_tab.center(), Modifiers::default());
+    drive_persist_and_settle(&mut vcx, &groups_ent);
+    vcx.read(|cx| {
+        let g = groups_ent.read(cx);
+        assert_eq!(
+            g.in_base_url.read(cx).value().as_str(),
+            "https://api.z.ai/api/anthropic"
+        );
+        assert_eq!(g.api_format, ApiFormat::AnthropicMessages);
+    });
+
+    // 填写自定义代理 URL：格式下拉放开为全量协议
+    vcx.update(|window, cx| {
+        groups_ent.update(cx, |g, cx| {
+            let gid = g.selected_id.clone().expect("当前选中供应商");
+            if let Some(group) = g.cfg.model_group.iter_mut().find(|x| x.id == gid) {
+                group.base_url = Some("https://my-gateway.internal/anthropic".into());
+            }
+            g.select_group(gid, window, cx);
+        });
+    });
+    draw_and_settle(&mut vcx);
+    vcx.read(|cx| {
+        let g = groups_ent.read(cx);
+        assert_eq!(g.current_format_options(), ApiFormat::ALL.as_slice());
+    });
 }

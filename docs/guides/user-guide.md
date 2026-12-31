@@ -76,7 +76,7 @@ cargo run -p gpui --bin zhuye-desktop
 | 编排与扩展 | 子代理（异步挂起与来源徽章）、任务板 / 团队 / Squad、目标模式、定时任务、流水线；侧通道 + `/btw` 旁白问答 + 多模型匿名盲测对比（`Arena`）；24 项内置门控/运行时插件（支持 `Standard` / `Pure` 预设一键切换）、官方 Release 插件与端侧 GGUF 模型加速下载、`code-search` 代码检索、候选技能隔离审批队列、HTTP MCP OAuth 2.1 + PKCE |
 | 安全与沙箱 | 三层工具权限规则、16 事件 Hooks 守卫、OS 沙箱（Seatbelt / Landlock + seccomp）+ 出站域名白名单（`network_allowlist`）与 `strict_network`、`.git` 写保护三态开关、`zhuye-audit` 审计日志、`PromptGuard` 防注入与 `privacy-masking` 双向脱敏 |
 | 观测 | Inspector（上下文 3D 硅晶沙盘与 400 格华夫矩阵、溢出工件读取、Todo、凭证池）、Leaderboard 模型性价比 Pareto 前沿榜、Traces（`model-io` + Span 树 + `Plugins` 提示）、Usage（KPI/趋势/热力图/费率卡）与记忆溯源热度 |
-| 模型组与额度 | 模型组（`[[model_group]]`）为唯一接入单元，支持 18 组品牌聚合预设与网页 OAuth 授权、组内多账号凭据轮转与 `CircuitBreaker` 熔断监控/复位、`Sticky` / `Rotate` / `Usage` / `ExpiryFirst` 调度策略、`intent_routing`、`tos_avoid` 避险过滤、跨组额度自动切换与 13 家官方用量/余额查询 |
+| 模型组与额度 | 模型组（`[[model_group]]`）为唯一接入单元，支持 18 组品牌聚合预设（预设不预置默认模型，API 格式下拉按平台实际协议过滤并联动官方 Base URL，切换区域保持当前协议）与网页 OAuth 授权、组内多账号凭据轮转与 `CircuitBreaker` 熔断监控/复位、`Sticky` / `Rotate` / `Usage` / `ExpiryFirst` 调度策略、`intent_routing`、`tos_avoid` 避险过滤、跨组额度自动切换与 13 家官方用量/余额查询 |
 
 能力接线状态（✅ / 🟡 / ⛔）的权威清单见 [../architecture/capabilities.md](../architecture/capabilities.md)；宿主机 36 域服务与协议规范见 [../architecture/protocol-bridge.md](../architecture/protocol-bridge.md)。
 
