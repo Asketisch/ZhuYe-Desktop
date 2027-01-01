@@ -570,14 +570,16 @@ fn emit_config_reloaded(
         .host_workspace
         .config_file_path()
         .unwrap_or_else(|| std::path::PathBuf::from("config.toml"));
-    agent.sessions().emit_session_event(zhuye_protocol::Event::new(
-        zhuye_protocol::EVENT_ID_NONE,
-        zhuye_protocol::EventMsg::ConfigReloaded(zhuye_protocol::ConfigReloadedEvent {
-            path,
-            sections_changed: sections,
-            at: std::time::SystemTime::now(),
-        }),
-    ));
+    agent
+        .sessions()
+        .emit_session_event(zhuye_protocol::Event::new(
+            zhuye_protocol::EVENT_ID_NONE,
+            zhuye_protocol::EventMsg::ConfigReloaded(zhuye_protocol::ConfigReloadedEvent {
+                path,
+                sections_changed: sections,
+                at: std::time::SystemTime::now(),
+            }),
+        ));
 }
 
 fn finish_reload(

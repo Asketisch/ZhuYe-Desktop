@@ -322,11 +322,7 @@ impl ComposerView {
                         Some(SteeringPriorityMirror::Now),
                         host.agent.clone(),
                         Some(Box::new(move |store, err, cx| {
-                            store.push_toast(
-                                ToastKind::Error,
-                                format!("注入消息失败: {err}"),
-                                cx,
-                            );
+                            store.push_toast(ToastKind::Error, format!("注入消息失败: {err}"), cx);
                             // 转向失败时把原文写回输入区，避免消息静默丢失。
                             let _ = composer.update(cx, |comp, cx| {
                                 if comp.textarea.read(cx).value().trim().is_empty() {

@@ -153,12 +153,9 @@ async fn subagent_progress_stays_out_of_main_conversation_and_context(cx: &mut T
                 cx.notify();
             });
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("comp-ctx-ring-active").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("comp-ctx-ring-active").is_some()
+    });
     assert!(
         vcx.debug_bounds("comp-ctx-ring-active").is_some(),
         "主会话收口后输入栏应显示活跃上下文环"

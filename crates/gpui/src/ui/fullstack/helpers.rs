@@ -4,10 +4,10 @@ use gpui_kit::{Entity, Modifiers, VisualTestContext};
 use zhuye_protocol::{ApprovalPolicy, PermissionMode, ThreadId};
 
 use super::{FullstackHarness, wait_until};
+use crate::stores::session_effects::apply_permission_selection;
 use crate::stores::{AgentStoreHandle, Turn, TurnItem, TurnRunStatus};
 use crate::ui::HarnessAppShell;
 use crate::ui::nav::{NavHandle, NavRoute};
-use crate::stores::session_effects::apply_permission_selection;
 
 /// 绑定临时工作区，保证会话落盘与 PlanWrite 有确定根目录。
 pub(super) fn bind_workspace(harness: &FullstackHarness, dir: &std::path::Path) {
@@ -122,10 +122,7 @@ pub(super) fn loaded_session_id(vcx: &mut VisualTestContext) -> Option<String> {
 }
 
 /// 等待消息列表出现，并且最近一轮进入终态。
-pub(super) fn wait_last_turn_settled(
-    vcx: &mut VisualTestContext,
-    harness: &mut FullstackHarness,
-) {
+pub(super) fn wait_last_turn_settled(vcx: &mut VisualTestContext, harness: &mut FullstackHarness) {
     wait_until(vcx, &mut harness.events, Some(&harness.model), |vcx| {
         let settled = vcx.read(|cx| {
             let store = cx.global::<AgentStoreHandle>().0.read(cx);

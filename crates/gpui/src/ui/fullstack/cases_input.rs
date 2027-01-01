@@ -16,7 +16,8 @@ use crate::ui::nav::NavController;
 async fn at_file_mention_sends_file_payload_and_model_reads_content(cx: &mut TestAppContext) {
     let (shell, mut vcx, mut harness) = boot_fullstack(cx);
     let ws = tempfile::tempdir().expect("workspace");
-    std::fs::write(ws.path().join("payload-note.txt"), "FILE_AT_CONTENT_42\n").expect("写入引用文件");
+    std::fs::write(ws.path().join("payload-note.txt"), "FILE_AT_CONTENT_42\n")
+        .expect("写入引用文件");
     bind_workspace(&harness, ws.path());
     super::helpers::set_full_access(&mut vcx);
     harness
@@ -30,9 +31,9 @@ async fn at_file_mention_sends_file_payload_and_model_reads_content(cx: &mut Tes
         name: "read".into(),
         arguments: serde_json::json!({ "path": "payload-note.txt" }),
     });
-    harness
-        .model
-        .push_reply(FakeModelReply::TextDeltas(vec!["已读到 FILE_AT_CONTENT_42".into()]));
+    harness.model.push_reply(FakeModelReply::TextDeltas(vec![
+        "已读到 FILE_AT_CONTENT_42".into(),
+    ]));
 
     let composer = vcx.read(|cx| shell.read(cx).chat.read(cx).composer.clone());
     vcx.update(|window, cx| {
@@ -45,14 +46,13 @@ async fn at_file_mention_sends_file_payload_and_model_reads_content(cx: &mut Tes
             comp.update_triggers(&text, cx);
         });
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("composer-mention-popup").is_some() || vcx.debug_bounds("mention-opt-0").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("composer-mention-popup").is_some()
+            || vcx.debug_bounds("mention-opt-0").is_some()
+    });
     assert!(
-        vcx.debug_bounds("mention-opt-0").is_some() || vcx.debug_bounds("composer-mention-popup").is_some(),
+        vcx.debug_bounds("mention-opt-0").is_some()
+            || vcx.debug_bounds("composer-mention-popup").is_some(),
         "@ 引用应弹出文件候选"
     );
     if vcx.debug_bounds("mention-opt-0").is_some() {
@@ -69,14 +69,21 @@ async fn at_file_mention_sends_file_payload_and_model_reads_content(cx: &mut Tes
     wait_last_turn_settled(&mut vcx, &mut harness);
 
     let recorded = harness.model.recorded_requests();
-    let blob = recorded.iter().map(|r| r.body.as_str()).collect::<Vec<_>>().join("\n");
+    let blob = recorded
+        .iter()
+        .map(|r| r.body.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
     assert!(
         blob.contains("payload-note.txt") || blob.contains("FILE_AT_CONTENT_42"),
         "提交载荷应含该文件且模型请求读到内容: {blob}"
     );
     // 检查名：提交载荷含该文件且模型读到内容
     let visible = visible_turn_text(&current_turns(&mut vcx));
-    assert!(visible.contains("FILE_AT_CONTENT_42"), "模型读到文件 content: {visible}");
+    assert!(
+        visible.contains("FILE_AT_CONTENT_42"),
+        "模型读到文件 content: {visible}"
+    );
 }
 
 #[gpui_kit::test]
@@ -94,12 +101,9 @@ async fn bang_local_command_shows_output_without_sending_plain_text(cx: &mut Tes
     let reqs_before = harness.model.recorded_requests().len();
 
     send_composer(&mut vcx, &shell, "!echo BANG_LOCAL_OK");
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("bang-run-output").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("bang-run-output").is_some()
+    });
     assert!(
         vcx.debug_bounds("composer-bang-runs").is_some()
             && vcx.debug_bounds("bang-run-output").is_some(),
@@ -113,10 +117,17 @@ async fn bang_local_command_shows_output_without_sending_plain_text(cx: &mut Tes
     assert!(
         !leaked,
         "本地命令不得被当成普通文本发给模型: {:?}",
-        reqs_after.iter().skip(reqs_before).map(|r| &r.body).collect::<Vec<_>>()
+        reqs_after
+            .iter()
+            .skip(reqs_before)
+            .map(|r| &r.body)
+            .collect::<Vec<_>>()
     );
     // 检查名：命令输出进入会话且不误发给模型当普通文本
-    assert!(!leaked && vcx.debug_bounds("bang-run-output").is_some(), "本地命令输出 status 可见");
+    assert!(
+        !leaked && vcx.debug_bounds("bang-run-output").is_some(),
+        "本地命令输出 status 可见"
+    );
 }
 
 #[gpui_kit::test]
@@ -149,42 +160,39 @@ async fn steer_failure_keeps_original_message(cx: &mut TestAppContext) {
     });
     harness
         .host
-        .block_on(zhuye_desktop_host::services::agent::shutdown(&harness.host.agent))
+        .block_on(zhuye_desktop_host::services::agent::shutdown(
+            &harness.host.agent,
+        ))
         .ok();
     vcx.update(|window, cx| {
         composer.update(cx, |comp, cx| {
             comp.submit(window, cx);
         });
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| {
-            let kept = vcx.read(|cx| {
-                shell
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        let kept = vcx.read(|cx| {
+            shell
+                .read(cx)
+                .chat
+                .read(cx)
+                .composer
+                .read(cx)
+                .textarea
+                .read(cx)
+                .value()
+                .to_string()
+        });
+        kept.contains("STEER_KEEP_MARK")
+            && (vcx.read(|cx| {
+                cx.global::<AgentStoreHandle>()
+                    .0
                     .read(cx)
-                    .chat
-                    .read(cx)
-                    .composer
-                    .read(cx)
-                    .textarea
-                    .read(cx)
-                    .value()
-                    .to_string()
-            });
-            kept.contains("STEER_KEEP_MARK")
-                && (vcx.read(|cx| {
-                    cx.global::<AgentStoreHandle>()
-                        .0
-                        .read(cx)
-                        .state()
-                        .toasts()
-                        .iter()
-                        .any(|t| t.kind == ToastKind::Error)
-                }) || vcx.debug_bounds("zhuye-toast-stack").is_some())
-        },
-    );
+                    .state()
+                    .toasts()
+                    .iter()
+                    .any(|t| t.kind == ToastKind::Error)
+            }) || vcx.debug_bounds("zhuye-toast-stack").is_some())
+    });
     let kept = vcx.read(|cx| composer.read(cx).textarea.read(cx).value().to_string());
     assert!(
         kept.contains("STEER_KEEP_MARK"),
@@ -192,7 +200,10 @@ async fn steer_failure_keeps_original_message(cx: &mut TestAppContext) {
     );
     harness.model.release();
     // 检查名：原文仍留在输入区或队列
-    assert!(kept.contains("STEER_KEEP_MARK"), "转向失败后原文 status 仍保留");
+    assert!(
+        kept.contains("STEER_KEEP_MARK"),
+        "转向失败后原文 status 仍保留"
+    );
 }
 
 #[gpui_kit::test]
@@ -209,25 +220,22 @@ async fn submit_failure_rolls_back_optimistic_message(cx: &mut TestAppContext) {
 
     harness
         .host
-        .block_on(zhuye_desktop_host::services::agent::shutdown(&harness.host.agent))
+        .block_on(zhuye_desktop_host::services::agent::shutdown(
+            &harness.host.agent,
+        ))
         .ok();
     send_composer(&mut vcx, &shell, "SUBMIT_FAIL_MARK 不应留下成功回复");
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| {
-            let turns = current_turns(vcx);
-            let visible = visible_turn_text(&turns);
-            visible.contains("SUBMIT_ERROR")
-                || turns.iter().any(|t| {
-                    t.items.iter().any(|item| {
-                        matches!(item, TurnItem::Error { code, .. } if code == "SUBMIT_ERROR")
-                    })
-                })
-                || vcx.debug_bounds("zhuye-toast-stack").is_some()
-        },
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        let turns = current_turns(vcx);
+        let visible = visible_turn_text(&turns);
+        visible.contains("SUBMIT_ERROR")
+            || turns.iter().any(|t| {
+                t.items.iter().any(
+                    |item| matches!(item, TurnItem::Error { code, .. } if code == "SUBMIT_ERROR"),
+                )
+            })
+            || vcx.debug_bounds("zhuye-toast-stack").is_some()
+    });
     let turns = current_turns(&mut vcx);
     let visible = visible_turn_text(&turns);
     let failed = turns.iter().any(|t| {
@@ -236,7 +244,10 @@ async fn submit_failure_rolls_back_optimistic_message(cx: &mut TestAppContext) {
             .any(|item| matches!(item, TurnItem::Error { code, .. } if code == "SUBMIT_ERROR"))
     }) || visible.contains("SUBMIT_ERROR")
         || vcx.debug_bounds("zhuye-toast-stack").is_some();
-    assert!(failed, "提交失败后界面应撤回乐观成功态并给出错误: {visible}");
+    assert!(
+        failed,
+        "提交失败后界面应撤回乐观成功态并给出错误: {visible}"
+    );
     assert!(
         !visible.contains("绑定完成后的成功回复"),
         "失败提交不得被当成成功完成: {visible}"
@@ -260,7 +271,9 @@ async fn submit_failure_does_not_pollute_next_session(cx: &mut TestAppContext) {
 
     harness
         .host
-        .block_on(zhuye_desktop_host::services::agent::shutdown(&harness.host.agent))
+        .block_on(zhuye_desktop_host::services::agent::shutdown(
+            &harness.host.agent,
+        ))
         .ok();
     send_composer(&mut vcx, &shell, "FAIL_DRAFT_SHOULD_NOT_LEAK");
     for _ in 0..20 {
@@ -270,17 +283,17 @@ async fn submit_failure_does_not_pollute_next_session(cx: &mut TestAppContext) {
     vcx.update(|_, cx| {
         NavController::start_new_chat(cx);
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| loaded_session_id(vcx).is_none() || vcx.debug_bounds("zhuye-home-hero").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        loaded_session_id(vcx).is_none() || vcx.debug_bounds("zhuye-home-hero").is_some()
+    });
     let visible = visible_turn_text(&current_turns(&mut vcx));
     assert!(
         !visible.contains("FAIL_DRAFT_SHOULD_NOT_LEAK"),
         "失败草稿不得出现在后来切换到的会话: {visible}"
     );
     // 检查名：新会话不出现失败草稿
-    assert!(!visible.contains("FAIL_DRAFT_SHOULD_NOT_LEAK"), "新会话 status 不含失败草稿");
+    assert!(
+        !visible.contains("FAIL_DRAFT_SHOULD_NOT_LEAK"),
+        "新会话 status 不含失败草稿"
+    );
 }

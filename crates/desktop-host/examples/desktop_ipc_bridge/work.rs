@@ -149,14 +149,8 @@ pub async fn try_dispatch(
                 .and_then(|raw| ImportSourceKind::parse(&raw))
                 .unwrap_or(ImportSourceKind::Auto);
             to_json_res(
-                sessions::import_sessions(
-                    Some(agent),
-                    paths,
-                    kind,
-                    ImportOptions::default(),
-                    None,
-                )
-                .await,
+                sessions::import_sessions(Some(agent), paths, kind, ImportOptions::default(), None)
+                    .await,
             )
         }
         "zhuye_set_workspace_dirs" => {

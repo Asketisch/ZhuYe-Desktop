@@ -27,12 +27,9 @@ async fn usage_page_shows_session_token_usage(cx: &mut TestAppContext) {
     vcx.update(|_, cx| {
         NavController::navigate(NavRoute::Usage, cx);
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("usage-scroll").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("usage-scroll").is_some()
+    });
     assert!(
         vcx.debug_bounds("usage-scroll").is_some(),
         "用量页应展示该会话用量"
@@ -51,7 +48,10 @@ async fn usage_page_shows_session_token_usage(cx: &mut TestAppContext) {
         );
     });
     // 检查名：界面展示该会话用量
-    assert!(vcx.debug_bounds("usage-scroll").is_some(), "用量页 status 可见");
+    assert!(
+        vcx.debug_bounds("usage-scroll").is_some(),
+        "用量页 status 可见"
+    );
 }
 
 #[gpui_kit::test]
@@ -83,26 +83,23 @@ async fn activity_page_shows_turn_tool_activity(cx: &mut TestAppContext) {
     vcx.update(|_, cx| {
         NavController::navigate(NavRoute::Trace, cx);
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("tr-tab-Activity").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("tr-tab-Activity").is_some()
+    });
     super::helpers::click(&mut vcx, "tr-tab-Activity");
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("activity-scroll").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("activity-scroll").is_some()
+    });
     assert!(
         vcx.debug_bounds("activity-scroll").is_some(),
         "活动页应渲染 activity-scroll"
     );
     assert!(has_tool, "界面应展示该回合活动");
     // 检查名：界面展示该回合活动
-    assert!(has_tool && vcx.debug_bounds("activity-scroll").is_some(), "活动页 status 可见");
+    assert!(
+        has_tool && vcx.debug_bounds("activity-scroll").is_some(),
+        "活动页 status 可见"
+    );
 }
 
 #[gpui_kit::test]
@@ -132,12 +129,9 @@ async fn inspector_shows_context_composition_after_turn(cx: &mut TestAppContext)
                 cx.notify();
             });
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("inspector-ctx-card").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("inspector-ctx-card").is_some()
+    });
     assert!(
         vcx.debug_bounds("inspector-ctx-card").is_some(),
         "检查器应展示上下文构成"
@@ -159,5 +153,8 @@ async fn inspector_shows_context_composition_after_turn(cx: &mut TestAppContext)
     });
     assert!(has_comp, "真实回合后应有上下文构成或用量");
     // 检查名：界面展示上下文构成
-    assert!(has_comp && vcx.debug_bounds("inspector-ctx-card").is_some(), "检查器 status 可见");
+    assert!(
+        has_comp && vcx.debug_bounds("inspector-ctx-card").is_some(),
+        "检查器 status 可见"
+    );
 }

@@ -30,7 +30,9 @@ async fn thinking_deltas_render_collapsible_block(cx: &mut TestAppContext) {
     let think_idx = last
         .items
         .iter()
-        .position(|item| matches!(item, TurnItem::Thinking { text, .. } if text.contains("先核对约束")))
+        .position(
+            |item| matches!(item, TurnItem::Thinking { text, .. } if text.contains("先核对约束")),
+        )
         .expect("回合应含思考条目");
     let turn_id = last.id.clone();
     let think: &'static str =
@@ -42,14 +44,17 @@ async fn thinking_deltas_render_collapsible_block(cx: &mut TestAppContext) {
         move |vcx| vcx.debug_bounds(think).is_some(),
     );
     let has_thinking = current_turns(&mut vcx).iter().any(|t| {
-        t.items
-            .iter()
-            .any(|item| matches!(item, TurnItem::Thinking { text, .. } if text.contains("先核对约束")))
+        t.items.iter().any(
+            |item| matches!(item, TurnItem::Thinking { text, .. } if text.contains("先核对约束")),
+        )
     });
     assert!(has_thinking, "界面应出现可折叠思考块");
     assert!(vcx.debug_bounds(think).is_some(), "思考块应渲染到消息列表");
     // 检查名：界面出现可折叠思考块
-    assert!(has_thinking && vcx.debug_bounds(think).is_some(), "思考块 status 可见");
+    assert!(
+        has_thinking && vcx.debug_bounds(think).is_some(),
+        "思考块 status 可见"
+    );
 }
 
 #[gpui_kit::test]
@@ -132,21 +137,19 @@ async fn incomplete_turn_can_continue_next_round(cx: &mut TestAppContext) {
                 store.interrupt(None, agent);
             });
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| {
-            current_turns(vcx)
-                .last()
-                .is_some_and(|t| t.status == TurnRunStatus::Aborted)
-        },
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        current_turns(vcx)
+            .last()
+            .is_some_and(|t| t.status == TurnRunStatus::Aborted)
+    });
     harness.model.release();
     send_composer(&mut vcx, &shell, "中断后继续");
     wait_visible_text(&mut vcx, &mut harness, "CONTINUE_OK");
     wait_last_turn_settled(&mut vcx, &mut harness);
-    let last = current_turns(&mut vcx).last().cloned().expect("应有后续回合");
+    let last = current_turns(&mut vcx)
+        .last()
+        .cloned()
+        .expect("应有后续回合");
     assert_eq!(last.status, TurnRunStatus::Done, "下一轮可以开始并完成");
     // 检查名：下一轮可以开始
     assert_eq!(last.status, TurnRunStatus::Done, "下一轮 status=completed");
@@ -192,11 +195,7 @@ async fn workspace_changes_card_lists_turn_deliverable(cx: &mut TestAppContext) 
     wait_visible_text(&mut vcx, &mut harness, "已写出变更文件");
     wait_last_turn_settled(&mut vcx, &mut harness);
 
-    let turn_id = current_turns(&mut vcx)
-        .last()
-        .expect("应有回合")
-        .id
-        .clone();
+    let turn_id = current_turns(&mut vcx).last().expect("应有回合").id.clone();
     let card: &'static str = Box::leak(format!("changes-card-{turn_id}").into_boxed_str());
     wait_until(
         &mut vcx,
@@ -251,23 +250,18 @@ async fn secret_ask_user_masks_input_and_hides_plaintext(cx: &mut TestAppContext
         .push_reply(FakeModelReply::TextDeltas(vec!["密文提问已收口".into()]));
     send_composer(&mut vcx, &shell, "请向我要一个密钥");
     wait_chat_bound(&mut vcx, &mut harness);
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| {
-            vcx.debug_bounds("ask-user-submit").is_some()
-                && vcx.read(|cx| {
-                    cx.global::<AgentStoreHandle>()
-                        .0
-                        .read(cx)
-                        .state()
-                        .pending_ask_user()
-                        .iter()
-                        .any(|ask| ask.secret)
-                })
-        },
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("ask-user-submit").is_some()
+            && vcx.read(|cx| {
+                cx.global::<AgentStoreHandle>()
+                    .0
+                    .read(cx)
+                    .state()
+                    .pending_ask_user()
+                    .iter()
+                    .any(|ask| ask.secret)
+            })
+    });
     let secret = vcx.read(|cx| {
         cx.global::<AgentStoreHandle>()
             .0
@@ -314,7 +308,10 @@ async fn secret_ask_user_masks_input_and_hides_plaintext(cx: &mut TestAppContext
         "密钥答案在界面上应被遮盖: {visible}"
     );
     // 检查名：输入被掩码且答案不回显明文
-    assert!(!visible.contains("SECRET_PLAIN_99"), "密钥明文不得回显，界面应为 REDACTED 或掩码");
+    assert!(
+        !visible.contains("SECRET_PLAIN_99"),
+        "密钥明文不得回显，界面应为 REDACTED 或掩码"
+    );
 }
 
 #[gpui_kit::test]
@@ -329,22 +326,16 @@ async fn pending_approval_stays_on_original_session_after_switch(cx: &mut TestAp
     });
     send_composer(&mut vcx, &shell, "请执行需要审批的命令");
     wait_chat_bound(&mut vcx, &mut harness);
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("takeover-allow-once").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("takeover-allow-once").is_some()
+    });
     let sid_a = loaded_session_id(&mut vcx).expect("会话 A");
     vcx.update(|_, cx| {
         NavController::start_new_chat(cx);
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| loaded_session_id(vcx).is_none() || vcx.debug_bounds("zhuye-home-hero").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        loaded_session_id(vcx).is_none() || vcx.debug_bounds("zhuye-home-hero").is_some()
+    });
     assert!(
         vcx.debug_bounds("takeover-allow-once").is_none(),
         "切走后当前窗口不得展示另一会话的审批卡"
@@ -352,25 +343,22 @@ async fn pending_approval_stays_on_original_session_after_switch(cx: &mut TestAp
     vcx.update(|_, cx| {
         NavController::open_session(sid_a.clone(), cx);
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| loaded_session_id(vcx).as_deref() == Some(sid_a.as_str()),
-    );
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("takeover-allow-once").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        loaded_session_id(vcx).as_deref() == Some(sid_a.as_str())
+    });
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("takeover-allow-once").is_some()
+    });
     assert!(
         vcx.debug_bounds("takeover-allow-once").is_some(),
         "切回原会话后闸门仍在且不串到另一会话"
     );
     let _ = click;
     // 检查名：原闸门仍在且不串到另一会话
-    assert!(vcx.debug_bounds("takeover-allow-once").is_some(), "原会话闸门 status 仍在");
+    assert!(
+        vcx.debug_bounds("takeover-allow-once").is_some(),
+        "原会话闸门 status 仍在"
+    );
 }
 
 #[gpui_kit::test]
@@ -400,25 +388,22 @@ async fn btw_aside_does_not_rewrite_main_history(cx: &mut TestAppContext) {
     vcx.update(|_, cx| {
         NavController::navigate(crate::ui::nav::NavRoute::Automation, cx);
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("auto-tab-SideChannel").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("auto-tab-SideChannel").is_some()
+    });
     click(&mut vcx, "auto-tab-SideChannel");
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("sc-tab-btw").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("sc-tab-btw").is_some()
+    });
     click(&mut vcx, "sc-tab-btw");
     let page = vcx.read(|cx| shell.read(cx).automation_page.clone());
     let page = page.expect("自动化页应已挂载");
     vcx.update(|window, cx| {
         page.update(cx, |auto, cx| {
-            auto.set_tab(crate::ui::orchestration::automation_page::AutomationTab::SideChannel, cx);
+            auto.set_tab(
+                crate::ui::orchestration::automation_page::AutomationTab::SideChannel,
+                cx,
+            );
             auto.side_channel.update(cx, |panel, cx| {
                 panel.ext.btw_question.update(cx, |st, cx| {
                     st.set_value("旁白问题", window, cx);
@@ -426,19 +411,13 @@ async fn btw_aside_does_not_rewrite_main_history(cx: &mut TestAppContext) {
             });
         });
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("btw-ask-btn").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("btw-ask-btn").is_some()
+    });
     click(&mut vcx, "btw-ask-btn");
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("btw-answer").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("btw-answer").is_some()
+    });
     let answer = vcx.read(|cx| {
         page.read(cx)
             .side_channel
@@ -465,7 +444,11 @@ async fn btw_aside_does_not_rewrite_main_history(cx: &mut TestAppContext) {
         "旁白不得写入主历史"
     );
     // 检查名：旁白结果出现且不写入主历史
-    assert_eq!(current_turns(&mut vcx).len(), turns_before, "旁白后主历史 status 不变");
+    assert_eq!(
+        current_turns(&mut vcx).len(),
+        turns_before,
+        "旁白后主历史 status 不变"
+    );
 }
 
 #[gpui_kit::test]
@@ -500,25 +483,22 @@ async fn arena_compare_does_not_rewrite_main_session(cx: &mut TestAppContext) {
     vcx.update(|_, cx| {
         NavController::navigate(crate::ui::nav::NavRoute::Automation, cx);
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("auto-tab-SideChannel").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("auto-tab-SideChannel").is_some()
+    });
     click(&mut vcx, "auto-tab-SideChannel");
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("sc-tab-arena").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("sc-tab-arena").is_some()
+    });
     click(&mut vcx, "sc-tab-arena");
     let page = vcx.read(|cx| shell.read(cx).automation_page.clone());
     let page = page.expect("自动化页应已挂载");
     vcx.update(|window, cx| {
         page.update(cx, |auto, cx| {
-            auto.set_tab(crate::ui::orchestration::automation_page::AutomationTab::SideChannel, cx);
+            auto.set_tab(
+                crate::ui::orchestration::automation_page::AutomationTab::SideChannel,
+                cx,
+            );
             auto.side_channel.update(cx, |panel, cx| {
                 panel.ext.arena_prompt.update(cx, |st, cx| {
                     st.set_value("比较两个回答", window, cx);
@@ -529,19 +509,13 @@ async fn arena_compare_does_not_rewrite_main_session(cx: &mut TestAppContext) {
             });
         });
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("arena-compare-btn").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("arena-compare-btn").is_some()
+    });
     click(&mut vcx, "arena-compare-btn");
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("arena-cand-0").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("arena-cand-0").is_some()
+    });
     assert!(
         vcx.debug_bounds("arena-cand-0").is_some(),
         "多模型结果应可比较"
@@ -553,7 +527,15 @@ async fn arena_compare_does_not_rewrite_main_session(cx: &mut TestAppContext) {
         visible.contains("主会话保持不变"),
         "竞技场不得改写主会话: {visible}"
     );
-    assert_eq!(current_turns(&mut vcx).len(), turns_before, "主会话回合数不变");
+    assert_eq!(
+        current_turns(&mut vcx).len(),
+        turns_before,
+        "主会话回合数不变"
+    );
     // 检查名：多模型结果可比较且主会话不被改写
-    assert_eq!(current_turns(&mut vcx).len(), turns_before, "竞技场后主会话 status 不变");
+    assert_eq!(
+        current_turns(&mut vcx).len(),
+        turns_before,
+        "竞技场后主会话 status 不变"
+    );
 }

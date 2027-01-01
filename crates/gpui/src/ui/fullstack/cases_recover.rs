@@ -10,8 +10,8 @@ use zhuye_protocol::{Event, EventMsg};
 use super::fake_model::FakeModelReply;
 use super::helpers::{
     bind_workspace, current_turns, loaded_session_id, require_session_tid, send_composer,
-    set_prompt_approval, sse_text_frame, visible_turn_text, wait_chat_bound, wait_last_turn_settled,
-    wait_visible_text,
+    set_prompt_approval, sse_text_frame, visible_turn_text, wait_chat_bound,
+    wait_last_turn_settled, wait_visible_text,
 };
 use super::replay_compare::{
     assert_live_matches_replay, normalize_live_turns, normalize_replayed_records,
@@ -39,16 +39,11 @@ async fn reopen_marks_interrupted_turn_as_aborted(cx: &mut TestAppContext) {
             .clone()
             .update(cx, |store, _| store.interrupt(None, agent));
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| {
-            current_turns(vcx)
-                .last()
-                .is_some_and(|t| t.status == TurnRunStatus::Aborted)
-        },
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        current_turns(vcx)
+            .last()
+            .is_some_and(|t| t.status == TurnRunStatus::Aborted)
+    });
     harness.model.release();
 
     let sid = loaded_session_id(&mut vcx).expect("会话");
@@ -67,14 +62,21 @@ async fn reopen_marks_interrupted_turn_as_aborted(cx: &mut TestAppContext) {
             });
     });
     super::drive_fullstack_round(&mut vcx, &mut harness.events);
-    let last = current_turns(&mut vcx).last().cloned().expect("重开后仍有回合");
+    let last = current_turns(&mut vcx)
+        .last()
+        .cloned()
+        .expect("重开后仍有回合");
     assert_eq!(
         last.status,
         TurnRunStatus::Aborted,
         "界面应把未完成回合标成中断"
     );
     // 检查名：界面把该回合标成中断
-    assert_eq!(last.status, TurnRunStatus::Aborted, "重开后回合 status=aborted");
+    assert_eq!(
+        last.status,
+        TurnRunStatus::Aborted,
+        "重开后回合 status=aborted"
+    );
 }
 
 #[gpui_kit::test]
@@ -89,36 +91,28 @@ async fn reopen_restores_pending_approval_gate(cx: &mut TestAppContext) {
     });
     send_composer(&mut vcx, &shell, "请执行需审批命令");
     wait_chat_bound(&mut vcx, &mut harness);
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("takeover-allow-once").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("takeover-allow-once").is_some()
+    });
     let sid = loaded_session_id(&mut vcx).expect("会话");
     vcx.update(|_, cx| NavController::start_new_chat(cx));
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| loaded_session_id(vcx).is_none(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        loaded_session_id(vcx).is_none()
+    });
     vcx.update(|_, cx| NavController::open_session(sid.clone(), cx));
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| {
-            loaded_session_id(vcx).as_deref() == Some(sid.as_str())
-                && vcx.debug_bounds("takeover-allow-once").is_some()
-        },
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        loaded_session_id(vcx).as_deref() == Some(sid.as_str())
+            && vcx.debug_bounds("takeover-allow-once").is_some()
+    });
     assert!(
         vcx.debug_bounds("takeover-allow-once").is_some(),
         "重开后界面应重新出现对应闸门"
     );
     // 检查名：界面重新出现对应闸门
-    assert!(vcx.debug_bounds("takeover-allow-once").is_some(), "重开后闸门 status 仍在");
+    assert!(
+        vcx.debug_bounds("takeover-allow-once").is_some(),
+        "重开后闸门 status 仍在"
+    );
 }
 
 #[gpui_kit::test]
@@ -132,18 +126,14 @@ async fn stream_cut_leaves_running_and_allows_continue(cx: &mut TestAppContext) 
     harness
         .model
         .push_reply(FakeModelReply::TextDeltas(vec!["断流后重试完成".into()]));
-    harness
-        .model
-        .push_reply(FakeModelReply::TextDeltas(vec!["AFTER_CUT_CONTINUE".into()]));
+    harness.model.push_reply(FakeModelReply::TextDeltas(vec![
+        "AFTER_CUT_CONTINUE".into(),
+    ]));
     send_composer(&mut vcx, &shell, "请开始会被掐断的输出");
     wait_chat_bound(&mut vcx, &mut harness);
     wait_last_turn_settled(&mut vcx, &mut harness);
     let last = current_turns(&mut vcx).last().cloned().expect("应有回合");
-    assert_ne!(
-        last.status,
-        TurnRunStatus::Streaming,
-        "界面不再显示运行中"
-    );
+    assert_ne!(last.status, TurnRunStatus::Streaming, "界面不再显示运行中");
     send_composer(&mut vcx, &shell, "断流后继续");
     wait_visible_text(&mut vcx, &mut harness, "AFTER_CUT_CONTINUE");
     wait_last_turn_settled(&mut vcx, &mut harness);
@@ -152,7 +142,11 @@ async fn stream_cut_leaves_running_and_allows_continue(cx: &mut TestAppContext) 
         .is_some_and(|t| t.status == TurnRunStatus::Done);
     assert!(done, "下一轮可完成");
     // 检查名：界面不再显示运行中
-    assert_ne!(last.status, TurnRunStatus::Streaming, "断流后界面 status 离开运行中");
+    assert_ne!(
+        last.status,
+        TurnRunStatus::Streaming,
+        "断流后界面 status 离开运行中"
+    );
     // 检查名：下一轮可完成
     assert!(done, "断流后下一轮 status=completed");
 }
@@ -180,7 +174,10 @@ async fn replay_after_reopen_matches_live_visible_text(cx: &mut TestAppContext) 
     let visible = visible_turn_text(&current_turns(&mut vcx));
     assert!(visible.contains("重开回放对照"), "{visible}");
     // 检查名：回放内容与实时界面一致
-    assert!(visible.contains("重开回放对照"), "回放 content 与实时界面一致");
+    assert!(
+        visible.contains("重开回放对照"),
+        "回放 content 与实时界面一致"
+    );
 }
 
 #[gpui_kit::test]
@@ -223,12 +220,9 @@ async fn event_gap_resyncs_from_disk_and_keeps_unflushed_text(cx: &mut TestAppCo
     }
     // 重同步会按磁盘回放合并直播回合；未匹配的缺口探针回合可能仍留在直播列表，
     // 但未落盘正文必须还在，且磁盘记录必须能读回本轮用户输入。
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| visible_turn_text(&current_turns(vcx)).contains("UNFLUSHED_STREAM_MARK"),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        visible_turn_text(&current_turns(vcx)).contains("UNFLUSHED_STREAM_MARK")
+    });
     let visible = visible_turn_text(&current_turns(&mut vcx));
     assert!(
         visible.contains("UNFLUSHED_STREAM_MARK") && visible.contains("先流出未落盘文本"),
@@ -236,18 +230,13 @@ async fn event_gap_resyncs_from_disk_and_keeps_unflushed_text(cx: &mut TestAppCo
     );
 
     harness.model.release();
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| {
-            current_turns(vcx).iter().any(|turn| {
-                turn.id != "gap-probe"
-                    && turn.status != TurnRunStatus::Streaming
-                    && visible_turn_text(std::slice::from_ref(turn)).contains("挂起后收口")
-            })
-        },
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        current_turns(vcx).iter().any(|turn| {
+            turn.id != "gap-probe"
+                && turn.status != TurnRunStatus::Streaming
+                && visible_turn_text(std::slice::from_ref(turn)).contains("挂起后收口")
+        })
+    });
     let tid = require_session_tid(&mut vcx);
     let records = harness
         .host
@@ -265,7 +254,13 @@ async fn event_gap_resyncs_from_disk_and_keeps_unflushed_text(cx: &mut TestAppCo
         "重同步后未落盘流式内容仍可见: {visible_after}"
     );
     // 检查名：会话从磁盘补齐
-    assert!(!records.is_empty() && disk.contains("先流出未落盘文本"), "磁盘 rollout 已补齐");
+    assert!(
+        !records.is_empty() && disk.contains("先流出未落盘文本"),
+        "磁盘 rollout 已补齐"
+    );
     // 检查名：未落盘流式内容仍可见
-    assert!(visible_after.contains("UNFLUSHED_STREAM_MARK"), "未落盘内容 status 仍可见");
+    assert!(
+        visible_after.contains("UNFLUSHED_STREAM_MARK"),
+        "未落盘内容 status 仍可见"
+    );
 }

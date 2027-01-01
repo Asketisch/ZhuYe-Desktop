@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use zhuye_protocol::{
-    Event, EventMsg, PermissionMode, RolloutRecord, SessionForkedEvent, ThreadId, TurnId,
-    EVENT_ID_NONE,
+    EVENT_ID_NONE, Event, EventMsg, PermissionMode, RolloutRecord, SessionForkedEvent, ThreadId,
+    TurnId,
 };
 use zhuye_rollout::index as rollout_index;
 
