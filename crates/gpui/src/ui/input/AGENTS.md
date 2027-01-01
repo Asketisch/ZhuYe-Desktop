@@ -4,7 +4,7 @@
 
 ## 核心文件导航
 
-- `ComposerView` 收窄内部字段可见性并以 `observe_in` 草稿同步
+- `ComposerView` 收窄内部字段可见性并以 `observe_in` 草稿同步；全栈用例经仅测试构建编译的 `set_steer_mode_for_test` 切入转向模式
 - `futures` 通道 `!` 输出推流与 `cx.spawn_in` 彻底消除 `render()` 副作用（并在渲染入口消费一次性 `take_pending_composer_prefill`），紧贴 `composer_top_bar`（无工作区态展示未选择工作区并隐藏分支与 Worktree）与底部按钮栏铺满全部剩余输入区域
 - `paste` 支持聚焦输入区 `Cmd/Ctrl+V` 与编辑菜单直接粘贴系统剪贴板截图/文件并将 TIFF・BMP・ICO・PNM・SVG 自动转码为 PNG 附件，`composer_bar` 将发送与锁定（及运行态排队/转向模式切换）收敛为带上方模式切换菜单的一体化分体按钮（直接展示锁图标与 `⏎`/`⌘⏎`/`Ctrl⏎` 当前状态，消除运行态重复「排队」按钮并支持窄栏省略号截断模型名与单行防变形布局，极窄时整行洁净对齐且锁定回车发送态支持 `Cmd+Enter` / `Ctrl+Enter` 直发并同步 `submit_on_enter`）
 - `context_pill` 在模型选择胶囊左侧仅渲染与检查器同向（按已用百分比正向前进、未使用态渲染中性空环与隔离标识）的紧凑上下文容量光圈（悬浮显示详尽剩余/已用 tooltip，点击跳转检查器）
