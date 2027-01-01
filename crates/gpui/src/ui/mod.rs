@@ -3,6 +3,8 @@
 pub mod boot_error;
 pub mod connect;
 pub mod conversation;
+#[cfg(test)]
+pub mod fullstack;
 pub mod fuzzy;
 pub mod harness;
 pub mod input;

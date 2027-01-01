@@ -65,6 +65,11 @@ pub(crate) fn boot_ui_harness(cx: &mut TestAppContext) -> Entity<HarnessAppShell
     shell_out.expect("HarnessAppShell initialized")
 }
 
+/// 全栈用例入口：与 [`boot_ui_harness`] 相同界面装配，但宿主走带生产事件泵的测试启动。
+pub(crate) fn boot_ui_harness_with_pump(cx: &mut TestAppContext) -> Entity<HarnessAppShell> {
+    crate::ui::fullstack::boot_ui_harness_with_pump(cx)
+}
+
 #[test]
 fn activity_grouping_and_turn_changes_match_wave1_rules() {
     let turn = Turn {

@@ -36,6 +36,7 @@
 - 所有 `ui/` 视图消费 `theme::tokens::ZhuyeTheme`（或 `ThemeState::current(cx)` / `cx.theme()`）与 `ui/primitives` 原语，禁止硬编码 `rgb(...)` / `rgba(...)`（Warm Graphite 暖石墨体系）。
 - 全部生产与测试 `.rs` 文件 ≤ 800 行、注释一律中文；状态经 `AgentStoreHandle` / `ShellUiHandle` / `NavController` 订阅。
 - 新增视图入口须同步 `NavRoute` ↔ 视图映射（L1 静态门禁校验），新增面向用户的文案走 `i18n` 双语词表。
+- 测试入口：常规界面单测继续用 `boot_ui_harness`（`HostRuntime::boot_for_test` + 手工 `ingest_foreground_batch`）；全栈用例用 `boot_ui_harness_with_pump` / `ui::fullstack`（带生产事件泵、可分块假模型与共享等待）。第一批全栈用例避开插件能力事件与 `refresh_desktop_plugins` 阻塞刷新路径。
 
 ## 深入阅读
 
