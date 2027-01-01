@@ -65,7 +65,23 @@ pub(super) fn spawn_refresh_git(
             })
             .await;
         let _ = weak.update(cx, |this, cx| {
-            if crate::ui::workspace_tokens::active_workspace_path(cx) != expected_ws {
+            let current_ws = crate::ui::workspace_tokens::active_workspace_path(cx);
+            let same_ws = match (current_ws.as_deref(), expected_ws.as_deref()) {
+                (Some(current), Some(expected)) => {
+                    current == expected
+                        || crate::ui::workspace_tokens::path_str_eq(current, expected)
+                }
+                (None, None) => true,
+                _ => false,
+            };
+            if !same_ws {
+                // 路径已切换：丢弃过期结果，并在检查器仍可见时按新路径重拉，避免 git_loading 卡住。
+                this.git_loading = false;
+                if super::is_inspector_visible(cx) {
+                    spawn_refresh_git(this, cx);
+                } else {
+                    cx.notify();
+                }
                 return;
             }
             this.git_loading = false;

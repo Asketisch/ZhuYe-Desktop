@@ -187,3 +187,44 @@ async fn wait_timeout_prints_turns_events_and_requests(cx: &mut TestAppContext) 
     assert!(msg.contains("最近事件"), "{msg}");
     assert!(msg.contains("假模型已收请求"), "{msg}");
 }
+
+#[test]
+fn bound_workspace_aliases_match_session_path_after_tempdir_removed() {
+    let dir = tempfile::tempdir().expect("temp workspace");
+    let raw = dir.path().to_path_buf();
+    let aliases = super::workspace_aliases(&raw);
+    let session_ws = raw.to_string_lossy().into_owned();
+    let canonical = raw
+        .canonicalize()
+        .expect("tempdir canonicalize")
+        .to_string_lossy()
+        .into_owned();
+    // 夹具 Drop 时 TempDir 往往先于 harness 释放，清理必须在目录消失后仍能对上会话路径。
+    drop(dir);
+    assert!(
+        super::workspace_matches_any(&session_ws, &aliases),
+        "删除后仍应按原文路径回收会话: {session_ws}"
+    );
+    assert!(
+        super::workspace_matches_any(&canonical, &aliases),
+        "删除后仍应按规范路径回收会话: {canonical}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn bound_workspace_aliases_match_symlink_path_after_target_removed() {
+    let base = tempfile::tempdir().expect("symlink base");
+    let real = base.path().join("real-ws");
+    let link = base.path().join("link-ws");
+    std::fs::create_dir(&real).expect("real workspace");
+    std::os::unix::fs::symlink(&real, &link).expect("symlink workspace");
+    let aliases = super::workspace_aliases(&link);
+    let session_ws = link.to_string_lossy().into_owned();
+    std::fs::remove_dir_all(&real).expect("remove real workspace");
+    let _ = std::fs::remove_file(&link);
+    assert!(
+        super::workspace_matches_any(&session_ws, &aliases),
+        "符号链接工作区在目标删除后仍应按记录别名匹配: {session_ws}"
+    );
+}
