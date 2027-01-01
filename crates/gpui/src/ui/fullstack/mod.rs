@@ -55,20 +55,24 @@ pub struct FullstackHarness {
     pub host: HostRuntime,
     pub events: ScopedEventLog,
     pub model: FakeOpenAiModel,
-    /// 本夹具绑定过的工作区，Drop 时按路径回收落盘会话。
+    /// 本夹具绑定过的工作区别名（原文 + canonicalize），Drop 时按路径回收落盘会话。
     bound_workspaces: Mutex<Vec<PathBuf>>,
 }
 
 impl FullstackHarness {
     /// 记录本用例绑定的工作区，供结束时按路径删除会话。
+    ///
+    /// 同时记下原始临时路径与 canonicalize 结果：macOS 上 `/var` 是 `/private/var`
+    /// 的符号链接，会话落盘常写原文，而 Drop 顺序会先删 TempDir，事后无法再 canonicalize。
     pub(crate) fn remember_workspace(&self, dir: &Path) {
-        let path = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
         let mut bound = self
             .bound_workspaces
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        if !bound.iter().any(|item| item == &path) {
-            bound.push(path);
+        for alias in workspace_aliases(dir) {
+            if !bound.iter().any(|item| item == &alias) {
+                bound.push(alias);
+            }
         }
     }
 
@@ -95,7 +99,7 @@ impl FullstackHarness {
                 session
                     .workspace
                     .as_deref()
-                    .is_some_and(|ws| bound.iter().any(|dir| workspace_matches(ws, dir)))
+                    .is_some_and(|ws| workspace_matches_any(ws, &bound))
             })
             .map(|session| session.session_id)
             .collect();
@@ -133,15 +137,29 @@ impl Drop for FullstackHarness {
     }
 }
 
-/// 会话记录里的工作区路径可能未规范化，按原文与 canonicalize 两种形式对齐。
-fn workspace_matches(session_ws: &str, bound: &Path) -> bool {
+/// 收集工作区路径的可匹配别名：调用方传入的原文，以及目录仍存在时的 canonicalize 结果。
+fn workspace_aliases(dir: &Path) -> Vec<PathBuf> {
+    let mut aliases = vec![dir.to_path_buf()];
+    if let Ok(canonical) = dir.canonicalize()
+        && !aliases.iter().any(|item| item == &canonical)
+    {
+        aliases.push(canonical);
+    }
+    aliases
+}
+
+/// 会话工作区是否属于本夹具绑定目录。
+///
+/// 目录删除后 `canonicalize` 会失败，因此必须先按已记录的原文/规范路径做字符串对齐，
+/// 不能只依赖事后解析符号链接。
+fn workspace_matches_any(session_ws: &str, bound: &[PathBuf]) -> bool {
     let raw = Path::new(session_ws);
-    if raw == bound {
+    if bound.iter().any(|alias| alias.as_path() == raw) {
         return true;
     }
     raw.canonicalize()
         .ok()
-        .is_some_and(|canonical| canonical == bound)
+        .is_some_and(|canonical| bound.iter().any(|alias| alias == &canonical))
 }
 
 /// 与 [`crate::ui::tests::boot_ui_harness`] 相同的界面装配，但宿主改走带泵入口。
