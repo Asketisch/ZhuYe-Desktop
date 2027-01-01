@@ -87,6 +87,8 @@ pub(crate) struct MinimalAgentInner {
     pub mcp_elicitations: ParkingMutex<zhuye_tools::McpElicitationWaiters>,
     /// 插件运行时句柄。
     pub plugin_runtime: zhuye_plugin::SharedPluginRuntime,
+    /// 已切到后台、但仍保活的会话插件挂载。切回时原样装回，避免 Plan 审批被当成会话关闭。
+    pub parked_plugin_mounts: ParkingMutex<crate::state::plugins::retain::ParkedPluginMounts>,
     /// 控制面按命名空间注册的纯内存内联 slash 命令表（实例隔离）。
     pub inline_commands:
         ParkingMutex<std::collections::HashMap<String, Vec<zhuye_plugin::LoadedCommand>>>,
@@ -303,6 +305,7 @@ fn build_empty_inner_with_config(
             std::collections::HashMap::new(),
         ))),
         plugin_runtime: zhuye_plugin::empty_plugin_runtime(),
+        parked_plugin_mounts: ParkingMutex::new(std::collections::HashMap::new()),
         inline_commands: ParkingMutex::new(std::collections::HashMap::new()),
         plugin_mount_lock: Arc::new(tokio::sync::Mutex::new(())),
         platform_sink: RwLock::new(None),

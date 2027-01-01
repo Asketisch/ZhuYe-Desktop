@@ -42,7 +42,7 @@ continue_prompt = """
 expect_artifact = "index.html"
 expect_commit_subject = "feat: 烽火介绍单页"
 
-# ── 场景参数覆盖（不写即用脚本内置默认值；共 12 组 · 36 场景）────────────────
+# ── 场景参数覆盖（不写即用脚本内置默认值；共 13 组 · 44 场景）────────────────
 
 # ── 1. plan 组 ───────────────────────────────────────────────────────────────
 [scenarios.plan_dev_commit]
@@ -186,3 +186,28 @@ rounds = 3
 
 [scenarios.remote_ssh_and_status_server]
 # stub-ssh remote_* 连接/前台路由/断开 + status_server 鉴权 + browser_status/env 无实例边界
+
+# ── 13. regressions 组 ───────────────────────────────────────────────────────
+[scenarios.inflight_hot_switch]
+# 回合进行中切换模型 / 模型组 / 思考强度 / 权限模式，在途回合不被取消
+
+[scenarios.compact_after_smaller_window]
+# 大上下文会话切到更小窗口模型后，下一回合压缩或明确收口
+
+[scenarios.plan_idle_unmatched_isolation]
+# 空闲批准后执行；未命中计划审批报错；同工作区两会话不串计划
+
+[scenarios.turn_stream_closed_abort]
+# 回合流在没有终态时关闭，宿主补发中止终态
+
+[scenarios.kill_recover_pending_interactions]
+# 工具执行中 / 审批挂起时强杀，重开后恢复挂起交互且未完成回合不当成功
+
+[scenarios.traces_model_io_rotation]
+# model-io 分片轮转后 Traces 仍列出早期记录，且不出现幽灵会话
+
+[scenarios.plugin_mcp_anthropic_tool_names]
+# 插件 MCP 工具在 Anthropic 严格校验下不再因非法工具名整请求失败
+
+[scenarios.config_workspace_and_git_edges]
+# 密钥回写不回显、自定义 ZHUYE_HOME、非法配置、非 Git/未跟踪、工作区切换与移除

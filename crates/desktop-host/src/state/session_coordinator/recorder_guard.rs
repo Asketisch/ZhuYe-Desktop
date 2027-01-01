@@ -80,6 +80,7 @@ pub(super) async fn deactivate_session(
 
     // 前台与后台表均彻底清理：修复已切走入后台的会话被删除/归档时线程继续泄漏运行的缺口。
     remove_background_for_deactivate(coord, id);
+    agent.finish_plugin_mount_for_session(id).await;
 
     let gate = coord
         .recorder_gates

@@ -8,7 +8,7 @@
   `zhuye_session_event` 实时推送后台进度与结束），再绑定回会话 A（promote
   复用同一线程与 forwarder，无双发 delta、历史完整）；
 - `cross_process_restart`: 关闭首个 `desktop_ipc_bridge`，同隔离 HOME 启动第二个
-  `desktop_ipc_bridge`，验证历史回放续聊、保存的 token 预算约束与配置恢复。
+  `desktop_ipc_bridge`，验证重启后的历史上下文进入下一轮请求体（不以落盘文件代替）。
 """
 
 from __future__ import annotations
@@ -207,7 +207,7 @@ BACKGROUND_SESSION_SWITCH = lib.Scenario(
 
 def _run_cross_process_restart(cx: lib.DesktopCtx) -> None:
     env = cx.env()
-    # 进程 1：建会话、发暗号、通过 zhuye_save_config 保存会话级预算与自定义指令
+    # 进程 1：建会话并写入跨进程暗号。
     app1 = cx.session(env, label="proc1")
     sid = app1.session_id
     assert sid is not None
@@ -218,12 +218,15 @@ def _run_cross_process_restart(cx: lib.DesktopCtx) -> None:
     # 进程 2：使用同一个隔离 HOME 启动全新 desktop_ipc_bridge，绑定历史 sid 并验证历史与新请求
     app2 = cx.session(env, resume=sid, label="proc2")
     t2 = app2.turn("第二轮：刚才的暗号是什么？", timeout=cx.timeout())
-    seen = " ".join(lib.echo_user_texts(t2.text))
-    rollout = env.rollout_text(sid)
+    # 只看本轮请求体：暗号必须出现在重启前的历史用户消息里，不能靠落盘文件或本轮提问过关。
+    prior_users = [
+        text for text in lib.echo_user_texts(t2.text) if "第二轮：刚才的暗号是什么？" not in text
+    ]
+    prior_blob = " ".join(prior_users)
     cx.checks.add(
-        "进程 2 重启后 zhuye_bind_session(sid) 完整恢复历史上下文",
-        t2.completed and ("朱雀-8848" in seen or "朱雀-8848" in rollout),
-        f"seen={seen[:160]}, in_rollout={'朱雀-8848' in rollout}",
+        "进程 2 重启后下一轮请求体带上跨进程暗号",
+        t2.completed and "朱雀-8848" in prior_blob,
+        f"prior_users={prior_blob[:240]!r}, status={t2.status}",
     )
 
 
