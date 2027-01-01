@@ -203,6 +203,8 @@ pub async fn bind_session_with_records(
         .map_err(|e| HostError {
             msg: format!("rebind_session failed: {e:#}"),
         })?;
+    // 切回后台会话时，把停放的插件运行时和 Plan 审批 waiter 装回前台。
+    agent.restore_foreground_plugin_mount().await;
 
     let mode = agent.sessions().current_permission_mode().map_or_else(
         || "auto".to_string(),

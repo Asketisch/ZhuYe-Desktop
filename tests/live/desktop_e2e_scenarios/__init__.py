@@ -1,4 +1,4 @@
-"""ZhuYe-Desktop 无头全链路端到端场景注册表（12 组 / 36 场景）。"""
+"""ZhuYe-Desktop 无头全链路端到端场景注册表（13 组 / 44 场景）。"""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from desktop_e2e_scenarios import (
     sc_obs_remote,
     sc_orchestration,
     sc_plan,
+    sc_regressions,
+    sc_regressions_env,
     sc_reliability,
     sc_schedule,
     sc_sessions,
@@ -44,6 +46,10 @@ GROUPS: dict[str, list[lib.Scenario]] = {
     "guard_hooks": sc_guard_hooks.SCENARIOS,
     "ext": sc_ext.SCENARIOS,
     "obs_remote": sc_obs_remote.SCENARIOS,
+    "regressions": [
+        *sc_regressions.SCENARIOS,
+        *sc_regressions_env.SCENARIOS,
+    ],
 }
 
 ALL: list[lib.Scenario] = [sc for group in GROUPS.values() for sc in group]

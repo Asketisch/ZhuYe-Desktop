@@ -3,7 +3,7 @@
 #
 # 验证：
 #   1. 默认无环境变量时 desktop_e2e.sh 安全跳过（不构建、不发网络请求）；
-#   2. 场景注册表（12 组 / 36 场景）与配置模板 [scenarios.<name>] 严格 1:1 对齐；
+#   2. 场景注册表（13 组 / 44 场景）与配置模板 [scenarios.<name>] 严格 1:1 对齐；
 #   3. run_all.sh e2e-gateway → e2e_gateway/run.sh → desktop_e2e.sh 路由、筛选、
 #      严格模式、PASS/FAIL/SKIP 折叠、超时（124）与无产物崩溃处理契约。
 set -u
@@ -30,7 +30,7 @@ grep -q '^status=skip$' "$TMP/skip-res/live-desktop-e2e.status" || fail "默认�
 grep -q '^skipped=1$' "$TMP/skip-res/live-desktop-e2e.status" || fail "默认运行 skipped 应为 1"
 grep -q '^failed=0$' "$TMP/skip-res/live-desktop-e2e.status" || fail "默认运行 failed 应为 0"
 
-# ── 2. 场景注册表（12 组 / 36 场景）↔ example TOML 严格对齐 ─────────────────
+# ── 2. 场景注册表（13 组 / 44 场景）↔ example TOML 严格对齐 ─────────────────
 python3 - "$ROOT" <<'PYEOF'
 import re
 import sys
@@ -40,11 +40,11 @@ root = Path(sys.argv[1])
 sys.path.insert(0, str(root / "tests" / "live"))
 from desktop_e2e_scenarios import GROUPS, SCENARIOS
 
-assert len(GROUPS) == 12, f"期望 12 组，实际 {len(GROUPS)}"
-assert len(SCENARIOS) == 36, f"期望 36 场景，实际 {len(SCENARIOS)}"
+assert len(GROUPS) == 13, f"期望 13 组，实际 {len(GROUPS)}"
+assert len(SCENARIOS) == 44, f"期望 44 场景，实际 {len(SCENARIOS)}"
 
 grouped = [s.name for group in GROUPS.values() for s in group]
-assert len(grouped) == len(set(grouped)) == 36, "组内存在重复或缺失场景"
+assert len(grouped) == len(set(grouped)) == 44, "组内存在重复或缺失场景"
 assert set(grouped) == set(SCENARIOS.keys()), "GROUPS 与 SCENARIOS 集合不一致"
 
 toml_text = (root / "tests" / "live" / "desktop_e2e.example.toml").read_text(encoding="utf-8")

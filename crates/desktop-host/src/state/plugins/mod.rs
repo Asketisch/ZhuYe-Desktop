@@ -1,6 +1,7 @@
 //! 插件运行时接线 —— Plugin v2（磁盘插件 + `ModelRoutingPlugin` + `[plugins.config]` + 用户 commands 目录）。
 //!
-//! 保留既有生命周期设计：挂载与线程同寿，rebind 时显式 `reload_plugins_v2` 清空旧 runtime；
+//! 保留既有生命周期设计：挂载与线程同寿。换绑时若旧线程只是退居后台，停放其 runtime；
+//! 线程真正关闭或同会话重建时才 `reload_plugins_v2` 清空；
 //! submit 边界通过 [`expand_submission`] 把 `/command` 展开为命令正文。
 
 #[cfg(any(windows, test))]
@@ -12,6 +13,7 @@ pub(crate) mod web_search;
 
 pub mod expand;
 pub mod mount;
+pub(crate) mod retain;
 #[cfg(test)]
 mod tests;
 

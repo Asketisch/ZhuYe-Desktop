@@ -215,7 +215,8 @@ class DesktopEnv:
         self.home = home
         self.ws = ws
         self.tmpdir = tmpdir
-        self.zhuye_home = os.path.join(home, ".zhuye")
+        # 自定义 `$ZHUYE_HOME` 时，落盘探测必须跟进程环境走，不能退回默认 `~/.zhuye`。
+        self.zhuye_home = proc_env.get("ZHUYE_HOME") or os.path.join(home, ".zhuye")
         self.proc_env = proc_env
         self.gateway = gateway
         self.extra_gateways = list(extra_gateways or [])
@@ -300,12 +301,16 @@ def make_env(
     raw_config_toml: str | None = None,
     active_group: str = "e2e",
     gateway_window: int | None = None,
+    zhuye_home_override: str | None = None,
 ) -> DesktopEnv:
     """构造完全隔离的桌面场景环境。"""
     home = os.path.join(work, "home")
     ws = os.path.join(work, "ws")
     tmpdir = os.path.join(work, "tmp")
-    zhuye_home = os.path.join(home, ".zhuye")
+    # 默认落在隔离 HOME 下；场景可显式指定自定义 $ZHUYE_HOME 以验证路径覆盖。
+    zhuye_home = zhuye_home_override or os.path.join(home, ".zhuye")
+    # 自定义 `$ZHUYE_HOME` 时也要创建隔离 HOME，后续才会写入 `.gitconfig`。
+    os.makedirs(home, exist_ok=True)
     os.makedirs(zhuye_home, exist_ok=True)
     os.makedirs(ws, exist_ok=True)
     os.makedirs(tmpdir, exist_ok=True)
@@ -338,6 +343,12 @@ def make_env(
             credentials = [
                 {**c, "base_url": c.get("base_url") or gateway.base_url}
                 for c in credentials
+            ]
+        # 附加模型组未写 base_url 时默认指向本场景假网关，便于热切组回归。
+        if extra_groups:
+            extra_groups = [
+                {**g, "base_url": g.get("base_url") or gateway.base_url}
+                for g in extra_groups
             ]
 
     config_content = (
@@ -931,6 +942,10 @@ class DesktopApp:
             args["unhide"] = unhide
         return self.invoke("zhuye_set_workspace", args)
 
+    def remove_workspace(self, path: str) -> Any:
+        """测试驱动：从最近项目列表隐藏指定工作区。"""
+        return self.invoke("zhuye_remove_workspace", {"path": path})
+
     # ── 事件等待与自动应答 ──────────────────────────────────────────────────
 
     def _auto_approve(self, evt: dict) -> None:
@@ -1267,6 +1282,7 @@ class DesktopCtx:
         raw_config_toml: str | None = None,
         active_group: str = "e2e",
         gateway_window: int | None = None,
+        zhuye_home_override: str | None = None,
     ) -> DesktopEnv:
         self._env_seq += 1
         env_root = self.work if self._env_seq == 1 else os.path.join(self.work, f"env-{self._env_seq}")
@@ -1307,6 +1323,7 @@ class DesktopCtx:
             raw_config_toml=raw_config_toml,
             active_group=active_group,
             gateway_window=gateway_window,
+            zhuye_home_override=zhuye_home_override,
         )
         self.envs.append(env)
         if setup:

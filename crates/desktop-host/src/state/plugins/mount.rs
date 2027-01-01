@@ -81,14 +81,12 @@ pub fn spawn_mount(agent: &MinimalAgent, mount: PluginMount) {
         let cfg = inner.cfg.read().clone();
         let enabled = canonical_enabled(&cfg.plugins.enabled_plugins);
 
-        // 1. 卸旧：显式同步为空集，避免旧插件 MCP / ToolRegistry / RuntimePlugin 残留。
-        let previous = inner.mounted_plugin_bridge.lock().take();
-        *inner.plugin_runtime_context.lock() = None;
-        if let Some(previous) = previous {
-            previous.finish().await;
-        }
-        let old = Arc::clone(&inner.plugin_runtime);
-        reload_plugins_v2(&old, empty_reload_options()).await;
+        // 1. 上一会话若只是退居后台且线程仍存活，停放其插件运行时，不派发 SessionEnd。
+        //    真正关闭或同会话重建时才卸载，避免 Plan 审批 waiter 被切会话取消。
+        let owner = MinimalAgent {
+            inner: Arc::clone(&inner),
+        };
+        owner.park_or_finish_previous_mount(&thread).await;
 
         // 2. 插件专用 MCP manager（生命周期随本次挂载，启用 runtime_sync 完成工具对账/遥测/Elicitation）。
         let mcp = crate::mcp::new_plugin_mcp_manager(
