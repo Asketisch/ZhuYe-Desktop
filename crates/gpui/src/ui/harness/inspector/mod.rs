@@ -69,9 +69,20 @@ pub struct InspectorView {
     last_ctx_sig: Option<CtxSyncSig>,
     ctx_flush_scheduled: bool,
     last_workspace_rev: u64,
+    /// 最近一次对齐过的激活工作区路径；会话列表刷新也会抬升 `workspace_rev`，路径未变时不得清空 Git。
+    last_git_workspace: Option<String>,
 }
 
-fn is_inspector_visible(cx: &gpui_kit::App) -> bool {
+/// 比较两个可选工作区路径：字符串相同，或 `same_path` 判定为同一目录。
+fn same_optional_workspace(left: Option<&str>, right: Option<&str>) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a == b || crate::ui::workspace_tokens::path_str_eq(a, b),
+        _ => false,
+    }
+}
+
+pub(super) fn is_inspector_visible(cx: &gpui_kit::App) -> bool {
     cx.try_global::<ShellUiHandle>().is_none_or(|h| {
         let sh = h.0.read(cx);
         sh.dock_open
@@ -149,6 +160,18 @@ impl InspectorView {
                 return;
             }
             this.last_workspace_rev = rev;
+            let current_ws = crate::ui::workspace_tokens::active_workspace_path(cx);
+            // 修复原因/依据：`finish_workspace_switch_result` 会经 `refresh_sessions_and_workspaces`
+            // 抬升 `workspace_rev`，即便工作区路径未变。若此时清空 Git，检查器变更列表会在
+            // 慢宿主（实测 macOS CI）上被二次拉取拖过短等待窗口。路径未变则保留已加载/在途结果。
+            if same_optional_workspace(this.last_git_workspace.as_deref(), current_ws.as_deref()) {
+                if is_inspector_visible(cx) && this.git_status.is_none() && !this.git_loading {
+                    this.git_loaded = true;
+                    this.refresh_git(cx);
+                }
+                return;
+            }
+            this.last_git_workspace = current_ws;
             this.git_status = None;
             this.git_log.clear();
             this.git_diff_sections.clear();
@@ -181,6 +204,7 @@ impl InspectorView {
             last_ctx_sig: initial_sig,
             ctx_flush_scheduled: false,
             last_workspace_rev: initial_ws_rev,
+            last_git_workspace: crate::ui::workspace_tokens::active_workspace_path(cx),
         };
         if visible_now {
             this.last_ctx_sync = Some(std::time::Instant::now());
