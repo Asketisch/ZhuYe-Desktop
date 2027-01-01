@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "description": "用户可见缺陷回归登记。与 tests/agent_usage.json 使用清单分开：本表保证修过的问题不再漏。",
+  "defects": [
+    {
+      "id": "reg.inflight_hot_switch",
+      "symptom": "回合进行中切换模型、模型组、思考强度或权限模式会取消在途回合",
+      "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+      "case": "inflight_hot_switch"
+    },
+    {
+      "id": "reg.compact_smaller_window",
+      "symptom": "大上下文会话切到更小窗口模型后连续失败，必须人工接管",
+      "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+      "case": "compact_after_smaller_window"
+    },
+    {
+      "id": "reg.plan_idle_unmatched",
+      "symptom": "空闲时批准计划后不开始执行，或未命中的计划审批被静默丢弃",
+      "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+      "case": "plan_idle_unmatched_isolation"
+    },
+    {
+      "id": "reg.plan_session_isolation",
+      "symptom": "同一工作区两个会话串用计划",
+      "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+      "case": "plan_idle_unmatched_isolation"
+    },
+    {
+      "id": "reg.background_plan_gate",
+      "symptom": "切走会话后后台计划审批被当成会话结束而卸载",
+      "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+      "case": "plan_idle_unmatched_isolation"
+    },
+    {
+      "id": "reg.stream_closed_abort",
+      "symptom": "回合流没有终态就关闭后，宿主卡在运行中",
+      "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+      "case": "turn_stream_closed_abort"
+    },
+    {
+      "id": "reg.kill_recover_pending",
+      "symptom": "工具执行中或审批挂起时强杀进程后，重开把未完成回合当成成功，或挂起交互丢失",
+      "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+      "case": "kill_recover_pending_interactions"
+    },
+    {
+      "id": "reg.traces_rotation_ghost",
+      "symptom": "Traces 在 model-io 分片轮转后看不到早期调用，或列出幽灵会话",
+      "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+      "case": "traces_model_io_rotation"
+    },
+    {
+      "id": "reg.plugin_mcp_tool_names",
+      "symptom": "插件 MCP 工具名非法时，Anthropic 方言整请求失败",
+      "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+      "case": "plugin_mcp_anthropic_tool_names"
+    },
+    {
+      "id": "reg.secret_plaintext_echo",
+      "symptom": "带密钥的配置读取后再保存，明文密钥回显",
+      "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+      "case": "config_workspace_and_git_edges"
+    },
+    {
+      "id": "reg.invalid_config_silent_default",
+      "symptom": "非法配置启动时静默落到默认值，而不是给出明确失败",
+      "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+      "case": "config_workspace_and_git_edges"
+    },
+    {
+      "id": "reg.restart_context_in_next_turn",
+      "symptom": "跨进程重启后，上一轮上下文没有进入下一轮请求",
+      "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+      "case": "cross_process_restart"
+    },
+    {
+      "id": "reg.git_write_protect",
+      "symptom": "完全访问且开启 .git 写保护时，write 工具仍能写入工作区元数据目录",
+      "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+      "case": "usage_perm_network_git"
+    },
+    {
+      "id": "reg.single_429_keeps_group",
+      "symptom": "一次临时 429 把当前模型组改写掉",
+      "file": "crates/gpui/src/ui/fullstack/cases_gates.rs",
+      "case": "single_429_does_not_rewrite_current_model_group"
+    },
+    {
+      "id": "reg.incomplete_turn_hint",
+      "symptom": "非成功终态没有未完成提示",
+      "file": "crates/gpui/src/ui/fullstack/cases_stream.rs",
+      "case": "unsuccessful_terminal_state_shows_incomplete_hint"
+    },
+    {
+      "id": "reg.subagent_progress_leak",
+      "symptom": "子代理进度进入主对话和上下文统计",
+      "file": "crates/gpui/src/ui/fullstack/cases_replay.rs",
+      "case": "subagent_progress_stays_out_of_main_conversation_and_context"
+    },
+    {
+      "id": "reg.plan_approval_send_fail",
+      "symptom": "计划审批发送失败后，审批卡消失且没有错误提示",
+      "file": "crates/gpui/src/ui/fullstack/cases_gates.rs",
+      "case": "plan_approval_send_failure_restores_card_and_shows_error"
+    },
+    {
+      "id": "reg.session_stream_crosstalk",
+      "symptom": "切换会话时，原会话的流式输出进入当前窗口",
+      "file": "crates/gpui/src/ui/fullstack/cases_stream.rs",
+      "case": "switching_session_keeps_original_stream_out_of_current_window"
+    },
+    {
+      "id": "reg.submit_fail_rollback",
+      "symptom": "提交失败后，界面乐观消息不回滚",
+      "file": "crates/gpui/src/ui/fullstack/cases_input.rs",
+      "case": "submit_failure_rolls_back_optimistic_message"
+    },
+    {
+      "id": "reg.replay_live_mismatch",
+      "symptom": "落盘回放还原后的可见内容与实时界面不一致",
+      "file": "crates/gpui/src/ui/fullstack/cases_replay.rs",
+      "case": "disk_replay_matches_live_visible_content"
+    },
+    {
+      "id": "reg.reopen_interrupted_turn",
+      "symptom": "重开后，未完成回合没有显示为中断",
+      "file": "crates/gpui/src/ui/fullstack/cases_recover.rs",
+      "case": "reopen_marks_interrupted_turn_as_aborted"
+    },
+    {
+      "id": "reg.stream_cut_ui_running",
+      "symptom": "断流后界面仍停在运行中，且不能继续下一轮",
+      "file": "crates/gpui/src/ui/fullstack/cases_recover.rs",
+      "case": "stream_cut_leaves_running_and_allows_continue"
+    },
+    {
+      "id": "reg.queue_while_running",
+      "symptom": "回合进行中再次发送的消息丢失，首轮成功后没有自动发出",
+      "file": "crates/gpui/src/ui/fullstack/cases_stream.rs",
+      "case": "send_while_running_queues_then_auto_sends_after_success"
+    }
+  ]
+}

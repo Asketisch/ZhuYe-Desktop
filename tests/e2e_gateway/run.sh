@@ -6,7 +6,8 @@
 # 对齐上游 `zhuye-agent/tests/e2e_gateway/run.sh`：
 # 使用无头 `desktop_ipc_bridge`（`zhuye_desktop_host::services` 纯 Rust 宿主机服务）
 # 与本地 `ScriptedGateway`（真实 reqwest HTTP/SSE + OpenAI / Anthropic / Google 多方言），
-# 零 token、零外网、零 GUI 窗口依赖地运行全部 14 组 59 个端到端场景。
+# 零 token、零外网、零 GUI 窗口依赖地运行注册表内全部端到端场景，
+# 并把每个场景的墙钟耗时写入 $RESULT_DIR/desktop-e2e-timing.log。
 #
 # 跑法：
 #   bash tests/e2e_gateway/run.sh

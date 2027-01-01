@@ -69,7 +69,7 @@ stage_desc() {
     case "$1" in
         static)           echo "L1 静态审查 + 图标校验 + 调度器自测 + YAML + cargo fmt + 离线 audit" ;;
         host-rust)        echo "宿主 Rust 跨 workspace 解析、Clippy、L2+L3 全量单测、doctest 与交叉检查" ;;
-        host-e2e)         echo "宿主无头离线网关 (12 组 36 场景) 与 L5 原生 GPUI 真窗口冒烟" ;;
+        host-e2e)         echo "宿主无头离线网关全链路与 L5 原生 GPUI 真窗口冒烟" ;;
         macos-pkg)        echo "macOS 原生/交叉打包 (.app/.dmg + CEF OSR)、L4 产物审计与冷启动" ;;
         linux-x64)        echo "Docker Linux x64 全量门禁 (L1-L5 + 网关 + audit + deb/AppImage 打包与性能)" ;;
         windows-xwin)     echo "Docker Windows MSVC (x64 + ARM64) 跨平台全目标检查与 Windows 静态守卫" ;;
@@ -251,8 +251,17 @@ PY
 }
 
 run_select_reliability_smoke() {
+    # 本地预检必须打印选择器输出，不能再丢弃。
+    echo "    可靠性选择器冒烟（stores/reducer.rs）："
     printf 'crates/gpui/src/stores/reducer.rs\n' \
-        | python3 "$ROOT/tests/verification/select_reliability.py" --from-file - >/dev/null
+        | python3 "$ROOT/tests/verification/select_reliability.py" --from-file -
+    local base="${ZHUYE_RELIABILITY_BASE:-origin/main}"
+    if git rev-parse --verify "$base" >/dev/null 2>&1; then
+        echo "    可靠性选择器（相对 ${base} 的变更）："
+        python3 "$ROOT/tests/verification/select_reliability.py" --base "$base"
+    else
+        echo "    未找到基线 ${base}，跳过相对基线的选择器输出"
+    fi
 }
 
 run_cargo_audit() {
@@ -601,7 +610,7 @@ stage_host_e2e() {
         cargo build --locked -p gpui --bin zhuye-desktop
     run_step "构建无头桥接器与远程扩展 Sidecar 测试二进制" \
         bash -c 'cargo build --locked -p desktop-host --example desktop_ipc_bridge && cargo build --locked -p remote-host --bin zhuye-remote-host'
-    run_step "无头离线网关全链路 (e2e-gateway, 12 组 36 场景, 4 并发)" \
+    run_step "无头离线网关全链路 (e2e-gateway, 4 并发)" \
         env GATE_STRICT=1 ZHUYE_E2E_JOBS=4 ZHUYE_E2E_AUTO_BUILD=0 \
         ZHUYE_DESKTOP_IPC_BIN="$ROOT/target/debug/examples/desktop_ipc_bridge" \
         bash "$ROOT/tests/run_all.sh" e2e-gateway

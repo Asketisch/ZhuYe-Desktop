@@ -143,6 +143,10 @@ grep -q '^passed=3$' "$TMP/res-pass/e2e-gateway.status" || fail "pass 模式 pas
 grep -q '^failed=0$' "$TMP/res-pass/e2e-gateway.status" || fail "pass 模式 failed 应为 0"
 grep -q '^skipped=0$' "$TMP/res-pass/e2e-gateway.status" || fail "pass 模式 skipped 应为 0"
 grep -q 'e2e-gateway' "$TMP/res-pass/release-review.md" || fail "汇总报告应包含 e2e-gateway"
+[ -s "$TMP/res-pass/desktop-e2e-timing.log" ] || fail "网关套件应记录场景耗时"
+grep -q $'^alpha\tok\t' "$TMP/res-pass/desktop-e2e-timing.log" || fail "耗时日志应包含 alpha"
+grep -q $'^beta\tok\t' "$TMP/res-pass/desktop-e2e-timing.log" || fail "耗时日志应包含 beta"
+grep -q '场景 alpha 耗时' "$TMP/gw.log" || fail "套件输出应打印场景耗时"
 
 # 3b) 场景筛选：普通模式通过并记 beta 为 SKIP；GATE_STRICT=1 必须拒绝跳过。
 run_gw "$TMP/res-filter" ZHUYE_E2E_SCENARIOS="alpha" FAKE_MODE=pass || {

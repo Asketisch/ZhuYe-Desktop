@@ -67,6 +67,7 @@
 
 ## 深入阅读
 
+- 可靠性选择器 `tests/verification/reliability.json` 的 `REL-DT-006` 覆盖本目录；改 `state/**` 或 `state.rs` 会追加宿主单测、网关全链路与界面消费检查
 - 根 [AGENTS.md](../../../../AGENTS.md) — 架构「关键不变量」
 - [../../AGENTS.md](../../AGENTS.md) — `desktop-host` 层篇
 - [../domain/AGENTS.md](../domain/AGENTS.md) — 领域服务子域与收敛判定

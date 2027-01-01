@@ -38,7 +38,7 @@ python3 tests/runner.py run --task desktop.contract.replay
 | `D-Q08`..`D-Q09` | `desktop.fault` | `tests/run_all.sh backend` | 损坏配置、只读目录、Provider 与热重载故障降级 |
 | `D-Q10`..`D-Q12` | `desktop.performance` | `python3 tests/performance.py` | 冷启动、UI 帧预算与 500 会话/5k 回放延迟预算 |
 | `D-Q07`, `D-Q13`..`D-Q20` | `desktop.release` | `tests/run_all.sh artifact` | L4 产物结构、版本、codesign/entitlements 与安装冒烟 |
-| 离线网关场景 | `desktop.e2e.gateway` | `tests/run_all.sh e2e-gateway` | `desktop_ipc_bridge` + `ScriptedGateway` 12 组 36 场景 |
+| 离线网关场景 | `desktop.e2e.gateway` | `tests/run_all.sh e2e-gateway` | `desktop_ipc_bridge` + 桌面侧 `DesktopScriptedGateway`；覆盖结论见使用清单，不以场景数量代替 |
 | 实模型演练 | `desktop.live` | `tests/run_all.sh live` | 需显式设置 `ZHUYE_LIVE=1` |
 
 参见：[COVERAGE.md](COVERAGE.md) · [README.md](README.md) · [AGENTS.md](AGENTS.md)

@@ -213,6 +213,7 @@ check_docs_exist() {
 tcase "发布必备文档齐备" check_docs_exist
 tcase "正式文档目录、双语链接与过期措辞卫生" node "$HERE/doc-hygiene.mjs"
 tcase "Agent 使用清单、测试名与断言口径" node "$HERE/agent-usage.mjs"
+tcase "缺陷回归登记与对应用例存在" node "$HERE/regressions.mjs"
 
 # ── 8. 工具链与锁定文件 ──────────────────────────────────────────────────
 check_toolchain() {

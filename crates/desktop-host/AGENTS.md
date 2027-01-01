@@ -38,6 +38,7 @@
 ## 深入阅读
 
 - [src/state/AGENTS.md](src/state/AGENTS.md) — `MinimalAgent` 与线程生命周期不变量
+- 可靠性选择器 `tests/verification/reliability.json`：`state/**` 走 `REL-DT-006`，`domain/**` 走 `REL-DT-007`，`examples/desktop_ipc_bridge/**` 走 `REL-DT-008`
 - [src/browser_backend/AGENTS.md](src/browser_backend/AGENTS.md) — 浏览器后端子域路由
 - [src/services/prompts/AGENTS.md](src/services/prompts/AGENTS.md) — 提示词服务子域
 - [../gpui/AGENTS.md](../gpui/AGENTS.md) — 纯 Rust GPUI 原生前端

@@ -11,19 +11,19 @@
 | 分区 | 内容 |
 |---|---|
 | `lib.sh` 公共助手 | `run_all.sh` + `lib.sh`（断言 / HOME 隔离 / MSYS2 隔离 PATH（转发脚本） / 便携超时 / 结果落盘 `.test-results/release-review.md`） |
-| `static/` | L1 静态审查：`analyze.mjs`（宿主机 `services` 全接线、`NavRoute` 路由视图存在性、`<= 800` 行预算棘轮覆盖全工作区 7 个自有 crate、i18n JSON 与生产字面量键校验、事件/操作契约样本有效性、`ZhuyeTheme` 令牌纪律、无硬编码密钥、遗留栈退场校验） + `doc-hygiene.mjs`（正式文档与 `tests/*.md` 相对链接、`docs/AGENTS.md` 目录覆盖、英文版互链与过期措辞卫生） + `agent-usage.mjs`（锁定 `tests/AGENT_USAGE.md` / `tests/agent_usage.json` 的使用清单项、测试名与断言口径；缺项、登记测试不存在、仅命令调用或契约回放、以及 pending 未闭合均失败） + `run.sh`（工作区 6 成员清单版本一致、`plugins/remote-connect/plugin.toml` 独立 SemVer 校验等） + `event-parity.mjs` / `op-parity.mjs` / `manifest-parity.mjs` + 自测（`*.test.sh`，含 `doc-hygiene.test.sh`、`agent-usage.test.sh`、`fetch-builtin-plugins.test.sh`、`e2e-plugin-fixture.test.sh`（裸检出下 `plugin-demo` 解析到 submodule 夹具）、`verify-scripts.test.sh` 全链路顺序预检与容器守卫、`gen-latest-json.test.sh` 六平台更新清单契约、`release-workflows.test.sh` 一体化内置 CEF 发布矩阵与 `remote-connect` 扩展包 Fail-Closed / `windows-11-arm` 与 `ubuntu-24.04-arm` 接线 / 退役流水线阻断与 `make_latest` 契约 / `setup-linux-gpui` 在 `apt-get update` 前移除 `packages.microsoft.com`、`artifact-windows-pe.test.sh` PE 机器码及 ARM64 x64 模拟宿主探测检验、`artifact-appimage.test.sh` Linux Type-2 AppImage 原生拦截与 Rosetta 2 临时魔数剥离自解压校验、`build-toolchain-selfheal.test.sh` macOS C++ 工具链自愈契约（抽取 `scripts/build.sh` 真实实现，校验幂等空操作 / SDK 回退后可编译 / 无候选 Fail-Closed / 免安装完整 Xcode）） |
+| `static/` | L1 静态审查：`analyze.mjs`（宿主机 `services` 全接线、`NavRoute` 路由视图存在性、`<= 800` 行预算棘轮覆盖全工作区 7 个自有 crate、i18n JSON 与生产字面量键校验、事件/操作契约样本有效性、`ZhuyeTheme` 令牌纪律、无硬编码密钥、遗留栈退场校验） + `doc-hygiene.mjs`（正式文档与 `tests/*.md` 相对链接、`docs/AGENTS.md` 目录覆盖、英文版互链与过期措辞卫生） + `agent-usage.mjs`（锁定 `tests/AGENT_USAGE.md` / `tests/agent_usage.json` 的使用清单项、测试名与断言口径；缺项、登记测试不存在、仅命令调用或契约回放、以及 pending 未闭合均失败） + `regressions.mjs`（锁定 `tests/REGRESSIONS.md` / `tests/regressions.json` 的用户可见缺陷；登记的测试文件或用例不存在、与使用清单编号撞车均失败） + `run.sh`（工作区 6 成员清单版本一致、`plugins/remote-connect/plugin.toml` 独立 SemVer 校验等） + `event-parity.mjs` / `op-parity.mjs` / `manifest-parity.mjs` + 自测（`*.test.sh`，含 `doc-hygiene.test.sh`、`agent-usage.test.sh`、`regressions.test.sh`、`fetch-builtin-plugins.test.sh`、`e2e-plugin-fixture.test.sh`（裸检出下 `plugin-demo` 解析到 submodule 夹具）、`verify-scripts.test.sh` 全链路顺序预检与容器守卫、`gen-latest-json.test.sh` 六平台更新清单契约、`release-workflows.test.sh` 一体化内置 CEF 发布矩阵与 `remote-connect` 扩展包 Fail-Closed / `windows-11-arm` 与 `ubuntu-24.04-arm` 接线 / 退役流水线阻断与 `make_latest` 契约 / `setup-linux-gpui` 在 `apt-get update` 前移除 `packages.microsoft.com`、`artifact-windows-pe.test.sh` PE 机器码及 ARM64 x64 模拟宿主探测检验、`artifact-appimage.test.sh` Linux Type-2 AppImage 原生拦截与 Rosetta 2 临时魔数剥离自解压校验、`build-toolchain-selfheal.test.sh` macOS C++ 工具链自愈契约（抽取 `scripts/build.sh` 真实实现，校验幂等空操作 / SDK 回退后可编译 / 无候选 Fail-Closed / 免安装完整 Xcode）） |
 | `frontend/` | L2 纯 Rust GPUI 前端行为：`cargo check -p gpui --features test-support --all-targets`（支持 `FRONTEND_SKIP_CHECK=1` 在上游已校验工作区时跳过冗余 check） + `cargo test -p gpui --features test-support --all-targets`（覆盖组件无头行为、状态归约 76 变体回放、6 路由切换矩阵、i18n 文案与帧预算基准 `perf_tests`） |
 | `backend/` | L3 纯 Rust 宿主机与核心服务：`cargo metadata` + `cargo fmt --check`（支持 `BACKEND_SKIP_FMT=1`） + `cargo clippy --features gpui/test-support`（全工作区 7 个自有 crate `--all-targets`） + `cargo test --features gpui/test-support --all-targets` + `cargo test --features gpui/test-support --doc`（支持 `BACKEND_LOCKED=1`；同特征紧接全目标测试后复用 `.rlib` 跑 `--doc`；覆盖 `plugin-api` / `browser-ipc` / `browser-host` / `remote-ipc` / `remote-host` / `desktop-host` / `gpui`，含 `ssh_askpass_exec`、`perf_budgets.rs`、`ipc_shm.rs`、`ignored.awk` 忽略审计 + 可选 `cargo llvm-cov` 行覆盖报告） |
 | `artifact/` | L4 发布产物：`.app` / `.dmg` / `.deb` / `.AppImage` / `-setup.exe` / `.msi` / `.exe` 内容、全平台内置 CEF OSR 载荷与自检（macOS `ZhuyeBrowserHost.app` + 5 `Helper*.app` + `Chromium Embedded Framework.framework` + `codesign --verify --deep --strict` + `--self-check`、Linux `usr/bin/{zhuye-browser-host,cef/}`、Windows Inno Setup 与 WiX MSI `File` 表/`msiexec` 解包校验）、PE COFF 机器码（`x64`/`arm64` 及错配拦截）、Inno Setup 静默安装冒烟（含 `windows-11-arm` 原生/模拟宿主判定）、WiX `Template`、CEF Sidecar 真实渲染本地页面并返回 CDP（macOS 在 sandbox-exec 可用时禁止外网，Linux 使用 Xvfb，基线包存在时逐格式运行相同对照，耗时写入 cef-smoke-timing.log 和 package-timing.log，跨架构 AppImage 提取可设置 APPIMAGE_EXTRACT_RUNNER，Rosetta 2 容器下若自解压命中 ENOEXEC 且原包头含 ELF + `AI\x02` 魔数，仅在临时审计副本清零该 3 字节魔数后重跑真实自解压）、全路径临时目录清理与签名授权深度校验 + `cef_smoke.py` + `lib.sh` + `stage.sh` + `codesign-entitlements.test.sh` |
 | `e2e/` | L5 原生 GPUI 真窗口冒烟：`macos_window_smoke.sh`（macOS WindowServer 探针 + 截图 + 3s 存活）与 Linux `xvfb-run` / Windows `x64` & `arm64`（`windows-11-arm` 隔离 `USERPROFILE`）原生启动验证，使用纯 Python 本地 mock SSE 替身 `mock_provider.py`（跳过 `getfqdn` 防 macOS VM DNS 阻塞） |
-| `e2e_gateway/` | 桌面无头全链路离线门禁（`bash tests/e2e_gateway/run.sh` / `bash tests/run_all.sh e2e-gateway`）：置 `ZHUYE_E2E_GATEWAY=1` 转调 `live/desktop_e2e.sh` 驱动 `crates/desktop-host/examples/desktop_ipc_bridge` 跑全部 14 组 59 场景（零 token、零 GUI 窗口、可设 `ZHUYE_E2E_JOBS=4` 并发跑批并按注册表顺序确定性折叠结果） |
+| `e2e_gateway/` | 桌面无头全链路离线门禁（`bash tests/e2e_gateway/run.sh` / `bash tests/run_all.sh e2e-gateway`）：置 `ZHUYE_E2E_GATEWAY=1` 转调 `live/desktop_e2e.sh` 驱动 `crates/desktop-host/examples/desktop_ipc_bridge` 跑注册表内全部场景（零 token、零 GUI 窗口、可设 `ZHUYE_E2E_JOBS=4` 并发跑批并按注册表顺序确定性折叠结果；每个场景的墙钟耗时写入 `$RESULT_DIR/desktop-e2e-timing.log`） |
 | `live/` | L6 实模型演练（默认跳过）：`run.sh` 在 `ZHUYE_LIVE=1` 时转调 `desktop_e2e.sh` 连接真实模型端点验证全链路协议形状；真机窗口实模型入口仍在 `window_e2e.sh`。网关轨使用桌面子类 `desktop_gateway.py` 的 `DesktopScriptedGateway`（默认严格校验、慢速流、闸门、断连、按会话隔离脚本），不改子模块 `gateway.py` |
 | `fixtures/` | `lsp` / `mcp` stdio 模拟服务器 |
 | `contracts/` | `ops.json` / `events.json` / `payloads.json` / `roundtrips.json` 跨运行时线格式契约 JSON |
 | `runner.py` 等 | 统一调度器（`runner.py` / `test_registry.py` / `test_runner.py` / `test_verify_scripts.py` / `performance.py` / `test_performance.py` 支持 `ZHUYE_PERF_BIN`、`ZHUYE_PERF_CARGO_PROFILE`、`ZHUYE_PERF_CARGO_TARGET`、`ZHUYE_PERF_TIMEOUT`、`--cold-start-only` / `ZHUYE_PERF_MODE=cold-start` 与 Linux 无头 `xvfb-run`） |
 | `guest/` | UTM / Tart 来宾的一键依赖安装与离线 L5 入口 |
-| `verification/` | diff 触发的可靠性增量选择器（`reliability.json` 规则对齐纯 Rust/GPUI 路径 + `select_reliability.py` + `test_select_reliability.py`） |
-| 文档 | `README.md` / `COVERAGE.md` / `RUNTIME_COVERAGE.md` / `PLAN.md` |
+| `verification/` | diff 触发的可靠性增量选择器（`reliability.json` 覆盖 `services/**`、`state/**`、`domain/**`、`desktop_ipc_bridge`、`tests/live/**` 与 GPUI 路径 + `select_reliability.py` + `test_select_reliability.py`）。`scripts/verify_all.sh` 与 `scripts/release_preflight.sh` 必须打印选择器输出 |
+| 文档 | `README.md` / `AGENT_USAGE.md` / `REGRESSIONS.md` / `COVERAGE.md` / `RUNTIME_COVERAGE.md` / `PLAN.md` |
 
 ## 本地契约
 
@@ -35,14 +35,14 @@
 
 | 层 | 命令 | 测什么 | 真实性 |
 |---|---|---|---|
-| L1 静态审查 | `bash tests/run_all.sh static` | `services` 全接线、`NavRoute` ↔ 视图、版本一致、文档新鲜度与链接/过期措辞卫生、仓库卫生、事件/操作契约三方奇偶、Agent 使用清单闭合、文件 ≤ 800 行棘轮、遗留栈退场 | 静态 |
+| L1 静态审查 | `bash tests/run_all.sh static` | `services` 全接线、`NavRoute` ↔ 视图、版本一致、文档新鲜度与链接/过期措辞卫生、仓库卫生、事件/操作契约三方奇偶、Agent 使用清单闭合、缺陷回归登记用例存在、文件 ≤ 800 行棘轮、遗留栈退场 | 静态 |
 | L2 前端行为 | `bash tests/run_all.sh frontend` | `cargo check -p gpui --features test-support --all-targets` + `cargo test -p gpui --features test-support`（UI 行为 / 76 变体回放 / 帧预算 `perf_tests`） | 纯 Rust 无头 GPUI |
 | L3 真后端能力覆盖 | `bash tests/run_all.sh backend` | `cargo fmt` / `clippy` / `cargo test --workspace --all-targets`（含 `crates/desktop-host/tests/perf_budgets.rs`） | 真 Rust 宿主机 |
 | L4 发布产物 | `bash tests/run_all.sh artifact` | `.app` / `.dmg` / `.deb` / `.AppImage` / `.exe` / `.msi` 结构、版本、授权密封、无开发残留、启动冒烟 | 真产物 |
 | L5 原生窗口 e2e | `bash tests/run_all.sh e2e` | macOS `CGWindow` 探针+截图 / Linux `xvfb-run` / Windows 隔离 `USERPROFILE` 原生窗口启动稳定性 | 真 GPUI 窗口 |
 | L6 实模型演练 | `ZHUYE_LIVE=1 bash tests/run_all.sh live` | 无头 `desktop_ipc_bridge` + 真外部/免费模型 + 真 SSE 全链路 | 真模型（默认跳过） |
 
-- 非 GUI 离线网关全链路（14 组 / 59 场景，零 token、默认不进全量但独立 CI 门控）：`bash tests/run_all.sh e2e-gateway`（等价于 `bash tests/e2e_gateway/run.sh`）。
+- 非 GUI 离线网关全链路（场景名单以 `live/desktop_e2e_scenarios/__init__.py` 为准，零 token、默认不进全量但独立 CI 门控）：`bash tests/run_all.sh e2e-gateway`（等价于 `bash tests/e2e_gateway/run.sh`）。使用路径覆盖结论见 [AGENT_USAGE.md](AGENT_USAGE.md)，已修复缺陷见 [REGRESSIONS.md](REGRESSIONS.md)。
 - 日常发版预检可用 `bash scripts/build.sh --fast` 与 `bash tests/run_all.sh static frontend backend`（L1–L3）。
 
 ### 六层的实际口径
@@ -69,6 +69,7 @@
 
 - [README.md](README.md) —— 套件系统说明
 - [AGENT_USAGE.md](AGENT_USAGE.md) —— Agent 使用清单与覆盖矩阵
-- [COVERAGE.md](COVERAGE.md) —— 能力 → 套件映射与显式排除理由
-- [RUNTIME_COVERAGE.md](RUNTIME_COVERAGE.md) —— 三证据清单
+- [REGRESSIONS.md](REGRESSIONS.md) —— 用户可见缺陷回归登记
+- [COVERAGE.md](COVERAGE.md) —— 分层能力边界；使用覆盖结论引用使用清单
+- [RUNTIME_COVERAGE.md](RUNTIME_COVERAGE.md) —— 宿主运行时与无头全链路明细
 - [../AGENTS.md](../AGENTS.md) —— 根契约：常用命令与功能迭代验证口径

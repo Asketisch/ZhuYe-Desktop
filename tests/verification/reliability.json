@@ -24,7 +24,7 @@
       "id": "REL-DT-003",
       "trigger_paths": ["tests/contracts/**"],
       "task_ids": ["desktop.contract.replay", "desktop.static"],
-      "reason": "跨运行时契约样本变更:62 变体回放哨兵 + 三方奇偶静态门禁",
+      "reason": "跨运行时契约样本变更:76 变体回放哨兵 + 三方奇偶静态门禁",
       "source": "工作区验证增强计划 P2",
       "owner": "desktop",
       "status": "active"
@@ -44,6 +44,42 @@
       "task_ids": ["desktop.component.frontend", "desktop.e2e.native"],
       "reason": "GPUI 视图/主题/控件变更触发 L2 无头渲染预算测试与 L5 原生窗口验证",
       "source": "Desktop AGENTS.md L2/L5",
+      "owner": "desktop",
+      "status": "active"
+    },
+    {
+      "id": "REL-DT-006",
+      "trigger_paths": ["crates/desktop-host/src/state/**", "crates/desktop-host/src/state.rs"],
+      "task_ids": ["desktop.unit.backend", "desktop.e2e.gateway", "desktop.component.frontend"],
+      "reason": "宿主状态机变更（提交、热重载、会话协调）必须过宿主单测、网关全链路与界面消费；12 月 31 日热切/审批/断流修复落在此路径",
+      "source": "端到端全面覆盖计划第四阶段",
+      "owner": "desktop",
+      "status": "active"
+    },
+    {
+      "id": "REL-DT-007",
+      "trigger_paths": ["crates/desktop-host/src/domain/**"],
+      "task_ids": ["desktop.unit.backend", "desktop.e2e.gateway"],
+      "reason": "UI 无关领域层变更（含 Traces 分片轮转）必须过宿主单测与网关全链路",
+      "source": "端到端全面覆盖计划第四阶段",
+      "owner": "desktop",
+      "status": "active"
+    },
+    {
+      "id": "REL-DT-008",
+      "trigger_paths": ["crates/desktop-host/examples/desktop_ipc_bridge/**"],
+      "task_ids": ["desktop.e2e.gateway", "desktop.static"],
+      "reason": "无头桥是网关套件的驱动面，命令或路由变更必须重跑网关全链路与静态契约",
+      "source": "端到端全面覆盖计划第四阶段",
+      "owner": "desktop",
+      "status": "active"
+    },
+    {
+      "id": "REL-DT-009",
+      "trigger_paths": ["tests/live/**", "tests/e2e_gateway/**"],
+      "task_ids": ["desktop.e2e.gateway", "desktop.static"],
+      "reason": "网关场景、假网关与套件脚本变更必须重跑网关全链路与静态契约",
+      "source": "端到端全面覆盖计划第四阶段",
       "owner": "desktop",
       "status": "active"
     }

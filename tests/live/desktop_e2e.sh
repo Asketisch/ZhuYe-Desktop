@@ -13,6 +13,7 @@
 #      本地验证真实推理、工具决策、流式切片与多会话后台行为。
 #
 # 每个场景一个独立进程：崩溃 / 超时互不牵连；每个检查项折成标准门禁用例（PASS/FAIL/SKIP）。
+# 每个场景的墙钟耗时打印到套件输出，并写入 $RESULT_DIR/desktop-e2e-timing.log。
 # 真机 GUI 窗口测试由 `tests/e2e/` 与 `tests/live/window_e2e.sh` 负责，不纳入本套件。
 #
 # ## 跑法
@@ -160,6 +161,25 @@ fi
 mkdir -p "$RESULT_DIR"
 SUITE_WORK="$RESULT_DIR/desktop-e2e-work.$$"
 mkdir -p "$SUITE_WORK"
+TIMING_LOG="$RESULT_DIR/desktop-e2e-timing.log"
+: > "$TIMING_LOG"
+
+# 场景墙钟耗时（秒，三位小数）。超时与崩溃也要落盘，便于对照卡点。
+now_s() {
+    python3 -c 'import time; print(f"{time.time():.6f}")'
+}
+
+record_elapsed() {
+    local started="$1"
+    local dest="$2"
+    local ended
+    ended="$(now_s)"
+    python3 - "$started" "$ended" "$dest" <<'PY'
+import sys
+start, end, path = float(sys.argv[1]), float(sys.argv[2]), sys.argv[3]
+open(path, "w", encoding="utf-8").write(f"{max(0.0, end - start):.3f}\n")
+PY
+}
 KEEP="${ZHUYE_E2E_KEEP:-0}"
 cleanup() {
     if [ "$KEEP" = "1" ]; then
@@ -189,8 +209,11 @@ run_scenario_worker() {
     [ "$GATEWAY" = "1" ] && args+=(--gateway)
 
     local rc=0
+    local started
+    started="$(now_s)"
     run_with_timeout "$TIMEOUT" python3 "$HERE/desktop_e2e_run.py" "${args[@]}" \
         </dev/null > "$sc_dir/run.out" 2> "$sc_dir/run.err" || rc=$?
+    record_elapsed "$started" "$sc_dir/elapsed_s"
 
     if [ "$rc" = "124" ]; then
         echo "timeout" > "$flag_file"
@@ -236,8 +259,12 @@ collect_scenario_result() {
     local status
     status="$(cat "$flag_file" 2>/dev/null || echo "missing")"
 
+    local elapsed
+    elapsed="$(cat "$sc_dir/elapsed_s" 2>/dev/null || echo "?")"
     echo
     echo "  ── 场景: $scenario ──"
+    echo "  场景 $scenario 耗时 ${elapsed}s"
+    printf '%s\t%s\t%s\n' "$scenario" "$status" "$elapsed" >> "$TIMING_LOG"
     case "$status" in
         timeout)
             tcase "$scenario · 场景执行未超时(${TIMEOUT}s)" bash -c \

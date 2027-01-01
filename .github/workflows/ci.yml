@@ -98,7 +98,7 @@ jobs:
         run: |
           python -m unittest -v tests.test_runner tests.test_performance tests.verification.test_select_reliability tests.test_release_gate
           python tests/runner.py list >/dev/null
-          printf 'crates/gpui/src/stores/reducer.rs\n' | python tests/verification/select_reliability.py --from-file - >/dev/null
+          printf 'crates/gpui/src/stores/reducer.rs\n' | python tests/verification/select_reliability.py --from-file -
 
       - name: Run artifact codesign entitlements self-test
         if: github.event_name != 'schedule'

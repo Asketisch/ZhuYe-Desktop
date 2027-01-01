@@ -52,6 +52,40 @@ class ReliabilitySelectorTest(unittest.TestCase):
         rules = selector.load_rules()
         self.assertEqual(selector.selected_tasks(rules, ["README.md", "docs/guides/user-guide.md"]), [])
 
+    def test_state_domain_bridge_and_live_paths_trigger_expected_tasks(self) -> None:
+        """12 月 31 日修复改到的宿主状态路径当时没有任何规则命中，现须被选中。"""
+        rules = selector.load_rules()
+        picked = selector.selected_tasks(
+            rules,
+            [
+                "crates/desktop-host/src/state/reload.rs",
+                "crates/desktop-host/src/state.rs",
+                "crates/desktop-host/src/domain/insights/traces.rs",
+                "crates/desktop-host/examples/desktop_ipc_bridge/ext.rs",
+                "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+            ],
+        )
+        self.assertEqual(
+            picked,
+            [
+                "desktop.unit.backend",
+                "desktop.e2e.gateway",
+                "desktop.component.frontend",
+                "desktop.static",
+            ],
+        )
+
+    def test_dec31_state_files_are_not_unmatched(self) -> None:
+        rules = selector.load_rules()
+        for path in (
+            "crates/desktop-host/src/state/submit.rs",
+            "crates/desktop-host/src/state/session_coordinator/background.rs",
+        ):
+            self.assertTrue(
+                selector.selected_tasks(rules, [path]),
+                f"{path} 必须命中可靠性规则",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
