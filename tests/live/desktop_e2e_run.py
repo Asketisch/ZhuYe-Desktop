@@ -91,6 +91,8 @@ def main() -> int:
         cx.checks.add("场景执行无未捕获异常", False, traceback.format_exc(limit=8))
     finally:
         result["session_id"] = next((a.session_id for a in cx.apps if a.session_id), None)
+        # 先核对严格校验日志，再关闭网关，避免场景漏看 400。
+        cx.assert_strict_gateways_clean()
         cx.close_all()
 
     result["checks"] = cx.checks.items
