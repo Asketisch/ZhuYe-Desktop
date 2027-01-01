@@ -74,8 +74,8 @@ pub struct ComposerView {
 }
 
 impl ComposerView {
-    /// 全栈用例把发送模式切到转向，避免依赖底栏菜单点击。
-    #[cfg(any(test, feature = "test-support"))]
+    /// 全栈用例把发送模式切到转向，避免依赖底栏菜单点击。仅测试构建编译。
+    #[cfg(test)]
     pub(crate) fn set_steer_mode_for_test(&mut self) {
         self.send_mode = SendMode::Steer;
     }

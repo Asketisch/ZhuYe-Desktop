@@ -36,7 +36,7 @@
 - 所有 `ui/` 视图消费 `theme::tokens::ZhuyeTheme`（或 `ThemeState::current(cx)` / `cx.theme()`）与 `ui/primitives` 原语，禁止硬编码 `rgb(...)` / `rgba(...)`（Warm Graphite 暖石墨体系）。
 - 全部生产与测试 `.rs` 文件 ≤ 800 行、注释一律中文；状态经 `AgentStoreHandle` / `ShellUiHandle` / `NavController` 订阅。
 - 新增视图入口须同步 `NavRoute` ↔ 视图映射（L1 静态门禁校验），新增面向用户的文案走 `i18n` 双语词表。
-- 测试入口：常规界面单测继续用 `boot_ui_harness`（`HostRuntime::boot_for_test` + 手工 `ingest_foreground_batch`）；全栈用例用 `boot_ui_harness_with_pump` / `ui::fullstack`（带生产事件泵、可分块假模型与共享等待）。第一批全栈用例避开插件能力事件与 `refresh_desktop_plugins` 阻塞刷新路径；`test` / `test-support` 下生产消费端也不启动该阻塞刷新。第二阶段与使用清单全栈用例落在 `ui/fullstack/cases_*.rs`（含输入载荷、思考/工具增量、用量/活动/构成界面、断流重开与事件缺口），每条断言界面状态（消息列表、审批卡、排队条、未完成提示、计划审批条、上下文光圈、用量页、活动页），实时/回放对照先按 `rollout_id` 归一，已知差异登记在 `replay_compare.rs` 的 `APPROVED_DIFFS`。夹具 Drop 时按绑定工作区删除本用例写入共享 `$ZHUYE_HOME` 的会话，避免全局 `list_sessions` 把后续侧栏工作区组推过 5 组折叠上限。
+- 测试入口：常规界面单测继续用 `boot_ui_harness`（`HostRuntime::boot_for_test` + 手工 `ingest_foreground_batch`）；全栈用例用 `boot_ui_harness_with_pump` / `ui::fullstack`（带生产事件泵、可分块假模型与共享等待）。第一批全栈用例避开插件能力事件与 `refresh_desktop_plugins` 阻塞刷新路径；`test` / `test-support` 下生产消费端也不启动该阻塞刷新。第二阶段与使用清单全栈用例落在 `ui/fullstack/cases_*.rs`（含输入载荷、思考/工具增量、用量/活动/构成界面、断流重开与事件缺口），每条断言界面状态（消息列表、审批卡、排队条、未完成提示、计划审批条、上下文光圈、用量页、活动页），实时/回放对照先按 `rollout_id` 归一，已知差异登记在 `replay_compare.rs` 的 `APPROVED_DIFFS`。输入全栈用例经 `ComposerView::set_steer_mode_for_test`（仅 `cfg(test)`）切入转向模式。夹具 Drop 时按绑定工作区删除本用例写入共享 `$ZHUYE_HOME` 的会话，避免全局 `list_sessions` 把后续侧栏工作区组推过 5 组折叠上限。
 
 ## 深入阅读
 
