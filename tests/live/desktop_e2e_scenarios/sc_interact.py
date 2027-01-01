@@ -270,10 +270,12 @@ def _run_approval_allow_deny_bubble(cx: lib.DesktopCtx) -> None:
     # 3) cycle_permission_mode + bubble 模式非高危免弹窗
     app.invoke("zhuye_cycle_permission_mode")
     mode_evt = app.wait(lambda e: lib.etype(e) == "permission_mode_changed", 15.0, what="cycle mode")
+    mode_from = str(lib._msg(mode_evt).get("from") or "")
+    mode_after = str(lib._msg(mode_evt).get("to") or "")
     cx.checks.add(
         "zhuye_cycle_permission_mode 循环切换权限模式",
-        bool(lib._msg(mode_evt).get("to")),
-        f"changed={lib._msg(mode_evt)}",
+        bool(mode_after) and mode_after != mode_from,
+        f"mode={mode_from}->{mode_after}, changed={lib._msg(mode_evt)}",
     )
 
     app.set_permission_mode("bubble")
@@ -288,7 +290,12 @@ def _run_approval_allow_deny_bubble(cx: lib.DesktopCtx) -> None:
 
     # 4) zhuye_shutdown
     bye = app.shutdown_agent(timeout=20.0)
-    cx.checks.add("zhuye_shutdown 优雅退出返回 shutdown_complete", bye is not None, f"bye={bye}")
+    bye_type = lib.etype(bye) if isinstance(bye, dict) else ""
+    cx.checks.add(
+        "zhuye_shutdown 优雅退出并收到 shutdown_complete",
+        bye_type == "shutdown_complete" and t3.completed,
+        f"bye_type={bye_type}, t3={t3.status}",
+    )
 
 
 def _gw_approval_cycle(_params: dict) -> list[dict]:

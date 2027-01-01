@@ -145,10 +145,17 @@ def _run_config_reload_and_models(cx: lib.DesktopCtx) -> None:
             app.invoke("zhuye_set_model", {"group": "alt", "model": "alt-model-2"})
             t_alt = app.turn("确认当前模型已切换。", timeout=cx.timeout())
             alt_model = (lib.last_json(t_alt.text) or {}).get("model")
+            alt_reqs = list(getattr(second_gw, "requests", []) or [])
+            hit_alt_endpoint = any(
+                str(req.get("model") or "") == "alt-model-2" for req in alt_reqs if isinstance(req, dict)
+            )
             cx.checks.add(
                 "zhuye_save_config 热落盘与 zhuye_set_model 切换到 alt-model-2 生效",
-                "max_iterations = 77" in saved_disk and t_alt.completed and alt_model == "alt-model-2",
-                f"alt_model={alt_model!r}",
+                "max_iterations = 77" in saved_disk
+                and t_alt.completed
+                and alt_model == "alt-model-2"
+                and hit_alt_endpoint,
+                f"alt_model={alt_model!r}, hit_alt_endpoint={hit_alt_endpoint}, alt_reqs={len(alt_reqs)}",
             )
         else:
             cx.checks.add(
@@ -257,6 +264,18 @@ def _run_routing_failover_dialects(cx: lib.DesktopCtx) -> None:
         f"t1={t1.text!r}, t2_err={t2.error_codes}",
     )
     app1.close()
+
+    # 402 余额耗尽应发出 quota_exhausted，而不是只把回合标成失败。
+    env_quota = cx.env(script_override=[{"type": "status", "code": 402}])
+    app_quota = cx.session(env_quota, label="quota")
+    t_quota = app_quota.turn("测试凭据余额耗尽。", timeout=cx.timeout())
+    quota_seen = any(lib.etype(e) == "quota_exhausted" for e in app_quota.events)
+    cx.checks.add(
+        "402 余额耗尽发出 quota_exhausted 且回合明确收口",
+        quota_seen and t_quota.terminal is not None and not t_quota.completed,
+        f"quota={quota_seen}, status={t_quota.status}, errors={t_quota.error_codes}",
+    )
+    app_quota.close()
 
     # 1b) 跨组 [routing.main].fallbacks 退避 + [routing.main.complexity] 复杂度模型路由
     fb_gw = DesktopScriptedGateway(dialect="openai", script=[_text("fallback-group-ok")], strict=True)
@@ -431,7 +450,7 @@ def _run_stream_recovery_and_cache(cx: lib.DesktopCtx) -> None:
         cx.checks.add(
             "未收尾工具流断连丢弃且工作区零副作用(ghost.txt 不存在)",
             t2.completed and not cx.exists(env.ws, "ghost.txt") and not t2._msgs("tool_call_end") and t2.text == "半截工具零副作用恢复",
-            f"ghost={cx.exists(env.ws, 'ghost.txt')}",
+            f"ghost={cx.exists(env.ws, 'ghost.txt')}, tool_execution_uncertain={any(lib.etype(e)=='tool_execution_uncertain' for e in t2.events)}",
         )
     finally:
         srv.shutdown()
@@ -481,6 +500,27 @@ def _run_stream_recovery_and_cache(cx: lib.DesktopCtx) -> None:
         wsrv.shutdown()
         wth.join(timeout=5)
         wsrv.server_close()
+
+    # 桌面绑定会话会固定思考强度。Anthropic 显式 thinking 不能做 1-token 保温重放，
+    # 因此用默认可重放的 OpenAI 方言观察空闲保温事件。
+    env_w = cx.env(
+        script_override=[_text("保温探针完成。")] if cx.gateway else None,
+        extra_toml="[cache_warming]\nenabled = true\nidle_threshold_secs = 1\n",
+    )
+    app_w = cx.session(env_w, label="warm-openai")
+    t_w = app_w.turn("测试空闲保温事件。", timeout=cx.timeout())
+    warmed = False
+    try:
+        app_w.wait_or_seen(lambda e: lib.etype(e) == "cache_warming", timeout=4.0, what="cache_warming")
+        warmed = True
+    except lib.WaitTimeout:
+        warmed = any(lib.etype(e) == "cache_warming" for e in app_w.events)
+    cx.checks.add(
+        "开启 cache_warming 后空闲保温发出 cache_warming 且回合完成",
+        t_w.completed and warmed,
+        f"warmed={warmed}, status={t_w.status}",
+    )
+    app_w.close()
 
 
 STREAM_RECOVERY_CACHE = lib.Scenario(

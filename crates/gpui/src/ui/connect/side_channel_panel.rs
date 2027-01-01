@@ -27,7 +27,7 @@ pub struct SideChannelPanelView {
     channels: Vec<SideChannelInfo>,
     agent_in: Entity<InputState>,
     prompt_in: Entity<InputState>,
-    pub(super) ext: BtwArenaState,
+    pub(crate) ext: BtwArenaState,
     error: Option<String>,
 }
 

@@ -9,7 +9,7 @@
 - `activity`・`activity_summary`・`activity_rows` 混合活动聚合（仅聚合主 Agent 相邻/交替命令与思考并跳过历史残留 `SubagentTool`/`SubagentMessage`，主 Agent 委派工具携带 `child_id` 时提供跳转子代理专属视图入口；运行态外层使用 `ui/motion` 8 射线旋转指示器、3×3 像素对角闪烁徽记与呼吸阶段标签、停歇时汇总命令/思考总数，展开后子命令与思考仍默认各自折叠） + 强调型 `TurnChangesCard` 本轮改动摘要卡（消费 `WorkspaceChangesEvent`，头部含红绿增删比例条并标注 `presented` 核心交付物徽章） + 就地 Diff（`new_expanded_inline` 单文件点击直展）
 - `QuestionCard`（消息流只读持久化问答选项卡与历史回放）
 - `QueueStrip`
-- `TakeoverCard`（`approval_chrome.rs` 统一提供风险等级色标胶囊、30px 图标磁贴、快捷键提示徽章与 `respond_approval`；审批卡按需渲染子代理来源徽章并新增工具 JSON 参数内联编辑与 `ReviewDecision::ApproveEdited` 审批提交，`takeover_question` 单选选中自动跳下题、上下题按钮与未全选隐藏提交；`takeover_elicitation` 按 MCP 服务端 schema 逐字段渲染 Elicitation 面板并回 `{字段名: 值}` —— 文本 / 掩码 / 数值 / 布尔 / 单选与多选枚举，必填缺失与数值非法分型提示且不放行，URL 引导模式提供打开链接 / 完成 / 拒绝；输入框实体只在构造与状态库回调里按需创建）
+- `TakeoverCard`（`approval_chrome.rs` 统一提供风险等级色标胶囊、30px 图标磁贴、快捷键提示徽章与 `respond_approval`；审批卡按需渲染子代理来源徽章并新增工具 JSON 参数内联编辑与 `ReviewDecision::ApproveEdited` 审批提交，`takeover_question` 单选选中自动跳下题、上下题按钮与未全选隐藏提交；密钥提问输入框带 `ask-user-masked` 选择器；`takeover_elicitation` 按 MCP 服务端 schema 逐字段渲染 Elicitation 面板并回 `{字段名: 值}` —— 文本 / 掩码 / 数值 / 布尔 / 单选与多选枚举，必填缺失与数值非法分型提示且不放行，URL 引导模式提供打开链接 / 完成 / 拒绝；输入框实体只在构造与状态库回调里按需创建）
 - `ChatView` + `chat_header` + `chat_goal` + `chat_remote`（独立顶栏/子代理查看、`SSH · host · cwd` 远程状态徽章、断线保持与阻塞回落 `--resume` 一键重连横幅/模态确认、因报错或重启中断的未完成 Goal 输入框上方恢复引导横幅、底栏「子代理 (N)」按钮联动工作区胶囊「子代理」分节与分屏 Diff 子视图）在导航监听而非渲染期通过 `AgentStore` 切换/绑定会话并按需仅在轨迹或展开胶囊时克隆 `turns`・会话标题前运行态呼吸灯 + 右上角 Todo 与计划状态胶囊 + 分支・回退・重放・轨迹切换
 - `chat_send_tests`・`chat_ux_tests`・`scroll_and_goal_tests`・`dock_ux_tests` 回归
 

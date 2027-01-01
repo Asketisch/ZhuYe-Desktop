@@ -31,6 +31,8 @@ python3 tests/runner.py run --task desktop.contract.replay
 ```text
 tests/
 ├── AGENTS.md                 # 测试分层规范与门禁索引
+├── AGENT_USAGE.md            # Agent 使用清单与覆盖矩阵
+├── agent_usage.json          # 使用清单的机器可读事实源
 ├── COVERAGE.md               # 覆盖矩阵与已知边界
 ├── PLAN.md                   # Suite / Case ID 映射
 ├── README.md                 # 本指南

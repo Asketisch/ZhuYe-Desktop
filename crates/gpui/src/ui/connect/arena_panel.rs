@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, StatefulInteractiveElement as _, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
 
@@ -274,6 +275,8 @@ pub(super) fn render_btw_tab(
         .when_some(view.ext.btw_answer.clone(), |d, ans| {
             d.child(
                 div()
+                    .id("btw-answer")
+                    .debug_selector(|| "btw-answer".into())
                     .p(px(12.0))
                     .rounded(px(RADIUS_MD))
                     .bg(t.surface)
@@ -334,6 +337,11 @@ pub(super) fn render_arena_tab(
             let alias_vote = c.alias.clone();
             let won = view.ext.arena_voted.as_deref() == Some(c.alias.as_str());
             div()
+                .id(gpui_kit::SharedString::from(format!("arena-cand-{i}")))
+                .debug_selector({
+                    let sel = format!("arena-cand-{i}");
+                    move || sel.clone()
+                })
                 .p(px(12.0))
                 .rounded(px(RADIUS_MD))
                 .bg(t.surface)

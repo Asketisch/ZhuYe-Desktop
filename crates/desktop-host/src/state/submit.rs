@@ -161,6 +161,8 @@ async fn submit_inner(
     let inner = agent.inner.clone();
     let sid = agent.bound_session_id();
     let sub_id = submission.id.clone();
+    // 先登记再转发，避免会话广播把本回合 Error 再送一份。
+    agent.sessions().note_host_submission(&sub_id);
     let is_user_turn = matches!(submission.op, zhuye_protocol::Op::UserInput { .. });
     agent.spawn_task(async move {
         let mut failure: Option<String> = None;

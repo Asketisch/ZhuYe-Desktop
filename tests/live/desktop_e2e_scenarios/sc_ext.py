@@ -277,12 +277,15 @@ def _run_skills_and_plugins(cx: lib.DesktopCtx) -> None:
     app.invoke("zhuye_install_from_marketplace", {"marketplace": mkt_name, "plugin": "mkt-demo"})
     installed1 = app.invoke("zhuye_list_plugins")
     app.invoke("zhuye_uninstall_plugin", {"id": f"mkt-demo@{mkt_name}", "scope": "user"})
+    installed_after = app.invoke("zhuye_list_plugins") or []
+    uninstalled = not any(p.get("id") == f"mkt-demo@{mkt_name}" for p in installed_after)
     cx.checks.add(
         "zhuye_list_marketplaces / browse_marketplace / install_from_marketplace / uninstall_plugin 全通",
         any(m.get("name") == mkt_name for m in (mkts or []))
         and len(browsed or []) == 1
-        and any(p.get("id") == f"mkt-demo@{mkt_name}" for p in (installed1 or [])),
-        f"browsed={len(browsed or [])}",
+        and any(p.get("id") == f"mkt-demo@{mkt_name}" for p in (installed1 or []))
+        and uninstalled,
+        f"browsed={len(browsed or [])}, uninstalled={uninstalled}",
     )
 
     # 2) 安装上游自带 plugin-demo（含 WASM tool + WASM hook + slash + skill + agent）并启用
@@ -310,8 +313,41 @@ def _run_skills_and_plugins(cx: lib.DesktopCtx) -> None:
     t_slash = app.turn("/demo:hello desktop-arg", timeout=cx.timeout())
     p_list_sub = str(app.invoke("zhuye_prompt_command", {"action": {"type": "list"}}))
     ev_plist = app.wait(lambda e: lib.etype(e) == "prompt_list" and e.get("id") == p_list_sub, 15.0, what="prompt_list")
-    p_sw_sub = str(app.invoke("zhuye_prompt_command", {"action": {"type": "switch", "layer": None}}))
+    p_sw_sub = str(
+        app.invoke(
+            "zhuye_prompt_command",
+            {"action": {"type": "select", "selection": {"mode": "manual", "profile": "claude"}}},
+        )
+    )
     ev_psw = app.wait(lambda e: lib.etype(e) == "prompt_switched" and e.get("id") == p_sw_sub, 15.0, what="prompt_switched")
+    plist = lib._msg(ev_plist) if ev_plist else {}
+    psw = lib._msg(ev_psw) if ev_psw else {}
+    prompt_content_ok = bool(plist.get("available") or plist.get("profile") or plist.get("current_spec")) and bool(
+        psw.get("action") or psw.get("profile") or psw.get("active_layers") is not None
+    )
+    effective = app.invoke("zhuye_get_effective_prompt") or {}
+    sections = effective.get("sections") if isinstance(effective, dict) else []
+    snippet = ""
+    for section in sections or []:
+        content = str((section or {}).get("content") or "")
+        line = next((part.strip() for part in content.splitlines() if len(part.strip()) >= 24), "")
+        if line:
+            snippet = line
+            break
+    t_prompt = app.turn("PROMPT_NEXT: 回报本轮系统提示是否已切换。", timeout=cx.timeout())
+    prompt_req = ""
+    if cx.gateway and getattr(env, "gateway", None) is not None:
+        reqs = list(getattr(env.gateway, "requests", []) or [])
+        prompt_req = json.dumps(reqs[-1], ensure_ascii=False) if reqs else ""
+    layers = effective.get("layers") if isinstance(effective, dict) else []
+    cx.checks.add(
+        "切换提示词方案后下一轮请求带上当前方案内容",
+        t_prompt.completed
+        and psw.get("profile") == "claude"
+        and psw.get("selection", {}).get("profile") == "claude"
+        and (not cx.gateway or "交互式 CLI 编码 agent" in prompt_req),
+        f"status={t_prompt.status}, profile={psw.get('profile')!r}, snippet={snippet[:40]!r}, req_has={'交互式 CLI 编码 agent' in prompt_req}",
+    )
 
     if cx.gateway or wasm_calls:
         cx.checks.add(
@@ -321,6 +357,7 @@ def _run_skills_and_plugins(cx: lib.DesktopCtx) -> None:
             and "echo(wasm): wasm-desktop-hi" in wasm_calls[0]["text"]
             and ev_plist is not None
             and ev_psw is not None
+            and prompt_content_ok
             and (not cx.gateway or "desktop-arg" in t_slash.text),
             f"wasm={wasm_calls[0]['text'][:80] if wasm_calls else None}",
         )
@@ -347,6 +384,22 @@ def _run_skills_and_plugins(cx: lib.DesktopCtx) -> None:
         any(s.get("name") == "hot-skill" for s in (skills_now or []))
         and (not cx.gateway or (bool(load_calls) and "HOT_SKILL_BODY_77" in load_calls[0]["text"] and bool(res_calls) and "RESOURCE_GUIDE_TEXT_99" in res_calls[0]["text"])),
         f"skills={len(skills_now or [])}, loads={len(load_calls)}, res={len(res_calls)}",
+    )
+
+    # 5) 停用插件后命令表不再暴露斜杠命令，重新启用后可恢复。
+    app.invoke("zhuye_toggle_plugin", {"id": "demo@local", "enabled": False})
+    cmds_off = app.invoke("zhuye_list_plugin_commands") or []
+    plugins_off = app.invoke("zhuye_list_plugins") or []
+    demo_off = next((p for p in plugins_off if "demo" in str(p.get("id") or "")), None)
+    app.invoke("zhuye_toggle_plugin", {"id": "demo@local", "enabled": True})
+    cmds_on = app.invoke("zhuye_list_plugin_commands") or []
+    cx.checks.add(
+        "停用 plugin-demo 后斜杠命令消失，重新启用后恢复",
+        demo_off is not None
+        and demo_off.get("enabled") is False
+        and not any("hello" in str(c.get("name") or "") for c in cmds_off)
+        and any("hello" in str(c.get("name") or "") for c in cmds_on),
+        f"demo_off={demo_off}, cmds_off={len(cmds_off)}, cmds_on={len(cmds_on)}",
     )
 
 
@@ -612,11 +665,12 @@ def _run_mcp_and_lsp_full(cx: lib.DesktopCtx) -> None:
             and f"RAW_DIGEST:{expected_digest}" in ask_text
             and '"token":"[REDACTED]"' in ask_text
             and "HOST_TOKEN_66" not in ask_text
+            and any(lib.etype(e) == "mcp_tool_invoked" for e in app.events)
         )
         cx.checks.add(
             "MCP 工具 / Resources / Prompts / Elicitation(zhuye_mcp_elicitation_response) 全闭环",
             mcp_turn_ok,
-            f"elic={len(elic_log)}, ask={ask_text[:140] if ask_calls else None}",
+            f"elic={len(elic_log)}, ask={ask_text[:140] if ask_calls else None}, mcp_tool_invoked={any(lib.etype(e)=='mcp_tool_invoked' for e in app.events)}",
         )
     else:
         cx.checks.add("真模型回合完成(MCP 上下文可达)", t_mcp.completed, f"status={t_mcp.status}")

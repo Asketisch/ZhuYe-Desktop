@@ -23,6 +23,40 @@ import urllib.request
 import desktop_e2e_lib as lib
 
 
+def _listening_ports_of(pid: int, ports: tuple[int, ...]) -> list[int]:
+    """返回指定进程正在监听的候选端口，避免把并行场景的端口误判成本会话。"""
+    if pid <= 0:
+        return []
+    want = set(ports)
+    inodes: dict[str, int] = {}
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lines = open(table, encoding="utf-8").read().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            parts = line.split()
+            if len(parts) < 10 or parts[3] != "0A":
+                continue
+            port = int(parts[1].split(":")[1], 16)
+            if port in want:
+                inodes[parts[9]] = port
+    found: list[int] = []
+    fd_dir = f"/proc/{pid}/fd"
+    try:
+        names = os.listdir(fd_dir)
+    except OSError:
+        return []
+    for name in names:
+        try:
+            target = os.readlink(os.path.join(fd_dir, name))
+        except OSError:
+            continue
+        if target.startswith("socket:[") and target[8:-1] in inodes:
+            found.append(inodes[target[8:-1]])
+    return sorted(set(found))
+
+
 def _text(value: str) -> dict:
     return {"type": "text", "text": value}
 
@@ -308,6 +342,17 @@ def _run_remote_ssh_and_status_server(cx: lib.DesktopCtx) -> None:
     # 先验证空白安装默认不启用扩展且不暴露远端状态，再通过本地产物安装并启用 remote-connect。
     st_before = app.invoke("zhuye_remote_connect_status") or {}
     assert not st_before.get("enabled"), f"clean install should not enable remote-connect: {st_before}"
+    status_port_before = app.invoke("zhuye_status_server_state")
+    # 并行场景可能占用常见端口；只把属于当前桥进程的监听算作本会话远程端口。
+    listening = _listening_ports_of(app.proc.pid if app.proc else 0, (4732, 7420, 8787, 18765))
+    cx.checks.add(
+        "未安装 remote-connect 时扩展未启用且状态端口未监听",
+        st_before.get("enabled") is False
+        and status_port_before is None
+        and st_before.get("sidecarRunning") is False
+        and not listening,
+        f"status={st_before}, status_port={status_port_before}, listening={listening}",
+    )
     app.invoke("zhuye_remote_connect_install_local", {"autoEnable": True})
 
     # 1) Host 选项保存 + known_hosts 预检/信任 + test + connect(模型同步) + 文件/Git 代理 + --resume
@@ -517,8 +562,11 @@ def _run_remote_ssh_and_status_server(cx: lib.DesktopCtx) -> None:
     b_stat = app.invoke("zhuye_browser_status")
     cx.checks.add(
         "zhuye_browser_env / zhuye_browser_status 无浏览器实例边界安全返回",
-        isinstance(b_env, dict) and isinstance(b_stat, dict),
-        f"env={b_env}, stat={b_stat}",
+        isinstance(b_env, dict)
+        and isinstance(b_stat, dict)
+        and b_stat.get("running") is False
+        and not b_stat.get("url"),
+        f"env={b_env}, stat={b_stat}, running={b_stat.get('running') if isinstance(b_stat, dict) else None}",
     )
 
 

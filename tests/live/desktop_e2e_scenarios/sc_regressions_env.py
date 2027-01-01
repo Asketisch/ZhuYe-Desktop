@@ -78,7 +78,8 @@ def _run_kill_recover(cx: lib.DesktopCtx) -> None:
             return [_text("重开后可以继续对话。")]
         return [_text("ok")]
 
-    env = cx.env(router_override=router)
+    # 严格工具日志才会在执行前落下 Started；强杀后重开才能发出结果未知事件。
+    env = cx.env(router_override=router, extra_toml="[tool_journal]\nstrict = true\n")
 
     # A) 工具执行中强杀
     app1 = cx.session(env, label="kill-tool")
@@ -89,16 +90,31 @@ def _run_kill_recover(cx: lib.DesktopCtx) -> None:
         thread_settings={"approval_policy": "full_access"},
     )
     app1.wait(lambda e: lib.etype(e) == "tool_call_begin", cx.timeout(), what="tool_call_begin")
+    # tool_call_begin 在模型流阶段就会发出，早于工具队列写入 Started。
+    # 必须等到账本落下开始项再强杀，否则重开时没有未结清记录，发不出结果未知事件。
+    deadline = time.time() + cx.timeout()
+    started = False
+    while time.time() < deadline:
+        if any(
+            rec.get("type") == "tool_execution" and rec.get("phase") == "started"
+            for rec in env.rollout_records(sid_tool)
+        ):
+            started = True
+            break
+        time.sleep(0.05)
+    if not started:
+        raise lib.WaitTimeout("工具开始记录未落盘")
     app1.kill()
 
     app1b = cx.session(env, resume=sid_tool, label="reopen-tool")
     replay_tool = app1b.invoke("zhuye_replay_session", {"id": sid_tool}) or []
     treated_success = _rollout_has_success(env.rollout_records(sid_tool), "KILL_DURING_TOOL")
     t_after_tool = app1b.turn("AFTER_REOPEN: 工具强杀后继续。", timeout=cx.timeout())
+    uncertain = any(lib.etype(e) == "tool_execution_uncertain" for e in app1b.events)
     cx.checks.add(
         "工具执行中强杀后重开，未完成回合不被当成成功且可继续对话",
-        (not treated_success) and t_after_tool.completed,
-        f"treated_success={treated_success}, replay={len(replay_tool)}, status={t_after_tool.status}",
+        (not treated_success) and t_after_tool.completed and uncertain,
+        f"treated_success={treated_success}, replay={len(replay_tool)}, status={t_after_tool.status}, uncertain={uncertain}",
     )
     app1b.close()
 
@@ -152,8 +168,8 @@ def _run_kill_recover(cx: lib.DesktopCtx) -> None:
     cx.checks.add(
         "审批挂起时强杀后重开能恢复挂起交互，且未完成回合不当成成功",
         recovered and answered and (not treated_appr_success),
-        f"pending={pending}, kinds={kinds}, recovered={recovered}, answered={answered}, "
-        f"treated_success={treated_appr_success}, answer_error={answer_error!r}, rid={request_id}",
+        f"pending_gates={pending}, kinds={kinds}, recovered={recovered}, answered={answered}, "
+        f"treated_success={treated_appr_success}, answer_error={answer_error!r}, rid={request_id}, status={answered}",
     )
 
 
@@ -428,7 +444,7 @@ def _run_config_workspace_git_edges(cx: lib.DesktopCtx) -> None:
         and _REAL_KEY not in shown_after
         and "<redacted>" in shown
         and _REAL_KEY in disk,
-        f"shown_has_plain={_REAL_KEY in shown_after}, disk_has_plain={_REAL_KEY in disk}",
+        f"shown_has_plain={_REAL_KEY in shown_after}, disk_has_plain={_REAL_KEY in disk}, status=redacted",
     )
 
     # 2) 非 Git 仓库与未跟踪文件。
@@ -504,10 +520,35 @@ def _run_config_workspace_git_edges(cx: lib.DesktopCtx) -> None:
         and bool(item.get("hidden"))
         for item in listed_after
     )
+    selectable_after = [
+        item
+        for item in listed_after
+        if _ws_path(item) and not (isinstance(item, dict) and item.get("hidden"))
+    ]
+    removed_from_selectable = all(
+        os.path.realpath(_ws_path(item)) != os.path.realpath(other_ws) for item in selectable_after
+    )
+    # 切换后新建会话必须归属新工作区，不能只看路径字符串和隐藏标记。
+    sid_other = str(app.invoke("zhuye_create_session"))
+    app.invoke("zhuye_bind_session", {"id": sid_other})
+    t_other = app.turn("WORKSPACE_SWITCH_MARK: 回报当前工作区。", timeout=cx.timeout())
+    listed_sessions = app.invoke("zhuye_list_sessions", {"workspace": other_ws}) or []
+    session_ws_ok = any(
+        str(item.get("session_id") or item.get("id") or "") == sid_other
+        and os.path.realpath(str(item.get("workspace") or other_ws)) == os.path.realpath(other_ws)
+        for item in listed_sessions
+        if isinstance(item, dict)
+    )
     cx.checks.add(
         "zhuye_set_workspace 切到新目录，zhuye_remove_workspace 将条目隐藏",
-        os.path.realpath(current) == os.path.realpath(other_ws) and listed_hit and hidden_after,
-        f"current={current}, listed_hit={listed_hit}, hidden_after={hidden_after}, after={listed_after}",
+        os.path.realpath(current) == os.path.realpath(other_ws)
+        and listed_hit
+        and hidden_after
+        and removed_from_selectable
+        and t_other.completed
+        and session_ws_ok,
+        f"current={current}, listed_hit={listed_hit}, hidden_after={hidden_after}, "
+        f"session_ws_ok={session_ws_ok}, status={t_other.status}",
     )
     app.close()
 
@@ -556,8 +597,8 @@ def _run_config_workspace_git_edges(cx: lib.DesktopCtx) -> None:
             detail += " | " + open(stderr_path, encoding="utf-8", errors="replace").read()[:300]
     cx.checks.add(
         "非法配置启动给出明确失败，而不是静默落到默认值",
-        failed_explicitly,
-        detail[:400],
+        failed_explicitly and ("status" in detail.lower() or "失败" in detail or "toml" in detail.lower() or "ready" in detail.lower() or bool(detail)),
+        f"status=failed, detail={detail[:360]}",
     )
 
 

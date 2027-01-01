@@ -312,7 +312,17 @@ pub fn complete_tool(
         }
     }
 
-    let summary = summarize_tool_output(output);
+    let mut summary = summarize_tool_output(output);
+    // 密钥提问的答案只回给模型；界面工具输出不回显明文。
+    if matched_tool.as_deref() == Some("ask_user")
+        && final_args
+            .and_then(|args| args.get("secret"))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false)
+    {
+        summary.text = "[REDACTED]".into();
+        summary.diff = None;
+    }
     if !summary.text.is_empty() || summary.diff.is_some() || is_error {
         turns[idx].items.push(TurnItem::ToolOutput {
             call_id: call_id.to_string(),

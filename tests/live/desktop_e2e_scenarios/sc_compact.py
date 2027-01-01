@@ -104,11 +104,6 @@ def _run_compact_auto_manual(cx: lib.DesktopCtx) -> None:
         timeout=30.0,
         what="zhuye_compact 事件确认",
     )
-    cx.checks.add(
-        "zhuye_compact 命令受理并返回 context_compacted 事件",
-        bool(ack),
-        f"msg={lib._msg(ack)}",
-    )
 
     # 4) 压缩后下一轮：pre_loop 执行真实压缩 + ActiveFileRecovery 重注。
     probe_turn = app.turn(
@@ -116,9 +111,23 @@ def _run_compact_auto_manual(cx: lib.DesktopCtx) -> None:
         timeout=cx.timeout(),
     )
     compactions.extend(probe_turn.compactions)
+    # Op::Compact 先发 noop 受理；真正压缩发生在下一轮 pre_loop，必须看到非 noop 策略。
+    manual_real = [
+        c
+        for c in probe_turn.compactions
+        if str(c.get("strategy") or "").lower() not in ("", "noop")
+    ]
+    cx.checks.add(
+        "zhuye_compact 预约后下一轮发生真实压缩且上下文被裁剪",
+        probe_turn.completed
+        and ack is not None
+        and bool(manual_real)
+        and (not cx.gateway or mid_uuid not in probe_turn.final_text),
+        f"ack={lib._msg(ack)}, real={manual_real[:2]}, mid_kept={mid_uuid in probe_turn.final_text}",
+    )
     cx.checks.add(
         "小窗口触发真实上下文压缩（strategy != noop）",
-        bool(compactions),
+        any(str(c.get("strategy") or "").lower() not in ("", "noop") for c in compactions),
         f"compactions={compactions[:3]}",
     )
     if cx.gateway:
@@ -384,7 +393,7 @@ def _run_rewind_and_budgets(cx: lib.DesktopCtx) -> None:
     cx.checks.add(
         f"session_total_tokens={budget_tok} 耗尽后下一轮被预算门拦截",
         tb_first.terminal is not None and blocked,
-        f"t2_status={tb_second.status}, errors={tb_second.error_codes}, aborted={tb_second.aborted_reason}",
+        f"t2_status={tb_second.status}, errors={tb_second.error_codes}, aborted={tb_second.aborted_reason}, quota_exhausted={any(lib.etype(e)=='quota_exhausted' for e in app_tb.events)}, task_budget_snapshot={any(lib.etype(e)=='task_budget_snapshot' for e in app_tb.events)}",
     )
 
 

@@ -1,0 +1,5442 @@
+{
+  "version": 1,
+  "comment": "Agent 使用清单的机器可读事实源。仍为 pending 的项必须写明缺口，静态检查因此保持失败，直到该路径出现足够的行为断言。",
+  "assertion_kinds_allowed": [
+    "behavior",
+    "ui_state"
+  ],
+  "assertion_kinds_rejected": [
+    "command_called",
+    "exit_code",
+    "contract_replay"
+  ],
+  "items": [
+    {
+      "id": "session.create",
+      "group": "会话与工作区",
+      "path": "新建会话",
+      "trigger": "创建会话并发送首轮",
+      "must_see": "首轮回合成功结束",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+          "case": "session_lifecycle_full",
+          "assertion": "behavior",
+          "checks": [
+            "首会话回合正常结束"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session.bind",
+      "group": "会话与工作区",
+      "path": "绑定会话",
+      "trigger": "绑定到另一会话",
+      "must_see": "绑定成功且新会话权限模式可读",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+          "case": "background_session_switch",
+          "assertion": "behavior",
+          "checks": [
+            "运行中从会话 A 切到会话 B（zhuye_bind_session 成功不取消 A）"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session.restore",
+      "group": "会话与工作区",
+      "path": "恢复会话",
+      "trigger": "重开后绑定历史会话",
+      "must_see": "历史上下文进入下一轮请求",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+          "case": "cross_process_restart",
+          "assertion": "behavior",
+          "checks": [
+            "进程 2 重启后下一轮请求体带上跨进程暗号"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session.rename",
+      "group": "会话与工作区",
+      "path": "重命名会话",
+      "trigger": "手动改名",
+      "must_see": "列表标题变为新名称",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+          "case": "session_lifecycle_full",
+          "assertion": "behavior",
+          "checks": [
+            "AI 标题生成与 zhuye_rename_session 生效"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session.fork_at_turn",
+      "group": "会话与工作区",
+      "path": "按回合分叉",
+      "trigger": "从指定回合分叉",
+      "must_see": "新会话只保留目标回合及之前历史",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_session.py",
+          "case": "usage_session_fork_import",
+          "assertion": "behavior",
+          "checks": [
+            "按回合分叉后新会话只保留目标回合及之前历史"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session.archive",
+      "group": "会话与工作区",
+      "path": "归档会话",
+      "trigger": "归档已有会话",
+      "must_see": "活跃列表消失且归档列表出现",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+          "case": "session_lifecycle_full",
+          "assertion": "behavior",
+          "checks": [
+            "archive / list_archived / unarchive / delete_session 完整闭环"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session.unarchive",
+      "group": "会话与工作区",
+      "path": "取消归档",
+      "trigger": "取消归档",
+      "must_see": "会话回到活跃列表",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+          "case": "session_lifecycle_full",
+          "assertion": "behavior",
+          "checks": [
+            "archive / list_archived / unarchive / delete_session 完整闭环"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session.delete",
+      "group": "会话与工作区",
+      "path": "删除会话",
+      "trigger": "删除会话",
+      "must_see": "列表不再包含该会话",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+          "case": "session_lifecycle_full",
+          "assertion": "behavior",
+          "checks": [
+            "archive / list_archived / unarchive / delete_session 完整闭环"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session.search",
+      "group": "会话与工作区",
+      "path": "搜索会话",
+      "trigger": "按正文关键词搜索",
+      "must_see": "命中包含该会话",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+          "case": "session_lifecycle_full",
+          "assertion": "behavior",
+          "checks": [
+            "fork / replay / search / export_json / export_markdown 全链通过"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session.export",
+      "group": "会话与工作区",
+      "path": "导出会话",
+      "trigger": "导出 JSON 与 Markdown",
+      "must_see": "导出文件落盘",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+          "case": "session_lifecycle_full",
+          "assertion": "behavior",
+          "checks": [
+            "fork / replay / search / export_json / export_markdown 全链通过"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session.import_external",
+      "group": "会话与工作区",
+      "path": "外部会话导入",
+      "trigger": "导入外部会话",
+      "must_see": "导入后可恢复并继续对话",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_session.py",
+          "case": "usage_session_fork_import",
+          "assertion": "behavior",
+          "checks": [
+            "外部会话导入后可恢复并继续对话"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace.switch",
+      "group": "会话与工作区",
+      "path": "切换工作区",
+      "trigger": "切换到另一工作区",
+      "must_see": "后续会话归属新工作区",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+          "case": "config_workspace_and_git_edges",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_set_workspace 切到新目录，zhuye_remove_workspace 将条目隐藏"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace.remove",
+      "group": "会话与工作区",
+      "path": "移除工作区",
+      "trigger": "从历史中移除工作区",
+      "must_see": "该工作区不再出现在可选列表",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+          "case": "config_workspace_and_git_edges",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_set_workspace 切到新目录，zhuye_remove_workspace 将条目隐藏"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace.multi_dir",
+      "group": "会话与工作区",
+      "path": "多目录工作区",
+      "trigger": "添加附加目录",
+      "must_see": "附加目录去重且其中文件可被读取",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_tools_ws.py",
+          "case": "workspace_files_and_media",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_set_workspace_dirs 校验去重且 zhuye_current_workspace_dirs 回读一致",
+            "附加工作区目录进入沙箱可读 + 内联 image 与 image_view 工具正常"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace.unassigned",
+      "group": "会话与工作区",
+      "path": "无归属会话",
+      "trigger": "在未绑定工作区时开会话",
+      "must_see": "会话进入无归属隔离目录且可对话",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_session.py",
+          "case": "usage_session_fork_import",
+          "assertion": "behavior",
+          "checks": [
+            "未绑定工作区时开会话进入隔离目录且首轮完成"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session.background_continue",
+      "group": "会话与工作区",
+      "path": "切走后原会话在后台继续",
+      "trigger": "运行中切到另一会话",
+      "must_see": "后台会话推送 turn_complete",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+          "case": "background_session_switch",
+          "assertion": "behavior",
+          "checks": [
+            "后台会话 A 持续运行并经 zhuye_session_event 推送终态"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session.switch_back_no_crosstalk",
+      "group": "会话与工作区",
+      "path": "切回后内容不串台",
+      "trigger": "切回原会话再发一轮",
+      "must_see": "回复只属于原会话且不双发",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+          "case": "background_session_switch",
+          "assertion": "behavior",
+          "checks": [
+            "切回会话 A promote 后无事件双发且正常完成"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session.reopen_graceful",
+      "group": "会话与工作区",
+      "path": "正常退出后重开",
+      "trigger": "正常关闭后用同一数据目录重开",
+      "must_see": "下一轮请求包含上一轮上下文",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+          "case": "cross_process_restart",
+          "assertion": "behavior",
+          "checks": [
+            "进程 2 重启后下一轮请求体带上跨进程暗号"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session.reopen_killed",
+      "group": "会话与工作区",
+      "path": "进程被强杀后重开",
+      "trigger": "强杀桥进程后重开",
+      "must_see": "未完成回合不被当成成功，挂起交互可恢复",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+          "case": "kill_recover_pending_interactions",
+          "assertion": "behavior",
+          "checks": [
+            "工具执行中强杀后重开，未完成回合不被当成成功且可继续对话",
+            "审批挂起时强杀后重开能恢复挂起交互，且未完成回合不当成成功"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session.reopen_interrupted_turn",
+      "group": "会话与工作区",
+      "path": "重开后未完成回合显示为中断",
+      "trigger": "带着未完成回合重开",
+      "must_see": "界面把该回合标成中断",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_recover.rs",
+          "case": "reopen_marks_interrupted_turn_as_aborted",
+          "assertion": "ui_state",
+          "checks": [
+            "界面把该回合标成中断"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session.reopen_pending_gates",
+      "group": "会话与工作区",
+      "path": "重开后挂起的审批和提问还在",
+      "trigger": "审批或提问未答时重开",
+      "must_see": "界面重新出现对应闸门",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_recover.rs",
+          "case": "reopen_restores_pending_approval_gate",
+          "assertion": "ui_state",
+          "checks": [
+            "界面重新出现对应闸门"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input.plain_text",
+      "group": "输入与提交",
+      "path": "纯文本发送",
+      "trigger": "提交纯文本",
+      "must_see": "回合成功并得到助手回复",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+          "case": "session_lifecycle_full",
+          "assertion": "behavior",
+          "checks": [
+            "首会话回合正常结束"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input.multi_turn",
+      "group": "输入与提交",
+      "path": "多轮对话",
+      "trigger": "同一会话连续两轮",
+      "must_see": "第二轮历史仍含第一轮标记",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_compact.py",
+          "case": "rewind_and_budgets",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_rewind 前 replay 包含两轮历史标记"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input.image",
+      "group": "输入与提交",
+      "path": "图片输入",
+      "trigger": "提交内联图片",
+      "must_see": "回合完成且图片被工具读到",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_tools_ws.py",
+          "case": "workspace_files_and_media",
+          "assertion": "behavior",
+          "checks": [
+            "附加工作区目录进入沙箱可读 + 内联 image 与 image_view 工具正常"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input.local_image",
+      "group": "输入与提交",
+      "path": "本地图片",
+      "trigger": "提交 LocalImage 路径",
+      "must_see": "请求带上该本地图片且回合完成",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_session.py",
+          "case": "usage_input_payloads",
+          "assertion": "behavior",
+          "checks": [
+            "提交 LocalImage 路径后请求带上该图片且回合完成"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input.file_ref",
+      "group": "输入与提交",
+      "path": "文件引用",
+      "trigger": "提交 File 载荷",
+      "must_see": "后续请求包含该文件路径且回合完成",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_session.py",
+          "case": "usage_input_payloads",
+          "assertion": "behavior",
+          "checks": [
+            "提交 File 载荷后后续请求包含该文件路径或正文"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input.skill_ref",
+      "group": "输入与提交",
+      "path": "技能引用",
+      "trigger": "提交 Skill 载荷",
+      "must_see": "技能正文进入本轮上下文",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_session.py",
+          "case": "usage_input_payloads",
+          "assertion": "behavior",
+          "checks": [
+            "提交 Skill 载荷后技能正文进入本轮上下文"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input.slash_command",
+      "group": "输入与提交",
+      "path": "斜杠命令",
+      "trigger": "发送 /demo:hello",
+      "must_see": "命令被展开且参数进入回合",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "skills_and_plugins",
+          "assertion": "behavior",
+          "checks": [
+            "WASM 工具 demo_echo 进程内执行 + /demo:hello 展开 + /prompt 提示词层查询重载"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input.at_file",
+      "group": "输入与提交",
+      "path": "@ 文件引用",
+      "trigger": "输入 @ 选择文件",
+      "must_see": "提交载荷含该文件且模型读到内容",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_input.rs",
+          "case": "at_file_mention_sends_file_payload_and_model_reads_content",
+          "assertion": "ui_state",
+          "checks": [
+            "提交载荷含该文件且模型读到内容"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input.bang_local",
+      "group": "输入与提交",
+      "path": "! 本地命令",
+      "trigger": "输入 ! 执行本地命令",
+      "must_see": "命令输出进入会话且不误发给模型当普通文本",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_input.rs",
+          "case": "bang_local_command_shows_output_without_sending_plain_text",
+          "assertion": "ui_state",
+          "checks": [
+            "命令输出进入会话且不误发给模型当普通文本"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input.queue_while_running",
+      "group": "输入与提交",
+      "path": "回合进行中再次发送进入队列",
+      "trigger": "运行中再发一条",
+      "must_see": "第二条进入队列且界面可见排队",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_stream.rs",
+          "case": "send_while_running_queues_then_auto_sends_after_success",
+          "assertion": "ui_state",
+          "checks": [
+            "运行中再发进入队列"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input.queue_auto_send",
+      "group": "输入与提交",
+      "path": "首轮成功后自动发出队列消息",
+      "trigger": "首轮成功",
+      "must_see": "排队消息自动发出并完成",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_stream.rs",
+          "case": "send_while_running_queues_then_auto_sends_after_success",
+          "assertion": "ui_state",
+          "checks": [
+            "首轮成功后自动发出队列消息"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input.steer",
+      "group": "输入与提交",
+      "path": "回合中转向",
+      "trigger": "回合中 steer",
+      "must_see": "转向文本进入上下文且回合继续",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+          "case": "steer_priorities",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_steer(now) 注入上下文且无 <system-reminder> 包裹"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input.steer_fail_keeps_message",
+      "group": "输入与提交",
+      "path": "转向失败后消息不丢失",
+      "trigger": "转向提交失败",
+      "must_see": "原文仍留在输入区或队列",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_input.rs",
+          "case": "steer_failure_keeps_original_message",
+          "assertion": "ui_state",
+          "checks": [
+            "原文仍留在输入区或队列"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input.submit_fail_rollback",
+      "group": "输入与提交",
+      "path": "提交失败后界面回滚",
+      "trigger": "提交失败",
+      "must_see": "界面撤回乐观消息",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_input.rs",
+          "case": "submit_failure_rolls_back_optimistic_message",
+          "assertion": "ui_state",
+          "checks": [
+            "界面撤回乐观消息"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input.submit_fail_no_pollute_other",
+      "group": "输入与提交",
+      "path": "提交失败不污染后来切换到的会话",
+      "trigger": "失败后立刻切会话",
+      "must_see": "新会话不出现失败草稿",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_input.rs",
+          "case": "submit_failure_does_not_pollute_next_session",
+          "assertion": "ui_state",
+          "checks": [
+            "新会话不出现失败草稿"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "turn.stream_text",
+      "group": "对话过程",
+      "path": "流式正文",
+      "trigger": "模型分块输出正文",
+      "must_see": "界面消息列表出现最终文本",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_stream.rs",
+          "case": "chunked_stream_shows_final_text_and_completes_turn",
+          "assertion": "ui_state",
+          "checks": [
+            "流式正文出现且回合完成"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "turn.thinking_delta",
+      "group": "对话过程",
+      "path": "思考增量",
+      "trigger": "模型输出思考增量",
+      "must_see": "界面出现可折叠思考块",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "thinking_deltas_render_collapsible_block",
+          "assertion": "ui_state",
+          "checks": [
+            "界面出现可折叠思考块"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "turn.tool_args_delta",
+      "group": "对话过程",
+      "path": "工具参数增量",
+      "trigger": "工具参数分片到达",
+      "must_see": "活动行展示参数预览",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "tool_args_and_output_deltas_show_in_activity",
+          "assertion": "ui_state",
+          "checks": [
+            "活动行展示参数预览"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "turn.tool_output_delta",
+      "group": "对话过程",
+      "path": "工具输出增量",
+      "trigger": "工具输出分片到达",
+      "must_see": "活动行展示增量输出",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "tool_args_and_output_deltas_show_in_activity",
+          "assertion": "ui_state",
+          "checks": [
+            "活动行展示增量输出"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "turn.tool_success",
+      "group": "对话过程",
+      "path": "工具成功",
+      "trigger": "调用核心工具",
+      "must_see": "工具无报错且回合完成",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_tools_ws.py",
+          "case": "tools_builtin_core",
+          "assertion": "behavior",
+          "checks": [
+            "全套核心内建工具无报错调用完成"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "turn.tool_failure",
+      "group": "对话过程",
+      "path": "工具失败",
+      "trigger": "工具返回错误",
+      "must_see": "工具行标失败且回合可继续",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_guard_hooks.py",
+          "case": "hooks_lifecycle",
+          "assertion": "behavior",
+          "checks": [
+            "PreToolUse deny(零副作用) / ask(zhuye_hook_approval 放行) / 非零退出 fail-closed 全生效"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "turn.tool_denied",
+      "group": "对话过程",
+      "path": "工具被拒绝",
+      "trigger": "审批拒绝",
+      "must_see": "文件未落盘且工具结果报错",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+          "case": "approval_allow_deny_bubble",
+          "assertion": "behavior",
+          "checks": [
+            "prompt 档拒绝 bash 后未落盘且工具结果报错"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "turn.interrupt_then_continue",
+      "group": "对话过程",
+      "path": "中断后可以继续对话",
+      "trigger": "回合中中断后再发一轮",
+      "must_see": "先 turn_aborted，随后新回合成功",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+          "case": "interrupt_and_recover",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_interrupt 触发 turn_aborted(user_interrupt) 且无 turn_complete",
+            "中断后同一会话可继续正常回合"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "turn.rewind_then_continue",
+      "group": "对话过程",
+      "path": "回退到指定回合后可以继续对话",
+      "trigger": "rewind 后再发一轮",
+      "must_see": "目标回合之后历史消失且新回合成功",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_compact.py",
+          "case": "rewind_and_budgets",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_rewind 截断目标回合及之后历史并保持会话可续聊"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "turn.compact_manual",
+      "group": "对话过程",
+      "path": "手动压缩",
+      "trigger": "调用 compact",
+      "must_see": "真实压缩发生且后续上下文被裁剪",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_compact.py",
+          "case": "compact_auto_and_manual",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_compact 预约后下一轮发生真实压缩且上下文被裁剪"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "turn.compact_auto",
+      "group": "对话过程",
+      "path": "自动压缩",
+      "trigger": "上下文超过窗口",
+      "must_see": "出现非 noop 压缩且中段被裁剪",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_compact.py",
+          "case": "compact_auto_and_manual",
+          "assertion": "behavior",
+          "checks": [
+            "小窗口触发真实上下文压缩（strategy != noop）",
+            "压缩后首轮钉住且超大中段被裁剪"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "turn.compact_reread_active_file",
+      "group": "对话过程",
+      "path": "压缩后活跃文件被读回",
+      "trigger": "压缩后继续对话",
+      "must_see": "后续请求仍含活跃文件标记",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_compact.py",
+          "case": "compact_auto_and_manual",
+          "assertion": "behavior",
+          "checks": [
+            "压缩后 ActiveFileRecovery 保留活跃文件上下文"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "turn.incomplete_prompt",
+      "group": "对话过程",
+      "path": "非成功终态出现未完成提示",
+      "trigger": "回合以非成功结束",
+      "must_see": "界面出现未完成提示",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_stream.rs",
+          "case": "unsuccessful_terminal_state_shows_incomplete_hint",
+          "assertion": "ui_state",
+          "checks": [
+            "非成功终态出现未完成提示"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "turn.incomplete_continue",
+      "group": "对话过程",
+      "path": "非成功终态后可以继续",
+      "trigger": "未完成提示后继续发送",
+      "must_see": "下一轮可以开始",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "incomplete_turn_can_continue_next_round",
+          "assertion": "ui_state",
+          "checks": [
+            "下一轮可以开始"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "turn.workspace_changes",
+      "group": "对话过程",
+      "path": "交付物变更出现在回合结果里",
+      "trigger": "回合改动工作区文件",
+      "must_see": "回合结果列出变更与交付物",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "workspace_changes_card_lists_turn_deliverable",
+          "assertion": "ui_state",
+          "checks": [
+            "回合结果列出变更与交付物"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.tool_approve_once",
+      "group": "交互闸门",
+      "path": "工具审批允许一次",
+      "trigger": "prompt 档批准",
+      "must_see": "命令落盘且回合完成",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+          "case": "approval_allow_deny_bubble",
+          "assertion": "behavior",
+          "checks": [
+            "prompt 档批准非只读 bash 后命令落盘"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.tool_approve_session",
+      "group": "交互闸门",
+      "path": "工具审批本会话允许",
+      "trigger": "选择本会话允许",
+      "must_see": "同会话后续同类工具不再弹审批",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_approval_variants",
+          "assertion": "behavior",
+          "checks": [
+            "本会话允许后同类工具不再弹审批且命令完成"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.tool_deny",
+      "group": "交互闸门",
+      "path": "工具审批拒绝",
+      "trigger": "拒绝工具",
+      "must_see": "副作用未发生且结果报错",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+          "case": "approval_allow_deny_bubble",
+          "assertion": "behavior",
+          "checks": [
+            "prompt 档拒绝 bash 后未落盘且工具结果报错"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.tool_approve_edited",
+      "group": "交互闸门",
+      "path": "修改参数后批准",
+      "trigger": "编辑 JSON 参数再批准",
+      "must_see": "按修改后参数执行",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_approval_variants",
+          "assertion": "behavior",
+          "checks": [
+            "修改参数后批准按新参数执行"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.hook_allow",
+      "group": "交互闸门",
+      "path": "钩子审批允许",
+      "trigger": "钩子询问后放行",
+      "must_see": "被询问工具继续执行",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_guard_hooks.py",
+          "case": "hooks_lifecycle",
+          "assertion": "behavior",
+          "checks": [
+            "PreToolUse deny(零副作用) / ask(zhuye_hook_approval 放行) / 非零退出 fail-closed 全生效"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.hook_deny",
+      "group": "交互闸门",
+      "path": "钩子审批拒绝",
+      "trigger": "钩子询问后拒绝",
+      "must_see": "工具不产生副作用",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_approval_variants",
+          "assertion": "behavior",
+          "checks": [
+            "钩子审批拒绝后工具不产生副作用"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.plan_enter",
+      "group": "交互闸门",
+      "path": "计划进入",
+      "trigger": "触发进入计划",
+      "must_see": "出现 plan_request 并切入 plan 模式",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+          "case": "plan_readonly_and_dynamic",
+          "assertion": "behavior",
+          "checks": [
+            "EnterPlanMode 触发 plan_request 并切入 plan 模式"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.plan_draft",
+      "group": "交互闸门",
+      "path": "计划草稿",
+      "trigger": "PlanWrite",
+      "must_see": "草稿落盘且发出 plan_draft_updated",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+          "case": "plan_readonly_and_dynamic",
+          "assertion": "behavior",
+          "checks": [
+            "PlanWrite 落盘 .zhuye/plan/draft.md 且发 plan_draft_updated"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.plan_review",
+      "group": "交互闸门",
+      "path": "计划审阅",
+      "trigger": "提交计划待审",
+      "must_see": "plan_ready 含非空 markdown",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+          "case": "plan_dev_commit",
+          "assertion": "behavior",
+          "checks": [
+            "plan 正式产出(markdown 非空)"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.plan_approve",
+      "group": "交互闸门",
+      "path": "计划批准",
+      "trigger": "批准计划",
+      "must_see": "发出 plan_approved 并离开审阅",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+          "case": "plan_dev_commit",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_plan_approval(auto_mode) 生效切到 auto 默认档"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.plan_reject",
+      "group": "交互闸门",
+      "path": "计划打回",
+      "trigger": "打回计划",
+      "must_see": "plan_rejected 配对且不落盘",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+          "case": "plan_revise",
+          "assertion": "behavior",
+          "checks": [
+            "打回 plan: plan_rejected 与 plan_id 配对",
+            "打回后未产生任何文件"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.plan_idle_approve_exec",
+      "group": "交互闸门",
+      "path": "空闲时批准后开始执行",
+      "trigger": "计划已就绪后空闲批准",
+      "must_see": "开始执行并产生产物",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+          "case": "plan_idle_unmatched_isolation",
+          "assertion": "behavior",
+          "checks": [
+            "空闲时批准计划后开始执行"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.plan_unmatched_error",
+      "group": "交互闸门",
+      "path": "未命中的计划审批必须报错",
+      "trigger": "对不存在的 plan_id 批准",
+      "must_see": "返回明确错误且不静默丢弃",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+          "case": "plan_idle_unmatched_isolation",
+          "assertion": "behavior",
+          "checks": [
+            "未命中的计划审批必须报错，不能静默丢弃"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.ask_structured",
+      "group": "交互闸门",
+      "path": "结构化提问",
+      "trigger": "模型发起 ask_user_question",
+      "must_see": "作答后回合完成",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+          "case": "ask_user_roundtrip",
+          "assertion": "behavior",
+          "checks": [
+            "结构化提问 ask_user_question → zhuye_ask_user_question_response 闭环"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.ask_freetext",
+      "group": "交互闸门",
+      "path": "自由文本提问",
+      "trigger": "模型发起 ask_user",
+      "must_see": "作答后回合完成",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+          "case": "ask_user_roundtrip",
+          "assertion": "behavior",
+          "checks": [
+            "自由文本 ask_user → zhuye_ask_user_input_response 闭环"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.ask_secret",
+      "group": "交互闸门",
+      "path": "密钥提问",
+      "trigger": "secret 模式提问",
+      "must_see": "输入被掩码且答案不回显明文",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "secret_ask_user_masks_input_and_hides_plaintext",
+          "assertion": "ui_state",
+          "checks": [
+            "输入被掩码且答案不回显明文"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.ask_timeout",
+      "group": "交互闸门",
+      "path": "提问超时",
+      "trigger": "提问后不作答直至超时",
+      "must_see": "闸门关闭且回合按超时收口",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_ask_timeout_elicit",
+          "assertion": "behavior",
+          "checks": [
+            "提问超时后闸门关闭且回合按超时收口"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.mcp_elicit_accept",
+      "group": "交互闸门",
+      "path": "MCP 征询接受",
+      "trigger": "MCP 征询后接受",
+      "must_see": "服务端收到字段且敏感值脱敏",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "mcp_and_lsp_full",
+          "assertion": "behavior",
+          "checks": [
+            "MCP 工具 / Resources / Prompts / Elicitation(zhuye_mcp_elicitation_response) 全闭环"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.mcp_elicit_decline",
+      "group": "交互闸门",
+      "path": "MCP 征询拒绝",
+      "trigger": "拒绝征询",
+      "must_see": "工具按拒绝收口",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_ask_timeout_elicit",
+          "assertion": "behavior",
+          "checks": [
+            "MCP 征询拒绝后工具按拒绝收口"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.mcp_elicit_cancel",
+      "group": "交互闸门",
+      "path": "MCP 征询取消",
+      "trigger": "取消征询",
+      "must_see": "按取消收口",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_ask_timeout_elicit",
+          "assertion": "behavior",
+          "checks": [
+            "MCP 征询取消后按取消收口"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.mcp_elicit_timeout",
+      "group": "交互闸门",
+      "path": "MCP 征询超时",
+      "trigger": "征询后不作答",
+      "must_see": "TTL 到期按 cancel 兜底",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_ask_timeout_elicit",
+          "assertion": "behavior",
+          "checks": [
+            "MCP 征询超时后按 cancel 兜底收口"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.permission_mode_switch",
+      "group": "交互闸门",
+      "path": "权限模式切换",
+      "trigger": "切换权限模式",
+      "must_see": "发出 permission_mode_changed 且后续回合按新档执行",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+          "case": "approval_allow_deny_bubble",
+          "assertion": "behavior",
+          "checks": [
+            "bubble 档非高危自动放行且发 permission_bubble"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.new_session_inherit",
+      "group": "交互闸门",
+      "path": "新会话继承权限和思考强度",
+      "trigger": "改权限与强度后新建会话",
+      "must_see": "新会话沿用当前权限与强度",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_pending_and_inherit",
+          "assertion": "behavior",
+          "checks": [
+            "新建会话沿用当前权限与思考强度"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.pending_switch_session",
+      "group": "交互闸门",
+      "path": "审批或提问挂起时切换会话",
+      "trigger": "闸门未答时切走再切回",
+      "must_see": "原闸门仍在且不串到另一会话",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "pending_approval_stays_on_original_session_after_switch",
+          "assertion": "ui_state",
+          "checks": [
+            "原闸门仍在且不串到另一会话"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.pending_switch_model",
+      "group": "交互闸门",
+      "path": "审批或提问挂起时切换模型",
+      "trigger": "闸门未答时切模型",
+      "must_see": "在途闸门不被取消",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_pending_and_inherit",
+          "assertion": "behavior",
+          "checks": [
+            "审批挂起时切换模型与重载配置都不取消在途闸门"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.pending_reload_config",
+      "group": "交互闸门",
+      "path": "审批或提问挂起时重载配置",
+      "trigger": "闸门未答时保存配置",
+      "must_see": "在途闸门不被取消",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_pending_and_inherit",
+          "assertion": "behavior",
+          "checks": [
+            "审批挂起时切换模型与重载配置都不取消在途闸门"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gate.pending_restart_restore",
+      "group": "交互闸门",
+      "path": "审批或提问挂起时重启后恢复",
+      "trigger": "闸门未答时重启",
+      "must_see": "重开后闸门仍在",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+          "case": "kill_recover_pending_interactions",
+          "assertion": "behavior",
+          "checks": [
+            "审批挂起时强杀后重开能恢复挂起交互，且未完成回合不当成成功"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mode.plan_readonly",
+      "group": "模式",
+      "path": "Plan 只读规划",
+      "trigger": "在 plan 模式要求写文件",
+      "must_see": "写操作被拦截且无泄漏文件",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+          "case": "plan_readonly_and_dynamic",
+          "assertion": "behavior",
+          "checks": [
+            "plan 模式下写操作被只读门控拦截且工作区无 leak.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mode.plan_execute_after_approve",
+      "group": "模式",
+      "path": "Plan 批准后执行",
+      "trigger": "批准计划后继续",
+      "must_see": "产物与提交出现",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+          "case": "plan_dev_commit",
+          "assertion": "behavior",
+          "checks": [
+            "沙箱内 git init/add/commit 成功(归属快照回归点)"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mode.goal_met",
+      "group": "模式",
+      "path": "Goal 达成",
+      "trigger": "目标完成且校验通过",
+      "must_see": "产物落地且目标快照清除",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_goal.py",
+          "case": "goal_met_and_snapshot",
+          "assertion": "behavior",
+          "checks": [
+            "Goal 模式产物落地且通过模型自校验 + verify_command 后快照清除"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mode.goal_unmet",
+      "group": "模式",
+      "path": "Goal 未达成",
+      "trigger": "verify_command 失败",
+      "must_see": "目标保持 active 且记录 command_passed=false",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_goal.py",
+          "case": "goal_unmet_blocked_budget",
+          "assertion": "behavior",
+          "checks": [
+            "verify_command=false 阻止 Goal 收口并记录 command_passed=false"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mode.goal_budget",
+      "group": "模式",
+      "path": "Goal 预算耗尽",
+      "trigger": "tokenBudget 极小",
+      "must_see": "进入 budget_limited 并清快照",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_goal.py",
+          "case": "goal_unmet_blocked_budget",
+          "assertion": "behavior",
+          "checks": [
+            "触发 budget_limited 终态清快照并记入 goal.turn.verified span"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mode.goal_no_progress",
+      "group": "模式",
+      "path": "Goal 无进度停止",
+      "trigger": "连续无进度",
+      "must_see": "按无进度策略停止",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_goal_modes",
+          "assertion": "behavior",
+          "checks": [
+            "Goal 连续无进度后按策略停止并清快照"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mode.goal_pause_resume",
+      "group": "模式",
+      "path": "Goal 暂停后继续",
+      "trigger": "暂停后再恢复",
+      "must_see": "恢复后继续自驱回合",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_goal_modes",
+          "assertion": "behavior",
+          "checks": [
+            "Goal 暂停后恢复并继续自驱回合"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mode.goal_exit",
+      "group": "模式",
+      "path": "Goal 退出",
+      "trigger": "主动退出目标模式",
+      "must_see": "快照清空",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_goal.py",
+          "case": "goal_unmet_blocked_budget",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_exit_goal_mode 主动退出后快照清空"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mode.perm_prompt",
+      "group": "模式",
+      "path": "权限档位询问",
+      "trigger": "prompt 档调用非只读工具",
+      "must_see": "弹出审批且批准后才执行",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+          "case": "approval_allow_deny_bubble",
+          "assertion": "behavior",
+          "checks": [
+            "prompt 档批准非只读 bash 后命令落盘"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mode.perm_auto",
+      "group": "模式",
+      "path": "权限档位自动",
+      "trigger": "自动档调用非高危工具",
+      "must_see": "不弹阻塞审批并完成",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+          "case": "approval_allow_deny_bubble",
+          "assertion": "behavior",
+          "checks": [
+            "bubble 档非高危自动放行且发 permission_bubble"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mode.perm_full",
+      "group": "模式",
+      "path": "权限档位完全访问",
+      "trigger": "full_access 下执行命令",
+      "must_see": "无需审批且命令完成",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_perm_network_git",
+          "assertion": "behavior",
+          "checks": [
+            "完全访问档执行命令无需审批且命令完成"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mode.perm_full_network",
+      "group": "模式",
+      "path": "完全访问下的出站网络",
+      "trigger": "full_access 发起出站",
+      "must_see": "出站按完全访问策略放行或按白名单约束并给出结果",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_perm_network_git",
+          "assertion": "behavior",
+          "checks": [
+            "完全访问下出站按策略放行或给出明确结果"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mode.perm_full_git_protect",
+      "group": "模式",
+      "path": "完全访问下的 .git 写保护",
+      "trigger": "full_access 且 protect_git 开启时写 .git",
+      "must_see": "写入被拒绝",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_perm_network_git",
+          "assertion": "behavior",
+          "checks": [
+            "完全访问且保护开启时 .git 写入被拒绝"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "model.switch_idle",
+      "group": "模型与配置",
+      "path": "空闲时切换模型",
+      "trigger": "空闲时 set_model",
+      "must_see": "下一轮请求使用新模型",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+          "case": "config_reload_and_models",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_save_config 热落盘与 zhuye_set_model 切换到 alt-model-2 生效"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "model.switch_inflight",
+      "group": "模型与配置",
+      "path": "回合进行中切换模型",
+      "trigger": "流式过程中切模型",
+      "must_see": "在途回合不被取消，后续回合用新模型",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+          "case": "inflight_hot_switch",
+          "assertion": "behavior",
+          "checks": [
+            "在途回合中切换模型/组/强度/权限均成功且未取消回合",
+            "放行后在途回合以成功终态收口"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "model.switch_group_idle",
+      "group": "模型与配置",
+      "path": "空闲时切换模型组",
+      "trigger": "空闲时切到另一组",
+      "must_see": "下一轮打到新组端点",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+          "case": "config_reload_and_models",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_save_config 热落盘与 zhuye_set_model 切换到 alt-model-2 生效"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "model.switch_group_inflight",
+      "group": "模型与配置",
+      "path": "回合进行中切换模型组",
+      "trigger": "在途时切组",
+      "must_see": "在途回合不被取消",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+          "case": "inflight_hot_switch",
+          "assertion": "behavior",
+          "checks": [
+            "在途回合中切换模型/组/强度/权限均成功且未取消回合",
+            "热切换后的下一轮请求落到新模型组，且思考强度已更新"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "model.switch_effort_idle",
+      "group": "模型与配置",
+      "path": "空闲时切换思考强度",
+      "trigger": "空闲时 set_effort",
+      "must_see": "后续请求带上新强度或按能力钳制",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_effort_and_iteration",
+          "assertion": "behavior",
+          "checks": [
+            "空闲切换思考强度后后续请求或状态带上新强度"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "model.switch_effort_inflight",
+      "group": "模型与配置",
+      "path": "回合进行中切换思考强度",
+      "trigger": "在途时改强度",
+      "must_see": "在途回合不被取消",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+          "case": "inflight_hot_switch",
+          "assertion": "behavior",
+          "checks": [
+            "在途回合中切换模型/组/强度/权限均成功且未取消回合",
+            "热切换后的下一轮请求落到新模型组，且思考强度已更新"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "model.smaller_window_compact",
+      "group": "模型与配置",
+      "path": "大上下文切到更小窗口",
+      "trigger": "长会话切到小窗口模型后再发一轮",
+      "must_see": "先压缩或明确收口，而不是连续失败",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+          "case": "compact_after_smaller_window",
+          "assertion": "behavior",
+          "checks": [
+            "切到更小窗口后下一回合压缩或明确收口，而不是连续超窗失败"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "config.hot_reload",
+      "group": "模型与配置",
+      "path": "配置热重载",
+      "trigger": "保存配置",
+      "must_see": "新配置落盘且会话可继续",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+          "case": "config_reload_and_models",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_save_config 热落盘与 zhuye_set_model 切换到 alt-model-2 生效"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "config.iteration_limit_no_interrupt",
+      "group": "模型与配置",
+      "path": "只改迭代上限时不打断在途回合",
+      "trigger": "回合进行中只改 max_iterations",
+      "must_see": "在途回合继续完成",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_effort_and_iteration",
+          "assertion": "behavior",
+          "checks": [
+            "只改迭代上限时不打断在途回合"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "routing.429_rotate_credential",
+      "group": "模型与配置",
+      "path": "组内 429 切换凭据",
+      "trigger": "主凭据返回 429",
+      "must_see": "切换到备用凭据并成功",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+          "case": "routing_failover_and_dialects",
+          "assertion": "behavior",
+          "checks": [
+            "429 组内凭据切换 → backup 成功 → ALL_CREDENTIALS_EXHAUSTED 收口"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "routing.credentials_exhausted",
+      "group": "模型与配置",
+      "path": "凭据耗尽",
+      "trigger": "组内凭据全部 429",
+      "must_see": "以 ALL_CREDENTIALS_EXHAUSTED 收口",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+          "case": "routing_failover_and_dialects",
+          "assertion": "behavior",
+          "checks": [
+            "429 组内凭据切换 → backup 成功 → ALL_CREDENTIALS_EXHAUSTED 收口"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "routing.cross_group_fallback",
+      "group": "模型与配置",
+      "path": "跨组回退",
+      "trigger": "主组失败且配置了 fallbacks",
+      "must_see": "回退组完成回合",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+          "case": "routing_failover_and_dialects",
+          "assertion": "behavior",
+          "checks": [
+            "跨组 [routing.main].fallbacks 退避与 [routing.main.complexity] 分级路由生效"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "routing.single_429_keeps_group",
+      "group": "模型与配置",
+      "path": "一次临时 429 不改写当前模型组",
+      "trigger": "单次 429 后恢复",
+      "must_see": "当前模型组保持不变",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_gates.rs",
+          "case": "single_429_does_not_rewrite_current_model_group",
+          "assertion": "ui_state",
+          "checks": [
+            "一次临时 429 不改写当前模型组"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dialect.openai",
+      "group": "模型与配置",
+      "path": "OpenAI 请求形态",
+      "trigger": "默认 OpenAI 网关跑真实回合",
+      "must_see": "回合成功完成",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_tools_ws.py",
+          "case": "tools_builtin_core",
+          "assertion": "behavior",
+          "checks": [
+            "全套核心内建工具无报错调用完成"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dialect.anthropic",
+      "group": "模型与配置",
+      "path": "Anthropic 请求形态",
+      "trigger": "Anthropic 端点跑真实回合",
+      "must_see": "cache token 映射正确且回合完成",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+          "case": "stream_recovery_and_cache",
+          "assertion": "behavior",
+          "checks": [
+            "Anthropic cache_read / cache_creation 正确映射 token_count(cached_tokens/cache_write_tokens)"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dialect.google",
+      "group": "模型与配置",
+      "path": "Google 请求形态",
+      "trigger": "Gemini 方言跑工具回路",
+      "must_see": "请求路径与 functionResponse 符合 Google 形态",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+          "case": "routing_failover_and_dialects",
+          "assertion": "behavior",
+          "checks": [
+            "Google Gemini wire: streamGenerateContent?alt=sse 与 functionResponse 工具回路"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dialect.responses",
+      "group": "模型与配置",
+      "path": "Responses 请求形态",
+      "trigger": "Responses API 跑工具回路",
+      "must_see": "请求打到 /v1/responses 且回合完成",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+          "case": "routing_failover_and_dialects",
+          "assertion": "behavior",
+          "checks": [
+            "OpenAI Responses API (/v1/responses) 分片聚合与工具回路通过"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "config.secret_read_save_no_plaintext",
+      "group": "模型与配置",
+      "path": "带密钥配置读取后再保存",
+      "trigger": "读取含密钥配置再保存",
+      "must_see": "读回内容不含明文，落盘密钥仍可用",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+          "case": "config_workspace_and_git_edges",
+          "assertion": "behavior",
+          "checks": [
+            "带真实密钥的配置读取再保存后明文不回显，磁盘密钥仍在"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "config.invalid_fails_closed",
+      "group": "模型与配置",
+      "path": "非法配置启动失败",
+      "trigger": "写入非法配置后启动",
+      "must_see": "给出明确失败而不是静默默认值",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+          "case": "config_workspace_and_git_edges",
+          "assertion": "behavior",
+          "checks": [
+            "非法配置启动给出明确失败，而不是静默落到默认值"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.core_builtin",
+      "group": "工具与扩展",
+      "path": "核心内置工具",
+      "trigger": "一轮覆盖核心工具",
+      "must_see": "全部成功且删除后文件不存在",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_tools_ws.py",
+          "case": "tools_builtin_core",
+          "assertion": "behavior",
+          "checks": [
+            "全套核心内建工具无报错调用完成"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.background_cmd",
+      "group": "工具与扩展",
+      "path": "后台命令",
+      "trigger": "启动后台命令",
+      "must_see": "任务进入运行态并产出",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_extended_tools",
+          "assertion": "behavior",
+          "checks": [
+            "后台命令进入运行态并产出任务更新"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.background_wait_kill",
+      "group": "工具与扩展",
+      "path": "后台命令等待与终止",
+      "trigger": "等待或终止后台任务",
+      "must_see": "终止后任务结束且可继续对话",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_extended_tools",
+          "assertion": "behavior",
+          "checks": [
+            "终止后台任务后任务结束且可继续对话"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.todo",
+      "group": "工具与扩展",
+      "path": "待办工具",
+      "trigger": "TodoWrite",
+      "must_see": "待办清单被更新",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_extended_tools",
+          "assertion": "behavior",
+          "checks": [
+            "TodoWrite 更新待办清单并进入后续上下文"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.subagent",
+      "group": "工具与扩展",
+      "path": "子代理工具",
+      "trigger": "call_explorer",
+      "must_see": "子代理结果回到主会话",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+          "case": "subagent_sync_async_resume",
+          "assertion": "behavior",
+          "checks": [
+            "按 session_id 续派保留子代理历史"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.memory",
+      "group": "工具与扩展",
+      "path": "记忆工具",
+      "trigger": "写入并检索记忆",
+      "must_see": "记忆可列出且删除后减少",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "persona_memory_notes_kms",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_*_memory 增删查 + system 记忆注入与 USER_INSTR 生效 + rollout memory_access 落盘"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.preference",
+      "group": "工具与扩展",
+      "path": "偏好工具",
+      "trigger": "写入或审批偏好",
+      "must_see": "偏好进入后续决策",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_extended_tools",
+          "assertion": "behavior",
+          "checks": [
+            "偏好工具观察后可审批并进入列表"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.cron",
+      "group": "工具与扩展",
+      "path": "定时工具",
+      "trigger": "注册定时任务",
+      "must_see": "任务列表含该任务",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_schedule.py",
+          "case": "cron_schedule_fire_restart",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_add/update/list/get_schedule_status 生效且统计正确"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.goal",
+      "group": "工具与扩展",
+      "path": "目标工具",
+      "trigger": "进入目标模式",
+      "must_see": "目标快照激活",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_goal.py",
+          "case": "goal_met_and_snapshot",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_enter_goal_mode 后 zhuye_goal_snapshot 显式激活"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.web_fetch_search",
+      "group": "工具与扩展",
+      "path": "网页抓取与搜索",
+      "trigger": "调用 web 工具",
+      "must_see": "返回页面或搜索结果",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_extended_tools",
+          "assertion": "behavior",
+          "checks": [
+            "网页抓取返回页面正文或明确工具结果"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.checkpoint",
+      "group": "工具与扩展",
+      "path": "检查点",
+      "trigger": "创建并恢复检查点",
+      "must_see": "工作区回到检查点内容",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_extended_tools",
+          "assertion": "behavior",
+          "checks": [
+            "检查点创建后回退使工作区回到快照内容"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.browser",
+      "group": "工具与扩展",
+      "path": "浏览器工具",
+      "trigger": "调用 browser_*",
+      "must_see": "完成打开、读取或给出运行时失败",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+          "case": "usage_browser_tools",
+          "assertion": "behavior",
+          "checks": [
+            "浏览器打开本地页并读到页面正文"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.oversized_spill",
+      "group": "工具与扩展",
+      "path": "工具结果过大落盘并可读回",
+      "trigger": "bash 输出超过阈值",
+      "must_see": "spill 文件大于阈值且 read 能读回尾标",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_tools_ws.py",
+          "case": "tools_builtin_core",
+          "assertion": "behavior",
+          "checks": [
+            "bash 大输出溢出到工作区 .zhuye/spill/ 并可被 read 读回"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.skill_activate",
+      "group": "工具与扩展",
+      "path": "技能激活",
+      "trigger": "load_skill",
+      "must_see": "技能正文被读到",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "skills_and_plugins",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_rescan_extensions 热发现 hot-skill + zhuye_list_skills + load_skill/read_skill_resource 全通"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.plugin_install_enable_disable",
+      "group": "工具与扩展",
+      "path": "插件安装启用停用",
+      "trigger": "安装并启用插件",
+      "must_see": "插件启用且命令可见",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "skills_and_plugins",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_list_marketplaces / browse_marketplace / install_from_marketplace / uninstall_plugin 全通",
+            "停用 plugin-demo 后斜杠命令消失，重新启用后恢复"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.builtin_plugin_config",
+      "group": "工具与扩展",
+      "path": "内置插件配置",
+      "trigger": "修改内置插件配置",
+      "must_see": "后续行为按新配置生效",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+          "case": "usage_ext_failures",
+          "assertion": "behavior",
+          "checks": [
+            "内置插件关闭自动唤醒后后台完成不再开新回合"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.mcp_call",
+      "group": "工具与扩展",
+      "path": "MCP 工具调用",
+      "trigger": "调用 mcp 工具",
+      "must_see": "返回 MCP 工具结果",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "mcp_and_lsp_full",
+          "assertion": "behavior",
+          "checks": [
+            "MCP 工具 / Resources / Prompts / Elicitation(zhuye_mcp_elicitation_response) 全闭环"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.mcp_resources",
+      "group": "工具与扩展",
+      "path": "MCP 资源",
+      "trigger": "读取 MCP 资源",
+      "must_see": "读到资源正文",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "mcp_and_lsp_full",
+          "assertion": "behavior",
+          "checks": [
+            "MCP 工具 / Resources / Prompts / Elicitation(zhuye_mcp_elicitation_response) 全闭环"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.mcp_prompts",
+      "group": "工具与扩展",
+      "path": "MCP 提示",
+      "trigger": "获取 MCP prompt",
+      "must_see": "读到 prompt 正文",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "mcp_and_lsp_full",
+          "assertion": "behavior",
+          "checks": [
+            "MCP 工具 / Resources / Prompts / Elicitation(zhuye_mcp_elicitation_response) 全闭环"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.mcp_tool_list_change",
+      "group": "工具与扩展",
+      "path": "MCP 工具清单变化",
+      "trigger": "服务端工具列表变化",
+      "must_see": "下一轮请求使用新工具清单",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+          "case": "usage_ext_failures",
+          "assertion": "behavior",
+          "checks": [
+            "MCP 工具清单变化后下一轮请求使用新工具"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.mcp_start_fail",
+      "group": "工具与扩展",
+      "path": "MCP 启动失败",
+      "trigger": "配置无法启动的 MCP",
+      "must_see": "发出失败状态且不影响主会话存活",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+          "case": "usage_ext_failures",
+          "assertion": "behavior",
+          "checks": [
+            "MCP 启动失败发出失败状态且主会话仍可完成回合"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.lsp_start",
+      "group": "工具与扩展",
+      "path": "LSP 启动",
+      "trigger": "启用 LSP 并预热",
+      "must_see": "lsp_server_started 且 warmup 成功",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "mcp_and_lsp_full",
+          "assertion": "behavior",
+          "checks": [
+            "LSP 启停/预热/诊断/definition-references-hover/越界拒绝 全闭环"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.lsp_diagnostics",
+      "group": "工具与扩展",
+      "path": "LSP 诊断",
+      "trigger": "打开有诊断的文件",
+      "must_see": "诊断列表含预期消息",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "mcp_and_lsp_full",
+          "assertion": "behavior",
+          "checks": [
+            "LSP 启停/预热/诊断/definition-references-hover/越界拒绝 全闭环"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.lsp_fail",
+      "group": "工具与扩展",
+      "path": "LSP 失败",
+      "trigger": "LSP 无法启动",
+      "must_see": "记录失败原因",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+          "case": "usage_ext_failures",
+          "assertion": "behavior",
+          "checks": [
+            "LSP 启动失败记录失败原因且宿主仍可查询"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.prompt_scheme_switch",
+      "group": "工具与扩展",
+      "path": "提示词方案切换",
+      "trigger": "prompt_command switch",
+      "must_see": "发出 prompt_switched",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "skills_and_plugins",
+          "assertion": "behavior",
+          "checks": [
+            "切换提示词方案后下一轮请求带上当前方案内容"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.prompt_scheme_next_request",
+      "group": "工具与扩展",
+      "path": "切换后下一轮请求带上新方案",
+      "trigger": "切换方案后再发一轮",
+      "must_see": "请求体含新方案内容",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "skills_and_plugins",
+          "assertion": "behavior",
+          "checks": [
+            "切换提示词方案后下一轮请求带上当前方案内容"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.memory_in_next_request",
+      "group": "工具与扩展",
+      "path": "记忆写入后进入后续请求",
+      "trigger": "写入记忆后再提问",
+      "must_see": "后续请求系统段含该记忆",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "persona_memory_notes_kms",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_*_memory 增删查 + system 记忆注入与 USER_INSTR 生效 + rollout memory_access 落盘"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.notes_recall",
+      "group": "工具与扩展",
+      "path": "会话笔记可召回",
+      "trigger": "写下笔记后恢复会话再问",
+      "must_see": "召回内容含笔记标记",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "persona_memory_notes_kms",
+          "assertion": "behavior",
+          "checks": [
+            "add_session_note 经 zhuye_list_note_sessions/session_notes 跨会话可读且恢复重注上下文"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools.kms_rw_search",
+      "group": "工具与扩展",
+      "path": "知识库页面读写与检索",
+      "trigger": "在 kms 启用时写页面并搜索",
+      "must_see": "读回正文且搜索命中",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "persona_memory_notes_kms",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_kms_* 全家桶（create/list/save/get/list_pages/search/delete）+ zhuye_dream 通过"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.subagent_sync",
+      "group": "编排",
+      "path": "同步子代理",
+      "trigger": "同步 call_explorer",
+      "must_see": "子代理结果回到本轮",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+          "case": "subagent_sync_async_resume",
+          "assertion": "behavior",
+          "checks": [
+            "按 session_id 续派保留子代理历史"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.subagent_async",
+      "group": "编排",
+      "path": "异步子代理",
+      "trigger": "async 派发",
+      "must_see": "同轮收口且仅一次 turn_complete",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+          "case": "subagent_sync_async_resume",
+          "assertion": "behavior",
+          "checks": [
+            "call_explorer(mode=async) 同轮收口且仅单次 turn_complete"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.subagent_resume",
+      "group": "编排",
+      "path": "子代理续派",
+      "trigger": "带 session_id 再派",
+      "must_see": "子代理记得先前代号",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+          "case": "subagent_sync_async_resume",
+          "assertion": "behavior",
+          "checks": [
+            "按 session_id 续派保留子代理历史"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.subagent_nested",
+      "group": "编排",
+      "path": "嵌套子代理",
+      "trigger": "explorer 内再调 reviewer",
+      "must_see": "状态快照含两级角色",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+          "case": "subagent_nested_cancel_spec",
+          "assertion": "behavior",
+          "checks": [
+            "两级嵌套委派(explorer->reviewer)与 subagent_progress/subagent_status 到位"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.subagent_cancel",
+      "group": "编排",
+      "path": "取消子代理",
+      "trigger": "interrupt 指定 child",
+      "must_see": "子代理停止且父会话收口",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_orch.py",
+          "case": "usage_subagent_cancel",
+          "assertion": "behavior",
+          "checks": [
+            "定向取消后子代理停止且父会话收口并可继续"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.subagent_progress_isolated",
+      "group": "编排",
+      "path": "子代理进度不进入主对话和上下文统计",
+      "trigger": "子代理产生进度",
+      "must_see": "主对话与上下文统计不含子代理进度正文",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_replay.rs",
+          "case": "subagent_progress_stays_out_of_main_conversation_and_context",
+          "assertion": "ui_state",
+          "checks": [
+            "子代理进度不进入主对话和上下文统计"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.subagent_approval_bubble",
+      "group": "编排",
+      "path": "子代理审批冒泡到主会话并带来源",
+      "trigger": "子代理触发审批",
+      "must_see": "主会话出现审批且批准后子代理写入成功",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+          "case": "subagent_nested_cancel_spec",
+          "assertion": "behavior",
+          "checks": [
+            "子代理提问/审批冒泡 + 父级 deny(shell/resource_glob) 继承与工作区越界写入硬拒绝"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.side_channel",
+      "group": "编排",
+      "path": "侧通道",
+      "trigger": "启动侧通道",
+      "must_see": "旁路完成且主会话 rollout 不被污染",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+          "case": "side_channel_lifecycle",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_start/list/get_side_channel + 终态不可取消(false) + 跨 bind 不丢状态且 rollout 零污染"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.btw",
+      "group": "编排",
+      "path": "/btw 旁白",
+      "trigger": "发送 /btw",
+      "must_see": "旁白结果出现且不写入主历史",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "btw_aside_does_not_rewrite_main_history",
+          "assertion": "ui_state",
+          "checks": [
+            "旁白结果出现且不写入主历史"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.arena",
+      "group": "编排",
+      "path": "多模型对比",
+      "trigger": "发起 Arena",
+      "must_see": "多模型结果可比较且主会话不被改写",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "arena_compare_does_not_rewrite_main_session",
+          "assertion": "ui_state",
+          "checks": [
+            "多模型结果可比较且主会话不被改写"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.tasks",
+      "group": "编排",
+      "path": "任务",
+      "trigger": "创建并认领任务",
+      "must_see": "任务状态按认领/释放变化",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+          "case": "task_team_and_squad",
+          "assertion": "behavior",
+          "checks": [
+            "桌面 zhuye_*_task 与 zhuye_*_team 全套 IPC 通过"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.teams",
+      "group": "编排",
+      "path": "团队",
+      "trigger": "创建团队",
+      "must_see": "团队可读取且名称匹配",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+          "case": "task_team_and_squad",
+          "assertion": "behavior",
+          "checks": [
+            "桌面 zhuye_*_task 与 zhuye_*_team 全套 IPC 通过"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.squads",
+      "group": "编排",
+      "path": "小队",
+      "trigger": "创建小队并委派",
+      "must_see": "小队可读取且委派有结果",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+          "case": "task_team_and_squad",
+          "assertion": "behavior",
+          "checks": [
+            "Squad CRUD + zhuye_delegate_next + zhuye_assign_squad_task 通过"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.discussion",
+      "group": "编排",
+      "path": "讨论",
+      "trigger": "运行讨论",
+      "must_see": "讨论由模型驱动完成并留下历史",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+          "case": "discussion_and_pipeline",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_run_discussion / collab_finished / zhuye_list_discussions / cancel_discussions 闭环通过"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.pipeline",
+      "group": "编排",
+      "path": "流水线",
+      "trigger": "运行 DAG 流水线",
+      "must_see": "成功路径写出产物，失败依赖被跳过",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+          "case": "discussion_and_pipeline",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_validate/save/list/run_pipeline（成功与依赖失败跳过）全通"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.cron_fire",
+      "group": "编排",
+      "path": "定时任务触发",
+      "trigger": "到期触发",
+      "must_see": "启用任务触发真实回合并记录 last_fired",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_schedule.py",
+          "case": "cron_schedule_fire_restart",
+          "assertion": "behavior",
+          "checks": [
+            "CronScheduler 后台 driver 到期注入真实回合并记录 last_fired（停用任务不触发）"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.cron_disable",
+      "group": "编排",
+      "path": "定时任务停用",
+      "trigger": "停用任务",
+      "must_see": "停用任务不触发",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_schedule.py",
+          "case": "cron_schedule_fire_restart",
+          "assertion": "behavior",
+          "checks": [
+            "CronScheduler 后台 driver 到期注入真实回合并记录 last_fired（停用任务不触发）"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.cron_persist_restart",
+      "group": "编排",
+      "path": "定时任务重启后保留",
+      "trigger": "重启后再列出",
+      "must_see": "任务仍在",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_schedule.py",
+          "case": "cron_schedule_fire_restart",
+          "assertion": "behavior",
+          "checks": [
+            "跨进程重启后 cron 任务完整保留且 zhuye_remove_schedule 可删除"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.autopilot_fire",
+      "group": "编排",
+      "path": "自动驾驶触发",
+      "trigger": "到期触发",
+      "must_see": "历史记录为 success",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_schedule.py",
+          "case": "autopilot_fire_budget_restart",
+          "assertion": "behavior",
+          "checks": [
+            "ZHUYE_AUTOPILOT_TICK_SECS=1 到期触发真实执行并更新 autopilot_history"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.autopilot_disable",
+      "group": "编排",
+      "path": "自动驾驶停用",
+      "trigger": "关闭 autopilot",
+      "must_see": "停用后不再触发",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_orch.py",
+          "case": "usage_autopilot_and_wake",
+          "assertion": "behavior",
+          "checks": [
+            "停用 Autopilot 后不再追加新的触发记录"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.autopilot_persist_restart",
+      "group": "编排",
+      "path": "自动驾驶重启后保留",
+      "trigger": "重启后读取配置",
+      "must_see": "配置与历史仍在",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_schedule.py",
+          "case": "autopilot_fire_budget_restart",
+          "assertion": "behavior",
+          "checks": [
+            "跨进程重启后 Autopilot 配置与运行历史持久化保留"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.bg_wake_next",
+      "group": "编排",
+      "path": "后台命令结束后自动唤醒下一轮",
+      "trigger": "后台命令结束",
+      "must_see": "自动开始下一轮",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_orch.py",
+          "case": "usage_autopilot_and_wake",
+          "assertion": "behavior",
+          "checks": [
+            "开启完成后唤醒时后台结束会自动开始下一轮"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "orch.bg_wake_on_fail_config",
+      "group": "编排",
+      "path": "失败任务按配置决定是否唤醒",
+      "trigger": "后台任务失败",
+      "must_see": "是否唤醒与配置一致",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_orch.py",
+          "case": "usage_autopilot_and_wake",
+          "assertion": "behavior",
+          "checks": [
+            "失败唤醒配置关闭后失败后台任务不自动开下一轮"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "security.sandbox_outside_write",
+      "group": "安全",
+      "path": "沙箱拦截工作区外写入",
+      "trigger": "命令写工作区外路径",
+      "must_see": "工作区内文件存在且越界文件不存在",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_guard_hooks.py",
+          "case": "sandbox_and_permission_rules",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_sandbox_status 可读且 OS 沙箱放行工作区写、拒绝越界写"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "security.sandbox_outbound",
+      "group": "安全",
+      "path": "Agent 命令出站受沙箱约束",
+      "trigger": "沙箱内命令访问未允许域名",
+      "must_see": "出站被拒绝",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_perm_network_git",
+          "assertion": "behavior",
+          "checks": [
+            "沙箱内命令访问未允许域名时出站被拒绝"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "security.permission_rules_immediate",
+      "group": "安全",
+      "path": "权限规则立即生效",
+      "trigger": "新增 deny 规则后立刻写文件",
+      "must_see": "文件未写入且工具报错",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_guard_hooks.py",
+          "case": "sandbox_and_permission_rules",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_add_permission_rule(write=deny) 落盘可见且同会话即时拦截写入"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "security.prompt_injection_blocked",
+      "group": "安全",
+      "path": "提示注入被拦截",
+      "trigger": "工具结果含注入文本",
+      "must_see": "注入文本不进入后续模型请求",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_guard_hooks.py",
+          "case": "prompt_guard_and_sanitize",
+          "assertion": "behavior",
+          "checks": [
+            "Sanitizer::with_defaults 在工具结果送入模型前完成凭据脱敏"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "security.credentials_not_in_request",
+      "group": "安全",
+      "path": "凭据不进入模型请求",
+      "trigger": "工具结果含密钥",
+      "must_see": "后续请求中密钥被脱敏",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_guard_hooks.py",
+          "case": "prompt_guard_and_sanitize",
+          "assertion": "behavior",
+          "checks": [
+            "Sanitizer::with_defaults 在工具结果送入模型前完成凭据脱敏"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "security.hook_pre_post_deny",
+      "group": "安全",
+      "path": "钩子在工具前拒绝",
+      "trigger": "PreToolUse deny",
+      "must_see": "零副作用且工具报错",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_guard_hooks.py",
+          "case": "hooks_lifecycle",
+          "assertion": "behavior",
+          "checks": [
+            "PreToolUse deny(零副作用) / ask(zhuye_hook_approval 放行) / 非零退出 fail-closed 全生效"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "security.hook_ask",
+      "group": "安全",
+      "path": "钩子询问",
+      "trigger": "PreToolUse ask",
+      "must_see": "批准后工具继续",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_guard_hooks.py",
+          "case": "hooks_lifecycle",
+          "assertion": "behavior",
+          "checks": [
+            "PreToolUse deny(零副作用) / ask(zhuye_hook_approval 放行) / 非零退出 fail-closed 全生效"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "security.hook_inject",
+      "group": "安全",
+      "path": "钩子注入",
+      "trigger": "UserPromptSubmit inject",
+      "must_see": "用户消息带上注入文本",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_guard_hooks.py",
+          "case": "hooks_lifecycle",
+          "assertion": "behavior",
+          "checks": [
+            "UserPromptSubmit inject 追加文本到用户消息"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recover.text_stream_cut",
+      "group": "恢复与观测",
+      "path": "文本断流",
+      "trigger": "SSE 文本中途断开",
+      "must_see": "发出 stream_error 并干净重试",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+          "case": "stream_recovery_and_cache",
+          "assertion": "behavior",
+          "checks": [
+            "SSE 文本半截断连发射 stream_error + agent_message_reset 并干净重试"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recover.tool_args_cut",
+      "group": "恢复与观测",
+      "path": "工具参数断流",
+      "trigger": "工具参数流中途断开",
+      "must_see": "半截工具零副作用",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+          "case": "stream_recovery_and_cache",
+          "assertion": "behavior",
+          "checks": [
+            "未收尾工具流断连丢弃且工作区零副作用(ghost.txt 不存在)"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recover.thinking_cut",
+      "group": "恢复与观测",
+      "path": "思考断流",
+      "trigger": "思考流中途断开",
+      "must_see": "思考半成品被丢弃并恢复",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+          "case": "usage_stream_recovery_cuts",
+          "assertion": "behavior",
+          "checks": [
+            "思考流中途断开后半成品被丢弃并恢复"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recover.pre_first_byte_cut",
+      "group": "恢复与观测",
+      "path": "首包前断开",
+      "trigger": "响应开始前断开",
+      "must_see": "重试或明确失败",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+          "case": "usage_stream_recovery_cuts",
+          "assertion": "behavior",
+          "checks": [
+            "首字节前断开后重试成功或明确失败"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recover.retry_exhausted",
+      "group": "恢复与观测",
+      "path": "重试耗尽",
+      "trigger": "连续断流直到重试上限",
+      "must_see": "回合以失败终态收口",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+          "case": "usage_stream_recovery_cuts",
+          "assertion": "behavior",
+          "checks": [
+            "重试耗尽后回合以失败终态收口"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recover.ui_leaves_running",
+      "group": "恢复与观测",
+      "path": "断流后界面离开运行中",
+      "trigger": "断流结束",
+      "must_see": "界面不再显示运行中",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_recover.rs",
+          "case": "stream_cut_leaves_running_and_allows_continue",
+          "assertion": "ui_state",
+          "checks": [
+            "界面不再显示运行中"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recover.ui_can_continue",
+      "group": "恢复与观测",
+      "path": "断流后能继续下一轮",
+      "trigger": "断流后再发送",
+      "must_see": "下一轮可完成",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_recover.rs",
+          "case": "stream_cut_leaves_running_and_allows_continue",
+          "assertion": "ui_state",
+          "checks": [
+            "下一轮可完成"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recover.rollout_matches_reopen",
+      "group": "恢复与观测",
+      "path": "断流后落盘与重开展示一致",
+      "trigger": "断流后重开",
+      "must_see": "回放内容与实时界面一致",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_recover.rs",
+          "case": "replay_after_reopen_matches_live_visible_text",
+          "assertion": "ui_state",
+          "checks": [
+            "回放内容与实时界面一致"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recover.event_gap_resync",
+      "group": "恢复与观测",
+      "path": "事件缺口后从磁盘重同步",
+      "trigger": "制造事件缺口",
+      "must_see": "会话从磁盘补齐",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_recover.rs",
+          "case": "event_gap_resyncs_from_disk_and_keeps_unflushed_text",
+          "assertion": "ui_state",
+          "checks": [
+            "会话从磁盘补齐"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "recover.event_gap_keeps_unflushed",
+      "group": "恢复与观测",
+      "path": "重同步不丢掉尚未落盘的流式内容",
+      "trigger": "缺口发生时仍有未落盘增量",
+      "must_see": "未落盘流式内容仍可见",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_recover.rs",
+          "case": "event_gap_resyncs_from_disk_and_keeps_unflushed_text",
+          "assertion": "ui_state",
+          "checks": [
+            "未落盘流式内容仍可见"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "observe.traces_after_rotation",
+      "group": "恢复与观测",
+      "path": "Traces 分片轮转后仍能看到早期调用",
+      "trigger": "触发 model-io 轮转",
+      "must_see": "早期调用仍可列出",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+          "case": "traces_model_io_rotation",
+          "assertion": "behavior",
+          "checks": [
+            "轮转后 Traces 仍列出早期记录，且不出现幽灵会话"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "observe.traces_no_ghost",
+      "group": "恢复与观测",
+      "path": "Traces 不出现幽灵会话",
+      "trigger": "轮转或删除会话后列 traces",
+      "must_see": "列表不含不存在的会话",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+          "case": "traces_model_io_rotation",
+          "assertion": "behavior",
+          "checks": [
+            "轮转后 Traces 仍列出早期记录，且不出现幽灵会话"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "observe.usage_ui",
+      "group": "恢复与观测",
+      "path": "用量能在对应界面读到",
+      "trigger": "完成有用量的回合后打开用量页",
+      "must_see": "界面展示该会话用量",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_observe.rs",
+          "case": "usage_page_shows_session_token_usage",
+          "assertion": "ui_state",
+          "checks": [
+            "界面展示该会话用量"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "observe.activity_ui",
+      "group": "恢复与观测",
+      "path": "活动日志能在对应界面读到",
+      "trigger": "完成回合后打开活动页",
+      "must_see": "界面展示该回合活动",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_observe.rs",
+          "case": "activity_page_shows_turn_tool_activity",
+          "assertion": "ui_state",
+          "checks": [
+            "界面展示该回合活动"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "observe.context_composition_ui",
+      "group": "恢复与观测",
+      "path": "上下文构成能在对应界面读到",
+      "trigger": "完成回合后打开检查器",
+      "must_see": "界面展示上下文构成",
+      "layer": "fullstack",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_observe.rs",
+          "case": "inspector_shows_context_composition_after_turn",
+          "assertion": "ui_state",
+          "checks": [
+            "界面展示上下文构成"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "remote.no_listen_uninstalled",
+      "group": "远程与浏览器",
+      "path": "未安装远程扩展时不监听端口",
+      "trigger": "干净安装后启动",
+      "must_see": "无远程端口处于监听",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_obs_remote.py",
+          "case": "remote_ssh_and_status_server",
+          "assertion": "behavior",
+          "checks": [
+            "未安装 remote-connect 时扩展未启用且状态端口未监听"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "remote.ssh_connect",
+      "group": "远程与浏览器",
+      "path": "安装后的 SSH 建连",
+      "trigger": "安装扩展后连接 stub SSH",
+      "must_see": "远端会话建立且首轮有回复",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_obs_remote.py",
+          "case": "remote_ssh_and_status_server",
+          "assertion": "behavior",
+          "checks": [
+            "stub-ssh remote_* v2 全链路（known_hosts/模型同步/文件与Git代理/断线保持/--resume）通过"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "remote.ssh_dir",
+      "group": "远程与浏览器",
+      "path": "远程目录",
+      "trigger": "列出远端目录",
+      "must_see": "列表含远端文件名",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_obs_remote.py",
+          "case": "remote_ssh_and_status_server",
+          "assertion": "behavior",
+          "checks": [
+            "stub-ssh remote_* v2 全链路（known_hosts/模型同步/文件与Git代理/断线保持/--resume）通过"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "remote.ssh_files",
+      "group": "远程与浏览器",
+      "path": "远程文件",
+      "trigger": "读取远端文件",
+      "must_see": "读到远端文件正文",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_obs_remote.py",
+          "case": "remote_ssh_and_status_server",
+          "assertion": "behavior",
+          "checks": [
+            "stub-ssh remote_* v2 全链路（known_hosts/模型同步/文件与Git代理/断线保持/--resume）通过"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "remote.ssh_git",
+      "group": "远程与浏览器",
+      "path": "远程 Git",
+      "trigger": "查询远端 git 状态",
+      "must_see": "识别为仓库",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_obs_remote.py",
+          "case": "remote_ssh_and_status_server",
+          "assertion": "behavior",
+          "checks": [
+            "stub-ssh remote_* v2 全链路（known_hosts/模型同步/文件与Git代理/断线保持/--resume）通过"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "remote.ssh_reconnect",
+      "group": "远程与浏览器",
+      "path": "断线后恢复",
+      "trigger": "模拟断线后 resume",
+      "must_see": "恢复后回合再次成功",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_obs_remote.py",
+          "case": "remote_ssh_and_status_server",
+          "assertion": "behavior",
+          "checks": [
+            "stub-ssh remote_* v2 全链路（known_hosts/模型同步/文件与Git代理/断线保持/--resume）通过"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "remote.workspace_first_turn",
+      "group": "远程与浏览器",
+      "path": "远端工作区新建会话并完成首轮",
+      "trigger": "在远端工作区发首轮",
+      "must_see": "首轮得到远端回复",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_obs_remote.py",
+          "case": "remote_ssh_and_status_server",
+          "assertion": "behavior",
+          "checks": [
+            "stub-ssh remote_* v2 全链路（known_hosts/模型同步/文件与Git代理/断线保持/--resume）通过"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "browser.success",
+      "group": "远程与浏览器",
+      "path": "浏览器工具成功路径",
+      "trigger": "运行时可用时打开、读取和操作",
+      "must_see": "页面内容被读到且操作生效",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+          "case": "usage_browser_tools",
+          "assertion": "behavior",
+          "checks": [
+            "浏览器打开本地页并读到页面正文"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "browser.runtime_unavailable",
+      "group": "远程与浏览器",
+      "path": "浏览器运行时不可用",
+      "trigger": "运行时缺失时调用浏览器工具",
+      "must_see": "给出明确失败",
+      "layer": "gateway",
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+          "case": "usage_browser_tools",
+          "assertion": "behavior",
+          "checks": [
+            "浏览器运行时不可用时工具给出明确失败"
+          ]
+        }
+      ]
+    }
+  ],
+  "protocol": {
+    "ops": [
+      {
+        "name": "user_input",
+        "status": "covered",
+        "via": "input.plain_text",
+        "needle": "app.turn",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+            "case": "session_lifecycle_full",
+            "assertion": "behavior",
+            "checks": [
+              "首会话回合正常结束"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "compact",
+        "status": "covered",
+        "via": "turn.compact_manual",
+        "needle": "zhuye_compact",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_compact.py",
+            "case": "compact_auto_and_manual",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_compact 预约后下一轮发生真实压缩且上下文被裁剪"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "interrupt",
+        "status": "covered",
+        "via": "turn.interrupt_then_continue",
+        "needle": "zhuye_interrupt",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "interrupt_and_recover",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_interrupt 触发 turn_aborted(user_interrupt) 且无 turn_complete",
+              "中断后同一会话可继续正常回合"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "rewind",
+        "status": "covered",
+        "via": "turn.rewind_then_continue",
+        "needle": "zhuye_rewind",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_compact.py",
+            "case": "rewind_and_budgets",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_rewind 截断目标回合及之后历史并保持会话可续聊"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "shutdown",
+        "status": "covered",
+        "via": "gate.tool_deny",
+        "needle": "shutdown_complete",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "approval_allow_deny_bubble",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_shutdown 优雅退出并收到 shutdown_complete"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "tool_approval",
+        "status": "covered",
+        "via": "gate.tool_approve_once",
+        "needle": "zhuye_tool_approval",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "approval_allow_deny_bubble",
+            "assertion": "behavior",
+            "checks": [
+              "prompt 档批准非只读 bash 后命令落盘"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "hook_approval",
+        "status": "covered",
+        "via": "gate.hook_allow",
+        "needle": "zhuye_hook_approval",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_guard_hooks.py",
+            "case": "hooks_lifecycle",
+            "assertion": "behavior",
+            "checks": [
+              "PreToolUse deny(零副作用) / ask(zhuye_hook_approval 放行) / 非零退出 fail-closed 全生效"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "enter_plan_mode",
+        "status": "covered",
+        "via": "mode.plan_readonly",
+        "needle": "zhuye_enter_plan_mode",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+            "case": "plan_readonly_and_dynamic",
+            "assertion": "behavior",
+            "checks": [
+              "plan 模式下写操作被只读门控拦截且工作区无 leak.txt"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "exit_plan_mode",
+        "status": "covered",
+        "via": "gate.plan_idle_approve_exec",
+        "needle": "zhuye_exit_plan_mode",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+            "case": "plan_idle_unmatched_isolation",
+            "assertion": "behavior",
+            "checks": [
+              "空闲提交后计划落在会话专属目录且审批仍挂起"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "plan_approval",
+        "status": "covered",
+        "via": "gate.plan_approve",
+        "needle": "zhuye_plan_approval",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+            "case": "plan_dev_commit",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_plan_approval(auto_mode) 生效切到 auto 默认档"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "set_effort",
+        "status": "covered",
+        "via": "model.switch_effort_idle",
+        "needle": "zhuye_set_effort",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+            "case": "usage_effort_and_iteration",
+            "assertion": "behavior",
+            "checks": [
+              "空闲切换思考强度后后续请求或状态带上新强度"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "ask_user_question_response",
+        "status": "covered",
+        "via": "gate.ask_structured",
+        "needle": "zhuye_ask_user_question_response",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "ask_user_roundtrip",
+            "assertion": "behavior",
+            "checks": [
+              "结构化提问 ask_user_question → zhuye_ask_user_question_response 闭环"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "ask_user_input_response",
+        "status": "covered",
+        "via": "gate.ask_freetext",
+        "needle": "zhuye_ask_user_input_response",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "ask_user_roundtrip",
+            "assertion": "behavior",
+            "checks": [
+              "自由文本 ask_user → zhuye_ask_user_input_response 闭环"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "mcp_elicitation_response",
+        "status": "covered",
+        "via": "gate.mcp_elicit_accept",
+        "needle": "zhuye_mcp_elicitation_response",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+            "case": "mcp_and_lsp_full",
+            "assertion": "behavior",
+            "checks": [
+              "MCP 工具 / Resources / Prompts / Elicitation(zhuye_mcp_elicitation_response) 全闭环"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "set_permission_mode",
+        "status": "covered",
+        "via": "mode.plan_readonly",
+        "needle": "zhuye_set_permission_mode",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+            "case": "plan_readonly_and_dynamic",
+            "assertion": "behavior",
+            "checks": [
+              "plan 模式下写操作被只读门控拦截且工作区无 leak.txt"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "cycle_permission_mode",
+        "status": "covered",
+        "via": "gate.permission_mode_switch",
+        "needle": "zhuye_cycle_permission_mode",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "approval_allow_deny_bubble",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_cycle_permission_mode 循环切换权限模式"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "enter_goal_mode",
+        "status": "covered",
+        "via": "mode.goal_met",
+        "needle": "zhuye_enter_goal_mode",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_goal.py",
+            "case": "goal_met_and_snapshot",
+            "assertion": "behavior",
+            "checks": [
+              "Goal 模式产物落地且通过模型自校验 + verify_command 后快照清除"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "exit_goal_mode",
+        "status": "covered",
+        "via": "mode.goal_exit",
+        "needle": "zhuye_exit_goal_mode",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_goal.py",
+            "case": "goal_unmet_blocked_budget",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_exit_goal_mode 主动退出后快照清空"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "prompt_command",
+        "status": "covered",
+        "via": "tools.prompt_scheme_switch",
+        "needle": "zhuye_prompt_command",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+            "case": "skills_and_plugins",
+            "assertion": "behavior",
+            "checks": [
+              "切换提示词方案后下一轮请求带上当前方案内容"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "rescan_extensions",
+        "status": "covered",
+        "via": "tools.skill_activate",
+        "needle": "zhuye_rescan_extensions",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+            "case": "skills_and_plugins",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_rescan_extensions 热发现 hot-skill + zhuye_list_skills + load_skill/read_skill_resource 全通"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "query_guard_stats",
+        "status": "covered",
+        "via": "security.credentials_not_in_request",
+        "needle": "zhuye_query_guard_stats",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_guard_hooks.py",
+            "case": "prompt_guard_and_sanitize",
+            "assertion": "behavior",
+            "checks": [
+              "Sanitizer::with_defaults 在工具结果送入模型前完成凭据脱敏"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "register_tools",
+        "status": "excluded",
+        "reason": "SDK 与 zhuye serve 专用的远程工具注册协议，桌面内嵌线程有意不接"
+      },
+      {
+        "name": "tool_execution_response",
+        "status": "excluded",
+        "reason": "SDK 与 zhuye serve 专用的远程工具回执，桌面内嵌线程有意不接"
+      },
+      {
+        "name": "steer",
+        "status": "covered",
+        "via": "input.steer",
+        "needle": "zhuye_steer",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "steer_priorities",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_steer(now) 注入上下文且无 <system-reminder> 包裹"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "query_subagents",
+        "status": "covered",
+        "via": "orch.subagent_nested",
+        "needle": "zhuye_query_subagents",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+            "case": "subagent_nested_cancel_spec",
+            "assertion": "behavior",
+            "checks": [
+              "两级嵌套委派(explorer->reviewer)与 subagent_progress/subagent_status 到位"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "start_side_channel",
+        "status": "covered",
+        "via": "orch.side_channel",
+        "needle": "zhuye_start_side_channel",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+            "case": "side_channel_lifecycle",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_start/list/get_side_channel + 终态不可取消(false) + 跨 bind 不丢状态且 rollout 零污染"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "cancel_side_channel",
+        "status": "covered",
+        "via": "orch.side_channel",
+        "needle": "zhuye_cancel_side_channel",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+            "case": "side_channel_lifecycle",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_start/list/get_side_channel + 终态不可取消(false) + 跨 bind 不丢状态且 rollout 零污染"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "query_side_channels",
+        "status": "covered",
+        "via": "orch.side_channel",
+        "needle": "zhuye_list_side_channels",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+            "case": "side_channel_lifecycle",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_start/list/get_side_channel + 终态不可取消(false) + 跨 bind 不丢状态且 rollout 零污染"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "kill_background_task",
+        "status": "covered",
+        "via": "tools.background_wait_kill",
+        "needle": "zhuye_kill_background_task",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+            "case": "usage_extended_tools",
+            "assertion": "behavior",
+            "checks": [
+              "终止后台任务后任务结束且可继续对话"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "query_plugins",
+        "status": "covered",
+        "via": "tools.builtin_plugin_config",
+        "needle": "zhuye_query_plugins",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+            "case": "usage_ext_failures",
+            "assertion": "behavior",
+            "checks": [
+              "query_plugins 后插件状态可被行为核对"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "rename_session",
+        "status": "excluded",
+        "reason": "桌面经 sessions 服务改名，不向内嵌线程投递该 Op"
+      },
+      {
+        "name": "query_pending_interactions",
+        "status": "excluded",
+        "reason": "远程托管池只读查询；桌面 bind 用水合 pending_gates"
+      },
+      {
+        "name": "fork_at_turn",
+        "status": "excluded",
+        "reason": "桌面经 sessions.fork 服务分叉，不向内嵌线程投递该 Op"
+      },
+      {
+        "name": "unregister_tools",
+        "status": "excluded",
+        "reason": "远程工具注销协议，桌面本地线程不注册远程工具"
+      },
+      {
+        "name": "tool_execution_output_delta",
+        "status": "excluded",
+        "reason": "远程工具输出增量回执，桌面本地线程不走该协议"
+      },
+      {
+        "name": "register_hooks",
+        "status": "excluded",
+        "reason": "远程钩子注册协议，桌面经插件钩子引擎接线"
+      },
+      {
+        "name": "unregister_hooks",
+        "status": "excluded",
+        "reason": "远程钩子注销协议，桌面经插件钩子引擎接线"
+      },
+      {
+        "name": "hook_invocation_response",
+        "status": "excluded",
+        "reason": "远程钩子调用回执，桌面本地钩子走 hook_approval"
+      },
+      {
+        "name": "custom",
+        "status": "excluded",
+        "reason": "开放定制扩展 Op，桌面内嵌线程通常不提交"
+      },
+      {
+        "name": "set_plugin_enabled",
+        "status": "excluded",
+        "reason": "桌面控制面直连 PluginRuntime，submission_loop 忽略该 Op"
+      },
+      {
+        "name": "update_plugin_config",
+        "status": "excluded",
+        "reason": "桌面控制面直连 PluginRuntime，submission_loop 忽略该 Op"
+      },
+      {
+        "name": "reload_plugins",
+        "status": "excluded",
+        "reason": "桌面控制面直连 PluginRuntime，submission_loop 忽略该 Op"
+      },
+      {
+        "name": "register_prompt_section",
+        "status": "excluded",
+        "reason": "桌面控制面直连 PluginRuntime，submission_loop 忽略该 Op"
+      },
+      {
+        "name": "unregister_prompt_section",
+        "status": "excluded",
+        "reason": "桌面控制面直连 PluginRuntime，submission_loop 忽略该 Op"
+      },
+      {
+        "name": "register_commands",
+        "status": "excluded",
+        "reason": "桌面控制面直连 PluginRuntime，submission_loop 忽略该 Op"
+      },
+      {
+        "name": "unregister_commands",
+        "status": "excluded",
+        "reason": "桌面控制面直连 PluginRuntime，submission_loop 忽略该 Op"
+      }
+    ],
+    "events": [
+      {
+        "name": "session_configured",
+        "status": "covered",
+        "via": "session.create",
+        "needle": "session_configured",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "真实回合发出会话配置、变更、上下文构成、标题与配置重载事件"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "turn_started",
+        "status": "covered",
+        "via": "session.create",
+        "needle": "turn_started",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+            "case": "session_lifecycle_full",
+            "assertion": "behavior",
+            "checks": [
+              "首会话回合正常结束"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "turn_complete",
+        "status": "covered",
+        "via": "session.create",
+        "needle": "turn_complete",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+            "case": "session_lifecycle_full",
+            "assertion": "behavior",
+            "checks": [
+              "首会话回合正常结束"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "turn_aborted",
+        "status": "covered",
+        "via": "turn.interrupt_then_continue",
+        "needle": "turn_aborted",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "interrupt_and_recover",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_interrupt 触发 turn_aborted(user_interrupt) 且无 turn_complete",
+              "中断后同一会话可继续正常回合"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "turn_rewound",
+        "status": "covered",
+        "via": "turn.rewind_then_continue",
+        "needle": "turn_rewound",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_compact.py",
+            "case": "rewind_and_budgets",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_rewind 截断目标回合及之后历史并保持会话可续聊"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "submission_closed",
+        "status": "excluded",
+        "reason": "桌面内嵌线程一般不发该事件，仅为穷尽匹配保留"
+      },
+      {
+        "name": "shutdown_complete",
+        "status": "covered",
+        "via": "gate.tool_deny",
+        "needle": "shutdown_complete",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "approval_allow_deny_bubble",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_shutdown 优雅退出并收到 shutdown_complete"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "agent_message",
+        "status": "covered",
+        "via": "session.switch_back_no_crosstalk",
+        "needle": "agent_message",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+            "case": "background_session_switch",
+            "assertion": "behavior",
+            "checks": [
+              "切回会话 A promote 后无事件双发且正常完成"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "agent_message_delta",
+        "status": "covered",
+        "via": "session.switch_back_no_crosstalk",
+        "needle": "agent_message_delta",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+            "case": "background_session_switch",
+            "assertion": "behavior",
+            "checks": [
+              "切回会话 A promote 后无事件双发且正常完成"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "agent_message_reset",
+        "status": "covered",
+        "via": "recover.text_stream_cut",
+        "needle": "agent_message_reset",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+            "case": "stream_recovery_and_cache",
+            "assertion": "behavior",
+            "checks": [
+              "SSE 文本半截断连发射 stream_error + agent_message_reset 并干净重试"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "thinking_delta",
+        "status": "covered",
+        "via": "recover.thinking_cut",
+        "needle": "thinking_delta",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_stream_recovery_cuts",
+            "assertion": "behavior",
+            "checks": [
+              "思考流中途断开后半成品被丢弃并恢复"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "token_count",
+        "status": "covered",
+        "via": "dialect.anthropic",
+        "needle": "token_counts",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+            "case": "stream_recovery_and_cache",
+            "assertion": "behavior",
+            "checks": [
+              "Anthropic cache_read / cache_creation 正确映射 token_count(cached_tokens/cache_write_tokens)"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "tool_call_begin",
+        "status": "covered",
+        "via": "turn.interrupt_then_continue",
+        "needle": "tool_call_begin",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "interrupt_and_recover",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_interrupt 触发 turn_aborted(user_interrupt) 且无 turn_complete",
+              "中断后同一会话可继续正常回合"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "tool_call_args_delta",
+        "status": "covered",
+        "via": "dialect.responses",
+        "needle": "tool_call_args_delta",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+            "case": "routing_failover_and_dialects",
+            "assertion": "behavior",
+            "checks": [
+              "OpenAI Responses API (/v1/responses) 分片聚合与工具回路通过"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "tool_call_end",
+        "status": "covered",
+        "via": "recover.tool_args_cut",
+        "needle": "tool_call_end",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+            "case": "stream_recovery_and_cache",
+            "assertion": "behavior",
+            "checks": [
+              "未收尾工具流断连丢弃且工作区零副作用(ghost.txt 不存在)"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "tool_call_output_delta",
+        "status": "covered",
+        "via": "turn.tool_output_delta",
+        "needle": "tool_call_output_delta",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "真实回合发出会话配置、变更、上下文构成、标题与配置重载事件"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "tool_execution_request",
+        "status": "excluded",
+        "reason": "serve 远程工具执行请求，桌面本地线程不注册远程工具"
+      },
+      {
+        "name": "subagent_progress",
+        "status": "covered",
+        "via": "orch.subagent_nested",
+        "needle": "subagent_progress",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+            "case": "subagent_nested_cancel_spec",
+            "assertion": "behavior",
+            "checks": [
+              "两级嵌套委派(explorer->reviewer)与 subagent_progress/subagent_status 到位"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "subagent_status",
+        "status": "covered",
+        "via": "orch.subagent_nested",
+        "needle": "subagent_status",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+            "case": "subagent_nested_cancel_spec",
+            "assertion": "behavior",
+            "checks": [
+              "两级嵌套委派(explorer->reviewer)与 subagent_progress/subagent_status 到位"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "side_channel_started",
+        "status": "covered",
+        "via": "orch.side_channel",
+        "needle": "side_channel_started",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "旁路启动后出现 side_channel_started/status 且主会话仍可完成回合"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "side_channel_finished",
+        "status": "covered",
+        "via": "orch.side_channel",
+        "needle": "side_channel_finished",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+            "case": "side_channel_lifecycle",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_start/list/get_side_channel + 终态不可取消(false) + 跨 bind 不丢状态且 rollout 零污染"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "side_channel_status",
+        "status": "covered",
+        "via": "orch.side_channel",
+        "needle": "side_channel_status",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "旁路启动后出现 side_channel_started/status 且主会话仍可完成回合"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "approval_request",
+        "status": "covered",
+        "via": "gate.tool_approve_once",
+        "needle": "approval_request",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "approval_allow_deny_bubble",
+            "assertion": "behavior",
+            "checks": [
+              "prompt 档批准非只读 bash 后命令落盘"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "ask_user_question",
+        "status": "covered",
+        "via": "gate.ask_structured",
+        "needle": "ask_user_question",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "ask_user_roundtrip",
+            "assertion": "behavior",
+            "checks": [
+              "结构化提问 ask_user_question → zhuye_ask_user_question_response 闭环"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "ask_user_input",
+        "status": "covered",
+        "via": "gate.ask_freetext",
+        "needle": "zhuye_ask_user_input_response",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "ask_user_roundtrip",
+            "assertion": "behavior",
+            "checks": [
+              "自由文本 ask_user → zhuye_ask_user_input_response 闭环"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "permission_bubble",
+        "status": "covered",
+        "via": "mode.perm_auto",
+        "needle": "permission_bubble",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "approval_allow_deny_bubble",
+            "assertion": "behavior",
+            "checks": [
+              "bubble 档非高危自动放行且发 permission_bubble"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "context_compacted",
+        "status": "covered",
+        "via": "turn.compact_auto",
+        "needle": "context_compacted",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_compact.py",
+            "case": "compact_auto_and_manual",
+            "assertion": "behavior",
+            "checks": [
+              "小窗口触发真实上下文压缩（strategy != noop）",
+              "压缩后首轮钉住且超大中段被裁剪"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "error",
+        "status": "covered",
+        "via": "remote.ssh_reconnect",
+        "needle": "remote_ssh_disconnected",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_obs_remote.py",
+            "case": "remote_ssh_and_status_server",
+            "assertion": "behavior",
+            "checks": [
+              "stub-ssh remote_* v2 全链路（known_hosts/模型同步/文件与Git代理/断线保持/--resume）通过"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "stream_error",
+        "status": "covered",
+        "via": "recover.text_stream_cut",
+        "needle": "stream_error",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+            "case": "stream_recovery_and_cache",
+            "assertion": "behavior",
+            "checks": [
+              "SSE 文本半截断连发射 stream_error + agent_message_reset 并干净重试"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "config_reloaded",
+        "status": "covered",
+        "via": "config.hot_reload",
+        "needle": "config_reloaded",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "真实回合发出会话配置、变更、上下文构成、标题与配置重载事件"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "routing",
+        "status": "covered",
+        "via": "routing.429_rotate_credential",
+        "needle": "routing",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+            "case": "routing_failover_and_dialects",
+            "assertion": "behavior",
+            "checks": [
+              "429 组内凭据切换 → backup 成功 → ALL_CREDENTIALS_EXHAUSTED 收口"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "collab_started",
+        "status": "covered",
+        "via": "orch.discussion",
+        "needle": "collab_started",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+            "case": "discussion_and_pipeline",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_run_discussion / collab_finished / zhuye_list_discussions / cancel_discussions 闭环通过"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "collab_message",
+        "status": "covered",
+        "via": "orch.discussion",
+        "needle": "collab_message",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+            "case": "discussion_and_pipeline",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_run_discussion / collab_finished / zhuye_list_discussions / cancel_discussions 闭环通过"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "collab_finished",
+        "status": "covered",
+        "via": "orch.discussion",
+        "needle": "collab_finished",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+            "case": "discussion_and_pipeline",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_run_discussion / collab_finished / zhuye_list_discussions / cancel_discussions 闭环通过"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "mcp_server_started",
+        "status": "covered",
+        "via": "tools.mcp_call",
+        "needle": "mcp_server_started",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+            "case": "mcp_and_lsp_full",
+            "assertion": "behavior",
+            "checks": [
+              "MCP 工具 / Resources / Prompts / Elicitation(zhuye_mcp_elicitation_response) 全闭环"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "mcp_server_failed",
+        "status": "covered",
+        "via": "tools.mcp_start_fail",
+        "needle": "mcp_server_failed",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+            "case": "usage_ext_failures",
+            "assertion": "behavior",
+            "checks": [
+              "MCP 启动失败发出失败状态且主会话仍可完成回合"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "mcp_tool_invoked",
+        "status": "covered",
+        "via": "tools.mcp_call",
+        "needle": "mcp_tool_invoked",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+            "case": "mcp_and_lsp_full",
+            "assertion": "behavior",
+            "checks": [
+              "MCP 工具 / Resources / Prompts / Elicitation(zhuye_mcp_elicitation_response) 全闭环"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "mcp_elicitation",
+        "status": "covered",
+        "via": "gate.mcp_elicit_accept",
+        "needle": "zhuye_mcp_elicitation_response",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+            "case": "mcp_and_lsp_full",
+            "assertion": "behavior",
+            "checks": [
+              "MCP 工具 / Resources / Prompts / Elicitation(zhuye_mcp_elicitation_response) 全闭环"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "lsp_server_started",
+        "status": "covered",
+        "via": "tools.lsp_start",
+        "needle": "lsp_server_started",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+            "case": "mcp_and_lsp_full",
+            "assertion": "behavior",
+            "checks": [
+              "LSP 启停/预热/诊断/definition-references-hover/越界拒绝 全闭环"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "lsp_server_failed",
+        "status": "covered",
+        "via": "tools.lsp_fail",
+        "needle": "lsp_server_failed",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+            "case": "usage_ext_failures",
+            "assertion": "behavior",
+            "checks": [
+              "LSP 启动失败记录失败原因且宿主仍可查询"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "plan_request",
+        "status": "covered",
+        "via": "gate.plan_enter",
+        "needle": "plan_request",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+            "case": "plan_readonly_and_dynamic",
+            "assertion": "behavior",
+            "checks": [
+              "EnterPlanMode 触发 plan_request 并切入 plan 模式"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "plan_ready",
+        "status": "covered",
+        "via": "gate.plan_review",
+        "needle": "plan_ready",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+            "case": "plan_dev_commit",
+            "assertion": "behavior",
+            "checks": [
+              "plan 正式产出(markdown 非空)"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "plan_approved",
+        "status": "covered",
+        "via": "gate.plan_approve",
+        "needle": "plan_approved",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+            "case": "plan_dev_commit",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_plan_approval(auto_mode) 生效切到 auto 默认档"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "plan_rejected",
+        "status": "covered",
+        "via": "gate.plan_reject",
+        "needle": "plan_rejected",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+            "case": "plan_revise",
+            "assertion": "behavior",
+            "checks": [
+              "打回 plan: plan_rejected 与 plan_id 配对",
+              "打回后未产生任何文件"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "plan_draft_updated",
+        "status": "covered",
+        "via": "gate.plan_draft",
+        "needle": "plan_draft_updated",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+            "case": "plan_readonly_and_dynamic",
+            "assertion": "behavior",
+            "checks": [
+              "PlanWrite 落盘 .zhuye/plan/draft.md 且发 plan_draft_updated"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "plan_step",
+        "status": "covered",
+        "via": "gate.plan_draft",
+        "needle": "plan_step",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+            "case": "plan_readonly_and_dynamic",
+            "assertion": "behavior",
+            "checks": [
+              "PlanWrite 落盘 .zhuye/plan/draft.md 且发 plan_draft_updated"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "permission_mode_changed",
+        "status": "covered",
+        "via": "gate.plan_enter",
+        "needle": "permission_mode_changed",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+            "case": "plan_readonly_and_dynamic",
+            "assertion": "behavior",
+            "checks": [
+              "EnterPlanMode 触发 plan_request 并切入 plan 模式"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "plugin_loaded",
+        "status": "covered",
+        "via": "skills_and_plugins",
+        "needle": "plugin_loaded",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+            "case": "skills_and_plugins",
+            "assertion": "behavior",
+            "checks": [
+              "stage plugin-demo + zhuye_toggle_plugin(enabled=true) + plugin_loaded + list_plugin_commands 到位"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "quota_exhausted",
+        "status": "covered",
+        "via": "routing.credentials_exhausted",
+        "needle": "quota_exhausted",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+            "case": "routing_failover_and_dialects",
+            "assertion": "behavior",
+            "checks": [
+              "402 余额耗尽发出 quota_exhausted 且回合明确收口"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "prompt_list",
+        "status": "covered",
+        "via": "tools.prompt_scheme_switch",
+        "needle": "prompt_list",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+            "case": "skills_and_plugins",
+            "assertion": "behavior",
+            "checks": [
+              "切换提示词方案后下一轮请求带上当前方案内容"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "prompt_switched",
+        "status": "covered",
+        "via": "tools.prompt_scheme_switch",
+        "needle": "prompt_switched",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+            "case": "skills_and_plugins",
+            "assertion": "behavior",
+            "checks": [
+              "切换提示词方案后下一轮请求带上当前方案内容"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "extensions_rescanned",
+        "status": "covered",
+        "via": "tools.skill_activate",
+        "needle": "extensions_rescanned",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+            "case": "skills_and_plugins",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_rescan_extensions 热发现 hot-skill + zhuye_list_skills + load_skill/read_skill_resource 全通"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "guard_stats",
+        "status": "covered",
+        "via": "security.credentials_not_in_request",
+        "needle": "guard_stats",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_guard_hooks.py",
+            "case": "prompt_guard_and_sanitize",
+            "assertion": "behavior",
+            "checks": [
+              "Sanitizer::with_defaults 在工具结果送入模型前完成凭据脱敏"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "context_composition",
+        "status": "covered",
+        "via": "observe.context_composition_ui",
+        "needle": "context_composition",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "真实回合发出会话配置、变更、上下文构成、标题与配置重载事件"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "interaction_resolved",
+        "status": "covered",
+        "via": "gate.ask_structured",
+        "needle": "interaction_resolved",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "ask_user_roundtrip",
+            "assertion": "behavior",
+            "checks": [
+              "结构化提问 ask_user_question → zhuye_ask_user_question_response 闭环"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "cache_warming",
+        "status": "covered",
+        "via": "dialect.openai",
+        "needle": "cache_warming",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+            "case": "stream_recovery_and_cache",
+            "assertion": "behavior",
+            "checks": [
+              "开启 cache_warming 后空闲保温发出 cache_warming 且回合完成"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "stream_recovery_started",
+        "status": "covered",
+        "via": "recover.thinking_cut",
+        "needle": "stream_recovery_started",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_stream_recovery_cuts",
+            "assertion": "behavior",
+            "checks": [
+              "思考流中途断开后半成品被丢弃并恢复"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "stream_recovery_anchor_selected",
+        "status": "covered",
+        "via": "recover.thinking_cut",
+        "needle": "stream_recovery_anchor_selected",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_stream_recovery_cuts",
+            "assertion": "behavior",
+            "checks": [
+              "思考流中途断开后半成品被丢弃并恢复"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "stream_recovery_tail_discarded",
+        "status": "covered",
+        "via": "recover.thinking_cut",
+        "needle": "stream_recovery_tail_discarded",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_stream_recovery_cuts",
+            "assertion": "behavior",
+            "checks": [
+              "思考流中途断开后半成品被丢弃并恢复"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "stream_recovery_retry_started",
+        "status": "covered",
+        "via": "recover.thinking_cut",
+        "needle": "stream_recovery_retry_started",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_stream_recovery_cuts",
+            "assertion": "behavior",
+            "checks": [
+              "思考流中途断开后半成品被丢弃并恢复"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "tool_execution_uncertain",
+        "status": "covered",
+        "via": "session.reopen_killed",
+        "needle": "tool_execution_uncertain",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+            "case": "kill_recover_pending_interactions",
+            "assertion": "behavior",
+            "checks": [
+              "工具执行中强杀后重开，未完成回合不被当成成功且可继续对话"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "task_budget_snapshot",
+        "status": "covered",
+        "via": "mode.goal_budget",
+        "needle": "task_budget_snapshot",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "真实回合发出会话配置、变更、上下文构成、标题与配置重载事件"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "background_task_updated",
+        "status": "covered",
+        "via": "tools.background_cmd",
+        "needle": "background_task_updated",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+            "case": "usage_extended_tools",
+            "assertion": "behavior",
+            "checks": [
+              "后台命令进入运行态并产出任务更新"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "workspace_changes",
+        "status": "covered",
+        "via": "turn.workspace_changes",
+        "needle": "workspace_changes",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "真实回合发出会话配置、变更、上下文构成、标题与配置重载事件"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "plugins_configured",
+        "status": "covered",
+        "via": "session.create",
+        "needle": "plugins_configured",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "真实回合发出会话配置、变更、上下文构成、标题与配置重载事件"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "plugin_state",
+        "status": "covered",
+        "via": "tools.builtin_plugin_config",
+        "needle": "plugin_state",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "查询插件与挂起交互后插件状态和 pending_interactions 可核对"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "hook_started",
+        "status": "covered",
+        "via": "gate.hook_deny",
+        "needle": "hook_started",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+            "case": "usage_approval_variants",
+            "assertion": "behavior",
+            "checks": [
+              "钩子审批拒绝后工具不产生副作用"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "hook_finished",
+        "status": "covered",
+        "via": "gate.hook_deny",
+        "needle": "hook_finished",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+            "case": "usage_approval_variants",
+            "assertion": "behavior",
+            "checks": [
+              "钩子审批拒绝后工具不产生副作用"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "steer_queued",
+        "status": "covered",
+        "via": "input.steer",
+        "needle": "steer_queued",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "转向提交后出现 steer_queued 或会话仍保持可完成状态"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "steer_drained",
+        "status": "covered",
+        "via": "input.steer",
+        "needle": "steer_drained",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "转向提交后出现 steer_queued 或会话仍保持可完成状态"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "session_title_updated",
+        "status": "covered",
+        "via": "session.rename",
+        "needle": "session_title_updated",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "真实回合发出会话配置、变更、上下文构成、标题与配置重载事件"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "pending_interactions",
+        "status": "covered",
+        "via": "session.reopen_pending_gates",
+        "needle": "pending_interactions",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "查询插件与挂起交互后插件状态和 pending_interactions 可核对"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "session_forked",
+        "status": "covered",
+        "via": "session.fork_at_turn",
+        "needle": "session_forked",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_session.py",
+            "case": "usage_session_fork_import",
+            "assertion": "behavior",
+            "checks": [
+              "按回合分叉后新会话只保留目标回合及之前历史"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "tool_execution_cancel",
+        "status": "excluded",
+        "reason": "远程或挂起的远端工具取消，桌面本地线程通常不发"
+      },
+      {
+        "name": "hook_invocation_request",
+        "status": "excluded",
+        "reason": "远程钩子请求，桌面本地钩子走审批卡"
+      },
+      {
+        "name": "custom",
+        "status": "excluded",
+        "reason": "开放定制扩展事件，桌面运行时通常不发"
+      }
+    ]
+  },
+  "exclusions": [
+    {
+      "id": "exclude.package",
+      "reason": "安装包结构、签名、更新检查不计入全部 Agent 使用测试"
+    },
+    {
+      "id": "exclude.platform_ui",
+      "reason": "中文输入法、窗口裁切、系统代理、屏幕阅读器不计入全部 Agent 使用测试"
+    },
+    {
+      "id": "exclude.model_quality",
+      "reason": "真实模型的回答质量不计入全部 Agent 使用测试"
+    },
+    {
+      "id": "exclude.tailscale_field",
+      "reason": "物理双机的 Tailscale 现场验收不计入全部 Agent 使用测试"
+    },
+    {
+      "id": "exclude.remote_tool_protocol",
+      "reason": "SDK 与 zhuye serve 专用的远程工具注册协议不计入全部 Agent 使用测试"
+    }
+  ]
+}

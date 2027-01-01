@@ -42,7 +42,7 @@ continue_prompt = """
 expect_artifact = "index.html"
 expect_commit_subject = "feat: 烽火介绍单页"
 
-# ── 场景参数覆盖（不写即用脚本内置默认值；共 13 组 · 44 场景）────────────────
+# ── 场景参数覆盖（不写即用脚本内置默认值；共 14 组 · 59 场景）────────────────
 
 # ── 1. plan 组 ───────────────────────────────────────────────────────────────
 [scenarios.plan_dev_commit]
@@ -211,3 +211,49 @@ rounds = 3
 
 [scenarios.config_workspace_and_git_edges]
 # 密钥回写不回显、自定义 ZHUYE_HOME、非法配置、非 Git/未跟踪、工作区切换与移除
+
+# ── 14. usage 组 ─────────────────────────────────────────────────────────────
+[scenarios.usage_session_fork_import]
+# 按回合分叉、外部会话导入与无归属会话首轮
+
+[scenarios.usage_input_payloads]
+# 本地图片、文件引用与技能引用进入真实回合
+
+[scenarios.usage_approval_variants]
+# 本会话允许、修改参数后批准、钩子审批拒绝
+
+[scenarios.usage_ask_timeout_elicit]
+# 提问超时与 MCP 征询拒绝、取消、超时
+
+[scenarios.usage_pending_and_inherit]
+# 新会话继承权限强度，审批挂起时切模型与重载配置
+
+[scenarios.usage_goal_modes]
+# Goal 无进度停止，以及暂停后恢复继续
+
+[scenarios.usage_perm_network_git]
+# 沙箱出站约束、完全访问出站与 .git 写保护
+
+[scenarios.usage_effort_and_iteration]
+# 空闲切换思考强度，以及在途只改迭代上限
+
+[scenarios.usage_extended_tools]
+# 后台命令、待办、偏好、网页与检查点
+
+[scenarios.usage_browser_tools]
+# 浏览器工具成功读取页面，以及运行时不可用失败
+
+[scenarios.usage_ext_failures]
+# 插件配置、MCP 清单变化与启动失败、LSP 失败
+
+[scenarios.usage_subagent_cancel]
+# 定向取消运行中子代理后父会话可继续
+
+[scenarios.usage_autopilot_and_wake]
+# Autopilot 停用与后台任务唤醒配置
+
+[scenarios.usage_stream_recovery_cuts]
+# 思考断流、首字节前断流与重试耗尽
+
+[scenarios.usage_observe_events]
+# 观测真实回合中的配置、变更、构成与标题事件

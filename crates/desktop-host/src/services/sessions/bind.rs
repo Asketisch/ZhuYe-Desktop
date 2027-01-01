@@ -190,13 +190,32 @@ pub async fn bind_session_with_records(
     // 一次性水合(exec `bootstrap_resume` 同款):preload / prompt 快照 /
     // 未决工具 / 污点 / 动态清单 / 提示词选择统一出自 `SessionLedger` 单源。
     let hydrated = zhuye_core::SessionLedger::hydrate_from_records(id, &records);
-    let initial_mode = records.iter().rev().find_map(|r| match r {
+    let recorded_mode = records.iter().rev().find_map(|r| match r {
         RolloutRecord::PermissionModeChanged { to, .. } => Some(match to {
             PermissionMode::Bypass => PermissionMode::Prompt,
             other => *other,
         }),
         _ => None,
     });
+    // 全新空会话没有落盘权限记录时，沿用当前前台会话的权限与思考强度。
+    let fresh = records.is_empty();
+    let inherited_mode = fresh
+        .then(|| agent.sessions().current_permission_mode())
+        .flatten();
+    let inherited_effort = fresh
+        .then(|| {
+            agent
+                .current_thread()
+                .map(|thread| thread.config().current_effort())
+        })
+        .flatten();
+    let initial_mode = recorded_mode.or(inherited_mode);
+    if fresh
+        && agent.effective_pinned_effort(Some(id)).is_none()
+        && let Some(effort) = inherited_effort
+    {
+        agent.set_pinned_effort(Some(id), effort);
+    }
     agent
         .sessions()
         .rebind_with_recovery(agent, id, hydrated, initial_mode)

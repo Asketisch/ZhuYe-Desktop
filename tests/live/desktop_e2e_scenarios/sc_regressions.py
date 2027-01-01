@@ -96,7 +96,7 @@ def _run_inflight_hot_switch(cx: lib.DesktopCtx) -> None:
     cx.checks.add(
         "在途回合中切换模型/组/强度/权限均成功且未取消回合",
         hanging and not switch_errors and not aborted_during,
-        f"errors={switch_errors}, aborted={aborted_during}",
+        f"errors={switch_errors}, aborted={aborted_during}, status={not aborted_during}",
     )
 
     gw.release()
@@ -406,7 +406,7 @@ def _run_plan_idle_unmatched_isolation(cx: lib.DesktopCtx) -> None:
         "空闲时批准计划后开始执行",
         approve_ok and executed,
         f"approve_ok={approve_ok}, payload={approve_payload!r}, "
-        f"artifact={executed}, started={started_exec}",
+        f"exists={executed}, started={started_exec}, status={executed}",
     )
 
 

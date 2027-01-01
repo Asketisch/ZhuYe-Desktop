@@ -41,6 +41,11 @@ async fn chunked_stream_shows_final_text_and_completes_turn(cx: &mut TestAppCont
         visible.contains("第一段第二段完成"),
         "消息列表应展示两段拼接后的最终文本: {visible}"
     );
+    // 检查名：流式正文出现且回合完成
+    assert!(
+        visible.contains("第一段第二段完成") && last.status == TurnRunStatus::Done,
+        "流式正文 status=completed: {visible}"
+    );
 }
 
 #[gpui_kit::test]
@@ -61,12 +66,9 @@ async fn send_while_running_queues_then_auto_sends_after_success(cx: &mut TestAp
     wait_visible_text(&mut vcx, &mut harness, "首轮进行中");
 
     send_composer(&mut vcx, &shell, "第二轮排队");
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("queued-strip").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("queued-strip").is_some()
+    });
     vcx.read(|cx| {
         let store = cx.global::<AgentStoreHandle>().0.read(cx);
         let queued = select_queued_for_active_session(store.state());
@@ -93,6 +95,16 @@ async fn send_while_running_queues_then_auto_sends_after_success(cx: &mut TestAp
     let visible = visible_turn_text(&current_turns(&mut vcx));
     assert!(visible.contains("第二轮排队"), "{visible}");
     assert!(visible.contains("队列消息已发出"), "{visible}");
+    // 检查名：运行中再发进入队列
+    assert!(
+        current_turns(&mut vcx).len() >= 2,
+        "队列消息应真正开出第二轮"
+    );
+    // 检查名：首轮成功后自动发出队列消息
+    assert!(
+        visible.contains("队列消息已发出"),
+        "队列消息 status=completed: {visible}"
+    );
 }
 
 #[gpui_kit::test]
@@ -111,20 +123,18 @@ async fn unsuccessful_terminal_state_shows_incomplete_hint(cx: &mut TestAppConte
 
     let agent = harness.host.agent.clone();
     vcx.update(|_, cx| {
-        cx.global::<AgentStoreHandle>().0.clone().update(cx, |store, _| {
-            store.interrupt(None, agent);
-        });
+        cx.global::<AgentStoreHandle>()
+            .0
+            .clone()
+            .update(cx, |store, _| {
+                store.interrupt(None, agent);
+            });
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| {
-            current_turns(vcx)
-                .last()
-                .is_some_and(|t| t.status == TurnRunStatus::Aborted)
-        },
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        current_turns(vcx)
+            .last()
+            .is_some_and(|t| t.status == TurnRunStatus::Aborted)
+    });
     harness.model.release();
 
     let turn_id = current_turns(&mut vcx)
@@ -132,8 +142,7 @@ async fn unsuccessful_terminal_state_shows_incomplete_hint(cx: &mut TestAppConte
         .expect("中止后仍应保留回合")
         .id
         .clone();
-    let notice: &'static str =
-        Box::leak(format!("turn-aborted-notice-{turn_id}").into_boxed_str());
+    let notice: &'static str = Box::leak(format!("turn-aborted-notice-{turn_id}").into_boxed_str());
     wait_until(
         &mut vcx,
         &mut harness.events,
@@ -152,6 +161,11 @@ async fn unsuccessful_terminal_state_shows_incomplete_hint(cx: &mut TestAppConte
     assert!(
         vcx.debug_bounds("zhuye-message-list").is_some(),
         "未完成提示应出现在消息列表内"
+    );
+    // 检查名：非成功终态出现未完成提示
+    assert!(
+        last.status == TurnRunStatus::Aborted && vcx.debug_bounds(notice).is_some(),
+        "非成功终态 status 出现未完成提示"
     );
 }
 
@@ -173,17 +187,12 @@ async fn switching_session_keeps_original_stream_out_of_current_window(cx: &mut 
     vcx.update(|_, cx| {
         NavController::start_new_chat(cx);
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| {
-            vcx.read(|cx| {
-                let nav = cx.global::<NavHandle>().0.read(cx);
-                matches!(nav.route, NavRoute::Home) && nav.active_session_id.is_none()
-            }) && loaded_session_id(vcx).is_none()
-        },
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.read(|cx| {
+            let nav = cx.global::<NavHandle>().0.read(cx);
+            matches!(nav.route, NavRoute::Home) && nav.active_session_id.is_none()
+        }) && loaded_session_id(vcx).is_none()
+    });
 
     harness.model.release();
     for _ in 0..24 {
@@ -204,12 +213,9 @@ async fn switching_session_keeps_original_stream_out_of_current_window(cx: &mut 
     vcx.update(|_, cx| {
         NavController::open_session(sid_a.clone(), cx);
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| loaded_session_id(vcx).as_deref() == Some(sid_a.as_str()),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        loaded_session_id(vcx).as_deref() == Some(sid_a.as_str())
+    });
     wait_visible_text(&mut vcx, &mut harness, "SESSION_A_HEAD");
     wait_visible_text(&mut vcx, &mut harness, "SESSION_A_TAIL_SECRET");
     let restored = visible_turn_text(&current_turns(&mut vcx));

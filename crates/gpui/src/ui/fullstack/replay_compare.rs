@@ -134,8 +134,8 @@ pub(super) fn assert_live_matches_replay(live: &[VisibleTurn], replayed: &[Visib
             "第 {idx} 轮中止态不一致 live={a:?} replay={b:?}"
         );
         // 成功终态的 complete_status 差异已登记为批准项；非成功状态仍必须两边一致。
-        let success_omitted = a.complete_status.as_deref() == Some("Success")
-            && b.complete_status.is_none();
+        let success_omitted =
+            a.complete_status.as_deref() == Some("Success") && b.complete_status.is_none();
         assert!(
             a.complete_status == b.complete_status || success_omitted,
             "第 {idx} 轮 complete_status 不一致 live={a:?} replay={b:?}"

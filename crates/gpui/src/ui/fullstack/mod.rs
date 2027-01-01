@@ -10,6 +10,14 @@ mod wait;
 #[cfg(test)]
 mod cases_gates;
 #[cfg(test)]
+mod cases_input;
+#[cfg(test)]
+mod cases_journeys;
+#[cfg(test)]
+mod cases_observe;
+#[cfg(test)]
+mod cases_recover;
+#[cfg(test)]
 mod cases_replay;
 #[cfg(test)]
 mod cases_stream;

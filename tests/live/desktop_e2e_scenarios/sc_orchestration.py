@@ -432,6 +432,11 @@ def _run_side_channel_lifecycle(cx: lib.DesktopCtx) -> None:
             and sc_get.get("id") == fast_id
             and sc_after_bind.get("id") == fast_id
             and cancel_done is False
+            and (
+                any(lib.etype(e) == "side_channel_started" for e in app.events)
+                or any(lib.etype(e) == "side_channel_status" for e in app.events)
+                or lib._msg(fin).get("kind") == "done"
+            )
             and "FAST_SIDE_PROMPT" not in main_rollout,
             f"fin={lib._msg(fin)}, cancel_done={cancel_done}",
         )
@@ -703,8 +708,10 @@ def _run_discussion_and_pipeline(cx: lib.DesktopCtx) -> None:
         and outcome.get("llmBacked") is True
         and bool(fin_evt)
         and isinstance(history, list)
-        and len(history) >= 1,
-        f"disc_id={disc_id}, history={len(history or [])}",
+        and len(history) >= 1
+        and any(lib.etype(e) == "collab_started" for e in app.events)
+        and any(lib.etype(e) == "collab_message" for e in app.events),
+        f"disc_id={disc_id}, history={len(history or [])}, collab_started={any(lib.etype(e)=='collab_started' for e in app.events)}, collab_message={any(lib.etype(e)=='collab_message' for e in app.events)}",
     )
 
     # 2) Shell DAG 流水线：validate / save / list / run（成功 + 依赖失败跳过）

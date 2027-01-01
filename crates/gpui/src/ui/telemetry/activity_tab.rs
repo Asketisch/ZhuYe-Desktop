@@ -2,8 +2,8 @@
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use zhuye_desktop_host::services;
 use zhuye_desktop_host::services::telemetry::{ActivityEvent, ActivityLevel, ActivityQueryFilter};
@@ -85,6 +85,8 @@ impl Render for ActivityTabState {
         ];
 
         div()
+            .id("activity-scroll")
+            .debug_selector(|| "activity-scroll".into())
             .flex()
             .flex_col()
             .gap(px(10.0))

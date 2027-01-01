@@ -1,4 +1,4 @@
-"""ZhuYe-Desktop 无头全链路端到端场景注册表（13 组 / 44 场景）。"""
+"""ZhuYe-Desktop 无头全链路端到端场景注册表（14 组 / 59 场景）。"""
 
 from __future__ import annotations
 
@@ -18,6 +18,12 @@ from desktop_e2e_scenarios import (
     sc_schedule,
     sc_sessions,
     sc_tools_ws,
+    sc_usage_browser,
+    sc_usage_gates,
+    sc_usage_orch,
+    sc_usage_recover,
+    sc_usage_session,
+    sc_usage_tools,
 )
 
 GROUPS: dict[str, list[lib.Scenario]] = {
@@ -49,6 +55,14 @@ GROUPS: dict[str, list[lib.Scenario]] = {
     "regressions": [
         *sc_regressions.SCENARIOS,
         *sc_regressions_env.SCENARIOS,
+    ],
+    "usage": [
+        *sc_usage_session.SCENARIOS,
+        *sc_usage_gates.SCENARIOS,
+        *sc_usage_tools.SCENARIOS,
+        *sc_usage_browser.SCENARIOS,
+        *sc_usage_orch.SCENARIOS,
+        *sc_usage_recover.SCENARIOS,
     ],
 }
 

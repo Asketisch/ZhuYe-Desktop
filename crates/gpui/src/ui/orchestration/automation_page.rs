@@ -128,21 +128,25 @@ impl Render for AutomationPageView {
                             .flex_wrap()
                             .children(tabs.into_iter().map(|(kind, label)| {
                                 let active = self.tab == kind;
-                                div()
-                                    .id(gpui_kit::SharedString::from(format!("auto-tab-{kind:?}")))
-                                    .px(px(9.0))
-                                    .py(px(4.0))
-                                    .rounded(px(RADIUS_SM))
-                                    .bg(if active { t.accent_soft } else { t.surface })
-                                    .border_1()
-                                    .border_color(if active { t.accent_line } else { t.line })
-                                    .text_size(px(t.fs_xs))
-                                    .text_color(if active { t.accent } else { t.fg_2 })
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.set_tab(kind, cx);
-                                    }))
-                                    .child(label)
+                                crate::ui::primitives::named_debug_selector(
+                                    div().id(gpui_kit::SharedString::from(format!(
+                                        "auto-tab-{kind:?}"
+                                    ))),
+                                    &gpui_kit::ElementId::Name(format!("auto-tab-{kind:?}").into()),
+                                )
+                                .px(px(9.0))
+                                .py(px(4.0))
+                                .rounded(px(RADIUS_SM))
+                                .bg(if active { t.accent_soft } else { t.surface })
+                                .border_1()
+                                .border_color(if active { t.accent_line } else { t.line })
+                                .text_size(px(t.fs_xs))
+                                .text_color(if active { t.accent } else { t.fg_2 })
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_tab(kind, cx);
+                                }))
+                                .child(label)
                             }))
                             .child(
                                 pill_btn("auto-refresh", tr("common.refresh", cx), false, &t)

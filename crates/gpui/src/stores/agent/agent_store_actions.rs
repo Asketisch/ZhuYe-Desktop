@@ -11,7 +11,7 @@ use crate::stores::queue::remove_queued_message as queue_remove;
 use crate::stores::reducer::push_toast;
 use crate::stores::types::{PromptState, ToastKind, WorktreeIntent};
 
-type SteerErrorCallback =
+pub(crate) type SteerErrorCallback =
     Box<dyn FnOnce(&mut AgentStore, &str, &mut Context<AgentStore>) + 'static>;
 
 impl AgentStore {

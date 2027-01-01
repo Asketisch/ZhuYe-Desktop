@@ -80,7 +80,7 @@ pub struct HarnessAppShell {
     mcp_page: Option<Entity<McpPageView>>,
     pub(crate) marketplace_page: Option<Entity<MarketplacePageView>>,
     permissions_page: Option<Entity<PermissionsPageView>>,
-    automation_page: Option<Entity<AutomationPageView>>,
+    pub(crate) automation_page: Option<Entity<AutomationPageView>>,
     hooks_page: Option<Entity<HooksPageView>>,
     pub(crate) remote_page: Option<Entity<RemotePageView>>,
     pub(crate) goals_page: Option<Entity<GoalsPageView>>,

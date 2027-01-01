@@ -136,6 +136,11 @@ async fn subagent_progress_stays_out_of_main_conversation_and_context(cx: &mut T
             "上下文统计应仍是主会话最近一次调用量，实际 current_context_input={ctx}"
         );
     });
+    // 检查名：子代理进度不进入主对话和上下文统计
+    assert!(
+        !assistant_and_thinking.contains("CHILD_PROGRESS_MARK_不得进入主对话"),
+        "子代理进度不得写进主对话正文"
+    );
     // 假模型不会上报窗口大小；写入已知窗口后，输入栏上下文环才能渲染并反映主会话用量。
     vcx.update(|_, cx| {
         cx.global::<AgentStoreHandle>()
@@ -148,12 +153,9 @@ async fn subagent_progress_stays_out_of_main_conversation_and_context(cx: &mut T
                 cx.notify();
             });
     });
-    wait_until(
-        &mut vcx,
-        &mut harness.events,
-        Some(&harness.model),
-        |vcx| vcx.debug_bounds("comp-ctx-ring-active").is_some(),
-    );
+    wait_until(&mut vcx, &mut harness.events, Some(&harness.model), |vcx| {
+        vcx.debug_bounds("comp-ctx-ring-active").is_some()
+    });
     assert!(
         vcx.debug_bounds("comp-ctx-ring-active").is_some(),
         "主会话收口后输入栏应显示活跃上下文环"

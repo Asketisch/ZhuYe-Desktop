@@ -149,6 +149,8 @@ pub(crate) struct SessionCoordinator {
     pub(super) remote_sessions_meta: ParkingMutex<HashMap<String, RemoteSessionSummary>>,
     pub(super) live_previews:
         ParkingMutex<HashMap<ThreadId, crate::remote_ext::live_preview::InFlightTurnPreview>>,
+    /// 宿主经 `submit` 正在转发的 submission id。会话广播里同 id 的 Error 由 per-turn 通道送达，这里跳过以免双发；Goal 续跑等非宿主提交的 Error 不在此集合，必须放行。
+    pub(super) host_submitted_ids: ParkingMutex<HashSet<String>>,
     pub(super) session_tx: broadcast::Sender<Event>,
     pub(super) background_tx: broadcast::Sender<(ThreadId, Event)>,
     pub(super) scoped_tx: broadcast::Sender<ScopedSessionEvent>,
@@ -173,10 +175,21 @@ impl SessionCoordinator {
             foreground_remote_ws: ParkingMutex::new(None),
             remote_sessions_meta: ParkingMutex::new(HashMap::new()),
             live_previews: ParkingMutex::new(HashMap::new()),
+            host_submitted_ids: ParkingMutex::new(HashSet::new()),
             session_tx,
             background_tx,
             scoped_tx,
         }
+    }
+
+    /// 登记宿主正在转发的 submission，供会话广播去重。
+    pub(crate) fn note_host_submission(&self, sub_id: &str) {
+        self.host_submitted_ids.lock().insert(sub_id.to_string());
+    }
+
+    /// 该 submission 是否由宿主 `submit` 通道转发。
+    pub(crate) fn is_host_submission(&self, sub_id: &str) -> bool {
+        self.host_submitted_ids.lock().contains(sub_id)
     }
 
     /// 获取会话生命周期过渡串行锁（创建、绑定、删除、归档、重绑定共享）。
