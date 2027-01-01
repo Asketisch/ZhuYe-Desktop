@@ -5,7 +5,9 @@ use zhuye_desktop_host::services::{
     agent as agent_svc, config, effort, health, models, prompts, runtime_status,
 };
 use zhuye_desktop_host::state::MinimalAgent;
-use zhuye_protocol::{PlanApprovalChoice, PromptAction, ReviewDecision};
+use zhuye_protocol::{
+    PlanApprovalChoice, PromptAction, PromptSelection, ReviewDecision, Submission,
+};
 
 use super::helpers::*;
 
@@ -22,6 +24,19 @@ pub async fn try_dispatch(
             let sub = args.get("submission").cloned().unwrap_or(Value::Null);
             to_json_res(agent_svc::submit_json(agent, sub).await)
         }
+        // 仅测试驱动：对齐界面 `prepare_and_submit_turn_with_result`，不改变生产 UI 调用。
+        "zhuye_prepare_and_submit_turn" => match parse_prepared_turn_spec(args) {
+            Ok(spec) => match agent_svc::prepare_and_submit_turn_with_result(agent, spec).await {
+                Ok(res) => Ok(json!({
+                    "submissionId": res.submission_id,
+                    "boundSessionId": res.bound_session_id,
+                    "remoteHost": res.remote_host,
+                    "remoteCwd": res.remote_cwd,
+                })),
+                Err(e) => Err(from_host_err(e)),
+            },
+            Err(e) => Err(e),
+        },
         "zhuye_interrupt" => {
             let child_id = opt_str(args, "childId", "child_id");
             to_json_res(agent_svc::interrupt(agent, child_id).await)
@@ -142,6 +157,14 @@ pub async fn try_dispatch(
         }
         "zhuye_exit_goal_mode" => to_json_res(agent_svc::exit_goal_mode(agent).await),
         "zhuye_goal_snapshot" => ok_json(agent_svc::goal_snapshot(agent)),
+        // 仅测试驱动：对齐界面 Goal 恢复入口 `resume_goal`。
+        "zhuye_resume_goal" => {
+            let state: zhuye_protocol::GoalState = match parse_field(args, "state", "state") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            to_json_res(agent_svc::resume_goal(agent, state).await)
+        }
 
         // ── Config & Models & Effort & Prompts ──────────────────────────
         "zhuye_agent_status" => ok_json(config::agent_status(agent)),
@@ -179,6 +202,17 @@ pub async fn try_dispatch(
             };
             let label = opt_str(args, "label", "label");
             to_json_res(config::set_model(agent, group, model, label).await)
+        }
+        // 仅测试驱动：对齐界面 Failover / 快捷切组使用的 `switch_active_group`。
+        "zhuye_switch_active_group" => {
+            let group = match req_str(args, "groupId", "group_id") {
+                Ok(v) => v,
+                Err(_) => match req_str(args, "group", "group") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                },
+            };
+            to_json_res(config::switch_active_group(agent, &group).await)
         }
         "zhuye_list_tools" => ok_json(config::list_tools(agent)),
         "zhuye_query_plan_quota" => {
@@ -266,5 +300,28 @@ pub async fn try_dispatch(
             to_json_res(prompts::prompt_command(agent, action).await)
         }
         _ => return None,
+    })
+}
+
+/// 把桥上的 JSON 参数装配成宿主预备提交规格（测试驱动专用）。
+fn parse_prepared_turn_spec(args: &Value) -> Result<agent_svc::PreparedTurnSpec, Value> {
+    let sub = args.get("submission").cloned().unwrap_or(Value::Null);
+    let sub = agent_svc::normalize_image_data(sub).map_err(from_host_err)?;
+    let submission: Submission =
+        serde_json::from_value(sub).map_err(|e| err_msg(format!("invalid submission: {e}")))?;
+    let prompt_selection: Option<PromptSelection> =
+        parse_opt_field(args, "promptSelection", "prompt_selection")?;
+    Ok(agent_svc::PreparedTurnSpec {
+        target_session_id: opt_str(args, "targetSessionId", "target_session_id"),
+        permission_mode: opt_str(args, "permissionMode", "permission_mode"),
+        prompt_selection,
+        sync_prefs_even_if_bound: opt_bool(
+            args,
+            "syncPrefsEvenIfBound",
+            "sync_prefs_even_if_bound",
+        )
+        .unwrap_or(false),
+        pre_submit_goal: opt_str(args, "preSubmitGoal", "pre_submit_goal"),
+        submission,
     })
 }

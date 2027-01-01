@@ -4,7 +4,7 @@
 
 ## 未发布
 
-(无)
+- **桌面侧严格假网关与桥测试驱动（`tests` · `desktop-host`）**：网关轨改用 `tests/live/desktop_gateway.py` 的 `DesktopScriptedGateway` 子类，默认校验工具名、工具调用/结果配对、非空内容块与放宽后的角色交替；场景显式声明 `gateway_window` 时再校验请求上下文规模。非法请求回 400，场景结束前断言违规日志为空。压缩场景的引擎小窗口只用于触发 compact，不自动变成假网关硬拒绝阈值。子类同时提供分块慢速流、挂起闸门、首包前/文本/工具参数/思考断连、重试耗尽与按会话隔离脚本。无头桥新增仅测试驱动命令 `zhuye_prepare_and_submit_turn`、`zhuye_switch_active_group`、`zhuye_resume_goal`，生产界面调用不变。
 
 ## 0.1.9 — 2026-12-31
 

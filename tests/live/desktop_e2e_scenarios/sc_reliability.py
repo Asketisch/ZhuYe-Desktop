@@ -78,10 +78,14 @@ def _start_probe_provider():
 
 
 def _run_config_reload_and_models(cx: lib.DesktopCtx) -> None:
-    from gateway import ScriptedGateway
+    from desktop_gateway import DesktopScriptedGateway
 
     srv, th, seen_paths = _start_probe_provider()
-    second_gw = ScriptedGateway(dialect="openai", script=[{"type": "request_echo"}]) if cx.gateway else None
+    second_gw = (
+        DesktopScriptedGateway(dialect="openai", script=[{"type": "request_echo"}], strict=True)
+        if cx.gateway
+        else None
+    )
     try:
         extra_groups = (
             [{"id": "alt", "endpoint": "openai", "api_key": "", "base_url": second_gw.base_url, "model": "alt-model-2"}]
@@ -228,7 +232,7 @@ def _start_responses_api_server():
 
 
 def _run_routing_failover_dialects(cx: lib.DesktopCtx) -> None:
-    from gateway import ScriptedGateway
+    from desktop_gateway import DesktopScriptedGateway
 
     # 1) 429 同组凭据切换（primary -> backup）+ 全灭 ALL_CREDENTIALS_EXHAUSTED
     env1 = cx.env(
@@ -255,8 +259,8 @@ def _run_routing_failover_dialects(cx: lib.DesktopCtx) -> None:
     app1.close()
 
     # 1b) 跨组 [routing.main].fallbacks 退避 + [routing.main.complexity] 复杂度模型路由
-    fb_gw = ScriptedGateway(dialect="openai", script=[_text("fallback-group-ok")])
-    high_gw = ScriptedGateway(dialect="openai", script=[_text("high-tier-ok")])
+    fb_gw = DesktopScriptedGateway(dialect="openai", script=[_text("fallback-group-ok")], strict=True)
+    high_gw = DesktopScriptedGateway(dialect="openai", script=[_text("high-tier-ok")], strict=True)
     env_route = cx.env(
         script_override=[{"type": "status", "code": 429, "retry_after": 60}],
         extra_groups=[

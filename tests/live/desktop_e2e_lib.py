@@ -7,8 +7,9 @@
 
 双轨模式（与上游 `zhuye-agent/tests/live/cli_e2e_lib.py` 同口径）：
 - 网关轨（`ZHUYE_E2E_GATEWAY=1`）：复用上游共享假 provider
-  （`zhuye-agent/tests/functional/gateway.py` 的 `ScriptedGateway`），真实
-  reqwest HTTP/SSE wire + OpenAI/Anthropic/Google 多方言，零 token、离线确定性；
+  （`zhuye-agent/tests/functional/gateway.py` 的 `ScriptedGateway`），并由桌面
+  子类 `DesktopScriptedGateway` 默认打开严格请求校验；真实 reqwest HTTP/SSE
+  wire + OpenAI/Anthropic/Google 多方言，零 token、离线确定性；
 - 真模型轨（`ZHUYE_LIVE=1`）：连接 `desktop_e2e.toml` 配置的真实外部端点。
 """
 
@@ -298,6 +299,7 @@ def make_env(
     extra_gateways: list | None = None,
     raw_config_toml: str | None = None,
     active_group: str = "e2e",
+    gateway_window: int | None = None,
 ) -> DesktopEnv:
     """构造完全隔离的桌面场景环境。"""
     home = os.path.join(work, "home")
@@ -312,13 +314,19 @@ def make_env(
     gateway = None
     endpoint_override = None
     if gateway_script is not None or gateway_router is not None:
-        from gateway import ScriptedGateway
+        from desktop_gateway import DesktopScriptedGateway
 
-        gateway = ScriptedGateway(
+        gateway = DesktopScriptedGateway(
             dialect=gateway_dialect,
             script=gateway_script or [],
             usage=gateway_usage,
             router=gateway_router,
+            strict=True,
+            # 引擎 `window` 只写入 context_windows 以触发压缩。现有 compact
+            # 场景里，引擎在摘要前后仍会发出超过该窗口的主回合请求；若把它
+            # 直接当成假网关硬拒绝阈值，会把合法压缩流量判成 400。
+            # 需要网关硬校验窗口时，由场景显式传入 gateway_window。
+            context_window=gateway_window,
         )
         endpoint_override = {
             "BASE_URL": gateway.base_url,
@@ -872,6 +880,57 @@ class DesktopApp:
             )
         )
 
+    def prepare_and_submit(
+        self,
+        text: str,
+        sub_id: str | None = None,
+        *,
+        items: list[dict] | None = None,
+        thread_settings: dict | None = None,
+        target_session_id: str | None = None,
+        permission_mode: str | None = None,
+        prompt_selection: dict | None = None,
+        sync_prefs_even_if_bound: bool = False,
+        pre_submit_goal: str | None = None,
+    ) -> Any:
+        """测试驱动：走宿主 `prepare_and_submit_turn_with_result` 预备提交。"""
+        sub_id = sub_id or self._next_req_id("prep")
+        payload: dict[str, Any] = {
+            "submission": {
+                "id": sub_id,
+                "op": {
+                    "type": "user_input",
+                    "items": items if items is not None else [{"type": "text", "text": text}],
+                    "thread_settings": thread_settings or {},
+                },
+            },
+            "syncPrefsEvenIfBound": sync_prefs_even_if_bound,
+        }
+        if target_session_id:
+            payload["targetSessionId"] = target_session_id
+        if permission_mode:
+            payload["permissionMode"] = permission_mode
+        if prompt_selection is not None:
+            payload["promptSelection"] = prompt_selection
+        if pre_submit_goal:
+            payload["preSubmitGoal"] = pre_submit_goal
+        return self.invoke("zhuye_prepare_and_submit_turn", payload)
+
+    def switch_active_group(self, group_id: str) -> Any:
+        """测试驱动：切换 `[active].group` 并热重载模型栈。"""
+        return self.invoke("zhuye_switch_active_group", {"groupId": group_id})
+
+    def resume_goal(self, state: dict) -> Any:
+        """测试驱动：按 Goal 快照恢复可续跑目标。"""
+        return self.invoke("zhuye_resume_goal", {"state": state})
+
+    def set_workspace(self, path: str, unhide: bool | None = None) -> Any:
+        """测试驱动：切换工作区（桥上已有命令，这里只做薄封装）。"""
+        args: dict[str, Any] = {"path": path}
+        if unhide is not None:
+            args["unhide"] = unhide
+        return self.invoke("zhuye_set_workspace", args)
+
     # ── 事件等待与自动应答 ──────────────────────────────────────────────────
 
     def _auto_approve(self, evt: dict) -> None:
@@ -1207,6 +1266,7 @@ class DesktopCtx:
         extra_gateways: list | None = None,
         raw_config_toml: str | None = None,
         active_group: str = "e2e",
+        gateway_window: int | None = None,
     ) -> DesktopEnv:
         self._env_seq += 1
         env_root = self.work if self._env_seq == 1 else os.path.join(self.work, f"env-{self._env_seq}")
@@ -1246,6 +1306,7 @@ class DesktopCtx:
             extra_gateways=extra_gateways,
             raw_config_toml=raw_config_toml,
             active_group=active_group,
+            gateway_window=gateway_window,
         )
         self.envs.append(env)
         if setup:
@@ -1311,6 +1372,30 @@ class DesktopCtx:
                     except Exception:
                         pass
         self.envs = []
+
+    def assert_strict_gateways_clean(self) -> None:
+        """场景结束前断言所有桌面严格网关的违规记录为空。"""
+        if not self.gateway:
+            return
+        details: list[str] = []
+        ok = True
+        for env in self.envs:
+            for gw in [env.gateway, *env.extra_gateways]:
+                if gw is None or not hasattr(gw, "violations"):
+                    continue
+                if gw.violations:
+                    ok = False
+                    summary = (
+                        gw.violation_summary()
+                        if hasattr(gw, "violation_summary")
+                        else str(gw.violations)
+                    )
+                    details.append(summary)
+        self.checks.add(
+            "严格网关违规记录为空",
+            ok,
+            " | ".join(details) if details else "无违规",
+        )
 
     def write_file(self, ws: str, rel: str, content: str) -> str:
         path = os.path.join(ws, rel)
