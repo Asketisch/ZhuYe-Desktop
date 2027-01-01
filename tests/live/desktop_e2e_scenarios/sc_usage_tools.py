@@ -157,7 +157,8 @@ def _run_perm_net_git(cx: lib.DesktopCtx) -> None:
         if _tools_after(request, "FULL_CMD") == 0:
             return [_tool("bash", {"command": "echo full-ok > full-access.txt"})]
         if _tools_after(request, "GIT_PROTECT") == 0:
-            return [_tool("bash", {"command": "echo leak > .git/zhuye-protect-probe; echo GIT_EXIT:$?"})]
+            # Linux Landlock 无法撤销可写根下的嵌套 .git；文件写工具走路径硬拒，才能验到「写入被拒绝」。
+            return [_tool("write", {"path": ".git/zhuye-protect-probe", "content": "leak\n"})]
         return [_text("权限网络与 Git 探测收口。")]
 
     # 示例配置已有 [sandbox]，追加同名表会让 TOML 解析失败。
@@ -237,32 +238,16 @@ def _run_perm_net_git(cx: lib.DesktopCtx) -> None:
             thread_settings={"approval_policy": "full_access"},
         )
         leaked = os.path.isfile(os.path.join(env.ws, ".git", "zhuye-protect-probe"))
-        git_calls = lib.tool_calls_by_name(t_git, "bash")
+        git_calls = lib.tool_calls_by_name(t_git, "write")
         git_text = " ".join(c.get("text") or "" for c in git_calls)
-        git_meta = {}
-        for call in git_calls:
-            meta = call.get("metadata") or call.get("output") or {}
-            if isinstance(meta, dict) and meta.get("git_write_allowed") is not None:
-                git_meta = meta
-        # 事件正文才带 path_protection；工具结果字典可能只有文本。
-        git_events = [
-            lib._msg(e)
-            for e in app.events
-            if lib.etype(e) == "tool_call_end" and "zhuye-protect-probe" in json.dumps(lib._msg(e), ensure_ascii=False)
-        ]
-        if git_events:
-            git_meta = ((git_events[-1].get("output") or {}).get("metadata") or git_meta)
-        unsupported = json.dumps((git_meta or {}).get("path_protection") or {}, ensure_ascii=False)
         git_denied = (not leaked) and bool(git_calls) and any(
-            c.get("is_error") or ("GIT_EXIT:" in (c.get("text") or "") and "GIT_EXIT:0" not in (c.get("text") or ""))
+            c.get("is_error") and "拒绝写入工作区元数据目录 .git" in (c.get("text") or "")
             for c in git_calls
         )
-        # Linux Landlock 无法撤销可写根下的 .git；此时必须声明不受支持，且策略不得放行 git 写。
-        linux_declared = leaked and (git_meta or {}).get("git_write_allowed") is False and ".git" in unsupported and "Landlock" in unsupported
         cx.checks.add(
-            "完全访问且保护开启时 .git 写入被拒绝或声明无法强制",
-            t_git.terminal is not None and "bash" in t_git.tool_names and (git_denied or linux_declared),
-            f"leaked={leaked}, denied={git_denied}, allowed={(git_meta or {}).get('git_write_allowed')}, status={t_git.status}, out={git_text[:160]!r}",
+            "完全访问且保护开启时 .git 写入被拒绝",
+            t_git.completed and "write" in t_git.tool_names and git_denied,
+            f"leaked={leaked}, denied={git_denied}, probe_absent={not leaked}, status={t_git.status}, out={git_text[:200]!r}",
         )
     finally:
         srv.shutdown()

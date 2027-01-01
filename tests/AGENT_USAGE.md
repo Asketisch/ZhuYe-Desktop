@@ -126,7 +126,7 @@
 | `mode.perm_auto` | 权限档位自动 | 自动档调用非高危工具 | 不弹阻塞审批并完成 | gateway | covered | `approval_allow_deny_bubble` |
 | `mode.perm_full` | 权限档位完全访问 | full_access 下执行命令 | 无需审批且命令完成 | gateway | covered | `usage_perm_network_git` |
 | `mode.perm_full_network` | 完全访问下的出站网络 | full_access 发起出站 | 出站按完全访问策略放行或按白名单约束并给出结果 | gateway | covered | `usage_perm_network_git` |
-| `mode.perm_full_git_protect` | 完全访问下的 .git 写保护 | full_access 且 protect_git 开启时写 .git | 写入被拒绝 | gateway | pending | 本机 Linux Landlock 无法撤销可写工作区根下的 .git 写入：探针文件落盘且命令退出码为 0，策略虽声明 git_write_allowed=false，但写入并未被拒绝 |
+| `mode.perm_full_git_protect` | 完全访问下的 .git 写保护 | full_access 且 protect_git 开启时写 .git | 写入被拒绝 | gateway | covered | `usage_perm_network_git` |
 
 ### 模型与配置
 

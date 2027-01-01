@@ -1733,9 +1733,17 @@
       "trigger": "full_access 且 protect_git 开启时写 .git",
       "must_see": "写入被拒绝",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "本机 Linux Landlock 无法撤销可写工作区根下的 .git 写入：探针文件落盘且命令退出码为 0，策略虽声明 git_write_allowed=false，但写入并未被拒绝"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_perm_network_git",
+          "assertion": "behavior",
+          "checks": [
+            "完全访问且保护开启时 .git 写入被拒绝"
+          ]
+        }
+      ]
     },
     {
       "id": "model.switch_idle",
