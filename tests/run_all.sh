@@ -17,7 +17,7 @@
 #   L2 frontend       纯 Rust GPUI 原生前端无头测试(store / reducer / UI 视图 / 帧预算 `perf_tests`)
 #   L3 backend        **真实宿主与引擎**能力覆盖层(`desktop-host` / `browser-{ipc,host}` / `gpui` 全量 cargo test + clippy + fmt)
 #   L4 artifact       发布产物审查(.app / .dmg / .deb / .AppImage / .exe / .msi 结构与内容)
-#   L5 e2e            原生 GPUI 窗口冒烟与交互驱动(macOS CGWindow / AX / xvfb-run);依赖缺失时整层可跳过
+#   L5 e2e            原生 GPUI 窗口启动冒烟(macOS CGWindow 探针与截图 / Linux xvfb-run / Windows 隔离 USERPROFILE);依赖缺失时整层可跳过
 #   L6 live           **真免费模型**演练层(无头 `desktop_ipc_bridge` + 真实 provider + 真实 SSE);默认跳过,需 ZHUYE_LIVE=1
 #
 # L2 验证纯 Rust GPUI 状态归约与组件交互，L3 验证真实桌面宿主与引擎运行时。两者合起来

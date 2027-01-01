@@ -16,6 +16,7 @@ import argparse
 import json
 import os
 import sys
+import time
 import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -57,6 +58,7 @@ def main() -> int:
     cfg = lib.load_config(args.toml)
     params = {**scenario.defaults, **(cfg.get("scenarios") or {}).get(args.scenario, {})}
 
+    started = time.monotonic()
     result = {
         "scenario": scenario.name,
         "title": scenario.title,
@@ -65,6 +67,7 @@ def main() -> int:
         "metrics": {},
         "session_id": None,
         "work": args.work,
+        "elapsed_s": 0.0,
     }
 
     if not args.gateway and scenario.gateway_only:
@@ -76,6 +79,7 @@ def main() -> int:
                 "detail": "场景依赖本地网关确定性构造（小窗口压缩阈值 / HTTP 429 / SSE 断流 / 多方言 / stub-ssh），仅在网关模式运行",
             }
         ]
+        result["elapsed_s"] = round(time.monotonic() - started, 3)
         return finish(result, args.result)
 
     cx = lib.DesktopCtx(scenario, cfg, params, args.work, args.bin, gateway=args.gateway)
@@ -98,6 +102,7 @@ def main() -> int:
     result["checks"] = cx.checks.items
     result["metrics"] = cx.metrics
     result["status"] = cx.checks.status
+    result["elapsed_s"] = round(time.monotonic() - started, 3)
     return finish(result, args.result)
 
 

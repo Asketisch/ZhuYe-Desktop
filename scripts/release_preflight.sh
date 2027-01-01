@@ -86,6 +86,15 @@ if [ "${ZHUYE_IN_RELEASE_GATE_TEST:-0}" != "1" ]; then
 fi
 python3 -m unittest -v "${RUNNER_TESTS[@]}"
 
+# 本地预检打印选择器输出，不能丢弃。
+echo "可靠性选择器冒烟（stores/reducer.rs）："
+printf 'crates/gpui/src/stores/reducer.rs\n' \
+  | python3 tests/verification/select_reliability.py --from-file -
+if git rev-parse --verify "${ZHUYE_RELIABILITY_BASE:-origin/main}" >/dev/null 2>&1; then
+  echo "可靠性选择器（相对 ${ZHUYE_RELIABILITY_BASE:-origin/main} 的变更）："
+  python3 tests/verification/select_reliability.py --base "${ZHUYE_RELIABILITY_BASE:-origin/main}"
+fi
+
 step "3/3 Workflow YAML 与自有 6 crate 格式检查"
 check_yaml_syntax
 cargo fmt -p remote-ipc -p remote-host -p browser-ipc -p browser-host -p desktop-host -p gpui -- --check

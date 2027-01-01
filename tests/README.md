@@ -33,7 +33,9 @@ tests/
 ├── AGENTS.md                 # 测试分层规范与门禁索引
 ├── AGENT_USAGE.md            # Agent 使用清单与覆盖矩阵
 ├── agent_usage.json          # 使用清单的机器可读事实源
-├── COVERAGE.md               # 覆盖矩阵与已知边界
+├── REGRESSIONS.md            # 用户可见缺陷回归登记
+├── regressions.json          # 缺陷登记的机器可读事实源
+├── COVERAGE.md               # 分层能力边界；使用覆盖结论引用使用清单
 ├── PLAN.md                   # Suite / Case ID 映射
 ├── README.md                 # 本指南
 ├── RUNTIME_COVERAGE.md       # 宿主运行时与无头全链路明细
@@ -47,7 +49,7 @@ tests/
 ├── backend/                  # L3：fmt / clippy / 全 workspace rust 测试 / ignored.awk
 ├── artifact/                 # L4：安装包体检、codesign/entitlements 与安装冒烟
 ├── e2e/                      # L5：macOS CGWindow / AX 驱动、Linux xvfb、Windows 窗口冒烟
-├── e2e_gateway/              # 12 组 36 场景离线确定性网关全链路入口
+├── e2e_gateway/              # 离线确定性网关全链路入口（场景名单以 live 注册表为准，并记录每个场景耗时）
 ├── live/                     # L6：desktop_e2e_run.py + 实模型 / 窗口场景集合
 ├── contracts/                # events.json (76) / ops.json (46) / payloads.json / roundtrips.json
 ├── fixtures/                 # stdio MCP / LSP 测试夹具
@@ -80,4 +82,4 @@ tests/
 - `tests/artifact/run.sh` 验证安装脚本与产物解压均在临时目录中完成并在退出前清理临时目录；
 - `tests/static/` 的所有 `*.test.sh` 自测随 `bash tests/run_all.sh static` 自动执行，确保静态分析器、文档检查器和打包清单脚本本身的正/负回归均长期有效。
 
-参见：[AGENTS.md](AGENTS.md) · [COVERAGE.md](COVERAGE.md) · [PLAN.md](PLAN.md) · [RUNTIME_COVERAGE.md](RUNTIME_COVERAGE.md)
+参见：[AGENTS.md](AGENTS.md) · [AGENT_USAGE.md](AGENT_USAGE.md) · [REGRESSIONS.md](REGRESSIONS.md) · [COVERAGE.md](COVERAGE.md) · [PLAN.md](PLAN.md) · [RUNTIME_COVERAGE.md](RUNTIME_COVERAGE.md)

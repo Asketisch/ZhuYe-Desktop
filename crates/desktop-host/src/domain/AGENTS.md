@@ -49,6 +49,7 @@
 
 ## 深入阅读
 
+- 可靠性选择器 `tests/verification/reliability.json` 的 `REL-DT-007` 覆盖本目录；改 `domain/**` 会追加宿主单测与网关全链路检查
 - [../../AGENTS.md](../../AGENTS.md) — `desktop-host` 层契约
 - [../../../../SUBMODULE.md](../../../../SUBMODULE.md) — submodule 升级流程
 - [../../../../docs/architecture/codebase-map.md](../../../../docs/architecture/codebase-map.md) — 面向任务的代码地图

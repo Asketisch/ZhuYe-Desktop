@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- **缺陷回归登记与可靠性门禁（`tests` · `scripts`）**：新增 `tests/REGRESSIONS.md` / `tests/regressions.json`，每条用户可见缺陷对应测试文件和用例名；静态检查发现登记用例不存在即失败。使用清单与缺陷登记分开。`tests/verification/reliability.json` 补上 `state/**`、`domain/**`、`desktop_ipc_bridge` 与 `tests/live/**`。本地预检打印可靠性选择器输出。网关套件把每个场景的墙钟耗时写入 `desktop-e2e-timing.log`。`tests/COVERAGE.md` 改为引用使用清单，不再用场景数量代替覆盖结论。
 - **网关端到端回归场景（`tests`）**：新增 8 个网关场景，覆盖在途热切换、小窗口超限收口、空闲计划批准与未命中审批报错、同工作区计划隔离、断流中止终态、强杀后挂起交互恢复、Traces 分片轮转、插件 MCP 工具名规整，以及密钥回写、自定义 `ZHUYE_HOME`、非法配置、非 Git/未跟踪文件和工作区切换/移除。`cross_process_restart` 改为断言重启后的上下文进入下一轮请求体。
 - **切会话不再取消后台计划审批（`desktop-host`）**：会话退居后台时停放其插件运行时，不再把仍存活的线程当成 `SessionEnd` 卸载。切回后未决计划审批仍在，空闲批准可以继续执行。
 - **桌面侧严格假网关与桥测试驱动（`tests` · `desktop-host`）**：网关轨改用 `tests/live/desktop_gateway.py` 的 `DesktopScriptedGateway` 子类，默认校验工具名、工具调用/结果配对、非空内容块与放宽后的角色交替；场景显式声明 `gateway_window` 时再校验请求上下文规模。非法请求回 400，场景结束前断言违规日志为空。压缩场景的引擎小窗口只用于触发 compact，不自动变成假网关硬拒绝阈值。子类同时提供分块慢速流、挂起闸门、首包前/文本/工具参数/思考断连、重试耗尽与按会话隔离脚本。无头桥新增仅测试驱动命令 `zhuye_prepare_and_submit_turn`、`zhuye_switch_active_group`、`zhuye_resume_goal`，生产界面调用不变。

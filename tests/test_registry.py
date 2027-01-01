@@ -122,7 +122,7 @@ TASKS: dict[str, dict] = {
     # ---- 离线网关无头全链路(desktop_ipc_bridge + ScriptedGateway) ----
     "desktop.e2e.gateway": {
         "command": ["tests/run_all.sh", "e2e-gateway"],
-        "note": "桌面端无头全链路离线门禁（12 组 36 场景；ScriptedGateway 零 token，不依赖真实 GUI 窗口）",
+        "note": "桌面端无头全链路离线门禁（DesktopScriptedGateway 零 token，不依赖真实 GUI 窗口；覆盖结论见使用清单）",
         "timeout_s": 1800,
         "env": {"GATE_STRICT": "1"},
     },
