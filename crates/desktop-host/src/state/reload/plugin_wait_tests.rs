@@ -233,7 +233,12 @@ fn finish_reload_merges_pending_and_current_errors() {
     let agent = MinimalAgent::new_empty();
     *agent.inner.pending_plugin_reload_error.lock() = Some("plugin failed".into());
     let timeout = "插件挂载未在 30 秒内就绪，已停止等待；插件就绪前该会话的回合会排队".to_string();
-    let _ = finish_reload(&agent, vec![timeout.clone()]);
+    let _ = finish_reload(
+        &agent,
+        &zhuye_config::ZhuyeConfig::default(),
+        &zhuye_config::ZhuyeConfig::default(),
+        vec![timeout.clone()],
+    );
     let degraded = agent.agent_status().degraded_reason.unwrap();
     assert!(degraded.contains("plugin failed"), "{degraded}");
     assert!(degraded.contains(&timeout), "{degraded}");

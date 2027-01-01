@@ -2,7 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use zhuye_protocol::{PermissionMode, RolloutRecord, ThreadId, TurnId};
+use zhuye_protocol::{
+    Event, EventMsg, PermissionMode, RolloutRecord, SessionForkedEvent, ThreadId, TurnId,
+    EVENT_ID_NONE,
+};
 use zhuye_rollout::index as rollout_index;
 
 use super::list::archive_base;
@@ -57,6 +60,19 @@ pub async fn fork_session(
             let _ = rollout_index::rename_session(&base, child_id, &branch_name);
         }
     }
+    // 桌面分叉走 sessions 服务，当前 rollout 后端不支持 Op::ForkAtTurn；
+    // 成功后仍广播 session_forked，供界面刷新列表并让使用路径观察到该事件。
+    agent.sessions().emit_session_event(Event::new(
+        EVENT_ID_NONE,
+        EventMsg::SessionForked(SessionForkedEvent {
+            parent_session_id: id,
+            child_session_id: child_id,
+            fork_turn_id: up_to_turn_id.map(|turn| turn.to_string()),
+            branch_name: Some(branch_name),
+            git_commit_sha: None,
+            restored_files: 0,
+        }),
+    ));
     Ok(child_id.to_string())
 }
 

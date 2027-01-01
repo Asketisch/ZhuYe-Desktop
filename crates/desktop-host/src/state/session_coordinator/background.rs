@@ -120,6 +120,7 @@ pub(super) fn start_forwarder(
             // 对带 submission id 的同步应答（SideChannel / PluginState / Error /
             // PromptList / PromptSwitched），`state::submit` 已从 per-turn 通道转发；
             // 与上游 `exec/src/serve.rs` 同口径跳过广播副本，避免前端/测试收到双份事件。
+            // Goal 续跑回合不经宿主 submit，其 Error（如 GOAL_NO_PROGRESS）必须从会话广播放行。
             if event.id != zhuye_protocol::EVENT_ID_NONE
                 && matches!(
                     event.msg,
@@ -127,10 +128,15 @@ pub(super) fn start_forwarder(
                         | EventMsg::SideChannelFinished(_)
                         | EventMsg::SideChannelStatus(_)
                         | EventMsg::PluginState(_)
-                        | EventMsg::Error(_)
                         | EventMsg::PromptList(_)
                         | EventMsg::PromptSwitched(_)
                 )
+            {
+                continue;
+            }
+            if event.id != zhuye_protocol::EVENT_ID_NONE
+                && matches!(event.msg, EventMsg::Error(_))
+                && inner.sessions.is_host_submission(&event.id)
             {
                 continue;
             }

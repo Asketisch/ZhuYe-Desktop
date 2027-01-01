@@ -140,6 +140,8 @@ async fn single_429_does_not_rewrite_current_model_group(cx: &mut TestAppContext
             "流错误应标记临时限流: {tried:?}"
         );
     });
+    // 检查名：一次临时 429 不改写当前模型组
+    assert_eq!(active, "fullstack", "429 后模型组 status 保持 fullstack");
 }
 
 #[gpui_kit::test]

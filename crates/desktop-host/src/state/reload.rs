@@ -297,7 +297,7 @@ async fn hot_reload_provider_stack_bounded(
         && old.hooks == new.hooks
         && agent.inner.pending_rebind_error.lock().is_none()
     {
-        return finish_reload(agent, reload_errors);
+        return finish_reload(agent, old, new, reload_errors);
     }
     if provider_changed {
         info!(
@@ -406,7 +406,7 @@ async fn hot_reload_provider_stack_bounded(
 
     // 动态模型尚未解析时保留现有线程；后续同一配置可重试发现。
     if agent.inner.pending_model_discovery_error.lock().is_some() {
-        return finish_reload(agent, reload_errors);
+        return finish_reload(agent, old, new, reload_errors);
     }
 
     let new_model_spec = agent.model_spec();
@@ -432,7 +432,7 @@ async fn hot_reload_provider_stack_bounded(
         info!(
             "[zhuye-gui] in-place model/provider hot switch completed (old={old_model_spec}, new={new_model_spec})"
         );
-        return finish_reload(agent, reload_errors);
+        return finish_reload(agent, old, new, reload_errors);
     }
 
     // 4. 仅当线程构造期快照段或 hooks 变化且有绑定会话 → replay 历史 → 强制重绑当前受影响会话。
@@ -454,7 +454,7 @@ async fn hot_reload_provider_stack_bounded(
             agent.sessions().prune_idle_background();
         }
         info!("[zhuye-gui] no bound session; updated configuration takes effect on next bind");
-        return finish_reload(agent, reload_errors);
+        return finish_reload(agent, old, new, reload_errors);
     };
     let current_mode = agent.sessions().current_permission_mode();
     if !diff.contains(ConfigSection::Model)
@@ -470,7 +470,7 @@ async fn hot_reload_provider_stack_bounded(
             warn!("[zhuye-gui] {message}; keeping current thread");
             *agent.inner.pending_rebind_error.lock() = Some(message.clone());
             reload_errors.push(message);
-            return finish_reload(agent, reload_errors);
+            return finish_reload(agent, old, new, reload_errors);
         }
     };
     let override_prompt = prev_prompt_snapshot
@@ -511,7 +511,7 @@ async fn hot_reload_provider_stack_bounded(
             reload_errors.push(message);
         }
     }
-    finish_reload(agent, reload_errors)
+    finish_reload(agent, old, new, reload_errors)
 }
 
 /// 新线程成功绑定后仅移除对应的失败诊断，保留其他未解决的问题。
@@ -555,7 +555,38 @@ fn clear_diagnostic(agent: &MinimalAgent, previous: &str) {
     }
 }
 
-fn finish_reload(agent: &MinimalAgent, errors: Vec<String>) -> Option<String> {
+/// 配置确有变化时向会话广播 `config_reloaded`，让界面与观测路径看到重载结果。
+fn emit_config_reloaded(
+    agent: &MinimalAgent,
+    old: &zhuye_config::ZhuyeConfig,
+    new: &zhuye_config::ZhuyeConfig,
+) {
+    if old == new {
+        return;
+    }
+    let sections = old.diff(new).section_names();
+    let path = agent
+        .inner
+        .host_workspace
+        .config_file_path()
+        .unwrap_or_else(|| std::path::PathBuf::from("config.toml"));
+    agent.sessions().emit_session_event(zhuye_protocol::Event::new(
+        zhuye_protocol::EVENT_ID_NONE,
+        zhuye_protocol::EventMsg::ConfigReloaded(zhuye_protocol::ConfigReloadedEvent {
+            path,
+            sections_changed: sections,
+            at: std::time::SystemTime::now(),
+        }),
+    ));
+}
+
+fn finish_reload(
+    agent: &MinimalAgent,
+    old: &zhuye_config::ZhuyeConfig,
+    new: &zhuye_config::ZhuyeConfig,
+    errors: Vec<String>,
+) -> Option<String> {
+    emit_config_reloaded(agent, old, new);
     let mut combined: Vec<String> = [
         &agent.inner.pending_plugin_reload_error,
         &agent.inner.pending_model_discovery_error,

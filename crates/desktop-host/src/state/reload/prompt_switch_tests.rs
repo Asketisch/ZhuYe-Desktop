@@ -52,16 +52,13 @@ async fn unbound_placeholder_updates_model_and_switches_smart_prompt_only_when_p
         agent.current_thread().unwrap().config().current_model(),
         "autoclaw-cn/zai_glm-5.3-flash"
     );
-    let ev = rx.try_recv().expect("跨家族切模型应广播 PromptSwitched");
-    match ev.msg {
-        EventMsg::PromptSwitched(ps) => {
-            assert_eq!(ps.action, "auto_model_switch");
-            assert_eq!(ps.selection, PromptSelection::Auto);
-            assert_eq!(ps.profile, "glm");
-            assert!(ps.fallback_reason.is_none());
-        }
-        other => panic!("期望 PromptSwitched，实际: {other:?}"),
-    }
+    let switched = drain_prompt_switched(&mut rx);
+    assert_eq!(switched.len(), 1, "跨家族切模型应广播一次 PromptSwitched");
+    let ps = &switched[0];
+    assert_eq!(ps.action, "auto_model_switch");
+    assert_eq!(ps.selection, PromptSelection::Auto);
+    assert_eq!(ps.profile, "glm");
+    assert!(ps.fallback_reason.is_none());
 
     // 2. 同家族切换至 zhipu/glm-5：解析结果同为 glm，不得重复广播切换事件。
     let glm2_cfg = cfg_with_group_model("zhipu", "glm-5");
@@ -75,8 +72,9 @@ async fn unbound_placeholder_updates_model_and_switches_smart_prompt_only_when_p
         agent.current_thread().unwrap().config().current_model(),
         "zhipu/glm-5"
     );
+    // 配置确有变化时会广播 ConfigReloaded；这里只确认没有多余的 PromptSwitched。
     assert!(
-        rx.try_recv().is_err(),
+        drain_prompt_switched(&mut rx).is_empty(),
         "同家族模型命中同一提示词方案时不应触发冗余切换事件"
     );
 
@@ -88,15 +86,12 @@ async fn unbound_placeholder_updates_model_and_switches_smart_prompt_only_when_p
             .await
             .is_none()
     );
-    let ev2 = rx.try_recv().expect("切到未知模型应广播回落默认");
-    match ev2.msg {
-        EventMsg::PromptSwitched(ps) => {
-            assert_eq!(ps.selection, PromptSelection::Auto);
-            assert_eq!(ps.profile, "default");
-            assert!(ps.fallback_reason.is_some());
-        }
-        other => panic!("期望 PromptSwitched，实际: {other:?}"),
-    }
+    let switched = drain_prompt_switched(&mut rx);
+    assert_eq!(switched.len(), 1, "切到未知模型应广播回落默认");
+    let ps = &switched[0];
+    assert_eq!(ps.selection, PromptSelection::Auto);
+    assert_eq!(ps.profile, "default");
+    assert!(ps.fallback_reason.is_some());
 }
 
 #[tokio::test]

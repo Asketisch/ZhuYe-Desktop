@@ -147,6 +147,15 @@ def _run_background_session_switch(cx: lib.DesktopCtx) -> None:
     app.wait(lambda e: lib.etype(e) == "turn_started", cx.timeout(), what="A turn_started")
     if cx.gateway:
         app.wait(lambda e: lib.etype(e) == "tool_call_begin", cx.timeout(), what="A tool_call_begin")
+    # full_access 下后台命令不得弹出审批卡。
+    pending_appr = [e for e in app.events if lib.etype(e) == "approval_request"]
+    cx.checks.add(
+        "full_access 下会话 A 的 bash 免审批并完成",
+        not pending_appr and "bash" in [
+            lib._msg(e).get("tool_name") for e in app.events if lib.etype(e) == "tool_call_begin"
+        ],
+        f"approvals={len(pending_appr)}, tools={[lib._msg(e).get('tool_name') for e in app.events if lib.etype(e)=='tool_call_begin']}",
+    )
 
     sid_b = str(app.invoke("zhuye_create_session"))
     bind_b = app.invoke("zhuye_bind_session", {"id": sid_b})

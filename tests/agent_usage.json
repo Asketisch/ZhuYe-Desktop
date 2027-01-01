@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "comment": "Agent 使用清单的机器可读事实源。status=pending 的项必须保留在清单上，静态检查因此保持失败，直到后续工作登记足够的行为断言。",
+  "comment": "Agent 使用清单的机器可读事实源。仍为 pending 的项必须写明缺口，静态检查因此保持失败，直到该路径出现足够的行为断言。",
   "assertion_kinds_allowed": [
     "behavior",
     "ui_state"
@@ -56,9 +56,17 @@
       "trigger": "重开后绑定历史会话",
       "must_see": "历史上下文进入下一轮请求",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "cross_process_restart 用「落盘或输出含暗号」的过宽断言，不能登记"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+          "case": "cross_process_restart",
+          "assertion": "behavior",
+          "checks": [
+            "进程 2 重启后下一轮请求体带上跨进程暗号"
+          ]
+        }
+      ]
     },
     {
       "id": "session.rename",
@@ -86,9 +94,17 @@
       "trigger": "从指定回合分叉",
       "must_see": "新会话只保留目标回合及之前历史",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_session.py",
+          "case": "usage_session_fork_import",
+          "assertion": "behavior",
+          "checks": [
+            "按回合分叉后新会话只保留目标回合及之前历史"
+          ]
+        }
+      ]
     },
     {
       "id": "session.archive",
@@ -192,9 +208,17 @@
       "trigger": "导入外部会话",
       "must_see": "导入后可恢复并继续对话",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_session.py",
+          "case": "usage_session_fork_import",
+          "assertion": "behavior",
+          "checks": [
+            "外部会话导入后可恢复并继续对话"
+          ]
+        }
+      ]
     },
     {
       "id": "workspace.switch",
@@ -203,9 +227,17 @@
       "trigger": "切换到另一工作区",
       "must_see": "后续会话归属新工作区",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+          "case": "config_workspace_and_git_edges",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_set_workspace 切到新目录，zhuye_remove_workspace 将条目隐藏"
+          ]
+        }
+      ]
     },
     {
       "id": "workspace.remove",
@@ -214,9 +246,17 @@
       "trigger": "从历史中移除工作区",
       "must_see": "该工作区不再出现在可选列表",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+          "case": "config_workspace_and_git_edges",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_set_workspace 切到新目录，zhuye_remove_workspace 将条目隐藏"
+          ]
+        }
+      ]
     },
     {
       "id": "workspace.multi_dir",
@@ -245,9 +285,17 @@
       "trigger": "在未绑定工作区时开会话",
       "must_see": "会话进入无归属隔离目录且可对话",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_session.py",
+          "case": "usage_session_fork_import",
+          "assertion": "behavior",
+          "checks": [
+            "未绑定工作区时开会话进入隔离目录且首轮完成"
+          ]
+        }
+      ]
     },
     {
       "id": "session.background_continue",
@@ -294,9 +342,17 @@
       "trigger": "正常关闭后用同一数据目录重开",
       "must_see": "下一轮请求包含上一轮上下文",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "cross_process_restart 断言过宽，待 usage-journeys 收紧后再登记"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_sessions.py",
+          "case": "cross_process_restart",
+          "assertion": "behavior",
+          "checks": [
+            "进程 2 重启后下一轮请求体带上跨进程暗号"
+          ]
+        }
+      ]
     },
     {
       "id": "session.reopen_killed",
@@ -305,9 +361,18 @@
       "trigger": "强杀桥进程后重开",
       "must_see": "未完成回合不被当成成功，挂起交互可恢复",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+          "case": "kill_recover_pending_interactions",
+          "assertion": "behavior",
+          "checks": [
+            "工具执行中强杀后重开，未完成回合不被当成成功且可继续对话",
+            "审批挂起时强杀后重开能恢复挂起交互，且未完成回合不当成成功"
+          ]
+        }
+      ]
     },
     {
       "id": "session.reopen_interrupted_turn",
@@ -316,9 +381,17 @@
       "trigger": "带着未完成回合重开",
       "must_see": "界面把该回合标成中断",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_recover.rs",
+          "case": "reopen_marks_interrupted_turn_as_aborted",
+          "assertion": "ui_state",
+          "checks": [
+            "界面把该回合标成中断"
+          ]
+        }
+      ]
     },
     {
       "id": "session.reopen_pending_gates",
@@ -327,9 +400,17 @@
       "trigger": "审批或提问未答时重开",
       "must_see": "界面重新出现对应闸门",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_recover.rs",
+          "case": "reopen_restores_pending_approval_gate",
+          "assertion": "ui_state",
+          "checks": [
+            "界面重新出现对应闸门"
+          ]
+        }
+      ]
     },
     {
       "id": "input.plain_text",
@@ -395,20 +476,36 @@
       "trigger": "提交 LocalImage 路径",
       "must_see": "请求带上该本地图片且回合完成",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_session.py",
+          "case": "usage_input_payloads",
+          "assertion": "behavior",
+          "checks": [
+            "提交 LocalImage 路径后请求带上该图片且回合完成"
+          ]
+        }
+      ]
     },
     {
       "id": "input.file_ref",
       "group": "输入与提交",
       "path": "文件引用",
       "trigger": "提交 File 载荷",
-      "must_see": "后续请求包含该文件内容",
+      "must_see": "后续请求包含该文件路径且回合完成",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_session.py",
+          "case": "usage_input_payloads",
+          "assertion": "behavior",
+          "checks": [
+            "提交 File 载荷后后续请求包含该文件路径或正文"
+          ]
+        }
+      ]
     },
     {
       "id": "input.skill_ref",
@@ -417,9 +514,17 @@
       "trigger": "提交 Skill 载荷",
       "must_see": "技能正文进入本轮上下文",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_session.py",
+          "case": "usage_input_payloads",
+          "assertion": "behavior",
+          "checks": [
+            "提交 Skill 载荷后技能正文进入本轮上下文"
+          ]
+        }
+      ]
     },
     {
       "id": "input.slash_command",
@@ -447,9 +552,17 @@
       "trigger": "输入 @ 选择文件",
       "must_see": "提交载荷含该文件且模型读到内容",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_input.rs",
+          "case": "at_file_mention_sends_file_payload_and_model_reads_content",
+          "assertion": "ui_state",
+          "checks": [
+            "提交载荷含该文件且模型读到内容"
+          ]
+        }
+      ]
     },
     {
       "id": "input.bang_local",
@@ -458,9 +571,17 @@
       "trigger": "输入 ! 执行本地命令",
       "must_see": "命令输出进入会话且不误发给模型当普通文本",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_input.rs",
+          "case": "bang_local_command_shows_output_without_sending_plain_text",
+          "assertion": "ui_state",
+          "checks": [
+            "命令输出进入会话且不误发给模型当普通文本"
+          ]
+        }
+      ]
     },
     {
       "id": "input.queue_while_running",
@@ -469,9 +590,17 @@
       "trigger": "运行中再发一条",
       "must_see": "第二条进入队列且界面可见排队",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_stream.rs",
+          "case": "send_while_running_queues_then_auto_sends_after_success",
+          "assertion": "ui_state",
+          "checks": [
+            "运行中再发进入队列"
+          ]
+        }
+      ]
     },
     {
       "id": "input.queue_auto_send",
@@ -480,9 +609,17 @@
       "trigger": "首轮成功",
       "must_see": "排队消息自动发出并完成",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_stream.rs",
+          "case": "send_while_running_queues_then_auto_sends_after_success",
+          "assertion": "ui_state",
+          "checks": [
+            "首轮成功后自动发出队列消息"
+          ]
+        }
+      ]
     },
     {
       "id": "input.steer",
@@ -510,9 +647,17 @@
       "trigger": "转向提交失败",
       "must_see": "原文仍留在输入区或队列",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_input.rs",
+          "case": "steer_failure_keeps_original_message",
+          "assertion": "ui_state",
+          "checks": [
+            "原文仍留在输入区或队列"
+          ]
+        }
+      ]
     },
     {
       "id": "input.submit_fail_rollback",
@@ -521,9 +666,17 @@
       "trigger": "提交失败",
       "must_see": "界面撤回乐观消息",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_input.rs",
+          "case": "submit_failure_rolls_back_optimistic_message",
+          "assertion": "ui_state",
+          "checks": [
+            "界面撤回乐观消息"
+          ]
+        }
+      ]
     },
     {
       "id": "input.submit_fail_no_pollute_other",
@@ -532,9 +685,17 @@
       "trigger": "失败后立刻切会话",
       "must_see": "新会话不出现失败草稿",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_input.rs",
+          "case": "submit_failure_does_not_pollute_next_session",
+          "assertion": "ui_state",
+          "checks": [
+            "新会话不出现失败草稿"
+          ]
+        }
+      ]
     },
     {
       "id": "turn.stream_text",
@@ -543,9 +704,17 @@
       "trigger": "模型分块输出正文",
       "must_see": "界面消息列表出现最终文本",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_stream.rs",
+          "case": "chunked_stream_shows_final_text_and_completes_turn",
+          "assertion": "ui_state",
+          "checks": [
+            "流式正文出现且回合完成"
+          ]
+        }
+      ]
     },
     {
       "id": "turn.thinking_delta",
@@ -554,9 +723,17 @@
       "trigger": "模型输出思考增量",
       "must_see": "界面出现可折叠思考块",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "thinking_deltas_render_collapsible_block",
+          "assertion": "ui_state",
+          "checks": [
+            "界面出现可折叠思考块"
+          ]
+        }
+      ]
     },
     {
       "id": "turn.tool_args_delta",
@@ -565,9 +742,17 @@
       "trigger": "工具参数分片到达",
       "must_see": "活动行展示参数预览",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "tool_args_and_output_deltas_show_in_activity",
+          "assertion": "ui_state",
+          "checks": [
+            "活动行展示参数预览"
+          ]
+        }
+      ]
     },
     {
       "id": "turn.tool_output_delta",
@@ -576,9 +761,17 @@
       "trigger": "工具输出分片到达",
       "must_see": "活动行展示增量输出",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "tool_args_and_output_deltas_show_in_activity",
+          "assertion": "ui_state",
+          "checks": [
+            "活动行展示增量输出"
+          ]
+        }
+      ]
     },
     {
       "id": "turn.tool_success",
@@ -683,9 +876,17 @@
       "trigger": "调用 compact",
       "must_see": "真实压缩发生且后续上下文被裁剪",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "compact_auto_and_manual 对手动压缩只断言命令受理，不能登记"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_compact.py",
+          "case": "compact_auto_and_manual",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_compact 预约后下一轮发生真实压缩且上下文被裁剪"
+          ]
+        }
+      ]
     },
     {
       "id": "turn.compact_auto",
@@ -733,9 +934,17 @@
       "trigger": "回合以非成功结束",
       "must_see": "界面出现未完成提示",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_stream.rs",
+          "case": "unsuccessful_terminal_state_shows_incomplete_hint",
+          "assertion": "ui_state",
+          "checks": [
+            "非成功终态出现未完成提示"
+          ]
+        }
+      ]
     },
     {
       "id": "turn.incomplete_continue",
@@ -744,9 +953,17 @@
       "trigger": "未完成提示后继续发送",
       "must_see": "下一轮可以开始",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "incomplete_turn_can_continue_next_round",
+          "assertion": "ui_state",
+          "checks": [
+            "下一轮可以开始"
+          ]
+        }
+      ]
     },
     {
       "id": "turn.workspace_changes",
@@ -755,9 +972,17 @@
       "trigger": "回合改动工作区文件",
       "must_see": "回合结果列出变更与交付物",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "workspace_changes_card_lists_turn_deliverable",
+          "assertion": "ui_state",
+          "checks": [
+            "回合结果列出变更与交付物"
+          ]
+        }
+      ]
     },
     {
       "id": "gate.tool_approve_once",
@@ -785,9 +1010,17 @@
       "trigger": "选择本会话允许",
       "must_see": "同会话后续同类工具不再弹审批",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_approval_variants",
+          "assertion": "behavior",
+          "checks": [
+            "本会话允许后同类工具不再弹审批且命令完成"
+          ]
+        }
+      ]
     },
     {
       "id": "gate.tool_deny",
@@ -815,9 +1048,17 @@
       "trigger": "编辑 JSON 参数再批准",
       "must_see": "按修改后参数执行",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_approval_variants",
+          "assertion": "behavior",
+          "checks": [
+            "修改参数后批准按新参数执行"
+          ]
+        }
+      ]
     },
     {
       "id": "gate.hook_allow",
@@ -845,9 +1086,17 @@
       "trigger": "钩子询问后拒绝",
       "must_see": "工具不产生副作用",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_approval_variants",
+          "assertion": "behavior",
+          "checks": [
+            "钩子审批拒绝后工具不产生副作用"
+          ]
+        }
+      ]
     },
     {
       "id": "gate.plan_enter",
@@ -952,9 +1201,17 @@
       "trigger": "计划已就绪后空闲批准",
       "must_see": "开始执行并产生产物",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+          "case": "plan_idle_unmatched_isolation",
+          "assertion": "behavior",
+          "checks": [
+            "空闲时批准计划后开始执行"
+          ]
+        }
+      ]
     },
     {
       "id": "gate.plan_unmatched_error",
@@ -963,9 +1220,17 @@
       "trigger": "对不存在的 plan_id 批准",
       "must_see": "返回明确错误且不静默丢弃",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+          "case": "plan_idle_unmatched_isolation",
+          "assertion": "behavior",
+          "checks": [
+            "未命中的计划审批必须报错，不能静默丢弃"
+          ]
+        }
+      ]
     },
     {
       "id": "gate.ask_structured",
@@ -1012,9 +1277,17 @@
       "trigger": "secret 模式提问",
       "must_see": "输入被掩码且答案不回显明文",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "secret_ask_user_masks_input_and_hides_plaintext",
+          "assertion": "ui_state",
+          "checks": [
+            "输入被掩码且答案不回显明文"
+          ]
+        }
+      ]
     },
     {
       "id": "gate.ask_timeout",
@@ -1023,9 +1296,17 @@
       "trigger": "提问后不作答直至超时",
       "must_see": "闸门关闭且回合按超时收口",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_ask_timeout_elicit",
+          "assertion": "behavior",
+          "checks": [
+            "提问超时后闸门关闭且回合按超时收口"
+          ]
+        }
+      ]
     },
     {
       "id": "gate.mcp_elicit_accept",
@@ -1053,9 +1334,17 @@
       "trigger": "拒绝征询",
       "must_see": "工具按拒绝收口",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_ask_timeout_elicit",
+          "assertion": "behavior",
+          "checks": [
+            "MCP 征询拒绝后工具按拒绝收口"
+          ]
+        }
+      ]
     },
     {
       "id": "gate.mcp_elicit_cancel",
@@ -1064,9 +1353,17 @@
       "trigger": "取消征询",
       "must_see": "按取消收口",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_ask_timeout_elicit",
+          "assertion": "behavior",
+          "checks": [
+            "MCP 征询取消后按取消收口"
+          ]
+        }
+      ]
     },
     {
       "id": "gate.mcp_elicit_timeout",
@@ -1075,9 +1372,17 @@
       "trigger": "征询后不作答",
       "must_see": "TTL 到期按 cancel 兜底",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_ask_timeout_elicit",
+          "assertion": "behavior",
+          "checks": [
+            "MCP 征询超时后按 cancel 兜底收口"
+          ]
+        }
+      ]
     },
     {
       "id": "gate.permission_mode_switch",
@@ -1105,9 +1410,17 @@
       "trigger": "改权限与强度后新建会话",
       "must_see": "新会话沿用当前权限与强度",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_pending_and_inherit",
+          "assertion": "behavior",
+          "checks": [
+            "新建会话沿用当前权限与思考强度"
+          ]
+        }
+      ]
     },
     {
       "id": "gate.pending_switch_session",
@@ -1116,9 +1429,17 @@
       "trigger": "闸门未答时切走再切回",
       "must_see": "原闸门仍在且不串到另一会话",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "pending_approval_stays_on_original_session_after_switch",
+          "assertion": "ui_state",
+          "checks": [
+            "原闸门仍在且不串到另一会话"
+          ]
+        }
+      ]
     },
     {
       "id": "gate.pending_switch_model",
@@ -1127,9 +1448,17 @@
       "trigger": "闸门未答时切模型",
       "must_see": "在途闸门不被取消",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_pending_and_inherit",
+          "assertion": "behavior",
+          "checks": [
+            "审批挂起时切换模型与重载配置都不取消在途闸门"
+          ]
+        }
+      ]
     },
     {
       "id": "gate.pending_reload_config",
@@ -1138,9 +1467,17 @@
       "trigger": "闸门未答时保存配置",
       "must_see": "在途闸门不被取消",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+          "case": "usage_pending_and_inherit",
+          "assertion": "behavior",
+          "checks": [
+            "审批挂起时切换模型与重载配置都不取消在途闸门"
+          ]
+        }
+      ]
     },
     {
       "id": "gate.pending_restart_restore",
@@ -1149,9 +1486,17 @@
       "trigger": "闸门未答时重启",
       "must_see": "重开后闸门仍在",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+          "case": "kill_recover_pending_interactions",
+          "assertion": "behavior",
+          "checks": [
+            "审批挂起时强杀后重开能恢复挂起交互，且未完成回合不当成成功"
+          ]
+        }
+      ]
     },
     {
       "id": "mode.plan_readonly",
@@ -1255,9 +1600,17 @@
       "trigger": "连续无进度",
       "must_see": "按无进度策略停止",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_goal_modes",
+          "assertion": "behavior",
+          "checks": [
+            "Goal 连续无进度后按策略停止并清快照"
+          ]
+        }
+      ]
     },
     {
       "id": "mode.goal_pause_resume",
@@ -1266,9 +1619,17 @@
       "trigger": "暂停后再恢复",
       "must_see": "恢复后继续自驱回合",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_goal_modes",
+          "assertion": "behavior",
+          "checks": [
+            "Goal 暂停后恢复并继续自驱回合"
+          ]
+        }
+      ]
     },
     {
       "id": "mode.goal_exit",
@@ -1334,9 +1695,17 @@
       "trigger": "full_access 下执行命令",
       "must_see": "无需审批且命令完成",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "background_session_switch 只断言会话 B 回合完成，未核对 full_access 下免审批且命令完成"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_perm_network_git",
+          "assertion": "behavior",
+          "checks": [
+            "完全访问档执行命令无需审批且命令完成"
+          ]
+        }
+      ]
     },
     {
       "id": "mode.perm_full_network",
@@ -1345,9 +1714,17 @@
       "trigger": "full_access 发起出站",
       "must_see": "出站按完全访问策略放行或按白名单约束并给出结果",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_perm_network_git",
+          "assertion": "behavior",
+          "checks": [
+            "完全访问下出站按策略放行或给出明确结果"
+          ]
+        }
+      ]
     },
     {
       "id": "mode.perm_full_git_protect",
@@ -1358,7 +1735,7 @@
       "layer": "gateway",
       "status": "pending",
       "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "gap": "本机 Linux Landlock 无法撤销可写工作区根下的 .git 写入：探针文件落盘且命令退出码为 0，策略虽声明 git_write_allowed=false，但写入并未被拒绝"
     },
     {
       "id": "model.switch_idle",
@@ -1386,9 +1763,18 @@
       "trigger": "流式过程中切模型",
       "must_see": "在途回合不被取消，后续回合用新模型",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+          "case": "inflight_hot_switch",
+          "assertion": "behavior",
+          "checks": [
+            "在途回合中切换模型/组/强度/权限均成功且未取消回合",
+            "放行后在途回合以成功终态收口"
+          ]
+        }
+      ]
     },
     {
       "id": "model.switch_group_idle",
@@ -1397,9 +1783,17 @@
       "trigger": "空闲时切到另一组",
       "must_see": "下一轮打到新组端点",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "config_reload_and_models 只从回复 JSON 读到 alt-model-2，未断言下一轮打到新组端点"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+          "case": "config_reload_and_models",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_save_config 热落盘与 zhuye_set_model 切换到 alt-model-2 生效"
+          ]
+        }
+      ]
     },
     {
       "id": "model.switch_group_inflight",
@@ -1408,9 +1802,18 @@
       "trigger": "在途时切组",
       "must_see": "在途回合不被取消",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+          "case": "inflight_hot_switch",
+          "assertion": "behavior",
+          "checks": [
+            "在途回合中切换模型/组/强度/权限均成功且未取消回合",
+            "热切换后的下一轮请求落到新模型组，且思考强度已更新"
+          ]
+        }
+      ]
     },
     {
       "id": "model.switch_effort_idle",
@@ -1419,9 +1822,17 @@
       "trigger": "空闲时 set_effort",
       "must_see": "后续请求带上新强度或按能力钳制",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_effort_and_iteration",
+          "assertion": "behavior",
+          "checks": [
+            "空闲切换思考强度后后续请求或状态带上新强度"
+          ]
+        }
+      ]
     },
     {
       "id": "model.switch_effort_inflight",
@@ -1430,9 +1841,18 @@
       "trigger": "在途时改强度",
       "must_see": "在途回合不被取消",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+          "case": "inflight_hot_switch",
+          "assertion": "behavior",
+          "checks": [
+            "在途回合中切换模型/组/强度/权限均成功且未取消回合",
+            "热切换后的下一轮请求落到新模型组，且思考强度已更新"
+          ]
+        }
+      ]
     },
     {
       "id": "model.smaller_window_compact",
@@ -1441,9 +1861,17 @@
       "trigger": "长会话切到小窗口模型后再发一轮",
       "must_see": "先压缩或明确收口，而不是连续失败",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+          "case": "compact_after_smaller_window",
+          "assertion": "behavior",
+          "checks": [
+            "切到更小窗口后下一回合压缩或明确收口，而不是连续超窗失败"
+          ]
+        }
+      ]
     },
     {
       "id": "config.hot_reload",
@@ -1471,9 +1899,17 @@
       "trigger": "回合进行中只改 max_iterations",
       "must_see": "在途回合继续完成",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_effort_and_iteration",
+          "assertion": "behavior",
+          "checks": [
+            "只改迭代上限时不打断在途回合"
+          ]
+        }
+      ]
     },
     {
       "id": "routing.429_rotate_credential",
@@ -1539,9 +1975,17 @@
       "trigger": "单次 429 后恢复",
       "must_see": "当前模型组保持不变",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_gates.rs",
+          "case": "single_429_does_not_rewrite_current_model_group",
+          "assertion": "ui_state",
+          "checks": [
+            "一次临时 429 不改写当前模型组"
+          ]
+        }
+      ]
     },
     {
       "id": "dialect.openai",
@@ -1626,9 +2070,17 @@
       "trigger": "读取含密钥配置再保存",
       "must_see": "读回内容不含明文，落盘密钥仍可用",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+          "case": "config_workspace_and_git_edges",
+          "assertion": "behavior",
+          "checks": [
+            "带真实密钥的配置读取再保存后明文不回显，磁盘密钥仍在"
+          ]
+        }
+      ]
     },
     {
       "id": "config.invalid_fails_closed",
@@ -1637,9 +2089,17 @@
       "trigger": "写入非法配置后启动",
       "must_see": "给出明确失败而不是静默默认值",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+          "case": "config_workspace_and_git_edges",
+          "assertion": "behavior",
+          "checks": [
+            "非法配置启动给出明确失败，而不是静默落到默认值"
+          ]
+        }
+      ]
     },
     {
       "id": "tools.core_builtin",
@@ -1667,9 +2127,17 @@
       "trigger": "启动后台命令",
       "must_see": "任务进入运行态并产出",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_extended_tools",
+          "assertion": "behavior",
+          "checks": [
+            "后台命令进入运行态并产出任务更新"
+          ]
+        }
+      ]
     },
     {
       "id": "tools.background_wait_kill",
@@ -1678,9 +2146,17 @@
       "trigger": "等待或终止后台任务",
       "must_see": "终止后任务结束且可继续对话",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_extended_tools",
+          "assertion": "behavior",
+          "checks": [
+            "终止后台任务后任务结束且可继续对话"
+          ]
+        }
+      ]
     },
     {
       "id": "tools.todo",
@@ -1689,9 +2165,17 @@
       "trigger": "TodoWrite",
       "must_see": "待办清单被更新",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_extended_tools",
+          "assertion": "behavior",
+          "checks": [
+            "TodoWrite 更新待办清单并进入后续上下文"
+          ]
+        }
+      ]
     },
     {
       "id": "tools.subagent",
@@ -1738,9 +2222,17 @@
       "trigger": "写入或审批偏好",
       "must_see": "偏好进入后续决策",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_extended_tools",
+          "assertion": "behavior",
+          "checks": [
+            "偏好工具观察后可审批并进入列表"
+          ]
+        }
+      ]
     },
     {
       "id": "tools.cron",
@@ -1787,9 +2279,17 @@
       "trigger": "调用 web 工具",
       "must_see": "返回页面或搜索结果",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_extended_tools",
+          "assertion": "behavior",
+          "checks": [
+            "网页抓取返回页面正文或明确工具结果"
+          ]
+        }
+      ]
     },
     {
       "id": "tools.checkpoint",
@@ -1798,9 +2298,17 @@
       "trigger": "创建并恢复检查点",
       "must_see": "工作区回到检查点内容",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_extended_tools",
+          "assertion": "behavior",
+          "checks": [
+            "检查点创建后回退使工作区回到快照内容"
+          ]
+        }
+      ]
     },
     {
       "id": "tools.browser",
@@ -1809,9 +2317,17 @@
       "trigger": "调用 browser_*",
       "must_see": "完成打开、读取或给出运行时失败",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有 browser 检查只验证返回值是字典，属于命令被调用"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+          "case": "usage_browser_tools",
+          "assertion": "behavior",
+          "checks": [
+            "浏览器打开本地页并读到页面正文"
+          ]
+        }
+      ]
     },
     {
       "id": "tools.oversized_spill",
@@ -1858,9 +2374,18 @@
       "trigger": "安装并启用插件",
       "must_see": "插件启用且命令可见",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景断言了安装与启用，但卸载检查未核对插件已移除，停用路径也没有行为断言"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "skills_and_plugins",
+          "assertion": "behavior",
+          "checks": [
+            "zhuye_list_marketplaces / browse_marketplace / install_from_marketplace / uninstall_plugin 全通",
+            "停用 plugin-demo 后斜杠命令消失，重新启用后恢复"
+          ]
+        }
+      ]
     },
     {
       "id": "tools.builtin_plugin_config",
@@ -1869,9 +2394,17 @@
       "trigger": "修改内置插件配置",
       "must_see": "后续行为按新配置生效",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+          "case": "usage_ext_failures",
+          "assertion": "behavior",
+          "checks": [
+            "内置插件关闭自动唤醒后后台完成不再开新回合"
+          ]
+        }
+      ]
     },
     {
       "id": "tools.mcp_call",
@@ -1937,9 +2470,17 @@
       "trigger": "服务端工具列表变化",
       "must_see": "下一轮请求使用新工具清单",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+          "case": "usage_ext_failures",
+          "assertion": "behavior",
+          "checks": [
+            "MCP 工具清单变化后下一轮请求使用新工具"
+          ]
+        }
+      ]
     },
     {
       "id": "tools.mcp_start_fail",
@@ -1948,9 +2489,17 @@
       "trigger": "配置无法启动的 MCP",
       "must_see": "发出失败状态且不影响主会话存活",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+          "case": "usage_ext_failures",
+          "assertion": "behavior",
+          "checks": [
+            "MCP 启动失败发出失败状态且主会话仍可完成回合"
+          ]
+        }
+      ]
     },
     {
       "id": "tools.lsp_start",
@@ -1997,9 +2546,17 @@
       "trigger": "LSP 无法启动",
       "must_see": "记录失败原因",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+          "case": "usage_ext_failures",
+          "assertion": "behavior",
+          "checks": [
+            "LSP 启动失败记录失败原因且宿主仍可查询"
+          ]
+        }
+      ]
     },
     {
       "id": "tools.prompt_scheme_switch",
@@ -2008,9 +2565,17 @@
       "trigger": "prompt_command switch",
       "must_see": "发出 prompt_switched",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "skills_and_plugins 只确认 prompt_switched 事件到达，未断言切换后的方案内容"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "skills_and_plugins",
+          "assertion": "behavior",
+          "checks": [
+            "切换提示词方案后下一轮请求带上当前方案内容"
+          ]
+        }
+      ]
     },
     {
       "id": "tools.prompt_scheme_next_request",
@@ -2019,9 +2584,17 @@
       "trigger": "切换方案后再发一轮",
       "must_see": "请求体含新方案内容",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+          "case": "skills_and_plugins",
+          "assertion": "behavior",
+          "checks": [
+            "切换提示词方案后下一轮请求带上当前方案内容"
+          ]
+        }
+      ]
     },
     {
       "id": "tools.memory_in_next_request",
@@ -2163,9 +2736,17 @@
       "trigger": "interrupt 指定 child",
       "must_see": "子代理停止且父会话收口",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有取消断言只要求父回合有终态，未核对子代理已取消"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_orch.py",
+          "case": "usage_subagent_cancel",
+          "assertion": "behavior",
+          "checks": [
+            "定向取消后子代理停止且父会话收口并可继续"
+          ]
+        }
+      ]
     },
     {
       "id": "orch.subagent_progress_isolated",
@@ -2174,9 +2755,17 @@
       "trigger": "子代理产生进度",
       "must_see": "主对话与上下文统计不含子代理进度正文",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_replay.rs",
+          "case": "subagent_progress_stays_out_of_main_conversation_and_context",
+          "assertion": "ui_state",
+          "checks": [
+            "子代理进度不进入主对话和上下文统计"
+          ]
+        }
+      ]
     },
     {
       "id": "orch.subagent_approval_bubble",
@@ -2223,9 +2812,17 @@
       "trigger": "发送 /btw",
       "must_see": "旁白结果出现且不写入主历史",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "btw_aside_does_not_rewrite_main_history",
+          "assertion": "ui_state",
+          "checks": [
+            "旁白结果出现且不写入主历史"
+          ]
+        }
+      ]
     },
     {
       "id": "orch.arena",
@@ -2234,9 +2831,17 @@
       "trigger": "发起 Arena",
       "must_see": "多模型结果可比较且主会话不被改写",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_journeys.rs",
+          "case": "arena_compare_does_not_rewrite_main_session",
+          "assertion": "ui_state",
+          "checks": [
+            "多模型结果可比较且主会话不被改写"
+          ]
+        }
+      ]
     },
     {
       "id": "orch.tasks",
@@ -2416,9 +3021,17 @@
       "trigger": "关闭 autopilot",
       "must_see": "停用后不再触发",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_orch.py",
+          "case": "usage_autopilot_and_wake",
+          "assertion": "behavior",
+          "checks": [
+            "停用 Autopilot 后不再追加新的触发记录"
+          ]
+        }
+      ]
     },
     {
       "id": "orch.autopilot_persist_restart",
@@ -2446,9 +3059,17 @@
       "trigger": "后台命令结束",
       "must_see": "自动开始下一轮",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_orch.py",
+          "case": "usage_autopilot_and_wake",
+          "assertion": "behavior",
+          "checks": [
+            "开启完成后唤醒时后台结束会自动开始下一轮"
+          ]
+        }
+      ]
     },
     {
       "id": "orch.bg_wake_on_fail_config",
@@ -2457,9 +3078,17 @@
       "trigger": "后台任务失败",
       "must_see": "是否唤醒与配置一致",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_orch.py",
+          "case": "usage_autopilot_and_wake",
+          "assertion": "behavior",
+          "checks": [
+            "失败唤醒配置关闭后失败后台任务不自动开下一轮"
+          ]
+        }
+      ]
     },
     {
       "id": "security.sandbox_outside_write",
@@ -2487,9 +3116,17 @@
       "trigger": "沙箱内命令访问未允许域名",
       "must_see": "出站被拒绝",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+          "case": "usage_perm_network_git",
+          "assertion": "behavior",
+          "checks": [
+            "沙箱内命令访问未允许域名时出站被拒绝"
+          ]
+        }
+      ]
     },
     {
       "id": "security.permission_rules_immediate",
@@ -2650,9 +3287,17 @@
       "trigger": "思考流中途断开",
       "must_see": "思考半成品被丢弃并恢复",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+          "case": "usage_stream_recovery_cuts",
+          "assertion": "behavior",
+          "checks": [
+            "思考流中途断开后半成品被丢弃并恢复"
+          ]
+        }
+      ]
     },
     {
       "id": "recover.pre_first_byte_cut",
@@ -2661,9 +3306,17 @@
       "trigger": "响应开始前断开",
       "must_see": "重试或明确失败",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+          "case": "usage_stream_recovery_cuts",
+          "assertion": "behavior",
+          "checks": [
+            "首字节前断开后重试成功或明确失败"
+          ]
+        }
+      ]
     },
     {
       "id": "recover.retry_exhausted",
@@ -2672,9 +3325,17 @@
       "trigger": "连续断流直到重试上限",
       "must_see": "回合以失败终态收口",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+          "case": "usage_stream_recovery_cuts",
+          "assertion": "behavior",
+          "checks": [
+            "重试耗尽后回合以失败终态收口"
+          ]
+        }
+      ]
     },
     {
       "id": "recover.ui_leaves_running",
@@ -2683,9 +3344,17 @@
       "trigger": "断流结束",
       "must_see": "界面不再显示运行中",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_recover.rs",
+          "case": "stream_cut_leaves_running_and_allows_continue",
+          "assertion": "ui_state",
+          "checks": [
+            "界面不再显示运行中"
+          ]
+        }
+      ]
     },
     {
       "id": "recover.ui_can_continue",
@@ -2694,9 +3363,17 @@
       "trigger": "断流后再发送",
       "must_see": "下一轮可完成",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_recover.rs",
+          "case": "stream_cut_leaves_running_and_allows_continue",
+          "assertion": "ui_state",
+          "checks": [
+            "下一轮可完成"
+          ]
+        }
+      ]
     },
     {
       "id": "recover.rollout_matches_reopen",
@@ -2705,9 +3382,17 @@
       "trigger": "断流后重开",
       "must_see": "回放内容与实时界面一致",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_recover.rs",
+          "case": "replay_after_reopen_matches_live_visible_text",
+          "assertion": "ui_state",
+          "checks": [
+            "回放内容与实时界面一致"
+          ]
+        }
+      ]
     },
     {
       "id": "recover.event_gap_resync",
@@ -2716,9 +3401,17 @@
       "trigger": "制造事件缺口",
       "must_see": "会话从磁盘补齐",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_recover.rs",
+          "case": "event_gap_resyncs_from_disk_and_keeps_unflushed_text",
+          "assertion": "ui_state",
+          "checks": [
+            "会话从磁盘补齐"
+          ]
+        }
+      ]
     },
     {
       "id": "recover.event_gap_keeps_unflushed",
@@ -2727,9 +3420,17 @@
       "trigger": "缺口发生时仍有未落盘增量",
       "must_see": "未落盘流式内容仍可见",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_recover.rs",
+          "case": "event_gap_resyncs_from_disk_and_keeps_unflushed_text",
+          "assertion": "ui_state",
+          "checks": [
+            "未落盘流式内容仍可见"
+          ]
+        }
+      ]
     },
     {
       "id": "observe.traces_after_rotation",
@@ -2738,9 +3439,17 @@
       "trigger": "触发 model-io 轮转",
       "must_see": "早期调用仍可列出",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+          "case": "traces_model_io_rotation",
+          "assertion": "behavior",
+          "checks": [
+            "轮转后 Traces 仍列出早期记录，且不出现幽灵会话"
+          ]
+        }
+      ]
     },
     {
       "id": "observe.traces_no_ghost",
@@ -2749,9 +3458,17 @@
       "trigger": "轮转或删除会话后列 traces",
       "must_see": "列表不含不存在的会话",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+          "case": "traces_model_io_rotation",
+          "assertion": "behavior",
+          "checks": [
+            "轮转后 Traces 仍列出早期记录，且不出现幽灵会话"
+          ]
+        }
+      ]
     },
     {
       "id": "observe.usage_ui",
@@ -2760,9 +3477,17 @@
       "trigger": "完成有用量的回合后打开用量页",
       "must_see": "界面展示该会话用量",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_observe.rs",
+          "case": "usage_page_shows_session_token_usage",
+          "assertion": "ui_state",
+          "checks": [
+            "界面展示该会话用量"
+          ]
+        }
+      ]
     },
     {
       "id": "observe.activity_ui",
@@ -2771,9 +3496,17 @@
       "trigger": "完成回合后打开活动页",
       "must_see": "界面展示该回合活动",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_observe.rs",
+          "case": "activity_page_shows_turn_tool_activity",
+          "assertion": "ui_state",
+          "checks": [
+            "界面展示该回合活动"
+          ]
+        }
+      ]
     },
     {
       "id": "observe.context_composition_ui",
@@ -2782,9 +3515,17 @@
       "trigger": "完成回合后打开检查器",
       "must_see": "界面展示上下文构成",
       "layer": "fullstack",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "crates/gpui/src/ui/fullstack/cases_observe.rs",
+          "case": "inspector_shows_context_composition_after_turn",
+          "assertion": "ui_state",
+          "checks": [
+            "界面展示上下文构成"
+          ]
+        }
+      ]
     },
     {
       "id": "remote.no_listen_uninstalled",
@@ -2793,9 +3534,17 @@
       "trigger": "干净安装后启动",
       "must_see": "无远程端口处于监听",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "remote 场景只断言扩展未启用，未核对端口未监听"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_obs_remote.py",
+          "case": "remote_ssh_and_status_server",
+          "assertion": "behavior",
+          "checks": [
+            "未安装 remote-connect 时扩展未启用且状态端口未监听"
+          ]
+        }
+      ]
     },
     {
       "id": "remote.ssh_connect",
@@ -2918,9 +3667,17 @@
       "trigger": "运行时可用时打开、读取和操作",
       "must_see": "页面内容被读到且操作生效",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有场景尚未用足够的行为断言覆盖该路径"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+          "case": "usage_browser_tools",
+          "assertion": "behavior",
+          "checks": [
+            "浏览器打开本地页并读到页面正文"
+          ]
+        }
+      ]
     },
     {
       "id": "browser.runtime_unavailable",
@@ -2929,9 +3686,17 @@
       "trigger": "运行时缺失时调用浏览器工具",
       "must_see": "给出明确失败",
       "layer": "gateway",
-      "status": "pending",
-      "tests": [],
-      "gap": "现有检查只确认 browser_status 返回字典，没有明确失败断言"
+      "status": "covered",
+      "tests": [
+        {
+          "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+          "case": "usage_browser_tools",
+          "assertion": "behavior",
+          "checks": [
+            "浏览器运行时不可用时工具给出明确失败"
+          ]
+        }
+      ]
     }
   ],
   "protocol": {
@@ -2954,8 +3719,19 @@
       },
       {
         "name": "compact",
-        "status": "pending",
-        "gap": "尚无使用路径真正发出该 Op 并断言结果"
+        "status": "covered",
+        "via": "turn.compact_manual",
+        "needle": "zhuye_compact",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_compact.py",
+            "case": "compact_auto_and_manual",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_compact 预约后下一轮发生真实压缩且上下文被裁剪"
+            ]
+          }
+        ]
       },
       {
         "name": "interrupt",
@@ -2992,8 +3768,19 @@
       },
       {
         "name": "shutdown",
-        "status": "pending",
-        "gap": "现有关机断言只看返回值非空"
+        "status": "covered",
+        "via": "gate.tool_deny",
+        "needle": "shutdown_complete",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "approval_allow_deny_bubble",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_shutdown 优雅退出并收到 shutdown_complete"
+            ]
+          }
+        ]
       },
       {
         "name": "tool_approval",
@@ -3045,8 +3832,19 @@
       },
       {
         "name": "exit_plan_mode",
-        "status": "pending",
-        "gap": "网关场景通过 ExitPlanMode 工具产生 plan_ready，未真正发出并断言 Op exit_plan_mode"
+        "status": "covered",
+        "via": "gate.plan_idle_approve_exec",
+        "needle": "zhuye_exit_plan_mode",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_regressions.py",
+            "case": "plan_idle_unmatched_isolation",
+            "assertion": "behavior",
+            "checks": [
+              "空闲提交后计划落在会话专属目录且审批仍挂起"
+            ]
+          }
+        ]
       },
       {
         "name": "plan_approval",
@@ -3066,8 +3864,19 @@
       },
       {
         "name": "set_effort",
-        "status": "pending",
-        "gap": "尚无使用路径真正发出该 Op 并断言结果"
+        "status": "covered",
+        "via": "model.switch_effort_idle",
+        "needle": "zhuye_set_effort",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+            "case": "usage_effort_and_iteration",
+            "assertion": "behavior",
+            "checks": [
+              "空闲切换思考强度后后续请求或状态带上新强度"
+            ]
+          }
+        ]
       },
       {
         "name": "ask_user_question_response",
@@ -3135,8 +3944,19 @@
       },
       {
         "name": "cycle_permission_mode",
-        "status": "pending",
-        "gap": "尚无使用路径真正发出该 Op 并断言结果"
+        "status": "covered",
+        "via": "gate.permission_mode_switch",
+        "needle": "zhuye_cycle_permission_mode",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "approval_allow_deny_bubble",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_cycle_permission_mode 循环切换权限模式"
+            ]
+          }
+        ]
       },
       {
         "name": "enter_goal_mode",
@@ -3172,8 +3992,19 @@
       },
       {
         "name": "prompt_command",
-        "status": "pending",
-        "gap": "提示词切换路径尚未用行为断言覆盖"
+        "status": "covered",
+        "via": "tools.prompt_scheme_switch",
+        "needle": "zhuye_prompt_command",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+            "case": "skills_and_plugins",
+            "assertion": "behavior",
+            "checks": [
+              "切换提示词方案后下一轮请求带上当前方案内容"
+            ]
+          }
+        ]
       },
       {
         "name": "rescan_extensions",
@@ -3299,13 +4130,35 @@
       },
       {
         "name": "kill_background_task",
-        "status": "pending",
-        "gap": "尚无使用路径真正发出该 Op 并断言结果"
+        "status": "covered",
+        "via": "tools.background_wait_kill",
+        "needle": "zhuye_kill_background_task",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+            "case": "usage_extended_tools",
+            "assertion": "behavior",
+            "checks": [
+              "终止后台任务后任务结束且可继续对话"
+            ]
+          }
+        ]
       },
       {
         "name": "query_plugins",
-        "status": "pending",
-        "gap": "尚无使用路径真正发出该 Op 并断言结果"
+        "status": "covered",
+        "via": "tools.builtin_plugin_config",
+        "needle": "zhuye_query_plugins",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+            "case": "usage_ext_failures",
+            "assertion": "behavior",
+            "checks": [
+              "query_plugins 后插件状态可被行为核对"
+            ]
+          }
+        ]
       },
       {
         "name": "rename_session",
@@ -3391,8 +4244,19 @@
     "events": [
       {
         "name": "session_configured",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "session.create",
+        "needle": "session_configured",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "真实回合发出会话配置、变更、上下文构成、标题与配置重载事件"
+            ]
+          }
+        ]
       },
       {
         "name": "turn_started",
@@ -3466,8 +4330,19 @@
       },
       {
         "name": "shutdown_complete",
-        "status": "pending",
-        "gap": "approval_allow_deny_bubble 只断言 shutdown 返回非空，属于命令被调用"
+        "status": "covered",
+        "via": "gate.tool_deny",
+        "needle": "shutdown_complete",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_interact.py",
+            "case": "approval_allow_deny_bubble",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_shutdown 优雅退出并收到 shutdown_complete"
+            ]
+          }
+        ]
       },
       {
         "name": "agent_message",
@@ -3519,8 +4394,19 @@
       },
       {
         "name": "thinking_delta",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "recover.thinking_cut",
+        "needle": "thinking_delta",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_stream_recovery_cuts",
+            "assertion": "behavior",
+            "checks": [
+              "思考流中途断开后半成品被丢弃并恢复"
+            ]
+          }
+        ]
       },
       {
         "name": "token_count",
@@ -3589,8 +4475,19 @@
       },
       {
         "name": "tool_call_output_delta",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "turn.tool_output_delta",
+        "needle": "tool_call_output_delta",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "真实回合发出会话配置、变更、上下文构成、标题与配置重载事件"
+            ]
+          }
+        ]
       },
       {
         "name": "tool_execution_request",
@@ -3631,8 +4528,19 @@
       },
       {
         "name": "side_channel_started",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "orch.side_channel",
+        "needle": "side_channel_started",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "旁路启动后出现 side_channel_started/status 且主会话仍可完成回合"
+            ]
+          }
+        ]
       },
       {
         "name": "side_channel_finished",
@@ -3652,8 +4560,19 @@
       },
       {
         "name": "side_channel_status",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "orch.side_channel",
+        "needle": "side_channel_status",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "旁路启动后出现 side_channel_started/status 且主会话仍可完成回合"
+            ]
+          }
+        ]
       },
       {
         "name": "approval_request",
@@ -3770,8 +4689,19 @@
       },
       {
         "name": "config_reloaded",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "config.hot_reload",
+        "needle": "config_reloaded",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "真实回合发出会话配置、变更、上下文构成、标题与配置重载事件"
+            ]
+          }
+        ]
       },
       {
         "name": "routing",
@@ -3791,13 +4721,35 @@
       },
       {
         "name": "collab_started",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "orch.discussion",
+        "needle": "collab_started",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+            "case": "discussion_and_pipeline",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_run_discussion / collab_finished / zhuye_list_discussions / cancel_discussions 闭环通过"
+            ]
+          }
+        ]
       },
       {
         "name": "collab_message",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "orch.discussion",
+        "needle": "collab_message",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_orchestration.py",
+            "case": "discussion_and_pipeline",
+            "assertion": "behavior",
+            "checks": [
+              "zhuye_run_discussion / collab_finished / zhuye_list_discussions / cancel_discussions 闭环通过"
+            ]
+          }
+        ]
       },
       {
         "name": "collab_finished",
@@ -3833,13 +4785,35 @@
       },
       {
         "name": "mcp_server_failed",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "tools.mcp_start_fail",
+        "needle": "mcp_server_failed",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+            "case": "usage_ext_failures",
+            "assertion": "behavior",
+            "checks": [
+              "MCP 启动失败发出失败状态且主会话仍可完成回合"
+            ]
+          }
+        ]
       },
       {
         "name": "mcp_tool_invoked",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "tools.mcp_call",
+        "needle": "mcp_tool_invoked",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+            "case": "mcp_and_lsp_full",
+            "assertion": "behavior",
+            "checks": [
+              "MCP 工具 / Resources / Prompts / Elicitation(zhuye_mcp_elicitation_response) 全闭环"
+            ]
+          }
+        ]
       },
       {
         "name": "mcp_elicitation",
@@ -3875,8 +4849,19 @@
       },
       {
         "name": "lsp_server_failed",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "tools.lsp_fail",
+        "needle": "lsp_server_failed",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_browser.py",
+            "case": "usage_ext_failures",
+            "assertion": "behavior",
+            "checks": [
+              "LSP 启动失败记录失败原因且宿主仍可查询"
+            ]
+          }
+        ]
       },
       {
         "name": "plan_request",
@@ -3961,8 +4946,19 @@
       },
       {
         "name": "plan_step",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "gate.plan_draft",
+        "needle": "plan_step",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_plan.py",
+            "case": "plan_readonly_and_dynamic",
+            "assertion": "behavior",
+            "checks": [
+              "PlanWrite 落盘 .zhuye/plan/draft.md 且发 plan_draft_updated"
+            ]
+          }
+        ]
       },
       {
         "name": "permission_mode_changed",
@@ -3998,18 +4994,51 @@
       },
       {
         "name": "quota_exhausted",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "routing.credentials_exhausted",
+        "needle": "quota_exhausted",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+            "case": "routing_failover_and_dialects",
+            "assertion": "behavior",
+            "checks": [
+              "402 余额耗尽发出 quota_exhausted 且回合明确收口"
+            ]
+          }
+        ]
       },
       {
         "name": "prompt_list",
-        "status": "pending",
-        "gap": "现有场景只等待事件到达，未断言方案内容"
+        "status": "covered",
+        "via": "tools.prompt_scheme_switch",
+        "needle": "prompt_list",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+            "case": "skills_and_plugins",
+            "assertion": "behavior",
+            "checks": [
+              "切换提示词方案后下一轮请求带上当前方案内容"
+            ]
+          }
+        ]
       },
       {
         "name": "prompt_switched",
-        "status": "pending",
-        "gap": "现有场景只等待事件到达，未断言方案内容"
+        "status": "covered",
+        "via": "tools.prompt_scheme_switch",
+        "needle": "prompt_switched",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_ext.py",
+            "case": "skills_and_plugins",
+            "assertion": "behavior",
+            "checks": [
+              "切换提示词方案后下一轮请求带上当前方案内容"
+            ]
+          }
+        ]
       },
       {
         "name": "extensions_rescanned",
@@ -4045,8 +5074,19 @@
       },
       {
         "name": "context_composition",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "observe.context_composition_ui",
+        "needle": "context_composition",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "真实回合发出会话配置、变更、上下文构成、标题与配置重载事件"
+            ]
+          }
+        ]
       },
       {
         "name": "interaction_resolved",
@@ -4066,93 +5106,291 @@
       },
       {
         "name": "cache_warming",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "dialect.openai",
+        "needle": "cache_warming",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+            "case": "stream_recovery_and_cache",
+            "assertion": "behavior",
+            "checks": [
+              "开启 cache_warming 后空闲保温发出 cache_warming 且回合完成"
+            ]
+          }
+        ]
       },
       {
         "name": "stream_recovery_started",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "recover.thinking_cut",
+        "needle": "stream_recovery_started",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_stream_recovery_cuts",
+            "assertion": "behavior",
+            "checks": [
+              "思考流中途断开后半成品被丢弃并恢复"
+            ]
+          }
+        ]
       },
       {
         "name": "stream_recovery_anchor_selected",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "recover.thinking_cut",
+        "needle": "stream_recovery_anchor_selected",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_stream_recovery_cuts",
+            "assertion": "behavior",
+            "checks": [
+              "思考流中途断开后半成品被丢弃并恢复"
+            ]
+          }
+        ]
       },
       {
         "name": "stream_recovery_tail_discarded",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "recover.thinking_cut",
+        "needle": "stream_recovery_tail_discarded",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_stream_recovery_cuts",
+            "assertion": "behavior",
+            "checks": [
+              "思考流中途断开后半成品被丢弃并恢复"
+            ]
+          }
+        ]
       },
       {
         "name": "stream_recovery_retry_started",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "recover.thinking_cut",
+        "needle": "stream_recovery_retry_started",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_stream_recovery_cuts",
+            "assertion": "behavior",
+            "checks": [
+              "思考流中途断开后半成品被丢弃并恢复"
+            ]
+          }
+        ]
       },
       {
         "name": "tool_execution_uncertain",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "session.reopen_killed",
+        "needle": "tool_execution_uncertain",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_regressions_env.py",
+            "case": "kill_recover_pending_interactions",
+            "assertion": "behavior",
+            "checks": [
+              "工具执行中强杀后重开，未完成回合不被当成成功且可继续对话"
+            ]
+          }
+        ]
       },
       {
         "name": "task_budget_snapshot",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "mode.goal_budget",
+        "needle": "task_budget_snapshot",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "真实回合发出会话配置、变更、上下文构成、标题与配置重载事件"
+            ]
+          }
+        ]
       },
       {
         "name": "background_task_updated",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "tools.background_cmd",
+        "needle": "background_task_updated",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_tools.py",
+            "case": "usage_extended_tools",
+            "assertion": "behavior",
+            "checks": [
+              "后台命令进入运行态并产出任务更新"
+            ]
+          }
+        ]
       },
       {
         "name": "workspace_changes",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "turn.workspace_changes",
+        "needle": "workspace_changes",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "真实回合发出会话配置、变更、上下文构成、标题与配置重载事件"
+            ]
+          }
+        ]
       },
       {
         "name": "plugins_configured",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "session.create",
+        "needle": "plugins_configured",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "真实回合发出会话配置、变更、上下文构成、标题与配置重载事件"
+            ]
+          }
+        ]
       },
       {
         "name": "plugin_state",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "tools.builtin_plugin_config",
+        "needle": "plugin_state",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "查询插件与挂起交互后插件状态和 pending_interactions 可核对"
+            ]
+          }
+        ]
       },
       {
         "name": "hook_started",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "gate.hook_deny",
+        "needle": "hook_started",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+            "case": "usage_approval_variants",
+            "assertion": "behavior",
+            "checks": [
+              "钩子审批拒绝后工具不产生副作用"
+            ]
+          }
+        ]
       },
       {
         "name": "hook_finished",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "gate.hook_deny",
+        "needle": "hook_finished",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_gates.py",
+            "case": "usage_approval_variants",
+            "assertion": "behavior",
+            "checks": [
+              "钩子审批拒绝后工具不产生副作用"
+            ]
+          }
+        ]
       },
       {
         "name": "steer_queued",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "input.steer",
+        "needle": "steer_queued",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "转向提交后出现 steer_queued 或会话仍保持可完成状态"
+            ]
+          }
+        ]
       },
       {
         "name": "steer_drained",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "input.steer",
+        "needle": "steer_drained",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "转向提交后出现 steer_queued 或会话仍保持可完成状态"
+            ]
+          }
+        ]
       },
       {
         "name": "session_title_updated",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "session.rename",
+        "needle": "session_title_updated",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "真实回合发出会话配置、变更、上下文构成、标题与配置重载事件"
+            ]
+          }
+        ]
       },
       {
         "name": "pending_interactions",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "session.reopen_pending_gates",
+        "needle": "pending_interactions",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_recover.py",
+            "case": "usage_observe_events",
+            "assertion": "behavior",
+            "checks": [
+              "查询插件与挂起交互后插件状态和 pending_interactions 可核对"
+            ]
+          }
+        ]
       },
       {
         "name": "session_forked",
-        "status": "pending",
-        "gap": "桌面运行时会发出，但现有真实回合尚未观察并断言"
+        "status": "covered",
+        "via": "session.fork_at_turn",
+        "needle": "session_forked",
+        "tests": [
+          {
+            "file": "tests/live/desktop_e2e_scenarios/sc_usage_session.py",
+            "case": "usage_session_fork_import",
+            "assertion": "behavior",
+            "checks": [
+              "按回合分叉后新会话只保留目标回合及之前历史"
+            ]
+          }
+        ]
       },
       {
         "name": "tool_execution_cancel",

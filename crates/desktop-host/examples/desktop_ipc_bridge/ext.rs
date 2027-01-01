@@ -217,6 +217,16 @@ pub async fn try_dispatch(
         "zhuye_list_plugin_commands" => ok_json(plugins::list_plugin_commands(agent).await),
         "zhuye_list_bundled_plugins" => ok_json(plugins::list_bundled_plugins(agent).await),
         "zhuye_list_plugins" => to_json_res(plugins::list_plugins(agent).await),
+        // 仅测试驱动：对齐界面 `query_plugins`，发出 Op::QueryPlugins。
+        "zhuye_query_plugins" => to_json_res(plugins::query_plugins(agent).await),
+        "zhuye_list_preferences" => ok_json(zhuye_desktop_host::services::preference::list_preferences()),
+        "zhuye_accept_preference" => {
+            let key = match req_str(args, "key", "key") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            to_json_res(zhuye_desktop_host::services::preference::accept_preference(&key))
+        }
         "zhuye_save_plugin_config" => {
             let id = match req_str(args, "id", "id") {
                 Ok(v) => v,

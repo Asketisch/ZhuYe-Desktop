@@ -1509,7 +1509,12 @@ def stage_repo_plugin(
 # ── 桌面 IPC 自动应答器（全走真实 zhuye_* 命令）────────────────────────────────
 
 
-def on_approval(decision: str = "approve", reason: str = "e2e 拒绝", log: list | None = None):
+def on_approval(
+    decision: str = "approve",
+    reason: str = "e2e 拒绝",
+    log: list | None = None,
+    edited_args: dict | None = None,
+):
     """approval_request → zhuye_tool_approval / zhuye_hook_approval。"""
     seen: set[str] = set()
 
@@ -1523,6 +1528,8 @@ def on_approval(decision: str = "approve", reason: str = "e2e 拒绝", log: list
         seen.add(request_id)
         if decision in ("approve", "approve_for_session"):
             op_decision: object = decision
+        elif decision == "approve_edited":
+            op_decision = {"approve_edited": {"edited_args": edited_args or {}}}
         elif decision == "reject_for_session":
             op_decision = {"reject_for_session": {"reason": reason}}
         else:

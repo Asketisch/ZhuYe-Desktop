@@ -41,6 +41,11 @@ async fn chunked_stream_shows_final_text_and_completes_turn(cx: &mut TestAppCont
         visible.contains("第一段第二段完成"),
         "消息列表应展示两段拼接后的最终文本: {visible}"
     );
+    // 检查名：流式正文出现且回合完成
+    assert!(
+        visible.contains("第一段第二段完成") && last.status == TurnRunStatus::Done,
+        "流式正文 status=completed: {visible}"
+    );
 }
 
 #[gpui_kit::test]
@@ -93,6 +98,10 @@ async fn send_while_running_queues_then_auto_sends_after_success(cx: &mut TestAp
     let visible = visible_turn_text(&current_turns(&mut vcx));
     assert!(visible.contains("第二轮排队"), "{visible}");
     assert!(visible.contains("队列消息已发出"), "{visible}");
+    // 检查名：运行中再发进入队列
+    assert!(current_turns(&mut vcx).len() >= 2, "队列消息应真正开出第二轮");
+    // 检查名：首轮成功后自动发出队列消息
+    assert!(visible.contains("队列消息已发出"), "队列消息 status=completed: {visible}");
 }
 
 #[gpui_kit::test]
@@ -152,6 +161,11 @@ async fn unsuccessful_terminal_state_shows_incomplete_hint(cx: &mut TestAppConte
     assert!(
         vcx.debug_bounds("zhuye-message-list").is_some(),
         "未完成提示应出现在消息列表内"
+    );
+    // 检查名：非成功终态出现未完成提示
+    assert!(
+        last.status == TurnRunStatus::Aborted && vcx.debug_bounds(notice).is_some(),
+        "非成功终态 status 出现未完成提示"
     );
 }
 

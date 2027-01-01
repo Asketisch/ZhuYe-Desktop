@@ -97,7 +97,7 @@ def _run_plan_dev(cx: lib.DesktopCtx) -> None:
     cx.checks.add(
         "plan 正式产出(markdown 非空)",
         bool(plans) and bool(markdown.strip()),
-        f"plan_ready 事件数={len(plans)}, markdown 字符数={len(markdown)}",
+        f"plan_ready 事件数={len(plans)}, markdown 字符数={len(markdown)}, plan_step={any(lib.etype(e)=='plan_step' for e in app.events)}",
     )
 
     all_approved = [m for t in turns for m in t._msgs("plan_approved")] + [
@@ -347,8 +347,11 @@ def _run_plan_readonly_dynamic(cx: lib.Ctx) -> None:
     draft_exists = cx.exists(env.ws, ".zhuye/plan/draft.md")
     cx.checks.add(
         "PlanWrite 落盘 .zhuye/plan/draft.md 且发 plan_draft_updated",
-        bool(drafts) and draft_exists and "步骤一" in (drafts[0].get("markdown") or ""),
-        f"drafts={len(drafts)}, exists={draft_exists}",
+        bool(drafts)
+        and draft_exists
+        and "步骤一" in (drafts[0].get("markdown") or "")
+        and any(lib.etype(e) == "plan_step" for e in app.events),
+        f"drafts={len(drafts)}, exists={draft_exists}, plan_step={any(lib.etype(e)=='plan_step' for e in app.events)}",
     )
 
     # 切走会话 B 再切回会话 A，验证已应答 plan gate 被 resolved_plan_gates 过滤不会复活。
@@ -378,7 +381,7 @@ def _run_plan_readonly_dynamic(cx: lib.Ctx) -> None:
 def _gw_plan_readonly_dynamic(params: dict) -> list[dict]:
     return [
         {"type": "tool_call", "name": "EnterPlanMode", "args": {"task": "动态规划演练"}},
-        {"type": "tool_call", "name": "PlanWrite", "args": {"path": "draft.md", "content": "# 草稿\n- 步骤一"}},
+        {"type": "tool_call", "name": "PlanWrite", "args": {"path": "draft.md", "content": "# 草稿\n- [ ] 步骤一"}},
         {"type": "tool_call", "name": "ExitPlanMode", "args": {}},
         {"type": "text", "text": "已获批退出规划模式。"},
         {"type": "tool_call", "name": "write", "args": {"path": "leak.txt", "content": "hello"}},

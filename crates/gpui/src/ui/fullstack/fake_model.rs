@@ -24,6 +24,11 @@ pub enum FakeModelReply {
     },
     /// 一次完整的函数工具调用。
     ToolCall { name: String, arguments: Value },
+    /// 工具名先到，参数按片段写出，用来观察参数增量。
+    ToolCallChunks {
+        name: String,
+        argument_chunks: Vec<String>,
+    },
     /// 直接返回 HTTP 错误，不进入 SSE。
     HttpError { status: u16, body: String },
     /// 写出前缀 SSE 后立刻断开 TCP，模拟中途断流。
@@ -191,6 +196,16 @@ fn write_reply(
             }
             finish_http_chunks(stream)
         }
+        FakeModelReply::ToolCallChunks {
+            name,
+            argument_chunks,
+        } => {
+            write_sse_headers(stream)?;
+            for frame in tool_chunk_frames(&name, &argument_chunks) {
+                write_http_chunk(stream, frame.as_bytes())?;
+            }
+            finish_http_chunks(stream)
+        }
         FakeModelReply::DisconnectAfter { frames } => {
             write_sse_headers(stream)?;
             for frame in frames {
@@ -259,30 +274,45 @@ fn thinking_frames(parts: &[String]) -> Vec<String> {
 
 fn tool_frames(name: &str, arguments: &Value) -> Vec<String> {
     let args = serde_json::to_string(arguments).unwrap_or_else(|_| "{}".into());
-    vec![
-        openai_chunk(
+    tool_chunk_frames(name, &[args])
+}
+
+/// 先写出工具名，再按片段追加 `arguments`，最后以 `tool_calls` 收口。
+fn tool_chunk_frames(name: &str, argument_chunks: &[String]) -> Vec<String> {
+    let mut frames = vec![openai_chunk(
+        json!({
+            "tool_calls": [{
+                "index": 0,
+                "id": "call-fullstack-1",
+                "type": "function",
+                "function": { "name": name, "arguments": "" }
+            }]
+        }),
+        None,
+    )];
+    for chunk in argument_chunks {
+        frames.push(openai_chunk(
             json!({
                 "tool_calls": [{
                     "index": 0,
-                    "id": "call-fullstack-1",
-                    "type": "function",
-                    "function": { "name": name, "arguments": args }
+                    "function": { "arguments": chunk }
                 }]
             }),
             None,
-        ),
-        openai_chunk(json!({}), Some("tool_calls")),
-        format!(
-            "data: {}\n\n",
-            json!({
-                "id": "chatcmpl-fullstack",
-                "model": "fullstack-fake",
-                "choices": [],
-                "usage": { "prompt_tokens": 8, "completion_tokens": 4 }
-            })
-        ),
-        "data: [DONE]\n\n".into(),
-    ]
+        ));
+    }
+    frames.push(openai_chunk(json!({}), Some("tool_calls")));
+    frames.push(format!(
+        "data: {}\n\n",
+        json!({
+            "id": "chatcmpl-fullstack",
+            "model": "fullstack-fake",
+            "choices": [],
+            "usage": { "prompt_tokens": 8, "completion_tokens": 4 }
+        })
+    ));
+    frames.push("data: [DONE]\n\n".into());
+    frames
 }
 
 fn finish_frames(reason: &str) -> Vec<String> {

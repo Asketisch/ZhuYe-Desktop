@@ -1,8 +1,10 @@
 //! Sessions、Workspaces、Files、Search、Git、Shell、PTY 与 Preview 命令路由。
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
+use zhuye_desktop_host::domain::session_import::{ImportOptions, ImportSourceKind};
 use zhuye_desktop_host::services::{
     export, files, git, preview, pty, search, sessions, shell, workspaces,
 };
@@ -135,6 +137,28 @@ pub async fn try_dispatch(
             to_json_res(workspaces::remove_workspace(agent, path))
         }
         "zhuye_current_workspace" => Ok(json!(workspaces::current_workspace(agent))),
+        // 仅测试驱动：对齐界面无归属会话入口 `clear_workspace`。
+        "zhuye_clear_workspace" => to_json_res(workspaces::clear_workspace(agent).await),
+        // 仅测试驱动：对齐导入向导的 `import_sessions`，不改变生产界面调用。
+        "zhuye_import_sessions" => {
+            let paths: Vec<PathBuf> = match parse_field(args, "paths", "paths") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            let kind = opt_str(args, "kind", "kind")
+                .and_then(|raw| ImportSourceKind::parse(&raw))
+                .unwrap_or(ImportSourceKind::Auto);
+            to_json_res(
+                sessions::import_sessions(
+                    Some(agent),
+                    paths,
+                    kind,
+                    ImportOptions::default(),
+                    None,
+                )
+                .await,
+            )
+        }
         "zhuye_set_workspace_dirs" => {
             let main = match req_str(args, "main", "main") {
                 Ok(v) => v,

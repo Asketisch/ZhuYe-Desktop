@@ -313,12 +313,28 @@ impl ComposerView {
             } => {
                 let items = self.prepare_direct_submit(&trimmed_text, enter_plan_mode, cx);
                 let _ = crate::ui::harness::plan_dock::revise_pending_plan_if_any(cx);
+                let restore_text = trimmed_text.clone();
+                let composer = cx.entity().downgrade();
                 self.clear_after_send_for(&submit_draft_key, window, cx);
                 store_h.0.update(cx, |store, cx| {
-                    store.steer(
+                    store.steer_with_recovery(
                         items,
                         Some(SteeringPriorityMirror::Now),
                         host.agent.clone(),
+                        Some(Box::new(move |store, err, cx| {
+                            store.push_toast(
+                                ToastKind::Error,
+                                format!("注入消息失败: {err}"),
+                                cx,
+                            );
+                            // 转向失败时把原文写回输入区，避免消息静默丢失。
+                            let _ = composer.update(cx, |comp, cx| {
+                                if comp.textarea.read(cx).value().trim().is_empty() {
+                                    comp.pending_restore_draft = Some(restore_text.clone());
+                                    cx.notify();
+                                }
+                            });
+                        })),
                         cx,
                     );
                 });

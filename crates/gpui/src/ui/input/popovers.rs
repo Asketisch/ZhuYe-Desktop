@@ -252,6 +252,8 @@ where
         return div().into_any_element();
     }
     div()
+        .id("composer-bang-runs")
+        .debug_selector(|| "composer-bang-runs".into())
         .flex()
         .flex_col()
         .gap(px(4.0))
@@ -318,6 +320,8 @@ where
                 .when(!run.output.trim().is_empty(), |el| {
                     el.child(
                         div()
+                            .id("bang-run-output")
+                            .debug_selector(|| "bang-run-output".into())
                             .max_h(px(120.0))
                             .overflow_hidden()
                             .p(px(6.0))
@@ -357,6 +361,7 @@ where
     let fill = t.fill;
     div()
         .id("composer-mention-popup")
+        .debug_selector(|| "composer-mention-popup".into())
         .max_h(px(210.0))
         .overflow_y_scrollbar()
         .p(px(4.0))
@@ -372,6 +377,10 @@ where
             let cb = on_pick.clone();
             div()
                 .id(gpui_kit::SharedString::from(format!("mention-opt-{idx}")))
+                .debug_selector({
+                    let sel = format!("mention-opt-{idx}");
+                    move || sel.clone()
+                })
                 .flex()
                 .items_center()
                 .gap(px(6.0))
@@ -413,5 +422,7 @@ pub(crate) fn launch_bang_shell(
             on_output(rid.clone(), guard.clone(), None);
         }
     });
+    // GPUI 主线程默认不在 Tokio reactor 上，`tokio::process` 必须先进入宿主运行时。
+    let _guard = host.tokio_handle().enter();
     let _ = services::shell::run_shell(&host.agent, &cmd, None, cb);
 }

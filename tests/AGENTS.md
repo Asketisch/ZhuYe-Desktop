@@ -16,7 +16,7 @@
 | `backend/` | L3 纯 Rust 宿主机与核心服务：`cargo metadata` + `cargo fmt --check`（支持 `BACKEND_SKIP_FMT=1`） + `cargo clippy --features gpui/test-support`（全工作区 7 个自有 crate `--all-targets`） + `cargo test --features gpui/test-support --all-targets` + `cargo test --features gpui/test-support --doc`（支持 `BACKEND_LOCKED=1`；同特征紧接全目标测试后复用 `.rlib` 跑 `--doc`；覆盖 `plugin-api` / `browser-ipc` / `browser-host` / `remote-ipc` / `remote-host` / `desktop-host` / `gpui`，含 `ssh_askpass_exec`、`perf_budgets.rs`、`ipc_shm.rs`、`ignored.awk` 忽略审计 + 可选 `cargo llvm-cov` 行覆盖报告） |
 | `artifact/` | L4 发布产物：`.app` / `.dmg` / `.deb` / `.AppImage` / `-setup.exe` / `.msi` / `.exe` 内容、全平台内置 CEF OSR 载荷与自检（macOS `ZhuyeBrowserHost.app` + 5 `Helper*.app` + `Chromium Embedded Framework.framework` + `codesign --verify --deep --strict` + `--self-check`、Linux `usr/bin/{zhuye-browser-host,cef/}`、Windows Inno Setup 与 WiX MSI `File` 表/`msiexec` 解包校验）、PE COFF 机器码（`x64`/`arm64` 及错配拦截）、Inno Setup 静默安装冒烟（含 `windows-11-arm` 原生/模拟宿主判定）、WiX `Template`、CEF Sidecar 真实渲染本地页面并返回 CDP（macOS 在 sandbox-exec 可用时禁止外网，Linux 使用 Xvfb，基线包存在时逐格式运行相同对照，耗时写入 cef-smoke-timing.log 和 package-timing.log，跨架构 AppImage 提取可设置 APPIMAGE_EXTRACT_RUNNER，Rosetta 2 容器下若自解压命中 ENOEXEC 且原包头含 ELF + `AI\x02` 魔数，仅在临时审计副本清零该 3 字节魔数后重跑真实自解压）、全路径临时目录清理与签名授权深度校验 + `cef_smoke.py` + `lib.sh` + `stage.sh` + `codesign-entitlements.test.sh` |
 | `e2e/` | L5 原生 GPUI 真窗口冒烟：`macos_window_smoke.sh`（macOS WindowServer 探针 + 截图 + 3s 存活）与 Linux `xvfb-run` / Windows `x64` & `arm64`（`windows-11-arm` 隔离 `USERPROFILE`）原生启动验证，使用纯 Python 本地 mock SSE 替身 `mock_provider.py`（跳过 `getfqdn` 防 macOS VM DNS 阻塞） |
-| `e2e_gateway/` | 桌面无头全链路离线门禁（`bash tests/e2e_gateway/run.sh` / `bash tests/run_all.sh e2e-gateway`）：置 `ZHUYE_E2E_GATEWAY=1` 转调 `live/desktop_e2e.sh` 驱动 `crates/desktop-host/examples/desktop_ipc_bridge` 跑全部 13 组 44 场景（零 token、零 GUI 窗口、可设 `ZHUYE_E2E_JOBS=4` 并发跑批并按注册表顺序确定性折叠结果） |
+| `e2e_gateway/` | 桌面无头全链路离线门禁（`bash tests/e2e_gateway/run.sh` / `bash tests/run_all.sh e2e-gateway`）：置 `ZHUYE_E2E_GATEWAY=1` 转调 `live/desktop_e2e.sh` 驱动 `crates/desktop-host/examples/desktop_ipc_bridge` 跑全部 14 组 59 场景（零 token、零 GUI 窗口、可设 `ZHUYE_E2E_JOBS=4` 并发跑批并按注册表顺序确定性折叠结果） |
 | `live/` | L6 实模型演练（默认跳过）：`run.sh` 在 `ZHUYE_LIVE=1` 时转调 `desktop_e2e.sh` 连接真实模型端点验证全链路协议形状；真机窗口实模型入口仍在 `window_e2e.sh`。网关轨使用桌面子类 `desktop_gateway.py` 的 `DesktopScriptedGateway`（默认严格校验、慢速流、闸门、断连、按会话隔离脚本），不改子模块 `gateway.py` |
 | `fixtures/` | `lsp` / `mcp` stdio 模拟服务器 |
 | `contracts/` | `ops.json` / `events.json` / `payloads.json` / `roundtrips.json` 跨运行时线格式契约 JSON |
@@ -42,7 +42,7 @@
 | L5 原生窗口 e2e | `bash tests/run_all.sh e2e` | macOS `CGWindow` 探针+截图 / Linux `xvfb-run` / Windows 隔离 `USERPROFILE` 原生窗口启动稳定性 | 真 GPUI 窗口 |
 | L6 实模型演练 | `ZHUYE_LIVE=1 bash tests/run_all.sh live` | 无头 `desktop_ipc_bridge` + 真外部/免费模型 + 真 SSE 全链路 | 真模型（默认跳过） |
 
-- 非 GUI 离线网关全链路（13 组 / 44 场景，零 token、默认不进全量但独立 CI 门控）：`bash tests/run_all.sh e2e-gateway`（等价于 `bash tests/e2e_gateway/run.sh`）。
+- 非 GUI 离线网关全链路（14 组 / 59 场景，零 token、默认不进全量但独立 CI 门控）：`bash tests/run_all.sh e2e-gateway`（等价于 `bash tests/e2e_gateway/run.sh`）。
 - 日常发版预检可用 `bash scripts/build.sh --fast` 与 `bash tests/run_all.sh static frontend backend`（L1–L3）。
 
 ### 六层的实际口径

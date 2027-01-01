@@ -128,8 +128,14 @@ impl Render for AutomationPageView {
                             .flex_wrap()
                             .children(tabs.into_iter().map(|(kind, label)| {
                                 let active = self.tab == kind;
-                                div()
-                                    .id(gpui_kit::SharedString::from(format!("auto-tab-{kind:?}")))
+                                crate::ui::primitives::named_debug_selector(
+                                    div().id(gpui_kit::SharedString::from(format!(
+                                        "auto-tab-{kind:?}"
+                                    ))),
+                                    &gpui_kit::ElementId::Name(
+                                        format!("auto-tab-{kind:?}").into(),
+                                    ),
+                                )
                                     .px(px(9.0))
                                     .py(px(4.0))
                                     .rounded(px(RADIUS_SM))

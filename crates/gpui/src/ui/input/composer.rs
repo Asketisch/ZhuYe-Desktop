@@ -68,10 +68,18 @@ pub struct ComposerView {
     pub(super) edit_rewind_turn: Option<String>,
     pub(super) loaded_draft_key: String,
     pub(super) worktree_creating: bool,
+    /// 转向失败后待写回输入区的原文；渲染期拿到 window 再落回输入框。
+    pub(super) pending_restore_draft: Option<String>,
     last_store_key: ComposerStoreKey,
 }
 
 impl ComposerView {
+    /// 全栈用例把发送模式切到转向，避免依赖底栏菜单点击。
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_steer_mode_for_test(&mut self) {
+        self.send_mode = SendMode::Steer;
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let placeholder = tr("composer.placeholder", cx);
         let send_on_enter = cx
@@ -176,6 +184,7 @@ impl ComposerView {
             edit_rewind_turn: None,
             loaded_draft_key: String::new(),
             worktree_creating: false,
+            pending_restore_draft: None,
             last_store_key: initial_store_key,
         };
         this.load_workspace_files(cx);
@@ -208,6 +217,14 @@ impl Render for ComposerView {
             self.textarea.update(cx, |st, cx| {
                 set_textarea_value_at_end(st, prefill, window, cx);
                 st.focus_handle(cx).focus(window, cx);
+            });
+        }
+        if let Some(restored) = self.pending_restore_draft.take()
+            && self.textarea.read(cx).value().trim().is_empty()
+        {
+            self.persist_draft(&restored, cx);
+            self.textarea.update(cx, |st, cx| {
+                set_textarea_value_at_end(st, restored, window, cx);
             });
         }
         let t = theme(cx);

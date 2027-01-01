@@ -29,7 +29,13 @@ fn reload_diagnostics_include_all_unresolved_errors() {
     *agent.inner.pending_model_discovery_error.lock() = Some("discovery failed".into());
     *agent.inner.pending_rebind_error.lock() = Some("rebind failed".into());
     assert_eq!(
-        finish_reload(&agent, vec!["discovery failed".into()]).as_deref(),
+        finish_reload(
+            &agent,
+            &zhuye_config::ZhuyeConfig::default(),
+            &zhuye_config::ZhuyeConfig::default(),
+            vec!["discovery failed".into()],
+        )
+        .as_deref(),
         Some("discovery failed")
     );
     assert_eq!(
@@ -48,7 +54,15 @@ fn reload_diagnostics_include_all_unresolved_errors() {
 fn unrelated_reload_keeps_existing_initialization_failure() {
     let agent = MinimalAgent::new_empty();
     *agent.inner.degraded_reason.lock() = Some("thread initialization failed".into());
-    assert!(finish_reload(&agent, vec![]).is_none());
+    assert!(
+        finish_reload(
+            &agent,
+            &zhuye_config::ZhuyeConfig::default(),
+            &zhuye_config::ZhuyeConfig::default(),
+            vec![],
+        )
+        .is_none()
+    );
     assert_eq!(
         agent.agent_status().degraded_reason.as_deref(),
         Some("thread initialization failed")
