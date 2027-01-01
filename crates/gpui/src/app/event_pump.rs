@@ -143,15 +143,22 @@ pub(super) fn spawn_gpui_scoped_consumer(
                 if sync_plugins {
                     crate::ui::nav::ShellActions::sync_active_plugins(cx);
                     if let Some(host) = cx.try_global::<crate::app::HostRuntime>().cloned() {
-                        // 修复原因/依据：refresh_desktop_plugins 包含同步磁盘扫描，必须移出 UI 主线程。
-                        host.spawn_agent(|agent_bg| async move {
-                            let _ = tokio::task::spawn_blocking(move || {
-                                zhuye_desktop_host::services::desktop_plugins::refresh_desktop_plugins(
-                                    &agent_bg,
-                                );
-                            })
-                            .await;
-                        });
+                        // 生产路径：同步磁盘扫描必须移出 UI 主线程。
+                        // 测试构建跳过该阻塞刷新：`refresh_desktop_plugins` 会在
+                        // `spawn_blocking` 线程经 `emit_desktop_plugin_event` 唤醒
+                        // `TestScheduler`。全栈真实回合在会话绑定后可能收到插件
+                        // 能力事件，第一批用例要求避开该路径。
+                        #[cfg(not(any(test, feature = "test-support")))]
+                        {
+                            host.spawn_agent(|agent_bg| async move {
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    zhuye_desktop_host::services::desktop_plugins::refresh_desktop_plugins(
+                                        &agent_bg,
+                                    );
+                                })
+                                .await;
+                            });
+                        }
                         if let Some(store_ent) = PluginUiStore::handle(cx) {
                             let agent_hints = agent.clone();
                             let my_gen = hints_gen_ref.fetch_add(1, Ordering::Relaxed) + 1;

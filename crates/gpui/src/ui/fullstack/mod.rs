@@ -8,12 +8,26 @@ mod fake_model;
 mod wait;
 
 #[cfg(test)]
+mod cases_gates;
+#[cfg(test)]
+mod cases_replay;
+#[cfg(test)]
+mod cases_stream;
+#[cfg(test)]
+mod helpers;
+#[cfg(test)]
+mod replay_compare;
+#[cfg(test)]
 mod tests;
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, px};
 use zhuye_config::ZhuyeConfig;
 use zhuye_config::schema::ModelGroupSection;
 use zhuye_desktop_host::state::MinimalAgent;
+use zhuye_protocol::ThreadId;
 
 use crate::app::HostRuntime;
 use crate::i18n::{I18nState, Locale};
@@ -33,6 +47,93 @@ pub struct FullstackHarness {
     pub host: HostRuntime,
     pub events: ScopedEventLog,
     pub model: FakeOpenAiModel,
+    /// 本夹具绑定过的工作区，Drop 时按路径回收落盘会话。
+    bound_workspaces: Mutex<Vec<PathBuf>>,
+}
+
+impl FullstackHarness {
+    /// 记录本用例绑定的工作区，供结束时按路径删除会话。
+    pub(crate) fn remember_workspace(&self, dir: &Path) {
+        let path = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        let mut bound = self
+            .bound_workspaces
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if !bound.iter().any(|item| item == &path) {
+            bound.push(path);
+        }
+    }
+
+    /// 删除本夹具写入共享 `$ZHUYE_HOME` 的会话。
+    ///
+    /// 侧栏按全局 `list_sessions` 分组，工作区超过 5 个会折叠；
+    /// 全栈用例若留下临时目录会话，后续远程工作区行会被折进「显示更多」。
+    fn cleanup_persisted_sessions(&self) {
+        let bound = self
+            .bound_workspaces
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
+        if bound.is_empty() {
+            return;
+        }
+        let Ok(list) = zhuye_desktop_host::services::sessions::list_sessions(None, None, Some(0))
+        else {
+            return;
+        };
+        let mut ids: Vec<ThreadId> = list
+            .iter()
+            .filter(|session| {
+                session
+                    .workspace
+                    .as_deref()
+                    .is_some_and(|ws| bound.iter().any(|dir| workspace_matches(ws, dir)))
+            })
+            .map(|session| session.session_id)
+            .collect();
+        // 子代理会话可能不带工作区路径，按父会话一并回收。
+        loop {
+            let mut added = false;
+            for session in &list {
+                if ids.contains(&session.session_id) {
+                    continue;
+                }
+                if session
+                    .parent_session_id
+                    .is_some_and(|parent| ids.contains(&parent))
+                {
+                    ids.push(session.session_id);
+                    added = true;
+                }
+            }
+            if !added {
+                break;
+            }
+        }
+        let agent = self.host.agent.clone();
+        self.host.block_on(async move {
+            for id in ids {
+                let _ = zhuye_desktop_host::services::sessions::delete_session(&agent, id).await;
+            }
+        });
+    }
+}
+
+impl Drop for FullstackHarness {
+    fn drop(&mut self) {
+        self.cleanup_persisted_sessions();
+    }
+}
+
+/// 会话记录里的工作区路径可能未规范化，按原文与 canonicalize 两种形式对齐。
+fn workspace_matches(session_ws: &str, bound: &Path) -> bool {
+    let raw = Path::new(session_ws);
+    if raw == bound {
+        return true;
+    }
+    raw.canonicalize()
+        .ok()
+        .is_some_and(|canonical| canonical == bound)
 }
 
 /// 与 [`crate::ui::tests::boot_ui_harness`] 相同的界面装配，但宿主改走带泵入口。
@@ -108,6 +209,7 @@ pub fn boot_fullstack(
             host,
             events,
             model,
+            bound_workspaces: Mutex::new(Vec::new()),
         },
     )
 }
