@@ -262,16 +262,39 @@ impl HostRuntime {
     }
 
     /// 无头测试专用的运行时启动入口（不派生会跨线程唤醒 `TestScheduler` 的后台 OS 泵线程）。
+    ///
+    /// 事件接收端直接丢弃：常规单测继续手工构造事件并走 `ingest_foreground_batch`。
     #[cfg(any(test, feature = "test-support"))]
     pub fn boot_for_test(agent: MinimalAgent, cx: &mut App) -> anyhow::Result<Self> {
+        Self::boot_for_test_inner(agent, cx, false)
+    }
+
+    /// 全栈测试专用入口：保留事件接收端，在测试线程持有的单线程 Tokio 运行时上
+    /// 启动生产同款 `subscribe_scoped_events` / `spawn_scoped_event_pump` /
+    /// `spawn_gpui_scoped_consumer`。不走多线程 `boot`，避免跨线程唤醒测试调度器。
+    ///
+    /// 不自动 `install_agent_thread`，也不发送 `SyncPlugins`：隔离安装后的插件刷新
+    /// 路径会从阻塞线程向界面推送，第一批全栈用例须避开。
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn boot_for_test_with_pump(agent: MinimalAgent, cx: &mut App) -> anyhow::Result<Self> {
+        Self::boot_for_test_inner(agent, cx, true)
+    }
+
+    /// 测试启动公共装配：单线程 Tokio + 平台 sink；`with_pump` 决定是否接上生产事件泵。
+    #[cfg(any(test, feature = "test-support"))]
+    fn boot_for_test_inner(
+        agent: MinimalAgent,
+        cx: &mut App,
+        with_pump: bool,
+    ) -> anyhow::Result<Self> {
         let _ = MinimalAgent::ensure_isolated_zhuye_home_for_test();
         let tokio_rt = Arc::new(
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?,
         );
-        let (scoped_tx, _scoped_rx) = unbounded::<ScopedSignal>();
-        let (br_tx, _br_rx) = unbounded::<BrowserSignal>();
+        let (scoped_tx, scoped_rx) = unbounded::<ScopedSignal>();
+        let (br_tx, br_rx) = unbounded::<BrowserSignal>();
         let latest_browser_frames = Arc::new(Mutex::new(HashMap::new()));
         let browser_frames_pending = Arc::new(AtomicBool::new(false));
         let latest_browser_jpeg = Arc::new(Mutex::new(None));
@@ -280,13 +303,25 @@ impl HostRuntime {
         agent.set_tokio_handle(tokio_rt.handle().clone());
         agent.set_platform_sink(Arc::new(GpuiPlatformSink::new(
             tokio_rt.handle().clone(),
-            scoped_tx,
+            scoped_tx.clone(),
             br_tx,
-            latest_browser_frames,
-            browser_frames_pending,
+            Arc::clone(&latest_browser_frames),
+            Arc::clone(&browser_frames_pending),
             Arc::clone(&latest_browser_jpeg),
             Arc::clone(&browser_frame_seq),
         )));
+
+        if with_pump {
+            // 先订阅再派生泵，保证后续宿主事件不会在订阅空窗丢失。
+            let scoped_broadcast_rx = agent.subscribe_scoped_events();
+            spawn_scoped_event_pump(&tokio_rt, scoped_broadcast_rx, scoped_tx);
+            spawn_gpui_scoped_consumer(scoped_rx, agent.clone(), cx);
+            spawn_gpui_browser_consumer(br_rx, latest_browser_frames, browser_frames_pending, cx);
+        } else {
+            // 常规单测丢弃接收端，保持与历史夹具完全一致的静默通道。
+            drop(scoped_rx);
+            drop(br_rx);
+        }
 
         let runtime = Self {
             tokio: tokio_rt,
