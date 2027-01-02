@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import io
 import queue
 import sys
 import threading
@@ -16,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import desktop_e2e_lib as lib  # noqa: E402
 
 
-def fake_app(events, sid='S1'):
+def fake_app(events, sid='S1', scoped=None):
     app = lib.DesktopApp.__new__(lib.DesktopApp)
     app.scoped, app._faults, app._submissions = [], [], {}
     app._changed = threading.Condition()
@@ -24,7 +25,14 @@ def fake_app(events, sid='S1'):
     app.gateway_mode, app.proc, app._seq, app._wait_pos = True, None, 0, 0
     app._resp_lock, app._pending_resp, app._q, app._bg_q = threading.Lock(), {}, queue.Queue(), queue.Queue()
     app._submissions['sub1'] = (sid, 0)
-    app.invoke = lambda cmd, args=None, timeout=60: None
+    # ready 帧自报作用域能力；默认不置位，桥未启用作用域时不得调用排空屏障。
+    app.ready_info = {'ready': True} if scoped is None else {'ready': True, 'scoped': scoped}
+    app.calls = []
+
+    def invoke(cmd, args=None, timeout=60):
+        app.calls.append(cmd)
+
+    app.invoke = invoke
     for s, e in events:
         app._observe({'session_id': s, 'event': e})
     return app
@@ -204,6 +212,81 @@ def _():
     t = app.wait_turn_end('sub1', timeout=1)
     assert t.succeeded
     assert len(app.scoped_events('S2')) == 1
+
+
+@case('桥未启用作用域事件时终态不得调用排空屏障')
+def _():
+    app = fake_app([started(), complete()], scoped=False)
+    t = app.wait_turn_end('sub1', timeout=1)
+    assert t.succeeded
+    assert '__flush_scoped' not in app.calls
+
+
+@case('桥启用作用域事件时终态必须调用排空屏障')
+def _():
+    app = fake_app([started(), complete()], scoped=True)
+    t = app.wait_turn_end('sub1', timeout=1)
+    assert t.succeeded
+    assert '__flush_scoped' in app.calls
+
+
+class ScopedFlushCapabilityTest(unittest.TestCase):
+    """桥未启用作用域事件时不得调用 __flush_scoped。
+
+    Windows SSH 验收用未启用作用域的桥启动宿主，驱动若照常排空就会把「能力未开启」
+    误报成驱动故障（IpcError: 作用域事件未启用或已断开）。
+    """
+
+    class _Proc:
+        def __init__(self):
+            self.stdin = io.StringIO()
+            self.stdout = None
+
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            pass
+
+    def _app(self, scoped):
+        app = lib.DesktopApp.__new__(lib.DesktopApp)
+        app.ready_info = {'ready': True, 'scoped': scoped}
+        app.proc = self._Proc()
+        app._closing = False
+        app._ready_ok = True
+        app._reader = None
+        app._events_file = app._bg_events_file = app._stderr_file = None
+        app._faults = []
+        app.calls = []
+
+        def invoke(cmd, args=None, timeout=60):
+            app.calls.append(cmd)
+            if cmd == '__flush_scoped':
+                raise lib.IpcError(cmd, {'msg': '作用域事件未启用或已断开'})
+
+        def invoke_raw(cmd, args=None, timeout=3.0):
+            app.calls.append(cmd)
+            return True, None
+
+        app.invoke = invoke
+        app.invoke_raw = invoke_raw
+        return app
+
+    def test_未启用作用域时关闭不误报排空故障(self):
+        app = self._app(False)
+        app.close()
+        self.assertEqual(app._faults, [])
+        self.assertNotIn('__flush_scoped', app.calls)
+        self.assertIn('__bridge_exit', app.calls)
+
+    def test_启用作用域时关闭必须排空屏障(self):
+        app = self._app(True)
+        app.close()
+        self.assertIn('__flush_scoped', app.calls)
+        self.assertIn('关闭前排空桥失败', app._faults)
 
 
 

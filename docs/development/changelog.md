@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **修复 Windows CI 验收把「桥未启用作用域」误判成驱动故障（`crates` · `tests`）**：端到端驱动在桥启动后、回合终态与关闭前都会调用 `__flush_scoped` 排空作用域事件，而该命令只有设置 `ZHUYE_BRIDGE_SCOPED` 的桥才提供；Windows SSH 验收用的是未启用作用域的桥，于是 `ci (windows-x64)` 在「Run Windows OpenSSH acceptance」步骤以 `IpcError: __flush_scoped failed: 作用域事件未启用或已断开` 失败。修法是让桥在 ready 帧自报 `scoped` 能力（`ZHUYE_BRIDGE_SCOPED` 存在即为 true），驱动按该能力决定是否排空：未启用时不再调用屏障，启用时排空语义不变；`tests/live/test_desktop_driver.py` 补 4 条回归用例（回合终态与关闭两处 × 启用/未启用），并用未启用作用域的真实桥复现启动—关闭全链路确认无故障。
+
 - **修复 CI ubuntu 作业因桌面物料清单缺失而红灯（`.github` · `tests`）**：桌面物料清单门禁接入端到端脚本后，CI ubuntu 作业以 `ZHUYE_E2E_AUTO_BUILD=0` 运行，而全新检出的工作区没有 `target/desktop-verification/gateway.json`，网关门禁在物料校验阶段直接失败（`ci (ubuntu)` 第 8 步「桌面物料清单存在」）。修法是在 Debug 构建步骤内追加 `python3 -B tests/verification/desktop_build.py gateway` 登记物料：沿用该步骤同一 `RUSTFLAGS`，cargo 增量命中不重复编译（实测登记耗时约 5 秒），登记出的二进制路径与 CI 导出的 `ZHUYE_DESKTOP_IPC_BIN` / `ZHUYE_REMOTE_HOST_BIN` 完全一致，校验得以通过；门禁在清单缺失且禁用自动构建时补出登记命令提示；`tests/static/desktop-material.test.sh` 增补「清单缺失 + 禁止自动构建」反例自测锁定该路径。
 
 - **缺陷回归登记与可靠性门禁（`tests` · `scripts`）**：新增 `tests/REGRESSIONS.md` / `tests/regressions.json`，每条用户可见缺陷对应测试文件和用例名；静态检查发现登记用例不存在即失败。使用清单与缺陷登记分开。`tests/verification/reliability.json` 补上 `state/**`、`domain/**`、`desktop_ipc_bridge` 与 `tests/live/**`。本地预检打印可靠性选择器输出。网关套件把每个场景的墙钟耗时写入 `desktop-e2e-timing.log`。`tests/COVERAGE.md` 改为引用使用清单，不再用场景数量代替覆盖结论。

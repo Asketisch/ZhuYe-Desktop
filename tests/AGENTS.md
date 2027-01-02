@@ -42,7 +42,7 @@
 | L5 原生窗口 e2e | `bash tests/run_all.sh e2e` | macOS `CGWindow` 探针+截图 / Linux `xvfb-run` / Windows 隔离 `USERPROFILE` 原生窗口启动稳定性 | 真 GPUI 窗口 |
 | L6 实模型演练 | `ZHUYE_LIVE=1 bash tests/run_all.sh live` | 无头 `desktop_ipc_bridge` + 真外部/免费模型 + 真 SSE 全链路 | 真模型（默认跳过） |
 
-- 非 GUI 离线网关全链路（场景名单以 `live/desktop_e2e_scenarios/__init__.py` 为准，零 token、默认不进全量但独立 CI 门控）：`bash tests/run_all.sh e2e-gateway`（等价于 `bash tests/e2e_gateway/run.sh`）。使用路径覆盖结论见 [AGENT_USAGE.md](AGENT_USAGE.md)，已修复缺陷见 [REGRESSIONS.md](REGRESSIONS.md)。回执门禁要求同版本同批次且业务断言齐全：旅程场景按 `agent_coverage.json` 必需断言裁决，委派场景按并行清单裁决（`agent_usage.json` 登记的断言优先，`regressions.json` 仅登记用例时仍校验业务断言形态）。场景驱动 `desktop_e2e_lib.py` 的 `turn()` / `wait_turn_end()` 默认要求 `success` 终态，非成功或中断回合须显式声明 `expected`（`any` / `aborted` / 错误码）。端到端门禁只校验桌面物料清单、不重建产物：清单缺失时按 `ZHUYE_E2E_AUTO_BUILD` 决定自建登记或直接失败并提示 `desktop_build.py gateway` 登记命令。
+- 非 GUI 离线网关全链路（场景名单以 `live/desktop_e2e_scenarios/__init__.py` 为准，零 token、默认不进全量但独立 CI 门控）：`bash tests/run_all.sh e2e-gateway`（等价于 `bash tests/e2e_gateway/run.sh`）。使用路径覆盖结论见 [AGENT_USAGE.md](AGENT_USAGE.md)，已修复缺陷见 [REGRESSIONS.md](REGRESSIONS.md)。回执门禁要求同版本同批次且业务断言齐全：旅程场景按 `agent_coverage.json` 必需断言裁决，委派场景按并行清单裁决（`agent_usage.json` 登记的断言优先，`regressions.json` 仅登记用例时仍校验业务断言形态）。场景驱动 `desktop_e2e_lib.py` 的 `turn()` / `wait_turn_end()` 默认要求 `success` 终态，非成功或中断回合须显式声明 `expected`（`any` / `aborted` / 错误码）。端到端门禁只校验桌面物料清单、不重建产物：清单缺失时按 `ZHUYE_E2E_AUTO_BUILD` 决定自建登记或直接失败并提示 `desktop_build.py gateway` 登记命令。桥的 ready 帧自报 `scoped` 能力：只有设置 `ZHUYE_BRIDGE_SCOPED` 的桥才提供 `__flush_scoped` 排空屏障，驱动按该能力决定是否排空（Windows SSH 验收用的桥未启用作用域，照常排空会被判失败）。
 - 日常发版预检可用 `bash scripts/build.sh --fast` 与 `bash tests/run_all.sh static frontend backend`（L1–L3）。
 
 ### 六层的实际口径

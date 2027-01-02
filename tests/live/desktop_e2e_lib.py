@@ -739,6 +739,15 @@ class DesktopApp:
     def __exit__(self, *exc) -> None:
         self.close()
 
+    def _scoped_enabled(self) -> bool:
+        """桥是否启用作用域事件转发。
+
+        桥只在设置 ZHUYE_BRIDGE_SCOPED 时提供 __flush_scoped 命令，未启用时调用会被
+        判为失败。ready 帧自报该能力，驱动据此决定是否排空，避免把「能力未开启」
+        误报成驱动故障（例如 Windows SSH 验收用的就是未启用作用域的桥）。
+        """
+        return bool((getattr(self, 'ready_info', None) or {}).get('scoped'))
+
     def start(self) -> "DesktopApp":
         if self.events_path:
             self._events_file = open(self.events_path, "a", encoding="utf-8")
@@ -782,7 +791,8 @@ class DesktopApp:
         self._reader.start()
         if not self._ready_ok:
             return self
-        self.invoke('__flush_scoped', timeout=5)
+        if self._scoped_enabled():
+            self.invoke('__flush_scoped', timeout=5)
         return self
 
     def _pump(self) -> None:
@@ -1299,7 +1309,8 @@ class DesktopApp:
                 if handled or auto_approve:
                     self._answers.add(rid)
             if kind in TURN_TERMINAL:
-                self.invoke('__flush_scoped', timeout=5)
+                if self._scoped_enabled():
+                    self.invoke('__flush_scoped', timeout=5)
                 if self._faults:
                     raise AssertionError(self._faults[0])
                 if msg.get('has_pending_continuation'):
@@ -1342,7 +1353,8 @@ class DesktopApp:
         try:
             if proc.poll() is None and self._ready_ok:
                 try:
-                    self.invoke('__flush_scoped', timeout=3)
+                    if self._scoped_enabled():
+                        self.invoke('__flush_scoped', timeout=3)
                     self.invoke_raw("__bridge_exit", timeout=3.0)
                 except Exception:
                     self._faults.append('关闭前排空桥失败')

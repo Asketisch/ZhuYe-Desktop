@@ -41,6 +41,7 @@ pub(crate) enum BridgeMessage {
         model: String,
         workspace: String,
         degraded_reason: Option<String>,
+        scoped: bool,
     },
     Response {
         id: String,
@@ -182,6 +183,9 @@ async fn dispatch_command(agent: &MinimalAgent, cmd: &str, args: Value) -> Resul
 }
 
 fn main() {
+    // 作用域事件转发与 __flush_scoped 屏障只在测试客户端显式开启时可用；
+    // ready 帧自报该能力，驱动据此决定是否排空，避免把「未启用」误判成故障。
+    let scoped_events = std::env::var_os("ZHUYE_BRIDGE_SCOPED").is_some();
     if std::env::var("ZHUYE_BRIDGE_LOG").as_deref() == Ok("1") {
         let _ = tracing_subscriber::fmt()
             .with_writer(std::io::stderr)
@@ -211,6 +215,7 @@ fn main() {
                 model: String::new(),
                 workspace: String::new(),
                 degraded_reason: Some(err),
+                scoped: scoped_events,
             }));
             drop(out_tx);
             let _ = writer_handle.join();
@@ -228,7 +233,7 @@ fn main() {
     spawn_background_forwarder(rt.handle(), agent.subscribe_background(), out_tx.clone());
     // 仅测试客户端按需订阅。先订阅再发 ready，防止回执抢在命令响应之前。
     let (flush_tx, mut flush_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-    if std::env::var_os("ZHUYE_BRIDGE_SCOPED").is_some() {
+    if scoped_events {
         let mut rx = agent.subscribe_scoped_events();
         let tx = out_tx.clone();
         rt.spawn(async move {
@@ -269,6 +274,7 @@ fn main() {
         model: status.model,
         workspace: status.workspace,
         degraded_reason: status.degraded_reason,
+        scoped: scoped_events,
     }));
 
     let stdin = std::io::stdin();
