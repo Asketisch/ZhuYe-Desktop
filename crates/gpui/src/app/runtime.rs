@@ -273,8 +273,7 @@ impl HostRuntime {
     /// 启动生产同款 `subscribe_scoped_events` / `spawn_scoped_event_pump` /
     /// `spawn_gpui_scoped_consumer`。不走多线程 `boot`，避免跨线程唤醒测试调度器。
     ///
-    /// 不自动 `install_agent_thread`，也不发送 `SyncPlugins`：隔离安装后的插件刷新
-    /// 路径会从阻塞线程向界面推送，第一批全栈用例须避开。
+    /// 由调用方安装线程。阻塞线程的插件回推经当前线程 Tokio 转交。
     #[cfg(any(test, feature = "test-support"))]
     pub fn boot_for_test_with_pump(agent: MinimalAgent, cx: &mut App) -> anyhow::Result<Self> {
         Self::boot_for_test_inner(agent, cx, true)
@@ -300,10 +299,27 @@ impl HostRuntime {
         let latest_browser_jpeg = Arc::new(Mutex::new(None));
         let browser_frame_seq = Arc::new(AtomicU64::new(0));
 
+        // 桌面插件扫描会在阻塞线程上回推注册表。只让当前线程运行时唤醒
+        // GPUI 的本地测试调度器，保留生产作用域事件泵和消费者的原始路径。
+        let sink_tx = if with_pump {
+            use futures::StreamExt as _;
+            let (tx, mut rx) = unbounded();
+            let ui_tx = scoped_tx.clone();
+            tokio_rt.spawn(async move {
+                while let Some(signal) = rx.next().await {
+                    if ui_tx.unbounded_send(signal).is_err() {
+                        break;
+                    }
+                }
+            });
+            tx
+        } else {
+            scoped_tx.clone()
+        };
         agent.set_tokio_handle(tokio_rt.handle().clone());
         agent.set_platform_sink(Arc::new(GpuiPlatformSink::new(
             tokio_rt.handle().clone(),
-            scoped_tx.clone(),
+            sink_tx,
             br_tx,
             Arc::clone(&latest_browser_frames),
             Arc::clone(&browser_frames_pending),

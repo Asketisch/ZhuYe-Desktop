@@ -1,8 +1,7 @@
 //! 进程内全栈测试夹具：带生产事件泵的启动入口、假模型与共享等待。
 //!
 //! 常规单测继续走 `boot_ui_harness`（`boot_for_test` + 手工喂事件）。
-//! 本模块不把插件刷新设为默认路径：隔离安装与会话绑定后的插件事件会触发
-//! `spawn_blocking` 刷新，可能从阻塞线程唤醒测试调度器。
+//! 平台插件推送由测试宿主经单线程 Tokio 转交，整个窗口只由测试线程推进。
 
 mod fake_model;
 mod wait;
@@ -57,7 +56,14 @@ pub struct FullstackHarness {
     pub model: FakeOpenAiModel,
     /// 本夹具绑定过的工作区别名（原文 + canonicalize），Drop 时按路径回收落盘会话。
     bound_workspaces: Mutex<Vec<PathBuf>>,
+    /// 本用例独占的隔离工作区，随夹具存活到 Drop。
+    _workspace: tempfile::TempDir,
+    /// 全栈场景串行锁：模型发现缓存、插件语言包与会话目录由进程共享。
+    _guard: std::sync::MutexGuard<'static, ()>,
 }
+
+// 模型发现缓存、插件语言包与会话目录由进程共享，场景之间串行，场景内允许多请求并发。
+static SCENARIO: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl FullstackHarness {
     /// 记录本用例绑定的工作区，供结束时按路径删除会话。
@@ -129,6 +135,24 @@ impl FullstackHarness {
             }
         });
     }
+
+    /// 等待导航、宿主线程、前台状态三者绑定到同一会话。
+    fn wait_bound(&mut self, vcx: &mut VisualTestContext, expected: Option<&str>) -> String {
+        let mut bound = None;
+        wait_until(vcx, &mut self.events, Some(&self.model), |vcx| {
+            bound = vcx.read(|cx| {
+                let sid = self.host.agent.bound_session_id()?.to_string();
+                let nav = cx.global::<crate::ui::nav::NavHandle>().0.read(cx);
+                let store = cx.global::<AgentStoreHandle>().0.read(cx);
+                (expected.is_none_or(|id| id == sid)
+                    && nav.active_session_id.as_deref() == Some(&sid)
+                    && store.state().loaded_session_id() == Some(&sid))
+                .then_some(sid)
+            });
+            bound.is_some()
+        });
+        bound.expect("已绑定会话")
+    }
 }
 
 impl Drop for FullstackHarness {
@@ -194,6 +218,9 @@ pub fn boot_ui_harness_with_pump(cx: &mut TestAppContext) -> Entity<HarnessAppSh
 pub fn boot_fullstack(
     cx: &mut TestAppContext,
 ) -> (Entity<HarnessAppShell>, VisualTestContext, FullstackHarness) {
+    let guard = SCENARIO.lock().unwrap_or_else(|err| err.into_inner());
+    let _ = MinimalAgent::ensure_isolated_zhuye_home_for_test();
+    let workspace = tempfile::tempdir().expect("全栈隔离工作区");
     let model = FakeOpenAiModel::start();
     let shell = {
         let _ = MinimalAgent::ensure_isolated_zhuye_home_for_test();
@@ -207,6 +234,7 @@ pub fn boot_fullstack(
             cx.set_global(AgentStoreHandle(agent_store));
             cx.set_global(ShellUiHandle(shell_ui));
             let agent = MinimalAgent::new_empty_isolated();
+            agent.set_workspace(workspace.path().to_path_buf());
             point_agent_at_fake_model(&agent, model.base_url());
             HostRuntime::boot_for_test_with_pump(agent, cx).expect("host boot for test with pump");
             ShellActions::sync_active_plugins(cx);
@@ -235,6 +263,8 @@ pub fn boot_fullstack(
             host,
             events,
             model,
+            _workspace: workspace,
+            _guard: guard,
             bound_workspaces: Mutex::new(Vec::new()),
         },
     )
