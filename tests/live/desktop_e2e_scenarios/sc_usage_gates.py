@@ -306,7 +306,7 @@ def _run_pending_inherit(cx: lib.DesktopCtx) -> None:
     )
 
     app.set_permission_mode("prompt")
-    app.submit_user_input("PENDING_SWITCH: 请写 pending.txt。", thread_settings={"approval_policy": "prompt"})
+    sub_pending = app.submit_user_input("PENDING_SWITCH: 请写 pending.txt。", thread_settings={"approval_policy": "prompt"})
     approval = app.wait(lambda e: lib.etype(e) == "approval_request", cx.timeout(), what="pending approval", auto_approve=False)
     rid = str(lib._msg(approval).get("request_id") or "")
     app.invoke("zhuye_set_model", {"group": "e2e", "model": "gateway-pending"})
@@ -318,7 +318,7 @@ def _run_pending_inherit(cx: lib.DesktopCtx) -> None:
         app.invoke("zhuye_save_config", {"toml": toml})
     still_after_reload = not any(lib.etype(e) == "interaction_resolved" and str(lib._msg(e).get("request_id") or "") == rid for e in app.events)
     app.invoke("zhuye_tool_approval", {"id": rid, "decision": "approve"})
-    t_done = app.wait_turn_end(timeout=cx.timeout(), auto_approve=False)
+    t_done = app.wait_turn_end(sub_pending, timeout=cx.timeout(), auto_approve=False)
     cx.checks.add(
         "审批挂起时切换模型与重载配置都不取消在途闸门",
         bool(rid) and still and (not aborted) and still_after_reload and t_done.completed and cx.exists(env.ws, "pending.txt"),

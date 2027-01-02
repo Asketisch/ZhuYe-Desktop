@@ -245,7 +245,7 @@ def _run_approval_allow_deny_bubble(cx: lib.DesktopCtx) -> None:
                 "prompt 档拒绝 bash 后未落盘且工具结果报错",
                 "zhuye_cycle_permission_mode 循环切换权限模式",
                 "bubble 档非高危自动放行且发 permission_bubble",
-                "zhuye_shutdown 优雅退出返回 shutdown_complete",
+                "zhuye_shutdown 优雅退出并收到 shutdown_complete",
             ],
             "真模型未调用 bash 工具",
         )

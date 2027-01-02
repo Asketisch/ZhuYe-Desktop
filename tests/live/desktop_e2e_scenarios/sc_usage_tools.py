@@ -74,7 +74,7 @@ def _run_goal_modes(cx: lib.DesktopCtx) -> None:
         gw.arm_hang()
     app_p.invoke("zhuye_enter_goal_mode", {"goal": "暂停后再继续", "verifyCommand": "false"})
     saved = app_p.invoke("zhuye_goal_snapshot")
-    app_p.submit_user_input("GOAL_PAUSE_START: 开始目标回合。")
+    sub_pause = app_p.submit_user_input("GOAL_PAUSE_START: 开始目标回合。")
     if gw is not None:
         gw.wait_until_hanging(timeout=20.0)
     # 先等到前缀落成助手文本，避免中断后历史停在未作答的 user，下一轮被严格网关判为连续 user。
@@ -84,7 +84,7 @@ def _run_goal_modes(cx: lib.DesktopCtx) -> None:
         pass
     app_p.invoke("zhuye_interrupt")
     try:
-        app_p.wait_turn_end(timeout=20.0)
+        app_p.wait_turn_end(sub_pause, timeout=20.0, expected="any")
     except lib.WaitTimeout:
         pass
     if gw is not None:
@@ -275,7 +275,6 @@ def _run_effort_iteration(cx: lib.DesktopCtx) -> None:
                 "reply": {"type": "text", "text": "ITER_DONE"},
                 "hang_timeout": 40,
             },
-            {"type": "request_echo"},
         ]
         if cx.gateway
         else None,

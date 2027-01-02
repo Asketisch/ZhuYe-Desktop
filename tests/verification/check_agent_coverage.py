@@ -105,8 +105,8 @@ def check_names(fn):
                 yield "".join(part.value if isinstance(part, ast.Constant) else "{*}" for part in value.values)
 
 
-def scenario_inventory(layer):
-    # 静态读取原始 GROUPS/_ALL，保留字典推导式覆盖前的同名条目，不导入场景或用户配置。
+def scenario_registry(layer):
+    """静态解析场景声明与注册分组，返回 (场景名→断言, 分组名→场景名列表)。"""
     prefix, base = ("desktop_e2e", ROOT) if layer == "desktop" else ("cli_e2e", UPSTREAM)
     live = base / "tests/live"
     folder = live / (prefix + "_scenarios")
@@ -125,23 +125,82 @@ def scenario_inventory(layer):
                 require(ref not in catalog, f"{layer} 重复场景声明 {ref}")
                 catalog[ref] = (name, list(check_names(functions[runner])))
     registry = dict(assignments(ast.parse(text(folder / "__init__.py"))))
+
+    def expand(node):
+        refs = []
+        if isinstance(node, ast.Attribute) and node.attr == "SCENARIOS":
+            refs.extend((node.value.id, key) for key in groups[node.value.id])
+        elif isinstance(node, ast.List):
+            # 列表字面量：既支持 [sc.A, sc.B]，也支持 [*sc.SCENARIOS, *sc2.SCENARIOS]（多模块并组）。
+            for item in node.elts:
+                if isinstance(item, ast.Starred) and isinstance(item.value, ast.Attribute) \
+                        and item.value.attr == "SCENARIOS":
+                    refs.extend((item.value.value.id, key) for key in groups[item.value.value.id])
+                else:
+                    refs.append((item.value.id, item.attr))
+        else:
+            refs.extend((item.value.id, item.attr) for item in node.elts)
+        return refs
+
+    refs, members = [], {}
     if layer == "desktop":
         group = registry["GROUPS"]
         unique(map(ast.literal_eval, group.keys), "桌面注册分组")
-        entries = group.values
+        for key, node in zip(group.keys, group.values):
+            group_refs = expand(node)
+            members[ast.literal_eval(key)] = [catalog[ref][0] for ref in group_refs]
+            refs.extend(group_refs)
     else:
-        entries = [registry["_ALL"]]
-    refs = []
-    for node in entries:
-        if isinstance(node, ast.Attribute) and node.attr == "SCENARIOS":
-            refs.extend((node.value.id, key) for key in groups[node.value.id])
-        else:
-            refs.extend((item.value.id, item.attr) for item in node.elts)
+        refs = expand(registry["_ALL"])
+        members["_ALL"] = [catalog[ref][0] for ref in refs]
     exact(f"{layer} 注册", refs, catalog)
     names = [catalog[ref][0] for ref in refs]
     template = tomllib.loads(text(live / (prefix + ".example.toml")))["scenarios"]
     exact(f"{layer} 模板", names, template)
-    return dict(catalog[ref] for ref in refs)
+    return dict(catalog[ref] for ref in refs), members
+
+
+def scenario_inventory(layer):
+    return scenario_registry(layer)[0]
+
+
+def referenced_cases(relative):
+    """收集并行清单 JSON 登记的桌面场景名（同时带 file 与 case 且指向桌面场景目录）。"""
+    require(isinstance(relative, str) and relative.startswith("tests/") and ".." not in Path(relative).parts,
+            f"非法委派清单路径 {relative}")
+
+    def walk(node):
+        if isinstance(node, dict):
+            if isinstance(node.get("file"), str) and isinstance(node.get("case"), str) \
+                    and node["file"].startswith("tests/live/desktop_e2e_scenarios/"):
+                yield node["case"]
+            for value in node.values():
+                yield from walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                yield from walk(item)
+
+    return set(walk(read_json(ROOT / relative)))
+
+
+def delegated_scenarios(data, groups=None):
+    """桌面注册分组可整组委派给并行清单；核对委派场景确被清单登记后返回场景并集。"""
+    spec = data["delegated"]
+    require(isinstance(spec, dict) and set(spec) <= {"desktop"},
+            f"委派清单层无效 {sorted(set(spec) - {'desktop'})}")
+    mapping = spec.get("desktop", {})
+    require(isinstance(mapping, dict), "桌面委派清单无效")
+    registry = groups.get("desktop", {}) if groups is not None else scenario_registry("desktop")[1]
+    owned = set()
+    for group, relative in mapping.items():
+        require(group in registry, f"委派分组不存在 {group}")
+        names = set(registry[group])
+        missing = sorted(names - referenced_cases(relative))
+        require(not missing, f"委派分组 {group} 未在 {relative} 登记 {missing}")
+        overlap = sorted(names & owned)
+        require(not overlap, f"委派场景重复归属 {overlap}")
+        owned |= names
+    return owned
 
 
 def rust_enum(source, name, parser):
@@ -259,7 +318,8 @@ def registered_tasks():
 def discover(data):
     parser = runpy.run_path(str(UPSTREAM / "scripts/checks/protocol_shape.py"))
     inventory = source_inventory(parser)
-    cases = {layer: scenario_inventory(layer) for layer in SCENARIOS}
+    registries = {layer: scenario_registry(layer) for layer in SCENARIOS}
+    cases = {layer: registries[layer][0] for layer in SCENARIOS}
     cases.update(functional=functional_tests(), eval=eval_tests())
     for layer in RUST:
         cases[layer] = {}
@@ -271,7 +331,7 @@ def discover(data):
     mac_script = text(ROOT / "tests/e2e/macos_window_smoke.sh")
     cases["window"] = {name: ["kill -0"] for name in inventory["windows"]
                        if name in mac_script and all('kill -0 "$APP_PID"' in src for src in (mac_script, window_script))}
-    return inventory, cases, registered_tasks()
+    return inventory, cases, registered_tasks(), {layer: registries[layer][1] for layer in SCENARIOS}
 
 
 def wildcard_regex(pattern):
@@ -299,11 +359,14 @@ def validate_manifest(data, today=None, discovered=None, verified=None):
     `verified` 是本批次已判定通过的真实观测键（`(层, 场景名)`），
     只用于计算组合命中；缺省为空，组合一律记为缺口。
     """
-    inventory, cases, tasks = discovered or discover(data)
+    discovered = discovered or discover(data)
+    inventory, cases, tasks = discovered[:3]
+    groups = discovered[3] if len(discovered) > 3 else {}
     today = today or date.today()
-    for name in ("tasks", "control_tasks", "journeys", "baseline", "rust_files",
+    for name in ("tasks", "control_tasks", "journeys", "baseline", "delegated", "rust_files",
                  "functional_files", "combinations"):
         require(name in data, f"清单缺少 {name}")
+    delegated = {"desktop": delegated_scenarios(data, groups)}
     require(isinstance(data["tasks"], dict) and data["tasks"], "层任务映射为空")
     layer_tasks = set(data["tasks"].values())
     require(not layer_tasks - tasks, f"层任务未注册 {sorted(layer_tasks - tasks)}")
@@ -356,6 +419,7 @@ def validate_manifest(data, today=None, discovered=None, verified=None):
                 require(layer in cases, f"{jid}/{bname}/{layer} 非可验证层需登记缺口")
                 for case, checks in content.items():
                     require(case in cases[layer], f"{layer} 用例不存在 {case}")
+                    require(case not in delegated.get(layer, ()), f"委派场景仍被旅程映射 {case}")
                     require(isinstance(checks, list) and checks, f"{case} 缺少必需断言")
                     unique(checks, f"{case} 断言")
                     actual = cases[layer][case]
@@ -373,12 +437,14 @@ def validate_manifest(data, today=None, discovered=None, verified=None):
         require(isinstance(base, list) and base, f"缺少 {layer} 基线")
         unique(base, f"{layer} 基线")
         found = set(cases[layer])
-        require(set(base) <= found, f"{layer} 基线场景不存在 {sorted(set(base) - found)}")
+        handed = delegated.get(layer, set())
+        require(not (set(base) & handed), f"{layer} 基线场景已委派 {sorted(set(base) & handed)}")
+        owned = found - handed
+        require(set(base) <= owned, f"{layer} 基线场景不存在 {sorted(set(base) - owned)}")
         # 基线是具名集合：每个基线场景必须仍存在并归属到某个旅程分支。
-        require(set(base) <= found, f"{layer} 基线场景已删除或改名 {sorted(set(base) - found)}")
         require(set(base) <= set(assigned[layer]), f"{layer} 基线场景未映射 {sorted(set(base) - set(assigned[layer]))}")
-        # 现存的每个场景都必须映射到旅程；未映射即为未分类新增（禁止新增未归类项）。
-        extra = found - set(assigned[layer])
+        # 现存的每个自有场景都必须映射到旅程；委派分组归并行清单负责，不算未分类。
+        extra = owned - set(assigned[layer])
         require(not extra, f"{layer} 新增未分类 {sorted(extra)}")
         # 基线之外的映射场景必须是经审查的新增：登记在 new_since_baseline 以便集合差可追溯。
         added = set(assigned[layer]) - set(base)
@@ -414,7 +480,7 @@ def validate_manifest(data, today=None, discovered=None, verified=None):
     bindings = {(layer, name): jid for layer, items in assigned.items() for name, jid in items.items()}
     plan = combos.summarize(data["combinations"], bindings, set(verified or ()), 0)
     return dict(inventory=inventory, cases=cases, tasks=tasks, assigned=assigned,
-                states=states, combinations=plan)
+                states=states, combinations=plan, delegated=delegated)
 
 
 def load_receipts(data, directory, required_map, revision, gitlink):
@@ -423,11 +489,15 @@ def load_receipts(data, directory, required_map, revision, gitlink):
     import desktop_results as results
     paths = sorted(Path(directory).glob("*.json"))
     require(paths, "回执目录为空")
+    delegated = delegated_scenarios(data)
     rows, run_ids = {}, set()
     for path in paths:
         receipt = json.loads(text(path))
         scenario = receipt.get("scenario")
-        require(isinstance(scenario, str) and scenario in required_map, f"未登记场景回执 {path.name}")
+        require(isinstance(scenario, str), f"未登记场景回执 {path.name}")
+        if scenario in delegated:
+            continue
+        require(scenario in required_map, f"未登记场景回执 {path.name}")
         require(scenario not in rows, f"场景回执重复 {scenario}")
         require(receipt.get("revision") == revision, f"回执版本不一致 {scenario}")
         require(receipt.get("gitlink") == gitlink, f"回执引擎 gitlink 不一致 {scenario}")
@@ -439,6 +509,7 @@ def load_receipts(data, directory, required_map, revision, gitlink):
         results.validate_result(receipt, scenario, results.EXIT[status], run_id,
                                 required_map.get(scenario, []))
         rows[scenario] = receipt
+    require(rows, "回执缺少本清单场景")
     require(len(run_ids) == 1, f"回执批次不一致 {sorted(run_ids)}")
     return rows, run_ids.pop()
 
@@ -459,11 +530,16 @@ def build_report(data, validated, receipts=None, revision=None, gitlink=None):
                     continue
                 layer_counts[layer] += len(content)
                 journey_layers[layer] += 1
+    delegated = validated.get("delegated", {})
+    registered = {layer: len(cases[layer]) for layer in sorted(cases)}
+    if "desktop" in registered:
+        registered["desktop"] = len(cases["desktop"]) - len(delegated.get("desktop", ()))
     report = {
         "status": "ok",
         "journeys": len(data["journeys"]),
         "branches": sum(len(j["branches"]) for j in data["journeys"].values()),
-        "registered": {layer: len(cases[layer]) for layer in sorted(cases)},
+        "registered": registered,
+        "delegated": {layer: len(names) for layer, names in sorted(delegated.items())},
         "mapped_cases": dict(sorted(layer_counts.items())),
         "baseline": {layer: len(data["baseline"][layer]) for layer in SCENARIOS},
         "required_desktop_assertions": sum(

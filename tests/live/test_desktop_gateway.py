@@ -448,6 +448,24 @@ class RequiredAssertionGate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "未登记必需断言"):
             results.required_assertions("ghost_scenario")
 
+    def test_并行清单委派场景按各自登记裁决(self):
+        import desktop_results as results
+        usage = results.required_assertions("usage_stream_recovery_cuts")
+        self.assertEqual(len(usage), 3)
+        self.assertIn("重试耗尽后回合以失败终态收口", usage)
+        self.assertIn("在途回合中切换模型/组/强度/权限均成功且未取消回合",
+                      results.required_assertions("inflight_hot_switch"))
+        self.assertEqual(results.required_assertions("turn_stream_closed_abort"), [])
+
+    def test_委派场景缺少登记断言的回执被拒绝(self):
+        import desktop_results as results
+        required = results.required_assertions("usage_stream_recovery_cuts")
+        receipt = {"scenario": "usage_stream_recovery_cuts", "run_id": "r", "revision": "x", "gitlink": "y",
+                   "status": "PASS",
+                   "checks": [{"id": n, "name": n, "kind": "business", "status": "pass"} for n in required[:-1]]}
+        with self.assertRaisesRegex(ValueError, "缺少必要断言"):
+            results.validate_result(receipt, "usage_stream_recovery_cuts", 0, "r", required=required)
+
 
 if __name__ == "__main__":
     unittest.main()

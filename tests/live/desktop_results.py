@@ -92,8 +92,34 @@ def validate_result(result, scenario, rc, run_id, required=()):
     return [i for i in items if i["kind"] == "business" or i["status"] != "pass"]
 
 
+def delegated_assertions(scenario: str) -> list[str] | None:
+    """并行清单登记的桌面场景回执要求：使用清单的检查名优先，回归清单只登记用例时为空白名单。"""
+    root = Path(__file__).resolve().parents[1]
+    checks: list[str] = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if (isinstance(node.get("file"), str) and isinstance(node.get("case"), str)
+                    and node["file"].startswith("tests/live/desktop_e2e_scenarios/")
+                    and node["case"] == scenario):
+                checks.extend(item for item in node.get("checks") or [] if isinstance(item, str))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(json.loads((root / "agent_usage.json").read_text(encoding="utf-8")))
+    if checks:
+        return list(dict.fromkeys(checks))
+    regressions = json.loads((root / "regressions.json").read_text(encoding="utf-8"))
+    if any(defect.get("case") == scenario for defect in regressions.get("defects", [])):
+        return []
+    return None
+
+
 def required_assertions(scenario: str, manifest_path: str | None = None) -> list[str]:
-    """从行为清单读取场景必需业务断言。清单缺失或场景未登记时显式报错，不静默放行。"""
+    """从行为清单读取场景必需业务断言；并行清单委派的场景按其登记裁决，均未登记时显式报错。"""
     manifest_path = manifest_path or os.environ.get("ZHUYE_E2E_REQUIRED_MANIFEST")
     if not manifest_path:
         default = Path(__file__).resolve().parents[1] / "verification" / "agent_coverage.json"
@@ -112,7 +138,10 @@ def required_assertions(scenario: str, manifest_path: str | None = None) -> list
                         raise ValueError(f"清单中场景 {name} 的必需断言相互冲突")
                     required[name] = list(checks)
     if scenario not in required:
-        raise ValueError(f"场景 {scenario} 未登记必需断言，不能判定为通过")
+        delegated = delegated_assertions(scenario)
+        if delegated is None:
+            raise ValueError(f"场景 {scenario} 未登记必需断言，不能判定为通过")
+        return delegated
     return required[scenario]
 
 

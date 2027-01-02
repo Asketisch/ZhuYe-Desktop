@@ -16,6 +16,8 @@
 
 Agent 使用路径的覆盖结论只看 [AGENT_USAGE.md](AGENT_USAGE.md) / [agent_usage.json](agent_usage.json)：每一项必须对应真实运行的测试，并且断言落到行为或界面状态。网关场景条数、L2 用例条数都不能单独当作「全部 Agent 使用已覆盖」的结论。
 
+跨引擎行为矩阵 [verification/agent_coverage.json](verification/agent_coverage.json) 与使用清单当前并存、各管各的：矩阵只把桌面注册表中自有场景（43 个）映射进 20 组旅程；`regressions` / `usage` 两个分组（23 个场景）由清单 `delegated` 整组委派给 [regressions.json](regressions.json) / [agent_usage.json](agent_usage.json)，`check_agent_coverage.py` 核对委派场景确被对应清单登记且不得重复归属，回执门禁忽略委派场景回执。
+
 ---
 
 ## 2. 静态契约与纪律覆盖（L1）

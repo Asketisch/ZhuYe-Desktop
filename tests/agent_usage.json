@@ -63,7 +63,7 @@
           "case": "cross_process_restart",
           "assertion": "behavior",
           "checks": [
-            "进程 2 重启后下一轮请求体带上跨进程暗号"
+            "进程 2 重启后新请求携带正确历史且新增 rollout 记录绑定新轮次"
           ]
         }
       ]
@@ -311,7 +311,7 @@
           "case": "background_session_switch",
           "assertion": "behavior",
           "checks": [
-            "后台会话 A 持续运行并经 zhuye_session_event 推送终态"
+            "后台会话 A 持续运行并经 zhuye_session_event 推送同一轮次终态"
           ]
         }
       ]
@@ -349,7 +349,7 @@
           "case": "cross_process_restart",
           "assertion": "behavior",
           "checks": [
-            "进程 2 重启后下一轮请求体带上跨进程暗号"
+            "进程 2 重启后新请求携带正确历史且新增 rollout 记录绑定新轮次"
           ]
         }
       ]

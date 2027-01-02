@@ -278,7 +278,7 @@ def _run_routing_failover_dialects(cx: lib.DesktopCtx) -> None:
     # 402 余额耗尽应发出 quota_exhausted，而不是只把回合标成失败。
     env_quota = cx.env(script_override=[{"type": "status", "code": 402}])
     app_quota = cx.session(env_quota, label="quota")
-    t_quota = app_quota.turn("测试凭据余额耗尽。", timeout=cx.timeout())
+    t_quota = app_quota.turn("测试凭据余额耗尽。", timeout=cx.timeout(), expected="ALL_CREDENTIALS_EXHAUSTED")
     quota_seen = any(lib.etype(e) == "quota_exhausted" for e in app_quota.events)
     cx.checks.add(
         "402 余额耗尽发出 quota_exhausted 且回合明确收口",

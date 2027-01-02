@@ -77,7 +77,7 @@ def _run_stream_cuts(cx: lib.DesktopCtx) -> None:
         f"status={t_pre.status}, text={t_pre.final_text!r}, errors={t_pre.error_codes}",
     )
 
-    t_ex = app.turn("RETRY_EXHAUST: 持续断连。", timeout=cx.timeout())
+    t_ex = app.turn("RETRY_EXHAUST: 持续断连。", timeout=cx.timeout(), expected="aborted")
     cx.checks.add(
         "重试耗尽后回合以失败终态收口",
         t_ex.terminal is not None and (not t_ex.completed) and (bool(t_ex.error_codes) or t_ex.aborted_reason is not None or lib.etype(t_ex.terminal) == "turn_aborted"),
@@ -196,14 +196,14 @@ def _run_observe_events(cx: lib.DesktopCtx) -> None:
     gw = env.gateway
     if gw is not None:
         gw.arm_hang()
-    app.submit_user_input("OBS_STEER_BASE: 保持。")
+    sub_base = app.submit_user_input("OBS_STEER_BASE: 保持。")
     if gw is not None:
         gw.wait_until_hanging(timeout=20.0)
     app.invoke("zhuye_steer", {"items": [{"type": "text", "text": "OBS_STEER_MARK"}], "priority": "now"})
     if gw is not None:
         gw.release()
     try:
-        app.wait_turn_end(timeout=cx.timeout())
+        app.wait_turn_end(sub_base, timeout=cx.timeout(), expected="any")
     except lib.WaitTimeout:
         pass
     steer_kinds = {lib.etype(e) for e in app.events}

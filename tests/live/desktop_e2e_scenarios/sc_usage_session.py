@@ -39,7 +39,7 @@ def _req_blob(env: lib.DesktopEnv, idx: int = -1) -> str:
 
 
 def _run_session_gaps(cx: lib.DesktopCtx) -> None:
-    env = cx.env(script_override=[_text("FORK_T1_OK"), _text("FORK_T2_OK"), _echo(), _echo(), _text("UNASSIGNED_OK")] if cx.gateway else None)
+    env = cx.env(script_override=[_text("FORK_T1_OK"), _text("FORK_T2_OK"), _echo(), _echo()] if cx.gateway else None)
     app = cx.session(env)
     sid = app.session_id
     assert sid is not None

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -38,6 +39,9 @@ class ManifestDrift(unittest.TestCase):
         self.assertEqual(report["registered"]["desktop"],
                          len(self.data["baseline"]["desktop"])
                          + len(self.data["new_since_baseline"]["desktop"]))
+        # 并行清单负责的委派场景单列，不混入本清单登记数。
+        self.assertEqual(report["registered"]["desktop"] + report["delegated"]["desktop"],
+                         len(validated["cases"]["desktop"]))
         self.assertEqual(report["execution"]["executed"], 0)
 
     def test_旅程缺失字段(self):
@@ -135,6 +139,22 @@ class ManifestDrift(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "缺口过期"):
             cov.validate_manifest(data, discovered=self.discovered, today=cov.date(2027, 1, 2))
 
+    def test_委派分组不存在(self):
+        def mutate(d):
+            d["delegated"]["desktop"]["no_such_group"] = "tests/regressions.json"
+        self.rejects(mutate, "委派分组不存在 no_such_group")
+
+    def test_委派场景仍被旅程映射(self):
+        def mutate(d):
+            d["journeys"]["J01"]["branches"]["settings"]["layers"]["desktop"]["inflight_hot_switch"] = ["任意断言"]
+        self.rejects(mutate, "委派场景仍被旅程映射 inflight_hot_switch")
+
+    def test_委派场景必须在并行清单登记(self):
+        data = copy.deepcopy(self.data)
+        with mock.patch.object(cov, "referenced_cases", return_value=set()):
+            with self.assertRaisesRegex(ValueError, "未在 tests/regressions.json 登记"):
+                cov.validate_manifest(data, discovered=self.discovered)
+
 
 class ReceiptGating(unittest.TestCase):
     """已登记不等于已验证：回执必须同版本、同批次、必要断言齐全。"""
@@ -195,6 +215,17 @@ class ReceiptGating(unittest.TestCase):
         rows, run_id = self.load({"a": ["x"]})
         self.assertEqual(run_id, "run-1")
         self.assertEqual(rows["a"]["status"], "PASS")
+
+    def test_委派场景回执不归本清单(self):
+        self.write("inflight_hot_switch", revision="other")
+        self.write("a")
+        rows, _ = self.load({"a": []})
+        self.assertEqual(set(rows), {"a"})
+
+    def test_只有委派场景回执被拒绝(self):
+        self.write("inflight_hot_switch")
+        with self.assertRaisesRegex(ValueError, "回执缺少本清单场景"):
+            self.load({"a": []})
 
 
 class CliReportsExecution(unittest.TestCase):

@@ -718,6 +718,7 @@ class DesktopApp:
         self._ended = set()
         self._faults = []
         self._closing = False
+        self._ready_ok = False
         self._reader = None
         self._answers = set()
         self._claimed_interactions = set()
@@ -773,8 +774,14 @@ class DesktopApp:
         self.ready_info = msg
         self.model = msg.get("model")
 
+        self._ready_ok = bool(msg.get("ready"))
+        if not self._ready_ok:
+            # 非法配置等显式失败场景：桥发送 ready=false 后即退出，不再等待作用域排空。
+            self._closing = True
         self._reader = threading.Thread(target=self._pump, daemon=True)
         self._reader.start()
+        if not self._ready_ok:
+            return self
         self.invoke('__flush_scoped', timeout=5)
         return self
 
@@ -1331,11 +1338,11 @@ class DesktopApp:
         proc = self.proc
         if not proc:
             return
+        self._closing = True
         try:
-            if proc.poll() is None:
+            if proc.poll() is None and self._ready_ok:
                 try:
                     self.invoke('__flush_scoped', timeout=3)
-                    self._closing = True
                     self.invoke_raw("__bridge_exit", timeout=3.0)
                 except Exception:
                     self._faults.append('关闭前排空桥失败')

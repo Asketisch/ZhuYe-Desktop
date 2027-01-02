@@ -421,7 +421,7 @@
                 "prompt 档拒绝 bash 后未落盘且工具结果报错",
                 "zhuye_cycle_permission_mode 循环切换权限模式",
                 "bubble 档非高危自动放行且发 permission_bubble",
-                "zhuye_shutdown 优雅退出返回 shutdown_complete"
+                "zhuye_shutdown 优雅退出并收到 shutdown_complete"
               ]
             },
             "upstream": {
@@ -1612,7 +1612,7 @@
             "desktop": {
               "compact_auto_and_manual": [
                 "首轮读取活跃文件 active_notes.txt 成功",
-                "zhuye_compact 命令受理并返回 context_compacted 事件",
+                "zhuye_compact 预约后下一轮发生真实压缩且上下文被裁剪",
                 "小窗口触发真实上下文压缩（strategy != noop）",
                 "压缩后首轮钉住且超大中段被裁剪",
                 "压缩后 ActiveFileRecovery 保留活跃文件上下文"
@@ -2763,6 +2763,12 @@
       "spanning_approval_switch_break"
     ],
     "upstream": []
+  },
+  "delegated": {
+    "desktop": {
+      "regressions": "tests/regressions.json",
+      "usage": "tests/agent_usage.json"
+    }
   },
   "rust_files": {
     "crates/desktop-host/src/state/reload/wiring_tests.rs": {

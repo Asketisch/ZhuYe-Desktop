@@ -52,7 +52,7 @@ def _run_subagent_cancel(cx: lib.DesktopCtx) -> None:
     )
     child_id = str(lib._msg(prog).get("child_id") or "")
     app.invoke("zhuye_interrupt", {"childId": child_id})
-    parent = app.wait_turn_end(timeout=cx.timeout())
+    parent = app.wait_turn_end(sub_id, timeout=cx.timeout(), expected="any")
     status_blob = json.dumps([lib._msg(e) for e in app.events if lib.etype(e) in ("subagent_status", "subagent_progress")], ensure_ascii=False)
     t_after = app.turn("AFTER_CANCEL: 取消后父会话继续。", timeout=cx.timeout())
     cx.checks.add(
