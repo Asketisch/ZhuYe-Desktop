@@ -38,6 +38,7 @@ import datetime as _dt
 import json
 import os
 import platform
+import re
 import shutil
 import signal
 import subprocess
@@ -291,6 +292,8 @@ def run_task(task_id: str, args: argparse.Namespace) -> TaskResult:
 
     env = os.environ.copy()
     env.setdefault("ZHUYE_MODEL", "mock")
+    # 每个任务用独立结果目录:避免多任务并行时互相覆盖 .status / .cases。
+    env["RESULT_DIR"] = str(log_dir / "results")
     for key, value in task.get("env", {}).items():
         env[key] = str(value)
     if result.seed is not None:
@@ -325,6 +328,26 @@ def run_task(task_id: str, args: argparse.Namespace) -> TaskResult:
         else:
             result.status = "fail"
             result.detail = f"退出码 {rc}(详见 {log_path.name})"
+        # 进程成功不代表验证通过:解析落盘的逐用例结果与真实测试计数。
+        suite_status, suite_problems = _parse_suite_results(Path(env["RESULT_DIR"]))
+        log_text = ""
+        try:
+            log_text = Path(log_path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            log_text = ""
+        rust_status, rust_problems = ("", [])
+        if cmd and cmd[0].endswith("cargo") and "test" in cmd:
+            rust_status, rust_problems = _parse_rust_results(log_text)
+        problems = list(suite_problems) + list(rust_problems)
+        if problems:
+            result.status = "fail"
+            result.detail = "; ".join(problems[:5])
+        elif suite_status == "fail" or rust_status == "fail":
+            result.status = "fail"
+            result.detail = "结果文件与退出码不一致"
+        elif suite_status == "skip" and result.status == "pass":
+            result.status = "skip"
+            result.detail = "套件结果为跳过"
     except FileNotFoundError as e:
         result.status, result.detail = "infra_error", f"依赖缺失:{e}"
         result.duration_s = time.monotonic() - start
@@ -332,6 +355,71 @@ def run_task(task_id: str, args: argparse.Namespace) -> TaskResult:
         result.status, result.detail = "infra_error", f"无法启动:{e}"
         result.duration_s = time.monotonic() - start
     return result
+
+
+def _parse_suite_results(results_dir: Path) -> tuple[str | None, list[str]]:
+    """解析 `tests/lib.sh` 落盘的 `.status` / `.cases`,不只信进程退出码。
+
+    返回 (状态, 失败用例名);没有任何结果文件时状态为 None。
+    """
+    problems: list[str] = []
+    verdicts: list[str] = []
+    for status_file in sorted(results_dir.glob("*.status")):
+        fields: dict[str, str] = {}
+        for line in status_file.read_text(encoding="utf-8").splitlines():
+            key, sep, value = line.partition("=")
+            if sep:
+                fields[key.strip()] = value.strip()
+        cases_file = results_dir / f"{status_file.stem}.cases"
+        passed = failed = skipped = 0
+        if cases_file.is_file():
+            for line in cases_file.read_text(encoding="utf-8").splitlines():
+                parts = line.split("\t")
+                if parts[0] == "PASS":
+                    passed += 1
+                elif parts[0] == "FAIL":
+                    failed += 1
+                    problems.append(parts[1] if len(parts) > 1 else status_file.stem)
+                elif parts[0] == "SKIP":
+                    skipped += 1
+        declared = fields.get("status")
+        if declared == "fail" or failed:
+            verdicts.append("fail")
+        elif declared == "skip" or (passed == 0 and skipped > 0):
+            verdicts.append("skip")
+        else:
+            verdicts.append("pass")
+        # 状态文件与逐用例明细必须自洽,否则判基础设施错误而不是通过。
+        for key, actual in (("passed", passed), ("failed", failed), ("skipped", skipped)):
+            if key in fields and fields[key].isdigit() and int(fields[key]) != actual:
+                problems.append(f"{status_file.name}: {key} 声明 {fields[key]} 实为 {actual}")
+        if passed + skipped == 0 and failed == 0:
+            problems.append(f"{status_file.name}: 套件未产出任何用例")
+    if not verdicts:
+        return None, problems
+    if "fail" in verdicts:
+        return "fail", problems
+    if "skip" in verdicts:
+        return "skip", problems
+    return "pass", problems
+
+
+def _parse_rust_results(log_text: str) -> tuple[str | None, list[str]]:
+    """解析 `cargo test` 的真实测试计数;过滤到零个用例时不得算通过。"""
+    matches = re.findall(
+        r"test result: (ok|FAILED)\.\s+(\d+) passed;\s+(\d+) failed;\s+(\d+) ignored",
+        log_text,
+    )
+    if not matches:
+        return None, []
+    problems = [f"cargo 测试失败分组 {index}" for index, item in enumerate(matches, 1)
+                if item[0] != "ok" or int(item[2]) > 0]
+    total = sum(int(item[1]) + int(item[2]) for item in matches)
+    if total == 0:
+        problems.append("cargo 测试未执行任何用例")
+    if problems:
+        return "fail", problems
+    return "pass", problems
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:

@@ -36,6 +36,8 @@
 | 可靠性 | `tests/live/desktop_e2e_scenarios/sc_reliability.py` | 流中断恢复、故障退避与状态自愈 |
 | 近期回归 | `tests/live/desktop_e2e_scenarios/sc_regressions.py` · `sc_regressions_env.py` | 在途热切换、小窗口收口、计划审批闭环、断流终态、强杀恢复、Traces 轮转、插件 MCP 工具名、配置与工作区边界 |
 | 使用路径补齐 | `tests/live/desktop_e2e_scenarios/sc_usage_*.py` | 按 [AGENT_USAGE.md](AGENT_USAGE.md) 补齐的会话、闸门、工具、浏览器、编排与恢复路径 |
+| P0 旅程补齐 | `tests/live/desktop_e2e_scenarios/sc_journeys.py` | J01 预备提交首轮与第二轮历史、J02 真实修复（初验失败→修复→独立验收→重启复查）、J05 Goal 侧车快照恢复、J07 子代理审批分别裁决、J09 审批挂起强杀后不重放未决工具 |
+| 贯穿任务 | `tests/live/desktop_e2e_scenarios/sc_journeys.py` | J19 计划获批→按计划修复→手动压缩→重启复查产物与历史；J20 子代理写入审批挂起→另一会话热切模型并完成→恢复后断流可见→用户中断后可续做 |
 
 网关场景证明宿主行为。用户能看见的路径还必须在使用清单里登记全栈断言，不能只靠本表的场景模块名单下覆盖结论。
 

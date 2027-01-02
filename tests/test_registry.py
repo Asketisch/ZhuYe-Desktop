@@ -134,30 +134,90 @@ TASKS: dict[str, dict] = {
         "note": "L6 实模型演练层(真实 provider + 真实 SSE;需 ZHUYE_LIVE=1)",
         "enabled": False,
     },
+
+    # ---- 跨引擎与桌面端的可审计覆盖、同版比对与升级差分 ----
+    # 以下任务仅由本地显式调用，未接入 CI 触发；覆盖校验与网关自测需 Python 3.11+。
+    "agent.coverage": {
+        "command": ["python3", "tests/verification/check_agent_coverage.py"],
+        "note": "行为清单登记校验（不执行场景，不授予验证通过）",
+        "timeout_s": 300,
+    },
+    "agent.gateway.selftest": {
+        "command": ["python3", "-B", "-m", "unittest", "discover", "-s", "tests/live", "-p", "test_desktop*.py"],
+        "note": "桌面网关与结果判定器自测（含误判反例）",
+        "timeout_s": 600,
+    },
+    "agent.gpui": {
+        "command": ["cargo", "test", "-p", "gpui", "--offline", "--locked", "--lib", "--features", "test-support", "ui::fullstack"],
+        "note": "带生产事件泵的 GPUI 全栈测试（J01/J03/J05/J06/J09）",
+        "timeout_s": 3600,
+    },
+    "agent.risk": {
+        "command": ["tests/run_all.sh", "e2e-gateway"],
+        "note": "变更触发的风险短例（宿主桥、网关与状态层变更时选择）",
+        "timeout_s": 1800,
+        "env": {"GATE_STRICT": "1"},
+    },
+    "agent.upstream.functional": {
+        "command": ["python3", "-B", "tests/verification/agent_upstream.py", "functional"],
+        "note": "锁定版上游功能层（真实 serve + 可控模型，副本隔离执行）",
+        "timeout_s": 3600,
+    },
+    "agent.upstream.gateway": {
+        "command": ["python3", "-B", "tests/verification/agent_upstream.py", "gateway"],
+        "note": "锁定版上游 CLI 网关 85 例 + 协议 pytest + 离线 eval 自检",
+        "timeout_s": 3600,
+    },
+    "agent.parity": {
+        "command": ["python3", "-B", "tests/verification/agent_parity.py"],
+        "note": "同版跨端比对（serve 与桌面桥驱动同一脚本任务，两端独立判定）",
+        "timeout_s": 3600,
+    },
+    "agent.upgrade": {
+        "command": ["python3", "-B", "tests/verification/agent_upstream.py", "upgrade"],
+        "note": "gitlink 升级差分（需 AGENT_BASE_SHA 指定旧父提交；缺基线即阻断）",
+        "timeout_s": 5400,
+    },
+    "agent.stress": {
+        "command": ["python3", "-B", "tests/verification/agent_stress.py"],
+        "note": "长稳与资源趋势（nightly 选集；未就绪时按 pending 报告）",
+        "coverage": "pending",
+    },
 }
+
+# 四个上游相关任务须由显式基线驱动，归入 upgrade 选集供 runner 定向调用，不新增发布层。
 
 SUITES: dict[str, list[str]] = {
     # PR:静态、前端组件、真命令体、核心 IPC、协议回放、Linux 真窗口(按平台)
     "pr": [
         "desktop.static", "desktop.component.frontend",
         "desktop.unit.backend", "desktop.contract.ipc", "desktop.contract.replay",
+        "agent.coverage", "agent.gateway.selftest",
     ],
     # 冒烟:D-E01/E02/E04/E05/E06/E07/E010 + D-Q07/D-Q13/D-Q14
-    "smoke": ["desktop.component.frontend", "desktop.unit.backend", "desktop.e2e.native"],
+    "smoke": ["desktop.component.frontend", "desktop.unit.backend", "desktop.e2e.native", "agent.risk"],
     # 主分支:三系统核心真窗口与产物 smoke + 离线无头网关全链路
     "main": [
         "desktop.static", "desktop.component.frontend", "desktop.unit.backend",
         "desktop.contract.ipc", "desktop.contract.replay", "desktop.integration.backend",
         "desktop.accessibility", "desktop.performance", "desktop.e2e.native",
-        "desktop.e2e.gateway",
+        "desktop.e2e.gateway", "agent.gpui",
     ],
     # 夜间:WebView/系统集成、视觉、故障、性能、长稳
     "nightly": [
         "desktop.platform", "desktop.visual", "desktop.security",
         "desktop.fault", "desktop.e2e.gateway", "desktop.live",
+        "agent.gpui", "agent.risk",
+        "agent.upstream.functional", "agent.upstream.gateway",
+        "agent.parity", "agent.stress",
     ],
     # 发布候选:最终安装包、签名、无测试接口
     "release": ["desktop.static", "desktop.release", "desktop.e2e.native"],
+    # 升级选集:需显式基线的引擎比对任务,供 gitlink 变更时定向调用
+    "upgrade": [
+        "agent.upstream.functional", "agent.upstream.gateway",
+        "agent.parity", "agent.upgrade",
+    ],
 }
 
 CASE_INDEX: dict[str, str] = {
@@ -181,4 +241,26 @@ CASE_INDEX: dict[str, str] = {
                         "desktop.fault" if i <= 9 else
                         "desktop.performance" if i <= 12 else "desktop.release")
        for i in range(1, 21)},
+    # 跨引擎与桌面端回归方案的 20 组用户旅程:每条指向直接验证它的任务。
+    "J01": "desktop.e2e.gateway",
+    "J02": "desktop.e2e.gateway",
+    "J03": "desktop.e2e.gateway",
+    "J04": "desktop.e2e.gateway",
+    "J05": "desktop.e2e.gateway",
+    "J06": "desktop.e2e.gateway",
+    "J07": "desktop.e2e.gateway",
+    "J08": "agent.upstream.gateway",
+    "J09": "desktop.e2e.gateway",
+    "J10": "desktop.e2e.gateway",
+    "J11": "desktop.e2e.gateway",
+    "J12": "desktop.e2e.gateway",
+    "J13": "desktop.e2e.gateway",
+    "J14": "desktop.e2e.gateway",
+    "J15": "desktop.e2e.gateway",
+    "J16": "desktop.e2e.gateway",
+    "J17": "agent.gpui",
+    "J18": "agent.stress",
+    # 两条贯穿任务：跨阶段串联（计划→压缩→重启 / 挂起→热切→断流→中断）。
+    "J19": "desktop.e2e.gateway",
+    "J20": "desktop.e2e.gateway",
 }

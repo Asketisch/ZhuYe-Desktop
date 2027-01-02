@@ -40,5 +40,11 @@ python3 tests/runner.py run --task desktop.contract.replay
 | `D-Q07`, `D-Q13`..`D-Q20` | `desktop.release` | `tests/run_all.sh artifact` | L4 产物结构、版本、codesign/entitlements 与安装冒烟 |
 | 离线网关场景 | `desktop.e2e.gateway` | `tests/run_all.sh e2e-gateway` | `desktop_ipc_bridge` + 桌面侧 `DesktopScriptedGateway`；覆盖结论见使用清单，不以场景数量代替 |
 | 实模型演练 | `desktop.live` | `tests/run_all.sh live` | 需显式设置 `ZHUYE_LIVE=1` |
+| 跨引擎 `J01`..`J20` | `desktop.e2e.gateway` / `agent.upstream.gateway` / `agent.gpui` / `agent.stress` | `tests/runner.py run --case J06 --seed 42` | 20 组用户旅程到任务的直接映射（J17→带泵 GPUI，J18→长稳选集） |
+| 两条贯穿任务 | `desktop.e2e.gateway` | `ZHUYE_E2E_SCENARIOS="spanning_plan_repair_restart spanning_approval_switch_break" bash tests/live/desktop_e2e.sh` | 跨阶段串联：J19 计划→压缩→重启复查；J20 挂起审批→模型热切→断流→中断续做 |
+| 行为清单校验 | `agent.coverage` | `tests/verification/check_agent_coverage.py` | 桌面 43 / 上游 85 具名场景、旅程分支映射与必需断言一致性（只登记，不授予通过） |
+| 锁定版上游全量 | `agent.upstream.functional` / `agent.upstream.gateway` | `tests/verification/agent_upstream.py` | 上游 functional 583 例、CLI 网关 85 例 + 协议 pytest + 离线 eval 自检（离线零 token） |
+| 同版跨端比对 | `agent.parity` | `tests/verification/agent_parity.py` | 同一候选引擎的 `serve` 与桌面桥驱动同一脚本任务，两端独立判定后再比较 |
+| gitlink 升级差分 | `agent.upgrade` | `AGENT_BASE_SHA=<旧父提交> python3 tests/verification/agent_upstream.py upgrade` | 旧版写入→新版续聊 + 五个上游差分用例（需显式基线，缺失即阻断） |
 
 参见：[COVERAGE.md](COVERAGE.md) · [README.md](README.md) · [AGENTS.md](AGENTS.md)

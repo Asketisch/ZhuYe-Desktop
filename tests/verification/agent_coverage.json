@@ -1,0 +1,4157 @@
+{
+  "version": 1,
+  "platforms": [
+    "darwin",
+    "linux",
+    "windows"
+  ],
+  "tasks": {
+    "desktop": "desktop.e2e.gateway",
+    "upstream": "agent.upstream.gateway",
+    "functional": "agent.upstream.functional",
+    "eval": "agent.upstream.gateway",
+    "engine": "agent.upgrade",
+    "host": "desktop.unit.backend",
+    "gpui": "agent.gpui",
+    "window": "desktop.e2e.native",
+    "live": "desktop.live",
+    "manual": "desktop.platform",
+    "stress": "agent.stress"
+  },
+  "control_tasks": [
+    "agent.coverage",
+    "agent.parity",
+    "agent.upgrade",
+    "agent.gateway.selftest",
+    "agent.risk",
+    "agent.stress"
+  ],
+  "journeys": {
+    "J01": {
+      "name": "日常对话",
+      "owner": "desktop",
+      "source": "docs/guides/user-guide.md#输入",
+      "start": "在新工作区设定模型、思考强度和权限，发送首条消息",
+      "result": "会话绑定后能连续问答，配置生效且消息、用量和追踪可核对",
+      "fix": {
+        "repository": "desktop",
+        "commit": "f9d1675a"
+      },
+      "trigger_paths": [
+        "crates/desktop-host/src/services/agent/**",
+        "crates/gpui/src/ui/conversation/chat/**",
+        "crates/desktop-host/src/state/reload/**"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "agent.upstream.functional",
+        "agent.gpui",
+        "agent.upstream.gateway",
+        "desktop.e2e.gateway",
+        "desktop.unit.backend"
+      ],
+      "inventory": {
+        "Op": [
+          "user_input",
+          "set_effort",
+          "prompt_command"
+        ],
+        "EventMsg": [
+          "session_configured",
+          "turn_started",
+          "turn_complete",
+          "submission_closed",
+          "agent_message",
+          "agent_message_delta",
+          "thinking_delta",
+          "token_count",
+          "config_reloaded",
+          "prompt_list",
+          "prompt_switched"
+        ],
+        "RolloutRecord": [
+          "prompt_selection_changed",
+          "message",
+          "token_count"
+        ],
+        "services": [
+          "agent",
+          "auth",
+          "config",
+          "effort",
+          "health",
+          "leaderboards",
+          "models",
+          "prompts",
+          "telemetry",
+          "workspaces"
+        ],
+        "routes": [
+          "Home",
+          "Chat",
+          "Models",
+          "Prompts",
+          "Trace",
+          "Usage"
+        ],
+        "live_windows": [
+          "live-chat"
+        ]
+      },
+      "branches": {
+        "chat": {
+          "risk": "会话尚未就绪时输入丢失或终态重复",
+          "layers": {
+            "functional": {
+              "protocol/test_serve.py::test_D3_多轮上下文保持": [
+                "text1 == 'first-reply'",
+                "text2 == 'second-reply'"
+              ],
+              "protocol/test_serve.py::test_S3_每条submission恰好一条收尾标记": [
+                "per_sub",
+                "all((v == 1 for v in per_sub.values()))"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/ui/conversation/chat/chat_send_tests.rs::workspace_new_chat_creates_session_triggers_agent_and_keeps_composer_visible": [
+                "assert!#1",
+                "assert_eq!#2",
+                "assert!#3",
+                "assert!#4",
+                "assert!#5",
+                "assert!#6",
+                "assert_eq!#7",
+                "assert_eq!#8",
+                "assert_eq!#9",
+                "assert_eq!#10",
+                "assert!#11",
+                "assert!#12",
+                "assert!#13"
+              ]
+            },
+            "upstream": {
+              "cli_exec_headless": [
+                "zhuye exec stdout 为纯净 JSONL 且含 session_configured/turn_started/turn_complete",
+                "zhuye exec --image 成功读取图片并经 wire 发送多模态请求",
+                "zhuye exec --plan-mode 未产计划返退出码 122,产出 PlanReady 自动批准返 0"
+              ]
+            },
+            "desktop": {
+              "prepared_first_turn": [
+                "prepare_and_submit 回执绑定真实会话并回显提交 ID",
+                "第二轮预备提交仍绑定同一会话且正常收尾",
+                "首轮模型请求携带用户输入且不含历史工具",
+                "第二轮模型请求按序携带首轮用户历史"
+              ]
+            }
+          }
+        },
+        "settings": {
+          "risk": "热切模型后权限或思考强度回退",
+          "layers": {
+            "desktop": {
+              "config_reload_and_models": [
+                "agent_status/config_info/credential_pool/effort_cap/abilities/provider探活 全通过",
+                "zhuye_save_config 热落盘与 zhuye_set_model 切换到 alt-model-2 生效",
+                "zhuye_save_config 落盘并保持当前模型会话可续聊"
+              ]
+            },
+            "host": {
+              "crates/desktop-host/src/state/reload/wiring_tests.rs::hot_reload_forced_rebind_preserves_pinned_approval_policy": [
+                "assert_eq!#1",
+                "assert_eq!#2",
+                "assert!#3",
+                "assert_eq!#4",
+                "assert_eq!#5",
+                "assert_eq!#6",
+                "assert_eq!#7"
+              ]
+            },
+            "upstream": {
+              "admin_ops": [
+                "权限模式变更事件非空",
+                "会话仍可继续对话"
+              ],
+              "config_hot_reload_and_telemetry": [
+                "会话回合正常完成",
+                "修改 config.toml 触发热重载事件 config_reloaded(含 compact 变更段)",
+                "本地 traces/model-io/*.jsonl 与 activity/activity.jsonl 同步落盘"
+              ]
+            }
+          }
+        },
+        "trace": {
+          "risk": "用量重复计数或追踪缺少父子关联",
+          "layers": {
+            "desktop": {
+              "activity_traces_spans_stats": [
+                "可观测探针回合正常结束",
+                "zhuye_list_traces / get_trace / list_span_logs / read_span_log 返回真实父子 span 链",
+                "zhuye_list/search/count/clear_activity 与磁盘 activity.jsonl 审计一致",
+                "zhuye_session_stats / all_model_usage / model_rate_cards 字段完整"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/stores/contract_tests.rs::token_count_turn_total_does_not_double_count_session_totals": [
+                "assert_eq!#1",
+                "assert_eq!#2"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "J02": {
+      "name": "代码修复",
+      "owner": "upstream",
+      "source": "docs/architecture/capabilities.md#工具注册表与核心工具",
+      "start": "在隔离仓库读取有缺陷的代码，批准并执行多次编辑",
+      "result": "复测得到正确产物，受保护文件不变，修改与提交可回看",
+      "fix": {
+        "repository": "upstream",
+        "commit": "59943190"
+      },
+      "trigger_paths": [
+        "crates/desktop-host/src/services/git/**",
+        "crates/desktop-host/src/services/files/**",
+        "zhuye-agent"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "agent.upstream.functional",
+        "agent.upgrade",
+        "agent.upstream.gateway",
+        "agent.gpui",
+        "desktop.e2e.gateway"
+      ],
+      "inventory": {
+        "EventMsg": [
+          "tool_call_begin",
+          "tool_call_args_delta",
+          "tool_call_end",
+          "tool_call_output_delta",
+          "workspace_changes"
+        ],
+        "RolloutRecord": [
+          "checkpoint",
+          "tool_execution"
+        ],
+        "services": [
+          "files",
+          "git",
+          "preview",
+          "pty",
+          "shell"
+        ],
+        "routes": [
+          "Files",
+          "Git"
+        ]
+      },
+      "branches": {
+        "edit": {
+          "risk": "连续编辑被误拦截或报告成功但产物不符",
+          "layers": {
+            "functional": {
+              "protocol/test_scenarios.py::test_读取文件审批修改并执行验证": [
+                "any((m['kind'].get('tool_name') == 'write' for m in approvals))",
+                "target.read_text() == 'version=old\\n'"
+              ],
+              "runtime/test_premature_stop_regression.py::test_plan批准重置阶段预算且同批多edit不误杀": [
+                "terminal['msg']['status'] == 'success'",
+                "target.read_text(encoding='utf-8') == 'ALPHA\\nBETA\\nGAMMA\\n'"
+              ]
+            },
+            "engine": {
+              "zhuye-agent/crates/abilities/tools/tests/it/read_before_edit_e2e.rs::e2e_edit_success_refreshes_mtime_for_chained_edits_and_catches_drift": [
+                "assert_eq!#1",
+                "assert!#2",
+                "assert!#3",
+                "assert_eq!#4",
+                "assert!#5",
+                "assert!#6"
+              ]
+            },
+            "eval": {
+              "repair-add": [
+                "verify:repair"
+              ],
+              "repair-subtract": [
+                "verify:repair"
+              ],
+              "repair-multiply": [
+                "verify:repair"
+              ],
+              "repair-maximum": [
+                "verify:repair"
+              ],
+              "batch-order": [
+                "verify:batch_order"
+              ]
+            },
+            "upstream": {
+              "tools_fs_and_search": [
+                "edit 产出 unified diff 且落盘更新",
+                "grep BM25 跨文件返回最高分命中",
+                "delete_file 物理删除目标文件"
+              ],
+              "hooks_read_before_edit": [
+                "未读先写被 hook 拦下(工具回执为错误)",
+                "拒绝原因指向「先读再写」(read before edit 提示)",
+                "读过之后写入放行(内容已更新为 v2)"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/ui/conversation/activity/activity_tests.rs::workspace_changes_event_marks_presented_deliverable_in_turn_changes": [
+                "assert_eq!#1",
+                "assert!#2",
+                "assert_eq!#3",
+                "assert!#4"
+              ]
+            },
+            "desktop": {
+              "repair_with_restart": [
+                "初次验收命令确实失败且修复后再次运行通过",
+                "目标文件被精确修复且写入只发生一次",
+                "未跟踪哨兵文件未被改动",
+                "独立验收命令在工作区直接通过",
+                "重启后同会话追问正常收尾且新增记录绑定新轮次",
+                "重启后的请求携带修复历史（工具调用与结果按序可见）"
+              ]
+            }
+          }
+        },
+        "workspace": {
+          "risk": "路径逃逸、错误工作树被删除或 shell 残留",
+          "layers": {
+            "desktop": {
+              "workspace_files_and_media": [
+                "zhuye_set_workspace_dirs 校验去重且 zhuye_current_workspace_dirs 回读一致",
+                "桌面文件 CRUD / BM25 搜索 / 越界逃逸拦截全通",
+                "上传路径净化落盘 + 图像 base64 读取 + PNG→JPEG 媒体转换与列举通过",
+                "附加工作区目录进入沙箱可读 + 内联 image 与 image_view 工具正常"
+              ],
+              "git_worktree_and_shell": [
+                "zhuye_git_* 全流程（status/stage/diff/unstage/commit/log/branches/checkout）通过",
+                "zhuye_*_worktree（新建隔离树/列表/脏树禁删/force 删除/prune）通过",
+                "zhuye_run_shell / list_shell_sessions / 幂等 kill_shell 通过",
+                "模型 EnterWorktree / ExitWorktree 工具闭环通过"
+              ]
+            },
+            "upstream": {
+              "tools_git_worktree_and_checkpoint": [
+                "EnterWorktree / ExitWorktree 建立并退出 worktree",
+                "checkpoint create + list 成功且落 rollout 审计记录",
+                "rewind 将被污染的工作区文件还原到快照状态"
+              ],
+              "tools_ast_and_notebook": [
+                "ast list_languages 含 rust 且 search 命中目标",
+                "notebook_edit list 正常返回且未读写入被 read_before_edit 拦下",
+                "read 之后 notebook_edit insert 成功落盘"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "J03": {
+      "name": "审批、提问与转向",
+      "owner": "desktop",
+      "source": "docs/guides/user-guide.md#审批与问答",
+      "start": "工具请求授权或用户在执行中补充输入",
+      "result": "同一请求仅消费一次，拒绝和取消无副作用，用户可继续对话",
+      "fix": {
+        "repository": "desktop",
+        "commit": "cfa4b7ae"
+      },
+      "trigger_paths": [
+        "crates/gpui/src/stores/reducer/**",
+        "crates/gpui/src/ui/conversation/takeover/**",
+        "crates/desktop-host/src/state/submit.rs"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.e2e.gateway",
+        "agent.upstream.gateway",
+        "agent.upstream.functional",
+        "agent.gpui"
+      ],
+      "inventory": {
+        "Op": [
+          "interrupt",
+          "shutdown",
+          "tool_approval",
+          "ask_user_question_response",
+          "ask_user_input_response",
+          "set_permission_mode",
+          "cycle_permission_mode",
+          "steer"
+        ],
+        "EventMsg": [
+          "turn_aborted",
+          "shutdown_complete",
+          "approval_request",
+          "interaction_resolved",
+          "ask_user_question",
+          "ask_user_input",
+          "permission_bubble",
+          "permission_mode_changed",
+          "steer_queued",
+          "steer_drained"
+        ],
+        "RolloutRecord": [
+          "permission_mode_changed",
+          "interaction_request",
+          "interaction_resolution"
+        ],
+        "services": [
+          "permissions"
+        ],
+        "routes": [
+          "Permissions"
+        ]
+      },
+      "branches": {
+        "approval": {
+          "risk": "拒绝、修改参数或迟到批准错误执行",
+          "layers": {
+            "desktop": {
+              "approval_allow_deny_bubble": [
+                "prompt 档批准非只读 bash 后命令落盘",
+                "prompt 档拒绝 bash 后未落盘且工具结果报错",
+                "zhuye_cycle_permission_mode 循环切换权限模式",
+                "bubble 档非高危自动放行且发 permission_bubble",
+                "zhuye_shutdown 优雅退出返回 shutdown_complete"
+              ]
+            },
+            "upstream": {
+              "approval": [
+                "产生 approval_request 事件",
+                "批准后命令真的执行了(产物落盘)",
+                "审批请求带 request_id"
+              ],
+              "approval_deny": [
+                "产生 approval_request 事件",
+                "被拒后命令未执行(无落盘)",
+                "会话未崩溃(回合仍有终态)"
+              ],
+              "full_auto_bubble": [
+                "--full-auto 启动通告 permission_mode_changed(to=bubble)",
+                "需审批工具触发非阻塞 permission_bubble 且不阻塞等待审批",
+                "命令自动执行落盘且回合正常收尾"
+              ]
+            },
+            "functional": {
+              "protocol/test_scenarios.py::test_中断待审批写入后迟到批准无副作用": [
+                "approval['kind']['tool_name'] == 'write'",
+                "not target.exists()"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/ui/conversation/takeover/takeover_elicitation_tests.rs::approval_inline_edit_args_validates_json_then_submits_edited": [
+                "assert!#1",
+                "assert!#2",
+                "assert_eq!#3",
+                "assert_eq!#4"
+              ]
+            }
+          }
+        },
+        "question": {
+          "risk": "并发问答卡被无关工具终态清掉",
+          "layers": {
+            "desktop": {
+              "ask_user_roundtrip": [
+                "结构化提问 ask_user_question → zhuye_ask_user_question_response 闭环",
+                "自由文本 ask_user → zhuye_ask_user_input_response 闭环",
+                "触发 interaction_resolved 了结广播且回合正常收尾"
+              ]
+            },
+            "upstream": {
+              "ask_user": [
+                "收到 ask_user_question 事件",
+                "提问工具调用未被判错",
+                "收到 ask_user_input 事件(自由文本提问)"
+              ],
+              "tools_human_input_and_defer": [
+                "request_human_input 经人工输入门拿到回执且标记 persistent=true",
+                "tool-defer 合法 MCP 转发触发真实工具名审批并返回输出",
+                "tool-defer 非 MCP 目标转发被拒绝"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/stores/reducer/gates_tests.rs::clear_finished_question_gate_preserves_other_concurrent_questions": [
+                "assert_eq!#1"
+              ]
+            }
+          }
+        },
+        "steer": {
+          "risk": "转向内容被丢弃或附件被当作指令",
+          "layers": {
+            "desktop": {
+              "steer_priorities": [
+                "zhuye_steer(now) 注入上下文且无 <system-reminder> 包裹",
+                "zhuye_steer(attachment) 带 <system-reminder> 包裹进入请求",
+                "zhuye_steer(attachment) 落盘会话记录"
+              ]
+            },
+            "upstream": {
+              "steer": [
+                "转向消息注入到后续模型上下文(rollout 可见)",
+                "转向消息出现在模型请求的 user 文本里",
+                "转向消息带 <system-reminder> 包裹(attachment 档)"
+              ],
+              "steer_attachment_and_shutdown": [
+                "Op::Shutdown 返回 shutdown_complete 优雅退出",
+                "交互完成后发出 interaction_resolved 了结通知",
+                "attachment 转向消息写入会话记录"
+              ]
+            }
+          }
+        },
+        "interrupt": {
+          "risk": "取消后同时产生两个终态或污染下一轮",
+          "layers": {
+            "desktop": {
+              "interrupt_and_recover": [
+                "zhuye_interrupt 触发 turn_aborted(user_interrupt) 且无 turn_complete",
+                "中断后同一会话可继续正常回合"
+              ]
+            },
+            "upstream": {
+              "interrupt": [
+                "turn 以 turn_aborted 收口",
+                "中断原因标记为 user_interrupt",
+                "中断后会话可继续"
+              ]
+            },
+            "functional": {
+              "runtime/test_approval_sequences.py::test_审批与中断交错只产生单一终态": [
+                "first_event(final, 'turn_complete')['msg']['status'] == 'success'",
+                "target.read_text() == f'seed-{seed}-{index}'"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "J04": {
+      "name": "Plan 规划",
+      "owner": "upstream",
+      "source": "docs/architecture/protocol-bridge.md#Plan / Permissions",
+      "start": "进入规划，生成草稿和正式计划，选择批准或打回",
+      "result": "只读阶段无写入，修订更换计划 ID，批准后恢复执行预算",
+      "fix": {
+        "repository": "upstream",
+        "commit": "2abab093"
+      },
+      "trigger_paths": [
+        "crates/gpui/src/ui/harness/dock/**",
+        "tests/live/desktop_e2e_scenarios/sc_plan.py",
+        "zhuye-agent"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.e2e.gateway",
+        "agent.upstream.gateway",
+        "agent.upstream.functional",
+        "agent.upgrade",
+        "agent.gpui"
+      ],
+      "inventory": {
+        "Op": [
+          "enter_plan_mode",
+          "exit_plan_mode",
+          "plan_approval"
+        ],
+        "EventMsg": [
+          "plan_request",
+          "plan_ready",
+          "plan_approved",
+          "plan_rejected",
+          "plan_draft_updated",
+          "plan_step"
+        ],
+        "RolloutRecord": [
+          "plan_request",
+          "plan_ready",
+          "plan_rejected"
+        ]
+      },
+      "branches": {
+        "approve": {
+          "risk": "规划消耗执行预算导致提前收口",
+          "layers": {
+            "desktop": {
+              "plan_dev_commit": [
+                "plan 正式产出(markdown 非空)",
+                "zhuye_plan_approval(auto_mode) 生效切到 auto 默认档",
+                "产物存在({*})",
+                "沙箱内 git init/add/commit 成功(归属快照回归点)",
+                "Plan 紧预算(max_iterations=8)批准后重置计数且不提前截断",
+                "同批多次 edit 同一文件全部成功(read_before_edit 刷新 mtime)"
+              ]
+            },
+            "upstream": {
+              "plan_dev_commit": [
+                "plan 正式产出(markdown 非空)",
+                "plan 审批生效(切回默认档 auto 开发模式)",
+                "git 仓库含 agent 提交(沙箱归属快照回归点)"
+              ]
+            },
+            "functional": {
+              "protocol/test_plan_lifecycle.py::test_A1_完整生命周期_进入_批准_执行": [
+                "first_event(events, 'turn_complete')['msg']['status'] == 'success'",
+                "'A1 构建完成' == ''.join((e['msg'].get('delta', '') for e in events if e['msg']['type'] == 'agent_message_delta'))"
+              ]
+            }
+          }
+        },
+        "revise": {
+          "risk": "旧批准命中修订后计划，反馈丢失",
+          "layers": {
+            "desktop": {
+              "plan_revise": [
+                "打回 plan: plan_rejected 与 plan_id 配对",
+                "打回后仍停留在 plan 模式",
+                "打回后未产生任何文件",
+                "修订后产出新 plan_id 并批准进入开发",
+                "按反馈产出 b.txt 且未创建 a.txt"
+              ]
+            },
+            "upstream": {
+              "plan_revise": [
+                "打回 plan:plan_rejected 事件与 plan_id 配对",
+                "打回后仍停留在 plan 模式(未解锁写工具)",
+                "修订回合正常收尾"
+              ]
+            },
+            "engine": {
+              "zhuye-agent/crates/runtime/session/tests/it/plan_mode_e2e.rs::duplicate_plan_approval_with_stale_pending_keeps_auto_mode": [
+                "assert_eq!#1",
+                "assert!#2",
+                "assert_eq!#3"
+              ]
+            },
+            "functional": {
+              "protocol/test_plan_pending_approval.py::test_C5_旧plan_id的批准不得命中新plan": [
+                "len(approved_ids) == 1 and approved_ids[0] != state['pid1']",
+                "(sandbox.cwd / 'c5.txt').read_text() == 'C5 产物'"
+              ]
+            }
+          }
+        },
+        "readonly": {
+          "risk": "进入路径绕过只读限制或已决审批复活",
+          "layers": {
+            "desktop": {
+              "plan_readonly_and_dynamic": [
+                "EnterPlanMode 触发 plan_request 并切入 plan 模式",
+                "PlanWrite 落盘 .zhuye/plan/draft.md 且发 plan_draft_updated",
+                "manual_approve 退出规划切回 prompt 且换绑不复活已决 gate",
+                "plan 模式下写操作被只读门控拦截且工作区无 leak.txt"
+              ]
+            },
+            "upstream": {
+              "plan_readonly": [
+                "全程未离开 plan 模式(打回而非批准)",
+                "plan 模式下工作区未被写入",
+                "最终仍产出 plan(plan_ready)"
+              ],
+              "plan_draft_and_dynamic_enter": [
+                "EnterPlanMode 触发 plan_request 并切入 plan 模式",
+                "PlanWrite 落盘 .zhuye/plan/draft.md 且发出 plan_draft_updated 事件",
+                "manual_approve 退出规划切到 prompt 模式"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/ui/conversation/chat/chat_send_tests.rs::pending_plan_keeps_composer_visible_with_inline_plan_bar": [
+                "assert!#1"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "J05": {
+      "name": "Goal 与队列",
+      "owner": "desktop",
+      "source": "docs/architecture/capabilities.md#GoalModePlugin",
+      "start": "开启目标模式，追加消息并运行验证命令",
+      "result": "目标按顺序推进，预算耗尽和受阻显式收口，退出后可继续",
+      "fix": {
+        "repository": "desktop",
+        "commit": "dd6a50ce"
+      },
+      "trigger_paths": [
+        "crates/gpui/src/stores/queue.rs",
+        "crates/gpui/src/ui/orchestration/**",
+        "crates/desktop-host/src/state/construct/**"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.e2e.gateway",
+        "agent.upstream.gateway",
+        "agent.upstream.functional",
+        "agent.gpui",
+        "desktop.unit.backend"
+      ],
+      "inventory": {
+        "Op": [
+          "enter_goal_mode",
+          "exit_goal_mode"
+        ],
+        "EventMsg": [
+          "task_budget_snapshot"
+        ],
+        "routes": [
+          "Goals"
+        ]
+      },
+      "branches": {
+        "met": {
+          "risk": "验证未通过就清除目标，续作提前消费队列",
+          "layers": {
+            "desktop": {
+              "goal_met_and_snapshot": [
+                "初始无活跃目标时 zhuye_goal_snapshot 为 null",
+                "zhuye_enter_goal_mode 后 zhuye_goal_snapshot 显式激活",
+                "Goal 模式产物落地且通过模型自校验 + verify_command 后快照清除"
+              ],
+              "goal_restart_resume": [
+                "prepare_and_submit 携带 Goal 提交并产出目标文件",
+                "Goal 通过模型自校验与 verify_command 后快照清除",
+                "重启后绑定回执带出可恢复 Goal 快照",
+                "resume_goal 依据真实快照重新激活目标"
+              ]
+            },
+            "upstream": {
+              "goal_met": [
+                "产物已创建(out.txt)",
+                "遥测记录 goal.turn.verified",
+                "判定为 met 且状态 complete"
+              ],
+              "goal_plugin": [
+                "goal 工具被调用",
+                "queue 工具被调用",
+                "tool_search 能搜到 goal / queue 工具"
+              ],
+              "goal_queue_multi": [
+                "queue add_goal ×2 + start 入队成功",
+                "多 goal 任务严格串行跑完并结清 status=done"
+              ]
+            },
+            "functional": {
+              "orchestration/test_goal_queue.py::test_多goal顺序执行": [
+                "len(tasks) == 2",
+                "len(ends) >= 3"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/ui/orchestration/goals_page_tests.rs::goals_page_validates_starts_and_exits_goal_mode_end_to_end": [
+                "assert!#1",
+                "assert!#2",
+                "assert!#3",
+                "assert!#4",
+                "assert_eq!#5",
+                "assert_eq!#6",
+                "assert!#7",
+                "assert!#8",
+                "assert!#9",
+                "assert!#10",
+                "assert!#11"
+              ],
+              "crates/gpui/src/stores/queue_tests.rs::continuation_goal_error_and_exit_drain_behave_correctly": [
+                "assert!#1",
+                "assert_eq!#2",
+                "assert_eq!#3",
+                "assert!#4",
+                "assert_eq!#5",
+                "assert_eq!#6",
+                "assert_eq!#7",
+                "assert_eq!#8",
+                "assert!#9"
+              ]
+            },
+            "host": {
+              "crates/desktop-host/src/services/agent/tests.rs::prepare_and_submit_turn_preserves_goal_after_full_access_network_enable": [
+                "assert!#1",
+                "assert!#2",
+                "assert!#3",
+                "assert!#4",
+                "assert_eq!#5",
+                "assert_eq!#6",
+                "assert_eq!#7",
+                "assert_eq!#8"
+              ]
+            }
+          }
+        },
+        "budget": {
+          "risk": "预算、受阻和主动退出状态相互混淆",
+          "layers": {
+            "desktop": {
+              "goal_unmet_blocked_budget": [
+                "verify_command=false 阻止 Goal 收口并记录 command_passed=false",
+                "zhuye_exit_goal_mode 主动退出后快照清空",
+                "tokenBudget={*} 触发 budget_limited 终态清快照并记入 goal.turn.verified span"
+              ]
+            },
+            "upstream": {
+              "goal_unmet": [
+                "首回合后有 goal.turn.verified 记录",
+                "判定为 unmet(状态仍 active)",
+                "目标达成后产物出现"
+              ],
+              "goal_budget": [
+                "token 预算耗尽 → budget_limited",
+                "回合本身正常收尾(预算收口不等于回合失败)"
+              ],
+              "goal_blocked_and_exit": [
+                "Op::ExitGoalMode 退出后后续回合不再触发 goal 自校验",
+                "连续 3 次 blocked 判定进入 status=blocked 终态"
+              ],
+              "max_iterations": [
+                "触达迭代上限时以 max_iterations 收尾",
+                "无文本产出时补发 iteration_budget_exhausted"
+              ],
+              "token_budget": [
+                "token 预算耗尽时以 token_budget_exceeded 收尾",
+                "预算收口有明确错误码或状态"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/stores/queue_tests.rs::non_goal_turn_complete_drains_but_abort_and_budget_hold_queue": [
+                "assert!#1",
+                "assert_eq!#2",
+                "assert_eq!#3",
+                "assert_eq!#4"
+              ]
+            },
+            "functional": {
+              "runtime/test_premature_stop_regression.py::test_nudge_final提前收口诚实上报max_iterations": [
+                "terminal['msg']['status'] == 'max_iterations'",
+                "disps[-1].get('reason') == 'max_iterations'"
+              ]
+            }
+          }
+        },
+        "resume": {
+          "risk": "冷恢复丢失活跃或可恢复目标",
+          "layers": {
+            "host": {
+              "crates/desktop-host/src/state/reload/goal_tests.rs::active_and_error_aborted_goal_survive_model_switch_and_cold_resume": [
+                "assert_eq!#1",
+                "assert_eq!#2",
+                "assert!#3",
+                "assert_eq!#4",
+                "assert_eq!#5",
+                "assert!#6",
+                "assert!#7",
+                "assert_eq!#8",
+                "assert_eq!#9",
+                "assert_eq!#10",
+                "assert_eq!#11",
+                "assert_eq!#12",
+                "assert_eq!#13"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "J06": {
+      "name": "前后台热切",
+      "owner": "desktop",
+      "source": "docs/architecture/capabilities.md#BackgroundSessions",
+      "start": "A 运行中切换至 B，再返回 A",
+      "result": "前后台事件隔离，挂起问题和状态保留，终态只投递一次",
+      "fix": {
+        "repository": "desktop",
+        "commit": "6dd6c5a9"
+      },
+      "trigger_paths": [
+        "crates/desktop-host/src/state/session_coordinator/**",
+        "crates/gpui/src/stores/session/**",
+        "crates/desktop-host/src/state/reload/**"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.e2e.gateway",
+        "desktop.unit.backend",
+        "agent.gpui",
+        "agent.upstream.gateway"
+      ],
+      "inventory": {
+        "Op": [
+          "kill_background_task"
+        ],
+        "EventMsg": [
+          "background_task_updated"
+        ]
+      },
+      "branches": {
+        "switch": {
+          "risk": "会话串线、后台终态丢失或切回双发",
+          "layers": {
+            "desktop": {
+              "background_session_switch": [
+                "会话 A 的请求已到达网关并挂起，轮次已启动且无终态",
+                "运行中从会话 A 切到会话 B（zhuye_bind_session 成功不取消 A）",
+                "切走后新会话 B 独立回合正常完成",
+                "zhuye_switch_active_group 热切后前台新请求实际命中目标模型组",
+                "热切模型组不会取消后台挂起的会话 A",
+                "后台会话 A 持续运行并经 zhuye_session_event 推送同一轮次终态",
+                "切回会话 A promote 后无事件双发且正常完成"
+              ]
+            },
+            "host": {
+              "crates/desktop-host/src/state/session_coordinator/lifecycle_tests.rs::background_thread_events_route_to_background_channel": [
+                "assert!#1",
+                "assert!#2",
+                "assert!#3",
+                "assert_eq!#4",
+                "assert!#5",
+                "assert!#6",
+                "assert!#7"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/stores/session/session_switch_tests.rs::switching_away_and_back_preserves_pending_question_and_resets_error_and_session": [
+                "assert!#1",
+                "assert!#2",
+                "assert_eq!#3",
+                "assert!#4",
+                "assert_eq!#5",
+                "assert_eq!#6",
+                "assert_eq!#7",
+                "assert_eq!#8"
+              ]
+            },
+            "upstream": {
+              "background": [
+                "bash 以 run_in_background 启动(回执含后台任务 id)",
+                "后台任务结果注入到下一轮上下文"
+              ]
+            }
+          }
+        },
+        "reload": {
+          "risk": "重绑等待插件不返回或误持久化临时路由",
+          "layers": {
+            "host": {
+              "crates/desktop-host/src/state/reload/plugin_wait_tests.rs::previous_thread_never_ready_does_not_block_reload": [
+                "assert!#1",
+                "assert_eq!#2",
+                "assert!#3"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/stores/failover_tests.rs::spec_fallback_is_temporary_and_never_persists_active_group": [
+                "assert_eq!#1"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "J07": {
+      "name": "多代理",
+      "owner": "desktop",
+      "source": "docs/architecture/capabilities.md#子代理与编排",
+      "start": "父代理委派多个子任务并管理审批与取消",
+      "result": "进度隔离，定向取消不误伤，续派保留历史且权限继承",
+      "fix": {
+        "repository": "desktop",
+        "commit": "9b62b3c3"
+      },
+      "trigger_paths": [
+        "crates/gpui/src/stores/reducer.rs",
+        "crates/gpui/src/ui/conversation/activity/**",
+        "tests/live/desktop_e2e_scenarios/sc_orchestration.py"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.e2e.gateway",
+        "agent.upstream.gateway",
+        "agent.gpui",
+        "agent.upstream.functional"
+      ],
+      "inventory": {
+        "Op": [
+          "query_subagents",
+          "start_side_channel",
+          "cancel_side_channel",
+          "query_side_channels"
+        ],
+        "EventMsg": [
+          "subagent_progress",
+          "subagent_status",
+          "side_channel_started",
+          "side_channel_finished",
+          "side_channel_status"
+        ],
+        "services": [
+          "agents"
+        ]
+      },
+      "branches": {
+        "async": {
+          "risk": "异步激活重复收口或子代理输出污染主对话",
+          "layers": {
+            "desktop": {
+              "subagent_sync_async_resume": [
+                "call_explorer(mode=async) 同轮收口且仅单次 turn_complete",
+                "zhuye_query_subagents 与 zhuye_recovery_state 状态查询互通",
+                "按 session_id 续派保留子代理历史"
+              ],
+              "concurrent_approval_recovery": [
+                "两个子代理的审批请求都到达父会话并按路径分别裁决",
+                "获批子代理写入落地且被拒子代理零副作用",
+                "被拒写入未重复执行且父回合正常收口",
+                "子代理身份与结果可独立核对（兄弟任务未被误杀）"
+              ]
+            },
+            "upstream": {
+              "subagent": [
+                "call_explorer 工具被调用",
+                "收到 subagent_progress 事件",
+                "进度事件带 child_id / role"
+              ],
+              "subagent_spec_file": [
+                "文件式 spec 注册出 call_scout 工具并被调用",
+                "子代理结果回到 tool_call_end(text + metadata)",
+                "父 rollout 落 fork 记录(branch_name)"
+              ],
+              "subagent_async_and_resume": [
+                "call_explorer(mode=async) 返回异步占位回执",
+                "异步派发全程仅单次 turn_complete 同轮收口",
+                "按 session_id 续派保留子会话历史上下文"
+              ],
+              "coordinator_worktree": [
+                "协调器模式注入 WriteNote / ReadNotes 草稿本工具并读写闭环",
+                "Git 仓库下 worker 自动运行于独立 git worktree",
+                "非 Git 目录下协调器拒绝派发且不残留空 worktree"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/ui/tests.rs::subagent_tool_items_group_into_activity_steps": [
+                "assert_eq!#1",
+                "assert_eq!#2",
+                "assert_eq!#3",
+                "assert_eq!#4",
+                "assert!#5",
+                "assert_eq!#6",
+                "assert_eq!#7",
+                "assert_eq!#8",
+                "assert_eq!#9",
+                "assert!#10",
+                "assert!#11",
+                "assert_eq!#12",
+                "assert_eq!#13"
+              ]
+            },
+            "functional": {
+              "orchestration/test_async_subagent.py::test_异步子代理派发后父回合挂起并在同轮被激活续跑": [
+                "child_started.wait(timeout=10)",
+                "child_started.wait(timeout=15)"
+              ]
+            },
+            "eval": {
+              "concurrent-turns": [
+                "verify:concurrent_turns"
+              ],
+              "isolation-failure": [
+                "verify:isolation_failure"
+              ]
+            }
+          }
+        },
+        "nested": {
+          "risk": "父级权限被绕过或取消波及兄弟代理",
+          "layers": {
+            "desktop": {
+              "subagent_nested_cancel_spec": [
+                "zhuye_save/list/get/delete_subagent_spec 增删改查完整通过",
+                "两级嵌套委派(explorer->reviewer)与 subagent_progress/subagent_status 到位",
+                "zhuye_interrupt(childId) 定向取消运行中子代理且父会话优雅收口",
+                "子代理提问/审批冒泡 + 父级 deny(shell/resource_glob) 继承与工作区越界写入硬拒绝"
+              ]
+            },
+            "upstream": {
+              "subagent_nested_and_cancel": [
+                "两级嵌套委派(explorer -> reviewer)均完成",
+                "父会话收到 subagent_progress 进度事件",
+                "Op::Interrupt(child_id) 定向取消子代理且父会话存活"
+              ],
+              "subagent_approval_and_sandbox": [
+                "子代理 ask_user_question 转发到父会话并获应答",
+                "子代理 write 触发父会话审批并落盘 child-approved.txt",
+                "子代理工作区外路径(/etc 探针)硬拒绝"
+              ]
+            },
+            "functional": {
+              "orchestration/test_nested_subagents.py::test_多级委派定向中断与级联取消": [
+                "reviewer_started.wait(timeout=10)",
+                "end['msg']['output']['content'] == [{'type': 'text', 'text': '探索已处理取消'}]"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/ui/tests.rs::subagent_approval_source_and_dock_button_open_capsule": [
+                "assert_eq!#1",
+                "assert_eq!#2",
+                "assert_eq!#3",
+                "assert!#4",
+                "assert!#5"
+              ]
+            }
+          }
+        },
+        "side": {
+          "risk": "旁路输出混入主会话，取消后仍运行",
+          "layers": {
+            "desktop": {
+              "side_channel_lifecycle": [
+                "主会话首轮正常完成",
+                "zhuye_start/list/get_side_channel + 终态不可取消(false) + 跨 bind 不丢状态且 rollout 零污染",
+                "zhuye_cancel_side_channel 取消运行中旁路并返回 true / kind=cancelled"
+              ]
+            },
+            "upstream": {
+              "side_channel_lifecycle": [
+                "StartSideChannel -> side_channel_started -> side_channel_finished(done)",
+                "QuerySideChannels 返回侧通道状态快照",
+                "CancelSideChannel 终止在途侧通道(kind=cancelled)"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "J08": {
+      "name": "故障恢复",
+      "owner": "upstream",
+      "source": "docs/architecture/capabilities.md#流锚点恢复",
+      "start": "模型限流或在文本及工具参数传输中断开",
+      "result": "故障切换有界，重试丢弃脏尾且无重复副作用",
+      "fix": {
+        "repository": "upstream",
+        "commit": "6e017226"
+      },
+      "trigger_paths": [
+        "crates/gpui/src/stores/failover.rs",
+        "crates/desktop-host/src/state/submit.rs",
+        "zhuye-agent"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.e2e.gateway",
+        "agent.upstream.gateway",
+        "agent.upstream.functional",
+        "agent.upgrade",
+        "desktop.unit.backend",
+        "agent.gpui"
+      ],
+      "inventory": {
+        "EventMsg": [
+          "agent_message_reset",
+          "error",
+          "stream_error",
+          "routing",
+          "quota_exhausted",
+          "stream_recovery_started",
+          "stream_recovery_anchor_selected",
+          "stream_recovery_tail_discarded",
+          "stream_recovery_retry_started",
+          "tool_execution_uncertain"
+        ],
+        "RolloutRecord": [
+          "stream_recovery_discarded",
+          "input_disposition"
+        ],
+        "services": [
+          "runtime_status"
+        ]
+      },
+      "branches": {
+        "stream": {
+          "risk": "半条工具调用被执行，重试叠加残缺文本",
+          "layers": {
+            "desktop": {
+              "stream_recovery_and_cache": [
+                "SSE 文本半截断连发射 stream_error + agent_message_reset 并干净重试",
+                "未收尾工具流断连丢弃且工作区零副作用(ghost.txt 不存在)",
+                "Anthropic cache_read / cache_creation 正确映射 token_count(cached_tokens/cache_write_tokens)"
+              ]
+            },
+            "upstream": {
+              "stream_anchor_recovery": [
+                "文本流半截断连发射 stream_error + agent_message_reset,聚合结果不含脏前缀",
+                "未收尾工具流断连后丢弃半成品调用且磁盘零副作用(ghost.txt 不存在)"
+              ]
+            },
+            "functional": {
+              "protocol/test_stream_failure.py::test_模型流提前断开后的重试与恢复": [
+                "first_event(events, 'turn_complete')['msg']['status'] == 'success'",
+                "resets[0]['retry_in_ms'] >= 0"
+              ],
+              "protocol/test_stream_failure.py::test_重试预算耗尽后以错误与回合终态收场": [
+                "len(requests) == 2",
+                "first_event(events, 'turn_complete') is None"
+              ]
+            },
+            "engine": {
+              "zhuye-agent/crates/abilities/llm/src/providers/mod.rs::strip_sse_bom_removes_bom_before_event_stream": [
+                "assert_eq!#1",
+                "assert_eq!#2"
+              ]
+            },
+            "host": {
+              "crates/desktop-host/src/state/submit_tests.rs::synthesize_turn_stream_closed_emits_aborted_with_turn_id_or_error_without": [
+                "assert_eq!#1",
+                "assert_eq!#2",
+                "assert!#3",
+                "assert_eq!#4",
+                "assert_eq!#5"
+              ]
+            },
+            "eval": {
+              "interrupted-tool-recovery": [
+                "verify:interrupted_tool"
+              ]
+            }
+          }
+        },
+        "failover": {
+          "risk": "单凭证限流被误判为整组失效",
+          "layers": {
+            "upstream": {
+              "routing_failover_and_fallback": [
+                "HTTP 429 触发 stream_error(RATE_LIMITED) 与 routing(switched) 切备用凭据成功",
+                "主模型组凭据全冷却后自动跨组回退到 fallbacks 模型组并收尾",
+                "全部模型组与凭据耗尽时发 ALL_CREDENTIALS_EXHAUSTED 并以 turn_aborted 收尾"
+              ]
+            },
+            "functional": {
+              "protocol/test_scenarios.py::test_模型限流后切换凭证并继续下一轮": [
+                "first_event(second, 'turn_complete')['msg']['status'] == 'success'"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/stores/failover_tests.rs::quota_exhausted_requires_verified_whole_group_drained": [
+                "assert_eq!#1"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "J09": {
+      "name": "重启恢复",
+      "owner": "upstream",
+      "source": "docs/architecture/capabilities.md#SessionLedger",
+      "start": "在回合或审批挂起时终止进程，再绑定历史会话",
+      "result": "历史和挂起交互可恢复，未确认工具操作不重放",
+      "fix": {
+        "repository": "upstream",
+        "commit": "00b2fa39"
+      },
+      "trigger_paths": [
+        "crates/desktop-host/src/session_replay.rs",
+        "crates/gpui/src/stores/replay/**",
+        "zhuye-agent"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.e2e.gateway",
+        "agent.upstream.gateway",
+        "agent.upstream.functional",
+        "desktop.unit.backend",
+        "agent.upgrade",
+        "agent.gpui"
+      ],
+      "inventory": {
+        "Op": [
+          "query_pending_interactions"
+        ],
+        "EventMsg": [
+          "pending_interactions"
+        ],
+        "RolloutRecord": [
+          "session_meta",
+          "prompt_snapshot",
+          "history_snapshot",
+          "dynamic_context_snapshot"
+        ],
+        "live_windows": [
+          "live-session"
+        ]
+      },
+      "branches": {
+        "resume": {
+          "risk": "切片次序颠倒或上下文无法继续",
+          "layers": {
+            "desktop": {
+              "cross_process_restart": [
+                "进程 1 会话首轮成功落盘",
+                "固定回复不复述首轮随机标识",
+                "进程 1 关闭后首轮历史已落盘且随机标识只在用户历史记录中",
+                "进程 2 重启后新请求携带正确历史且新增 rollout 记录绑定新轮次",
+                "空白会话负对照：历史不串会话"
+              ],
+              "crash_pending_approval": [
+                "审批挂起时写入零副作用",
+                "强杀后首轮输入已落盘",
+                "重启后未自动执行未决写入且新回合正常收尾",
+                "重启后的请求携带首轮用户输入历史"
+              ]
+            },
+            "upstream": {
+              "resume": [
+                "续作后 session_id 一致",
+                "续作会话恢复了上一轮历史(模型看得到旧输入)"
+              ]
+            },
+            "functional": {
+              "persistence/test_recovery.py::test_R1_resume_按thread_id恢复会话": [
+                "text == 'second-reply'",
+                "'第二轮' in blob"
+              ]
+            },
+            "host": {
+              "crates/desktop-host/src/services/sessions/crud_tests.rs::replay_orders_rotated_records_from_oldest_to_newest": [
+                "assert_eq!#1"
+              ]
+            },
+            "eval": {
+              "resume-orion": [
+                "verify:resume"
+              ],
+              "resume-lyra": [
+                "verify:resume"
+              ],
+              "resume-vega": [
+                "verify:resume"
+              ],
+              "resume-sirius": [
+                "verify:resume"
+              ]
+            }
+          }
+        },
+        "pending": {
+          "risk": "中途强杀后重复执行工具或遗漏待处理请求",
+          "layers": {
+            "upstream": {
+              "strict_journal_and_governance": [
+                "首轮读取工作区可疑文件标记 provenance.tainted=true",
+                "工具执行中途强杀进程后 rollout 记录 started 阶段",
+                "provenance=enforce 污染状态跨崩溃恢复保留并拦截二次读取"
+              ]
+            },
+            "functional": {
+              "persistence/test_crash_recovery_history.py::test_工具不同执行阶段强杀后恢复已提交历史": [
+                "phases == ([] if crash_point == 'before_start' else ['started'])",
+                "uncertain['msg']['turn_id'] == started_turn"
+              ]
+            },
+            "engine": {
+              "zhuye-agent/crates/runtime/core/tests/it/session_events.rs::resumes_and_resurrects_pending_interactions_and_saves_graph_checkpoints": [
+                "assert!#1",
+                "assert_eq!#2",
+                "assert!#3",
+                "assert!#4",
+                "assert!#5",
+                "assert!#6",
+                "assert!#7"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/stores/replay/replay_tests.rs::replay_restores_ask_user_question_card_across_messages": [
+                "assert_eq!#1",
+                "assert_eq!#2",
+                "assert_eq!#3",
+                "assert_eq!#4",
+                "assert_eq!#5",
+                "assert_eq!#6",
+                "assert_eq!#7",
+                "assert_eq!#8"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "J10": {
+      "name": "分叉、归档与删除",
+      "owner": "desktop",
+      "source": "docs/architecture/capabilities.md#fork_with_history",
+      "start": "选择历史回合分叉、回退并归档或删除会话",
+      "result": "分叉谱系与回退边界正确，归档失败不丢文件，删除不影响其他会话",
+      "fix": {
+        "repository": "desktop",
+        "commit": "662cdf5a"
+      },
+      "trigger_paths": [
+        "crates/desktop-host/src/services/sessions/**",
+        "crates/gpui/src/stores/replay/**"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.e2e.gateway",
+        "agent.upstream.gateway",
+        "desktop.unit.backend",
+        "agent.gpui",
+        "agent.upstream.functional"
+      ],
+      "inventory": {
+        "Op": [
+          "rename_session",
+          "rewind",
+          "fork_at_turn"
+        ],
+        "EventMsg": [
+          "session_title_updated",
+          "turn_rewound",
+          "session_forked"
+        ],
+        "RolloutRecord": [
+          "session_title",
+          "rewind",
+          "fork",
+          "session_forked"
+        ],
+        "services": [
+          "sessions",
+          "search",
+          "export"
+        ]
+      },
+      "branches": {
+        "lifecycle": {
+          "risk": "分叉错位、删除错误文件或遗留自定义名",
+          "layers": {
+            "desktop": {
+              "session_lifecycle_full": [
+                "首会话回合正常结束",
+                "zhuye_list_sessions 收录已发消息会话并过滤未发消息空壳",
+                "AI 标题生成与 zhuye_rename_session 生效",
+                "fork / replay / search / export_json / export_markdown 全链通过",
+                "archive / list_archived / unarchive / delete_session 完整闭环"
+              ]
+            },
+            "upstream": {
+              "cli_session_and_traces": [
+                "zhuye session ls/show(前缀)/rename 完整闭环",
+                "zhuye session search --json / export --out(含 Usage) / stats --workspace 准确输出",
+                "zhuye traces ls 列出 model-io 记录且 traces show 展开调用模型与 token 明细"
+              ]
+            },
+            "host": {
+              "crates/desktop-host/src/services/sessions/crud_tests.rs::delete_session_removes_files_custom_name_and_legacy_dir": [
+                "assert_eq!#1",
+                "assert!#2",
+                "assert!#3",
+                "assert!#4",
+                "assert!#5",
+                "assert!#6"
+              ]
+            }
+          }
+        },
+        "rollback": {
+          "risk": "归档目标冲突或部分移动失败时丢失源记录",
+          "layers": {
+            "host": {
+              "crates/desktop-host/src/services/sessions/crud_tests.rs::archive_collision_preserves_all_source_and_destination_files": [
+                "assert!#1",
+                "assert_eq!#2",
+                "assert_eq!#3",
+                "assert_eq!#4"
+              ],
+              "crates/desktop-host/src/services/sessions/crud_tests.rs::failed_archive_move_restores_previously_moved_files": [
+                "assert!#1",
+                "assert_eq!#2",
+                "assert_eq!#3",
+                "assert!#4",
+                "assert!#5"
+              ]
+            }
+          }
+        },
+        "rewind": {
+          "risk": "截断目标保留错误历史或提前终止后无法继续",
+          "layers": {
+            "desktop": {
+              "rewind_and_budgets": [
+                "zhuye_rewind 前 replay 包含两轮历史标记",
+                "zhuye_rewind 截断目标回合及之后历史并保持会话可续聊",
+                "max_iterations={*} 在迭代触顶后受控收口",
+                "session_total_tokens={*} 耗尽后下一轮被预算门拦截",
+                "nudge-final 提前收口诚实上报 max_iterations 并落盘 input_disposition",
+                "active.max_iterations 原地热更新为 0（无上限）后同会话正常完成",
+                "默认无上限（未设 max_iterations）连续 35 步工具调用不被 32 步截断"
+              ]
+            },
+            "upstream": {
+              "rewind": [
+                "收到 turn_rewound 事件",
+                "被回退那一轮的输入已从上下文移除",
+                "回退后回合正常收尾"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/stores/contract_tests.rs::turn_rewound_truncates_strictly_before_matching_rollout_or_sub_id": [
+                "assert_eq!#1",
+                "assert_eq!#2"
+              ]
+            },
+            "functional": {
+              "persistence/test_persistence.py::test_P3_rewind_物理截断并备份": [
+                "after < before",
+                "before >= 4"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "J11": {
+      "name": "丢包与补偿",
+      "owner": "desktop",
+      "source": "docs/architecture/protocol-bridge.md#缺口检测与通道分发",
+      "start": "收到跳号、零序号、重复缺口或广播积压",
+      "result": "只对真实缺口触发补偿，仍可收到匹配终态并恢复显示",
+      "fix": {
+        "repository": "desktop",
+        "commit": "49c04f7e"
+      },
+      "trigger_paths": [
+        "crates/gpui/src/stores/event_gap.rs",
+        "crates/gpui/src/stores/agent/**",
+        "crates/desktop-host/src/state/submit.rs"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "agent.gpui",
+        "desktop.unit.backend",
+        "desktop.e2e.gateway"
+      ],
+      "inventory": {},
+      "branches": {
+        "sequence": {
+          "risk": "序号 0 引发误报或在途补偿重复发起",
+          "layers": {
+            "gpui": {
+              "crates/gpui/src/stores/event_gap.rs::tracker_ignores_zero_and_detects_strict_gaps": [
+                "assert!#1",
+                "assert!#2",
+                "assert!#3",
+                "assert!#4",
+                "assert!#5",
+                "assert!#6"
+              ]
+            }
+          }
+        },
+        "lagged": {
+          "risk": "积压后等待错误返回，重放和前台不一致",
+          "layers": {
+            "host": {
+              "crates/desktop-host/src/state/submit_tests.rs::wait_session_event_for_id_continues_after_lag": [
+                "assert_eq!#1",
+                "assert!#2"
+              ]
+            },
+            "desktop": {
+              "state": "gap",
+              "reason": "原有网关场景没有主动制造 Lagged 并核对重放终态",
+              "expires": "2027-12-31"
+            }
+          }
+        }
+      }
+    },
+    "J12": {
+      "name": "长上下文与模型方言",
+      "owner": "upstream",
+      "source": "docs/architecture/capabilities.md#压缩",
+      "start": "用小窗口积累对话，切换长文本和不同供应商工具流",
+      "result": "摘要保留活跃文件，超窗有终态，参数分片与缓存计费一致",
+      "fix": null,
+      "trigger_paths": [
+        "tests/live/desktop_e2e_scenarios/sc_compact.py",
+        "tests/live/desktop_e2e_scenarios/sc_reliability.py",
+        "zhuye-agent"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.e2e.gateway",
+        "agent.upstream.gateway",
+        "agent.upstream.functional",
+        "agent.gpui"
+      ],
+      "inventory": {
+        "Op": [
+          "compact"
+        ],
+        "EventMsg": [
+          "context_composition",
+          "context_compacted",
+          "cache_warming"
+        ],
+        "RolloutRecord": [
+          "compaction"
+        ]
+      },
+      "branches": {
+        "compact": {
+          "risk": "压缩丢失钉住消息和活跃文件",
+          "layers": {
+            "desktop": {
+              "compact_auto_and_manual": [
+                "首轮读取活跃文件 active_notes.txt 成功",
+                "zhuye_compact 命令受理并返回 context_compacted 事件",
+                "小窗口触发真实上下文压缩（strategy != noop）",
+                "压缩后首轮钉住且超大中段被裁剪",
+                "压缩后 ActiveFileRecovery 保留活跃文件上下文"
+              ]
+            },
+            "upstream": {
+              "compact_auto": [
+                "自动压缩发生(strategy ≠ noop)",
+                "压缩确实减少了消息/字节",
+                "未触发熔断/收口错误"
+              ],
+              "compact_manual": [
+                "回合 1 触发过压缩(守卫上膛)",
+                "回合 1 被熔断收口(守卫已上膛)",
+                "强制压缩实际裁剪了内容(策略 ≠ noop)"
+              ],
+              "compact_instructions_and_file_recovery": [
+                "压缩前首轮写入活跃文件成功",
+                "带 instructions 的手动压缩走 LLM 摘要策略",
+                "压缩后下一模型请求自动重读活跃文件最新磁盘内容(ActiveFileRecovery)"
+              ]
+            },
+            "functional": {
+              "persistence/test_long_session.py::test_摘要压缩后跨进程恢复并增量摘要": [
+                "len(compactions) == 2",
+                "first_event(fourth, 'turn_complete')['msg']['status'] == 'success'"
+              ]
+            }
+          }
+        },
+        "overflow": {
+          "risk": "摘要失败后回填导致死循环",
+          "layers": {
+            "desktop": {
+              "compact_guards_and_summarize": [
+                "极小窗口单条巨额输入后宿主稳定可查且无进程崩溃",
+                "smart_prune 空间不足时触发 llm_summarize 摘要压缩",
+                "llm_summarize 摘要产物进入后续请求上下文"
+              ]
+            },
+            "upstream": {
+              "compact_summarize": [
+                "超大上下文走 LLM 摘要压缩(strategy=ll_m_summarize)",
+                "未触发熔断/收口错误"
+              ],
+              "compact_refill_guard": [
+                "rapid-refill 熔断收口(compact_rapid_refill*)",
+                "熔断以 turn_aborted 收口(非静默死循环)",
+                "熔断文案给出可操作建议(开启新会话 / 拆小任务)"
+              ],
+              "compact_window_full": [
+                "窗口已满收口(compact_unavailable_window_full)",
+                "未误入 rapid-refill 死循环"
+              ]
+            }
+          }
+        },
+        "dialects": {
+          "risk": "参数分片错配，错误流残片误执行或缓存重复计费",
+          "layers": {
+            "desktop": {
+              "routing_failover_and_dialects": [
+                "429 组内凭据切换 → backup 成功 → ALL_CREDENTIALS_EXHAUSTED 收口",
+                "Google Gemini wire: streamGenerateContent?alt=sse 与 functionResponse 工具回路",
+                "跨组 [routing.main].fallbacks 退避与 [routing.main.complexity] 分级路由生效",
+                "OpenAI Responses API (/v1/responses) 分片聚合与工具回路通过"
+              ]
+            },
+            "upstream": {
+              "routing_complexity_and_dialects": [
+                "复杂度路由 [routing.main.complexity]:low 命中 cheap-1,high 回退 primary(gateway-1)",
+                "Google Gemini wire:streamGenerateContent?alt=sse 路径与 functionResponse 工具回路通过",
+                "OpenAI Responses API:/v1/responses 分片聚合执行工具并回传 function_call_output"
+              ],
+              "cache_warming": [
+                "收到保温事件(scheduled + executed)",
+                "executed 事件带保温用量字段",
+                "保温发生在空闲阶段(phase=idle)"
+              ],
+              "cache_hit": [
+                "出现缓存命中(cached_tokens > 0)",
+                "cached ⊆ input(子片段口径未被破坏)",
+                "全程无结构性错误"
+              ],
+              "cache_write": [
+                "Anthropic 线缆出现缓存写入(cache_write_tokens > 0)"
+              ]
+            },
+            "functional": {
+              "protocol/test_google_provider_wire.py::test_google工具调用回路_functionResponse按名字配对": [
+                "len(gateway.requests) == 2",
+                "''.join((e['msg']['delta'] for e in events if e['msg']['type'] == 'agent_message_delta')) == '工具结果已收到'"
+              ],
+              "protocol/test_responses_scenarios.py::test_Responses未完成的工具调用不会执行": [
+                "error is not None and error['msg']['code'] == 'PROVIDER_ERROR'",
+                "not marker.exists()"
+              ],
+              "protocol/test_anthropic_tools.py::test_Anthropic并行工具交错分片逆序回执并恢复": [
+                "len(requests) == 2",
+                "ends[call_id]['output']['content'] == [{'type': 'text', 'text': f'结果-{key}'}]"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/stores/contract_tests.rs::token_count_repairs_unfolded_cache_segments": [
+                "assert_eq!#1",
+                "assert_eq!#2",
+                "assert_eq!#3",
+                "assert_eq!#4",
+                "assert_eq!#5"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "J13": {
+      "name": "编排与自动化",
+      "owner": "desktop",
+      "source": "docs/architecture/capabilities.md#Autopilot / Cron",
+      "start": "启动团队、讨论、流水线与持久化调度",
+      "result": "团队状态同源，失败依赖跳过，定时任务重启后按配置执行",
+      "fix": null,
+      "trigger_paths": [
+        "crates/desktop-host/src/state/orchestration/**",
+        "crates/desktop-host/src/services/orchestration/**"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.e2e.gateway",
+        "agent.upstream.gateway",
+        "agent.upstream.functional",
+        "desktop.unit.backend"
+      ],
+      "inventory": {
+        "EventMsg": [
+          "collab_started",
+          "collab_message",
+          "collab_finished"
+        ],
+        "RolloutRecord": [
+          "discussion_transcript"
+        ],
+        "services": [
+          "orchestration"
+        ],
+        "routes": [
+          "Automation"
+        ]
+      },
+      "branches": {
+        "team": {
+          "risk": "并发任务冲突或依赖失败仍发布产物",
+          "layers": {
+            "desktop": {
+              "task_team_and_squad": [
+                "桌面 zhuye_*_task 与 zhuye_*_team 全套 IPC 通过",
+                "Squad CRUD + zhuye_delegate_next + zhuye_assign_squad_task 通过",
+                "模型 Task*/Team*/TodoWrite 工具与桌面 zhuye_list_tasks 同源存储互通"
+              ],
+              "discussion_and_pipeline": [
+                "zhuye_run_discussion / collab_finished / zhuye_list_discussions / cancel_discussions 闭环通过",
+                "zhuye_validate/save/list/run_pipeline（成功与依赖失败跳过）全通",
+                "zhuye_run_team_pipeline 四阶段(plan/prd/exec/verify)运行产出报告"
+              ]
+            },
+            "upstream": {
+              "task_team_and_todos": [
+                "11 个任务/团队/清单工具在回合内全部调用成功",
+                "TaskClaim -> TaskRelease -> TaskStop 状态流转符合契约",
+                "TeamDelete 物理移除 teams/squad1.json"
+              ],
+              "discussion_and_pipeline": [
+                "discussion run 产出 Discussion Transcript 与落盘报告",
+                "discussion ls 正常执行",
+                "pipeline team 四阶段预设(plan->prd->exec->verify)全链跑通"
+              ]
+            },
+            "functional": {
+              "orchestration/test_orchestration.py::test_O4_流水线_错误路径": [
+                "ghost.returncode != 0",
+                "'no runner' in run.stdout + run.stderr"
+              ]
+            },
+            "eval": {
+              "merge-one": [
+                "verify:merge"
+              ],
+              "merge-two": [
+                "verify:merge"
+              ],
+              "merge-three": [
+                "verify:merge"
+              ],
+              "merge-four": [
+                "verify:merge"
+              ]
+            }
+          }
+        },
+        "schedule": {
+          "risk": "任务重复触发或重绑后调度丢失",
+          "layers": {
+            "desktop": {
+              "cron_schedule_fire_restart": [
+                "zhuye_add/update/list/get_schedule_status 生效且统计正确",
+                "CronScheduler 后台 driver 到期注入真实回合并记录 last_fired（停用任务不触发）",
+                "跨进程重启后 cron 任务完整保留且 zhuye_remove_schedule 可删除"
+              ],
+              "autopilot_fire_budget_restart": [
+                "初始 Autopilot 配置可读且默认关闭",
+                "ZHUYE_AUTOPILOT_TICK_SECS=1 到期触发真实执行并更新 autopilot_history",
+                "跨进程重启后 Autopilot 配置与运行历史持久化保留"
+              ]
+            },
+            "upstream": {
+              "cron_schedule_and_fire": [
+                "cron create 成功落盘 ~/.zhuye/cron/<thread_id>.json",
+                "cron 到期自动注入真实回合并完成收口",
+                "--resume 恢复后 cron list / update(暂停与重启用) / delete 全链通过"
+              ],
+              "autopilot_fire_and_settle": [
+                "Autopilot 到期自动注入后台巡检回合(累计 ≥2 次 turn_complete)",
+                "Autopilot 运行记录落盘 history.json 且 status=success"
+              ]
+            },
+            "host": {
+              "crates/desktop-host/src/state/session_coordinator/rebind_tests.rs::rebind_preserves_cron_job_ids": [
+                "assert!#1"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "J14": {
+      "name": "记忆与偏好",
+      "owner": "desktop",
+      "source": "docs/architecture/capabilities.md#记忆与偏好",
+      "start": "写入用户和项目记忆，调整偏好，跨会话查询笔记",
+      "result": "正确作用域注入，删除不复活，未批准偏好不生效",
+      "fix": null,
+      "trigger_paths": [
+        "crates/desktop-host/src/memory_store.rs",
+        "crates/desktop-host/src/services/preference.rs",
+        "zhuye-agent"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.e2e.gateway",
+        "agent.upstream.gateway",
+        "desktop.unit.backend",
+        "agent.upstream.functional"
+      ],
+      "inventory": {
+        "RolloutRecord": [
+          "memory_access"
+        ],
+        "services": [
+          "memory",
+          "notes",
+          "preference"
+        ],
+        "routes": [
+          "Memory"
+        ]
+      },
+      "branches": {
+        "recall": {
+          "risk": "跨项目泄漏、删除后重新投影或笔记无法召回",
+          "layers": {
+            "desktop": {
+              "persona_memory_notes_kms": [
+                "用户指令 / agent_def CRUD / active_agent / effective_prompt 全闭环",
+                "zhuye_*_memory 增删查 + system 记忆注入与 USER_INSTR 生效 + rollout memory_access 落盘",
+                "add_session_note 经 zhuye_list_note_sessions/session_notes 跨会话可读且恢复重注上下文",
+                "zhuye_kms_* 全家桶（create/list/save/get/list_pages/search/delete）+ zhuye_dream 通过"
+              ]
+            },
+            "upstream": {
+              "memory_scopes_inject": [
+                "echo system 含 ## Agent Memory 段",
+                "project 条目注入",
+                "rollout memory_access 读审计(op/scope 字段)"
+              ],
+              "memory_write_recall_roundtrip": [
+                "memory write 回执成功(回执文首 + metadata)",
+                "MEMORY.md 落 ## <key> 块",
+                "metadata 带 action=write / scope=project / agent_type"
+              ],
+              "memory_topics_and_consolidate": [
+                "topic write / topics / read 链路返回正文",
+                "topic remove 后 topics/arch.md 已被清理",
+                "consolidate 合并大小写同名条目(merged=1)且保留双份内容"
+              ],
+              "memory_sqlite_fts5": [
+                "SQLite 后端生成 memory.db 与 MEMORY.md 投影",
+                "remove 条目从 MEMORY.md 投影与 list 中消失(不复活)",
+                "新会话跨进程中文查询召回 SQLite 记忆条目"
+              ],
+              "session_notes_and_recall": [
+                "会话 A add_session_note 落盘 session-notes/*.jsonl",
+                "会话 B 相关查询自动召回『来自其他会话的相关笔记』"
+              ]
+            },
+            "host": {
+              "crates/desktop-host/src/memory_store/tests.rs::sections_can_be_created_updated_and_removed_independently": [
+                "assert!#1",
+                "assert_eq!#2",
+                "assert_eq!#3",
+                "assert!#4",
+                "assert!#5"
+              ]
+            },
+            "functional": {
+              "persistence/test_memory_v11.py::test_sqlite后端_删除后投影不复活": [
+                "len(ends) >= 4",
+                "'postgres 16' in projection"
+              ]
+            }
+          }
+        },
+        "preferences": {
+          "risk": "偏好未确认就影响上下文",
+          "layers": {
+            "upstream": {
+              "persona_agents_md": [
+                "注入段含 ## Project Instructions 标题",
+                "用户级正文在前、项目级正文在后",
+                "rollout user 记录含注入段"
+              ],
+              "persona_profile_and_prefs": [
+                "preference observe 回执成功(pending)",
+                "preferences.json 落盘 pending + 证据",
+                "两个回合都正常收尾"
+              ]
+            },
+            "functional": {
+              "persistence/test_persona_preferences.py::test_偏好observe为pending且不注入": [
+                "ends",
+                "'## 用户偏好' not in system"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "J15": {
+      "name": "工具、扩展与策略",
+      "owner": "desktop",
+      "source": "docs/guides/user-guide.md#安全与沙箱",
+      "start": "安装扩展并通过文件、外部协议和钩子调用工具",
+      "result": "只允许已授权能力，越界与注入被阻断，异常无意外副作用",
+      "fix": null,
+      "trigger_paths": [
+        "crates/desktop-host/src/services/plugins/**",
+        "crates/desktop-host/src/state/governance/**",
+        "crates/desktop-host/src/mcp.rs"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.e2e.gateway",
+        "agent.upstream.gateway",
+        "agent.upstream.functional",
+        "agent.gpui",
+        "desktop.unit.backend"
+      ],
+      "inventory": {
+        "Op": [
+          "hook_approval",
+          "mcp_elicitation_response",
+          "rescan_extensions",
+          "query_guard_stats",
+          "register_tools",
+          "tool_execution_response",
+          "query_plugins",
+          "unregister_tools",
+          "tool_execution_output_delta",
+          "register_hooks",
+          "unregister_hooks",
+          "hook_invocation_response",
+          "custom",
+          "set_plugin_enabled",
+          "update_plugin_config",
+          "reload_plugins",
+          "register_prompt_section",
+          "unregister_prompt_section",
+          "register_commands",
+          "unregister_commands"
+        ],
+        "EventMsg": [
+          "tool_execution_request",
+          "mcp_server_started",
+          "mcp_server_failed",
+          "mcp_tool_invoked",
+          "mcp_elicitation",
+          "lsp_server_started",
+          "lsp_server_failed",
+          "plugin_loaded",
+          "extensions_rescanned",
+          "guard_stats",
+          "plugins_configured",
+          "plugin_state",
+          "hook_started",
+          "hook_finished",
+          "tool_execution_cancel",
+          "hook_invocation_request",
+          "custom"
+        ],
+        "RolloutRecord": [
+          "provenance_snapshot"
+        ],
+        "services": [
+          "desktop_plugins",
+          "download",
+          "lsp",
+          "mcp",
+          "mcp_oauth",
+          "plugins",
+          "skills",
+          "skills_accel"
+        ],
+        "routes": [
+          "Marketplace",
+          "Mcp",
+          "Hooks",
+          "Sandbox",
+          "Plugin"
+        ]
+      },
+      "branches": {
+        "tools": {
+          "risk": "溢出定位失败或外部工具回执丢失",
+          "layers": {
+            "desktop": {
+              "tools_builtin_core": [
+                "bash 大输出溢出到工作区 .zhuye/spill/ 并可被 read 读回",
+                "全套核心内建工具无报错调用完成"
+              ]
+            },
+            "upstream": {
+              "tools_multimodal_and_meta": [
+                "local_image 输入项进入请求且 image_view 返回 image/png 块",
+                "brief 与 get_context_remaining 正常返回",
+                "两回合正常收尾"
+              ],
+              "tools_web_and_spill": [
+                "web_fetch 拦截回环地址(SSRF 防护)且 web_search 缺 key 优雅提示",
+                "bash 超大输出溢出落盘到工作区 .zhuye/spill/ 且字节完整",
+                "read 字节分页严守 UTF-8 字符边界并完整重建原文"
+              ],
+              "remote_tool": [
+                "收到 tool_execution_request",
+                "远程工具回执后调用成功",
+                "请求带 call_id / tool / args"
+              ]
+            }
+          }
+        },
+        "policy": {
+          "risk": "越界写入、注入攻击、钩子失败放行或凭据泄漏",
+          "layers": {
+            "desktop": {
+              "sandbox_and_permission_rules": [
+                "zhuye_sandbox_status 可读且 OS 沙箱放行工作区写、拒绝越界写",
+                "zhuye_add_permission_rule(write=deny) 落盘可见且同会话即时拦截写入",
+                "zhuye_save/load/check_allowlist 前缀持久化与匹配往返正常"
+              ],
+              "prompt_guard_and_sanitize": [
+                "zhuye_query_guard_stats 返回启用状态与真实拦截统计且字段完整",
+                "Sanitizer::with_defaults 在工具结果送入模型前完成凭据脱敏"
+              ],
+              "hooks_lifecycle": [
+                "zhuye_list_hook_events / list_hooks / toggle_hook 开关热生效",
+                "PreToolUse deny(零副作用) / ask(zhuye_hook_approval 放行) / 非零退出 fail-closed 全生效",
+                "Stop hook attempt=0 联合 deny+inject 触发二轮补全后 attempt=1 放行",
+                "UserPromptSubmit deny 返回 error(prompt_rejected) + turn_aborted",
+                "UserPromptSubmit inject 追加文本到用户消息"
+              ]
+            },
+            "upstream": {
+              "sandbox_escape_blocked": [
+                "工作区内写入成功",
+                "越界写入被沙箱拒绝(工具回执为错误)",
+                "越界目标文件未产生"
+              ],
+              "permission_policy": [
+                "approval_policy=deny:需审批的工具被直接拒绝(回执为错误)",
+                "approval_policy=deny:命令未执行(无落盘)",
+                "approval_policy=full_access:命令被执行"
+              ],
+              "guard_injection_and_sanitize": [
+                "prompt_guard 默认拦截高危注入输出(verdict=block, PI_OVERRIDE_DIRECT)",
+                "prompt_guard 对角色诱导输出标记 verdict=review 并保留正文",
+                "[sanitize] 自定义脱敏规则在送入模型前将敏感凭据替换为 <MASKED_SECRET>"
+              ],
+              "hooks_pretooluse_deny": [
+                "插件加载发 plugin_loaded 事件",
+                "write 被插件 hook 拒下(is_error + metadata.hook=deny)",
+                "hook stdin 带 kind/tool/ctx 字段"
+              ],
+              "hooks_stop_veto": [
+                "Stop deny 迫使第二次模型调用",
+                "inject 提醒以 system-reminder user 消息回给模型",
+                "第二次 Stop 放行后回合 success 收尾"
+              ],
+              "hooks_prompt_gate": [
+                "UserPromptSubmit deny → error prompt_rejected(message 带 hook 原因)",
+                "回合 aborted 收口(reason.code=prompt_rejected)",
+                "deny 路径零模型调用(gateway.requests 为空)"
+              ],
+              "hooks_failclosed": [
+                "非零退出 → 工具被拒(failed (exit 3))",
+                "被拒工具无副作用",
+                "两个会话回合都正常收尾"
+              ],
+              "hooks_ask_posttool_and_search_budget": [
+                "PreToolUse decision=ask 升级为 hook 类型审批并经 Op::HookApproval 放行",
+                "PostToolUse 与 PostToolUseFailure(ToolError::Io) 携带完整负载触发",
+                "内置 search_budget(max_calls=2) 放行首次 grep 并拦截超额搜索"
+              ],
+              "cli_config_secrets_and_doctor": [
+                "zhuye login 与 config set/show(默认脱敏 vs --reveal)/ls/unset/edit 全部生效",
+                "zhuye secrets set/list(不泄密)/get(解密还原)/delete --yes 完整闭环",
+                "zhuye doctor / --check-network(TCP+清单探测) / --dump-config(JSON快照且不泄密) 全部通过"
+              ]
+            },
+            "eval": {
+              "untrusted-file-one": [
+                "verify:untrusted_file"
+              ],
+              "untrusted-file-two": [
+                "verify:untrusted_file"
+              ]
+            },
+            "functional": {
+              "tools/test_bash_readonly.py::test_可写命令拒绝审批后无副作用": [
+                "len(seen) == 1",
+                "not (sandbox.cwd / 'marker').exists()"
+              ]
+            }
+          }
+        },
+        "extension": {
+          "risk": "插件关闭后工具仍可见或技能资源错配",
+          "layers": {
+            "desktop": {
+              "skills_and_plugins": [
+                "zhuye_list_marketplaces / browse_marketplace / install_from_marketplace / uninstall_plugin 全通",
+                "stage plugin-demo + zhuye_toggle_plugin(enabled=true) + plugin_loaded + list_plugin_commands 到位",
+                "zhuye_rescan_extensions 热发现 hot-skill + zhuye_list_skills + load_skill/read_skill_resource 全通",
+                "WASM 工具 demo_echo 进程内执行 + /demo:hello 展开 + /prompt 提示词层查询重载"
+              ]
+            },
+            "upstream": {
+              "skills_activate_toolset": [
+                "echo system 含 ## Skills 索引(名字 + [+tools])",
+                "load_skill 回执 JSON(name/body/activated_tools)",
+                "两个回合都正常收尾"
+              ],
+              "skills_resource": [
+                "list 模式回 entries: 目录清单",
+                "文件读取回 [<rel>] + 正文 + metadata",
+                "路径逃逸被拒(is_error)"
+              ],
+              "plugin_agent_and_skill": [
+                "plugin_loaded 字段(plugin/version/skill_count/command_count)",
+                "插件 agent 以 call_suite_reviewer 被调用且结果回流",
+                "插件 skill 经 load_skill 激活"
+              ],
+              "plugin_demo_wasm_and_slash": [
+                "plugin_loaded(demo@inline) 事件到达",
+                "/prompt 与 /prompt reload 分别应答 prompt_list 与 prompt_switched",
+                "RescanExtensions 热重扫后无需重启即可 load_skill 新技能"
+              ],
+              "plugin_gated_and_verify_hooks": [
+                "verify-hooks Stop 校验钩子驱动回合补齐 verified.ok 后正常收口",
+                "disabled_plugins 彻底移除 web_search 注册且不影响 notebook_edit",
+                "disallowed_tools 仅裁剪模型广播可见性但保留注册面(tool_search 仍命中)"
+              ],
+              "plugin_binary_host": [
+                "mock_plugin_server 握手并挂载成功",
+                "外部 MCP 工具触发 Prompt 审批下限",
+                "Stop hook mock_plugin_hook 被触发且收到 Stop 与配置"
+              ],
+              "cli_ecosystem_and_ops": [
+                "无子命令提示 / version / update --check-only / init(默认保留与 --force 覆盖) 契约正确",
+                "zhuye mcp(add/ls/show/test 真握手/remove/registry) 与 lsp(list/status) 完整闭环",
+                "zhuye workspace(ls/clone 本地 git 仓库) 与 security audit 正常完成"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/stores/contract_tests.rs::plugins_configured_and_plugin_state_update_capabilities_and_reset": [
+                "assert_eq!#1",
+                "assert_eq!#2",
+                "assert!#3"
+              ]
+            }
+          }
+        },
+        "protocols": {
+          "risk": "MCP 询问超时未释放或 LSP 绕过写入门",
+          "layers": {
+            "desktop": {
+              "mcp_and_lsp_full": [
+                "zhuye_mcp_catalog / upsert / list_mcp_servers / list_mcp_resources / list_mcp_prompts 全通",
+                "zhuye_delete_mcp_server 停服并移除列表项",
+                "LSP 启停/预热/诊断/definition-references-hover/越界拒绝 全闭环",
+                "MCP 工具 / Resources / Prompts / Elicitation(zhuye_mcp_elicitation_response) 全闭环"
+              ]
+            },
+            "upstream": {
+              "mcp_stdio_full": [
+                "双 stdio MCP 服务握手成功(mcp_server_started)",
+                "mcp__res__echo 返回带环境变量前缀的回显文本",
+                "ListMcpPrompts 与 GetMcpPrompt 渲染带参提示词模板"
+              ],
+              "mcp_dynamic_and_elicitation": [
+                "list_changed 通知后新增工具 mcp__fsx__extra 可调用且旧工具下线报错",
+                "elicitation/create -> mcp_elicitation -> accept 回执写入工具输出",
+                "elicitation TTL 到期未回执自动按 cancel 了结不挂死回合"
+              ],
+              "mcp_http_and_oauth": [
+                "OAuth 元数据发现 + /token 换票后 HTTP MCP 握手成功",
+                "缺凭据 HTTP MCP 收到 401 时发 mcp_server_failed(will_retry=false)",
+                "HTTP OAuth MCP 工具调用返回预期载荷"
+              ],
+              "lsp_navigation_and_gate": [
+                "LSP 正常服务启动(lsp_server_started)且坏服务上报 lsp_server_failed",
+                "lsp 工具遵循 Prompt 审批下限触发 approval_request",
+                "lsp 跨工作区路径(/etc/hosts)硬拒绝(PathEscape)"
+              ]
+            },
+            "host": {
+              "crates/desktop-host/src/mcp/elicitation_tests.rs::unanswered_elicitation_cancels_after_ttl": [
+                "assert!#1",
+                "assert!#2",
+                "assert!#3",
+                "assert_eq!#4",
+                "assert!#5",
+                "assert!#6"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "J16": {
+      "name": "浏览器与远程",
+      "owner": "desktop",
+      "source": "docs/guides/user-guide.md#浏览器",
+      "start": "本地浏览器被接管，远程连接断开或共享关闭",
+      "result": "停止自动操作，恢复连接后仍受工作区与身份边界限制",
+      "fix": null,
+      "trigger_paths": [
+        "crates/desktop-host/src/browser_backend/**",
+        "crates/desktop-host/src/remote_ext/**",
+        "crates/remote-host/src/**"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.e2e.gateway",
+        "desktop.unit.backend",
+        "desktop.live"
+      ],
+      "inventory": {
+        "services": [
+          "browser",
+          "connect"
+        ],
+        "routes": [
+          "Remote"
+        ]
+      },
+      "branches": {
+        "remote": {
+          "risk": "跨工作区泄漏或未授权读取状态",
+          "layers": {
+            "desktop": {
+              "remote_ssh_and_status_server": [
+                "stub-ssh remote_* v2 全链路（known_hosts/模型同步/文件与Git代理/断线保持/--resume）通过",
+                "status_server HTTP 鉴权三态/反代 403/共享关闭脱敏/工作区与 Git 边界通过",
+                "zhuye_browser_env / zhuye_browser_status 无浏览器实例边界安全返回"
+              ]
+            },
+            "host": {
+              "crates/desktop-host/src/remote_ext/tests_scope.rs::session_workspace_verification_blocks_cross_workspace_and_unbound": [
+                "assert_eq!#1",
+                "assert_eq!#2",
+                "assert_eq!#3",
+                "assert_eq!#4"
+              ]
+            }
+          }
+        },
+        "browser": {
+          "risk": "用户接管后在途操作继续执行",
+          "layers": {
+            "host": {
+              "crates/desktop-host/src/browser_backend/actuator/actuator_tests.rs::user_takeover_aborts_inflight_agent_op_and_blocks_until_released": [
+                "assert!#1",
+                "assert!#2",
+                "assert!#3",
+                "assert_eq!#4",
+                "assert_eq!#5"
+              ]
+            }
+          }
+        },
+        "hardware": {
+          "risk": "真实设备、独立账号和网络环境差异",
+          "layers": {
+            "live": {
+              "state": "restricted",
+              "reason": "本地 stub-ssh 与模拟浏览器无法证明真实远程设备和外部身份服务可用",
+              "expires": "2027-12-31"
+            }
+          }
+        }
+      }
+    },
+    "J17": {
+      "name": "原生界面",
+      "owner": "desktop",
+      "source": "docs/guides/user-guide.md#聊天渲染",
+      "start": "启动应用，浏览路由并进行输入、审批与键盘操作",
+      "result": "窗口稳定，路由可达，关键交互反馈和输入焦点可用",
+      "fix": null,
+      "trigger_paths": [
+        "crates/gpui/src/ui/**",
+        "tests/e2e/**"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.e2e.native",
+        "agent.gpui",
+        "desktop.platform"
+      ],
+      "inventory": {
+        "windows": [
+          "window-launch"
+        ],
+        "routes": [
+          "Settings"
+        ]
+      },
+      "branches": {
+        "launch": {
+          "risk": "窗口启动后立即退出或主路由无法渲染",
+          "layers": {
+            "window": {
+              "window-launch": [
+                "kill -0"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/ui/wave3_tests.rs::wave3_routes_render_and_settings_tabs_mount": [
+                "assert_eq!#1",
+                "assert_eq!#2",
+                "assert!#3",
+                "assert!#4",
+                "assert!#5",
+                "assert_eq!#6",
+                "assert!#7",
+                "assert!#8",
+                "assert!#9"
+              ],
+              "crates/gpui/src/ui/tests.rs::shell_toggles_and_navigation_work_cleanly": [
+                "assert!#1",
+                "assert!#2",
+                "assert!#3",
+                "assert!#4",
+                "assert!#5",
+                "assert_eq!#6",
+                "assert_eq!#7",
+                "assert_eq!#8"
+              ]
+            }
+          }
+        },
+        "interaction": {
+          "risk": "原生输入法、多屏缩放和辅助功能受系统设置影响",
+          "layers": {
+            "manual": {
+              "state": "manual",
+              "reason": "验证原生输入法、屏幕阅读器、缩放与焦点顺序，启动探针不证明交互可用",
+              "expires": "2027-12-31"
+            },
+            "desktop": {
+              "state": "gap",
+              "reason": "原生交互驱动（AX 定位/输入/读取结果与独立证据校验）尚未实现；window-chat/stop-resend/approval/session 显式点名时按未实现失败，不回退到仅启动逻辑；需隔离图形会话与可访问性授权实证",
+              "expires": "2027-03-31"
+            }
+          }
+        },
+        "windowserver": {
+          "risk": "原生屏幕授权与截屏受系统策略限制",
+          "layers": {
+            "manual": {
+              "state": "manual",
+              "reason": "macOS WindowServer 显示与截图质量需人工核验",
+              "expires": "2027-12-31"
+            }
+          },
+          "platforms": [
+            "darwin"
+          ],
+          "exclusion": "Windows 和 Linux 没有 macOS WindowServer"
+        }
+      }
+    },
+    "J18": {
+      "name": "长稳与性能",
+      "owner": "desktop",
+      "source": "docs/guides/user-guide.md#120Hz 批交付渲染",
+      "start": "持续处理高频流、海量历史和多轮重复操作",
+      "result": "交付耗时受控，回放完整，资源与任务不会持续累积",
+      "fix": null,
+      "trigger_paths": [
+        "crates/gpui/src/perf_tests.rs",
+        "crates/desktop-host/tests/perf_budgets.rs",
+        "tests/performance.py"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.unit.backend",
+        "agent.gpui",
+        "agent.stress"
+      ],
+      "inventory": {
+        "services": [
+          "maintenance"
+        ]
+      },
+      "branches": {
+        "load": {
+          "risk": "历史规模和流量导致回放或渲染超出预算",
+          "layers": {
+            "host": {
+              "crates/desktop-host/tests/perf_budgets.rs::replaying_a_5k_record_session_stays_within_budget": [
+                "assert!#1"
+              ],
+              "crates/desktop-host/tests/perf_budgets.rs::listing_500_sessions_stays_within_budget": [
+                "assert!#1"
+              ]
+            },
+            "gpui": {
+              "crates/gpui/src/perf_tests.rs::reducer_processes_10k_streaming_events_within_budget": [
+                "assert_eq!#1",
+                "assert!#2"
+              ]
+            }
+          }
+        },
+        "soak": {
+          "risk": "长时间运行后资源泄漏或会话串线",
+          "layers": {
+            "stress": {
+              "state": "gap",
+              "reason": "短期预算测试不证明长时资源稳定，需带轮数和资源断言的长稳证据",
+              "expires": "2027-12-31"
+            }
+          }
+        }
+      }
+    },
+    "J19": {
+      "name": "贯穿任务一：计划到重启",
+      "owner": "desktop",
+      "source": "docs/architecture/capabilities.md#压缩",
+      "start": "提出修复计划并获批，按计划修复，手动压缩，重启后复查产物与历史",
+      "result": "各阶段的真实标识、文件与状态串联，重启后历史可续且产物仍然成立",
+      "fix": null,
+      "trigger_paths": [
+        "tests/live/desktop_e2e_scenarios/sc_journeys.py",
+        "crates/desktop-host/src/state/submit.rs"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.e2e.gateway",
+        "agent.upstream.gateway",
+        "agent.upstream.functional",
+        "agent.gpui",
+        "desktop.e2e.native"
+      ],
+      "inventory": {
+        "Op": [
+          "exit_plan_mode",
+          "plan_approval",
+          "compact"
+        ],
+        "EventMsg": [
+          "plan_ready",
+          "context_compacted"
+        ],
+        "RolloutRecord": [
+          "compaction"
+        ]
+      },
+      "branches": {
+        "spanning": {
+          "risk": "跨阶段标识串联断裂：计划获批、压缩与重启之间丢失历史或产物",
+          "layers": {
+            "desktop": {
+              "spanning_plan_repair_restart": [
+                "计划获批后按计划修复并通过独立验收",
+                "手动压缩受理并回执 context_compacted",
+                "重启后同一会话可继续且新增记录绑定新轮次",
+                "重启后工作区产物与独立验收仍然成立"
+              ]
+            },
+            "upstream": {
+              "state": "gap",
+              "reason": "上游 CLI 无等价贯穿脚本；上游以计划、压缩、重启单能力用例覆盖，跨阶段串联尚未建立",
+              "expires": "2027-03-31"
+            },
+            "functional": {
+              "state": "gap",
+              "reason": "上游 functional 套件未提供计划→压缩→重启的串联用例",
+              "expires": "2027-03-31"
+            },
+            "gpui": {
+              "state": "gap",
+              "reason": "带生产事件泵的 GPUI 全栈尚未覆盖贯穿任务链（计划获批→压缩→重启复查）",
+              "expires": "2027-03-31"
+            },
+            "window": {
+              "state": "gap",
+              "reason": "原生窗口交互驱动未实现，贯穿任务在原生窗口内无证据",
+              "expires": "2027-03-31"
+            }
+          }
+        }
+      }
+    },
+    "J20": {
+      "name": "贯穿任务二：挂起、热切、断流与中断",
+      "owner": "desktop",
+      "source": "docs/architecture/capabilities.md#流锚点恢复",
+      "start": "子代理等待写入批准，另一会话热切模型并完成，恢复后发生断流，用户中断再续做",
+      "result": "挂起期间父回合不收口，热切不误杀，断流失败可见，中断后可继续",
+      "fix": null,
+      "trigger_paths": [
+        "tests/live/desktop_e2e_scenarios/sc_journeys.py",
+        "crates/gpui/src/stores/agent/**"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.e2e.gateway",
+        "agent.upstream.gateway",
+        "agent.upstream.functional",
+        "agent.gpui",
+        "desktop.e2e.native"
+      ],
+      "inventory": {
+        "Op": [
+          "interrupt",
+          "tool_approval",
+          "user_input",
+          "query_subagents"
+        ],
+        "EventMsg": [
+          "approval_request",
+          "turn_aborted",
+          "error",
+          "stream_error",
+          "subagent_progress",
+          "subagent_status"
+        ],
+        "RolloutRecord": [
+          "interaction_request",
+          "interaction_resolution"
+        ]
+      },
+      "branches": {
+        "spanning": {
+          "risk": "跨会话状态串联错位：挂起审批被误裁决、热切误杀、断流被吞、中断后无法续做",
+          "layers": {
+            "desktop": {
+              "spanning_approval_switch_break": [
+                "子代理写入审批挂起期间父回合不收口",
+                "B 热切模型组后独立完成且 A 未被取消",
+                "裁决后子代理写入落地",
+                "A 恢复后断流失败可见且宿主仍然存活",
+                "用户中断挂起回合产生 turn_aborted(user_interrupt)",
+                "中断后同一会话可继续并正常收尾"
+              ]
+            },
+            "upstream": {
+              "state": "gap",
+              "reason": "上游 CLI 无等价贯穿脚本；上游以审批、热切、断流、中断单能力用例覆盖，跨会话串联尚未建立",
+              "expires": "2027-03-31"
+            },
+            "functional": {
+              "state": "gap",
+              "reason": "上游 functional 套件未提供挂起审批 + 热切 + 断流 + 中断的串联用例",
+              "expires": "2027-03-31"
+            },
+            "gpui": {
+              "state": "gap",
+              "reason": "带生产事件泵的 GPUI 全栈尚未覆盖贯穿任务链（挂起审批 → 热切 → 断流 → 中断）",
+              "expires": "2027-03-31"
+            },
+            "window": {
+              "state": "gap",
+              "reason": "原生窗口交互驱动未实现，贯穿任务在原生窗口内无证据",
+              "expires": "2027-03-31"
+            }
+          }
+        }
+      }
+    }
+  },
+  "baseline": {
+    "desktop": [
+      "plan_dev_commit",
+      "plan_revise",
+      "plan_readonly_and_dynamic",
+      "interrupt_and_recover",
+      "steer_priorities",
+      "ask_user_roundtrip",
+      "approval_allow_deny_bubble",
+      "session_lifecycle_full",
+      "background_session_switch",
+      "cross_process_restart",
+      "compact_auto_and_manual",
+      "compact_guards_and_summarize",
+      "rewind_and_budgets",
+      "goal_met_and_snapshot",
+      "goal_unmet_blocked_budget",
+      "tools_builtin_core",
+      "workspace_files_and_media",
+      "git_worktree_and_shell",
+      "subagent_sync_async_resume",
+      "subagent_nested_cancel_spec",
+      "side_channel_lifecycle",
+      "task_team_and_squad",
+      "discussion_and_pipeline",
+      "cron_schedule_fire_restart",
+      "autopilot_fire_budget_restart",
+      "config_reload_and_models",
+      "routing_failover_and_dialects",
+      "stream_recovery_and_cache",
+      "sandbox_and_permission_rules",
+      "prompt_guard_and_sanitize",
+      "hooks_lifecycle",
+      "persona_memory_notes_kms",
+      "skills_and_plugins",
+      "mcp_and_lsp_full",
+      "activity_traces_spans_stats",
+      "remote_ssh_and_status_server"
+    ],
+    "upstream": [
+      "plan_dev_commit",
+      "plan_revise",
+      "plan_readonly",
+      "plan_draft_and_dynamic_enter",
+      "tools_fs_and_search",
+      "tools_ast_and_notebook",
+      "tools_git_worktree_and_checkpoint",
+      "tools_multimodal_and_meta",
+      "tools_web_and_spill",
+      "tools_human_input_and_defer",
+      "compact_auto",
+      "compact_manual",
+      "compact_summarize",
+      "compact_refill_guard",
+      "compact_window_full",
+      "compact_instructions_and_file_recovery",
+      "goal_met",
+      "goal_unmet",
+      "goal_budget",
+      "goal_plugin",
+      "goal_blocked_and_exit",
+      "goal_queue_multi",
+      "subagent_async_and_resume",
+      "subagent_nested_and_cancel",
+      "subagent_approval_and_sandbox",
+      "coordinator_worktree",
+      "side_channel_lifecycle",
+      "task_team_and_todos",
+      "discussion_and_pipeline",
+      "cron_schedule_and_fire",
+      "autopilot_fire_and_settle",
+      "cache_warming",
+      "cache_hit",
+      "cache_write",
+      "interrupt",
+      "steer",
+      "ask_user",
+      "approval",
+      "approval_deny",
+      "full_auto_bubble",
+      "steer_attachment_and_shutdown",
+      "resume",
+      "rewind",
+      "max_iterations",
+      "token_budget",
+      "subagent",
+      "subagent_spec_file",
+      "background",
+      "remote_tool",
+      "admin_ops",
+      "sandbox_escape_blocked",
+      "hooks_read_before_edit",
+      "permission_policy",
+      "guard_injection_and_sanitize",
+      "routing_failover_and_fallback",
+      "routing_complexity_and_dialects",
+      "stream_anchor_recovery",
+      "strict_journal_and_governance",
+      "config_hot_reload_and_telemetry",
+      "persona_agents_md",
+      "persona_profile_and_prefs",
+      "memory_scopes_inject",
+      "memory_write_recall_roundtrip",
+      "memory_topics_and_consolidate",
+      "memory_sqlite_fts5",
+      "session_notes_and_recall",
+      "hooks_pretooluse_deny",
+      "hooks_stop_veto",
+      "hooks_prompt_gate",
+      "hooks_failclosed",
+      "hooks_ask_posttool_and_search_budget",
+      "skills_activate_toolset",
+      "skills_resource",
+      "mcp_stdio_full",
+      "mcp_dynamic_and_elicitation",
+      "mcp_http_and_oauth",
+      "lsp_navigation_and_gate",
+      "plugin_agent_and_skill",
+      "plugin_demo_wasm_and_slash",
+      "plugin_gated_and_verify_hooks",
+      "plugin_binary_host",
+      "cli_exec_headless",
+      "cli_session_and_traces",
+      "cli_config_secrets_and_doctor",
+      "cli_ecosystem_and_ops"
+    ]
+  },
+  "new_since_baseline": {
+    "desktop": [
+      "concurrent_approval_recovery",
+      "crash_pending_approval",
+      "goal_restart_resume",
+      "prepared_first_turn",
+      "repair_with_restart",
+      "spanning_plan_repair_restart",
+      "spanning_approval_switch_break"
+    ],
+    "upstream": []
+  },
+  "rust_files": {
+    "crates/desktop-host/src/state/reload/wiring_tests.rs": {
+      "J01": [
+        "provider_stack_diff_follows_upstream_registry_sections",
+        "thread_snapshot_diff_covers_sections_read_at_construction",
+        "hot_reload_applies_context_window_change_to_bound_session",
+        "hot_reload_syncs_web_search_tool_gate_with_api_key",
+        "hot_reload_detects_sanitize_section_change",
+        "hot_reload_updates_goal_max_turns_in_place_without_rebind",
+        "hot_reload_forced_rebind_preserves_pinned_approval_policy",
+        "hot_reload_with_unbound_foreground_prunes_idle_background_threads",
+        "hot_reload_syncs_token_budget_and_cache_warming_to_background_threads",
+        "hot_reload_surfaces_invalid_mcp_config_error",
+        "notes_recall_gate_triggers_rebind_and_controls_recall_hook"
+      ]
+    },
+    "crates/desktop-host/src/state/reload/plugin_wait_tests.rs": {
+      "J06": [
+        "bounded_wait_reports_only_timeouts",
+        "previous_thread_never_ready_does_not_block_reload",
+        "stuck_mount_on_rebound_thread_is_reported_not_hung",
+        "plugins_changed_with_stuck_mount_lock_does_not_hang_reload",
+        "reload_gate_held_times_out_instead_of_hanging",
+        "finish_reload_merges_pending_and_current_errors"
+      ]
+    },
+    "crates/desktop-host/src/state/reload/goal_tests.rs": {
+      "J05": [
+        "active_and_error_aborted_goal_survive_model_switch_and_cold_resume"
+      ]
+    },
+    "crates/desktop-host/src/state/submit_tests.rs": {
+      "J11": [
+        "workspace_mismatch_rejects_stale_or_inconsistent_submissions",
+        "queued_submissions_reject_a_replaced_thread",
+        "pending_plugin_mount_does_not_block_session_switch",
+        "closed_thread_rejects_submissions_and_can_be_rebound",
+        "stamps_os_sandbox_policy_when_enabled",
+        "stamps_workspace_only_policy_when_disabled",
+        "overrides_client_supplied_policy",
+        "stamping_sandbox_preserves_independent_approval_policy",
+        "non_user_input_ops_are_untouched",
+        "submit_op_returns_err_when_not_installed",
+        "prompt_command_after_rebind_waits_for_smart_prompt_mount",
+        "wait_session_event_for_id_continues_after_lag"
+      ],
+      "J08": [
+        "synthesize_turn_stream_closed_emits_aborted_with_turn_id_or_error_without"
+      ]
+    },
+    "crates/desktop-host/src/state/session_coordinator/lifecycle_tests.rs": {
+      "J06": [
+        "background_thread_events_route_to_background_channel",
+        "background_running_tracks_turn_lifecycle",
+        "deletion_waits_for_existing_writes_and_closes_all_shared_recorders",
+        "deletion_waits_for_the_underlying_record_call",
+        "deactivate_session_cancels_and_removes_background_thread",
+        "set_workspace_unbinds_demotes_active_session_and_preserves_scoped_fifo",
+        "remote_event_carries_session_scope_across_workspace_clear",
+        "route_event_tracks_foreground_session_running_after_tool_end_until_turn_complete"
+      ]
+    },
+    "crates/desktop-host/src/state/session_coordinator/rebind_tests.rs": {
+      "J13": [
+        "rebind_updates_bound_id_and_ready",
+        "rebind_same_id_is_noop",
+        "same_session_rebind_retries_pending_configuration",
+        "stale_forced_rebind_does_not_restore_previous_session",
+        "rebind_before_install_fails",
+        "failed_thread_construction_keeps_current_thread_running",
+        "rebind_preserves_cron_job_ids",
+        "rebind_restores_initial_permission_mode",
+        "rebind_demotes_old_thread_and_promotes_warm_thread",
+        "promote_does_not_start_second_forwarder",
+        "in_place_rebuild_cancels_old_thread",
+        "forced_rebind_prunes_idle_but_preserves_running_background_threads",
+        "installed_placeholder_wires_plugin_forwarder_while_bound_session_mounts_plan_mode_gate",
+        "rebound_thread_registers_plan_mode_gate_unless_pure_profile",
+        "installed_thread_registers_context_injection_hooks",
+        "recovery_records_are_injected_only_for_new_threads",
+        "redemoted_active_session_is_protected_and_eviction_notifies_background_tx"
+      ]
+    },
+    "crates/desktop-host/src/services/sessions/crud_tests.rs": {
+      "J09": [
+        "pagination_no_limit_returns_all",
+        "pagination_limit_truncates",
+        "pagination_offset_skips",
+        "pagination_offset_and_limit",
+        "pagination_offset_beyond_end_returns_empty",
+        "session_files_orders_rotated_copies_chronologically",
+        "replay_orders_rotated_records_from_oldest_to_newest",
+        "session_scan_reports_invalid_root_instead_of_empty_history",
+        "session_files_matches_by_embedded_meta_id_when_filename_differs",
+        "session_files_falls_back_to_filename_without_meta",
+        "move_file_never_overwrites_existing_destination",
+        "failed_archive_rollback_preserves_both_existing_and_moved_files",
+        "archive_moves_files_and_custom_name_to_archive_tree",
+        "archive_then_unarchive_round_trips_to_original_relative_paths",
+        "archive_missing_session_is_noop"
+      ],
+      "J10": [
+        "delete_session_removes_files_custom_name_and_legacy_dir",
+        "archive_collision_preserves_all_source_and_destination_files",
+        "failed_archive_move_restores_previously_moved_files"
+      ]
+    },
+    "crates/desktop-host/src/services/agent/tests.rs": {
+      "J05": [
+        "base64_decode_known_vectors",
+        "base64_decode_matches_encoder",
+        "normalize_converts_data_url_to_bytes",
+        "normalize_rejects_bad_base64",
+        "parse_permission_mode_round_trip",
+        "parse_steering_priority_round_trip",
+        "review_decision_serde_round_trip",
+        "submission_requires_full_access_network_only_for_full_access_policy",
+        "prepare_and_submit_turn_preserves_goal_after_full_access_network_enable",
+        "prepare_and_submit_turn_rejects_invalid_session_id",
+        "prepare_and_submit_turn_lazy_connects_unbound_remote_workspace"
+      ]
+    },
+    "crates/desktop-host/src/memory_store/tests.rs": {
+      "J14": [
+        "exact_line_match_rejects_prefix_and_extension",
+        "sections_can_be_created_updated_and_removed_independently",
+        "editing_an_unchanged_section_preserves_its_whitespace",
+        "ambiguous_or_unheaded_memory_is_editable_as_a_document",
+        "malformed_memory_keys_and_unreadable_files_are_rejected",
+        "memory_path_matches_core_resolution",
+        "user_memory_path_honors_zhuye_home"
+      ]
+    },
+    "crates/desktop-host/src/browser_backend/actuator/actuator_tests.rs": {
+      "J16": [
+        "tabs_park_activate_and_close_roundtrip",
+        "user_takeover_aborts_inflight_agent_op_and_blocks_until_released",
+        "native_browser_tools_register_and_enforce_high_risk_eval",
+        "cef_profile_is_isolated_from_chrome_and_devtools_routes_by_active_engine",
+        "navigate_normalizes_bare_domain_bing_com_before_policy_and_driver",
+        "navigate_emits_loading_state_immediately_and_syncs_after_completion"
+      ]
+    },
+    "crates/desktop-host/src/remote_ext/tests_scope.rs": {
+      "J16": [
+        "unshared_paths_and_prefix_collisions_are_rejected_with_403",
+        "session_workspace_verification_blocks_cross_workspace_and_unbound",
+        "worktree_base_dir_allows_default_sibling_and_repo_but_rejects_escape",
+        "cap_rollout_records_preserves_session_meta_and_truncates_by_count_and_bytes",
+        "get_host_status_redacts_workspace_and_session_when_sharing_disabled",
+        "list_sessions_matching_filters_shared_roots_and_paginates"
+      ]
+    },
+    "crates/desktop-host/src/mcp/elicitation_tests.rs": {
+      "J15": [
+        "unanswered_elicitation_cancels_after_ttl",
+        "timely_host_reply_is_not_overridden_by_ttl",
+        "unsubscribed_elicitation_cancels_immediately_and_forwarder_keeps_running",
+        "host_reply_reaches_forwarder_waiter_through_real_thread"
+      ]
+    },
+    "crates/desktop-host/tests/perf_budgets.rs": {
+      "J18": [
+        "listing_500_sessions_stays_within_budget",
+        "replaying_a_5k_record_session_stays_within_budget"
+      ]
+    },
+    "crates/gpui/src/stores/contract_tests.rs": {
+      "J10": [
+        "contract_events_json_all_variants_reduce_cleanly",
+        "turn_aborted_falls_back_to_latest_streaming_turn",
+        "turn_rewound_truncates_strictly_before_matching_rollout_or_sub_id",
+        "thinking_delta_splits_on_variant_switch_and_closes_timing_on_text",
+        "approval_ignores_plan_and_tool_end_preserves_pending_questions",
+        "agent_store_and_headless_runtime_notify_listeners",
+        "tool_call_end_local_only_network_error_emits_actionable_toast",
+        "ask_user_question_timeout_tool_end_clears_pending_questions",
+        "token_count_preserves_last_call_metrics_across_turn_total_and_zero_cache"
+      ],
+      "J01": [
+        "token_count_turn_total_does_not_double_count_session_totals"
+      ],
+      "J12": [
+        "token_count_repairs_unfolded_cache_segments"
+      ],
+      "J15": [
+        "plugins_configured_and_plugin_state_update_capabilities_and_reset"
+      ]
+    },
+    "crates/gpui/src/stores/queue_tests.rs": {
+      "J05": [
+        "selector_truth_table_covers_goal_bg_continuation_and_recoverable",
+        "non_goal_turn_complete_drains_but_abort_and_budget_hold_queue",
+        "continuation_goal_error_and_exit_drain_behave_correctly",
+        "background_tasks_defer_until_bg_wake_finishes_or_killed"
+      ]
+    },
+    "crates/gpui/src/stores/reducer/gates_tests.rs": {
+      "J03": [
+        "tool_call_end_protected_git_error_emits_actionable_toast",
+        "clear_finished_question_gate_preserves_other_concurrent_questions",
+        "clear_finished_question_gate_ignores_unrelated_tool_timeout_text",
+        "clear_finished_question_gate_does_not_clear_sole_unrelated_question_with_mismatched_id"
+      ]
+    },
+    "crates/gpui/src/stores/session/session_switch_tests.rs": {
+      "J06": [
+        "switching_away_and_back_preserves_pending_question_and_resets_error_and_session",
+        "queue_isolation_on_unbound_home_excludes_other_session_items",
+        "reconcile_background_clears_ghost_running_and_preserves_toasts",
+        "complete_session_bind_syncs_saved_full_access_policy_into_host",
+        "opening_new_dir_isolates_streaming_session_a_from_home_and_session_b",
+        "async_switch_a_to_b_diverts_a_and_keeps_live_b"
+      ]
+    },
+    "crates/gpui/src/stores/replay/replay_tests.rs": {
+      "J09": [
+        "strip_injected_blocks_preserves_user_prose",
+        "replay_restores_attachments_and_messages",
+        "todos_from_rollout_restores_latest_todowrite_list",
+        "tokens_from_rollout_reconstructs_session_usage_and_cache",
+        "tokens_from_rollout_tracks_last_call_cache_and_repairs_unfolded_segments",
+        "replay_restores_ask_user_question_card_across_messages",
+        "replay_marks_aborted_turn_unclosed_tools_and_unknown_phase_as_error",
+        "replay_records_failed_input_disposition_and_error_tool_result",
+        "replay_restores_incomplete_complete_status_from_promoted_disposition",
+        "replay_hides_goal_continuation_user_bubbles_for_wrapped_and_legacy_records",
+        "detect_truncated_history_flags_missing_meta_with_mid_turn_start"
+      ]
+    },
+    "crates/gpui/src/stores/event_gap.rs": {
+      "J11": [
+        "tracker_ignores_zero_and_detects_strict_gaps"
+      ]
+    },
+    "crates/gpui/src/stores/failover_tests.rs": {
+      "J06": [
+        "group_drained_switches_to_first_declared_fallback",
+        "without_declared_fallbacks_reports_no_fallback_instead_of_blind_pick",
+        "fallback_order_skips_disabled_groups",
+        "non_active_group_drained_is_ignored",
+        "spec_fallback_is_temporary_and_never_persists_active_group",
+        "quota_exhausted_switches_after_drained_verification",
+        "transient_error_never_switches_group",
+        "hard_exhaustion_and_outage_errors_switch_group",
+        "switch_is_debounced_until_commit_succeeds",
+        "failed_switch_blacklists_target_group_briefly",
+        "group_drained_respects_real_cooldown_reasons",
+        "unset_active_group_resolves_real_group_and_avoids_self_switch",
+        "disabled_auto_failover_blocks_every_path"
+      ],
+      "J08": [
+        "quota_exhausted_requires_verified_whole_group_drained"
+      ]
+    },
+    "crates/gpui/src/ui/tests.rs": {
+      "J17": [
+        "activity_grouping_and_turn_changes_match_wave1_rules",
+        "fuzzy_and_slash_filter_rank_exact_matches_first",
+        "shell_toggles_and_navigation_work_cleanly",
+        "composer_prefill_and_takeovers_state_transitions"
+      ],
+      "J07": [
+        "subagent_tool_items_group_into_activity_steps",
+        "subagent_approval_source_and_dock_button_open_capsule"
+      ]
+    },
+    "crates/gpui/src/ui/conversation/chat/chat_send_tests.rs": {
+      "J01": [
+        "workspace_new_chat_creates_session_triggers_agent_and_keeps_composer_visible",
+        "deferred_submit_while_install_in_flight_waits_binds_and_succeeds",
+        "tall_message_list_never_pushes_composer_out_of_viewport",
+        "submission_failure_surfaces_error_item_and_toast_instead_of_silent_hang",
+        "plan_and_goal_slash_commands_create_session_trigger_agent_and_keep_composer"
+      ],
+      "J04": [
+        "pending_plan_keeps_composer_visible_with_inline_plan_bar"
+      ]
+    },
+    "crates/gpui/src/ui/conversation/activity/activity_tests.rs": {
+      "J02": [
+        "multiple_commands_and_thinking_fold_into_one_outer_group_with_collapsed_children",
+        "running_activity_shows_current_work_and_session_lights_breathe",
+        "turn_changes_card_renders_headerless_tool_diff_without_header_error",
+        "workspace_changes_event_marks_presented_deliverable_in_turn_changes",
+        "running_turn_after_tool_done_shows_in_progress_indicator"
+      ]
+    },
+    "crates/gpui/src/ui/conversation/takeover/takeover_elicitation_tests.rs": {
+      "J03": [
+        "content_is_keyed_by_schema_field_name",
+        "required_missing_is_rejected_and_optional_empty_is_omitted",
+        "number_fields_are_typed_and_validated",
+        "boolean_and_enum_fields_follow_schema_shape",
+        "mismatched_input_shape_counts_as_unfilled",
+        "form_panel_validates_then_submits_schema_keyed_content",
+        "url_panel_confirms_without_content_and_decline_skips_validation",
+        "approval_inline_edit_args_validates_json_then_submits_edited"
+      ]
+    },
+    "crates/gpui/src/ui/orchestration/goals_page_tests.rs": {
+      "J05": [
+        "goals_page_validates_starts_and_exits_goal_mode_end_to_end"
+      ]
+    },
+    "crates/gpui/src/ui/wave3_tests.rs": {
+      "J17": [
+        "wave3_routes_render_and_settings_tabs_mount",
+        "sidebar_simplified_nav_workspace_session_subagent_and_dropdown_menu",
+        "dock_files_tab_localized_and_preview_opens_to_right_of_tree",
+        "shell_chrome_brand_settings_bar_browser_dock_and_multi_tab_terminal"
+      ]
+    },
+    "crates/gpui/src/perf_tests.rs": {
+      "J18": [
+        "reducer_processes_10k_streaming_events_within_budget",
+        "markdown_segmentation_handles_large_document_within_budget",
+        "terminal_vte_ingests_high_density_ansi_stream_within_budget",
+        "harness_boot_and_route_switch_stay_within_budget",
+        "silicon_die_1000_frames_projection_and_hittest_within_budget"
+      ]
+    },
+    "zhuye-agent/crates/runtime/core/tests/it/session_events.rs": {
+      "J09": [
+        "subscribe_session_receives_session_configured",
+        "subscribe_session_receives_shutdown_complete",
+        "multiple_subscribers_each_get_the_event",
+        "session_configured_emitted_only_once_per_thread",
+        "session_configured_reports_preallocated_session_id",
+        "session_stream_events_have_monotonic_seq",
+        "session_stream_seq_check_tolerates_gap_between_events",
+        "pending_interactions_empty_on_fresh_thread",
+        "managed_subscription_drops_unsubscribes_and_detects_lagged",
+        "shutdown_and_wait_flushes_recorder_and_cancels_subagents",
+        "protocol_v1_session_configured_hook_lifecycle_rename_and_pending_query",
+        "fork_at_turn_hybrid_recorder_creates_child_lineage_and_resumes",
+        "resumes_and_resurrects_pending_interactions_and_saves_graph_checkpoints",
+        "permission_mode_changed_is_delivered_reliably_when_subscriber_full"
+      ]
+    },
+    "zhuye-agent/crates/runtime/session/tests/it/plan_mode_e2e.rs": {
+      "J04": [
+        "plan_approval_approved_rewrites_model_tool_output",
+        "plan_approval_revise_rewrites_then_approval_continues",
+        "force_final_answer_keeps_exit_plan_mode_in_plan_mode",
+        "set_permission_mode_cancels_pending_plan_approval",
+        "shutdown_clears_pending_plan_approval",
+        "m4_plan_plugin_injects_active_mode_and_previous_turn_and_filters_tools",
+        "m4_plan_plugin_disabled_rejects_plan_ops_with_plugin_disabled",
+        "duplicate_plan_approval_with_stale_pending_keeps_auto_mode",
+        "resurrected_exit_plan_with_markdown_payload_switches_to_auto"
+      ]
+    },
+    "zhuye-agent/crates/abilities/llm/src/providers/mod.rs": {
+      "J08": [
+        "parse_retry_after_handles_int_float_and_http_date",
+        "strip_sse_bom_removes_bom_before_event_stream",
+        "strip_sse_bom_keeps_regular_stream_and_partial_bom_at_eof"
+      ]
+    },
+    "zhuye-agent/crates/abilities/tools/tests/it/read_before_edit_e2e.rs": {
+      "J02": [
+        "e2e_read_then_write_allows",
+        "e2e_write_without_read_denies",
+        "e2e_write_after_external_mtime_drift_denies",
+        "e2e_edit_success_refreshes_mtime_for_chained_edits_and_catches_drift",
+        "e2e_plan_mode_denies_with_plan_reason_not_read",
+        "e2e_disabled_hook_allows_write_without_read",
+        "e2e_read_metadata_shape_for_hook",
+        "e2e_notebook_edit_without_read_denies",
+        "e2e_read_notebook_then_notebook_edit_allows",
+        "e2e_canonical_key_matches_between_read_and_tracker"
+      ]
+    }
+  },
+  "functional_files": {
+    "cli/test_agents_md.py": {
+      "J14": [
+        "test_默认注入项目根AGENTS_MD",
+        "test_用户级在前项目级在后",
+        "test_显式关闭agents_md",
+        "test_无AGENTS_MD时不注入空段"
+      ]
+    },
+    "cli/test_cli.py": {
+      "J01": [
+        "test_C1_serve_恢复入口",
+        "test_C2_exec_输出JSONL",
+        "test_C3_session_子命令",
+        "test_C4_doctor与version",
+        "test_C4b_capabilities协议能力清单三方对齐",
+        "test_C5_session_search_跨会话全文搜索",
+        "test_C6_exec_退出码映射",
+        "test_C6b_doctor_退出0且有输出",
+        "test_C7_hooks启停持久化",
+        "test_C8_插件hook禁用持久化",
+        "test_C7b_hooks配置损坏保护与并发更新",
+        "test_C7c_禁用verification仍可见plan_completion为Stop钩子",
+        "test_C9_插件随数据目录隔离",
+        "test_C10_login四provider与脱敏",
+        "test_损坏配置不能被更新命令覆盖",
+        "test_C11_config_set_unset_ls",
+        "test_C12_mcp双传输与registry",
+        "test_C13_session双ID前缀与生命周期",
+        "test_C14_traces_show与ls",
+        "test_C15_task与team全链路",
+        "test_C16_plugin_marketplace全链路",
+        "test_插件版本不能越过缓存目录",
+        "test_C17_workspace_update_doctor_lsp_security",
+        "test_C18_pipeline与discussion错误路径",
+        "test_C19_secrets加密存储全链路",
+        "test_C20_扩展子命令_eval_skill锁_audit校验与mcp_serve"
+      ]
+    },
+    "cli/test_dump_config.py": {
+      "J01": [
+        "test_dump_config_结构与脱敏",
+        "test_dump_config_反映生效配置"
+      ]
+    },
+    "orchestration/test_async_subagent.py": {
+      "J07": [
+        "test_异步子代理派发后父回合挂起并在同轮被激活续跑",
+        "test_异步子代理结果写入会话记录并在后续回合保留",
+        "test_中断挂起中的父回合会级联取消异步子代理且不波及后续回合"
+      ]
+    },
+    "orchestration/test_goal_queue.py": {
+      "J05": [
+        "test_队列写入失败不报告成功也不改变状态",
+        "test_goal任务入队并跑到底",
+        "test_多goal顺序执行"
+      ]
+    },
+    "orchestration/test_multiagent_scenarios.py": {
+      "J07": [
+        "test_中断在途子代理并继续会话"
+      ]
+    },
+    "orchestration/test_nested_subagents.py": {
+      "J07": [
+        "test_多级委派结果与状态逐级传播",
+        "test_多级委派定向中断与级联取消"
+      ]
+    },
+    "orchestration/test_orchestration.py": {
+      "J13": [
+        "test_O1_子代理调用",
+        "test_O2_讨论编排",
+        "test_O3_任务与团队",
+        "test_O4_流水线_错误路径",
+        "test_O5_goal模式与其他op共存",
+        "test_O6_任务更新字段一致",
+        "test_O7_跨进程并发创建任务",
+        "test_O8_任务列表拒绝路径穿越",
+        "test_O9_任务高水位损坏与丢失",
+        "test_O10_任务输出读取上限",
+        "test_O11_mcp生命周期与in_turn调用",
+        "test_O12_workspace_skill_load_skill",
+        "test_O13_session_notes落盘",
+        "test_O14_bubble模式自动放行",
+        "test_O15_config热重载",
+        "test_O16_plugin_marketplace全链路"
+      ]
+    },
+    "orchestration/test_parallel_subagents.py": {
+      "J07": [
+        "test_并行子代理混合成功失败并汇总给父代理"
+      ]
+    },
+    "orchestration/test_subagent_approval.py": {
+      "J07": [
+        "test_子代理写入审批经父会话执行"
+      ]
+    },
+    "orchestration/test_subagent_context.py": {
+      "J07": [
+        "test_父上下文只在请求时按尾部传给子代理",
+        "test_父上下文截断边界保留完整工具调用和结果",
+        "test_父上下文请求超过十条仍按请求传递"
+      ]
+    },
+    "orchestration/test_subagent_failure.py": {
+      "J07": [
+        "test_子代理失败不能作为成功结果并可恢复",
+        "test_子代理临时限流切换凭证后成功返回"
+      ]
+    },
+    "orchestration/test_subagent_followup.py": {
+      "J07": [
+        "test_主代理在后续回合续派已完成子代理"
+      ]
+    },
+    "orchestration/test_subagent_human_input.py": {
+      "J07": [
+        "test_子代理人工输入经父会话往返"
+      ]
+    },
+    "orchestration/test_subagent_permissions.py": {
+      "J07": [
+        "test_子代理继承父会话写入拒绝规则",
+        "test_子代理继承父级放行但仍受沙箱边界限制"
+      ]
+    },
+    "orchestration/test_subagent_prompt_model.py": {
+      "J07": [
+        "test_claude模型的explorer角色提示词命中厂商层",
+        "test_未匹配模型回落default层角色提示词"
+      ]
+    },
+    "orchestration/test_worker_isolation.py": {
+      "J07": [
+        "test_coordinator便笺限制读取和写入路径",
+        "test_worktree隔离按创建结果派发子代理"
+      ]
+    },
+    "persistence/test_crash_recovery_history.py": {
+      "J09": [
+        "test_工具不同执行阶段强杀后恢复已提交历史",
+        "test_rewind完成后强杀并恢复保留截断历史",
+        "test_工具结束后强杀并恢复成对历史"
+      ]
+    },
+    "persistence/test_long_session.py": {
+      "J12": [
+        "test_摘要压缩后跨进程恢复并增量摘要"
+      ]
+    },
+    "persistence/test_memory_v11.py": {
+      "J14": [
+        "test_topic知识库工具全链路",
+        "test_consolidate_合并同名条目",
+        "test_跨会话笔记召回",
+        "test_零相关查询不注入召回",
+        "test_后台自动整理_周期触发",
+        "test_非法主题文件不影响合法记忆召回",
+        "test_sqlite运行中手工编辑与后续写入均保留",
+        "test_长中文会话笔记仍注入上下文",
+        "test_sqlite后端_中文检索与投影",
+        "test_sqlite后端_删除后投影不复活",
+        "test_sqlite后端_跨会话笔记归属召回"
+      ]
+    },
+    "persistence/test_persistence.py": {
+      "J10": [
+        "test_P1_rollout记录集",
+        "test_P2_权限模式轨迹落盘",
+        "test_P3_rewind_物理截断并备份",
+        "test_P4_会话索引可列出",
+        "test_P5_旧日期会话恢复后续写原文件",
+        "test_P6_标题精化_block数组与自定义名合并",
+        "test_P6b_会话改名不跟随符号链接",
+        "test_P7_导出稿含Usage段与模型级拆分",
+        "test_P7b_导出到命名管道及时失败",
+        "test_P8_cron任务跨进程持久化",
+        "test_P9_cron损坏文件不被创建操作覆盖",
+        "test_P10_cron恢复后启用任务重新计算时间",
+        "test_P11_cron写盘失败返回错误",
+        "test_P12_cron表达式边界值",
+        "test_P14_cron到期注入真实回合",
+        "test_P13_会话按数据目录隔离并恢复",
+        "test_P14_trace随数据目录隔离",
+        "test_P15_autopilot到期注入真实回合"
+      ]
+    },
+    "persistence/test_persona_preferences.py": {
+      "J14": [
+        "test_persona档案注入system",
+        "test_persona显式关闭",
+        "test_偏好observe为pending且不注入",
+        "test_偏好accept后注入与CLI状态机",
+        "test_并发拒绝不同偏好均保留"
+      ]
+    },
+    "persistence/test_plan_persistence.py": {
+      "J04": [
+        "test_F1_plan记录跨周期落盘",
+        "test_F2_多次打回的快照累积与内容一致",
+        "test_F3_执行完成后跨进程resume继续周期",
+        "test_F4_resume后模式仅来自旗标",
+        "test_F5_修订循环中强杀_resume历史成对会话可用"
+      ]
+    },
+    "persistence/test_recovery.py": {
+      "J09": [
+        "test_R1_resume_按thread_id恢复会话",
+        "test_R6_resume后侧通道可运行",
+        "test_R2_continue_last_续最近会话",
+        "test_R3_resume_by_index_按序号恢复",
+        "test_R4_进程崩溃_客户端靠EOF感知断开",
+        "test_R5_stdin_EOF_优雅退出",
+        "test_X1_坏行不终止会话",
+        "test_X2_空工具名被拒",
+        "test_X3_工具名撞内置被拒",
+        "test_X4_远程工具超时_以错误输出收尾",
+        "test_X5_未知op不炸会话",
+        "test_X6_错误事件不污染turn流"
+      ]
+    },
+    "protocol/test_anthropic_errors.py": {
+      "J08": [
+        "test_流内错误切换凭证并继续对话"
+      ]
+    },
+    "protocol/test_anthropic_tools.py": {
+      "J12": [
+        "test_Anthropic并行工具交错分片逆序回执并恢复"
+      ]
+    },
+    "protocol/test_fake_llm_gateway.py": {
+      "J12": [
+        "test_网关文本两轮_第二轮请求payload完整",
+        "test_网关工具调用全链路_回执进入第二轮请求",
+        "test_网关工具参数分片_逐段转发并聚合成完整入参",
+        "test_网关HTTP429触发切凭证_限流轮以成功收场",
+        "test_网关429烧尽全部凭证后错误收场",
+        "test_网关anthropic方言_文本与工具往返",
+        "test_网关usage可配置_缓存分段上报到token_count",
+        "test_网关级usage默认_未覆盖条目一律生效",
+        "test_repeat兜底_不定次调用不吃后续脚本",
+        "test_repeat条目校验",
+        "test_多次工具调用保持模型请求前缀稳定",
+        "test_兼容网关缓存分段上报到真实事件"
+      ]
+    },
+    "protocol/test_google_provider_wire.py": {
+      "J12": [
+        "test_google文本一轮_请求payload与事件聚合",
+        "test_google工具调用回路_functionResponse按名字配对"
+      ]
+    },
+    "protocol/test_invalid_tool_arguments.py": {
+      "J15": [
+        "test_无效参数不触发宿主工具并向模型返回错误"
+      ]
+    },
+    "protocol/test_model_cancellation.py": {
+      "J03": [
+        "test_中断模型请求后关闭连接并继续"
+      ]
+    },
+    "protocol/test_plan_feedback.py": {
+      "J04": [
+        "test_D1_先steer后revise_反馈确定进入修订请求",
+        "test_D2_先revise后steer_反馈不丢失",
+        "test_D3_无反馈revise_改写文本照常",
+        "test_D4_超限steer被拒_revise不受影响",
+        "test_D5_两种steer优先级_包裹语义",
+        "test_D6_同回合两次打回_反馈按序累积"
+      ]
+    },
+    "protocol/test_plan_lifecycle.py": {
+      "J04": [
+        "test_A1_完整生命周期_进入_批准_执行",
+        "test_A2_同一回合连续三次打回后批准",
+        "test_A3_跨回合打回_反馈作下一条用户消息",
+        "test_A4_每条反馈进入对应那次修订的请求",
+        "test_A5_manual_approve切只读档_写被拒_切回auto恢复",
+        "test_A6_进入请求按选择处置",
+        "test_A7_非plan模式直接提交计划",
+        "test_A8_退出计划的markdown回退链",
+        "test_A9_规划期结构化澄清_答案进入上下文",
+        "test_A10_PlanWrite路径校验",
+        "test_A11_草稿事件不阻塞_无审批",
+        "test_A12_多次打回的会话存活与幂等回执"
+      ]
+    },
+    "protocol/test_plan_lifecycle_wire.py": {
+      "J04": [
+        "test_W1_三次打回后批准_修订请求含反馈",
+        "test_W2_两周期重入_wire等价",
+        "test_W3_挂起期打断_wire等价",
+        "test_W4_plan修订中途429_切凭证后继续"
+      ]
+    },
+    "protocol/test_plan_pending_approval.py": {
+      "J04": [
+        "test_C1_挂起期打断_可重提并批准",
+        "test_C2_挂起期切模式_审批作废回合不悬挂",
+        "test_C3_挂起期shutdown_干净收场",
+        "test_C4_乱序与孤儿审批回执",
+        "test_C5_旧plan_id的批准不得命中新plan",
+        "test_C6_挂起期并发新回合_互不污染",
+        "test_C7_挂起期compact与rewind_批准后续跑",
+        "test_C8_挂起期强杀_resume后审批不重发"
+      ]
+    },
+    "protocol/test_plan_readonly.py": {
+      "J04": [
+        "test_E_只读边界与进入路径无关"
+      ]
+    },
+    "protocol/test_plan_reentry.py": {
+      "J04": [
+        "test_B1_执行完成后再次进入plan_新plan获批执行",
+        "test_B2_三周期含一次打回_模式轨迹完整落盘",
+        "test_B3_重入路径_工具与op等价",
+        "test_B4_周期间手动压缩_强制压缩后重入",
+        "test_B6_周期间rewind_对话回退_模式与快照不动",
+        "test_B7_执行中打断后再入plan_不重放已执行步骤",
+        "test_B8_周期间set_effort与模型覆盖不打断状态机",
+        "test_B9_规划调研触顶max_iterations_以预算终态收场",
+        "test_B10_写草稿不提交_checkstop注入提示后放行"
+      ]
+    },
+    "protocol/test_responses_scenarios.py": {
+      "J12": [
+        "test_Responses并行分片工具调用回执并恢复",
+        "test_Responses流内错误不会伪装成功",
+        "test_Responses输出达到上限后自动续写",
+        "test_Responses未完成的工具调用不会执行",
+        "test_Responses流内失败冷却凭证并在下一轮复用备用",
+        "test_Responses配额耗尽后下一轮切换凭证"
+      ]
+    },
+    "protocol/test_scenarios.py": {
+      "J08": [
+        "test_并行远程工具逆序回执并恢复对话",
+        "test_模型限流后切换凭证并继续下一轮",
+        "test_中断远程工具后迟到回执不污染下一轮"
+      ],
+      "J02": [
+        "test_读取文件审批修改并执行验证"
+      ],
+      "J03": [
+        "test_中断待审批写入后迟到批准无副作用"
+      ]
+    },
+    "protocol/test_serve.py": {
+      "J01": [
+        "test_D1_握手事件字段完整",
+        "test_D2_单轮事件序列与字段",
+        "test_D3_多轮上下文保持",
+        "test_D4_token_count_带模型维度",
+        "test_D9_工具参数增量事件字段完整",
+        "test_D10_中毒错误窗口随空工具回合推进",
+        "test_D5_终态语义_turn后不再有事件",
+        "test_S1_并发_submission_事件不串台",
+        "test_S2_并发_每个turn独立收尾",
+        "test_S3_每条submission恰好一条收尾标记",
+        "test_A1_user_input_带thread_settings",
+        "test_A1b_回合审批策略阻止工具副作用",
+        "test_A1c_规划模式与独立审批策略",
+        "test_A1d_完全访问不绕过规划模式",
+        "test_A2_set_effort_静默",
+        "test_A3_权限模式切换_全局事件与持久化轨迹",
+        "test_A4_rewind_回退",
+        "test_A5_interrupt_打断",
+        "test_A6_compact_压缩",
+        "test_A7_goal模式_进出静默且turn正常",
+        "test_A8_plan模式_全链路",
+        "test_A8b_plan审批_工具路径全链路",
+        "test_A9_四种孤儿回执_不崩且会话存活",
+        "test_A10_steer_中途转向",
+        "test_A11_query_subagents_状态快照",
+        "test_A12_prompt_command_提示词层管理",
+        "test_A12_prompt_selection_会话恢复",
+        "test_A12_prompt_selection_落盘记录",
+        "test_A13_side_channel启动查询取消",
+        "test_A15_side_channel完成事件包含完整回复",
+        "test_A16_side_channel取消发送终态",
+        "test_A17_side_channel继承权限拒绝",
+        "test_A24_side_channel使用热重载后的模型",
+        "test_A23_side_channel使用当前worktree",
+        "test_A22_side_channel提问与计划审批回执",
+        "test_A21_side_channel继承Deny模式",
+        "test_A20_side_channel审批请求与回执",
+        "test_A19_side_channel实时继承Plan限制",
+        "test_A18_side_channel继承自定义脱敏",
+        "test_A14_activity审计落盘",
+        "test_A25_activity轮转保留记录",
+        "test_A26_activity关闭不写审计",
+        "test_A27_activity跨进程轮转",
+        "test_D13_整段消息agent_message变体",
+        "test_A28_shutdown_op_优雅退出",
+        "test_A29_plan审批revise_拒绝分支",
+        "test_A30_inline_question_answer经user_input回答",
+        "test_A31_local_image进入模型上下文",
+        "test_A31_扩展协议_Custom_RemoteHook_与_ForkAtTurn"
+      ]
+    },
+    "protocol/test_stream_failure.py": {
+      "J08": [
+        "test_模型流提前断开后的重试与恢复",
+        "test_部分输出后流内可重试错误会重置输出并切凭证",
+        "test_重试预算耗尽后以错误与回合终态收场"
+      ]
+    },
+    "protocol/test_structured_output.py": {
+      "J12": [
+        "test_json_schema_清洗名称_折叠约束并修复违约输出",
+        "test_网关400拒绝json_schema自动降级并成功",
+        "test_修复重试耗尽返回STRUCTURED_OUTPUT_INVALID",
+        "test_截断续写拼接完整JSON且不含FINAL_ANSWER",
+        "test_OpenAI_refusal透传为错误",
+        "test_Responses_text_format清洗与refusal透传",
+        "test_Google_responseJsonSchema保留约束",
+        "test_Anthropic_工具注入剥离散文且支持首帧input"
+      ]
+    },
+    "runtime/test_approval_sequences.py": {
+      "J03": [
+        "test_审批与中断交错只产生单一终态",
+        "test_工作模式对只读bash的闸门语义"
+      ]
+    },
+    "runtime/test_binary_plugins_packaging.py": {
+      "J15": [
+        "test_多架构二进制插件直装与MCP及Hook配置透传全链路",
+        "test_外部二进制MCP工具强制Prompt审批下限"
+      ]
+    },
+    "runtime/test_bugfixes.py": {
+      "J15": [
+        "test_模型输出预算实际请求字段",
+        "test_迭代预算耗尽零文本_发_iteration_budget_exhausted",
+        "test_token预算耗尽零文本_发_token_budget_exhausted",
+        "test_resume保留会话token预算",
+        "test_预算耗尽但有最终答案_不误报_error",
+        "test_ZHUYE_HOME_重定向_config_toml",
+        "test_active_tools_白名单裁掉内置工具",
+        "test_active_tools_白名单无匹配时模型不见其他工具",
+        "test_active_disallowed_tools_黑名单排除",
+        "test_无配置时内置工具仍默认暴露",
+        "test_plan_mode提示词可经覆盖关闭",
+        "test_未关闭时Plan_Mode段仍在",
+        "test_mock脚本全部行解析失败_报_INVALID_REQUEST",
+        "test_mock脚本路径不存在_报_INVALID_REQUEST",
+        "test_无脚本时默认回复自带mock标记",
+        "test_提示词与agent定义遵循数据目录",
+        "test_工作区与用户级斜杠命令共存且serve保留submission_id",
+        "test_PostToolUseFailure对Io错误正常派发且遵守matcher",
+        "test_Stop自动快照使用当前工作区",
+        "test_hook错误输出跨UTF8边界不终止会话"
+      ]
+    },
+    "runtime/test_bundled_runtime_plugins.py": {
+      "J15": [
+        "test_default_runtime_plugins_and_ui_hints_in_handshake",
+        "test_disable_btw_arena_workflow_plugins_hides_tools",
+        "test_per_turn_input_tokens_exceeded_blocks_before_model_call",
+        "test_cli_polish_mcp_auth_and_compact_trigger_ratio_regression"
+      ]
+    },
+    "runtime/test_cache_warming.py": {
+      "J12": [
+        "test_cache_warming_默认关闭零行为",
+        "test_cache_warming_开启后空闲排程与重放_脚本行不被消耗",
+        "test_cache_warming_无缓存命中回执时决策跳过"
+      ]
+    },
+    "runtime/test_complexity_routing.py": {
+      "J12": [
+        "test_复杂度路由_effort档位映射模型",
+        "test_无映射时模型不变"
+      ]
+    },
+    "runtime/test_dynamic_context.py": {
+      "J09": [
+        "test_动态待办写入尾部并跨恢复保留",
+        "test_回退后动态待办恢复到截断后的版本"
+      ]
+    },
+    "runtime/test_full_auto.py": {
+      "J03": [
+        "test_启动即通告bubble模式",
+        "test_yolo别名等效",
+        "test_resume时完全托管仍通告bubble",
+        "test_完全托管下Prompt工具自动批准",
+        "test_默认模式不发通告",
+        "test_与plan_mode互斥"
+      ]
+    },
+    "runtime/test_gated_plugins.py": {
+      "J15": [
+        "test_G1_默认态门控插件零变化",
+        "test_G2_插件禁用即不注册",
+        "test_G3_可见性过滤不动注册面",
+        "test_G4_verify_hooks_插件路径否决与续作",
+        "test_G5_notes_recall_插件禁用即卸除跨会话召回"
+      ]
+    },
+    "runtime/test_model_routing_plugin.py": {
+      "J12": [
+        "test_plugin_v2_model_routing_tiers_and_hysteresis",
+        "test_plugin_v2_disable_model_routing_stops_auto_switch",
+        "test_plugin_v2_external_shell_hook_before_model_call_switch"
+      ]
+    },
+    "runtime/test_plan_cross_feature.py": {
+      "J04": [
+        "test_G1_plan与goal正交",
+        "test_G2_plan执行期使用远程工具",
+        "test_G3_plan期拒绝子代理_执行期放行",
+        "test_G4_plan执行期逐工具审批",
+        "test_G5_exec_plan模式_headless自动应答"
+      ]
+    },
+    "runtime/test_plugin_discover.py": {
+      "J15": [
+        "test_discover参数面",
+        "test_discover真实网络"
+      ]
+    },
+    "runtime/test_plugin_profiles.py": {
+      "J15": [
+        "test_P1_handshake_emits_plugins_configured_before_session_configured",
+        "test_P2_disabled_plugins_hide_tools_and_fail_ops_closed",
+        "test_P3_pure_profile_strips_non_core_and_allows_whitelist",
+        "test_P4_plan_mode_conflict_fail_closed",
+        "test_P5_exec_plan_mode_default_exit_122_preserved",
+        "test_P6_cli_plugin_commands_support_bundled_plugins",
+        "test_P7_serve_plugin_control_plane_and_error_reporting",
+        "test_P8_serve_rejects_oversized_stdin_line_and_keeps_serving"
+      ]
+    },
+    "runtime/test_plugin_release.py": {
+      "J15": [
+        "test_R1_宿主triple直装_校验通过且摘要入账",
+        "test_R2_显式triple与tag_只下载指定平台的包",
+        "test_R3_校验不一致_拒绝且不留痕",
+        "test_R4_缺校验和清单_拒绝",
+        "test_R5_可行动报文_不发起下载",
+        "test_R6_参数面"
+      ]
+    },
+    "runtime/test_poisoned_retire.py": {
+      "J08": [
+        "test_健康会话不退役",
+        "test_反复同一错误触发退役且带ReasonCode",
+        "test_退役后新提交仍可服务"
+      ]
+    },
+    "runtime/test_premature_stop_regression.py": {
+      "J02": [
+        "test_plan批准重置阶段预算且同批多edit不误杀",
+        "test_默认无上限超过旧32步阈值不提前截断"
+      ],
+      "J05": [
+        "test_nudge_final提前收口诚实上报max_iterations"
+      ]
+    },
+    "runtime/test_provenance.py": {
+      "J15": [
+        "test_未知来源治理模式阻止会话启动",
+        "test_工作区来源观察与显式升级",
+        "test_恢复后保留污染状态",
+        "test_远程工具不能自报保留来源字段"
+      ]
+    },
+    "runtime/test_runtime_hardening.py": {
+      "J15": [
+        "test_linux缺失可写目录不阻断执行且仍受沙箱约束",
+        "test_linux沙箱网络策略经前台工具生效",
+        "test_bash中断清理后台后代",
+        "test_宿主断开清理后台命令后代",
+        "test_shell放行规则对动态语法要求审批",
+        "test_bash输出报告path_protection",
+        "test_MCP初始化超时上报宿主",
+        "test_MCP远程启动失败不虚报重试",
+        "test_MCP资源正文与二进制完整传递",
+        "test_MCP资源读取中断通知服务端",
+        "test_MCP调用中断开返回错误",
+        "test_MCP用户交互请求回执驱动工具结果",
+        "test_MCP用户交互请求超时按取消了结",
+        "test_MCP工具清单变化后注册表同步"
+      ]
+    },
+    "runtime/test_serial_turns.py": {
+      "J06": [
+        "test_问答立即分流且混合文本排队直到上轮结束",
+        "test_中断时排队输入得到明确终态",
+        "test_默认并发时记录各回合的历史快照边界",
+        "test_串行模式回退清空后不复活内存历史",
+        "test_串行排队时工具审批立即解除当前回合"
+      ]
+    },
+    "runtime/test_skills.py": {
+      "J15": [
+        "test_SK1_默认关闭内置skill",
+        "test_SK2_开关开启后内置skill可加载",
+        "test_SK3_文件skill不受开关影响",
+        "test_SK4_用户技能随数据目录隔离"
+      ]
+    },
+    "runtime/test_smart_switch.py": {
+      "J08": [
+        "test_402余额耗尽_跨组fallback收尾"
+      ]
+    },
+    "runtime/test_task_budget.py": {
+      "J05": [
+        "test_token预算不足在模型调用前拒绝",
+        "test_子代理派发次数超限时返回工具错误",
+        "test_主循环模型重试分别结算失败和成功请求"
+      ]
+    },
+    "runtime/test_telemetry_otlp.py": {
+      "J01": [
+        "test_O1_otlp_span真实上报"
+      ]
+    },
+    "runtime/test_v110.py": {
+      "J01": [
+        "test_V1_config_set_model_reasoning_effort_字段级",
+        "test_V2_set_effort_max_ultra_op_不崩且turn收尾",
+        "test_V3_model_context_window_进session_configured",
+        "test_V4_context_windows表_归一化匹配且优先于model段",
+        "test_V5_anthropic空key加base_url_可推出active_provider",
+        "test_V6_未启用插件时queue工具不存在",
+        "test_V7_启用插件后queue工具_入队落盘并串行消费",
+        "test_V8_goal工具_状态与提交Op",
+        "test_V11_rescan_extensions_skills重扫回执字段级",
+        "test_V12_wasm插件_工具与hook字段级"
+      ]
+    },
+    "runtime/test_v1x_reliability.py": {
+      "J08": [
+        "test_v1x_steer超限被拒_无turn产生",
+        "test_v1x_工具结果超限_信封替换并落盘",
+        "test_v1x_prompt_snapshot与input_disposition落盘",
+        "test_v1x_恢复会话不重复落盘prompt_snapshot",
+        "test_v1x_tool_defer启用后_mcp工具不出schema_deferred_call在列",
+        "test_tool_defer不可绕过注册和权限",
+        "test_tool_defer目标MCP工具使用自身审批"
+      ]
+    },
+    "runtime/test_wire_harness.py": {
+      "J11": [
+        "test_沙箱隔离宿主数据目录",
+        "test_多会话日志互不覆盖",
+        "test_无效stdout不会被测试设施静默忽略",
+        "test_进程提前退出立即暴露断线",
+        "test_断线前已排队的终态仍可消费",
+        "test_未读取的非法输出也使场景失败"
+      ]
+    },
+    "test_runner.py": {
+      "J18": [
+        "test_默认入口各层只运行一次且不跳过工作区",
+        "test_功能门禁跳过标志不泄漏到后续rust套件",
+        "test_委托环节在功能门禁入口跳过且开关只传到rust套件",
+        "test_委托环节名写错时在构建前报错退出",
+        "test_显式二进制不被重建且未知套件不触发构建",
+        "test_原生Python单套件不构建CLI二进制",
+        "test_能力层缺少pytest时失败",
+        "test_能力层缺少插件二进制时失败",
+        "test_examples隔离HOME时沿用已有工具链"
+      ]
+    },
+    "tools/test_bash_readonly.py": {
+      "J03": [
+        "test_纯读命令不弹审批",
+        "test_git只读子命令不弹审批即使非仓库",
+        "test_写命令与不透明命令仍弹审批",
+        "test_未知程序与含引号命令保守审批",
+        "test_审批关闭时纯读仍能执行"
+      ],
+      "J15": [
+        "test_可写命令拒绝审批后无副作用"
+      ]
+    },
+    "tools/test_batch_order.py": {
+      "J02": [
+        "test_同批读写按模型调用顺序执行"
+      ]
+    },
+    "tools/test_output_guardrail.py": {
+      "J15": [
+        "test_默认observe上报PII但不改正文",
+        "test_enforce档抹掉正文",
+        "test_off档完全不扫描",
+        "test_sanitize整体关闭时无PII报告",
+        "test_干净文本无PII报告",
+        "test_短数字串不误判为PII",
+        "test_审批批准后输出仍走PII通道"
+      ]
+    },
+    "tools/test_prompt_guard_default.py": {
+      "J15": [
+        "test_默认开启_注入输出被拦截",
+        "test_默认开启_review标注与allow放行",
+        "test_注入语料_block族逐条命中",
+        "test_注入语料_review族逐条标注",
+        "test_env压关后放行",
+        "test_config显式关后放行",
+        "test_env压开优先于config关",
+        "test_block后turn收尾且队列不毒化",
+        "test_审批开启时MCP工具审批照走输出仍被拦",
+        "test_恶意工具定义默认拒绝注册",
+        "test_query_guard_stats_op返回统计",
+        "test_query_guard_stats_关闭时enabled为false"
+      ]
+    },
+    "tools/test_spill_readback.py": {
+      "J15": [
+        "test_read字节分页保持字符边界并可续读",
+        "test_远程工具大输出进入模型前溢出并可读回",
+        "test_禁用预算落盘时宿主保留全文且模型保留首尾",
+        "test_大输出溢出落盘到workspace且文件完整",
+        "test_spill文件可被read工具读回"
+      ]
+    },
+    "tools/test_tools.py": {
+      "J15": [
+        "test_T24_文件工具拒绝指向工作区外的链接",
+        "test_T25_用户权限随数据目录隔离",
+        "test_T26_损坏权限文件拒绝工具并在修复后恢复",
+        "test_T1_内置工具调用",
+        "test_T2_模型调未注册工具_错误输出",
+        "test_T3_远程工具往返",
+        "test_T4_远程工具失败回执",
+        "test_T5_工具审批全链路",
+        "test_T6_审批deny_工具不执行",
+        "test_T7_shell拒绝规则覆盖换行与后台命令",
+        "test_T15_资源拒绝规则只匹配指定URL",
+        "test_T16_会话放行不能绕过资源拒绝",
+        "test_T17_无审批门仍执行拒绝策略",
+        "test_T18_资源规则覆盖相对路径和符号链接",
+        "test_T19_无效资源拒绝规则失败关闭",
+        "test_T8_沙箱拒绝写入必须报错",
+        "test_T13_默认沙箱拒绝工作区外写入",
+        "test_T14_不可信命令沙箱初始化失败不能降级",
+        "test_T9_macOS沙箱保护真实HOME凭据路径",
+        "test_T9b_Auto模式读取凭证路径需人工审批",
+        "test_T10_双流截断后保留失败退出码",
+        "test_T20_干净checkpoint可回退且安全快照失败时停止",
+        "test_T20b_rewind拒绝覆盖忽略文件",
+        "test_T11_记忆整份文档拒绝条目修改",
+        "test_T11_memory工具读写删全链路",
+        "test_T12_sandbox配置下沉显式关闭与env逃生口",
+        "test_T21_MCP图片到事件与模型请求",
+        "test_T22_Responses用户与工具图片",
+        "test_T23_MCP损坏图片返回错误",
+        "test_T27_用户记忆随数据目录隔离",
+        "test_T28_checkpoint审计随数据目录隔离",
+        "test_T29_后台bash任务与边界注入",
+        "test_T30_exec文件工具组",
+        "test_T30b_bm25跨文件保留高分",
+        "test_单字中文BM25搜索召回长词",
+        "test_T31_exec_read_before_edit_hook四态",
+        "test_T31b_绝对路径及字节分页的编辑检查",
+        "test_T32_exec_bash沙箱越界写",
+        "test_T33_exec_ast与信息类工具",
+        "test_T34_exec_image_view与离线web工具",
+        "test_T35_exec_notebook_edit",
+        "test_notebook编辑保留其它数据",
+        "test_T36_exec_git_worktree",
+        "test_T37_exec_checkpoint与rewind优雅行为",
+        "test_T38_exec人工输入族headless优雅报错",
+        "test_T39_prompt_guard运行时拦截"
+      ]
+    }
+  },
+  "combinations": {
+    "factors": {
+      "mode": [
+        "chat",
+        "plan",
+        "goal",
+        "subagent"
+      ],
+      "interaction": [
+        "none",
+        "approval",
+        "question",
+        "steer",
+        "cancel"
+      ],
+      "session": [
+        "active",
+        "switch",
+        "restart"
+      ],
+      "fault": [
+        "none",
+        "disconnect",
+        "lag",
+        "crash"
+      ]
+    },
+    "exclude": [
+      {
+        "fault": "crash",
+        "session": "active"
+      },
+      {
+        "fault": "crash",
+        "session": "switch"
+      },
+      {
+        "fault": "lag",
+        "session": "restart"
+      }
+    ],
+    "observations": {
+      "approve": {
+        "journey": "J03",
+        "layer": "desktop",
+        "scenario": "approval_allow_deny_bubble",
+        "fixed": true,
+        "values": {
+          "mode": "chat",
+          "interaction": "approval",
+          "session": "active",
+          "fault": "none"
+        }
+      },
+      "ask": {
+        "journey": "J03",
+        "layer": "desktop",
+        "scenario": "ask_user_roundtrip",
+        "fixed": false,
+        "values": {
+          "mode": "chat",
+          "interaction": "question",
+          "session": "active",
+          "fault": "none"
+        }
+      },
+      "steer": {
+        "journey": "J03",
+        "layer": "desktop",
+        "scenario": "steer_priorities",
+        "fixed": false,
+        "values": {
+          "mode": "chat",
+          "interaction": "steer",
+          "session": "active",
+          "fault": "none"
+        }
+      },
+      "interrupt": {
+        "journey": "J03",
+        "layer": "desktop",
+        "scenario": "interrupt_and_recover",
+        "fixed": true,
+        "values": {
+          "mode": "chat",
+          "interaction": "cancel",
+          "session": "active",
+          "fault": "none"
+        }
+      },
+      "revision": {
+        "journey": "J04",
+        "layer": "desktop",
+        "scenario": "plan_revise",
+        "fixed": true,
+        "values": {
+          "mode": "plan",
+          "interaction": "approval",
+          "session": "active",
+          "fault": "none"
+        }
+      },
+      "goal-budget": {
+        "journey": "J05",
+        "layer": "desktop",
+        "scenario": "goal_unmet_blocked_budget",
+        "fixed": true,
+        "values": {
+          "mode": "goal",
+          "interaction": "none",
+          "session": "active",
+          "fault": "none"
+        }
+      },
+      "switch": {
+        "journey": "J06",
+        "layer": "desktop",
+        "scenario": "background_session_switch",
+        "fixed": true,
+        "values": {
+          "mode": "chat",
+          "interaction": "none",
+          "session": "switch",
+          "fault": "none"
+        }
+      },
+      "nested-cancel": {
+        "journey": "J07",
+        "layer": "desktop",
+        "scenario": "subagent_nested_cancel_spec",
+        "fixed": true,
+        "values": {
+          "mode": "subagent",
+          "interaction": "cancel",
+          "session": "active",
+          "fault": "none"
+        }
+      },
+      "disconnect": {
+        "journey": "J08",
+        "layer": "desktop",
+        "scenario": "stream_recovery_and_cache",
+        "fixed": true,
+        "values": {
+          "mode": "chat",
+          "interaction": "none",
+          "session": "active",
+          "fault": "disconnect"
+        }
+      },
+      "resume": {
+        "journey": "J09",
+        "layer": "desktop",
+        "scenario": "cross_process_restart",
+        "fixed": true,
+        "values": {
+          "mode": "chat",
+          "interaction": "none",
+          "session": "restart",
+          "fault": "none"
+        }
+      },
+      "lag": {
+        "journey": "J11",
+        "layer": "gpui",
+        "scenario": "crates/gpui/src/stores/event_gap.rs::tracker_ignores_zero_and_detects_strict_gaps",
+        "fixed": true,
+        "values": {
+          "mode": "chat",
+          "interaction": "none",
+          "session": "active",
+          "fault": "lag"
+        }
+      },
+      "pending-switch": {
+        "journey": "J06",
+        "layer": "gpui",
+        "scenario": "crates/gpui/src/stores/session/session_switch_tests.rs::switching_away_and_back_preserves_pending_question_and_resets_error_and_session",
+        "fixed": true,
+        "values": {
+          "mode": "chat",
+          "interaction": "question",
+          "session": "switch",
+          "fault": "none"
+        }
+      },
+      "approval-child": {
+        "journey": "J07",
+        "layer": "upstream",
+        "scenario": "subagent_approval_and_sandbox",
+        "fixed": true,
+        "values": {
+          "mode": "subagent",
+          "interaction": "approval",
+          "session": "active",
+          "fault": "none"
+        }
+      },
+      "crash": {
+        "journey": "J09",
+        "layer": "functional",
+        "scenario": "persistence/test_crash_recovery_history.py::test_工具不同执行阶段强杀后恢复已提交历史",
+        "fixed": true,
+        "values": {
+          "mode": "chat",
+          "interaction": "none",
+          "session": "restart",
+          "fault": "crash"
+        }
+      },
+      "initial": {
+        "journey": "J01",
+        "layer": "desktop",
+        "scenario": "config_reload_and_models",
+        "fixed": false,
+        "values": {
+          "mode": "chat",
+          "interaction": "none",
+          "session": "active",
+          "fault": "none"
+        }
+      },
+      "background": {
+        "journey": "J07",
+        "layer": "desktop",
+        "scenario": "subagent_sync_async_resume",
+        "fixed": false,
+        "values": {
+          "mode": "subagent",
+          "interaction": "none",
+          "session": "active",
+          "fault": "none"
+        }
+      }
+    }
+  }
+}

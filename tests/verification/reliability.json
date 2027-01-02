@@ -4,8 +4,14 @@
   "rules": [
     {
       "id": "REL-DT-001",
-      "trigger_paths": ["crates/desktop-host/src/services/**", "crates/desktop-host/src/lib.rs"],
-      "task_ids": ["desktop.contract.ipc", "desktop.static"],
+      "trigger_paths": [
+        "crates/desktop-host/src/services/**",
+        "crates/desktop-host/src/lib.rs"
+      ],
+      "task_ids": [
+        "desktop.contract.ipc",
+        "desktop.static"
+      ],
       "reason": "宿主服务层变更必须过真宿主集成验证与全接线静态审查",
       "source": "Desktop AGENTS.md 宿主服务契约",
       "owner": "desktop",
@@ -13,8 +19,14 @@
     },
     {
       "id": "REL-DT-002",
-      "trigger_paths": ["crates/gpui/src/stores/**", "crates/gpui/src/app/**"],
-      "task_ids": ["desktop.contract.replay", "desktop.component.frontend"],
+      "trigger_paths": [
+        "crates/gpui/src/stores/**",
+        "crates/gpui/src/app/**"
+      ],
+      "task_ids": [
+        "desktop.contract.replay",
+        "desktop.component.frontend"
+      ],
       "reason": "GPUI 事件归约/状态机/调度桥变更:协议回放与 L2 前端行为是第一道哨兵",
       "source": "工作区验证增强计划 P2",
       "owner": "desktop",
@@ -22,8 +34,13 @@
     },
     {
       "id": "REL-DT-003",
-      "trigger_paths": ["tests/contracts/**"],
-      "task_ids": ["desktop.contract.replay", "desktop.static"],
+      "trigger_paths": [
+        "tests/contracts/**"
+      ],
+      "task_ids": [
+        "desktop.contract.replay",
+        "desktop.static"
+      ],
       "reason": "跨运行时契约样本变更:76 变体回放哨兵 + 三方奇偶静态门禁",
       "source": "工作区验证增强计划 P2",
       "owner": "desktop",
@@ -31,8 +48,14 @@
     },
     {
       "id": "REL-DT-004",
-      "trigger_paths": ["zhuye-agent"],
-      "task_ids": ["desktop.contract.replay", "desktop.unit.backend", "desktop.e2e.native"],
+      "trigger_paths": [
+        "zhuye-agent"
+      ],
+      "task_ids": [
+        "desktop.contract.replay",
+        "desktop.unit.backend",
+        "desktop.e2e.native"
+      ],
       "reason": "submodule 指针变更:契约回放 + 真宿主机 + 原生窗口全套",
       "source": "工作区验证增强计划 P2",
       "owner": "desktop",
@@ -40,8 +63,15 @@
     },
     {
       "id": "REL-DT-005",
-      "trigger_paths": ["crates/gpui/src/ui/**", "crates/gpui/src/theme/**", "crates/gpui/src/widgets/**"],
-      "task_ids": ["desktop.component.frontend", "desktop.e2e.native"],
+      "trigger_paths": [
+        "crates/gpui/src/ui/**",
+        "crates/gpui/src/theme/**",
+        "crates/gpui/src/widgets/**"
+      ],
+      "task_ids": [
+        "desktop.component.frontend",
+        "desktop.e2e.native"
+      ],
       "reason": "GPUI 视图/主题/控件变更触发 L2 无头渲染预算测试与 L5 原生窗口验证",
       "source": "Desktop AGENTS.md L2/L5",
       "owner": "desktop",
@@ -49,8 +79,15 @@
     },
     {
       "id": "REL-DT-006",
-      "trigger_paths": ["crates/desktop-host/src/state/**", "crates/desktop-host/src/state.rs"],
-      "task_ids": ["desktop.unit.backend", "desktop.e2e.gateway", "desktop.component.frontend"],
+      "trigger_paths": [
+        "crates/desktop-host/src/state/**",
+        "crates/desktop-host/src/state.rs"
+      ],
+      "task_ids": [
+        "desktop.unit.backend",
+        "desktop.e2e.gateway",
+        "desktop.component.frontend"
+      ],
       "reason": "宿主状态机变更（提交、热重载、会话协调）必须过宿主单测、网关全链路与界面消费；12 月 31 日热切/审批/断流修复落在此路径",
       "source": "端到端全面覆盖计划第四阶段",
       "owner": "desktop",
@@ -58,8 +95,13 @@
     },
     {
       "id": "REL-DT-007",
-      "trigger_paths": ["crates/desktop-host/src/domain/**"],
-      "task_ids": ["desktop.unit.backend", "desktop.e2e.gateway"],
+      "trigger_paths": [
+        "crates/desktop-host/src/domain/**"
+      ],
+      "task_ids": [
+        "desktop.unit.backend",
+        "desktop.e2e.gateway"
+      ],
       "reason": "UI 无关领域层变更（含 Traces 分片轮转）必须过宿主单测与网关全链路",
       "source": "端到端全面覆盖计划第四阶段",
       "owner": "desktop",
@@ -67,8 +109,13 @@
     },
     {
       "id": "REL-DT-008",
-      "trigger_paths": ["crates/desktop-host/examples/desktop_ipc_bridge/**"],
-      "task_ids": ["desktop.e2e.gateway", "desktop.static"],
+      "trigger_paths": [
+        "crates/desktop-host/examples/desktop_ipc_bridge/**"
+      ],
+      "task_ids": [
+        "desktop.e2e.gateway",
+        "desktop.static"
+      ],
       "reason": "无头桥是网关套件的驱动面，命令或路由变更必须重跑网关全链路与静态契约",
       "source": "端到端全面覆盖计划第四阶段",
       "owner": "desktop",
@@ -76,10 +123,110 @@
     },
     {
       "id": "REL-DT-009",
-      "trigger_paths": ["tests/live/**", "tests/e2e_gateway/**"],
-      "task_ids": ["desktop.e2e.gateway", "desktop.static"],
+      "trigger_paths": [
+        "tests/live/**",
+        "tests/e2e_gateway/**"
+      ],
+      "task_ids": [
+        "desktop.e2e.gateway",
+        "desktop.static"
+      ],
       "reason": "网关场景、假网关与套件脚本变更必须重跑网关全链路与静态契约",
       "source": "端到端全面覆盖计划第四阶段",
+      "owner": "desktop",
+      "status": "active"
+    },
+    {
+      "id": "REL-DT-010",
+      "trigger_paths": [
+        "crates/desktop-host/src/state/**"
+      ],
+      "task_ids": [
+        "desktop.unit.backend",
+        "desktop.contract.ipc",
+        "agent.risk"
+      ],
+      "reason": "宿主状态层(提交转发/会话协调/热重载)变更必须过真宿主单测、IPC 契约与离线网关短例",
+      "source": "Desktop AGENTS.md state 子模块契约",
+      "owner": "desktop",
+      "status": "active"
+    },
+    {
+      "id": "REL-DT-011",
+      "trigger_paths": [
+        "crates/desktop-host/examples/**"
+      ],
+      "task_ids": [
+        "agent.risk",
+        "desktop.e2e.gateway"
+      ],
+      "reason": "无头 IPC 桥变更直接改变桌面端到端驱动面:必须重跑离线网关全链路",
+      "source": "Desktop AGENTS.md examples/desktop_ipc_bridge",
+      "owner": "desktop",
+      "status": "active"
+    },
+    {
+      "id": "REL-DT-012",
+      "trigger_paths": [
+        "tests/live/desktop_gateway.py",
+        "tests/live/desktop_e2e_lib.py",
+        "tests/live/desktop_e2e.sh"
+      ],
+      "task_ids": [
+        "agent.gateway.selftest",
+        "desktop.e2e.gateway"
+      ],
+      "reason": "网关与桌面驱动夹具变更会同时影响断言可信度与场景行为:先跑网关自测再跑全链路",
+      "source": "端到端回归方案「先让测试能识别错误」",
+      "owner": "desktop",
+      "status": "active"
+    },
+    {
+      "id": "REL-DT-013",
+      "trigger_paths": [
+        "tests/verification/**",
+        "tests/test_registry.py",
+        "tests/runner.py"
+      ],
+      "task_ids": [
+        "agent.coverage",
+        "desktop.static"
+      ],
+      "reason": "覆盖清单与调度器变更影响门禁口径:必须重跑清单校验与静态审查",
+      "source": "端到端回归方案「覆盖口径与持续维护」",
+      "owner": "desktop",
+      "status": "active"
+    },
+    {
+      "id": "REL-DT-014",
+      "trigger_paths": [
+        "Cargo.lock",
+        "Cargo.toml",
+        ".cargo/**"
+      ],
+      "task_ids": [
+        "desktop.unit.backend",
+        "desktop.component.frontend",
+        "agent.coverage"
+      ],
+      "reason": "依赖与锁文件变更可能改变引擎特征与协议面:回到离线 P0 核心验证",
+      "source": "端到端回归方案「各任务执行前的构建与核验」",
+      "owner": "desktop",
+      "status": "active"
+    },
+    {
+      "id": "REL-DT-015",
+      "trigger_paths": [
+        "zhuye-agent"
+      ],
+      "task_ids": [
+        "agent.upstream.functional",
+        "agent.upstream.gateway",
+        "agent.parity",
+        "agent.upgrade"
+      ],
+      "reason": "引擎 gitlink 变更:锁定版上游全量 + 同版跨端 + 版本差分(需显式基线)",
+      "source": "端到端回归方案「子模块升级与跨端验证」",
       "owner": "desktop",
       "status": "active"
     }

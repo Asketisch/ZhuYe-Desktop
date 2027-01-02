@@ -54,7 +54,7 @@ tests/
 ├── contracts/                # events.json (76) / ops.json (46) / payloads.json / roundtrips.json
 ├── fixtures/                 # stdio MCP / LSP 测试夹具
 ├── guest/                    # 跨平台来宾机一键执行脚本
-└── verification/             # 可靠性选择辅助脚本与单测
+└── verification/             # 可靠性选择器、跨引擎行为清单与锁定版引擎适配器（见 AGENTS.md）
 ```
 
 ---

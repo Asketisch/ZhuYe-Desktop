@@ -59,14 +59,42 @@ def selected_tasks(rules: list[dict], changed_files: list[str]) -> list[str]:
     return picked
 
 
-def changed_files_from_git(base: str) -> list[str]:
-    """`git diff --name-only <base>...HEAD` 的变更清单(基线缺失时报错)。"""
+def changed_entries_from_git(base: str) -> list[tuple[str, str, str]]:
+    """返回 `git diff --name-status -M` 的变更条目 (状态, 新路径, 旧路径)。
+
+    重命名同时登记新旧路径，删除登记被删路径，gitlink 变更登记子模块路径。
+    """
     result = subprocess.run(
-        ["git", "diff", "--name-only", f"{base}...HEAD"],
+        ["git", "diff", "--name-status", "-M", f"{base}...HEAD"],
         capture_output=True, text=True, timeout=30, check=False)
     if result.returncode != 0:
         raise SystemExit(f"无法解析 git 基线 {base!r}:{result.stderr.strip()}")
-    return [line for line in result.stdout.splitlines() if line.strip()]
+    entries: list[tuple[str, str, str]] = []
+    for line in result.stdout.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t")
+        status = parts[0]
+        if status.startswith("R") and len(parts) >= 3:
+            entries.append((status, parts[2], parts[1]))
+        elif len(parts) >= 2:
+            entries.append((status, parts[1], ""))
+    return entries
+
+
+def expand_changed_paths(entries: list[tuple[str, str, str]]) -> list[str]:
+    """把变更条目展开为去重后的路径集合(重命名含新旧两侧)。"""
+    paths: list[str] = []
+    for _status, path, old_path in entries:
+        for item in (path, old_path):
+            if item and item not in paths:
+                paths.append(item)
+    return paths
+
+
+def changed_files_from_git(base: str) -> list[str]:
+    """`git diff` 变更清单(重命名含新旧路径);基线缺失时报错。"""
+    return expand_changed_paths(changed_entries_from_git(base))
 
 
 def main() -> int:
