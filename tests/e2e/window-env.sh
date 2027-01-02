@@ -1,4 +1,4 @@
-# 每场景隔离引擎配置与 WebView 文件；在 make_isolated_env 成功后调用。
+# 每场景隔离引擎配置与桌面数据，在 make_isolated_env 成功后调用。
 configure_window_environment() {
     local platform="$1"
     local host_os="${2:-$(uname -s)}"
@@ -9,7 +9,8 @@ configure_window_environment() {
         MINGW*:*|MSYS*:*|CYGWIN*:*|*:MINGW*|*:MSYS*|*:CYGWIN*) mkdir -p "$TMPDIR" || return 1 ;;
         *) mkdir -m 700 "$TMPDIR" || return 1 ;;
     esac
-    unset ZHUYE_MAIN_MODEL ZHUYE_COMPACT_MODEL ZHUYE_SUBAGENT_MODEL
+    unset ZHUYE_MAIN_MODEL ZHUYE_COMPACT_MODEL ZHUYE_SUBAGENT_MODEL GEMINI_API_KEY GOOGLE_API_KEY
+    export ZHUYE_NO_PATH_FIX=1 PYTHONDONTWRITEBYTECODE=1
     # 应用 tracing 走 tracing_subscriber::fmt::init(),无 RUST_LOG 时默认只记
     # ERROR —— E2E 的 e2e-*-window.log 基本为空,排障无从下手。这里给 info
     # 级默认值(调用方已显式设置则尊重);env-filter 透传给应用进程。

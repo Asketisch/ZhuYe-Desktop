@@ -42,7 +42,7 @@ continue_prompt = """
 expect_artifact = "index.html"
 expect_commit_subject = "feat: 烽火介绍单页"
 
-# ── 场景参数覆盖（不写即用脚本内置默认值；共 14 组 · 59 场景）────────────────
+# ── 场景参数覆盖（不写即用脚本内置默认值；共 15 组 · 66 场景）────────────────
 
 # ── 1. plan 组 ───────────────────────────────────────────────────────────────
 [scenarios.plan_dev_commit]
@@ -257,3 +257,27 @@ rounds = 3
 
 [scenarios.usage_observe_events]
 # 观测真实回合中的配置、变更、构成与标题事件
+
+# ── 15. journeys 组（P0 旅程补齐）────────────────────────────────────────────
+[scenarios.prepared_first_turn]
+# 首轮走 zhuye_prepare_and_submit_turn：绑定回执 + 首轮请求 + 第二轮历史顺序
+
+[scenarios.repair_with_restart]
+# 真实代码修复：初次验收失败 → 读诊断 → 修复 → 独立验收通过 → 重启复查
+
+[scenarios.goal_restart_resume]
+# zhuye_prepare_and_submit_turn 携带 preSubmitGoal → 自校验收口 → 重启后 resume_goal
+goal = "创建 out.txt"
+verify_command = "test -f out.txt"
+
+[scenarios.concurrent_approval_recovery]
+# 两个子代理并行写入：一个获批落地、一个被拒零副作用，兄弟任务不被误杀
+
+[scenarios.crash_pending_approval]
+# 审批挂起时强杀 bridge：重启后不重放未决写入且历史可继续
+
+[scenarios.spanning_plan_repair_restart]
+# 贯穿任务 1：计划获批 → 按计划修复 → 手动压缩 → 重启后复查产物与历史
+
+[scenarios.spanning_approval_switch_break]
+# 贯穿任务 2：子代理审批挂起 → 模型热切 → 断流 → 中断续做

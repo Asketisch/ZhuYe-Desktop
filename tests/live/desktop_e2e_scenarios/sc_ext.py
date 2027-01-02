@@ -655,7 +655,7 @@ def _run_mcp_and_lsp_full(cx: lib.DesktopCtx) -> None:
         # 工具输出层已对 JSON 引号形态 `"token"` 执行脱敏；这里同时校验原文确实抵达服务端（RAW_DIGEST）、
         # 非敏感字段原样回显（HOST_NOTE_66）且工具输出未泄露明文 token。
         mcp_turn_ok = (
-            t_mcp.completed
+            t_mcp.succeeded
             and bool(echo_calls) and "MCP_ECHO:hello-mcp" in echo_calls[0]["text"]
             and bool(read_res_calls) and "MCP_RESOURCE_BODY_33" in read_res_calls[0]["text"]
             and bool(get_prm_calls) and "REVIEW_MODULE:auth" in get_prm_calls[0]["text"]
@@ -673,7 +673,7 @@ def _run_mcp_and_lsp_full(cx: lib.DesktopCtx) -> None:
             f"elic={len(elic_log)}, ask={ask_text[:140] if ask_calls else None}, mcp_tool_invoked={any(lib.etype(e)=='mcp_tool_invoked' for e in app.events)}",
         )
     else:
-        cx.checks.add("真模型回合完成(MCP 上下文可达)", t_mcp.completed, f"status={t_mcp.status}")
+        cx.checks.add("真模型回合完成(MCP 上下文可达)", t_mcp.succeeded, f"status={t_mcp.status}")
 
     app.invoke("zhuye_delete_mcp_server", {"name": "full"})
     srvs_after_del = app.invoke("zhuye_list_mcp_servers")

@@ -19,6 +19,8 @@ import glob
 import json
 import os
 import queue
+import re
+from pathlib import Path
 import shutil
 import stat
 import subprocess
@@ -222,8 +224,14 @@ class DesktopEnv:
         self.extra_gateways = list(extra_gateways or [])
 
     def rollout_files(self, session_id: str) -> list[str]:
-        pat = os.path.join(self.zhuye_home, "sessions", "**", f"*{session_id}*.jsonl")
-        return sorted(glob.glob(pat, recursive=True))
+        if not session_id or not re.fullmatch(r'[a-zA-Z0-9_-]+', session_id):
+            raise ValueError('缺少明确会话 ID')
+        paths = []
+        for path in (Path(self.zhuye_home) / 'sessions').rglob('*.jsonl'):
+            match = re.fullmatch(rf'{re.escape(session_id)}(?:\.([1-9][0-9]*))?', path.stem)
+            if match:
+                paths.append((str(path.parent), -int(match[1] or 0), str(path)))
+        return [p for _, _, p in sorted(paths)]
 
     def rollout_records(self, session_id: str) -> list[dict]:
         out: list[dict] = []
@@ -234,8 +242,8 @@ class DesktopEnv:
                     if line:
                         try:
                             out.append(json.loads(line))
-                        except json.JSONDecodeError:
-                            pass
+                        except json.JSONDecodeError as exc:
+                            raise ValueError(f'会话分片损坏 {Path(path).name}，已读 {len(out)} 条') from exc
         return out
 
     def rollout_text(self, session_id: str) -> str:
@@ -302,6 +310,9 @@ def make_env(
     active_group: str = "e2e",
     gateway_window: int | None = None,
     zhuye_home_override: str | None = None,
+    gateway_expected_requests: int | None = None,
+    gateway_allow_no_requests: bool = False,
+    gateway_max_repeat: int = 8,
 ) -> DesktopEnv:
     """构造完全隔离的桌面场景环境。"""
     home = os.path.join(work, "home")
@@ -332,6 +343,9 @@ def make_env(
             # 直接当成假网关硬拒绝阈值，会把合法压缩流量判成 400。
             # 需要网关硬校验窗口时，由场景显式传入 gateway_window。
             context_window=gateway_window,
+            max_repeat=gateway_max_repeat,
+            expected_requests=gateway_expected_requests,
+            allow_no_requests=gateway_allow_no_requests,
         )
         endpoint_override = {
             "BASE_URL": gateway.base_url,
@@ -390,21 +404,15 @@ def make_env(
             f"offline=true\nregistry=http://127.0.0.1:9/\ncache={os.path.join(home, '.npm')}\n"
         )
 
-    proc_env = dict(os.environ)
-    for name in list(proc_env):
-        if name.startswith("ZHUYE_"):
-            del proc_env[name]
-    for key in (
-        "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "GEMINI_API_KEY",
-        "GOOGLE_API_KEY",
-        "OLLAMA_API_KEY",
-        "OLLAMA_HOST",
-        "BRAVE_API_KEY",
-    ):
-        proc_env.pop(key, None)
-
+    # 只保留启动所需的系统变量，避免透传凭据、代理、Git 和客户端配置。
+    proc_env = {k: v for k, v in os.environ.items() if k.upper() in {
+        'PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM', 'SHELL', 'SYSTEMROOT', 'WINDIR',
+        'PATHEXT', 'COMSPEC', 'SYSTEMDRIVE', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE',
+    }}
+    proc_env.update(TMP=tmpdir, TEMP=tmpdir, PYTHONDONTWRITEBYTECODE='1',
+                    ZHUYE_BRIDGE_SCOPED='1', GIT_TERMINAL_PROMPT='0')
+    for key in ('CONFIG', 'CACHE', 'DATA', 'STATE'):
+        proc_env[f'XDG_{key}_HOME'] = os.path.join(home, '.' + key.lower())
     proc_env["HOME"] = home
     proc_env["USERPROFILE"] = home
     proc_env["APPDATA"] = os.path.join(home, "AppData", "Roaming")
@@ -432,26 +440,7 @@ def make_env(
 # ── 检查报告 ────────────────────────────────────────────────────────────────
 
 
-class Checks:
-    """结构化检查项：任一 fail → 场景 FAIL；全 skip → 场景 SKIP。"""
-
-    def __init__(self) -> None:
-        self.items: list[dict[str, str]] = []
-
-    def add(self, name: str, ok: bool, detail: str = "") -> bool:
-        self.items.append({"name": name, "status": "pass" if ok else "fail", "detail": detail})
-        return ok
-
-    def skip(self, name: str, reason: str) -> None:
-        self.items.append({"name": name, "status": "skip", "detail": reason})
-
-    @property
-    def status(self) -> str:
-        if any(i["status"] == "fail" for i in self.items):
-            return "FAIL"
-        if self.items and all(i["status"] == "skip" for i in self.items):
-            return "SKIP"
-        return "PASS"
+from desktop_results import Checks
 
 
 # ── 异常与事件观测原语 ──────────────────────────────────────────────────────
@@ -553,16 +542,48 @@ def classify_upstream_error(code: str, message: str) -> str | None:
 
 
 class Turn:
-    """单个回合的 `zhuye_event` 事件切片与派生指标。"""
+    """单个回合及显式关联续作的事件切片与派生指标。"""
 
-    def __init__(self, events: list[dict], sub_id: str, terminal: dict | None):
+    def __init__(self, events: list[dict], sub_id: str, terminal: dict | None,
+                 continuation_ids: list[str] | None = None):
         self.events = events
         self.sub_id = sub_id
         self.terminal = terminal
+        self.continuation_ids = continuation_ids or []
 
     @property
     def completed(self) -> bool:
         return self.terminal is not None and etype(self.terminal) == "turn_complete"
+
+    @property
+    def succeeded(self) -> bool:
+        # 成功以协议终态与无未完成续作为准；非终止错误通知仍可显式审计。
+        return (self.terminal is not None and etype(self.terminal) == 'turn_complete'
+                and self.status == 'success'
+                and not _msg(self.terminal).get('has_pending_continuation', False))
+
+    @property
+    def turn_id(self):
+        return _msg(self.terminal).get('turn_id') if self.terminal else None
+
+    def expect(self, expected):
+        if expected == 'any':
+            if self.terminal is None:
+                raise AssertionError(f'提交 {self.sub_id} 缺少终态')
+            return self
+        if expected == 'success':
+            ok = self.succeeded
+        elif expected in ('max_iterations', 'stopped', 'token_budget_exceeded'):
+            ok = self.status == expected and not _msg(self.terminal).get('has_pending_continuation')
+        else:
+            reason = self.aborted_reason
+            code = reason.get('code') if isinstance(reason, dict) else None
+            rtype = reason.get('type') if isinstance(reason, dict) else None
+            ok = (self.terminal is not None and etype(self.terminal) == 'turn_aborted'
+                  and (expected == 'aborted' or expected in (code, rtype)))
+        if not ok:
+            raise AssertionError(f'提交 {self.sub_id} 终态应为 {expected}，实际 {self.status}，错误 {self.error_codes}，中止 {self.aborted_reason}')
+        return self
 
     @property
     def status(self) -> str | None:
@@ -690,6 +711,16 @@ class DesktopApp:
         self.events: list[dict] = []
         self.bg_events: list[dict] = []
         self.gap_events: list[dict] = []
+        self.scoped = []
+        self._changed = threading.Condition()
+        self._wait_pos = 0
+        self._submissions = {}
+        self._ended = set()
+        self._faults = []
+        self._closing = False
+        self._reader = None
+        self._answers = set()
+        self._claimed_interactions = set()
 
         self._q: queue.Queue = queue.Queue()
         self._bg_q: queue.Queue = queue.Queue()
@@ -712,7 +743,7 @@ class DesktopApp:
             self._events_file = open(self.events_path, "a", encoding="utf-8")
         if self.bg_events_path:
             self._bg_events_file = open(self.bg_events_path, "a", encoding="utf-8")
-        if self.stderr_path:
+        if self.stderr_path and self.gateway_mode:
             self._stderr_file = open(self.stderr_path, "a", encoding="utf-8")
 
         self.proc = subprocess.Popen(
@@ -742,7 +773,9 @@ class DesktopApp:
         self.ready_info = msg
         self.model = msg.get("model")
 
-        threading.Thread(target=self._pump, daemon=True).start()
+        self._reader = threading.Thread(target=self._pump, daemon=True)
+        self._reader.start()
+        self.invoke('__flush_scoped', timeout=5)
         return self
 
     def _pump(self) -> None:
@@ -755,6 +788,7 @@ class DesktopApp:
                 try:
                     msg = json.loads(line)
                 except json.JSONDecodeError:
+                    self._faults.append('桥输出不是合法 JSON')
                     continue
                 kind = msg.get("kind")
                 if kind == "response":
@@ -768,21 +802,32 @@ class DesktopApp:
                 elif kind == "event":
                     ch = msg.get("channel")
                     payload = msg.get("payload")
-                    if ch == "zhuye_event" and isinstance(payload, dict):
+                    if ch == 'zhuye_scoped_event':
+                        self._observe(payload)
+                    elif ch == "zhuye_event" and isinstance(payload, dict):
                         self.events.append(payload)
                         if self._events_file:
-                            self._events_file.write(json.dumps(payload, ensure_ascii=False) + "\n")
+                            self._events_file.write(json.dumps(self._summary(payload)) + "\n")
                             self._events_file.flush()
                         self._q.put(payload)
                     elif ch == "zhuye_session_event" and isinstance(payload, dict):
                         self.bg_events.append(payload)
                         if self._bg_events_file:
-                            self._bg_events_file.write(json.dumps(payload, ensure_ascii=False) + "\n")
+                            self._bg_events_file.write(json.dumps(self._summary(payload['event'])) + "\n")
                             self._bg_events_file.flush()
                         self._bg_q.put(payload)
                     elif ch == "zhuye_event_gap" and isinstance(payload, dict):
                         self.gap_events.append(payload)
+                        self._faults.append('桥发生事件缺口')
+                else:
+                    self._faults.append('未知桥帧')
+        except Exception as exc:
+            self._faults.append(f'事件读取异常 {type(exc).__name__}')
         finally:
+            with self._changed:
+                if not self._closing:
+                    self._faults.append('桥提前退出')
+                self._changed.notify_all()
             with self._resp_lock:
                 for ev, box in self._pending_resp.values():
                     if "payload" not in box:
@@ -790,6 +835,26 @@ class DesktopApp:
                         ev.set()
             self._q.put(None)
             self._bg_q.put(None)
+
+    @staticmethod
+    def _summary(event):
+        return {'type': etype(event), 'id': event.get('id'),
+                **{k: _msg(event)[k] for k in ('turn_id', 'request_id', 'call_id', 'status') if k in _msg(event)}}
+
+    def _observe(self, payload):
+        evt = payload['event']
+        sid = payload['session_id']
+        key = (sid, evt['id'])
+        with self._changed:
+            if etype(evt) in TURN_TERMINAL:
+                identity = (*key, _msg(evt).get('turn_id'))
+                if not identity[-1] or identity in self._ended:
+                    self._faults.append('缺少轮次 ID 或重复终态')
+                self._ended.add(identity)
+            if etype(evt) == 'error' and key[1] and any(x[:2] == key for x in self._ended):
+                self._faults.append('收尾后收到同一提交的错误')
+            self.scoped.append((sid, evt))
+            self._changed.notify_all()
 
     def _next_req_id(self, prefix: str = "ipc") -> str:
         with self._resp_lock:
@@ -829,6 +894,13 @@ class DesktopApp:
             raise BridgeDied(f"等待 IPC 命令 `{cmd}` 期间桥接进程退出")
         resp = box["payload"]
         if resp.get("ok"):
+            if cmd == 'zhuye_bind_session':
+                self.session_id = args['id']
+                self.bind_info = resp.get('result')
+            elif cmd == 'zhuye_remote_bind':
+                self.session_id = args['sid']
+            elif cmd == 'zhuye_remote_resume':
+                self.session_id = resp['result']
             return True, resp.get("result")
         return False, resp.get("error")
 
@@ -884,12 +956,13 @@ class DesktopApp:
             "items": items if items is not None else [{"type": "text", "text": text}],
             "thread_settings": thread_settings or {},
         }
-        return str(
-            self.invoke(
-                "zhuye_submit",
-                {"submission": {"id": sub_id, "op": op_payload}},
-            )
-        )
+        cursor = len(self.scoped)
+        sid = self.session_id
+        actual = self.invoke('zhuye_submit', {'submission': {'id': sub_id, 'op': op_payload}})
+        if actual != sub_id:
+            raise AssertionError('提交回执 ID 错配')
+        self._submissions[sub_id] = (sid, cursor)
+        return sub_id
 
     def prepare_and_submit(
         self,
@@ -925,7 +998,14 @@ class DesktopApp:
             payload["promptSelection"] = prompt_selection
         if pre_submit_goal:
             payload["preSubmitGoal"] = pre_submit_goal
-        return self.invoke("zhuye_prepare_and_submit_turn", payload)
+        cursor = len(self.scoped)
+        reply = self.invoke('zhuye_prepare_and_submit_turn', payload)
+        sid = reply.get('boundSessionId') or self.session_id
+        if reply.get('submissionId') != sub_id or not sid or (target_session_id and target_session_id != sid):
+            raise AssertionError('预备提交回执或绑定不一致')
+        self.session_id = sid
+        self._submissions[sub_id] = (sid, cursor)
+        return reply
 
     def switch_active_group(self, group_id: str) -> Any:
         """测试驱动：切换 `[active].group` 并热重载模型栈。"""
@@ -957,6 +1037,51 @@ class DesktopApp:
         cmd = "zhuye_hook_approval" if kind.get("type") == "hook" else "zhuye_tool_approval"
         self.invoke(cmd, {"id": request_id, "decision": "approve"})
 
+    def scoped_events(self, sid: str | None = None) -> list[dict]:
+        """返回作用域通道的事件；可按会话 ID 筛选，不读取兼容队列。"""
+        return [e for s, e in self.scoped if sid is None or s == sid]
+
+    def wait_compat(
+        self,
+        pred: Callable[[dict], bool],
+        timeout: float,
+        respond: list[Callable[["DesktopApp", dict], bool]] | None = None,
+        what: str = "兼容通道条件",
+        auto_approve: bool = True,
+    ) -> dict:
+        """只在旧兼容通道上等待，供通道对照测试独立核验。"""
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise WaitTimeout(f"等待兼容通道「{what}」超时({timeout:.0f}s)")
+            try:
+                evt = self._q.get(timeout=min(remaining, 1.0))
+            except queue.Empty:
+                if self.proc is not None and self.proc.poll() is not None and self._q.empty():
+                    raise BridgeDied("desktop_ipc_bridge 进程退出")
+                continue
+            if evt is None:
+                raise BridgeDied("desktop_ipc_bridge 兼容事件流关闭")
+            if not self.gateway_mode and etype(evt) in ("error", "stream_error"):
+                m = _msg(evt)
+                skip_reason = classify_upstream_error(
+                    str(m.get("code") or ""), str(m.get("message") or "")
+                )
+                if skip_reason:
+                    raise UpstreamSkipped(skip_reason)
+            consumed = False
+            if respond:
+                for handler in respond:
+                    if handler(self, evt):
+                        consumed = True
+                        break
+            if (auto_approve and not consumed and etype(evt) == "approval_request"
+                    and _msg(evt).get('request_id') not in self._answers):
+                self._auto_approve(evt)
+            if pred(evt):
+                return evt
+
     def wait(
         self,
         pred: Callable[[dict], bool],
@@ -965,20 +1090,25 @@ class DesktopApp:
         what: str = "条件",
         auto_approve: bool = True,
     ) -> dict:
+        """按作用域通道顺序等待；只扫描每个事件一次，避免误吃历史或其他会话事件。"""
         deadline = time.monotonic() + timeout
         while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise WaitTimeout(f"等待「{what}」超时({timeout:.0f}s)")
-            try:
-                evt = self._q.get(timeout=min(remaining, 1.0))
-            except queue.Empty:
-                if self.proc is not None and self.proc.poll() is not None and self._q.empty():
-                    raise BridgeDied("desktop_ipc_bridge 进程退出")
-                continue
-            if evt is None:
-                raise BridgeDied("desktop_ipc_bridge 事件流关闭")
-
+            with self._changed:
+                while self._wait_pos >= len(self.scoped):
+                    if self._faults:
+                        raise BridgeDied(self._faults[0])
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise WaitTimeout(f"等待「{what}」超时({timeout:.0f}s)")
+                    if not self._changed.wait(remaining):
+                        break
+                if self._wait_pos < len(self.scoped):
+                    _, evt = self.scoped[self._wait_pos]
+                    self._wait_pos += 1
+                else:
+                    continue
+            if self.proc is not None and self.proc.poll() is not None:
+                raise BridgeDied("desktop_ipc_bridge 进程退出")
             # 真模型轨遇到上游限流/地区门/凭据耗尽时识别为环境态 SKIP。
             if not self.gateway_mode and etype(evt) in ("error", "stream_error"):
                 m = _msg(evt)
@@ -988,14 +1118,14 @@ class DesktopApp:
                 )
                 if skip_reason:
                     raise UpstreamSkipped(skip_reason)
-
             consumed = False
             if respond:
                 for handler in respond:
                     if handler(self, evt):
                         consumed = True
                         break
-            if auto_approve and not consumed and etype(evt) == "approval_request":
+            if (auto_approve and not consumed and etype(evt) == "approval_request"
+                    and _msg(evt).get('request_id') not in self._answers):
                 self._auto_approve(evt)
             if pred(evt):
                 return evt
@@ -1007,8 +1137,9 @@ class DesktopApp:
         respond=None,
         what: str = "条件",
     ) -> dict:
-        for evt in self.events:
-            if pred(evt):
+        for idx, (_, evt) in enumerate(self.scoped):
+            if idx >= self._wait_pos and pred(evt):
+                self._wait_pos = idx + 1
                 return evt
         return self.wait(pred, timeout, respond=respond, what=what)
 
@@ -1062,71 +1193,115 @@ class DesktopApp:
         timeout: float | None = None,
         respond=None,
         sub_id: str | None = None,
-        expect_settled: bool = False,
+        expected: str = 'success',
         auto_approve: bool = True,
     ) -> Turn:
         """经 `zhuye_submit` 投递用户输入，等 turn_started → 终态（桌面端无 serve-only 的 submission_closed）。"""
-        timeout = self._timeout(timeout)
-        sub_id = sub_id or self._next_req_id("turn")
-        start = len(self.events)
-        self.submit_user_input(
-            text or "",
-            sub_id=sub_id,
-            items=items,
-            thread_settings=thread_settings,
-        )
-        started = self.wait(
-            lambda e: etype(e) == "turn_started",
-            timeout,
-            respond=respond,
-            what="turn_started",
-            auto_approve=auto_approve,
-        )
-        turn_id = _msg(started).get("turn_id")
-        terminal = self.wait(
-            lambda e: etype(e) in TURN_TERMINAL and _msg(e).get("turn_id") == turn_id,
-            timeout,
-            respond=respond,
-            what="回合终态",
-            auto_approve=auto_approve,
-        )
-        if expect_settled:
-            self.wait(
-                lambda e: etype(e) == "submission_closed" and e.get("id") == sub_id,
-                timeout,
-                respond=respond,
-                what="submission_closed",
-                auto_approve=auto_approve,
-            )
-        end = len(self.events)
-        for i in range(start, len(self.events)):
-            if self.events[i] is terminal:
-                end = i + 1
-                break
-        return Turn(self.events[start:end], sub_id, terminal)
+        sub_id = self.submit_user_input(text or '', sub_id=sub_id, items=items, thread_settings=thread_settings)
+        return self.wait_turn_end(sub_id, timeout=timeout, respond=respond,
+                                  auto_approve=auto_approve, expected=expected)
 
-    def wait_turn_end(
-        self,
-        timeout: float | None = None,
-        respond=None,
-        since: int | None = None,
-        auto_approve: bool = True,
-    ) -> Turn:
-        timeout = self._timeout(timeout)
-        start = len(self.events) if since is None else since
-        terminal = self.wait(
-            lambda e: etype(e) in TURN_TERMINAL,
-            timeout,
-            respond=respond,
-            what="回合终态",
-            auto_approve=auto_approve,
-        )
-        end = len(self.events)
-        for i in range(start, len(self.events)):
-            if self.events[i] is terminal:
-                end = i + 1
-                break
-        return Turn(self.events[start:end], terminal.get("id") or "", terminal)
+    def _is_internal_continuation_id(self, ident: str) -> bool:
+        # 上游内部续跑固定带来源前缀；客户端显式提交的 ID 不在此列。
+        return ident.startswith(('bg-wake-', 'goal-cont-', 'sched-'))
+
+    def wait_turn_end(self, sub_id: str, timeout=None, respond=None, auto_approve=True,
+                      expected='success') -> Turn:
+        sid, cursor = self._submissions[sub_id]
+        limit = time.monotonic() + self._timeout(timeout)
+        events = []
+        max_turns = 64
+        active_id = sub_id
+        turn_ids: dict[str, str] = {}
+        continuation_ids: list[str] = []
+        awaiting_continuation = False
+        while True:
+            with self._changed:
+                while cursor >= len(self.scoped):
+                    if self._faults:
+                        raise BridgeDied(self._faults[0])
+                    remaining = limit - time.monotonic()
+                    if remaining <= 0:
+                        phase = '后续续作' if awaiting_continuation else '轮次'
+                        raise WaitTimeout(f'会话 {sid} 提交 {sub_id} 缺少{phase}启动或终态')
+                    if not self._changed.wait(remaining):
+                        break
+                if cursor < len(self.scoped):
+                    source, evt = self.scoped[cursor]
+                    cursor += 1
+                else:
+                    continue
+            kind, msg = etype(evt), _msg(evt)
+            # MCP Elicitation 是宿主级全局事件（无归属会话）；仅交互请求可进入当前轮次。
+            if source != sid and not (source is None and kind == 'mcp_elicitation'):
+                continue
+            if source is None and kind == 'mcp_elicitation':
+                rid = msg.get('request_id')
+                if not rid:
+                    raise AssertionError('MCP Elicitation 缺少 request_id')
+                with self._changed:
+                    if rid in self._claimed_interactions:
+                        continue
+                    self._claimed_interactions.add(rid)
+            ident = str(evt.get('id') or '')
+            if awaiting_continuation:
+                if kind == 'turn_started' and ident and ident != active_id:
+                    if ident in self._submissions or not self._is_internal_continuation_id(ident):
+                        raise AssertionError(f'提交 {sub_id} 待续作时出现非内部轮次 {ident}')
+                    if ident in turn_ids or len(continuation_ids) + 1 >= max_turns:
+                        raise AssertionError(f'提交 {sub_id} 续作标识重复或数量越界 {ident}')
+                    continuation_ids.append(ident)
+                    active_id = ident
+                    awaiting_continuation = False
+                else:
+                    # 待续作期间同轮迟到事件可记录；其他来源与终态仍须拒绝。
+                    if ident and ident != active_id:
+                        continue
+                    if kind in TURN_TERMINAL:
+                        raise AssertionError(f'提交 {sub_id} 宣告待续作后收到终态 {kind}')
+                    if kind != 'error':
+                        continue
+            if ident != active_id:
+                if ident:
+                    continue
+                # 仅会话控制事件不携带提交标识；它们不能证明启动、内容或终态。
+                if kind in (*TURN_TERMINAL, 'turn_started', 'error',
+                            'agent_message_delta', 'agent_message'):
+                    continue
+            if kind == 'turn_started':
+                if ident in turn_ids or not msg.get('turn_id') or not ident:
+                    raise AssertionError('启动事件重复或缺少轮次标识')
+                turn_ids[ident] = msg['turn_id']
+            if kind in TURN_TERMINAL:
+                if ident not in turn_ids or msg.get('turn_id') != turn_ids[ident]:
+                    raise AssertionError('终态缺少对应启动事件或轮次错配')
+            events.append(evt)
+            if not self.gateway_mode and kind in ('error', 'stream_error'):
+                skip = classify_upstream_error(msg.get('code', ''), msg.get('message', ''))
+                if skip:
+                    raise UpstreamSkipped(skip)
+            if kind == 'error' and msg.get('code') == 'turn_stream_closed' and ident not in turn_ids:
+                raise BridgeDied('未启动回合即断流 turn_stream_closed')
+            handled = any(fn(self, evt) for fn in respond or ())
+            if kind == 'approval_request':
+                rid = msg.get('request_id')
+                if not rid:
+                    raise AssertionError('审批请求缺少 request_id')
+                if auto_approve and not handled and rid not in self._answers:
+                    self._auto_approve(evt)
+                if handled or auto_approve:
+                    self._answers.add(rid)
+            if kind in TURN_TERMINAL:
+                self.invoke('__flush_scoped', timeout=5)
+                if self._faults:
+                    raise AssertionError(self._faults[0])
+                if msg.get('has_pending_continuation'):
+                    if msg.get('status') != 'success':
+                        raise AssertionError(f'提交 {active_id} 非成功状态却宣告待续作')
+                    awaiting_continuation = True
+                    continue
+                turn = Turn(events, sub_id, evt, continuation_ids)
+                return turn.expect(expected)
 
     def shutdown_agent(self, timeout: float = 20.0) -> dict | None:
         """发送真实 `zhuye_shutdown` 命令并等待 `shutdown_complete` 事件。"""
@@ -1144,6 +1319,7 @@ class DesktopApp:
         if not proc:
             return
         try:
+            self._closing = True
             proc.kill()
             proc.wait(timeout=5)
         except Exception:
@@ -1158,9 +1334,11 @@ class DesktopApp:
         try:
             if proc.poll() is None:
                 try:
+                    self.invoke('__flush_scoped', timeout=3)
+                    self._closing = True
                     self.invoke_raw("__bridge_exit", timeout=3.0)
                 except Exception:
-                    pass
+                    self._faults.append('关闭前排空桥失败')
             if proc.stdin:
                 proc.stdin.close()
         except Exception:
@@ -1177,7 +1355,12 @@ class DesktopApp:
         self.proc = None
 
     def _close_handles(self) -> None:
-        for handle in (self._events_file, self._bg_events_file, self._stderr_file):
+        if self._reader:
+            self._reader.join(timeout=3)
+            if self._reader.is_alive():
+                self._faults.append('桥的读取线程未退出')
+        for handle in (self._events_file, self._bg_events_file, self._stderr_file,
+                       self.proc.stdout, self.proc.stdin):
             if handle:
                 try:
                     handle.close()
@@ -1283,6 +1466,9 @@ class DesktopCtx:
         active_group: str = "e2e",
         gateway_window: int | None = None,
         zhuye_home_override: str | None = None,
+        gateway_expected_requests: int | None = None,
+        gateway_allow_no_requests: bool = False,
+        gateway_max_repeat: int = 8,
     ) -> DesktopEnv:
         self._env_seq += 1
         env_root = self.work if self._env_seq == 1 else os.path.join(self.work, f"env-{self._env_seq}")
@@ -1294,8 +1480,7 @@ class DesktopCtx:
                 gateway_script = script_override
             elif self.scenario.gateway_script is not None:
                 gateway_script = self.scenario.gateway_script(self.params)
-            else:
-                gateway_script = []
+            # 未声明脚本或路由时不创建空转主网关；自定义服务或显式零请求仍须在场景声明。
             gateway_router = router_override or (
                 self.scenario.gateway_router(self.params)
                 if callable(self.scenario.gateway_router)
@@ -1324,6 +1509,9 @@ class DesktopCtx:
             active_group=active_group,
             gateway_window=gateway_window,
             zhuye_home_override=zhuye_home_override,
+            gateway_expected_requests=gateway_expected_requests,
+            gateway_allow_no_requests=gateway_allow_no_requests,
+            gateway_max_repeat=gateway_max_repeat,
         )
         self.envs.append(env)
         if setup:
@@ -1375,11 +1563,20 @@ class DesktopCtx:
         return self.app(env, label=label, open_session=True, resume=resume, set_effort=set_effort)
 
     def close_all(self) -> None:
+        for env in self.envs:
+            for gw in [env.gateway, *env.extra_gateways]:
+                if hasattr(gw, 'release'):
+                    gw.release()
         for app in self.apps:
             try:
                 app.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                self.checks.add('桥关闭失败', False, type(exc).__name__, kind='fixture')
+            if app._faults:
+                self.checks.add('桥事件完整', False, str(app._faults), kind='fixture')
+        self.metrics['events'] = [[{'sid': sid, **app._summary(e)} for sid,e in app.scoped
+                                   if etype(e) in (*TURN_TERMINAL, 'turn_started', 'approval_request', 'tool_call_begin', 'tool_call_end')][:256]
+                                  for app in self.apps]
         self.apps = []
         for env in self.envs:
             for gw in [env.gateway, *env.extra_gateways]:
@@ -1388,6 +1585,7 @@ class DesktopCtx:
                         gw.close()
                     except Exception:
                         pass
+        self.assert_strict_gateways_clean()
         self.envs = []
 
     def assert_strict_gateways_clean(self) -> None:
@@ -1395,7 +1593,9 @@ class DesktopCtx:
         if not self.gateway:
             return
         details: list[str] = []
+        consumption: list[str] = []
         ok = True
+        consume_ok = True
         for env in self.envs:
             for gw in [env.gateway, *env.extra_gateways]:
                 if gw is None or not hasattr(gw, "violations"):
@@ -1408,10 +1608,21 @@ class DesktopCtx:
                         else str(gw.violations)
                     )
                     details.append(summary)
+                if hasattr(gw, "consumption_problems"):
+                    problems = gw.consumption_problems()
+                    if problems:
+                        consume_ok = False
+                        consumption.append("; ".join(problems))
         self.checks.add(
             "严格网关违规记录为空",
             ok,
-            " | ".join(details) if details else "无违规",
+            " | ".join(details) if details else "无违规", kind="fixture",
+        )
+        self.checks.add(
+            "网关脚本消费与显式请求计数一致",
+            consume_ok,
+            " | ".join(consumption) if consumption else "全部声明条目按批次消费",
+            kind="fixture",
         )
 
     def write_file(self, ws: str, rel: str, content: str) -> str:

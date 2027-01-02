@@ -28,7 +28,7 @@ def _run_interrupt_and_recover(cx: lib.DesktopCtx) -> None:
     app = cx.session(env)
 
     sub_id = app.submit_user_input("请用 bash 工具执行命令 `sleep 30`（必须走 bash 工具）。")
-    started = app.wait(lambda e: lib.etype(e) == "turn_started", cx.timeout(), what="turn_started")
+    started = app.wait(lambda e: lib.etype(e) == "turn_started" and e.get("id") == sub_id, cx.timeout(), what="turn_started")
     turn_id = lib._msg(started).get("turn_id")
     app.wait(lambda e: lib.etype(e) == "tool_call_begin", cx.timeout(), what="tool_call_begin")
 
@@ -42,7 +42,7 @@ def _run_interrupt_and_recover(cx: lib.DesktopCtx) -> None:
     reason_type = reason.get("type") if isinstance(reason, dict) else reason
     completes = [
         e
-        for e in app.events
+        for e in app.scoped_events()
         if lib.etype(e) == "turn_complete" and lib._msg(e).get("turn_id") == turn_id
     ]
     cx.checks.add(
@@ -52,7 +52,7 @@ def _run_interrupt_and_recover(cx: lib.DesktopCtx) -> None:
     )
 
     nxt = app.turn("还在吗？请简短确认。", timeout=cx.timeout())
-    cx.checks.add("中断后同一会话可继续正常回合", nxt.completed, f"status={nxt.status}")
+    cx.checks.add("中断后同一会话可继续正常回合", nxt.succeeded, f"status={nxt.status}")
 
 
 def _gw_interrupt(params: dict) -> list[dict]:
@@ -81,10 +81,10 @@ def _run_steer_priorities(cx: lib.DesktopCtx) -> None:
 
     # 1) priority = now
     steer_now = cx.p("steer_text") or "改用方案 B：不要写文件，只汇报。"
-    app.submit_user_input("请先执行 bash `sleep 0.5 && echo step1`，再汇报。")
-    app.wait(lambda e: lib.etype(e) == "tool_call_begin", cx.timeout(), what="tool_call_begin(now)")
+    sub1 = app.submit_user_input("请先执行 bash `sleep 0.5 && echo step1`，再汇报。")
+    app.wait(lambda e: lib.etype(e) == "tool_call_begin" and e.get("id") == sub1, cx.timeout(), what="tool_call_begin(now)")
     app.invoke("zhuye_steer", {"items": [{"type": "text", "text": steer_now}], "priority": "now"})
-    t1 = app.wait_turn_end(timeout=cx.timeout())
+    t1 = app.wait_turn_end(sub1, timeout=cx.timeout())
     seen1 = " ".join(lib.echo_user_texts(t1.text))
     rollout = env.rollout_text(app.session_id or "")
     cx.checks.add(
@@ -96,23 +96,27 @@ def _run_steer_priorities(cx: lib.DesktopCtx) -> None:
 
     # 2) priority = attachment
     steer_att = "补充资料：接口超时上限为 30s"
-    app.submit_user_input("请先执行 bash `sleep 0.5 && echo step2`，再确认补充资料。")
-    app.wait(lambda e: lib.etype(e) == "tool_call_begin", cx.timeout(), what="tool_call_begin(attachment)")
+    sub2 = app.submit_user_input("请先执行 bash `sleep 0.5 && echo step2`，再确认补充资料。")
+    app.wait(lambda e: lib.etype(e) == "tool_call_begin" and e.get("id") == sub2, cx.timeout(), what="tool_call_begin(attachment)")
     app.invoke(
         "zhuye_steer",
         {"items": [{"type": "text", "text": steer_att}], "priority": "attachment"},
     )
-    t2 = app.wait_turn_end(timeout=cx.timeout())
+    t2 = app.wait_turn_end(sub2, timeout=cx.timeout())
     seen2 = " ".join(lib.echo_user_texts(t2.text))
     rollout2 = env.rollout_text(app.session_id or "")
+    # 线上包裹与磁盘落盘是两条独立证据，网关轨与真模型轨都必须各自核对，不能互相替代。
     if seen2:
         wrapped = (
             f"<system-reminder>{steer_att}" in seen2
             or f"<system-reminder>\n{steer_att}" in seen2
         )
         cx.checks.add("zhuye_steer(attachment) 带 <system-reminder> 包裹进入请求", wrapped, seen2[-200:])
-    else:
-        cx.checks.add("zhuye_steer(attachment) 落盘会话记录", steer_att in rollout2, f"in_rollout={steer_att in rollout2}")
+    cx.checks.add(
+        "zhuye_steer(attachment) 落盘会话记录",
+        steer_att in rollout2,
+        f"in_rollout={steer_att in rollout2}",
+    )
 
 
 def _gw_steer(_params: dict) -> list[dict]:
@@ -175,10 +179,10 @@ def _run_ask_user_roundtrip(cx: lib.DesktopCtx) -> None:
         bool(inputs) if ("ask_user" in turn.tool_names or cx.gateway) else True,
         f"inputs={len(inputs)}",
     )
-    resolved = [lib._msg(e) for e in app.events if lib.etype(e) == "interaction_resolved"]
+    resolved = [lib._msg(e) for e in app.scoped_events() if lib.etype(e) == "interaction_resolved"]
     cx.checks.add(
         "触发 interaction_resolved 了结广播且回合正常收尾",
-        bool(resolved) and turn.completed,
+        bool(resolved) and turn.succeeded,
         f"resolved={len(resolved)}, status={turn.status}",
     )
 
@@ -231,6 +235,7 @@ def _run_approval_allow_deny_bubble(cx: lib.DesktopCtx) -> None:
         thread_settings={"approval_policy": "prompt"},
         timeout=cx.timeout(),
         respond=[lib.on_approval("approve", log=reqs_allow)],
+        auto_approve=False,
     )
     if not reqs_allow and "bash" not in t1.tool_names and not cx.gateway:
         lib.skip_all(
@@ -248,7 +253,7 @@ def _run_approval_allow_deny_bubble(cx: lib.DesktopCtx) -> None:
 
     cx.checks.add(
         "prompt 档批准非只读 bash 后命令落盘",
-        bool(reqs_allow) and cx.exists(env.ws, "approved.txt") and t1.completed,
+        bool(reqs_allow) and cx.exists(env.ws, "approved.txt") and t1.succeeded,
         f"reqs={len(reqs_allow)}, exists={cx.exists(env.ws, 'approved.txt')}",
     )
 
@@ -259,6 +264,7 @@ def _run_approval_allow_deny_bubble(cx: lib.DesktopCtx) -> None:
         thread_settings={"approval_policy": "prompt"},
         timeout=cx.timeout(),
         respond=[lib.on_approval("deny", reason="桌面 E2E 拒绝", log=reqs_deny)],
+        auto_approve=False,
     )
     failed = [r for r in t2.tool_results() if r["is_error"]]
     cx.checks.add(
@@ -284,7 +290,7 @@ def _run_approval_allow_deny_bubble(cx: lib.DesktopCtx) -> None:
     blocking = t3._msgs("approval_request")
     cx.checks.add(
         "bubble 档非高危自动放行且发 permission_bubble",
-        bool(bubbles) and not blocking and cx.exists(env.ws, "bubble.txt") and t3.completed,
+        bool(bubbles) and not blocking and cx.exists(env.ws, "bubble.txt") and t3.succeeded,
         f"bubbles={len(bubbles)}, blocking={len(blocking)}",
     )
 

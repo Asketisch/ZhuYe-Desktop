@@ -370,7 +370,7 @@ def _run_hooks_lifecycle(cx: lib.DesktopCtx) -> None:
             and "failed" in glob_calls[0]["text"]
         )
     else:
-        pre_ok = not cx.exists(env.ws, "secret.out") and t_pre.completed
+        pre_ok = not cx.exists(env.ws, "secret.out") and t_pre.succeeded
     cx.checks.add(
         "PreToolUse deny(零副作用) / ask(zhuye_hook_approval 放行) / 非零退出 fail-closed 全生效",
         pre_ok,
@@ -381,22 +381,22 @@ def _run_hooks_lifecycle(cx: lib.DesktopCtx) -> None:
     t_stop = app.turn("TRIGGER_STOP_VETO: 请简短作答（若被 Stop hook 要求补充请照做）。", timeout=cx.timeout())
     cx.checks.add(
         "Stop hook attempt=0 联合 deny+inject 触发二轮补全后 attempt=1 放行",
-        t_stop.completed and ("STOP_INJECT_FIXED" in json.dumps(t_stop.text, ensure_ascii=False) or not cx.gateway or os.path.isfile(cap_stop)),
+        t_stop.succeeded and ("STOP_INJECT_FIXED" in json.dumps(t_stop.text, ensure_ascii=False) or not cx.gateway or os.path.isfile(cap_stop)),
         f"text={t_stop.final_text[:120]!r}",
     )
 
     # UserPromptSubmit deny（不调模型直接 aborted）与 inject
-    t_reject = app.turn("REJECT_THIS_PROMPT: 触发拦截。", timeout=cx.timeout())
+    t_reject = app.turn("REJECT_THIS_PROMPT: 触发拦截。", timeout=cx.timeout(), expected="prompt_rejected", auto_approve=False)
     cx.checks.add(
         "UserPromptSubmit deny 返回 error(prompt_rejected) + turn_aborted",
-        not t_reject.completed and "prompt_rejected" in t_reject.error_codes,
+        not t_reject.succeeded and "prompt_rejected" in t_reject.error_codes,
         f"err={t_reject.error_codes}, aborted={t_reject.aborted_reason}",
     )
 
     t_inject = app.turn("INJECT_PROMPT_TAG: 检查注入。", timeout=cx.timeout())
     cx.checks.add(
         "UserPromptSubmit inject 追加文本到用户消息",
-        t_inject.completed and ("PROMPT_INJECTED_OK" in t_inject.text if cx.gateway else True),
+        t_inject.succeeded and ("PROMPT_INJECTED_OK" in t_inject.text if cx.gateway else True),
         f"text={t_inject.text[:160]!r}",
     )
 

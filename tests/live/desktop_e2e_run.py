@@ -15,9 +15,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 import time
-import traceback
+import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -30,7 +31,7 @@ from desktop_e2e_scenarios import SCENARIOS  # noqa: E402
 
 
 def finish(result: dict, path: str) -> int:
-    with open(path, "w", encoding="utf-8") as f:
+    with open(path, "x", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
     print(json.dumps(result, ensure_ascii=False))
     return {"PASS": 0, "SKIP": 2}.get(result["status"], 1)
@@ -55,7 +56,9 @@ def main() -> int:
         return 1
 
     scenario = SCENARIOS[args.scenario]
-    cfg = lib.load_config(args.toml)
+    if not args.gateway and os.environ.get('ZHUYE_LIVE') != '1':
+        ap.error('实模型需显式设置 ZHUYE_LIVE=1')
+    cfg = lib.load_config(args.toml, env={} if args.gateway else None)
     params = {**scenario.defaults, **(cfg.get("scenarios") or {}).get(args.scenario, {})}
 
     started = time.monotonic()
@@ -68,13 +71,18 @@ def main() -> int:
         "session_id": None,
         "work": args.work,
         "elapsed_s": 0.0,
+        "run_id": os.environ.get('ZHUYE_E2E_RUN_ID') or uuid.uuid4().hex,
+        "seed": int(os.environ.get('ZHUYE_E2E_SEED', '42')),
+        "gateway": args.gateway,
+        "revision": subprocess.check_output(['git', '-C', REPO_ROOT, 'rev-parse', 'HEAD'], text=True).strip(),
+        "gitlink": subprocess.check_output(['git', '-C', REPO_ROOT, 'rev-parse', 'HEAD:zhuye-agent'], text=True).strip(),
     }
 
     if not args.gateway and scenario.gateway_only:
         result["status"] = "SKIP"
         result["checks"] = [
             {
-                "name": "真实模型适用性",
+                "name": "真实模型适用性", "id": "真实模型适用性", "kind": "business",
                 "status": "skip",
                 "detail": "场景依赖本地网关确定性构造（小窗口压缩阈值 / HTTP 429 / SSE 断流 / 多方言 / stub-ssh），仅在网关模式运行",
             }
@@ -91,14 +99,15 @@ def main() -> int:
         cx.checks.add("场景执行未超时", False, str(e))
     except lib.BridgeDied as e:
         cx.checks.add("desktop_ipc_bridge 进程存活到场景结束", False, str(e))
-    except Exception:
-        cx.checks.add("场景执行无未捕获异常", False, traceback.format_exc(limit=8))
+    except Exception as exc:
+        cx.checks.add('场景执行无未捕获异常', False, f'{type(exc).__name__} {exc}' if args.gateway else type(exc).__name__)
     finally:
         result["session_id"] = next((a.session_id for a in cx.apps if a.session_id), None)
-        # 先核对严格校验日志，再关闭网关，避免场景漏看 400。
-        cx.assert_strict_gateways_clean()
         cx.close_all()
 
+    if not args.gateway:
+        for item in cx.checks.items:
+            item['detail'] = ''
     result["checks"] = cx.checks.items
     result["metrics"] = cx.metrics
     result["status"] = cx.checks.status

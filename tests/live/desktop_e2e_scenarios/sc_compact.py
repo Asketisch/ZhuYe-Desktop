@@ -70,7 +70,7 @@ def _run_compact_auto_manual(cx: lib.DesktopCtx) -> None:
     )
     cx.checks.add(
         "首轮读取活跃文件 active_notes.txt 成功",
-        t0.completed and ("read" in t0.tool_names if cx.gateway else True),
+        t0.succeeded and ("read" in t0.tool_names if cx.gateway else True),
         f"tools={t0.tool_names}, status={t0.status}",
     )
 
@@ -136,13 +136,13 @@ def _run_compact_auto_manual(cx: lib.DesktopCtx) -> None:
         pinned_ok = probe_pin in echo_text
         active_recovered = active_marker in echo_text or "active_notes.txt" in echo_text
     else:
-        mid_truncated = probe_turn.completed
-        pinned_ok = probe_turn.completed
+        mid_truncated = probe_turn.succeeded
+        pinned_ok = probe_turn.succeeded
         active_recovered = active_marker in probe_turn.text or "ACTIVE" in probe_turn.text
 
     cx.checks.add(
         "压缩后首轮钉住且超大中段被裁剪",
-        probe_turn.completed and mid_truncated and pinned_ok,
+        probe_turn.succeeded and mid_truncated and pinned_ok,
         f"pinned={pinned_ok}, mid_truncated={mid_truncated}",
     )
     cx.checks.add(
@@ -215,15 +215,22 @@ def _run_compact_guards_summarize(cx: lib.DesktopCtx) -> None:
     env_b = cx.env(
         window=350,
         extra_toml="[compact]\ntrigger_tokens = 200\n",
-        script_override=[_text("超窗测试响应")] * 4 if cx.gateway else None,
+        script_override=[_text("超窗测试响应")] if cx.gateway else None,
+        gateway_expected_requests=1 if cx.gateway else None,
     )
     app_b = cx.session(env_b, label="window-guard")
     huge_payload = " ".join(str(uuid.uuid4()) for _ in range(1500))
-    t_huge = app_b.turn(f"GUARD-OVERFLOW: {huge_payload}", timeout=cx.timeout())
+    t_huge = app_b.turn(f"GUARD-OVERFLOW: {huge_payload}", timeout=cx.timeout(),
+                        expected="compact_unavailable_window_full")
     status_after = app_b.invoke("zhuye_agent_status")
+    huge_reason = t_huge.aborted_reason or {}
     cx.checks.add(
         "极小窗口单条巨额输入后宿主稳定可查且无进程崩溃",
-        isinstance(status_after, dict) and (t_huge.terminal is not None),
+        isinstance(status_after, dict)
+        and t_huge.status is None
+        and huge_reason.get("type") == "error"
+        and huge_reason.get("code") == "compact_unavailable_window_full"
+        and "compact_unavailable_window_full" in t_huge.error_codes,
         f"status={t_huge.status}, errors={t_huge.error_codes}, aborted={t_huge.aborted_reason}",
     )
 
@@ -277,8 +284,8 @@ def _run_rewind_and_budgets(cx: lib.DesktopCtx) -> None:
         lib._msg(rewound).get("truncated_after", 0) > 0
         and "MARKER-REWIND-1" not in replay_after
         and "MARKER-REWIND-2" not in replay_after
-        and t2.completed
-        and t3.completed,
+        and t2.succeeded
+        and t3.succeeded,
         f"rewound={lib._msg(rewound)}, t3_status={t3.status}",
     )
 
@@ -287,20 +294,22 @@ def _run_rewind_and_budgets(cx: lib.DesktopCtx) -> None:
     env_mi = cx.env(
         max_iterations=max_iter,
         script_override=[
-            _tool("echo", {"text": f"iter-{i}"}) for i in range(max_iter + 4)
+            _tool("echo", {"text": f"iter-{i}"}) for i in range(max_iter + 1)
         ]
         if cx.gateway
         else None,
+        gateway_expected_requests=max_iter + 1 if cx.gateway else None,
     )
     app_mi = cx.session(env_mi, label="max-iter")
     t_mi = app_mi.turn(
         "请连续调用 echo 工具，每次参数加一，不要停止也不要直接总结。",
         timeout=cx.timeout(),
+        expected="max_iterations" if cx.gateway else "any",
     )
     loop_aborted = (
         (t_mi.status == "max_iterations")
         if cx.gateway
-        else (not t_mi.completed or bool(t_mi.error_codes) or len(t_mi.tool_names) <= max_iter + 1)
+        else (not t_mi.succeeded or bool(t_mi.error_codes) or len(t_mi.tool_names) <= max_iter + 1)
     )
     cx.checks.add(
         f"max_iterations={max_iter} 在迭代触顶后受控收口",
@@ -326,7 +335,7 @@ def _run_rewind_and_budgets(cx: lib.DesktopCtx) -> None:
         app_early = cx.session(env_early, label="nudge-early-stop")
         early_sid = app_early.session_id
         assert early_sid is not None
-        t_early = app_early.turn("执行任务并在收到收口提醒时停手。", timeout=cx.timeout())
+        t_early = app_early.turn("执行任务并在收到收口提醒时停手。", timeout=cx.timeout(), expected="max_iterations")
         req3_blob = json.dumps(
             env_early.gateway.requests[2]
             if env_early.gateway and len(env_early.gateway.requests) >= 3
@@ -383,17 +392,39 @@ def _run_rewind_and_budgets(cx: lib.DesktopCtx) -> None:
     budget_tok = int(cx.p("session_total_tokens", 1))
     env_tb = cx.env(
         extra_toml=f"[token_budget]\nsession_total_tokens = {budget_tok}\n",
-        script_override=[_text("第一轮消耗超过 1 个 token"), _text("不应到达")] if cx.gateway else None,
+        script_override=[
+            _text("第一轮消耗超过 1 个 token"),
+            {**_text("不应到达"), "optional": True},
+        ] if cx.gateway else None,
         usage_override={"prompt_tokens": 120, "completion_tokens": 30} if cx.gateway else None,
+        gateway_expected_requests=1 if cx.gateway else None,
     )
     app_tb = cx.session(env_tb, label="token-budget")
-    tb_first = app_tb.turn("第一轮只回复 OK。", timeout=cx.timeout())
-    tb_second = app_tb.turn("第二轮触发预算限制。", timeout=cx.timeout())
-    blocked = tb_second.status == "token_budget_exceeded" or (not tb_second.completed) or bool(tb_second.error_codes)
+    tb_first = app_tb.turn("第一轮只回复 OK。", timeout=cx.timeout(), expected="token_budget_exceeded")
+    tb_second = app_tb.turn("第二轮触发预算限制。", timeout=cx.timeout(), expected="token_budget_exceeded")
+    allowed_errors = {"token_budget_exhausted"}
+    terminal_ok = (
+        tb_first.status == "token_budget_exceeded"
+        and tb_second.status == "token_budget_exceeded"
+        and set(tb_first.error_codes) <= allowed_errors
+        and set(tb_second.error_codes) <= allowed_errors
+        and tb_first.aborted_reason is None
+        and tb_second.aborted_reason is None
+    )
+    if cx.gateway:
+        gw_tb = env_tb.gateway
+        blocked = (terminal_ok and tb_second.error_codes == ["token_budget_exhausted"]
+                   and len(gw_tb.requests) == 1
+                   and not any(c["req_no"] > 1 for c in gw_tb.consumed))
+    else:
+        blocked = terminal_ok and bool(tb_second.error_codes)
     cx.checks.add(
         f"session_total_tokens={budget_tok} 耗尽后下一轮被预算门拦截",
-        tb_first.terminal is not None and blocked,
-        f"t2_status={tb_second.status}, errors={tb_second.error_codes}, aborted={tb_second.aborted_reason}, quota_exhausted={any(lib.etype(e)=='quota_exhausted' for e in app_tb.events)}, task_budget_snapshot={any(lib.etype(e)=='task_budget_snapshot' for e in app_tb.events)}",
+        blocked,
+        f"t1_status={tb_first.status}, t1_err={tb_first.error_codes}, t2_status={tb_second.status}, "
+        f"errors={tb_second.error_codes}, aborted={tb_second.aborted_reason}, "
+        f"quota_exhausted={any(lib.etype(e)=='quota_exhausted' for e in app_tb.events)}, "
+        f"task_budget_snapshot={any(lib.etype(e)=='task_budget_snapshot' for e in app_tb.events)}",
     )
 
 

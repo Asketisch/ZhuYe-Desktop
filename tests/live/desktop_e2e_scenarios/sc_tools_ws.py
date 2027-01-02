@@ -161,13 +161,13 @@ def _run_tools_builtin_core(cx: lib.DesktopCtx) -> None:
         errors = [r for r in t1.tool_results() if r["is_error"]]
         cx.checks.add(
             "全套核心内建工具无报错调用完成",
-            t1.completed and not missing and not errors and not cx.exists(env.ws, "work.txt"),
+            t1.succeeded and not missing and not errors and not cx.exists(env.ws, "work.txt"),
             f"missing={missing}, errors={errors[:2]}",
         )
     else:
         cx.checks.add(
             "真模型调用文件核心工具完成任务",
-            t1.completed and len(t1.tool_names) >= 2 and not cx.exists(env.ws, "work.txt"),
+            t1.succeeded and len(t1.tool_names) >= 2 and not cx.exists(env.ws, "work.txt"),
             f"tools={t1.tool_names}, status={t1.status}",
         )
 
@@ -182,7 +182,7 @@ def _run_tools_builtin_core(cx: lib.DesktopCtx) -> None:
     read_calls = lib.tool_calls_by_name(t_spill, "read")
     spill_sizes = [os.path.getsize(os.path.join(spill_dir, f)) for f in spill_files]
     spill_ok = (
-        t_spill.completed
+        t_spill.succeeded
         and bool(spill_files)
         and any(sz > 100 * 1024 for sz in spill_sizes)
         and bool(bash_calls)
@@ -324,11 +324,11 @@ def _run_workspace_files_media(cx: lib.DesktopCtx) -> None:
         extra_ok = any("EXTRA_DIR_MARKER_321" in c["text"] for c in read_calls)
         view_ok = bool(img_calls) and not img_calls[0]["is_error"]
     else:
-        extra_ok = t_img.completed
-        view_ok = t_img.completed
+        extra_ok = t_img.succeeded
+        view_ok = t_img.succeeded
     cx.checks.add(
         "附加工作区目录进入沙箱可读 + 内联 image 与 image_view 工具正常",
-        t_img.completed and extra_ok and view_ok,
+        t_img.succeeded and extra_ok and view_ok,
         f"read={len(read_calls)}, image_view={len(img_calls)}, status={t_img.status}",
     )
 
@@ -435,7 +435,7 @@ def _run_git_worktree_shell(cx: lib.DesktopCtx) -> None:
         t_wt = app.turn("请使用 EnterWorktree 创建临时工作树，再 ExitWorktree 退出。", timeout=cx.timeout())
         cx.checks.add(
             "模型 EnterWorktree / ExitWorktree 工具闭环通过",
-            t_wt.completed and "EnterWorktree" in t_wt.tool_names,
+            t_wt.succeeded and "EnterWorktree" in t_wt.tool_names,
             f"tools={t_wt.tool_names}",
         )
 

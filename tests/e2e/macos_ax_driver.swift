@@ -1,5 +1,4 @@
-// macOS 辅助功能驱动：只访问指定应用进程，不使用浏览器内部接口。
-import AppKit
+// 只读取被测进程的窗口子树。所有断言以退出码返回，不导出正文、输入框或菜单快照。
 import ApplicationServices
 import Foundation
 
@@ -7,206 +6,131 @@ func fail(_ message: String, _ code: Int32 = 1) -> Never {
     fputs("\(message)\n", stderr)
     exit(code)
 }
-func stringAttribute(_ element: AXUIElement, _ name: String) -> String? {
+
+func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     var value: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
-    return value as? String
+    return value
 }
-func descendants(_ root: AXUIElement) -> [AXUIElement] {
-    var pending = [root]
-    var result: [AXUIElement] = []
-    while let element = pending.popLast(), result.count < 10000 {
-        result.append(element)
-        var value: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success,
-           let children = value as? [AXUIElement] {
-            pending.append(contentsOf: children.reversed())
-        }
+
+func text(_ element: AXUIElement, _ name: String) -> String? {
+    attribute(element, name) as? String
+}
+
+func matches(_ element: AXUIElement, _ names: [String]) -> Bool {
+    ["AXIdentifier", "AXTitle", "AXDescription", "AXHelp", "AXPlaceholderValue"].contains {
+        guard let value = text(element, $0) else { return false }
+        return names.contains(value)
     }
-    return result
 }
+
+func canPress(_ element: AXUIElement) -> Bool {
+    var actions: CFArray?
+    return AXUIElementCopyActionNames(element, &actions) == .success &&
+        (actions as? [String])?.contains(kAXPressAction) == true &&
+        attribute(element, "AXEnabled") as? Bool != false
+}
+
+func press(_ candidates: [AXUIElement]) -> Never {
+    let enabled = candidates.filter(canPress)
+    guard enabled.count == 1, let target = enabled.first else {
+        fail("GPUI AX 操作没有唯一可按控件", 4)
+    }
+    // 一旦执行过有副作用的动作，不因回执超时重复执行。
+    guard AXUIElementPerformAction(target, kAXPressAction as CFString) == .success else {
+        fail("GPUI AXPress 失败", 5)
+    }
+    exit(0)
+}
+
 let args = CommandLine.arguments
-guard args.count >= 3, let pid = Int32(args[1]) else {
-    fail("用法: macos_ax_driver <pid> <snapshot|press|press-first|press-containing-first|set|enter|key|key-global|resize> [role] [name] [value]", 2)
+guard ProcessInfo.processInfo.environment["E2E_ISOLATED_GUI"] == "1" else {
+    fail("仅允许在隔离图形会话运行", 3)
 }
-guard AXIsProcessTrusted() else { fail("缺少辅助功能权限", 3) }
+guard AXIsProcessTrusted() else { fail("缺少预先配置的辅助功能权限", 3) }
+if args.count == 2 && args[1] == "trusted" { exit(0) }
+guard args.count >= 3, let pid = Int32(args[1]), pid > 1 else { fail("缺少被测应用 PID 或动作", 2) }
 let app = AXUIElementCreateApplication(pid)
+AXUIElementSetMessagingTimeout(app, 1)
+guard let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement], !windows.isEmpty else {
+    fail("进程未暴露 AX 窗口", 4)
+}
+var pending = windows.filter { attribute($0, "AXMinimized") as? Bool != true }
+var elements: [AXUIElement] = []
+while let node = pending.popLast() {
+    var owner: pid_t = 0
+    guard elements.count < 10000, AXUIElementGetPid(node, &owner) == .success, owner == pid else {
+        fail("窗口子树不可用或已变化", 4)
+    }
+    if attribute(node, "AXHidden") as? Bool == true { continue }
+    elements.append(node)
+    if let children = attribute(node, kAXChildrenAttribute) as? [AXUIElement] {
+        pending.append(contentsOf: children)
+    }
+}
+
+// GPUI 的调试选择器不一定经系统 AX 桥暴露。要求具备实际角色、可写值和可操作控件。
+func composer() -> AXUIElement {
+    let inputs = elements.filter {
+        let role = text($0, "AXRole")
+        return role == "AXTextArea" || (role == "AXTextField" && matches($0, ["Ask ZhuYe anything…", "有什么可以帮你？"]))
+    }
+    var writable = DarwinBoolean(false)
+    guard inputs.count == 1, let field = inputs.first,
+          attribute(field, "AXEnabled") as? Bool != false,
+          AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &writable) == .success,
+          writable.boolValue else { fail("GPUI AX 未暴露唯一可写输入框", 4) }
+    return field
+}
+
+let commands = [
+    "send": ["comp-send-btn", "Send", "发送"],
+    "stop": ["comp-stop", "Stop", "停止"],
+    "deny": ["takeover-deny", "Deny", "拒绝"],
+    "allow": ["takeover-allow-once", "Approve", "允许本次"],
+    "new": ["sb-new-chat", "New chat", "新建对话"],
+]
+func controls(_ name: String) -> [AXUIElement] {
+    guard let labels = commands[name] else { fail("未登记的 AX 操作", 2) }
+    let identified = elements.filter { text($0, "AXIdentifier") == labels[0] }
+    return identified.isEmpty ? elements.filter { matches($0, labels) } : identified
+}
+
 let action = args[2]
-var windowsValue: CFTypeRef?
-guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windowsValue) == .success,
-      let windows = windowsValue as? [AXUIElement], !windows.isEmpty else { fail("应用窗口不可访问", 4) }
-// 只遍历应用窗口，不采集系统菜单中的最近文稿。
-var elements = windows.flatMap(descendants)
-if action == "snapshot", args.count == 4 {
-    guard let region = elements.first(where: {
-        stringAttribute($0, "AXRole") == "AXGroup" &&
-        [stringAttribute($0, "AXTitle"), stringAttribute($0, "AXDescription")].contains(args[3])
-    }) else { fail("窗口区域不可访问", 4) }
-    elements = descendants(region)
-}
-if action == "snapshot" {
-    let lines: [[String: String]] = elements.map { element in
-        var row: [String: String] = [:]
-        for key in ["AXRole", "AXTitle", "AXDescription", "AXIdentifier", "AXDOMIdentifier", "AXPlaceholderValue", "AXValue"] {
-            if let value = stringAttribute(element, key), !value.isEmpty { row[key] = value }
-        }
-        return row
+let value = args.count > 3 ? args[3] : ""
+switch action {
+case "probe":
+    _ = composer()
+    guard !controls("send").isEmpty else { fail("GPUI AX 未暴露发送控件", 4) }
+case "set" where !value.isEmpty:
+    let input = composer()
+    guard AXUIElementSetAttributeValue(input, kAXValueAttribute as CFString, value as CFString) == .success else {
+        fail("输入框不接受 AXValue", 5)
     }
-    let data = try JSONSerialization.data(withJSONObject: lines, options: [.prettyPrinted, .sortedKeys])
-    FileHandle.standardOutput.write(data)
-    exit(0)
-}
-if action == "other-session" {
-    guard let sidebar = elements.first(where: {
-        stringAttribute($0, "AXRole") == "AXGroup" &&
-        ["Sessions", "会话"].contains(stringAttribute($0, "AXTitle") ?? "")
-    }) else { fail("找不到会话侧栏", 4) }
-    let alternatives = descendants(sidebar).filter { element in
-        guard stringAttribute(element, "AXRole") == "AXCheckBox",
-              let title = stringAttribute(element, "AXTitle"), !title.isEmpty else { return false }
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value) == .success else { return false }
-        return (value as? NSNumber)?.intValue == 0
+case "value-is":
+    guard text(composer(), "AXValue") == value else { exit(4) }
+case "press":
+    press(controls(value))
+case "idle":
+    guard text(composer(), "AXValue") == "", controls("stop").isEmpty,
+          !controls("send").isEmpty else { exit(4) }
+case "session" where args.count == 5 && !value.isEmpty && !args[4].isEmpty:
+    let row = elements.filter { text($0, "AXIdentifier") == "sb-sess-\(value)" }
+    if !row.isEmpty { press(row) }
+    // 同一会话可能出现在工作区和全部列表。仅接受精确标题的可按行。
+    let rows = elements.filter {
+        ["AXRow", "AXButton", "AXCheckBox", "AXGroup"].contains(text($0, "AXRole") ?? "") &&
+            matches($0, [args[4]]) && canPress($0)
     }
-    // 两个隔离会话，工作区与所有会话会分别显示同一条记录。
-    guard let target = alternatives.first, Set(alternatives.compactMap { stringAttribute($0, "AXTitle") }).count == 1 else {
-        fail("未能在侧栏唯一定位另一个会话", 4)
+    press(Array(rows.prefix(1)))
+case "visible", "absent":
+    guard !value.isEmpty else { fail("缺少窗口断言标记", 2) }
+    let labels = elements.filter { text($0, "AXRole") == "AXStaticText" }
+    guard !labels.isEmpty else { fail("GPUI AX 未暴露可读文本", 4) }
+    let found = labels.contains { label in
+        ["AXValue", "AXTitle", "AXDescription"].contains { text(label, $0)?.contains(value) == true }
     }
-    guard AXUIElementPerformAction(target, kAXPressAction as CFString) == .success else { fail("切换会话失败") }
-    exit(0)
-}
-// ── 组合键注入（v1.14 快捷键 E2E）────────────────────────────────────
-// macOS 虚拟键码（kVK_*）;按名查表,未收录的键名直接报用法错。
-func virtualKeyCode(_ name: String) -> CGKeyCode? {
-    switch name.lowercased() {
-    case "a": return 0
-    case "s": return 1
-    case "b": return 11
-    case "comma", ",": return 43
-    case "i": return 34
-    case "k": return 40
-    case "n": return 45
-    case "p": return 35
-    case "r": return 15
-    case "m": return 46
-    case "u": return 32
-    case "return", "enter": return 36
-    case "escape", "esc": return 53
-    case "space": return 49
-    case "grave", "`": return 50
-    case "backslash", "\\": return 42
-    default: return nil
-    }
-}
-/// 组合键:keystroke = "<key>[+cmd][+shift][+alt][+ctrl]"(如 "k+cmd"、"comma+cmd")。
-/// 先激活被测应用再 postToPid,与 enter 动作同一路径 —— 事件直达目标进程,
-/// 不要求它一定是前台应用,但原生菜单 accelerator 需要 key window。
-func postKeyCombo(pid: pid_t, keystroke: String, global: Bool) -> Never {
-    let parts = keystroke.split(separator: "+").map(String.init)
-    guard let keyName = parts.first, let keyCode = virtualKeyCode(keyName) else {
-        fail("未知键名: \(keystroke)", 2)
-    }
-    var flags: CGEventFlags = []
-    for modifier in parts.dropFirst() {
-        switch modifier.lowercased() {
-        case "cmd", "command", "meta": flags.insert(.maskCommand)
-        case "shift": flags.insert(.maskShift)
-        case "alt", "option", "opt": flags.insert(.maskAlternate)
-        case "ctrl", "control": flags.insert(.maskControl)
-        default: fail("未知修饰键: \(modifier)", 2)
-        }
-    }
-    guard NSRunningApplication(processIdentifier: pid)?.activate(options: []) == true else {
-        fail("无法激活被测窗口", 4)
-    }
-    Thread.sleep(forTimeInterval: 0.15)
-    let source = CGEventSource(stateID: .hidSystemState)
-    for down in [true, false] {
-        guard let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down) else {
-            fail("无法生成按键事件")
-        }
-        event.flags = flags
-        // 统一走全局 HID 层(应用已激活,按键落到其 key window)。实测
-        // postToPid 对部分组合键(⌘I)会被 WKWebView 吞掉,⌘K 却正常 ——
-        // 逐键排查不可维护,组合键一律走全局层(与 System Events
-        // keystroke 同语义)。
-        event.post(tap: .cghidEventTap)
-        Thread.sleep(forTimeInterval: 0.05)
-    }
-    // 0.5s 稳定等待:连续组合键之间(如 Esc 关弹窗后紧跟下一个组合键)
-    // 需要给浮层卸载/焦点恢复留窗口,实测 0.1s 会被吞键。
-    Thread.sleep(forTimeInterval: 0.5)
-    exit(0)
-}
-if action == "key" || action == "key-global" {
-    guard args.count == 4 else { fail("key 缺少 keystroke(如 k+cmd)", 2) }
-    postKeyCombo(pid: pid, keystroke: args[3], global: action == "key-global") // global 与 key 等价(见 post 路径注释)
-}
-// ── 窗口缩放:resize <宽> <高> —— 设 AXWindow 的 kAXSizeAttribute。
-// 快捷键场景先放大窗口,避开 useResponsiveShell 的窄窗自动折叠
-// (⌘I 开 dock 会被立即收回,表现为「未翻转」)。
-if action == "resize" {
-    guard args.count == 5, let w = Double(args[3]), let h = Double(args[4]) else {
-        fail("resize 需要 <宽> <高>", 2)
-    }
-    guard let window = windows.first else { fail("应用窗口不可访问", 4) }
-    var size = CGSize(width: w, height: h)
-    guard let sizeValue = AXValueCreate(.cgSize, &size),
-          AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeValue) == .success else {
-        fail("设置窗口尺寸失败", 5)
-    }
-    exit(0)
-}
-// 注意:**没有**按名按压菜单栏项的动作 —— 按 pid 的 AX 菜单栏子树
-// 不完整(实测仅系统 Apple 菜单可遍历,应用自身菜单 children 为空,与
-// 前台化无关)。原生菜单 accelerator 的验证走 `key` 组合键(⌘, 等),
-// 菜单点击与组合键触发的是同一条「menu-* 事件 → 前端动作」链。
-guard args.count >= 5 else { fail("缺少 role 或 name", 2) }
-let role = args[3]
-let name = args[4]
-let matches = elements.filter { element in
-    guard stringAttribute(element, "AXRole") == role else { return false }
-    if name == "*" { return true }
-    let keys = ["AXTitle", "AXDescription", "AXIdentifier", "AXDOMIdentifier", "AXPlaceholderValue"]
-    if action == "press-containing-first" {
-        return descendants(element).contains { child in
-            (keys + ["AXValue"]).contains { stringAttribute(child, $0)?.contains(name) == true }
-        }
-    }
-    return keys.contains { stringAttribute(element, $0) == name }
-}
-let allowFirst = action == "press-first" || action == "press-containing-first"
-guard (allowFirst ? !matches.isEmpty : matches.count == 1), let element = matches.first else {
-    fail("控件匹配数量为 \(matches.count)，无法定位: role=\(role) name=\(name)", 4)
-}
-if action == "press" || allowFirst {
-    var enabled: CFTypeRef?
-    if AXUIElementCopyAttributeValue(element, kAXEnabledAttribute as CFString, &enabled) == .success,
-       let isEnabled = enabled as? Bool, !isEnabled { fail("控件尚未启用", 4) }
-    let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
-    guard result == .success else { fail("AXPress 失败: \(result.rawValue)", 5) }
-} else if action == "value-is" {
-    guard args.count == 6, stringAttribute(element, "AXValue") == args[5] else { exit(4) }
-} else if action == "enter" {
-    let focused = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-    guard focused == .success else { fail("控件无法获得焦点", 4) }
-    guard NSRunningApplication(processIdentifier: pid)?.activate(options: []) == true else { fail("无法激活被测窗口", 4) }
-    Thread.sleep(forTimeInterval: 0.15)
-    let source = CGEventSource(stateID: .hidSystemState)
-    for down in [true, false] {
-        guard let event = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: down) else {
-            fail("无法生成回车事件")
-        }
-        event.flags = []
-        event.keyboardSetUnicodeString(stringLength: 1, unicodeString: [13])
-        event.postToPid(pid)
-        Thread.sleep(forTimeInterval: 0.05)
-    }
-} else if action == "set" {
-    guard args.count == 6 else { fail("set 缺少值", 2) }
-    _ = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-    let result = AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, args[5] as CFTypeRef)
-    guard result == .success else { fail("设置 AXValue 失败: \(result.rawValue)", 5) }
-} else {
-    fail("未知动作: \(action)", 2)
+    guard found == (action == "visible") else { exit(4) }
+default:
+    fail("无效的窗口动作", 2)
 }

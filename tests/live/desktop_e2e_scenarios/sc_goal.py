@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 
 import desktop_e2e_lib as lib
@@ -31,6 +32,14 @@ def _wait_snapshot(app: lib.DesktopApp, pred, *, timeout: float = 20.0, what: st
             return last
         time.sleep(0.05)
     raise lib.WaitTimeout(f"等待「{what}」超时，最后快照: {last!r}")
+
+
+def _persisted_goal(env: lib.DesktopEnv, sid: str) -> dict | None:
+    path = os.path.join(env.zhuye_home, "sessions", "_goals", f"{sid}.goal")
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
 
 
 def _is_judge_request(request: dict) -> bool:
@@ -89,7 +98,7 @@ def _run_goal_met_snapshot(cx: lib.DesktopCtx) -> None:
 
     cx.checks.add(
         "Goal 模式产物落地且通过模型自校验 + verify_command 后快照清除",
-        t1.completed and cx.exists(env.ws, "out.txt") and cleared_snap is None,
+        t1.succeeded and cx.exists(env.ws, "out.txt") and cleared_snap is None,
         f"exists={cx.exists(env.ws, 'out.txt')}, final_snap={cleared_snap}",
     )
 
@@ -127,23 +136,30 @@ def _run_goal_unmet_blocked_budget(cx: lib.DesktopCtx) -> None:
 
     snap_after_fail = _wait_snapshot(
         app_a,
-        lambda s: isinstance(s, dict) and (s.get("turn_count") or 0) >= 1,
-        what="goal turn_count >= 1",
+        lambda s: s is None or isinstance(s, dict),
+        what="goal 自动续作收敛",
     )
-    turns = snap_after_fail.get("turns") or []
+    persisted = _persisted_goal(env_a, str(app_a.session_id)) or {}
+    goal_state = persisted.get("state") or {}
+    turns = goal_state.get("turns") or []
     cmd_failed_recorded = bool(turns) and turns[0].get("command_passed") is False
+    verdict_met = bool(turns) and (turns[0].get("verdict") or {}).get("verdict") == "met"
+    converged = (persisted.get("stop_code") == "GOAL_NO_PROGRESS"
+                 and (goal_state.get("turn_count") or 0) >= 1
+                 and (snap_after_fail is None or snap_after_fail.get("status") == "blocked"))
     cx.checks.add(
         "verify_command=false 阻止 Goal 收口并记录 command_passed=false",
-        snap_after_fail.get("status") == "active" and cmd_failed_recorded,
-        f"snap={snap_after_fail}",
+        verdict_met and cmd_failed_recorded and converged,
+        f"snap={snap_after_fail}, stop={persisted.get('stop_code')}, turns={turns[:1]}",
     )
 
     app_a.invoke("zhuye_exit_goal_mode")
     after_exit = _wait_snapshot(app_a, lambda s: s is None, what="zhuye_exit_goal_mode 清空")
+    exited = _persisted_goal(env_a, str(app_a.session_id)) or {}
     cx.checks.add(
         "zhuye_exit_goal_mode 主动退出后快照清空",
-        after_exit is None,
-        f"snap={after_exit}",
+        after_exit is None and exited.get("state", {}).get("status") != "active",
+        f"snap={after_exit}, stop={exited.get('stop_code')}",
     )
 
     # B) tokenBudget=1 触发 budget_limited 终态（上游在终态后自动清快照为 null，span 日志记为 budget_limited）

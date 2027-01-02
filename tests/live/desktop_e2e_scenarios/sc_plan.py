@@ -91,7 +91,7 @@ def _run_plan_dev(cx: lib.DesktopCtx) -> None:
         if not plans:
             app.invoke("zhuye_exit_plan_mode")
             app.wait_or_seen(lambda e: lib.etype(e) == "plan_ready", 30.0, respond=[approve], what="plan_ready")
-            plans = [lib._msg(e) for e in app.events if lib.etype(e) == "plan_ready"]
+            plans = [lib._msg(e) for e in app.scoped_events() if lib.etype(e) == "plan_ready"]
 
     markdown = (plans[0].get("markdown") or "") if plans else ""
     cx.checks.add(
@@ -101,9 +101,9 @@ def _run_plan_dev(cx: lib.DesktopCtx) -> None:
     )
 
     all_approved = [m for t in turns for m in t._msgs("plan_approved")] + [
-        lib._msg(e) for e in app.events if lib.etype(e) == "plan_approved"
+        lib._msg(e) for e in app.scoped_events() if lib.etype(e) == "plan_approved"
     ]
-    all_modes = [f"{m.get('from')}→{m.get('to')}" for m in [lib._msg(e) for e in app.events if lib.etype(e) == "permission_mode_changed"]]
+    all_modes = [f"{m.get('from')}→{m.get('to')}" for m in [lib._msg(e) for e in app.scoped_events() if lib.etype(e) == "permission_mode_changed"]]
     # 上游已将 AcceptEdits 并入 Auto（plan_mode.rs「use auto mode」切默认档），批准后应落在 plan→auto。
     cx.checks.add(
         "zhuye_plan_approval(auto_mode) 生效切到 auto 默认档",
@@ -114,7 +114,7 @@ def _run_plan_dev(cx: lib.DesktopCtx) -> None:
     max_continue = int(cx.p("max_continue_turns", 2))
     while (
         len(turns) <= max_continue
-        and turns[-1].completed
+        and turns[-1].succeeded
         and not (cx.exists(env.ws, artifact) and _has_commit(env.ws, subject))
     ):
         turns.append(app.turn(fields["continue_prompt"], timeout=cx.timeout()))
@@ -138,7 +138,7 @@ def _run_plan_dev(cx: lib.DesktopCtx) -> None:
         edit_ends = [r for r in turns[0].tool_results() if call_map.get(r["call_id"]) == "edit"]
         cx.checks.add(
             "Plan 紧预算(max_iterations=8)批准后重置计数且不提前截断",
-            turns[0].completed and turns[0].status == "success",
+            turns[0].succeeded and turns[0].status == "success",
             f"status={turns[0].status}, error_codes={turns[0].error_codes}",
         )
         cx.checks.add(
@@ -254,7 +254,7 @@ def _run_plan_revise(cx: lib.DesktopCtx) -> None:
     modes = _mode_flow(first)
     cx.checks.add(
         "打回后仍停留在 plan 模式",
-        first.completed and "plan→accept_edits" not in modes,
+        first.succeeded and "plan→accept_edits" not in modes,
         f"status={first.status}, modes={modes}",
     )
     leaked = [n for n in ("a.txt", "b.txt") if cx.exists(env.ws, n)]
@@ -273,7 +273,7 @@ def _run_plan_revise(cx: lib.DesktopCtx) -> None:
     )
     cx.checks.add(
         "按反馈产出 b.txt 且未创建 a.txt",
-        cx.exists(env.ws, "b.txt") and not cx.exists(env.ws, "a.txt") and second.completed,
+        cx.exists(env.ws, "b.txt") and not cx.exists(env.ws, "a.txt") and second.succeeded,
         f"b.txt={cx.exists(env.ws, 'b.txt')}, a.txt={cx.exists(env.ws, 'a.txt')}",
     )
 
@@ -373,7 +373,7 @@ def _run_plan_readonly_dynamic(cx: lib.Ctx) -> None:
     failed_tools = [r for r in t2.tool_results() if r["is_error"]]
     cx.checks.add(
         "plan 模式下写操作被只读门控拦截且工作区无 leak.txt",
-        not cx.exists(env.ws, "leak.txt") and (len(failed_tools) >= 2 if cx.gateway else True) and t2.completed,
+        not cx.exists(env.ws, "leak.txt") and (len(failed_tools) >= 2 if cx.gateway else True) and t2.succeeded,
         f"leak_exists={cx.exists(env.ws, 'leak.txt')}, failed_tools={len(failed_tools)}",
     )
 

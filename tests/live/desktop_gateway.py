@@ -30,7 +30,7 @@ if _UPSTREAM_FUNCTIONAL not in sys.path:
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from gateway import DEFAULT_GATEWAY_REPLY, ScriptedGateway  # noqa: E402
+from gateway import ScriptedGateway  # noqa: E402
 
 from desktop_gateway_validate import request_blob, validate_request  # noqa: E402
 
@@ -44,9 +44,6 @@ _DESKTOP_TYPES = {
 
 _SESSION_RE = re.compile(
     r"(?:Resumed session |session_id[=:]\"?|\"session_id\":\s*\")([0-9a-fA-F-]{36})"
-)
-_UUID_RE = re.compile(
-    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
 )
 
 
@@ -64,6 +61,9 @@ class DesktopScriptedGateway(ScriptedGateway):
         strict: bool = True,
         context_window: int | None = None,
         session_key_fn: Callable[[dict[str, Any]], str | None] | None = None,
+        max_repeat: int = 8,
+        expected_requests: int | None = None,
+        allow_no_requests: bool = False,
     ) -> None:
         # 这些字段必须在 super().__init__ 之前就绪：父类构造会立刻启动服务线程。
         self.strict = bool(strict)
@@ -72,6 +72,13 @@ class DesktopScriptedGateway(ScriptedGateway):
         self.session_key_fn = session_key_fn
         self._session_scripts: dict[str, list[dict[str, Any]]] = {}
         self._session_repeating: dict[str, dict[str, Any] | None] = {}
+        self.consumed: list[dict[str, Any]] = []
+        self.expected_requests = expected_requests
+        self.allow_no_requests = bool(allow_no_requests)
+        if int(max_repeat) <= 0:
+            raise ValueError("max_repeat 必须为正整数")
+        self.max_repeat = int(max_repeat)
+        self._repeat_counts: dict[str, int] = {}
         self._hang_gate = threading.Event()
         self._hang_gate.set()
         self._hanging = threading.Event()
@@ -84,6 +91,24 @@ class DesktopScriptedGateway(ScriptedGateway):
             usage=usage,
             router=router,
         )
+        for entry in self._queue:
+            entry.setdefault("_source", "script")
+            entry.setdefault("_optional", entry.get("optional") is True)
+
+    def set_expectations(
+        self,
+        *,
+        expected_requests: int | None = None,
+        allow_no_requests: bool = False,
+    ) -> None:
+        """显式声明请求总次数；零请求也必须由场景写明，不能自动通过。"""
+        if expected_requests is not None and int(expected_requests) < 0:
+            raise ValueError("expected_requests 不能为负数")
+        if expected_requests is not None and allow_no_requests and int(expected_requests) != 0:
+            raise ValueError("零请求声明与非零次数冲突")
+        with self._lock:
+            self.expected_requests = None if expected_requests is None else int(expected_requests)
+            self.allow_no_requests = bool(allow_no_requests)
 
     # ── 测试控制面 ────────────────────────────────────────────────────────
 
@@ -91,8 +116,14 @@ class DesktopScriptedGateway(ScriptedGateway):
         """为指定会话绑定独立脚本队列；未绑定的请求仍走默认队列。"""
         key = str(session_key)
         with self._lock:
-            self._session_scripts[key] = [self._normalize(entry) for entry in script]
+            normalized = [self._normalize(entry) for entry in script]
+            for entry in normalized:
+                entry.setdefault("_source", "session_script")
+                entry.setdefault("_session_key", key)
+                entry.setdefault("_optional", entry.get("optional") is True)
+            self._session_scripts[key] = normalized
             self._session_repeating[key] = None
+            self._repeat_counts.pop(key, None)
 
     def set_session_key_fn(
         self, fn: Callable[[dict[str, Any]], str | None] | None
@@ -123,6 +154,34 @@ class DesktopScriptedGateway(ScriptedGateway):
             reasons = "; ".join(item.get("reasons") or [])
             parts.append(f"#{item.get('req_no')}: {reasons}")
         return " | ".join(parts)
+
+    def consumption_problems(self) -> list[str]:
+        """核对脚本消费、请求总数和跨会话隔离；只给问题清单，不改写结果。"""
+        problems: list[str] = []
+        with self._lock:
+            count = len(self.requests)
+            if self.expected_requests is not None and count != self.expected_requests:
+                problems.append(f"请求次数应为 {self.expected_requests}，实际 {count}")
+            elif count == 0 and not self.allow_no_requests:
+                problems.append("请求次数为零且场景未显式声明零请求")
+            if count and len(self.consumed) != count:
+                problems.append(f"{count - len(self.consumed)} 次请求没有声明脚本消费")
+            leftovers = [
+                entry.get("type") or "?"
+                for entry in self._queue
+                if not entry.get("_optional") and entry.get("type") != "end_repeat"
+            ]
+            if leftovers:
+                problems.append(f"全局脚本剩余未消费 {leftovers}")
+            for key, queue in self._session_scripts.items():
+                left = [
+                    entry.get("type") or "?"
+                    for entry in queue
+                    if not entry.get("_optional") and entry.get("type") != "end_repeat"
+                ]
+                if left:
+                    problems.append(f"会话 {key} 脚本剩余未消费 {left}")
+        return problems
 
     # ── 脚本归一 ──────────────────────────────────────────────────────────
 
@@ -164,12 +223,13 @@ class DesktopScriptedGateway(ScriptedGateway):
 
         with self._lock:
             self.requests.append(parsed)
+            # 只记录认证头是否出现，绝不把原始值或凭据写入任何工件。
             self.request_meta.append(
                 {
                     "path": handler.path,
-                    "authorization": handler.headers.get("authorization"),
-                    "x_api_key": handler.headers.get("x-api-key"),
-                    "x_goog_api_key": handler.headers.get("x-goog-api-key"),
+                    "has_authorization": bool(handler.headers.get("authorization")),
+                    "has_x_api_key": bool(handler.headers.get("x-api-key")),
+                    "has_x_goog_api_key": bool(handler.headers.get("x-goog-api-key")),
                 }
             )
             req_no = len(self.requests)
@@ -198,18 +258,67 @@ class DesktopScriptedGateway(ScriptedGateway):
         session_key = self._resolve_session_key(parsed)
         with self._lock:
             entry = self._next_entry_for(session_key, parsed, req_no)
+            if entry is not None and entry.get("type") == "repeat":
+                repeat_key = session_key if entry.get("_source") == "session_script" else "__global__"
+                count = self._repeat_counts.get(repeat_key, 0) + 1
+                self._repeat_counts[repeat_key] = count
+                if count > self.max_repeat:
+                    self._record_violation_locked(
+                        req_no, f"repeat 超过显式上界 {self.max_repeat}", handler.path
+                    )
+                    entry = None
+            elif entry is not None:
+                repeat_key = session_key if entry.get("_source") == "session_script" else "__global__"
+                self._repeat_counts[repeat_key] = 0
+            if entry is not None:
+                source = "repeat" if entry.get("type") == "repeat" else entry.get("_source", "script")
+                self.consumed.append({
+                    "req_no": req_no,
+                    "source": source,
+                    "type": entry.get("type"),
+                    "session_key": entry.get("_session_key") if source == "session_script" else session_key,
+                    "path": handler.path,
+                })
+            else:
+                if not self.violations or self.violations[-1].get("req_no") != req_no:
+                    self._record_violation_locked(
+                        req_no, "没有可用脚本、路由未命中或耗尽且未声明默认回复", handler.path
+                    )
         if entry is None:
-            entry = {"type": "text", "text": DEFAULT_GATEWAY_REPLY}
+            self._write_json(
+                handler, 500,
+                {"error": {"message": "desktop strict gateway has no declared script entry"}},
+            )
+            return
 
         try:
             self._dispatch_entry(handler, entry, parsed, req_no)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return
 
+    def _record_violation_locked(self, req_no: int, reason: str, path: str) -> None:
+        with self._violations_lock:
+            self.violations.append({"req_no": req_no, "reasons": [reason], "path": path})
+
+    @staticmethod
+    def _tag_router(entries: list[dict[str, Any]], session_key: str | None) -> None:
+        for entry in entries:
+            entry["_source"] = "router"
+            if session_key is not None:
+                entry["_session_key"] = session_key
+            entry.setdefault("_optional", entry.get("optional") is True)
+
     def _next_entry_for(
         self, session_key: str | None, parsed: dict[str, Any], req_no: int
     ) -> dict[str, Any] | None:
-        """按会话取下一条脚本；未绑定会话时回退默认队列与 router。"""
+        """按明确会话键或全局队列消费；无脚本时不回退默认回复。
+        已绑定会话脚本时，未绑定会话的请求视为跨会话消费并失败。"""
+        if self._session_scripts:
+            if not session_key or session_key not in self._session_scripts:
+                self._record_violation_locked(
+                    req_no, "未绑定会话尝试消费网关脚本", "/"
+                )
+                return None
         if session_key and session_key in self._session_scripts:
             return self._pop_queue(
                 self._session_scripts[session_key],
@@ -221,7 +330,9 @@ class DesktopScriptedGateway(ScriptedGateway):
         if self.router is not None and self._repeating is None and not self._queue:
             routed = self.router(parsed, req_no)
             if routed is not None:
-                self._queue = [self._normalize(e) for e in routed]
+                normalized = [self._normalize(e) for e in routed]
+                self._tag_router(normalized, None)
+                self._queue = normalized
         return self._next_entry()
 
     def _next_entry(self) -> dict[str, Any] | None:
@@ -254,10 +365,13 @@ class DesktopScriptedGateway(ScriptedGateway):
             if isolated and self.router is not None:
                 routed = self.router(parsed, req_no)
                 if routed is not None:
-                    queue.extend(self._normalize(e) for e in routed)
+                    normalized = [self._normalize(e) for e in routed]
+                    self._tag_router(normalized, session_key)
+                    queue.extend(normalized)
             if not queue:
                 return None
         entry = queue.pop(0)
+        entry.setdefault("_source", "session_script" if isolated else "script")
         if entry.get("type") in ("repeat", "retry_exhausted"):
             if isolated:
                 self._session_repeating[session_key] = entry
@@ -277,11 +391,6 @@ class DesktopScriptedGateway(ScriptedGateway):
         matched = _SESSION_RE.search(blob)
         if matched:
             return matched.group(1)
-        # 仅当已经为某个 UUID 绑定了独立脚本时，才用请求里出现的 UUID 做隔离键。
-        if self._session_scripts:
-            for found in _UUID_RE.findall(blob):
-                if found in self._session_scripts:
-                    return found
         return None
 
     # ── 响应分发 ──────────────────────────────────────────────────────────

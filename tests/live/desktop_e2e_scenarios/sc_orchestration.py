@@ -126,7 +126,7 @@ def _run_subagent_sync_async_resume(cx: lib.DesktopCtx) -> None:
     completes = [m for m in t_async._msgs("turn_complete")]
     cx.checks.add(
         "call_explorer(mode=async) 同轮收口且仅单次 turn_complete",
-        t_async.completed
+        t_async.succeeded
         and bool(calls_async)
         and "已派发子代理" in calls_async[0]["text"]
         and len(completes) == 1,
@@ -316,7 +316,7 @@ def _run_subagent_nested_cancel_spec(cx: lib.DesktopCtx) -> None:
         return
     cx.checks.add(
         "两级嵌套委派(explorer->reviewer)与 subagent_progress/subagent_status 到位",
-        t1.completed and "explorer" in roles and ("reviewer" in roles if cx.gateway else True),
+        t1.succeeded and "explorer" in roles and ("reviewer" in roles if cx.gateway else True),
         f"roles={roles}, progress={len(t1._msgs('subagent_progress'))}",
     )
 
@@ -331,7 +331,7 @@ def _run_subagent_nested_cancel_spec(cx: lib.DesktopCtx) -> None:
     )
     slow_child_id = str(lib._msg(prog).get("child_id") or "")
     app.invoke("zhuye_interrupt", {"childId": slow_child_id})
-    t_cancel = app.wait_turn_end(timeout=cx.timeout())
+    t_cancel = app.wait_turn_end(sub_cancel, timeout=cx.timeout(), expected="any", auto_approve=False)
     cx.checks.add(
         "zhuye_interrupt(childId) 定向取消运行中子代理且父会话优雅收口",
         bool(slow_child_id) and t_cancel.terminal is not None,
@@ -348,11 +348,12 @@ def _run_subagent_nested_cancel_spec(cx: lib.DesktopCtx) -> None:
             lib.on_approval("approve", log=approvals),
             lib.on_question(lambda _m: [{"selected": [0]}], log=questions),
         ],
+        auto_approve=False,
     )
     outside_target = os.path.abspath(os.path.join(env.ws, forbidden_rel))
     approved_tools = {(a.get("kind") or {}).get("tool_name") for a in approvals}
     bubble_ok = (
-        t_bubble.completed
+        t_bubble.succeeded
         and (bool(questions) if cx.gateway else True)
         and ("write" in approved_tools if cx.gateway else True)
         and cx.exists(env.ws, "child-approved.txt")
@@ -399,7 +400,7 @@ def _run_side_channel_lifecycle(cx: lib.DesktopCtx) -> None:
 
     try:
         t_main = app.turn("主会话先执行一轮初始化对话。", timeout=cx.timeout())
-        cx.checks.add("主会话首轮正常完成", t_main.completed, f"status={t_main.status}")
+        cx.checks.add("主会话首轮正常完成", t_main.succeeded, f"status={t_main.status}")
 
         # 1) 启动快速旁路并检查 zhuye_list / get_side_channel + 跨会话 bind 存活 + rollout 零污染
         sc = app.invoke(
@@ -635,7 +636,7 @@ def _run_task_team_and_squad(cx: lib.DesktopCtx) -> None:
         model_out = app.invoke("zhuye_get_task_output", {"list": "shared-list", "id": 1})
         cx.checks.add(
             "模型 Task*/Team*/TodoWrite 工具与桌面 zhuye_list_tasks 同源存储互通",
-            t_model.completed
+            t_model.succeeded
             and any(t.get("id") == 1 for t in (shared_tasks or []))
             and "model-deliverable-v1" in str(model_out),
             f"shared_tasks={len(shared_tasks or [])}, tools={len(t_model.tool_names)}",

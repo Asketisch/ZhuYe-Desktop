@@ -12,6 +12,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -316,12 +317,136 @@ class DesktopGatewayTests(unittest.TestCase):
         sid_b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
         self.gw.bind_session_script(sid_a, [{"type": "text", "text": "reply-A"}])
         self.gw.bind_session_script(sid_b, [{"type": "text", "text": "reply-B"}])
+        self.gw.set_session_key_fn(
+            lambda request: next(
+                (sid for sid in (sid_a, sid_b) if sid in json.dumps(request, ensure_ascii=False)),
+                None,
+            )
+        )
         req_a = _legal_openai(f"session {sid_a}")
         req_b = _legal_openai(f"session {sid_b}")
         _sa, body_a = _post(self.gw.base_url + "/v1/chat/completions", req_a)
         _sb, body_b = _post(self.gw.base_url + "/v1/chat/completions", req_b)
         self.assertEqual(_sse_text(body_a), "reply-A")
         self.assertEqual(_sse_text(body_b), "reply-B")
+
+    def test_exhausted_script_never_falls_back_and_unbound_session_fails(self) -> None:
+        self.gw.close()
+        self.gw = DesktopScriptedGateway(
+            dialect="openai",
+            script=[{"type": "text", "text": "only-once"}],
+            strict=True,
+            expected_requests=2,
+        )
+        sid_a = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+        self.gw.bind_session_script(sid_a, [{"type": "text", "text": "bound"}])
+        self.gw.set_session_key_fn(lambda request: sid_a if sid_a in json.dumps(request) else None)
+        # 未绑定会话不得偷吃全局或已绑定会话脚本。
+        status, _body = _post(self.gw.base_url + "/v1/chat/completions", _legal_openai("unknown"))
+        self.assertEqual(status, 500)
+        self.assertTrue(any("未绑定会话" in r for v in self.gw.violations for r in v["reasons"]))
+        # 已绑定脚本耗尽后不回退默认回复。
+        self.assertEqual(
+            _sse_text(_post(self.gw.base_url + "/v1/chat/completions", _legal_openai(f"session {sid_a} one"))[1]),
+            "bound",
+        )
+        status, body = _post(self.gw.base_url + "/v1/chat/completions", _legal_openai(f"session {sid_a} two"))
+        self.assertEqual(status, 500)
+        self.assertIn(b"no declared script entry", body)
+        self.assertEqual(len(self.gw.requests), 3)
+        problems = self.gw.consumption_problems()
+        self.assertTrue(any("剩余未消费" in p for p in problems), problems)
+
+    def test_consumption_count_zero_declaration_and_repeat_bound(self) -> None:
+        self.gw.close()
+        self.gw = DesktopScriptedGateway(
+            dialect="openai",
+            script=[],
+            strict=True,
+            allow_no_requests=True,
+        )
+        self.assertEqual(self.gw.consumption_problems(), [])
+        self.gw.close()
+        self.gw = DesktopScriptedGateway(
+            dialect="openai",
+            script=[{"type": "repeat", "reply": {"type": "text", "text": "loop"}}],
+            strict=True,
+            max_repeat=2,
+        )
+        for _ in range(2):
+            self.assertEqual(
+                _sse_text(_post(self.gw.base_url + "/v1/chat/completions", _legal_openai())[1]),
+                "loop",
+            )
+        status, _body = _post(self.gw.base_url + "/v1/chat/completions", _legal_openai())
+        self.assertEqual(status, 500)
+        self.assertTrue(any("repeat 超过" in r for v in self.gw.violations for r in v["reasons"]))
+        self.assertTrue(any("没有声明脚本消费" in p for p in self.gw.consumption_problems()))
+
+    def test_request_meta_redacts_auth_values(self) -> None:
+        self.gw.close()
+        self.gw = DesktopScriptedGateway(
+            dialect="openai",
+            script=[{"type": "text", "text": "ok"}],
+            strict=True,
+            expected_requests=1,
+        )
+        req = urllib.request.Request(
+            self.gw.base_url + "/v1/chat/completions",
+            data=json.dumps(_legal_openai()).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer top-secret-token",
+                "x-api-key": "secret-key",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            resp.read()
+        meta = self.gw.request_meta[0]
+        self.assertNotIn("top-secret-token", json.dumps(meta))
+        self.assertNotIn("secret-key", json.dumps(meta))
+        self.assertTrue(meta["has_authorization"])
+        self.assertTrue(meta["has_x_api_key"])
+        self.assertEqual(self.gw.consumption_problems(), [])
+
+
+class RequiredAssertionGate(unittest.TestCase):
+    """回执通过还必须满足清单登记的必需业务断言：登记与验证在这里接通。"""
+
+    def test_每个登记场景的必需断言在源码与结果门禁中一致(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "verification"))
+        import check_agent_coverage as cov
+        import desktop_results as results
+        required_map = cov.desktop_requirements()
+        self.assertTrue(required_map)
+        for name, required in required_map.items():
+            with self.subTest(scenario=name):
+                self.assertTrue(required)
+                self.assertEqual(sorted(results.required_assertions(name)), sorted(required))
+
+    def test_缺少必要断言的通过回执被拒绝(self):
+        import desktop_results as results
+        required = results.required_assertions("cross_process_restart")
+        receipt = {"scenario": "cross_process_restart", "run_id": "r", "revision": "x", "gitlink": "y",
+                   "status": "PASS",
+                   "checks": [{"id": n, "name": n, "kind": "business", "status": "pass"} for n in required[:-1]]}
+        with self.assertRaisesRegex(ValueError, "缺少必要断言"):
+            results.validate_result(receipt, "cross_process_restart", 0, "r", required=required)
+
+    def test_模板必需断言按实际检查名匹配且不得误放行(self):
+        import desktop_results as results
+        required = ["max_iterations={*} 在迭代触顶后受控收口", "固定文案"]
+        passed = {"max_iterations=3 在迭代触顶后受控收口", "session_total_tokens=1 耗尽后下一轮被预算门拦截"}
+        self.assertEqual(results.missing_required(required, passed), ["固定文案"])
+        self.assertEqual(results.missing_required(required, passed | {"固定文案"}), [])
+        # 模板位不能被前缀/后缀以外的文本蒙混：完整匹配，非子串匹配。
+        self.assertEqual(results.missing_required(["a{*}b"], {"aXb_extra"}), ["a{*}b"])
+
+    def test_未登记场景不能判定通过(self):
+        import desktop_results as results
+        with self.assertRaisesRegex(ValueError, "未登记必需断言"):
+            results.required_assertions("ghost_scenario")
 
 
 if __name__ == "__main__":

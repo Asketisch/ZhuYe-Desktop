@@ -18,7 +18,7 @@
 #
 # ## 跑法
 #
-#   # 1) 离线网关模式（零 token、零外网、跑全部 14 组 59 场景）
+#   # 1) 离线网关模式（零 token、零外网、跑全部 15 组 66 场景）
 #   ZHUYE_E2E_GATEWAY=1 bash tests/live/desktop_e2e.sh
 #
 #   # 2) 真模型模式（需要配置的模型端点可达）
@@ -36,9 +36,12 @@
 #   ZHUYE_E2E_TIMEOUT         —— 单场景超时秒数（网关默认 150，真模型默认 900）
 #   ZHUYE_E2E_KEEP=1          —— 保留隔离临时目录与日志供排查
 #   ZHUYE_E2E_AUTO_BUILD      —— 缺桥接二进制时是否自动 cargo build（默认 1）
+#   ZHUYE_E2E_VERIFY_MATERIAL —— 是否校验桌面物料清单（默认 1；置 0 关闭并自行负责）
 #   ZHUYE_E2E_JOBS            —— 场景并发数（默认 1；离线网关可在 CI 设为 4）
+#   ZHUYE_E2E_SEED            —— 场景随机种子（默认继承调度器 RUNNER_SEED，未设置时为 42）
 
 set -u
+export PYTHONDONTWRITEBYTECODE=1
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/../lib.sh"
@@ -76,6 +79,43 @@ else
 fi
 
 AUTO_BUILD="${ZHUYE_E2E_AUTO_BUILD:-1}"
+
+# ── 2.1 物料校验（源码身份与二进制摘要必须与清单一致）──────────────────────
+# 缺失或过期的物料一律拒绝：校验只读清单，不重建产物。重建入口固定为
+# `python3 tests/verification/desktop_build.py gateway`（构建并登记）。
+VERIFY_MATERIAL="${ZHUYE_E2E_VERIFY_MATERIAL:-1}"
+if [ "$VERIFY_MATERIAL" != "0" ] && [ -f "$ROOT/tests/verification/desktop_build.py" ]; then
+    MATERIAL_DIR="${ZHUYE_DESKTOP_MANIFEST_DIR:-$ROOT/target/desktop-verification}"
+    mkdir -p "$RESULT_DIR"
+    MATERIAL_LOG="$RESULT_DIR/desktop-material-verify.log"
+    if [ ! -f "$MATERIAL_DIR/gateway.json" ]; then
+        if [ "$AUTO_BUILD" = "1" ] && require_cmd cargo && require_cmd python3; then
+            echo "  未找到物料清单，构建并登记 desktop_ipc_bridge 与 zhuye-remote-host …"
+            if ! python3 -B "$ROOT/tests/verification/desktop_build.py" gateway > "$MATERIAL_LOG" 2>&1; then
+                tail -20 "$MATERIAL_LOG" | sed 's/^/         │ /'
+                tcase "桌面物料构建与登记成功" false
+                tfinish
+                exit 1
+            fi
+        else
+            tcase "桌面物料清单存在（$MATERIAL_DIR/gateway.json）" false
+            tfinish
+            exit 1
+        fi
+    fi
+    if ! MATERIAL_JSON="$(PYTHONDONTWRITEBYTECODE=1 python3 -B "$ROOT/tests/verification/desktop_build.py" gateway --no-build 2>"$MATERIAL_LOG")"; then
+        tcase "桌面物料校验通过（源码身份与二进制摘要一致）" false
+        tfinish
+        exit 1
+    fi
+    BRIDGE_BIN="$(printf '%s' "$MATERIAL_JSON" | PYTHONDONTWRITEBYTECODE=1 python3 -B -c 'import json,sys; print(json.load(sys.stdin).get("ZHUYE_DESKTOP_IPC_BIN",""))')"
+    if [ ! -x "$BRIDGE_BIN" ]; then
+        tcase "清单登记的桥接二进制可执行" false
+        tfinish
+        exit 1
+    fi
+fi
+
 if [ ! -x "$BRIDGE_BIN" ]; then
     if [ "$AUTO_BUILD" = "1" ] && require_cmd cargo; then
         echo "  未找到 ${BRIDGE_BIN}，执行 cargo build --example desktop_ipc_bridge …"
@@ -140,6 +180,17 @@ fi
 SELECTED=""
 if [ -n "${ZHUYE_E2E_SCENARIOS:-}" ]; then
     SELECTED="$(printf '%s' "$ZHUYE_E2E_SCENARIOS" | tr ',' ' ')"
+    if ! python3 - "$SCENARIOS" "$SELECTED" <<'PYEOF'
+import sys
+known, chosen = (s.split() for s in sys.argv[1:])
+if not chosen or len(chosen) != len(set(chosen)) or set(chosen) - set(known):
+    raise SystemExit('场景筛选为空、重复或包含未知名称')
+PYEOF
+    then
+        tcase "场景筛选有效" false
+        tfinish
+        exit 1
+    fi
 fi
 
 is_selected() {
@@ -159,7 +210,13 @@ fi
 
 # ── 5. 逐场景独立执行（隔离根放仓库 .test-results 下，避开系统 /tmp 放行）───
 mkdir -p "$RESULT_DIR"
-SUITE_WORK="$RESULT_DIR/desktop-e2e-work.$$"
+SUITE_WORK="$(mktemp -d "$RESULT_DIR/desktop-e2e-work.XXXXXXXX")" || exit 1
+RUN_ID="${SUITE_WORK##*/}"
+RECEIPTS="$RESULT_DIR/receipts-$RUN_ID"
+mkdir "$RECEIPTS" || exit 1
+export ZHUYE_E2E_RUN_ID="$RUN_ID"
+# 种子口径:调度器 RUNNER_SEED → 场景 ZHUYE_E2E_SEED(默认 42),保证复跑可复现。
+export ZHUYE_E2E_SEED="${ZHUYE_E2E_SEED:-${RUNNER_SEED:-42}}"
 mkdir -p "$SUITE_WORK"
 TIMING_LOG="$RESULT_DIR/desktop-e2e-timing.log"
 : > "$TIMING_LOG"
@@ -182,7 +239,7 @@ PY
 }
 KEEP="${ZHUYE_E2E_KEEP:-0}"
 cleanup() {
-    if [ "$KEEP" = "1" ]; then
+    if [ "$KEEP" = "1" ] && [ "$GATEWAY" = "1" ]; then
         echo "  [keep] 临时目录保留: $SUITE_WORK"
     else
         rm -rf "$SUITE_WORK"
@@ -224,23 +281,10 @@ run_scenario_worker() {
         return 0
     fi
 
-    if ! python3 - "$result" "$scenario" > "$absorb_file" <<'PYEOF'
-import json
-import sys
-
-with open(sys.argv[1], encoding="utf-8") as f:
-    result = json.load(f)
-sc = sys.argv[2]
-for item in result.get("checks", []):
-    status = item.get("status")
-    tag = "PASS" if status == "pass" else ("FAIL" if status == "fail" else "SKIP")
-    detail = (item.get("detail") or "").replace("\t", " ").replace("\n", " ⏎ ")
-    name = (item.get("name") or "").replace("\t", " ")
-    if not name:
-        continue
-    print(f"{tag}\t{sc} · {name}\t{detail}")
-PYEOF
-    then
+    # 回执门禁拒绝时保留具体原因（缺必需断言 / 批次或版本不符 / 状态与退出码不一致），
+    # 供 collect_scenario_result 写入用例诊断，避免只报“结果 JSON 解析”。
+    if ! python3 "$HERE/desktop_results.py" "$result" "$scenario" "$rc" "$RUN_ID" \
+        "$RECEIPTS/$scenario.json" > "$absorb_file" 2> "$sc_dir/gate.err"; then
         echo "parse_fail" > "$flag_file"
         return 0
     fi
@@ -276,7 +320,10 @@ collect_scenario_result() {
             tail -25 "$sc_dir/run.err" 2>/dev/null | sed 's/^/         │ /'
             ;;
         parse_fail)
-            tcase "$scenario · 结果 JSON 解析" false
+            # 门禁拒绝原因写入用例名，.cases 文件与汇总都能直接看到根因。
+            local gate_reason
+            gate_reason="$(tail -1 "$sc_dir/gate.err" 2>/dev/null | sed 's/^[A-Za-z]*Error: //')"
+            tcase "$scenario · 回执门禁拒绝: ${gate_reason:-结果 JSON 无法解析}" false
             ;;
         empty)
             tcase "$scenario · 至少产出一项检查" false
@@ -284,6 +331,7 @@ collect_scenario_result() {
         ok)
             suite_absorb "$sc_dir/absorb.tsv"
             ;;
+        *) tcase "$scenario · 场景状态异常" false ;;
     esac
 }
 

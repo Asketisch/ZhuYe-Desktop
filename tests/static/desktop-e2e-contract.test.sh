@@ -3,9 +3,11 @@
 #
 # 验证：
 #   1. 默认无环境变量时 desktop_e2e.sh 安全跳过（不构建、不发网络请求）；
-#   2. 场景注册表（14 组 / 59 场景）与配置模板 [scenarios.<name>] 严格 1:1 对齐；
+#   2. 场景注册表（15 组 / 66 场景）与配置模板 [scenarios.<name>] 严格 1:1 对齐；
 #   3. run_all.sh e2e-gateway → e2e_gateway/run.sh → desktop_e2e.sh 路由、筛选、
-#      严格模式、PASS/FAIL/SKIP 折叠、超时（124）与无产物崩溃处理契约。
+#      严格模式、PASS/FAIL/SKIP 折叠、超时（124）与无产物崩溃处理契约；
+#   4. 回执门禁：缺少清单登记的必需业务断言、场景未登记、批次/版本/状态与退出码不一致
+#      均不得计为通过，且拒绝原因写入用例名。
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,7 +32,7 @@ grep -q '^status=skip$' "$TMP/skip-res/live-desktop-e2e.status" || fail "默认�
 grep -q '^skipped=1$' "$TMP/skip-res/live-desktop-e2e.status" || fail "默认运行 skipped 应为 1"
 grep -q '^failed=0$' "$TMP/skip-res/live-desktop-e2e.status" || fail "默认运行 failed 应为 0"
 
-# ── 2. 场景注册表（14 组 / 59 场景）↔ example TOML 严格对齐 ─────────────────
+# ── 2. 场景注册表（15 组 / 66 场景）↔ example TOML 严格对齐 ─────────────────
 python3 - "$ROOT" <<'PYEOF'
 import re
 import sys
@@ -40,11 +42,11 @@ root = Path(sys.argv[1])
 sys.path.insert(0, str(root / "tests" / "live"))
 from desktop_e2e_scenarios import GROUPS, SCENARIOS
 
-assert len(GROUPS) == 14, f"期望 14 组，实际 {len(GROUPS)}"
-assert len(SCENARIOS) == 59, f"期望 59 场景，实际 {len(SCENARIOS)}"
+assert len(GROUPS) == 15, f"期望 15 组，实际 {len(GROUPS)}"
+assert len(SCENARIOS) == 66, f"期望 66 场景，实际 {len(SCENARIOS)}"
 
 grouped = [s.name for group in GROUPS.values() for s in group]
-assert len(grouped) == len(set(grouped)) == 59, "组内存在重复或缺失场景"
+assert len(grouped) == len(set(grouped)) == 66, "组内存在重复或缺失场景"
 assert set(grouped) == set(SCENARIOS.keys()), "GROUPS 与 SCENARIOS 集合不一致"
 
 toml_text = (root / "tests" / "live" / "desktop_e2e.example.toml").read_text(encoding="utf-8")
@@ -61,7 +63,16 @@ FIXTURE="$TMP/repo"
 mkdir -p "$FIXTURE/tests/live/desktop_e2e_scenarios" "$FIXTURE/tests/e2e_gateway"
 cp "$ROOT/tests/run_all.sh" "$ROOT/tests/lib.sh" "$FIXTURE/tests/"
 cp "$ROOT/tests/e2e_gateway/run.sh" "$FIXTURE/tests/e2e_gateway/"
-cp "$ROOT/tests/live/desktop_e2e.sh" "$ROOT/tests/live/desktop_e2e.example.toml" "$FIXTURE/tests/live/"
+cp "$ROOT/tests/live/desktop_results.py" "$ROOT/tests/live/desktop_e2e.sh" "$ROOT/tests/live/desktop_e2e.example.toml" "$FIXTURE/tests/live/"
+
+# 回执门禁按行为清单核对必需业务断言；夹具自带最小清单，登记 alpha/beta 各自的必需断言。
+mkdir -p "$FIXTURE/tests/verification"
+cat > "$FIXTURE/tests/verification/agent_coverage.json" <<'JSON'
+{"journeys": {"J01": {"branches": {"a": {"layers": {"desktop": {
+  "alpha": ["检查1", "检查2"], "beta": ["唯一检查"]}}}}},
+ "J11": {"branches": {"lagged": {"layers": {"desktop": {
+  "state": "gap", "reason": "缺口登记不是场景映射", "expires": "2099-01-01"}}}}}}}
+JSON
 
 # 仅声明两个占位场景 alpha / beta 以快速验证编排与折叠逻辑。
 cat > "$FIXTURE/tests/live/desktop_e2e_scenarios/__init__.py" <<'PYEOF'
@@ -109,8 +120,23 @@ if args.scenario == "alpha":
 else:
     checks = [{"name": "唯一检查", "status": "pass", "detail": "okb"}]
 
-out.write_text(json.dumps({"checks": checks}), encoding="utf-8")
-sys.exit(1 if any(c["status"] == "fail" for c in checks) else 0)
+for item in checks:
+    item.update(id=item['name'], kind='business')
+failed = any(c['status'] == 'fail' for c in checks)
+result = {'checks': checks, 'scenario': args.scenario, 'status': 'FAIL' if failed else 'PASS',
+          'run_id': os.environ['ZHUYE_E2E_RUN_ID']}
+if mode == 'wrong': result['scenario'] = 'other'
+if mode == 'stale': result['run_id'] = 'old-run'
+if mode == 'empty': result['checks'] = []
+if mode == 'duplicate': checks.append(checks[0])
+if mode == 'fixture':
+    for item in checks: item['kind'] = 'fixture'
+if mode == 'unknown': checks[0]['status'] = 'unknown'
+if mode == 'status': result['status'] = 'SKIP'
+# 缺少清单登记的必需断言但状态仍写 PASS：必须被回执门禁拒绝。
+if mode == 'missing_required': result['checks'] = [c for c in checks if c['name'] != '检查2']
+out.write_text(json.dumps(result), encoding='utf-8')
+sys.exit(1 if failed or mode == 'rc' else 0)
 PYEOF
 
 cat > "$TMP/fake_bridge" <<'SH'
@@ -184,4 +210,28 @@ grep -q '^status=pass$' "$TMP/res-parallel/e2e-gateway.status" || fail "并行 p
 grep -q '^passed=3$' "$TMP/res-parallel/e2e-gateway.status" || fail "并行 pass 模式 passed 应为 3"
 diff -u "$TMP/res-pass/e2e-gateway.cases" "$TMP/res-parallel/e2e-gateway.cases" || fail "并行模式用例输出顺序与串行不一致"
 
+for mode in wrong stale empty duplicate fixture unknown status rc missing_required unregistered; do
+    if [ "$mode" = unregistered ]; then
+        # 未登记场景：删掉清单中的 beta 登记，beta 的通过回执必须被拒绝。
+        python3 - "$FIXTURE/tests/verification/agent_coverage.json" <<'PYX'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding='utf-8'))
+del d['journeys']['J01']['branches']['a']['layers']['desktop']['beta']
+json.dump(d, open(p, 'w', encoding='utf-8'), ensure_ascii=False)
+PYX
+    fi
+    if run_gw "$TMP/res-$mode" FAKE_MODE="$mode"; then fail "$mode 错误回执不得通过"; fi
+    grep -q '^status=fail$' "$TMP/res-$mode/e2e-gateway.status" || fail "$mode 未记录失败"
+    if [ "$mode" = unregistered ]; then
+        git -C "$FIXTURE" checkout -q -- tests/verification/agent_coverage.json 2>/dev/null || true
+        cat > "$FIXTURE/tests/verification/agent_coverage.json" <<'JSONX'
+{"journeys": {"J01": {"branches": {"a": {"layers": {"desktop": {
+  "alpha": ["检查1", "检查2"], "beta": ["唯一检查"]}}}}}}}
+JSONX
+    fi
+done
+grep -q '缺少必要断言' "$TMP/res-missing_required/e2e-gateway.cases" \
+    || { cat "$TMP/res-missing_required/e2e-gateway.cases" >&2; fail 'missing_required 应记录缺少必要断言'; }
+if run_gw "$TMP/res-unknown-selection" ZHUYE_E2E_SCENARIOS='alpha,unknown'; then fail '未知筛选必须失败'; fi
 echo "desktop-e2e-contract.test.sh self-test: ok"

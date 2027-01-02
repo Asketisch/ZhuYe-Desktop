@@ -85,7 +85,7 @@ def _run_activity_traces_spans_stats(cx: lib.DesktopCtx) -> None:
     assert sid is not None
 
     t1 = app.turn("请调用 echo 工具（text='telemetry-tool-probe'）并汇报。", timeout=cx.timeout())
-    cx.checks.add("可观测探针回合正常结束", t1.completed, f"status={t1.status}")
+    cx.checks.add("可观测探针回合正常结束", t1.succeeded, f"status={t1.status}")
 
     # 1) Traces + Spans
     traces = []
@@ -416,10 +416,10 @@ def _run_remote_ssh_and_status_server(cx: lib.DesktopCtx) -> None:
         "list": any(e.get("name") == "README.remote.md" for e in (r_listing.get("entries") or [])),
         "read": "hello remote workspace" in str(r_read.get("content") or ""),
         "git": bool(r_git.get("is_repo")),
-        "turn": t_rem.completed and "REMOTE_STUB_REPLY" in t_rem.text,
+        "turn": t_rem.succeeded and "REMOTE_STUB_REPLY" in t_rem.text,
         "retained": retained_ok,
         "resume_sid": sid_resumed == sid_rem,
-        "resume_turn": t_resumed.completed and "RESUMED_STUB_REPLY" in t_resumed.text,
+        "resume_turn": t_resumed.succeeded and "RESUMED_STUB_REPLY" in t_resumed.text,
         "removed": not any(h.get("name") == "stub-box" for h in (hosts_after or [])),
     }
     remote_ok = all(sub_checks.values())

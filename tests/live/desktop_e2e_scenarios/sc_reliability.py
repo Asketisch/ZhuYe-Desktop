@@ -82,7 +82,12 @@ def _run_config_reload_and_models(cx: lib.DesktopCtx) -> None:
 
     srv, th, seen_paths = _start_probe_provider()
     second_gw = (
-        DesktopScriptedGateway(dialect="openai", script=[{"type": "request_echo"}], strict=True)
+        DesktopScriptedGateway(
+            dialect="openai",
+            script=[{"type": "request_echo"}],
+            strict=True,
+            expected_requests=1,
+        )
         if cx.gateway
         else None
     )
@@ -96,8 +101,10 @@ def _run_config_reload_and_models(cx: lib.DesktopCtx) -> None:
             extra_groups=extra_groups,
             extra_gateways=[second_gw] if second_gw else None,
             script_override=[{"type": "request_echo"}, _text("配置保存后正常对话")] if cx.gateway else None,
+            gateway_expected_requests=2 if cx.gateway else None,
         )
         app = cx.session(env)
+        t_before = app.turn("配置保存前正常对话。", timeout=cx.timeout())
 
         # 1) 状态与能力查询族 IPC
         st = app.invoke("zhuye_agent_status")
@@ -140,6 +147,14 @@ def _run_config_reload_and_models(cx: lib.DesktopCtx) -> None:
         app.invoke("zhuye_save_config", {"toml": new_toml})
         # 验证落盘可见（zhuye_save_config 会序列化结构化字段，剥离未知段与注释）
         saved_disk = open(os.path.join(env.zhuye_home, "config.toml"), encoding="utf-8").read()
+        t_after = app.turn("配置保存后确认会话可续聊。", timeout=cx.timeout())
+        after_ok = (t_after.succeeded and t_before.succeeded and bool(t_after.final_text)
+                    and ("配置保存后正常对话" in t_after.text if cx.gateway else True))
+        cx.checks.add(
+            "zhuye_save_config 落盘并保持当前模型会话可续聊",
+            "max_iterations = 77" in saved_disk and after_ok,
+            f"config_exists={cfg_info.get('exists')}, before={t_before.status}, after={t_after.status}",
+        )
 
         if cx.gateway and second_gw:
             app.invoke("zhuye_set_model", {"group": "alt", "model": "alt-model-2"})
@@ -152,16 +167,10 @@ def _run_config_reload_and_models(cx: lib.DesktopCtx) -> None:
             cx.checks.add(
                 "zhuye_save_config 热落盘与 zhuye_set_model 切换到 alt-model-2 生效",
                 "max_iterations = 77" in saved_disk
-                and t_alt.completed
+                and t_alt.succeeded
                 and alt_model == "alt-model-2"
                 and hit_alt_endpoint,
                 f"alt_model={alt_model!r}, hit_alt_endpoint={hit_alt_endpoint}, alt_reqs={len(alt_reqs)}",
-            )
-        else:
-            cx.checks.add(
-                "zhuye_save_config 落盘并保持当前模型会话可续聊",
-                "max_iterations = 77" in saved_disk,
-                f"config_exists={cfg_info.get('exists')}",
             )
     finally:
         srv.shutdown()
@@ -249,13 +258,14 @@ def _run_routing_failover_dialects(cx: lib.DesktopCtx) -> None:
             _text("backup-cred-ok"),
             {"type": "status", "code": 429, "retry_after": 60},
         ],
+        gateway_expected_requests=3,
     )
     app1 = cx.session(env1, label="failover")
     t1 = app1.turn("测试组内凭据 429 切换。", timeout=cx.timeout())
-    t2 = app1.turn("测试全组凭据耗尽。", timeout=cx.timeout())
+    t2 = app1.turn("测试全组凭据耗尽。", timeout=cx.timeout(), expected="ALL_CREDENTIALS_EXHAUSTED")
     cx.checks.add(
         "429 组内凭据切换 → backup 成功 → ALL_CREDENTIALS_EXHAUSTED 收口",
-        t1.completed
+        t1.succeeded
         and "backup-cred-ok" in t1.text
         and any(m.get("code") == "RATE_LIMITED" for m in t1._msgs("stream_error"))
         and any(m.get("kind") == "switched" for m in t1._msgs("routing"))
@@ -278,10 +288,13 @@ def _run_routing_failover_dialects(cx: lib.DesktopCtx) -> None:
     app_quota.close()
 
     # 1b) 跨组 [routing.main].fallbacks 退避 + [routing.main.complexity] 复杂度模型路由
-    fb_gw = DesktopScriptedGateway(dialect="openai", script=[_text("fallback-group-ok")], strict=True)
-    high_gw = DesktopScriptedGateway(dialect="openai", script=[_text("high-tier-ok")], strict=True)
+    fb_gw = DesktopScriptedGateway(dialect="openai", script=[_text("fallback-group-ok")], strict=True,
+                                     expected_requests=1)
+    high_gw = DesktopScriptedGateway(dialect="openai", script=[_text("high-tier-ok")], strict=True,
+                                      expected_requests=1)
     env_route = cx.env(
         script_override=[{"type": "status", "code": 429, "retry_after": 60}],
+        gateway_expected_requests=1,
         extra_groups=[
             {"id": "fb", "base_url": fb_gw.base_url, "model": "fallback-1"},
             {"id": "highgrp", "base_url": high_gw.base_url, "model": "high-1"},
@@ -302,10 +315,10 @@ def _run_routing_failover_dialects(cx: lib.DesktopCtx) -> None:
         t_eff = app_route.turn("测试高思考复杂度路由。", timeout=cx.timeout())
         cx.checks.add(
             "跨组 [routing.main].fallbacks 退避与 [routing.main.complexity] 分级路由生效",
-            t_fb.completed
+            t_fb.succeeded
             and "fallback-group-ok" in t_fb.text
             and len(fb_gw.requests) == 1
-            and t_eff.completed
+            and t_eff.succeeded
             and "high-tier-ok" in t_eff.text
             and len(high_gw.requests) == 1
             and high_gw.requests[0].get("model") == "high-1",
@@ -318,6 +331,7 @@ def _run_routing_failover_dialects(cx: lib.DesktopCtx) -> None:
     env_g = cx.env(
         dialect_override="google",
         script_override=[_tool("echo", {"text": "gemini-echo-42"}), _text("Gemini 工具回路成功")],
+        gateway_expected_requests=2,
     )
     app_g = cx.session(env_g, label="gemini")
     t_g = app_g.turn("测试 Google Gemini 方言。", timeout=cx.timeout())
@@ -326,7 +340,7 @@ def _run_routing_failover_dialects(cx: lib.DesktopCtx) -> None:
     g_second = json.dumps(env_g.gateway.requests[1] if env_g.gateway and len(env_g.gateway.requests) > 1 else {}, ensure_ascii=False)
     cx.checks.add(
         "Google Gemini wire: streamGenerateContent?alt=sse 与 functionResponse 工具回路",
-        t_g.completed and "streamGenerateContent?alt=sse" in g_path and "functionResponse" in g_second,
+        t_g.succeeded and "streamGenerateContent?alt=sse" in g_path and "functionResponse" in g_second,
         f"path={g_path}",
     )
 
@@ -350,7 +364,7 @@ def _run_routing_failover_dialects(cx: lib.DesktopCtx) -> None:
         deltas = [m.get("delta") for m in t_r._msgs("tool_call_args_delta")]
         cx.checks.add(
             "OpenAI Responses API (/v1/responses) 分片聚合与工具回路通过",
-            t_r.completed and paths == ["/v1/responses", "/v1/responses"] and len(deltas) >= 2 and "Responses 回路完成" in t_r.final_text,
+            t_r.succeeded and paths == ["/v1/responses", "/v1/responses"] and len(deltas) >= 2 and "Responses 回路完成" in t_r.final_text,
             f"paths={paths}, deltas={deltas}",
         )
     finally:
@@ -444,12 +458,12 @@ def _run_stream_recovery_and_cache(cx: lib.DesktopCtx) -> None:
         app.close()
         cx.checks.add(
             "SSE 文本半截断连发射 stream_error + agent_message_reset 并干净重试",
-            t1.completed and bool(t1._msgs("stream_error")) and len(t1._msgs("agent_message_reset")) == 1 and t1.text == "重连干净回复",
+            t1.succeeded and bool(t1._msgs("stream_error")) and len(t1._msgs("agent_message_reset")) == 1 and t1.text == "重连干净回复",
             f"text={t1.text!r}, resets={len(t1._msgs('agent_message_reset'))}",
         )
         cx.checks.add(
             "未收尾工具流断连丢弃且工作区零副作用(ghost.txt 不存在)",
-            t2.completed and not cx.exists(env.ws, "ghost.txt") and not t2._msgs("tool_call_end") and t2.text == "半截工具零副作用恢复",
+            t2.succeeded and not cx.exists(env.ws, "ghost.txt") and not t2._msgs("tool_call_end") and t2.text == "半截工具零副作用恢复",
             f"ghost={cx.exists(env.ws, 'ghost.txt')}, tool_execution_uncertain={any(lib.etype(e)=='tool_execution_uncertain' for e in t2.events)}",
         )
     finally:
@@ -493,7 +507,7 @@ def _run_stream_recovery_and_cache(cx: lib.DesktopCtx) -> None:
         tcs = tc.token_counts
         cx.checks.add(
             "Anthropic cache_read / cache_creation 正确映射 token_count(cached_tokens/cache_write_tokens)",
-            tc.completed and any((c.get("cached_tokens") or 0) == 200 and (c.get("cache_write_tokens") or 0) == 300 for c in tcs),
+            tc.succeeded and any((c.get("cached_tokens") or 0) == 200 and (c.get("cache_write_tokens") or 0) == 300 for c in tcs),
             f"tcs={tcs}",
         )
     finally:

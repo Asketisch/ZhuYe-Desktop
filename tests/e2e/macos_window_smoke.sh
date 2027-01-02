@@ -10,8 +10,8 @@ RESULT_DIR="${2:?缺少结果目录}"
 APP_CWD="${3:?缺少隔离工作目录}"
 scenario="${E2E_SCENARIO:?须通过场景入口指定单个场景}"
 
-if [ "${E2E_LIVE_MODE:-0}" = 1 ] && { [ "${ZHUYE_LIVE:-0}" != 1 ] || [ ! -f "${E2E_LIVE_CONFIG:-}" ]; }; then
-    echo '实模型模式需要 ZHUYE_LIVE=1 和有效配置' >&2
+if [ "$scenario" != window-launch ] || [ "${E2E_LIVE_MODE:-0}" = 1 ]; then
+    echo '启动探针只接受离线 window-launch' >&2
     exit 2
 fi
 
@@ -34,28 +34,25 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-if [ "${E2E_LIVE_MODE:-0}" = 1 ]; then
-    python3 "$ROOT/tests/live/prepare_window_config.py" "$E2E_LIVE_CONFIG" "$HOME/.zhuye/config.toml"
-else
-    # 所有模型流量只发往隔离的本地 Python SSE 替身。
-    port_file="$RESULT_DIR/e2e-macos-mock-port"
-    mock_log="$RESULT_DIR/e2e-macos-mock-provider.log"
-    rm -f "$port_file"
-    python3 -u "$HERE/mock_provider.py" "$port_file" >"$mock_log" 2>&1 &
-    MOCK_PID=$!
-    for _ in $(seq 1 100); do
-        [ -s "$port_file" ] && break
-        kill -0 "$MOCK_PID" 2>/dev/null || break
-        sleep 0.2
-    done
-    if [ ! -s "$port_file" ]; then
-        echo '本地模型替身未就绪' >&2
-        [ -s "$mock_log" ] && cat "$mock_log" >&2 || true
-        exit 1
-    fi
-    mock_port=$(cat "$port_file")
-    [[ "$mock_port" =~ ^[0-9]+$ ]] || { echo '本地模型端口无效' >&2; exit 1; }
-    cat > "$HOME/.zhuye/config.toml" <<CONFIG
+# 所有模型流量只发往隔离的本地 Python SSE 替身。
+port_file="$RESULT_DIR/e2e-macos-mock-port"
+mock_log="$RESULT_DIR/e2e-macos-mock-provider.log"
+rm -f "$port_file"
+python3 -u "$HERE/mock_provider.py" "$port_file" >"$mock_log" 2>&1 &
+MOCK_PID=$!
+for _ in $(seq 1 100); do
+    [ -s "$port_file" ] && break
+    kill -0 "$MOCK_PID" 2>/dev/null || break
+    sleep 0.2
+done
+if [ ! -s "$port_file" ]; then
+    echo '本地模型替身未就绪' >&2
+    [ -s "$mock_log" ] && cat "$mock_log" >&2 || true
+    exit 1
+fi
+mock_port=$(cat "$port_file")
+[[ "$mock_port" =~ ^[0-9]+$ ]] || { echo '本地模型端口无效' >&2; exit 1; }
+cat > "$HOME/.zhuye/config.toml" <<CONFIG
 [active]
 provider = "anthropic"
 [anthropic]
@@ -65,7 +62,6 @@ model = "mock-model"
 [hooks]
 enabled = []
 CONFIG
-fi
 
 # 应用进程必须在隔离工作区与隔离 HOME 下启动。
 (cd "$APP_CWD" && export CFFIXED_USER_HOME="$HOME" && exec "$APP_BIN") >"$RESULT_DIR/e2e-macos-window.log" 2>&1 &
@@ -112,10 +108,6 @@ if ! screencapture -x -o -l "$window_id" "$shot" >/dev/null 2>&1 || [ ! -s "$sho
 fi
 
 raw="$RESULT_DIR/e2e-macos-scenarios.raw"
-if [ "$scenario" = "window-launch" ]; then
-    printf 'PASS\t窗口场景: %s\n' "$scenario" > "$raw"
-else
-    printf 'SKIP\t窗口场景: %s\t交互场景仅支持 window-launch(或由 GPUI L2 无头套件覆盖)\n' "$scenario" > "$raw"
-fi
+printf 'PASS\t窗口场景: %s\n' "$scenario" > "$raw"
 
 echo "macOS native GPUI window verified: $(cat "$probe_log")"

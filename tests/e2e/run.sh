@@ -5,14 +5,16 @@
 #   - Linux 使用 xvfb-run 下原生窗口进程冒烟；
 #   - Windows 使用隔离 USERPROFILE 原生窗口进程冒烟。
 # E2E_REQUIRED=1 要求依赖齐备；GATE_STRICT=1 拒绝所有跳过。
-# E2E_SKIP_WINDOW=1 可跳过窗口冒烟；E2E_SCENARIOS 选择场景；
+# E2E_SCENARIOS 显式选择独立交互时，需在已隔离图形会话内设置 E2E_ISOLATED_GUI=1。
 # E2E_APP_BIN 指定预先构建的可执行文件绝对路径；E2E_KEEP=1 保留隔离现场。
 
 set -u
+umask 077
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/../lib.sh"
 source "$HERE/window-env.sh"
+source "$HERE/scenario-runner.sh"
 
 cd "$ROOT"
 
@@ -22,7 +24,7 @@ RESULT_DIR="$(cd "$RESULT_DIR" && pwd)"
 rm -f "$RESULT_DIR/e2e-window.log" "$RESULT_DIR/e2e-window.png" \
     "$RESULT_DIR/e2e-window-cases.raw" "$RESULT_DIR/e2e-macos-scenarios.raw" \
     "$RESULT_DIR/e2e-window-macos.png" "$RESULT_DIR/e2e-macos-window.log"
-rm -f "$RESULT_DIR"/window-*.png
+rm -f "$RESULT_DIR"/window-*.png "$RESULT_DIR/e2e-interaction.json"
 
 PLATFORM="$(uname -s)"
 ISO_HOME=""
@@ -63,12 +65,14 @@ cleanup_e2e() {
         MOCK_PID=""
     fi
     cd "$ROOT" || return 1
-    if [ "${E2E_KEEP:-0}" = 1 ] && [ -n "${ISO_HOME:-}" ]; then
-        echo "  保留隔离现场: HOME=$ISO_HOME 工作区=${ISO_CWD}（HOME 可能包含凭据）"
+    if [ "${E2E_KEEP:-0}" = 1 ] && [ "${E2E_LIVE_MODE:-0}" != 1 ] && [ -n "${ISO_HOME:-}" ]; then
+        echo "  保留隔离现场: HOME=$ISO_HOME 工作区=${ISO_CWD}"
         ISO_HOME=""
         ISO_CWD=""
     else
         local attempt
+        # 清理前离开隔离 HOME，兼容拒绝删除当前 HOME 的保护工具。
+        local HOME="$ROOT"
         for attempt in 1 2 3; do
             cleanup_isolated_env && return 0
             [ "$attempt" = 3 ] || sleep 0.5
@@ -81,22 +85,13 @@ trap cleanup_e2e EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# 真模型模式只接受显式授权与绝对配置路径，默认绝不联网。
-if [ "${E2E_LIVE_MODE:-0}" = 1 ]; then
-    if [ "${ZHUYE_LIVE:-0}" != 1 ] || [[ "${E2E_SCENARIO:-}" != live-chat && "${E2E_SCENARIO:-}" != live-session ]] ||
-       [[ "${E2E_LIVE_CONFIG:-}" != /* ]] || [ ! -f "${E2E_LIVE_CONFIG:-}" ]; then
-        tcase "实模型窗口配置有效" false
-        tfinish
-        exit 1
-    fi
-fi
-
 if [ -z "${E2E_SCENARIO:-}" ]; then
-    if [ "${E2E_SKIP_WINDOW:-0}" != 1 ]; then
-        source "$HERE/scenario-runner.sh"
+    if [ "${E2E_LIVE_MODE:-0}" = 1 ]; then
+        tcase "实模型窗口必须从 live/window_e2e.sh 选择场景" false
+    elif [ "${E2E_SKIP_WINDOW:-0}" != 1 ]; then
         run_window_scenarios
-    elif [ "${E2E_REQUIRED:-0}" = 1 ]; then
-        tcase "窗口冒烟不能跳过(E2E_REQUIRED=1)" false
+    elif [ "${E2E_REQUIRED:-0}" = 1 ] || [ -n "${E2E_SCENARIOS:-}" ]; then
+        tcase "必测或显式选择的窗口场景不能跳过" false
     else
         tskip "窗口冒烟" "E2E_SKIP_WINDOW=1"
     fi
@@ -104,13 +99,40 @@ if [ -z "${E2E_SCENARIO:-}" ]; then
     exit $?
 fi
 
-# 每个选中的场景独立报告缺失的前置条件，严格门禁可据此拒绝跳过。
-deps=(python3)
 raw="$RESULT_DIR/e2e-window-cases.raw"
+[ "$PLATFORM" != Darwin ] || raw="$RESULT_DIR/e2e-macos-scenarios.raw"
+fail_window() {
+    printf 'FAIL\t窗口场景: %s\t%s\n' "$E2E_SCENARIO" "$1" > "$raw"
+    suite_absorb "$raw"
+    tfinish
+    exit 1
+}
+
+if ! [[ "$E2E_SCENARIO" =~ ^[a-z0-9-]+$ ]]; then
+    tcase "窗口场景名有效" false
+    tfinish
+    exit 1
+fi
+journey="$(window_journey "$E2E_SCENARIO")" || fail_window '未知或模式不匹配的窗口场景'
+if [ "$journey" != launch ]; then
+    [ "$PLATFORM" = Darwin ] || fail_window '当前平台没有可用的原生交互驱动'
+    [ "${E2E_ISOLATED_GUI:-0}" = 1 ] || fail_window '需要已隔离的图形会话和 E2E_ISOLATED_GUI=1'
+    [ "${E2E_SKIP_WINDOW:-0}" != 1 ] || fail_window '显式交互场景不能跳过'
+    if [ "${E2E_LIVE_MODE:-0}" = 1 ]; then
+        [ "${ZHUYE_LIVE:-0}" = 1 ] && [[ "${E2E_LIVE_CONFIG:-}" = /* ]] && [ -f "$E2E_LIVE_CONFIG" ] ||
+            fail_window '实模型交互缺少授权或独立配置'
+    fi
+fi
+
+# 启动层可按既有规则报告缺依赖，显式交互缺依赖一律失败。
+deps=(python3)
 missing=()
 case "$PLATFORM" in
     Linux) deps+=(xvfb-run setsid) ;;
-    Darwin) deps+=(swift swiftc screencapture); raw="$RESULT_DIR/e2e-macos-scenarios.raw" ;;
+    Darwin)
+        deps+=(swiftc)
+        [ "$journey" != launch ] || deps+=(swift screencapture)
+        ;;
     MINGW*|MSYS*|CYGWIN*) deps+=(cygpath taskkill.exe) ;;
     *) missing+=("平台 $PLATFORM") ;;
 esac
@@ -126,7 +148,7 @@ fi
 for dep in "${deps[@]}"; do require_cmd "$dep" || missing+=("$dep"); done
 if [ "${#missing[@]}" -gt 0 ]; then
     status=SKIP
-    [ "${E2E_REQUIRED:-0}" != 1 ] || status=FAIL
+    [ "${E2E_REQUIRED:-0}" != 1 ] && [ "$journey" = launch ] || status=FAIL
     printf '%s\t窗口场景: %s\t缺少 %s\n' "$status" "$E2E_SCENARIO" "${missing[*]}" > "$raw"
     suite_absorb "$raw"
     tfinish
@@ -138,14 +160,15 @@ if [ -z "$APP_BIN" ]; then
     APP_BIN="$ROOT/target/debug/zhuye-desktop"
     [ "$WINDOWS_NATIVE" != 1 ] || APP_BIN="$APP_BIN.exe"
     if ! tcase_log "构建 GPUI 调试二进制(cargo build -p gpui)" "$RESULT_DIR/e2e-window-build.log" \
-        cargo build --manifest-path "$ROOT/Cargo.toml" -p gpui --bin zhuye-desktop; then
+        cargo build --offline --locked --manifest-path "$ROOT/Cargo.toml" -p gpui --bin zhuye-desktop; then
         tfinish
         exit 1
     fi
 else
     printf '本场景使用预构建的调试二进制 %s\n' "$APP_BIN" > "$RESULT_DIR/e2e-window-build.log"
 fi
-if [ ! -x "$APP_BIN" ] || ! make_isolated_env || ! configure_window_environment "$PLATFORM"; then
+export TMPDIR="$ROOT/target"
+if [ ! -x "$APP_BIN" ] || ! mkdir -p "$TMPDIR" || ! make_isolated_env || ! configure_window_environment "$PLATFORM"; then
     tcase "创建窗口场景隔离环境" false
     tfinish
     exit 1
@@ -154,6 +177,18 @@ if [ "$WINDOWS_NATIVE" = 1 ] && ! configure_windows_isolation; then
     tcase "Windows 窗口原生路径隔离" false
     tfinish
     exit 1
+fi
+
+if [ "$journey" != launch ]; then
+    if run_window_interaction "$journey"; then
+        printf 'PASS\t窗口场景: %s\t已核实窗口变化、模型请求和磁盘记录\n' "$E2E_SCENARIO" > "$raw"
+    else
+        printf 'FAIL\t窗口场景: %s\t原生交互探测或证据校验失败，详见 runner.log\n' "$E2E_SCENARIO" > "$raw"
+    fi
+    suite_absorb "$raw"
+    cleanup_e2e || tcase "窗口场景隔离目录清理" false
+    tfinish
+    exit $?
 fi
 
 if [ "$PLATFORM" = Darwin ]; then
@@ -170,18 +205,6 @@ if [ "$PLATFORM" = Darwin ]; then
 fi
 
 prepare_window_model() {
-    if [ "${E2E_LIVE_MODE:-0}" = 1 ]; then
-        local live_script="$ROOT/tests/live/prepare_window_config.py"
-        local live_cfg="$E2E_LIVE_CONFIG"
-        local live_out="$HOME/.zhuye/config.toml"
-        if [ "$WINDOWS_NATIVE" = 1 ]; then
-            live_script=$(cygpath -am "$live_script") || return 1
-            live_cfg=$(cygpath -am "$live_cfg") || return 1
-            live_out=$(cygpath -am "$live_out") || return 1
-        fi
-        python3 -u "$live_script" "$live_cfg" "$live_out"
-        return $?
-    fi
     local port_file="$RESULT_DIR/e2e-mock-port" mock_log="$RESULT_DIR/e2e-mock-provider.log" mock_port
     local mock_script="$HERE/mock_provider.py" py_port_file="$port_file"
     if [ "$WINDOWS_NATIVE" = 1 ]; then
