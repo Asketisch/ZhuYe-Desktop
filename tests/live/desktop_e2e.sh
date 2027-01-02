@@ -99,6 +99,7 @@ if [ "$VERIFY_MATERIAL" != "0" ] && [ -f "$ROOT/tests/verification/desktop_build
             fi
         else
             tcase "桌面物料清单存在（$MATERIAL_DIR/gateway.json）" false
+            echo "         │ 缺少物料清单且已禁用自动构建：请先执行 python3 -B tests/verification/desktop_build.py gateway 登记物料"
             tfinish
             exit 1
         fi

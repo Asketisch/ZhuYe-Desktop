@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **修复 CI ubuntu 作业因桌面物料清单缺失而红灯（`.github` · `tests`）**：桌面物料清单门禁接入端到端脚本后，CI ubuntu 作业以 `ZHUYE_E2E_AUTO_BUILD=0` 运行，而全新检出的工作区没有 `target/desktop-verification/gateway.json`，网关门禁在物料校验阶段直接失败（`ci (ubuntu)` 第 8 步「桌面物料清单存在」）。修法是在 Debug 构建步骤内追加 `python3 -B tests/verification/desktop_build.py gateway` 登记物料：沿用该步骤同一 `RUSTFLAGS`，cargo 增量命中不重复编译（实测登记耗时约 5 秒），登记出的二进制路径与 CI 导出的 `ZHUYE_DESKTOP_IPC_BIN` / `ZHUYE_REMOTE_HOST_BIN` 完全一致，校验得以通过；门禁在清单缺失且禁用自动构建时补出登记命令提示；`tests/static/desktop-material.test.sh` 增补「清单缺失 + 禁止自动构建」反例自测锁定该路径。
+
 - **缺陷回归登记与可靠性门禁（`tests` · `scripts`）**：新增 `tests/REGRESSIONS.md` / `tests/regressions.json`，每条用户可见缺陷对应测试文件和用例名；静态检查发现登记用例不存在即失败。使用清单与缺陷登记分开。`tests/verification/reliability.json` 补上 `state/**`、`domain/**`、`desktop_ipc_bridge` 与 `tests/live/**`。本地预检打印可靠性选择器输出。网关套件把每个场景的墙钟耗时写入 `desktop-e2e-timing.log`。`tests/COVERAGE.md` 改为引用使用清单，不再用场景数量代替覆盖结论。
 - **网关端到端回归场景（`tests`）**：新增 8 个网关场景，覆盖在途热切换、小窗口超限收口、空闲计划批准与未命中审批报错、同工作区计划隔离、断流中止终态、强杀后挂起交互恢复、Traces 分片轮转、插件 MCP 工具名规整，以及密钥回写、自定义 `ZHUYE_HOME`、非法配置、非 Git/未跟踪文件和工作区切换/移除。`cross_process_restart` 改为断言重启后的上下文进入下一轮请求体。
 - **切会话不再取消后台计划审批（`desktop-host`）**：会话退居后台时停放其插件运行时，不再把仍存活的线程当成 `SessionEnd` 卸载。切回后未决计划审批仍在，空闲批准可以继续执行。

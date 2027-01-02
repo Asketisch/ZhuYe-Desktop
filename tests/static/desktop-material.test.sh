@@ -96,4 +96,17 @@ RC=$?
 [ "$RC" != "0" ] || fail "过期物料下端到端门禁必须失败"
 grep -q "物料" "$TMP/e2e.log" || fail "端到端门禁应报告物料校验失败: $(tail -5 "$TMP/e2e.log")"
 
+# ── 4. 缺失物料且禁止自动构建：门禁必须失败并给出登记指引 ────────────────────
+FRESH_DIR="$TMP/manifest-missing"
+mkdir -p "$FRESH_DIR"
+RESULT_DIR="$TMP/results-missing" \
+ZHUYE_DESKTOP_MANIFEST_DIR="$FRESH_DIR" \
+ZHUYE_E2E_GATEWAY=1 \
+ZHUYE_E2E_VERIFY_MATERIAL=1 \
+ZHUYE_E2E_AUTO_BUILD=0 \
+bash "$ROOT/tests/live/desktop_e2e.sh" > "$TMP/e2e-missing.log" 2>&1
+RC=$?
+[ "$RC" != "0" ] || fail "缺失物料且禁止自动构建时端到端门禁必须失败"
+grep -q "desktop_build.py gateway" "$TMP/e2e-missing.log" || fail "应提示物料登记命令: $(tail -5 "$TMP/e2e-missing.log")"
+
 echo "desktop-material.test.sh self-test: ok"

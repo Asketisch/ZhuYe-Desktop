@@ -164,6 +164,9 @@ jobs:
             -p gpui --bin zhuye-desktop \
             -p desktop-host --example desktop_ipc_bridge \
             -p remote-host --bin zhuye-remote-host
+          # 登记桌面物料清单（源码身份 + 二进制摘要）。端到端门禁只校验不重建，
+          # 因此物料必须在构建阶段产出；沿用上一步同一 RUSTFLAGS，cargo 增量命中不重复编译。
+          PYTHONDONTWRITEBYTECODE=1 python3 -B tests/verification/desktop_build.py gateway
 
       - name: Run headless desktop e2e gateway suite (4x parallel)
         env:
