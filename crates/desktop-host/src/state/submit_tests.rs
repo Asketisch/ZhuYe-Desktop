@@ -1,7 +1,7 @@
 //! `state/submit.rs` 单元测试（按 500 行预算外置）。
 
 use super::*;
-use crate::state::MinimalAgent;
+use crate::state::{MinimalAgent, ScopedSessionEvent};
 use zhuye_protocol::{Op, Submission, ThreadSettingsOverrides};
 
 /// UserInput 的 submission,带空 thread_settings。
@@ -345,4 +345,209 @@ fn synthesize_turn_stream_closed_emits_aborted_with_turn_id_or_error_without() {
         }
         other => panic!("expected Error, got {other:?}"),
     }
+}
+
+async fn forwarder_fixture() -> (
+    MinimalAgent,
+    zhuye_protocol::ThreadId,
+    Arc<zhuye_core::AgentThread>,
+    tokio::sync::broadcast::Receiver<ScopedSessionEvent>,
+) {
+    let agent = MinimalAgent::new_empty_isolated();
+    agent.set_cfg_for_test(zhuye_config::ZhuyeConfig::default());
+    agent.install_agent_thread().await;
+    let sid = zhuye_protocol::ThreadId::new();
+    agent.sessions().rebind(&agent, sid, vec![], None).unwrap();
+    let thread = current_thread(&agent).unwrap();
+    let rx = agent.subscribe_scoped_events();
+    (agent, sid, thread, rx)
+}
+
+fn drain_scoped(
+    rx: &mut tokio::sync::broadcast::Receiver<ScopedSessionEvent>,
+) -> Vec<zhuye_protocol::Event> {
+    let mut events = Vec::new();
+    while let Ok(item) = rx.try_recv() {
+        events.push(item.event);
+    }
+    events
+}
+
+#[tokio::test]
+async fn forwarder_emits_aborted_with_turn_id_when_stream_closes_after_started() {
+    use zhuye_protocol::{AbortReason, Event, EventMsg, TurnId};
+    let (agent, sid, thread, mut rx) = forwarder_fixture().await;
+    let (tx, channel) = tokio::sync::mpsc::channel(4);
+    let tid = TurnId::new();
+    tx.send(Event::new(
+        "sub-close-1",
+        EventMsg::TurnStarted(zhuye_protocol::event_msg::TurnStartedEvent {
+            turn_id: tid,
+            user_message_id: None,
+        }),
+    ))
+    .await
+    .unwrap();
+    drop(tx);
+    let handle = zhuye_core::TurnHandle::from_receiver_for_test(channel);
+    forward_turn_stream(
+        agent.inner.clone(),
+        thread,
+        Some(sid),
+        "sub-close-1".into(),
+        true,
+        None,
+        handle,
+    )
+    .await;
+    let events = drain_scoped(&mut rx);
+    let closed: Vec<_> = events
+        .iter()
+        .filter(|event| event.id == "sub-close-1")
+        .collect();
+    assert_eq!(closed.len(), 2, "应恰好收到开始事件与合成终态");
+    assert!(matches!(closed[0].msg, EventMsg::TurnStarted(_)));
+    match &closed[1].msg {
+        EventMsg::TurnAborted(aborted) => {
+            assert_eq!(aborted.turn_id, tid);
+            assert!(matches!(
+                aborted.reason,
+                AbortReason::Error { ref code, .. } if code == "turn_stream_closed"
+            ));
+        }
+        other => panic!("expected TurnAborted, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn forwarder_emits_error_without_turn_id_when_stream_closes_immediately() {
+    use zhuye_protocol::EventMsg;
+    let (agent, sid, thread, mut rx) = forwarder_fixture().await;
+    let (tx, channel) = tokio::sync::mpsc::channel::<zhuye_protocol::Event>(2);
+    drop(tx);
+    let handle = zhuye_core::TurnHandle::from_receiver_for_test(channel);
+    forward_turn_stream(
+        agent.inner.clone(),
+        thread,
+        Some(sid),
+        "sub-close-2".into(),
+        true,
+        None,
+        handle,
+    )
+    .await;
+    let events = drain_scoped(&mut rx);
+    let closed: Vec<_> = events
+        .iter()
+        .filter(|event| event.id == "sub-close-2")
+        .collect();
+    assert_eq!(closed.len(), 1, "未启动即断流只应合成一条错误事件");
+    match &closed[0].msg {
+        EventMsg::Error(error) => {
+            assert_eq!(error.code, "turn_stream_closed");
+            let recoverable = error
+                .details
+                .as_ref()
+                .and_then(|details| details.get("recoverable"))
+                .and_then(|value| value.as_bool());
+            assert_eq!(recoverable, Some(true));
+        }
+        other => panic!("expected Error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn forwarder_does_not_synthesize_after_terminal_event() {
+    use zhuye_protocol::{Event, EventMsg, TurnId};
+    let (agent, sid, thread, mut rx) = forwarder_fixture().await;
+    let (tx, channel) = tokio::sync::mpsc::channel(4);
+    let tid = TurnId::new();
+    tx.send(Event::new(
+        "sub-close-3",
+        EventMsg::TurnStarted(zhuye_protocol::event_msg::TurnStartedEvent {
+            turn_id: tid,
+            user_message_id: None,
+        }),
+    ))
+    .await
+    .unwrap();
+    tx.send(Event::new(
+        "sub-close-3",
+        EventMsg::TurnComplete(zhuye_protocol::event_msg::TurnCompleteEvent {
+            turn_id: tid,
+            usage: Default::default(),
+            status: zhuye_protocol::event_msg::TurnStatus::Success,
+            has_pending_continuation: false,
+        }),
+    ))
+    .await
+    .unwrap();
+    drop(tx);
+    let handle = zhuye_core::TurnHandle::from_receiver_for_test(channel);
+    forward_turn_stream(
+        agent.inner.clone(),
+        thread,
+        Some(sid),
+        "sub-close-3".into(),
+        true,
+        None,
+        handle,
+    )
+    .await;
+    let events = drain_scoped(&mut rx);
+    let closed: Vec<_> = events
+        .iter()
+        .filter(|event| event.id == "sub-close-3")
+        .collect();
+    assert_eq!(closed.len(), 2, "已收尾回合不得再补发合成终态");
+    assert!(
+        closed
+            .iter()
+            .any(|event| matches!(event.msg, zhuye_protocol::EventMsg::TurnComplete(_)))
+    );
+    assert!(
+        !closed
+            .iter()
+            .any(|event| matches!(event.msg, zhuye_protocol::EventMsg::TurnAborted(_)))
+    );
+}
+
+#[tokio::test]
+async fn forwarder_reports_outcome_without_synthesizing_on_stream_close() {
+    use zhuye_protocol::{Event, EventMsg, TurnId};
+    let (agent, sid, thread, mut rx) = forwarder_fixture().await;
+    let (tx, channel) = tokio::sync::mpsc::channel(4);
+    let (outcome_tx, outcome_rx) = tokio::sync::oneshot::channel();
+    let tid = TurnId::new();
+    tx.send(Event::new(
+        "sub-close-4",
+        EventMsg::TurnStarted(zhuye_protocol::event_msg::TurnStartedEvent {
+            turn_id: tid,
+            user_message_id: None,
+        }),
+    ))
+    .await
+    .unwrap();
+    drop(tx);
+    let handle = zhuye_core::TurnHandle::from_receiver_for_test(channel);
+    forward_turn_stream(
+        agent.inner.clone(),
+        thread,
+        Some(sid),
+        "sub-close-4".into(),
+        true,
+        Some(outcome_tx),
+        handle,
+    )
+    .await;
+    let result = outcome_rx.await.unwrap();
+    assert!(result.is_err());
+    assert!(result.unwrap_err().contains("turn stream closed"));
+    let events = drain_scoped(&mut rx);
+    let closed: Vec<_> = events
+        .iter()
+        .filter(|event| event.id == "sub-close-4")
+        .collect();
+    assert_eq!(closed.len(), 1, "观测模式只回传结果，不额外合成事件");
+    assert!(matches!(closed[0].msg, EventMsg::TurnStarted(_)));
 }

@@ -226,6 +226,40 @@ fn main() {
 
     spawn_foreground_forwarder(rt.handle(), agent.subscribe_session(), out_tx.clone());
     spawn_background_forwarder(rt.handle(), agent.subscribe_background(), out_tx.clone());
+    // 仅测试客户端按需订阅。先订阅再发 ready，防止回执抢在命令响应之前。
+    let (flush_tx, mut flush_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    if std::env::var_os("ZHUYE_BRIDGE_SCOPED").is_some() {
+        let mut rx = agent.subscribe_scoped_events();
+        let tx = out_tx.clone();
+        rt.spawn(async move {
+            loop {
+                // 优先排空已经广播的事件，屏障的应答排在同一输出队列中。
+                let frame = tokio::select! {
+                    biased;
+                    event = rx.recv() => match event {
+                        Ok(item) => BridgeMessage::Event {
+                            channel: "zhuye_scoped_event".into(),
+                            payload: json!({"session_id": item.session_id.as_deref(), "event": item.event}),
+                        },
+                        Err(broadcast::error::RecvError::Lagged(dropped)) => BridgeMessage::Event {
+                            channel: "zhuye_event_gap".into(),
+                            payload: json!({"scope": "scoped", "dropped": dropped}),
+                        },
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    },
+                    request = flush_rx.recv() => {
+                        let Some(id) = request else { break };
+                        BridgeMessage::Response { id, ok: true, result: Some(Value::Null), error: None }
+                    }
+                };
+                if tx.send(Some(frame)).is_err() {
+                    break;
+                }
+            }
+        });
+    } else {
+        drop(flush_rx);
+    }
     agent.spawn_side_channel_forwarder(sink);
 
     let status = agent.agent_status();
@@ -258,6 +292,17 @@ fn main() {
                 continue;
             }
         };
+        if req.cmd == "__flush_scoped" {
+            if let Err(err) = flush_tx.send(req.id) {
+                let _ = out_tx.send(Some(BridgeMessage::Response {
+                    id: err.0,
+                    ok: false,
+                    result: None,
+                    error: Some(json!({"msg": "作用域事件未启用或已断开"})),
+                }));
+            }
+            continue;
+        }
         if req.cmd == "__bridge_exit" {
             let _ = out_tx.send(Some(BridgeMessage::Response {
                 id: req.id,

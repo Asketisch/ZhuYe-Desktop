@@ -149,7 +149,7 @@ async fn submit_inner(
     let submission = stamp_sandbox_policy(agent, submission);
 
     // 1. 拿 per-turn handle。
-    let mut handle: zhuye_core::TurnHandle = thread.submit(submission.clone()).await;
+    let handle: zhuye_core::TurnHandle = thread.submit(submission.clone()).await;
     if matches!(submission.op, zhuye_protocol::Op::Shutdown) {
         // 在释放切换锁前标记关闭，阻止 Shutdown 排队后的提交被静默丢弃。
         thread.cancel_token().cancel();
@@ -164,62 +164,83 @@ async fn submit_inner(
     // 先登记再转发，避免会话广播把本回合 Error 再送一份。
     agent.sessions().note_host_submission(&sub_id);
     let is_user_turn = matches!(submission.op, zhuye_protocol::Op::UserInput { .. });
-    agent.spawn_task(async move {
-        let mut failure: Option<String> = None;
-        let mut outcome: Option<Result<(), String>> = None;
-        let mut seen_terminal = false;
-        let mut last_turn_id: Option<zhuye_protocol::TurnId> = None;
-        while let Some(event) = handle.next().await {
-            if let Some(tid) = event_turn_id(&event.msg) {
-                last_turn_id = Some(tid);
-            }
-            if matches!(
-                event.msg,
-                zhuye_protocol::EventMsg::TurnComplete(_)
-                    | zhuye_protocol::EventMsg::TurnAborted(_)
-            ) {
-                seen_terminal = true;
-            }
-            if outcome_tx.is_some() && outcome.is_none() {
-                match &event.msg {
-                    zhuye_protocol::EventMsg::TurnComplete(complete) => {
-                        outcome = Some(turn_completion_result(complete.status, failure.take()));
-                    }
-                    zhuye_protocol::EventMsg::TurnAborted(_) => {
-                        outcome = Some(Err("autopilot turn aborted".into()));
-                    }
-                    zhuye_protocol::EventMsg::Error(error)
-                        if error.code == "ALL_CREDENTIALS_EXHAUSTED" =>
-                    {
-                        outcome = Some(Err(error.message.clone()));
-                    }
-                    zhuye_protocol::EventMsg::Error(error) => {
-                        failure = Some(error.message.clone());
-                    }
-                    _ => {}
-                }
-            }
-            inner.sessions.route_event(&thread, sid, event);
-        }
-        if let Some(tx) = outcome_tx {
-            let final_res = outcome.unwrap_or_else(|| {
-                Err(failure.unwrap_or_else(|| "turn stream closed before completion".into()))
-            });
-            let _ = tx.send(final_res);
-        } else if is_user_turn && !seen_terminal {
-            // 普通回合未收到 TurnComplete/TurnAborted 即断流时补发合成终态，避免前端永久滞留 Streaming。
-            let synth = synthesize_turn_stream_closed_event(&sub_id, last_turn_id);
-            tracing::warn!(
-                sub_id = %sub_id,
-                turn_id = ?last_turn_id,
-                "[zhuye-gui] turn stream closed before terminal event; synthesized closure"
-            );
-            inner.sessions.route_event(&thread, sid, synth);
-        }
-        tracing::debug!("[zhuye-gui] turn {} forwarder closed", sub_id);
-    });
+    agent.spawn_task(forward_turn_stream(
+        inner,
+        thread,
+        sid,
+        sub_id,
+        is_user_turn,
+        outcome_tx,
+        handle,
+    ));
 
     Ok(())
+}
+
+/// 消费单个 turn 的 per-turn 事件流并路由到作用域广播。
+///
+/// 普通回合在未收到终态即断流时补发合成终态；观测模式（autopilot）
+/// 通过 `outcome_tx` 回传结果，不再额外合成事件。
+async fn forward_turn_stream(
+    inner: Arc<super::agent::MinimalAgentInner>,
+    thread: Arc<zhuye_core::AgentThread>,
+    sid: Option<zhuye_protocol::ThreadId>,
+    sub_id: String,
+    is_user_turn: bool,
+    outcome_tx: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
+    mut handle: zhuye_core::TurnHandle,
+) {
+    let mut failure: Option<String> = None;
+    let mut outcome: Option<Result<(), String>> = None;
+    let mut seen_terminal = false;
+    let mut last_turn_id: Option<zhuye_protocol::TurnId> = None;
+    while let Some(event) = handle.next().await {
+        if let Some(tid) = event_turn_id(&event.msg) {
+            last_turn_id = Some(tid);
+        }
+        if matches!(
+            event.msg,
+            zhuye_protocol::EventMsg::TurnComplete(_) | zhuye_protocol::EventMsg::TurnAborted(_)
+        ) {
+            seen_terminal = true;
+        }
+        if outcome_tx.is_some() && outcome.is_none() {
+            match &event.msg {
+                zhuye_protocol::EventMsg::TurnComplete(complete) => {
+                    outcome = Some(turn_completion_result(complete.status, failure.take()));
+                }
+                zhuye_protocol::EventMsg::TurnAborted(_) => {
+                    outcome = Some(Err("autopilot turn aborted".into()));
+                }
+                zhuye_protocol::EventMsg::Error(error)
+                    if error.code == "ALL_CREDENTIALS_EXHAUSTED" =>
+                {
+                    outcome = Some(Err(error.message.clone()));
+                }
+                zhuye_protocol::EventMsg::Error(error) => {
+                    failure = Some(error.message.clone());
+                }
+                _ => {}
+            }
+        }
+        inner.sessions.route_event(&thread, sid, event);
+    }
+    if let Some(tx) = outcome_tx {
+        let final_res = outcome.unwrap_or_else(|| {
+            Err(failure.unwrap_or_else(|| "turn stream closed before completion".into()))
+        });
+        let _ = tx.send(final_res);
+    } else if is_user_turn && !seen_terminal {
+        // 普通回合未收到 TurnComplete/TurnAborted 即断流时补发合成终态，避免前端永久滞留 Streaming。
+        let synth = synthesize_turn_stream_closed_event(&sub_id, last_turn_id);
+        tracing::warn!(
+            sub_id = %sub_id,
+            turn_id = ?last_turn_id,
+            "[zhuye-gui] turn stream closed before terminal event; synthesized closure"
+        );
+        inner.sessions.route_event(&thread, sid, synth);
+    }
+    tracing::debug!("[zhuye-gui] turn {} forwarder closed", sub_id);
 }
 
 fn event_turn_id(msg: &zhuye_protocol::EventMsg) -> Option<zhuye_protocol::TurnId> {
